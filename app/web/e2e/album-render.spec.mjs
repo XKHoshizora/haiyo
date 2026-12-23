@@ -3,7 +3,7 @@
 // real route, then read by the web at 360 × 780, 402 × 874 (touch) and on a desktop: the grid and the cards, the caption, a quote of
 // an album, the list's line, the viewer stepping through an album, the bubble menu's per-file 下载, a search by a file's name; a tab
 // from before step 0 (one that knows only `attachment` and `text`) sees the first file, the caption and the hint; a reply's quiet line
-// for an album and for a single file; and `/api/site` says 1. Local mode only (it writes the database).
+// for an album and for a single file. Local mode only (it writes the database).
 import { test, expect } from "./support/fixtures.mjs";
 import { befriend, signInApi, uniq } from "./support/accounts.mjs";
 import { agentMessagesWith, listRow, messageList, messagesWith, openChat, rail, searchEverywhere } from "./support/app.mjs";
@@ -174,9 +174,6 @@ test("albums stored as step 0 reads them are drawn at 360, 402 and on a desktop:
     const phone = await openAs(people, s.bo, options, label);
     await expectAlbumsDrawn(phone, s, { phone: true });
   }
-
-  // Step 0 advertises one attachment a message, whatever is stored.
-  expect(await (await s.bo.request.get("/api/site")).json()).toMatchObject({ attachmentsPerMessage: 1 });
 });
 
 test("a tab from before step 0 (it knows only `attachment` and `text`) shows an album's first file, its caption and 「（共 N 个附件，刷新页面查看全部）」", async ({ people }) => {

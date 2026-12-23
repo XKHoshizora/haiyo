@@ -1,6 +1,7 @@
 import { parentPort, workerData } from "node:worker_threads";
 import type { GuardedText } from "../../vault/verbatim.ts";
 import { Emitter } from "../reading/scan.ts";
+import { chartOf, chartSeen } from "./chart.ts";
 import { readXlsx } from "../reading/xlsx.ts";
 import { readZip } from "../reading/zip.ts";
 import { checkDocument, documentChanges, documentPreview, glyphsMissing, linkText, pictureRefs, plainOf, storedContent, textsOf, type Doc, type DocumentKind, type DocumentPreview, type MadeDocument } from "./document.ts";
@@ -23,8 +24,11 @@ import { expectedText, workbookOf, writeXlsx } from "./xlsx.ts";
  * Erasable TypeScript only: in tests Node runs this file as it is.
  */
 
-/** What is to be made: the model's own input for a table or a document, and what it replaces. */
-export type MakeWork = { kind: "xlsx"; sheets: unknown; written?: string; earlier: Table | null } | { kind: DocumentKind; content: unknown; earlier: string | null };
+/**
+ * What is to be made: the model's own input for a table or a document, and what it replaces; the chart asked of a table (chart.ts), and
+ * `again`: the stored table it is asked of, when the model wrote no table with it.
+ */
+export type MakeWork = { kind: "xlsx"; sheets: unknown; written?: string; earlier: Table | null; chart?: unknown; again?: Table } | { kind: DocumentKind; content: unknown; earlier: string | null };
 /**
  * The job a worker is given: the work; the file's name (cleaned); the largest the file may be; the run's mark outside the Agent's own
  * conversation (taken out of text where it stands as itself); the place's vault notes (none in the Agent's own conversation); the
@@ -83,11 +87,13 @@ const documentText = (doc: Doc): string =>
 async function makeTable(job: Extract<MakeJob, { kind: "xlsx" }>, ask: (q: MakeQuestion) => Promise<MakeReply>): Promise<MakeAnswer> {
   // (The mark is taken out of text alone: numbers are digits, and a calc names columns by their cleaned titles.)
   // The model's own text, where the provider streamed it: every number as written, nothing lost to a double (table.ts `readWritten`).
-  const written = job.written === undefined ? null : readWritten(job.written);
+  // (A stored table is read back the same way, each number from its own digits: checked, calculated and guarded like a new one.)
+  const written = job.again !== undefined ? readWritten(JSON.stringify({ sheets: job.again.sheets })) : job.written === undefined ? null : readWritten(job.written);
   const sheets = written !== null && typeof written === "object" && "sheets" in written ? (written as { sheets: unknown }).sheets : job.sheets;
-  const checked = checkTable(sheets, cleanerOf(job.mark));
+  const checked = checkTable(sheets, cleanerOf(job.mark), job.again !== undefined);
   if (!checked.ok) return { ok: false, why: "problems", problems: checked.problems };
-  const reply = await ask({ kind: "table", cited: citedFiles(checked.checked.table) });
+  // (A stored table's source cells hold the files' names already: nothing in them is a number of this run.)
+  const reply = await ask({ kind: "table", cited: job.again !== undefined ? [] : citedFiles(checked.checked.table) });
   const names = reply.kind === "table" ? reply.names : {};
   const read = reply.kind === "table" ? reply.read : {};
   const misses = sourceMisses(checked.checked.table, (f) => read[f] ?? null);
@@ -103,12 +109,14 @@ async function makeTable(job: Extract<MakeJob, { kind: "xlsx" }>, ask: (q: MakeQ
     return { ok: false, why: "unreadable" };
   }
   if (out.page !== expectedText(book)) return { ok: false, why: "unreadable" };
-  // The place's guard, last, over the file as written.
+  const chart = job.chart === undefined ? null : chartOf(job.chart, table, cleanerOf(job.mark));
+  // The place's guard, last, over the file as written, and over the chart: a sum can say what no cell says.
   const hit = await guardOf(job.notes);
   if (hit !== null) {
     // What the file shows, and what is kept beside it that it does not show (a calc no row uses, a unit its title already says).
     const kept: Seen[] = table.sheets.flatMap((s) => s.columns.flatMap((c): Seen[] => [...(c.calc === undefined ? [] : [{ where: "formula" as const, text: c.calc }]), ...(c.unit === undefined ? [] : [{ where: "cell" as const, text: c.unit }])]));
-    const where = guardFile(hit, job.name, withMore(await workbookVisible(bytes), kept));
+    const drawn = chart === null ? [] : chartSeen(chart).map((text): Seen => ({ where: "chart", text }));
+    const where = guardFile(hit, job.name, withMore(await workbookVisible(bytes), [...kept, ...drawn]));
     if (where !== null) return { ok: false, why: "vault", where };
   }
   const totals = totalsSaid(table);
@@ -116,11 +124,11 @@ async function makeTable(job: Extract<MakeJob, { kind: "xlsx" }>, ask: (q: MakeQ
   return {
     ok: true,
     bytes: new Uint8Array(bytes),
-    made: table,
-    preview: previewOf(table),
-    said: { table: sizeSaid(table), ...(totals.length > 0 ? { totals } : {}), ...(calculated.length > 0 ? { calculated } : {}) },
+    made: { ...table, ...(chart?.chart ? { chart: chart.said } : {}) },
+    preview: { ...previewOf(table), ...(chart?.chart ? { chart: chart.chart } : {}) },
+    said: { table: sizeSaid(table), ...(chart === null ? {} : { chart: chart.said }), ...(totals.length > 0 ? { totals } : {}), ...(calculated.length > 0 ? { calculated } : {}) },
     changes: job.earlier === null ? null : changesSince(job.earlier, table),
-    counts: { sheets: table.sheets.length, rows: table.sheets.reduce((n, sh) => n + sh.rows.length, 0), source_misses: misses },
+    counts: { sheets: table.sheets.length, rows: table.sheets.reduce((n, sh) => n + sh.rows.length, 0), source_misses: misses, ...(chart === null ? {} : { charts: chart.chart === null ? 0 : 1 }) },
   };
 }
 

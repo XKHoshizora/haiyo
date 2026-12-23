@@ -9,7 +9,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { A1, AG1, ANN, ME_ID, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, deferred, group, notice, syncOf, wire } from "./fixtures.js";
 import { StoreProvider, emptyState, useStore } from "../src/data/store.jsx";
 import { MemoryNotice } from "../src/pages/MemoryChip.jsx";
-import { click, installBrowser, mainText, openApp, push } from "./harness.jsx";
+import { click, flush, installBrowser, mainText, openApp, push } from "./harness.jsx";
 import { memorySentence } from "../src/data/memoryPhrases.js";
 
 beforeEach(() => installBrowser());
@@ -69,6 +69,23 @@ describe("the time lines around a memory chip", () => {
     const lines = [...timeline().querySelectorAll("li.msg-time")];
     expect(lines.map((line) => line.nextElementSibling.dataset.msg)).toEqual(["m1", "m3"]);
   });
+});
+
+it("the chip at the chat's foot, opened: the chat follows, so its lines never open out of sight under the composer", async () => {
+  await openChat([...BASE, changed(3)]);
+  await flush();
+  const scroller = timeline();
+  const chip = () => timeline().querySelector(".memory-chip");
+  const rect = (top, bottom) => ({ top, bottom, left: 0, right: 300, width: 300, height: bottom - top, x: 0, y: top });
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function measured() {
+    if (this === scroller) return rect(0, 600);
+    return this === chip() ? rect(560, 588) : rect(0, 0);
+  });
+  // (jsdom: the list's end is its scrollHeight, its own height being 0.)
+  Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: 4500 });
+  scroller.scrollTop = 4400;
+  await click(chip());
+  expect(scroller.scrollTop).toBe(4500);
 });
 
 const sentence = (fields = {}) => memorySentence({ name: "小助手", changeId: "c1", phase: "rest", lines: LINES, count: 2, full: false, ...fields });

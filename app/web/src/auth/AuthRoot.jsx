@@ -77,11 +77,12 @@ export function AuthRoot({ api = routes, createLayer = createDataLayer, children
       // An account that has not accepted the documents in force (GET /api/me `termsAccepted`) is asked first; until then the
       // app is not shown and its data layer does not run.
       // Only while the site requires them (`termsRequired`; false while the texts are drafts: nobody is asked).
-      setSession({ status: me?.termsAccepted === false && me?.termsRequired !== false ? "terms" : "in", expired: false });
+      // (`email`: what 修改密码 has in its box, so that nobody types their own address again.)
+      setSession({ status: me?.termsAccepted === false && me?.termsRequired !== false ? "terms" : "in", expired: false, email: me?.email ?? "" });
     },
     [createLayer],
   );
-  const accepted = useCallback(() => setSession((s) => (s.status === "terms" ? { status: "in", expired: false } : s)), []);
+  const accepted = useCallback(() => setSession((s) => (s.status === "terms" ? { ...s, status: "in", expired: false } : s)), []);
 
   const loadMe = useCallback(() => {
     api.getMe().then(confirm, (err) => (err?.status === 401 ? end(false) : setSession({ status: "failed", expired: false })));
@@ -129,7 +130,7 @@ export function AuthRoot({ api = routes, createLayer = createDataLayer, children
   // The service refuses every signed-in request until the documents in force are accepted (403 terms_required): a tab that
   // was open when a new version came in asks too. Its data layer stops until the question is answered.
   useEffect(() => {
-    setTermsRequiredHandler(() => setSession((s) => (s.status === "in" ? { status: "terms", expired: false } : s)));
+    setTermsRequiredHandler(() => setSession((s) => (s.status === "in" ? { ...s, status: "terms", expired: false } : s)));
     return () => setTermsRequiredHandler(null);
   }, []);
 
@@ -264,7 +265,7 @@ export function AuthRoot({ api = routes, createLayer = createDataLayer, children
     case "verify":
       return <Verify api={api} error={route.error} verified={route.verified} signedIn={signedIn} />;
     case "forgot":
-      return <Forgot api={api} signedIn={signedIn} />;
+      return <Forgot key={session.email ?? ""} api={api} signedIn={signedIn} email={session.email} />;
     case "reset":
       return <ResetPassword api={api} />;
     case "failed":

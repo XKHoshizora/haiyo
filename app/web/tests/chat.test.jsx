@@ -314,7 +314,7 @@ describe("reading", () => {
   // (The panel is no layer: on a phone it is a page over the chat, on a wide screen it stands beside it.)
   it("会话资料: on a phone it covers the chat, and a message that comes in under it is marked read once it is closed; beside the chat it hides nothing", async () => {
     let narrow = true;
-    vi.stubGlobal("matchMedia", (query) => ({ matches: narrow && ["(max-width: 640px)", "(max-width: 860px)"].includes(query), media: query, addEventListener() {}, removeEventListener() {} }));
+    vi.stubGlobal("matchMedia", (query) => ({ matches: narrow && query.startsWith("(max-width: "), media: query, addEventListener() {}, removeEventListener() {} }));
     try {
       const { api, transport } = await openApp();
       await openChat("小安");

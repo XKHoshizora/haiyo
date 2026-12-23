@@ -49,6 +49,7 @@ import { standingSql } from "./external/kind.ts";
 import { settleWaitingRun } from "./external/waiting.ts";
 import { entryText, contextBudget, holdsNewest, minimalTokens, type ContextEntry } from "./runtime/context.ts";
 import { GENERATE_IMAGE, answeringLook, imageSpec } from "./tools/image.ts";
+import { offersChart } from "./tools/send-file.ts";
 import { firstLookFailed, firstLookSql, firstLookTurn, lookPrice, type Portrait } from "./first-look.ts";
 import { ledgerOn } from "../images/settings.ts";
 import { timedToAnswer } from "./timers/store.ts";
@@ -68,6 +69,7 @@ import {
   CONFIRMED_REMINDER,
   CONFIRMED_TURN,
   DIAGRAM_LINE,
+  DIAGRAM_LINE_CHART,
   DIAGRAM_LINE_GROUP,
   drawMark,
   EXTENSION_TURN,
@@ -735,7 +737,7 @@ export class DbAgentPort implements AgentPort {
           const buttons = offered && offer?.tools.some(t => t.name === OFFER_CHOICES) ? "只有调用 offer_choices 才会显示选项。要问对方在几个现成的答案里选哪个，就用它问，不要只写在话里；每种情况一两句就能答完的，直接都答，不用问。点选只补充原来的请求，不能授权新的操作。" : "";
           const poll = offered && offer?.tools.some(t => t.name === START_POLL) ? "只有调用 start_poll 才会显示投票或认领。投票和认领不能授权任何操作，所以对方点了你给出的选项来要，就可以直接发起，不用让对方再说一遍。" : "";
           // (With the tools, one of which it is told not to use for these; a model too small for them keeps its room. Not in a greeting.)
-          const diagrams = !offered || state.greets || state.confirms ? "" : DIAGRAM_LINE;
+          const diagrams = !offered || state.greets || state.confirms ? "" : offer && offersChart(offer.tools) ? DIAGRAM_LINE_CHART : DIAGRAM_LINE;
           const extra = [diagrams, remarked, reminder, first, received, carried, answer, buttons, poll, inSite ? "" : spokenTo].filter(Boolean).join("\n\n");
           return !extra ? s : { ...s, text: `${s.text}\n\n${extra}`, rest: `${s.rest}\n\n${extra}` };
         };

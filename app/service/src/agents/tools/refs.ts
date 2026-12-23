@@ -122,6 +122,17 @@ export class RunRefs {
     return this.token(ref);
   }
 
+  /** The number of file `was` names file `now` from here on (one the reply wrote again in its place); no more is known by `was`. */
+  refile(was: string, now: string): void {
+    const ref = this.files.get(was);
+    const target = ref === undefined ? undefined : this.targets.get(ref);
+    if (ref === undefined || target?.kind !== "f") return;
+    this.files.delete(was);
+    this.files.set(now, ref);
+    this.byFileRef.set(ref, now);
+    this.targets.set(ref, { kind: "f", ref: { ...target.ref, attachmentId: now } });
+  }
+
   /** Keeps a page of file `attachmentId` the run's model was shown (tools/file.ts), for the run's own later checks only. */
   noteRead(attachmentId: string, text: string): void {
     if (text === "") return;

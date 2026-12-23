@@ -33,7 +33,9 @@ export function PersonScreen({ id }) {
   }
   const p = summary.data;
   // Only a grant is refused on a disabled account. The service still allows a correction (take-back or reversal).
-  const canGrant = can("points.grant") && p.grantLeft !== null && !p.ownAccount && !p.disabled && !p.deletion;
+  const mayGrant = can("points.grant") && p.grantLeft !== null && !p.ownAccount && !p.disabled && !p.deletion;
+  // No daily number was ever set for the role: every grant would be refused, so the page says what sets it instead of offering one.
+  const canGrant = mayGrant && !p.grantBlocked;
   const tabs = [
     { key: "ledger", label: "点数流水", children: <LedgerTab id={id} canReverse={can("points.reverse")} onReverse={(entry) => setDialog({ kind: "reverse", entry })} /> },
     { key: "usage", label: "用量", children: <UsageTab id={id} /> },
@@ -57,6 +59,7 @@ export function PersonScreen({ id }) {
           <Button danger={!p.disabled} onClick={() => setDialog({ kind: "account", restore: p.disabled })}>{p.disabled ? "恢复账号" : "停用账号"}</Button>
         ) : null}
       </Space>
+      {mayGrant && p.grantBlocked ? <Typography.Paragraph type="secondary" style={{ overflowWrap: "anywhere" }}>{p.grantBlocked}</Typography.Paragraph> : null}
       <Descriptions bordered size="small" column={{ xs: 1, md: 2 }} styles={{ content: { overflowWrap: "anywhere", minWidth: 0 } }}>
         <Descriptions.Item label="名字">{p.displayName}</Descriptions.Item>
         <Descriptions.Item label="邮箱">

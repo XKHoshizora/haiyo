@@ -16,6 +16,8 @@ async function signIns(schema: "public" | "operator_auth", rows: Array<[id: stri
 const left = async (schema: string) => (await db.query<{ id: string }>(`select id from ${schema}."session" order by id`)).rows.map((r) => r.id);
 
 it("deletes the sign-ins past their expiry, people's and the back office's, and keeps the live ones", async () => {
+  // (The clean-up between files empties `public` alone: a file before this one on the same database may have left an operator signed in.)
+  await db.query(`delete from operator_auth."session"`);
   await signIns("public", [["p-old", -1], ["p-older", -60 * 24 * 30], ["p-live", 5]]);
   await signIns("operator_auth", [["o-old", -1], ["o-live", 5]]);
   expect(await sweepSessions(db)).toBe(3);

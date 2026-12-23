@@ -162,6 +162,84 @@ describe(`the guard over a workbook (seed ${SEED}, ${CASES} cases)`, () => {
   });
 });
 
+// --- a chart (design 2026-12-23): what is worked out is held too --------------------------------------------------------------------
+
+describe("the guard over a chart of a workbook", () => {
+  const SPENT = [
+    {
+      name: "开销",
+      columns: [{ title: "日期", type: "date" }, { title: "项目", type: "text" }, { title: "支出", type: "money", total: "sum" }],
+      rows: [["2026-09-03", "甲", 4310], ["2026-09-21", "乙", 4330], ["2026-10-02", "甲", 1360]],
+    },
+  ];
+  const asked = { kind: "bar", labels: "日期", values: ["支出"], by: "month" };
+  const vault = (text: string) => [{ text, vault: true }];
+  const charted = (notes: Array<{ text: string; vault: boolean }>, chart: unknown, sheets: unknown = SPENT) => make({ ...job(sheets, notes), chart } as MakeJob, answer);
+
+  it("a sum no cell of the file shows is a hit of the file: without the chart the same table goes out", async () => {
+    // 4,310 and 4,330 are in the file; what September comes to is in the chart alone.
+    expect((await make(job(SPENT, vault("月薪 8640")), answer)).ok).toBe(true);
+    expect(await charted(vault("月薪 8640"), asked)).toEqual({ ok: false, why: "vault", where: "chart" });
+    expect((await charted(vault("月薪 8641"), asked)).ok).toBe(true);
+  });
+
+  it("so are a percent, an average, the row that puts the rest together, and what reads together only in the drawing", async () => {
+    // 7 and 1 are 87.5% and 12.5% of the ring, one after the other; as bars there is no percent to find.
+    const share = { kind: "pie", labels: "项目", values: ["支出"] };
+    const parts = [{ ...SPENT[0]!, rows: [["2026-09-03", "甲", 1], ["2026-09-21", "乙", 7]] }];
+    expect(await charted(vault("门牌 875125"), share, parts)).toMatchObject({ ok: false, why: "vault", where: "chart" });
+    expect((await charted(vault("门牌 875125"), { ...share, kind: "bar" }, parts)).ok).toBe(true);
+    const rate = [{ name: "表", columns: [{ title: "班", type: "text" }, { title: "到课率", type: "percent", total: "avg" }], rows: [["一", 91], ["一", 92], ["一", 93.25], ["二", 10]] }];
+    expect(await charted(vault("编号 9208"), { kind: "bar", labels: "班", values: ["到课率"] }, rate)).toMatchObject({ ok: false, why: "vault", where: "chart" });
+    // Fifteen names: the three smallest, 1,001 and 2,002 and 3,003, are one row of 6,006, which no cell holds.
+    const many = [{ name: "表", columns: [{ title: "店", type: "text" }, { title: "数", type: "number", total: "sum" }], rows: Array.from({ length: 15 }, (_, i) => [`店${String.fromCharCode(0x7532 + i)}`, i < 3 ? (i + 1) * 1001 : 9000 + i]) }];
+    expect((await make(job(many, vault("密码 6006")), answer)).ok).toBe(true);
+    expect(await charted(vault("密码 6006"), { kind: "bar", labels: "店", values: ["数"] }, many)).toMatchObject({ ok: false, why: "vault", where: "chart" });
+  });
+
+  it("a chart that is not drawn is held by what the model would be told of it", async () => {
+    const wide = [{ name: "表", columns: [{ title: "春眠不觉晓", type: "text" }, { title: "数", type: "number" }], rows: [["a", 1]] }];
+    const out = await charted([], { kind: "bar", labels: "名", values: ["数"] }, wide);
+    expect(out).toMatchObject({ ok: true, said: { chart: { drawn: null, why: "没有对上「名」这一列，图没有画。有的列：春眠不觉晓、数。" } }, counts: { charts: 0 } });
+    if (!out.ok) throw new Error();
+    expect(out.preview).not.toHaveProperty("chart");
+    expect(out.made).not.toHaveProperty("chart");
+  });
+
+  it("what is drawn is kept beside the file, and what the model was told of it with the table; the mark of the run is in neither", async () => {
+    const out = await make({ ...job(SPENT, []), chart: { ...asked, labels: "日期〔7f3a〕" }, mark: "7f3a" } as MakeJob, answer);
+    if (!out.ok) throw new Error(JSON.stringify(out));
+    expect(out.preview).toMatchObject({ columns: ["日期", "项目", "支出"], rowCount: 3, chart: { kind: "bar", labels: ["9月", "10月"], series: [{ values: ["8,640", "1,360"], total: "10,000" }], note: "按月合计，共 3 行" } });
+    expect(out.said.chart).toEqual((out.made as { chart: unknown }).chart);
+    expect(out.said.chart).toMatchObject({ drawn: "bar", numbers: [{ values: ["9月 8,640", "10月 1,360"], total: "10,000" }] });
+    expect(out.counts).toMatchObject({ charts: 1 });
+  });
+
+  it("a stored table is drawn again from its own digits: checked, calculated and guarded like a new one, its source cells as they are", async () => {
+    const quotes = [
+      {
+        name: "报价",
+        columns: [{ title: "供应商", type: "text" }, { title: "单价", type: "money", unit: "元" }, { title: "含税", type: "money", unit: "元", calc: "[单价]*1.13", total: "sum" }, { title: "比例", type: "percent" }, { title: "日期", type: "date" }, { title: "出处", type: "source" }],
+        rows: [["甲", "123456789.12", null, "12.5", "2026-01-02", "f1 第2行"], ["乙", "0.1", null, "3", "2026-01-03", "f1 第3行"]],
+      },
+    ];
+    const names = async (q: MakeQuestion): Promise<MakeReply> => ({ kind: "table", names: Object.fromEntries((q.kind === "table" ? q.cited : []).map((f) => [f, "f7 报价单.xlsx"])), read: {} });
+    const first = await make(job(quotes, []), names);
+    if (!first.ok) throw new Error(JSON.stringify(first));
+    const asked: MakeQuestion[] = [];
+    // (The table as it comes back from the database: its numbers are plain JSON numbers now.)
+    const again = JSON.parse(JSON.stringify(first.made)) as never;
+    const base = { ...job(undefined, []), written: '{"name":"报价.xlsx","from":"f3"}', chart: { kind: "bar", labels: "供应商", values: ["含税"] }, again };
+    const second = await make(base as MakeJob, async (q) => (asked.push(q), names(q)));
+    if (!second.ok) throw new Error(JSON.stringify(second));
+    expect(asked).toEqual([{ kind: "table", cited: [] }]);
+    expect((second.made as { sheets: unknown }).sheets).toEqual((first.made as { sheets: unknown }).sheets);
+    expect(second.changes).toBeNull();
+    expect((second.preview as { chart: unknown }).chart).toMatchObject({ labels: ["甲", "乙"], series: [{ title: "含税（元）", values: ["139,506,171.7056", "0.1130"] }] });
+    expect(await make({ ...base, notes: vault("账号 1395061717") } as MakeJob, names)).toMatchObject({ ok: false, why: "vault" });
+  });
+});
+
 // --- documents: awkward Markdown, fonts per run, the guard --------------------------------------------------------------------------
 
 const plain = (b: Block): unknown =>

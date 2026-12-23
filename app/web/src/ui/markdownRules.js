@@ -100,11 +100,11 @@ export const KATEX_CLASS = /^[A-Za-z][\w-]{0,40}$/;
 export const isKatexRootClass = (name) => name === "katex" || name === "katex-display" || name === "katex-error";
 
 /**
- * The classes the app's own stylesheets (styles.css, styles/album.css, styles/staging.css, styles/display-cards.css) style: one in KaTeX's output would take the app's look (KaTeX's
+ * The classes the app's own stylesheets (styles.css, styles/album.css, styles/staging.css, styles/display-cards.css, styles/chart.css) style: one in KaTeX's output would take the app's look (KaTeX's
  * `\tag` made a `tag`). Dropped there. tests/markdown.test.jsx checks this list against those stylesheets.
  */
 export const APP_CLASSES = new Set(
-  `active agent-detail app appellation-rows apply-box approvals attachment-image auth-card auth-foot auth-form auth-head auth-page auth-submit avatar
+  `active agent-detail ams-trigger app appellation-rows apply-box approvals attachment-image auth-card auth-foot auth-form auth-head auth-page auth-submit avatar
   avatar-adjust avatar-dot avatar-editor avatar-fallback avatar-frame avatar-img avatar-stage avatar-stage-note avatar-stage-picture avatar-zoom back badge blocker blocks-rows boxed brand-mark brand-name btn btn-danger cite
   btn-primary btn-sm btn-text bubble card card-actions card-head card-title chat chat-head chat-head-actions chat-search
   chat-title check checks compact composer composer-hint composer-input composer-resize composer-row composer-tools
@@ -118,11 +118,12 @@ export const APP_CLASSES = new Set(
   member-actions member-body member-open member-rows people-rows contact-main contact-go contact-quiet quiet-action quiet-danger start-here start-line start-actions in-list row-skeleton rows-skeleton sk-face sk-lines mention-copied mention-empty mention-heading mention-picker mention-shown menu menu-anchor messages mine
   mini-kv modal modal-backdrop modal-body modal-foot modal-head modal-wide model-panel msg msg-action msg-divider msg-foot msg-lookups msg-main msg-meta msg-time msg-via
   msg-system muted n2 n3 n4 notice notice-actions notice-body notice-ok notice-pause notice-sub notice-warn only-mobile
-  order-list owner pad page page-body persona-card pills plain-list profile-head proposal-persona proposal-about proposal-about-edit proposal-about-row proposal-not-kept quick-bar radio-cards rail
+  order-list owner pad page page-body persona-card picture-again pills plain-list profile-head proposal-persona proposal-about proposal-about-edit proposal-about-row proposal-not-kept quick-bar radio-cards rail
   rail-bottom rail-icon rail-item rail-me rail-nav readonly reason receipt rel-rows remark-real remark-rows reply-chip reply-points row row-actions row-body
   row-name row-preview row-sub row-top rows rows-empty rows-label rows-note rows-setting screen screen-bar screen-body screen-human search send
   settings-me share-items side side-body side-col side-head side-hero side-list slim social-checklist spacer sr-only stack-actions steps
   sync-added sync-failed sync-name sync-others sync-rows sync-tags sync-tools table-preview table-preview-scroll cell-num doc-preview doc-preview-title
+  chart-preview chart-name chart-number chart-mark chart-share chart-track chart-ring chart-swatch chart-line chart-ends chart-plot chart-zero chart-axis chart-points
   display-card display-note rating-list rating-row rating-track layer-list layer-row layer-box layer-chips
   tag tag-muted tag-ok tag-pending tag-row tag-solid tag-warn task-controls task-list-item text-link theirs thinking
   thinking-text toast toast-region typed up upload-progress vis-banner

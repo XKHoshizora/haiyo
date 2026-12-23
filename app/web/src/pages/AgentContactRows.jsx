@@ -7,7 +7,7 @@ import { useStore } from "../data/store.jsx";
 import { isPast } from "../data/deadline.js";
 import { socialErrorText } from "../data/errorTexts.js";
 import { untilText } from "./untilText.js";
-import { entity, nameOf, convTitle, shownNameOf } from "../state/selectors.js";
+import { convTitle, entity, nameOf, shownNameOf } from "../state/selectors.js";
 import { agentContactsOf, myAgentsAsks, myOwnAgentRows, socialOn } from "../state/social.js";
 import { CONTACTS_SENT_TITLE, WITHDRAW_REQUEST, contactRow } from "../data/errandCopy.js";
 import { Avatar, Btn, Tag } from "../ui/primitives.jsx";
@@ -16,6 +16,17 @@ import { openAgentChat } from "./AgentForm.jsx";
 import { LeaveAgentModal } from "./LeaveAgentModal.jsx";
 import { MemoryDisclosure } from "./ShownNotes.jsx";
 
+/**
+ * The Agent of a row of mine (one I added or asked for, or one my Agent asked for) by the name I am shown: its conversation's, else the
+ * one its row carries, or mine for it. 「Agent」 only for one hidden from me since: the service names it to me no more.
+ */
+const contactName = (state, row) => {
+  const conv = row.conversationId ? state.convs[row.conversationId] : null;
+  return conv ? convTitle(state, conv) : shownNameOf(state, { id: row.agentId, ...row.agent }) || "Agent";
+};
+/** What the contacts' search looks through for such a row: the name shown, the Agent's own and its account name. */
+const contactWords = (state, row) => `${contactName(state, row)} ${row.agent?.displayName ?? ""} ${row.agent?.handle ?? ""}`;
+
 const matches = (text, q) => !q.trim() || text.toLowerCase().includes(q.trim().toLowerCase().replace(/^@/, ""));
 
 /** A principal's name when this page holds it, else `fallback` (never 未知 in a sentence). */
@@ -23,16 +34,15 @@ const heldName = (state, id, fallback) => (typeof id === "string" && entity(stat
 
 /**
  * 「{X} 想和 {B} 的 {Y} 对话 · 等待同意」 for one of my Agents' requests: X my Agent (`subjectId`), Y the Agent asked (`agentId`), B its owner as
- * this page knows them (an Agent's `ownerId`); a name not held here reads as the service's word for one it cannot name. One that ran out
- * (`lapsed`) drops 「· 等待同意」: its row says 已过期 instead.
+ * this page knows them (an Agent's `ownerId`), else as the row says; one nobody names here reads as the service's word for one it cannot
+ * name. One that ran out (`lapsed`) drops 「· 等待同意」: its row says 已过期 instead.
  */
 export function askText(state, row, lapsed = false) {
-  const y = state.agents[row.agentId];
   return contactRow(
     {
       x: heldName(state, row.subjectId, "Agent"),
-      y: heldName(state, row.agentId, "Agent"),
-      b: heldName(state, y?.ownerId ?? null, UNNAMED),
+      y: contactName(state, row),
+      b: heldName(state, state.agents[row.agentId]?.ownerId ?? null, row.agent?.ownerName || UNNAMED),
     },
     lapsed,
   );
@@ -88,13 +98,6 @@ function AgentsAskRow({ row, now }) {
   );
 }
 
-/** @param {{query: string}} props The contacts page's search text: a row shows when its name or account name has it. */
-/** An Agent I added, by the name its conversation (or its card) shows. */
-const contactName = (state, row) => {
-  const conv = row.conversationId ? state.convs[row.conversationId] : null;
-  return conv ? convTitle(state, conv) : state.agents[row.agentId] || state.people[row.agentId] ? nameOf(state, row.agentId) : "Agent";
-};
-
 /**
  * The rows this list shows for `query`: my Agents' asks, the Agents I added (live, asked) and the requests waiting on my Agents; `count`, how
  * many (the contacts page says 没有找到 when the whole list, these included, shows nothing).
@@ -104,19 +107,20 @@ export function agentContactRowsFor(state, query) {
   const { waiting } = agentContactsOf(state);
   const mine = myOwnAgentRows(state);
   const agentsAsks = myAgentsAsks(state).filter((r) => matches(askText(state, r), query));
-  const live = mine.filter((r) => r.state === "live" && matches(contactName(state, r), query));
-  const asked = mine.filter((r) => r.state === "requested" && matches(contactName(state, r), query));
+  const live = mine.filter((r) => r.state === "live" && matches(contactWords(state, r), query));
+  const asked = mine.filter((r) => r.state === "requested" && matches(contactWords(state, r), query));
   const incoming = waiting.filter((w) => matches(`${shownNameOf(state, w.subject)} ${w.subject.displayName} ${w.subject.handle}`, query));
   return { agentsAsks, live, asked, incoming, count: agentsAsks.length + live.length + asked.length + incoming.length };
 }
 
+/** @param {{query: string}} props The contacts page's search text: a row shows when its name or account name has it. */
 export function AgentContactRows({ query }) {
   const { state, dispatch, actions } = useStore();
   const { busy, run } = useAction();
   const now = useNow();
   const [leaving, setLeaving] = useState(null);
-  if (!socialOn(state)) return null;
   const { agentsAsks, live, asked, incoming } = agentContactRowsFor(state, query);
+  if (!socialOn(state)) return null;
   const identity = (row, tag, detail) => (
     <>
       <Avatar id={row.agentId} size={48} />

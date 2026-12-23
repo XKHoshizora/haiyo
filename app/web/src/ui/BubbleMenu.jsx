@@ -15,7 +15,7 @@ export const SLOP = 10;
  * album — and what stands in for a bubble: a reply's persona proposal card, an errand's question card, the line left of a picture drawn again
  * (each message's menu says its time in full). On a player a tap is its controls' and a finger that moves is scrubbing: only one that rests is ours.
  */
-const TARGETS = ".bubble, .attachment-image, .attachment-media, .file-card, .table-preview, .doc-preview, .album-cell, .proposal-card, .errand-question, .msg-picture-note";
+const TARGETS = ".bubble, .attachment-image, .attachment-media, .file-card, .table-preview, .chart-preview, .doc-preview, .album-cell, .proposal-card, .errand-question, .msg-picture-note";
 const GAP = 6;
 const MARGIN = 8;
 
