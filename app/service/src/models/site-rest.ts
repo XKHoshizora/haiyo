@@ -42,6 +42,8 @@ export class SiteRest {
       this.failures.delete(id);
       return;
     }
+    // The model is well: it is one message, or one answer, that its vendor refused, whatever status says so.
+    if (error.code === "content_refused" || error.code === "answer_refused") return;
     const now = this.now();
     const previous = this.resting(m);
     let duration: number;

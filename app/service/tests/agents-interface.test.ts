@@ -680,6 +680,30 @@ describe("a reply goes through its model's interface, and a refusal there is fin
     expect((await api(app, s.owner, "POST", `/api/conversations/${s.conv}/runs/retry`, { runId: s.runId })).status).toBe(201);
   });
 
+  it("a message refused for its content by a provider that has answered before is offered no 重试 there, read again or not, and is not sent there again", async () => {
+    const s = await scene("aif_content", "openai_chat");
+    answerBy(new Set());
+    await say(s.owner, s.conv, "你好");
+    expect(await instance().runOnce()).toBe(true);
+    stub.answer((_req, res) => {
+      res.writeHead(400, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: { message: "Content Exists Risk", type: "invalid_request_error", param: null, code: "invalid_request_error" } }));
+    });
+    await say(s.owner, s.conv, "供应商不收的这句");
+    expect(await instance().runOnce()).toBe(true);
+    expect((await runsOf(s.conv)).map((r) => [r.status, r.error])).toEqual([["done", null], ["failed", "content_refused"]]);
+    const run = await shown(s);
+    expect(run).toMatchObject({ error: "content_refused", retryable: false });
+    expect(await api(app, s.owner, "POST", `/api/conversations/${s.conv}/runs/retry`, { runId: run.id })).toEqual({ status: 409, json: { error: "content_refused" } });
+    answerBy(new Set());
+    await say(s.owner, s.conv, "说点别的");
+    expect(await instance().runOnce()).toBe(true);
+    expect((await runsOf(s.conv)).at(-1)).toMatchObject({ status: "done" });
+    const last = JSON.stringify(stub.requests.at(-1)!.body);
+    expect(last).toContain("说点别的");
+    expect(last).not.toContain("供应商不收的这句");
+  });
+
   it("B2: once the owner switches the model's interface to one that serves it, 重试 is offered again and the retry runs through it", async () => {
     const s = await refusedOnAnthropic("aif_switch_if");
     await pinTo(s, "openai_chat");

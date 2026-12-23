@@ -23,7 +23,7 @@ import { endLostExtension, recoverExtension } from "./extension.ts";
 import { unreadInThread, unreportedSpeech } from "./loaders.ts";
 import type { Route, RunEnded } from "./seams.ts";
 import { closePerson, type How } from "./person-close.ts";
-import { addDelivery, hasActiveRun, countMessage, countRoute, endErrand, endOrHalt, isHalted, isPerson, lineFor, lockErrand, owe, oweFinal, owedKey, personNews, personReplied, queueSummary, queueTurn, requeueOnce, settleErrand, takeOwed } from "./store.ts";
+import { addDelivery, hasActiveRun, countMessage, countRoute, endErrand, endOrHalt, isHalted, isPerson, lineFor, lockErrand, owe, oweFinal, owedKey, personNews, personReplied, queueSummary, queueTurn, requeueOnce, settleErrand, takeOwed, TO_WRITE } from "./store.ts";
 import type { CounterChange, EndCause, ErrandRow, ErrandStep, Fuse, LineCode, Owed, QueuedTurn, ReportKind, RouteOutcome, RunErrand, Side } from "./types.ts";
 
 /**
@@ -556,7 +556,7 @@ export async function takeTargetReport(t: Tx, at: { agentId: string; conversatio
        join lateral (
          select o.kind, o.upto_seq from errand_owed o
           where o.errand_id = e.id and o.side = 'target' and o.kind in ('final', 'late')
-            and o.refused_at is null and o.report_id is null
+            and o.refused_at is null and ${TO_WRITE}
             and ((o.kind = 'final' and e.state in ('done', 'ended') and (o.upto_seq is not null or e.end_seq is not null))
               or (o.kind = 'late' and e.state = 'done'))
           order by case o.kind when 'final' then 1 else 2 end

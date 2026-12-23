@@ -64,8 +64,16 @@ const runnableOwedSql = (side: Side): string =>
 /** Give the conversation priority over reports. Consultations wait for their interim report. */
 const TAKE_ORDER = ["extension", "opening", "rewrite", "interim", "step", "answer", "final", "late"].join(",");
 
-/** Target reports are queued separately by takeTargetReport. A posted report awaits delivery. */
-const reportFilter = (side: Side): string => ` and o.report_id is null${side === "target" ? " and o.kind not in ('final', 'late')" : ""}`;
+/**
+ * SQL (`errand_owed o`): whether what is owed is still to be written. A report is not once its obligation names it (it awaits its
+ * delivery), nor is a side's final once one stands, named or not: a side has one, nothing writes a second, and a run for it could only
+ * end without its report, be owed again and be queued again, without end.
+ */
+export const TO_WRITE = `(o.report_id is null and not (o.kind = 'final'
+     and exists (select 1 from errand_reports p where p.errand_id = o.errand_id and p.side = o.side and p.kind = 'final')))`;
+
+/** Target reports are queued separately by takeTargetReport. */
+const reportFilter = (side: Side): string => ` and ${TO_WRITE}${side === "target" ? " and o.kind not in ('final', 'late')" : ""}`;
 
 /**
  * R2 fix round 2, F2 (carried C5): once reports go by obligation, every target report obligation (`final`, `late`) with no endpoint — a

@@ -29,14 +29,14 @@ import { acknowledgementTxn, postingRun, receiptTargetsOfRun, type ReceiptTarget
 import { capture, lockStored, pictureRef, storedAttachment } from "../images/records.ts";
 import type { PictureNote } from "./tools/image.ts";
 import { claimAttachments, linkAttachments } from "../attachments/store.ts";
-import { ATTACHMENTS_MAX, FAILED_PICTURE, insertMessage, isAlbumFiles, MESSAGE_COLUMNS, toStored, type AttachmentRef, type MessageBody, type MessageRow, type StoredMessage } from "../messages/model.ts";
+import { acknowledgementAsReply, ATTACHMENTS_MAX, FAILED_PICTURE, insertMessage, isAlbumFiles, MESSAGE_COLUMNS, toStored, type AttachmentRef, type MessageBody, type MessageRow, type StoredMessage } from "../messages/model.ts";
 import { MESSAGE_TEXT_MAX } from "../messages/send.ts";
 import { exactTs, lockRoom } from "../memory/write.ts";
 import { placeOf } from "../social/place.ts";
 import { DEFAULT_CONTACT_POLICY, lookReadersSql, reach, socialOnSql } from "../social/reach.ts";
 import { cleanModelText, hasVisibleText } from "../schemas.ts";
 import { addressRanges, codeRanges, mentionsAtSend } from "./mentions.ts";
-import { mayPropose, parseProposalBlock, storeProposal } from "./persona.ts";
+import { BLOCK_TAG, mayPropose, parseProposalBlock, storeProposal } from "./persona.ts";
 import { maxCallsOf, storedToolCalls } from "./replay.ts";
 import { CardRefused, RunNotRunning, type ToolTrace } from "./runtime/port.ts";
 import { withoutMarkPlaced } from "./runtime/prompt.ts";
@@ -307,6 +307,8 @@ export interface AgentReply extends LookupFields {
   reasoning: string;
   stopped: boolean;
   truncated: boolean;
+  /** What it says stands in the chat already, as its acknowledgement: that message becomes the reply (runtime/port.ts `Reply.ahead`). */
+  ahead?: true;
   /**
    * A reply offered tools: the numbers its run gave (agents/tools/refs.ts). Its text, reasoning and search words lose every
    * token-shaped string as they are stored, those of its text of a number the run gave kept beside it as its citations
@@ -455,9 +457,9 @@ async function lookStillReadable(t: Tx, runId: string, config: Pick<Config, "soc
  * taken out — when nothing visible is left the message keeps no text at all (principle P2: no fixed sentence is put in
  * the Agent's mouth; its owner is shown the proposal's card alone) — and stored in this same
  * transaction (`storeProposal`, against the persona version read under this lock), the message's body naming it
- * (`proposalId`). The text is then cut at 8 000 characters, which marks it `truncated`. Without a proposal, a reply that
- * was stopped or cut (`truncated`) loses everything from its first `<af-` on (`withoutUnfinishedBlockPlaced`: it ended inside
- * a block it never finished); a complete reply with a malformed block keeps it as written. `reasoning` follows the rules
+ * (`proposalId`). The text is then cut at 8 000 characters, which marks it `truncated`. Without a proposal, a reply
+ * loses everything from its first tag of a block on (`withoutUnfinishedBlockPlaced`): it was stopped or cut inside one, or
+ * wrote one that cannot be read — no raw tag ever stands in a chat, as none was streamed. `reasoning` follows the rules
  * of message text, is cut at 32 000 characters (no mark) and is stored only when there is some. What its tools looked up
  * (messages/lookups.ts) is kept as checked there — the counts and the messages found wherever it posts, the search words
  * only in its own conversation —, each only when there is some.
@@ -501,7 +503,8 @@ async function lookStillReadable(t: Tx, runId: string, config: Pick<Config, "soc
  * attempt at the same question left, a retry's); otherwise it is posted as ever. A reply `告诉他们` queued (a told reply,
  * `agent_runs.whisper_id`) always quotes the message that asked what its whisper found (the whisper's `askedSeq`), so it
  * makes sense however long after it comes — unless the Agent can no longer see that message (the rule a person's quote is
- * held to as it is sent, messages/send.ts): then without a quote.
+ * held to as it is sent, messages/send.ts): then without a quote. A reply that said nothing after its tools did what was asked
+ * (`ahead`) posts no second message: its acknowledgement becomes the reply, at its seq, with all a reply carries but calls of others.
  *
  * The route is decided before this transaction. The claim records the counters before postTurn acts on them.
  */
@@ -662,7 +665,7 @@ export async function postAsAgent(
   const proposalId = proposal ? randomUUID() : null;
   /**
    * What is kept of the text `p`, step by step: in a group and in an acknowledgement no block; its proposal's block taken
-   * out; cut at `MESSAGE_TEXT_MAX` (which makes it `truncated`); a stopped or cut reply without its unfinished block; then,
+   * out; cut at `MESSAGE_TEXT_MAX` (which makes it `truncated`); a block that is no proposal, unfinished or unreadable; then,
    * in a group, the run's mark last, from no more than is kept — from the end of what was cut for length also what the
    * cut left of the mark or of a label — and, with `tokens` (a reply offered tools), every token shape in the same one
    * pass, so that neither taking out puts the other together (N-2, N-4); then a block that it put together.
@@ -673,7 +676,7 @@ export async function postAsAgent(
     const limited = limitMessage(out, reply.truncated);
     out = limited.placed;
     const cut = limited.truncated;
-    if (!proposal && (reply.stopped || cut)) out = withoutUnfinishedBlockPlaced(out);
+    if (!proposal) out = withoutUnfinishedBlockPlaced(out);
     if (mark !== null) out = withoutUnfinishedBlockPlaced(trimPlaced(withoutMarkFrom(out, mark, cut, tokens, refs?.webOffered === true)));
     return { placed: out, truncated: cut };
   };
@@ -771,7 +774,8 @@ export async function postAsAgent(
   }
   // Someone else wrote after the acknowledgement that stands for it (its own, or an earlier attempt's: a retry's): the
   // answer says which question it answers.
-  const standing = await standingAcknowledgement(t, conversationId, agentId, runId);
+  // (What it said before its tools IS the answer: it came before whatever others wrote since, and quotes nothing for them.)
+  const standing = reply.ahead ? null : await standingAcknowledgement(t, conversationId, agentId, runId);
   const overtaken =
     standing !== null &&
     (
@@ -826,8 +830,9 @@ export async function postAsAgent(
   }
   // Who its mentions mean, read once, now, from the text it stores (Task M: a model's text is typed text), and stored with
   // it: what it calls below, and everything after, reads that.
-  // (A social reply reads none: nobody is called there but by their own message.)
-  const mentioned = social ? { mentions: null, asksAgent: false } : await mentionsAtSend(t, { id: conversationId, type: own ? "agent" : "group" }, text);
+  // (A social reply reads none: nobody is called there but by their own message. Nor does an acknowledgement that becomes the
+  // reply: it called nobody when it was posted, and calls nobody late.)
+  const mentioned = social || reply.ahead ? { mentions: null, asksAgent: false } : await mentionsAtSend(t, { id: conversationId, type: own ? "agent" : "group" }, text);
   // What remains of the calls cannot tell us everyone this reply would notify. A call dropped at admission is gone
   // from the run, yet its sender may still be a member whose handle resolves here. Read the group's rule for the
   // resolved recipients together at the post, whichever producer wrote the reply. Leave the text and the positions
@@ -861,7 +866,8 @@ export async function postAsAgent(
     if (!checked.allowed) throw new CardRefused(checked.point);
   } else if (choices && reply.pollPoint) body.replyToSeq = reply.pollPoint;
   if (card) body.card = card;
-  const message = await insertMessage(t, conversationId, agentId, "text", body, runId, read);
+  const message = reply.ahead ? await acknowledgementAsReply(t, conversationId, agentId, runId, body) : await insertMessage(t, conversationId, agentId, "text", body, runId, read);
+  if (message === null) return null;
   if (choices) await postChoices(t, message, runId, card);
   if (changedPolls.length) message.changedPolls = changedPolls;
   // Spending the invitation and posting its words are one commit. A reply that was told to ask and did not is the end of it,
@@ -895,7 +901,7 @@ export async function postAsAgent(
   // target, fix round 3).
   const postedBy = { id: run.rows[0].caller_id, lane: run.rows[0].lane };
   const covered = Number(run.rows[0].covers);
-  const triggered = own || social
+  const triggered = own || social || reply.ahead
     ? noneTriggered()
     : await triggerFromAgent(t, conversationId, message, agent, postedBy, config, () => askersHandedDown(t, runId, covered, message.seq));
   const receiptsChanged = extOn && run.rows[0].producer === "external" ? await receiptTargetsOfRun(t, runId) : [];
@@ -1276,9 +1282,9 @@ async function friendRefusal(
   return null;
 }
 
-/** Cut the text and its citations at the first `<af-` and trim the end. */
+/** Cut the text and its citations at the first tag of a block (an opening one, or an end left without it) and trim the end. */
 function withoutUnfinishedBlockPlaced(p: Placed): Placed {
-  const at = p.text.indexOf("<af-");
+  const at = p.text.search(BLOCK_TAG);
   return at < 0 ? p : trimPlaced(cutPlaced(p, at));
 }
 
@@ -1287,7 +1293,7 @@ function withoutUnfinishedBlockPlaced(p: Placed): Placed {
  * the end of its last `</af-…>`, every one of them the block's own — taken out, with the cites in it, and trimmed.
  */
 function withoutProposalPlaced(p: Placed, visible: string): Placed {
-  const start = p.text.indexOf("<af-");
+  const start = p.text.search(BLOCK_TAG);
   const end = p.text.indexOf(">", p.text.lastIndexOf("</af-")) + 1;
   const done = trimPlaced(withoutSpanPlaced(p, start, end));
   return done.text === visible ? done : { text: visible, cites: [] };

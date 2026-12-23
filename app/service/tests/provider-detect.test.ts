@@ -240,10 +240,11 @@ describe("detect: what counts as present", () => {
     }
   });
 
-  it("an account without money is unpaid: by a 402, by a 429 whose own error says so, and where the list was refused for it", async () => {
+  it("an account without money is unpaid: by a 402, by a 429 or a 403 whose own error says so, and where the list was refused for it", async () => {
     const answers: Array<[number, unknown, Detected["result"]]> = [
       [402, { error: { message: "Insufficient Balance" } }, "unpaid"],
       [429, { error: { type: "insufficient_quota", message: "quota" } }, "unpaid"],
+      [403, { error: { type: "new_api_error", code: "insufficient_user_quota", message: "用户额度不足" } }, "unpaid"],
       // A relay telling of an earlier try is not saying so of this one.
       [429, { error: { code: "rate_limit_exceeded", details: { previous: { code: "insufficient_quota" } } } }, "not_detected"],
     ];
