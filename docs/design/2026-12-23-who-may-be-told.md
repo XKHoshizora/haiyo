@@ -40,11 +40,13 @@ A small tool in the owner's own chat, built like `timer`: **allow** (one person,
 |---|---|---|
 | Did the owner say in these lines that this person may be told this from now on? | on allow | 1 |
 | Does everything in this note fall within what was allowed? | on allow, each vault note about the owner, 20 a call | about 3 for a full room |
-| The same, one question for each permission | a note is written or changed | 0 more: in the request that already asks whether it belongs in the vault |
+| The same | a vault note is new or changed while its owner has a permission | 1 for each permission; without one, 0 |
 
 Messages, visitors and errands: 0 calls. No answer, or the day's allowance used up → not covered, and asked again by the pass that migration 172 adds. Stopping asks nobody.
 
-Both questions are measured on fresh invented sentences (zh, ja, en), half to choose the threshold, half used once. The threshold is set so that no held-out note is wrongly covered; missing some is accepted.
+**Coverage is a request of its own**, not part of the vault question: what is measured is what is asked, `allowed` and up to 20 notes. Three questions a note, since the first alone let 5 to 6 of 60 through, mostly notes about the very person who may be told: `covered` (is all of it allowed?), `slip` (would the owner say it had slipped out?), `about` (does it speak of that person?). Covered when `about` < 0.5 and (`covered` + 1 − `slip`) / 2 ≥ 0.7 (`memory/permit-questions.ts`).
+
+On the invented sentences to choose by (zh, ja, en): said so, from 0.5, 0 wrongly yes, 3 of 48 missed; covered, 0 and 7 of 60. On as many held back, used once, no note may be wrongly covered.
 
 ## Where it takes effect
 
@@ -83,7 +85,7 @@ Levels of detail (有没有空 but not where), circles (家人, 同事), end dat
 
 ## Weakest point
 
-The coverage question on a broad sentence. 「周三去医院复查」 is a trip and also a health matter. Hence *everything in the note*, a strict threshold, no answer = no, the tag on the memory page, and 以后别说. What has been said once cannot be unsaid.
+Coverage under a broad sentence. 「周三去医院复查」 is a trip and also a health matter. Hence the three questions, no answer = no, the tag on the memory page, and 以后别说. What has been said once cannot be unsaid.
 
 ## What the first review changed
 
