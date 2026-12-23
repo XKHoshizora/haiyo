@@ -8510,7 +8510,8 @@ Each call of a round that called tools is answered in order, by its place in the
 - anything else runs through the port (`tool`), its signal aborted when the owner stops the reply, its time is up, or the
   tool has taken `AGENT_RUN_TIMEOUT_MS` (then `{"error": "这个请求无法执行。"}`); its output is cut to
   `TOOLS.resultMaxWeight` and to what the model's context has left for the rounds — a string at its weight, anything
-  else as its JSON text then sent as a string — ending `…（结果太长，后面的省略了）`.
+  else as its JSON text then sent as a string — ending `…（结果太长，后面的省略了）`. A result of up to 400 (`WHOLE_RESULT`) is given
+  whole however little room is left: it says what the call came to, and a model that is not told answers that it could not.
 
 Before every call after the first the port holds what it can cost (`extend`, Metering, Extension). The tool phase ends —
 the next call is the last, sent with the same tools and every round, the model told it may call none (`toolChoice`
@@ -8519,9 +8520,13 @@ the next call is the last, sent with the same tools and every round, the model t
 rounds that called tools, a call made a third time, the second garbled call, once the rounds fill what the context plan
 leaves (the plan's limit — the system text, the reservation above and what the conversation may take before a group's
 cap, `ToolRun.limit` — less the planned input, the tools' definitions and the longest line, at the plan's ratio, and the 400
-for what providers add around the definitions: at least the room kept for results), or when `extend` says so; and once, for the
+for what providers add around the definitions: at least the room kept for results; a round's own turn counts as its text, never as
+more than the output its vendor reported for it, since a thinking round's sealed reasoning is kilobytes of letters for a hundred
+tokens), or when `extend` says so; and once, for the
 sentence itself, when its tools ran, the round after them finished with no words, and nothing it said before them can be its answer
-(An acknowledgement, then the answer; the log line `tool_rounds` says `silent`, the run's record keeps no reason). The next
+(An acknowledgement, then the answer; the log line `tool_rounds` says `silent`, the run's record keeps no reason). Each of these
+lines says first that what ran, ran, and that its results are how things stand. The log line `tool_rounds` carries the room, what the
+rounds took of it, the planned input and the limit. The next
 hold includes the longest line because the hold itself can end tool use. The estimate for a call without reported
 usage counts only the line sent. A tool
 call in the last round is not run and no call follows: its text is the reply (with none, the run fails as an empty
@@ -9823,7 +9828,7 @@ the person whose message it answers, a proactive reply and what it is told the o
 the person it is to (an Agent's errand: its owner), an answer the person who asked, a report its owner; a memory pass its owner.
 One run, one zone. `current_time` names the zone as an offset (`UTC+09:00`), never a city.
 
-**Token estimates** (`src/metering/tokens.ts`; migration `042_token_ratios.sql`; `tests/tokens.test.ts`). Every estimate
+**Token estimates** (`src/metering/tokens.ts`; migrations `042_token_ratios.sql` and `176_ratio_line.sql`; `tests/tokens.test.ts`). Every estimate
 of what a text costs in tokens — what a reply's context holds, what a call is settled on when its upstream reports no
 usage, memory's sizes — is one measure, *weight*: `ceil(utf-8 bytes / 3)` (How memory is measured; what a call is held
 for is a bound, not an estimate: Admission). A
@@ -9838,7 +9843,11 @@ since its usage is whatever the owner's endpoint reports, and the interface's it
 counts as its interface wraps it; not the address), and never the owner's id, a key or an address; deleting the provider
 deletes its ratios in the same transaction); settlement, when the upstream reported the input tokens, moves that ratio
 (`token_ratios (key, ratio, samples, updated_at)`) by a tenth of the sample `reported / estimated`, from 1 for a first
-sample, each sample held to [0.8, 2] and so the ratio too. So one owner's crafted text can bring a shared site ratio no
+sample, each sample held to [0.8, 2] and so the ratio too. Beside it the row keeps how the reported count *grows* with the estimate
+(both means, the estimates' spread and the joint spread, moved by the same tenth): once 5 replies whose estimates lie apart
+(`LINE_SPREAD`, a fifth of their mean) have shown it, the ratio read is that growth, when it is the lower of the two. What a vendor
+or a relay adds to every request — one relay adds about 3 000 tokens — is so no part of what a weight costs; it is not planned for
+either, and the tenth of the room kept free holds it. So one owner's crafted text can bring a shared site ratio no
 lower than 0.8 — a fifth off what calls settled on an estimate are charged, measured from ratio 1 (from a model's honest
 1.25 it is 36 %) — and no higher than 2, where every owner's context on that model is planned at half its weight (a
 small context's Agents with long system texts then fail `context_too_small`) until honest samples pull it back, a tenth

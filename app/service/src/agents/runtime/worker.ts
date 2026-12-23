@@ -959,8 +959,8 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
    * - garbled — a tool not offered, an input null or one the tool's schema refuses (`fitsSchema`), or any call of a round
    *   cut at its limit (its input may be cut) — is not run: `UNUSABLE`; the reply's second marks the tools unusable;
    * - a repeat (`LoopGuard`) is answered `REPEATED`, a call over its tool's count `OVER_CAP`, neither run;
-   * - anything else runs through the port (`runTool`), its output cut (`cutResult`) to `resultMaxWeight` and to what the
-   *   model's context has left for the rounds (`room`: what the plan's limit, `ToolRun.limit`, leaves beside the planned
+   * - anything else runs through the port (`runTool`), its output cut (`cutResult`) to `resultMaxWeight` and, past `WHOLE_RESULT`, to
+   *   what the model's context has left for the rounds (`room`: what the plan's limit, `ToolRun.limit`, leaves beside the planned
    *   input, the tools' definitions and the last call's line, at the plan's ratio — the tools' text, definitions, steps and
    *   results alike, times `TOOL_TEXT_FACTOR` — and what providers add around the definitions — at least the room the
    *   plan kept for results).
@@ -1038,6 +1038,14 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     /** The calls of the steps the request that wrote the answer carried: set only when that round finished. */
     let trace: readonly ToolTrace[] = [];
     let stepsTokens = 0;
+    /**
+     * What a round's own turn takes of the room: its JSON as the tools' text is planned, but never more than its vendor counted it as
+     * output. A thinking round carries its reasoning back sealed: kilobytes of letters for a hundred tokens.
+     */
+    const ownTurnTokens = (finished: Finished): number => {
+      const planned = estimateTokens(JSON.stringify(finished.assistant), toolRatio);
+      return finished.usage === null ? planned : Math.min(planned, finished.usage.outputTokens);
+    };
     // The correction belongs to just the next request, and only once in the run. The result of a tool that
     // really ran (even a refusal) stands: a copied label must never order the same work a second time.
     let correction: { step: number; system: string; first: Round; text: string; reasoning: string } | null = null;
@@ -1373,7 +1381,8 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       const results: ToolResult[] = [];
       const roundTrace: ToolTrace[] = [];
       const roundPages: FileCredit[] = [];
-      let left = room - stepsTokens - estimateTokens(JSON.stringify({ assistant: finished.assistant, results: [] }), toolRatio);
+      const ownTurn = ownTurnTokens(finished) + estimateTokens(JSON.stringify({ assistant: null, results: [] }), toolRatio);
+      let left = room - stepsTokens - ownTurn;
       let cut: Interruption | null = null;
       for (const toolCall of finished.toolCalls) {
         cut = interrupted();
@@ -1436,7 +1445,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
               if (madeCard) cardOffered = true;
               const framing = estimateTokens(JSON.stringify({ id: toolCall.id, name: toolCall.name, output: "" }), toolRatio);
               try {
-                output = cutResult(ran.outcome.output, Math.min(limits.resultMaxWeight, weightWithin(Math.max(0, left - framing), toolRatio)));
+                output = cutResult(ran.outcome.output, limits.resultMaxWeight, weightWithin(Math.max(0, left - framing), toolRatio));
                 // A file page is credited for the characters the model is given of it: all of it sent whole, what came through a cut
                 // to fit, nothing when none did (`creditAfterCut`; T4 part 4, item A).
                 const given = ran.outcome.credit === undefined ? null : creditAfterCut(ran.outcome.credit, ran.outcome.output, output);
@@ -1491,7 +1500,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       pages.push(roundPages);
       // A tool round has completed: the reply has done something.
       progress = true;
-      stepsTokens += estimateTokens(JSON.stringify(step), toolRatio);
+      stepsTokens += ownTurn + estimateTokens(JSON.stringify(results), toolRatio);
       if (tally.garbled >= 2 && !unusable) {
         unusable = true;
         await toolsUnusable(run, "garbled");
@@ -1567,7 +1576,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     // (A picture can have been stored all the same, and is then in the reply; a file cut off never is.)
     if (unmade !== null && !(unmade === GENERATE_IMAGE && carrying === true)) meter.forgiveLast();
     quiet();
-    log.info({ metric: "tool_rounds", runId: run.id, ...tally, final: forced !== null, silent: forced === "silent" }, "agent run: its tool rounds");
+    log.info({ metric: "tool_rounds", runId: run.id, ...tally, final: forced !== null, silent: forced === "silent", room, taken: stepsTokens, planned: bounds.planned, limit: bounds.limit }, "agent run: its tool rounds");
     const settle = () => {
       const estimate = meter.estimated();
       return conclude(run, out, { ...ending.last, progress }, meter.usage(), estimate, estimate, ending.noAnswer, looked.fields(), trace, replayed ? {} : { replayed }, carrying, changed ? ahead : null);

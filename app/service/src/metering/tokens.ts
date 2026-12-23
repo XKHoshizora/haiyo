@@ -13,7 +13,9 @@ import type { Queryable, Tx } from "../db.ts";
  *
  * What one model really counts for a weight is its own (its tokenizer, how it wraps a turn): its ratio (`readRatio`),
  * learned from the input tokens upstreams report for replies (`learnRatio`, table `token_ratios`, by model and never by
- * owner, and for a provider's model by the interface it is called through: `ratioKey`). A context is planned at that ratio when it is above 1 (`planRatio`), and keeps `CONTEXT_HEADROOM` of
+ * owner, and for a provider's model by the interface it is called through: `ratioKey`). What a vendor or a relay adds to every
+ * request, whatever its length, is no part of it: a relay's own 3 000 tokens in front of short prompts read as a model that counts
+ * twice the weight, and every long conversation was planned at half (2026-12-24). A context is planned at that ratio when it is above 1 (`planRatio`), and keeps `CONTEXT_HEADROOM` of
  * its room free; a call settled with no usage reported is charged its estimate corrected by it (`correctedEstimate`).
  * What admission holds is not an estimate but a bound, and no ratio is in it (`holdTokens`).
  */
@@ -140,6 +142,12 @@ export const MAX_RATIO = 2;
 export const SAMPLE_WEIGHT = 0.1;
 /** An estimate smaller than this teaches nothing: what wraps a turn (a few tokens) would be too much of it. */
 export const MIN_LEARNED_ESTIMATE = 200;
+/**
+ * How far apart the estimates of a model's replies must lie, as a part of their mean, before how the reported count grows with
+ * them says what a weight costs. Closer together, it is mostly how their texts differ, and the plain ratio stands. (Replayed over
+ * 300 replies of four models, 2026-12-24: from here on what is read keeps within a tenth or two of its middle value.)
+ */
+export const LINE_SPREAD = 0.2;
 /** How long learning waits, each time, for the ratio's row when another settlement holds it; past that, the sample is skipped. */
 export const LEARN_LOCK_WAIT_MS = 100;
 
@@ -192,15 +200,21 @@ async function inSavepoint<T>(q: Tx, fn: () => Promise<T>): Promise<T> {
 
 /**
  * The ratio of `key` (`ratioKey`), in `q`'s transaction: 1 when it is unknown or has learned from fewer than `MIN_SAMPLES`
- * replies, else as learned, held to [`MIN_RATIO`, `MAX_RATIO`]. Never throws: a read that fails is 1 (in a savepoint, so the
+ * replies, else as learned, held to [`MIN_RATIO`, `MAX_RATIO`]. As learned: how much the reported count grows with the estimate,
+ * once `MIN_SAMPLES` replies far enough apart (`LINE_SPREAD`) show it — what every request carries besides falls out of that —, and
+ * never more than reported over estimated, which holds until then. Never throws: a read that fails is 1 (in a savepoint, so the
  * caller's transaction goes on). A plain read of one row: it waits on no lock.
  */
 export async function readRatio(q: Tx, key: string): Promise<number> {
   try {
-    const { rows } = await inSavepoint(q, () => q.query<{ ratio: number; samples: number }>("select ratio, samples from token_ratios where key = $1", [key]));
+    const { rows } = await inSavepoint(q, () =>
+      q.query<{ ratio: number; samples: number; line_samples: number; est_mean: number; est_var: number; est_cov: number }>(
+        "select ratio, samples, line_samples, est_mean, est_var, est_cov from token_ratios where key = $1", [key]));
     const row = rows[0];
     if (!row || !(row.samples >= MIN_SAMPLES) || !Number.isFinite(row.ratio)) return 1;
-    return clampRatio(row.ratio);
+    const apart = row.line_samples >= MIN_SAMPLES && row.est_var > 0 && row.est_var >= (LINE_SPREAD * row.est_mean) ** 2;
+    const grows = apart ? row.est_cov / row.est_var : NaN;
+    return clampRatio(Number.isFinite(grows) ? Math.min(row.ratio, grows) : row.ratio);
   } catch {
     return 1;
   }
@@ -209,7 +223,8 @@ export async function readRatio(q: Tx, key: string): Promise<number> {
 /**
  * Learns, in `q`'s transaction (settlement's), from one reply whose input was estimated at `estimatedInput` (at ratio 1,
  * text only) and reported as `reportedInput` tokens: the sample `reported / estimated`, held to [`MIN_RATIO`, `MAX_RATIO`],
- * moves the ratio of `key` by `SAMPLE_WEIGHT` (from 1 when it has none), and counts one more sample. Nothing is learned from
+ * moves the ratio of `key` by `SAMPLE_WEIGHT` (from 1 when it has none), and counts one more sample. The means of both counts, the
+ * estimates' spread and their joint spread move by the same weight (from this reply when there are none). Nothing is learned from
  * an estimate that is not a whole number of at least `MIN_LEARNED_ESTIMATE` or a reported count that is not a whole number
  * above 0. Never throws and never holds a settlement up: it is done in a savepoint, waits at most `LEARN_LOCK_WAIT_MS` per
  * wait for the row (another settlement of the same model may hold it until it commits), and when anything fails the sample is
@@ -224,13 +239,20 @@ export async function learnRatio(q: Tx, key: string, estimatedInput: number, rep
       const previous = await q.query<{ wait: string }>("select current_setting('lock_timeout') as wait");
       await q.query("select set_config('lock_timeout', $1, true)", [`${LEARN_LOCK_WAIT_MS}ms`]);
       await q.query(
-        `insert into token_ratios as r (key, ratio, samples, updated_at)
-         values ($1, least($4::float8, greatest($3::float8, (1 - $5::float8) + $5::float8 * $2::float8)), 1, now())
+        `insert into token_ratios as r (key, ratio, samples, line_samples, est_mean, rep_mean, updated_at)
+         values ($1, least($4::float8, greatest($3::float8, (1 - $5::float8) + $5::float8 * $2::float8)), 1, 1, $6::float8, $7::float8, now())
          on conflict (key) do update
            set ratio = least($4::float8, greatest($3::float8, r.ratio * (1 - $5::float8) + $5::float8 * $2::float8)),
                samples = r.samples + (r.samples < 2147483647)::int,
+               line_samples = r.line_samples + (r.line_samples < 2147483647)::int,
+               est_mean = case when r.line_samples = 0 then $6::float8 else r.est_mean + $5::float8 * ($6::float8 - r.est_mean) end,
+               rep_mean = case when r.line_samples = 0 then $7::float8 else r.rep_mean + $5::float8 * ($7::float8 - r.rep_mean) end,
+               est_var = case when r.line_samples = 0 then 0
+                         else (1 - $5::float8) * (r.est_var + $5::float8 * ($6::float8 - r.est_mean) * ($6::float8 - r.est_mean)) end,
+               est_cov = case when r.line_samples = 0 then 0
+                         else (1 - $5::float8) * (r.est_cov + $5::float8 * ($6::float8 - r.est_mean) * ($7::float8 - r.rep_mean)) end,
                updated_at = now()`,
-        [key, sample, MIN_RATIO, MAX_RATIO, SAMPLE_WEIGHT],
+        [key, sample, MIN_RATIO, MAX_RATIO, SAMPLE_WEIGHT, estimatedInput, reportedInput],
       );
       // `set_config(…, true)` lasts to the end of the transaction once the savepoint is released: the caller's wait back.
       await q.query("select set_config('lock_timeout', $1, true)", [previous.rows[0]!.wait]);

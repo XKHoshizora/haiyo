@@ -21,14 +21,12 @@ import { scriptedGateway, type ScriptedGateway } from "./helpers/models.ts";
 const REPEATED = "这个已经查过了，结果和上次一样。请用已经查到的内容回答。";
 const OVER_CAP = "这类查询这次回复里不能再用了。";
 const UNUSABLE = "这个请求无法执行。";
-// What already fit before the last call could say why.
-const ORIGINAL_LINE = "你已经不能再查了，请用上面查到的内容直接回答。";
 const REASONS = {
-  spend: "本次回复的点数不够再查，请用已有信息回答。",
-  rounds: "本次回复的查询轮数已达上限，请用已有信息回答。",
-  repeat: "你重复了同一请求，未再查询，请用已有信息回答。",
-  malformed: "有工具调用无法识别，未执行，请用已有信息回答。",
-  room: "上下文已放不下更多查询结果，请用已有信息回答。",
+  spend: "上面的工具已经运行过，各自的结果就是实际情况：办成的已经办成。本次回复的点数不够再用工具，现在照这些结果回答。",
+  rounds: "上面的工具已经运行过，各自的结果就是实际情况：办成的已经办成。本次回复用工具的轮数已达上限，现在照这些结果回答。",
+  repeat: "上面的工具已经运行过，各自的结果就是实际情况：办成的已经办成。你重复了同一请求，没有再运行，现在照这些结果回答。",
+  malformed: "上面的工具各自的结果就是实际情况：办成的已经办成。有工具调用无法识别，没有执行，现在照这些结果回答。",
+  room: "上面的工具已经运行过，各自的结果就是实际情况：办成的已经办成。这次回复不能再用工具了，现在照这些结果回答。",
 };
 const CUT_MARK = "…（结果太长，后面的省略了）";
 
@@ -303,27 +301,25 @@ describe("a reply that offers tools", () => {
     expect(fake.finished[0]!.fallback.inputChars).toBe(2 * fake.prepared.inputChars + estimateTokens(tools) + estimateTokens(tools + JSON.stringify(last.steps) + line));
   });
 
-  it("still fits the longest last line exactly where the old one fit and lets one more token keep the tools open", async () => {
-    // Measure a complete step with no result text to cut. At the old boundary the step fills the room
+  it("keeps room for the longest last line, to the token: a step that fills what is left ends the tools, and one more token keeps them open", async () => {
+    // Measure a complete step with no result text to cut. At the boundary the step fills the room
     // exactly. A reservation too small would let another round through, one too large would end both.
     const again = () => scriptedGateway().callTools([{ name: SEARCH.name, input: { query: "1" } }]).reply("1");
     const tool = async () => ({ output: "", activity: "search" as const });
     const probe = again();
     await runOn(fakePort({ tool }), probe);
     const ratio = 1.5;
-    const step = estimateTokens(JSON.stringify(stepsOf(probe.calls[1]!)[0]), ratio * TOOL_TEXT_FACTOR);
+    const { assistant, results } = stepsOf(probe.calls[1]!)[0]!;
+    const planned = (part: unknown) => estimateTokens(JSON.stringify(part), ratio * TOOL_TEXT_FACTOR);
+    const step = planned(assistant) + planned({ assistant: null, results: [] }) + planned(results);
     const framing = 120 + estimateTokens(JSON.stringify(TOOLS), ratio * TOOL_TEXT_FACTOR) + TOOL_PREAMBLE_TOKENS;
-    const limit = framing + step + estimateTokens(`\n\n${ORIGINAL_LINE}`, ratio);
-    expect(Math.max(...Object.values(REASONS).map((line) => Buffer.byteLength(line)))).toBe(Buffer.byteLength(ORIGINAL_LINE));
+    const limit = framing + step + Math.max(...Object.values(REASONS).map((line) => estimateTokens(`\n\n${line}`, ratio)));
     for (const extra of [0, 1]) {
       const gateway = again();
       await runOn(fakePort({ tool, toolRun: { limit: limit + extra, planRatio: ratio } }), gateway);
       const last = gateway.calls[1]!;
       expect(last.toolChoice).toBe(extra ? undefined : "none");
-      if (extra === 0) {
-        expect(last.system === `${SYSTEM}\n\n${REASONS.room}`).toBe(true);
-        expect(framing + estimateTokens(JSON.stringify(stepsOf(last)[0]), ratio * TOOL_TEXT_FACTOR) + estimateTokens(last.system.slice(SYSTEM.length), ratio)).toBe(limit);
-      }
+      if (extra === 0) expect(last.system === `${SYSTEM}\n\n${REASONS.room}`).toBe(true);
     }
   });
 
@@ -995,6 +991,43 @@ describe("a reply that offers tools", () => {
     expect(weight(first)).toBeLessThanOrEqual(room / TOOL_TEXT_FACTOR);
     expect(second).toBe(CUT_MARK);
     expect(fake.posted.map((p) => p.text)).toEqual(["够了。"]);
+  });
+
+  it("with no room left a short result still reaches the model whole, a long one beside it is cut to nothing, and the last call says that what ran, ran", async () => {
+    const set = { state: "set", id: "t1", at: "2026-12-25 09:00", what: "带车去做年检" };
+    const gateway = scriptedGateway().callTools([
+      { name: "search", input: { query: "a" } },
+      { name: "search", input: { query: "b" } },
+    ]);
+    gateway.reply("设好了，明早九点提醒你。");
+    const log = recordingLog();
+    const fake = fakePort({
+      toolRun: { limit: 130 },
+      tool: async (call) => ({ output: (call.input as { query: string }).query === "a" ? set : "很长的结果。".repeat(500), activity: "search" }),
+    });
+    await runOn(fake, gateway, { log });
+    expect(outputsOf(gateway.calls[1]!, 0)).toEqual([set, CUT_MARK]);
+    expect(gateway.calls[1]!.system).toBe(`${SYSTEM}\n\n${REASONS.room}`);
+    expect(gateway.calls[1]!.system).toContain("办成的已经办成");
+    // The reply's numbers are in the log, so what closed it can be read afterwards.
+    const tally = log.lines.map((l) => (l as { details: Record<string, unknown> }).details).find((d) => d.metric === "tool_rounds")!;
+    expect(tally).toMatchObject({ final: true, planned: 120, limit: 130 });
+    expect(tally.room as number).toBeLessThan(0);
+    expect(tally.taken as number).toBeGreaterThan(0);
+  });
+
+  it("a thinking round takes of the room what its vendor counted for it, not the letters its sealed reasoning comes back as", async () => {
+    const sealed = "gAAAAB".repeat(2_000);
+    const again = () => scriptedGateway().callTools([{ name: SEARCH.name, input: { query: "1" } }], { usage: U(900, 120), sealed }).reply("好。", { usage: U(1000, 10) });
+    const plain = estimateTokens(sealed, TOOL_TEXT_FACTOR);
+    expect(plain).toBeGreaterThan(5_000);
+    const gateway = again();
+    const log = recordingLog();
+    await runOn(fakePort({ toolRun: { limit: 5_000 } }), gateway, { log });
+    expect(JSON.stringify(stepsOf(gateway.calls[1]!)[0]!.assistant).length).toBeGreaterThan(sealed.length);
+    expect(isFinal(gateway.calls[1]!)).toBe(false);
+    const tally = log.lines.map((l) => (l as { details: Record<string, unknown> }).details).find((d) => d.metric === "tool_rounds")!;
+    expect(tally.taken as number).toBeLessThan(400);
   });
 
   it("the port's word: final makes the next call the last; stop (the run ended elsewhere — money never stops a reply) ends the reply with what it wrote, or with nothing when it wrote nothing", async () => {

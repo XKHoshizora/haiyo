@@ -41,6 +41,8 @@ export interface CallToolsOptions {
   usage?: ModelUsage | null;
   /** The `finish` says the round was cut at its output limit. */
   truncated?: boolean;
+  /** Reasoning the vendor sealed, which its assistant turn carries back (gateway.ts `assistantTurn`). */
+  sealed?: string;
 }
 
 type Step =
@@ -284,6 +286,7 @@ export function scriptedGateway(): ScriptedGateway {
       }
       signal.throwIfAborted();
       const finish = finished(step.options.usage ?? null, step.options.truncated ?? false, text, made);
+      if (step.options.sealed !== undefined) finish.assistant = { turn: finish.assistant, sealed: step.options.sealed };
       // Its own copies: the caller may change what it was handed, and what it passes back is checked against these.
       rounds.push({ assistant: throughJson(finish.assistant), calls: structuredClone(made) });
       awaiting = true;

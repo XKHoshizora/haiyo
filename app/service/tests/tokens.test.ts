@@ -245,6 +245,31 @@ describe("the learned ratio", () => {
     expect(await db.tx((t) => readRatio(t, "site:unknown"))).toBe(1);
   });
 
+  it("what a relay adds to every request is no part of what a weight costs: read from how the count grows, once the estimates lie apart; until then, and for a model with nothing added, the ratio as ever", async () => {
+    // A relay's own 3 100 tokens in front of every request, and a model that counts a weight as one token.
+    const short = [1000, 1010, 990, 1005, 995, 1000, 1010, 990];
+    for (const estimate of short) await db.tx((t) => learnRatio(t, "site:relayed", estimate, estimate + 3100));
+    const before = (await ratioRow("site:relayed"))!.ratio;
+    expect(before).toBeGreaterThan(1.5);
+    // All of one length: nothing says which part grows.
+    expect(await db.tx((t) => readRatio(t, "site:relayed"))).toBe(before);
+    for (const estimate of [400, 2400, 700, 3000, 1200, 2000]) await db.tx((t) => learnRatio(t, "site:relayed", estimate, estimate + 3100));
+    expect((await ratioRow("site:relayed"))!.ratio).toBeGreaterThan(1.7);
+    expect(await db.tx((t) => readRatio(t, "site:relayed"))).toBeCloseTo(1, 6);
+
+    // The same lengths, nothing added, and a model that counts a weight as 1.4 tokens: what is read is never more than the ratio.
+    for (const estimate of [...short, 400, 2400, 700, 3000, 1200, 2000]) await db.tx((t) => learnRatio(t, "site:dense", estimate, Math.round(estimate * 1.4)));
+    const dense = await db.tx((t) => readRatio(t, "site:dense"));
+    expect(dense).toBeLessThanOrEqual((await ratioRow("site:dense"))!.ratio);
+    expect(dense).toBeGreaterThan(1.25);
+
+    // A row from before the line was kept: its ratio, until replies seen since say more.
+    await db.query("insert into token_ratios (key, ratio, samples, updated_at) values ('site:old', 1.6, 90, now())");
+    expect(await db.tx((t) => readRatio(t, "site:old"))).toBe(1.6);
+    await db.tx((t) => learnRatio(t, "site:old", 1000, 1600));
+    expect(await db.tx((t) => readRatio(t, "site:old"))).toBeCloseTo(1.6, 6);
+  });
+
   it("stays within [0.8, 2] whatever is reported, and a stored ratio outside it is read clamped", async () => {
     for (let n = 0; n < 60; n++) {
       await db.tx((t) => learnRatio(t, "site:high", 300, 30_000));

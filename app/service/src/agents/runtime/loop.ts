@@ -18,6 +18,12 @@ export const OVER_CAP = "这类查询这次回复里不能再用了。";
 export const UNUSABLE = "这个请求无法执行。";
 /** What a hold counts, for one tool result, besides the result itself (port-impl.ts `roomGrowth`: its id, its name, its JSON). */
 export const RESULT_FRAMING_BYTES = 200;
+/**
+ * A result up to this weight is given whole however little room is left (never past `resultMaxWeight`): most tools answer with a few
+ * facts — set, stopped, not found, and why —, and an Agent that is not told what its own call came to tells the person the opposite.
+ * The plan keeps a tenth of the window free, which is many of these.
+ */
+export const WHOLE_RESULT = 400;
 /** What ends a result cut to its weight. */
 export const CUT_MARK = "…（结果太长，后面的省略了）";
 
@@ -25,13 +31,15 @@ export const CUT_MARK = "…（结果太长，后面的省略了）";
  * What ended tool use, for the model alone. A call that could not be read was never made, but reaching
  * a limit says nothing about which calls went through. In particular the hold can fall short of another
  * round while the owner still has points. No part of the request or its results belongs in these lines.
+ * Each says first that what ran, ran: told only that nothing more could be looked up, models answered that they could not do what
+ * they had just done (a reminder set and called impossible, GPT-6 Luna, 2026-12-24).
  */
 export const FINAL_LINES = {
-  spend: "本次回复的点数不够再查，请用已有信息回答。",
-  rounds: "本次回复的查询轮数已达上限，请用已有信息回答。",
-  repeat: "你重复了同一请求，未再查询，请用已有信息回答。",
-  malformed: "有工具调用无法识别，未执行，请用已有信息回答。",
-  room: "上下文已放不下更多查询结果，请用已有信息回答。",
+  spend: "上面的工具已经运行过，各自的结果就是实际情况：办成的已经办成。本次回复的点数不够再用工具，现在照这些结果回答。",
+  rounds: "上面的工具已经运行过，各自的结果就是实际情况：办成的已经办成。本次回复用工具的轮数已达上限，现在照这些结果回答。",
+  repeat: "上面的工具已经运行过，各自的结果就是实际情况：办成的已经办成。你重复了同一请求，没有再运行，现在照这些结果回答。",
+  malformed: "上面的工具各自的结果就是实际情况：办成的已经办成。有工具调用无法识别，没有执行，现在照这些结果回答。",
+  room: "上面的工具已经运行过，各自的结果就是实际情况：办成的已经办成。这次回复不能再用工具了，现在照这些结果回答。",
   // Nothing was reached here: its tools ran, and the round that should have told what came of it said nothing (worker.ts).
   silent: "工具已经运行完，请用自己的话把结果告诉对方。",
 } as const satisfies Record<NonNullable<RunDiagnostics["forced_final"]> | "silent", string>;
@@ -173,11 +181,14 @@ export function fitsSchema(input: unknown, schema: Readonly<Record<string, unkno
 /**
  * A tool's output as it goes back to the model, at most `maxWeight` (metering/tokens.ts `weight`): a string longer than
  * that is cut (`cutToWeight`) and ends with `CUT_MARK`; any other value is kept as it is when its JSON text fits, else that
- * text is cut so and sent as a string. With room for nothing but the mark, the mark alone.
+ * text is cut so and sent as a string. With room for nothing but the mark, the mark alone. `left`: what the reply's room still
+ * holds, when that is less; a result up to `WHOLE_RESULT` is whole all the same.
  */
-export function cutResult(output: unknown, maxWeight: number): unknown {
+export function cutResult(output: unknown, maxWeight: number, left = maxWeight): unknown {
   const text = typeof output === "string" ? output : (JSON.stringify(output) ?? "null");
-  if (weight(text) <= maxWeight) return output === undefined ? null : output;
+  const own = weight(text);
+  if (own <= Math.min(maxWeight, Math.max(left, WHOLE_RESULT))) return output === undefined ? null : output;
+  maxWeight = Math.min(maxWeight, left);
   return cutToWeight(text, Math.max(0, maxWeight - weight(CUT_MARK))) + CUT_MARK;
 }
 
