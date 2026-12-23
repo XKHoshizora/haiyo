@@ -1,7 +1,7 @@
 // The sentences of the memory chip: picked by a stable hash of the change id, never by chance; every sentence of a set
 // is reachable; the count and the Agent's name are put in; the kind of notice (rest, tidy, hearsay, dream) chooses the set.
 import { describe, expect, it } from "vitest";
-import { DREAM, HEARSAY, RECORD, TIDY, memorySentence, pickIndex } from "../src/data/memoryPhrases.js";
+import { DREAM, HEARSAY, RECORD, TIDY, memorySentence, notKeptLine, notKeptWay, pickIndex } from "../src/data/memoryPhrases.js";
 
 const ids = Array.from({ length: 200 }, (_, i) => `change-${i}-${(i * 7919).toString(16)}`);
 const notice = (fields) => ({ name: "小助手", changeId: "c1", phase: "rest", lines: ["记住了：不吃辣"], count: 1, full: false, ...fields });
@@ -75,6 +75,27 @@ describe("memorySentence", () => {
   it("full adds 快满了; a full notice without lines says the palace is nearly full", () => {
     expect(memorySentence(notice({ changeId: "c1", full: true, phase: "dream", count: 2, lines: ["改成了：x"] }))).toMatch(/ · 快满了$/);
     expect(memorySentence(notice({ lines: [], count: 0, full: true }))).toBe("小助手的记忆宫殿快满了");
+  });
+  it("what was asked for and not done is counted: by itself, beside what was, before 快满了; to be written down or to be forgotten", () => {
+    const rule = { kind: "owner", why: "rule", text: "x" };
+    const unsure = { kind: "owner", why: "unsure", text: "y" };
+    const said = (notKept, fields = {}) => memorySentence(notice({ lines: [], count: 0, notKept, ...fields }));
+    expect(said([rule])).toBe("小助手有 1 件事没记下");
+    expect(said([rule, { ...rule, why: "full" }], { full: true })).toBe("小助手有 2 件事没记下");
+    expect(said([unsure])).toBe("小助手有 1 条记忆没忘掉");
+    expect(said([rule, unsure])).toBe("小助手有 2 件事没做成");
+    expect(said([{ ...rule, why: "failed" }])).toBe("小助手有 1 件事没记下");
+    expect(said([{ ...rule, why: "failed", text: null }])).toBe("小助手有 1 件事没做成");
+    expect(said([rule, { ...rule, why: "untouched" }])).toBe("小助手有 2 件事没做成");
+    expect(said([rule], { lines: ["忘掉了：x"], count: 1, full: true })).toBe("小助手小憩时理了理记忆 · 有 1 件事没记下 · 快满了");
+  });
+  it("what could not be done this time says so, with the way to do it by hand; a note that holds a password is never written out", () => {
+    const read = (n) => `${notKeptLine(n, "「关于我」")} ${notKeptWay(n)}`;
+    expect(read({ why: "failed", text: "住在上海" })).toBe("没有记下：「住在上海」（这次没做成） 自己去加上");
+    expect(read({ why: "untouched", text: "住在北京" })).toBe("没有改动：「住在北京」（这次没做成） 自己去改");
+    expect(read({ why: "failed", text: null })).toBe("没有做成：刚才让记、让改或让忘的事（出了点问题，可以再说一遍） 自己去改");
+    expect(read({ why: "unsure", text: null })).toBe("没有忘掉：带密码、密钥或卡号的那条（没听准是不是要忘掉这条） 自己去删掉");
+    expect(read({ why: "untouched", text: null })).toBe("没有改动：带密码、密钥或卡号的那条（这次没做成） 自己去改");
   });
   it("an unknown name reads 它", () => {
     expect(memorySentence(notice({ name: "它", lines: ["忘掉了：x"] }))).toBe("它理了理记忆");

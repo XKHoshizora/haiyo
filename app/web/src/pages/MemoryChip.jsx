@@ -5,11 +5,12 @@
 import React, { useContext, useLayoutEffect, useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { ChevronDown, Lock } from "../icons.js";
-import { isMergedSource, memorySentence } from "../data/memoryPhrases.js";
+import { isMergedSource, memorySentence, notKeptLine, notKeptWay } from "../data/memoryPhrases.js";
 import { entity, publishBlock } from "../state/selectors.js";
 import { GrowContext } from "../ui/ImageViewer.jsx";
 import { Btn, Tag } from "../ui/primitives.jsx";
 import { useDecision } from "./AgentChatBits.jsx";
+import { MemoryLink } from "./ShownNotes.jsx";
 
 /**
  * The lines of a change, each with the vault tag when it went into (or came out of) the vault. Under a merge's line (`合并了 n 条：…`)
@@ -28,6 +29,30 @@ function MemoryLines({ system }) {
   );
 }
 
+/** What I asked for and was not done, each with the way to do it by hand. */
+function NotKept({ notKept, name, agentId }) {
+  return (
+    <ul className="memory-lines memory-not-kept">
+      {notKept.map((n, i) => {
+        const way = notKeptWay(n);
+        return (
+          <li key={i}>
+            {notKeptLine(n, n.kind === "self" ? `${name}自己的记忆` : "「关于我」")}
+            {way && (
+              <>
+                {" "}
+                <MemoryLink kind={n.kind} agentId={agentId}>
+                  {way}
+                </MemoryLink>
+              </>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 // A pending change's lines are in the future tense (the service writes them so): `要记住：…`, `要改成：…`, `要忘掉：…`, `要锁进保险箱：…`,
 // a dream's `要合并成：…`, `要拆成：…`. A card whose lines all say `要记住：` asks 要记住这些吗？; any other asks 要这样整理记忆吗？.
 const FUTURE = /^要(?:记住|改成|忘掉|锁进保险箱|合并成|拆成)：/;
@@ -37,8 +62,8 @@ const asksToRemember = (lines) => lines.length > 0 && lines.every((l) => l.start
 /** Whether a memory notice shows anything: not once its owner put it away (不用 — discarded). (Its row and its time line go by this.) */
 export const memoryNoticeDraws = (system) => system?.status !== "discarded";
 /**
- * One notice of a change to my Agent's memory, by its state: applied → the chip (closed; opened: the lines, 撤销 or 已撤销,
- * and — when the room is nearly full — a link to the palace's settings); pending → the card asking first; discarded → nothing;
+ * One notice of a change to my Agent's memory, by its state: applied → the chip (closed; opened: the lines, 撤销 or 已撤销, what I asked
+ * for and was not done, and — when the room is nearly full — a link to the palace's settings); pending → the card asking first; discarded → nothing;
  * expired (the record of the change is gone, 30 days after it was over) → the chip and its lines with nothing to decide, and for a card that
  * asked first, only 已过期.
  * A refusal (the change went stale meanwhile) stays on it as a sentence.
@@ -119,7 +144,9 @@ export function MemoryNotice({ msg, conv }) {
   }
 
   // The Agent's name as the conversation shows it; one that cannot be named is 「Agent」 (never 「它」: design §8).
-  const sentence = memorySentence({ ...system, name: entity(state, system.actorId)?.name || "Agent" });
+  const name = entity(state, system.actorId)?.name || "Agent";
+  const sentence = memorySentence({ ...system, name });
+  const notKept = system.notKept ?? [];
   return (
     <li className="msg-memory" data-msg={msg.id}>
       <button type="button" ref={chip} className="memory-chip" aria-expanded={open} onClick={() => setOpen(!open)}>
@@ -128,20 +155,25 @@ export function MemoryNotice({ msg, conv }) {
       </button>
       {open && (
         <div className="memory-detail">
-          <MemoryLines system={system} />
-          <div className="memory-foot">
-            {system.status === "undone" ? (
-              <span className="muted">已撤销</span>
-            ) : (
-              !stale &&
-              system.status !== "expired" && (
-                <Btn small variant="text" disabled={!decidable || busy !== null} onClick={undo}>
-                  {busy === "undo" ? "处理中…" : "撤销"}
-                </Btn>
-              )
-            )}
-          </div>
-          {system.full && (
+          {system.lines.length > 0 && (
+            <>
+              <MemoryLines system={system} />
+              <div className="memory-foot">
+                {system.status === "undone" ? (
+                  <span className="muted">已撤销</span>
+                ) : (
+                  !stale &&
+                  system.status !== "expired" && (
+                    <Btn small variant="text" disabled={!decidable || busy !== null} onClick={undo}>
+                      {busy === "undo" ? "处理中…" : "撤销"}
+                    </Btn>
+                  )
+                )}
+              </div>
+            </>
+          )}
+          {notKept.length > 0 && <NotKept notKept={notKept} name={name} agentId={conv.agentId} />}
+          {system.full && !notKept.some((n) => n.why === "full") && (
             <p className="memory-hint">
               <Btn small variant="text" onClick={openPalace}>
                 记忆宫殿快满了，去整理一下。

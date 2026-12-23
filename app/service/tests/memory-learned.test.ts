@@ -44,7 +44,7 @@ async function sayAndReview(w: Owned, text: string, answer: string): Promise<voi
   expect(await app.agentWorker.runOnce()).toBe(true);
   await memory().idle();
 }
-type Item = { kind: string; noteId: string; text: string; how: string; changeId: string | null; at: string; vault: boolean };
+type Item = { kind: string; noteId: string; text: string; updatedAt: string; how: string; changeId: string | null; at: string; vault: boolean };
 const learned = async (w: Owned) => (await api(app, w.owner, "GET", `/api/agents/${w.agent.id}/learned`)).json as { items: Item[]; week: number; keepDays: number };
 
 describe("最近学到的", () => {
@@ -67,7 +67,10 @@ describe("最近学到的", () => {
     const before = await learned(w);
     expect(before.week).toBe(2);
     const cat = before.items.find((i) => i.text === "养了一只猫")!;
-    expect((await api(app, w.owner, "DELETE", `/api/memory/notes/${cat.noteId}`)).status).toBe(200);
+    // Forgotten from this list too, a note is held to the version that is shown.
+    const forget = async (updatedAt: string) => (await api(app, w.owner, "DELETE", `/api/memory/notes/${cat.noteId}`, { updatedAt })).status;
+    expect(await forget(new Date(Date.parse(cat.updatedAt) - 1).toISOString())).toBe(409);
+    expect(await forget(cat.updatedAt)).toBe(200);
     const after = await learned(w);
     expect(after.items.map((i) => i.text)).toEqual(["住在杭州"]);
     expect(after.week).toBe(1);

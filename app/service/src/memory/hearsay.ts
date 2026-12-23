@@ -12,10 +12,9 @@ import { applyHearsay, type NewHearsay } from "./apply.ts";
 import { allowanceRefuses, reviewCall, type MemoryCallReport } from "./call.ts";
 import { cleanText, modelNote } from "./clean.ts";
 import { parseAnswer, sameKey } from "./ops.ts";
-import { announce, errInfo, inLockedAgent, inSocial, kindsFor, reviewableAgent, runReview, standingSources, type PipelineDeps, type ReviewContext } from "./pipeline.ts";
+import { announce, errInfo, inLockedAgent, inSocial, kindsFor, reviewableAgent, runReview, standingSources, untilNextSiteDay, type PipelineDeps, type ReviewContext } from "./pipeline.ts";
 import { HEARD_FROM, shown, UNSPOKEN } from "./review.ts";
 import { languageRule, type MemoryLanguage } from "./language.ts";
-import { nextSiteMidnight } from "../accounts/store.ts";
 import { askAll } from "./sort.ts";
 import { count, countDroppedFlags } from "./stats.ts";
 import { getMemoryLanguage, listHearsay, roomOf } from "./store.ts";
@@ -25,8 +24,8 @@ import { getMemoryLanguage, listHearsay, roomOf } from "./store.ts";
  * After the group has been quiet (reviewer.ts decides when) one wake-up deals with a pair of Agent and group, own
  * remarks first, then hearsay:
  *
- * - `own` flags: the normal review of that group by the Agent (`runReview`: whatever `kindsFor` allows it there, additions
- *   only). Whichever trigger comes first — this wake-up or the Agent's reply's quiet timer — does the whole job. The flags
+ * - `own` flags: the normal review of that group by the Agent (`runReview`: it adds whatever `kindsFor` allows it there, and changes or
+ *   forgets a note only when the owner asks for it in the group). Whichever trigger comes first — this wake-up or the Agent's reply's quiet timer — does the whole job. The flags
  *   go when `reviewed_seq` moves past them (pipeline.ts).
  * - `hearsay` flags: one paid call (`memoryCall`) over the flagged messages in one window of the group. Its answer is
  *   entries, one short sentence in the third person about the owner: who said it, where and when come from the flagged
@@ -324,10 +323,7 @@ export async function runFlags(deps: PipelineDeps, job: FlagsJob, ctx: FlagsCont
 type Agent = NonNullable<Awaited<ReturnType<typeof reviewableAgent>>>;
 
 /** The memory allowance refused (or would refuse) the pair's call: the flags are kept, no try, and the pair is woken when the next site day has begun, after the group's quiet time. */
-function untilTheAllowance(deps: PipelineDeps, ctx: FlagsContext): void {
-  const now = deps.now();
-  ctx.again(nextSiteMidnight(new Date(now), deps.config.siteTimezone).getTime() - now + deps.config.memory.groupQuietMs);
-}
+const untilTheAllowance = (deps: PipelineDeps, ctx: FlagsContext): void => ctx.again(untilNextSiteDay(deps));
 
 /**
  * Counts a try for the flags `seqs` of `kind`: a flag tried twice is deleted, and if any flag of the pair is left that was tried
@@ -360,7 +356,9 @@ async function ownRemarks(deps: PipelineDeps, agent: Agent, conversationId: stri
   if (flags.length === 0) return;
   // The owner's reviewing Agent in this group is chosen when the flags are written: it may have changed since.
   if (!(await kindsFor(db, agent, conversationId, true)).has("owner")) return dropAll(flags);
-  const outcome = await runReview(deps, { kind: "review", agentId: agent.id, conversationId }, ctx);
+  // Every flag of these has been tried once: nobody tries them after this.
+  const untried = await db.query("select 1 from memory_flags where agent_id = $1 and conversation_id = $2 and kind = 'own' and seq = any($3::bigint[]) and tries = 0 limit 1", [agent.id, conversationId, flags]);
+  const outcome = await runReview(deps, { kind: "review", agentId: agent.id, conversationId, last: untried.rows.length === 0 }, ctx);
   if (ctx.closing.aborted) return;
   // The memory allowance refused the call: no try is lost; woken again when the next site day has begun (and the group has had its quiet).
   if (outcome === "refused") return untilTheAllowance(deps, ctx);

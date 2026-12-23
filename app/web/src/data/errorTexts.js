@@ -409,6 +409,7 @@ const MEMORY_NOTE = {
   note_refused: "这条内容不能记：看起来像指令、链接或密钥。",
   agent_deleted: AGENT_DELETED,
   not_found: "这条已经不存在了，已刷新。",
+  note_changed: "这条刚刚在别处变过，所以这次没有改动。上面是现在的内容，还要这样做就再点一次。",
 };
 
 /**
