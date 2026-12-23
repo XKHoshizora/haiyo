@@ -222,7 +222,8 @@ async function groupSpeaks(t: Tx, config: SpeakConfig, run: { conversationId: st
 }
 
 /** Every text writes judge_at in its own transaction. The callback is a shortcut: on a restart the next pass picks up both
- * a lost callback and a judgement whose lease ran out. The database clock alone decides this, even on a simulated turn tick. */
+ * a lost callback and a judgement whose lease ran out. The database clock alone decides this, even on a simulated turn tick. The newest
+ * text stands for all that nobody has decided yet (`decideGroup`). */
 export async function judgementsDue(q: Queryable, limit: number): Promise<Array<{ conversationId: string; seq: number }>> {
   const { rows } = await q.query<{ conversationId: string; seq: number }>(
     `select g.conversation_id as "conversationId", latest.seq::float8 as seq
@@ -329,20 +330,42 @@ export function placesAfter(
   return { waiting, causes, dropped: owed.filter((agent) => !waiting.includes(agent)).length };
 }
 
+/** What a line comes to once it is judged, or once nobody could: whom it gives a place, and what else it does to the list. */
+interface Verdict {
+  picks: Picked[];
+  /** A person asks for quiet. */
+  quiet: boolean;
+  observed?: { candidates: number; would_speak: number; closing: boolean };
+  /** Whom it was asked about, with their labels, and the answers: for the places waiting behind an Agent's line (`placesToCheck`). */
+  options: ReadonlyArray<{ id: string; label: string }>;
+  answers: ReadonlyMap<string, Answer> | null;
+  room: Array<{ name: string; owner: string; persona: string }>;
+}
+const NOTHING_SAID: Verdict = { picks: [], quiet: false, options: [], answers: null, room: [] };
+
+/** The lines this process is asking the judge about, by conversation and line. The next line's decision needs what the ones before it came
+ * to and takes the same answer: asked again, three quick lines in a room of six would fill the judge's places in flight for everybody. A
+ * restart, or another process, finds nothing here and asks. */
+const asking = new Map<string, Promise<Verdict | null>>();
+
 /**
  * Two short transactions, each taking the conversation then the group. Never hold either over a model call. The post has
  * already taken its speaker off the list; a person's line has taken nobody off it. Leave them there, with no turn due, until this
  * line is decided. A crash leaves both the debts and a time at which another worker can take over. Keep the exact database
  * time as text: a JavaScript Date would drop the microseconds that distinguish two leases. Allow one timeout for the
- * concurrent calls about this line, then, after an Agent's line, one per possible head. Only candidates judged on this line can lose a
+ * concurrent calls about these lines, then, after an Agent's line, one per possible head. Only candidates judged on this line can lose a
  * place, so even a long list cannot keep another worker waiting past the candidate limit after a crash.
+ *
+ * What people's lines do to the list (ask, take back, end) is applied in the order they were said, never in the order the judgements come
+ * back: the newest line is decided together with every line of a person's before it that nobody has decided yet. Each has the judge's own time
+ * limit and no more, so the wait is bounded. A line whose judgement comes before the next one's is applied at once, and the newest decides
+ * when somebody speaks. An Agent's line that a person's has overtaken is not decided at all: that line ends what other Agents asked for.
+ * `PROACTIVE.transcriptMessages`: how far back a decision looks, also here.
  *
  * A line that has lost its words meanwhile (recalled, or removed by an operator) says nothing to answer: no judgement is spent on it and it
  * makes no place, but it is settled like any other line, so whoever still owes an earlier one goes on.
  *
- * Only a newer TEXT supersedes the question. A changed audience invalidates a draft but does not unask the question. A person's line is worth
- * its answer even then, for as long as the newer one is undecided: whom it called or spoke to goes on the list the newer line is decided
- * over, and a stop empties that list. Without this a question or a stop would be lost to whoever writes within the second it takes to judge.
+ * Only a newer TEXT supersedes the question. A changed audience invalidates a draft but does not unask the question.
  * Re-read the surviving debts, stays and stops at the end, including a stop already followed by a resume. A new stay cannot
  * owe an answer to a line before the Agent joined, even if the old stay had the same principal id.
  */
@@ -353,75 +376,107 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
   const timeout = config.judge ? config.judge.timeoutMs * Math.max(1, config.judge.channels.length) : 0;
   const snapshot = await db.tx(async (t) => {
     if (!(await lockConversation(t, id))) return null;
-    const found = await t.query<Omit<Line, "seq"> & {
-      lease: string; owner: string; removed: boolean; waiting: string[]; causes: Record<string, GroupCause>;
-    }>(
+    const group = (await t.query<{ lease: string; judged: number; waiting: string[]; causes: Record<string, GroupCause> }>(
       `update agent_groups g set judge_at = clock_timestamp() + make_interval(secs =>
            ($3::double precision * (1 + case when p.kind = 'human' then 0 else least(cardinality(g.waiting), $5) end) + $4::double precision) / 1000)
          from messages m join principals p on p.id = m.sender_id
         where g.conversation_id = $1 and m.conversation_id = $1 and m.seq = $2 and m.kind = 'text'
           and not g.fused and g.judge_at <= now() and g.judged_seq < $2 and not exists (
             select 1 from messages n where n.conversation_id = $1 and n.seq > $2 and n.kind = 'text')
-        returning g.judge_at::text as lease, coalesce(p.owner_id, p.id) as owner, m.removed_at is not null as removed, g.waiting, g.causes, ${LINE_COLUMNS}`,
+        returning g.judge_at::text as lease, g.judged_seq::float8 as judged, g.waiting, g.causes`,
       [id, seq, timeout, config.friends.pollMs, GROUP_ASKED],
+    )).rows[0];
+    if (!group) return null;
+    const { rows } = await t.query<Line & { owner: string; removed: boolean }>(
+      `select m.seq::float8 as seq, coalesce(p.owner_id, p.id) as owner, m.removed_at is not null as removed, ${LINE_COLUMNS}
+         from (select seq from messages where conversation_id = $1 and kind = 'text' and seq > $2 and seq <= $3 order by seq desc limit $4) recent
+         join messages m on m.conversation_id = $1 and m.seq = recent.seq join principals p on p.id = m.sender_id
+        where m.seq = $3 or p.kind = 'human' order by m.seq`,
+      [id, group.judged, seq, config.proactive.transcriptMessages],
     );
-    if (!found.rows[0]) return null;
-    const message = { seq, ...found.rows[0] };
     const everybody = await groupRoster(t, id);
-    const roster = everybody.filter((m) => m.joined < seq);
-    return {
-      message, roster, called: calledIn(everybody, message), people: await groupPeople(t, id), ranked: answerers(roster, message, await shutTo(t, id, message)),
-    };
+    const lines: Array<(typeof rows)[number] & { roster: Member[]; called: string[]; ranked: ReturnType<typeof answerers> }> = [];
+    for (const line of rows) {
+      lines.push({ ...line, roster: everybody.filter((m) => m.joined < line.seq), called: calledIn(everybody, line), ranked: answerers(everybody, line, await shutTo(t, id, line)) });
+    }
+    return { ...group, lines, people: await groupPeople(t, id) };
   });
   if (!snapshot) return null;
-  const { message, roster, ranked } = snapshot;
-  const spent = new Map<string, boolean>();
-  const options: typeof ranked = [];
-  const now = new Date();
-  // An Agent needs company to speak: another Agent, or a person with a seat here. Somebody only watching is neither.
-  if (!message.removed && (roster.length >= 2 || snapshot.people.some((m) => !m.watching))) {
-    for (const member of ranked) {
-      // The same question can be an owner's own for one candidate and use the friend share for
-      // another. An Agent asking on its owner's behalf still spends the share, even among siblings.
-      if (!spent.has(member.ownerId)) {
-        spent.set(member.ownerId, !isOwners(message, member) && await friendSpent(db, config, member.ownerId, now));
-      }
-      if (!spent.get(member.ownerId)) options.push(member);
-      else if (member.named) await tellFriendSpent(deps, { conversationId: id, agentId: member.id, ownerId: member.ownerId });
-      if (options.length === GROUP_ASKED) break;
-    }
-  }
-  // No candidates, no transcript, no room in the bucket and a failed or partial call all reach the SAME final write.
-  // Without an answer nobody who owes a person one loses their place, after a person's line or an Agent's.
-  const lines = options.length ? await continueLines(db, id, seq, config.proactive) : null;
-  // Give the post its ordinary reservation first. The keys are disjoint. Keep the ones we got
-  // even if another candidate's call failed altogether.
-  const rules = rulesFor(config.friends, { picked: pickedIn(message), called: snapshot.called }, options);
-  const requests = groupQuestions(options, message.human, rules);
-  const labels = new Map(ranked.map((m) => [m.id, m.label]));
-  const room = roster.map((m) => ({ ...m, name: labels.get(m.id) ?? m.name }));
+  const { lines, lease } = snapshot;
   const watchers = snapshot.people.filter((m) => m.watching).map((m) => m.name);
-  const replies = lines && await reserveGroupJudgement(deps, message.owner, id, message.lease, requests.length) === null
-    ? await Promise.all(requests.map(({ x, questions }) => askFriendJudge(deps, groupState(room, watchers, lines, x), questions)))
-    : null;
-  const answers = replies ? new Map(replies.flatMap((reply) => reply ? [...reply] : [])) : null;
-  // An Agent that does not take part by itself answers what is put to it, and volunteers nothing.
-  const { picks, observed } = decideLine(options, answers, message.human, rules, snapshot.called);
-  // A person asked for quiet. Nobody brings anything up here until a person writes again, however long that takes.
-  const quiet = message.human && toldToStop(answers, config.friends) === true;
 
-  const checks = placesToCheck({ seq, person: message.human, picks, options, answers }, message);
+  // One reservation under this lease, extended for each line in turn: a restart pays only the increase. A refusal leaves out the calls it
+  // was for and undoes none before them. The post has its ordinary reservation first, and the keys are disjoint.
+  let reserved = 0;
+  let last: Promise<unknown> = Promise.resolve();
+  const reserve = (owner: string, calls: number) => {
+    const mine = last.then(async () => {
+      const refusal = await reserveGroupJudgement(deps, owner, id, lease, reserved + calls);
+      if (refusal === null) reserved += calls;
+      return refusal;
+    });
+    last = mine;
+    return mine;
+  };
+
+  /** Null: it was never asked, because by then the list was no longer this call's to decide. Whoever has it now asks. */
+  const hear = async (line: (typeof lines)[number]): Promise<Verdict | null> => {
+    const spent = new Map<string, boolean>();
+    const options: typeof line.ranked = [];
+    const now = new Date();
+    // An Agent needs company to speak: another Agent, or a person with a seat here. Somebody only watching is neither.
+    if (line.roster.length >= 2 || snapshot.people.some((m) => !m.watching)) {
+      for (const member of line.ranked) {
+        // The same question can be an owner's own for one candidate and use the friend share for
+        // another. An Agent asking on its owner's behalf still spends the share, even among siblings.
+        if (!spent.has(member.ownerId)) {
+          spent.set(member.ownerId, !isOwners(line, member) && await friendSpent(db, config, member.ownerId, now));
+        }
+        if (!spent.get(member.ownerId)) options.push(member);
+        else if (member.named) await tellFriendSpent(deps, { conversationId: id, agentId: member.id, ownerId: member.ownerId });
+        if (options.length === GROUP_ASKED) break;
+      }
+    }
+    // No candidates, no transcript, no room in the bucket and a failed or partial call all reach the SAME final write.
+    // Without an answer nobody who owes a person one loses their place, after a person's line or an Agent's.
+    const shown = options.length ? await continueLines(db, id, line.seq, config.proactive) : null;
+    const rules = rulesFor(config.friends, { picked: pickedIn(line), called: line.called }, options);
+    const requests = groupQuestions(options, line.human, rules);
+    const labels = new Map(line.ranked.map((m) => [m.id, m.label]));
+    const room = line.roster.map((m) => ({ ...m, name: labels.get(m.id) ?? m.name }));
+    const refusal = shown && await reserve(line.owner, requests.length);
+    if (refusal === "unread") return null;
+    // Keep the answers we got even if another candidate's call failed altogether.
+    const replies = shown && refusal === null
+      ? await Promise.all(requests.map(({ x, questions }) => askFriendJudge(deps, groupState(room, watchers, shown, x), questions)))
+      : null;
+    const answers = replies ? new Map(replies.flatMap((reply) => reply ? [...reply] : [])) : null;
+    // An Agent that does not take part by itself answers what is put to it, and volunteers nothing.
+    return { ...decideLine(options, answers, line.human, rules, line.called), quiet: line.human && toldToStop(answers, config.friends) === true, options, answers, room };
+  };
+  const heard = await Promise.all(lines.map(async (line) => {
+    if (line.removed) return NOTHING_SAID;
+    const key = `${id}:${line.seq}`;
+    const shared = line.seq < seq ? await asking.get(key) : undefined;
+    if (shared) return shared;
+    const mine = hear(line).finally(() => { if (asking.get(key) === mine) asking.delete(key); });
+    asking.set(key, mine);
+    return mine;
+  }));
+  const verdicts = heard.filter((v) => v !== null);
+  if (verdicts.length < lines.length) return null;
+
+  const newest = lines.at(-1)!, { picks, options, answers, room, observed, quiet } = verdicts.at(-1)!;
+  const checks = placesToCheck({ seq, person: newest.human, picks, options, answers }, snapshot);
   const redundant = new Set<string>();
   if (checks.length) {
     const byLine = await waitingLines(db, id, seq, new Set(checks.map((m) => m.origin)), config.proactive);
     // Only a definite no brings the next Agent to the front without an intervening reply.
-    // Extend the same reservation one call at a time so a restart pays only the increase and
-    // a refusal keeps this place and everyone behind it without undoing an earlier no.
+    // Extend the same reservation one call at a time so a refusal keeps this place and everyone behind it
+    // without undoing an earlier no.
     for (const { agent, x, origin } of checks) {
       const question = byLine.get(origin);
-      if (!question) break;
-      const total = requests.length + redundant.size + 1;
-      if (await reserveGroupJudgement(deps, message.owner, id, message.lease, total) !== null) break;
+      if (!question || await reserve(newest.owner, 1) !== null) break;
       const answer = await askFriendJudge(deps, groupState(room, watchers, question, x), [waitingQuestion(x)]);
       if (!nothingToAdd(answer, config.friends)) break;
       redundant.add(agent);
@@ -429,36 +484,42 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
   }
   const decision = await db.tx(async (t) => {
     if (!(await lockConversation(t, id))) return null;
-    const current = await t.query<{ waiting: string[]; causes: Record<string, GroupCause>; overtaken: boolean }>(
-      `select g.waiting, g.causes, newer.text as overtaken
+    const current = (await t.query<{ waiting: string[]; causes: Record<string, GroupCause>; judged: number; overtaken: boolean }>(
+      `select g.waiting, g.causes, g.judged_seq::float8 as judged, newer.text as overtaken
          from agent_groups g, (select exists (select 1 from messages where conversation_id = $1 and kind = 'text' and seq > $3) as text) newer
         where g.conversation_id = $1 and not g.fused and case when newer.text then $4 and g.judged_seq < $3 else g.judge_at = $2 end for update of g`,
-      [id, message.lease, seq, message.human],
-    );
-    if (!current.rows[0]) return null;
-    // The newer line has its own lease, and decides when somebody speaks.
-    const { overtaken } = current.rows[0];
-    const { waiting, causes, dropped } = placesAfter({ seq, person: message.human, quiet, picks, wrote: message.wrote }, current.rows[0], redundant);
+      [id, lease, seq, newest.human],
+    )).rows[0];
+    if (!current) return null;
+    // Who can owe an answer, to a line after they came in and after their last stop here.
+    const present = (await t.query<{ id: string; since: number }>(
+      `select m.principal_id as id, greatest(m.joined_seq, (
+                select max(s.seq) from messages s where s.conversation_id = $1 and s.seq > $2 and s.kind = 'system'
+                   and s.body ->> 'event' = 'friend_paused' and s.body ->> 'agentId' = m.principal_id::text))::float8 as since
+         from memberships m
+        where m.conversation_id = $1 and m.left_seq is null and not m.group_stopped
+          and exists (select 1 from memberships b where b.conversation_id = $1 and b.left_seq is null
+                      and b.role = 'speaker' and b.principal_id <> m.principal_id)`, [id, lines[0]!.seq],
+    )).rows;
+    const since = new Map(present.map((m) => [m.id, m.since]));
+    let { waiting, causes } = current, dropped = 0;
+    for (const [i, line] of lines.entries()) {
+      // Another call can have applied the earlier ones by now.
+      if (line.seq <= current.judged) continue;
+      const after = placesAfter({ seq: line.seq, person: line.human, quiet: verdicts[i]!.quiet, picks: verdicts[i]!.picks, wrote: line.wrote }, { waiting, causes }, line === newest ? redundant : new Set());
+      waiting = after.waiting.filter((agent) => (since.get(agent) ?? Infinity) < line.seq);
+      causes = Object.fromEntries(Object.entries({ ...causes, ...after.causes }).filter(([agent]) => waiting.includes(agent)));
+      dropped += after.dropped;
+    }
     const written = await t.query<{ turn_at: Date | null }>(
-      `with eligible as (
-         select array(
-           select m.principal_id from memberships m
-            where m.conversation_id = $1 and m.left_seq is null and m.joined_seq < $2 and not m.group_stopped
-              and exists (select 1 from memberships b where b.conversation_id = $1 and b.left_seq is null
-                          and b.role = 'speaker' and b.principal_id <> m.principal_id)
-              and m.principal_id = any($3::uuid[]) and not exists (
-                select 1 from messages s where s.conversation_id = $1 and s.seq > $2 and s.kind = 'system'
-                  and s.body ->> 'event' = 'friend_paused' and s.body ->> 'agentId' = m.principal_id::text)
-            order by array_position($3::uuid[], m.principal_id)
-         ) as ids)
-       update agent_groups set waiting = eligible.ids,
-              causes = coalesce((select jsonb_object_agg(key, value) from jsonb_each(causes || $5::jsonb)
-                                  where key::uuid = any(eligible.ids)), '{}'::jsonb),
-              redraft = false, judged_seq = case when $7 then judged_seq else $2 end, judge_at = case when $7 then judge_at end,
-              judge_reserved = case when $7 then judge_reserved else 0 end,
-              turn_at = case when not $7 and cardinality(eligible.ids) > 0 then now() + make_interval(secs => $4::double precision / 1000) end,
-              start_due_at = case when $6 and not $7 then null else start_due_at end
-         from eligible where conversation_id = $1 returning turn_at`, [id, seq, waiting, config.friends.turnDelayMs, JSON.stringify(causes), quiet, overtaken],
+      `update agent_groups set waiting = $2::uuid[], causes = $3::jsonb, redraft = false, judged_seq = $4,
+              judge_at = case when $5 then judge_at end, judge_reserved = case when $5 then judge_reserved else 0 end,
+              turn_at = case when not $5 and cardinality($2::uuid[]) > 0 then now() + make_interval(secs => $6::double precision / 1000) end,
+              start_due_at = case when $7 and not $5 then null else start_due_at end
+        where conversation_id = $1 returning turn_at`,
+      // The newer line has its own lease, and decides when somebody speaks. Told to be quiet last, nobody brings anything up here until a
+      // person writes again, however long that takes.
+      [id, waiting, JSON.stringify(causes), seq, current.overtaken, config.friends.turnDelayMs, quiet],
     );
     return { due: written.rows[0]?.turn_at ?? null, dropped };
   });

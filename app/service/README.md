@@ -6556,9 +6556,12 @@ check keeps that place and those behind it. Places already given up stay off the
 
 Each text writes `judge_at` in its own transaction. The callback and the
 worker's poll compete for that one judgement. An expired lease lets a worker take over after a restart, reusing the reservation
-made for the message. Only a result still holding that lease for the latest text advances `judged_seq`. A person's line that another
-text has overtaken still has its say while that text is undecided: whom it called or spoke to goes on the list and a request for quiet
-empties it, and nothing else moves. No database lock spans a model call. A notice, a stop and a change of audience cannot send another speaker past a judgement in flight.
+made for the message. What people's lines do to the list is applied in the order they were said, never in the order the judgements come back
+(`decideGroup`): the newest text is decided together with every line of a person's before it that nobody has decided yet, each held to the
+judge's own time limit, so the wait is bounded by it. So a request for quiet takes away what was asked before it and nothing asked after it. In
+one process the newer line's decision shares the answers still on their way for the ones before it; after a restart they are asked for again,
+oldest first. A line whose judgement comes before the next one's is applied at once, and the newest text alone decides when somebody speaks. An
+Agent's line that a person's has overtaken is not decided at all. No database lock spans a model call. A notice, a stop and a change of audience cannot send another speaker past a judgement in flight.
 A text recalled or removed before its judgement is settled without one: it gives nobody a place and takes none away. No judge and no
 Agent is shown it afterwards, and whoever still waits to answer it gives way (`removed_at`).
 

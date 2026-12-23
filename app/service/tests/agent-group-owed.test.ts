@@ -334,12 +334,18 @@ it("a new line waits no longer for its judgement because many still owe an answe
 });
 
 /** Every line's judgement waits for its own `answer(text)`: the judge is asked about a line as it is said, and answers when the test says so. */
-async function judgedWhen(id: string, body: (send: (who: Actor, text: string, calls?: Member[]) => Promise<void>, answer: (text: string) => Promise<void>) => Promise<void>) {
-  const gates = new Map<string, () => void>();
+async function judgedWhen(id: string, body: (send: (who: Actor, text: string, calls?: Member[]) => Promise<number>, answer: (text: string) => Promise<void>) => Promise<void>) {
+  const gates = new Map<string, { opened: Promise<void>; open: () => void }>();
+  const gate = (text: string) => {
+    if (!gates.has(text)) {
+      let open!: () => void;
+      gates.set(text, { opened: new Promise<void>((resolve) => { open = resolve; }), open });
+    }
+    return gates.get(text)!;
+  };
   const ask = judge.ask;
   const held = vi.spyOn(judge, "ask").mockImplementation(async (state, questions, ...rest) => {
-    const { latest } = JSON.parse(state) as { latest: { text: string } };
-    if (!gates.has(latest.text)) await new Promise<void>((resolve) => { gates.set(latest.text, resolve); });
+    await gate(lineOf(state)).opened;
     return ask(state, questions, ...rest);
   });
   try {
@@ -349,16 +355,26 @@ async function judgedWhen(id: string, body: (send: (who: Actor, text: string, ca
       const sent = await api(app, who, "POST", `/api/conversations/${id}/messages`, { text: words, clientTxn: `owed${++n}`, ...(calls.length ? { mentions } : {}) });
       expect(sent.status).toBe(201);
       await vi.waitFor(() => expect(gates.has(words)).toBe(true));
+      return Number(sent.json.message.seq);
     }, async (text) => {
-      gates.get(text)!();
+      gate(text).open();
       await new Promise((resolve) => setTimeout(resolve, 100));
     });
   } finally {
-    for (const open of gates.values()) open();
+    for (const { open } of gates.values()) open();
     held.mockRestore();
     await app.friends.idle();
   }
 }
+const lineOf = (state: string) => (JSON.parse(state) as { latest: { text: string } }).latest.text;
+/** Each line, by its words, has its own answer from the judge: whom it is said to, and whether it asks for quiet. */
+const each = (lines: Record<string, { to?: Member[]; hush?: true; closing?: true }>) =>
+  judge.answer((state, questions) => {
+    const { x, latest } = JSON.parse(state) as { x: string; latest: { text: string } };
+    const line = lines[latest.text] ?? {};
+    return Object.fromEntries(questions.map(({ key }) => [key, key.startsWith("addressed_") ? Number(line.to?.some((m) => m.name === x) ?? false)
+      : key === "hush" ? Number(line.hush ?? false) : key === "closing" ? Number(line.closing ?? false) : 0]));
+  });
 
 it("a question whose judgement is still out when the next line comes is on the list once that line is judged, and so is what a stop did", async () => {
   const { a, b, x, y, id } = await room();
@@ -386,16 +402,82 @@ it("a question whose judgement is still out when the next line comes is on the l
   await rests(id);
 });
 
-it("a judgement that comes back after the next line is decided changes nothing any more", async () => {
-  const { a, b, x, y, id } = await room();
-  heard({ to: [y] });
+const orders = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
+it.each(orders)("a stop takes away what was asked before it and nothing asked after it, whichever judgement comes back first (%i, %i, %i)", async (...order) => {
+  const { a, b, x, y, z, id } = await room();
+  const lines = ["推荐个周五吃饭的地方", "都先别说了", "你来说说周六"];
+  each({ [lines[0]!]: { to: [x, z] }, [lines[1]!]: { hush: true }, [lines[2]!]: { to: [y, z] } });
+  const asked = judge.calls.length;
+  let last = 0;
   await judgedWhen(id, async (send, answer) => {
-    await send(a, "推荐个周五吃饭的地方");
-    await send(b, "你来说说");
-    await answer("你来说说");
-    heard({ to: [x, y] });
-    await answer("推荐个周五吃饭的地方");
+    await send(a, lines[0]!);
+    await send(b, lines[1]!);
+    last = await send(a, lines[2]!);
+    for (const i of order) await answer(lines[i]!);
   });
-  expect(await waiting(id)).toEqual([y.id]);
-  expect((await list(id)).causes[y.id]!.older).toBeUndefined();
+  expect(await list(id)).toMatchObject({ waiting: [y.id, z.id], judge_at: null });
+  for (const m of [y, z]) expect((await list(id)).causes[m.id]).toEqual({ seq: last, writer: "person", why: "addressed", asked: [last] });
+  // A line is put to the judge once, one request for each Agent, however many lines come while it is out.
+  expect(judge.calls.slice(asked).map((c) => lineOf(c.state)).sort()).toEqual(lines.flatMap((text) => [text, text, text]).sort());
+});
+
+it.each([true, false])("a line said while the one before it is still being judged takes nobody's place away (the first judged first: %s)", async (inOrder) => {
+  const { a, b, x, y, id } = await room();
+  const lines = ["推荐个周五吃饭的地方", "你来说说"];
+  each({ [lines[0]!]: { to: [x, y] }, [lines[1]!]: { to: [y] } });
+  let first = 0, second = 0;
+  await judgedWhen(id, async (send, answer) => {
+    first = await send(a, lines[0]!);
+    second = await send(b, lines[1]!);
+    for (const text of inOrder ? lines : [...lines].reverse()) {
+      // Nobody speaks before both are judged.
+      expect(await app.friends.tick()).toBe(0);
+      await answer(text);
+    }
+  });
+  const { waiting: order, causes } = await list(id);
+  expect(order).toEqual([y.id, x.id]);
+  expect(causes[x.id]).toMatchObject({ seq: first, why: "addressed", asked: [first] });
+  expect(causes[y.id]).toMatchObject({ seq: second, why: "addressed", asked: [first, second], older: { seq: first } });
+});
+
+it("after a restart every line nobody had decided is, in the order they were said, and one taken back meanwhile asks nothing", async () => {
+  const { a, b, x, y, z, id } = await room();
+  heard();
+  const lines = ["都听我说", "都先别说了", "推荐个周五吃饭的地方", "发错了", "哈哈我也饿了"];
+  const said: number[] = [];
+  for (const [i, text] of lines.entries()) said.push(await say(i % 2 ? b : a, id, text));
+  await db.query("update messages set body = '{\"removed\":true,\"recalled\":true}', removed_at = now() where conversation_id = $1 and seq = $2", [id, said[3]]);
+  // The process died before it had written what any of them came to.
+  await db.query("update agent_groups set judged_seq = $2::bigint - 1, judge_at = now(), waiting = '{}', causes = '{}', turn_at = null where conversation_id = $1", [id, said[0]]);
+  each({ [lines[0]!]: { to: [z] }, [lines[1]!]: { hush: true }, [lines[2]!]: { to: [x, y] }, [lines[3]!]: { to: [z] }, [lines[4]!]: { closing: true } });
+  await app.friends.tick();
+  await app.friends.idle();
+  const { waiting: order, causes } = await list(id);
+  expect(order).toEqual([x.id, y.id]);
+  expect(causes[x.id]).toMatchObject({ seq: said[2], why: "addressed" });
+  expect((await db.query("select judged_seq::int as judged, judge_at from agent_groups where conversation_id = $1", [id])).rows).toEqual([{ judged: said[4], judge_at: null }]);
+});
+
+it("an Agent picked by an @ is on the list though its judgement never comes, and the next line waits no longer for it than the judge is given", async () => {
+  const { a, b, x, y, id } = await room();
+  const lines = [`@${x.name} 推荐个周五吃饭的地方`, "你来说说"];
+  const answers = each({ [lines[1]!]: { to: [y] } }).ask;
+  const held = vi.spyOn(judge, "ask").mockImplementation((state, questions, signal, ...rest) => lineOf(state) === lines[0]
+    ? new Promise((_, reject) => { signal!.addEventListener("abort", () => reject(new Error("too late"))); }) : answers(state, questions, signal, ...rest));
+  const { judge: settings } = app.deps.config;
+  const { timeoutMs } = settings!;
+  settings!.timeoutMs = 500;
+  try {
+    const first = await api(app, a, "POST", `/api/conversations/${id}/messages`, { text: lines[0], clientTxn: `owed${++n}`, mentions: [{ id: x.id, start: 0, length: x.name.length + 1 }] });
+    expect(first.status).toBe(201);
+    await vi.waitFor(() => expect(held).toHaveBeenCalled());
+    expect((await api(app, b, "POST", `/api/conversations/${id}/messages`, { text: lines[1], clientTxn: `owed${++n}` })).status).toBe(201);
+    await app.friends.idle();
+  } finally {
+    settings!.timeoutMs = timeoutMs;
+    held.mockRestore();
+  }
+  expect(await waiting(id)).toEqual([y.id, x.id]);
+  expect((await list(id)).causes[x.id]).toMatchObject({ why: "called", writer: "person" });
 });
