@@ -8673,7 +8673,8 @@ labels' (they then move past it).
 `tests/given-run.test.ts`). One condition, worked out once for a run and kept in its memory: it has read a file's content (whoever
 sent the file), a web page, a quote or a passage by somebody else, an errand's report or the other side's lines, or another
 member's lines. Its owner's own messages, the Agent's notes and its own earlier replies are not such text. What a tool brings back
-counts from then on. Two rules read it, and nothing else decides either:
+counts from then on; an acknowledgement that becomes the reply is held to all that its run has read by then. Two rules read it, and
+nothing else decides either:
 - **Links.** In such a run an address of the reply stays a link only when that exact address stood in what the run was given: that
   file, that page's text, the chat. Any other is shown as text, whole, so that a person sees what it carries and can still copy it
   (Wire shapes, `plainLinks` and `givenLinks`). Pictures by address are links in a client, so the same holds for them; an errand's
