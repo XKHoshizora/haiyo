@@ -325,8 +325,11 @@ describe("Agent groups", () => {
     expect(row()).toBeUndefined();
   });
 
-  it.each(["group", "agent_social"])("someone with no Agent in %s leaves without a question", async (kind) => {
+  it.each(["group", "agent_social"])("someone with no Agent in %s is asked once, with one way to leave", async (kind) => {
     const { leaveGroup, row } = await leaving(kind, false);
+    expect(leaveGroup).not.toHaveBeenCalled();
+    expect(within(screen.getByRole("dialog")).queryByRole("button", { name: /Agent/ })).toBeNull();
+    await click(within(screen.getByRole("dialog")).getByRole("button", { name: "确认退出" }));
     expect(leaveGroup).toHaveBeenCalledWith(CHAT, false);
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(row()).toBeUndefined();

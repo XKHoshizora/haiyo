@@ -640,11 +640,14 @@ describe("Agents in a group (batch 2C)", () => {
     expect(dialogButton("只有我退出，Agent 留下")).toBeTruthy();
   });
 
-  it("only someone else's Agent is here so I leave without a question", async () => {
+  it("only someone else's Agent is here: asked once, with one way to leave", async () => {
     const leaveGroup = vi.fn(async () => ({ ok: true }));
     await openApp({ sync: withAgents([MEMBER(ME_ID, true), MEMBER(ANN), MEMBER(OAG)]), social: social(), handlers, api: { leaveGroup } });
     await openProfile("周末小组", "群设置");
     await click(button("退出群聊"));
+    expect(leaveGroup).not.toHaveBeenCalled();
+    expect(within(dialog()).getAllByRole("button").map((b) => b.textContent).filter(Boolean)).toEqual(["取消", "确认退出"]);
+    await click(dialogButton("确认退出"));
     expect(leaveGroup).toHaveBeenCalledWith(G1, false);
     expect(screen.queryByRole("dialog")).toBeNull();
   });
@@ -743,6 +746,24 @@ describe("leaving", () => {
   const leaveFlow = async () => {
     await click(screen.getByRole("tab", { name: "群设置" }));
   };
+  const leaveNow = async () => {
+    await click(button("退出群聊"));
+    await click(dialogButton("确认退出"));
+  };
+
+  it("退出群聊 asks first, since the history is gone for good; 取消 leaves everything as it was", async () => {
+    const leaveGroup = vi.fn(async () => ({ ok: true }));
+    await openApp({ sync: othersGroup, social: social(), api: { leaveGroup } });
+    await openProfile();
+    await leaveFlow();
+    await click(button("退出群聊"));
+    expect(screen.getByRole("dialog", { name: "退出群聊「周末小组」" })).toBeTruthy();
+    expect(dialog().textContent).toContain("退出后你不会再收到这个群的消息，也看不到群里的历史消息。");
+    await click(dialogButton("取消"));
+    expect(dialog()).toBeNull();
+    expect(leaveGroup).not.toHaveBeenCalled();
+    expect(button("退出群聊")).toBeTruthy();
+  });
 
   it("a member leaves, lands on the empty chat pane, and is told 已退出群聊 (never 你已不在该会话中)", async () => {
     const answer = deferred();
@@ -751,7 +772,7 @@ describe("leaving", () => {
     await openProfile();
     await leaveFlow();
     const toasts = watchToasts();
-    await click(button("退出群聊"));
+    await leaveNow();
     expect(leaveGroup).toHaveBeenCalledWith(G1, false);
     // already away from it while the answer is on its way; the service's own push for me arrives first: no removal notice
     expect(mainText()).toBe("选择一个会话开始聊天");
@@ -773,7 +794,7 @@ describe("leaving", () => {
     const { transport } = await openApp({ sync: othersGroup, social: social(), api: { leaveGroup } });
     await openProfile();
     await leaveFlow();
-    await click(button("退出群聊"));
+    await leaveNow();
     await push(transport, { type: "gone", id: G1 });
     await act(async () => answer.resolve({ ok: true }));
     await flush();
@@ -799,8 +820,9 @@ describe("leaving", () => {
     await openApp({ sync: baseSync, social: social() });
     await openProfile();
     await leaveFlow();
-    expect(mainText()).toContain("你是这个群的创建者。");
-    expect(mainText()).toContain("最早加入的成员小安会成为新的创建者");
+    await click(button("退出群聊"));
+    expect(dialog().textContent).toContain("你是这个群的创建者。");
+    expect(dialog().textContent).toContain("最早加入的成员小安会成为新的创建者");
   });
 
   it("the creator of a group where I am the only one left is told it closes", async () => {
@@ -808,7 +830,8 @@ describe("leaving", () => {
     await openApp({ sync, social: social() });
     await openProfile();
     await leaveFlow();
-    expect(mainText()).toContain("你是群里的最后一位成员，退出后这个群会关闭。");
+    await click(button("退出群聊"));
+    expect(dialog().textContent).toContain("你是群里的最后一位成员，退出后这个群会关闭。");
   });
 
   it("when the earliest member is not known by name here, it says so generally instead of naming someone", async () => {
@@ -817,8 +840,9 @@ describe("leaving", () => {
     await openApp({ sync, social: social() });
     await openProfile();
     await leaveFlow();
-    expect(mainText()).toContain("退出后，最早加入的成员会成为新的创建者。");
-    expect(mainText()).not.toContain("小安会成为");
+    await click(button("退出群聊"));
+    expect(dialog().textContent).toContain("退出后，最早加入的成员会成为新的创建者。");
+    expect(dialog().textContent).not.toContain("小安会成为");
   });
 
   it("the creator leaves: same navigation and toast", async () => {
@@ -826,7 +850,7 @@ describe("leaving", () => {
     const { transport } = await openApp({ sync: baseSync, social: social(), api: { leaveGroup: vi.fn(() => answer.promise) } });
     await openProfile();
     await leaveFlow();
-    await click(button("退出群聊"));
+    await leaveNow();
     await push(transport, { type: "gone", id: G1 });
     await flush();
     expect(toastText()).toBeNull();
@@ -840,7 +864,7 @@ describe("leaving", () => {
     await openApp({ sync: baseSync, social: social(), api: { leaveGroup: vi.fn(async () => Promise.reject(apiError(429, "rate_limited"))) } });
     await openProfile();
     await leaveFlow();
-    await click(button("退出群聊"));
+    await leaveNow();
     expect(toastText()).toBe("操作太频繁了，请稍等一分钟再试。");
     expect(rowNames()).toContain("周末小组");
     expect(inMain().getByRole("heading", { name: "周末小组" })).toBeTruthy();

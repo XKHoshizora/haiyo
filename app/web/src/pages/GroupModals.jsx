@@ -286,9 +286,8 @@ export function successorOf(state, conv) {
   return state.people[id] ? id : undefined;
 }
 
-/** Someone leaving alone has no second step. Tell the creator what will happen beside the
- * button in that case, and beside the choice that ends the stay when there are Agents here. */
-export function LeaveNotice({ conv, together = false }) {
+/** What becomes of the group when its creator leaves it: said where leaving is asked. */
+function LeaveNotice({ conv, together = false }) {
   const { state } = useStore();
   if (conv.admin !== ME) return null;
   const successor = successorOf(state, conv);
@@ -303,15 +302,24 @@ export function LeaveNotice({ conv, together = false }) {
   );
 }
 
-export function LeaveModal({ conv, onLeave, onClose, busy }) {
+/**
+ * 退出群聊 is asked once: the group's history is gone for me for good. `withAgents`: an Agent of mine is in the group, so the one
+ * question is also whether it stays.
+ */
+export function LeaveModal({ conv, withAgents, onLeave, onClose, busy }) {
   const { state } = useStore();
+  const title = `退出群聊「${convTitle(state, conv)}」`;
+  const cancel = <Btn data-autofocus disabled={busy} onClick={onClose}>取消</Btn>;
+  if (!withAgents) {
+    return (
+      <Modal title={title} onClose={onClose} locked={busy} footer={<>{cancel}<Btn variant="danger" disabled={busy} onClick={() => onLeave(false)}>确认退出</Btn></>}>
+        <p>退出后你不会再收到这个群的消息，也看不到群里的历史消息。</p>
+        <LeaveNotice conv={conv} />
+      </Modal>
+    );
+  }
   return (
-    <Modal
-      title={`退出群聊「${convTitle(state, conv)}」`}
-      onClose={onClose}
-      locked={busy}
-      footer={<Btn data-autofocus disabled={busy} onClick={onClose}>取消</Btn>}
-    >
+    <Modal title={title} onClose={onClose} locked={busy} footer={cancel}>
       <p>一起退出后，你将看不到群里的消息。Agent 留下，你还能旁观和发言，也可以尝试重新加入。</p>
       <LeaveNotice conv={conv} together />
       <div className="stack-actions">

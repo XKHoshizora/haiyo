@@ -302,6 +302,8 @@ test("a member leaves a group", async ({ people }) => {
   await bo.page.getByRole("button", { name: /^退出/ }).first().scrollIntoViewIfNeeded();
   await look(bo.page, "471-before-leaving");
   await bo.page.getByRole("button", { name: /^退出/ }).first().click();
+  await look(bo.page, "471b-leaving-is-asked-once");
+  await bo.page.getByRole("dialog").getByRole("button", { name: "确认退出" }).click();
   await bo.page.waitForTimeout(700);
   await look(bo.page, "472-left");
   await ann.page.goto("/");

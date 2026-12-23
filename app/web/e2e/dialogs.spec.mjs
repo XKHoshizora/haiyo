@@ -159,9 +159,10 @@ test("a dialog's own action never leaves the focus on <body>; Forward onto a clo
   await expect(profile.getByRole("listitem").filter({ hasText: cy.displayName })).toHaveCount(0);
   expect(await onBody(), "移除: the focus is not on <body>").toBe(false);
 
-  // 退出群聊 takes a member without an Agent straight to the list, with focus on it.
+  // 退出群聊, asked once, takes a member to the list, with focus on it.
   await profile.getByRole("tab", { name: "群设置" }).click();
   await profile.getByRole("button", { name: "退出群聊", exact: true }).click();
+  await page.getByRole("dialog", { name: `退出群聊「${title}」` }).getByRole("button", { name: "确认退出" }).click();
   await expect(listRow(page, title)).toHaveCount(0);
   expect(await onBody(), "退出群聊: the focus is not on <body>").toBe(false);
   expect(await page.evaluate(() => Boolean(document.activeElement.closest(".list-col")))).toBe(true);
@@ -195,6 +196,7 @@ test("a tab that starts on group info: 退出群聊 makes that first entry the l
   expect(await page.evaluate(() => [history.length, history.state?.index])).toEqual([1, 0]);
   await profile.getByRole("tab", { name: "群设置" }).click();
   await profile.getByRole("button", { name: "退出群聊", exact: true }).click();
+  await page.getByRole("dialog", { name: `退出群聊「${title}」` }).getByRole("button", { name: "确认退出" }).click();
   const list = page.getByRole("heading", { name: "消息", level: 1 });
   await expect(list).toBeVisible();
   await expect.poll(() => new URL(page.url()).pathname).toBe("/");
