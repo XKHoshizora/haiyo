@@ -173,6 +173,22 @@ export function takeReturn() {
   return takeStored();
 }
 
+// ───────── the address a verification link was for
+/**
+ * `/verify?verified=1#<e-mail>`: a link that verified in a browser nobody was signed in to. Takes the address out of the bar and returns it,
+ * for the sign-in's box (a reload finds the box empty, no more); "" when there is none.
+ */
+export function takeVerifiedEmail() {
+  const { pathname, search, hash } = globalThis.location;
+  if (cleanPath(pathname) !== "/verify" || !hash) return "";
+  globalThis.history.replaceState(globalThis.history.state, "", pathname + search);
+  try {
+    return decodeURIComponent(hash.slice(1));
+  } catch {
+    return "";
+  }
+}
+
 // ───────── the reset token
 let captured = null;
 

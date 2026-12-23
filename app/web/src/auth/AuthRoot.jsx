@@ -5,7 +5,7 @@ import { createDataLayer } from "../data/store.jsx";
 import { ChunkBoundary } from "../ui/ChunkBoundary.jsx";
 import { AcceptTerms, Forgot, Loading, LoadFailed, Register, ResetPassword, SignIn, Verify } from "./screens.jsx";
 import { forgetDrafts } from "../data/drafts.js";
-import { captureResetToken, decide, navigate, parseRoute, rememberReturn, takeReturn, useLocation } from "./router.js";
+import { captureResetToken, decide, navigate, parseRoute, rememberReturn, takeReturn, takeVerifiedEmail, useLocation } from "./router.js";
 import { pushSessionEnded, registerPush, unregisterPush } from "../shell/push.js";
 import { startsInBackground, useOpenWhileSignedOut, useShellSession } from "../shell/useShell.js";
 
@@ -27,6 +27,7 @@ export const useSession = () => useContext(SessionContext);
  */
 export function AuthRoot({ api = routes, createLayer = createDataLayer, children }) {
   useState(captureResetToken); // first: the reset token leaves the address bar before any request is made
+  const [verifiedEmail] = useState(takeVerifiedEmail); // (and so does the address a verification link was for)
   const location = useLocation();
   const route = useMemo(() => parseRoute(location), [location]);
   const [box, setBox] = useState(() => ({ layer: createLayer(), id: 0 }));
@@ -82,6 +83,20 @@ export function AuthRoot({ api = routes, createLayer = createDataLayer, children
     },
     [createLayer],
   );
+  // What the sign-in has to say in the app it opens: kept until the app takes it, once (AppShell.jsx; the terms may be asked in between).
+  const news = useRef(null);
+  const signedInWith = useCallback(
+    (me, said = null) => {
+      news.current = said;
+      confirm(me);
+    },
+    [confirm],
+  );
+  const takeNews = useCallback(() => {
+    const said = news.current;
+    news.current = null;
+    return said;
+  }, []);
   const accepted = useCallback(() => setSession((s) => (s.status === "terms" ? { ...s, status: "in", expired: false } : s)), []);
 
   const loadMe = useCallback(() => {
@@ -191,7 +206,7 @@ export function AuthRoot({ api = routes, createLayer = createDataLayer, children
     });
     return result;
   }, [box, end]);
-  const sessionApi = useMemo(() => ({ signOut, deleteAccount }), [signOut, deleteAccount]);
+  const sessionApi = useMemo(() => ({ signOut, deleteAccount, takeNews }), [signOut, deleteAccount, takeNews]);
 
   // A public page opens whatever the session is doing, also when the service cannot be reached.
   const decision = session.status === "failed" && route.name !== "legal" ? { view: "failed" } : decide(route, session.status);
@@ -259,11 +274,12 @@ export function AuthRoot({ api = routes, createLayer = createDataLayer, children
       return <AcceptTerms key={`${accountId.current ?? ""}:${box.id}`} api={api} onAccepted={accepted} onSignOut={signOut} />;
     case "signin":
       if (session.deletion?.pending) return <Loading />;
-      return <SignIn api={api} expired={session.expired} deletion={session.deletion} onSignedIn={confirm} />;
+      return <SignIn api={api} expired={session.expired} deletion={session.deletion} onSignedIn={signedInWith} />;
     case "register":
       return <Register api={api} signedIn={signedIn} />;
     case "verify":
-      return <Verify api={api} error={route.error} verified={route.verified} signedIn={signedIn} />;
+      if (route.verified) return <SignIn key="verified" api={api} verified email={verifiedEmail} onSignedIn={signedInWith} />;
+      return <Verify api={api} error={route.error} signedIn={signedIn} />;
     case "forgot":
       return <Forgot key={session.email ?? ""} api={api} signedIn={signedIn} email={session.email} />;
     case "reset":

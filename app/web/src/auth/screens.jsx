@@ -5,7 +5,7 @@ import { BrandMark, Btn, Field, Notice, TextLink, focusInvalid } from "../ui/pri
 import { fieldOf, messageFor, needsRegistration, verifyMessage } from "./errors.js";
 import { clearResetToken, navigate, takeResetToken, takeReturn, useInvitation } from "./router.js";
 import * as rules from "./validation.js";
-import { undoDeletionText } from "./deletion.js";
+import { DELETION_WITHDRAWN, undoDeletionText } from "./deletion.js";
 import { AuthPage } from "../ui/AuthPage.jsx";
 import { LegalLink, LegalLinks } from "../legal/LegalLinks.jsx";
 import { LEGAL_CHANGES, LEGAL_VERSIONS } from "../legal/versions.js";
@@ -222,17 +222,18 @@ function FormBody({ form, submitLabel, children }) {
   );
 }
 
-export function SignIn({ api, onSignedIn, expired, deletion }) {
+/** `verified`: the page a verification link ends at in a browser that did not register, with the address it was for (`email`) in the box. */
+export function SignIn({ api, onSignedIn, expired, deletion, verified = false, email: known = "" }) {
   const mailDelivered = useMailDelivered(api);
   const form = useAuthForm({
     noMail: mailDelivered === false,
-    initial: { email: "", password: "" },
+    initial: { email: known, password: "" },
     rules: { email: rules.email, password: rules.currentPassword },
     submit: async ({ email, password }) => {
       // callbackURL: where the verification mail resent after a correct password lands.
-      await api.signIn({ email: email.trim(), password, callbackURL: "/verify" });
+      const answer = await api.signIn({ email: email.trim(), password, callbackURL: "/verify" });
       const me = await api.getMe();
-      onSignedIn(me);
+      onSignedIn(me, answer?.deletionWithdrawn === true ? DELETION_WITHDRAWN : null);
       navigate(takeReturn() ?? "/", { replace: true }); // (a page of the app that was asked for signed out comes first)
     },
   });
@@ -250,6 +251,8 @@ export function SignIn({ api, onSignedIn, expired, deletion }) {
         <Notice tone="pause">无法确认删除申请是否成功，请查看邮件。如果已申请删除，14 天内登录会取消删除。</Notice>
       ) : deletion ? (
         <Notice>已申请删除账号，所有设备都已退出登录。{undoDeletionText(deletion.finalAt)}</Notice>
+      ) : verified ? (
+        <Notice tone="ok">邮箱已验证，现在可以登录了。</Notice>
       ) : expired && <Notice tone="pause">登录已失效，请重新登录。</Notice>}
       <FormBody form={form} submitLabel="登录">
         <Field label="邮箱" error={form.errors.email}>
@@ -342,12 +345,12 @@ export function Register({ api, signedIn }) {
   );
 }
 
-/** Keep only the service's outcome across a refresh, never the link's token. */
-export function Verify({ api, error, verified, signedIn }) {
+/** A link that verified nothing (one that did ends at the sign-in, or in the app). Keep only the service's outcome across a refresh, never the link's token. */
+export function Verify({ api, error, signedIn }) {
   const mailDelivered = useMailDelivered(api);
   useEffect(() => {
-    navigate(error ? `/verify?error=${error}` : verified ? "/verify?verified=1" : "/verify", { replace: true });
-  }, [error, verified]);
+    navigate(error ? `/verify?error=${error}` : "/verify", { replace: true });
+  }, [error]);
   const next = signedIn ? <Link to="/">进入应用</Link> : <Link to="/signin" primary>去登录</Link>;
   // (An account whose link ran out is soon taken away: then only registering again helps. Which of the two it is, signing in tells.)
   const orAgain = error === "TOKEN_EXPIRED" && !signedIn && mailDelivered !== false;
@@ -359,8 +362,8 @@ export function Verify({ api, error, verified, signedIn }) {
     );
   }
   return (
-    <AuthCard title={verified ? "邮箱已验证" : "邮箱验证"} footer={next}>
-      {verified ? <Notice tone="ok">邮箱已验证，现在可以登录了。</Notice> : <Notice>请登录查看验证结果。</Notice>}
+    <AuthCard title="邮箱验证" footer={next}>
+      <Notice>请登录查看验证结果。</Notice>
     </AuthCard>
   );
 }

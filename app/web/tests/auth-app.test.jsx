@@ -226,6 +226,25 @@ describe("sign-in", () => {
     await waitFor(() => expect(layers[0].start).toHaveBeenCalledTimes(1));
   });
 
+  it("a sign-in that takes back a request to delete the account hands the app that news, once", async () => {
+    at("/signin");
+    const api = outApi({ signIn: vi.fn(async () => ({ redirect: false, deletionWithdrawn: true })) });
+    const said = [];
+    const App = () => {
+      const session = useSession();
+      return <button type="button" onClick={() => said.push(session.takeNews())}>news</button>;
+    };
+    mount(api, () => <App />);
+    await screen.findByRole("button", { name: "登录" });
+    api.getMe = vi.fn(async () => ANN);
+    typeInto("邮箱", "ann@x.com");
+    typeInto("密码", "0123456789");
+    submit("登录");
+    fireEvent.click(await screen.findByText("news"));
+    fireEvent.click(screen.getByText("news"));
+    expect(said).toEqual(["注销已取消，账号照常使用。", null]);
+  });
+
   it("a link to a page of the app, opened signed out, is that page after signing in (not the list)", async () => {
     const api = signInApi();
     at("/chat/00000000-0000-4000-8000-0000000000c1");
@@ -667,22 +686,34 @@ describe("verification landing", () => {
     expect(screen.queryByRole("heading", { name: "邮箱已验证" })).toBeNull();
   });
 
-  it("a successful verification offers sign-in", async () => {
-    at("/verify?verified=1");
-    document.title = "";
-    mount(outApi());
+  it("a link opened in another browser than the one that registered is the sign-in, the address in its box and out of the address bar", async () => {
+    at("/verify?verified=1#ann%2Bnew%40x.com");
+    const seen = [];
+    const api = outApi({ getMe: vi.fn(async () => (seen.push(location.href), Promise.reject(SIGNED_OUT()))) });
+    mount(api);
     await screen.findByText("邮箱已验证，现在可以登录了。");
-    await waitFor(() => expect(document.title).toBe(titled("邮箱已验证")));
+    expect(screen.getByRole("heading", { name: "登录 Haiyo" })).toBeTruthy();
+    expect(screen.getByLabelText("邮箱").value).toBe("ann+new@x.com");
+    expect(seen[0]).not.toContain("x.com");
+    expect(location.href).not.toContain("x.com");
     expect(place()).toBe("/verify?verified=1");
-    // The one thing to do next is a button as wide as every other card's.
-    expect([...screen.getByRole("link", { name: "去登录" }).classList]).toEqual(["btn", "btn-primary", "auth-submit"]);
-    fireEvent.click(screen.getByRole("link", { name: "去登录" }));
-    await screen.findByRole("button", { name: "登录" });
-    expect(place()).toBe("/signin");
+    api.getMe = vi.fn(async () => ANN);
+    typeInto("密码", "0123456789");
+    submit("登录");
+    await screen.findByTestId("app");
+    expect(api.signIn.mock.calls[0][0]).toMatchObject({ email: "ann+new@x.com" });
+    expect(place()).toBe("/");
   });
 
-  it("/verify without an error, for a signed-in visitor, goes to the app", async () => {
-    at("/verify");
+  it.each(["/verify?verified=1", "/verify?verified=1#%E4"])("%s: no address said, or none that can be read: the box is empty, the words are there", async (path) => {
+    at(path);
+    mount(outApi());
+    await screen.findByText("邮箱已验证，现在可以登录了。");
+    expect(screen.getByLabelText("邮箱").value).toBe("");
+  });
+
+  it.each(["/verify", "/verify?verified=1"])("%s for a signed-in visitor — the browser that registered is let in by its link — goes to the app", async (path) => {
+    at(path);
     mount(fakeApi());
     await screen.findByTestId("app");
     expect(place()).toBe("/");
@@ -1393,16 +1424,20 @@ describe("a share link opened signed out (find-agent D3): its page after the sig
     expect(place()).toBe(LINK);
   });
 
-  it("after registering: the verification mail's page, 去登录, then the link's page", async () => {
+  it("after registering: the verification mail's page, the sign-in on it, then the link's page", async () => {
     await visitedSignedOut();
     at("/verify?verified=1");
-    document.title = "";
     mount(signInApi());
     await screen.findByText("邮箱已验证，现在可以登录了。");
-    await waitFor(() => expect(document.title).toBe(titled("邮箱已验证")));
-    fireEvent.click(screen.getByRole("link", { name: "去登录" }));
-    await screen.findByRole("button", { name: "登录" });
     await signIn();
+    expect(place()).toBe(LINK);
+  });
+
+  it("after registering, the mail opened in the same browser: its link signs in, and the link's page is there at once", async () => {
+    await visitedSignedOut();
+    at("/verify?verified=1");
+    mount(fakeApi());
+    await screen.findByTestId("app");
     expect(place()).toBe(LINK);
   });
 

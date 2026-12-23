@@ -4809,6 +4809,9 @@ session's sockets close within 30 s. (`tests/session-rolling.test.ts`.)
 - Mail (`verify_email`): `<APP_ORIGIN>/api/auth/verify-email?token=…&callbackURL=<APP_ORIGIN>/verify` (the
   callback URL-encoded), valid 24 h; opening it lands on the client's `<APP_ORIGIN>/verify?verified=1` (or
   `/verify?error=CODE`). A link only ever verifies the account it was mailed for.
+- Cookie `signup_browser` (`src/auth/signup-browser.ts`; HttpOnly, SameSite=Lax, Path `/api/auth/verify-email`, 24 h): a random
+  secret, set by every 201 (also when nothing was created, so the answers are alike); the account made keeps its SHA-256, in
+  `verification`. The mail's link opened with it signs the person in (`GET /api/auth/verify-email`).
   The e-mail must be verified before sign-in works.
 - While the site requires the terms, the account made records the acceptance with it (Terms, below), in the same
   transaction; an address that already had a verified account gets nothing recorded (nothing was made).
@@ -4832,7 +4835,8 @@ session's sockets close within 30 s. (`tests/session-rolling.test.ts`.)
 - 200 `{"redirect": false, "user": {"id", "name", "email", "emailVerified", "image", "createdAt", "updatedAt"}}`
   with `Set-Cookie`. `user` is Better Auth's account record: its `id` is **not** the principal id (use
   `GET /api/me`), `name` is the display name given at registration. With `callbackURL`: `"redirect": true`,
-  `"url": <callbackURL>` and a `Location` header (still status 200).
+  `"url": <callbackURL>` and a `Location` header (still status 200). A sign-in that took back a request to delete the account
+  (within its 14 days) has `"deletionWithdrawn": true` as well, this once: the web app says so.
 - Errors: 401 `invalid_email_or_password` (wrong password or unknown e-mail: the same answer, in about the
   same time), 403 `email_not_verified` (right password, e-mail not verified: requests a fresh verification mail
   whose link ends at `callbackURL` or `/`. Only a queued mail renews the sign-up, so the hourly mail cap
@@ -4861,11 +4865,14 @@ session's sockets close within 30 s. (`tests/session-rolling.test.ts`.)
 *Session: none.* The link from the verification mail.
 
 - Query: `token` (at most 4096), `callbackURL` (optional redirect target). Nothing else.
+- Opened in the browser that registered (its `signup_browser` cookie: `POST /api/register`), it also signs the person in: the answer
+  sets the session cookie, once. In any other browser it only verifies — somebody else may have registered with this address and know
+  the password.
 - With `callbackURL`: 302 to `callbackURL` once verified (or already verified), adding `?verified=1` for the site's
-  `/verify` page. A bad token redirects to
+  `/verify` page and, where nobody was signed in, the e-mail after the `#` (the page fills it in at the sign-in). A bad token redirects to
   `callbackURL?error=INVALID_TOKEN` (or `TOKEN_EXPIRED`, `USER_NOT_FOUND`, `INVALID_USER`).
 - Without: 200 `{"status": true, "user": null}`, or 401 `invalid_token` / `token_expired` / `user_not_found` /
-  `invalid_user`. Verifying does not sign in.
+  `invalid_user`.
 - If the invitation ran out or was revoked, verification fails with `INVITE_USED_UP` on the redirect or
   400 `invite_used_up` without a callback. Either way the failed sign-up releases its handle.
 - A genuine, unexpired link is handled in a transaction holding its address's lock (see `POST /api/register`);

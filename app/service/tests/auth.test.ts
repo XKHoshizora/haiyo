@@ -71,7 +71,7 @@ describe("accounts", () => {
 
     const good = await app.inject({ method: "GET", url: link });
     expect(good.statusCode).toBe(302);
-    expect(good.headers.location).toBe("http://localhost:5173/verify?verified=1");
+    expect(good.headers.location).toBe("http://localhost:5173/verify?verified=1#new%40example.test");
   });
 
   test("register without an invite code is refused", async () => {

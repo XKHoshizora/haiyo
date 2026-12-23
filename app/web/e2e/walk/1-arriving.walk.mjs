@@ -69,11 +69,13 @@ test("arriving: sign-in, register, the mail, the first screen", async ({ people 
   await page.goto("/verify?error=TOKEN_EXPIRED");
   await look(page, "110-verify-expired");
   const link = await mailLink(me.email, "verify_email");
+  // Opened on another device first: verified, and the sign-in with the address in its box. Then where the person registered: in at once.
+  const elsewhere = await arrive(people, "stranger elsewhere");
+  await elsewhere.page.goto(link);
+  await expect(elsewhere.page.getByText("邮箱已验证，现在可以登录了。")).toBeVisible();
+  await expect(elsewhere.page.getByLabel("邮箱", { exact: true })).toHaveValue(me.email);
+  await look(elsewhere.page, "111-verified");
   await page.goto(link);
-  await expect(page.getByRole("heading", { name: "邮箱已验证" })).toBeVisible();
-  await look(page, "111-verified");
-  await page.getByRole("link", { name: "去登录" }).click();
-  await signInUi(page, me);
   await expect(rail(page)).toBeVisible();
   await look(page, "112-first-screen", { settle: 800 });
   for (const [n, section] of [["113", "通讯录"], ["114", "Agent"], ["115", "设置"]]) {
