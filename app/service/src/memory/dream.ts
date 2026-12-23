@@ -15,7 +15,8 @@ import { announce, errInfo, inLockedAgent, memoryNotice, reviewableAgent, type P
 import { todayIn } from "./review.ts";
 import { addsNothing, resortNote, sortNote, type SortDeps } from "./sort.ts";
 import { count, countDreamOps } from "./stats.ts";
-import { getMemoryLanguage, getMemoryModel, getNewNotes, listAgentNotes, listOwnerNotes, roomOf, type NoteKind } from "./store.ts";
+import { getMemoryLanguage, getMemoryModel, getNewNotes, listAgentNotes, listOwnerNotes, roomOf, type NoteKind, type Sorted } from "./store.ts";
+import { sortWaiting } from "./waiting.ts";
 import { weight, weightOf } from "./weight.ts";
 import { listRoomExact, type ExactNote, type Room } from "./write.ts";
 
@@ -36,6 +37,7 @@ import { listRoomExact, type ExactNote, type Room } from "./write.ts";
  *   something since `dreamed_at`. Then `dreamed_at` is set, whether or not anything changed. A call that fails sets nothing:
  *   the next sweep tries again, three tries in all in a day (the rooms already done are not paid for twice). A call the memory
  *   allowance refuses is no failure and no try: it sets nothing either, and the owner's dreams and naps wait for the next site day.
+ *   The same sweep then judges the notes nobody could judge when they were written (waiting.ts), whoever dreams.
  * - A nap: a change that leaves a room at or above `napAt` of its limit asks (`NapJob`) for that room to be consolidated at
  *   once, without waiting for idleness, at most once per `dreamEveryMs` per room. A nap does not touch `dreamed_at`.
  *
@@ -89,9 +91,11 @@ export interface DreamState {
    * none of the day's tries, and not asked again before the allowance is there again.
    */
   refused: Map<string, number>;
+  /** The notes waiting for their judgement whose request failed the last time (waiting.ts `sortWaiting`): they are asked about last. */
+  unanswered: Set<string>;
 }
 
-export const newDreamState = (): DreamState => ({ rooms: new Map(), failures: new Map(), done: new Map(), refused: new Map() });
+export const newDreamState = (): DreamState => ({ rooms: new Map(), failures: new Map(), done: new Map(), refused: new Map(), unanswered: new Set() });
 
 /** Whether the owner's dreams wait for the memory allowance at `now` (and forgets a wait that is over). */
 function waitsForAllowance(state: DreamState, ownerId: string, now: number): boolean {
@@ -345,7 +349,7 @@ async function dueOwners(db: Db, config: Pick<Config, "memory">, now: number, on
   return rows;
 }
 
-/** One job per owner who dreams now, unless that owner's dream calls have failed three times in the day. */
+/** One job per owner who dreams now, unless that owner's dream calls have failed three times in the day; then the notes that wait for their judgement. */
 async function sweep(deps: PipelineDeps, ctx: DreamContext): Promise<void> {
   const now = deps.now();
   for (const r of await dueOwners(deps.db, deps.config, now, null)) {
@@ -357,6 +361,8 @@ async function sweep(deps: PipelineDeps, ctx: DreamContext): Promise<void> {
     if (failed.length >= TRIES_A_DAY || waitsForAllowance(ctx.dream, r.owner_id, now)) continue;
     ctx.enqueue({ kind: "dream", agentId: r.agent_id, conversationId: "dream", ownerId: r.owner_id, scope: "all" });
   }
+  // Last: after an outage it may take minutes, and the dreams, queued by now, do not wait for it.
+  await sortWaiting(deps, ctx.closing, ctx.dream.unanswered);
 }
 
 /** Whether the owner's switch for 入梦 is on (`accounts.dream`; on before they chose). */
@@ -733,11 +739,11 @@ async function judge(
   refs: DreamInput["refs"],
   candidates: ReadonlyArray<string>,
   closing: AbortSignal,
-): Promise<{ vaults: Map<string, { vault: boolean; unsure: boolean }>; checked: Set<number>; resorted: Map<string, { vault: boolean; unsure: boolean }> }> {
+): Promise<{ vaults: Map<string, Sorted>; checked: Set<number>; resorted: Map<string, Sorted> }> {
   const { db, config, log } = deps;
-  const vaults = new Map<string, { vault: boolean; unsure: boolean }>();
+  const vaults = new Map<string, Sorted>();
   const checked = new Set<number>();
-  const resorted = new Map<string, { vault: boolean; unsure: boolean }>();
+  const resorted = new Map<string, Sorted>();
   const sortDeps: SortDeps = { db, judge: deps.judge, ownerId: by.ownerId, config, log };
   const setting = await getNewNotes(db, by.ownerId);
   const sort = async (kind: NoteKind, text: string): Promise<void> => {

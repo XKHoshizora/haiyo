@@ -540,6 +540,41 @@ describe("a failed album's foot: why, and what it offers (design §5)", () => {
   });
 });
 
+describe("the page goes while words are in the box", () => {
+  /** What the browser still holds once the page is gone: nothing the page does afterwards (its unmount in this test) counts. */
+  const keptWhen = (leaves) => {
+    leaves();
+    return { ...sessionStorage };
+  };
+  const loadedAgainWith = async (kept) => {
+    cleanup();
+    sessionStorage.clear();
+    for (const [k, v] of Object.entries(kept)) sessionStorage.setItem(k, v);
+    history.replaceState(null, "", "/");
+    await openApp();
+    await openChat("小安");
+  };
+
+  it.each([
+    ["it is loaded again", () => window.dispatchEvent(new Event("pagehide"))],
+    [
+      "a phone puts it in the background, where it may be dropped without another word",
+      () => {
+        Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+        document.dispatchEvent(new Event("visibilitychange"));
+        Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
+      },
+    ],
+  ])("%s: every word typed is in the box again, the last ones too", async (_how, leaves) => {
+    await openApp();
+    await openChat("小安");
+    await type("写了一半");
+    await type("写了一半的话"); // (within the pause before a draft is written)
+    await loadedAgainWith(keptWhen(leaves));
+    expect(box().value).toBe("写了一半的话");
+  });
+});
+
 describe("a failed album found stored after signing in again", () => {
   it("the sender's lookup is asked once the conversations have loaded again: the album becomes the message", async () => {
     const stored = album(D1, 4, ME_ID, [{ ...ATT(1), name: "a.txt", size: 5 }, { ...ATT(2), name: "b.txt", size: 5 }], "两个");
@@ -556,7 +591,7 @@ describe("a failed album found stored after signing in again", () => {
     await type("两个");
     fireEvent.click(sendButton());
     await flush();
-    expect(within(mine()[0]).getByText(/发送失败/)).toBeTruthy();
+    expect(within(mine()[0]).getByText(/还不确定有没有发出/)).toBeTruthy();
     lookupFinds = true;
     await act(async () => {
       layer.stop();

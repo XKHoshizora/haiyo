@@ -6,8 +6,8 @@ import { reducer } from "../state/reducer.js";
 import { createActions } from "./actions.js";
 import { createOrder } from "./order.js";
 import { forgetOthersUse } from "./othersUseCache.js";
-import { initial, resetKeepingDrafts, restoreUnsentAlbums } from "./model.js";
-import { defaultStorage, loadUnsentAlbums, saveUnsentAlbums } from "./unsentAlbums.js";
+import { initial, resetKeepingDrafts, restoreUnsent } from "./model.js";
+import { createUnsentStore, defaultStorage } from "./unsent.js";
 import { httpTransport, start as startSync } from "./sync.js";
 import { deadlinesOf, toView } from "./viewmodel.js";
 
@@ -75,15 +75,16 @@ export function createDataLayer({
   random = Math.random,
   uuid = () => globalThis.crypto.randomUUID(),
   storage = defaultStorage(),
+  /** The page: it says when the browser is online again (none outside a browser). */
+  page = globalThis.window,
 } = {}) {
   const tx = transport ?? httpTransport({ timers });
   let model = initial();
-  /**
-   * The first sync after a start() is still to come: then my unsent albums kept across a reload are held again (once in this layer's
-   * life) and every failed album is looked up (design 2026-12-01 §4.3; finishing T7, F2) — whichever page is open.
-   */
-  let recheckDue = false;
+  /** What I had not sent when the page was loaded again (data/unsent.js) is held again at the first sync, once in this layer's life. */
+  const unsent = createUnsentStore(storage);
   let restored = false;
+  /** Kept for a reload from start() until the session ends (`forgetUnsent`). */
+  let keeping = false;
   let connection = "idle";
   /** The connection failed and has not been live since: shown as one failure line until it is, whichever attempt it is at (it flickers between connecting and reconnecting). */
   let failed = false;
@@ -107,18 +108,14 @@ export function createDataLayer({
     if (dead || next === model) return;
     const before = model;
     model = next;
-    if (recheckDue && model.synced) {
-      recheckDue = false;
-      if (!restored) {
-        restored = true;
-        model = restoreUnsentAlbums(model, loadUnsentAlbums(storage, model.owner));
-      }
-      queueMicrotask(() => {
-        if (!dead) actions.recheckFailed();
-      });
+    if (!restored && model.synced) {
+      restored = true;
+      model = restoreUnsent(model, unsent.load(model.owner));
     }
-    // (My unsent albums are written for a reload whenever they change: ids and words only, data/unsentAlbums.js.)
-    if (model.owner && (model.pending !== before.pending || model.owner !== before.owner)) saveUnsentAlbums(storage, model.owner, model.pending);
+    // (A send nobody knows the fate of is asked about whichever page is open.)
+    if (engine && model.pending !== before.pending) unsure.changed();
+    // (Written for a reload whenever any of it changes: words and ids only.)
+    if (keeping && model.synced && ["owner", "pending", "drafts", "refills", "staged", "replyTo"].some((k) => model[k] !== before[k])) unsent.save(model);
     emit();
   };
   const setConnection = (next) => {
@@ -127,10 +124,17 @@ export function createDataLayer({
     if (next === "reconnecting") failed = true;
     else if (next === "live" || next === "idle") failed = false;
     emit();
+    // The service answers again: what became of the sends whose answers were lost is asked now (design 2026-12-01 §4.3).
+    if (next === "live") backAgain();
+  };
+  /** The way to the service is there again: the socket is live, or the browser says it is online (the socket may never have closed). */
+  const backAgain = () => {
+    if (engine && !dead) unsure.wake();
   };
 
   function notifySignedOut() {
     engine = null;
+    unsure.stop();
     if (notified || dead) return;
     notified = true;
     setConnection("signedOut");
@@ -157,12 +161,14 @@ export function createDataLayer({
     const running = engine;
     engine = null;
     running?.stop();
+    page?.removeEventListener?.("online", backAgain);
   }
 
   /** The order of answers about records (data/order.js): one for this layer, the actions' and every sync engine's alike. */
   const order = createOrder();
-  const { actions, reset: forgetRequests } = createActions({
+  const { actions, unsure, reset: forgetRequests } = createActions({
     order,
+    timers,
     getModel,
     setModel,
     api,
@@ -201,8 +207,8 @@ export function createDataLayer({
     start({ paused = false, accountId = null } = {}) {
       if (engine || dead) return;
       notified = false;
+      keeping = true;
       if (model.synced) model = resetKeepingDrafts(model); // signed out without stop(): start from a first load
-      recheckDue = true;
       const onAccountChanged = (me) => {
         if (dead) return;
         retire();
@@ -215,8 +221,17 @@ export function createDataLayer({
         }
       };
       engine = startSync(tx, { getModel, setModel, timers, now, random, onSignedOut: notifySignedOut, onStatus: setConnection, paused, accountId, onAccountChanged, order });
+      page?.addEventListener?.("online", backAgain);
     },
     retire,
+    /**
+     * The session ended (AuthRoot: a sign-out, an expiry, another account): what is unsent stays in this layer for the same person signing
+     * in again, but nothing of it stays in the browser's storage, nor is written there until start() — the composer still saves as it closes.
+     */
+    forgetUnsent() {
+      keeping = false;
+      unsent.forget();
+    },
     /** Whether it was retired: such a layer is never started again (the sign-in gate makes a fresh one: T2 fix 4, U1). */
     isRetired: () => dead,
     /** The iOS shell's `haiyo:pause` / `haiyo:resume` (shell/useShell.js): the socket is let go, and comes back by the ordinary reconnect. */
@@ -229,6 +244,7 @@ export function createDataLayer({
       const running = engine;
       engine = null;
       running?.stop();
+      page?.removeEventListener?.("online", backAgain);
       model = resetKeepingDrafts(model);
       connection = "idle";
       emit();
