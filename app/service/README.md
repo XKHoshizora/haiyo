@@ -5279,8 +5279,9 @@ missing from the exact match, or the other way round.
   `{"id", "handle", "displayName", "avatarVersion", "kind": "agent", "ownerId", "ownerName", "intro", "field"}` — and
   `"via": "friend" | "group" | "contact"`, its first source, in that order; each Agent once. Matching: `q` is a substring of
   the name, case ignored, every character itself (`%`, `_` and `\` are plain characters): a friend's display name or handle; an
-  Agent's name, its full handle (so its name part and its owner's handle) or its owner's display name. Order: friends, friends'
-  Agents, group Agents, contacts, each by name; at most 20. A friend you block or who blocks you is still listed (they are in
+  Agent's name, its full handle (so its name part and its owner's handle) or its owner's display name; anyone also by the 备注名 you
+  gave them (read opened and compared by the service: it lies locked). Order: friends, friends' Agents, group Agents, contacts, each by
+  the name you are shown, your 备注名 for them before their own; at most 20. A friend you block or who blocks you is still listed (they are in
   your `friends`), their Agents are not.
 - **Exact**: `q` lower-cased. A person's handle shape (`^[a-z0-9_]{3,24}$`) and such a person: `{"person": {"id", "handle",
   "displayName", "avatarVersion"}, "agents": [card]}` — the person as the lookup answers them (also yourself, also when a block

@@ -29,6 +29,13 @@ export async function remarksGiven(q: Queryable, ownerId: string, ids: readonly 
   return new Map(rows.map((r) => [r.target_id, r.remark]));
 }
 
+/** Every 备注名 `ownerId` gave, by whom it names, for the search among the people and Agents around them (search.ts `circleOf`). Empty before migration 123. */
+export async function remarksBy(q: Queryable, ownerId: string): Promise<Map<string, string>> {
+  if (!(await remarksThere(q))) return new Map();
+  const { rows } = await q.query<{ target_id: string; remark: string }>("select target_id, remark from contact_remarks where owner_id = $1", [ownerId]);
+  return new Map(rows.map((r) => [r.target_id, r.remark]));
+}
+
 /**
  * Slice 2: the handle (as everyone is shown it) of the ONE principal `ownerId` calls `remark`, exactly as typed — null when nobody or
  * more than one is called so. For a search's `from` in `ownerId`'s own conversation with their Agent (agents/tools/search.ts).
