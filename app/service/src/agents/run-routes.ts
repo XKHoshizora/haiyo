@@ -12,7 +12,9 @@ import { modelRouteOf } from "../models/resolve.ts";
 import { canReply, parseStanding } from "./external/authority.ts";
 import { externalViewSql } from "./routes.ts";
 import { readOwnedAgent } from "./store.ts";
-import { dismissRun, externalRoute, groupRuns, haltAgents, latestRun, ownedAgentOf, redrawPicture, retryRun, stopRun, toWireRun, wireRunSchema, withRefusedRoutes, type RunRow, type StopResult } from "./runs.ts";
+import { placeOfType, type Place } from "../social/place.ts";
+import type { ConversationType } from "../conversations/store.ts";
+import { dismissRun, externalRoute, groupRuns, groupRunsIn, haltAgents, latestOwnRuns, redrawPicture, retryRun, stopRun, toWireRun, wireRunSchema, withRefusedRoutes, type RunRow, type StopResult } from "./runs.ts";
 
 const RUN_BATCH_SIZE = 128;
 const empty = z.object({});
@@ -58,22 +60,27 @@ export function registerRunRoutes(app: FastifyInstance, { readLimit }: { readLim
   // Stop, retry and dismiss share one budget; a retry also counts toward the replies one may start a minute.
   const writeLimit = perPrincipalLimit(app, 60);
   const noBody = empty.nullish();
-  /**
-   * A reply running in the Agent's own conversation that is drawing (images/records.ts `drawingRuns`): `activity: "image"`, as its push
-   * said when the drawing began — for a page loaded or connected again since, whose waiting box would otherwise wait for the picture
-   * itself. Only while the picture ledger is read.
-   */
-  const drawingOf = async (q: Queryable, run: RunRow): Promise<{ activity?: "image" }> =>
-    run.status === "running" && app.agentPort.ledger && (await drawingRuns(q, [run.id])).has(run.id) ? { activity: "image" } : {};
 
   const ownAnswer = z.object({ run: wireRunSchema.nullable(), activity: z.literal("image").optional() });
-  const readOwn = async (q: Queryable, readerId: string, id: string) => {
-    const agentId = await ownedAgentOf(q, readerId, id);
-    if (!agentId) return null;
-    const run = await latestRun(q, id);
-    // A failure the owner dismissed is no longer shown. One shown is retryable by the Agent's model as it is now.
-    if (!run || (run.status === "failed" && run.dismissed_at !== null)) return { run: null };
-    if (run.status !== "failed") return { run: toWireRun(run, undefined), ...(await drawingOf(q, run)) };
+  /**
+   * The owner's view of the latest reply in each of `ids` that is their own conversation with an Agent of theirs, by id. A reply that is
+   * drawing (images/records.ts `drawingRuns`) has `activity: "image"`, as its push said when the drawing began — for a page loaded or
+   * connected again since, whose waiting box would otherwise wait for the picture itself. Only while the picture ledger is read.
+   */
+  const readOwn = async (q: Queryable, readerId: string, ids: readonly string[]) => {
+    const found = await latestOwnRuns(q, readerId, ids);
+    const running = [...found.values()].flatMap(({ run }) => (run?.status === "running" ? [run.id] : []));
+    const drawing = app.agentPort.ledger ? await drawingRuns(q, running) : new Set<string>();
+    const answers = new Map<string, z.infer<typeof ownAnswer>>();
+    for (const [id, { agentId, run }] of found) {
+      // A failure the owner dismissed is no longer shown. One shown is retryable by the Agent's model as it is now.
+      if (!run || (run.status === "failed" && run.dismissed_at !== null)) answers.set(id, { run: null });
+      else if (run.status === "failed") answers.set(id, await failedOwn(q, readerId, agentId, run));
+      else answers.set(id, { run: toWireRun(run, undefined), ...(drawing.has(run.id) ? { activity: "image" as const } : {}) });
+    }
+    return answers;
+  };
+  const failedOwn = async (q: Queryable, readerId: string, agentId: string, run: RunRow) => {
     await withRefusedRoutes(q, [run]);
     // External Agents (S8, its switch on): the same owner query carries the Agent's standing (S1's expression, through the owner's view
     // column); an external Agent's failure is retryable while it can reply — bound (`canReply`, §2.2), never by a model's route.
@@ -102,7 +109,7 @@ export function registerRunRoutes(app: FastifyInstance, { readLimit }: { readLim
       await readLimit(req, me.id);
       // Membership, the latest visible activity and each single read must describe the same stay.
       return onSnapshot(db, async (t) => {
-        const { rows } = await t.query<{ id: string; type: string }>(
+        const { rows } = await t.query<{ id: string; type: ConversationType }>(
           `select c.id, c.type
              from memberships me
              join conversations c on c.id = me.conversation_id
@@ -116,10 +123,9 @@ export function registerRunRoutes(app: FastifyInstance, { readLimit }: { readLim
           [me.id, RUN_BATCH_SIZE],
         );
         const conversations: z.infer<typeof batchAnswer>["conversations"] = {};
-        for (const { id, type } of rows) {
-          const answer = type === "agent" ? await readOwn(t, me.id, id) : await readGroup(t, me.id, id);
-          if (answer) conversations[id] = answer;
-        }
+        for (const [id, answer] of await readOwn(t, me.id, rows.flatMap((c) => (c.type === "agent" ? [c.id] : [])))) conversations[id] = answer;
+        const shared = new Map<string, Place>(rows.flatMap(({ id, type }) => (type === "agent" ? [] : [[id, placeOfType(type, id, { conversationId: id })] as const])));
+        for (const [id, runs] of await groupRunsIn(t, me.id, shared, config, { pictures: app.agentPort.ledger })) conversations[id] = { runs };
         return { conversations };
       });
     },
@@ -131,7 +137,7 @@ export function registerRunRoutes(app: FastifyInstance, { readLimit }: { readLim
     async (req) => {
       const me = await requirePrincipal(req);
       await readLimit(req, me.id);
-      const answer = await readOwn(db, me.id, req.params.id);
+      const [answer] = (await readOwn(db, me.id, [req.params.id])).values();
       if (!answer) throw notFound();
       return answer;
     },
