@@ -457,6 +457,10 @@ describe("I1a.6: the switch off leaves groups byte for byte as they are, and ref
       expect(await app.agentWorker.runOnce()).toBe(true);
       await sockets[1]!.waitFor((e) => e.type === "message" && e.message?.senderId === y.id);
       await sockets[0]!.waitFor((e) => e.type === "run" && e.run?.status === "done");
+      // Everything the server still has to send of this round has arrived before the frames are read (a socket gets what was sent before
+      // it closed): a slow round would miss the last ones.
+      await app.realtime.idle();
+      await closeAllSockets();
       const [call] = gateway.calls.slice(from);
       const mark = markOf(call!);
       const out = {
@@ -464,7 +468,6 @@ describe("I1a.6: the switch off leaves groups byte for byte as they are, and ref
         posted: plain((await textsOf(g, y.id)).map((m) => m.body)),
         frames: sockets.map((s) => plain(s.events.filter((e) => e.conversationId === g || e.message?.conversationId === g).map(({ seq: _seq, ...rest }) => rest))),
       };
-      await closeAllSockets();
       // (Out of the minute, so the second round is as free as the first.)
       await db.query("update agent_runs set created_at = created_at - interval '2 minutes' where agent_id = $1", [y.id]);
       return out;
