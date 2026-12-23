@@ -114,6 +114,7 @@ import { exactTs } from "../memory/write.ts";
 import { guardState } from "../errands/guard.ts";
 import { friendChatOf } from "../social/friend-chat.ts";
 import { askedOf, groupPeople, groupRoster, quietHours, seqsOf, turnSpeaks, type FriendTurn, type GroupCause } from "./friends/groups.ts";
+import { saidOnce } from "./friends/said-before.ts";
 import { siteDateTime } from "./tools/clock.ts";
 import { quietLabel } from "./friends/start.ts";
 import { chatLines, friendFacts } from "./friends/turns.ts";
@@ -1111,8 +1112,10 @@ export class DbAgentPort implements AgentPort {
     const mark = newMark((m) => unmarked.includes(m) || lines.some(l => l.text.includes(m) || l.quote?.includes(m) || l.name.includes(m)), this.deps.drawMark);
     // A person may sit in a group without an Agent of theirs in it. The two ends of a friendship are always owned here.
     const owns = (id: string) => friend !== null || roster.some((m) => m.ownerId === id);
-    const entries: ContextEntry[] = lines.map((l) => {
-      const text = entryText(l.text, l.quote);
+    // What several Agents have said already is not put before this one again and again, or it says it too (friends/said-before.ts).
+    const words = friend ? lines.map((l) => l.text) : saidOnce(lines);
+    const entries: ContextEntry[] = lines.map((l, i) => {
+      const text = entryText(words[i]!, l.quote);
       if (l.senderId === agent.id) return { role: "assistant", text, attachments: [], ...afterClaim(l.unkept) };
       const role = speakerRole(l.senderId, l.agent ? "agent" : "human", agent.ownerId);
       return labelledEntry({ role: "user", text, attachments: [] }, {

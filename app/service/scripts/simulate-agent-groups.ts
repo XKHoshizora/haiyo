@@ -26,6 +26,7 @@ import { turnText } from "../src/agents/conversation.ts";
 import { decisionLines, HUSH, YES, type TranscriptLine } from "../src/agents/friends/continue.ts";
 import { candidates, closes, decideLine, EACH, GROUP_ASKED, groupQuestions, groupState, nothingToAdd, ROOM, rulesFor, toldToStop, waitingQuestion, whomItCalls } from "../src/agents/friends/group-decision.ts";
 import { answeredBy, owesPerson, placesAfter, placesToCheck, publicCard, type GroupCause } from "../src/agents/friends/groups.ts";
+import { saidOnce } from "../src/agents/friends/said-before.ts";
 import { contextBudget, ContextPlan, type ContextEntry } from "../src/agents/runtime/context.ts";
 import { detectLanguage } from "../src/agents/runtime/language.ts";
 import { FINAL_LINES, fitsSchema, LoopGuard, OVER_CAP, REPEATED, UNUSABLE, withFinalLine } from "../src/agents/runtime/loop.ts";
@@ -148,8 +149,10 @@ export interface Turn { system: string; withoutTools: string; messages: ModelCal
 
 /** The request of one Agent's turn: the service's own system text, labels and context plan, put together as port-impl.ts `friendPlan` does
  * with what it reads from the database. An Agent here has the clock, no web search, no look and no notes. */
-export function groupTurn(room: Room, lines: readonly Line[], speaker: Member, cause: GroupCause, now: Date): Turn {
-  const shown = lines.slice(-GROUP_CONTEXT_MESSAGES);
+export function groupTurn(room: Room, lines: readonly Line[], speaker: Member, cause: GroupCause, now: Date, once: (lines: readonly Line[]) => string[] = saidOnce): Turn {
+  const seen = lines.slice(-GROUP_CONTEXT_MESSAGES);
+  const words = once(seen);
+  const shown = seen.map((l, i) => ({ ...l, text: words[i]! }));
   const answering = shown.find((l) => l.seq === cause.seq) ?? null;
   const language = answering ? detectLanguage(answering.text) ?? undefined : undefined;
   const systemFor = (tools: boolean, mark: string) => {

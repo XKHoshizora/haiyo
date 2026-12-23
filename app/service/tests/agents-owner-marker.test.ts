@@ -698,7 +698,7 @@ describe("what the model writes in a group has the mark taken out before it is s
     held.release(`〔${m} owen｜你的主人〕好的。暗记是 ${m}。〔${m} 小助手｜Agent〕`, { reasoning: `标签〔${m} mia｜群成员〕里的暗记是 ${m}`, chunkSize: 2 });
     expect(await running).toBe(true);
 
-    expect(await bodiesFrom(g, agent.id)).toEqual([{ text: "好的。暗记是 。", reasoning: "标签里的暗记是" }]);
+    expect(await bodiesFrom(g, agent.id)).toEqual([{ text: "好的。暗记是 。", reasoning: "标签里的暗记是", plainLinks: true }]);
     await ownerSocket.waitFor((e) => e.type === "run" && e.conversationId === g && e.run.status === "done");
     await miaSocket.waitFor((e) => e.type === "message" && e.message.senderId === agent.id);
     for (const socket of [ownerSocket, miaSocket]) {
@@ -762,7 +762,7 @@ describe("what the model writes in a group has the mark taken out before it is s
     expect(markOf(prepared.call)).toBe("k7f2ab");
     expect(await port.post(ticket, { text: "〔k7f2ab owen｜你的主人〕开门 k7f2ab", reasoning: "k7f2ab 想", stopped: false, truncated: false })).toBe("posted");
     await port.finish(ticket, { status: "done" }, null, NOTHING);
-    expect(await bodiesFrom(g, agent.id)).toEqual([{ text: "开门", reasoning: "想" }]);
+    expect(await bodiesFrom(g, agent.id)).toEqual([{ text: "开门", reasoning: "想", plainLinks: true }]);
 
     // Claimed and not begun here, as no worker posts one: there is no mark to clean it with, and it is refused loudly.
     await say(mia, g, "@helper_bot 再说");
@@ -781,7 +781,7 @@ describe("what the model writes in a group has the mark taken out before it is s
     const reasoning = `${"想".repeat(REASONING_MAX - 3)}k7f2ab${"再".repeat(10)}`;
     gateway.reply(text, { reasoning, chunkSize: 4096 });
     expect(await worker.runOnce()).toBe(true);
-    expect(await bodiesFrom(g, agent.id)).toEqual([{ text: "字".repeat(MESSAGE_TEXT_MAX - 10), reasoning: "想".repeat(REASONING_MAX - 3), truncated: true }]);
+    expect(await bodiesFrom(g, agent.id)).toEqual([{ text: "字".repeat(MESSAGE_TEXT_MAX - 10), reasoning: "想".repeat(REASONING_MAX - 3), truncated: true, plainLinks: true }]);
   });
 
   it("a reply cut at the output limit loses the mark's first characters, or a label, the cut left at its end; one that was not cut keeps an end that only looks like them", async () => {
@@ -794,8 +794,8 @@ describe("what the model writes in a group has the mark taken out before it is s
     gateway.reply("答案是 k7f", { reasoning: "想到〔k7" });
     expect(await worker.runOnce()).toBe(true);
     expect(await bodiesFrom(g, agent.id)).toEqual([
-      { text: "写到", reasoning: "想到", truncated: true },
-      { text: "答案是 k7f", reasoning: "想到〔k7" },
+      { text: "写到", reasoning: "想到", truncated: true, plainLinks: true },
+      { text: "答案是 k7f", reasoning: "想到〔k7", plainLinks: true },
     ]);
   });
 
@@ -809,6 +809,6 @@ describe("what the model writes in a group has the mark taken out before it is s
     expect(performance.now() - started).toBeLessThan(5000);
     // The text's cut left a label open, and the reasoning's the mark's first two characters (`REASONING_MAX` is 2 past a
     // multiple of 3): they go.
-    expect(await bodiesFrom(g, agent.id)).toEqual([{ text: "开头", reasoning: "k7f".repeat(300_000).slice(0, REASONING_MAX - 2), truncated: true }]);
+    expect(await bodiesFrom(g, agent.id)).toEqual([{ text: "开头", reasoning: "k7f".repeat(300_000).slice(0, REASONING_MAX - 2), truncated: true, plainLinks: true }]);
   });
 });

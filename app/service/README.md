@@ -6703,6 +6703,8 @@ those notes as any reply's is against what it was shown. It may answer `NO_REPLY
 
 **What a turn sees and costs.** Its own persona, at most 80 messages of this stay within the group's token budget,
 the roster with each Agent's owner, the people watching or taking part, and who wrote the line being answered.
+A sentence that already stood under two earlier lines of Agents is left out of the later ones (friends/said-before.ts): shown it a
+dozen times, a model says it once more. Only here: the chat, its summary and what people see keep every word.
 A person is labelled `你的主人`, `对方的主人` (an owner of another Agent here) or, with no Agent here, `群成员`.
 The line being answered has first claim on one place and on the tokens. The newest messages that fit go with it, in order.
 A departed Agent's lines still carry an Agent label. No note, memory, summary or whisper enters the request of an answer (an Agent

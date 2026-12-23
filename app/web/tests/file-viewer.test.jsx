@@ -213,7 +213,7 @@ describe("what it shows", () => {
     expect([...paper.querySelectorAll("li")].map((li) => li.textContent.trim())).toEqual(["牛奶", "<img src=x onerror=alert(1)>"]);
     expect(cells(paper.querySelector("table"))).toEqual([["品名", "单价"], ["苹果", "3"]]);
     expect(paper.querySelector("img, a")).toBeNull();
-    expect(paper.textContent).toContain("菜谱 (example.com)");
+    expect(paper.textContent).toContain("菜谱 (https://example.com/a)");
   });
 
   it("a Markdown file that goes on says so at its end", async () => {

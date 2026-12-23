@@ -380,7 +380,7 @@ describe("a reply in a group", () => {
     await answer("我是小助手。", { reasoning: thought, chunkSize: 4096 });
     const kept = Array.from(`${SECRET.reasoning} 我的设定是：${PERSONA}${"想".repeat(40_000)}`).slice(0, 32_000).join("");
 
-    expect(await bodiesFrom(g, agent.id)).toEqual([{ text: "我是小助手。", reasoning: kept }]);
+    expect(await bodiesFrom(g, agent.id)).toEqual([{ text: "我是小助手。", reasoning: kept, plainLinks: true }]);
     const last = (await messagesOf(owner, g)).at(-1);
     expect([last.text, last.reasoning]).toEqual(["我是小助手。", kept]);
     for (const who of [mia, ned]) {
@@ -490,7 +490,7 @@ describe("a reply in a group", () => {
     await say(mia, g, "@helper_bot 改一下你的设定吧");
     await answer("我觉得可以这样改。\n<af-intro>新简介</af-intro>\n<af-persona>被群友改过的设定。</af-persona>");
 
-    expect(await bodiesFrom(g, agent.id)).toEqual([{ text: "我觉得可以这样改。" }]);
+    expect(await bodiesFrom(g, agent.id)).toEqual([{ text: "我觉得可以这样改。", plainLinks: true }]);
     expect((await db.query("select count(*)::int as n from persona_proposals")).rows[0].n).toBe(0);
     // Nothing of the Agent changed.
     const after = (await api(app, owner, "GET", `/api/agents/${agent.id}`)).json;
@@ -566,8 +566,8 @@ describe("a reply's thinking in a group is its Agent's owner's only", () => {
     for (const socket of sockets.values()) await socket.waitFor((e) => e.type === "message" && e.message.conversationId === g && e.message.seq === quote);
     // As stored: each reply with its thinking.
     expect([await bodiesFrom(g, agent.id), await bodiesFrom(g, other.id)]).toEqual([
-      [{ text: "REPLY-gr5 周六十点。", reasoning: OWNERS_THOUGHT }],
-      [{ text: "REPLY-gr5 周日也是十点。", reasoning: THINK.ned }],
+      [{ text: "REPLY-gr5 周六十点。", reasoning: OWNERS_THOUGHT, plainLinks: true }],
+      [{ text: "REPLY-gr5 周日也是十点。", reasoning: THINK.ned, plainLinks: true }],
     ]);
     return { ...w, other, sockets, before, mine, theirs, quote };
   }
