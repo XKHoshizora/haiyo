@@ -469,10 +469,11 @@ describe("one delivery, by request id, in order, or an honest reason under the m
     expect((await take()).status).toBe(403);
   });
 
-  it("a changed generation, a lost grant and an ineligible account cannot take a waiting line", async () => {
-    const { owner, pc, agent, turn, send, take } = await setup();
+  it("another computer, the owner's own or somebody else's, a changed generation, a lost grant and an ineligible account cannot take a waiting line", async () => {
+    const { owner, pc, agent, turn, send, take, desk } = await setup();
     await turn(true);
     await send("a");
+    for (const by of [await pair(owner), await pair(await person())]) expect((await desk({ take: true, epoch: 1 }, by)).status).toBe(403);
     await db.query("update external_connections set generation = generation + 1 where id = $1", [pc.connectionId]);
     expect((await take()).status).toBe(403);
     await db.query("update external_connections set generation = generation - 1 where id = $1", [pc.connectionId]);
