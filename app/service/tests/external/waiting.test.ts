@@ -1346,7 +1346,7 @@ describe("the owner's envelope (§2.6 「今天谁找过我？」)", () => {
 
   it("two senders of one name are told apart there, in one group or in two, and so is whom their words call; the owner's list shows names as people see them", async () => {
     const w = await world();
-    const other = await group(app, w.owner, "另一个群", [w.ned]);
+    const other = await group(app, w.owner, "另一个群", [w.ned, await signUp(app, `wtz${w.tag}`)]);
     expect((await api(app, w.owner, "POST", `/api/conversations/${other}/members`, { principalId: w.x.id })).status).toBe(201);
     await db.query("update principals set display_name = $2 where id = $1", [w.ned.id, "小林"]);
     await withExt(async (t) => {
