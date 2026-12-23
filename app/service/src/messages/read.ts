@@ -150,6 +150,9 @@ interface ProposalRow {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
+/** The notice of a block or of its lifting, in the pair's direct chat (social/blocks.ts). */
+const isBlockNotice = (m: StoredMessage): boolean => m.kind === "system" && (m.body.event === "blocked" || m.body.event === "unblocked");
+
 /** The proposal a message's body names (`postAsAgent` writes `proposalId`; nobody can send one), or null. */
 const proposalIdOf = (m: StoredMessage): string | null =>
   m.kind === "text" && typeof m.body.proposalId === "string" && UUID.test(m.body.proposalId) ? m.body.proposalId : null;
@@ -800,6 +803,12 @@ export async function toWireForReaders(
         const wire = toWire(m, null, null, false, null);
         wire.system = { ...wire.system!, card: e.card };
         list.push(wire);
+        continue;
+      }
+      if (isBlockNotice(m) && String(m.body.actorId).toLowerCase() !== reader) {
+        // A block and its lifting are told to the one who did it. For the other the notice keeps its place and says nothing: nobody is told
+        // that they were blocked, and their history has no hole (a client takes a missing seq for a lost message, or for a new stay).
+        list.push({ conversationId: m.conversationId, seq: m.seq, senderId: null, kind: "system", text: "", createdAt: m.createdAt.toISOString(), system: { event: "withheld" } });
         continue;
       }
       if (isMemoryNotice(m)) {

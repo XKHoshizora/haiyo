@@ -509,9 +509,9 @@ describe("avatars on screen", () => {
 });
 
 describe("blocked people", () => {
-  const social = () => ({ ...emptySocial(), blocked: [PEOPLE[DORA], PEOPLE[ANN]], blockedBy: [PEOPLE[BO]] });
+  const social = () => ({ ...emptySocial(), blocked: [PEOPLE[DORA], PEOPLE[ANN]] });
 
-  it("lists the people I blocked (not those who blocked me), each with 解除拉黑", async () => {
+  it("lists the people I blocked, each with 解除拉黑", async () => {
     await openApp({ sync: baseSync, social: social() });
     await goSettings();
     await click(settingsRow("拉黑"));
@@ -611,7 +611,7 @@ describe("carried fixes", () => {
     fireEvent.click(button("会话资料"));
     await flush();
     await click(within(document.querySelector(".side-col")).getByRole("button", { name: "解除我的拉黑" }));
-    expect(dialog().textContent).toContain("否则需要重新成为好友，或等对方解除拉黑。");
+    expect(dialog().textContent).toContain("如果已经不是好友，需要重新添加。");
     expect(dialog().textContent).not.toContain("仍需对方解除");
   });
 });

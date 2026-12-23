@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { useUp } from "../state/appHistory.js";
 import { useStore } from "../data/store.jsx";
 import { agentDeleted, convTitle, isAgent, isMyAgent, lookRevisionFor, TYPE_LABEL, nameOf, otherMember } from "../state/selectors.js";
-import { blockedMe, iBlocked, isObserved, isSocialConv, pictureConv, socialEnds, socialOn } from "../state/social.js";
+import { iBlocked, isObserved, isSocialConv, pictureConv, socialEnds, socialOn } from "../state/social.js";
 import { Avatar, ConvAvatar, IdentityLine, IconBtn, Btn, Tag, KV, Reason, Switch } from "../ui/primitives.jsx";
 import { externalOf } from "../data/viewmodel.js";
 import { BlockModal } from "./BlockModal.jsx";
@@ -59,7 +59,6 @@ export function DetailsPanel({ conv }) {
   const visitorOf = isSocialConv(conv) && !agentGroup && !isObserved(conv) && socialOn(state) ? socialEnds(state, conv).agentId : null;
   const watchedAgent = isObserved(conv) && !agentGroup && socialOn(state) ? socialEnds(state, conv).agentId : null;
   const blocked = conv.type === "human" && iBlocked(state, other);
-  const blockedByThem = conv.type === "human" && blockedMe(state, other);
   const deleted = agentChat && agentDeleted(state, conv);
   // My Agent's own conversation: its model, switched right here (as in the header), once its record is loaded.
   const myAgent = agentChat ? state.agents[conv.agentId] : null;
@@ -155,7 +154,6 @@ export function DetailsPanel({ conv }) {
           {conv.type === "human" && (
             <Btn variant={blocked ? "ghost" : "danger"} onClick={() => setBlockOpen(true)}>{blocked ? "解除我的拉黑" : "拉黑此用户"}</Btn>
           )}
-          {conv.type === "human" && blockedByThem && <Reason>对方拉黑了你，只能由对方解除。</Reason>}
           {/* 举报 (migration 150): the person of this direct chat, or this group — the store's report dialog (ReportModal.jsx). */}
           {conv.type === "human" && <Btn onClick={() => dispatch({ type: "report/open", target: { kind: "person", personId: other } })}>举报此用户</Btn>}
           {group && conv.myRole !== "observer" && (

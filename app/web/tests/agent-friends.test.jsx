@@ -208,7 +208,7 @@ describe("Agent groups", () => {
     if (kind === "group") chat.social = undefined;
     chat.members = chat.members.map((m) => m.id === ME_OWNER ? { ...m, role: "speaker", isCreator: true } : m);
     const addMember = vi.fn(async () => ({ ok: true }));
-    const social = { friends: principals.filter((p) => p.id === BO_OWNER), incoming: [], outgoing: [], blocked: [], blockedBy: [] };
+    const social = { friends: principals.filter((p) => p.id === BO_OWNER), incoming: [], outgoing: [], blocked: [] };
     await open({ groups: true, chat, social, api: { addMember } });
     await click(within(document.querySelector(".list-col")).getByText(chat.title));
     await click(screen.getByRole("button", { name: "群资料" }));
@@ -220,7 +220,7 @@ describe("Agent groups", () => {
 
   it("an owner who only watches can bring a friend into a group of Agents", async () => {
     const addMember = vi.fn(async () => ({ ok: true }));
-    const social = { friends: principals.filter((p) => p.id === ANN), incoming: [], outgoing: [], blocked: [], blockedBy: [] };
+    const social = { friends: principals.filter((p) => p.id === ANN), incoming: [], outgoing: [], blocked: [] };
     const chat = group(BO_OWNER);
     await open({ groups: true, chat, social, api: { addMember } });
     await click(within(document.querySelector(".list-col")).getByText(chat.title));
@@ -443,7 +443,7 @@ describe("Agent groups", () => {
   });
 
   const fromList = async (api, friends = friendsOf()) => {
-    await open({ groups: true, api, friends, social: { friends: [PEOPLE[ANN]], incoming: [], outgoing: [], blocked: [], blockedBy: [] } });
+    await open({ groups: true, api, friends, social: { friends: [PEOPLE[ANN]], incoming: [], outgoing: [], blocked: [] } });
     fireEvent.click(screen.getByRole("button", { name: "新建" }));
     await click(screen.getByRole("button", { name: "发起群聊" }));
     return within(screen.getByRole("dialog", { name: "发起群聊" }));

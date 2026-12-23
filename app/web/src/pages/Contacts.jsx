@@ -9,7 +9,6 @@ import { entity, isAgent, myAgents, nameOf } from "../state/selectors.js";
 import { RealNameLine, RemarkRow } from "./RemarkRow.jsx";
 import {
   agentContactsOf,
-  blockedMe,
   directConvWith,
   friendIds,
   iBlocked,
@@ -145,7 +144,7 @@ export function ContactsList() {
                 <span className="row-sub">
                   <span className="row-preview">
                     {state.people[id].handle}
-                    {iBlocked(state, id) ? " · 已拉黑" : blockedMe(state, id) ? " · 对方拉黑了你" : ""}
+                    {iBlocked(state, id) ? " · 已拉黑" : ""}
                   </span>
                 </span>
               </span>
@@ -204,9 +203,8 @@ export function ContactCard() {
   const lapsed = rel !== null && rel !== "friend" && isPast(request?.expiresAt, now);
   const blocked = iBlocked(state, id);
   const blockedNote = blocked ? <p className="muted">你已拉黑{who.name}：你们之间不能发送新消息，已有历史不受影响。</p> : null;
-  const blockedByThem = blockedMe(state, id);
   const handle = who.handle.replace(/^@/, "");
-  const applyReason = blocked ? "你已拉黑对方，需先解除拉黑" : blockedByThem ? "对方拉黑了你，无法发送申请" : "";
+  const applyReason = blocked ? "你已拉黑对方，需先解除拉黑" : "";
 
   const go = async (key, work, action, done) => {
     const res = await run(key, work, (e) => friendErrorText(action, e));
@@ -233,7 +231,6 @@ export function ContactCard() {
         <div>
           <h2>
             {who.name} {blocked && <Tag tone="warn">已拉黑</Tag>}
-            {blockedByThem && <Tag tone="warn">对方拉黑了你</Tag>}
           </h2>
           {/* (`who.name` is my 备注名 for them when I gave one: their own name is then said here.) */}
           <RealNameLine id={id} />
@@ -304,7 +301,6 @@ export function ContactCard() {
             <Reason>{applyReason}</Reason>
           </div>
         )}
-        {blockedByThem && <Notice tone="warn">{who.name}拉黑了你，只能由对方解除。你们之间不能发送新消息，也不能互相申请好友。</Notice>}
 
         <RemarkRow id={id} />
         {/* (Only where there is a conversation with them: a person reached from the use page may be no friend at all.) */}

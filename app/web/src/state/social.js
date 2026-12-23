@@ -31,8 +31,6 @@ export function relationOf(state, id) {
 export const requestWith = (state, id) => state.relations[`${ME}|${id}`] ?? state.relations[`${id}|${ME}`] ?? null;
 
 export const iBlocked = (state, id) => state.blocks.some((b) => b.by === ME && b.target === id);
-export const blockedMe = (state, id) => state.blocks.some((b) => b.by === id && b.target === ME);
-export const blockBetween = (state, id) => iBlocked(state, id) || blockedMe(state, id);
 
 /** The direct conversation with a friend (it exists once you are friends), or undefined. */
 export const directConvWith = (state, id) => Object.values(state.convs).find((c) => c.type === "human" && c.peerId === id);
@@ -43,9 +41,9 @@ export const directConvWith = (state, id) => Object.values(state.convs).find((c)
  */
 export const dealtWith = (state, id) => relationOf(state, id) !== null || Object.values(state.convs).some((c) => c.members.includes(id));
 
-/** My friends who can be put in a group: known by name, no block in either direction, not in `exclude`. */
+/** My friends who can be put in a group: known by name, not blocked by me, not in `exclude`. */
 export const eligibleFriends = (state, exclude = []) =>
-  friendIds(state).filter((id) => state.people[id] && !blockBetween(state, id) && !exclude.includes(id));
+  friendIds(state).filter((id) => state.people[id] && !iBlocked(state, id) && !exclude.includes(id));
 
 /** Local filter by name — the one I am shown (my 备注名 for them) or their own — or account name (@handle). */
 export const matchesPerson = (person, query) => {

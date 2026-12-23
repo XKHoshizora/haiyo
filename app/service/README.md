@@ -1527,7 +1527,7 @@ Every error body is `{"error": "<snake_case_code>"}`, sometimes with details nex
 | 402 | `no_quota` | A site-model call cannot start: nothing is left to pay for it (see Metering). `reason` `free_and_balance` (a free-tier model: today's free allowance and the balance are both used up; `resetsAt`, the next midnight in `SITE_TIMEZONE`, ISO instant) or `balance` (a paid-tier model: no balance) |
 | 403 | `forbidden` | Cross-site request, or not allowed by the route's rule (e.g. only the creator renames) |
 | 403 | `terms_required` | While the site requires the terms (`LEGAL.required`; at registration, 400 `terms_required` for an acceptance missing): every route that needs a session, while the account has not accepted the terms and the privacy policy in force (Accounts and sessions, Terms); not `GET /api/me` and `POST /api/me/terms`, which the question needs. Nothing was done |
-| 403 | `cannot_send` | With `reason`: `blocked` or `not_friends` (a direct chat whose pair cannot write to each other), `account_closed` (a direct chat whose other person deleted their account: Accounts and sessions, Deleting an account), or `agent_deleted` (an Agent's conversation after the Agent was deleted: sending, uploading, starting a new topic) |
+| 403 | `cannot_send` | With `reason`: `not_friends`, `blocked` (you blocked them) or `refused` (they blocked you; nothing said so before) in a direct chat, `account_closed` (a direct chat whose other person deleted their account: Accounts and sessions, Deleting an account), or `agent_deleted` (an Agent's conversation after the Agent was deleted: sending, uploading, starting a new topic) |
 | 403 | `agent_limit` | Creating an Agent with as many undeleted Agents as the account's tier allows |
 | 404 | `not_found` | Does not exist, or is not yours to see (identical answers) |
 | 409 | `agent_deleted` | Editing, pausing, resuming or changing the avatar of a deleted Agent, retrying its reply, or confirming or discarding its persona proposals |
@@ -5197,9 +5197,15 @@ Nobody else is ever told it — not the one it names, not anyone you share a con
 
 A friendship is mutual and made by a request the other side accepts. Accepting creates the pair's direct
 chat (or reuses it, with a `friendship_restored` notice). Ending the friendship or a block in either
-direction keeps the chat and its history but nobody can send there (`canSend.reason` `not_friends` /
-`blocked`). Social changes push `social` to both people; changes to their direct chat also push
-`conversation` and the notice as `message`.
+direction keeps the chat and its history but nobody can send there (`canSend.reason` `not_friends`, or
+`blocked` for the one who blocked). Social changes push `social` to both people; changes to their direct chat
+also push `conversation` and the notice as `message`.
+
+Being blocked is not announced, as between people in WeChat. Nothing tells the one who was blocked before they
+send: `GET /api/social` lists only their own blocks, their `canSend` stays as if there were no block, and the
+notices of the block and of its lifting reach them as `withheld` (a place in the history, no words, nobody
+named). A message or a friend request they then send is refused with `refused`; a file is taken when it is
+picked, and the message that would carry it is refused.
 
 #### `GET /api/social`
 
@@ -5211,7 +5217,7 @@ direction keeps the chat and its history but nobody can send there (`canSend.rea
   "incoming":  [{ "id": "<request id>", "principal": { "id", "handle", "displayName", "avatarVersion" }, "createdAt": "…", "expiresAt": "…" }],
   "outgoing":  [ /* the same shape; principal is the recipient */ ],             // both newest first, live pending only
   "blocked":   [{ "id", "handle", "displayName", "avatarVersion", "kind": "human" | "agent" }],     // whom you blocked, by handle (an Agent by its full handle; a deleted Agent is not listed)
-  "blockedBy": [{ "id", "handle", "displayName", "avatarVersion" }]                               // who blocked you, by handle
+  "blockedBy": []                                                                                  // always empty (pages opened before 2026-12-24 read it)
 }
 ```
 
@@ -5222,8 +5228,8 @@ Refetch it on a `social` push.
 *Session: required.* Body: `handle` (as for lookup). → 201 `{"id": "<request id>"}`. The request expires after
 24 hours.
 
-- Errors: 404 `not_found` (no such handle), 400 `invalid_request` (yourself), 403 `blocked` (a block in
-  either direction), 409 `already_friends`, 409 `request_pending` (a live request between the two exists, in
+- Errors: 404 `not_found` (no such handle), 400 `invalid_request` (yourself), 403 `blocked` (you blocked them), 403
+  `refused` (they blocked you), 409 `already_friends`, 409 `request_pending` (a live request between the two exists, in
   either direction).
 - Limit: 20 per minute (refused requests count). Pushes: `social` to both.
 
@@ -5239,7 +5245,7 @@ expired). 404 `not_found` unless you sent or received it.
 
 - Errors: 404 `not_found` (unknown, not yours, or you are the sender), 409 `request_not_pending` (already
   decided or recorded as expired), 409 `request_expired` (pending but past 24 h; from now on it is
-  `expired`), 403 `blocked` (a block in either direction).
+  `expired`), 403 `blocked` (you blocked them), 403 `refused` (they blocked you).
 - Pushes: `social` to both; `conversation` for the direct chat (a new one, or a re-opened one with its
   `friendship_restored` notice as `message`).
 
@@ -5489,7 +5495,7 @@ owner also removes their Agent.
   and nothing is stored. A message stored before this rule (no fingerprint) is returned as before, whatever the retry carries.
   A refused send stored nothing: its key is free for a corrected request.
 - Errors: 404 `not_found` (not a current member, closed, unknown), 403 `cannot_send` with `reason`
-  `blocked` or `not_friends` (direct chats), 400 `invalid_request` (empty text without attachment, a
+  `blocked`, `refused` or `not_friends` (direct chats), 400 `invalid_request` (empty text without attachment, a
   `replyToSeq` you cannot see, an attachment that is not your unsent upload here), 400 `bad_mentions` (above).
 - In your Agent's conversation, a message (not a repeat) may start the Agent's reply in the same transaction, be
   folded into one not begun yet, or wait for the one in progress and get its own reply after it (see Agents and runs). In a
@@ -6815,7 +6821,7 @@ else of the Agent ever does. The member list (`GET /api/conversations/:id/member
   "peerId": "…",                                   // direct chats only: the other person of the pair
   "agentId": "…",                                  // Agent conversations only: the Agent (no peerId)
   "agent": { "paused": false, "deleted": false },  // Agent conversations only
-  "canSend": { "ok": true } | { "ok": false, "reason": "blocked" | "not_friends" | "account_closed" | "closed" | "agent_deleted" | "no_access" | "agent_unavailable" },   // a social conversation says blocked only to the one whose block it is; everyone else reads no_access (a send's 403 the same)
+  "canSend": { "ok": true } | { "ok": false, "reason": "blocked" | "not_friends" | "account_closed" | "closed" | "agent_deleted" | "no_access" | "agent_unavailable" },   // a social conversation says blocked only to the one whose block it is; everyone else reads no_access (a send's 403 the same); a direct chat says blocked only to the one whose block it is, and nothing to the other (their send is refused: `refused`)
   "social": { "participants": ["<lower id>", "<higher id>"], "agents": [{ "id": "…", "ownerId": "…" }] },   // social conversations (type "agent_social") only; nothing owner-only; myRole there: speaker for a participant, observer for a supervising owner
   "members": [{ "id": "…", "role": "speaker", "isCreator": true }],   // current members, join order; isCreator only in groups
   "lastSeq": 42,       // the conversation's newest seq (counts messages from before you joined too)
@@ -7065,8 +7071,9 @@ client can render its own:
 | `group_renamed` | `actorId`, `title` (the new one) | a rename that changes the title |
 | `friendship_ended` | `actorId` (who ended it), `principalId` (the other) | `DELETE /api/friends/:principalId`, in the pair's direct chat |
 | `friendship_restored` | `actorId` (who accepted), `principalId` (who asked) | accepting a request when the pair already has a direct chat |
-| `blocked` | `actorId` (who blocked), `principalId` (who is blocked) | a new block, in the pair's direct chat if any |
-| `unblocked` | `actorId`, `principalId` | lifting a block, in the pair's direct chat if any |
+| `blocked` | `actorId` (who blocked), `principalId` (who is blocked) | a new block, in the pair's direct chat if any; sent to `actorId` alone |
+| `unblocked` | `actorId`, `principalId` | lifting a block, in the pair's direct chat if any; sent to `actorId` alone |
+| `withheld` | none, and `text` is empty | never stored: what the other of the two is sent in the place of a `blocked` or `unblocked` notice, so that no `seq` is missing. Clients show nothing for it |
 | `topic_reset` | `actorId` (the owner) | `POST /api/conversations/:id/topic`, in an Agent's conversation: what comes before it is no longer shown to the Agent's model |
 | `memory_changed` | `actorId` = the Agent, `changeId`, `lines` (`记住了：…`, `改成了：…`, `忘掉了：…`, `锁进了保险箱：…`; while the change is pending the future tense, `要记住：…`, `要改成：…`, `要忘掉：…`, `要锁进保险箱：…`, a dream's `要合并成：…`, `要拆成：…`, written again in the past once it is applied; under an applied merge's `合并了 {k} 条：…` one `原来：…` line per note it merged, as it was; `听说：「{speaker}」在「{group}」里说：…` for hearsay; for a request to unlock, the note's text), `vaultLines` (booleans, one per line: the note is in the vault afterwards), `sourceLines` (only on a notice with an applied merge: booleans, one per line, true for each `原来：…` line — a note the merge above it joined, part of that merge's line; a client tells them by this, never by a line's text, which a note may begin with too), `pending`, `unlock`, `full`, `status` (`applied`, `undone`, `pending`, `discarded`, or `expired`: the record of the change was swept 30 days after it was over, the notice stays with the lines it was stored with and nothing to decide) | a review (小憩) or a dream (入梦) changed, or proposed to change, the Agent's notes, in the owner's own conversation with it, sent to the owner only; text “记忆已更新”; also `phase` (`"rest"`, or `"dream"` for a dream: `合并了 {k} 条：…`, `改成了：…`, `拆成了：…`, `锁进了保险箱：…`) and `count` (the number of lines); a hearsay notice `heard` (per line `{conversationId, speakerId, saidAt}`) |
 | `agents_halted` | `actorId` (who halted) | `POST /api/conversations/:id/agents/halt`, in a group that was not halted already: “{名字} 让 Agent 停止了接话” |

@@ -42,8 +42,12 @@ test("blocking disables the other side's composer with the reason; unblocking en
   await ann.page.getByRole("button", { name: "拉黑此用户" }).click();
   await ann.page.getByRole("dialog", { name: `拉黑${bo.displayName}` }).getByRole("button", { name: "确认拉黑" }).click();
 
-  await expectHeld(boChat, `${ann.displayName}拉黑了你，只能由对方解除`);
-  await expectHeld(annChat, `你已拉黑 ${bo.displayName}`);
+  await expectHeld(annChat, `你已拉黑${bo.displayName}`);
+  // (Bo is told nothing: his box is there, and what he sends is turned away.)
+  await composer(boChat).fill(`拉黑之后 ${tag}`);
+  await boChat.getByRole("button", { name: "发送", exact: true }).click();
+  await expect(boChat.locator("li", { hasText: `拉黑之后 ${tag}` })).toContainText("消息已发出，但被对方拒收了");
+  await expect(boChat).not.toContainText("拉黑了");
   await expectOnce(boChat, `拉黑之前 ${tag}`);
 
   await ann.page.getByRole("button", { name: "解除我的拉黑" }).click();

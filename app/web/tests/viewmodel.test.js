@@ -171,7 +171,8 @@ describe("messages", () => {
       "小安将群名改为「新名字」",
       "小安解除了与你的好友关系，双方不能再发送新消息，已有历史不受影响",
       "你和小安重新成为好友，可以继续发送消息",
-      "小安拉黑了你，只能由对方解除。双方不能再发送新消息，已有历史不受影响",
+      // (That she blocked me is not for me to read, whoever sent it.)
+      "",
       "你拉黑了小安。双方不能再发送新消息，已有历史不受影响",
       "你解除了对小安的拉黑",
       // an event this client does not know: nothing (batch 2C); someone nobody named here, a malformed event: the
@@ -181,7 +182,7 @@ describe("messages", () => {
       "名字缺了",
       `你创建了群聊「大群」，并邀请${["小安", ...Array(9).fill("阿波")].join("、")}等11人加入`,
     ]);
-    expect(v.convs[G1].messages.filter((m) => m.hidden).map((m) => m.seq)).toEqual([12]);
+    expect(v.convs[G1].messages.filter((m) => m.hidden).map((m) => m.seq)).toEqual([9, 12]);
   });
 
   it("the notices of Agents talking to each other in a group (batch 2C); an unknown event shows nothing and never fails", () => {
@@ -346,17 +347,13 @@ describe("social: relations, blocks and the hold", () => {
     incoming: [{ id: "r-in", principal: pub(BO, "bo", "阿波"), createdAt: at(1), expiresAt: at(2) }],
     outgoing: [],
     blocked: [pub(BO, "bo", "阿波")],
-    blockedBy: [pub(ANN, "ann", "小安")],
   };
 
   it("relations keyed subject|target and blocks as {by, target} with the me alias", () => {
     const v = toView(model({ conversations: [], social }), { now: NOW });
     expect(v.relations[`${ME}|${ANN}`]).toEqual({ status: "established" });
     expect(v.relations[`${BO}|${ME}`]).toMatchObject({ status: "incoming", requestId: "r-in", expiresAt: at(2) });
-    expect(v.blocks).toEqual([
-      { by: ME, target: BO },
-      { by: ANN, target: ME },
-    ]);
+    expect(v.blocks).toEqual([{ by: ME, target: BO }]);
   });
 
   it("outgoing requests are pending from me", () => {
@@ -368,7 +365,7 @@ describe("social: relations, blocks and the hold", () => {
     const v = toView(
       model({
         conversations: [
-          direct(D1, ANN, { canSend: { ok: false, reason: "blocked" } }),
+          direct(D1, ANN),
           direct(D2, BO, { canSend: { ok: false, reason: "blocked" } }),
           direct("00000000-0000-4000-8000-0000000000c5", BO, { canSend: { ok: false, reason: "not_friends" } }),
           group(G1),
@@ -377,15 +374,15 @@ describe("social: relations, blocks and the hold", () => {
       }),
       { now: NOW },
     );
-    expect(v.convs[D1].hold).toMatchObject({ kind: "block", reason: "blocked", pending: ["小安拉黑了你，只能由对方解除"] });
-    expect(v.convs[D1].hold.text).toContain("小安拉黑了你，只能由对方解除");
-    expect(v.convs[D2].hold).toMatchObject({ kind: "block", pending: ["你已拉黑 阿波"] });
+    expect(v.convs[D1].hold).toBeNull();
+    expect(v.convs[D2].hold).toMatchObject({ kind: "block", reason: "blocked", pending: ["你已拉黑阿波"] });
+    expect(v.convs[D2].hold.text).toBe("你已拉黑阿波。双方不能再发送新消息，已有历史不受影响。");
     expect(v.convs["00000000-0000-4000-8000-0000000000c5"].hold).toMatchObject({ kind: "relation", reason: "not_friends" });
     expect(v.convs["00000000-0000-4000-8000-0000000000c5"].hold.text).toContain("对方已不是你的好友");
     // a block between members never stops a group in batch 1
     expect(v.convs[G1].hold).toBeNull();
     expect(publishBlock(v, v.convs[G1])).toBeNull();
-    expect(publishBlock(v, v.convs[D1])).toBe(v.convs[D1].hold);
+    expect(publishBlock(v, v.convs[D2])).toBe(v.convs[D2].hold);
   });
 
   it("a send refused with cannot_send shows at once", () => {

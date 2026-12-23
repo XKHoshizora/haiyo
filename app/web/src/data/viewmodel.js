@@ -14,7 +14,7 @@ import { remarkOf, shownName } from "./remarks.js";
 import { LINE_CODES } from "./errandCopy.js";
 import { ERRAND_UNREAD, albumOffers, applyRemoved, composerEmpty, isTwin, messageOffers, ownsAgent } from "./model.js";
 import { attachmentsPerMessage } from "./sync.js";
-import { ONE_FILE_ONLY_TEXT, albumRefusalText, chipFailureText, failedChipsText, failureText, textFailureText, uploadingText } from "./uploadErrors.js";
+import { ONE_FILE_ONLY_TEXT, albumRefusalText, chipFailureText, failedChipsText, failureText, isTurnedAway, textFailureText, uploadingText } from "./uploadErrors.js";
 
 const dateAt = (ms) => Number.isFinite(ms) ? new Date(ms) : null;
 
@@ -400,14 +400,13 @@ export function noticeText(system, fallback, nameOf, where = {}) {
     case "friendship_restored":
       text = `${n(system.actorId)}和${n(system.principalId)}重新成为好友，可以继续发送消息`;
       break;
+    // A block and its lifting are read by the one who did it: nobody is told that they were blocked (the service sends them no such notice).
     case "blocked":
-      // "只能由对方解除" is said to the one who was blocked; the one who blocked can lift it themselves.
-      text =
-        system.actorId === ME
-          ? `${n(system.actorId)}拉黑了${n(system.principalId)}。${CANNOT_SEND_ANY_MORE}`
-          : `${n(system.actorId)}拉黑了${n(system.principalId)}，只能由对方解除。${CANNOT_SEND_ANY_MORE}`;
+      if (system.actorId !== ME) return null;
+      text = `${n(system.actorId)}拉黑了${n(system.principalId)}。${CANNOT_SEND_ANY_MORE}`;
       break;
     case "unblocked":
+      if (system.actorId !== ME) return null;
       text = `${n(system.actorId)}解除了对${n(system.principalId)}的拉黑`;
       break;
     case "memory_changed":
@@ -1286,6 +1285,8 @@ function pendingBaseView(p, { held, alias, now }) {
     status: p.status === "checking" ? "sending" : p.status,
     // Failed, and whether it is stored could not be asked yet: never called unsent (the key only then).
     ...(p.status === "failed" && p.lost === "unknown" ? { unsure: true } : {}),
+    // Turned away by someone who blocked me: said by this line alone, in its own words (the key only then).
+    ...(p.status === "failed" && isTurnedAway(p.error) ? { turnedAway: true } : {}),
     clientTxn: p.clientTxn,
     error: p.error,
     /** While the file is queued or uploading: {phase: "queued" | "uploading", progress: 0..1}; else null. */
@@ -1323,13 +1324,10 @@ function holdOf(conv, social, people) {
   }
   // The other person deleted their account (accounts/deletion.ts): nobody can write to them; the history stays.
   if (reason === "account_closed") return { kind: "accountClosed", reason, text: "对方已注销账号，不能再发送新消息。已有历史仍可查看。", pending: [], canRestore: false };
+  // (My own block: one by the other person is told by the message they turn away alone.)
   if (reason === "blocked") {
-    const name = people[conv.peerId]?.name ?? "对方";
-    const lines = [];
-    if (social?.blocked.some((p) => p.id === conv.peerId)) lines.push(`你已拉黑 ${name}`);
-    if (social?.blockedBy.some((p) => p.id === conv.peerId)) lines.push(`${name}拉黑了你，只能由对方解除`);
-    if (lines.length === 0) lines.push("存在拉黑，只能由拉黑的一方解除");
-    return { kind: "block", reason, text: `${lines.join("；")}。双方不能再发送新消息，已有历史不受影响。`, pending: lines, canRestore: false };
+    const line = `你已拉黑${people[conv.peerId]?.name ?? "对方"}`;
+    return { kind: "block", reason, text: `${line}。${CANNOT_SEND_ANY_MORE}。`, pending: [line], canRestore: false };
   }
   return {
     kind: "relation",
@@ -1780,7 +1778,7 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
   // (A blocked entry may be an Agent — `kind: "agent"`, said by the service — and is then an Agent, listed below under `agents`, never a person.)
   const blockedAgents = [];
   if (social) {
-    const named = [...social.friends, ...social.blocked, ...social.blockedBy, ...social.incoming.map((r) => r.principal), ...social.outgoing.map((r) => r.principal)];
+    const named = [...social.friends, ...social.blocked, ...social.incoming.map((r) => r.principal), ...social.outgoing.map((r) => r.principal)];
     for (const p of named) {
       if (p.id === meId || people[p.id]) continue;
       if (p.kind === "agent") blockedAgents.push(p);
@@ -1964,7 +1962,6 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
     for (const r of social.outgoing) relations[`${ME}|${r.principal.id}`] = request(r, "pending");
     for (const r of social.incoming) relations[`${r.principal.id}|${ME}`] = request(r, "incoming");
     for (const p of social.blocked) blocks.push({ by: ME, target: p.id });
-    for (const p of social.blockedBy) blocks.push({ by: p.id, target: ME });
   }
 
   return {

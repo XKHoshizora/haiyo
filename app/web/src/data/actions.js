@@ -16,7 +16,7 @@ import { agentErrorText, commonErrorText, draftErrorText, isInterface, otherInte
 import { attachmentsPerMessage } from "./sync.js";
 import { createUnsure } from "./unsure.js";
 import { agentKey, createOrder, holdAgent, holdAgentList, failedAgentList, holdAgentLook, holdLooks } from "./order.js";
-import { ALBUMS_OFF_REFILL_TEXT, ignoredText, retryHopeless } from "./uploadErrors.js";
+import { ALBUMS_OFF_REFILL_TEXT, ignoredText, isTurnedAway, retryHopeless } from "./uploadErrors.js";
 import {
   albumOffers,
   clearStaged,
@@ -296,7 +296,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       request({ conversation: conversationId });
       return { ok: false, clientTxn, error, refilled: true };
     }
-    if (error.code === "cannot_send") {
+    if (error.code === "cannot_send" && !isTurnedAway(error)) {
       setModel(setCanSend(getModel(), conversationId, { ok: false, reason: error.reason ?? "not_friends" }));
       request({ social: true, conversation: conversationId });
     } else if (error.status === 404) request({ conversation: conversationId });

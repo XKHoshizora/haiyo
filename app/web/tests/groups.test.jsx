@@ -55,13 +55,12 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** Friends: 小安, 阿波, 朵拉, plus 伊芙 (I blocked her) and 小陈 (blocked me): the last two are never offered. */
+/** Friends: 小安, 阿波, 朵拉, plus 伊芙 (I blocked her): she is never offered. */
 const social = () => ({
-  friends: [PEOPLE[ANN], PEOPLE[BO], PEOPLE[DORA], PEOPLE[EVE], PEOPLE[CY]],
+  friends: [PEOPLE[ANN], PEOPLE[BO], PEOPLE[DORA], PEOPLE[EVE]],
   incoming: [],
   outgoing: [],
   blocked: [PEOPLE[EVE]],
-  blockedBy: [PEOPLE[CY]],
 });
 const baseSync = () =>
   syncOf(
@@ -385,7 +384,7 @@ describe("the group page", () => {
 });
 
 describe("adding members", () => {
-  it("offers only my friends who are not in the group and not blocked either way, and adds one", async () => {
+  it("offers only my friends who are not in the group and whom I have not blocked, and adds one", async () => {
     const addMember = vi.fn(async () => {
       env.sync = () =>
         syncOf(
@@ -555,7 +554,7 @@ describe("Agents in a group (batch 2C)", () => {
     expect(addMember).toHaveBeenCalledWith(G1, AG1);
     expect(within(dialog()).queryByRole("heading", { name: "我的 Agent" })).toBeNull();
     expect(within(dialog()).queryByRole("list", { name: "可添加的 Agent" })).toBeNull();
-    expect(dialog().textContent).toContain("没有可以添加的好友或 Agent：你的好友都已在群里，或与你有拉黑关系，你的 Agent 也都已在群里。");
+    expect(dialog().textContent).toContain("没有可以添加的好友或 Agent：你的好友都已在群里，或被你拉黑了，你的 Agent 也都已在群里。");
   });
 
   it("an Agent's row carries the Agent tag, its owner, and its intro · field; 共 N 位成员 counts everyone, the chat header people and Agents", async () => {

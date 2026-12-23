@@ -86,7 +86,7 @@ function routes(over = {}) {
 async function open({ on = true, convs = [visiting()], social = {}, api = routes() } = {}) {
   const app = await openApp({
     sync: () => ({ ...syncOf([agentConv(A1, AG1), ...convs], [wire(SV, 1, AGB, "你好")], PEOPLE), ...(on ? { social: { enabled: true } } : {}) }),
-    social: { friends: [], incoming: [], outgoing: [], blocked: [], blockedBy: [], ...social },
+    social: { friends: [], incoming: [], outgoing: [], blocked: [], ...social },
     api,
     handlers: { agents: () => ({ agents: [agentOf(AG1, { model: { source: "site", id: "free-1" } })] }), models: () => MODELS },
   });

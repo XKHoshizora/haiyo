@@ -10,7 +10,7 @@ import { socialOn, supervisorLabel } from "../state/social.js";
 import { EXTERNAL_COPY, namesAgent, replyPoints } from "../data/viewmodel.js";
 import { REPORT_QUOTE } from "../data/errandCopy.js";
 import { useShowReplyPoints } from "../data/prefs.js";
-import { failureText } from "../data/uploadErrors.js";
+import { TURNED_AWAY_TEXT, failureText } from "../data/uploadErrors.js";
 import { Avatar, Btn, ExternalMark, Tag, TextLink } from "../ui/primitives.jsx";
 import { MediaBody } from "../ui/MediaBody.jsx";
 import { FileCard } from "../ui/FileCard.jsx";
@@ -718,9 +718,9 @@ export function MessageItem({ msg, fresh = false, conv, onReply, onJump, onOpenM
             // it would be refused the same way, and 删除.
             <>
               <span className="failed">
-                <CircleAlert size={14} aria-hidden="true" /> {msg.unsure ? UNSURE_TEXT : "发送失败，未发布"}
+                <CircleAlert size={14} aria-hidden="true" /> {msg.unsure ? UNSURE_TEXT : msg.turnedAway ? TURNED_AWAY_TEXT : "发送失败，未发布"}
               </span>
-              <span className="muted">{msg.unsure ? UNSURE_NOTE : msg.failure}</span>
+              {!msg.turnedAway && <span className="muted">{msg.unsure ? UNSURE_NOTE : msg.failure}</span>}
               {msg.offers.includes("retry") && (
                 <Btn small onClick={retry}>
                   <RotateCw size={14} aria-hidden="true" /> 重试

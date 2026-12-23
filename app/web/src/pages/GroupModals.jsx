@@ -6,7 +6,7 @@ import { groupErrorText, socialErrorText } from "../data/errorTexts.js";
 import { groupTitle } from "../auth/validation.js";
 import { ME } from "../data/identities.js";
 import { convTitle, isAgent, myAgents, nameOf, ownerOf, shownNameOf } from "../state/selectors.js";
-import { blockBetween, directConvWith, eligibleFriends, matchesPerson, myOwnAgentRows } from "../state/social.js";
+import { directConvWith, eligibleFriends, iBlocked, matchesPerson, myOwnAgentRows } from "../state/social.js";
 import { Avatar, Btn, Field, IdentityLine, Modal, Notice, Tag, focusInvalid } from "../ui/primitives.jsx";
 import { useMounted } from "../ui/lifecycle.js";
 import { openAgentChat } from "./AgentForm.jsx";
@@ -43,7 +43,7 @@ export function NewGroupModal({ initialAgent, onClose }) {
     if (!a.deleted) options.set(a.id, { ...a, agent: true });
   }
   for (const { friend } of held?.friends ?? []) {
-    if (options.has(friend.id) || blockBetween(state, friend.id) || blockBetween(state, friend.ownerId)) continue;
+    if (options.has(friend.id) || iBlocked(state, friend.id) || iBlocked(state, friend.ownerId)) continue;
     options.set(friend.id, { ...friend, agent: true, name: shownNameOf(state, friend), handle: `@${friend.handle}` });
   }
   const shown = [...options.values()].filter((p) => matchesPerson(p, query));
@@ -180,7 +180,7 @@ export function AddMemberModal({ conv, onClose }) {
   return (
     <Modal title="添加成员" onClose={onClose} footer={<Btn onClick={onClose}>完成</Btn>}>
       <SearchField value={query} onChange={setQuery} label={friendsOnly ? "搜索好友" : "搜索好友或我的 Agent"} />
-      {offered.length === 0 && agents.length === 0 && <p className="muted">{friendsOnly ? "没有可以添加的好友：你的好友都已在群里，或与你有拉黑关系。" : "没有可以添加的好友或 Agent：你的好友都已在群里，或与你有拉黑关系，你的 Agent 也都已在群里。"}</p>}
+      {offered.length === 0 && agents.length === 0 && <p className="muted">{friendsOnly ? "没有可以添加的好友：你的好友都已在群里，或被你拉黑了。" : "没有可以添加的好友或 Agent：你的好友都已在群里，或被你拉黑了，你的 Agent 也都已在群里。"}</p>}
       {offered.length + agents.length > 0 && shown.length + shownAgents.length === 0 && <p className="muted">{friendsOnly ? "没有找到匹配的好友。" : "没有找到匹配的好友或 Agent。"}</p>}
       <ul className="member-rows people-rows" aria-label="可添加的好友">
         {shown.map((id) => (

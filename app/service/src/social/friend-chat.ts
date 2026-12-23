@@ -1,5 +1,5 @@
 import type { Config } from "../config.ts";
-import type { CanSend } from "../conversations/store.ts";
+import type { ToldCanSend } from "../conversations/store.ts";
 import type { Queryable, Tx } from "../db.ts";
 import { standingBarsSql } from "./reach.ts";
 import { blockedByReader, blockedEitherWay } from "./relations.ts";
@@ -23,8 +23,8 @@ export type FriendState = "requested" | "live" | "ended";
  * `no_access` (conversations/store.ts `socialCanSendMany`: nobody is told the other side shut it); `agent_deleted` when either Agent is
  * deleted; `agent_unavailable` when one is disabled or the switch is off; everything else `no_access`.
  */
-export async function friendChatsCanSend(q: Queryable, conversationIds: readonly string[], config: Pick<Config, "social">, reader: string | null): Promise<Map<string, CanSend>> {
-  const out = new Map<string, CanSend>();
+export async function friendChatsCanSend(q: Queryable, conversationIds: readonly string[], config: Pick<Config, "social">, reader: string | null): Promise<Map<string, ToldCanSend>> {
+  const out = new Map<string, ToldCanSend>();
   if (conversationIds.length === 0) return out;
   const { rows } = await q.query<{ id: string; state: FriendState; deleted: boolean; disabled: boolean; blocked: boolean; barred: boolean; mine: boolean }>(
     `select f.conversation_id as id, f.state, ${blockedByReader("$2::uuid", ["pl.id", "ph.id"])} as mine,
