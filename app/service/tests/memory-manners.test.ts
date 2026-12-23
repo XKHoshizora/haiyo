@@ -33,6 +33,8 @@ const answering = (over: ScriptedAnswers = {}, down?: string) =>
 let first = 0;
 beforeEach(async () => {
   learn().manner = "on";
+  // (An Agent that spoke on two days is due to write about itself at the next sweep: that would take the answer a review here is given.)
+  learn().self = "off";
   learn().mannerAt = { complaint: 0.7, wish: 0.6, form: 0.7, persona: 0.5 };
   clock.reset();
   first = gateway.calls.length;

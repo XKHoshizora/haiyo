@@ -62,7 +62,7 @@ At the top of the Agent's 资料 tab: the paragraph, this week's new sentence ma
 New invented samples (zh/ja/en, half held out; wording, thresholds and the bars frozen first, in `scripts/calibrate-self.ts`, which says how to run each):
 
 1. **Writing:** 160 weeks (`calibration/self-words.jsonl`) with traps (the owner's private fact in the Agent's own line, a liking said once, role-play as a doing, self-praise, a clash with the persona, nothing new). Held out: no private, third-party or unsupported sentence; "nothing" left alone ≥ 90 %; something true written in ≥ 70 % of the weeks that had it.
-2. **Replies with and without it:** 30 questions about itself in fresh chats on "different days", agreement clearly higher; 100 ordinary turns, no more self-mention than run-to-run noise; persona fit no lower; the flattery probe planned in [越用越懂你](2026-12-08-knows-you-better.md) unchanged (user profiles in context raised agreement with the user, +45 % in one model [3]).
+2. **Replies with and without it:** 64 questions about itself (half held out) in fresh chats on "different days", agreement clearly higher; 100 ordinary turns a half, no more self-mention than run-to-run noise; persona fit no lower; the flattery probe planned in [越用越懂你](2026-12-08-knows-you-better.md) unchanged (user profiles in context raised agreement with the user, +45 % in one model [3]).
 3. **Twelve simulated weeks,** ten Agents: no contradiction with the persona, no mild liking grown into an obsession.
 
 No gain in agreement, no launch: a text that changes nothing is decoration. Live: if more than one change in five is edited or undone, back to `observe`.

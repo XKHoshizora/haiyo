@@ -90,6 +90,16 @@ export interface Material {
   friends: Array<{ name: string; line: string | null }>;
 }
 
+/** How `did` says what is counted (scripts/calibrate-self.ts makes its invented weeks with these too). */
+export const DID = {
+  friend: (name: string, lines: number): string => `和朋友${name}聊天，说了 ${lines} 句`,
+  groups: (groups: number, lines: number): string => `在 ${groups} 个群里说过话，一共 ${lines} 句`,
+  pictures: (n: number): string => `画了 ${n} 张图`,
+  files: (n: number): string => `做了 ${n} 个文件`,
+  errands: (n: number): string => `替主人去找别人办了 ${n} 件事`,
+  timed: (n: number): string => `按主人定的时间做了 ${n} 次事`,
+};
+
 const to = (l: SaidLine): string => (l.room === "own" ? "主人" : l.room === "group" ? "群里的人" : `朋友${l.friend ?? ""}`);
 
 /** The one call's request. The refs are places in `m` (`s1` its first sentence, and so on): `weighed` reads them back. */
@@ -293,11 +303,11 @@ export async function materialFor(q: Queryable, agent: AgentRow, before: string 
   const groups = rooms.rows.filter((r) => r.room === "group");
   const sum = (ns: readonly number[]): number => ns.reduce((a, b) => a + b, 0);
   const counts: Array<[number, (n: number) => string, string[]]> = [
-    [sum(groups.map((g) => g.n)), (n) => `在 ${groups.length} 个群里说过话，一共 ${n} 句`, groups.map((g) => g.line)],
-    [made.filter((m) => m.action === "picture").length, (n) => `画了 ${n} 张图`, []],
-    [made.filter((m) => m.action === "file").length, (n) => `做了 ${n} 个文件`, []],
-    [errands.filter((e) => e.direction === "outgoing").length, (n) => `替主人去找别人办了 ${n} 件事`, []],
-    [sum(timed.map((t) => t.count ?? 0)), (n) => `按主人定的时间做了 ${n} 次事`, []],
+    [sum(groups.map((g) => g.n)), (n) => DID.groups(groups.length, n), groups.map((g) => g.line)],
+    [made.filter((m) => m.action === "picture").length, DID.pictures, []],
+    [made.filter((m) => m.action === "file").length, DID.files, []],
+    [errands.filter((e) => e.direction === "outgoing").length, DID.errands, []],
+    [sum(timed.map((t) => t.count ?? 0)), DID.timed, []],
   ];
   const { now: text, takenOut } = await readSelf(q, agent.id);
   return {
@@ -306,7 +316,7 @@ export async function materialFor(q: Queryable, agent: AgentRow, before: string 
     takenOut,
     said: sharedOut(said.rows.map((r) => ({ id: r.id, day: siteDay(r.at, zone), room: r.room, friend: r.friend, text: shown(r.text, LINE_WEIGHT) }))),
     did: [
-      ...withFriends.map((r) => ({ what: `和朋友${r.friend}聊天，说了 ${r.n} 句`, lines: [r.line] })),
+      ...withFriends.map((r) => ({ what: DID.friend(r.friend!, r.n), lines: [r.line] })),
       ...counts.filter(([n]) => n > 0).map(([n, what, lines]) => ({ what: what(n), lines })),
     ],
     told: (await listRoomVersioned(q, { kind: "self", agentId: agent.id })).filter(({ note }) => !note.vault).map(({ note, version }) => ({ id: note.id, version, text: note.text })),

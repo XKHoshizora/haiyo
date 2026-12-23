@@ -1,13 +1,18 @@
 import { readFileSync } from "node:fs";
+import path from "node:path";
 import { expect, it } from "vitest";
 import type { Queryable } from "../src/db.ts";
 import { seal, sealBody } from "../src/words/lock.ts";
 import { signUp } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
+import { migrationsAfter, MIGRATIONS_DIR } from "./helpers/migrations.ts";
 
 const { app, db } = useApp({ env: SITE_ENV, agentWorker: false });
-const [up, down] = readFileSync(new URL("../migrations/177_words_locked.sql", import.meta.url), "utf8").split("-- Down Migration") as [string, string];
+const halves = (name: string) => readFileSync(path.join(MIGRATIONS_DIR, `${name}.sql`), "utf8").split("-- Down Migration") as [string, string];
+const [up, down] = halves("177_words_locked");
+/** Those since with an index of their own on what 177 made: undone before it and applied after it, as the runner would. */
+const since = migrationsAfter("177_words_locked").map(halves).filter(([sql]) => sql.includes("words_open("));
 
 /** The indexes, checks, functions and tables of the schema, as Postgres writes them. */
 async function shape(q: Queryable): Promise<string[]> {
@@ -23,11 +28,13 @@ async function shape(q: Queryable): Promise<string[]> {
 it("177 is undone while nothing is locked, and applied again it makes the same", async () => {
   const before = await shape(db);
   await db.tx(async (t) => {
+    for (const [, undo] of since.toReversed()) await t.query(undo);
     await t.query(down);
     const without = await shape(t);
     expect(without.filter((s) => /words_open|text_keys|words_found/.test(s))).toEqual([]);
     expect(without.filter((s) => /char_length\(text\).* 9000/.test(s))).toHaveLength(2);
     await t.query(up);
+    for (const [apply] of since) await t.query(apply);
     expect(await shape(t)).toEqual(before);
   });
 });

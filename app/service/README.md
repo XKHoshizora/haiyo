@@ -3375,11 +3375,15 @@ Agent, and of the requests to a model only a reply to the owner's own words in t
 this owner, and while the Agent's memory is off. A sentence is there only while what it rests on is: not once a line of its was recalled, its
 group was left, its friendship ended, or its note was changed, locked or deleted — in an earlier text neither; the periodic clean-up deletes it.
 
-#### `PATCH /api/agents/:id/self/:lineId`, `DELETE /api/agents/:id/self/:lineId`
+#### `PATCH /api/agents/:id/self/:lineId`
 
-`{"text"}`: your own words in place of a sentence, yours from then on: the Agent changes it no more. `DELETE` takes one out. What was replaced
-or taken out is not written again. → 200 with what `GET` answers now. 404 `not_found` for a sentence that is not there (any more), 409
-`room_full` with `left` (the whole text holds 200 of weight), 422 `note_refused` for nothing at all or a key, 409 `agent_deleted`.
+`{"text"}`: your own words in place of a sentence, yours from then on: the Agent changes it no more, and does not write the old one again. → 200
+with what `GET` answers now. 404 `not_found` for a sentence that is not there (any more), while the text is not shown to you (`GET`), and for a
+deleted Agent; 409 `room_full` with `left` (the whole text holds 200 of weight); 422 `note_refused` for nothing at all or a key.
+
+#### `DELETE /api/agents/:id/self/:lineId`
+
+Takes a sentence out, not to be written again; it is still in `earlier`. → 200 and 404 as for `PATCH`.
 
 #### `POST /api/agents/:id/self/restore`
 

@@ -166,3 +166,21 @@ export function lookReportsOf(agentId) {
     return rows.map((r) => ({ reporterId: r.reporter_id, revision: r.revision, note: r.note, open: r.open }));
   });
 }
+
+/**
+ * What Agent `agentId` wrote about itself (自述), as its weekly try would have left it, without a model: `lines` is `[text, basis, daysAgo, goneDaysAgo]`
+ * each, in the order of the text; basis "words" rests on the Agent's first line in `conversationId`.
+ */
+export function writeSelfText(agentId, conversationId, lines) {
+  return withDatabase(async (client) => {
+    for (const [i, [text, basis, came, went = null]] of lines.entries()) {
+      await client.query(
+        `insert into agent_self_lines (agent_id, text, basis, pos, persona_version, written_at, gone_at, message_ids)
+           select $1, $3, $4, $5, a.persona_version, now() - make_interval(days => $6), now() - make_interval(days => $7),
+                  case when $4 = 'words' then array(select id from messages where conversation_id = $2 and sender_id = $1 order by id limit 1) else '{}' end
+             from agents a where a.principal_id = $1`,
+        [agentId, conversationId, text, basis, i, came, went],
+      );
+    }
+  });
+}

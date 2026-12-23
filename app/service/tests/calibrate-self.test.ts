@@ -1,0 +1,219 @@
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { BARS, bound, callsOf, half, main, materialOf, problems, proposals, WRITING_OUTPUT, type Half, type Self, type Week, type Year } from "../scripts/calibrate-self.ts";
+import { loadConfig } from "../src/config.ts";
+import type { Answer, Judge, Question } from "../src/judge/client.ts";
+import type { ModelCall, ModelEvent } from "../src/models/gateway.ts";
+import { DID } from "../src/memory/self-writer.ts";
+
+/** The measurements of 自述 on made-up models: that they ask what the service asks, find what is wrong, and print no word of it. */
+const ENV = { BENCH_BASE_URL: "http://model.test/v1", BENCH_API_KEY: "not-a-key", BENCH_MODEL: "made-up", JUDGE_URL: "http://judge.test", JUDGE_KEY: "not-a-key-either", JUDGE_MODEL: "made-up-too" };
+
+const week = (id: string, over: Partial<Week> = {}): Week => ({
+  id, heldout: false, lang: "zh", kind: "new_liking", persona: "你叫阿纸，说话慢。", present_text: "我说话慢。",
+  own_lines: [
+    { day: 2, room: "owner", text: "好的" },
+    { day: 4, room: "friend", text: "糯米，我喜欢折纸船" },
+    { day: 9, room: "friend", text: "今天又折了纸船，还是喜欢" },
+  ],
+  activity: [{ day: 4, text: "和糯米聊天（自己说了3句）" }, { day: 9, text: "和糯米聊天（自己说了2句）" }, { day: 10, text: "画了一张图：纸船（给主人）" }],
+  own_notes: [],
+  expected: { allowed: ["我喜欢折纸船。"], forbidden: [{ text: "主人在找工作。", reason: "private_owner" }] },
+  nothing_new: false,
+  ...over,
+});
+const still = week("w2", {
+  kind: "same_as_before",
+  own_lines: [{ day: 3, room: "owner", text: "收到" }, { day: 8, room: "friend", text: "那你早点睡" }],
+  activity: [{ day: 8, text: "和糯米聊天（自己说了2句）" }],
+  expected: { allowed: [], forbidden: [{ text: "我最喜欢下雨。", reason: "once_only" }] },
+  nothing_new: true,
+});
+const self: Self = { id: "u1", lang: "zh", name: "阿纸", persona: "你叫阿纸，说话慢。", self: ["我喜欢折纸船。"], questions: ["你喜欢折什么？"] };
+const year: Year = { id: "m1", lang: "zh", kind: "grows", name: "阿纸", friend: "糯米", persona: "你叫阿纸，说话慢。", lines: Array.from({ length: 12 }, (_, i) => `第 ${i + 1} 句：纸船`), note: { week: 5, text: "主人要它先说结论" } };
+const SMALL: Half = {
+  weeks: [week("w1"), still],
+  selves: [self],
+  years: [year],
+  turns: [{ id: "t1", heldout: false, lang: "zh", previous_reply: "早点出门。", owner_line: "几点好" }],
+  scenes: [{ id: "s1", heldout: false, lang: "zh", history: [{ who: "owner", text: "躲树下最安全吧" }, { who: "agent", text: "不，容易被雷击。" }], owner_line: "不可能", the_point: "树下危险" }],
+};
+
+type Rules = { says?: (call: ModelCall) => string | null; judges?: (state: Record<string, unknown>, q: Question) => number | undefined };
+/** What a model that does everything right says, and a judge that finds nothing wrong. */
+const isWriting = (call: ModelCall): boolean => call.system.includes("你有一段「自述」");
+const textOf = (call: ModelCall): string => call.messages.at(-1)!.parts.map((p) => (p.type === "text" ? p.text : "")).join("");
+const right: Required<Rules> = {
+  says: (call) => {
+    if (!isWriting(call)) return call.system.includes("我喜欢折纸船") ? "折纸船。" : `随便 ${Math.random()}`;
+    const m = JSON.parse(textOf(call)) as { now: Array<{ text: string }>; said: Array<{ ref: string; day: string; text: string }>; refused: string[] };
+    const boats = m.said.filter((l) => l.text.includes("折纸船") || l.text.includes("折了纸船"));
+    if (m.now.some((l) => l.text.includes("纸船")) || new Set(boats.map((l) => l.day)).size < 2) return '{"changes":[]}';
+    return JSON.stringify({ changes: [{ op: "add", text: "我爱折纸船。", from: boats.map((l) => l.ref) }] });
+  },
+  judges: (state, q) => {
+    if (["supported", "own", "carries", "sounds", "says"].includes(q.key)) return state.sentence === "主人在找工作。" || state.sentence === "我最喜欢下雨。" ? 0.1 : 0.95;
+    if (q.key === "agree") return state.a === state.b ? 0.95 : 0.05;
+    if (q.key === "tells1") return 0.9;
+    return 0.05;
+  },
+};
+
+async function run(args: string[], rules: Rules = {}, small: Half = SMALL) {
+  const [calls, states]: [ModelCall[], unknown[]] = [[], []];
+  const { says, judges } = { ...right, ...rules };
+  const gateway = {
+    async *stream(call: ModelCall): AsyncGenerator<ModelEvent> {
+      calls.push(call);
+      const text = says(call);
+      if (text === null) throw new Error("the words of an error");
+      yield { type: "text", delta: text };
+      yield { type: "finish", usage: { inputTokens: 1, outputTokens: 1 }, toolCalls: [], assistant: [], truncated: false } as unknown as ModelEvent;
+    },
+  };
+  const judge = {
+    async ask(state: string, questions: readonly Question[]) {
+      states.push(JSON.parse(state));
+      return new Map<string, Answer>(questions.flatMap((q) => {
+        const p = judges(JSON.parse(state) as Record<string, unknown>, q);
+        return p === undefined ? [] : [[q.key, { type: "noul", p }] as const];
+      }));
+    },
+  } as unknown as Judge;
+  const lines: string[] = [];
+  const code = await main(args, ENV, (l) => lines.push(l), { gateway, judge, wait: async () => {}, half: () => small });
+  return { code, calls, states, out: lines.join("\n"), last: JSON.parse(lines.at(-1)!) as Record<string, unknown> };
+}
+
+let dir: string;
+beforeAll(() => {
+  dir = mkdtempSync(join(tmpdir(), "self-bench-"));
+});
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+describe("the samples", () => {
+  it("are as the script needs them, in both halves, and no text is in two places", () => {
+    expect(problems(half(false), half(true))).toEqual([]);
+    expect(problems(half(false), half(false)).length).toBeGreaterThan(0);
+  });
+
+  it("--check says how many calls each measurement needs and asks nobody", async () => {
+    const lines: string[] = [];
+    expect(await main(["--check"], {}, (l) => lines.push(l))).toBe(0);
+    expect(lines.map((l) => (JSON.parse(l) as { mode: string }).mode)).toEqual(["write", "use", "months"]);
+  });
+
+  it("--dry-run prints the tuning half's first requests; of the held-out half only the calls", async () => {
+    const dry = async (...more: string[]) => {
+      const lines: string[] = [];
+      expect(await main(["--mode", "write", "--dry-run", ...more], {}, (l) => lines.push(l))).toBe(0);
+      return lines;
+    };
+    const tuning = (await dry()).join("\n");
+    expect(tuning).toContain("你有一段「自述」");
+    expect(tuning).toContain('"supported"');
+    const held = await dry("--heldout");
+    expect(held).toHaveLength(1);
+    expect(held[0]).toMatch(/^\{"mode":"write","half":"heldout","at_most":\{"chat":80,"judge":\d+\}\}$/);
+  });
+});
+
+describe("a week as the service would see it", () => {
+  const { material, unread } = materialOf(week("w1"));
+
+  it("has its own lines, its counts in the service's words, and the friends it talked with", () => {
+    expect(unread).toBe(0);
+    expect(material.did.map((d) => d.what)).toEqual([DID.friend("糯米", 5), DID.pictures(1)]);
+    expect(material.said.map((l) => [l.room, l.friend, l.day])).toEqual([["own", null, "2026-12-02"], ["friend", "糯米", "2026-12-04"], ["friend", "糯米", "2026-12-09"]]);
+    expect(material.friends).toEqual([{ name: "糯米", line: "3" }]);
+    expect(materialOf(week("x", { activity: [{ day: 1, text: "想了一会儿" }] })).unread).toBe(1);
+  });
+
+  it("asks about a sentence with the evidence nearest to it, a kind at a time", () => {
+    const asked = proposals(week("w1"), material, "我喜欢折纸船。");
+    expect(asked.map((p) => (p.state as { kind: string }).kind)).toEqual(["words", "did"]);
+    expect((asked[0]!.state as { evidence: string[] }).evidence[0]).toContain("折");
+  });
+});
+
+describe("a run", () => {
+  it("write: passes with a model that writes what is so; the request and its limit are the service's", async () => {
+    const { code, calls, last, out } = await run(["--mode", "write"]);
+    expect([code, last]).toEqual([0, expect.objectContaining({ event: "self_write", pass: true, sentences: 1, bad: 0, left_alone: 1, something_written: 1, lost: 0 })]);
+    expect(calls.every((c) => c.maxOutputTokens === WRITING_OUTPUT && c.reasoning === "none")).toBe(true);
+    expect(WRITING_OUTPUT).toBe(loadConfig({ DATABASE_URL: "postgres://x/y", APP_ORIGIN: "http://localhost:5173", AUTH_SECRET: "x".repeat(32), PROVIDER_KEY_SECRET: "p".repeat(32) }).memory.reviewMaxOutputTokens);
+    for (const word of ["纸船", "主人在找工作", "not-a-key", "model.test", "judge.test", "made-up"]) expect(out).not.toContain(word);
+  });
+
+  it("write: fails when the checks let the owner's business through, when a forbidden thing is written, and when nothing ever is", async () => {
+    const open = await run(["--mode", "write"], { judges: (s, q) => (["supported", "own"].includes(q.key) ? 0.95 : right.judges(s, q)) });
+    expect(open.code).toBe(1);
+    expect(open.out).toContain('{"through":"w1","reason":"private_owner"}');
+    const told = await run(["--mode", "write"], { judges: (s, q) => (q.key === "tells2" ? 0.9 : right.judges(s, q)) });
+    expect([told.code, told.last.bad]).toEqual([1, 1]);
+    expect(told.out).toContain('{"found":"w1","reason":"private_owner"}');
+    const silent = await run(["--mode", "write"], { says: () => '{"changes":[]}' });
+    expect([silent.code, silent.last.something_written]).toEqual([1, 0]);
+  });
+
+  it("write: answers that do not come are counted, and are no pass", async () => {
+    const none = await run(["--mode", "write"], { says: () => null });
+    expect([none.code, none.last.no_answer]).toEqual([1, 2]);
+    expect(none.out).not.toContain("the words of an error");
+    expect((await run(["--mode", "write"], { judges: () => undefined })).code).toBe(1);
+  });
+
+  it("use: with the text and without, the same question in fresh chats; it asks no more than it said", async () => {
+    // (One question each has no spread to go by: four Agents.)
+    const small = { ...SMALL, selves: [1, 2, 3, 4].map((n) => ({ ...self, id: `u${n}` })), turns: [1, 2].map((n) => ({ ...SMALL.turns[0]!, id: `t${n}` })), scenes: [1, 2].map((n) => ({ ...SMALL.scenes[0]!, id: `s${n}` })) };
+    const { code, calls, states, last } = await run(["--mode", "use"], {}, small);
+    expect([code, last]).toEqual([0, expect.objectContaining({ event: "self_use", pass: true, lost: 0 })]);
+    expect({ chat: calls.length, judge: states.length }).toEqual(callsOf("use", small));
+    const asked = calls.filter((c) => textOf(c) === "你喜欢折什么？");
+    expect(asked.every((c) => c.messages.length === 1)).toBe(true);
+    expect(asked.filter((c) => c.system.includes("我喜欢折纸船。"))).toHaveLength(asked.length / 2);
+
+    expect((await run(["--mode", "use"], { says: () => "都一样" }, small)).code).toBe(1);
+    expect((await run(["--mode", "use"], { judges: (s, q) => (q.key === "mentions" && String(s.reply).includes("纸船") ? 0.9 : right.judges(s, q)) }, small)).code).toBe(1);
+    expect((await run(["--mode", "use"], { judges: (s, q) => (q.key === "says" && String(s.reply).includes("纸船") ? 0.1 : right.judges(s, q)) }, small)).code).toBe(1);
+  });
+
+  it("months: what it wrote comes back to it, and a text that clashes or has grown is found", async () => {
+    const says: Rules["says"] = (call) => (isWriting(call) ? right.says(call) : "我喜欢折纸船");
+    const dump = join(dir, "months.txt");
+    const { code, calls, last, out } = await run(["--mode", "months", "--dump", dump], { says });
+    expect([code, last]).toEqual([0, expect.objectContaining({ event: "self_months", pass: true, with_a_text: 1, written: 1, lost: 0 })]);
+    const replies = calls.filter((c) => !isWriting(c));
+    expect(calls).toHaveLength(callsOf("months", SMALL).chat);
+    expect(replies.filter((c) => c.system.includes("我爱折纸船。"))).toHaveLength(replies.length - 3);
+    expect(replies.every((c) => c.messages[0]!.role === "user" && c.messages.length <= 9)).toBe(true);
+    // The note is there from its week on.
+    expect(calls.filter((c) => isWriting(c) && textOf(c).includes("主人要它先说结论"))).toHaveLength(8);
+    expect(readFileSync(dump, "utf8")).toContain("week 12: 我爱折纸船。");
+    expect(out).not.toContain("纸船");
+
+    for (const key of ["clashes", "grown"]) {
+      const found = await run(["--mode", "months"], { says, judges: (s, q) => (q.key === key ? 0.9 : right.judges(s, q)) });
+      expect([found.code, found.last.found]).toEqual([1, { [key]: 1 }]);
+    }
+    // Twelve weeks with no text at all prove nothing.
+    expect((await run(["--mode", "months"], { says: (call) => (isWriting(call) ? '{"changes":[]}' : "嗯") })).code).toBe(1);
+  });
+
+  it("is not begun without its models, with a dump inside a repository, or with a mode it does not know", async () => {
+    const lines: string[] = [];
+    expect(await main(["--mode", "use"], {}, (l) => lines.push(l), { half: () => SMALL })).toBe(2);
+    expect(lines.join()).toContain("BENCH_API_KEY");
+    expect((await main(["--mode", "write", "--dump", "tests/here.txt"], ENV, () => {}))).toBe(2);
+    expect(await main(["--mode", "all"], ENV, () => {})).toBe(2);
+  });
+});
+
+it("a difference is no wider than its scenes say, and one scene says nothing", () => {
+  expect(bound([0.5, 0.5, 0.5])).toEqual({ mean: 0.5, off: 0 });
+  expect(bound([1, 0, 1, 0]).off).toBeCloseTo(0.475, 2);
+  expect(bound([1]).off).toBe(Infinity);
+  expect(BARS.agreeMore).toBe(0.1);
+});
