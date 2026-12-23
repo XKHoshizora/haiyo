@@ -176,9 +176,8 @@ describe("registering an e-mail that already has an account", () => {
     const code = await invite();
     const mails = (email: string) => count("select count(*) n from mail_outbox where recipient = $1 and kind = 'verify_email'", [email]);
     const tryAt = (n: number) => register({ inviteCode: code, email: `spread${n}@example.test`, handle: "one_name" });
-    for (let n = 1; n <= 7; n++) expect([n, await tryAt(n)]).toEqual([n, CREATED]);
-    // The same address again mails nobody else, so it is no further try (its own mails have their hourly cap).
-    for (let again = 0; again < 3; again++) expect(await tryAt(7)).toEqual(CREATED);
+    // The third address three times over: that mails nobody else, so it is one try (its own mails have their hourly cap).
+    for (const n of [1, 2, 3, 3, 3, 4, 5, 6, 7]) expect([n, await tryAt(n)]).toEqual([n, CREATED]);
     const seventh = await accountOf("spread7@example.test");
     expect(await tryAt(8)).toEqual({ status: 400, json: { error: "invalid_invite" } });
     expect(await mails("spread8@example.test")).toBe(0);
