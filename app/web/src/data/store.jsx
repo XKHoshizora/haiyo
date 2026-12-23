@@ -124,22 +124,27 @@ export function createDataLayer({
     if (keeping && model.synced && ["owner", "pending", "drafts", "refills", "staged", "replyTo"].some((k) => model[k] !== before[k])) unsent.save(model);
     emit();
   };
+  const forgetLost = () => {
+    if (lostTimer !== null) timers.clearTimeout(lostTimer);
+    lostTimer = null;
+    lost = false;
+  };
+  const countLost = () => {
+    lostTimer = timers.setTimeout(() => {
+      lostTimer = null;
+      // (Nobody is looking — or a phone has just let go of the page it froze, and this timer is long over: `seenAgain` counts anew.)
+      if (page?.document?.visibilityState === "hidden") return;
+      lost = true;
+      emit();
+    }, LOST_SAID_AFTER_MS);
+  };
   const setConnection = (next) => {
     if (next === connection) return;
     connection = next;
     if (next === "reconnecting") failed = true;
     else if (next === "live" || next === "idle") failed = false;
-    if (!failed || next === "signedOut") {
-      if (lostTimer !== null) timers.clearTimeout(lostTimer);
-      lostTimer = null;
-      lost = false;
-    } else if (!lost && lostTimer === null) {
-      lostTimer = timers.setTimeout(() => {
-        lostTimer = null;
-        lost = true;
-        emit();
-      }, LOST_SAID_AFTER_MS);
-    }
+    if (!failed || next === "signedOut") forgetLost();
+    else if (!lost && lostTimer === null) countLost();
     emit();
     // The service answers again: what became of the sends whose answers were lost is asked now (design 2026-12-01 §4.3).
     if (next === "live") backAgain();
@@ -153,12 +158,20 @@ export function createDataLayer({
     if (engine && !dead) engine.request({ retryNow: true });
     backAgain();
   };
+  /** The page is looked at again: what was true while it was away is not what it opens with, so the wait before the network is said to be gone starts over. */
+  const seenAgain = () => {
+    if (!failed || connection === "signedOut" || page.document.visibilityState === "hidden") return;
+    forgetLost();
+    countLost();
+    emit();
+  };
   /** The browser says the network is gone: a socket notices only after a whole ping interval (api/socket.js), so it is given up now. */
   const offline = () => engine?.drop();
   const watchNetwork = (on) => {
     const set = on ? "addEventListener" : "removeEventListener";
     page?.[set]?.("online", online);
     page?.[set]?.("offline", offline);
+    page?.document?.[set]?.("visibilitychange", seenAgain);
   };
 
   function notifySignedOut() {

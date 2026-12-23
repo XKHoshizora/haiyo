@@ -226,7 +226,7 @@ export function start(
     onStatus(s);
   };
 
-  /** `back`: a return from the background (the shell's resume), which is no failed connection and is not shown as one. */
+  /** `back`: a return from the background (the shell's resume) or to a place another page had taken (`fail`): no failed connection, and not shown as one. */
   async function connect(back = false) {
     retryTimer = null;
     if (!alive || paused) return;
@@ -862,29 +862,32 @@ export function start(
   function onSocketClose(code) {
     socket = null;
     if (code === CLOSE_SESSION_ENDED) signedOut();
-    else if (code === CLOSE_REPLACED) fail(REPLACED_DELAY_MS + Math.round(random() * REPLACED_JITTER_MS));
+    else if (code === CLOSE_REPLACED) fail(REPLACED_DELAY_MS + Math.round(random() * REPLACED_JITTER_MS), true);
     else fail();
   }
 
-  /** Gives up this connection and schedules the next one (after `delay` ms, else the backoff). */
-  function fail(delay = null) {
+  /**
+   * Gives up this connection and schedules the next one (after `delay` ms, else the backoff). `replaced`: another page of mine took its
+   * place, which is no failed connection and is not shown as one, the wait and the attempt after it included.
+   */
+  function fail(delay = null, replaced = false) {
     conn += 1;
     safeClose(socket);
     socket = null;
-    retry(delay);
+    retry(delay, replaced);
   }
 
-  function retry(delay = null) {
+  function retry(delay = null, replaced = false) {
     if (!alive || paused) return;
     if (liveSince !== null && now() - liveSince >= STABLE_MS) attempt = 0;
     liveSince = null;
-    setStatus("reconnecting");
+    setStatus(replaced ? "connecting" : "reconnecting");
     let wait = delay;
     if (wait === null) {
       wait = backoffDelay(attempt, random);
       attempt += 1;
     }
-    retryTimer = timers.setTimeout(connect, wait);
+    retryTimer = timers.setTimeout(() => connect(replaced), wait);
   }
 
   function clearConnection() {

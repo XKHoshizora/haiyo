@@ -69,6 +69,46 @@ describe("no network", () => {
     expect(document.querySelector(".chat-head").nextElementSibling.textContent).toBe(LINE);
   });
 
+  it("a page that was away says nothing on waking: the three seconds are counted from when it is looked at again", async () => {
+    const seen = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    const look = async (state) => {
+      seen.mockReturnValue(state);
+      await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+    };
+    const app = await openApp({ sync });
+    await lose(app);
+    await look("hidden");
+    // (A phone freezes the page, its timers with it: they are long over when it runs again, before anything has been tried.)
+    await pass(app, 60_000);
+    expect(lines()).toHaveLength(0);
+    await look("visible");
+    await pass(app, 2_900);
+    expect(lines()).toHaveLength(0);
+    await pass(app, 200);
+    expect(lines()).toHaveLength(1);
+    // Said before I left, it is not the first thing I see either.
+    await look("hidden");
+    await look("visible");
+    expect(lines()).toHaveLength(0);
+    await pass(app, 3_000);
+    expect(lines()).toHaveLength(1);
+  });
+
+  it("a newer page of mine in this one's place is no lost network; none when its turn comes again is", async () => {
+    const app = await openApp({ sync });
+    await act(async () => app.transport.socket.drop(4002));
+    await pass(app, 30_000);
+    expect(lines()).toHaveLength(0);
+    expect(app.layer.getSnapshot().failed).toBe(false);
+    app.transport.handlers.ticket = () => {
+      throw apiError(0, "network_error");
+    };
+    await pass(app, 45_000);
+    expect(lines()).toHaveLength(0);
+    await pass(app, 3_000);
+    expect(lines()).toHaveLength(1);
+  });
+
   it("the browser's word is taken: gone offline, the socket is given up at once; online again, the next attempt does not wait", async () => {
     const app = await openApp({ sync });
     const attempts = () => app.transport.log.filter((x) => x === "connect").length;
