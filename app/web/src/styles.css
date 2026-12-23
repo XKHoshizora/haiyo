@@ -1377,8 +1377,9 @@ html[data-kbd="3"] .composer { flex-shrink: 1; min-height: 0; overflow-y: auto; 
 /* Someone no longer here: the name it was sent with, quiet, nothing opens. */
 .mention.mention-gone { background: none; color: var(--ink-2); cursor: default; }
 /* On the purple bubble of my own message the accent text is under 4.5:1 (3.95 and 3.35 measured): plain ink there (8.8 and 7.4). */
-.msg.mine .mention, .msg.mine .said-link { color: var(--ink); }
+.msg.mine .mention { color: var(--ink); }
 .msg.mine .mention.mention-gone { color: var(--ink-2); }
+.msg.mine .said-link { color: var(--ink); }
 .mention:focus-visible { outline-offset: 1px; }
 /* The card of a mention (MentionCard.jsx): in the page's body, fixed, so it never moves the message. */
 .mention-card {
