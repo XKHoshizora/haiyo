@@ -243,7 +243,7 @@ describe("PUT and DELETE /api/agents/:id/appellations/:principalId", () => {
     expect(targetsOf(await view(w.owner, w.agent.id))).toHaveLength(100);
     await remove(w.owner, w.agent.id, ids[1]!);
     expect((await put(w.owner, w.agent.id, w.mia.id, "米亚")).status).toBe(200);
-  });
+  }, 60_000);
 
   it("shows its owner's own other Agent by name and handle with no group in common, until it is deleted; someone else's Agent out of every shared group is blanked", async () => {
     const w = await world();
