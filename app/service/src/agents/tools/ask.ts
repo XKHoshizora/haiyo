@@ -176,8 +176,11 @@ export async function askAgentTool(errands: ErrandsDeps | undefined, scope: RunS
   // Task R4, task R2 C: every answer the Agent words for its owner names who is who (X, its owner, the reader: the owner) — a person's
   // and an Agent errand's alike (an acceptance run showed X call its owner by X's own name after `several`).
   const who = whoOf ? await whoOf() : null;
-  if (who === null) return { output: out };
-  return { output: { ...out, note: `${String(out.note)}${ASK_WHO}`, who: { you: who.you, your_owner: who.your_owner, reading: who.your_owner } } };
+  // (Somebody was asked, or more was added to what they were asked: only then has the call changed anything.)
+  const was: { state: AskState; reason?: string } = answer ?? { state: "not_now" };
+  const did = was.state === "started" || (was.state === "extended" && was.reason !== "unsent") ? { changed: true as const } : {};
+  if (who === null) return { output: out, ...did };
+  return { ...did, output: { ...out, note: `${String(out.note)}${ASK_WHO}`, who: { you: who.you, your_owner: who.your_owner, reading: who.your_owner } } };
 }
 
 /**

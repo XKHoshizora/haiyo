@@ -469,6 +469,13 @@ export const OWN_WORDS_TURN =
   "（系统：你上一条回复只有设定卡片，没有你自己说的话。请只用一两句你自己的话告诉主人：这是一张设定卡片，主人点了确认才会生效，在那之前什么都不会变。不要再写设定提议的标记。）";
 
 /**
+ * What a reply whose proposal cannot be read is told, once, in the same way: its owner was shown no card (and none of its tags), so the
+ * card is asked for again. Why it could not be read is one of a few slips, all of which the way it is written rules out: that is said.
+ */
+export const CARD_AGAIN_TURN =
+  "（系统：你上一条回复里的设定卡片写得不对，没有生成，主人没有看到这张卡片。请把整张卡片按规定的写法重写一次：每个标记只写一遍，不要嵌套，不要写别的标记，人格设定放在最后。卡片前面用一两句你自己的话告诉主人：这是一张设定卡片，点了确认才会生效。）";
+
+/**
  * A new Agent's first reply (agents/conversation.ts `createAgent`, `agent_runs.greets`): its system text ends with this, so
  * that it greets its owner in its own words — the service never says a fixed sentence as the Agent (principle P2).
  */

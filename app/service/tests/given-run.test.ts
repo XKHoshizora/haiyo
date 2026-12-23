@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createAgentPort } from "../src/agents/port-impl.ts";
 import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worker.ts";
 import { createToolbox, SEARCH_WEB } from "../src/agents/tools/index.ts";
+import { TIMER, TIMER_QUESTION } from "../src/agents/timers/words.ts";
 import type { WebEngine } from "../src/agents/tools/web/engine.ts";
 import { WEB_QUERY_PRIVATE } from "../src/agents/tools/web/tool.ts";
 import type { Config } from "../src/config.ts";
@@ -9,6 +10,7 @@ import type { ModelCall } from "../src/models/gateway.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
+import { scriptedJudge } from "./helpers/judge.ts";
 import { grant, METER_ENV } from "./helpers/metering.ts";
 import { scriptedGateway, type ScriptedGateway } from "./helpers/models.ts";
 import { MULTIPART, multipart } from "./helpers/multipart.ts";
@@ -23,7 +25,7 @@ import { closeAllSockets } from "./helpers/ws.ts";
 const { app, db } = useApp({ env: METER_ENV, agentWorker: false });
 afterEach(closeAllSockets);
 
-/** The worker with the web search on, over an engine that finds one page and records what it was asked. */
+/** The worker with the web search on, over an engine that finds one page and records what it was asked — and a judge that lets every timer be set. */
 function worker(gateway: ScriptedGateway): { runOnce: AgentWorker["runOnce"]; asked: string[] } {
   const asked: string[] = [];
   const engine: WebEngine = {
@@ -34,10 +36,11 @@ function worker(gateway: ScriptedGateway): { runOnce: AgentWorker["runOnce"]; as
     },
   };
   const { siteKeys: _lookup, ...plain } = app.deps.config as Config & { siteKeys?: unknown };
-  const config = { ...plain, tools: { ...plain.tools, web: { ...plain.tools.web, enabled: true, pointsMicroPerSearch: 1000, costMicroUsdPerSearch: 2000, perReply: 4 } } } as Config;
+  const judge = scriptedJudge().answer(() => ({ [TIMER_QUESTION.key]: 0.95 }));
+  const config = { ...plain, judge: { model: "jev-1", channels: [], timeoutMs: 500, dailyLimit: 1000 }, tools: { ...plain.tools, web: { ...plain.tools.web, enabled: true, pointsMicroPerSearch: 1000, costMicroUsdPerSearch: 2000, perReply: 4 } } } as Config;
   const { db: pool, blobs, conversations, reads, searches } = app.deps;
-  const toolbox = createToolbox({ db: pool, blobs, searches, config, log: app.log, webEngine: engine });
-  const port = createAgentPort({ db: pool, config, blobs, realtime: app.realtime, conversations, reads, log: app.log, toolbox });
+  const toolbox = createToolbox({ db: pool, blobs, searches, config, log: app.log, webEngine: engine, judge });
+  const port = createAgentPort({ db: pool, config, blobs, realtime: app.realtime, conversations, reads, log: app.log, toolbox, judge });
   const made = createAgentWorker({ port, models: gateway, runTimeoutMs: config.agentRunTimeoutMs, maxRunsInFlight: 1, background: false, log: app.log, tools: config.tools });
   return { runOnce: () => made.runOnce(), asked };
 }
@@ -112,6 +115,23 @@ describe("the links of a reply", () => {
     const replies = await repliesTo(owner, own, agent.id);
     expect(replies.at(-1)).toMatchObject({ plainLinks: true, givenLinks: ["https://mine.example/shop"] });
     expect(w.asked).toEqual(["鸟屋 评价"]);
+  });
+
+  it("words said before the tools that turn out to be the answer take what the whole run has read, also what came after them", async () => {
+    const gateway = scriptedGateway();
+    const w = worker(gateway);
+    const { owner, agent, own } = await owned("grahead");
+    await say(owner, own, "查查 https://mine.example/shop 这家店，再每周一早上八点提醒我去");
+    gateway
+      .callTools(web("鸟屋 评价"), { text: "好的，我看看 https://mine.example/shop 和 https://made.example/x ，再定上。" })
+      .callTools([{ name: TIMER, input: { do: "set", repeat: "weekly", weekdays: [1], time: "08:00", what: "去那家店" } }])
+      .empty();
+    expect(await w.runOnce()).toBe(true);
+    const replies = (await repliesTo(owner, own, agent.id)) as Array<{ text: string; ack?: true; timers?: unknown[] }>;
+    expect(replies).toHaveLength(1);
+    expect(replies[0]!.ack).toBeUndefined();
+    expect(replies[0]!.timers).toHaveLength(1);
+    expect(replies[0]).toMatchObject({ plainLinks: true, givenLinks: ["https://mine.example/shop"] });
   });
 
   it("in a group another member's line counts, with the address they wrote; a group where only the owner has spoken does not", async () => {

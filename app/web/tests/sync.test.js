@@ -11,6 +11,7 @@ import {
   D1,
   G1,
   ME_ID,
+  PRINCIPALS,
   apiError,
   deferred,
   direct,
@@ -486,6 +487,45 @@ it("reconnecting refreshes old and detached polls once in each group, including 
   for (const id of ids) expect(box.model.messages[id][0].card).toMatchObject({ version: 2, closed: "time" });
   expect(box.model.windows[G1].messages.map(m => m.card.version)).toEqual([2,2]);
   expect(t.agentLog.filter(([kind]) => kind === "message")).toHaveLength(3);
+});
+
+it("the settings of a chat change while what its Agent said becomes the answer: its unread is the service's number, once", async () => {
+  const chat = (over) => agentConv(A1, AG1, { lastSeq: 2, readSeq: 2, ...over });
+  const t = fakeTransport({ sync: () => syncOf([chat()], range(A1, 1, 2), [...PRINCIPALS, agentPrincipal(AG1)]) });
+  const { box } = run(t);
+  await settle();
+  t.socket.emit(push(wire(A1, 3, AG1, "好的，我来定。", { ack: true })));
+  expect(box.model.conversations[A1].unread).toBe(0);
+  t.handlers.conversation = () => chat({ lastSeq: 3, muted: true, seatVersion: 2, unread: 1 });
+  t.socket.emit({ type: "conversation", id: A1 });
+  t.socket.emit(push(wire(A1, 3, AG1, "好的，我来定。")));
+  await settle();
+  expect(box.model.conversations[A1]).toMatchObject({ unread: 1, muted: true });
+  expect(box.model.messages[A1].at(-1).ack).toBeUndefined();
+  // Asked once for the settings and once for the number, and then no more.
+  expect(t.log.filter((e) => e[0] === "conversation")).toHaveLength(2);
+});
+
+it("words said before a tool that became the answer while this client was away are read again, however far back they are", async () => {
+  const t = fakeTransport({ sync: () => syncOf([agentConv(A1, AG1, { lastSeq: 3, readSeq: 3 })], [...range(A1, 1, 2), wire(A1, 3, AG1, "好的，我来定。", { ack: true })]) });
+  const { box, timers } = run(t);
+  await settle();
+  expect(box.model.messages[A1].at(-1).ack).toBe(true);
+  // Forty more came meanwhile, a later answer of the Agent's among them: the page read on the way back does not reach the third.
+  const later = [...range(A1, 4, 42, [ME_ID]), wire(A1, 43, AG1, "后来的回答")];
+  const entry = agentConv(A1, AG1, { lastSeq: 43, readSeq: 43 });
+  t.handlers.catchUp = () => ({ messages: later, gone: [], more: false });
+  t.handlers.sync = () => syncOf([entry], later.slice(-30));
+  t.handlers.conversation = () => entry;
+  t.handlers.message = (id, seq) => ({ message: wire(id, seq, AG1, "好的，我来定。"), principals: {} });
+  t.socket.drop(1006);
+  timers.advance(timers.delays()[0]);
+  await settle();
+  expect(box.model.messages[A1]).toHaveLength(43);
+  expect(box.model.messages[A1][2]).toMatchObject({ seq: 3, text: "好的，我来定。" });
+  expect(box.model.messages[A1][2].ack).toBeUndefined();
+  expect(t.agentLog.filter(([kind]) => kind === "message")).toHaveLength(1);
+  expect(box.model.conversations[A1].unread).toBe(0);
 });
 
 it("refreshes another group's poll while the first group keeps failing", async () => {

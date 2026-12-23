@@ -216,7 +216,7 @@ async function consultOwnerTool(errands: ErrandsDeps | undefined, scope: RunScop
   if (!errands || typeof input.about !== "string" || input.about.trim() === "") return { output: { error: UNUSABLE } };
   const about = Array.from(input.about.trim()).slice(0, CONSULT_ABOUT_MAX).join("");
   const state = await errands.consultOwner({ runId: scope.id, agentId: scope.agentId, ownerId: scope.ownerId, conversationId: scope.conversationId }, about);
-  return { output: { state, note: CONSULT_NOTES[state] } };
+  return { output: { state, note: CONSULT_NOTES[state] }, ...(state === "noted" ? { changed: true as const } : {}) };
 }
 
 /**

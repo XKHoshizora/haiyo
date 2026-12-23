@@ -150,11 +150,22 @@ export function toProviderCallError(err: unknown): ProviderCallError {
 export const keyRefused = (status: number): boolean => status === 401 || status === 403;
 
 /**
- * What a vendor's 429 says when the account has no money left, not that calls come too fast (read 2026-12-23): OpenAI's `insufficient_quota`
- * and `credit_balance_exhausted` (developers.openai.com/api/docs/guides/error-codes), Kimi's `exceeded_current_quota_error`
- * (platform.kimi.ai/docs/api/errors). DeepSeek, Anthropic and OpenRouter answer 402.
+ * What an answer says when the account has no money left, not that calls come too fast or that the key is refused (read 2026-12-23): on
+ * a 429, OpenAI's `insufficient_quota` and `credit_balance_exhausted` (developers.openai.com/api/docs/guides/error-codes) and Kimi's
+ * `exceeded_current_quota_error` (platform.kimi.ai/docs/api/errors); on a 403, a One API / New API relay's `insufficient_user_quota`
+ * and `pre_consume_token_quota_failed` (their source; the words beside them are Chinese whoever asks, so only the code is read).
+ * DeepSeek, Anthropic and OpenRouter answer 402.
  */
-const OUT_OF_MONEY: ReadonlySet<unknown> = new Set(["insufficient_quota", "credit_balance_exhausted", "exceeded_current_quota_error"]);
+const OUT_OF_MONEY: ReadonlySet<unknown> = new Set([
+  "insufficient_quota",
+  "credit_balance_exhausted",
+  "exceeded_current_quota_error",
+  "insufficient_user_quota",
+  "pre_consume_token_quota_failed",
+]);
+
+/** The statuses an empty account shares with something else: the body is read before the status is believed. */
+const bodyDecides = (status: number): boolean => keyRefused(status) || status === 429;
 
 /** Whether the error an answer is about (its `error`, else itself) says so: not one it only mentions, as a relay may of an earlier try. */
 function saysOutOfMoney(body: string | null | undefined): boolean {
@@ -169,9 +180,12 @@ function saysOutOfMoney(body: string | null | undefined): boolean {
   return OUT_OF_MONEY.has(error.type) || OUT_OF_MONEY.has(error.code);
 }
 
-/** The code of an upstream's error status, with its body when there is one: a refused key, an account without money, or neither. */
+/**
+ * The code of an upstream's error status, with its body when there is one: an account without money, a refused key, or neither. The body
+ * is asked first: an empty account told as a refused key sends its owner to a key that is fine, and offers no 重试 after a top-up.
+ */
 export const failureOf = (status: number, body: string | null | undefined): "provider_rejected" | "provider_unpaid" | "provider_unavailable" =>
-  keyRefused(status) ? "provider_rejected" : status === 402 || (status === 429 && saysOutOfMoney(body)) ? "provider_unpaid" : "provider_unavailable";
+  status === 402 || (bodyDecides(status) && saysOutOfMoney(body)) ? "provider_unpaid" : keyRefused(status) ? "provider_rejected" : "provider_unavailable";
 
 /** The guard a probe goes through (`guardedFetch` options): a model list is small, and an upstream that stalls is given up on. */
 export const PROBE_GUARD = { maxResponseBytes: 2 * 1024 * 1024, timeoutMs: 15_000 } as const;
@@ -435,7 +449,7 @@ const failedAt = new WeakMap<ProviderCallError, string>();
 
 /**
  * The default probe: one authenticated `GET {baseUrl}/models` in the protocol's own headers, through `fetch`
- * (always a `guardedFetch`). 401/403 → `provider_rejected`; no money left → `provider_unpaid` (`failureOf`); anything but a 200 with JSON → `provider_unavailable`;
+ * (always a `guardedFetch`). No money left → `provider_unpaid`, else 401/403 → `provider_rejected` (`failureOf`); anything but a 200 with JSON → `provider_unavailable`;
  * the guard's refusal → `address_not_allowed`. Of a failed answer, the first `DETAIL_BODY_BYTES` are read for the
  * error's `detail` (`upstreamDetail`: bounded, cleaned, dropped when it holds a piece of the key) and nothing else kept;
  * of a good one, only the parsed names.
@@ -603,8 +617,8 @@ export function createProviderProbe(
     }
     const upstreamStatus = String(res.status);
     if (res.status !== 200) {
-      // (Only a 429 has to be read to be told: `failureOf`.)
-      const body = res.status === 429 ? await res.text().catch(() => null) : null;
+      // (Read only where the status alone does not tell: `failureOf`.)
+      const body = bodyDecides(res.status) ? await res.text().catch(() => null) : null;
       if (body === null) void res.body?.cancel().catch(() => {});
       const said = failureOf(res.status, body);
       return { protocol, result: said === "provider_rejected" ? "key_refused" : said === "provider_unpaid" ? "unpaid" : "not_detected", upstreamStatus };
