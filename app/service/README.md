@@ -9101,6 +9101,18 @@ then their run rows in that group, and no `agents` row. A delete's leaving of it
 transaction (the dedicated conversation's row, then the `agents` row) has committed, one transaction per group, each
 locking that group's row only: no transaction holds two conversation rows.
 
+A write of a row that points at another conversation takes that conversation's row too, `for key share`: PostgreSQL's check
+of the foreign key. It does so when the row is inserted, and **again for every foreign key of a row when a transaction
+updates a row it has written already**, the keys unchanged. Such a writer takes those keys first, before its own
+conversation's row and any Agent's (`conversations/store.ts` `lockConversationKeys`). An errand's row points at its asker's
+own conversation with the Agent (`own_conversation_id`), and its state and its version are written one after the other. So
+a post of the asking side (the held opening by its timer, by 立即发送 or by the sweep; its Agent's step; a supplement), 撤回
+and a vault note's answer take the pair locks → that own conversation `for key share` → the social conversation's row → both
+Agents' rows → the contacts → the errand (`errands/basis.ts` `lockForPost`); 结束, the limits and the sweep's endings the same
+without the pair locks and the contacts (`errands/deferred.ts` `lockForEnding`). Until 2026-12-23 they asked for the own
+conversation last, with both Agents' rows in hand, and met the end of the run that wrote the opening — that conversation,
+then its Agent — in a deadlock.
+
 ## Proactive replies (`src/agents/proactive/`, `src/judge/`)
 
 Batch 2D (`docs/design/2026-11-18-batch2d-agent-decides-design.md`). An Agent whose owner turned `proactive` on may reply in

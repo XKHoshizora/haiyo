@@ -531,15 +531,15 @@ export async function postAsAgent(
     known !== undefined ? known : ((await t.query<{ errand_id: string | null }>("select errand_id from agent_runs where id = $1", [runId])).rows[0]?.errand_id ?? null);
   let parties: Parties | null = null;
   if (errandId !== null && step !== undefined) {
-    // Milestone 2, R2 (D6): X's lifted step posts under THE opening's lock order (errands/basis.ts): the pair locks → S's row → both
-    // Agents' rows (`lockForPost`), then — in `errandRefusal` — the contacts, the errand, the asking side's memory, the clock, the re-check.
-    // The four ids it needs are written once with the errand and never change: read unlocked.
+    // Milestone 2, R2 (D6): X's lifted step posts under THE opening's lock order (errands/basis.ts): the pair locks → A's own conversation's
+    // key → S's row → both Agents' rows (`lockForPost`), then — in `errandRefusal` — the contacts, the errand, the asking side's memory, the
+    // clock, the re-check. The five ids it needs are written once with the errand and never change: read unlocked.
     parties =
       (
         await t.query<Parties>(
           // (A person errand told by store.ts `personSql`, never the column `target_kind`: this runs on a schema before 086 too.)
           `select owner_id as "ownerId", target_owner_id as "targetOwnerId", initiator_id as "initiatorId", target_id as "targetId",
-                  case when ${personSql()} then 'person' else 'agent' end as "targetKind" from errands where id = $1`,
+                  own_conversation_id as "ownConversationId", case when ${personSql()} then 'person' else 'agent' end as "targetKind" from errands where id = $1`,
           [errandId],
         )
       ).rows[0] ?? null;
@@ -925,7 +925,7 @@ export type ErrandRefused = {
  * The four parties of an errand (written once with it): what basis.ts's locks are taken by. `targetKind` (P4, N9): a person's — no
  * `agent_contacts` row is locked or read for P (basis.ts `lockContacts`).
  */
-type Parties = { ownerId: string; targetOwnerId: string; initiatorId: string; targetId: string; targetKind: "agent" | "person" };
+type Parties = { ownerId: string; targetOwnerId: string; initiatorId: string; targetId: string; ownConversationId: string; targetKind: "agent" | "person" };
 
 /**
  * Milestone 2, R2 (D6): what a lifted step's post is handed by the port — the record of the snapshot its input was read in (`basis`, as

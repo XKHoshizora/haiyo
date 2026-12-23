@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { lockAgents } from "../agents/store.ts";
-import { lockConversation } from "../conversations/store.ts";
+import { lockConversation, lockConversationKeys } from "../conversations/store.ts";
 import type { Tx } from "../db.ts";
 import { lockHearsay, lockRoom } from "../memory/write.ts";
 import { lockPairs, orderedPair } from "../social/pair.ts";
@@ -11,13 +11,15 @@ import type { ErrandRow } from "./types.ts";
  * Errands (托办), milestone 2, S0b (docs/design/2026-12-01-errands-m2-plan.md, the task table's row S0b; §0.1; D6; ruling 1, ruling 3): what
  * a post of an Agent's text in a thread rests on, in one place — the opening's post (opening.ts `postOpening`) and, from R2 on, X's
  * step take their locks and re-check their basis with these functions, so that both hold to ONE lock order:
- *   1. the pair advisory locks of (A, B) and (X, Y) → 2. S's row → 3. X's and Y's `agents` rows in id order (`lockForPost`) →
+ *   1. the pair advisory locks of (A, B) and (X, Y), then A's own conversation with X `for key share` → 2. S's row → 3. X's and Y's
+ *   `agents` rows in id order (`lockForPost`) →
  *   4. cross-owner: Y's `agent_contacts` rows for X and for A (`lockContacts`) → 5. the errand's row (store.ts `lockErrand`) →
  *   6. `memory-room:owner:<A>` → `memory-room:self:<X>` → `memory-hearsay:<X>` (`lockMemoryOf`) → the clock → the re-check
  *   (guard.ts `guardState` → `basisHash`, guard.ts `guardHit`) → the writes → commit.
  * `lockForPost`, `lockMemoryOf`, `basisHash` and `acceptedPrefix` were moved here from opening.ts unchanged, and `lockContacts` is the
  * opening's contacts lock (its post's step 4) made a function: the same statements in the same order (tests/errands-m2-s0b.test.ts, the
- * oracle measured before the move). `guardState` and `guardHit` stay in guard.ts, already exported.
+ * oracle measured before the move; since 2026-12-23 `lockForPost` also takes A's own conversation's key, for the reason said there).
+ * `guardState` and `guardHit` stay in guard.ts, already exported.
  */
 
 /** Without a configured turn limit the queue never goes past the first turn. */
@@ -44,14 +46,21 @@ export const heldBackSql = (kind: string, cap: string): string =>
   `((${kind} = 'step' and e.initiator_turns >= ${cap}) or (${kind} = 'answer' and e.target_turns >= ${cap}))`;
 
 /**
- * The locks the post and 撤回 begin with (X18, PA-I1): the pair locks of (A, B) and (X, Y) → S's row when the pair has one → both Agents'
- * rows in one statement (then contacts, the errand, runs). The pair's S as it stands, or null.
+ * The locks the post and 撤回 begin with (X18, PA-I1): the pair locks of (A, B) and (X, Y) → A's own conversation with X `for key share` →
+ * S's row when the pair has one → both Agents' rows in one statement (then contacts, the errand, runs). The pair's S as it stands, or null.
+ *
+ * Why the key (2026-12-23, a deadlock): the errand's row points at A's own conversation (`own_conversation_id`), and PostgreSQL checks
+ * EVERY foreign key of a row again when a transaction updates a row it has written already, even with the keys unchanged. These callers
+ * write the errand more than once (its state, then its version), so they ask for that conversation's key in the end. Asked for after the
+ * Agents' rows, it closed a circle with whatever takes the conversation and then X (agents/store.ts `lockAgent`: the end of the very run
+ * that wrote the opening). Here it comes before S and the Agents, as `askForAgent` takes it before it writes the errand (ask.ts).
  */
-export async function lockForPost(t: Tx, e: Pick<ErrandRow, "ownerId" | "targetOwnerId" | "initiatorId" | "targetId">): Promise<string | null> {
+export async function lockForPost(t: Tx, e: Pick<ErrandRow, "ownerId" | "targetOwnerId" | "initiatorId" | "targetId" | "ownConversationId">): Promise<string | null> {
   await lockPairs(t, [
     [e.ownerId, e.targetOwnerId],
     [e.initiatorId, e.targetId],
   ]);
+  await lockConversationKeys(t, [e.ownConversationId]);
   const [lo, hi] = orderedPair(e.initiatorId, e.targetId);
   const s = (await t.query<{ conversation_id: string }>("select conversation_id from social_pairs where a_id = $1 and b_id = $2", [lo, hi])).rows[0]?.conversation_id ?? null;
   if (s !== null) await lockConversation(t, s);
