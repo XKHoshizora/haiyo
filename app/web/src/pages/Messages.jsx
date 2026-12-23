@@ -17,6 +17,7 @@ import { FileCard } from "../ui/FileCard.jsx";
 import { FileViewer, canOpenFile } from "../ui/FileViewer.jsx";
 import { textForm } from "../ui/fileKind.js";
 import { previewOfMarkdown } from "../ui/markdownPreview.js";
+import { ChartPreview } from "../ui/ChartPreview.jsx";
 import { DocumentPreview, TablePreview } from "../ui/TablePreview.jsx";
 import { CardMotion } from "../ui/DisplayCards.jsx";
 import { DiagramFrom, SvgFile, TextWithDiagrams } from "../ui/DiagramBlock.jsx";
@@ -250,7 +251,9 @@ function Preview({ preview, name, onOpen }) {
     if (!onOpen || String(window.getSelection?.() ?? "") !== "") return;
     onOpen(node.previousElementSibling?.querySelector("button") ?? null);
   });
-  return preview.title !== undefined ? <DocumentPreview preview={withoutMarks(preview, name)} tap={onOpen ? tap : null} /> : <TablePreview preview={preview} tap={onOpen ? tap : null} name={name} />;
+  if (preview.title !== undefined) return <DocumentPreview preview={withoutMarks(preview, name)} tap={onOpen ? tap : null} />;
+  // A table with a chart shows that in the place of its first rows (they are one tap away, with all the others).
+  return preview.chart ? <ChartPreview chart={preview.chart} name={name} tap={onOpen ? tap : null} /> : <TablePreview preview={preview} tap={onOpen ? tap : null} name={name} />;
 }
 
 /** The opening of a Markdown file without its marks. One with code in it stays as it is written: line by line, code cannot be told from marks. */

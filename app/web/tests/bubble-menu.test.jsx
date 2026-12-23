@@ -645,7 +645,7 @@ describe("the stylesheet", () => {
   it("on a touch screen the 回复 button is not drawn (the menu is the way) and a bubble, or a card standing in for one, has no callout or selection", () => {
     expect(css).toMatch(/@media \(pointer: coarse\) \{[\s\S]*?\.msg-action \{ position: absolute; width: 1px; height: 1px;[^}]*opacity: 0; \}/);
     expect(css).toMatch(/\.msg-action:focus-visible \{ position: static;[^}]*opacity: 1; \}/);
-    expect(css).toMatch(/@media \(pointer: coarse\) \{[\s\S]*?\.bubble, \.attachment-image, \.attachment-media, \.file-card, \.table-preview, \.doc-preview, \.proposal-card, \.errand-question, \.msg-picture-note \{ -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; \}/);
+    expect(css).toMatch(/@media \(pointer: coarse\) \{[\s\S]*?\.bubble, \.attachment-image, \.attachment-media, \.file-card, \.table-preview, \.chart-preview, \.doc-preview, \.proposal-card, \.errand-question, \.msg-picture-note \{ -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; \}/);
     expect(css).not.toMatch(/@media \(hover: none\) \{ \.msg-action/);
   });
 

@@ -345,8 +345,8 @@ export interface RunFlags {
   /**
    * An Agent can hand over a file (design 2026-12-10; tools/send-file.ts): the files the reply's `send_file` calls stored — unlinked
    * attachments, in the order it wrote them — which its post carries and links (`posting` → `postAsAgent`). `spare`: those stored that
-   * the reply had no room for after all. Whatever of either no post linked is retired when the run ends (`retireFiles`). Absent: it
-   * wrote none. Only the files' wire fields: never a character of their content.
+   * the reply had no room for after all, and those it wrote again in the same place. Whatever of either no post linked is retired when
+   * the run ends (`retireFiles`). Absent: it wrote none. Only the files' wire fields: never a character of their content.
    */
   files?: AttachmentRef[];
   /** It called `send_file`: a file was being written for it. Ending with nothing of it reaching its owner, it charges nothing (`end`). */
