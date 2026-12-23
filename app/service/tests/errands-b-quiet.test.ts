@@ -286,7 +286,7 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
   // 2026-12-23: a message this route's vendor refused is left out of the page (context.ts `REFUSED_THERE`); one predicate more on the read
   // already made, whose one subquery is answered once for the whole page.
   [
-    shapeOf(` and (m.sender_id = $1 or m.seq = any($9::bigint[]) or m.seq = any($15::bigint[]) or m.seq <> all(${REFUSED_THERE}))`),
+    ` ${shapeOf(`and (m.sender_id = $1 or m.seq = any($9::bigint[]) or m.seq = any($15::bigint[]) or m.seq <> all(${REFUSED_THERE}))`)}`,
     "",
     "the page's read leaves out what the model's vendor refused here",
   ],

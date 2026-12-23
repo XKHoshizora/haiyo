@@ -130,9 +130,9 @@ describe("upstream refusals and failures become ModelError codes", () => {
     const chunk = (delta: unknown, finish: string | null = null) => `data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", created: 1, model: "m", choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
     const stream = (...parts: string[]) => respond(200, parts.join(""), "text/event-stream");
     const refused = `data: ${JSON.stringify({ error: { code: "data_inspection_failed", message: "data may contain inappropriate content." } })}\n\n`;
-    // (500: what the SDK calls any error of a stream that had begun with a 200.)
     stub.answer(stream(chunk({ role: "assistant", content: "从前" }), refused));
-    expectModelError((await run(gateway.stream(call("openai_chat")))).error, "answer_refused", 500);
+    expectModelError((await run(gateway.stream(call("openai_chat")))).error, "answer_refused");
+    // (500: what the SDK calls an error that is the first thing in a stream answered 200.)
     stub.answer(stream(refused));
     expectModelError((await run(gateway.stream(call("openai_chat")))).error, "content_refused", 500);
     stub.answer(stream(chunk({ role: "assistant", content: "" }), chunk({}, "content_filter"), "data: [DONE]\n\n"));
