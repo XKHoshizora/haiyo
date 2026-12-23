@@ -1,6 +1,6 @@
 import { afterEach, expect, it } from "vitest";
 import { ownerCallOf, ownerWroteACall } from "../src/agents/runs.ts";
-import { ownerExchange } from "../src/agents/timers/exchange.ts";
+import { ownerExchange } from "../src/agents/exchange.ts";
 import { project, renderEnvelope } from "../src/agents/external/view.ts";
 import { profileOf } from "../src/agents/external/profile.ts";
 import { isOwnerMessage, ownersOwnWords, writeAsks } from "../src/agents/external/authority.ts";
@@ -359,7 +359,7 @@ it.each([true, false])("typed calls keep their ordinary tools when folded with a
   expect(await ownerCallOf(db, id)).toMatchObject({ seq: typed.seq });
   // (A tap made after they had typed on is no answer of theirs; one made before is.)
   expect(await ownerExchange(db, id)).toMatchObject({ lines: tapFirst ? ["典雅", "换一种"] : ["换一种"] });
-  expect((await ownerExchange(db, id))!.own.at(-1)).toEqual({ seq: typed.seq, text: "换一种", always: true });
+  expect((await ownerExchange(db, id))!.own.at(-1)).toMatchObject({ seq: typed.seq, text: "换一种", always: true, tapped: false, fresh: true });
   expect(gateway.calls.at(-2)?.tools?.some(t => t.name === "my_activity")).toBe(true);
   expect(gateway.calls.at(-2)?.tools?.some(t => t.name === "offer_choices")).toBe(true);
   const latest = await db.query("select source_seq::int as seq from message_cards where conversation_id=$1 and closed_at is null", [room]);

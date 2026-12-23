@@ -1,6 +1,7 @@
 import type { FastifyBaseLogger } from "fastify";
 import type { Config } from "../config.ts";
 import type { Db } from "../db.ts";
+import { coveredSql } from "../memory/permits.ts";
 import { exactTs } from "../memory/write.ts";
 import { webSourcesOf } from "../messages/lookups.ts";
 import { askReveals, isCountRefusal, REVEALS_PER_CALL, reserveCalls, type ErrandJudgeDeps } from "./judge.ts";
@@ -49,24 +50,31 @@ export async function guardItems(q: Db, errandId: string, revision?: number): Pr
   return (await guardState(q, errandId, revision)).items;
 }
 
+/** Who speaks, and which person reads it (`to`), when it is one the owner may have allowed something: null in a group, and to another Agent for itself. */
+export interface GuardedSpeaker {
+  ownerId: string;
+  agentId: string;
+  to: string | null;
+}
+
 /**
  * The guard's items by their SOURCE rather than by an errand (Agent friends, step A §3.2: the guard generalised to an item source): every
  * vault note of `ownerId`, every vault note of their Agent `agentId`, and all of that Agent's hearsay — nothing released (a friend chat
- * releases nothing). One statement, one snapshot; `unjudged` as an errand's items have it (a vault note its owner placed by hand, or any
+ * releases nothing) but what the owner said the reader, `to`, may be told (memory/permits.ts; null: nobody they could have named). One statement, one snapshot; `unjudged` as an errand's items have it (a vault note its owner placed by hand, or any
  * under a `new_notes` setting other than `auto`: `reveals` leaves it out under `unjudgedVault = exclude`; the verbatim guard never does).
  */
-export async function guardItemsOf(q: Pick<Db, "query">, who: { ownerId: string; agentId: string }): Promise<GuardItem[]> {
+export async function guardItemsOf(q: Pick<Db, "query">, who: GuardedSpeaker): Promise<GuardItem[]> {
   const { rows } = await q.query<{ kind: GuardItem["kind"]; id: string; text: string; vault: boolean; unjudged: boolean; updated_at: Date }>(
     `with setting as (select coalesce((select new_notes from accounts where principal_id = $1), 'auto') as new_notes)
      select 'owner' as kind, o.id::text, o.text, true as vault, (o.vault_by = 'owner' or (select new_notes from setting) <> 'auto') as unjudged, o.updated_at
-       from owner_notes o where o.owner_id = $1 and o.vault
+       from owner_notes o where o.owner_id = $1 and o.vault and not ${coveredSql("o", "$3::uuid")}
      union all
      select 'self', g.id::text, g.text, true, (g.vault_by = 'owner' or (select new_notes from setting) <> 'auto'), g.updated_at
        from agent_notes g where g.agent_id = $2 and g.vault
      union all
      select 'hearsay', h.id::text, h.text, false, false, h.created_at
        from agent_hearsay h where h.agent_id = $2`,
-    [who.ownerId, who.agentId],
+    [who.ownerId, who.agentId, who.to],
   );
   return rows.map((r) => ({ kind: r.kind, id: r.id, text: r.text, vault: r.vault, unjudged: r.unjudged === true, updatedAt: r.updated_at }));
 }

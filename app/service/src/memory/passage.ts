@@ -2,7 +2,8 @@ import type { Queryable } from "../db.ts";
 import { NO_GROUP_TITLE, NO_NOTES, type PromptNote, type PromptNotes } from "../agents/runtime/prompt.ts";
 import { mannersSql, type MannerAt } from "./manners.ts";
 import { listHearsay, notesFor, type NoteKind } from "./store.ts";
-import { listRoomExact, listRoomVersioned, listRoomWith, type ExactNote } from "./write.ts";
+import { coveredIdsSql } from "./permits.ts";
+import { listRoomVersioned, listRoomWith } from "./write.ts";
 
 /**
  * What a group the Agent's owner is no longer a member of is called in the passage: after leaving, the group's title is
@@ -16,12 +17,13 @@ export const LEFT_GROUP_TITLE = "一个已离开的群";
  * reply speaks to: ring 1b, option A, makes no distinction between people). A group's comes with the reply's asker's line
  * (agents/context.ts `askerLine`; 0 when nothing bounds it) and the Agent's current stay there (its joining: `notesFor` `stay`),
  * which `notesFor` keeps to. Only the owner's own place can ask for how they like to be spoken to (`manners`, memory/manners.ts): the
- * other two have no word for it.
+ * other two have no word for it. `to`: the person a social conversation's reply is for, whom the owner may have allowed to be told something
+ * (permits.ts) — the one who writes there, or whose Agent asks; null when it is nobody the owner could have named (another Agent for itself).
  */
 export type NotesPlace =
   | { place: "own"; manners?: MannerAt | null }
   | { place: "group"; conversationId: string; line: number; stay?: { joinedSeq: number; joinedAt: Date } }
-  | { place: "social" };
+  | { place: "social"; to: string | null };
 
 /** A note a reply was shown: its kind, its id, and the version shown (the note's `updated_at` in `exactTs` form, memory/write.ts:30, compared in SQL only). */
 export interface ShownNote {
@@ -39,19 +41,25 @@ type NotesAgent = { id: string; ownerId: string; memory: boolean; sharedNotes: b
 
 /**
  * What a social reply is shown of its Agent's memory (ring 1b, option A: the vault, exactly as in a group): nothing when its memory
- * is off; the notes about its owner (when it uses the shared ones) and its own that are not in the vault — never a vault note, not
- * even one that began in this very conversation (a group's origin exception is not a social reply's), and never hearsay. Each note
+ * is off; the notes about its owner (when it uses the shared ones) and its own that are not in the vault, and of the vault only what the
+ * owner allowed `to` to be told (permits.ts; `allowed`: the passage says so of it) — no other, not even one that began in this very
+ * conversation (a group's origin exception is not a social reply's), and never hearsay. Each note
  * carries its reference at the version read (`exactTs`, in the same read as its text), so that what `fitNotes` keeps can be recorded
  * on the run. Read once, at the run's start, as a group's are: no check after.
  */
-async function socialNotes(q: Queryable, agent: NotesAgent): Promise<PromptNotes> {
+async function socialNotes(q: Queryable, agent: NotesAgent, to: string | null): Promise<PromptNotes> {
   if (!agent.memory) return NO_NOTES;
-  const shown = (entries: ExactNote[]): SocialNote[] =>
-    entries.filter((e) => !e.note.vault).map((e) => ({ ...e.note, ref: { kind: e.note.kind, id: e.note.id, version: e.updatedAt } }));
+  const shown = (entries: Awaited<ReturnType<typeof listRoomVersioned>>, allowed: ReadonlySet<string> = new Set()): SocialNote[] =>
+    entries
+      .filter((e) => !e.note.vault || allowed.has(e.note.id))
+      .map((e) => ({ ...e.note, ref: { kind: e.note.kind, id: e.note.id, version: e.version }, ...(e.note.vault ? { allowed: true as const } : {}) }));
   // In sequence: `q` is one transaction client, which runs one query at a time.
-  const owner = agent.sharedNotes ? shown(await listRoomExact(q, { kind: "owner", ownerId: agent.ownerId })) : [];
-  const self = shown(await listRoomExact(q, { kind: "self", agentId: agent.id }));
-  return { owner, self, hearsay: [] };
+  let owner: SocialNote[] = [];
+  if (agent.sharedNotes) {
+    const { notes, value } = await listRoomWith(q, { kind: "owner", ownerId: agent.ownerId }, coveredIdsSql("$1", "$2::uuid"), [to]);
+    owner = shown(notes, new Set(value as string[]));
+  }
+  return { owner, self: shown(await listRoomVersioned(q, { kind: "self", agentId: agent.id })), hearsay: [] };
 }
 
 /**
@@ -112,7 +120,7 @@ export function freshRefs(notes: Pick<PromptNotes, "owner" | "self">, now: Date,
  * transaction; memory/routes.ts's measure reads on `db`).
  */
 export async function loadNotes(q: Queryable, agent: NotesAgent, where: NotesPlace): Promise<PromptNotes> {
-  if (where.place === "social") return socialNotes(q, agent);
+  if (where.place === "social") return socialNotes(q, agent, where.to);
   // The owner's own conversation: the two rooms whole, each note with its version (`ownRoomNotes`), and all it heard, as `notesFor` says.
   const found =
     where.place === "group"

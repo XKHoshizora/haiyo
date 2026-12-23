@@ -1594,6 +1594,8 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       attempt(() => (agentId ? api.patchAgentMemoryNote(agentId, noteId, patch) : api.patchMemoryNote(noteId, patch)), memoryWrite(agentId)),
     deleteMemoryNote: (agentId, noteId) =>
       attempt(() => (agentId ? api.deleteAgentMemoryNote(agentId, noteId) : api.deleteMemoryNote(noteId)), memoryWrite(agentId)),
+    /** 可以告诉谁: what I allowed a friend to be told, taken back. */
+    deleteMemoryPermit: (permitId) => attempt(() => api.deleteMemoryPermit(permitId), memoryWrite(null)),
     /**
      * 以后别说 under a social reply (ring 1b): the note (`agentId` null: one about me; else that Agent's own) goes into the vault, held to the
      * reply it was pressed under (`from`: `{conversationId, seq}`) → value: the note. 409 `note_changed`: it is not as that reply was shown

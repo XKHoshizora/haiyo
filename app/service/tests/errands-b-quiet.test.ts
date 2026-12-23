@@ -12,6 +12,7 @@ import { lockAgent } from "../src/agents/store.ts";
 import { VISIBLE_JOIN, visibleJoin } from "../src/conversations/store.ts";
 import { attachmentsSql, notReport } from "../src/messages/model.ts";
 import { postingRun } from "../src/messages/read.ts";
+import { friendNamedSql } from "../src/agents/tell/tool.ts";
 import { remarksSaidSql } from "../src/principals/remarks.ts";
 import { lookSeenSql, ownerDisabledSql } from "../src/social/reach.ts";
 import { blockedByReader } from "../src/social/relations.ts";
@@ -140,7 +141,11 @@ const BEFORE_SHAPES: Record<string, string> = {
   ownTool: "6fc79b84e7f189f9",
   ownAsk: "f51bb7579a7e328e",
   group: "0ff4f16a398effbe",
-  social: "07915c72cd2964ff",
+  // 2026-12-23 (who may be told what, migration 175): measured before and after — the counts are unchanged and only the TEXT of the two
+  // reads of the notes changed (memory/passage.ts `socialNotes`): the owner's room also says which of its notes the person there may be
+  // told (`coveredIdsSql`, a subselect of the same statement, no lock), and both return the one stamp the reply records, not three. With
+  // the two old texts put back, the set is the one before (07915c72cd2964ff).
+  social: "0a6b4d8d5466652e",
   pause: "cc2fe76c00b69a49",
   interjection: "77948c951509df7e",
   socialOff: "64031ddbc4b8d7c7",
@@ -465,6 +470,9 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
   ],
   // 备注名, slice 2 (design 2026-12-09): in the Agent's own conversation the statement that reads its owner's name also returns whom the
   // names its owner gave people mean (principals/remarks.ts `remarksSaidSql`) — one column, no statement more, no lock.
+  // Who may be told what (2026-12-23; migration 175): the same read also says whether the owner named a friend in their latest lines
+  // (agents/tell/tool.ts `friendNamedSql`) — one column, no statement more, no lock.
+  [shapeOf(`, ${friendNamedSql()} as named from principals where id = $1`), " from principals where id = $1", "may_tell is offered where the owner named a friend"],
   [shapeOf(`select display_name, ${remarksSaidSql()} as remarked from principals where id = $1`), "select display_name from principals where id = $1", "备注名 slice 2: the owner's statement returns the remarks said"],
   // (First: written with today's text of the one counting rule's amount; the entries below turn the rest of that statement back.)
   [

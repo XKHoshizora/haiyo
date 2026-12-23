@@ -849,6 +849,10 @@ export function start(
         // The timers of a conversation changed (set, moved on, stopped): read again where they are shown (pages/Timers.jsx).
         setModel(applyTimers(model, event.conversationId));
         return;
+      case "memory":
+        // Whom I let be told of something, or of which notes, changed: 关于我 is read again where it is open (pages/MemoryRoom.jsx).
+        setModel({ ...model, memoryNews: (model.memoryNews ?? 0) + 1 });
+        return;
       case "waiting":
         // My external Agent's 留言 inbox changed (a 留言 left, expired or handled): counted, its list read again where it is open
         // (Agents.jsx WaitingList). Nothing of a 留言 comes with it.

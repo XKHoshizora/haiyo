@@ -122,6 +122,7 @@ const OF_PATH: Record<string, The | undefined> = {
   "/api/friend-requests": the.request,
   "/api/agents": the.agent,
   "/api/memory/notes": the.ownNote,
+  "/api/memory/permits": the.permit,
   "/api/agent-friends": the.friendship,
   "/api/conversations": the.conversation,
   "/api/agent-groups": the.agentGroup,
@@ -202,6 +203,7 @@ const DOORS: Record<string, Row> = {
   "POST /api/agents/:id/memory/changes/:changeId/undo": [200, { changeId: the.change }],
   "PATCH /api/memory/notes/:id": [200, { text: "x" }],
   "DELETE /api/memory/notes/:id": [200],
+  "DELETE /api/memory/permits/:id": [200],
 
   // Whom it deals with.
   "PUT /api/agents/:id/contact-policy": [200, { policy: "ask", picked: false, picks: [], dryRun: true }],
@@ -518,6 +520,8 @@ async function world(): Promise<World> {
   const change = (status: string) =>
     one("insert into memory_changes (owner_id, agent_id, conversation_id, status, ops) values ($1, $2, $3, $4, '[]'::jsonb) returning id", [owner.id, agent, own, status]);
   const ownNote = () => one("insert into owner_notes (owner_id, text, vault) values ($1, 'hush', true) returning id", [owner.id]);
+  // Of the very person it is about, who is one of the askers: what they may be told is the owner's to end, and theirs not even to find.
+  const permit = await one("insert into tell_permits (owner_id, person_id, called, matter, words, created_at) values ($1, $2, 'hush', 'hush', 'hush', now()) returning id", [owner.id, member.id]);
   let n = 0;
   const timer = (conversation: string) =>
     one(
@@ -673,6 +677,7 @@ async function world(): Promise<World> {
       manner: [thing(await manner()), thing(await manner())],
       note: [thing(note)],
       ownNote: [thing(await ownNote())],
+      permit: [thing(permit)],
       vaultNote: vaultNotes.map((id) => thing(id)),
       hearsay: [thing(await heard()), thing(await heard())],
       change: [thing(await change("applied")), thing(await change("pending")), thing(await change("pending"))],

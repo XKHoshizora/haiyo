@@ -54,7 +54,7 @@ it("a tap draws under the ordinary limit for M, with no extra judgement or owner
   expect((await db.query("select trigger_seq::int as seq from image_generations")).rows).toEqual([{ seq: first.json.message.seq }]);
   expect(gateway.calls.at(-2)?.tools?.some(t => ["ask_agent", "my_activity"].includes(t.name))).toBe(false);
   // (The tap answers the Agent's question about words its owner typed: a timer they ask for may be completed by it. Whether they do is for
-  // the timer's own reader to say, agents/timers/exchange.ts.)
+  // the timer's own reader to say, agents/exchange.ts.)
   expect(gateway.calls.at(-2)?.tools?.some(t => t.name === "timer")).toBe(true);
   expect(gateway.calls.at(-4)?.tools?.some(t => t.name === "timer")).toBe(true);
 });
