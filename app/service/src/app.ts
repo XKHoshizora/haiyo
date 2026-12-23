@@ -724,7 +724,15 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
         mail: { sendUrl: options.mail?.apiUrl ?? RESEND_API_URL },
         ...(config.apple.app ? { push: { teamId: config.apple.app.teamId, topic: config.apple.app.bundleId, ...(options.apnsOrigins ? { origins: options.apnsOrigins } : {}) } } : {}),
       }),
-    judge: overrides.judge !== undefined ? overrides.judge : config.judge ? createJudge(config.judge, { ...insecureLocal, keys: siteKeys, watch: judgeWatch }) : null,
+    judge: overrides.judge !== undefined ? overrides.judge : config.judge
+      ? createJudge(config.judge, {
+          ...insecureLocal,
+          keys: siteKeys,
+          watch: judgeWatch,
+          onOtherModel: (channel, model) =>
+            app.log.warn({ metric: "judge_other_model", channel, model }, "the judgement model's answers come from another version than JUDGE.model names; the thresholds were measured with one version"),
+        })
+      : null,
     // Built with the reply worker's port, below.
     proactive: null,
     memory: null,

@@ -99,7 +99,7 @@ export async function siteRecipients({ config, db, pictures, webEngine, apns }: 
   }
   if (look) for (const route of processors(models, look)) use(route, PURPOSES.look);
   if (config.judge) {
-    for (const channel of config.judge.channels) use({ baseUrl: channel.url, model: config.judge.model }, PURPOSES.judge);
+    for (const channel of config.judge.channels) use({ baseUrl: channel.url, model: channel.model ?? config.judge.model }, PURPOSES.judge);
   }
   if (config.tools.enabled && pictures) {
     const { model } = config.images;

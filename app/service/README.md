@@ -9110,14 +9110,17 @@ group (lane `proactive`, nobody its caller), written by its own model and paid b
 the judgement is the site's cost, never a user's. A mention is never judged: it calls its Agent as ever (Agents and runs,
 In a group), and an Agent's message is never answered unasked (Agents do not talk each other into replies this way).
 
-**Configuration.** `JUDGE`, JSON `{"model", "channels": [{"url", "apiKeyEnv"}], "timeoutMs", "dailyLimit"}`, no other key:
+**Configuration.** `JUDGE`, JSON `{"model", "channels": [{"url", "apiKeyEnv", "model"?}], "timeoutMs", "dailyLimit"}`, no other key:
 
-- `model` (1–200 characters), sent with every request.
+- `model` (1–200 characters), sent with every request. Name one version (`jev-1.14.0`), not an alias (`jev-latest`): the thresholds
+  were measured with one version, and the vendor moves the alias when it likes. When a channel's answers name another model than
+  this, one warning a name says so in the log (`metric: "judge_other_model"`, with the channel's place and the name); they count all the same.
 - `channels`: one or two, tried in that order (the second only when the first gave no usable answer, as for the official
   service and a relay). `url`: the address requests are POSTed to, under a site model's `baseUrl` rule (`https`, no
   credentials, a plain host name or address, no query or fragment, else start-up fails; the address guard checks where
   it points at every call). It is the endpoint itself, not a base URL: kept exactly as given, its path and a trailing
   slash included.
+  `model`: the name this channel knows the model by, where it differs (a relay that takes only the alias); absent: the site's.
   `apiKeyEnv`: the name of another variable that holds the channel's key, so the JSON carries no secret; start-up fails
   naming it when it is one of the service's own (`DATABASE_URL`, `AUTH_SECRET`,
   `PROVIDER_KEY_SECRET`, `S3_SECRET_ACCESS_KEY`, `S3_ACCESS_KEY_ID`, `RESEND_API_KEY`, case ignored). The key is read at each

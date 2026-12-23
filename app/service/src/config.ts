@@ -177,9 +177,16 @@ export const PICTURE_JUDGE_SHARE = 0.05;
 
 /** The judgement model's configuration (`JUDGE`): where to ask, with which keys, and how long and how often. */
 export interface JudgeConfig {
+  /**
+   * Name one version (`jev-1.14.0`), not an alias that moves (`jev-latest`): every threshold in this file was measured with one version,
+   * and another one's probabilities are on another scale. The vendor moves the alias on a day nobody here chooses.
+   */
   model: string;
-  /** One or two channels, tried in order; each `apiKeyEnv` names ANOTHER variable that holds its key. */
-  channels: { url: string; apiKeyEnv: string }[];
+  /**
+   * One or two channels, tried in order; each `apiKeyEnv` names ANOTHER variable that holds its key. `model`: the name this channel knows
+   * the model by, where it is not the site's (a relay that takes the alias only).
+   */
+  channels: { url: string; apiKeyEnv: string; model?: string | undefined }[];
   timeoutMs: number;
   /** Judgements the site makes a day, at most (counted by the proactive worker). */
   dailyLimit: number;
@@ -192,6 +199,7 @@ const judgeSchema = z.strictObject({
       z.strictObject({
         url: z.url(),
         apiKeyEnv: keyVariable,
+        model: z.string().min(1).max(200).optional(),
       }),
     )
     .min(1)

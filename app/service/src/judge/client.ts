@@ -90,8 +90,16 @@ function bodyOf(model: string, state: string | object, questions: readonly Quest
   return JSON.stringify({ model, state, questions: sent });
 }
 
-/** The answers of a good response; null when the body is not `{ "answers": { … } }`, or answers none of the questions. */
-function parse(text: string, questions: readonly Question[]): Map<string, Answer> | null {
+/** How many other models one channel is told of (`onOtherModel`). */
+const MAX_OTHER_MODELS = 5;
+/** A name as a vendor writes one: what else an upstream may send as its model is no name, and is never handed on. */
+const MODEL_NAME = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}$/;
+
+/**
+ * The answers of a good response, and the model it says they came from (null: it names none); null when the body is not
+ * `{ "answers": { … } }`, or answers none of the questions.
+ */
+function parse(text: string, questions: readonly Question[]): { answers: Map<string, Answer>; model: string | null } | null {
   let json: unknown;
   try {
     json = JSON.parse(text);
@@ -116,7 +124,7 @@ function parse(text: string, questions: readonly Question[]): Map<string, Answer
     }
     if (probabilities.size > 0) out.set(q.key, { type: "choice", probabilities });
   }
-  return out.size > 0 ? out : null;
+  return out.size > 0 ? { answers: out, model: typeof json.model === "string" && MODEL_NAME.test(json.model) ? json.model : null } : null;
 }
 
 export function createJudge(
@@ -127,13 +135,24 @@ export function createJudge(
    * deployment variable.
    * Without it a channel's key is the variable of its name in `env` (default the process's), never one of the service's own secrets.
    * `watch`: told how each call to a channel ended (watch.ts).
+   * `onOtherModel`: told, once for each name, that a channel's answers come from another model than `config.model` names: its probabilities
+   * are on another scale than the one the thresholds were measured on. The answers count all the same: a judgement a little off is worth
+   * more than none.
    */
-  opts: { allowInsecureLocal?: boolean; env?: NodeJS.ProcessEnv; keys?: Pick<SiteKeys, "siteKey">; watch?: Pick<JudgeWatch, "saw"> } = {},
+  opts: {
+    allowInsecureLocal?: boolean;
+    env?: NodeJS.ProcessEnv;
+    keys?: Pick<SiteKeys, "siteKey">;
+    watch?: Pick<JudgeWatch, "saw">;
+    onOtherModel?: (channel: number, model: string) => void;
+  } = {},
 ): Judge {
   const slots = judgeSlots(config.channels);
   const keyOf = (channel: { url: string; apiKeyEnv: string }): string | null =>
     opts.keys ? opts.keys.siteKey(slots[config.channels.indexOf(channel)] ?? "") : variableSiteKey(channel.apiKeyEnv, opts.env ?? process.env);
   const calls = createSlots(MAX_CALLS);
+  /** The other models each channel's answers have named so far, a few at most: the names are the upstream's to make up. */
+  const others = config.channels.map(() => new Set<string>());
   const fetch = guardedFetch({
     maxResponseBytes: MAX_RESPONSE_BYTES,
     timeoutMs: config.timeoutMs,
@@ -148,7 +167,7 @@ export function createJudge(
     questions: readonly Question[],
     signal: AbortSignal | undefined,
     optional: boolean,
-  ): Promise<Map<string, Answer> | JudgeFailure> {
+  ): Promise<{ answers: Map<string, Answer>; model: string | null } | JudgeFailure> {
     // The key is read now, at each attempt, as a site model's is, and never kept: one changed in the back office is used by the next.
     const key = keyOf(channel);
     if (key === null) return "key_unset";
@@ -188,24 +207,30 @@ export function createJudge(
       if (sendable.length === 0) return new Map();
       // The group bench used a JSON object as state. All existing callers send strings, including transcripts
       // which happen to be valid JSON. Only an explicit request may change their wire representation.
-      const body = bodyOf(config.model, format === "json" ? JSON.parse(state) : state, sendable);
+      const sentState: string | object = format === "json" ? JSON.parse(state) : state;
       let failure: JudgeFailure = "network";
       let sent = false;
       let busy = false;
       for (const [i, channel] of config.channels.entries()) {
         const started = performance.now();
-        const answers = await attempt(channel, body, sendable, signal, optional);
+        const got = await attempt(channel, bodyOf(channel.model ?? config.model, sentState, sendable), sendable, signal, optional);
         // The caller gave up: that is its abort, not a channel's failure, and no other channel is tried. Only when the channel had its whole
         // time was it silent: a caller waits as long as its channels may take together, so its own end comes with the last one's.
         if (signal?.aborted) {
-          if (typeof answers === "string" && performance.now() - started >= config.timeoutMs * WHOLE_TIME) opts.watch?.saw(i, "timeout");
+          if (typeof got === "string" && performance.now() - started >= config.timeoutMs * WHOLE_TIME) opts.watch?.saw(i, "timeout");
           signal.throwIfAborted();
         }
-        opts.watch?.saw(i, typeof answers === "string" ? answers : null);
-        if (typeof answers !== "string") return answers;
-        failure = answers;
-        if (answers === "busy") busy = true;
-        else if (answers !== "key_unset") sent = true;
+        opts.watch?.saw(i, typeof got === "string" ? got : null);
+        if (typeof got !== "string") {
+          if (got.model !== null && got.model !== config.model && !others[i]!.has(got.model) && others[i]!.size < MAX_OTHER_MODELS) {
+            others[i]!.add(got.model);
+            opts.onOtherModel?.(i, got.model);
+          }
+          return got.answers;
+        }
+        failure = got;
+        if (got === "busy") busy = true;
+        else if (got !== "key_unset") sent = true;
       }
       throw new JudgeError(failure, sent, busy);
     },

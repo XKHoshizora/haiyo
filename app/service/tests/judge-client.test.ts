@@ -85,6 +85,61 @@ afterEach(async () => {
 
 const WHO: Question = { key: "who", type: "choice", instructions: "谁应该回答", options: { a1: "小明，懂天气", a2: "小红，懂菜谱" } };
 
+describe("the judgement client, which version answers", () => {
+  const two = (a: string, b: string, relay: string | undefined, told: [number, string][]) =>
+    createJudge(
+      {
+        model: "jev-1.14.0",
+        channels: [
+          { url: a, apiKeyEnv: "JUDGE_KEY_A" },
+          { url: b, apiKeyEnv: "JUDGE_KEY_B", ...(relay === undefined ? {} : { model: relay }) },
+        ],
+        timeoutMs: 4000,
+        dailyLimit: 20000,
+      },
+      { allowInsecureLocal: true, env, onOtherModel: (channel, model) => told.push([channel, model]) },
+    );
+  const saying = (model: unknown): Handler => (_req, res) => {
+    res.setHeader("content-type", "application/json");
+    res.end(JSON.stringify({ model, answers: { need: { noul: 0.4 } } }));
+  };
+  const down: Handler = (_req, res) => {
+    res.statusCode = 503;
+    res.end();
+  };
+
+  test("each channel is sent its own name for the model, or the site's", async () => {
+    const a = await stub(down);
+    const b = await stub(saying("jev-1.14.0"));
+    const told: [number, string][] = [];
+    expect(await two(a.url, b.url, "jev-latest", told).ask("状态", [Q[0]!])).toEqual(new Map([["need", n(0.4)]]));
+    expect(JSON.parse(a.seen[0]!.body).model).toBe("jev-1.14.0");
+    expect(JSON.parse(b.seen[0]!.body).model).toBe("jev-latest");
+    // The alias still means the version the thresholds were measured with: nothing to tell.
+    expect(told).toEqual([]);
+    await two(a.url, b.url, undefined, told).ask("状态", [Q[0]!]);
+    expect(JSON.parse(b.seen[1]!.body).model).toBe("jev-1.14.0");
+  });
+
+  test("answers from another version count, and are told of once for each name; what is no name is not", async () => {
+    const a = await stub(down);
+    let model: unknown = "jev-1.16.0";
+    const b = await stub((req, res) => saying(model)(req, res));
+    const told: [number, string][] = [];
+    const judge = two(a.url, b.url, "jev-latest", told);
+    for (const next of ["jev-1.16.0", "jev-1.16.0", "jev-1.18.0", "jev-1.16.0", undefined, 7, "", "two words", "x".repeat(101)]) {
+      model = next;
+      expect(await judge.ask("状态", [Q[0]!])).toEqual(new Map([["need", n(0.4)]]));
+    }
+    expect(told).toEqual([[1, "jev-1.16.0"], [1, "jev-1.18.0"]]);
+    for (let i = 0; i < 20; i++) {
+      model = `made-up-${i}`;
+      await judge.ask("状态", [Q[0]!]);
+    }
+    expect(told).toHaveLength(5);
+  });
+});
+
 describe("the judgement client, choice questions", () => {
   test("a mixed call sends criteria for a choice and parses its probabilities", async () => {
     const a = await stub(
