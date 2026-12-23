@@ -78,11 +78,7 @@ export function createDataLayer({
 } = {}) {
   const tx = transport ?? httpTransport({ timers });
   let model = initial();
-  /**
-   * The first sync after a start() is still to come: then my unsent albums kept across a reload are held again (once in this layer's
-   * life) and every failed album is looked up (design 2026-12-01 §4.3; finishing T7, F2) — whichever page is open.
-   */
-  let recheckDue = false;
+  /** My unsent albums kept across a reload are held again at the first sync, once in this layer's life (finishing T7, F2). */
   let restored = false;
   let connection = "idle";
   /** The connection failed and has not been live since: shown as one failure line until it is, whichever attempt it is at (it flickers between connecting and reconnecting). */
@@ -107,14 +103,14 @@ export function createDataLayer({
     if (dead || next === model) return;
     const before = model;
     model = next;
-    if (recheckDue && model.synced) {
-      recheckDue = false;
-      if (!restored) {
-        restored = true;
-        model = restoreUnsentAlbums(model, loadUnsentAlbums(storage, model.owner));
-      }
+    if (!restored && model.synced) {
+      restored = true;
+      model = restoreUnsentAlbums(model, loadUnsentAlbums(storage, model.owner));
+    }
+    // (An entry that waits for the sender's lookup is asked about now, whichever page is open.)
+    if (model.pending !== before.pending && Object.values(model.pending).some((p) => p.status === "checking")) {
       queueMicrotask(() => {
-        if (!dead) actions.recheckFailed();
+        if (!dead) actions.checkUnsent();
       });
     }
     // (My unsent albums are written for a reload whenever they change: ids and words only, data/unsentAlbums.js.)
@@ -127,6 +123,8 @@ export function createDataLayer({
     if (next === "reconnecting") failed = true;
     else if (next === "live" || next === "idle") failed = false;
     emit();
+    // The service answers again: what became of the sends whose answers were lost is asked now (design 2026-12-01 §4.3).
+    if (next === "live" && !dead) actions.recheckFailed();
   };
 
   function notifySignedOut() {
@@ -202,7 +200,6 @@ export function createDataLayer({
       if (engine || dead) return;
       notified = false;
       if (model.synced) model = resetKeepingDrafts(model); // signed out without stop(): start from a first load
-      recheckDue = true;
       const onAccountChanged = (me) => {
         if (dead) return;
         retire();

@@ -207,7 +207,7 @@ const bumpStays = (stays, ids) => {
 /**
  * A new stay in a conversation that is kept (re-added while away). Answers to requests of the earlier stay
  * are dropped (see `stayOf`), so nothing may wait for them: read requests stop counting and the marker
- * falls back to the confirmed one; unsent messages still sending become failed, keeping their clientTxn.
+ * falls back to the confirmed one; unsent messages still sending (or being asked about) become failed, keeping their clientTxn.
  * (Where the conversation itself is dropped — gone, sync, 404 — its counters and unsent messages go with it.)
  */
 function startNewStay(state, conversationId) {
@@ -221,7 +221,7 @@ function startNewStay(state, conversationId) {
   };
   const conv = next.conversations[conversationId];
   if (conv) next = putConversation(next, backToConfirmedRead({ ...conv, readsInFlight: 0 }, next));
-  const sending = Object.values(next.pending).filter((p) => p.conversationId === conversationId && p.status === "sending");
+  const sending = Object.values(next.pending).filter((p) => p.conversationId === conversationId && p.status !== "failed");
   if (sending.length === 0) return next;
   const pending = { ...next.pending };
   for (const p of sending) pending[p.clientTxn] = failedEntry(p, { code: "stale" });
@@ -235,11 +235,16 @@ function startNewStay(state, conversationId) {
  * the refusal's `ids` (`attachment_unavailable`: which of its files, and why); no other error has the key. An album's also keeps the
  * refusal's HTTP `status` (a 404 whose body names no code is still the route missing: what it offers and says depend on it, finishing
  * T7); a text's or a file's entry keeps its shape as before.
+ *
+ * `lost`: the answer of an attempt never came, so failing says nothing of whether the message is stored. "unknown" until the sender's
+ * lookup can say; "absent" once it found nothing (the attempt may still land after that, so it is asked about again). It stays through
+ * every later attempt, whatever that one is told; an entry whose every attempt was answered has no such key.
  */
-const failedEntry = (p, error) => ({
+const failedEntry = (p, error, lost = p.lost) => ({
   ...p,
   status: "failed",
   upload: null,
+  ...(lost ? { lost } : {}),
   error: {
     code: error?.code ?? "unknown",
     reason: error?.reason ?? null,
@@ -930,8 +935,8 @@ export function applySync(state, sync) {
   for (const id of Object.keys(next.groupRuns)) next = pruneGroupSlots(next, id);
   // The Agent's reply may have come with this snapshot (its push then reads as a duplicate).
   for (const id of new Set([...Object.keys(runs), ...Object.keys(next.groupRuns)])) next = notePosted(next, id, windows.get(id) ?? [], false);
-  // (A failed album of mine the snapshot shows stored is that message: `settleFailedAlbums`.)
-  for (const id of new Set(Object.values(next.pending).map((p) => p.conversationId))) next = settleFailedAlbums(next, id);
+  // (An unsent message of mine the snapshot shows stored is that message: `settleUnsent`.)
+  for (const id of new Set(Object.values(next.pending).map((p) => p.conversationId))) next = settleUnsent(next, id);
   return next;
 }
 
@@ -957,31 +962,41 @@ export function applyMessage(state, wire, { pushed = true } = {}) {
   countArrivals(updated, list, state, conv.position);
   const next = notePosted(putConversation(state, updated, list), id, [wire], pushed);
   // (Only a push is in order with the run pushes: a catch-up page may hold a leave from before the Agent came back.)
-  return { state: awaitOpening(settleFailedAlbums(pushed ? dropLeaver(next, id, wire) : next, id), conv, wire) };
+  return { state: awaitOpening(settleUnsent(pushed ? dropLeaver(next, id, wire) : next, id), conv, wire) };
 }
 
 /**
- * A failed album of mine whose message is held after all (its push, a sync or a catch-up brought it after its answer and the lookup were
- * both lost): the entry goes — it is that message, never a failed card beside it (finishing T7). The same files in the same order, my
- * message, no clientTxn of this page, after the entry was made: only that album can carry those ids.
+ * Whether the held message `m` can be what the unsent entry `p` became before its answer said so: mine, not of this page (no clientTxn),
+ * after the entry was made, with the same content. Files decide it (their ids are carried by one message only, an album's in the same
+ * order); the same words do not — they may have been said twice.
  */
-function settleFailedAlbums(state, conversationId) {
-  const failedHere = Object.values(state.pending).filter((p) => p.conversationId === conversationId && p.status === "failed" && Array.isArray(p.attachments));
-  if (failedHere.length === 0) return state;
-  const meId = state.me?.id;
-  const held = state.messages[conversationId] ?? [];
+export function isTwin(state, m, p) {
+  if (m.senderId !== state.me?.id || m.clientTxn || !(m.seq > p.afterSeq)) return false;
+  if (p.attachments) return Array.isArray(m.attachments) && m.attachments.length === p.attachments.length && m.attachments.every((f, i) => f?.id === p.attachments[i].id);
+  if (p.attachment) return m.attachment?.id === p.attachment.id;
+  if (p.file) return false;
+  return m.kind === "text" && m.text === p.text && (m.replyTo?.seq ?? null) === (p.replyToSeq ?? null);
+}
+
+const twinOf = (state, p) => (state.messages[p.conversationId] ?? []).find((m) => isTwin(state, m, p)) ?? null;
+
+/** The held message the unsent files of `clientTxn` became (their push came, their answer did not), or null (fix round 1, F4). */
+export function heldFilesTwin(state, clientTxn) {
+  const p = state.pending[clientTxn];
+  return p?.attachments || p?.attachment ? twinOf(state, p) : null;
+}
+
+/**
+ * An unsent message of mine that no attempt is sending now, while a message held can be it (a push, a sync or a catch-up brought it after
+ * its answer and the lookup were both lost). Files are that message: the entry goes, never a failed card beside it (finishing T7). A text
+ * whose answer was lost is asked about again, by its key (`checking`: data/store.jsx has the lookup run); one refused outright stays.
+ */
+function settleUnsent(state, conversationId) {
   let pending = state.pending;
-  for (const p of failedHere) {
-    const twin = held.some(
-      (m) =>
-        m.senderId === meId &&
-        !m.clientTxn &&
-        m.seq > p.afterSeq &&
-        Array.isArray(m.attachments) &&
-        m.attachments.length === p.attachments.length &&
-        m.attachments.every((f, i) => f?.id === p.attachments[i].id),
-    );
-    if (twin) pending = without(pending, p.clientTxn);
+  for (const p of Object.values(state.pending)) {
+    if (p.conversationId !== conversationId || p.status === "sending" || !twinOf(state, p)) continue;
+    if (p.attachments || p.attachment) pending = without(pending, p.clientTxn);
+    else if (p.lost && p.status === "failed") pending = { ...pending, [p.clientTxn]: { ...p, status: "checking" } };
   }
   return pending === state.pending ? state : { ...state, pending };
 }
@@ -1263,7 +1278,7 @@ export function markSent(state, clientTxn, wire) {
 }
 
 /**
- * An unsent album the sender's lookup found stored (§4.3): it becomes that message — unless it is older than the messages held while
+ * An unsent message found stored (its answer, or the sender's lookup, §4.3): it becomes that message — unless it is older than the messages held while
  * older ones are not loaded yet (the lookup after a sign-in, 30 newer since). Then the entry only goes: put above them it would make
  * 加载更早 ask before it and skip those between (fix round 1, F3); paging back reaches it.
  */
@@ -1288,10 +1303,16 @@ export function applyPosted(state, wire) {
   return putConversation(state, updated, list);
 }
 
-export function markFailed(state, clientTxn, error) {
+/**
+ * The entry failed. `lost` as `failedEntry` keeps it. `askedAt`: the lookup found nothing when the conversation stood at this seq, so no
+ * message up to there is this one: only a later one can be, which may have come while the lookup was asked.
+ */
+export function markFailed(state, clientTxn, error, { lost, askedAt } = {}) {
   const p = state.pending[clientTxn];
   if (!p) return state;
-  return { ...state, pending: { ...state.pending, [clientTxn]: failedEntry(p, error) } };
+  const entry = failedEntry(p, error, lost);
+  if (askedAt === undefined) return { ...state, pending: { ...state.pending, [clientTxn]: entry } };
+  return settleUnsent({ ...state, pending: { ...state.pending, [clientTxn]: { ...entry, afterSeq: Math.max(p.afterSeq, askedAt) } } }, p.conversationId);
 }
 
 /**
@@ -1487,7 +1508,7 @@ export function restoreUnsentAlbums(state, albums) {
       status: "sending",
       error: null,
     };
-    pending = { ...pending, [a.clientTxn]: a.status === "failed" && a.error ? failedEntry(entry, a.error) : failedEntry(entry, { code: "network_error" }) };
+    pending = { ...pending, [a.clientTxn]: failedEntry(entry, (a.status === "failed" && a.error) || { code: "network_error" }, "unknown") };
   }
   return pending === state.pending ? state : { ...state, pending };
 }
@@ -1685,12 +1706,13 @@ export function setDraft(state, conversationId, text, mentions = []) {
 
 /**
  * Forgets everything the service said (on stop / sign-out) but keeps this account's drafts and unsent
- * messages; one still in flight becomes failed (a retry reuses its clientTxn, so it cannot double).
+ * messages; one still in flight becomes failed (a retry reuses its clientTxn, so it cannot double) — and whether it is
+ * stored is not known, unless its file was still going up: nothing had been posted then.
  */
 export function resetKeepingDrafts(state) {
   const pending = {};
   for (const [k, p] of Object.entries(state.pending)) {
-    const kept = p.status === "sending" ? failedEntry(p, { code: "network_error" }) : p;
+    const kept = p.status === "failed" ? p : failedEntry(p, p.error ?? { code: "network_error" }, p.upload ? p.lost : "unknown");
     // An album's previews were object URLs, revoked at sign-out (actions.js `reset`): none is kept (fix round 1, F1).
     pending[k] = kept.attachments ? { ...kept, attachments: kept.attachments.map((a) => (a.thumb ? { ...a, thumb: null } : a)) } : kept;
   }

@@ -12,7 +12,7 @@ import { mentionsIn } from "./mentions.js";
 import { isPersonThread, openingOf, replyOfMessage } from "./personErrand.js";
 import { remarkOf, shownName } from "./remarks.js";
 import { LINE_CODES } from "./errandCopy.js";
-import { ERRAND_UNREAD, albumOffers, applyRemoved, composerEmpty, ownsAgent, stagedFileOffers } from "./model.js";
+import { ERRAND_UNREAD, albumOffers, applyRemoved, composerEmpty, isTwin, ownsAgent, stagedFileOffers } from "./model.js";
 import { attachmentsPerMessage } from "./sync.js";
 import { ONE_FILE_ONLY_TEXT, albumRefusalText, chipFailureText, failedChipsText, uploadingText } from "./uploadErrors.js";
 
@@ -270,9 +270,6 @@ function originalOf(a) {
   if (!o || typeof o !== "object" || !Number.isSafeInteger(o.size) || o.size <= 0 || !Object.hasOwn(ORIGINAL_NAMES, o.type)) return null;
   return { size: o.size, type: o.type, url: pictureOriginalUrl(a.id), name: ORIGINAL_NAMES[o.type] };
 }
-
-/** An album's files (`readFiles`), else null. */
-const albumFiles = (m) => readFiles(m).files;
 
 /** What an album reads as where its words are shown outside its bubble (the reply chip): its caption, or how many files it has. */
 export const albumWords = (caption, n) => caption || `${n} 个附件`;
@@ -1261,7 +1258,10 @@ function pendingBaseView(p, { held, alias, now }) {
     atTitle: formatMessageTitle(p.at),
     atLine: formatTimeLine(p.at, now),
     createdAt: Number.isFinite(p.at) ? new Date(p.at).toISOString() : null,
-    status: p.status,
+    // (Being asked about — a reload, its words arrived — it reads as still being sent: nothing is said of it until it is known.)
+    status: p.status === "checking" ? "sending" : p.status,
+    // Failed, and whether it is stored could not be asked yet: never called unsent (the key only then).
+    ...(p.status === "failed" && p.lost === "unknown" ? { unsure: true } : {}),
     clientTxn: p.clientTxn,
     error: p.error,
     /** While the file is queued or uploading: {phase: "queued" | "uploading", progress: 0..1}; else null. */
@@ -1287,29 +1287,6 @@ function pendingBaseView(p, { held, alias, now }) {
     // The mentions picked when it was written (ranges of its text as sent), shown while it is sent.
     mentions: mentionsIn(p.text ?? "", p.mentions).map((x) => ({ ...x, id: alias(x.id) })),
   };
-}
-
-/**
- * The held message of mine an unsent album became (its push came, its answer did not): the same files in the same order, after the
- * entry was made. Null when none is held. (Fix round 1, F4: a failure is not shown beside the message it already is.)
- */
-export function heldAlbumTwin(model, clientTxn) {
-  const p = model.pending[clientTxn];
-  if (!p?.attachments) return null;
-  const meId = model.me?.id;
-  return (model.messages[p.conversationId] ?? []).find((m) => m.senderId === meId && !m.clientTxn && m.seq > p.afterSeq && sameContent(m, p)) ?? null;
-}
-
-/** The held server message an unsent one turned into, before the HTTP answer said so. */
-function sameContent(m, p) {
-  // An album: the same files, in the same order (only my own message can claim them).
-  if (p.attachments) {
-    const files = albumFiles(m);
-    return files !== null && files.length === p.attachments.length && files.every((f, i) => f.id === p.attachments[i].id);
-  }
-  if (p.attachment) return m.attachment?.id === p.attachment.id;
-  if (p.file) return false;
-  return m.kind === "text" && m.text === p.text && (m.replyTo?.seq ?? null) === (p.replyToSeq ?? null);
 }
 
 /** "Cannot send here" with the service's reason, in the shape `publishBlock` returns. */
@@ -1874,8 +1851,9 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
     const win = model.windows?.[conv.id] ?? null;
     const claimed = new Set();
     for (const p of pendingByConv.get(conv.id) ?? []) {
-      if (p.status === "sending") {
-        const twin = held.find((m) => !claimed.has(m.seq) && m.senderId === meId && !m.clientTxn && m.seq > p.afterSeq && sameContent(m, p));
+      // (Its message came before its answer said so: shown once. So too while nobody could say whether the two are one.)
+      if (p.status !== "failed" || p.lost === "unknown") {
+        const twin = held.find((m) => !claimed.has(m.seq) && isTwin(model, m, p));
         if (twin) {
           claimed.add(twin.seq);
           continue;

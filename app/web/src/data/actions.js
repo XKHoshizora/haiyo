@@ -14,12 +14,12 @@ import { reportedOf } from "./reported.js";
 import { agentErrorText, commonErrorText, draftErrorText, isInterface, otherInterfaces, profileErrorText, providerErrorText, redrawErrorText, replyErrorText, whisperErrorText } from "./errorTexts.js";
 import { attachmentsPerMessage } from "./sync.js";
 import { agentKey, createOrder, holdAgent, holdAgentList, failedAgentList, holdAgentLook, holdLooks } from "./order.js";
-import { heldAlbumTwin } from "./viewmodel.js";
 import { ALBUMS_OFF_REFILL_TEXT, ignoredText, retryHopeless } from "./uploadErrors.js";
 import {
   albumOffers,
   clearStaged,
   composerEmpty,
+  heldFilesTwin,
   markSendingAlbum,
   refillAlbum,
   refillFile,
@@ -187,19 +187,109 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       const res = await api.sendMessage(p.conversationId, withReplyOf(body, p.errandReplyOf));
       const why = staleness(token);
       if (why) return { ok: false, clientTxn, error: dropped(why) };
-      setModel(markSent(getModel(), clientTxn, res.message));
-      return { ok: true, clientTxn, duplicate: Boolean(res.duplicate) };
+      return arrived(clientTxn, res.message, Boolean(res.duplicate));
     } catch (err) {
-      return failed(clientTxn, p.conversationId, token, errorOf(err));
+      return notSent(clientTxn, p.conversationId, token, errorOf(err));
     }
   }
 
-  /** A send or an upload was refused or failed: the unsent entry fails (unless it is of an earlier stay). */
-  function failed(clientTxn, conversationId, token, error) {
+  // ───────── whether a send is stored (design 2026-12-01 §4.3): one way for a text, one file and an album
+
+  /** The answer did not come (no answer, a 5xx): the message may be stored. */
+  const lostAnswer = (error) => error.status === 0 || error.status >= 500;
+
+  /**
+   * The sender's lookup: what a send with this clientTxn stored → {message}; {message: null, askedAt} when nothing is (the conversation
+   * stood at that seq when it was asked); {error} when that is not known.
+   */
+  async function lookup(conversationId, clientTxn, token) {
+    const askedAt = getModel().conversations[conversationId]?.position ?? 0;
+    try {
+      const res = await api.sentByTxn(conversationId, clientTxn);
+      return { message: res?.message?.conversationId === conversationId ? res.message : null, askedAt };
+    } catch (err) {
+      const error = errorOf(err);
+      if (error.status === 404) return { message: null, askedAt };
+      if (error.status === 401 && token.epoch === epoch()) signedOut();
+      return { error };
+    }
+  }
+
+  /** It is stored: the entry becomes the service's message (one found older than those held only goes, F3), and its files are let go. */
+  function arrived(clientTxn, message, duplicate = false) {
+    setModel(markFound(getModel(), clientTxn, message));
+    sweepFiles();
+    return { ok: true, clientTxn, duplicate };
+  }
+
+  /**
+   * An attempt to send did not get its message (`error`). A refusal is a refusal; but an answer that never came — of this attempt, or of
+   * an earlier one still not known about — says nothing, so the lookup is asked first, the entry reading as still being sent meanwhile.
+   * Stored: it becomes that message. Not stored, or not known either: the entry fails and keeps which of the two it is (`lost`).
+   * `ask`: asked in any case (an album about to go back to its composer). A failure whose lookup found nothing says so: `absent`.
+   */
+  async function notSent(clientTxn, conversationId, token, error, ask = false) {
+    if (staleness(token) || error.status === 401) return failed(clientTxn, conversationId, token, error);
+    let lost = lostAnswer(error) ? "unknown" : getModel().pending[clientTxn]?.lost;
+    let found = null;
+    if (ask || lost === "unknown") {
+      found = await lookup(conversationId, clientTxn, token);
+      if (staleness(token)) return failed(clientTxn, conversationId, token, error);
+      if (!getModel().pending[clientTxn]) return { ok: false, clientTxn, error: dropped("not_found") };
+      if (found.message) return arrived(clientTxn, found.message);
+      if (!found.error && lost) lost = "absent";
+    }
+    // Its push came meanwhile: it is that message, not also a failed card (fix round 1, F4).
+    const twin = heldFilesTwin(getModel(), clientTxn);
+    if (twin) return arrived(clientTxn, twin);
+    const result = failed(clientTxn, conversationId, token, error, { lost, askedAt: found?.askedAt });
+    return found && !found.error ? { ...result, absent: true } : result;
+  }
+
+  /** The entries a lookup is asked about now (never two at once for one). */
+  const asking = new Set();
+
+  /** Asks about each of `entries`: one stored becomes that message, any other fails with what is known of it. → how many were found. */
+  async function askAbout(entries) {
+    let found = 0;
+    await Promise.all(
+      entries
+        .filter((p) => !asking.has(p.clientTxn))
+        .map(async (p) => {
+          asking.add(p.clientTxn);
+          const token = tokenFor(p.conversationId);
+          const res = await lookup(p.conversationId, p.clientTxn, token);
+          if (token.epoch !== epoch()) return; // (stopped since: `reset` forgot what was being asked)
+          asking.delete(p.clientTxn);
+          const now = getModel().pending[p.clientTxn];
+          if (!now || staleness(token)) return;
+          if (res.message) {
+            arrived(p.clientTxn, res.message);
+            found += 1;
+          } else if (now.status !== "sending") {
+            // (重试 pressed meanwhile is a send of its own: what becomes of it is said there.)
+            setModel(markFailed(getModel(), p.clientTxn, now.error ?? res.error ?? dropped("network_error"), { lost: res.error ? "unknown" : "absent", askedAt: res.askedAt }));
+          }
+        }),
+    );
+    return found;
+  }
+
+  /** The entries that wait for the lookup to be shown for what they are (`checking`, data/model.js): data/store.jsx calls it at once. */
+  const checkUnsent = () => askAbout(Object.values(getModel().pending).filter((p) => p.status === "checking"));
+
+  /**
+   * Every failed entry of which an answer was lost is asked about again: called whenever the connection is there again (the page loads, I
+   * signed in again, the network came back). One the lookup found nothing of is among them: its attempt may have landed since.
+   */
+  const recheckFailed = () => askAbout(Object.values(getModel().pending).filter((p) => p.status === "checking" || (p.status === "failed" && p.lost)));
+
+  /** A send or an upload was refused or failed: the unsent entry fails (unless it is of an earlier stay). `known`: as `markFailed`. */
+  function failed(clientTxn, conversationId, token, error, known) {
     if (token.epoch === epoch() && error.status === 401) signedOut();
     if (staleness(token)) return { ok: false, clientTxn, error };
     const errandReplyOf = getModel().pending[clientTxn]?.errandReplyOf ?? null;
-    setModel(markFailed(getModel(), clientTxn, error));
+    setModel(markFailed(getModel(), clientTxn, error, known));
     // A reply to a person's question that closed meanwhile (`errand_closed`): no failed message — its words go back to the composer, the
     // question reads ended here, and S is fetched for what it is now (the composer says 「这个问题已经结束」).
     if (errandReplyOf !== null && isErrandClosed(error)) {
@@ -334,9 +424,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     setModel(setUploaded(getModel(), clientTxn, attachment));
     // Uploading is over (the next waiting file may start); the message send below is not limited.
     releaseSlot(job);
-    const result = await deliver(clientTxn);
-    if (result.ok) files.delete(clientTxn);
-    endJob(clientTxn, job, result);
+    endJob(clientTxn, job, await deliver(clientTxn));
   }
 
   function queueUpload(clientTxn, conversationId) {
@@ -386,14 +474,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       return queueUpload(clientTxn, p.conversationId);
     }
     setModel(markSending(getModel(), { clientTxn, conversationId: p.conversationId }));
-    return p.file ? deliverFile(clientTxn) : deliver(clientTxn);
-  }
-
-  /** Sending an uploaded file again: as `deliver`, and the file is let go once it is sent. */
-  async function deliverFile(clientTxn) {
-    const result = await deliver(clientTxn);
-    if (result.ok) files.delete(clientTxn);
-    return result;
+    return deliver(clientTxn);
   }
 
   // ───────── files staged for one message, and albums (design 2026-12-01 §5, §4.2-4.3)
@@ -466,6 +547,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
   const sweepFiles = () => {
     const keys = heldKeys();
     for (const key of [...stagedFiles.keys()]) if (!keys.has(key)) releaseFile(key);
+    for (const clientTxn of [...files.keys()]) if (!(clientTxn in getModel().pending)) files.delete(clientTxn);
   };
   const stopChipJob = (key) => {
     const job = stagedJobs.get(key);
@@ -603,26 +685,6 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     return { ok: true };
   }
 
-  /** The asker's lookup (§4.3): what a send with this clientTxn stored → {message} (null: nothing) or {error} (not known). */
-  async function lookup(conversationId, clientTxn, token) {
-    try {
-      const res = await api.sentByTxn(conversationId, clientTxn);
-      return { message: res?.message?.conversationId === conversationId ? res.message : null };
-    } catch (err) {
-      const error = errorOf(err);
-      if (error.status === 404) return { message: null };
-      if (error.status === 401 && token.epoch === epoch()) signedOut();
-      return { error };
-    }
-  }
-
-  /** The album is stored: it becomes the service's message (one found older than those held only goes, F3), and its files are let go. */
-  function albumSent(clientTxn, message, duplicate = false) {
-    setModel(markFound(getModel(), clientTxn, message));
-    sweepFiles();
-    return { ok: true, clientTxn, duplicate };
-  }
-
   /** The site said no to albums (404, 409 albums_unavailable): 1 a message until it is read again, now. */
   function rereadSite() {
     setModel(setSiteLimits(getModel(), { attachmentMaxBytes: getModel().site?.attachmentMaxBytes }));
@@ -700,15 +762,6 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     return deliverAlbum(clientTxn, { reuploaded: true });
   }
 
-  /** The album failed — unless its push came meanwhile: then it is that message (fix round 1, F4), not also a failed card. */
-  function albumFailed(clientTxn, conversationId, token, error) {
-    const twin = staleness(token) ? null : heldAlbumTwin(getModel(), clientTxn);
-    if (twin) return albumSent(clientTxn, twin);
-    return failed(clientTxn, conversationId, token, error);
-  }
-
-  /** The answer did not come (no answer, a 5xx): the album may be stored. */
-  const lostAnswer = (error) => error.status === 0 || error.status >= 500;
   /** The album route is not there or not open here. */
   const albumsOff = (error) => error.status === 404 || error.code === "albums_unavailable";
 
@@ -727,25 +780,20 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       const res = await api.sendAlbum(conversationId, body);
       const why = staleness(token);
       if (why) return { ok: false, clientTxn, error: dropped(why) };
-      return albumSent(clientTxn, res.message, Boolean(res.duplicate));
+      return arrived(clientTxn, res.message, Boolean(res.duplicate));
     } catch (err) {
       error = errorOf(err);
     }
-    if (staleness(token) || error.status === 401) return failed(clientTxn, conversationId, token, error);
+    if (staleness(token)) return failed(clientTxn, conversationId, token, error);
     if (error.code === "attachment_unavailable" && !reuploaded && error.ids?.length > 0 && error.ids.every((x) => x.state === "expired")) {
       return reuploadExpired(clientTxn, error, token);
     }
-    if (!lostAnswer(error) && !albumsOff(error) && error.code !== "bad_mentions") return albumFailed(clientTxn, conversationId, token, error);
     // The route said no here: the site is read again whatever the lookup finds (fix round 1, F10).
     if (albumsOff(error)) rereadSite();
-    // Anything may have been stored by an earlier attempt whose answer was lost: asked before anything is given back (§4.3).
-    const found = await lookup(conversationId, clientTxn, token);
-    if (staleness(token)) return failed(clientTxn, conversationId, token, error);
-    if (!getModel().pending[clientTxn]) return { ok: false, clientTxn, error: dropped("not_found") };
-    if (found.message) return albumSent(clientTxn, found.message);
-    const result = albumFailed(clientTxn, conversationId, token, error);
-    if (result.ok) return result;
-    if (found.error || lostAnswer(error) || !composerEmpty(getModel(), conversationId)) return result;
+    // The whole draft goes back to the composer; the lookup is asked before anything is given back (§4.3).
+    const givenBack = albumsOff(error) || error.code === "bad_mentions";
+    const { absent = false, ...result } = await notSent(clientTxn, conversationId, token, error, givenBack);
+    if (!givenBack || !absent || !composerEmpty(getModel(), conversationId)) return result;
     setModel(refillAlbum(getModel(), clientTxn, keptFile));
     if (albumsOff(error)) setModel(setStagedNotice(getModel(), conversationId, ALBUMS_OFF_REFILL_TEXT));
     sweepFiles();
@@ -789,7 +837,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       if (file) files.set(clientTxn, file);
       setModel(markUploading(getModel(), { clientTxn, conversationId, text: caption, replyToSeq: quote, file: { name: item.name, size: item.size }, at: now(), mentions: picked }));
       setModel(setUploaded(getModel(), clientTxn, { id: item.id, name: item.name, size: item.size, inline: item.inline }));
-      return deliverFile(clientTxn);
+      return deliver(clientTxn);
     }
     const attachments = items.map((i) => ({ key: i.key, id: i.id, name: i.name, size: i.size, inline: Boolean(i.inline), mime: i.mime ?? null, thumb: i.thumb ?? null }));
     setModel(markSendingAlbum(getModel(), { clientTxn, conversationId, text: caption, replyToSeq: quote, mentions: picked, attachments, at: now() }));
@@ -797,19 +845,18 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
   }
 
   /** Check the server first. A failed send may have arrived, and must not go back into the composer twice. */
-  async function reviseUpload(clientTxn) {
+  async function reviseAsking(clientTxn) {
     const p = getModel().pending[clientTxn];
-    if (p?.status !== "failed" || (!p.attachments && !p.attachment && !(p.file && retryHopeless(p.error)))) return { ok: false, error: dropped("not_found") };
+    if (p?.status !== "failed" || (p.file && !p.attachment && !retryHopeless(p.error))) return { ok: false, error: dropped("not_found") };
     const token = tokenFor(p.conversationId);
     const found = await lookup(p.conversationId, clientTxn, token);
     if (staleness(token) || getModel().pending[clientTxn]?.status !== "failed") return { ok: false, error: dropped("stale") };
-    if (found.message) {
-      if (p.attachments) return { ...albumSent(clientTxn, found.message), sent: true };
-      setModel(markFound(getModel(), clientTxn, found.message));
-      files.delete(clientTxn);
-      return { ok: true, sent: true };
-    }
+    if (found.message) return { ...arrived(clientTxn, found.message), sent: true };
     if (found.error) return { ok: false, error: found.error };
+    if (!p.attachments && !p.file) {
+      setModel(refillComposer(getModel(), clientTxn));
+      return { ok: true };
+    }
     if (!composerEmpty(getModel(), p.conversationId)) return { ok: false, error: dropped("composer_busy") };
     if (p.attachments) {
       setModel(refillAlbum(getModel(), clientTxn, keptFile));
@@ -836,26 +883,6 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     setModel(discardPending(getModel(), clientTxn));
     sweepFiles();
     return { ok: true };
-  }
-
-  /**
-   * Each failed album is looked up (§4.3): one stored meanwhile (an answer lost before a sign-out, a reload) becomes that message. Call
-   * it when the conversations have loaded after a start (the page loads, or I signed in again). → how many were found.
-   */
-  async function recheckFailed() {
-    const failedAlbums = Object.values(getModel().pending).filter((p) => p.attachments && p.status === "failed");
-    let found = 0;
-    await Promise.all(
-      failedAlbums.map(async (p) => {
-        const token = tokenFor(p.conversationId);
-        const res = await lookup(p.conversationId, p.clientTxn, token);
-        if (res.message && !staleness(token) && getModel().pending[p.clientTxn]?.status === "failed") {
-          albumSent(p.clientTxn, res.message);
-          found += 1;
-        }
-      }),
-    );
-    return found;
   }
 
   /**
@@ -1934,12 +1961,13 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     searchAll: ({ q, before } = {}) => runSearch(() => api.searchAll({ q, before, limit: SEARCH_PAGE })),
     setDraft: saveDraft,
     /**
-     * A failed text message back into its composer, text and mentions (model.js `refillComposer`; 改一下). A failed album (编辑) is
-     * looked up first and comes back only into an empty composer: it resolves {ok, sent?} or {ok: false, error} (`reviseAlbum`).
+     * A failed text message back into its composer, text and mentions (model.js `refillComposer`; 改一下). Failed files (编辑) are
+     * looked up first and come back only into an empty composer; a text is looked up first when it may be stored all the same. Either
+     * then resolves {ok, sent?} or {ok: false, error} (`reviseAsking`).
      */
     reviseFailed: (clientTxn) => {
       const p = getModel().pending[clientTxn];
-      if (p?.attachments || p?.file) return reviseUpload(clientTxn);
+      if (p?.attachments || p?.file || p?.lost === "unknown") return reviseAsking(clientTxn);
       return setModel(refillComposer(getModel(), clientTxn));
     },
     // Several files in one message (design 2026-12-01 §5; the composer is T8's).
@@ -1953,6 +1981,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     sendStaged,
     discardFailed,
     recheckFailed,
+    checkUnsent,
     /** The composer of `conversationId` took what was put back for it. */
     takeRefill: (conversationId) => setModel(takeRefill(getModel(), conversationId)),
     // my profile
@@ -2173,6 +2202,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       olderInFlight.clear();
       newerInFlight.clear();
       jumps.clear();
+      asking.clear();
       // Uploads stop; their entries become failed (the model's reset) and can be retried from the files kept here.
       for (const [clientTxn, job] of jobs) {
         job.counted = false;

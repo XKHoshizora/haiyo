@@ -382,6 +382,9 @@ function Body({ msg, conv, agent, onJump, arrives = null, redrawing = false }) {
 
 /** A text the service refused because one of its picked mentions is no longer here (`bad_mentions`): 改一下 puts it back. */
 export const STALE_MENTION_TEXT = "有一个 @ 的对象已经不在这里了，改一下再发。";
+/** A send whose answer was lost while nobody could say whether it is stored: never called unsent (it may be there for everyone else). */
+export const UNSURE_TEXT = "还不确定有没有发出";
+export const UNSURE_NOTE = "恢复连接后会自动确认";
 /** Why 编辑 on a failed album waits: what it gives back goes into an empty composer only. */
 export const REVISE_WAITS_TEXT = "输入框清空后才能编辑";
 /**
@@ -600,6 +603,7 @@ export function MessageItem({ msg, fresh = false, conv, onReply, onJump, remote 
       dispatch({ type: "toast", text: res.error?.code === "composer_busy" ? REVISE_WAITS_TEXT : failureText(res.error) });
     }
   };
+  const failedLabel = msg.unsure ? UNSURE_TEXT : "发送失败，未发布";
   // Version B (the owner's choice, 2026-12-16): over a message, only what tells something there — in a group the speaker (never me) and
   // their marks; anywhere a desk mark or a thread's tag. No time: the conversation's time lines (ChatView) and, in full, a hover's title,
   // the message's menu and, for a screen reader, the line that says who and when.
@@ -679,9 +683,9 @@ export function MessageItem({ msg, fresh = false, conv, onReply, onJump, remote 
             // refused the same way, and 删除.
             <>
               <span className="failed">
-                <CircleAlert size={14} aria-hidden="true" /> 发送失败，未发布
+                <CircleAlert size={14} aria-hidden="true" /> {failedLabel}
               </span>
-              <span className="muted">{msg.failure ?? (msg.error?.code === "bad_mentions" ? STALE_MENTION_TEXT : failureText(msg.error))}</span>
+              <span className="muted">{msg.unsure ? UNSURE_NOTE : msg.failure ?? (msg.error?.code === "bad_mentions" ? STALE_MENTION_TEXT : failureText(msg.error))}</span>
               {msg.offers.includes("retry") && (
                 <Btn small onClick={retry}>
                   <RotateCw size={14} aria-hidden="true" /> 重试
@@ -702,12 +706,13 @@ export function MessageItem({ msg, fresh = false, conv, onReply, onJump, remote 
           ) : msg.status === "failed" ? (
             <>
               <span className="failed">
-                <CircleAlert size={14} aria-hidden="true" /> 发送失败，未发布
+                <CircleAlert size={14} aria-hidden="true" /> {failedLabel}
               </span>
+              {msg.unsure && <span className="muted">{UNSURE_NOTE}</span>}
               {msg.error?.code === "bad_mentions" && (
                 <>
-                  <span className="muted">{STALE_MENTION_TEXT}</span>
-                  <Btn small onClick={() => actions.reviseFailed(msg.clientTxn)}>
+                  {!msg.unsure && <span className="muted">{STALE_MENTION_TEXT}</span>}
+                  <Btn small onClick={revise}>
                     改一下
                   </Btn>
                 </>

@@ -556,7 +556,7 @@ describe("a failed album found stored after signing in again", () => {
     await type("两个");
     fireEvent.click(sendButton());
     await flush();
-    expect(within(mine()[0]).getByText(/发送失败/)).toBeTruthy();
+    expect(within(mine()[0]).getByText(/还不确定有没有发出/)).toBeTruthy();
     lookupFinds = true;
     await act(async () => {
       layer.stop();

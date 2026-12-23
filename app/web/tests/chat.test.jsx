@@ -42,6 +42,8 @@ const baseSync = () =>
 function chatApi(over = {}) {
   return {
     sendMessage: vi.fn(() => new Promise(() => {})),
+    // (The sender's lookup finds nothing stored unless a test says so.)
+    sentByTxn: vi.fn(async () => Promise.reject(apiError(404, "not_found"))),
     markRead: vi.fn(async (_id, seq) => ({ readSeq: seq })),
     listMessages: vi.fn(async () => ({ messages: [], nextBefore: null })),
     ...over,
@@ -670,6 +672,23 @@ describe("composer", () => {
     expect(api.sendMessage).toHaveBeenCalledTimes(2);
     expect(api.sendMessage.mock.calls[1]).toEqual([D1, { clientTxn: "tx-1", text: "在吗" }]);
     expect(within(item()).queryByText(/发送失败/)).toBeNull();
+    expect(item().querySelector(".receipt").textContent.trim()).toBe("已发送");
+  });
+
+  it("a send whose answer was lost and that cannot be asked about yet is never called unsent: it says so, and offers 重试", async () => {
+    const lost = async () => Promise.reject(apiError(0, "network_error"));
+    const { api } = await openApp({ api: { sendMessage: vi.fn(lost), sentByTxn: vi.fn(lost) } });
+    await openChat("小安");
+    type("在吗");
+    press("Enter");
+    await flush();
+    const item = () => screen.getByText("在吗", { selector: ".bubble" }).closest("li");
+    expect(item().querySelector(".msg-foot").textContent).toContain("还不确定有没有发出");
+    expect(item().querySelector(".msg-foot").textContent).toContain("恢复连接后会自动确认");
+    expect(item().textContent).not.toContain("未发布");
+    api.sendMessage.mockResolvedValueOnce({ message: wire(D1, 4, ME_ID, "在吗"), duplicate: true });
+    fireEvent.click(within(item()).getByRole("button", { name: /重试/ }));
+    await flush();
     expect(item().querySelector(".receipt").textContent.trim()).toBe("已发送");
   });
 

@@ -55,7 +55,8 @@ async function loaded({ perMessage = 10, attachmentMaxBytes, sendMessage, sendAl
     markRead: vi.fn(),
     listMessages: vi.fn(),
   };
-  const tx = transport ?? fakeTransport({ sync: loadedSync });
+  // (The conversations are there when they are asked for: a 404 of the album route is about the route alone.)
+  const tx = transport ?? fakeTransport({ sync: loadedSync, conversation: (id) => loadedSync().conversations.find((c) => c.id === id) });
   tx.getSite = () => Promise.resolve({ attachmentsPerMessage: perMessage, attachmentMaxBytes });
   let n = 0;
   const timers = fakeTimers();

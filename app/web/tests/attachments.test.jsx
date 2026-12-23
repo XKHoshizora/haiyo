@@ -32,6 +32,7 @@ function chatApi(over = {}) {
   uploads = fakeUploads();
   return {
     sendMessage: vi.fn(() => new Promise(() => {})),
+    sentByTxn: vi.fn(async () => Promise.reject(apiError(404, "not_found"))),
     markRead: vi.fn(async (_id, seq) => ({ readSeq: seq })),
     listMessages: vi.fn(async () => ({ messages: [], nextBefore: null })),
     uploadAttachment: uploads.uploadAttachment,
