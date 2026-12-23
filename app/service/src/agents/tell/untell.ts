@@ -1,5 +1,5 @@
 import { judged, read } from "../../errands/resolve.ts";
-import { saidState, untold, UNTELL_QUESTION } from "../../memory/permit-questions.ts";
+import { saidState, untold, UNTELL_QUESTIONS } from "../../memory/permit-questions.ts";
 import { endPermit, listPermits } from "../../memory/permits.ts";
 import type { PipelineDeps } from "../../memory/pipeline.ts";
 import { askAllOutcome, judgeConfigured } from "../../memory/sort.ts";
@@ -44,7 +44,7 @@ export async function runUntell(deps: UntellDeps, { ownerId, runId }: UntellJob,
     const since = typed.filter((l) => l.at > p.createdAt);
     if (name === undefined || since.length === 0) continue;
     const state = saidState(since.map((l) => l.text), name.who, p.matter);
-    const { answers } = await askAllOutcome({ db, judge, config, log, ownerId }, JSON.stringify(state), [UNTELL_QUESTION], "untell", { closing: ctx.closing, json: true });
+    const { answers } = await askAllOutcome({ db, judge, config, log, ownerId }, JSON.stringify(state), UNTELL_QUESTIONS, "untell", { closing: ctx.closing, json: true });
     if (answers === null) break;
     if (untold(answers) && (await db.tx((t) => endPermit(t, ownerId, p.id, since.at(-1)!.at)))) ended++;
   }

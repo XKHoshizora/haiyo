@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MAY_TELL, MAY_TELL_NOTES } from "../src/agents/tell/words.ts";
 import { WORDS_MAX } from "../src/agents/tell/tool.ts";
-import { SAID_QUESTION, UNTELL_QUESTION } from "../src/memory/permit-questions.ts";
+import { SAID_QUESTIONS, UNTELL_QUESTIONS } from "../src/memory/permit-questions.ts";
 import { listPermits, toldOf } from "../src/memory/permits.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
 import { api, befriend, group, signUp, type Actor } from "./helpers/actors.ts";
@@ -32,12 +32,12 @@ const { app, db } = useApp({
 const memory = () => app.deps.memory!;
 
 /**
- * Yes to 「did the owner say so」 with `said`, and to 「do they take it back」 for the matters `ended`; a note that speaks of a trip falls within
+ * Yes to 「did the owner say so」 with `said`, not only this once, and to 「do they take it back」 for the matters `ended`; a note that speaks of a trip falls within
  * any matter but the salary, and one of the salary within that.
  */
 const says = (said: number | null, ended: string[] = []) => (state: string): ScriptedAnswers => {
   const { matter, notes } = JSON.parse(state) as { matter: string; notes?: Record<string, string> };
-  if (notes === undefined) return said === null ? {} : { [SAID_QUESTION.key]: said, [UNTELL_QUESTION.key]: ended.includes(matter) ? 0.9 : 0.1 };
+  if (notes === undefined) return said === null ? {} : { said, once: 0.05, untell: ended.includes(matter) ? 0.9 : 0.1, nothing: 0.05 };
   const holds = matter === "工资" ? "工资" : "出差";
   return Object.fromEntries(Object.entries(notes).flatMap(([k, text]) => [[`covered_${k}`, text.includes(holds) ? 0.95 : 0.1], [`slip_${k}`, 0.05], [`about_${k}`, 0.02]]));
 };
@@ -87,7 +87,7 @@ async function answers(text: string, ...calls: Array<Record<string, unknown>>): 
 const offered = (): boolean => gateway.calls.at(-1)!.tools?.some((t) => t.name === MAY_TELL) === true;
 const kept = async (w: World) => (await listPermits(db, w.owner.id)).map((p) => [p.personId === w.lin.id ? "lin" : "che", p.matter, p.words]);
 /** What the decision model was asked about: the owner's lines, the friend and the matter. */
-const asked = (question = SAID_QUESTION) => judge.calls.filter((c) => c.questions.some((q) => q.key === question.key)).map((c) => JSON.parse(c.state) as { owner_lines: string[]; person: string; matter: string });
+const asked = (questions = SAID_QUESTIONS) => judge.calls.filter((c) => questions.every((own) => c.questions.some((q) => q.key === own.key))).map((c) => JSON.parse(c.state) as { owner_lines: string[]; person: string; matter: string });
 
 const SAID = "以后小林问我的行程，直接告诉她就好";
 const TRIP = { do: "allow", person: "小林", matter: "我的行程" };
@@ -242,6 +242,12 @@ describe("whose words count", () => {
     judge.answer(says(null));
     await say(w.owner, w.conv, SAID);
     expect(await answers("现在记不了。", TRIP)).toEqual({ state: "unchecked", note: MAY_TELL_NOTES.unchecked });
+    judge.answer(() => ({ said: 0.95 }));
+    await say(w.owner, w.conv, SAID);
+    expect((await answers("现在记不了。", TRIP)).state).toBe("unchecked");
+    judge.answer(() => ({ said: 0.95, once: 0.9 }));
+    await say(w.owner, w.conv, "这次小林问我的行程，你就告诉她吧");
+    expect((await answers("只这一次吗？", TRIP)).state).toBe("unsure");
     // (The line that names her is an earlier one: taking back the line being answered ends the reply itself.)
     const seq = await say(w.owner, w.conv, "小林以后问起可以直接告诉她");
     await answers("什么事可以告诉她？");
@@ -405,7 +411,7 @@ describe("taken back, and the Agent called nothing for it", () => {
     await memory().idle();
     expect(await matters(w)).toEqual([["che", "我的行程"], ["lin", "住哪"]]);
     // Only what they said since each was given, and only of the friend they named now or just before.
-    expect(asked(UNTELL_QUESTION).filter((s) => s.person === "小林")).toEqual([
+    expect(asked(UNTELL_QUESTIONS).filter((s) => s.person === "小林")).toEqual([
       { owner_lines: ["阿澈也可以知道我的行程", "还是别把行程告诉小林了"], person: "小林", matter: "住哪" },
       { owner_lines: ["小林问我住哪也可以说", "阿澈也可以知道我的行程", "还是别把行程告诉小林了"], person: "小林", matter: "我的行程" },
     ]);
@@ -415,7 +421,7 @@ describe("taken back, and the Agent called nothing for it", () => {
   it("so it does when the reply asked which one, or ended one of two and spoke of both", async () => {
     for (const call of [{ do: "stop", person: "小林" }, { do: "stop", person: "小林", matter: "住哪" }]) {
       const w = await allowed();
-      judge.answer(ofLin(["我的行程", "住哪"]));
+      judge.answer((state) => ({ ...ofLin([])(state), nothing: (JSON.parse(state) as { person?: string }).person === "小林" ? 0.9 : 0.1 }));
       await say(w.owner, w.conv, "什么都别再告诉小林了");
       await answers("好，都不说了。", call);
       await memory().idle();
@@ -430,17 +436,17 @@ describe("taken back, and the Agent called nothing for it", () => {
     await say(none.owner, none.conv, SAID);
     await answers("好。", TRIP);
     await memory().idle();
-    expect(asked(UNTELL_QUESTION)).toEqual([]);
+    expect(asked(UNTELL_QUESTIONS)).toEqual([]);
     for (let i = 0; i < 5; i++) await say(none.owner, none.conv, "今天好累");
     await answers("早点睡。");
     await memory().idle();
-    expect(asked(UNTELL_QUESTION)).toEqual([]);
+    expect(asked(UNTELL_QUESTIONS)).toEqual([]);
 
     judge.answer(says(null));
     await say(none.owner, none.conv, "还是别告诉小林了");
     await answers("好。");
     await memory().idle();
-    expect(asked(UNTELL_QUESTION)).toHaveLength(1);
+    expect(asked(UNTELL_QUESTIONS)).toHaveLength(1);
     expect(await matters(none)).toEqual([["lin", "我的行程"]]);
   });
 });

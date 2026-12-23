@@ -1,7 +1,7 @@
 import type { Queryable } from "../../db.ts";
 import { friendRows } from "../../errands/person.ts";
 import { foldKey, judged, keysOf, onlyNames, read, type KeyRead, type Row } from "../../errands/resolve.ts";
-import { saidSo, saidState, SAID_QUESTION } from "../../memory/permit-questions.ts";
+import { saidSo, saidState, SAID_QUESTIONS } from "../../memory/permit-questions.ts";
 import { endPermit, givePermit, listPermits } from "../../memory/permits.ts";
 import { askAllOutcome, type SortDeps } from "../../memory/sort.ts";
 import { remarksGiven } from "../../principals/remarks.ts";
@@ -19,7 +19,7 @@ import { MAY_TELL_NOTES, NEEDS_MATTER } from "./words.ts";
  *   or which matter — and only then does the exchange before it count, for the other half (`linesOf`).
  * - Whom: one of the owner's friends, by the errands' own reading of the names typed (errands/resolve.ts). Two who answer to one name are
  *   never chosen between here: `ambiguous`, with their handles, until the owner types one or taps the option that names one.
- * - Whether: the decision model is asked one question about those lines, that friend and that matter. No is `unsure`, no answer is
+ * - Whether: the decision model is asked about those lines, that friend and that matter (did they agree, and only for this once?). No is `unsure`, no answer is
  *   `unchecked`, and neither keeps anything.
  * - What is kept: this friend, this matter, and the lines the question was asked about, exactly. Which notes that reaches is asked
  *   afterwards (memory/coverage.ts).
@@ -171,9 +171,10 @@ export async function mayTellTool(deps: MayTellDeps, scope: MayTellScope, input:
   if (Array.from(words).length > WORDS_MAX) return answer("unsure");
   // What the owner called them; of two who go by that name, the handle says which.
   const called = whom.ids.size === 1 ? whom.typed : `${whom.typed}（@${friend.handle}）`;
-  const asked = await askAllOutcome({ ...deps, ownerId }, JSON.stringify(saidState(lines.map((l) => l.text), called, matter)), [SAID_QUESTION], "told", { closing: signal, json: true });
-  if (asked.answers === null || !asked.answers.has(SAID_QUESTION.key)) return answer("unchecked");
-  if (!saidSo(asked.answers)) return answer("unsure");
+  const asked = await askAllOutcome({ ...deps, ownerId }, JSON.stringify(saidState(lines.map((l) => l.text), called, matter)), SAID_QUESTIONS, "told", { closing: signal, json: true });
+  const { answers: judged } = asked;
+  if (judged === null || !SAID_QUESTIONS.every((q) => judged.has(q.key))) return answer("unchecked");
+  if (!saidSo(judged)) return answer("unsure");
   const done = await db.tx(async (t) => {
     // (A line taken back while the question was asked says nothing any more.)
     if (!(await stillStands(t, scope.conversationId, call.seqs))) return "unsure" as const;

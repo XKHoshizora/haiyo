@@ -3459,20 +3459,21 @@ friend's Agent, and nowhere else: not to another person, not in a group with tha
 - *Saying it*: the tool `may_tell` (`allow`, `stop`) of the Agent's own conversation, offered only with memory and shared notes on and when
   one of the owner's friends is named, by name, 备注名 or handle, in the last five lines the owner wrote there (a column of a statement that
   is made anyway, no request). It acts on what the owner typed since the Agent's last reply (`src/agents/exchange.ts`, as `timer`), never on
-  a quote, a file, an option's words or the Agent's own; one question, `said`, is asked of the decision model (yes from 0.6). The person is
-  one of the owner's current friends (`errands/resolve.ts`); two who go by the name are asked about, never chosen between. A permission is
+  a quote, a file, an option's words or the Agent's own; two things are asked of the decision model in one request: did they agree
+  (`said`, yes from 0.6), and only for this one time (`once`, which must be below 0.5). The person is one of the owner's current friends (`errands/resolve.ts`); two who go by the name are asked about, never chosen between. A permission is
   that friend (their id: who takes the name later has nothing), the matter, a piece of what the owner typed, and the lines the question was
   asked about, whole, at most 400 characters; it dates from the last of them. 「行程可以告诉小林，工资可以告诉阿澈」 is two, and each ends alone;
   the same matter said again in other words takes the earlier one's place. The tool answers `kept`, `ambiguous`, `not_named`, `unsure`,
   `unchecked`, `stopped`, `which` or `none`. `stop` asks nobody.
 - *Taking it back without the tool* (`src/agents/tell/untell.ts`): an Agent may answer 「好，不说了」 and call nothing. So after a reply in
   the owner's own chat where their latest lines name a friend, the decision model is asked, for each permission that friend has and over
-  what the owner typed since they gave it, whether they say there that it holds no longer (`untell`, yes from 0.5: part of it, or not this
-  once, is yes too); those it says yes to end. No permission, no question; no answer, nothing ends and it is not asked again.
+  what the owner typed since they gave it, whether they say there that this matter is not to be told any more (`untell`: part of it, or not
+  this once, is yes too), and whether nothing at all is (`nothing`); either from 0.5 on ends it. No permission, no question; no answer, nothing ends and it is not asked again.
 - *Which notes*: when a permission is made, and when a note of an owner who has one is new or changed, the decision model is asked three
   things of each note in the vault, twenty notes a request, with the person, the matter and the owner's words beside them: does everything in
   it fall within what the owner allowed this person about this matter (`covered`), would the owner say that it had slipped out (`slip`), does
-  it speak of the very person who may be told (`about`). The rule over the three is `mayBeTold`. The answer counts for that version of the note alone. A note it gave no answer about is not told, and is asked
+  it speak of the very person who may be told (`about`). The rule over the three is `mayBeTold`: `about` below 0.5, and `covered` and no `slip`
+  together 0.85 or more. The answer counts for that version of the note alone. A note it gave no answer about is not told, and is asked
   about again by the pass that judges waiting notes. A message, a visitor or an errand asks nothing.
 - *The later word counts*: 以后别说, a lock or 「这条别跟别人说」 sets the note's `kept_at`, and a permission from before it does not reach the
   note; a merge and a split carry the latest one of their sources, so does what is written while the same review removes such a note, and an undo

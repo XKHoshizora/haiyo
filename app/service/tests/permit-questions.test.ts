@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { Answer } from "../src/judge/client.ts";
-import { ABOUT_AT, COVERED_AT, coveredState, mayBeTold, noteQuestions, SAID_AT, SAID_QUESTION, saidSo, saidState, UNTELL_AT, UNTELL_QUESTION, untold } from "../src/memory/permit-questions.ts";
+import { ABOUT_AT, COVERED_AT, coveredState, mayBeTold, noteQuestions, ONCE_AT, SAID_AT, SAID_QUESTIONS, saidSo, saidState, UNTELL_AT, UNTELL_QUESTIONS, untold } from "../src/memory/permit-questions.ts";
 
 // The questions are measured word for word (scripts/permit-probe.ts), so nothing here pins a sentence: what can go wrong unseen is what
 // goes where, and what code makes of the answers.
@@ -27,20 +27,32 @@ it("each note has three questions of its own, which name that note and no other,
     const note = `notes.${Object.keys(notes)[i]}`;
     expect(questions.map(named)).toEqual([["matter", note, "person", "said"], ["matter", note, "person", "said"], [note, "person"]]);
   });
-  for (const q of [SAID_QUESTION, UNTELL_QUESTION]) expect(named(q)).toEqual(Object.keys(saidState(["…"], "…", "…")).sort());
+  // (Whether nobody is to be told anything does not hang on the matter.)
+  expect([...SAID_QUESTIONS, ...UNTELL_QUESTIONS].map((q) => [q.key, named(q)])).toEqual([
+    ["said", ["matter", "owner_lines", "person"]], ["once", ["matter", "owner_lines", "person"]],
+    ["untell", ["matter", "owner_lines", "person"]], ["nothing", ["owner_lines", "person"]],
+  ]);
 });
 
-it("the owner said so, or took it back, from the threshold on, and not when the question was left unanswered", () => {
-  expect([SAID_AT, SAID_AT - 0.01].map((said) => saidSo(answers({ said })))).toEqual([true, false]);
-  expect([UNTELL_AT, UNTELL_AT - 0.01].map((untell) => untold(answers({ untell })))).toEqual([true, false]);
-  expect([saidSo(answers({})), untold(answers({}))]).toEqual([false, false]);
+it("the owner said so when they agreed and not only for this once; with either question unanswered they did not", () => {
+  const so = (given: Record<string, number>) => saidSo(answers(given));
+  expect([SAID_AT, SAID_AT - 0.01].map((said) => so({ said, once: 0 }))).toEqual([true, false]);
+  expect([ONCE_AT - 0.01, ONCE_AT].map((once) => so({ said: 1, once }))).toEqual([true, false]);
+  expect([so({ said: 1 }), so({ once: 0 }), so({})]).toEqual([false, false, false]);
+});
+
+it("they took it back when this matter is not to be told or nothing is, one of the two enough; unanswered, nothing ends", () => {
+  const back = (given: Record<string, number>) => untold(answers(given));
+  expect([UNTELL_AT, UNTELL_AT - 0.01].map((untell) => back({ untell, nothing: 0 }))).toEqual([true, false]);
+  expect([UNTELL_AT, UNTELL_AT - 0.01].map((nothing) => back({ untell: 0, nothing }))).toEqual([true, false]);
+  expect([back({ untell: 1 }), back({ nothing: 1 }), back({ untell: 0 }), back({})]).toEqual([true, true, false, false]);
 });
 
 it("a note may be told when it is covered and no slip, taken together, and does not speak of the person who may be told", () => {
   const told = (covered: number, slip: number, about: number) => mayBeTold(answers({ covered_n2: covered, slip_n2: slip, about_n2: about }), 1);
   expect(told(1, 0, 0)).toBe(true);
   // One of the two may be less sure when the other makes up for it; neither carries it alone.
-  expect([told(0.6, 0.05, 0), told(0.95, 0.4, 0)]).toEqual([true, true]);
+  expect([told(0.8, 0.05, 0), told(0.95, 0.2, 0)]).toEqual([true, true]);
   expect([told(1, 0.7, 0), told(0.3, 0, 0)]).toEqual([false, false]);
   expect([told(COVERED_AT, 1 - COVERED_AT - 0.01, 0), told(COVERED_AT, 1 - COVERED_AT + 0.01, 0)]).toEqual([true, false]);
   // About the person: no, however sure the other two are.
