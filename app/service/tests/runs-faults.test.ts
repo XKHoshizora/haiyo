@@ -85,7 +85,8 @@ const logged = (msg: RegExp) => lines.map((l) => JSON.parse(l) as { msg: string;
 
 /**
  * The invariants of every fault: the service answers, the run is `expected` (as `GET …/run` shows it), nothing is held,
- * and the run has exactly one usage record, with that outcome; returns the record.
+ * and the run has exactly one usage record, with that outcome; returns the record. Its `cost` is what somebody pays: what a call
+ * that broke cost the site is recorded too, and forgiven (README "Forgiveness").
  */
 async function settled(owner: Actor, conv: string, expected: Record<string, unknown>, on: FastifyInstance = app) {
   expect((await api(on, owner, "GET", "/api/health")).status).toBe(200);
@@ -94,7 +95,7 @@ async function settled(owner: Actor, conv: string, expected: Record<string, unkn
   const held = await db.query<{ h: string }>("select coalesce(sum(hold_micro), 0)::text as h from agent_runs");
   expect(held.rows[0]!.h).toBe("0");
   const records = await db.query(
-    "select outcome, estimated, input_tokens::int as input, output_tokens::int as output, cost_micro::text as cost from usage_records where run_id = $1",
+    "select outcome, estimated, input_tokens::int as input, output_tokens::int as output, (cost_micro - forgiven_micro)::text as cost from usage_records where run_id = $1",
     [run.id],
   );
   expect(records.rows).toHaveLength(1);
