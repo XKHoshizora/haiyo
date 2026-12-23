@@ -838,7 +838,7 @@ async function decideOnce(deps: AskToolDeps, run: Run, seqs: number[]): Promise<
   const judge = deps.config.judge;
   // The most calls one decision makes in a row: `JUDGED_MAX` for each turn it reads, this one and the earlier ones, and one more for a line
   // that names nobody (whether it says what to ask). A line with nothing unsent before it makes one for each name in it, as ever.
-  const patience =(judge ? judge.timeoutMs * Math.max(1, judge.channels.length) : 1000) * (JUDGED_MAX * (EARLIER_TURNS_MAX + 1) + 1) + 5000;
+  const patience = (judge ? judge.timeoutMs * Math.max(1, judge.channels.length) : 1000) * (JUDGED_MAX * (EARLIER_TURNS_MAX + 1) + 1) + 5000;
   const until = Date.now() + patience;
   for (;;) {
     const stored = (await deps.db.query<StoredRow>(STORED_ROW, [run.conversationId, maxSeq])).rows[0];
@@ -951,7 +951,8 @@ interface EarlierTurn {
 /**
  * A's turn right before seq `before` of this conversation when nothing came of it: no instruction was decided there or since (an errand, an
  * ask-back, a refusal: whatever was stored is dealt with), A did not stop its reply (one stopped before it began says so by its status
- * alone), took none of it back, wrote nothing else in between and began no new topic. Null otherwise. Nothing said at the desk (`notDesk`: an instruction is handed to somebody else's Agent). One
+ * alone), took none of it back, wrote nothing else in between and began no new topic. Null otherwise. Nothing said at the desk
+ * (`notDesk`: an instruction is handed to somebody else's Agent). One
  * statement; whether those words were an ask at all is for the reader of them.
  */
 async function unsentBefore(deps: AskDeps, run: Run, before: number): Promise<EarlierTurn | null> {
