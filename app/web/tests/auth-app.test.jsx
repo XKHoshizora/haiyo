@@ -241,7 +241,7 @@ describe("sign-in", () => {
 
   it.each([
     ["invalid_email_or_password", 401, "邮箱或密码不对，请再试一次。"],
-    ["email_not_verified", 403, "请用最近收到的验证邮件完成验证。没收到？请 1 小时后再登录。"],
+    ["email_not_verified", 403, "请点最近收到的验证邮件里的链接。没收到？先看看垃圾邮件；还是没有，请 1 小时后再登录一次。"],
     ["rate_limited", 429, "操作太频繁了，请稍等一分钟再试。"],
     // An account an operator disabled: the sign-in itself is refused (B34 review B9), with the sentence the form shows.
     ["account_disabled", 401, "这个账号已被停用。如有疑问，请写信到 support@haiyo.org。"],
@@ -304,13 +304,15 @@ describe("register", () => {
     return api;
   }
 
-  it("always carries the line that points a registered person to sign-in (it never depends on the address)", async () => {
+  it("points a registered person to sign-in once, by its link (it never depends on the address)", async () => {
     await open(outApi({ register: vi.fn(async () => Promise.reject(new ApiError(400, "invalid_invite"))) }));
-    expect(screen.getByText("已经注册过？直接登录就行。")).toBeTruthy();
+    const said = () => document.body.textContent.match(/已有账号|已经注册过/g);
+    expect(said()).toEqual(["已有账号"]);
     fill();
     submit("注册");
     await screen.findByText("邀请码无效、已过期或已用完，请向邀请你的人确认。");
-    expect(screen.getAllByText("已经注册过？直接登录就行。")).toHaveLength(1);
+    expect(said()).toEqual(["已有账号"]);
+    expect(screen.getByRole("link", { name: "已有账号？去登录" }).getAttribute("href")).toBe("/signin");
   });
 
   it("links the terms, the privacy policy and the contact page", async () => {
@@ -622,6 +624,8 @@ describe("verification landing", () => {
     await screen.findByText("邮箱已验证，现在可以登录了。");
     await waitFor(() => expect(document.title).toBe(titled("邮箱已验证")));
     expect(place()).toBe("/verify?verified=1");
+    // The one thing to do next is a button as wide as every other card's.
+    expect([...screen.getByRole("link", { name: "去登录" }).classList]).toEqual(["btn", "btn-primary", "auth-submit"]);
     fireEvent.click(screen.getByRole("link", { name: "去登录" }));
     await screen.findByRole("button", { name: "登录" });
     expect(place()).toBe("/signin");
@@ -637,8 +641,11 @@ describe("verification landing", () => {
   it("/?error=TOKEN_EXPIRED (where the service redirects a bad link) shows the failure and moves to /verify", async () => {
     at("/?error=TOKEN_EXPIRED");
     mount(outApi());
-    const text = "验证链接已过期。登录不了？请在登录页重新注册。";
+    const text = "验证链接已过期。请先试试登录；登录不了，就重新注册一次。";
     await screen.findByText(text);
+    // Both ways on are there to press: the likelier first, as the card's button.
+    expect(screen.getByRole("link", { name: "去登录" }).classList.contains("auth-submit")).toBe(true);
+    expect(screen.getByRole("link", { name: "重新注册" }).getAttribute("href")).toBe("/register");
     await waitFor(() => expect(place()).toBe("/verify?error=TOKEN_EXPIRED"));
     expect(screen.getByText(text)).toBeTruthy();
   });
@@ -802,6 +809,7 @@ describe("forgot and reset password", () => {
     await screen.findByText("链接无效或已过期，请重新申请。");
     expect(screen.queryByLabelText("新密码")).toBeNull();
     expect(screen.getByRole("link", { name: "重新申请" }).getAttribute("href")).toBe("/forgot");
+    expect(screen.getByRole("link", { name: "重新申请" }).classList.contains("auth-submit")).toBe(true);
   });
 });
 

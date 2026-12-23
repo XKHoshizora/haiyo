@@ -114,7 +114,7 @@ describe("field rules", () => {
 describe("error codes", () => {
   const table = {
     invalid_email_or_password: "邮箱或密码不对，请再试一次。",
-    email_not_verified: "请用最近收到的验证邮件完成验证。没收到？请 1 小时后再登录。",
+    email_not_verified: "请点最近收到的验证邮件里的链接。没收到？先看看垃圾邮件；还是没有，请 1 小时后再登录一次。",
     invalid_invite: "邀请码无效、已过期或已用完，请向邀请你的人确认。",
     handle_taken: "这个账号名已被占用，换一个试试。",
     rate_limited: "操作太频繁了，请稍等一分钟再试。",
