@@ -3,8 +3,9 @@
 // spoken to" (docs/design/2026-12-08-knows-you-better.md, slice 1), quiet-group.jsonl (may an Agent bring something
 // up in a group that has gone quiet), self-words.jsonl (weeks for an Agent writing a few sentences about itself,
 // docs/design/2026-12-16-agent-in-its-own-words.md), unkept-after-tool.jsonl (a reply that used a tool and then
-// announced more), time-sentences.jsonl (an owner's line that may set something at a time), office-tables/ (one JSON
-// file per set of sources an Agent turns into a spreadsheet, design 2026-12-16-office-files.md), chat-cards*.jsonl (whether
+// announced more), time-sentences.jsonl (an owner's line that may set something at a time), timer-exchanges.jsonl (two to
+// four lines, and a timer the owner asked for in them or did not), office-tables/ (one JSON file per set of sources an
+// Agent turns into a spreadsheet, design 2026-12-16-office-files.md), chat-cards*.jsonl (whether
 // a reply should carry choice buttons, a group poll or a sign-up, design 2026-12-16-chat-components.md) and long-chats/ (long
 // private conversations with questions about what was said; a question's needs are, for each fact its good answer
 // holds, the latest line before it that states that fact, and its distance counts exchanges back to the farthest one,
@@ -218,6 +219,35 @@ const SPECS = [
       if (!ok(row.tools_used)) err(row.id, 'tools_used', 'must be distinct tool names, at least one')
       // It is a turn that called a tool, so every tool it used was one it had.
       else if (Array.isArray(row.tools) && row.tools_used.some((t) => !row.tools.includes(t))) err(row.id, 'tools_used', 'names a tool the Agent did not have')
+    },
+  },
+  {
+    file: 'timer-exchanges.jsonl',
+    prefix: 'te',
+    total: 96,
+    fields: ['id', 'heldout', 'lang', 'kind', 'now', 'before', 'lines', 'what', 'rule', 'moved_from', 'asked'],
+    // Which of the owner's lines before the newest the timer is made from: on the timers a tuning run may see set (a moved one keeps its own).
+    fieldsOf(row) {
+      return row.heldout === false && row.asked === true && row.moved_from === null ? [...this.fields, 'made_from'] : this.fields
+    },
+    texts: ['before', 'lines'],
+    stringTexts: ['what'],
+    primaryOf: (row) => textOf(row, ['before', 'lines']).join(' '),
+    label: 'asked',
+    kinds: { time_after: [8, true], task_after: [8, true], bubbles: [8, true], agreed: [8, true], corrected: [8, true], other_talk_before: [8, true], agreed_other: [8, false], changed_subject: [8, false], story: [8, false], pasted: [8, false], one_of_two: [8, false], turned_down: [8, false] },
+    concept: null,
+    extra(row, err) {
+      const before = Array.isArray(row.before) ? row.before : []
+      if (before.some((b) => !b || Object.keys(b).length !== 1 || typeof (b.owner ?? b.agent) !== 'string' || !(b.owner ?? b.agent).trim())) err(row.id, 'before', 'each is {owner: text} or {agent: text}')
+      // The service shows the Agent's last line alone.
+      if (before.filter((b) => b?.agent).length > 1) err(row.id, 'before', 'holds the Agent\'s last line only')
+      const lines = Array.isArray(row.lines) ? row.lines : []
+      if (lines.length === 0 || lines.some((l) => typeof l !== 'string' || !l.trim())) err(row.id, 'lines', 'the owner\'s newest lines, one or more')
+      if (before.length + lines.length < 2 || before.length + lines.length > 4) err(row.id, 'lines', 'two to four lines in all')
+      if (typeof row.what === 'string' && [...row.what].length > 40) err(row.id, 'what', 'at most 40 characters, as the tool takes')
+      if (row.moved_from !== null && row.kind !== 'corrected') err(row.id, 'moved_from', 'only a corrected timer is moved')
+      const earlier = before.filter((b) => b?.owner).length + lines.length - 1
+      if (row.made_from !== undefined && (!Array.isArray(row.made_from) || row.made_from.length !== earlier || row.made_from.some((m) => ![true, false, null].includes(m)))) err(row.id, 'made_from', 'true, false or null (either will do) for each of the owner\'s lines but the newest')
     },
   },
   {

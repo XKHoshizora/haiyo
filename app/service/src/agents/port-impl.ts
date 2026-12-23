@@ -51,7 +51,8 @@ import { entryText, contextBudget, holdsNewest, minimalTokens, type ContextEntry
 import { GENERATE_IMAGE, answeringLook, imageSpec } from "./tools/image.ts";
 import { firstLookFailed, firstLookSql, firstLookTurn, lookPrice, type Portrait } from "./first-look.ts";
 import { ledgerOn } from "../images/settings.ts";
-import { timedOfRun } from "./timers/store.ts";
+import { timedToAnswer } from "./timers/store.ts";
+import { ownerExchange } from "./timers/exchange.ts";
 import { saidShown, timedTurn } from "./timers/words.ts";
 import { loadExtension, loadStep } from "../errands/loaders.ts";
 import { finalLineTokens } from "./runtime/loop.ts";
@@ -480,11 +481,11 @@ export class DbAgentPort implements AgentPort {
       // In a group: the Agent must still be a member there (nothing else may have marked the run yet); the same in a social conversation.
       // (With its current stay there, which its notes keep to: `notesFor` `stay`.)
       const groupScene = group ? await loadGroupScene(t, agent, run.conversationId) : null;
-      // A reply a timer made (agents/timers): the fact it was made from, read for it alone (one statement, no other run pays it). It answers
-      // no call: none is dropped, and an empty assignment is no reason to end it.
-      const timed = state.triggered_by === "timed" ? await timedOfRun(t, run.id) : null;
+      // A reply a timer made (agents/timers): the fact it was made from, read for it alone (no other run pays it). It answers no call: none is
+      // dropped, and an empty assignment is no reason to end it.
+      const timed = state.triggered_by === "timed" ? await timedToAnswer(t, run) : null;
       if (timed !== null) flagsOf().timed = timed;
-      // (Its fact is gone: the message its timer was set from was recalled, or removed, before it began. Nothing is left to do.)
+      // (Nothing is left to do: its message was recalled or removed, its timer stopped, or its moment answered by another attempt.)
       else if (state.triggered_by === "timed") return { end: ENDED_QUIETLY };
       if (group && groupScene === null) return { end: REMOVED };
       const scene = groupScene?.scene ?? null;
@@ -542,6 +543,9 @@ export class DbAgentPort implements AgentPort {
       const ownerInstruction = !choices || evidence.some(c => c.owner && c.seq === c.callSeq);
       const ownerCall = evidence.find(c => c.owner);
       const continued = evidence.find(c => c.seq !== c.callSeq);
+      // A tap that answers the Agent's question about what its owner typed: the one thing it can complete is a timer those words ask for.
+      // Whether it does is for the timer's own reader to say (agents/timers/exchange.ts), so that the tool offered here finds it there.
+      const tapped = state.tap_only ? { tapOnly: true, ...((await ownerExchange(t, run.id)) !== null ? { continues: true as const } : {}) } : {};
       const activity = ownerInstruction && ownerTurn(inSite, place, agent.ownerId, state);
       // One fact decides that a recording was already heard (`agent_heard`): the route never goes to Responses for it again.
       // Where other people are no statement is spent asking: the first plan shows whether its turn holds a recording
@@ -867,7 +871,7 @@ export class DbAgentPort implements AgentPort {
           ? this.deps.toolbox!.offer(run, {
               place,
               ...(target ? { choices: true, poll: !!poll } : {}),
-              ...(state.tap_only ? { tapOnly: true } : {}),
+              ...tapped,
               ...(activity ? { activity: true as const } : {}),
               ...(drawFor !== null ? { draw: true } : {}),
               ...(mayWeb ? { web: true } : {}),
@@ -988,7 +992,7 @@ export class DbAgentPort implements AgentPort {
       const draw = offer?.draw === true && drawFor !== null ? { draw: { triggerSeq: drawFor.seq, ownerText: drawFor.text, ...(drawFor.redraw ? { redraw: true } : {}), ...(portrait ? { portrait } : {}) } } : {};
       const choiceSource = target && offer?.tools.some(t => t.name === OFFER_CHOICES)
         ? { source: { askedId: target.senderId, sourceSeq: target.seq }, poll: offer.tools.some(t => t.name === START_POLL) } : {};
-      const tools = heardTo === null || refs === null ? null : { refs, heardTo, timeZone: zone, ...shown, ...draw, ...choiceSource, ...(state.tap_only ? { tapOnly: true } : {}) };
+      const tools = heardTo === null || refs === null ? null : { refs, heardTo, timeZone: zone, ...shown, ...draw, ...choiceSource, ...tapped };
       return { continuedSeq: continued?.seq, basis: basisOf(state, agent, levelOf(agent, state.lane, forOthers)), resolved, loaded, covers, key, ratio, offer, removed, reserved, withoutTools, tools, recent, speaking, told: told !== null, forOthers, social: socialNotes, mayAsk: ask, lookOffer: lookOffer?.points, portrait, ...groupLook };
     }
   }

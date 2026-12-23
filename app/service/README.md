@@ -2421,7 +2421,8 @@ An answer that finished with nothing in it (a content refusal, only
 thinking, a persona block cut at the limit, a group reply that was only its mark) is the provider's answer and is not
 retried; nor is anything else (no money, a model gone, a model its interface refused — `model_refused`, Calling a
 model —, a key or request refused, a context too small, a stop, a pause, a delete). Which runs (the table): an ordinary reply in the Agent's own conversation or in a
-group, whoever called it (an Agent's relayed call included) — never a reply nobody asked for (lane `proactive`), a
+group, whoever called it (an Agent's relayed call included), and a timer's reply, which answers no call: its retry keeps the
+fact it was made from (`agent_runs.timed`; An Agent's timers, At the hour) — never a reply nobody asked for (lane `proactive`), a
 told reply (`告诉他们`: its owner has just pressed it; its whisper reads open again and offers 重试; a member's call that
 waited behind it gets its own reply as it ends), a new Agent's greeting (what its owner wrote while it ran always gets an
 ordinary reply, however the greeting ends — answered, failed, stopped, lost at a restart, released at shutdown or by
@@ -2439,7 +2440,8 @@ member's, the owner's the owner's), held to the owner's replies a minute in that
 (so calls waiting behind it, there or elsewhere, never cost it its slot). It takes the Agent's place there BEFORE
 anything waiting behind the failed run: a call meanwhile waits behind it (up to the backoff) and gets its own reply after it;
 nothing is folded into a retry. It ends quietly (`cancelled`) when an attempt of its own chain posted its reply (assignments do
-not overlap: no other reply answers its calls). A chain never holds an
+not overlap: no other reply answers its calls); a timer's also when any attempt answered its moment, or its timer was stopped
+meanwhile. A chain never holds an
 acknowledgement (one posted makes the failure not passing), and it makes no second found-elsewhere whisper about the same
 asking message (a run lost between its whisper and its round's record is tried again). While it
 waits the run slot reads `queued` (there is no separate "trying again" state: everyone sees 正在回复…, up to about
@@ -2968,24 +2970,51 @@ Everything else a tool says is a fixed sentence.
 ### An Agent's timers
 
 An Agent does something at a set time (docs/design/2026-12-16-agents-that-do-work.md, step 2 as built; `src/agents/timers/`,
-migration `154_agent_timers.sql`; `tests/timers.test.ts`, `tests/timers-when.test.ts`). Said in chat — 「每周一早上八点告诉我这周的天气」 —
+migrations `154_agent_timers.sql` and `173_timer_lines.sql`; `tests/timers.test.ts`, `tests/timers-exchange.test.ts`, `tests/timers-when.test.ts`). Said in chat — 「每周一早上八点告诉我这周的天气」 —
 the Agent sets it with its tool `timer` (`set`, `list`, `change`, `stop`; a closed shape: `once` with a date and a clock time or
 `in_minutes`, `daily`, `weekly` with days 1–7, `monthly` with a day 1–31, one clock time each), offered in its owner's own conversation
 and in a group — only where the site has a decision model (`JUDGE`), never in a social conversation, an errand or a timer's own reply.
-It acts only for a message its owner TYPED (a text message the reply answers: never a file, a quote, a relay or someone else's words);
-anyone else's request is answered `owner_only`. Before a timer is saved (`set`, `change`) the decision model is asked one question about
-the timer proposed itself — its task (`what`) and its time — against that message: did the owner ask for this timer? Each timer is asked
-about alone, so instructions pasted beside a real request authorise nothing. Counted as the friends' judge calls are; yes above 0.7 saves
-it, no or unsure saves nothing and the model is told so (`unsure`), and so does no answer, said as what it is (`unchecked`: the owner is
-asked to say it again later, not to explain). `what` is required: the Agent's own few words,
-never the owner's sentence copied. The next moment is counted in the
+It acts only for a message its owner TYPED (a message the reply answers, by its words: those typed with a photo or a file too, never
+what the file holds, a quote, a relay or someone else's words); anyone else's request is answered `owner_only`. Before a timer is
+saved (`set`, `change`) the decision model is asked one question about the timer proposed itself — its task (`what`) and its time —
+against the short exchange that message closes: did the owner ask for this timer, or say yes to exactly it? The exchange
+(`src/agents/timers/exchange.ts`, the one place that decides which words are the owner's) is what the owner typed that this reply
+answers (two bubbles sent before one reply are one request, `owner_message`) and, when there is any, `before`: up to four of their own
+lines just before that this Agent answered, and the Agent's last line with the options it put to them — or, when the owner quotes a
+message, that one if it is the Agent's and no other — named as the Agent's, so that 「下午三点」 after 「几点提醒你？」 and 「好啊」 after an
+offer are read as what they are; an errand's report it passed on is never its line. A tap alone on the Agent's own options
+(`POST …/messages/:seq/card`) sets nothing by itself; where the card stands under a message the owner typed, and they typed nothing and
+opened no new topic between that message and the tap, the option is their answer to it: `timer` is offered, the option is a line of
+`owner_message` and that message is among `before`. What comes after the tap (a 「谢谢」, an automatic retry of its reply) changes nothing
+about it. Never anybody else's words or a quoted message's, nothing from before the latest new topic, and in a group nothing from before
+its newest member came, but the message a tap completes and what follows it. Any of these lines recalled while the decision model is
+asked: nothing is set, and nothing is changed. Each timer is asked about alone, so instructions pasted beside a real request authorise
+nothing.
+Counted as the friends' judge calls are; yes above 0.7 saves it, no or unsure saves nothing and the model is told so (`unsure`: ask,
+naming the task and the time together), and so does no answer, said as what it is (`unchecked`: the owner is asked to say it again
+later, not to explain). `scripts/calibrate-timers.ts` measures the question on invented exchanges
+(`calibration/timer-exchanges.jsonl`) and single lines (`calibration/timer-lines.jsonl`), each sent as the service sends it. Measured
+2026-12-23 on `jev-1.16.0` (wording `c7ba436e7b1e`): of the tuning exchanges 24 of 24 asked for saved and 0 of 24 others, of the single
+lines 10 of 10 and 0 of 10, of the held-out exchanges (used once) 24 of 24 and 0 of 24; the same at every threshold from 0.3 to 0.9.
+
+A timer is made from every line its owner asked for it in, not from the newest alone: 「每天讲个睡前故事，主角是小兔子，别吓人」 「几点？」
+「八点半」 keeps both of the owner's (`said`, oldest first; `said_seqs`, where each stands), so the Agent has the whole wish at the hour. The
+newest line and the message a tap completes always belong; for each other line of the owner's in the exchange one more question goes in
+the same request (`lineQuestions`: is it part of asking for this timer?), kept from 0.5, or when nothing was answered about it. (Its
+wording's own numbers are the `timer_lines` row of the same run, on the tuning half alone.) Any of them taken back, by its sender or an
+operator, stops the timer, clears its note and cancels a reply of it that waits; its note is shown only to who could read the earliest of
+them. An option tapped stands at the message that offered it. `change` keeps the lines of the timer it moves.
+
+`what` is required: the Agent's own few words, never the owner's sentence copied. The next moment is counted in the
 OWNER's zone (`accounts.time_zone`): a clock time a spring-forward night skips moves on by the gap, one that happens twice is the first,
 day 31 is the last day of a shorter month; relative times count from the owner's message, and one message makes one running timer per
-rule (a retry of the reply that set it is the same timer; one that ended is never set running again by it, `ended`; `change` onto the
-rule of another running timer of the same message is `same`). A `once` already past is not set (`past`). The tool answers with facts (the rule, ISO
-instants with the owner's offset), never words. `change` changes when, never what: a new thing to do is a new timer from the owner's new
-words. What is kept is the owner's own sentence (up to 500 characters) and the Agent's note of it (`what`, up to 40); at most 100 timers
-of an Agent are on or paused at once (`full`: far from any use).
+rule and thing to do: two things asked for at one time in one reply are two timers, while a retry of the reply that set them finds the
+same two, however it words them, and so does a later line of the exchange (「谢谢」) for the same thing at the same rule. One that ended is
+never set running again by it (`ended`); `change` onto the rule of another running timer of the same message for the same thing is
+`same`. A `once` already past is not set (`past`). The tool answers with facts (the rule, ISO instants with the owner's offset), never
+words. `change` changes when, never what: a new thing to do is a new timer from the owner's new words. What is kept is the owner's own
+lines (up to 500 characters each, 2000 in all) and the Agent's note of them (`what`, up to 40); at most 100 timers of an Agent are on or
+paused at once (`full`: far from any use).
 
 **At the hour** (`src/agents/timers/worker.ts`, every `AGENT_TIMERS_POLL_MS`; one transaction per due timer under the conversation's row,
 the Agent's, then the timer's, looked at again there, so a timer fires exactly once across processes): its moment is counted from the
@@ -2993,18 +3022,21 @@ rule, the owner's zone NOW, when it was set or last came and the local date it l
 is 08:00 where they are; a Monday rule stays a Monday) — and a repeating timer never comes twice on one local date. The kept `next_at`
 remembers the zone it was counted in: a timer whose owner's zone changed is counted again at the next pass. Then an ordinary queued reply of the owner's own lane (caller the owner, `triggered_by` `timed`, no call), in the same room with
 that room's tools, covering its latest message and carrying the fact it was made from (`agent_runs.timed`: the timer, the owner's
-sentence and where it was said, when it was set, the moment). Its last turn is that fact in the system's voice — do the timer's own task,
-the owner's sentence only where it came from; later replies see it,
-short, before the answer — the sentence only to a reply whose readers could see it where it was said — never as if the owner had just
+lines and where each was said, when it was set, the moment). Its last turn is that fact in the system's voice — do the timer's own task,
+the owner's lines only where it came from; later replies see it,
+short, before the answer — the lines only to a reply whose readers could see them all where they were said — never as if the owner had just
 written. The answer is an ordinary message (it rings as any message there does) marked `timed`. A service that was down fires once, late.
 With a reply of the Agent queued or running there, or the owner's replies of the minute used, it stays due and goes after. The Agent
 paused or without a model: that moment is skipped quietly (`missed`; a once ends `done` with why); deleted, or the room closed or gone:
-the timer stops. An Agent's stay in a room ending (taken out, or leaving with its owner) ends its timers there at that moment (a trigger
-on `memberships`). Its reply refused for the owner's points ends `cancelled` with nothing shown (`missed` `points`); one that failed is
-its owner's to see (`missed` `failed`) and nothing to the other members of a group. A person's message never folds into a timer's queued
-reply; it waits and is answered after. A failed timer reply is made again, from the same fact, by its owner's 重试 — once per moment: a
-moment whose reply was posted is never made again (409 `nothing_to_retry`); one that comes through clears that moment's `missed` (unless a
-later moment has made a reply since). In the owner's own conversation, when a timer's last three
+the timer stops. A reply that fails for a passing reason, or is lost with the service, is tried again by the system as any reply is
+(Automatic retry: the same waits, the same step to a site model's backup), from the same fact; the timer's next moment waits behind it. An Agent's stay in a room ending (taken out, or leaving with its owner) ends its timers there at that moment (a trigger
+on `memberships`). Its reply refused for the owner's points ends `cancelled` with nothing shown (`missed` `points`); one that failed, the
+system's own tries used up, is its owner's to see (`missed` `failed`, also when the last try was lost with the service) and nothing to the
+other members of a group. A person's message never folds into a timer's queued
+reply; it waits and is answered after. A failed timer reply is made again, from the same fact, by its owner's 重试 too — once per
+moment, whoever tries: a moment whose reply was posted is never made again (409 `nothing_to_retry`; a retry that waited ends quietly); one that
+comes through clears that moment's `missed` (unless a later moment has made a reply since). A timer stopped while its reply waits says
+nothing more (its owner's own 重试 is still answered), nor does one that was to say it stops once its owner has pressed 继续. In the owner's own conversation, when a timer's last three
 answers since its making or the owner's latest 继续 all lie past the owner's read marker, the next one is told to stop and say so in its
 own words (`timed.stop`), and the timer pauses (`why` `unread`).
 
@@ -3012,12 +3044,13 @@ own words (`timed.stop`), and the timer pauses (`why` `unread`).
 "what", "state": "on" | "paused" | "stopped" | "done", "why": "unread" | "owner" | "member" | "deleted" | "left" | "gone" | null, "next",
 "last", "missed": "paused" | "no_model" | "points" | "failed" | null, "outcome": "posted" | "pending" | null, "mine"}` — `rule` the facts on
 its owner's clock (a once's `date` and `time`; what 改 starts from; the client says them in its own words), `next` and `last` instants,
-`title` a group's as its owner may read it now, `outcome` whether a reply it made was posted or is on its way, `mine` whether you own its
-Agent. Never the owner's sentence; `what` (the Agent's note) only to whoever could see it asked for — its owner, a member whose stay began
-before the owner's words — else null (the line says when alone). To anyone but its owner, only while it is on or paused, with `last`,
+`title` a group's as its owner may read it now, `missed` why its last moment came to nothing (null while a reply that failed is being tried
+again), `outcome` whether a reply it made was posted or is on its way, `mine` whether you own its
+Agent. Never the owner's lines; `what` (the Agent's note) only to whoever could see it asked for — its owner, a member whose stay began
+before the first line it was made from — else null (the line says when alone). To anyone but its owner, only while it is on or paused, with `last`,
 `missed` and `outcome` null.
-Pushes: `timers` `{conversationId}` to everyone who sees that conversation's timers when one changes (a member's leaving is the
-conversation's own push).
+Pushes: `timers` `{conversationId}` to everyone who sees that conversation's timers when one changes, or when a reply one made has ended (a
+member's leaving is the conversation's own push).
 
 #### `GET /api/conversations/:id/timers`
 
@@ -3044,7 +3077,7 @@ already is answered as it is → 200 Timer. 404 for anyone else (and for an Agen
 *Session: required.* 改: its owner. Body `{"time": "HH:MM", "date"?: "YYYY-MM-DD"}` (`date` only for a once: its day; none keeps it). The
 same rule at the new clock time, on again at its next moment → 200 Timer. 400 `invalid_request` for a time or day that is none, or a
 day for a repeating rule; 409 `timer_past` for a moment already past, `timer_ended` for one stopped or done, `timer_same` for the rule of
-another running timer of the same words. 404 for anyone else.
+another running timer of the same words for the same thing. 404 for anyone else.
 
 ### An Agent's memory
 
