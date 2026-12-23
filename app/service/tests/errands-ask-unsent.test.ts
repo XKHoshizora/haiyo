@@ -1,12 +1,12 @@
 import type { FastifyBaseLogger } from "fastify";
-import { beforeEach, describe, expect, test } from "vitest";
+import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { Config } from "../src/config.ts";
 import { createAskTool } from "../src/errands/ask.ts";
-import { readRecord } from "../src/errands/askback.ts";
+import { readRecord, saidSha256 } from "../src/errands/askback.ts";
 import { INTENT_QUESTION } from "../src/errands/judge.ts";
 import { loadOpening } from "../src/errands/loaders.ts";
 import { JudgeError } from "../src/judge/client.ts";
-import { signUp, type Actor } from "./helpers/actors.ts";
+import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge } from "./helpers/judge.ts";
@@ -124,6 +124,9 @@ describe("an ask that nothing took, and the owner's next word", () => {
     expect(go.got.state).toBe("started");
     const e = await latest();
     expect(e.seqs).toEqual([signUpAsk.seq, go.seq]);
+    // What is kept about the decision is of the instruction it made, both messages of it.
+    const id = (await db.query<{ id: string }>("select id from errand_instructions where max_seq = $1", [go.seq])).rows[0]!.id;
+    expect(await readRecord(db, id)).toMatchObject({ turns: 2, saidSha256: saidSha256(`${SIGN_UP}\n${GO}`) });
     const opening = await loadOpening(db, { errandId: e.id, revision: 0, attempt: 1, ownConversationId: x.own, ownerId: a.id, agentId: x.id, maxWeight: 4000 });
     expect(opening.instruction).toBe(`${SIGN_UP}\n${GO}`);
     // The older matter stays what it was: something said before, never part of the commission; and the ask is not told twice.
@@ -259,11 +262,18 @@ describe("what is never joined to an errand", () => {
     await alone();
   });
 
-  test("an ask whose reply the owner stopped, one they recalled, one from before a new topic, one said at the desk", async () => {
-    const stopped = await onlySaid(SIGN_UP);
-    await db.query("update agent_runs set stop_asked = true where id = $1", [stopped.runId]);
-    await alone();
-    await over();
+  test("an ask whose reply the owner stopped, before it began or while it was written", async () => {
+    for (const status of ["queued", "running"]) {
+      const seq = await message(a.id, SIGN_UP);
+      const runId = await run([seq]);
+      if (status === "queued") await db.query("update agent_runs set status = 'queued', started_at = null where id = $1", [runId]);
+      expect([status, (await api(app, a, "POST", `/api/conversations/${x.own}/runs/${runId}/stop`)).status]).toEqual([status, 200]);
+      await alone();
+      await over();
+    }
+  });
+
+  test("one they recalled, one from before a new topic, one said at the desk", async () => {
     const recalled = await onlySaid(SIGN_UP);
     await db.query("update messages set removed_at = now(), body = '{}'::jsonb where conversation_id = $1 and seq = $2", [x.own, recalled.seq]);
     await alone();
@@ -277,6 +287,57 @@ describe("what is never joined to an errand", () => {
     await db.query(`update messages set body = body || '{"desk": true}'::jsonb where conversation_id = $1 and seq = $2`, [x.own, desk.seq]);
     await alone();
   });
+});
+
+describe("the earlier reply tried again (重试) once its ask went out with the next line", () => {
+  /** An ask whose reply failed, taken along by the owner's next word: one errand, of both lines. */
+  async function both(): Promise<number> {
+    const seq = await message(a.id, SIGN_UP);
+    await db.query("update agent_runs set status = 'failed', finished_at = now() where id = $1", [await run([seq])]);
+    const go = await asked(GO);
+    expect(go.got.state).toBe("started");
+    expect((await latest()).seqs).toEqual([seq, go.seq]);
+    return seq;
+  }
+  const again = async (seqs: number[]) => createAskTool({ db, judge, config: config(), log })({ runId: await run(seqs), agentId: x.id, ownerId: a.id, conversationId: x.own });
+
+  test("it is that errand: nothing is judged, stored or sent a second time", async () => {
+    const seq = await both();
+    judge.calls.splice(0);
+    expect((await again([seq])).state).toBe("started");
+    expect([await count("errands"), await count("errand_instructions"), judge.calls.length]).toEqual([1, 1, 0]);
+    // Also when that errand is over: it was made of these words, and a retry asks nothing new.
+    await over();
+    expect((await again([seq])).state).toBe("started");
+    expect(await count("errands")).toBe(1);
+  });
+
+  test("a line written since is read by itself, whatever it is", async () => {
+    const seq = await both();
+    expect((await again([seq, await message(a.id, "谢谢你")])).state).toBe("not_named");
+    expect(await count("errands")).toBe(1);
+    await over();
+    const next = await message(a.id, HIKE);
+    expect((await again([seq, next])).state).toBe("started");
+    expect((await latest()).seqs).toEqual([next]);
+  });
+});
+
+test("the time for deciding used up on the way back: nothing more is asked, and nothing is started or stored", async () => {
+  await onlySaid(SIGN_UP);
+  const now = Date.now;
+  let later = 0;
+  const clock = vi.spyOn(Date, "now").mockImplementation(() => now() + later);
+  try {
+    judge.answer((state) => {
+      later = 600_000;
+      return reads(saidIn(state));
+    });
+    expect((await asked(GO)).got.state).toBe("unavailable");
+  } finally {
+    clock.mockRestore();
+  }
+  expect([judge.calls.length, await count("errands"), await count("errand_instructions")]).toEqual([1, 0, 0]);
 });
 
 test("the judge silent on the earlier ask: nothing is started or stored, so that asking again decides it whole", async () => {
