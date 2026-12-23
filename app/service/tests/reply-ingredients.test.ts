@@ -118,7 +118,7 @@ const rows: Row[] = [
   ["arranged composed NOW_HEADING", "以上说明一直有效", noCache, noCache, noCache, noCache, noCache],
   ["PERSONA_HEADING persona", persona, Y, Y, Y, Y, Y],
   ["CARE withCare carePassage HELP_PAGE_NAME HELP_PAGE_OPEN", CARE, Y, Y, Y, Y, Y],
-  ["today siteDate", "今天是", Y, Y, Y, Y, Y],
+  ["today siteDate zoneFormat", "今天是", Y, Y, Y, Y, Y],
   ["replyLanguageLine REPLY_LANGUAGE REPLY_LANGUAGE_FOR", REPLY_LANGUAGE_FOR.en, Y, Y, Y, P, Y],
   ["lookStretch withLook", lookPassage(look), Y, Y, Y, "no: pair", Y],
   ["shownAppellation appellation ownerAddress", nickname, Y, Y, O, "no: pair", Y],
