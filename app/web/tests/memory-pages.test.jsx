@@ -435,8 +435,8 @@ describe("the 关于我 room on the Settings page", () => {
       elsewhere(svc, "a", { text: "住在上海" });
       await save();
       expect(svc.notes[0].text).toBe("住在上海");
-      expect(inRoom("关于我").getByRole("alert").textContent).toBe("这条刚刚在别处变过，所以没有动它。上面是现在的内容，还要改就再点一次。");
-      expect(inRoom("关于我").getByText("现在是：住在上海")).toBeTruthy();
+      expect(inRoom("关于我").getByRole("alert").textContent).toBe("这条刚刚在别处变过，所以这次没有改动。上面是现在的内容，还要这样做就再点一次。");
+      expect(inRoom("关于我").getByText("刚刚在别处变过，现在是：住在上海")).toBeTruthy();
       expect(box().value).toBe("住在北京朝阳");
       await save();
       expect(svc.notes[0].text).toBe("住在北京朝阳");
@@ -524,13 +524,15 @@ describe("the 关于我 room on the Settings page", () => {
       expect(inRoom("关于我").queryByRole("status")).toBeNull();
     });
 
-    it("moved into the vault while I was editing it: its box stays open with what I typed", async () => {
+    it("moved into the vault while I was editing it: its box stays open with what I typed, and says why it was not saved", async () => {
       const svc = service({ notes: [note("a", "住在北京")] });
       await openPalace(svc);
       await edit("住在北京", "住在北京朝阳");
       elsewhere(svc, "a", { vault: true });
       await save();
-      expect(within(room("关于我").querySelector(".memory-vault")).getByLabelText("编辑这条笔记").value).toBe("住在北京朝阳");
+      const vault = within(room("关于我").querySelector(".memory-vault"));
+      expect(vault.getByLabelText("编辑这条笔记").value).toBe("住在北京朝阳");
+      expect(vault.getByText("刚刚在别处变过，现在是：住在北京")).toBeTruthy();
       await save();
       expect(svc.notes[0]).toMatchObject({ text: "住在北京朝阳", vault: true });
     });

@@ -226,9 +226,9 @@ function OrphanRow({ agentId, text, memory, onDone }) {
 
 /**
  * One entry: its text (or the box it is edited in), the source line, and its actions. In the vault the lock is 取出. `draft`: what its box
- * holds (`text`) and what the note said when it was opened (`from`), null while it is closed; the room keeps it (`setDraft`), for the row may
- * move into the vault meanwhile. Every write carries the version of the note that is shown: in the box's row too, which says what the note
- * reads now when that is no longer what I began from.
+ * holds (`text`), what the note said when it was opened and in which version (`from`, `at`), null while it is closed; the room keeps it
+ * (`setDraft`), for the row may move into the vault meanwhile. Every write carries the version of the note that is shown: in the box's row
+ * too, which says what the note reads now once it is another version than I began from.
  */
 function NoteRow({ agentId, agentName, note, draft, setDraft, told, left, memory, leaving }) {
   const { actions } = useStore();
@@ -239,7 +239,7 @@ function NoteRow({ agentId, agentName, note, draft, setDraft, told, left, memory
   const editButton = useRef(null);
   const returnFocus = useRef(false);
   const typed = text.trim();
-  const movedOn = editing && note.text !== draft.from && note.text !== typed;
+  const movedOn = editing && draft.at !== updatedAt;
   const textId = `memory-text-${note.id}`;
   // Its own weight is the room it may use again.
   const over = tooLong(typed, left + weight(note.text));
@@ -258,7 +258,7 @@ function NoteRow({ agentId, agentName, note, draft, setDraft, told, left, memory
   };
   const open = () => {
     setError("");
-    setDraft({ text: note.text, from: note.text });
+    setDraft({ text: note.text, from: note.text, at: updatedAt });
   };
   const save = async (event) => {
     event.preventDefault();
@@ -275,7 +275,7 @@ function NoteRow({ agentId, agentName, note, draft, setDraft, told, left, memory
   return (
     <li className="memory-row" data-memory-id={note.id}>
       <div className="memory-body">
-        {movedOn && <p className="memory-text">现在是：{note.text}</p>}
+        {movedOn && <p className="memory-text">刚刚在别处变过，现在是：{note.text}</p>}
         {editing ? (
           <form id={`edit-${note.id}`} onSubmit={save}>
             <input aria-label="编辑这条笔记" value={text} onChange={(e) => setDraft({ ...draft, text: e.target.value })} autoComplete="off" readOnly={pending} autoFocus />
