@@ -1353,6 +1353,11 @@ describe("停止生成", () => {
   });
 });
 
+it("the box of a chat of two names nobody to @", async () => {
+  await openAgentChat();
+  expect(screen.getByRole("textbox", { name: "消息内容" }).getAttribute("placeholder")).toBe("发送消息");
+});
+
 describe("the status line of a failed reply", () => {
   const tonight = new Date(2026, 10, 17, 0, 0).toISOString();
   const CASES = [

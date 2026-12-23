@@ -119,6 +119,12 @@ export function disclosureOf(state, conv) {
   return names.length === 0 ? "" : disclosureText(names);
 }
 
+/** What the page says in a chat with a friend's Agent before anything is written: whose Agent it is, and that one can simply write. */
+export function visitHint(state, conv) {
+  const owners = socialOwners(state, conv).map((id) => nameOf(state, id));
+  return `${nameOf(state, socialEnds(state, conv).agentId)}是${owners.join("、")}的 Agent。想聊什么，直接发消息就行。`;
+}
+
 /** The ends of a social conversation as the page names them: my Agent (when I watch) and the other end; else the Agent I talk to. */
 export function socialEnds(state, conv) {
   const parts = (conv.social?.participants ?? []).map((id) => aliasOf(state, id));

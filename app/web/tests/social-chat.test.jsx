@@ -96,6 +96,27 @@ describe("the header", () => {
   });
 });
 
+describe("a chat with a friend's Agent that has nothing in it yet", () => {
+  const empty = (fields = {}) => visiting({ lastSeq: 0, readSeq: 0, ...fields });
+  const HINT = "小帮手是阿波的 Agent。想聊什么，直接发消息就行。";
+
+  it("says whose Agent it is and that one can simply write: the page's line, no message and nothing in the Agent's name", async () => {
+    await openVisitor(empty(), []);
+    expect(messageList().textContent).toBe(HINT);
+    const line = within(messageList()).getByText(HINT);
+    expect(line.closest(".msg-system")).not.toBeNull();
+    expect(messageList().querySelector("[data-msg], .avatar, time")).toBeNull();
+  });
+
+  it("is gone with the first message, and is not said where I cannot write or only watch", async () => {
+    await openVisitor();
+    expect(messageList().textContent).not.toContain(HINT);
+    cleanup();
+    await openVisitor(empty({ canSend: { ok: false, reason: "no_access" } }), []);
+    expect(messageList().textContent).not.toContain("直接发消息");
+  });
+});
+
 describe("the 主人 label", () => {
   it("is on the supervising owner's words only, decided by the membership role: a visitor named 「主人」 gets none", async () => {
     const named = PEOPLE.map((p) => (p.id === ANN ? { ...p, displayName: "主人" } : p));

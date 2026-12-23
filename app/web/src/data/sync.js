@@ -925,6 +925,10 @@ export function start(
   return {
     pause,
     resume,
+    /** The browser says the network is gone: the socket is given up now, as if it had closed. */
+    drop() {
+      if (alive && !paused && socket !== null) fail();
+    },
     stop() {
       if (!alive) return;
       halt();

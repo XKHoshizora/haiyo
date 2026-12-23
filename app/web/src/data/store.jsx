@@ -62,6 +62,9 @@ function startingState() {
   return { ...empty, nav: { ...empty.nav, ...navAtStart() } };
 }
 
+/** This long without a connection, and the page says so (ui/NetLine.jsx). */
+const LOST_SAID_AFTER_MS = 3_000;
+
 /**
  * The model, the sync engine and the actions behind the store. Nothing talks to the service until
  * `start()`; `stop()` closes the socket and cancels every timer, forgets what the service said and keeps
@@ -88,7 +91,10 @@ export function createDataLayer({
   let connection = "idle";
   /** The connection failed and has not been live since: shown as one failure line until it is, whichever attempt it is at (it flickers between connecting and reconnecting). */
   let failed = false;
-  let snapshot = { model, connection, failed };
+  /** …and for LOST_SAID_AFTER_MS: from then until it is live again the page says that the network is gone. A blink of the line is nobody's business. */
+  let lost = false;
+  let lostTimer = null;
+  let snapshot = { model, connection, failed, lost };
   let engine = null;
   let epoch = 0;
   let notified = false;
@@ -100,7 +106,7 @@ export function createDataLayer({
   const accountListeners = new Set();
 
   const emit = () => {
-    snapshot = { model, connection, failed };
+    snapshot = { model, connection, failed, lost };
     for (const fn of [...listeners]) fn();
   };
   const getModel = () => model;
@@ -123,6 +129,17 @@ export function createDataLayer({
     connection = next;
     if (next === "reconnecting") failed = true;
     else if (next === "live" || next === "idle") failed = false;
+    if (!failed || next === "signedOut") {
+      if (lostTimer !== null) timers.clearTimeout(lostTimer);
+      lostTimer = null;
+      lost = false;
+    } else if (!lost && lostTimer === null) {
+      lostTimer = timers.setTimeout(() => {
+        lostTimer = null;
+        lost = true;
+        emit();
+      }, LOST_SAID_AFTER_MS);
+    }
     emit();
     // The service answers again: what became of the sends whose answers were lost is asked now (design 2026-12-01 §4.3).
     if (next === "live") backAgain();
@@ -130,6 +147,18 @@ export function createDataLayer({
   /** The way to the service is there again: the socket is live, or the browser says it is online (the socket may never have closed). */
   const backAgain = () => {
     if (engine && !dead) unsure.wake();
+  };
+  /** The browser says the network is back: the next attempt does not wait for its back-off. */
+  const online = () => {
+    if (engine && !dead) engine.request({ retryNow: true });
+    backAgain();
+  };
+  /** The browser says the network is gone: a socket notices only after a whole ping interval (api/socket.js), so it is given up now. */
+  const offline = () => engine?.drop();
+  const watchNetwork = (on) => {
+    const set = on ? "addEventListener" : "removeEventListener";
+    page?.[set]?.("online", online);
+    page?.[set]?.("offline", offline);
   };
 
   function notifySignedOut() {
@@ -161,7 +190,7 @@ export function createDataLayer({
     const running = engine;
     engine = null;
     running?.stop();
-    page?.removeEventListener?.("online", backAgain);
+    watchNetwork(false);
   }
 
   /** The order of answers about records (data/order.js): one for this layer, the actions' and every sync engine's alike. */
@@ -221,7 +250,7 @@ export function createDataLayer({
         }
       };
       engine = startSync(tx, { getModel, setModel, timers, now, random, onSignedOut: notifySignedOut, onStatus: setConnection, paused, accountId, onAccountChanged, order });
-      page?.addEventListener?.("online", backAgain);
+      watchNetwork(true);
     },
     retire,
     /**
@@ -244,7 +273,7 @@ export function createDataLayer({
       const running = engine;
       engine = null;
       running?.stop();
-      page?.removeEventListener?.("online", backAgain);
+      watchNetwork(false);
       model = resetKeepingDrafts(model);
       connection = "idle";
       emit();
@@ -309,9 +338,9 @@ export function StoreProvider({ children, initialState, dataLayer }) {
   const state = useMemo(
     () =>
       view
-        ? { ...ui, ...view, agentContacts: snapshot.model.agentContacts ?? null, agentContactsFailed: snapshot.model.agentContactsFailed === true, connection: snapshot.connection, connectionFailed: snapshot.failed }
+        ? { ...ui, ...view, agentContacts: snapshot.model.agentContacts ?? null, agentContactsFailed: snapshot.model.agentContactsFailed === true, connection: snapshot.connection, connectionFailed: snapshot.failed, connectionLost: snapshot.lost }
         : ui,
-    [ui, view, snapshot.model.agentContacts, snapshot.model.agentContactsFailed, snapshot.connection, snapshot.failed],
+    [ui, view, snapshot.model.agentContacts, snapshot.model.agentContactsFailed, snapshot.connection, snapshot.failed, snapshot.lost],
   );
 
   useEffect(() => {

@@ -111,7 +111,7 @@ export const APP_CLASSES = new Set(
   current desk-line device-rows device-static disc-actions disc-bar disc-text document-address document-label document-preview
   document-tools done dots dropping emoji-grid emoji-heading emoji-picker emoji-tabs empty-main exp-block exp-candidate
   exp-footer exp-meta exp-new eyebrow failed field field-error field-hint field-label field-msg file-card flash footnotes
-  form-actions form-first form-later form-more form-status agent-form form-columns form-col form-card form-card-title form-card-icon form-card-sub form-card-head
+  form-actions form-first form-later form-more net-line form-status agent-form form-columns form-col form-card form-card-title form-card-icon form-card-sub form-card-head
   gist-back gist-band gist-divider gist-fold gist-leaving gist-rail gist-words
   form-card-toggle form-card-chevron form-card-body form-card-label form-card-summary form-note switch-row form-bar group-avatar group-picture grow head-actions head-dot head-model human-input icon-btn identity-line info-lines inline interfaces-summary interfaces-toggle kv kv-row lab-logo lead
   list-col list-head list-note list-title lookup-rows lookup-words main-col md md-code md-copy md-host md-link md-note md-plain md-table md-text
