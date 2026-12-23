@@ -34,8 +34,8 @@ import {
 } from "./port.ts";
 import { deliveryClaims, hasPictureLabel, missingDelivery, withoutDeliveryLabels } from "./deliveries.ts";
 import { partText } from "./context.ts";
-import { OWN_WORDS_TURN } from "./prompt.ts";
-import { parseProposalBlock } from "../persona.ts";
+import { CARD_AGAIN_TURN, OWN_WORDS_TURN } from "./prompt.ts";
+import { BLOCK_TAG, parseProposalBlock, renderProposalBlock } from "../persona.ts";
 import { ReplyStream } from "./stream.ts";
 import { fileNumber } from "../tools/refs.ts";
 import { CLOSE, OPEN, tokenRef } from "../tools/tokens.ts";
@@ -720,6 +720,11 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
    * What it says, up to any block of its own, goes before the card (`out.text`); a whole proposal of its own WITH words replaces the
    * first; nothing visible (or a failure, a stop, a refused hold): the reply stays as it was — never a fixed sentence in its place
    * (principle P2). Whether the call was made.
+   *
+   * So is a reply whose block cannot be read (two of them, a nested or unknown tag, a persona too long: no card, and its owner was streamed
+   * none of it), for the card written again (`CARD_AGAIN_TURN`). What it said before the block its owner has already seen come: those words
+   * stand, with the card of the second answer under them. With none, the second answer is the reply, whole. Unreadable again: the words
+   * stand alone (the post drops the tags, conversation.ts `postAsAgent`), and with no words anywhere the reply said nothing.
    */
   async function withOwnWords(
     run: RunTicket,
@@ -734,11 +739,13 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     if (room === undefined || last.failure !== null || last.why !== null || last.finished === null || last.finished.truncated) return false;
     const text = withoutDeliveryLabels(cleanModelText(out.text));
     const bare = parseProposalBlock(text);
-    if (bare === null || hasVisibleText(bare.visible)) return false;
+    const unreadable = bare === null ? text.search(BLOCK_TAG) : -1;
+    if (bare === null ? unreadable < 0 : hasVisibleText(bare.visible)) return false;
+    const turn = bare === null ? CARD_AGAIN_TURN : OWN_WORDS_TURN;
     const texts = request.messages.flatMap((m) => m.parts.flatMap((p) => partText(p) ?? []));
     let next: "ok" | "final" | "stop";
     try {
-      next = await port.extend(run, meter.usage(), meter.estimated(), holdTokens([request.system, ...texts, text, OWN_WORDS_TURN], room.contextTokens, request.maxOutputTokens) + room.fixedTokens, "optional");
+      next = await port.extend(run, meter.usage(), meter.estimated(), holdTokens([request.system, ...texts, text, turn], room.contextTokens, request.maxOutputTokens) + room.fixedTokens, "optional");
     } catch (err) {
       log.error({ err, runId: run.id }, "agent run: could not hold what asking for its own words can cost; its proposal is posted as it is");
       return false;
@@ -749,7 +756,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       run,
       {
         ...request,
-        messages: [...request.messages, { role: "assistant", parts: [{ type: "text", text }] }, { role: "user", parts: [{ type: "text", text: OWN_WORDS_TURN }] }],
+        messages: [...request.messages, { role: "assistant", parts: [{ type: "text", text }] }, { role: "user", parts: [{ type: "text", text: turn }] }],
       },
       (kind, delta) => {
         said[kind] += delta;
@@ -758,14 +765,20 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       opts.runTimeoutMs,
       prepared.diagnostics,
     );
-    const input = prepared.inputChars + estimateTokens(text + OWN_WORDS_TURN);
+    const input = prepared.inputChars + estimateTokens(text + turn);
     // A failed call counts only what its upstream reported; an answer, or what a stop left, what it said.
     if (again.finished !== null) meter.add(again.finished.usage, input, estimateTokens(said.text) + estimateTokens(said.reasoning));
     else if (again.why !== null && again.opened && again.failure === null) meter.add(null, input, estimateTokens(said.text) + estimateTokens(said.reasoning));
-    log.info({ metric: "proposal_own_words", runId: run.id, answered: again.finished !== null }, "agent run: its proposal came with no words of its own; asked once more");
+    log.info({ metric: bare === null ? "proposal_unreadable" : "proposal_own_words", runId: run.id, answered: again.finished !== null }, bare === null ? "agent run: its proposal could not be read; asked for once more" : "agent run: its proposal came with no words of its own; asked once more");
     if (again.finished === null || again.finished.truncated) return true;
     const words = cleanModelText(said.text);
     const whole = parseProposalBlock(words);
+    if (bare === null) {
+      const before = text.slice(0, unreadable).trim();
+      if (!hasVisibleText(before)) out.text = words;
+      else if (whole !== null) out.text = `${before}\n\n${renderProposalBlock(whole.proposal)}`;
+      return true;
+    }
     if (whole !== null && hasVisibleText(whole.visible)) {
       out.text = words;
       return true;

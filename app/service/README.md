@@ -2311,8 +2311,8 @@ settle as any reply. What a greeting said is shown to later calls of the first t
 **The block.** An Agent's reply proposes when its text (as stored: message-text rules, trimmed) holds exactly
 
 ```
-<af-intro>一句话简介</af-intro>        (optional, at most 40 characters, one line)
-<af-field>擅长领域</af-field>          (optional, at most 20 characters, one line)
+<af-intro>一句话简介</af-intro>        (optional, one line; a longer one ends at its last pause within 40 characters)
+<af-field>擅长领域</af-field>          (optional, the same within 20 characters)
 <af-call>怎么称呼你</af-call>           (optional, 1–20 characters, one line; left out when it breaks that, or you have a 称呼)
 <af-about>                             (optional: 关于你, one item a line, list marks taken off, 1–100 characters each,
 一条                                     the first 5 kept, an item that breaks that left out; dropped with memory off)
@@ -2322,17 +2322,19 @@ settle as any reply. What a greeting said is shown to later calls of the first t
 
 — intro, field, 称呼 and 关于你 in any order, all before the persona, nothing but white space between the parts, each part once,
 and no other `<af-` or `</af-` anywhere in the text (so nothing nested, repeated or unknown); the values are trimmed and
-checked by the rules of an edit (`PATCH /api/agents/:id`). Then, in the transaction that stores the reply (under the
-Agent's lock, `postAsAgent`), the block is taken out of the message — its text is what is left, trimmed, or, with
+checked by the rules of an edit (`PATCH /api/agents/:id`), an intro or a field put on one line and shortened to fit first (at its
+last pause, or at the limit when its second half has none): a slip there never costs you the card. Then, in the transaction that
+stores the reply (under the Agent's lock, `postAsAgent`), the block is taken out of the message — its text is what is left, trimmed, or, with
 nothing visible left, no text at all (`""`: no fixed sentence is put in the Agent's mouth; the client shows the proposal's
 card alone, and the chat list says `[设定提议]`) — and the proposal is stored against the persona
 version of that moment; the Agent's earlier `open` proposals become `superseded`. Anything else (two blocks, a nested
-or unclosed one, an unknown `<af-…>` tag, a value over its limit) is no proposal: a complete reply is stored as written.
-A reply that was stopped or cut (`stopped`, or `truncated`: at the model's output limit, the time limit or 8 000
-characters) and holds no proposal ended inside a block it never finished: everything from its first `<af-` on is
-dropped, so you never see a tag (with nothing left, it counts as a reply that said nothing: a stop posts nothing, a cut
-reply fails `provider_unavailable`). A stopped reply with a whole block before the stop proposes as usual. Only the
-Agent's reply text is read for a block, at the moment it is stored: never your messages, quotes, files or the model's
+or unclosed one, an unknown `<af-…>` tag, a persona over its limit) is no proposal, and everything from its first tag on is
+dropped, whatever is wrong with it: you never see a tag. A complete reply is then asked once more, in the same reply, for the card
+(`withOwnWords`, held and charged as above; `CARD_AGAIN_TURN`): the words you already saw come stand, with the new card under them;
+with none, the second answer is the reply. One that cannot be read either leaves the words alone. A reply that was stopped or cut
+(`stopped`, or `truncated`: at the model's output limit, the time limit or 8 000 characters) is not asked again. With nothing left,
+a reply counts as one that said nothing: a stop posts nothing, any other fails `provider_unavailable`. A stopped reply with a whole
+block before the stop proposes as usual. Only the Agent's reply text is read for a block, at the moment it is stored: never your messages, quotes, files or the model's
 reasoning. While the reply streams, its text is pushed only up to the first `<af-`: tags never reach a `delta`; the
 rest arrives with the message.
 

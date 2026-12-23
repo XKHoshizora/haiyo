@@ -35,7 +35,7 @@ import { placeOf } from "../social/place.ts";
 import { DEFAULT_CONTACT_POLICY, lookReadersSql, reach, socialOnSql } from "../social/reach.ts";
 import { cleanModelText, hasVisibleText } from "../schemas.ts";
 import { addressRanges, codeRanges, mentionsAtSend } from "./mentions.ts";
-import { mayPropose, parseProposalBlock, storeProposal } from "./persona.ts";
+import { BLOCK_TAG, mayPropose, parseProposalBlock, storeProposal } from "./persona.ts";
 import { maxCallsOf, storedToolCalls } from "./replay.ts";
 import { CardRefused, RunNotRunning, type ToolTrace } from "./runtime/port.ts";
 import { withoutMarkPlaced } from "./runtime/prompt.ts";
@@ -452,9 +452,9 @@ async function lookStillReadable(t: Tx, runId: string, config: Pick<Config, "soc
  * taken out — when nothing visible is left the message keeps no text at all (principle P2: no fixed sentence is put in
  * the Agent's mouth; its owner is shown the proposal's card alone) — and stored in this same
  * transaction (`storeProposal`, against the persona version read under this lock), the message's body naming it
- * (`proposalId`). The text is then cut at 8 000 characters, which marks it `truncated`. Without a proposal, a reply that
- * was stopped or cut (`truncated`) loses everything from its first `<af-` on (`withoutUnfinishedBlockPlaced`: it ended inside
- * a block it never finished); a complete reply with a malformed block keeps it as written. `reasoning` follows the rules
+ * (`proposalId`). The text is then cut at 8 000 characters, which marks it `truncated`. Without a proposal, a reply
+ * loses everything from its first tag of a block on (`withoutUnfinishedBlockPlaced`): it was stopped or cut inside one, or
+ * wrote one that cannot be read — no raw tag ever stands in a chat, as none was streamed. `reasoning` follows the rules
  * of message text, is cut at 32 000 characters (no mark) and is stored only when there is some. What its tools looked up
  * (messages/lookups.ts) is kept as checked there — the counts and the messages found wherever it posts, the search words
  * only in its own conversation —, each only when there is some.
@@ -659,7 +659,7 @@ export async function postAsAgent(
   const proposalId = proposal ? randomUUID() : null;
   /**
    * What is kept of the text `p`, step by step: in a group and in an acknowledgement no block; its proposal's block taken
-   * out; cut at `MESSAGE_TEXT_MAX` (which makes it `truncated`); a stopped or cut reply without its unfinished block; then,
+   * out; cut at `MESSAGE_TEXT_MAX` (which makes it `truncated`); a block that is no proposal, unfinished or unreadable; then,
    * in a group, the run's mark last, from no more than is kept — from the end of what was cut for length also what the
    * cut left of the mark or of a label — and, with `tokens` (a reply offered tools), every token shape in the same one
    * pass, so that neither taking out puts the other together (N-2, N-4); then a block that it put together.
@@ -670,7 +670,7 @@ export async function postAsAgent(
     const limited = limitMessage(out, reply.truncated);
     out = limited.placed;
     const cut = limited.truncated;
-    if (!proposal && (reply.stopped || cut)) out = withoutUnfinishedBlockPlaced(out);
+    if (!proposal) out = withoutUnfinishedBlockPlaced(out);
     if (mark !== null) out = withoutUnfinishedBlockPlaced(trimPlaced(withoutMarkFrom(out, mark, cut, tokens, refs?.webOffered === true)));
     return { placed: out, truncated: cut };
   };
@@ -1270,9 +1270,9 @@ async function friendRefusal(
   return null;
 }
 
-/** Cut the text and its citations at the first `<af-` and trim the end. */
+/** Cut the text and its citations at the first tag of a block (an opening one, or an end left without it) and trim the end. */
 function withoutUnfinishedBlockPlaced(p: Placed): Placed {
-  const at = p.text.indexOf("<af-");
+  const at = p.text.search(BLOCK_TAG);
   return at < 0 ? p : trimPlaced(cutPlaced(p, at));
 }
 

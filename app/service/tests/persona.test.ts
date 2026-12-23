@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DRAFT_INSTRUCTION, draftData, draftText, parseProposalBlock, renderProposalBlock } from "../src/agents/persona.ts";
 import { recoverRuns } from "../src/agents/port-impl.ts";
-import { systemPrompt } from "../src/agents/runtime/prompt.ts";
+import { CARD_AGAIN_TURN, systemPrompt } from "../src/agents/runtime/prompt.ts";
 import { ReplyStream } from "../src/agents/runtime/stream.ts";
 import { toStored, type MessageRow } from "../src/messages/model.ts";
 import { toWireFor } from "../src/messages/read.ts";
@@ -173,45 +173,75 @@ describe("a proposal in a reply", () => {
     expect((await agentRow(agent.id)).persona).toBe("第二版设定。");
   });
 
-  it("a block whose persona is 20 001 characters, or whose intro is too long, creates nothing; a complete reply keeps it as written", async () => {
+  it("an intro and a field over their limits are cut where they pause, and the owner gets the card: a slip in a side line does not cost it", async () => {
     const { owner, agent, conv } = await owned("long");
-    // Cut at 8 000 characters inside the block it does not make: the reply ends before the tag.
-    await answered(owner, conv, `好的：${block("长".repeat(20_001))}`);
+    const intro = "陪主人把一天的安排理清楚，提醒该做的事，记下临时想到的点子，晚上再一起看看今天过得怎么样。";
+    const field = "日程安排、会议纪要、出差行程、读书笔记、健身打卡";
+    await answered(owner, conv, `${SAID}<af-intro>${intro}</af-intro><af-field>${field}</af-field>${block(NEW_PERSONA)}`);
     const reply = await lastFromAgent(owner, conv, agent.id);
-    expect(reply).not.toHaveProperty("proposal");
-    expect(reply).toMatchObject({ text: "好的：", truncated: true });
-
-    const intro = `<af-intro>${"介".repeat(41)}</af-intro>${block(NEW_PERSONA)}`;
-    await answered(owner, conv, intro);
-    expect(await lastFromAgent(owner, conv, agent.id)).toMatchObject({ text: intro });
-    expect((await lastFromAgent(owner, conv, agent.id)).proposal).toBeUndefined();
-    expect(await proposals(agent.id)).toEqual([]);
+    expect(reply.text).toBe(SAID);
+    expect(reply.proposal).toMatchObject({
+      status: "open",
+      persona: NEW_PERSONA,
+      intro: "陪主人把一天的安排理清楚，提醒该做的事，记下临时想到的点子",
+      field: "日程安排、会议纪要、出差行程、读书笔记",
+    });
+    // It is a card like any other: what it shows is what is confirmed.
+    expect((await confirm(owner, agent.id, reply.proposal.id)).status).toBe(200);
+    expect(await agentRow(agent.id)).toMatchObject({ persona: NEW_PERSONA, field: "日程安排、会议纪要、出差行程、读书笔记" });
   });
 
-  it("two blocks, a nested block, or an unknown tag next to a block create nothing; the text is posted as written", async () => {
+  it("a card that cannot be read never shows its tags: what was said before it stays, and the Agent is asked once more in the same reply for the card", async () => {
     const { owner, agent, conv } = await owned("malformed");
-    for (const text of [
+    for (const [i, bad] of [
       `${block("一")}\n${block("二")}`,
       `<af-persona>外层<af-persona>内层</af-persona></af-persona>`,
       `<af-persona>外层<af-intro>简介</af-intro></af-persona>`,
       `<af-model>thinker</af-model>${block(NEW_PERSONA)}`,
-    ]) {
-      await answered(owner, conv, text);
+      block("长".repeat(20_001)),
+    ].entries()) {
+      const before = callsHere().length;
+      const persona = `第${i}版：${NEW_PERSONA}`;
+      await answered(owner, conv, `整理好了，你看看。${bad}`, undefined, () => gateway.reply(`重新写了一遍。${block(persona)}`));
+      const [made, asked] = callsHere().slice(before);
+      expect(callsHere()).toHaveLength(before + 2);
+      expect(asked!.tools ?? []).toEqual([]);
+      expect(asked!.messages.slice(0, -2)).toEqual(made!.messages);
+      expect(asked!.messages.at(-1)).toEqual({ role: "user", parts: [{ type: "text", text: CARD_AGAIN_TURN }] });
       const reply = await lastFromAgent(owner, conv, agent.id);
-      expect([text, reply.text, reply.proposal]).toEqual([text, text, undefined]);
+      // The words its owner has already seen come stand; only the card is taken from the second answer.
+      expect([i, reply.text]).toEqual([i, "整理好了，你看看。"]);
+      expect(reply.proposal).toMatchObject({ status: "open", persona });
     }
+    // With nothing said before it, the second answer's own words come with its card.
+    await answered(owner, conv, `${block("一")}${block("二")}`, undefined, () => gateway.reply(said("重写的设定。")));
+    expect(await lastFromAgent(owner, conv, agent.id)).toMatchObject({ text: SAID, proposal: { status: "open", persona: "重写的设定。" } });
+  });
+
+  it("asked once more and still no card: the words before it stand alone; with none, the reply ends as one that said nothing — no tag in the chat either way", async () => {
+    const { owner, agent, conv } = await owned("unreadable");
+    const twice = `${block("一")}${block("二")}`;
+    await answered(owner, conv, `整理好了，你看看。${twice}`, undefined, () => gateway.reply(`再来一次。${twice}`));
+    const reply = await lastFromAgent(owner, conv, agent.id);
+    expect([reply.text, reply.proposal]).toEqual(["整理好了，你看看。", undefined]);
+
+    const count = (await fromAgent(owner, conv, agent.id)).length;
+    await answered(owner, conv, twice, undefined, () => gateway.reply(twice));
+    expect(await fromAgent(owner, conv, agent.id)).toHaveLength(count);
+    expect((await api(app, owner, "GET", `/api/conversations/${conv}/run`)).json.run).toMatchObject({ status: "failed", error: "provider_unavailable" });
     expect(await proposals(agent.id)).toEqual([]);
   });
 
-  it("text with '<' and look-alikes of the tags is delivered whole, in order, as deltas and as the message", async () => {
+  it("text with '<' and look-alikes of the tags is delivered in order, and the message is what was streamed: both end at the first `<af-`", async () => {
     const { owner, agent, conv } = await owned("alike");
     const s = await connect(app, owner);
     const text = "a < b，<afternoon> 见，<a href>，<af 与 <af- 之后：<af-unknown>结尾 <";
-    await answered(owner, conv, text, { chunkSize: 1, delayMsPerChunk: 1 });
+    await answered(owner, conv, text, { chunkSize: 1, delayMsPerChunk: 1 }, () => gateway.empty());
     await s.next(isRun(conv, "done"));
-    expect(deltas(s, conv).map((d) => d.text ?? "").join("")).toBe(text.slice(0, text.indexOf("<af-")));
+    const shown = text.slice(0, text.indexOf("<af-"));
+    expect(deltas(s, conv).map((d) => d.text ?? "").join("")).toBe(shown);
     const reply = await lastFromAgent(owner, conv, agent.id);
-    expect(reply.text).toBe(text);
+    expect(reply.text).toBe(shown.trim());
     expect(reply).not.toHaveProperty("proposal");
 
     // Without any `<af-`, everything reaches the deltas, the last `<` too.
@@ -282,7 +312,7 @@ describe("a proposal in a reply", () => {
   it("a reply cut inside a block, at 8 000 characters or at the model's limit, ends before the tag, marked truncated", async () => {
     const { owner, agent, conv } = await owned("cutoff");
     const before = "字".repeat(7990);
-    await answered(owner, conv, `${before}<af-persona>${"设".repeat(30_000)}</af-persona>`);
+    await answered(owner, conv, `${before}<af-persona>${"设".repeat(30_000)}</af-persona>`, undefined, () => gateway.empty());
     expect(await lastFromAgent(owner, conv, agent.id)).toEqual(expect.objectContaining({ text: before, truncated: true }));
     expect((await lastFromAgent(owner, conv, agent.id)).proposal).toBeUndefined();
 
@@ -291,7 +321,7 @@ describe("a proposal in a reply", () => {
 
     // Nothing before the block: nothing to show, as an answer that said nothing.
     const count = (await fromAgent(owner, conv, agent.id)).length;
-    await answered(owner, conv, block("长".repeat(20_001)));
+    await answered(owner, conv, "<af-intro>读书</af-intro><af-persona>你是一个", { truncated: true });
     expect(await fromAgent(owner, conv, agent.id)).toHaveLength(count);
     expect((await api(app, owner, "GET", `/api/conversations/${conv}/run`)).json.run).toMatchObject({
       status: "failed",
@@ -373,8 +403,6 @@ describe("parsing the block", () => {
       "<af-intro>I</af-intro><af-intro>J</af-intro><af-persona>P</af-persona>",
       "<af-intro>I<af-persona>P</af-persona></af-intro>",
       "<af-intro>I</af-field><af-field>F</af-intro><af-persona>P</af-persona>",
-      "<af-intro>第一行\n第二行</af-intro><af-persona>P</af-persona>",
-      `<af-field>${"领".repeat(21)}</af-field><af-persona>P</af-persona>`,
       "<af-persona>P</af-persona><af-unknown>",
       "<af-persona x>P</af-persona>",
       "<af-persona>P</af-persona></af-model>",
@@ -383,6 +411,21 @@ describe("parsing the block", () => {
       expect([text.slice(0, 60), parseProposalBlock(text)]).toEqual([text.slice(0, 60), null]);
     }
     expect(parseProposalBlock(`<af-persona>${"p".repeat(20_000)}</af-persona>`)?.proposal.persona).toHaveLength(20_000);
+  });
+
+  it("an intro and a field are put on one line and end within their limits: at the last pause, or, with none in the second half, at the limit", () => {
+    const read = (intro: string, field: string) => parseProposalBlock(`<af-intro>${intro}</af-intro><af-field>${field}</af-field><af-persona>P</af-persona>`)?.proposal;
+    expect(read("第一行\n第二行", "读书\r\n写作")).toMatchObject({ intro: "第一行 第二行", field: "读书 写作" });
+    expect(read("A calm companion who plans your day, keeps your notes and cheers you up", "travel, food, photography")).toMatchObject({
+      intro: "A calm companion who plans your day",
+      field: "travel, food",
+    });
+    // A whole sentence keeps its mark.
+    expect(read(`${"一".repeat(29)}。${"二".repeat(20)}`, "领".repeat(21))).toMatchObject({ intro: `${"一".repeat(29)}。`, field: "领".repeat(20) });
+    // A pause too early to leave much is none.
+    expect(read(`你好，${"长".repeat(60)}`, "书，".repeat(20))).toMatchObject({ intro: `你好，${"长".repeat(37)}`, field: `${"书，".repeat(9)}书` });
+    // Exactly at the limit: as written.
+    expect(read("介".repeat(40), "领".repeat(20))).toMatchObject({ intro: "介".repeat(40), field: "领".repeat(20) });
   });
 
   it("a proposal re-rendered as its block reads back as the same proposal", () => {
