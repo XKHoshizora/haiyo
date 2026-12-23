@@ -248,7 +248,7 @@ words is exactly what it was)),
 question and records that it was asked, leaving the reply as written. `off` asks nothing. `unkeptPromiseAt` is the
 probability at which the Agent gets a follow-up turn (0 to 1, default 0.7, `null` closes the question). Of a reply that was
 offered `timer` and called nothing, the same request also asks whether it says that a reminder stands, and whether that is one of
-those that do (`agents/timers/words.ts` `claimQuestions`; logged as `timer_claim`): one that is in no list is owed as an action
+those that will come (`agents/timers/words.ts` `claimQuestions`; logged as `timer_claim`; not asked where one of them could not be named there): one that is in no list is owed as an action
 announced is, and gets the same turn. `promptCache` is
 `on` by default; `off` sends every request byte for byte as it was before there was such a thing. `on` arranges the system text
 of replies so that vendors can reuse the start of it, and tells Anthropic where to (Calling a model, Prompt caching).
@@ -3050,7 +3050,7 @@ reminder of them was asked for) and reminders with one already running (`calibra
 used once, 19 of 19 asked for saved and 0 of 9 others. `--hours` measures timers at an hour the owner never named, beside ones at another
 hour or day than the one they did (`calibration/timer-hours.jsonl`; wording `3817c50f5fc2`): both halves 15 of 15 and 0 of 15, and nothing
 above changed under that wording. `--claims` measures replies that called nothing (`calibration/timer-claims.jsonl`): of those that say a
-reminder stands which does not, both halves 11 of 11 found, and 0 of 21 others.
+reminder stands which does not, both halves 15 of 15 found, and 0 of 25 others (asked beside the service's other questions).
 
 A time given to a reminder just set (「晚上八点吧」 after "set for nine") often comes as a second `set`, with a reply that says it was
 changed. So where timers an earlier reply set from the same exchange still run at another time (`store.ts` `runningOfTalk`, the three

@@ -20,7 +20,7 @@ import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { askFriendJudge, type FriendJudgeDeps } from "../src/agents/friends/judge.ts";
-import { stateOf as replyState } from "../src/agents/promise.ts";
+import { back, hollow, pick, stateOf as replyState, unkept } from "../src/agents/promise.ts";
 import { calendarDate, clockTime, instantOf, ruleOf, type Rule } from "../src/agents/timers/when.ts";
 import type { Exchange } from "../src/agents/exchange.ts";
 import { CLAIM, CLAIM_AT, CLAIM_KNOWN, claimQuestions, KNOWN_AT, LINE_YES, lineKey, lineQuestions, MOVE_YES, moveKey, moveQuestions, TIMER_QUESTION, TIMER_YES, timerAsked } from "../src/agents/timers/words.ts";
@@ -149,14 +149,18 @@ export interface Claim {
   owner: string;
   reply: string;
   standing?: Array<{ what: string; rule: Record<string, unknown> }>;
+  /** The owner's clock as it is said (`CLAIM_NOW` where nothing depends on it). */
+  now?: string;
   claims: boolean;
   owed: boolean;
 }
 
-/** What the service would ask about `c`, and of what (the abilities a reply in the owner's own chat has). */
+const CLAIM_NOW = "2026-12-24T10:00";
+
+/** What the service would ask about `c`, beside its other questions, and of what (the abilities a reply in the owner's own chat has). */
 export const claimOf = (c: Claim) => ({
   state: replyState({ tools: ["generate_image", "search_web", "search_messages", "send_file", "ask_agent", "timer"], owner: c.owner, reply: c.reply, used: [] }),
-  questions: claimQuestions((c.standing ?? []).map((s) => ({ what: s.what, rule: ruleFrom(s.rule) })), ZONE),
+  questions: [unkept, ...claimQuestions((c.standing ?? []).map((s) => ({ what: s.what, rule: ruleFrom(s.rule) })), ZONE, instant(c.now ?? CLAIM_NOW)), hollow, pick, back],
 });
 
 async function claimRun(deps: FriendJudgeDeps, samples: readonly Claim[], write: (line: string) => void): Promise<number> {
@@ -174,16 +178,17 @@ async function claimRun(deps: FriendJudgeDeps, samples: readonly Claim[], write:
     const g = got.get(c.id)!;
     return g.p !== null && g.p >= at && ((c.standing ?? []).length === 0 || (g.known !== null && g.known < KNOWN_AT));
   };
+  const unanswered = samples.filter((c) => { const g = got.get(c.id)!; return g.p === null || (c.standing !== undefined && g.known === null); }).map((c) => c.id);
   const kinds = [...new Set(samples.map((c) => c.kind))];
   write(JSON.stringify({
-    event: "timer_claims", samples: samples.length, owed: samples.filter((c) => c.owed).length, unanswered: samples.filter((c) => got.get(c.id)!.p === null).map((c) => c.id),
+    event: "timer_claims", samples: samples.length, owed: samples.filter((c) => c.owed).length, unanswered,
     at: STEPS.map((step) => ({ step, found: samples.filter((c) => c.owed && owed(c, step)).length, wrongly: samples.filter((c) => !c.owed && owed(c, step)).length })),
     service_threshold: CLAIM_AT,
     missed: samples.filter((c) => c.owed && !owed(c, CLAIM_AT)).map((c) => c.id),
     wrongly: samples.filter((c) => !c.owed && owed(c, CLAIM_AT)).map((c) => c.id),
     by_kind: Object.fromEntries(kinds.map((k) => { const of = samples.filter((c) => c.kind === k); return [k, `${of.filter((c) => owed(c, CLAIM_AT)).length}/${of.length} ${of[0]!.owed ? "owed" : "not"}`]; })),
   }));
-  return samples.some((c) => got.get(c.id)!.p === null) ? 1 : 0;
+  return unanswered.length ? 1 : 0;
 }
 
 export async function main(args: string[], env: NodeJS.ProcessEnv, write: (line: string) => void = console.log, stub?: Judge): Promise<number> {

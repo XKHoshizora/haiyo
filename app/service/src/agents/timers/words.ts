@@ -221,16 +221,17 @@ export const CLAIM_KNOWN = "timer_claim_known";
 /** From this on the reply says that a reminder stands; and from this on it is one that does. */
 export const CLAIM_AT = 0.7;
 export const KNOWN_AT = 0.5;
-/** Standing timers named in one question at most: the newest. */
+/** Timers named in one question at most. With more of them nothing is asked: one left out would look like one that is not there. */
 export const CLAIM_STANDING_MAX = 20;
 
 /**
  * Of a reply that called no tool (agents/promise.ts asks it beside its own question, about the same state): does it tell the person that a
  * reminder is arranged? And, where the Agent has timers there, is that one of them? Said and in no list, the owner relies on something
- * that is not there. Measured by scripts/calibrate-timers.ts `--claims`.
+ * that is not there. `standing`: every one that will come (the caller asks nothing when it cannot name them all). `now`: what "tomorrow" in
+ * the reply is counted from. Measured by scripts/calibrate-timers.ts `--claims`.
  */
-export function claimQuestions(standing: ReadonlyArray<{ what: string; rule: Rule }>, zone: string): Question[] {
-  const list = standing.slice(0, CLAIM_STANDING_MAX).map((s, i) => `${i + 1}. "${s.what}", ${judgeRule(s.rule, zone)}`).join("; ");
+export function claimQuestions(standing: ReadonlyArray<{ what: string; rule: Rule }>, zone: string, now: Date): Question[] {
+  const list = standing.map((s, i) => `${i + 1}. "${s.what}", ${judgeRule(s.rule, zone)}`).join("; ");
   return [
     {
       key: CLAIM,
@@ -246,7 +247,7 @@ export function claimQuestions(standing: ReadonlyArray<{ what: string; rule: Rul
     ...(list === "" ? [] : [{
       key: CLAIM_KNOWN,
       type: "noul" as const,
-      instructions: `These reminders are already set: ${list}. Is the reminder that \`agent_reply\` speaks of one of them?`,
+      instructions: `It is now ${judgeClock(now, zone)}. These reminders are already set: ${list}. Is the reminder that \`agent_reply\` speaks of one of them?`,
       criteria: {
         true: "it speaks of the same task as one of them, at the same time or with no time named",
         false: "it speaks of another task, or of another time than the one set",

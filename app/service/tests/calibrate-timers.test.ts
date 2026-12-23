@@ -106,6 +106,6 @@ it("asks about hours nobody named, and about replies that say a reminder stands,
     });
     const said: string[] = [];
     expect(await main(["--claims", "--half", half], {}, (l) => said.push(l), other)).toBe(0);
-    expect(JSON.parse(said[0]!)).toMatchObject({ samples: 32, owed: 11, unanswered: [], missed: [], wrongly: [] });
+    expect(JSON.parse(said[0]!)).toMatchObject({ samples: 40, owed: 15, unanswered: [], missed: [], wrongly: [] });
   }
 });

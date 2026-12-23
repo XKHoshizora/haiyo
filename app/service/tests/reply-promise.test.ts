@@ -601,23 +601,58 @@ describe("a reply that says it will act and ends without doing so", () => {
   describe("a reply that says a reminder stands", () => {
     const said = "12 月 30 日中午 12 点提醒你把押金条交给房东。";
     const asks = () => promise().at(-1)!.questions;
-    const stand = (id: string, what: string) => db.query(
-      `insert into agent_timers (agent_id, owner_id, conversation_id, n, rule, what, said, next_at)
-       select agent_id, owner_id, conversation_id, 1, '{"repeat":"daily","time":"21:00"}', $2, '话', now() + interval '1 day' from agent_runs where conversation_id = $1 limit 1`,
-      [id, what],
+    const stand = (id: string, what: string, over: { seqs?: number[]; state?: string; from?: number; to?: number } = {}) => db.query(
+      `insert into agent_timers (agent_id, owner_id, conversation_id, n, rule, what, said, said_seqs, state, next_at)
+       select r.agent_id, r.owner_id, r.conversation_id, n, '{"repeat":"daily","time":"21:00"}', $2, '话', $3, $4, case when $4 = 'on' then now() + interval '1 day' end
+         from (select * from agent_runs where conversation_id = $1 limit 1) r, generate_series($5::int, $6::int) n`,
+      [id, what, over.seqs ?? [], over.state ?? "on", over.from ?? 1, over.to ?? over.from ?? 1],
     );
 
     it("which was never set gets the turn that sets it", async () => {
       const { id, run } = await own("claim");
-      judge.answer((_, questions) => Object.fromEntries(questions.map((q) => [q.key, q.key === CLAIM ? 0.9 : 0.1])));
-      gateway.reply(said).callTools([{ name: "timer", input: { do: "list" } }]).reply(last);
+      // (The decision model says that the owner asked for the reminder: what is seen here is that the Agent gets the turn to set it.)
+      judge.answer((_, questions) => Object.fromEntries(questions.map((q) => [q.key, q.key === "unkept_b" ? 0.1 : 0.9])));
+      gateway.reply(said).callTools([{ name: "timer", input: { do: "set", repeat: "once", in_minutes: 90, what: "押金条" } }]).reply(last);
       await work();
       expect(asks().map((q) => q.key)).toEqual(["unkept_b", CLAIM]);
       expect(await marked(run)).toBe(1);
       await work();
       expect(JSON.stringify(gateway.calls[1]!.messages.at(-1))).toContain("已经安排好了");
       expect(await posted(id, said, last)).toMatchObject({ messages: 2, first: 1, last: 1 });
+      expect((await db.query("select what, state from agent_timers where conversation_id = $1", [id])).rows).toEqual([{ what: "押金条", state: "on" }]);
       await record(run, true, true, true);
+    });
+
+    it("is held against those that come: not a paused one, and nothing is asked where one of them cannot be named", async () => {
+      judge.answer(() => ({ unkept_b: 0.1 }));
+      const { owner, id } = await own("paused");
+      const again = async () => { await say(owner, id, asked); gateway.reply(said); await work(); return asks().map((q) => q.key); };
+      await stand(id, "提醒背单词", { state: "paused" });
+      expect(await again()).toEqual(["unkept_b", CLAIM]);
+      await stand(id, "提醒背单词", { from: 2, to: 21 });
+      expect(await again()).toEqual(["unkept_b", CLAIM, CLAIM_KNOWN]);
+      await stand(id, "提醒背单词", { from: 22 });
+      expect(await again()).toEqual(["unkept_b"]);
+      // In a group: one whose lines the reply's strictest reader never saw.
+      const agent = (await db.query<{ agent_id: string }>("select agent_id from agent_runs where conversation_id = $1 limit 1", [id])).rows[0]!.agent_id;
+      const room = await group(app, owner, "群聊", [await signUp(app, "pr_e"), await signUp(app, "pr_f")]);
+      expect((await api(app, owner, "POST", `/api/conversations/${room}/members`, { principalId: agent })).status).toBe(201);
+      const handle = (await db.query<{ handle: string }>("select handle from principals where id = $1", [agent])).rows[0]!.handle;
+      const there = async () => { await say(owner, room, `@${handle} ${asked}`); gateway.reply(said); await work(); return asks().map((q) => q.key); };
+      expect(await there()).toEqual(["unkept_b", CLAIM]);
+      await stand(room, "提醒背单词", { seqs: [1_000], from: 31 });
+      expect(await there()).toEqual(["unkept_b", CLAIM, CLAIM_KNOWN]);
+      await stand(room, "只有主人知道的事", { from: 32 });
+      expect(await there()).toEqual(["unkept_b"]);
+      expect(judge.calls.some((c) => JSON.stringify(c.questions).includes("只有主人知道的事"))).toBe(false);
+    });
+
+    it("asks its other question all the same when the reminders cannot be read", async () => {
+      const { unkeptPromise } = await import("../src/agents/promise.ts");
+      const got = await unkeptPromise({ db, judge, config: hermetic(ENV).config as never, log: app.log }, { tools: ["timer"], owner: "o", reply: said, used: [], card: false },
+        new AbortController().signal, () => false, () => {}, async () => { throw new Error("no answer"); });
+      expect(got).toEqual({ action: true, repair: false });
+      expect(asks().map((q) => q.key)).toEqual(["unkept_b"]);
     });
 
     it("and is one of those that do is left alone, as is one nobody could tell from them", async () => {

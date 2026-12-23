@@ -93,7 +93,11 @@ export async function unkeptPromise(
     { question: pick, mode: deps.config.chatChoicesPick, threshold: deps.config.chatChoicesPickAt },
   ].filter(check => state.card && check.mode !== "off");
   const kept = mode !== "off" && at !== null;
-  const claimed = kept && state.tools.includes(TIMER) && !stop.aborted ? await claims() : [];
+  // (Not known which stand: the other questions are asked all the same.)
+  const claimed = kept && state.tools.includes(TIMER) && !stop.aborted ? await claims().catch((e: unknown) => {
+    deps.log.info({ metric: "timer_claim_unread", error: e instanceof Error ? e.name : "unknown" });
+    return [];
+  }) : [];
   const questions: Question[] = [
     ...(kept ? [unkept] : []),
     ...claimed,
