@@ -188,9 +188,10 @@ describe("an acknowledgement, then the answer", () => {
     gateway.callTools([{ name: "search", input: { query: "川菜馆" } }], { text: "我查查。" }).reply("叫蜀香。");
     expect(await toolWorker().worker.runOnce()).toBe(true);
     const mine = (await messages(g)).filter((m) => m.sender === agent.id).map((m) => m.body);
+    // (Another member's line was before it: both say so for their links, agents/given.ts.)
     expect(mine).toEqual([
-      { text: "我查查。", ack: true },
-      { text: "叫蜀香。", lookups: { search: 1 }, replyToSeq: call },
+      { text: "我查查。", ack: true, plainLinks: true },
+      { text: "叫蜀香。", lookups: { search: 1 }, replyToSeq: call, plainLinks: true },
     ]);
   });
 
@@ -282,16 +283,16 @@ describe("an acknowledgement, then the answer", () => {
     expect(await toolWorker().worker.runOnce()).toBe(true);
     const mine = (await messages(g)).filter((m) => m.sender === agent.id).map((m) => m.body);
     expect(mine).toEqual([
-      { text: "我查查。", ack: true },
-      { text: "我再查查。\n\n叫蜀香。", lookups: { search: 1 }, replyToSeq: call },
+      { text: "我查查。", ack: true, plainLinks: true },
+      { text: "我再查查。\n\n叫蜀香。", lookups: { search: 1 }, replyToSeq: call, plainLinks: true },
     ]);
     // A reply to a new question acknowledges again (the earlier acknowledgement stood for the old one).
     await say(mia, g, "@owen_bot 那几点关门？");
     gateway.callTools([{ name: "search", input: { query: "关门" } }], { text: "我看看。" }).reply("十点。");
     expect(await toolWorker().worker.runOnce()).toBe(true);
     expect((await messages(g)).filter((m) => m.sender === agent.id).slice(2).map((m) => m.body)).toEqual([
-      { text: "我看看。", ack: true },
-      { text: "十点。", lookups: { search: 1 } },
+      { text: "我看看。", ack: true, plainLinks: true },
+      { text: "十点。", lookups: { search: 1 }, plainLinks: true },
     ]);
   });
 

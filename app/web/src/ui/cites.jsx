@@ -11,8 +11,9 @@ import React, { createContext } from "react";
 
 /**
  * The citations of the message being shown, `{ cites: [{at, kind, conversationId, seq} | {at, kind: "w", n, url, host,
- * title}], onJump, plainLinks? }`, or null. `plainLinks` (a reply whose run searched the web): its Markdown links show as
- * plain text (Markdown.jsx), so that only its sources and their chips open anything.
+ * title}], onJump, plainLinks?, givenLinks?, writing? }`, or null. `plainLinks` (a reply whose run had read something its owner did
+ * not write): its Markdown links show as text (Markdown.jsx `Link`), so that only its sources, their chips and the addresses its
+ * run was given (`givenLinks`) open anything. `writing`: the reply is still being written, and which are which is not known yet.
  */
 export const CitesContext = createContext(null);
 

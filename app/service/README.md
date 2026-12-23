@@ -7041,11 +7041,15 @@ whose run was handed web pages keeps every one of them beside its text, cited or
 characters, its host in ASCII) and its title as cleaned; no snippet is kept — and where its text cites them, `webCites:
 [{"at", "n"}]` (`at` as a cite's, ascending; only numbers the run handed out). Both go to every reader of the reply (they
 are public pages). `plainLinks: true` whenever the stored reply has any web source at all, decided from what is stored
-(even when none of them passes the read's checks). `lookups.web` counts the searches that brought results back. A client shows the sources as a list
+(even when none of them passes the read's checks), and whenever its run had read something its owner did not write (Agents and
+runs, What a run read that its owner did not write). `givenLinks: ["https://…"]` beside it: the addresses of its text that its run
+was given word for word, absent when there is none; the body keeps their places in the text only, never the addresses again.
+`lookups.web` counts the searches that brought results back. A client shows the sources as a list
 under the lookup line, each row the title and the address's real host (`new URL(url).hostname`, never a site name), and
 a chip at each of `webCites` (its number alone, `2`, in a box that tells it from a message's citation); in a reply with
-`plainLinks` it shows the text's own links and bare addresses as plain text, so that only the sources open anything (the web client also shows every reply being written so while the site
-offers web search). `via.webSearches` (owner only, only when above 0): how many searches its `points`
+`plainLinks` it shows the text's own links and bare addresses as text, each with its whole address, so that only the sources and
+the `givenLinks` open anything (a client that does not know `givenLinks` opens none of them; the web client also shows every reply
+being written without a link to open, since what its run read is said with the stored message). `via.webSearches` (owner only, only when above 0): how many searches its `points`
 include. None of these keys exists while the site offers no web search.
 
 **`via`** (the product owner's decision of 2026-11-18): which model and reasoning level an Agent's reply used, and what it
@@ -8601,6 +8605,21 @@ so the next run's context starts the same up to where something new comes — un
 older message left out, a new topic, in a group its latest messages moving on), or someone typed a number among the
 labels' (they then move past it).
 
+**What a run read that its owner did not write** (security; `agents/given.ts`, `messages/links.ts`; `tests/given.test.ts`,
+`tests/given-run.test.ts`). One condition, worked out once for a run and kept in its memory: it has read a file's content (whoever
+sent the file), a web page, a quote or a passage by somebody else, an errand's report or the other side's lines, or another
+member's lines. Its owner's own messages, the Agent's notes and its own earlier replies are not such text. What a tool brings back
+counts from then on. Two rules read it, and nothing else decides either:
+- **Links.** In such a run an address of the reply stays a link only when that exact address stood in what the run was given: that
+  file, that page's text, the chat. Any other is shown as text, whole, so that a person sees what it carries and can still copy it
+  (Wire shapes, `plainLinks` and `givenLinks`). Pictures by address are links in a client, so the same holds for them; an errand's
+  card and its texts carry no address. A reply with no such text in sight keeps its links.
+- **Web queries.** In such a run a query is also held against the small pieces of the notes shown (Web search, step 2). Without
+  such text the owner's own wish stands. A tool that opens a page would pass the same guard; the service has none.
+For an external Agent's run the condition is kept in the run's own ledger (`agents/external/tokens.ts`: `foreign`, and a short
+salted mark of each address, never an address), begun with the envelope, added to by `read_more` and `read_attachment`, and read
+when its answer is posted. What its program reads by itself on its owner's computer is not known to the service.
+
 **Web search** (`tools/web/`: `engine.ts`, `text.ts`, `hold.ts`, `tool.ts`; migrations `064_web_search.sql`,
 `065_web_search_rules.sql`; `tests/web-search*.test.ts`). A fourth tool, `search_web {query}`, run by the service in the loop above — the site switch
 `TOOLS.web.enabled` is **off by default**, and while it is off (or its key is missing) nothing anywhere differs from
@@ -8632,6 +8651,9 @@ one space). A call, in this order, each refusal an `{"error"}` in plain words (n
    group, holds the display name or handle
    (2 characters or more of that form: `李 雷`, `李，雷` and `guardb mia` are `李雷` and `guardb_mia`) of a current member or
    of the owner;
+   and, in a run that has read something its owner did not write (below), also when the query holds a small piece of a note
+   (`vault/verbatim.ts` `pieceBeyond`): 3 Chinese or Japanese characters in a row, a date, a number of 4 digits or more, two
+   capitalised Latin words together — unless that piece stands in the owner's own latest words or in the text itself;
 3. one of the service's `TOOLS.web.maxAtOnce` engine places, or refused at once;
 4. **the pre-hold** (`hold.ts`, port-impl.ts `holdSearch`; Metering, A web search's price): its price held in one
    transaction before anything leaves the service; it is charged and counted only when the engine answers;

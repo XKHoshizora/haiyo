@@ -995,7 +995,7 @@ export class DbAgentPort implements AgentPort {
       const choiceSource = target && offer?.tools.some(t => t.name === OFFER_CHOICES)
         ? { source: { askedId: target.senderId, sourceSeq: target.seq }, poll: offer.tools.some(t => t.name === START_POLL) } : {};
       const tools = heardTo === null || refs === null ? null : { refs, heardTo, timeZone: zone, ...shown, ...draw, ...choiceSource, ...tapped };
-      return { continuedSeq: continued?.seq, basis: basisOf(state, agent, levelOf(agent, state.lane, forOthers)), resolved, loaded, covers, key, ratio, offer, removed, reserved, withoutTools, tools, recent, speaking, told: told !== null, forOthers, social: socialNotes, mayAsk: ask, lookOffer: lookOffer?.points, portrait, ...groupLook };
+      return { continuedSeq: continued?.seq, basis: basisOf(state, agent, levelOf(agent, state.lane, forOthers)), resolved, loaded, covers, key, ratio, offer, removed, reserved, withoutTools, tools, recent, speaking, told: told !== null, passages: [...(told === null ? [] : [toldPassage(told)]), received, carried], forOthers, social: socialNotes, mayAsk: ask, lookOffer: lookOffer?.points, portrait, ...groupLook };
     }
   }
 
@@ -1298,6 +1298,7 @@ export class DbAgentPort implements AgentPort {
         place,
         mayAsk: first.mayAsk,
         ...(first.groupLook ? { groupLook: true as const } : {}),
+        ...(first.passages ? { passages: first.passages } : {}),
       };
     }
   }
@@ -1396,6 +1397,8 @@ export class DbAgentPort implements AgentPort {
         // R7 (D7): an extension reads revision R and its own instruction (`loadExtension` at its revision R + 1), nothing staged.
         const extended = p.extension ? await loadExtension(s, { ...range, revision: p.revision + 1 }) : null;
         const input = extended ?? (await loadStep(s, range));
+        // (What the other side wrote in the thread; this Agent's own turns and its owner's are not somebody else's.)
+        const passages = input.thread.filter((m) => m.from === "them" || m.from === "their_owner").map((m) => m.text);
         const systemWith = (tool: boolean | RemovedTools): SystemText =>
           extended !== null
             ? extensionSystemText({ name: x.name, persona: x.persona }, { displayName: x.owner }, { ...extended, ...person }, now, p.timeZone, tool)
@@ -1422,11 +1425,11 @@ export class DbAgentPort implements AgentPort {
           // (Finding 8: the numbers the request already holds are read before any `w` number is minted, as every other input's are.)
           const refs = new RunRefs({}, web);
           if (web) refs.plant(withTool.text);
-          if (fits(loaded)) return { ...plain, loaded, offer: p.offer, reserved, withoutTools: without, tools: { refs, heardTo: p.covers, timeZone: p.timeZone, ...searching } };
+          if (fits(loaded)) return { ...plain, passages, loaded, offer: p.offer, reserved, withoutTools: without, tools: { refs, heardTo: p.covers, timeZone: p.timeZone, ...searching } };
         }
         const removed = removedForRoom(p.offer);
         const loaded = loadedWith(removed ? systemWith(removed) : without, 0, mark);
-        if (fits(loaded)) return { ...plain, loaded, offer: null, removed, reserved: 0, withoutTools: null, tools: null };
+        if (fits(loaded)) return { ...plain, passages, loaded, offer: null, removed, reserved: 0, withoutTools: null, tools: null };
         // (R7 fix round 1, finding 6 — D7, O3: an extension is given the WHOLE thread or nothing: never a part of it, so it never answers
         // with an earlier condition silently missing. It ends `context_too_small` — `too_long`, which A reads, X's final still owed.)
         if (p.extension) return { end: TOO_SMALL };
