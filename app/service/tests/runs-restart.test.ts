@@ -352,7 +352,7 @@ describe("the service starting to close while a reply waits for its admission", 
     open();
     // Step 3 waits for the Agent's conversation row, which the holder has locked.
     const waitingForTheAgent = () =>
-      db.query("select 1 from pg_stat_activity where $1 = any(pg_blocking_pids(pid)) and query ilike '%from conversations where id%for update%'", [holderPid]);
+      db.query("select 1 from pg_stat_activity where $1 = any(pg_blocking_pids(pid)) and query ilike '%from conversations where id%for no key update%'", [holderPid]);
     await vi.waitFor(async () => expect((await waitingForTheAgent()).rowCount).toBe(1));
     closing.abort(new Error("the service is closing"));
     release();

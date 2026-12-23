@@ -1,4 +1,5 @@
 import type { FastifyInstance } from "fastify";
+import pg from "pg";
 import { describe, expect, onTestFinished, test, vi } from "vitest";
 import { buildApp } from "../src/app.ts";
 import { onSessionEnded, runInTransaction, switchablePool } from "../src/auth/auth.ts";
@@ -228,6 +229,29 @@ describe("accounts", () => {
     expect((await api(app, a, "GET", "/api/me")).status).toBe(401);
     expect((await signIn(app, a.email, a.password)).statusCode).toBe(401);
     expect((await signIn(app, a.email, newPassword)).statusCode).toBe(200);
+  });
+
+  test("a sign-in whose password was checked just before a reset commits gets no session: the old password opens nothing after the reset", async () => {
+    const a = await signUp(app, "reset_meanwhile");
+    await api(app, null, "POST", "/api/auth/request-password-reset", { email: a.email });
+    const token = await resetToken(a.email);
+    // Better Auth has checked the password and is about to make the session (its hook asks whether the person may have one): the whole
+    // reset happens here.
+    const pool = app.deps.db;
+    const query = pool.query.bind(pool);
+    let reset: { status: number } | null = null;
+    const between = vi.spyOn(pool, "query").mockImplementation((async (sql: string, params?: unknown[]) => {
+      if (reset === null && sql.includes(" as leaving from principals")) {
+        reset = { status: 0 };
+        reset = await api(app, null, "POST", "/api/auth/reset-password", { newPassword: "an entirely new password", token });
+      }
+      return query(sql, params);
+    }) as typeof pool.query);
+    const late = await signIn(app, a.email, a.password).finally(() => between.mockRestore());
+    expect(reset).toMatchObject({ status: 200 });
+    expect([late.statusCode, late.json(), late.headers["set-cookie"]]).toEqual([401, { error: "invalid_email_or_password" }, undefined]);
+    expect(await count(`select count(*) n from "session" s join "user" u on u.id = s."userId" where u.email = $1`, [a.email])).toBe(0);
+    expect((await signIn(app, a.email, "an entirely new password")).statusCode).toBe(200);
   });
 
   /** The tokens of every reset mail to `email`, oldest first. */
@@ -681,6 +705,41 @@ describe("accounts", () => {
     }
     const ratio = Math.max(median(known), median(unknown)) / Math.min(median(known), median(unknown));
     expect(ratio).toBeLessThan(3);
+  });
+});
+
+describe("who is acting", () => {
+  const { app } = useApp();
+
+  /** `GET /api/me` of `who`, and the statements it asked. */
+  async function openedBy(who: { cookie: string }) {
+    const spy = vi.spyOn(pg.Client.prototype, "query");
+    try {
+      const me = await api(app, who, "GET", "/api/me");
+      expect(me.status).toBe(200);
+      return { me: me.json, asked: spy.mock.calls.map(([q]) => (typeof q === "string" ? q : ((q as { text?: string } | undefined)?.text ?? ""))) };
+    } finally {
+      spy.mockRestore();
+    }
+  }
+
+  test("a signed-in request reads its session and its login in one statement: every request of everybody asks this", async () => {
+    const ann = await signUp(app, "once_ann");
+    const { me, asked } = await openedBy(ann);
+    expect(me).toMatchObject({ id: ann.id, handle: "once_ann", email: ann.email });
+    expect(asked.filter((text) => /"(session|user)"/.test(text))).toHaveLength(1);
+  });
+
+  test("the memory settings of the account are read in one statement, before and after the person chose any", async () => {
+    const ann = await signUp(app, "once_bea");
+    const settings = (asked: string[]) => asked.filter((text) => /new_notes|memory_model|memory_language|dream/.test(text));
+    const first = await openedBy(ann);
+    expect(first.me).toMatchObject({ newNotes: "auto", dream: true, memoryLanguage: null, memoryModel: null });
+    expect(settings(first.asked)).toHaveLength(1);
+    expect((await api(app, ann, "PATCH", "/api/me", { newNotes: "vault", dream: false, memoryLanguage: "ja" })).status).toBe(200);
+    const then = await openedBy(ann);
+    expect(then.me).toMatchObject({ newNotes: "vault", dream: false, memoryLanguage: "ja", memoryModel: null });
+    expect(settings(then.asked)).toHaveLength(1);
   });
 });
 

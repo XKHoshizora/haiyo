@@ -20,6 +20,7 @@ import { dreamLines, linesOf } from "../memory/lines.ts";
 import { digestCardsOf } from "../memory/digest-read.ts";
 import { usedNotesOf } from "../memory/used.ts";
 import { exactTs } from "../memory/write.ts";
+import { givenLinksOf } from "./links.ts";
 import { citesOf, foundOf, handedWebPages, lookupsOf, queriesOf, webCitesOf, webSourcesOf, type Cite, type MessageRef } from "./lookups.ts";
 import {
   albumCoverageSchema,
@@ -519,7 +520,12 @@ function toWire(
     // That it was handed any is said apart (`plainLinks`: its links show as plain text), from the stored list as it is,
     // whatever of it the checks below keep — or, when every page it was handed was left out for someone else's eyes, from
     // the mark stored in their place (errands/guard.ts `shownFields`).
-    if (handedWebPages(msg.body.webSources) || msg.body.plainLinks === true) wire.plainLinks = true;
+    // Or its run had read somebody else's text (agents/given.ts): its links show as plain text but for the addresses it was given.
+    if (handedWebPages(msg.body.webSources) || msg.body.plainLinks === true) {
+      wire.plainLinks = true;
+      const given = givenLinksOf(msg.body.givenLinks, wireText(msg));
+      if (given.length > 0) wire.givenLinks = given;
+    }
     const sources = webSourcesOf(msg.body.webSources);
     if (sources.length > 0) {
       wire.webSources = sources;

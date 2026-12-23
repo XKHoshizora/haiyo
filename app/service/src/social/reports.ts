@@ -100,8 +100,8 @@ export async function disableAgent(t: Tx, handle: string): Promise<{ agentId: st
  * owner's from then on: whoever has it open is told so once this commits (`signalLookAccess`, review LOOK-9; from another process too).
  */
 export async function disableAgentIn(t: Tx, agentId: string): Promise<EndedRuns & { wasDisabled: boolean }> {
-  // (The Agent's row first, `for update`: the lock `interruptOthersRuns` then takes again.)
-  const before = await t.query<{ was: boolean }>("select disabled_at is not null as was from agents where principal_id = $1 for update", [agentId]);
+  // (The Agent's row first: the lock `interruptOthersRuns` then takes again.)
+  const before = await t.query<{ was: boolean }>("select disabled_at is not null as was from agents where principal_id = $1 for no key update", [agentId]);
   const wasDisabled = before.rows[0]?.was === true;
   await t.query("update agents set disabled_at = coalesce(disabled_at, now()) where principal_id = $1", [agentId]);
   if (!wasDisabled) await signalLookAccess(t, agentId);

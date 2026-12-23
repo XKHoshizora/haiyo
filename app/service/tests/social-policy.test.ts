@@ -184,7 +184,7 @@ describe("narrowing", () => {
     await isStarted;
     const adding = api(app, v, "POST", "/api/agent-contacts", { agentId: agent.id });
     const approving = api(app, owner, "POST", `/api/agent-contacts/${agent.id}/${w.id}/approve`);
-    await someoneWaits(db, ["%agents%for update%"], 2);
+    await someoneWaits(db, ["%agents%for no key update%"], 2);
     release();
     await narrowing;
     expect((await adding).status).toBe(404);

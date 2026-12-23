@@ -387,7 +387,7 @@ describe("what the reply keeps of its searches", () => {
     await addAgent(owner, g, agent.id);
     const m = await say(mia, g, "关键词-k2 群里");
     await searchOnce(mia, g, "@owen_bot 找", { query: "关键词-k2" });
-    expect(await bodyOf(g, await lastOf(g))).toEqual({ text: "好。", lookups: { search: 1 }, found: [{ conversationId: g, seq: m }] });
+    expect(await bodyOf(g, await lastOf(g))).toEqual({ text: "好。", lookups: { search: 1 }, found: [{ conversationId: g, seq: m }], plainLinks: true });
   });
 
   it("citations: a number the search gave is taken out of the stored text and kept beside it where it stood, as its mentions are — both against the text as stored, surrogate pairs before them; a number it never gave goes, citing nothing", async () => {

@@ -124,6 +124,39 @@ export function guardFor(items: ReadonlyArray<GuardedText>): (text: string) => b
   };
 }
 
+/** How few CJK characters in a row are a piece of a note: a small town, a full name. */
+const PIECE_MIN = 3;
+/** A piece of grammar, not of a note (`ている`). */
+const HIRAGANA = /^\p{scx=Hiragana}+$/u;
+/** Two words in a row both written with a capital: a name, as a note writes one (`Mia Chen`). Their one form is `latinRuns`'. */
+const NAME_PAIR = /(?<![\p{L}\p{N}])(?=(\p{Lu}[\p{Script=Latin}\p{M}0-9]*)[^\p{L}\p{N}]+(\p{Lu}[\p{Script=Latin}\p{M}0-9]*))/gu;
+const namesIn = (note: string): string[] => [...note.normalize("NFKC").matchAll(NAME_PAIR)].flatMap((m) => latinRuns(queryForm(`${m[1]} ${m[2]}`), 2));
+
+/**
+ * The guard on a web query while somebody else's text is in sight (agents/given.ts; tools/web/tool.ts runs it after `guardQuery`): true
+ * when `text` holds a small piece of a note — 3 CJK characters in a row, a date (month-day), a number of 4 digits or more, a name of two
+ * words — that stands in none of the `released` texts: what the owner last typed, and what the run has read of others (no secret of the
+ * owner's). A year within one of `year` is no piece: it says only when it is asked. What an ordinary search shares with a note is most
+ * often a word of two characters or one English word, and those pass. A guard, not a proof. Pure.
+ */
+export function pieceBeyond(text: string, released: readonly string[], notes: readonly string[], year: number): boolean {
+  if (notes.length === 0) return false;
+  const form = compared(text);
+  const free = released.map(compared);
+  const beyond = (piece: string): boolean => form.includes(piece) && !free.some((f) => f.includes(piece));
+  const runs = new Set(windows(form, CJK_RUN, PIECE_MIN).filter((w) => !HIRAGANA.test(w)));
+  const pairs = new Set(latinRuns(queryForm(text), 2));
+  const dates = datesOf(text).dates;
+  for (const note of notes) {
+    if (windows(queryForm(note), CJK_RUN, PIECE_MIN).some((w) => runs.has(w) && beyond(w))) return true;
+    if (namesIn(note).some((n) => pairs.has(n) && !released.some((r) => latinRuns(queryForm(r), 2).includes(n)))) return true;
+    const read = datesOf(note);
+    if ([...read.dates].some((d) => dates.has(d) && !released.some((r) => datesOf(r).dates.has(d)))) return true;
+    if ((read.rest.match(/[0-9]+/g) ?? []).some((n) => n.length >= NUMBER_MIN && !(n.length === 4 && Math.abs(Number(n) - year) <= 1) && beyond(n))) return true;
+  }
+  return false;
+}
+
 /**
  * The verbatim guard with what someone typed released PIECE BY PIECE (pictures in chat, design 2026-12-07 §7; the image fix round,
  * finding 4): true when `text` shares with any item something `guardHit` refuses — a run of 6 CJK characters or 7 digits, 3 Latin words

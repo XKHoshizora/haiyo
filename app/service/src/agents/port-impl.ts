@@ -116,7 +116,8 @@ import { basisHash } from "../errands/basis.ts";
 import { exactTs } from "../memory/write.ts";
 import { guardState } from "../errands/guard.ts";
 import { friendChatOf } from "../social/friend-chat.ts";
-import { askedOf, groupPeople, groupRoster, quietHours, turnSpeaks, type FriendTurn, type GroupCause } from "./friends/groups.ts";
+import { askedOf, groupPeople, groupRoster, quietHours, seqsOf, turnSpeaks, type FriendTurn, type GroupCause } from "./friends/groups.ts";
+import { saidOnce } from "./friends/said-before.ts";
 import { siteDateTime } from "./tools/clock.ts";
 import { quietLabel } from "./friends/start.ts";
 import { chatLines, friendFacts } from "./friends/turns.ts";
@@ -998,7 +999,7 @@ export class DbAgentPort implements AgentPort {
       const choiceSource = target && offer?.tools.some(t => t.name === OFFER_CHOICES)
         ? { source: { askedId: target.senderId, sourceSeq: target.seq }, poll: offer.tools.some(t => t.name === START_POLL) } : {};
       const tools = heardTo === null || refs === null ? null : { refs, heardTo, timeZone: zone, ...shown, ...draw, ...choiceSource, ...tapped };
-      return { continuedSeq: continued?.seq, basis: basisOf(state, agent, levelOf(agent, state.lane, forOthers)), resolved, loaded, covers, key, ratio, offer, removed, reserved, withoutTools, tools, recent, speaking, told: told !== null, forOthers, social: socialNotes, mayAsk: ask, lookOffer: lookOffer?.points, portrait, ...groupLook };
+      return { continuedSeq: continued?.seq, basis: basisOf(state, agent, levelOf(agent, state.lane, forOthers)), resolved, loaded, covers, key, ratio, offer, removed, reserved, withoutTools, tools, recent, speaking, told: told !== null, passages: [...(told === null ? [] : [toldPassage(told)]), received, carried], forOthers, social: socialNotes, mayAsk: ask, lookOffer: lookOffer?.points, portrait, ...groupLook };
     }
   }
 
@@ -1080,7 +1081,7 @@ export class DbAgentPort implements AgentPort {
     const asked = opening ? [] : askedOf(cause);
     const after = asked.length > 0 ? await causeLine(t, run.conversationId, asked) : 0;
     const namesakes = await namesakesHere(t, run.conversationId);
-    const lines = opening ? [] : (await chatLines(t, run.conversationId, agent.id, GROUP_CONTEXT_MESSAGES, unprompted ? undefined : cause?.seq, after))
+    const lines = opening ? [] : (await chatLines(t, run.conversationId, agent.id, GROUP_CONTEXT_MESSAGES, unprompted ? undefined : seqsOf(cause), after))
       .map((l) => ({ ...l, as: callName({ id: l.senderId, name: l.name, handle: l.handle }, namesakes), said: sayWhich(l.text, l.mentions, namesakes) }));
     const roster = friend ? [] : await groupRoster(t, run.conversationId);
     const people = friend ? [] : await groupPeople(t, run.conversationId);
@@ -1116,8 +1117,11 @@ export class DbAgentPort implements AgentPort {
     const mark = newMark((m) => unmarked.includes(m) || lines.some(l => l.said.includes(m) || l.quote?.includes(m) || l.as.includes(m)), this.deps.drawMark);
     // A person may sit in a group without an Agent of theirs in it. The two ends of a friendship are always owned here.
     const owns = (id: string) => friend !== null || roster.some((m) => m.ownerId === id);
-    const entries: ContextEntry[] = lines.map((l) => {
-      const text = entryText(l.said, l.quote);
+    // What several Agents have said already is not put before this one again and again, or it says it too (friends/said-before.ts). Whom a
+    // line means stands at its places in the whole text, so that is written in first (`said`).
+    const words = friend ? lines.map((l) => l.said) : saidOnce(lines.map((l) => ({ agent: l.agent, text: l.said })));
+    const entries: ContextEntry[] = lines.map((l, i) => {
+      const text = entryText(words[i]!, l.quote);
       if (l.senderId === agent.id) return { role: "assistant", text, attachments: [], ...afterClaim(l.unkept) };
       const role = speakerRole(l.senderId, l.agent ? "agent" : "human", agent.ownerId);
       return labelledEntry({ role: "user", text, attachments: [] }, {
@@ -1150,16 +1154,19 @@ export class DbAgentPort implements AgentPort {
     if (entries.at(-1)?.role !== "user") return { end: NOTHING_LEFT };
     const covers = lines.at(-1)?.seq ?? Number(state.covers_seq ?? 0);
     // A group turn has text alone, so the cost of each labelled line is known here. Set aside the
-    // answer's cause BEFORE the newest replies spend the budget. A pin alone could be left with no
-    // words at all. Keep the newest suffix that fits after it, once and in order. If even the cause
-    // alone is too long it gets the usual treatment of the newest message, including the minimum.
-    const at = answer ? places.indexOf(answer.seq) : -1;
+    // lines it answers BEFORE the newest replies spend the budget. A pin alone could be left with no
+    // words at all. Keep the newest suffix that fits after them, once and in order. If even those
+    // alone are too long they get the usual treatment of the newest messages, including the minimum.
+    const answered = new Set(answer ? seqsOf(cause) : []);
+    const pins = places.flatMap((seq, i) => (answered.has(seq) ? [i] : []));
     const history = (budget: number) => {
-      if (at < 0 || at === entries.length - 1) return { entries, places };
-      let room = budget - minimalTokens(entries[at]!, planned);
-      for (let i = entries.length - 1; i > at; i--) {
+      let room = pins.reduce((left, i) => left - minimalTokens(entries[i]!, planned), budget);
+      for (let i = entries.length - 1; i > (pins[0] ?? i); i--) {
+        if (pins.includes(i)) continue;
         room -= minimalTokens(entries[i]!, planned);
-        if (room < 0) return { entries: [entries[at]!, ...entries.slice(i + 1)], places: [places[at]!, ...places.slice(i + 1)] };
+        if (room >= 0) continue;
+        const kept = (_: unknown, k: number) => k > i || pins.includes(k);
+        return { entries: entries.filter(kept), places: places.filter(kept) };
       }
       return { entries, places };
     };
@@ -1300,6 +1307,7 @@ export class DbAgentPort implements AgentPort {
         place,
         mayAsk: first.mayAsk,
         ...(first.groupLook ? { groupLook: true as const } : {}),
+        ...(first.passages ? { passages: first.passages } : {}),
       };
     }
   }
@@ -1398,6 +1406,8 @@ export class DbAgentPort implements AgentPort {
         // R7 (D7): an extension reads revision R and its own instruction (`loadExtension` at its revision R + 1), nothing staged.
         const extended = p.extension ? await loadExtension(s, { ...range, revision: p.revision + 1 }) : null;
         const input = extended ?? (await loadStep(s, range));
+        // (What the other side wrote in the thread; this Agent's own turns and its owner's are not somebody else's.)
+        const passages = input.thread.filter((m) => m.from === "them" || m.from === "their_owner").map((m) => m.text);
         const systemWith = (tool: boolean | RemovedTools): SystemText =>
           extended !== null
             ? extensionSystemText({ name: x.name, persona: x.persona }, { displayName: x.owner }, { ...extended, ...person }, now, p.timeZone, tool)
@@ -1424,11 +1434,11 @@ export class DbAgentPort implements AgentPort {
           // (Finding 8: the numbers the request already holds are read before any `w` number is minted, as every other input's are.)
           const refs = new RunRefs({}, web);
           if (web) refs.plant(withTool.text);
-          if (fits(loaded)) return { ...plain, loaded, offer: p.offer, reserved, withoutTools: without, tools: { refs, heardTo: p.covers, timeZone: p.timeZone, ...searching } };
+          if (fits(loaded)) return { ...plain, passages, loaded, offer: p.offer, reserved, withoutTools: without, tools: { refs, heardTo: p.covers, timeZone: p.timeZone, ...searching } };
         }
         const removed = removedForRoom(p.offer);
         const loaded = loadedWith(removed ? systemWith(removed) : without, 0, mark);
-        if (fits(loaded)) return { ...plain, loaded, offer: null, removed, reserved: 0, withoutTools: null, tools: null };
+        if (fits(loaded)) return { ...plain, passages, loaded, offer: null, removed, reserved: 0, withoutTools: null, tools: null };
         // (R7 fix round 1, finding 6 — D7, O3: an extension is given the WHOLE thread or nothing: never a part of it, so it never answers
         // with an earlier condition silently missing. It ends `context_too_small` — `too_long`, which A reads, X's final still owed.)
         if (p.extension) return { end: TOO_SMALL };

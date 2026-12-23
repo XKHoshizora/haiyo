@@ -9,7 +9,7 @@ import { AppError } from "./errors.ts";
 import { acceptanceFields, assertCurrentVersions, LEGAL_VERSIONS, recordAcceptance, termsAccepted } from "./legal.ts";
 import { memoryChoice, memoryModelUsable } from "./memory/call.ts";
 import { MEMORY_LANGUAGE_CODES } from "./memory/language.ts";
-import { getDream, getMemoryLanguage, getMemoryModel, getNewNotes } from "./memory/store.ts";
+import { memorySettings } from "./memory/store.ts";
 import { leavingSql, operatorDisabledSql, principalDisabledSql } from "./principals/active.ts";
 import { handleChangeAvailableAt } from "./principals/store.ts";
 import { NOTIFICATION_DETAILS, shownNotificationDetail } from "./push/detail.ts";
@@ -176,12 +176,10 @@ export function registerSessionRoutes(app: FastifyInstance): void {
       await noteTimeZone(db, req, p.id);
       // False: the terms or the privacy policy has a version this account has not accepted (or it was made before them).
       const accepted = await termsAccepted(db, p.id);
-      const newNotes = await getNewNotes(db, p.id);
+      const { newNotes, dream, memoryLanguage, memoryModel: chosen } = await memorySettings(db, p.id);
       // A paid site model stored before such a choice was refused is no choice, here as in the calls (`memoryChoice`); the row is left as it is.
-      const memoryModel = memoryChoice(config, await getMemoryModel(db, p.id));
+      const memoryModel = memoryChoice(config, chosen);
       const usable = await memoryModelUsable(db, config, p.id, memoryModel);
-      const dream = await getDream(db, p.id);
-      const memoryLanguage = await getMemoryLanguage(db, p.id);
       // What a notification shows on their phones (push/detail.ts): `full` until they choose; `none` on a schema without the setting
       // (what the pushes then say).
       const notificationDetail = await shownNotificationDetail(db, p.id);

@@ -68,7 +68,8 @@ const row = async (id: string) => (await db.query<Record<string, any>>("select *
 /** Words already judged, `hours` ago: the group has been quiet since. `calls`: the Agent picked with an @. */
 async function said(id: string, sender: string, text: string, hours: number, calls?: string) {
   await db.query(
-    `with c as (update conversations set seq = seq + 1 where id = $1 returning seq)
+    `with c as (update conversations set seq = seq + 1 where id = $1 returning seq),
+          g as (update agent_groups set judged_seq = c.seq from c where conversation_id = $1)
      insert into messages (conversation_id, seq, sender_id, kind, body, mentions)
      select $1, c.seq, $2, 'text', jsonb_build_object('text', $3::text), $4::jsonb from c`,
     [id, sender, text, calls ? JSON.stringify([{ id: calls, start: 0, length: 1 }]) : null],

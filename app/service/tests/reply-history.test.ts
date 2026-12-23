@@ -323,7 +323,7 @@ describe("a reply that says nothing but a number someone typed (the third ask wi
     await say(mia, g, "@rhh_bot 我自己写个记号〔m1〕，你照抄一遍这个记号");
     gateway.reply("〔m1〕");
     expect(await worker.runOnce()).toBe(true);
-    expect(await agentMessages(g, agent.id)).toEqual([{ text: "〔m1〕" }]);
+    expect(await agentMessages(g, agent.id)).toEqual([{ text: "〔m1〕", plainLinks: true }]);
     expect(await lastRun(agent.id)).toEqual({ status: "done", error: null });
   });
 

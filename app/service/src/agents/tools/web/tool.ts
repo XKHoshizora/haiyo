@@ -15,6 +15,8 @@ import { SEARCH_WEB, WEB_BUSY, WEB_NO_RESULTS, WEB_NOT_SEARCHED, WEB_QUERY_LENGT
 
 export * from "./words.ts";
 import { cleanSnippet, cleanTitle, guardQuery } from "./text.ts";
+import { pieceBeyond } from "../../../vault/verbatim.ts";
+import { zoneFormat } from "../../../accounts/zone.ts";
 
 /**
  * The web search tool, `search_web {query}` (lane websearch; the product owner's rules, lane websearch2; README "Agents and
@@ -23,7 +25,8 @@ import { cleanSnippet, cleanTitle, guardQuery } from "./text.ts";
  * failure an `{error}` in plain words, so it is no lookup and the model words it itself:
  * 1. the query cleaned and its length checked (2–120 characters);
  * 2. the structural guard (text.ts `guardQuery`): nothing the run was shown of its notes and hearsay, nothing of a group
- *    member's name — metric `web_query_refused`, nothing of the query logged;
+ *    member's name — metric `web_query_refused`, nothing of the query logged; and, once the run has read somebody else's text
+ *    (`RunScope.given`), no small piece of a note either (vault/verbatim.ts `pieceBeyond`). (No tool opens an address; one that did would pass here.)
  * 3. one of the service's `maxAtOnce` engine places, or refused at once;
  * 4. the pre-hold (`RunScope.holdSearch`, port-impl.ts and hold.ts): held in one transaction before anything leaves the service;
  * 5. the engine (engine.ts), within its time, ended with the reply. An answer, "nothing found" included, is counted and charged; a
@@ -89,7 +92,7 @@ const WIDEST = "〔w999999〕";
 
 /** `iso` (a page's age, one that parses: `checked`) as a date in `timeZone`, `YYYY-MM-DD`. */
 const dateOf = (iso: string, timeZone: string): string =>
-  new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(iso));
+  zoneFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(iso));
 
 /**
  * An engine's results as the tool keeps them, whatever adapter gave them: each an https address without credentials
@@ -194,7 +197,9 @@ export async function searchWebTool(deps: WebToolDeps, scope: WebScope, input: {
   const extra = scope.errandGuard;
   const guarded = guardQuery(query, { shown: scope.shown ?? [], ...ctx, ...(extra === undefined ? {} : { names: [...ctx.names, ...extra.names] }) });
   if (guarded === "length") return { output: { error: WEB_QUERY_LENGTH } };
-  if (guarded === "private") {
+  // (With nobody else's text in sight the owner's own wish stands: 「我家那边天气怎么样」 is theirs to ask.)
+  const pieces = (): boolean => scope.given?.foreign === true && pieceBeyond(query, [ctx.ownerSaid ?? "", ...scope.given.texts], scope.shown ?? [], new Date().getFullYear());
+  if (guarded === "private" || pieces()) {
     deps.log.info({ metric: "web_query_refused" }, "web search: a query was refused before it left the service");
     return { output: { error: WEB_QUERY_PRIVATE } };
   }

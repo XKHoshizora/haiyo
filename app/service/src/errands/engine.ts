@@ -565,7 +565,7 @@ export async function takeTargetReport(t: Tx, at: { agentId: string; conversatio
       where e.target_id = $1 and e.conversation_id = $2 and e.owner_id <> e.target_owner_id
       order by e.created_at, e.id
       limit 1
-      for update of e skip locked`,
+      for no key update of e skip locked`,
     [at.agentId, at.conversationId],
   );
   const row = rows[0];
@@ -839,7 +839,7 @@ export interface CancelledRun {
  * for a report that will not be written), its marker cleared. A run whose Agent is no party to the errand it names changes nothing.
  * Nothing is read when no cancelled run names an errand, so an ordinary pause or interjection makes no statement more.
  *
- * The caller holds the run rows already (taken before any errand: it did not know of one). The errands are taken `for update skip
+ * The caller holds the run rows already (taken before any errand: it did not know of one). The errands are taken `skip
  * locked`, in id order, so this never waits on a transaction that holds an errand and waits for one of those runs (every path that
  * takes an errand and then runs of an Agent takes that Agent's row, or the conversation's, first — rows the caller holds — but a path
  * that does not, a sweep, is never waited on): an errand held elsewhere is that holder's to end, or the sweep's.
@@ -852,7 +852,7 @@ export async function endCancelled(
 ): Promise<Array<{ errandId: string; ended: EndedRuns | null }>> {
   const named = runs.filter((r): r is CancelledRun & { errand_id: string } => r.errand_id !== null);
   if (named.length === 0) return [];
-  const { rows } = await t.query<{ id: string }>("select id from errands where id = any($1::uuid[]) order by id for update skip locked", [[...new Set(named.map((r) => r.errand_id))]]);
+  const { rows } = await t.query<{ id: string }>("select id from errands where id = any($1::uuid[]) order by id for no key update skip locked", [[...new Set(named.map((r) => r.errand_id))]]);
   const out: Array<{ errandId: string; ended: EndedRuns | null }> = [];
   for (const { id } of rows) {
     const e = await lockErrand(t, id);
@@ -1198,7 +1198,7 @@ const RUN_ENDPOINT = "case when r.errand_report = 'final' then least(r.covers_se
  * owners only). Takes the errand's row first. True iff owed now.
  */
 export async function keepOwed(t: Tx, runId: string): Promise<boolean> {
-  await t.query("select 1 from errands e join agent_runs r on r.errand_id = e.id where r.id = $1 for update of e", [runId]);
+  await t.query("select 1 from errands e join agent_runs r on r.errand_id = e.id where r.id = $1 for no key update of e", [runId]);
   const { rowCount } = await t.query(
     `insert into errand_obligations as o (errand_id, side, kind, revision, upto_seq, tries)
      select r.errand_id, s.side, r.errand_report, r.errand_revision, ${RUN_ENDPOINT}, ${LOST_RUNS}

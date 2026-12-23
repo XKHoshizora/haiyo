@@ -552,7 +552,7 @@ describe("races", () => {
     const narrowing = holdThen(db, ["select 1 from agents where principal_id = $1 for update", [agent.id]], ["update agents set contact_policy = 'none' where principal_id = $1", [agent.id]]);
     await narrowing.locked;
     const adding = add(v, agent.id);
-    await someoneWaits(db, ["%from agents%for update%"]);
+    await someoneWaits(db, ["%from agents%for no key update%"]);
     narrowing.release();
     await narrowing.done;
     const res = await adding;

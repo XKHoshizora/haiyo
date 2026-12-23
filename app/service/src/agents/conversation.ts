@@ -3,6 +3,7 @@ import { turnSpeaks, type FriendTurn } from "./friends/groups.ts";
 import { friendBasisNow } from "./friends/guard.ts";
 import { randomUUID } from "node:crypto";
 import { lockAccount } from "../accounts/store.ts";
+import { linkFields, type GivenLinks } from "../messages/links.ts";
 import { isCard } from "../messages/card-label.ts";
 import { replacePoll } from "../messages/polls.ts";
 import { postChoices, type Choice } from "../messages/choices.ts";
@@ -327,6 +328,8 @@ export interface AgentReply extends LookupFields {
    * (messages/model.ts `CONTEXT_ONLY_KEYS`). An acknowledgement of such a reply carries it too: no text of the turn is stored without it.
    */
   material?: boolean;
+  /** What its run was given (agents/given.ts): decides which links of its text can be tapped. Absent: they all can, as in any message. */
+  given?: GivenLinks;
   /**
    * Pictures in chat (tools/image.ts `PictureNote`): what the Agent's owner alone is shown, with this reply, of a picture that was not
    * made — stored as `pictureNote`, sent to that owner only (messages/read.ts). Never on an acknowledgement.
@@ -531,8 +534,8 @@ export async function postAsAgent(
     known !== undefined ? known : ((await t.query<{ errand_id: string | null }>("select errand_id from agent_runs where id = $1", [runId])).rows[0]?.errand_id ?? null);
   let parties: Parties | null = null;
   if (errandId !== null && step !== undefined) {
-    // Milestone 2, R2 (D6): X's lifted step posts under THE opening's lock order (errands/basis.ts): the pair locks → A's own conversation's
-    // key → S's row → both Agents' rows (`lockForPost`), then — in `errandRefusal` — the contacts, the errand, the asking side's memory, the
+    // Milestone 2, R2 (D6): X's lifted step posts under THE opening's lock order (errands/basis.ts): the pair locks → A's own conversation
+    // `for share` → S's row → both Agents' rows (`lockForPost`), then — in `errandRefusal` — the contacts, the errand, the asking side's memory, the
     // clock, the re-check. The five ids it needs are written once with the errand and never change: read unlocked.
     parties =
       (
@@ -740,6 +743,9 @@ export async function postAsAgent(
   // alone) — decided before anything of the turn is stored, so what it says before a tool (its acknowledgement) carries it too.
   if (!ack && reply.remembered === true) body.remembered = true;
   if (reply.material === true) body.material = true;
+  // Written with somebody else's text in sight: only the addresses it was given can be tapped in it (agents/given.ts). Its
+  // acknowledgement is words of the same turn.
+  Object.assign(body, linkFields(text, reply.given));
   // (Timers: the mark of a reply that came by itself at its time, and the timers a reply set or changed. Never on an acknowledgement.)
   if (!ack && reply.timed !== undefined) body.timed = reply.timed;
   if (!ack && reply.timers !== undefined && reply.timers.length > 0) body.timers = reply.timers;

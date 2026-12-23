@@ -560,8 +560,9 @@ describe("R7 fix round 1 (errm2-R7-review-codex.md)", () => {
     v.gateway.reply("我主人补充一下：五月二号到六号他都有空。");
     expect(await v.worker.runOnce()).toBe(true);
     const plain = await body(q.s, q.x);
-    // (No page handed: nothing beside the text — `webFields` writes nothing, as for a step's reply.)
-    expect(plain).toEqual({ text: "我主人补充一下：五月二号到六号他都有空。" });
+    // (No page handed: no source beside the text — `webFields` writes nothing, as for a step's reply. The other side's lines were
+    // before it all the same, so its links are held to what it was given: agents/given.ts.)
+    expect(plain).toEqual({ text: "我主人补充一下：五月二号到六号他都有空。", plainLinks: true });
     await dropQueued(q.errand.id);
   });
 });

@@ -1259,9 +1259,11 @@ export function labelledEntry(
   if (speaker === null || mark === null) return entry;
   const { name, handle, as = labelName(name, handle), role, quoted, called } = speaker;
   const label = speakerLabel(mark, as, role, called === true);
-  if (isAlbumEntry(entry)) return { ...entry, lead: label };
+  // (A quote's own writer is not looked up: any quote here counts as somebody else's.)
+  const others = role !== "你的主人" || quoted ? { others: true as const } : {};
+  if (isAlbumEntry(entry)) return { ...entry, ...others, lead: label };
   const prefix = label + (quoted ? "\n" : "");
-  return { ...entry, text: prefix + entry.text,
+  return { ...entry, ...others, text: prefix + entry.text,
     ...(entry.cardFact ? { cardFact: { ...entry.cardFact, brief: prefix + entry.cardFact.brief } } : {}) };
 }
 

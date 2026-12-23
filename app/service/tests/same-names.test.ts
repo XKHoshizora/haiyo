@@ -441,6 +441,23 @@ describe.each([[false, "names of their own"], [true, "one name shared"]])("a gro
     expect(await lastLine(id)).toEqual({ sender: three.id, text: "去湖边。" });
   });
 
+  it("a sentence two lines ended with is left out before a call in the next one, and whom that one calls still stands at its place", async () => {
+    const { owner, agents, id } = await room();
+    const [one] = agents as [Someone, Someone, Someone];
+    const again = "山里下午常下雨，出门记得带雨衣。";
+    const call = `@${one.handle.split(".").at(-1)}`;
+    judge.answer(() => ({ hush: 0, closing: 0, each: 0, "addressed_*": 1, "adds_*": 0 }));
+    await say(owner, id, "去哪儿玩？");
+    judge.answer(() => ({ closing: 0, "addressed_*": 0, "adds_*": 0, adds_waiting: 1 }));
+    await turn(`去爬山。${again}`);
+    await turn(`去书店。${again}`);
+    await turn(`${again}${call} 你说呢？`);
+    expect((await lastLine(id)).text).toBe(`${again}${call} 你说呢？`);
+    const read = JSON.stringify((await turn("那就爬山。")).messages);
+    expect(read.split(again).length - 1).toBe(2);
+    expect(read).toContain(`〕${call}${shared ? `（@${one.handle}）` : ""} 你说呢？`);
+  });
+
   it("what is judged after a long quiet", async () => {
     const { owner, agents, id } = await room();
     judge.answer(() => ({ hush: 0, closing: 1, "addressed_*": 0, "adds_*": 0 }));

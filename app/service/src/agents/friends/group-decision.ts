@@ -95,6 +95,8 @@ export interface Picked {
   why: "called" | "addressed" | "adds";
   /** The line is said to it and asks each for an answer of their own (`EACH`). */
   each?: true;
+  /** A person's line names it (`whomItCalls`), or is said to nobody else: a question of its own, not one put to them all. */
+  named?: true;
 }
 
 /** The measured JSON (group-talk, 2026-12-15). Keep it an object all the way to the judge. A name here is the same label
@@ -209,6 +211,12 @@ export function toldToStop(answers: ReadonlyMap<string, Answer> | null, rules: P
   return hush?.type === "noul" ? hush.p >= rules.groupAt : null;
 }
 
+/** Whether a line ends the exchange: thanks, agreement, a goodbye, words that want no answer. Not when nobody could say. */
+export function closes(answers: ReadonlyMap<string, Answer> | null, rules: Pick<FriendsConfig, "groupClosingAt">): boolean {
+  const closing = answers?.get("closing");
+  return closing?.type === "noul" && closing.p >= rules.groupClosingAt;
+}
+
 /** Decide only NEW places. An unanswered judgement cannot take an older place away. Observation counts just the extra
  * speakers an addition would admit. It cannot change even the order of two Agents who were both addressed. A tie keeps
  * the candidates' order (picked mentions, names in prose, then time since speaking). */
@@ -226,7 +234,7 @@ export function decideLine(
   const stop = person ? toldToStop(answers, rules) : false;
   if (stop === true) return { picks: [] };
   const end = score("closing");
-  const closing = end !== null && end >= rules.groupClosingAt;
+  const closing = closes(answers, rules);
   // Asked for one from each, whoever the line is said to is found at that question's own, lower number. The higher one keeps Agents out of
   // remarks put to nobody, which such a line is not: 「One each, please」 is said to everybody at 0.73 to 0.81, and in 24 such lines those
   // it did not mean had 0.45 at the most (2026-12-23).
@@ -254,9 +262,12 @@ export function decideLine(
     const addition = fresh && (person || rules.groupTalk === "on") && m.proactive !== false;
     if (addressed || addition) ranked.push({ id: m.id, why: addressed ? "addressed" : "adds", p: Math.max(addressed ? address : 0, addition ? adds : 0) });
   }
+  const addressed = ranked.filter((r) => r.why !== "adds");
+  const named = new Set(person ? addressed.filter((r) => called.includes(r.id) || addressed.length === 1).map((r) => r.id) : []);
   // Nobody answers so far, and the person asked the room for something. As among friends one of them takes it, the one it suits best: how
   // far it is said to that Agent and how sure that Agent has something of its own to say count alike, and an even score goes by the
-  // candidates' order. It is put to them, so it is an address, whether or not they take part by themselves. A second is free to add.
+  // candidates' order. It is put to them, so it is an address, whether or not they take part by themselves. A second is free to add. It was
+  // put to all of them, though, so it is not this one's alone (`named`).
   const room = score(ROOM);
   if (person && stop === false && !ranked.length && !closing && rules.groupRoomAt !== null && room !== null && room >= rules.groupRoomAt) {
     const suits = options.map((m, i) => ({ id: m.id, why: "addressed" as const, p: (score(`addressed_${i}`) ?? 0) + (score(`adds_${i}`) ?? 0) }));
@@ -267,7 +278,7 @@ export function decideLine(
   // something to add to that answer is asked about it when it is there.
   const first = person ? ranked.find((r) => r.why === "adds") : undefined;
   const reached = ranked.filter((r, i) => each || r.why === "called" || i < GROUP_OPTIONS);
-  const picks = reached.filter((r) => !first || r.why !== "adds" || r === first).map(({ id, why }): Picked => ({ id, why, ...(each && why !== "adds" ? { each } : {}) }));
+  const picks = reached.filter((r) => !first || r.why !== "adds" || r === first).map(({ id, why }): Picked => ({ id, why, ...(each && why !== "adds" ? { each } : why === "addressed" && named.has(id) ? { named: true } : {}) }));
   return !person && rules.groupTalk === "observe" && end !== null
     ? { picks, observed: { candidates: options.length, would_speak: extra, closing } }
     : { picks };

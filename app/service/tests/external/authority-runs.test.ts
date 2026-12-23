@@ -1354,7 +1354,7 @@ describe("an in-site Agent with the external seam installed is unchanged", () =>
     // S4R fix round 1 R4: the ONE difference the seam makes is the standing column of the locked Agent query (`lockAgent`, S1's
     // expression), never another statement; folded out, the statements are those without the seam, text for text.
     const column = ", (select es.standing from ext_standing es where es.agent_id = p.id) as external";
-    const lockedOnly = (xs: string[]) => xs.filter((x) => x.includes(column)).every((x) => x.endsWith("for update of a"));
+    const lockedOnly = (xs: string[]) => xs.filter((x) => x.includes(column)).every((x) => x.endsWith("for no key update of a"));
     expect([seen.own, seen.social, seen.mention, seen.relay, seen.retry].every(lockedOnly)).toBe(true);
     const fold = (xs: string[]) => xs.map((x) => x.replace(column, ""));
     const withSeam: Seen = { ...seen, own: fold(seen.own), social: fold(seen.social), mention: fold(seen.mention), relay: fold(seen.relay), retry: fold(seen.retry) };

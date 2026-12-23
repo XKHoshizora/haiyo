@@ -28,7 +28,7 @@ export const signOut = () => request("POST", "/api/auth/sign-out");
 export const deleteAccount = (password) => request("POST", "/api/me/delete", { password });
 export const verifyEmail = (token) => request("GET", withQuery("/api/auth/verify-email", { token }));
 export const requestPasswordReset = (body) => request("POST", "/api/auth/request-password-reset", body); // {email, redirectTo?}
-export const resetPassword = (body) => request("POST", "/api/auth/reset-password", body); // {newPassword, token}
+export const resetPassword = (body) => request("POST", "/api/auth/reset-password", body); // {newPassword, token} → {status, disconnected?}
 /**
  * No session needed. The page learns whether mail is delivered and terms are required, how many attachments a message
  * can carry, and the file size limit in bytes.
