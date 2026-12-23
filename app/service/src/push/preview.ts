@@ -279,7 +279,7 @@ export function cutText(text: string, max: number, cut = false, maxBytes = Numbe
 }
 
 /**
- * A body of `prefix` (「{sender}：」, 「{owner} 想问：」: whole, its names cut already) and `text` (cut as `cutText`), the 120 characters
+ * A body of `prefix` (「{sender}：」, 「{owner}想问：」: whole, its names cut already) and `text` (cut as `cutText`), the 120 characters
  * (`PUSH_TEXT_CHARS`) and the bytes (`PUSH_TEXT_BYTES`) covering the whole of it: the text is given what the prefix leaves. "" when
  * nothing of the text is left to show (the caller says its `sender` form then).
  */

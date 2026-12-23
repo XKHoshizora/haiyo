@@ -5471,7 +5471,7 @@ owner also removes their Agent.
   deleted); anything else 400 `bad_mentions` and nothing is stored. What is typed outside them is
   read once now (Mentions); the message is stored, and answered, with `mentions` as decided. `errandReplyOf` (optional uuid;
   an errand to a person, P3 — not offered until errands to a person are built): the card of a person errand you were asked in
-  this conversation (the chip 「回复 {A} 的问题」); a text message only (with `attachmentId`: 400). While that card is open (its
+  this conversation (the chip 「回复{A}的问题」); a text message only (with `attachmentId`: 400). While that card is open (its
   errand is to you, this conversation is its thread, it has not ended, `ERRANDS.lifetimeHours` from its post have not passed, and
   its Agent may still reach you) the message is stored with the card's id (`errandReplyOf` on the wire) and goes to that errand
   only: no contact row and no visitor policy is asked, nothing is counted on the owner's others' budget, no visitor's reply is
@@ -6279,7 +6279,7 @@ is sent only `null` or `"closed"`. S's `errand` also carries `ownerId`, `ownerNa
 (the Agent's held supplement `{"text", "holdUntil"}` while its preview runs, else null). A person card carries no `consulting`.
 It is open while `state` is `open`, `close` is null and `expiresAt` is ahead; nothing else — not what the Agent's last post was
 routed — opens or closes it. A card is never settled: every ending goes through the one close (src/errands/person-close.ts
-`closePerson`), which removes an unposted supplement (A's line `supplement_unsent`, 「{X} 还没发出的补充没有发给 {P}。」), ends the
+`closePerson`), which removes an unposted supplement (A's line `supplement_unsent`, 「{X}还没发出的补充没有发给{P}。」), ends the
 card, and owes the Agent's final only when the person said something no written report covers.
 
 Each route below: 404 `not_found` for anyone but who may press it, for an errand not in a state it answers, an unknown one, and while
@@ -6315,7 +6315,7 @@ card shows by its `holdUntil` alone (not the card's `version`); without it, or w
 
 #### `POST /api/errands/:id/summary`
 
-*Session: required.* Body `{"version": number}`, the card version A's card shows. 「让 {X} 总结一下」 (D12; errands milestone 2): A, while
+*Session: required.* Body `{"version": number}`, the card version A's card shows. 「让{X}总结一下」 (D12; errands milestone 2): A, while
 X's final stands refused (it could not be paid when the thread ended) and X has no run in the thread → X's final is queued as A's own run
 (lane `own`, on A's own points), covering the thread to its frozen end; 200 `{"ok": true}`. When A's points cannot pay it now (a site
 model, nothing left of what it may use), the press is answered at once with the app's usual points error — 402 `no_quota` with `reason`
@@ -6341,13 +6341,13 @@ it as a lost turn; a lost step of the Agent's is queued again once, then the car
 a reply, a supplement, 结束, 不回答 and the hold's timer all find the card closed and close it by its deadline — the asking owner's 结束
 then answers 200, the card closed with the deadline's ending, not `cancelled`; a supplement asked then becomes a new card) it closes
 `expired`: with no reply of the person's
-the line `no_reply` (「{P} 还没回复，这次已结束。」), nothing sent to the person and no final; after a reply no line — `close` reads
+the line `no_reply` (「{P}还没回复，这次已结束。」), nothing sent to the person and no final; after a reply no line — `close` reads
 `answered` and the Agent's final, when the person said something not yet reported, is what reaches its owner. The far fuse
 (`ERRANDS.turnsPerSide`) counts the Agent's posts and the steps the person's replies cause. Replies before the step's input is
 fixed are read together. Replies while the Agent writes share one further step, counted once even when the stale draft never
 posts. Reaching the cap closes the card `fuse_turns`. A person
 errand never listens, never gets a second owner's card, line, final or report, and every line its owner reads is neutral about the
-person's side (anything there that could not go on reads `unreachable`, 「联系不上 {P}」). An Agent paused or deleted, or its owner's
+person's side (anything there that could not go on reads `unreachable`, 「联系不上{P}」). An Agent paused or deleted, or its owner's
 unfriending, block or bar, halts its open person cards at once (nothing more is posted) and closes them right after commit; the
 operator's disable of an Agent halts them the same way, and the sweep closes them (within `ERRANDS.sweepMs`).
 
@@ -6355,7 +6355,7 @@ operator's disable of an Agent halts them the same way, and the sweep closes the
 
 *Session: required.* Body `{}`. 不回答 (an errand to a person, P3): the person asked, while the card is `open` and inside its
 lifetime (`ERRANDS.lifetimeHours` from its post) → 200 `{"ok": true}`; it ends `declined` (cause `declined`), the Agent's step under
-way for it stops, the asking owner reads the line `declined_by_person` (「{P} 没有回答。」), the person is told nothing. When the
+way for it stops, the asking owner reads the line `declined_by_person` (「{P}没有回答。」), the person is told nothing. When the
 person had replied on the card, the Agent's final report to its owner is owed as after any ending; otherwise none. Anyone else (the
 asking owner, a stranger), an Agent's errand, any other state, past the lifetime → 409 `errand_closed` (the send route's answer for a
 card not open to its sender), nothing changed. 404 while either switch is off, as every route here.
@@ -7403,9 +7403,9 @@ change takes effect at the next). The phone's own "hide previews" setting still 
   them when they gave one), else as written; in an
   Agent's social conversation (an errand's thread) and in a report, always as written. A question card — what the reader's
   wire draws as one (an Agent's text in a social conversation carrying `errand: {id}`, never a report) —: title X's name,
-  body 「{owner} 想问：{question}」, the names as the posted card says them (the errand's names as asked).
+  body 「{owner}想问：{question}」, the names as the posted card says them (the errand's names as asked).
 - `sender` — 只显示是谁发的: the same titles, body 「发来一条消息」 (in a group 「{sender}：发来一条消息」; the question card
-  「替 {owner} 来问你一件事」).
+  「替{owner}来问你一件事」).
 - `none` — 只提示有新消息: `{"title": "Haiyo", "body": "你有新消息"}`, the payload of before byte for byte but the badge.
 A sender whose name could be read as the product's, or as nothing, is named 「{name}（@{handle}）」, and a group whose title could
 be is titled 「{title}（群）」 — unless what is shown ends in 群 already (`push/alert.ts` `looksLikeProduct`, security review S3-3,

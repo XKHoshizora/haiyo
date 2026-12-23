@@ -328,10 +328,10 @@ describe("the company line (§3.5, §8.3: 「{Agent} 是外接的 {产品}，{Ag
     const y = (await mustCreateAgent(app, b, { handle: `wy${tag()}`, name: "乙助" })) as { id: string; conversationId: string };
     const e = await seedErrand(app, { a, b, state: "open", x: x.id, y: y.id });
     const card = { event: "errand_received" as const, actorId: y.id, errandId: e.errand.id };
-    expect(await on(() => renderNotice(db, y.conversationId, card))).toBe("甲 的 阿外 替 甲 来找 乙助 谈一件事。阿外 是外接的 OpenCode，阿外 读到的内容会交给 OpenAI 处理和保存。");
-    expect(await renderNotice(db, y.conversationId, card)).toBe("甲 的 阿外 替 甲 来找 乙助 谈一件事");
+    expect(await on(() => renderNotice(db, y.conversationId, card))).toBe("甲的阿外替甲来找乙助谈一件事。阿外 是外接的 OpenCode，阿外 读到的内容会交给 OpenAI 处理和保存。");
+    expect(await renderNotice(db, y.conversationId, card)).toBe("甲的阿外替甲来找乙助谈一件事");
     const plain = await seedErrand(app, { a, b, state: "open", y: y.id });
-    expect(await on(() => renderNotice(db, y.conversationId, { ...card, errandId: plain.errand.id }))).toMatch(/^甲 的 .+ 替 甲 来找 乙助 谈一件事$/);
+    expect(await on(() => renderNotice(db, y.conversationId, { ...card, errandId: plain.errand.id }))).toMatch(/^甲的.+替甲来找乙助谈一件事$/);
   });
 
   it("Finding 2 (S8 formatter for S7) — discloseErrandReceived retains saved ask names after rename, omits deleted Agents, supports two external Agents, returns system.external metadata, and makes zero queries when S8 is off", async () => {
@@ -343,7 +343,7 @@ describe("the company line (§3.5, §8.3: 「{Agent} 是外接的 {产品}，{Ag
     const e = await seedErrand(app, { a, b, state: "open", x: x.id, y: y.id });
     await db.query("update principals set display_name = '新阿外' where id = $1", [x.id]);
     await db.query("update principals set display_name = '新乙外' where id = $1", [y.id]);
-    const sentence = "甲 的 旧阿外 替 甲 来找 旧乙外 谈一件事";
+    const sentence = "甲的旧阿外替甲来找旧乙外谈一件事";
 
     // S8 off: zero statements, sentence unchanged, no external metadata.
     const off = await recorded(() => discloseErrandReceived(db, e.errand.id, sentence, { x: "旧阿外", y: "旧乙外" }));
@@ -361,9 +361,9 @@ describe("the company line (§3.5, §8.3: 「{Agent} 是外接的 {产品}，{Ag
     });
 
     // Deleted initiator (`x: null`): omits initiator line, keeps target line and single-object metadata.
-    const onlyY = await on(() => discloseErrandReceived(db, e.errand.id, "甲 的 某人 替 甲 来找 旧乙外 谈一件事", { x: null, y: "旧乙外" }));
+    const onlyY = await on(() => discloseErrandReceived(db, e.errand.id, "甲的某人替甲来找旧乙外谈一件事", { x: null, y: "旧乙外" }));
     expect(onlyY).toEqual({
-      text: "甲 的 某人 替 甲 来找 旧乙外 谈一件事。旧乙外 是外接的 Grok Bot，旧乙外 读到的内容会交给 xAI 处理和保存。",
+      text: "甲的某人替甲来找旧乙外谈一件事。旧乙外 是外接的 Grok Bot，旧乙外 读到的内容会交给 xAI 处理和保存。",
       external: { agentId: y.id, product: "grok", processor: "xAI" },
     });
 
@@ -395,7 +395,7 @@ describe("the company line (§3.5, §8.3: 「{Agent} 是外接的 {产品}，{Ag
     );
     await on(() => deliver({ db, log: { info: () => {}, error: () => {} } }, e.errand.id));
     const got = await notices(y.conversationId, "errand_received");
-    expect(got.at(-1)).toBe("甲 的 旧阿外 替 甲 来找 乙助 谈一件事。旧阿外 是外接的 OpenCode，旧阿外 读到的内容会交给 OpenAI 处理和保存。");
+    expect(got.at(-1)).toBe("甲的旧阿外替甲来找乙助谈一件事。旧阿外 是外接的 OpenCode，旧阿外 读到的内容会交给 OpenAI 处理和保存。");
   });
 
   it("EI-6 — the delivered card's body carries system.external as appendSystem's does; a deleted initiator gets no line; with the switch off the card is the sentence alone, by the same statements", async () => {
@@ -425,11 +425,11 @@ describe("the company line (§3.5, §8.3: 「{Agent} 是外接的 {产品}，{Ag
     };
     const lit = await deliverReceived(await seeded(), true);
     expect(lit.body).toMatchObject({
-      text: "甲 的 旧阿外 替 甲 来找 乙助 谈一件事。旧阿外 是外接的 OpenCode，旧阿外 读到的内容会交给 OpenAI 处理和保存。",
+      text: "甲的旧阿外替甲来找乙助谈一件事。旧阿外 是外接的 OpenCode，旧阿外 读到的内容会交给 OpenAI 处理和保存。",
       external: { agentId: x.id, product: "opencode", processor: "OpenAI" },
     });
     const dark = await deliverReceived(await seeded(), false);
-    expect(dark.body.text).toBe("甲 的 旧阿外 替 甲 来找 乙助 谈一件事");
+    expect(dark.body.text).toBe("甲的旧阿外替甲来找乙助谈一件事");
     expect("external" in dark.body).toBe(false);
     // Off: the formatter adds no statement (it returns before reading); on, it adds exactly its one read.
     expect(lit.texts.length).toBe(dark.texts.length + 1);
@@ -437,7 +437,7 @@ describe("the company line (§3.5, §8.3: 「{Agent} 是外接的 {产品}，{Ag
     const gone = await seeded();
     await db.query("update agents set deleted_at = now() where principal_id = $1", [x.id]);
     const after = await deliverReceived(gone, true);
-    expect(after.body.text).toBe("甲 的 某人 替 甲 来找 乙助 谈一件事");
+    expect(after.body.text).toBe("甲的某人替甲来找乙助谈一件事");
     expect("external" in after.body).toBe(false);
   });
 

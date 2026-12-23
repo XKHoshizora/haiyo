@@ -97,6 +97,6 @@ describe("§4, §6: the line supplement_unsent has its sentence", () => {
       [id],
     );
     expect(rows).toHaveLength(1);
-    expect(rows[0]!.text).toBe("小助 还没发出的补充没有发给 小周。");
+    expect(rows[0]!.text).toBe("小助还没发出的补充没有发给小周。");
   });
 });
