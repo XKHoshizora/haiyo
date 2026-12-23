@@ -1430,12 +1430,16 @@ const sendsReplay = (call: ModelCall, sent: readonly OptionalField[], lowered: b
  * Before all of this, a request that carried cache hints (`ModelCall.cachePrefix`, on Anthropic) and failed before the vendor began
  * may be made once more as the call without them would be, with the same tools and replay (`hintsAt`): a hint never costs a reply, and
  * only that plain request says anything about the model, its tools, a field or the length of the input. Once the vendor began, nothing
- * is asked again, and on a deployment that caches prompts the failure carries the usage the vendor reported for it (the worker charges
- * it): no error from inside a stream is one any rule here asks again for, so that attempt is the call's last.
+ * is asked again: no error from inside a stream is one any rule here asks again for, so that attempt is the call's last. On a
+ * deployment that caches prompts its failure carries the usage the vendor reported as it began (the worker charges it) — only when
+ * something of an answer had come. Before that the vendor's own count of output is no measure (Anthropic says 1 ahead of the first
+ * word): `onBegun` alone was told, and nobody is charged for a call that wrote nothing.
  */
 async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refusals: Refusals, caches: PromptCaches, opening?: (tools: boolean) => void): AsyncGenerator<ModelEvent> {
   /** What the vendor reported for the attempt that failed after it began, kept on a deployment that caches prompts alone (off: as before). */
   let reported: ModelUsage | null = null;
+  /** Something of an answer came: text, thinking or a tool call. */
+  let wrote = false;
   try {
     call.signal.throwIfAborted();
     const left = refusals.of(call.upstreamId);
@@ -1529,6 +1533,7 @@ async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refu
           }
           if (!started && wantsEffort && !sent.includes("effort")) call.onEffortLeftOut?.();
           started = true;
+          wrote ||= !("delta" in event) || event.delta !== "";
           if (event.type === "finish") {
             reported = null;
             const { usage, truncated, reasoningTokens, toolCalls, assistant } = event;
@@ -1637,7 +1642,7 @@ async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refu
     call.signal.throwIfAborted();
     const failed = toModelError(err);
     // Its own class says what the worker does next (`InputTooLong`, `RecordingRefused`): those come before anything began.
-    if (reported === null || failed.usage !== undefined || Object.getPrototypeOf(failed) !== ModelError.prototype) throw failed;
+    if (reported === null || !wrote || failed.usage !== undefined || Object.getPrototypeOf(failed) !== ModelError.prototype) throw failed;
     throw new ModelError(failed.code, failed.upstreamStatus, reported, failed.retryAfter);
   }
 }

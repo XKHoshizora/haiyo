@@ -2454,8 +2454,8 @@ reported; retry, or choose a lower reasoning level —, `took_too_long` — the 
 (`AGENT_RUN_TIMEOUT_MS`, with tools `TOOLS.runTimeoutMs` in all, for a model that cannot be thinking; the far ceiling
 `MODEL_CALL_CEILING_MS` for one that may; or its tools took `TOOLS.runTimeoutMs`): its model was reached and was still
 working; a reply of one call is charged only what its upstream reported, so as a rule nothing, and a reply with tools
-what its finished rounds reported and, for the round that was under way, its input as estimated and what it had
-written (Metering); never tried again by itself (Automatic retry); retry, or choose a lower reasoning level —, `model_gone` — the Agent's model is not there to call any more (someone else's call on it is recorded so at once, queuing nothing; your own call queues a reply that ends so as it begins)
+what its finished rounds reported and, for the round that was under way, its input (as its vendor said when it began, else as
+estimated) and what it had written (Metering); never tried again by itself (Automatic retry); retry, or choose a lower reasoning level —, `model_gone` — the Agent's model is not there to call any more (someone else's call on it is recorded so at once, queuing nothing; your own call queues a reply that ends so as it begins)
 (`modelUsable` false, Agent): no call was made; choose another model —, `model_refused` — the provider does not serve
 the model on the interface it was called through (Calling a model, Failures); never tried again by itself; choose another
 interface for the model on its provider, tick the interface it is served on, or choose another model —, or
@@ -4472,8 +4472,10 @@ words of its own (4xx, but 401, 403, 408 and 429) from a route that never answer
 block: they go off only if the plain request is answered. Nothing else is asked again: a busy or slow upstream (408, 429, 503, 529), a
 5xx in words of its own (the service tries a reply again by itself after one, and each of those tries stays one request), and any
 failure on a route that has answered a hinted request, where the hints stay on. Only the plain request says anything about the model,
-its tools, a field or the length of the input. Once the vendor began nothing is asked again, and with the switch on the failure carries
-the usage the vendor reported in `message_start` (its input, read and written included), which the reply is charged.
+its tools, a field or the length of the input. Once the vendor began nothing is asked again. A call that breaks after something of its
+answer had come (text, thinking or a tool call) carries, with the switch on, the usage the vendor reported in `message_start` (its
+input, read and written included), which the reply is charged. One that breaks before that costs its person nothing, however often it is
+tried again (Metering, Forgiveness): only the site's own spending counts that input.
 Reasoning, tools and everything after work as above. Judgements, summaries, memory and errand steps never ask for a cache.
 
 What follows for a person choosing a model and a level:
@@ -8306,7 +8308,7 @@ conversation's, plus the tools and the rounds it carried (none for a round whose
 model's ratio; what it wrote, its tool calls included. A round cut off by a stop or the time counts as its input what its
 vendor said as it began (Anthropic's `message_start`, `ModelCall.onBegun`; none said: the estimate). One round that reported nothing
 changes nothing of the others: what they read from a prompt cache keeps its price (`tests/stopped-reply-cost.test.ts`).
-A round that failed counts only the usage its upstream reported,
+A round that failed counts only the usage its upstream reported, and nothing when it had written nothing,
 and the rounds that completed before it count as any: a reply that fails, or answers nothing, after them is charged what
 they used. Such a reply teaches the ratio nothing (Metering, Token estimates). Only counts and
 outcome classes are logged: never a tool's input or output, the model's text, or a name it made up.
@@ -8674,7 +8676,7 @@ In a group only the call behind a card it posted there can return.
 | In a group, another Agent's message called for it, or nobody did (Proactive replies), and a member halted Agents (Agents in a group) | queued: none, no call made, no usage record; running and not yet posted: none, what it had said is discarded, what it used is settled | `cancelled`, `halted` |
 | Paused or deleted while running, before it posted (resumed since or not) | none; what it had said is discarded, what it used is settled | `cancelled`, `agent_paused` / `agent_deleted` |
 | The Agent left the run's group (taken out by the creator or its owner, or along with its owner), or is otherwise no longer a member there when the run begins or posts | queued: none, no call made, no usage record; running and not yet posted (added back since or not): none, what it had said is discarded, what it used is settled | `cancelled`, `agent_removed`; what waited for it there is dropped |
-| The provider failed (key refused, unreachable, address refused, the model refused on its interface: `model_refused`, not retryable while the model is called the same way), or cut the stream off midway | none; what it had said is discarded | `failed` with that code (a cut-off stream: `provider_unavailable`); charged only what the upstream reported, so as a rule nothing (a reply with tools: and what its rounds before it used) |
+| The provider failed (key refused, unreachable, address refused, the model refused on its interface: `model_refused`, not retryable while the model is called the same way), or cut the stream off midway | none; what it had said is discarded | `failed` with that code (a cut-off stream: `provider_unavailable`); charged only what the upstream reported, so as a rule nothing, and never for a call that had written nothing (a reply with tools: and what its rounds before it used) |
 | The model stopped at its output limit having only thought (no visible text; reasoning came, or the upstream reported reasoning tokens) | none; the reasoning streamed meanwhile is discarded | `failed`, `thinking_exhausted`, retryable; charged what the upstream reported |
 | The reply could not be stored (or the run started) for the service's own reasons | none | `failed`, `busy`, retryable; charged nothing: the usage record keeps the true cost, all of it forgiven |
 | Nothing left to pay for it | none, no call made | `failed`, `no_quota` |
@@ -9725,7 +9727,8 @@ removed that site model from `SITE_MODELS` while the call
 ran: then it cannot be priced, its true cost is recorded as 0 and `estimated`, nothing is charged, and the log says so
 (warn, with the run and the model). A call that failed (the provider's error, a stream it cut off midway, an answer
 with nothing in it, nothing said before the time limit) is charged only what the upstream reported: what it streamed
-before it failed is discarded and not counted, so with no usage reported it costs nothing (a reply with tools is settled
+before it failed is discarded and not counted, so with no usage reported it costs nothing, and nor does one that broke before it
+wrote anything, whatever its vendor had reported by then (Forgiveness; a reply with tools is settled
 once for all its rounds: one that fails, or answers nothing, after rounds that completed is charged what those rounds
 used — Agents and runs, Tools in a reply). A run that never reached
 admission costs nothing either, and nor does one admitted whose model was never called (a stop, pause or delete that
@@ -9916,6 +9919,9 @@ allowance — and recorded as such (`forgiven_micro`):
   round, a draft) — what could not be reserved at the time is the site's, even when the pots have points again by the
   time it settles (The pool); by the old rule (a run the old code admitted), whatever of an allowance charge exceeds what
   is left of that day's allowance (not moved to the balance, nor to the next day);
+- a call that broke before anything of an answer had come (no text, thinking or tool call), whatever its vendor had said it read by
+  then (`Usage.forgiven`, `tests/broken-call-cost.test.ts`): the vendor bills the site for it, so it is in the true cost beside the
+  rounds that answered; a reply that is that one call alone is recorded at 0, and the site's spending counts its input;
 - all of it when the reply could not be stored for the service's own reasons (run error `busy`: the record keeps the
   true cost), and for a run recovered at start-up (settled on no tokens at all: whatever the upstream reported died with
   the process).

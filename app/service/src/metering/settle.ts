@@ -3,7 +3,7 @@ import type { Config } from "../config.ts";
 import type { Tx } from "../db.ts";
 import type { ChargeTo } from "./admit.ts";
 import { excessRule, settle as settlePool, type Charge, type PayClass } from "./pool.ts";
-import { type Price, ADMITTED_PRICE_SQL, admittedPrice, assertCount, cachedCount, costMicro, isCount } from "./prices.ts";
+import { type Counts, type Price, ADMITTED_PRICE_SQL, admittedPrice, assertCount, cachedCount, costMicro, isCount, lessForgiven } from "./prices.ts";
 import { ledgerForMoney } from "../images/settings.ts";
 import { siteNumber } from "../site-numbers.ts";
 import { learnRatio } from "./tokens.ts";
@@ -21,12 +21,16 @@ export interface SettleLog {
   warn(details: Record<string, unknown>, msg: string): void;
 }
 
-/** Token counts the upstream reported. Input read from a prompt cache and written to one are parts of `inputTokens`, when it said. */
+/**
+ * Token counts the upstream reported. Input read from a prompt cache and written to one are parts of `inputTokens`, when it said.
+ * `forgiven`: the part of them its payer is never charged (agents/runtime/port.ts `Usage`).
+ */
 export interface Usage {
   inputTokens: number;
   outputTokens: number;
   cachedInputTokens?: number;
   cacheWriteTokens?: number;
+  forgiven?: Counts;
 }
 
 const min = (a: bigint, b: bigint): bigint => (a < b ? a : b);
@@ -102,7 +106,8 @@ interface Taken {
  *   caller's estimate: text in weight, the input's times the model's learned ratio, images and PDFs at their
  *   constants; tokens.ts) and the record says `estimated`. `fallback` is ours, so its counts must be
  *   whole numbers of 0 or more: anything else throws before anything is read or written. Its cache counts are what the
- *   upstream said of the rounds that did report: priced and recorded as reported usage's are.
+ *   upstream said of the rounds that did report: priced and recorded as reported usage's are. The part of either that is
+ *   `forgiven` (calls that broke before they wrote anything) is in the true cost and never in the charge.
  * - Cost (`cost_micro`, the true cost): the tokens at the unit prices its admission wrote on the run, input the upstream said it read
  *   from a prompt cache at the price for that when the model has one (prices.ts `costMicro`; `admittedPrice`: a
  *   reply keeps the price it started with, whatever the back office changed since), or — a run admitted before those were written —
@@ -139,7 +144,7 @@ export async function settle(
   config: Pick<Config, "freeDailyMicro" | "siteTimezone" | "siteModels" | "memory"> & Partial<Pick<Config, "images" | "siteNumbers">>,
   runId: string,
   usage: Usage | null,
-  fallback: { inputChars: number; outputChars: number; cachedInputTokens?: number; cacheWriteTokens?: number },
+  fallback: { inputChars: number; outputChars: number; cachedInputTokens?: number; cacheWriteTokens?: number; forgiven?: Counts },
   outcome: Outcome,
   now: Date,
   { forgiveAll = false, log }: { forgiveAll?: boolean; log: SettleLog },
@@ -164,12 +169,15 @@ export async function settle(
   const output = reported ? usage.outputTokens : fallback.outputChars;
   const cache = reported ? usage : fallback;
   let modelCost = 0n;
+  /** What of it may be charged. */
+  let owed = 0n;
   let priced = true;
   if (run.source === "site" && !(outcome === "failed" && output === 0) && input + output > 0) {
     // The prices it was admitted at; a run admitted before they were written, at the configuration's as it is now.
     const site = admittedPrice(run) ?? config.siteModels.find((m) => m.id === run.model);
     if (site) {
       modelCost = costMicro(site, input, output, cachedCount(cache));
+      owed = lessForgiven(site, modelCost, cache.forgiven);
     } else {
       priced = false;
       log.warn({ runId, model: run.model }, "settle: the run's site model is no longer configured, so its cost is unknown: recorded as 0 and not charged");
@@ -183,7 +191,7 @@ export async function settle(
   const ordinary = failedInput ? BigInt(input) * BigInt(run.admitted_in ?? 0) : modelCost;
   const drawn = run.drawn ?? null;
   const taken =
-    Number(run.money_rule) === 1 ? await settlePooled(t, config, run, modelCost, now, forgiveAll) : await settleLegacy(t, config, run, modelCost, now, forgiveAll);
+    Number(run.money_rule) === 1 ? await settlePooled(t, config, run, owed, now, forgiveAll) : await settleLegacy(t, config, run, owed, now, forgiveAll);
   const cost = modelCost + taken.webMicro;
   const forgivenMicro = cost - taken.freeMicro - taken.balanceMicro - taken.memoryMicro;
 

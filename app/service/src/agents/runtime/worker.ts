@@ -214,28 +214,40 @@ function sumOf(rounds: readonly Usage[]): Usage {
  * round that reported nothing changes nothing of the others: what they read from a cache is in both sums.
  */
 class Meter {
-  private readonly rounds: Array<{ usage: Usage | null; estimate: Usage }> = [];
+  private readonly rounds: Array<{ usage: Usage | null; estimate: Usage; forgiven?: true }> = [];
 
   /**
    * Counts `round` as it ended, `input` and `output` our estimate of it. One that finished, or failed with a report: its
    * usage. One cut short by us (a stop, the time, a close): what it wrote by the estimate, on the input its vendor said as
-   * it began — ours only when it said none. One that failed with no report, or was never opened, used nothing.
+   * it began — ours only when it said none. One that failed with no report, or was never opened, used nothing (`forgive`).
    */
   count({ finished, why, opened, begun }: Round, input: number, output: number): void {
-    if (finished === null && (why === null || !opened)) return;
+    if (finished === null && (why === null || !opened)) return this.forgive(begun);
     this.rounds.push({ usage: finished?.usage ?? null, estimate: { inputTokens: input, ...begun, outputTokens: output } });
+  }
+
+  /** Counts a call nobody is charged for, by what its vendor said as it `begun`: the vendor bills the site for that input. */
+  forgive(begun: Usage | undefined): void {
+    if (begun === undefined) return;
+    const read = { ...begun, outputTokens: 0 };
+    this.rounds.push({ usage: read, estimate: read, forgiven: true });
   }
 
   usage(): Usage | null {
     const reported = this.rounds.flatMap(({ usage }) => usage ?? []);
-    return reported.length === 0 || reported.length < this.rounds.length ? null : sumOf(reported);
+    return reported.length === 0 || reported.length < this.rounds.length ? null : { ...sumOf(reported), ...this.forgiven() };
   }
 
   estimated(): Estimated {
     const { inputTokens, outputTokens, ...cache } = sumOf(
       this.rounds.map(({ usage, estimate }) => (usage !== null && isCount(usage.inputTokens) && isCount(usage.outputTokens) ? usage : estimate)),
     );
-    return { inputChars: inputTokens, outputChars: outputTokens, ...cache };
+    return { inputChars: inputTokens, outputChars: outputTokens, ...cache, ...this.forgiven() };
+  }
+
+  private forgiven(): Pick<Usage, "forgiven"> {
+    const free = this.rounds.filter((r) => r.forgiven);
+    return free.length === 0 ? {} : { forgiven: sumOf(free.map((r) => r.estimate)) };
   }
 }
 
@@ -471,7 +483,8 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
         inputTooLong = !started && !lowered && err instanceof InputTooLong;
         recordingRefused = !started && err instanceof RecordingRefused;
         failure = err instanceof ModelError ? err.code : "provider_unavailable";
-        // A failure the upstream reported usage for (`thinking_exhausted`: the model did finish) is charged that usage.
+        // A failure the upstream reported usage for (`thinking_exhausted`: the model did finish; one that broke once something of its
+        // answer had come) is charged that usage.
         if (err instanceof ModelError && err.usage) finished = { usage: err.usage, truncated: true, toolCalls: [], assistant: [], toolsRefused: false };
         if (!(err instanceof ModelError)) log.error({ err, runId: run.id }, "agent run: the model call failed unexpectedly");
         // An upstream that refused (429) or failed (5xx) is counted: an operator reads how often from the log.
@@ -859,9 +872,9 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       const both = meter.estimated();
       return conclude(run, out, { ...round, progress: true }, meter.usage(), both, both);
     }
-    // A failed call is charged only what the upstream reported: what it said is discarded and not counted. With no report its input
-    // is recorded at our estimate, and nobody pays for it (settle.ts). Whether the reply had produced anything (port.ts
-    // `passingEnding`): what its one call streamed.
+    // A failed call is charged only what the upstream reported once something had come: what it said is discarded and not counted. With
+    // no report at all its input is recorded at our estimate, and nobody pays for it (settle.ts). Whether the reply had produced
+    // anything (port.ts `passingEnding`): what its one call streamed.
     const unreported = round.opened && round.finished === null && round.why === null;
     const fallback = unreported ? { inputChars: prepared.inputChars, outputChars: 0 } : meter.estimated();
     // Ended by time, a model that may think was ended by the far ceiling (its only clock): always a failure (`conclude`).
@@ -1059,8 +1072,8 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       if (patient) deadline += Date.now() - calledAt;
       deadline = Math.min(deadline, until);
       const { finished } = again;
-      // An interruption with no report adds nothing. Only a completed answer can need an estimate.
-      if (!finished) return;
+      // One that never finished adds nothing to what the reply costs. Only a completed answer can need an estimate.
+      if (!finished) return meter.forgive(again.begun);
       const sent = finished.toolsRefused || again.omitted ? "" : definitions;
       const input = prepared.inputChars + estimateTokens(sent + text + prompt, bounds.ratio);
       const calls = finished.toolCalls.length ? estimateTokens(JSON.stringify(finished.toolCalls)) : 0;

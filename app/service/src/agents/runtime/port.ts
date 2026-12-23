@@ -1,6 +1,7 @@
 import type { RunDiagnostics } from "../diagnostics.ts";
 import type { DrawingInput } from "../tools/image-words.ts";
 import type { LookupFields } from "../../messages/lookups.ts";
+import type { Counts } from "../../metering/prices.ts";
 import type { ModelCall, ToolCall, ToolSpec } from "../../models/gateway.ts";
 
 /**
@@ -196,6 +197,8 @@ export interface Estimated {
   outputChars: number;
   cachedInputTokens?: number;
   cacheWriteTokens?: number;
+  /** As `Usage.forgiven`. */
+  forgiven?: Counts;
 }
 
 /**
@@ -409,6 +412,11 @@ export interface Usage {
   outputTokens: number;
   cachedInputTokens?: number;
   cacheWriteTokens?: number;
+  /**
+   * What of these counts the calls that broke before they wrote anything used: the vendor bills the site for them, so they are in the
+   * true cost, and the reply's payer is never charged them (metering/settle.ts). Absent: there was none.
+   */
+  forgiven?: Counts;
 }
 
 /** What a reply's calls have cost so far, as the worker tells `extend` (`spent`, `estimated`) and a tool call (`AgentPort.tool`). */
