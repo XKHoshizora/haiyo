@@ -17,9 +17,14 @@ export const usedPercent = (used, limit) => (limit > 0 ? Math.min(100, Math.roun
 
 /**
  * Under the vault's heading: where its notes are used — only in my own conversation with the Agent (`name`; 关于我, shared by all my
- * Agents: 「Agent」), and still in the group a note began in (memory/store.ts `notesFor`). Never in a social conversation.
+ * Agents: 「Agent」), and still in the group a note began in (memory/store.ts `notesFor`); while some are marked (`marked`), that the
+ * person I allowed is told those too.
  */
-export const vaultScope = (name) => `保险箱里的记忆只在你和${name ?? " Agent "}单独聊时用；一条记忆最初产生的那个群里仍会用到。`;
+export const vaultScope = (name, marked = false) =>
+  `保险箱里的记忆只在你和${name ?? " Agent "}单独聊时用；一条记忆最初产生的那个群里仍会用到。${marked ? "标着“可以告诉”的，那个人来问时也会说。" : ""}`;
+
+/** What I call a friend: the name I gave them, else their own. */
+const calledOf = (person) => person.remark ?? person.displayName;
 
 /** From this many mentions a note is 常提起 (the service counts every time it was said again). */
 const OFTEN = 3;
@@ -36,13 +41,15 @@ function sourceLine(note, agentName) {
 }
 
 /**
- * A room as the service holds it (`GET`), read when the page opens and again after every write (`reload`, which keeps
- * what is shown meanwhile and says whether it got the room). `agentId` null is 关于我. `failure` is the sentence of the last
- * read that failed; `stale` says the last read failed (a page with a room shows `StaleLine`, one without shows `failure`).
+ * A room as the service holds it (`GET`), read when the page opens, again after every write (`reload`, which keeps
+ * what is shown meanwhile and says whether it got the room), and, for 关于我, when the service says that whom I let be told of
+ * something changed (`state.memoryNews`: which notes a permission reaches is decided a moment after the note is written).
+ * `agentId` null is 关于我. `failure` is the sentence of the last read that failed; `stale` says the last read failed (a page with a room shows `StaleLine`, one without shows `failure`).
  * `capLeft(n)` takes the room's remaining characters from a refusal ("room_full") at once.
  */
 export function useMemoryRoom(agentId = null) {
-  const { actions } = useStore();
+  const { actions, state } = useStore();
+  const news = agentId === null ? state.memoryNews : 0;
   const [room, setRoom] = useState(null);
   const [failure, setFailure] = useState("");
   const [stale, setStale] = useState(false);
@@ -69,7 +76,7 @@ export function useMemoryRoom(agentId = null) {
     return () => {
       alive.current = false;
     };
-  }, [reload]);
+  }, [reload, news]);
   return { room, failure, stale, reload, capLeft };
 }
 
@@ -186,7 +193,7 @@ function AddRow({ agentId, left, full, memory, inputRef }) {
 }
 
 /** One entry: its text (or the box it is edited in), the source line, and its actions. In the vault the lock is 取出. */
-function NoteRow({ agentId, agentName, note, left, memory, leaving }) {
+function NoteRow({ agentId, agentName, note, told, left, memory, leaving }) {
   const { actions } = useStore();
   const { pending, error, write } = useNoteWrite(memory);
   const [editing, setEditing] = useState(false);
@@ -239,6 +246,7 @@ function NoteRow({ agentId, agentName, note, left, memory, leaving }) {
           {sourceLine(note, agentName)}
           {note.strength >= OFTEN && <Tag tone="muted">常提起</Tag>}
           {note.vault && note.unsure && <Tag tone="muted">拿不准，先锁上了</Tag>}
+          {told && <Tag tone="muted">可以告诉 {told}</Tag>}
         </p>
         {editing && over && <p className="field-msg">{TOO_LONG}</p>}
         {error && <p className="field-msg" role="alert">{error}</p>}
@@ -269,6 +277,32 @@ function NoteRow({ agentId, agentName, note, left, memory, leaving }) {
   );
 }
 
+/** One thing I allowed a friend to be told, and under it the words I said it in; 删除 takes it back. */
+function PermitRow({ permit, memory, leaving }) {
+  const { actions } = useStore();
+  const { pending, error, write } = useNoteWrite(memory);
+  const textId = `memory-text-${permit.id}`;
+  const remove = async () => {
+    leaving(permit);
+    if (!(await write(() => actions.deleteMemoryPermit(permit.id)))) leaving(null);
+  };
+  return (
+    <li className="memory-row" data-memory-id={permit.id}>
+      <div className="memory-body">
+        <p className="memory-text" id={textId}>{calledOf(permit.person)}：{permit.matter}</p>
+        <p className="memory-said muted">你说的是：{permit.words}</p>
+        <p className="memory-source muted">
+          @{permit.person.handle} · {formatAt(Date.parse(permit.createdAt), Date.now())}
+        </p>
+        {error && <p className="field-msg" role="alert">{error}</p>}
+      </div>
+      <div className="memory-actions">
+        <DeleteButton icon disabled={pending} describedBy={textId} onDelete={remove} />
+      </div>
+    </li>
+  );
+}
+
 /**
  * One room. `agentId` null is 关于我 (shared by all my Agents); an Agent's id is its own notes. `memory` is
  * `useMemoryRoom`'s answer (the Agent's page reads both its rooms in one request); its room must be there.
@@ -283,7 +317,11 @@ export function MemoryRoom({ agentId = null, agentName, title, helper, memory })
   const vault = room.notes.filter((n) => n.vault);
   const leaving = (note) =>
     refocus(note ? firstActionOf(section, neighbourOf(note.vault ? vault : open, note), () => addBox.current) : null);
-  const row = (note) => <NoteRow key={note.id} agentId={agentId} agentName={agentName} note={note} left={left} memory={memory} leaving={leaving} />;
+  // Whom each note may be told to, by the name I know them by: only a note in the vault says so, everyone may be told of the others.
+  const people = new Map(room.permits.map((p) => [p.person.id, calledOf(p.person)]));
+  const toldOf = (note) => (note.vault && Array.isArray(note.toldTo) ? note.toldTo.filter((id) => people.has(id)).map((id) => people.get(id)).join("、") : "");
+  const leavingPermit = (permit) => refocus(permit ? firstActionOf(section, neighbourOf(room.permits, permit), () => addBox.current) : null);
+  const row = (note) => <NoteRow key={note.id} agentId={agentId} agentName={agentName} note={note} told={toldOf(note)} left={left} memory={memory} leaving={leaving} />;
   return (
     <section className="memory-room" aria-label={title} ref={section}>
       <header className="memory-head">
@@ -301,9 +339,17 @@ export function MemoryRoom({ agentId = null, agentName, title, helper, memory })
       <div className="memory-vault">
         <h4>保险箱 · {vault.length} 条</h4>
         {/* What the vault is for, as it really is (ring 1b): a group may still use a note in the group it began in. */}
-        <p className="muted">{vaultScope(agentId !== null && agentName ? agentName : null)}</p>
+        <p className="muted">{vaultScope(agentId !== null && agentName ? agentName : null, vault.some((n) => toldOf(n) !== ""))}</p>
         <ul className="memory-rows">{vault.map(row)}</ul>
       </div>
+      {room.permits.length > 0 && (
+        <div className="memory-permits">
+          <h4>可以告诉谁</h4>
+          <ul className="memory-rows">
+            {room.permits.map((p) => <PermitRow key={p.id} permit={p} memory={memory} leaving={leavingPermit} />)}
+          </ul>
+        </div>
+      )}
     </section>
   );
 }

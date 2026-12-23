@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { ownerExchange, type OwnerExchange } from "../src/agents/timers/exchange.ts";
+import { ownerExchange, type OwnerExchange } from "../src/agents/exchange.ts";
 import { countFrom, createTimer } from "../src/agents/timers/store.ts";
 import { moveKey, TIMER, TIMER_NOTES, TIMER_QUESTION } from "../src/agents/timers/words.ts";
 import { forgetRemovedContext } from "../src/messages/removed.ts";

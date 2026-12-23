@@ -45,7 +45,7 @@ describe("tables", () => {
     }
     await reject(CHECK_VIOLATION, "insert into owner_notes (owner_id, text) values ($1, '')", [owner.id]);
     await reject(CHECK_VIOLATION, "insert into agent_notes (agent_id, text) values ($1, '')", [agent.id]);
-    // The length is the room's to say, never the column's: a locked text is longer than its words (migration 176).
+    // The length is the room's to say, never the column's: a locked text is longer than its words (migration 177).
     await db.query("insert into owner_notes (owner_id, text) values ($1, $2)", [owner.id, "x".repeat(9001)]);
     await db.query("insert into agent_notes (agent_id, text) values ($1, $2)", [agent.id, "x".repeat(9001)]);
     await reject(CHECK_VIOLATION, "insert into agent_notes (agent_id, text, vault_by) values ($1, 'x', 'code')", [agent.id]);

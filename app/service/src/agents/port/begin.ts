@@ -394,7 +394,7 @@ export const beginMethods = {
     // admission itself can end the run here. Keep only what is already known: leftOut is the backlog the loader
     // saw, never a total inferred from the stamps. A stale plan below takes its estimates away with it.
     const { resolved, loaded, offer, removed } = first;
-    const planned = planRatio(first.ratio);
+    const planned = planRatio(first.learned, resolved);
     let systemEstimate = systemTokens(loaded.system, planned);
     const diagnostics = diagnosticsOf({
       window_tokens: resolved.contextTokens,
@@ -485,7 +485,7 @@ export const beginMethods = {
       last.parts.push({ type: "text", text: first.speaking });
       context.inputTokensEstimate += estimateTokens(first.speaking);
     }
-    const { covers, key, ratio, reserved } = first;
+    const { covers, key, learned, reserved } = first;
     // The tools the reply is offered (step 1): `read_file` and the search in their album wording when what the call renders holds an album
     // (tools/index.ts `withAlbumWording`: the same bytes, so the same reservation and hold); else as before albums (de3c6525), byte for
     // byte. And the text it is sent when its tools are not, with the album's sentence on the same condition, as its own system text has
@@ -501,7 +501,7 @@ export const beginMethods = {
     const extra = sounds.reduce((n, p) => n + p.billableTokens, 0) - audioWindow;
     const billableFixed = context.fixedTokens + extra;
     let roundFixed = billableFixed;
-    let inputChars = correctedEstimate(context.inputTokensEstimate, context.fixedTokens, ratio) + extra;
+    let inputChars = correctedEstimate(context.inputTokensEstimate, context.fixedTokens, learned.ratio, learned.added) + extra;
     const preparedFor = (proposes: boolean, acknowledged: boolean): Prepared => ({
       call: {
         ...resolved.call,
@@ -539,7 +539,7 @@ export const beginMethods = {
               ...(mine.following ? { following: mine.following } : {}),
               contextTokens: resolved.contextTokens,
               get fixedTokens() { return roundFixed; },
-              ratio,
+              ratio: learned.ratio,
               planRatio: planned,
               planned: correctedEstimate(context.inputTokensEstimate, context.fixedTokens, planned),
               // The plan's limit: the system text, the reservation (step 1) and the conversation's budget before a
@@ -896,7 +896,7 @@ export const beginMethods = {
       // ordinary text weight instead. Earlier rounds keep the estimates they already recorded.
       const fixed = context.fixedTokens - audioWindow;
       roundFixed = fixed + sounds.reduce((n, p) => n + Buffer.byteLength(p.label), 0);
-      inputChars = correctedEstimate(context.inputTokensEstimate - audioWindow + sounds.reduce((n, p) => n + estimateTokens(p.label), 0), fixed, ratio);
+      inputChars = correctedEstimate(context.inputTokensEstimate - audioWindow + sounds.reduce((n, p) => n + estimateTokens(p.label), 0), fixed, learned.ratio, learned.added);
       delete flags.clipMicro;
       // An earlier call of this reply already carried them and was answered: the vendor heard them. Only the later calls go without.
       if (flags.clipsDelivered) return;

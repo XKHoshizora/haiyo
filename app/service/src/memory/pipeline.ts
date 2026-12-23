@@ -3,6 +3,7 @@ import { listenersFor } from "../agents/proactive/listeners.ts";
 import { liveAgent, lockAgent, type AgentRow } from "../agents/store.ts";
 import type { Config } from "../config.ts";
 import type { ConversationEvents } from "../conversations/events.ts";
+import type { Hub } from "../sync/hub.ts";
 import { lockConversationKeys } from "../conversations/store.ts";
 import { appendSystem } from "../conversations/system.ts";
 import { ownOrGroupPlaceSql } from "../social/memory-places.ts";
@@ -17,12 +18,12 @@ import { reviewCall, type MemoryCallReport } from "./call.ts";
 import { joinedNote, joinNotes, modelNote } from "./clean.ts";
 import { judgeComplaints, recordManners, type Tally } from "./manners.ts";
 import { lookedAt, parseAnswer, parseOps, refusedInPlace, sameKey, type Op } from "./ops.ts";
-import { linesOf, readReview, type RefNote, type ReviewInput } from "./review.ts";
+import { linesOf, notForOthersAt, readReview, type RefNote, type ReviewInput } from "./review.ts";
 import { duplicateOf, ownerAsked, sortNote, worthKeeping, type KnownNote, type SortDeps } from "./sort.ts";
 import { count, countNoteOps } from "./stats.ts";
 import { getMemoryLanguage, getNewNotes, listAgentNotes, listOwnerNotes, roomOf, type NoteKind, type Sorted } from "./store.ts";
 import { markUsed, type UseClaim } from "./used.ts";
-import { bumpNotes, stampsOf } from "./write.ts";
+import { bumpNotes, keepFromOthers, stampsOf } from "./write.ts";
 
 /**
  * One review, start to finish (the scheduler, reviewer.ts, decides when): the input (`readReview`), one metered call
@@ -48,6 +49,8 @@ export interface PipelineDeps {
   /** The memory calls this process is working on, by run id (the stale-run sweep leaves them alone). */
   inFlight: Set<string>;
   conversations: Pick<ConversationEvents, "publish">;
+  /** An open memory page of the owner's is told to read again when a permission, or what it reaches, changed behind it (coverage.ts, agents/tell/untell.ts). */
+  pages?: Pick<Hub, "pushMemory">;
   now: () => number;
 }
 
@@ -66,6 +69,8 @@ export interface ReviewContext {
   attempted(seq: number): void;
   /** After commit: a change was applied to the notes of this Agent's owner; the scheduler may nap the rooms it left nearly full. */
   changed?(agentId: string): void;
+  /** After commit: a note about `ownerId` was written: what they allowed somebody to be told may reach it (coverage.ts). */
+  wrote?(ownerId: string): void;
   /** After commit: the review left owner lines of a later topic for the next review (`ReviewInput.more`); the scheduler runs it after this one. */
   more?(): void;
   /** The review's call could not start because the owner had as many calls running as they may: the scheduler runs it once more a minute later. */
@@ -463,7 +468,12 @@ export async function runReview(deps: PipelineDeps, job: ReviewJob, ctx: ReviewC
     if ((await standingSources(t, conversationId, [...input.sources])).size !== input.sources.size) return null;
     const ids = { ownerId: locked.ownerId, agentId };
     // Every note the answer locks, whatever becomes of its ops: one that waits in the vault for its judgement is to stay there.
-    await endWaits(t, ids, answered.flatMap((op) => (op.op === "lock" ? (input.refs.get(op.ref) ?? []) : [])));
+    const locks = answered.flatMap((op) => (op.op === "lock" ? (input.refs.get(op.ref) ?? []) : []));
+    await endWaits(t, ids, locks);
+    // And the owner asked for it: a permission they gave before does not reach these notes any more (permits.ts), one that was in the vault
+    // already included. The time is the line's that said so, or else the last one's: what they allow while this review is under way is later.
+    const keptAt = notForOthersAt(input);
+    await keepFromOthers(t, { kind: "owner", ownerId: locked.ownerId }, locks.filter((n) => n.kind === "owner").map((n) => n.id), keptAt ?? input.ownerAt.at(-1) ?? "now");
     // Why each change, if it is a card (pending), waits for the owner (`card_shown_<reason>`); null: never a card.
     const written: Array<{ changeId: string; unlock: boolean; reason: CardReason | null }> = [];
     // Strength is no change anybody is told of: no change row, no notice, `updated_at` untouched (so no undo goes stale).
@@ -516,6 +526,7 @@ export async function runReview(deps: PipelineDeps, job: ReviewJob, ctx: ReviewC
         vaults: sorted.vaults,
         duplicates: sorted.duplicates,
         rooms: roomOf(config),
+        ...(!group && keptAt !== null ? { keptAt } : {}),
       });
     if (direct.length > 0) {
       const result = await apply(direct, locked.memoryAsk ? "pending" : "applied");
@@ -571,7 +582,10 @@ export async function runReview(deps: PipelineDeps, job: ReviewJob, ctx: ReviewC
     for (const [name, n] of Object.entries(manners)) count(db, `manner_${name}`, n);
   }
   // A change that was applied may have left a room nearly full: that room is tidied now rather than at night.
-  if (notices?.some((n) => n.body.status === "applied" && n.body.unlock !== true && Array.isArray(n.body.lines) && n.body.lines.length > 0)) ctx.changed?.(agentId);
+  if (notices?.some((n) => n.body.status === "applied" && n.body.unlock !== true && Array.isArray(n.body.lines) && n.body.lines.length > 0)) {
+    ctx.changed?.(agentId);
+    ctx.wrote?.(agent.ownerId);
+  }
   // A new topic's words were left for a review of their own: it follows this one.
   if (notices !== null && input.more) ctx.more?.();
   log.info({ metric: "memory_review", agentId, conversationId, ops: ops.length, notices: notices?.length ?? 0 }, "a memory review ended");

@@ -93,7 +93,7 @@ describe("reserve", () => {
     expect((await db.query("select status from agent_runs where id = $1", [w.runId])).rows[0].status).toBe("running");
   });
 
-  it("keeps the first 30 characters of what is drawn, whole ones, whoever hands it over: the column holds no length any more (176)", async () => {
+  it("keeps the first 30 characters of what is drawn, whole ones, whoever hands it over: the column holds no length any more (177)", async () => {
     const w = await world("il_subject");
     const said = "🙂".repeat(29) + "猫狗鱼";
     const r = await db.tx((t) => reserve(t, app.deps.config, { ownerId: w.owner.id, agentId: w.agentId, conversationId: w.conv, runId: w.runId, triggerSeq: w.seq, subject: said, quote: QUOTE, fuseMicroUsd: FUSE }, NOON));

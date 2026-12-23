@@ -1,5 +1,6 @@
 import type { Question } from "../../judge/client.ts";
 import type { ToolSpec } from "../../models/gateway.ts";
+import type { Exchange } from "../exchange.ts";
 import { momentWords, wallOf, type Rule } from "./when.ts";
 
 /**
@@ -140,7 +141,7 @@ export function timedHistory(timed: Timed, zone: string, shown: boolean): string
 
 /**
  * The one question put to the decision model before a timer is saved (agents/timers/tool.ts): about the timer proposed itself — what is to
- * be done and when — against the short exchange with its owner (agents/timers/exchange.ts: their own typed lines, and the Agent's last
+ * be done and when — against the short exchange with its owner (agents/exchange.ts: their own typed lines, and the Agent's last
  * line as what they answer; never a file, a page or anyone else's words). Each timer is asked about alone, so a real request authorises
  * its own timer and nothing pasted beside it. Kept here, in one place; measured by scripts/calibrate-timers.ts.
  */
@@ -234,14 +235,6 @@ function judgeRule(rule: Rule, zone: string): string {
     case "monthly":
       return `on day ${rule.day} of every month at ${rule.time}`;
   }
-}
-
-/** What a timer is judged from: the owner's newest lines, sent `at`, and what was said just before them, in order (agents/timers/exchange.ts). */
-export interface Exchange {
-  lines: readonly string[];
-  at: Date;
-  /** The owner's own earlier lines, and the Agent's last one. */
-  before: ReadonlyArray<({ owner: string } | { agent: string }) & { at?: Date }>;
 }
 
 /**

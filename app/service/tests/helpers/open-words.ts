@@ -1,6 +1,6 @@
 import { MARK, READABLE_KEYS, WHOLE_TOKEN } from "../../src/words/lock.ts";
 
-/** What "open" means in TypeScript, for the tests that hold migration 176's `words_open` to the lock. The service asks the database. */
+/** What "open" means in TypeScript, for the tests that hold migration 177's `words_open` to the lock. The service asks the database. */
 const whole = new RegExp(WHOLE_TOKEN, "g");
 const readable: ReadonlySet<string> = new Set(READABLE_KEYS);
 

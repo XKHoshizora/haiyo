@@ -45,7 +45,9 @@ const READS_NOTES: Readonly<Record<string, string>> = {
   "memory/digest-read.ts": "the week's note",
   "memory/digest.ts": "the week's note",
   "memory/dream.ts": "a dream: one room of notes",
+  "memory/coverage.ts": "nobody but the judgement model: the owner's vault, under what they allowed a friend to be told",
   "memory/learned.ts": "the owner's page",
+  "memory/permits.ts": "which of the owner's notes a friend may be told, by their ids: no text",
   "memory/persona-aid.ts": "the persona's cards",
   "memory/pipeline.ts": "a review's changes",
   "memory/store.ts": "the reads themselves",
@@ -137,6 +139,15 @@ async function asked(who: Actor, conv: string, text: string): Promise<string> {
   expect(await app.agentWorker.runOnce()).toBe(true);
   return JSON.stringify(gateway.calls.slice(before));
 }
+
+describe("what an owner said about whom to tell what", () => {
+  it("is read by their own chat, the look at what they said there, their memory page and the question it is asked with, and by nothing else", () => {
+    // (docs/design/2026-12-23-who-may-be-told.md: a table of its own, so that no place that reads notes meets it by accident.)
+    expect(naming(/\btell_permits\b/)).toEqual(["accounts/erase.ts", "memory/coverage.ts", "memory/permits.ts", "migrate.ts"]);
+    expect(naming(/\blistPermits\b/)).toEqual(["agents/tell/tool.ts", "agents/tell/untell.ts", "memory/permits.ts", "memory/routes.ts"]);
+    expect(naming(/\bunaskedOf\b/)).toEqual(["memory/coverage.ts", "memory/permits.ts"]);
+  });
+});
 
 describe("what a reply pays for it", () => {
   it("not one statement: it comes with the read of the Agent's own notes, in its place", async () => {

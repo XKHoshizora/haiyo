@@ -4,12 +4,12 @@ import { DEFAULT_TOOLS, IMAGE_SETTLE_MS, type ToolsConfig } from "../../config.t
 import { isCard, OFFER_CHOICES } from "../../messages/card-label.ts";
 import { LookedUp, type LookupFields } from "../../messages/lookups.ts";
 import { isCount } from "../../metering/prices.ts";
-import { estimateTokens, holdTokens, TOOL_PREAMBLE_TOKENS, TOOL_TEXT_FACTOR, weightWithin } from "../../metering/tokens.ts";
+import { CONTEXT_HEADROOM, estimateTokens, holdTokens, TOOL_PREAMBLE_TOKENS, TOOL_TEXT_FACTOR, weightWithin } from "../../metering/tokens.ts";
 import { InputTooLong, MAX_SENDS, mayThink, ModelError, RecordingRefused, type ModelCall, type SendBudget, type ModelEvent, type ModelGateway, type ModelUsage, type ToolCall, type ToolResult } from "../../models/gateway.ts";
 import { cleanModelText, hasVisibleText } from "../../schemas.ts";
 import { GENERATE_IMAGE } from "../tools/image-words.ts";
 import { SEND_FILE } from "../tools/send-file-words.ts";
-import { creditAfterCut, cutResult, FINAL_LINES, finalLineTokens, fitsSchema, isRefusal, LONGEST_FINAL_LINE, LoopGuard, OVER_CAP, REPEATED, UNUSABLE, withFinalLine } from "./loop.ts";
+import { creditAfterCut, cutResult, FINAL_LINES, finalLineTokens, fitsSchema, isRefusal, LEAST_RESULT, LEAST_RESULTS_SHARE, LONGEST_FINAL_LINE, LoopGuard, OVER_CAP, REPEATED, UNUSABLE, withFinalLine } from "./loop.ts";
 import {
   BUSY,
   failedEnd,
@@ -959,8 +959,8 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
    * - garbled — a tool not offered, an input null or one the tool's schema refuses (`fitsSchema`), or any call of a round
    *   cut at its limit (its input may be cut) — is not run: `UNUSABLE`; the reply's second marks the tools unusable;
    * - a repeat (`LoopGuard`) is answered `REPEATED`, a call over its tool's count `OVER_CAP`, neither run;
-   * - anything else runs through the port (`runTool`), its output cut (`cutResult`) to `resultMaxWeight` and to what the
-   *   model's context has left for the rounds (`room`: what the plan's limit, `ToolRun.limit`, leaves beside the planned
+   * - anything else runs through the port (`runTool`), its output cut (`cutResult`) to `resultMaxWeight` and, past `LEAST_RESULT`, to
+   *   what the model's context has left for the rounds (`room`: what the plan's limit, `ToolRun.limit`, leaves beside the planned
    *   input, the tools' definitions and the last call's line, at the plan's ratio — the tools' text, definitions, steps and
    *   results alike, times `TOOL_TEXT_FACTOR` — and what providers add around the definitions — at least the room the
    *   plan kept for results).
@@ -1038,6 +1038,23 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     /** The calls of the steps the request that wrote the answer carried: set only when that round finished. */
     let trace: readonly ToolTrace[] = [];
     let stepsTokens = 0;
+    /**
+     * What a round's own turn takes of the room: its JSON as the tools' text is planned, but what its vendor attached to it
+     * (`providerOptions`: sealed reasoning, signatures) never more than the output the vendor reported for the round. A thinking round
+     * carries kilobytes of sealed letters for a hundred tokens. With no output reported, or none, by its letters.
+     */
+    const ownTurnTokens = (finished: Finished): number => {
+      let attached = "";
+      const said = JSON.stringify(finished.assistant, (key, value: unknown) => {
+        if (key !== "providerOptions") return value;
+        attached += JSON.stringify(value);
+        return undefined;
+      });
+      const sealed = estimateTokens(attached, toolRatio);
+      return estimateTokens(said, toolRatio) + Math.min(sealed, finished.usage?.outputTokens || sealed);
+    };
+    /** What results may still take past the room, so that each says at least what its call came to (`LEAST_RESULT`). */
+    const spare = Math.floor((bounds.contextTokens - prepared.call.maxOutputTokens) * CONTEXT_HEADROOM * LEAST_RESULTS_SHARE);
     // The correction belongs to just the next request, and only once in the run. The result of a tool that
     // really ran (even a refusal) stands: a copied label must never order the same work a second time.
     let correction: { step: number; system: string; first: Round; text: string; reasoning: string } | null = null;
@@ -1373,7 +1390,8 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       const results: ToolResult[] = [];
       const roundTrace: ToolTrace[] = [];
       const roundPages: FileCredit[] = [];
-      let left = room - stepsTokens - estimateTokens(JSON.stringify({ assistant: finished.assistant, results: [] }), toolRatio);
+      const ownTurn = ownTurnTokens(finished) + estimateTokens(JSON.stringify({ assistant: null, results: [] }), toolRatio);
+      let left = room - stepsTokens - ownTurn;
       let cut: Interruption | null = null;
       for (const toolCall of finished.toolCalls) {
         cut = interrupted();
@@ -1436,7 +1454,8 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
               if (madeCard) cardOffered = true;
               const framing = estimateTokens(JSON.stringify({ id: toolCall.id, name: toolCall.name, output: "" }), toolRatio);
               try {
-                output = cutResult(ran.outcome.output, Math.min(limits.resultMaxWeight, weightWithin(Math.max(0, left - framing), toolRatio)));
+                const fits = (tokens: number): number => weightWithin(Math.max(0, tokens - framing), toolRatio);
+                output = cutResult(ran.outcome.output, Math.min(limits.resultMaxWeight, Math.max(fits(left), Math.min(LEAST_RESULT, fits(left + spare)))));
                 // A file page is credited for the characters the model is given of it: all of it sent whole, what came through a cut
                 // to fit, nothing when none did (`creditAfterCut`; T4 part 4, item A).
                 const given = ran.outcome.credit === undefined ? null : creditAfterCut(ran.outcome.credit, ran.outcome.output, output);
@@ -1469,6 +1488,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
           }
         }
         if (changes !== null) changed = changes;
+        if (changes === true) guard.acted(toolCall);
         // Count the same usable result as the trace. An error, something the loop answered
         // itself, or a call that threw never got one. This is independent of whether the model
         // will finish another round or the conversation keeps traces at all.
@@ -1491,7 +1511,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       pages.push(roundPages);
       // A tool round has completed: the reply has done something.
       progress = true;
-      stepsTokens += estimateTokens(JSON.stringify(step), toolRatio);
+      stepsTokens += ownTurn + estimateTokens(JSON.stringify(results), toolRatio);
       if (tally.garbled >= 2 && !unusable) {
         unusable = true;
         await toolsUnusable(run, "garbled");
@@ -1567,7 +1587,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     // (A picture can have been stored all the same, and is then in the reply; a file cut off never is.)
     if (unmade !== null && !(unmade === GENERATE_IMAGE && carrying === true)) meter.forgiveLast();
     quiet();
-    log.info({ metric: "tool_rounds", runId: run.id, ...tally, final: forced !== null, silent: forced === "silent" }, "agent run: its tool rounds");
+    log.info({ metric: "tool_rounds", runId: run.id, ...tally, final: forced !== null, silent: forced === "silent", room, taken: stepsTokens, planned: bounds.planned, limit: bounds.limit }, "agent run: its tool rounds");
     const settle = () => {
       const estimate = meter.estimated();
       return conclude(run, out, { ...ending.last, progress }, meter.usage(), estimate, estimate, ending.noAnswer, looked.fields(), trace, replayed ? {} : { replayed }, carrying, changed ? ahead : null);

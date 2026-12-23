@@ -1,6 +1,6 @@
 import { ianaZone, UNKNOWN_ZONE } from "../../accounts/zone.ts";
-import { lockConversationKeys, takenBack } from "../../conversations/store.ts";
 import type { Queryable, Tx } from "../../db.ts";
+import { cut, SAID_MAX, stillStands, type SaidLine } from "../exchange.ts";
 import { momentAfter, ruleOf, type Rule } from "./when.ts";
 import { timedOf, type Timed } from "./words.ts";
 
@@ -83,30 +83,10 @@ export function countFrom(row: Pick<TimerRow, "rule" | "last_on">, clock: OwnerC
  */
 export const TIMERS_PER_AGENT = 100;
 
-/** The longest line of its owner's kept (characters): what is put to the Agent again at the hour. */
-export const SAID_MAX = 500;
 /** The longest that all of a timer's lines together are kept (the column's own check). */
 const SAID_ALL_MAX = 2000;
 /** The longest note of what to do (characters). */
 export const WHAT_MAX = 40;
-
-/** `s` cut to `max` characters (whole characters, never half of one). */
-export const cut = (s: string, max: number): string => Array.from(s).slice(0, max).join("");
-
-/** A line of an owner's that a timer is made from, and where its words stand. */
-export interface SaidLine {
-  seq: number;
-  text: string;
-}
-
-/**
- * Whether all of the messages `seqs` of `conversationId` still stand, and will until this transaction ends: what a timer is made or changed
- * from was read before the decision model was asked, and any of it may have been taken back meanwhile (conversations/store.ts `takenBack`).
- */
-export async function stillStands(t: Tx, conversationId: string, seqs: readonly number[]): Promise<boolean> {
-  await lockConversationKeys(t, [conversationId]);
-  return !(await takenBack(t, conversationId, seqs));
-}
 
 /**
  * A timer of `agentId` in `conversationId`, on at `count`, numbered after the Agent's last, made from its owner's lines `from` (oldest

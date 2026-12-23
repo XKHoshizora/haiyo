@@ -15,6 +15,7 @@ import { askFriendJudge, reserveFriendCalls } from "../friends/judge.ts";
 import { friendRoom } from "../friends/turns.ts";
 import { callInGroup, CANCELLED_OPENING, noneTriggered, overLaneLimit, queueRun, toldSince, type RunLimits, type Triggered } from "../runs.ts";
 import { lockAgent, type AgentRow } from "../store.ts";
+import { namesakesHere } from "../names.ts";
 import { judgeable, judgedAgentIds, mayAnswerUnasked, NOBODY, optionsFor, PICK, quietKey, requestFor, type Flaggable, type JudgeRequest, type Option } from "./candidates.ts";
 import { listenersFor, writeFlags, type MemoryFlag } from "./listeners.ts";
 import { alreadyCalled, FOLLOW, followCandidate, followScore } from "./follow.ts";
@@ -94,10 +95,11 @@ export async function decideProactive(deps: DecideDeps, conversationId: string, 
   if (invitation && !(await claimInvitation(db, conversationId, seq))) return noneTriggered();
   if ((!judge || !config.judge) && !invitation?.maker) return noneTriggered();
   const day = siteDay(new Date(), config.siteTimezone);
+  const namesakes = await namesakesHere(db, conversationId);
   const candidates = async (makerOnly = false) => {
     // Today's free allowance (每日额度) for the day the options' statement counts in.
     const seats = invitation ? { makerOnly, day, allowanceMicro: siteNumber(config, "freeDaily", day) } : undefined;
-    return affordable(db, await optionsFor(db, conversationId, seq, source.senderId, config, seats), config, new Date(), invitation?.social);
+    return affordable(db, await optionsFor(db, conversationId, seq, source.senderId, config, seats, namesakes), config, new Date(), invitation?.social);
   };
   const dayLeft = async () => !!judge && !!config.judge && !(await atDailyLimit(db, day, config.judge.dailyLimit, log));
   const mayVolunteer = async () => (await dayLeft()) && !(await unaskedShareSpent(db, day, config, log));
@@ -111,7 +113,8 @@ export async function decideProactive(deps: DecideDeps, conversationId: string, 
   const room = async () => (await (invitation?.social ? dayLeft() : mayVolunteer())) && (deps.mayAsk?.() ?? true);
   const canAsk = follow ? (deps.mayAsk?.() ?? true) : options.length === 0 ? await mayListen(db, day, config, log) : await room();
   if (!canAsk && !invitation?.maker) return noneTriggered();
-  const request = invitation ? noticeRequest(invitation.statement, options) : await requestFor(db, conversationId, seq, options, config.proactive, listeners, undefined, follow);
+  const statement = invitation?.statement(namesakes) ?? "";
+  const request = invitation ? noticeRequest(statement, options) : await requestFor(db, conversationId, seq, options, config.proactive, listeners, undefined, follow, namesakes);
   if (request === null) return noneTriggered();
   const { questions, flaggable } = request;
 
@@ -148,7 +151,7 @@ export async function decideProactive(deps: DecideDeps, conversationId: string, 
       // read the maker's options afresh before asking the separate, threshold-free Choice.
       if (!(await invitationAt(db, conversationId, seq, config))?.maker) return noneTriggered();
       const able = await candidates(true);
-      const option = await chooseOpener(invitation.statement, able, answers && await room() ? ask : null);
+      const option = await chooseOpener(statement, able, answers && await room() ? ask : null);
       if (!option) return noneTriggered();
       return db.tx((t) => settle(t, { conversationId, seq, options: able, config, log, winner: { option, p: null }, quiet: new Map(), invitation }));
     }

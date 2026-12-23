@@ -41,11 +41,11 @@ $$;
 
 -- A text is open when anything but white space stands beside its whole tokens. (U+FDD0, chr(64976), begins one: a noncharacter, which
 -- Unicode keeps for a program's own use.)
-create function public.words_open(words text) returns boolean language sql immutable parallel safe as $$
+create function public.words_open(given text) returns boolean language sql immutable parallel safe as $$
   select case
-    when words is null then false
-    when strpos(words, chr(64976)) = 0 then words ~ '[^ \t\r\n]'
-    else regexp_replace(words, '\uFDD0[tj][0-9]{1,4}\.[A-Za-z0-9_-]{39,}\uFDD1', '', 'g') ~ '[^ \t\r\n]'
+    when given is null then false
+    when strpos(given, chr(64976)) = 0 then given ~ '[^ \t\r\n]'
+    else regexp_replace(given, '\uFDD0[tj][0-9]{1,4}\.[A-Za-z0-9_-]{39,}\uFDD1', '', 'g') ~ '[^ \t\r\n]'
   end
 $$;
 
@@ -128,6 +128,9 @@ create index persona_proposals_kept_appellation_open_words on persona_proposals 
 create index persona_proposals_not_kept_open_words on persona_proposals ((0)) where public.words_open(not_kept);
 create index agent_appellations_appellation_open_words on agent_appellations ((0)) where public.words_open(appellation);
 create index contact_remarks_remark_open_words on contact_remarks ((0)) where public.words_open(remark);
+create index tell_permits_called_open_words on tell_permits ((0)) where public.words_open(called);
+create index tell_permits_matter_open_words on tell_permits ((0)) where public.words_open(matter);
+create index tell_permits_words_open_words on tell_permits ((0)) where public.words_open(words);
 create index agent_timers_what_open_words on agent_timers ((0)) where public.words_open(what);
 create index agent_timers_said_open_words on agent_timers ((0)) where public.words_open(said);
 create index agent_looks_description_open_words on agent_looks ((0)) where public.words_open(description);
@@ -139,7 +142,7 @@ create index agent_reports_note_open_words on agent_reports ((0)) where public.w
 create index look_reports_note_open_words on look_reports ((0)) where public.words_open(note);
 
 -- Down Migration
--- Before anything is locked nothing is lost by it. After, the code before 176 would show every locked word as a line of letters: refused.
+-- Before anything is locked nothing is lost by it. After, the code before 177 would show every locked word as a line of letters: refused.
 do $$
 declare
   place record;
@@ -154,7 +157,7 @@ begin
     held := held + n;
   end loop;
   if held > 0 then
-    raise exception '176 Down refused: % stored values are locked, and the code before 176 cannot open them', held;
+    raise exception '177 Down refused: % stored values are locked, and the code before 177 cannot open them', held;
   end if;
 end $$;
 drop index look_reports_note_open_words;
@@ -166,6 +169,9 @@ drop index whispers_body_open_words;
 drop index agent_looks_description_open_words;
 drop index agent_timers_said_open_words;
 drop index agent_timers_what_open_words;
+drop index tell_permits_words_open_words;
+drop index tell_permits_matter_open_words;
+drop index tell_permits_called_open_words;
 drop index contact_remarks_remark_open_words;
 drop index agent_appellations_appellation_open_words;
 drop index persona_proposals_not_kept_open_words;

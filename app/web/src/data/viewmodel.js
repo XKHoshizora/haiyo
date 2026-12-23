@@ -2025,6 +2025,8 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
     waitingNews: model.waiting ?? {},
     /** Conversation id (and `*`, all) → how many `timers` pushes came (model.js `applyTimers`): the lines and the Agent's page read again. */
     timersNews: model.timers ?? {},
+    /** How many `memory` pushes came: an open 关于我 is read again. */
+    memoryNews: model.memoryNews ?? 0,
   };
 }
 

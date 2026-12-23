@@ -297,7 +297,7 @@ Words and files are to lie locked in the database and the file store, and only t
 open what the database holds.
 
 - **A new site:** `openssl rand -base64 32`, then `TEXT_KEYS=1:<what it printed>`. Put it in the password manager before the first start. Nothing else.
-- **An existing one:** set `TEXT_KEYS` the same way **before** deploying the release that first asks for it (migration 176); without it that release
+- **An existing one:** set `TEXT_KEYS` the same way **before** deploying the release that first asks for it (migration 177); without it that release
   does not start, and the one before it goes on serving. The release changes nothing that is stored. What is there is locked later, by the release
   that also locks new words: its own steps are written here when it comes.
 - **A second key** (the first may have been seen): add it behind a comma with the next number, `1:<old>,2:<new>`. The last one locks from then on; the old

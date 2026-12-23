@@ -4,6 +4,7 @@ import { z } from "zod";
 import { personZone } from "../accounts/zone.ts";
 import { fitNotes, passageBudget } from "../agents/runtime/prompt.ts";
 import { readOwnedAgent, type AgentRow } from "../agents/store.ts";
+import { friendsOf } from "../agents/tell/tool.ts";
 import { lockConversationKeys, VISIBLE_JOIN } from "../conversations/store.ts";
 import type { Queryable, Tx } from "../db.ts";
 import { AppError, notFound, type ErrorDetails } from "../errors.ts";
@@ -19,6 +20,7 @@ import { noCallCanStart } from "./call.ts";
 import { recentLearned } from "./learned.ts";
 import { forgetManner, mannersShown, startManner } from "./manners.ts";
 import { loadNotes } from "./passage.ts";
+import { endPermit, listPermits, toldOf } from "./permits.ts";
 import { CHANGE_KEEP_DAYS } from "./sweep.ts";
 import { ownerNote } from "./clean.ts";
 import { keptOrigin } from "./origin.ts";
@@ -26,7 +28,7 @@ import { sortNote } from "./sort.ts";
 import { changeKind, count, countDecision } from "./stats.ts";
 import { getMemoryLanguage, getNewNotes, hearsayUsed, listHearsay, roomOf, type Note, type Sorted } from "./store.ts";
 import { weight, weightOf } from "./weight.ts";
-import { deleteNote, fits, insertNote, listRoom, listRoomExact, lockHearsay, lockRoom, readNote, roomLimit, takeHearsay, updateNote, type Room } from "./write.ts";
+import { deleteNote, fits, insertNote, keepFromOthers, listRoom, listRoomExact, lockHearsay, lockRoom, readNote, roomLimit, takeHearsay, updateNote, type Room } from "./write.ts";
 
 /**
  * The owner reads and edits the palace: the notes about them (shared by their Agents), each Agent's own notes, and the
@@ -74,6 +76,9 @@ const noteView = z.object({
   seenAt: z.string(),
 });
 const roomView = z.object({ notes: z.array(noteView), used: z.number(), limit: z.number(), maxNotes: z.number() });
+/** The owner's room says too whom they allowed to be told something (permits.ts), and on a note, who may be told that one (their ids). */
+const permitView = z.object({ id: z.string(), matter: z.string(), words: z.string(), person: z.object({ id: z.string(), displayName: z.string(), remark: z.string().optional(), handle: z.string() }), createdAt: z.string() });
+const ownerRoomView = roomView.extend({ notes: z.array(noteView.extend({ toldTo: z.array(z.string()).optional() })), permits: z.array(permitView).optional() });
 const hearsayView = z.object({
   id: z.string(),
   text: z.string(),
@@ -152,6 +157,21 @@ export function registerMemoryRoutes(app: FastifyInstance, { readLimit }: { read
     return { notes: notes.map((n) => toNoteView(n, sources)), used: weightOf(notes), limit: limitOf(room), maxNotes: limits.notes! };
   }
 
+  /** The owner's own room, with their permissions; while they have none, exactly the room. */
+  async function ownerView(ownerId: string): Promise<z.infer<typeof ownerRoomView>> {
+    const room = await view({ kind: "owner", ownerId });
+    const permits = await listPermits(db, ownerId);
+    if (permits.length === 0) return room;
+    const told = await toldOf(db, ownerId);
+    const people = new Map((await friendsOf(db, ownerId)).map((p) => [p.id, { id: p.id, displayName: p.name, ...(p.remark ? { remark: p.remark } : {}), handle: p.handle }]));
+    return {
+      ...room,
+      notes: room.notes.map((n) => (told.has(n.id) ? { ...n, toldTo: told.get(n.id)! } : n)),
+      // (One whose friendship ended between the two reads is not there any more.)
+      permits: permits.flatMap((p) => (people.has(p.personId) ? [{ id: p.id, matter: p.matter, words: p.words, person: people.get(p.personId)!, createdAt: p.createdAt.toISOString() }] : [])),
+    };
+  }
+
   async function noteOf(q: Queryable, room: Room, id: string): Promise<z.infer<typeof noteView>> {
     const note = await readNote(q, room, id);
     if (!note) throw notFound();
@@ -170,6 +190,9 @@ export function registerMemoryRoutes(app: FastifyInstance, { readLimit }: { read
     return weight(text) > left ? roomFull(left) : null;
   };
 
+  /** After the commit of a write to `room`: what the owner allowed somebody to be told may reach it (coverage.ts). */
+  const wrote = (room: Room): void => void (room.kind === "owner" && app.deps.memory?.wrote(room.ownerId));
+
   async function add(room: Room, ownerId: string, body: z.infer<typeof newNote>, log: FastifyBaseLogger) {
     const text = ownerNote(body.text);
     if (text === null) throw refused();
@@ -180,7 +203,7 @@ export function registerMemoryRoutes(app: FastifyInstance, { readLimit }: { read
     const sorted: Sorted =
       body.vault === undefined ? await sortNote(sortDeps(log, ownerId), text, room.kind, await getNewNotes(db, ownerId)) : { vault: body.vault, unsure: false };
     // The answer is the row this transaction wrote, read in it (fix round 1, F2): nothing done after the commit can turn it into a 404.
-    return db.tx(async (t) => {
+    const made = await db.tx(async (t) => {
       await lockRoom(t, room);
       const full = noRoomFor(room, await listRoom(t, room), text);
       if (full) throw full;
@@ -193,8 +216,11 @@ export function registerMemoryRoutes(app: FastifyInstance, { readLimit }: { read
         origin: "owner",
         originConversationId: null,
       });
+      if (body.vault === true) await keepFromOthers(t, room, [id], "now");
       return noteOf(t, room, id);
     });
+    wrote(room);
+    return made;
   }
 
   async function edit(room: Room, ownerId: string, noteId: string, body: { text?: string; vault?: boolean }, log: FastifyBaseLogger) {
@@ -231,6 +257,8 @@ export function registerMemoryRoutes(app: FastifyInstance, { readLimit }: { read
       // A text the owner typed may hold anything, so the note no longer began only where it did (origin.ts).
       const typed = text !== undefined && text !== note.text ? { text, originConversationId: keptOrigin(note.originConversationId, { from: "owner" }) } : {};
       if (changed) await updateNote(t, room, noteId, { ...patch, ...typed });
+      // The lock: not for others, whoever they allowed to be told before (permits.ts).
+      if (body.vault === true) await keepFromOthers(t, room, [noteId], "now");
       return {
         view: await noteOf(t, room, noteId),
         unlocked: body.vault === false && note.vault,
@@ -242,6 +270,7 @@ export function registerMemoryRoutes(app: FastifyInstance, { readLimit }: { read
     if (done.unlocked) count(db, "owner_unlocked");
     if (done.locked) count(db, "owner_locked");
     if (done.editedAuto) count(db, "owner_edited_auto_note");
+    wrote(room);
     return done.view;
   }
 
@@ -250,7 +279,8 @@ export function registerMemoryRoutes(app: FastifyInstance, { readLimit }: { read
    * room's lock: the reply `from` must be an Agent's message of a social conversation the owner can see, sent by an Agent of theirs (this
    * one, for its own note), and posted by a run that was shown this very note (else 404, as for anything not theirs); the note must still
    * be exactly the version that run read (else 409 `note_changed`, nothing written: it was edited, merged, vaulted or deleted since, and
-   * the owner's row turns into the text-free marker). One committed open→vault transition, counted apart from the memory page's own
+   * the owner's row turns into the text-free marker). One it was shown out of the vault, because the owner had allowed that person to be told
+   * (permits.ts), is theirs again from here on. One committed transition, counted apart from the memory page's own
    * (`social_note_vaulted_from_reply`, never `owner_locked`).
    */
   async function vaultFromReply(room: Room, ownerId: string, noteId: string, from: { conversationId: string; seq: number }, agentId: string | null) {
@@ -270,8 +300,10 @@ export function registerMemoryRoutes(app: FastifyInstance, { readLimit }: { read
       if (version === null) return "unknown";
       // The note now, its state and exact version from one read (`listRoomExact`), under the lock every writer of the room takes.
       const now = (await listRoomExact(t, room)).find((e) => e.note.id === noteId);
-      if (now === undefined || now.note.vault || now.updatedAt !== version) return "changed";
+      // (In the vault at the very version it was shown: shown because the owner allowed that person to be told it. Now they say no.)
+      if (now === undefined || now.updatedAt !== version) return "changed";
       await updateNote(t, room, noteId, { vault: true, vaultBy: "owner", unsure: false });
+      await keepFromOthers(t, room, [noteId], "now");
       // The answer is the row as this transaction left it (fix round 1, F2), not a read after the lock is let go.
       return noteOf(t, room, noteId);
     });
@@ -315,7 +347,7 @@ export function registerMemoryRoutes(app: FastifyInstance, { readLimit }: { read
     }
     if (resolved === null) return true;
     const found = await loadNotes(db, agent, { place: "own", manners: config.memory.learn.manner === "on" ? config.memory.learn.mannerAt : null });
-    const planned = planRatio(await db.tx((t) => readRatio(t, ratioKey(resolved))));
+    const planned = planRatio(await db.tx((t) => readRatio(t, ratioKey(resolved))), resolved);
     // (Task TZ: measured as its own conversation's reply is made — in its owner's zone.)
     return fitNotes(found, "own", await personZone(db, agent.ownerId), ownerName, passageBudget(resolved.contextTokens, resolved.call.maxOutputTokens, config.memory.passageShare), planned).fits;
   }
@@ -325,10 +357,18 @@ export function registerMemoryRoutes(app: FastifyInstance, { readLimit }: { read
 
   // --- the owner's room: what all their Agents may know about them -------------------------------------------------
 
-  api.get("/api/memory/notes", { schema: { params: empty, querystring: empty, response: { 200: roomView } } }, async (req) => {
+  api.get("/api/memory/notes", { schema: { params: empty, querystring: empty, response: { 200: ownerRoomView } } }, async (req) => {
     const me = await requirePrincipal(req);
     await readLimit(req, me.id);
-    return view({ kind: "owner", ownerId: me.id });
+    return ownerView(me.id);
+  });
+
+  // Taken back on the memory page: from the next reply on, whoever it is asking. Saying it to the Agent does the same (agents/tell/tool.ts).
+  api.delete("/api/memory/permits/:id", { schema: { params: noteParams, querystring: empty, body: empty.nullish(), response: { 200: ok } } }, async (req) => {
+    const me = await requirePrincipal(req);
+    await writeLimit(req, me.id);
+    if (!(await db.tx((t) => endPermit(t, me.id, req.params.id)))) throw notFound();
+    return { ok: true as const };
   });
 
   api.post("/api/memory/notes", { schema: { params: empty, querystring: empty, body: newNote, response: { 201: noteView } } }, async (req, reply) => {
@@ -605,6 +645,7 @@ export function registerMemoryRoutes(app: FastifyInstance, { readLimit }: { read
         return noteOf(t, room, id);
       });
       count(db, "hearsay_confirmed");
+      wrote(room);
       return reply.code(201).send(made);
     },
   );
@@ -674,6 +715,7 @@ export function registerMemoryRoutes(app: FastifyInstance, { readLimit }: { read
         await again();
         // A change the owner confirmed may have left a room nearly full.
         if (verb === "confirm") app.deps.memory?.changed(agent.id);
+        if (verb !== "discard") wrote({ kind: "owner", ownerId: me.id });
         return report.dropped > 0 ? { ...decided, dropped: report.dropped } : decided;
       },
     );

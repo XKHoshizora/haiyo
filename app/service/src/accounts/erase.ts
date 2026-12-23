@@ -191,6 +191,8 @@ export const ERASURE_PLAN: readonly ErasureEntry[] = [
   { column: "reserved_handles.principal_id", act: "delete", why: "the handles they gave up are never free again: kept only as hashes (step: handles), as their own is" },
   { column: "social_pairs.a_id", act: "keep", why: "a chat between a person and an Agent stays readable for the other side" },
   { column: "social_pairs.b_id", act: "keep", why: "as above" },
+  { column: "tell_permits.owner_id", act: "delete", why: "what they said about whom their Agents may tell what, in their words" },
+  { column: "tell_permits.person_id", act: "delete", why: "what others allowed them to be told: there is nobody left to tell" },
   { column: "terms_acceptances.principal_id", act: "delete", why: "what they agreed to: no account, no contract" },
   { column: "usage_records.agent_id", act: "keep", why: "the site's record of what it paid for: model, tokens, cost, naming the tombstone" },
   { column: "usage_records.owner_id", act: "keep", why: "as above" },
@@ -238,7 +240,7 @@ export type WordsAct =
 
 /**
  * Whether what a column holds can be read by whoever has the database, a dump or a disk (docs/design/2026-12-23-sealed-at-rest.md):
- * `locked` — every string of it is a token of src/words/lock.ts, migration 176 has an index of the rows where one is not, and the job
+ * `locked` — every string of it is a token of src/words/lock.ts, migration 177 has an index of the rows where one is not, and the job
  * (src/words/job.ts) locks what it finds there — or it stays readable, and why. Who, where, when, what kind and how many stay; what
  * somebody wrote, or had written for them, does not.
  */
@@ -267,7 +269,7 @@ const LOGIN = "stays, because the login is found by it";
  * whether the column is locked. Every text, JSON or bytes column of the service's tables is here, but those whose values the schema itself
  * closes to a fixed list. (The operators' login has a schema of its own, `operator_auth`: no person's words are in it.)
  * tests/erasure-words.test.ts reads the schema and fails when a new column is not here: a row kept as a shell (a run, an errand) was twice
- * found still holding a sentence of theirs (2026-12-23). A column that becomes `locked` needs a migration with its index (176 says how).
+ * found still holding a sentence of theirs (2026-12-23). A column that becomes `locked` needs a migration with its index (177 says how).
  */
 export const WORDS_PLAN: readonly WordsEntry[] = [
   // ── Rows that stay as shells and lose their words
@@ -376,6 +378,7 @@ export const WORDS_PLAN: readonly WordsEntry[] = [
   { table: "persona_proposals", columns: ["persona", "intro", "field", "appellation", "about", "kept_appellation", "not_kept"], act: "whole", lock: "locked", why: "a draft of what an Agent is, for its owner alone" },
   { table: "agent_appellations", columns: ["appellation"], act: "whole", lock: "locked", why: "what an Agent calls somebody" },
   { table: "contact_remarks", columns: ["remark"], act: "whole", lock: "locked", why: "what somebody calls a contact, for themselves alone" },
+  { table: "tell_permits", columns: ["called", "matter", "words"], act: "whole", lock: "locked", why: "whom their Agents may tell what, in their words" },
   { table: "agent_timers", columns: ["what", "said"], act: "whole", lock: "locked", why: "what a timer is to do, in the words it was asked with" },
   { table: "agent_timers", columns: ["rule", "zone"], act: "whole", lock: "stays, because it is when the timer is due", why: "as its words" },
   { table: "agent_looks", columns: ["description"], act: "whole", lock: "locked", why: "what an Agent looks like, in words" },
@@ -455,7 +458,7 @@ export const WORDS_PLAN: readonly WordsEntry[] = [
   { table: "pgmigrations", columns: ["name"], act: "none", lock: SITE, why: "a migration's name" },
 ];
 
-/** The locked columns as `table.column`: what migration 176 indexes and the job (src/words/job.ts) looks at. */
+/** The locked columns as `table.column`: what migration 177 indexes and the job (src/words/job.ts) looks at. */
 export const LOCKED_COLUMNS: readonly string[] = WORDS_PLAN.flatMap((e) => (e.lock === "locked" ? e.columns.map((c) => `${e.table}.${c}`) : []));
 
 /** The `clear` entries of `WORDS_PLAN`, as statements on `$1` (the person's id and their Agents'). */

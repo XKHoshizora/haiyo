@@ -8,7 +8,7 @@ import { bodyIsOpen, textIsOpen } from "./helpers/open-words.ts";
 import { TEST_TEXT_KEYS } from "./helpers/text-keys.ts";
 
 /**
- * What is open is said in SQL (migration 176), for the indexes that find an open row, and must be what the lock leaves open (TypeScript).
+ * What is open is said in SQL (migration 177), for the indexes that find an open row, and must be what the lock leaves open (TypeScript).
  * Here the two are held to each other, and the indexes to `WORDS_PLAN`. And the word by which a start knows its keys.
  */
 const { db } = useApp({ agentWorker: false });

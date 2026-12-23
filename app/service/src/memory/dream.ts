@@ -16,6 +16,7 @@ import { todayIn } from "./review.ts";
 import { addsNothing, resortNote, sortNote, type SortDeps } from "./sort.ts";
 import { count, countDreamOps } from "./stats.ts";
 import { getMemoryLanguage, getMemoryModel, getNewNotes, listAgentNotes, listOwnerNotes, roomOf, type NoteKind, type Sorted } from "./store.ts";
+import { coverWaiting } from "./coverage.ts";
 import { sortWaiting } from "./waiting.ts";
 import { weight, weightOf } from "./weight.ts";
 import { listRoomExact, type ExactNote, type Room } from "./write.ts";
@@ -37,7 +38,7 @@ import { listRoomExact, type ExactNote, type Room } from "./write.ts";
  *   something since `dreamed_at`. Then `dreamed_at` is set, whether or not anything changed. A call that fails sets nothing:
  *   the next sweep tries again, three tries in all in a day (the rooms already done are not paid for twice). A call the memory
  *   allowance refuses is no failure and no try: it sets nothing either, and the owner's dreams and naps wait for the next site day.
- *   The same sweep then judges the notes nobody could judge when they were written (waiting.ts), whoever dreams.
+ *   The same sweep then judges the notes nobody could judge when they were written (waiting.ts, coverage.ts), whoever dreams.
  * - A nap: a change that leaves a room at or above `napAt` of its limit asks (`NapJob`) for that room to be consolidated at
  *   once, without waiting for idleness, at most once per `dreamEveryMs` per room. A nap does not touch `dreamed_at`.
  *
@@ -93,9 +94,11 @@ export interface DreamState {
   refused: Map<string, number>;
   /** The notes waiting for their judgement whose request failed the last time (waiting.ts `sortWaiting`): they are asked about last. */
   unanswered: Set<string>;
+  /** The owners whose notes were not judged under what they allowed because the request failed the last time (coverage.ts `coverWaiting`): they are asked about last. */
+  uncovered: Set<string>;
 }
 
-export const newDreamState = (): DreamState => ({ rooms: new Map(), failures: new Map(), done: new Map(), refused: new Map(), unanswered: new Set() });
+export const newDreamState = (): DreamState => ({ rooms: new Map(), failures: new Map(), done: new Map(), refused: new Map(), unanswered: new Set(), uncovered: new Set() });
 
 /** Whether the owner's dreams wait for the memory allowance at `now` (and forgets a wait that is over). */
 function waitsForAllowance(state: DreamState, ownerId: string, now: number): boolean {
@@ -363,6 +366,7 @@ async function sweep(deps: PipelineDeps, ctx: DreamContext): Promise<void> {
   }
   // Last: after an outage it may take minutes, and the dreams, queued by now, do not wait for it.
   await sortWaiting(deps, ctx.closing, ctx.dream.unanswered);
+  await coverWaiting(deps, ctx.closing, ctx.dream.uncovered);
 }
 
 /** Whether the owner's switch for 入梦 is on (`accounts.dream`; on before they chose). */
@@ -651,6 +655,7 @@ async function dreamRoom(deps: PipelineDeps, ctx: DreamContext, by: AgentRow, ro
     countDreamOps(db, made, new Set(ops.flatMap((o) => (o.op === "lock" ? [refs.get(o.ref)!.id] : []))));
     // A dream's card: only with 先问我再记.
     for (const n of notices) if (n.body.pending === true) count(db, "card_shown_ask_first");
+    if (room.kind === "owner") ctx.wrote?.(by.ownerId);
   }
   log.info({ metric: "memory_dream", agentId: by.id, room: room.kind, ops: ops.length, notices: notices?.length ?? 0 }, "a memory dream ended");
   return "done";

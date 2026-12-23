@@ -4,6 +4,7 @@ import { AppError } from "../errors.ts";
 import type { Mention, MentionsRead } from "../messages/model.ts";
 import { principalDisabledSql } from "../principals/active.ts";
 import { handleOf } from "../principals/store.ts";
+import { labelName } from "./runtime/prompt.ts";
 
 /**
  * Who a mention means (Task M): decided once, when a message is sent — or, for an Agent's reply, posted — and stored
@@ -290,6 +291,95 @@ export function mentionTokens(text: string, skip: readonly Range[] = []): Token[
   return found;
 }
 
+/** An account in brackets, `（@账号）`: the brackets and the `@` of either width. */
+const IN_BRACKETS = /[（(][@＠]([A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)?)[)）]/g;
+
+/** A name with its account beside it, `名字（@账号）`, where a line writes one (`labelled`). */
+export interface Labelled<A> {
+  /** Whose account it is; null when it is none of those the line was read with: it means none of them, whatever its name. */
+  who: A | null;
+  /** Whether an `@` stands before the name: written as a call. */
+  called: boolean;
+  /** All of it, from the name or the `@` before it to the closing bracket. */
+  start: number;
+  end: number;
+  /** The `@账号` in the brackets. */
+  at: number;
+  length: number;
+}
+
+/**
+ * Every `名字（@账号）` of `text`, in order: the one way a model is told which of two is meant (runtime/prompt.ts `callName`), which a reply
+ * writes back and a person copies. It is ONE mention, of that one account. With an `@` before the name it calls that account and nobody
+ * else — the name alone may be another's, or another's handle —; without one it calls nobody, and where a plain name may address somebody
+ * (friends/group-decision.ts) it addresses that account. The name may stand in bold, with the brackets or without them, and a space may
+ * follow it; brackets and `@` count in either width, as an external Agent is shown them.
+ *
+ * `accounts`: those it may name, by the name each has now. An account after words that are not its name is no such mention, but a lone
+ * `@账号` in brackets. One that is none of `accounts` (it left, or is a person where only Agents are asked about) still says of the name
+ * before it that this one is meant, and none of them.
+ */
+export function labelled<A extends { name: string; handle: string }>(text: string, accounts: readonly A[]): Labelled<A>[] {
+  const found: Labelled<A>[] = [];
+  for (const match of text.matchAll(IN_BRACKETS)) {
+    const handle = match[1]!.toLowerCase();
+    const its = accounts.filter((a) => a.handle.toLowerCase() === handle);
+    const name = nameBefore(text, match.index, its.length > 0 ? its : accounts);
+    if (name === null) continue;
+    // (Somebody whose name is another's with its account: the longer one is what was written.)
+    while (found.length > 0 && found.at(-1)!.end > name.start) found.pop();
+    found.push({ who: its[0] ?? null, ...name, end: match.index + match[0].length, at: match.index + 1, length: match[0].length - 2 });
+  }
+  return found;
+}
+
+/** Where the name of one of `accounts` that ends at `end` of `text` begins, and whether an `@` stands before it; null when none does. */
+function nameBefore(text: string, end: number, accounts: ReadonlyArray<{ name: string; handle: string }>): { start: number; called: boolean } | null {
+  const plain = (at: number): number => {
+    let from = at;
+    while (from > 0 && at - from < 3 && text[from - 1] === "*") from -= 1;
+    return from;
+  };
+  let last = end;
+  while (last > 0 && /[^\S\r\n]/.test(text[last - 1]!)) last -= 1;
+  let start = -1;
+  for (const { name, handle } of accounts) {
+    // (As a model is shown it, and as people are.)
+    for (const shown of [labelName(name, handle), name.trim()]) {
+      for (const to of [last, plain(last)]) {
+        const from = to - shown.length;
+        if (shown !== "" && from >= 0 && (start === -1 || from < start) && text.slice(from, to).toLowerCase() === shown.toLowerCase()) start = from;
+      }
+    }
+  }
+  if (start === -1) return null;
+  for (const from of [start, plain(start)]) {
+    if (/^[@＠]$/.test(text[from - 1] ?? "") && !/[A-Za-z0-9_]/.test(text[from - 2] ?? "")) return { start: from - 1, called: true };
+  }
+  return { start, called: false };
+}
+
+/**
+ * Whose the accounts are that `text` holds in brackets (`IN_BRACKETS`, the first MENTION_LIMIT of them), by their full handles, wherever
+ * they are: `here` when one is a current member of conversation `conversationId` that a typed `@` can name (`namedIn`). One query, none
+ * for a text without any.
+ */
+async function bracketed(q: Queryable, conversationId: string, text: string): Promise<Array<{ id: string; name: string; handle: string; agent: boolean; here: boolean }>> {
+  const handles = [...new Set([...text.matchAll(IN_BRACKETS)].map((m) => m[1]!.toLowerCase()))].slice(0, MENTION_LIMIT);
+  if (handles.length === 0) return [];
+  const { rows } = await q.query<{ id: string; name: string; handle: string; agent: boolean; here: boolean }>(
+    `select p.id, p.display_name as name, ${handleOf("p")} as handle, p.kind = 'agent' as agent,
+            (exists (select 1 from memberships m where m.conversation_id = $1 and m.principal_id = p.id and m.left_seq is null)
+              and not exists (select 1 from agents a where a.principal_id = p.id and a.deleted_at is not null) and not ${principalDisabledSql("p")}) as here
+       from (select h.id from principals h where h.kind = 'human' and h.handle = any($2::citext[])
+             union select g.id from principals o join principals g on g.owner_id = o.id and g.kind = 'agent'
+                    where o.handle = any($3::citext[]) and lower(o.handle::text || '.' || g.handle::text) = any($2::text[])) found
+       join principals p on p.id = found.id order by here desc, p.id`,
+    [conversationId, handles, handles.filter((h) => h.includes(".")).map((h) => h.slice(0, h.indexOf(".")))],
+  );
+  return rows;
+}
+
 /**
  * The handles `tokens` name (`mentionTokens`): distinct, in the order they first appear, at most the first MENTION_LIMIT
  * — what one message may look up. Pure: no lookup, so a text that names nobody costs no query.
@@ -435,6 +525,8 @@ export async function checkPicked(
  * it always was there (spec 6.5): by its full handle or its name part as a whole mention, and by `@` and its name
  * anywhere (case ignored), outside code. At most MENTION_LIMIT in all, the picked ones first; in order of their ranges.
  * Nothing in an address is read (`addressRanges`, and an `@` right after `/`).
+ * A name with its account beside it is read before all of these, and as one (`labelled`): `@名字（@账号）` is an entry for that account alone,
+ * with the range of its `@账号`, and `名字（@账号）` is none.
  * With them, read by the same reading at the same moment (fix round 1, I-1): `asksAgent`, whether a typed `@…` asked an
  * Agent it could not name — a bare name two or more Agent members share (and no person), or the full handle of an Agent
  * that is not one of the conversation's (or of two live ones): stored as `messages.asks_agent`, for the proactive
@@ -449,11 +541,23 @@ export async function mentionsAtSend(
 ): Promise<MentionsRead> {
   const kept = picked.map(({ id, start, length }) => ({ id, start, length }));
   // No `@` typed anywhere: only what was picked (and no query at all).
-  if (!text.includes("@")) return { mentions: kept.length === 0 ? null : kept, asksAgent: false };
+  if (!/[@＠]/.test(text)) return { mentions: kept.length === 0 ? null : kept, asksAgent: false };
   const taken: Range[] = picked.map((m) => [m.start, m.start + m.length] as const);
-  const { tokens, skip } = typedReading(text, taken, addresses);
+  const { tokens: all, skip } = typedReading(text, taken, addresses);
   const typed: Mention[] = [];
   let asksAgent = false;
+  // Names with their accounts first: what is read below is read outside them.
+  const toRead = readableIn(text, skip);
+  const labels = labelled(text, await bracketed(q, conversation.id, text)).filter((l) => toRead(l.at, l.length));
+  const labelRanges = labels.map((l) => [l.start, l.end] as const);
+  for (const l of labels) {
+    // (A name picked from the list says itself whom it calls: the account typed after it adds nobody.)
+    if (!l.called || taken.some(([a, b]) => a < l.end && l.start < b)) continue;
+    if (l.who?.here) typed.push({ id: l.who.id, start: l.at, length: l.length });
+    else if (l.who?.agent) asksAgent = true;
+  }
+  const beside = outside(labelRanges);
+  const tokens = all.filter((t) => beside(t.start, t.length));
   const own = conversation.type === "agent" ? await ownAgent(q, conversation.id) : null;
   if (tokens.length > 0) {
     const handles = mentionedHandles(tokens);
@@ -463,19 +567,19 @@ export async function mentionsAtSend(
       const id = ownHandle(token.handle) && handles.includes(token.handle) ? own!.id : named.get(token.handle);
       if (id !== undefined) typed.push({ id, start: token.start, length: token.length });
     }
-    asksAgent = shared.size > 0 || (await anyAgentHandle(q, handles.filter((h) => h.includes(".") && !ownHandle(h) && !named.has(h))));
+    asksAgent = asksAgent || shared.size > 0 || (await anyAgentHandle(q, handles.filter((h) => h.includes(".") && !ownHandle(h) && !named.has(h))));
   }
   if (own !== null && own.name !== "") {
     const byName = new RegExp(`@${own.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "giu");
     // (Read as the handles are: outside code, addresses and what was picked or read already, not after a `/`.)
-    const readable = readableIn(text, [...skip, ...typed.map((m) => [m.start, m.start + m.length] as const)]);
+    const readable = readableIn(text, [...skip, ...labelRanges, ...typed.map((m) => [m.start, m.start + m.length] as const)]);
     for (const match of text.matchAll(byName)) {
       if (readable(match.index!, match[0].length)) typed.push({ id: own.id, start: match.index!, length: match[0].length });
     }
   }
   const room = Math.max(0, MENTION_LIMIT - kept.length);
-  const all = [...kept, ...typed.sort((a, b) => a.start - b.start).slice(0, room)];
-  return { mentions: all.length === 0 ? null : all.sort((a, b) => a.start - b.start), asksAgent };
+  const stored = [...kept, ...typed.sort((a, b) => a.start - b.start).slice(0, room)];
+  return { mentions: stored.length === 0 ? null : stored.sort((a, b) => a.start - b.start), asksAgent };
 }
 
 /** The Agent of its own conversation `conversationId`: its id, full handle and name part (lower-cased), and its name. */

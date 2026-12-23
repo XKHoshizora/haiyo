@@ -4,6 +4,7 @@ import pg from "pg";
 import { describe, expect, it } from "vitest";
 import { missedConfirmationSql } from "../src/agents/persona.ts";
 import { recentSql } from "../src/agents/activity.ts";
+import { everybodyHereSql } from "../src/agents/names.ts";
 import { refusedThere } from "../src/agents/context.ts";
 import { unaskedSql } from "../src/agents/origin.ts";
 import { createAgentPort } from "../src/agents/port-impl.ts";
@@ -12,6 +13,7 @@ import { lockAgent } from "../src/agents/store.ts";
 import { VISIBLE_JOIN, visibleJoin } from "../src/conversations/store.ts";
 import { attachmentsSql, notReport } from "../src/messages/model.ts";
 import { postingRun } from "../src/messages/read.ts";
+import { friendNamedSql } from "../src/agents/tell/tool.ts";
 import { remarksSaidSql } from "../src/principals/remarks.ts";
 import { lookSeenSql, ownerDisabledSql } from "../src/social/reach.ts";
 import { blockedByReader } from "../src/social/relations.ts";
@@ -140,7 +142,11 @@ const BEFORE_SHAPES: Record<string, string> = {
   ownTool: "6fc79b84e7f189f9",
   ownAsk: "f51bb7579a7e328e",
   group: "0ff4f16a398effbe",
-  social: "07915c72cd2964ff",
+  // 2026-12-23 (who may be told what, migration 175): measured before and after — the counts are unchanged and only the TEXT of the two
+  // reads of the notes changed (memory/passage.ts `socialNotes`): the owner's room also says which of its notes the person there may be
+  // told (`coveredIdsSql`, a subselect of the same statement, no lock), and both return the one stamp the reply records, not three. With
+  // the two old texts put back, the set is the one before (07915c72cd2964ff).
+  social: "0a6b4d8d5466652e",
   pause: "cc2fe76c00b69a49",
   interjection: "77948c951509df7e",
   socialOff: "64031ddbc4b8d7c7",
@@ -285,6 +291,12 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
   // 2026-12-23: the rows of conversations, Agents and errands are locked `for no key update` (conversations/store.ts `lockConversation`): the
   // same locks, as many. (First: an entry below may spell the end of a statement that takes one.)
   ["for no key update", "for update", "a lock no longer holds back whoever only checks a foreign key to the row"],
+  // (Before the rest: the entries below spell what follows this column of the page's read.)
+  [
+    " as text, m.mentions, ",
+    " as text, ",
+    "two of one name: the context's page read also returns whom a line's text means (agents/context.ts `loadPage`), so that a mention of one of two says which (agents/names.ts `sayWhich`) — a column more, no statement more, no lock more",
+  ],
   // 用上了 on as shipped (2026-12-23): the fan-out's read says whether a reply of the owner's own conversation carries a mark (messages/read.ts
   // `marks`) — a column more on a statement already made; what the mark says is asked only when there is one, and none is here.
   [shapeOf(", c.type = 'agent' and exists (select 1 from note_uses nu where nu.message_id = m.id) as marked"), "", "the posting run's read also says whether the reply carries a 用上了 mark"],
@@ -465,6 +477,9 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
   ],
   // 备注名, slice 2 (design 2026-12-09): in the Agent's own conversation the statement that reads its owner's name also returns whom the
   // names its owner gave people mean (principals/remarks.ts `remarksSaidSql`) — one column, no statement more, no lock.
+  // Who may be told what (2026-12-23; migration 175): the same read also says whether the owner named a friend in their latest lines
+  // (agents/tell/tool.ts `friendNamedSql`) — one column, no statement more, no lock.
+  [shapeOf(`, ${friendNamedSql()} as named from principals where id = $1`), " from principals where id = $1", "may_tell is offered where the owner named a friend"],
   [shapeOf(`select display_name, ${remarksSaidSql()} as remarked from principals where id = $1`), "select display_name from principals where id = $1", "备注名 slice 2: the owner's statement returns the remarks said"],
   // (First: written with today's text of the one counting rule's amount; the entries below turn the rest of that statement back.)
   [
@@ -636,6 +651,16 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
     ),
     "select others_points_micro::text as points from accounts where principal_id = $1",
     "hardening (admission reserves nothing against N): the admission of a reply for others reads N together with what the owner's other replies for others hold in flight (metering/others.ts `othersAdmission`) — the same one statement, widened; no statement more, no lock more",
+  ],
+  [
+    `, ${shapeOf(everybodyHereSql("$1"))} as here`,
+    "",
+    "two of one name: the group scene's title read and the social scene's pair read also return everybody whose name the reply may read (agents/names.ts `everybodyHereSql`), so that two of one name are told apart — a column more, no statement more, no lock more",
+  ],
+  [
+    "select ratio, samples, line_samples, est_mean, rep_mean, est_var, est_cov from token_ratios where key = $1",
+    "select ratio, samples from token_ratios where key = $1",
+    "a model's ratio is read with how its count grows (metering/tokens.ts `readRatio`, migration 176): the same one row, no statement more",
   ],
   // (Last: the entries above spell some statements by calling today's helpers — L3's `lookSeenSql` — whose text holds the disable's
   // predicate; these then take it out of the statements no entry above rewrote.)

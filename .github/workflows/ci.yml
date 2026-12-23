@@ -162,6 +162,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      # A migration numbered before one that master (and so a live database) has already would stop the next deploy at its start.
+      - name: new migrations come after master's
+        run: git fetch -q --depth=1 origin master && node scripts/dev/check-migration-order.mjs FETCH_HEAD
       # Needs no install: it only reads the sample files and the service sources.
       - run: node scripts/calibrate-memory.mjs --check
         working-directory: app/service

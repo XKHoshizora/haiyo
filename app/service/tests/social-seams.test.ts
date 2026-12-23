@@ -86,7 +86,7 @@ describe("the seams: reach is the rule, the money stubs say yes, notes are none"
     expect(await db.tx((t) => othersAdmissible(t, app.deps.config, owner.id, new Date()))).toBe(true);
     const s = (await seedSocial(app, { owner, agentId: agent.id, visitor: v })).conversationId;
     expect(s).toBeTruthy();
-    expect(await db.tx((t) => loadNotes(t, asAgent(owner, agent), { place: "social" }))).toEqual(NO_NOTES);
+    expect(await db.tx((t) => loadNotes(t, asAgent(owner, agent), { place: "social", to: null }))).toEqual(NO_NOTES);
   });
 
   it("own and group notes are read as before, on a plain connection", async () => {

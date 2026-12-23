@@ -8,7 +8,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { A1, A2, AG1, AG2, MODELS, P1, PRINCIPALS, ME, agentConv, agentOf, agentPrincipal, apiError, deferred, providerOf, syncOf } from "./fixtures.js";
-import { click, elapse, flush, inMain, installBrowser, mainText, openApp } from "./harness.jsx";
+import { click, elapse, flush, inMain, installBrowser, mainText, openApp, push } from "./harness.jsx";
 import { optionsOf, pickOption } from "./select-helpers.js";
 import { checkedRow, pickerButton, pickerList, pickerPanel, pickerRow, pickerTabs, pickerTabsShown, rowName, rowNote, rowText, showTab } from "./model-select-helpers.js";
 import { weightOf } from "../src/data/memoryWeight.js";
@@ -40,8 +40,8 @@ const note = (id, text, fields = {}) => ({
  * A fake memory service: the rooms' routes over mutable notes; `used` counts the characters of both lists as the service does.
  * `over` replaces any route.
  */
-function service({ notes = [], hearsay = [], limit = 100, hearsayLimit = 60, fits = true, maxNotes = undefined, over = {} } = {}) {
-  const s = { notes: [...notes], hearsay: [...hearsay], limit, hearsayLimit, fits, maxNotes };
+function service({ notes = [], hearsay = [], permits = [], limit = 100, hearsayLimit = 60, fits = true, maxNotes = undefined, over = {} } = {}) {
+  const s = { notes: [...notes], hearsay: [...hearsay], permits: [...permits], limit, hearsayLimit, fits, maxNotes };
   let n = 100;
   const used = () => weightOf(s.notes);
   const room = () => ({ notes: structuredClone(s.notes), used: used(), limit: s.limit, ...(s.maxNotes === undefined ? {} : { maxNotes: s.maxNotes }) });
@@ -77,7 +77,12 @@ function service({ notes = [], hearsay = [], limit = 100, hearsayLimit = 60, fit
     getMemoryConversion: vi.fn(async () => ({ state: "done", result: { rooms: 0, converted: 0, kept: 0, noRoom: 0, failedRooms: 0 } })),
     getModels: vi.fn(async () => MODELS),
     listProviders: vi.fn(async () => ({ providers: [providerOf()] })),
-    listMemoryNotes: vi.fn(async () => room()),
+    listMemoryNotes: vi.fn(async () => ({ ...room(), ...(s.permits.length > 0 ? { permits: structuredClone(s.permits) } : {}) })),
+    deleteMemoryPermit: vi.fn(async (id) => {
+      s.permits = s.permits.filter((p) => p.id !== id);
+      for (const x of s.notes) delete x.toldTo;
+      return null;
+    }),
     addMemoryNote: vi.fn(async (body) => add(body)),
     patchMemoryNote: vi.fn(async (id, body) => patch(id, body)),
     deleteMemoryNote: vi.fn(async (id) => remove(id)),
@@ -418,6 +423,84 @@ describe("the 关于我 room on the Settings page", () => {
     await openPalace(svc);
     expect(within(document.querySelector(".main-col")).getByRole("alert")).toBeTruthy();
     expect(room("关于我")).toBeNull();
+  });
+});
+
+describe("可以告诉谁", () => {
+  const LIN = "3f0d1c52-8a5b-4b5e-9a43-0f3d5b2c7e11";
+  const permit = (id, words, person = {}, matter = "行程") => ({ id, matter, words, person: { id: LIN, displayName: "林月", handle: "lin", ...person }, createdAt: when(12) });
+  const vaulted = (id, text, fields = {}) => note(id, text, { vault: true, ...fields });
+
+  it("is not on the page while I allowed nothing, and never on an Agent's own page", async () => {
+    await openPalace(service({ notes: [vaulted("a", "下周在成都出差")] }));
+    expect(mainText()).not.toMatch(/可以告诉/);
+    cleanup();
+    await openAgentPalace(service({ notes: [vaulted("a", "下周在成都出差", { toldTo: [LIN] })], permits: [permit("p1", "行程可以告诉小林")] }));
+    expect(mainText()).not.toMatch(/可以告诉/);
+  });
+
+  it("lists whom it is for by the name I gave them and what, with what I said under it, and marks the notes in the vault it reaches", async () => {
+    const svc = service({
+      notes: [note("o", "我不吃辣", { toldTo: [LIN] }), vaulted("a", "下周在成都出差", { toldTo: [LIN] }), vaulted("b", "在看心理医生")],
+      permits: [permit("p1", "以后小林问我的行程，直接告诉她就好", { remark: "小林" })],
+    });
+    await openPalace(svc);
+    const scope = room("关于我");
+    const list = scope.querySelector(".memory-permits");
+    expect(within(list).getByRole("heading").textContent).toBe("可以告诉谁");
+    expect(rowsOf(list)).toHaveLength(1);
+    expect(rowsOf(list)[0].textContent).toMatch(/^小林：行程你说的是：以后小林问我的行程，直接告诉她就好@lin · /);
+    expect(rowWith(scope, "下周在成都出差").textContent).toContain("可以告诉 小林");
+    expect(rowWith(scope, "在看心理医生").textContent).not.toContain("可以告诉");
+    // A note outside the vault is anybody's to be told of: marking it would say that it is not.
+    expect(rowWith(scope, "我不吃辣").textContent).not.toContain("可以告诉");
+    expect(scope.querySelector(".memory-vault").textContent).toContain("标着“可以告诉”的，那个人来问时也会说。");
+  });
+
+  it("a note that two people may be told of names both; without a name of mine for them, their own", async () => {
+    const CHE = "8a1e4c0b-5d7f-4f0e-8a55-c1b2d3e4f506";
+    const svc = service({
+      notes: [vaulted("a", "下周在成都出差", { toldTo: [LIN, CHE] })],
+      permits: [permit("p1", "行程可以告诉小林"), permit("p2", "行程也可以告诉阿澈", { id: CHE, displayName: "阿澈", handle: "che" })],
+    });
+    const { transport } = await openPalace(svc);
+    expect(rowWith(room("关于我"), "下周在成都出差").textContent).toContain("可以告诉 林月、阿澈");
+
+    // Taken back in a chat while the page is open: the `memory` push reads the room again, and what I am typing stays.
+    typeInto(inRoom("关于我").getByLabelText("新的笔记"), "写到一半");
+    svc.permits = svc.permits.slice(1);
+    svc.notes[0].toldTo = [CHE];
+    await push(transport, { type: "memory" });
+    await flush();
+    expect(rowsOf(room("关于我").querySelector(".memory-permits"))).toHaveLength(1);
+    expect(rowWith(room("关于我"), "下周在成都出差").textContent).toMatch(/可以告诉 阿澈/);
+    expect(inRoom("关于我").getByLabelText("新的笔记").value).toBe("写到一半");
+  });
+
+  it("删除 takes one back after asking once; the marks and the list go with the last one, and the focus stays in the room", async () => {
+    const svc = service({ notes: [vaulted("a", "下周在成都出差", { toldTo: [LIN] })], permits: [permit("p1", "行程可以告诉小林")] });
+    await openPalace(svc);
+    await del(rowsOf(room("关于我").querySelector(".memory-permits"))[0]);
+    expect(svc.api.deleteMemoryPermit).toHaveBeenCalledWith("p1");
+    expect(room("关于我").querySelector(".memory-permits")).toBeNull();
+    expect(mainText()).not.toMatch(/可以告诉/);
+    expect(mainText()).toContain("下周在成都出差");
+    expect(document.activeElement).toBe(inRoom("关于我").getByLabelText("新的笔记"));
+  });
+
+  it("one that could not be taken back stays, and says so", async () => {
+    const svc = service({
+      permits: [permit("p1", "行程可以告诉小林")],
+      over: {
+        deleteMemoryPermit: vi.fn(async () => {
+          throw apiError(503, "unavailable");
+        }),
+      },
+    });
+    await openPalace(svc);
+    await del(rowsOf(room("关于我").querySelector(".memory-permits"))[0]);
+    const row = rowsOf(room("关于我").querySelector(".memory-permits"))[0];
+    expect(within(row).getByRole("alert").textContent).not.toBe("");
   });
 });
 

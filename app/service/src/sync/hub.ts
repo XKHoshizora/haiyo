@@ -87,6 +87,8 @@ export type PushEvent =
   | { type: "whisper"; whisper: WireWhisper }
   // The timers of a conversation changed (set, moved on, stopped): to whoever sees them there now — refetch them (agents/timers/announce.ts).
   | { type: "timers"; conversationId: string }
+  // What your Agents may tell your friends changed behind your memory page (memory/coverage.ts, agents/tell/untell.ts): to you alone — refetch it.
+  | { type: "memory" }
   // A message its sender or an operator removed: to every current member connected now; the client drops its words and quotes of it.
   | { type: "removed"; conversationId: string; seq: number; recalled?: true }
   | { type: "pong" };
@@ -237,6 +239,11 @@ export class Hub {
   /** Tells each of `principalIds` that the timers of `conversationId` changed: refetch them (agents/timers/announce.ts says to whom). */
   pushTimers(principalIds: readonly string[], conversationId: string): void {
     for (const id of new Set(principalIds)) this.push(id, { type: "timers", conversationId });
+  }
+
+  /** Tells `ownerId`'s own sockets that what their Agents may tell their friends changed: an open memory page reads itself again. */
+  pushMemory(ownerId: string): void {
+    this.push(ownerId, { type: "memory" });
   }
 
   /** Tells `principalId`'s sockets that Agent `agentId` changed (config, pause, delete, avatar): refetch it. */

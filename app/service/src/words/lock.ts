@@ -32,7 +32,7 @@ const KEY_BYTES = 32;
  */
 const OWN = randomBytes(16).toString("base64url");
 
-/** A whole token as it is stored: at least one byte of words behind its nonce and tag. The SQL function of migration 176 has the same. */
+/** A whole token as it is stored: at least one byte of words behind its nonce and tag. The SQL function of migration 177 has the same. */
 export const WHOLE_TOKEN = "\\uFDD0[tj][0-9]{1,4}\\.[A-Za-z0-9_-]{39,}\\uFDD1";
 const whole = new RegExp(WHOLE_TOKEN, "g");
 /** A token or what is left of one that was cut: both are shown as words that do not open, never as a line of letters. */
@@ -199,7 +199,7 @@ export function sealPiece(value: unknown): unknown {
 /**
  * The keys whose strings stay readable, wherever they stand in a JSON column with words: ids, kinds and times, which statements look
  * for. Every other string is locked, so a key somebody adds next year is locked without their thinking of it. The SQL function of
- * migration 176 has the same list (`public.words_readable_keys`), and tests/words-list.test.ts holds the two together: a key added here
+ * migration 177 has the same list (`public.words_readable_keys`), and tests/words-list.test.ts holds the two together: a key added here
  * needs a migration that writes the function and its indexes again. Never a key somebody's words can stand under.
  */
 export const READABLE_KEYS = [

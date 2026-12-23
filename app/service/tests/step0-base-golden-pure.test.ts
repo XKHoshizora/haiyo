@@ -66,7 +66,7 @@ describe("the rolling summary's line of a message (summary/job.ts lineText), for
   const PDF: AttachmentRef = { id: "0a000000-0000-4000-8000-000000000001", name: "报告 \"终稿\".pdf", size: 123456, inline: false, mime: "application/pdf" };
   const PNG: AttachmentRef = { id: "0a000000-0000-4000-8000-000000000002", name: "照片.png", size: 99, inline: true, mime: "image/png" };
   const OLD: AttachmentRef = { id: "0a000000-0000-4000-8000-000000000003", name: "老文件.bin", size: 7, inline: false };
-  const base = { at: 3, seq: 3, senderId: "u", name: "小安", handle: "ann", kind: "human" as const };
+  const base = { at: 3, seq: 3, senderId: "u", name: "小安", handle: "ann", kind: "human" as const, mentions: null };
   const shapes: Array<[string, string, AttachmentRef | null, number, string]> = [
     ["a text", "早上好", null, 400, "早上好"],
     ["an empty text", "", null, 400, ""],

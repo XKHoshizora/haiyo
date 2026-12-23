@@ -3,8 +3,8 @@ import { askerLine } from "../context.ts";
 import { UNUSABLE } from "../runtime/loop.ts";
 import type { ToolOutcome } from "../runtime/port.ts";
 import { askFriendJudge, reserveFriendCalls, type FriendJudgeDeps } from "../friends/judge.ts";
-import { changeTimer, countFrom, createTimer, cut, lockTimer, ownerClock, runningOfTalk, stillStands, stopTimer, TIMER_COLUMNS, timerByNumber, WHAT_MAX, type SaidLine, type TimerRow } from "./store.ts";
-import { ownerExchange, type OwnerExchange } from "./exchange.ts";
+import { cut, ownerExchange, stillStands, type OwnerExchange, type SaidLine } from "../exchange.ts";
+import { changeTimer, countFrom, createTimer, lockTimer, ownerClock, runningOfTalk, stopTimer, TIMER_COLUMNS, timerByNumber, WHAT_MAX, type TimerRow } from "./store.ts";
 import { calendarDate, clockTime, instantOf, isoIn, ruleOf, wallOf, weekdaysOf, type Rule } from "./when.ts";
 import { couldRead, LINE_YES, lineKey, lineQuestions, MOVE_YES, moveKey, moveQuestions, TIMER_NOTES, TIMER_QUESTION, TIMER_YES, timerAsked } from "./words.ts";
 

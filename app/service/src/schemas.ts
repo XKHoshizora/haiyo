@@ -95,7 +95,7 @@ export const agentName = visibleName(AGENT_NAME_MAX);
 /** A group's title, on creation and renaming: the display-name rule (`visibleName`), 1–60. */
 export const groupTitle = visibleName(60);
 
-/** The most characters (code points) a 备注名 has (docs/design/2026-12-09-remark-names.md). Held here alone: the column has no length (migration 176). */
+/** The most characters (code points) a 备注名 has (docs/design/2026-12-09-remark-names.md). Held here alone: the column has no length (migration 177). */
 export const REMARK_MAX = 30;
 
 /**

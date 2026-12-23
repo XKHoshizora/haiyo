@@ -145,13 +145,13 @@ export async function ownerCall(deps: OwnerCallDeps, spec: OwnerCallSpec, closin
           : { ...resolved, call: { ...resolved.call, maxOutputTokens: Math.min(spec.maxOutputTokens, resolved.call.maxOutputTokens) } };
       // The model's learned ratio, read once: the fit is planned at it when it is above 1, the estimate settlement falls
       // back on corrected by it. The hold has no ratio in it: the input's utf-8 bytes, at most what the context leaves.
-      const ratio = await readRatio(t, ratioKey(sized));
-      const planned = planRatio(ratio);
+      const learned = await readRatio(t, ratioKey(sized));
+      const planned = planRatio(learned, sized);
       // A system text of its own (a draft's, a memory call's): no notes passage in it.
       if (contextBudget(sized.contextTokens, sized.call.maxOutputTokens, { rest: system, passage: "" }, planned) < estimateTokens(user, planned)) {
         throw new AppError(400, "context_too_small");
       }
-      const input = correctedEstimate(estimateTokens(system) + estimateTokens(user), 0, ratio);
+      const input = correctedEstimate(estimateTokens(system) + estimateTokens(user), 0, learned.ratio, learned.added);
       await admitRun(t, config, runId, ownerId, sized, holdTokens([system, user], sized.contextTokens, sized.call.maxOutputTokens), new Date());
       return { runId, call: sized.call, reasoning: sized.reasoning, input };
     });

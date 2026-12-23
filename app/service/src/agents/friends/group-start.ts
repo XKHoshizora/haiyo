@@ -3,6 +3,8 @@ import { groupsOn, lockConversation } from "../../conversations/store.ts";
 import type { Queryable } from "../../db.ts";
 import { count } from "../../memory/stats.ts";
 import { friendSpent } from "../../metering/others.ts";
+import { namesakesHere } from "../names.ts";
+import { callName, type Named } from "../runtime/prompt.ts";
 import { continueLines } from "./continue.ts";
 import { candidates, GROUP_OPTIONS } from "./group-decision.ts";
 import { dayPassed, factsQuestions, factsState, openerOf, readFacts, type Facts, type Quiet } from "./group-start-facts.ts";
@@ -135,7 +137,8 @@ export async function decideGroupStart(deps: StartDeps, lease: GroupStartLease):
   const now = new Date();
   const roster = await groupRoster(db, id);
   const shut = line ? await shutTo(db, id, line) : new Set<string>();
-  const ranked = candidates(roster, line?.sender ?? "", line?.text ?? "", []);
+  const namesakes = await namesakesHere(db, id);
+  const ranked = candidates(roster, line?.sender ?? "", line?.text ?? "", [], false, namesakes);
   const openers: typeof ranked = [];
   let asked: (typeof ranked)[number] | null = null;
   if (groupsOn(config) && F.groupStart !== "off") {
@@ -146,7 +149,7 @@ export async function decideGroupStart(deps: StartDeps, lease: GroupStartLease):
     };
     if (line && lease.tried === 0) {
       const called = calledIn(roster, line);
-      const one = called.length === 1 ? answerers(roster, line, shut).find((m) => m.id === called[0]) : undefined;
+      const one = called.length === 1 ? answerers(roster, line, shut, namesakes).find((m) => m.id === called[0]) : undefined;
       if (one && (isOwners(line, one) || await covered(one.ownerId))) asked = one;
     }
     for (const m of ranked) {
@@ -164,7 +167,7 @@ export async function decideGroupStart(deps: StartDeps, lease: GroupStartLease):
   let facts: Facts | null = null;
   if (line !== null && questions.length > 0) {
     // The latest line as whoever answers it is judged by (`decideGroup`): with what it quotes, and both ends of a long one.
-    const lines = await continueLines(db, id, line.seq, config.proactive);
+    const lines = await continueLines(db, id, line.seq, config.proactive, namesakes);
     if (lines === null) {
       await release(false);
       return done({ nobody: "moved" });
@@ -175,8 +178,8 @@ export async function decideGroupStart(deps: StartDeps, lease: GroupStartLease):
       await release(false);
       return done({ nobody: "refused" });
     }
-    const labels = new Map([...ranked, ...(asked ? [asked] : [])].map((m) => [m.id, m.label]));
-    const state = factsState(roster.map((m) => labels.get(m.id) ?? m.name), (await groupPeople(db, id)).map((m) => m.name), [...lines.earlier, lines.latest]);
+    const names = (all: readonly Named[]): string[] => all.map((m) => callName(m, namesakes));
+    const state = factsState(names(roster), names(await groupPeople(db, id)), [...lines.earlier, lines.latest]);
     // Optional at the client too: it never takes a place among the calls in flight that a person's line may need.
     facts = readFacts(questions, await askFriendJudge(deps, state, questions, undefined, day));
     if (facts === null) {

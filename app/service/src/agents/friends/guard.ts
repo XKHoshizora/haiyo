@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { Config } from "../../config.ts";
 import type { Db, Tx } from "../../db.ts";
-import { guardHit, guardItemsOf, type GuardItem } from "../../errands/guard.ts";
+import { guardHit, guardItemsOf, type GuardedSpeaker, type GuardItem } from "../../errands/guard.ts";
 import { REVEALS_PER_CALL, revealsRequest, type GuardCount } from "../../errands/judge.ts";
 import { ranked } from "../../errands/notes.ts";
 import { lockHearsay, lockRoom } from "../../memory/write.ts";
@@ -17,7 +17,7 @@ import { askFriendJudge, guardItemsLimit, reserveFriendCalls, type FriendJudgeDe
  * Only the verdict goes back to the caller. Nothing from this read goes to the model or the log.
  */
 export async function groupQueryHit(db: Db, speaker: { ownerId: string; agentId: string }, query: string): Promise<boolean> {
-  const items = await guardItemsOf(db, speaker);
+  const items = await guardItemsOf(db, { ...speaker, to: null });
   if (guardHit(query, items)) return true;
   const form = compared(query);
   return items.some((item) => {
@@ -46,7 +46,8 @@ export function friendGuardCount(deps: FriendJudgeDeps): GuardCount {
  * to an item source, and not weaker than it.
  *
  * The items are the SPEAKER'S side's: every vault note of its owner, every vault note of the Agent's own, and all of the Agent's hearsay
- * (errands/guard.ts `guardItemsOf`): nothing is released — a friend chat releases nothing. On the text the post would write (and on
+ * (errands/guard.ts `guardItemsOf`): nothing is released — a friend chat releases nothing (`speaker.to` null; an errand's answer names the
+ * person whose errand it is, who may be told what its owner allowed them). On the text the post would write (and on
  * nothing else), outside any transaction:
  *  1. the verbatim guard (`guardHit`: free, local) — a shared run of text, a date, a number of 4 digits or more of any item;
  *  2. clean → `reveals`, the site judge, with THE measured wording and threshold of an errand's (`revealsRequest`, `ERRANDS.revealsAt`),
@@ -66,7 +67,7 @@ export function friendGuardCount(deps: FriendJudgeDeps): GuardCount {
  */
 export async function friendGuard(
   deps: FriendJudgeDeps & { config: FriendJudgeDeps["config"] & Pick<Config, "errands"> },
-  speaker: { ownerId: string; agentId: string },
+  speaker: GuardedSpeaker,
   text: string,
   stands: () => Promise<boolean> = async () => true,
   count: GuardCount = friendGuardCount(deps),
@@ -127,7 +128,7 @@ export function friendBasis(items: readonly GuardItem[]): string {
  * hearsay (memory/write.ts; the errand post's order, errands/basis.ts `lockMemoryOf`: last, after the chat's, the Agent's and the
  * friendship's rows) — held to the commit, as their record (`friendBasis`).
  */
-export async function friendBasisNow(t: Tx, speaker: { ownerId: string; agentId: string }): Promise<string> {
+export async function friendBasisNow(t: Tx, speaker: GuardedSpeaker): Promise<string> {
   await lockRoom(t, { kind: "owner", ownerId: speaker.ownerId });
   await lockRoom(t, { kind: "self", agentId: speaker.agentId });
   await lockHearsay(t, speaker.agentId);

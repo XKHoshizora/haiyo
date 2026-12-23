@@ -27,6 +27,7 @@ import { ownWordsSpec, SEARCH_OWN_WORDS, searchOwnWords } from "./own-words.ts";
 import { GENERATE_IMAGE, generateImageTool, IMAGE_PER_REPLY, imageEditSpec, imageSpec, type DrawScope } from "./image.ts";
 import type { Pictures } from "../../images/pipeline.ts";
 import { SEND_FILE, sendFileSpec, sendFileOfficeSpec, sendFileTool, type SendScope } from "./send-file.ts";
+import { mayTellSpec } from "../tell/words.ts";
 import { timerSpec } from "../timers/words.ts";
 
 export { ASK_AGENT } from "./ask.ts";
@@ -150,6 +151,8 @@ export interface ToolDeps {
 export interface ElsewhereAsk {
   term: string;
   from: string | null;
+  /** `from` is an account's handle, not a name (messages/search.ts `SearchRowsOptions`). */
+  fromAccount?: boolean;
   before: string | null;
   after: string | null;
 }
@@ -361,6 +364,9 @@ export function createToolbox(deps: ToolDeps): Toolbox {
       // (`where.continues`); the tool itself checks the owner's words (timers/tool.ts). Its count is the reply's round cap alone, and
       // nothing is shown while it runs.
       const timer = sending && (!where.tapOnly || where.continues === true) && (where.place === "own" || where.place === "group") && where.timed !== true && deps.judge != null;
+      // Who may be told what (agents/tell): `may_tell`, in the Agent's own conversation alone, where its owner has just named one of their
+      // friends (`where.tell`), under the same conditions.
+      const tell = timer && where.place === "own" && where.tell === true;
       // A reply whose model may make Office files (`where.office`) is offered the tool with `sheets` and
       // Markdown documents, and its status says 正在做表格… / 正在写文档… / 正在排 PDF… from the moment the model starts writing one
       // (`officeStatus`); every other reply exactly as before.
@@ -368,7 +374,7 @@ export function createToolbox(deps: ToolDeps): Toolbox {
         ? [choiceSpec, ...(where.place === "group" && where.poll ? [pollSpec] : [])] : [];
       const withSend = <T extends { tools: ToolSpec[] }>(offer: T): T & { statusOf?: StatusOf } =>
         sending
-          ? { ...offer, tools: [...offer.tools, where.office === true ? sendFileOfficeSpec : sendFileSpec, ...(activity ? [activitySpec] : []), ...(timer ? [timerSpec] : []), ...cards], ...(where.office === true ? { statusOf: officeStatus } : {}) }
+          ? { ...offer, tools: [...offer.tools, where.office === true ? sendFileOfficeSpec : sendFileSpec, ...(activity ? [activitySpec] : []), ...(timer ? [timerSpec] : []), ...(tell ? [mayTellSpec] : []), ...cards], ...(where.office === true ? { statusOf: officeStatus } : {}) }
           : offer;
       const withDraw = <T extends { tools: ToolSpec[]; perTool: Record<string, number>; kinds: Record<string, Activity> }>(plain: T) => {
         const offer = withSend(plain);

@@ -1352,7 +1352,7 @@ const surely = (measured: number) => z.number().gt(0).max(1).nullable().default(
 
 const memorySchema = z.preprocess(renamedReviewWeight, z.strictObject({
   model: z.string().min(1).max(200).nullable().default(null),
-  // At most 3000 for a room, and 200 for a model's entry. (The database holds no length of a text any more: what lies there is locked, migration 176.)
+  // At most 3000 for a room, and 200 for a model's entry. (The database holds no length of a text any more: what lies there is locked, migration 177.)
   roomOwner: positive(2000, 3000),
   roomSelf: positive(3000, 3000),
   roomHearsay: positive(2000, 3000),
@@ -1397,7 +1397,7 @@ const memorySchema = z.preprocess(renamedReviewWeight, z.strictObject({
   freeDailyPoints: z.number().int().min(0).max(1_000_000).default(20),
   // 0 (no timer) or at least a minute: anything between would sweep back to back.
   changesSweepMs: z.number().int().min(0).max(86_400_000).refine((ms) => ms === 0 || ms >= 60_000).default(3_600_000),
-  // The cap at most 2000 weight. (Its items' column holds no length any more: what lies there is locked, migration 176.)
+  // The cap at most 2000 weight. (Its items' column holds no length any more: what lies there is locked, migration 177.)
   summaryMaxWeight: positive(1000, 2000),
   // Unset: half of summaryMaxWeight (below).
   summaryMinFoldWeight: z.number().int().min(1).max(100_000).optional(),

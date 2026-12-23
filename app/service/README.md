@@ -1207,13 +1207,19 @@ where they are.
 **Migration 174 (`174_refused_reply_runs.sql`).** It adds one partial index on `agent_runs`, of the replies that failed `content_refused`
 (What the model is shown). It needs no stop, and its Down drops the index alone (`tests/migration-174.test.ts`).
 
-**Migration 176 (`176_words_locked.sql`).** It makes the database ready for locked words (Words are locked where they lie): `text_keys` (one
+**Migration 177 (`177_words_locked.sql`).** It makes the database ready for locked words (Words are locked where they lie): `text_keys` (one
 known word for each key of `TEXT_KEYS`, and how far the locking has come), `words_found_open`, the function `public.words_open` and, for each
 locked column of `WORDS_PLAN`, an index of the rows with open words; and it takes the lengths off thirteen text columns and the size off one JSON column, which the service
 measures before it writes them. No row changes, and the version before it may run beside it. The release that comes with it does not start
 without `TEXT_KEYS` (Configuration). On a large site the indexes take a while to make: each reads its table once, and writers of that table wait.
 Its Down refuses while anything is locked (`tests/words-migration.test.ts`):
-`node dist/cli.js migrate:down --name 176_words_locked --i-understand-this-deletes-data --in-production`.
+`node dist/cli.js migrate:down --name 177_words_locked --i-understand-this-deletes-data --in-production`.
+
+**Migration 175 (`175_tell_permits.sql`).** It adds `tell_permits` (what the owner allowed one friend to be told: the matter, and their own words),
+`permit_notes` (which of the owner's notes fall within one of them, by the version judged) and `owner_notes.kept_at` (when the owner last
+said that a note is not for others; An Agent's memory, *Who may be told what*). New tables and a nullable column that the code before it
+never reads: it needs no stop; a note that code writes gets a new `updated_at`, so no older judgement counts for it. Its Down drops them:
+every permission is lost, no note is: `node dist/cli.js migrate:down --name 175_tell_permits --i-understand-this-deletes-data --in-production`.
 
 **Migration 117 (the fresh accounting day's mark: `117_accounting_fresh_days.sql`).** It adds `accounting_fresh_days` (one row a
 run of `accounting:fresh-day`, keyed by the accounting date it started afresh, with the `SITE_TIMEZONE` it ran under, how many
@@ -1787,7 +1793,8 @@ picked from the @ list mean anyone but the one picked.
 - **Stored** (`messages.mentions`): `[{"id", "start", "length"}]` — whom the mention means (a member of the
   conversation when the message was sent) and the range of the message's text that names them. `start` and `length`
   count **UTF-16 code units** of the text as stored (after the send's trimming and removals; a JavaScript string's
-  indices, so an emoji counts 2), ascending, not overlapping, each range beginning with `@`; at most 20 per message.
+  indices, so an emoji counts 2), ascending, not overlapping, each range beginning with `@` (or `＠`, of an account beside a name); at most
+  20 per message.
   Null when the message names nobody — and for every message stored before mentions were, which names nobody whatever
   its text says.
 - **Picked**: the client sends each mention picked from the @ list with its id and range (`mentions` of
@@ -1800,7 +1807,11 @@ picked from the @ list mean anyone but the one picked.
   the person member with that handle, else the one person member whose display name it is (one word, case ignored),
   else the one Agent member with that name part. What it finds is stored as further entries, each with the range of the
   `@…` it matched (every occurrence); what means nobody — two Agents of one name part, two people of one name, an
-  Agent outside the conversation, a handle nobody has — stores nothing. Nothing in code is read, nor anything in an
+  Agent outside the conversation, a handle nobody has — stores nothing. A name with its account beside it, `名字（@账号）` (also in bold,
+  with a space before the bracket, with `(` or `（`, `@` or `＠`), is one mention of that one account (`labelled`), in a person's line and in
+  an Agent's: with an `@` before the name it calls that account and nobody else (the entry's range is the account's `@…`), without one it
+  calls nobody. In a group of Agents, where a plain name may address somebody (`friends/group-decision.ts` `whomItCalls`), it addresses that
+  account and never the namesake. Nothing in code is read, nor anything in an
   address. In an Agent's own
   conversation the Agent is also named as it always was there: by its full handle or name part as a whole mention, and
   by `@` and its name anywhere (case ignored) but in code or an address (the same test as the handles). At most the first 20 distinct handles are looked up; the picked entries
@@ -3017,7 +3028,7 @@ It acts only for a message its owner TYPED (a message the reply answers, by its 
 what the file holds, a quote, a relay or someone else's words); anyone else's request is answered `owner_only`. Before a timer is
 saved (`set`, `change`) the decision model is asked one question about the timer proposed itself — its task (`what`) and its time —
 against the short exchange that message closes: did the owner ask for this timer, or say yes to exactly it? The exchange
-(`src/agents/timers/exchange.ts`, the one place that decides which words are the owner's) is what the owner typed that this reply
+(`src/agents/exchange.ts`, the one place that decides which words are the owner's) is what the owner typed that this reply
 answers (two bubbles sent before one reply are one request, `owner_message`) and, when there is any, `before`: up to four of their own
 lines just before that this Agent answered, and the Agent's last line with the options it put to them — or, when the owner quotes a
 message, that one if it is the Agent's and no other — named as the Agent's, so that 「下午三点」 after 「几点提醒你？」 and 「好啊」 after an
@@ -3136,7 +3147,7 @@ what the notes passage may take of a model's context, the output limit of a lang
 which re-exports it from `src/metering/tokens.ts`: it is the service's one measure of tokens, Metering, Token estimates; the web mirrors it in `app/web/src/data/memoryWeight.js`, and both are tested against one shared list of strings). Both of what a limit bounds, what a reply costs and how much of the context the notes take, are
 token quantities, and code points are not: one fact is about 10 code points in Chinese and 30 to 40 in English at about the same tokens. A Chinese or Japanese or Korean
 character weighs 1 and a Latin letter a third, so a room of 2000 holds about 2000 Chinese characters or about 6000 English letters, and one weight is taken as one token
-(`TOKENS_PER_WEIGHT`). The database holds no length of a text: what lies there is locked and longer than its words (migration 176). When a real tokenizer replaces the estimate, the body of `weight` in `metering/tokens.ts` is the single place to change — and the web's mirror (`weight` and `storedWeight`, the weight of a typed text once its whitespace is collapsed and trimmed as `cleanText` does, in `memoryWeight.js`) must change with it, with the shared test rows. The reply's context budget counts the notes passage in weight too, as it counts everything (`systemTokens`: the system text without the passage, plus the passage, each in weight, the one function both the budget and `loadContext` use; it takes the parts the system text was composed of, `systemText` / `groupSystemText`, so where the passage is is never guessed from the text, and a persona holding the notes heading is measured as persona), so a passage held to `MEMORY.passageShare` is counted as that share, in Latin script as in Chinese (both the share and the budget count weight times the model's learned ratio when it is above 1: Metering, Token estimates).
+(`TOKENS_PER_WEIGHT`). The database holds no length of a text: what lies there is locked and longer than its words (migration 177). When a real tokenizer replaces the estimate, the body of `weight` in `metering/tokens.ts` is the single place to change — and the web's mirror (`weight` and `storedWeight`, the weight of a typed text once its whitespace is collapsed and trimmed as `cleanText` does, in `memoryWeight.js`) must change with it, with the shared test rows. The reply's context budget counts the notes passage in weight too, as it counts everything (`systemTokens`: the system text without the passage, plus the passage, each in weight, the one function both the budget and `loadContext` use; it takes the parts the system text was composed of, `systemText` / `groupSystemText`, so where the passage is is never guessed from the text, and a persona holding the notes heading is measured as persona), so a passage held to `MEMORY.passageShare` is counted as that share, in Latin script as in Chinese (both the share and the budget count weight times the model's learned ratio when it is above 1: Metering, Token estimates).
 
 An Agent can keep notes (`memory`, an owner's setting per Agent). There are three rooms, each with a limit in weight
 (below; `MEMORY.roomOwner` 2000, `roomSelf` 3000, `roomHearsay` 2000): notes about the owner (shared by all their Agents unless
@@ -3231,7 +3242,15 @@ the owner chose for. A text edit that changes nothing (the same text, no `vault`
 #### `GET /api/memory/notes`
 
 → 200 `{"notes": [Note], "used": n, "limit": n, "maxNotes": n}` (`maxNotes`: how many notes the room holds at most, `MEMORY.roomNotes`; the web refuses an add at it): the notes about you that all your Agents share (those with `sharedNotes`),
-oldest first; `used` and `limit` in weight.
+oldest first; `used` and `limit` in weight. While you have allowed a friend to be told something (An Agent's memory, *Who may be told
+what*) there are two more: `"permits": [{"id", "matter", "words", "person": {"id", "displayName", "remark"?, "handle"}, "createdAt"}]`, the newest
+first — `matter` what they may be told of, a piece of `words`, what you typed; `createdAt` when — and on each note in the vault that may be told to somebody, `"toldTo": [the ids of those
+people]`. Without any permission neither key is there.
+
+#### `DELETE /api/memory/permits/:id`
+
+Body: none or `{}`. Takes back one permission of yours, from the Agent's next reply on. → 200 `{"ok": true}`; 404 `not_found` unless it is
+one of yours (also when it is gone). Rate limited as the notes' writes.
 
 #### `POST /api/memory/notes`
 
@@ -3412,6 +3431,8 @@ as a review is (`memoryCall`, purpose `memory`: one call per room; the judgement
   answer asked to `lock` (also when the lock was dropped with the answer's other ops), one the owner would not take out when a card asked,
   and any from before the mark. While such a card is open, while the owner's new notes all go into the vault (`newNotes` `vault`), or with
   no Agent that remembers and reads that room, nothing is asked about a note and it waits on.
+- *What nobody could judge under a permission* is asked in the same pass, after the waiting notes and by the same rules (*Who may be told
+  what*, below).
 - *A nap*: right after a change was applied or confirmed leaves a room at or above `napAt` of its limit, that room is
   consolidated at once, without waiting for idleness, at most once per `dreamEveryMs` per room (in this process's memory), and
   never with the owner's 入梦 switch off. A nap does not set `dreamed_at`. A room counts as consolidated only once the job has run, so
@@ -3466,6 +3487,42 @@ as a review is (`memoryCall`, purpose `memory`: one call per room; the judgement
   `改成了：{text}`, `拆成了：{part 1}；{part 2}…`, `锁进了保险箱：{text}`.
 - *The notice*: the `memory_changed` event of a dream has `phase: "dream"`; every other (a review's, hearsay) `phase: "rest"`; `count`
   is the number of its lines.
+
+**Who may be told what** (`src/memory/permits.ts`, `coverage.ts`, `permit-questions.ts`, `src/agents/tell/`; migration 175;
+docs/design/2026-12-23-who-may-be-told.md). An owner says in their own chat with an Agent 「以后小林问我的行程，直接告诉她就好」, and from then on
+the notes in the vault that everything in them falls under are given to their Agents in a one-to-one talk with that friend, or with that
+friend's Agent, and nowhere else: not to another person, not in a group with that friend in it, not among friends' Agents.
+
+- *Saying it*: the tool `may_tell` (`allow`, `stop`) of the Agent's own conversation, offered only with memory and shared notes on and when
+  one of the owner's friends is named, by name, 备注名 or handle, in the last five lines the owner wrote there (a column of a statement that
+  is made anyway, no request). It acts on what the owner typed since the Agent's last reply (`src/agents/exchange.ts`, as `timer`), never on
+  a quote, a file, an option's words or the Agent's own; two things are asked of the decision model in one request: are they willing
+  (`said`, yes from 0.75), and only for this one time (`once`, which must be below 0.5). The person is one of the owner's current friends (`errands/resolve.ts`); two who go by the name are asked about, never chosen between. A permission is
+  that friend (their id: who takes the name later has nothing), the matter, a piece of what the owner typed, and the lines the question was
+  asked about, whole, at most 400 characters; it dates from the last of them. 「行程可以告诉小林，工资可以告诉阿澈」 is two, and each ends alone;
+  the same matter said again in other words takes the earlier one's place. The tool answers `kept`, `ambiguous`, `not_named`, `unsure`,
+  `unchecked`, `stopped`, `which` or `none`. `stop` asks nobody.
+- *Taking it back without the tool* (`src/agents/tell/untell.ts`): an Agent may answer 「好，不说了」 and call nothing. So after a reply in
+  the owner's own chat where their latest lines name a friend, the decision model is asked, for each permission that friend has and over
+  what the owner typed since they gave it, whether they say there that this matter is not to be told any more (`untell`: part of it, or not
+  this once, is yes too), and whether nothing at all is (`nothing`); either from 0.5 on ends it. No permission, no question; no answer, nothing ends and it is not asked again.
+- *Which notes*: when a permission is made, and when a note of an owner who has one is new or changed, the decision model is asked three
+  things of each note in the vault, twenty notes a request, with the person, the matter and the owner's words beside them: does everything in
+  it fall within what the owner allowed this person about this matter (`covered`), would the owner say that it had slipped out (`slip`), does
+  it speak of the very person who may be told (`about`). The rule over the three is `mayBeTold`: `about` below 0.5, and `covered` and no `slip`
+  together 0.85 or more. The answer counts for that version of the note alone. A note it gave no answer about is not told, and is asked
+  about again by the pass that judges waiting notes. A message, a visitor or an errand asks nothing.
+- *The later word counts*: 以后别说, a lock or 「这条别跟别人说」 sets the note's `kept_at`, and a permission from before it does not reach the
+  note; a merge and a split carry the latest one of their sources, so does what is written while the same review removes such a note, and an undo
+  puts it back. The end of a friendship ends its permissions,
+  also when the two become friends again.
+- *Where it takes effect*: `coveredSql` is the one expression that says whether a note may be told to a person. The passage of a social
+  reply (its key `may_tell`, with a line on how to use it), the check that what a reply was shown is still so when it is posted, and what the
+  guards of an errand's answer hold back read it. A permission taken back while an answer is being written ends that answer.
+- *No note says it*: a note of who may be told something, or may not (「主人允许把行程告诉小林」), goes into the vault whatever its owner's
+  setting (`sort.ts` `WHO_MAY_KNOW`).
+- *Who reads the words*: the owner's own chat, by the tool and by the look after the reply, and the memory page. They are in no notice, no log and no other person's
+  prompt. They are deleted with the owner's account, and with the friend's.
 
 **One language** (`src/memory/language.ts`; `tests/memory-language.test.ts`). The notes read like one person's notebook: written in
 one language, names and exact phrases kept as they were said. `accounts.memory_language` is `null` (automatic, the default) or one
@@ -6589,6 +6646,8 @@ posting. Switching off does not delete memberships, history or charges. The swit
 Opening groups awaits measurement and acceptance (`docs/acceptance/agent-friends/groups.md`). The offline check
 `npx tsx scripts/calibrate-agent-groups.ts --check` replays labelled answers, including a picked mention among 500 members and
 an exchange that reaches the far fuse. It makes no model call and cannot establish the accuracy of the judge.
+A measurement (`--tune`, then `--heldout`) needs `JUDGE_URL`, `JUDGE_KEY` and `JUDGE_MODEL` in the environment and says which is missing; it asks
+about 828 lines one after another and prints its counts every 50 of them (`group_so_far`) and at the end (`group_measure`).
 
 **Who reads what.** With groups on, sync adds `social.groups: true`. A group has a `title`, `creatorId` (the maker's person id),
 `social.kind: "group"`, `social.participants` (Agent ids in join order), `social.agents` (each `id` and `ownerId`), and
@@ -7216,6 +7275,9 @@ Clients must ignore fields and events they do not know: later batches add more.
                                         // bubble; the posted `message` replaces the bubble
 { "type": "read", "conversationId": "…", "principalId": "…", "seq": 41 }   // direct chats (either side); in your
                                         // Agent's conversation, the Agent's marker
+{ "type": "memory" }                    // whom your Agents may tell what changed without a write of yours on the memory page (a
+                                        // note was found to fall within a permission, or one you took back in a chat ended):
+                                        // GET /api/memory/notes, where it is shown. To your sockets alone.
 { "type": "whisper", "whisper": WireWhisper }   // a whisper of yours was made, answered or expired (Whispers): to you
                                         // only, in order with that conversation's messages; replace the copy you hold
 { "type": "pong" }                      // answer to your { "type": "ping" }
@@ -7986,7 +8048,7 @@ releases a run and after a persona draft ends, and also looks every 2 s (another
   sender's current display name, folded to plain characters (NFKC: a full-width letter or a compatibility form such as
   `﹞` is its plain character) and cleaned of line breaks and of what could pass for the label's own syntax (every
   bracket and quotation mark, every bar that looks like `｜`, and format characters); a name nothing is left of is
-  replaced by the handle. The *mark* is 6 characters of `a-z0-9` drawn from `crypto` for each
+  replaced by the handle; one that somebody else there has too is followed by it (**Two of one name**, below). The *mark* is 6 characters of `a-z0-9` drawn from `crypto` for each
   reply run, and drawn again while it occurs in any text the model is shown in that run — the loaded messages and their
   quotes, attachment names, the names in labels, the group's name, the persona, the roster — so a mark never collides
   with what is written in the chat. The group's system text tells the model that only a label carrying the mark was
@@ -8009,6 +8071,18 @@ releases a run and after a persona draft ends, and also looks every 2 s (another
   invisible character inside it, or in capitals, stays (it is useless after its run); the bytes of an image or a PDF go
   to the model as they are and cannot be cleaned; and the label is an instruction to a model, not a rule the service
   enforces (whatever has a consequence is decided by the logged-in account, never by a label).
+- **Two of one name** (`runtime/prompt.ts` `callName`, `names.ts`; `tests/same-names.test.ts`). Wherever a model reads who spoke, who is
+  there or who is asked — a group's labels and roster, a visitor's or a friend's chat, a turn, every judgement about a group or a friend
+  chat, the hearsay window, a card's and a poll's lines, a search's hits, the messages left for an external Agent's owner — somebody is
+  called by their display name as a label shows it (`labelName`: a name chosen as `小明（@zhou）` loses its brackets, so it never looks like
+  what follows), and whoever shares it with somebody else of the conversation by `名字（@账号）`. Those are found by id over the whole
+  conversation (`namesakesHere`; of several in one query, `namesakesIn`: everybody in it, taking part or watching, and everybody who left
+  and whose words are still in it, not recalled or removed; no erased account), never only over the lines shown, so nobody is called two
+  ways as older lines fall out. A deleted Agent whose handle a new one took with its name is `名字（已删除的 Agent）`. A decision reads them
+  once and hands them on. A mention picked from the list says the same after the name it picked (`sayWhich`), from what is stored with
+  the message, never from its words; a summary's lines too, whose speakers its roster tells apart by account. Where every name is its own,
+  each of these texts is what it would be without the rule, to the byte. The Agent's own conversation needs none of it: its two are known
+  by role. A reply that writes such a name is posted as it is written: whom it calls is decided where it is read for that (Mentions).
 - **The roster** (`context.ts` `loadGroupScene`, `withRoster`; `groupSystemPrompt`). After the scene text comes the
   heading “以下是群里的人，由系统列出…” and one line per person in the group now, `- 〔{mark} {name}｜{role}〕　{label}`, with
   `　称呼：「{appellation}」` after it when the owner set one for them. `{label}` is the person's one label with their account
@@ -8455,7 +8529,10 @@ Each call of a round that called tools is answered in order, by its place in the
 - anything else runs through the port (`tool`), its signal aborted when the owner stops the reply, its time is up, or the
   tool has taken `AGENT_RUN_TIMEOUT_MS` (then `{"error": "这个请求无法执行。"}`); its output is cut to
   `TOOLS.resultMaxWeight` and to what the model's context has left for the rounds — a string at its weight, anything
-  else as its JSON text then sent as a string — ending `…（结果太长，后面的省略了）`.
+  else as its JSON text then sent as a string — ending `…（结果太长，后面的省略了）`. When the room is taken,
+  a result is still given its first 400 (`LEAST_RESULT`), out of the tenth the plan keeps free and up to half of that in one
+  reply: it says what the call came to, and a model that is not told answers that it could not. A call that changed something
+  (`ToolOutcome.changed`) lets what was looked up before it be looked up again; the call itself is never run twice.
 
 Before every call after the first the port holds what it can cost (`extend`, Metering, Extension). The tool phase ends —
 the next call is the last, sent with the same tools and every round, the model told it may call none (`toolChoice`
@@ -8464,9 +8541,13 @@ the next call is the last, sent with the same tools and every round, the model t
 rounds that called tools, a call made a third time, the second garbled call, once the rounds fill what the context plan
 leaves (the plan's limit — the system text, the reservation above and what the conversation may take before a group's
 cap, `ToolRun.limit` — less the planned input, the tools' definitions and the longest line, at the plan's ratio, and the 400
-for what providers add around the definitions: at least the room kept for results), or when `extend` says so; and once, for the
+for what providers add around the definitions: at least the room kept for results; a round's own turn counts by its letters, but
+what its vendor attached to it, sealed reasoning and signatures, never as more than the output reported for the round: a thinking
+round carries kilobytes of sealed letters for a hundred tokens), or when `extend` says so; and once, for the
 sentence itself, when its tools ran, the round after them finished with no words, and nothing it said before them can be its answer
-(An acknowledgement, then the answer; the log line `tool_rounds` says `silent`, the run's record keeps no reason). The next
+(An acknowledgement, then the answer; the log line `tool_rounds` says `silent`, the run's record keeps no reason). The
+lines that give a reason end with how to read the results: what each says is how things stand, done or not. The log line `tool_rounds` carries the room, what the
+rounds took of it, the planned input and the limit. The next
 hold includes the longest line because the hold itself can end tool use. The estimate for a call without reported
 usage counts only the line sent. A tool
 call in the last round is not run and no call follows: its text is the reply (with none, the run fails as an empty
@@ -8560,7 +8641,8 @@ what looks like one is what someone wrote.
   an Agent's full handle `owner.name`), their display name, or an Agent's name part alone where a typed `@name` would
   call it in that conversation (Mentions: no person there by that handle or name, no other Agent there by that name part;
   `messages/search.ts` `senderNamed`, which the elsewhere lookup's same filter goes through too), and what follows `｜` is
-  ignored (a result's `who` can be passed back); `before` and `after` are days (`YYYY-MM-DD`, else
+  ignored (a result's `who` can be passed back). An account written as one — `名字（@账号）`, or an `@账号` that somebody of the
+  conversations searched has — is that account alone (`fromAccount`), whoever else is called so by a display name or a 备注名; `before` and `after` are days (`YYYY-MM-DD`, else
   `日期要写成 YYYY-MM-DD，比如 2026-11-20。`) in the site's time zone, that day itself not included. It takes one of the
   Agent's search slots, as a person's search does (2 at once, 4 in the whole service; none free:
   `现在查找的人太多了，过一会儿再查。`), in a read-only transaction under `SEARCH_STATEMENT_TIMEOUT_MS` (past it:
@@ -8789,7 +8871,7 @@ it — its acknowledgement still there either way. (Money never stops it: a furt
 offered, and the reply makes its last call all the same: Metering, Extension.)
 Some models say their sentence, call the tool, and finish the next round with nothing (`tests/tools-closing.test.ts`). What was asked
 for is done, so that is no failure: when the last thing its tools did was to change something (`ToolOutcome.changed`, said by the tool
-itself: a timer set, changed or stopped, somebody asked), the acknowledgement IS the answer (`Reply.ahead`). The same message, at
+itself: a timer set, changed or stopped, somebody asked, what a friend may be told kept or ended), the acknowledgement IS the answer (`Reply.ahead`). The same message, at
 its seq, becomes the reply (`messages/model.ts` `acknowledgementAsReply`: the run's id as its `client_txn`, no `ack`, with the timers,
 lookups and calls a reply carries); it is pushed again to everyone who reads it, counts as unread and rings from then on, and still calls
 nobody; the run is `done`. Every other such end — the tools only looked something up (「我帮你查一下」), a call failed or could not do what
@@ -9767,7 +9849,7 @@ the person whose message it answers, a proactive reply and what it is told the o
 the person it is to (an Agent's errand: its owner), an answer the person who asked, a report its owner; a memory pass its owner.
 One run, one zone. `current_time` names the zone as an offset (`UTC+09:00`), never a city.
 
-**Token estimates** (`src/metering/tokens.ts`; migration `042_token_ratios.sql`; `tests/tokens.test.ts`). Every estimate
+**Token estimates** (`src/metering/tokens.ts`; migrations `042_token_ratios.sql` and `176_ratio_line.sql`; `tests/tokens.test.ts`). Every estimate
 of what a text costs in tokens — what a reply's context holds, what a call is settled on when its upstream reports no
 usage, memory's sizes — is one measure, *weight*: `ceil(utf-8 bytes / 3)` (How memory is measured; what a call is held
 for is a bound, not an estimate: Admission). A
@@ -9782,7 +9864,13 @@ since its usage is whatever the owner's endpoint reports, and the interface's it
 counts as its interface wraps it; not the address), and never the owner's id, a key or an address; deleting the provider
 deletes its ratios in the same transaction); settlement, when the upstream reported the input tokens, moves that ratio
 (`token_ratios (key, ratio, samples, updated_at)`) by a tenth of the sample `reported / estimated`, from 1 for a first
-sample, each sample held to [0.8, 2] and so the ratio too. So one owner's crafted text can bring a shared site ratio no
+sample, each sample held to [0.8, 2] and so the ratio too. Beside it the row keeps how the reported count *grows* with the estimate
+(both means, the estimates' spread and the joint spread, moved by the same tenth): once 5 replies whose estimates lie apart
+(`LINE_SPREAD`, a fifth of their mean) show that at least 1 000 tokens (`MIN_ADDED`; read as at most 8 000) come with every request
+whatever its length — one relay adds about 3 000 —, the ratio read is that growth, and what is added is read beside it (`readRatio`:
+`ratio`, `added`). It is settled once a call when no usage is reported, and a plan leaves room for it: the ratio planned at is higher
+by the part it takes of the window less the output (`planRatio`), next to nothing on a large window. Otherwise the ratio stands as
+learned. So one owner's crafted text can bring a shared site ratio no
 lower than 0.8 — a fifth off what calls settled on an estimate are charged, measured from ratio 1 (from a model's honest
 1.25 it is 36 %) — and no higher than 2, where every owner's context on that model is planned at half its weight (a
 small context's Agents with long system texts then fail `context_too_small`) until honest samples pull it back, a tenth
@@ -10152,6 +10240,11 @@ container `node dist/cli.js memory:stats --days 7` (`npm run memory:stats`, `mem
 | `manner_learned`, `manner_against_persona` | a wish took effect by itself, on its second day; one that had its two days and did not, because it turns the persona round (counted at each further complaint) |
 | `manner_again`, `manner_taken_back` | the same complaint after it took effect (with `observe`, where no reply is given it: how often it comes back when nobody listens); one in force taken back after two complaints of the opposite or of another wish of its kind (it went too far) |
 | `manner_yes`, `manner_no`, `manner_undone` | the owner's 对，就这样, 不是 and 撤销 |
+| `judge_memory_call_told` | one request whether the owner said that a friend may be told something (charged to the owner and the site) |
+| `judge_memory_call_covers` | one request about up to twenty notes under one permission (charged to the owner and the site) |
+| `judge_memory_call_untell` | one request whether the owner took one permission back (charged to the owner and the site) |
+| `permit_untold` | a permission ended because the owner took it back in words, and the reply had not ended it |
+| `cover_yes`, `cover_no` | a note was judged to fall within a permission, or not to (an answer that came too late to be written is counted too) |
 | `judge_memory_call_manner` | one request about a complaint, its wording or the persona (charged to the owner and the site) |
 | `digest_said`, `digest_not_now`, `digest_dropped` | an Agent's mention of what it learned (越用越懂你 T0.4, `MEMORY.learn.digest`), one memory call at most each: its words were said; it answered that now is not the moment; nothing was said for another reason — no usable answer (the call could not start or failed, included), or by then a note had changed or the owner had gone on |
 | `digest_muted` | an owner told an Agent 以后不用说 (`PATCH /api/agents/:id` `learnedDigest: false`, when it was on) |

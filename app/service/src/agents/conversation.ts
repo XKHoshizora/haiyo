@@ -1,5 +1,6 @@
 import { hubControl } from "./external/contracts.ts";
 import { turnSpeaks, type FriendTurn } from "./friends/groups.ts";
+import { coveredSql } from "../memory/permits.ts";
 import { friendBasisNow } from "./friends/guard.ts";
 import { randomUUID } from "node:crypto";
 import { lockAccount } from "../accounts/store.ts";
@@ -851,10 +852,10 @@ export async function postAsAgent(
   // those they can see, messages/read.ts) — where a link can be drawn, in its plain and its rendered text alike.
   // The web pages among it, shown to someone else, meet the speaking side's guard first (errands/guard.ts `shownFields`: a page that
   // hits is left out; only the Agent's own words end anything) — an errand step's against what its errand holds back (read under the
-  // post's locks, `errandRefusal`), any other line's against the speaker's own items (its owner's and its own vault notes, its hearsay),
-  // read here, under the post's locks. Read only for a reply with pages, never in the Agent's own conversation (its owner its one reader).
+  // post's locks, `errandRefusal`), any other line's against the speaker's own items (its owner's and its own vault notes, its hearsay;
+  // not what its owner allowed the one who reads it to be told: a visitor, or whose Agent asks — the run's caller), read here, under the post's locks. Read only for a reply with pages, never in the Agent's own conversation (its owner its one reader).
   const cited = citedFields(text, placed.cites, refs, read.mentions ?? []);
-  const hidden = own || cited.webSources === undefined ? null : (claim?.shown ?? (await guardItemsOf(t, { ownerId: agent.ownerId, agentId })));
+  const hidden = own || cited.webSources === undefined ? null : (claim?.shown ?? (await guardItemsOf(t, { ownerId: agent.ownerId, agentId, to: social && friend === undefined ? run.rows[0].caller_id : null })));
   Object.assign(body, hidden === null ? cited : shownFields(cited, hidden));
   const choices = config.chatChoices === "on" && !social && !ack;
   if (reply.choice && !choices) throw new CardRefused(null);
@@ -1022,7 +1023,8 @@ export function openingText(reply: Pick<AgentReply, "text">, refs: RunRefs | nul
 
 /**
  * Whether a note run `runId` was shown (`agent_runs.shown_notes`: `{kind, id, version}` each) no longer stands as it was shown: every
- * shown note must still exist, out of the vault, at the version it was shown (its exact `updated_at`, memory/write.ts `exactTs`) — the
+ * shown note must still exist, out of the vault or allowed by its owner to be told to `to`, whose errand it is (memory/permits.ts: a
+ * permission taken back since stops the answer), at the version it was shown (its exact `updated_at`, memory/write.ts `exactTs`) — the
  * owner's (`owner_notes`, of the Agent's owner `ownerId`) or the Agent's own (`agent_notes`, of `agentId`). Vaulted, edited or deleted
  * since (fix round 4, item 1: a note vaulted and then deleted, or deleted outright, is its owner taking it back as surely as the vault) —
  * changed.
@@ -1034,7 +1036,7 @@ export function openingText(reply: Pick<AgentReply, "text">, refs: RunRefs | nul
  * and an Agent's row, and nothing of S, the Agents' rows, the errand or the runs after a room, so neither order can wait on the other.
  * Only the rooms the shown notes are in are locked; a run shown none takes nothing.
  */
-async function shownNoteChanged(t: Tx, runId: string, ownerId: string, agentId: string): Promise<boolean> {
+async function shownNoteChanged(t: Tx, runId: string, ownerId: string, agentId: string, to: string): Promise<boolean> {
   const kinds = await t.query<{ owner: boolean; self: boolean }>(
     `select coalesce(bool_or(s ->> 'kind' = 'owner'), false) as owner, coalesce(bool_or(s ->> 'kind' = 'self'), false) as self
        from agent_runs r, jsonb_array_elements(case when jsonb_typeof(r.shown_notes) = 'array' then r.shown_notes else '[]'::jsonb end) s
@@ -1050,11 +1052,11 @@ async function shownNoteChanged(t: Tx, runId: string, ownerId: string, agentId: 
        select 1 from agent_runs r, jsonb_array_elements(r.shown_notes) s
         where r.id = $1
           and not ((s ->> 'kind' = 'owner' and exists (select 1 from owner_notes o where o.id::text = s ->> 'id' and o.owner_id = $2
-                                                         and not o.vault and ${exactTs("o.updated_at")} = s ->> 'version'))
+                                                         and (not o.vault or ${coveredSql("o", "$4::uuid")}) and ${exactTs("o.updated_at")} = s ->> 'version'))
                 or (s ->> 'kind' = 'self' and exists (select 1 from agent_notes g where g.id::text = s ->> 'id' and g.agent_id = $3
                                                         and not g.vault and ${exactTs("g.updated_at")} = s ->> 'version')))
      ) as changed`,
-    [runId, ownerId, agentId],
+    [runId, ownerId, agentId, to],
   );
   return rows[0]?.changed === true;
 }
@@ -1138,7 +1140,7 @@ async function errandRefusal(
   }
   // Y's answer (B6b, the vault recheck): whether a note it was shown (`shown_notes`, written at its admission) was put in the vault or
   // edited since. Read here, under the rooms' locks it takes (held until the message is in: fix round 2, ruling 1) — the post's last locks.
-  const notesChanged = run.errand_step === "answer" && (await shownNoteChanged(t, runId, e.targetOwnerId, e.targetId));
+  const notesChanged = run.errand_step === "answer" && (await shownNoteChanged(t, runId, e.targetOwnerId, e.targetId, e.ownerId));
   // The post's clock, read once after every lock (D6: the clock, then the basis recomputed and the guard re-run; R3 fix round 1, finding 6:
   // the 72 hours below are decided on it, not on a clock read after the step's revalidation).
   const clock = Date.now();
@@ -1278,7 +1280,7 @@ async function friendRefusal(
   }
   // The items the guard checked the line against, as they are now under the memory locks (review #2): moved → not posted, nothing
   // marked here — the port treats it as the guard's refusal (`friendWithheld`: drafted once more, against the items as they are now).
-  if (friend.basis !== undefined && (await friendBasisNow(t, { ownerId: agent.ownerId, agentId: agent.id })) !== friend.basis) return "friend_basis";
+  if (friend.basis !== undefined && (await friendBasisNow(t, { ownerId: agent.ownerId, agentId: agent.id, to: null })) !== friend.basis) return "friend_basis";
   return null;
 }
 

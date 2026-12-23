@@ -12,11 +12,13 @@ import {
   fits,
   insertHearsay,
   insertNote,
+  keepFromOthers,
   keepInVault,
   listHearsayExact,
   listRoomExact,
   lockHearsay,
   lockRoom,
+  putKept,
   restoreHearsay,
   restoreNote,
   roomLimit,
@@ -92,6 +94,13 @@ export interface StoredOp extends AppliedOp {
   /** A `replace` or `merge`: the note's origin conversation before the change and after it (origin.ts decides; undo puts `originBefore` back). Absent in changes made before: those leave the origin alone. */
   originBefore?: string | null;
   originAfter?: string | null;
+  /**
+   * When the owner had last said that the note is not for others (`ExactNote.keptAt`). After: of a `merge` what the joined note takes, the
+   * latest of its notes; of an `add` or a `replace` when they said it of what was written (`ApplyOpts.keptAt`), or of a note removed with it. Absent in changes made before
+   * migration 175: never.
+   */
+  keptAtBefore?: string | null;
+  keptAtAfter?: string | null;
   /** A dream's `replace` is no mention of the owner's: it leaves `seen_at` alone. */
   keepSeen?: boolean;
   /** A `merge`: the notes it removed, whole. */
@@ -114,6 +123,8 @@ export interface StoredNote {
   updatedAt: string | null;
   strength: number;
   seenAt: string;
+  /** As `StoredOp.keptAtBefore`; a part takes its source's. */
+  keptAt?: string | null;
 }
 
 /** What a dream may ask for (dream.ts `parseDreamOps` makes them from the model's answer, refs being the numbers it was shown). */
@@ -163,6 +174,8 @@ export interface ApplyOpts {
   duplicates: ReadonlySet<string>;
   /** What each room holds at most (`roomOf(config)`). */
   rooms: Rooms;
+  /** The owner said at this time that what they were telling is not for others: so are the notes written of it (`ExactNote.keptAt`). */
+  keptAt?: Date;
 }
 
 export interface ApplyResult {
@@ -190,7 +203,7 @@ export const vaultKey = (kind: NoteKind, text: string): string => `${kind}:${tex
 /** A text that came with no verdict: that is not "harmless", so it goes into the vault, and nobody judged it, so it may wait there (`waits`). */
 const UNSORTED: Sorted = { vault: true, unsure: true, waiting: true };
 
-type State = { owner: Map<string, Note>; self: Map<string, Note>; exact: Map<string, { createdAt: string; updatedAt: string; seenAt: string }> };
+type State = { owner: Map<string, Note>; self: Map<string, Note>; exact: Map<string, { createdAt: string; updatedAt: string; seenAt: string; keptAt: string | null }> };
 type Ids = { ownerId: string; agentId: string };
 
 const roomFor = (kind: NoteKind, w: Ids): Room => (kind === "owner" ? { kind, ownerId: w.ownerId } : { kind, agentId: w.agentId });
@@ -210,9 +223,17 @@ async function loadState(t: Tx, w: Ids): Promise<State> {
   await lockRoom(t, self);
   const [o, s] = [await listRoomExact(t, owner), await listRoomExact(t, self)];
   const byId = (list: ExactNote[]) => new Map(list.map((e) => [e.note.id, e.note]));
-  const exact = new Map([...o, ...s].map((e) => [e.note.id, { createdAt: e.createdAt, updatedAt: e.updatedAt, seenAt: e.seenAt }]));
+  const exact = new Map([...o, ...s].map((e) => [e.note.id, { createdAt: e.createdAt, updatedAt: e.updatedAt, seenAt: e.seenAt, keptAt: e.keptAt }]));
   return { owner: byId(o), self: byId(s), exact };
 }
+
+/** The latest of these times (as `exactTs` prints them, so that they order as text); null when there is none. */
+const latest = (times: ReadonlyArray<string | null | undefined>): string | null => times.filter((x): x is string => x != null).sort().at(-1) ?? null;
+/** When the owner said it of a note as it is now; what a change left (`left`) is no news: null then. */
+const keptSince = (state: State, id: string, left: string | null | undefined): string | null => {
+  const now = state.exact.get(id)?.keptAt ?? null;
+  return now !== null && now !== latest([left]) ? now : null;
+};
 
 const usedIn = (state: State): { owner: number; self: number } => ({ owner: weightOf([...state.owner.values()]), self: weightOf([...state.self.values()]) });
 
@@ -239,6 +260,7 @@ const snapshot = (s: StoredOp, n: Note, state: State): StoredOp => ({
   ...s,
   updatedAtBefore: state.exact.get(n.id)!.updatedAt,
   seenAtBefore: state.exact.get(n.id)!.seenAt,
+  keptAtBefore: state.exact.get(n.id)!.keptAt,
   strengthBefore: n.strength,
   before: n.text,
   vaultBefore: n.vault,
@@ -411,6 +433,11 @@ function plan(state: State, who: Who, ops: Op[], refs: ReadonlyMap<string, ReadN
 
   const stored: StoredOp[] = [];
   const waiting = new Set<StoredOp>();
+  // Said of what this answer writes; or of a note in the vault that it removes, for what that one said may stand in any of these texts now
+  // (as its place in the vault goes with it: pipeline.ts `vaultBesideVaultRemoves`). (To the microsecond, as `exactTs` prints one.)
+  const removed = kept.filter((c) => c.op === "remove" && c.note.vault && !rejected.has(c.index));
+  const keptAtAfter = latest([opts.keptAt?.toISOString().replace("Z", "000Z"), ...removed.map((c) => state.exact.get(c.note.id)!.keptAt)]);
+  const said = keptAtAfter === null ? {} : { keptAtAfter };
   for (const { index, op, note, text } of kept) {
     if (rejected.has(index)) continue;
     const s = snapshot(base(op, note.kind, note.id), note, state);
@@ -423,7 +450,7 @@ function plan(state: State, who: Who, ops: Op[], refs: ReadonlyMap<string, ReadN
       const verdict = opts.vaults.get(vaultKey(note.kind, text));
       const vault = intoVaultOnly(note, verdict);
       const originAfter = keptOrigin(note.originConversationId, { from: "conversation", id: opts.originConversationId });
-      stored.push({ ...s, after: text, vaultAfter: vault.vault, vaultByAfter: vault.by, unsureAfter: vault.unsure, originBefore: note.originConversationId, originAfter });
+      stored.push({ ...s, after: text, vaultAfter: vault.vault, vaultByAfter: vault.by, unsureAfter: vault.unsure, originBefore: note.originConversationId, originAfter, ...said });
       if (waits(note, verdict)) waiting.add(stored.at(-1)!);
     }
   }
@@ -438,6 +465,7 @@ function plan(state: State, who: Who, ops: Op[], refs: ReadonlyMap<string, ReadN
       unsureAfter: verdict.unsure,
       originConversationId: opts.originConversationId,
       origin: "review",
+      ...said,
     });
     if (verdict.waiting) waiting.add(stored.at(-1)!);
   }
@@ -478,6 +506,8 @@ async function execute(t: Tx, w: Ids, stored: StoredOp[], waiting: ReadonlySet<S
       took = await deleteNote(t, room, s.noteId!);
     } else if (s.op === "lock") {
       took = await updateNote(t, room, s.noteId!, { vault: true, vaultBy: s.vaultByAfter!, unsure: s.unsureAfter! });
+      // Confirmed on a card: the owner said so.
+      if (took && s.vaultByAfter === "owner") await keepFromOthers(t, room, [s.noteId!], "now");
     } else if (s.op === "merge") {
       took = await updateNote(t, room, s.noteId!, {
         text: s.after!,
@@ -488,6 +518,7 @@ async function execute(t: Tx, w: Ids, stored: StoredOp[], waiting: ReadonlySet<S
         seenAt: s.seenAtAfter!,
         ...(s.originAfter !== undefined ? { originConversationId: s.originAfter } : {}),
       });
+      if (took && s.keptAtAfter != null) await putKept(t, room, s.noteId!, s.keptAtAfter);
       if (took) for (const r of s.removed!) await deleteNote(t, room, r.noteId!);
     } else if (s.op === "split") {
       // The parts keep the source's origin, strength and last-mentioned time, and list in order from its creation time.
@@ -504,11 +535,13 @@ async function execute(t: Tx, w: Ids, stored: StoredOp[], waiting: ReadonlySet<S
           createdAt: s.createdAt!,
           createdOffsetUs: i,
         });
+        if (p.keptAt != null) await putKept(t, room, p.noteId, p.keptAt);
       }
       took = await deleteNote(t, room, s.noteId!);
     } else {
       throw new Error("an unlock is only ever applied by confirmChange");
     }
+    if (took && (s.op === "add" || s.op === "replace") && s.keptAtAfter != null) await keepFromOthers(t, room, [s.noteId!], s.keptAtAfter);
     if (took) done.push(s);
   }
   return done;
@@ -634,7 +667,7 @@ function planDream(state: State, who: Who, ops: DreamOp[], refs: Map<string, { k
   const keep = (n: Note, text: string) => intoVaultOnly(n, verdictOf(n.kind, text));
   const whole = (n: Note): StoredNote => {
     const at = state.exact.get(n.id)!;
-    return { noteId: n.id, text: n.text, vault: n.vault, vaultBy: n.vaultBy, unsure: n.unsure, origin: n.origin, originConversationId: n.originConversationId, createdAt: at.createdAt, updatedAt: at.updatedAt, strength: n.strength, seenAt: at.seenAt };
+    return { noteId: n.id, text: n.text, vault: n.vault, vaultBy: n.vaultBy, unsure: n.unsure, origin: n.origin, originConversationId: n.originConversationId, createdAt: at.createdAt, updatedAt: at.updatedAt, strength: n.strength, seenAt: at.seenAt, keptAt: at.keptAt };
   };
 
   const steps: Array<{ index: number; kind: NoteKind; growth: number; stored: StoredOp }> = [];
@@ -667,6 +700,7 @@ function planDream(state: State, who: Who, ops: DreamOp[], refs: Map<string, { k
           originAfter: keptOrigin(into.originConversationId, { from: "notes", origins: [...sources.map((n) => n.originConversationId), ...(opts.heardIn === undefined ? [] : [opts.heardIn])] }),
           strengthAfter: sources.reduce((sum, n) => sum + n.strength, 0),
           seenAtAfter: sources.map((n) => state.exact.get(n.id)!.seenAt).sort().at(-1)!,
+          keptAtAfter: latest(sources.map((n) => state.exact.get(n.id)!.keptAt)),
           removed: (from as Note[]).map(whole),
         },
       });
@@ -692,7 +726,7 @@ function planDream(state: State, who: Who, ops: DreamOp[], refs: Map<string, { k
       const at = state.exact.get(note.id)!;
       const parts = (texts as string[]).map((text): StoredNote => {
         const vault = note.vault ? { vault: true, by: note.vaultBy, unsure: note.unsure } : keep(note, text);
-        return { noteId: null, text, vault: vault.vault, vaultBy: vault.vault && !note.vault ? "auto" : note.vaultBy, unsure: vault.unsure, origin: note.origin, originConversationId: keptOrigin(note.originConversationId, { from: "nothing-new" }), createdAt: at.createdAt, updatedAt: null, strength: note.strength, seenAt: at.seenAt };
+        return { noteId: null, text, vault: vault.vault, vaultBy: vault.vault && !note.vault ? "auto" : note.vaultBy, unsure: vault.unsure, origin: note.origin, originConversationId: keptOrigin(note.originConversationId, { from: "nothing-new" }), createdAt: at.createdAt, updatedAt: null, strength: note.strength, seenAt: at.seenAt, keptAt: at.keptAt };
       });
       steps.push({
         index,
@@ -1013,6 +1047,7 @@ export async function undoChange(t: Tx, ownerId: string, changeId: string, rooms
       // What the owner mentioned about the parts since is not lost: the source comes back with the strength they gained and the
       // latest time any was seen (read now, before they go).
       const gained = s.parts!.reduce((sum, p) => sum + Math.max(0, (state[s.kind].get(p.noteId!)?.strength ?? p.strength) - p.strength), 0);
+      const kept = latest([s.keptAtBefore, ...s.parts!.map((p) => state.exact.get(p.noteId!)?.keptAt)]);
       const seen = [s.seenAtBefore, ...s.parts!.map((p) => state.exact.get(p.noteId!)?.seenAt ?? p.seenAt)].filter((x): x is string => x != null).sort().at(-1)!;
       for (const p of s.parts!) await deleteNote(t, at, p.noteId!);
       await restoreNote(t, at, {
@@ -1020,9 +1055,14 @@ export async function undoChange(t: Tx, ownerId: string, changeId: string, rooms
         ...(s.strengthBefore != null ? { strength: s.strengthBefore + gained } : {}),
         seenAt: seen,
       });
+      // (Said of a part since: said of the note it goes back into.)
+      if (kept !== null) await putKept(t, at, s.noteId!, kept);
     } else if (s.op === "merge") {
+      // Said of the joined note since, it was said of every note in it; else each has what it had.
+      const since = keptSince(state, s.noteId!, s.keptAtAfter);
       for (const r of s.removed!) {
         await restoreNote(t, at, { id: r.noteId!, text: r.text, vault: r.vault, vaultBy: r.vaultBy, unsure: r.unsure, origin: r.origin, originConversationId: r.originConversationId, createdAt: r.createdAt!, updatedAt: r.updatedAt!, strength: r.strength, seenAt: r.seenAt });
+        if ((since ?? r.keptAt) != null) await putKept(t, at, r.noteId!, since ?? r.keptAt!);
       }
       await updateNote(t, at, s.noteId!, {
         text: s.before!,
@@ -1035,12 +1075,14 @@ export async function undoChange(t: Tx, ownerId: string, changeId: string, rooms
         seenBack: { before: s.seenAtBefore!, after: s.seenAtAfter! },
         ...(s.originBefore !== undefined ? { originConversationId: s.originBefore } : {}),
       });
+      await putKept(t, at, s.noteId!, since ?? s.keptAtBefore ?? null);
     } else if (s.op === "remove") {
       await restoreNote(t, at, {
         ...originalNote(s),
         ...(s.strengthBefore != null ? { strength: s.strengthBefore } : {}),
         ...(s.seenAtBefore != null ? { seenAt: s.seenAtBefore } : {}),
       });
+      if (s.keptAtBefore != null) await putKept(t, at, s.noteId!, s.keptAtBefore);
     } else {
       await updateNote(t, at, s.noteId!, {
         text: s.before!,
@@ -1083,13 +1125,14 @@ async function undoHearsay(t: Tx, changeId: string, agentId: string, ops: Stored
 }
 
 /**
- * What a pending change recorded of strength, seen time and origin, brought up to the notes as they are now (they are what the
+ * What a pending change recorded of strength, seen time, origin and when a note was last said not to be for others, brought up to the notes as they are now (they are what the
  * change is applied to): a remove's or a replace's note keeps what it has now, a merge's note is the sum of its sources' strengths and the latest time any was seen, a split's parts take
  * the source's, and a change written before the origin rule (no `originAfter`) clears the origin, as that rule does for any text
  * that is not the note's own. What undo puts back is refreshed the same way (the merged-away notes, the source).
  */
 function refreshPending(state: State, ops: StoredOp[]): void {
   const seenOf = (id: string, fallback: string): string => state.exact.get(id)?.seenAt ?? fallback;
+  const keptOf = (id: string): string | null => state.exact.get(id)?.keptAt ?? null;
   for (const s of ops) {
     if (s.op === "replace" || s.op === "merge") {
       // Written before the origin rule: its origin is cleared, as the rule would have.
@@ -1101,25 +1144,31 @@ function refreshPending(state: State, ops: StoredOp[]): void {
       // undo puts back what the note is now, not what it was when the card was made.
       s.strengthBefore = source.strength;
       s.seenAtBefore = seenOf(source.id, s.seenAtBefore ?? "");
+      s.keptAtBefore = keptOf(source.id);
     } else if (s.op === "merge" && source) {
       const members = [source, ...s.removed!.map((r) => state[s.kind].get(r.noteId!)).filter((n): n is Note => n !== undefined)];
       s.strengthBefore = source.strength;
       s.seenAtBefore = seenOf(source.id, s.seenAtBefore ?? "");
       s.strengthAfter = members.reduce((sum, n) => sum + n.strength, 0);
       s.seenAtAfter = members.map((n) => seenOf(n.id, "")).sort().at(-1)!;
+      s.keptAtBefore = keptOf(source.id);
+      s.keptAtAfter = latest(members.map((n) => keptOf(n.id)));
       for (const r of s.removed!) {
         const n = state[s.kind].get(r.noteId!);
         if (n) {
           r.strength = n.strength;
           r.seenAt = seenOf(n.id, r.seenAt);
+          r.keptAt = keptOf(n.id);
         }
       }
     } else if (s.op === "split" && source) {
       s.strengthBefore = source.strength;
       s.seenAtBefore = seenOf(source.id, s.seenAtBefore ?? "");
+      s.keptAtBefore = keptOf(source.id);
       for (const p of s.parts!) {
         p.strength = source.strength;
         p.seenAt = s.seenAtBefore;
+        p.keptAt = s.keptAtBefore;
       }
     }
   }

@@ -53,12 +53,14 @@ import { offersChart } from "./tools/send-file.ts";
 import { firstLookFailed, firstLookSql, firstLookTurn, lookPrice, type Portrait } from "./first-look.ts";
 import { ledgerOn } from "../images/settings.ts";
 import { timedToAnswer } from "./timers/store.ts";
-import { ownerExchange } from "./timers/exchange.ts";
+import { ownerExchange } from "./exchange.ts";
+import { friendNamedSql } from "./tell/tool.ts";
 import { saidShown, timedTurn } from "./timers/words.ts";
 import { loadExtension, loadStep } from "../errands/loaders.ts";
 import { finalLineTokens } from "./runtime/loop.ts";
 import { mayPropose, missedConfirmationSql } from "./persona.ts";
 import { namePartCalls } from "./mentions.ts";
+import { namesakesHere, sayWhich } from "./names.ts";
 import { invitationAt } from "./proactive/occasion.ts";
 import { BUSY, RunNotRunning, type AgentPort, type RunEnd, type RunTicket } from "./runtime/port.ts";
 import { detectLanguage, type ReplyLanguage } from "./runtime/language.ts";
@@ -82,6 +84,7 @@ import {
   LOOK_CLOSED_LINE,
   mannersNote,
   newMark,
+  NO_NAMESAKES,
   NO_NOTES,
   offerLookLine,
   passageBudget,
@@ -100,6 +103,7 @@ import {
   friendHelloTurn,
   friendStartTurn,
   friendSystemText,
+  callName,
   labelName,
   speakerRole,
   agentGroupSystemText,
@@ -295,7 +299,7 @@ export class DbAgentPort implements AgentPort {
       resolve: (t, agent, level, hasAudio, viaChat) => resolveForRun(t, this.deps.config, { ...agent, reasoning: level }, windows, hasAudio, viaChat),
       ratio: async (t, m) => {
         const key = ratioKey(m);
-        return { key, ratio: await readRatio(t, key) };
+        return { key, learned: await readRatio(t, key) };
       },
       tools: (m) => m.tools,
       route: (m) => routeOf(m.call),
@@ -548,7 +552,7 @@ export class DbAgentPort implements AgentPort {
       const ownerCall = evidence.find(c => c.owner);
       const continued = evidence.find(c => c.seq !== c.callSeq);
       // A tap that answers the Agent's question about what its owner typed: the one thing it can complete is a timer those words ask for.
-      // Whether it does is for the timer's own reader to say (agents/timers/exchange.ts), so that the tool offered here finds it there.
+      // Whether it does is for the timer's own reader to say (agents/exchange.ts), so that the tool offered here finds it there.
       const tapped = state.tap_only ? { tapOnly: true, ...((await ownerExchange(t, run.id)) !== null ? { continues: true as const } : {}) } : {};
       const activity = ownerInstruction && ownerTurn(inSite, place, agent.ownerId, state);
       // One fact decides that a recording was already heard (`agent_heard`): the route never goes to Responses for it again.
@@ -581,8 +585,8 @@ export class DbAgentPort implements AgentPort {
       const bare = group && !unasked && (await namePartCalls(t, run.conversationId, agent.namePart, agent.id)) ? agent.namePart : null;
       // The model's learned ratio, read once for the run: the context is planned at it when it is above 1 (`planRatio`),
       // and step 3 corrects by it the input estimate settlement falls back on (never the hold).
-      const { key, ratio } = await source.ratio(t, resolved);
-      const planned = planRatio(ratio);
+      const { key, learned } = await source.ratio(t, resolved);
+      const planned = planRatio(learned, resolved);
 
 
       // What its assignment covers: its last call. Nothing after it is shown, nor reached by its tools — a call meanwhile waits for
@@ -592,20 +596,25 @@ export class DbAgentPort implements AgentPort {
       // the ones its owner's latest messages hold (`remarksSaidSql`) — a column, never a statement more; elsewhere, and on a schema
       // without the table (`remarksOn`), the statement is what it was.
       const remarks = this.remarksOn && place === "own";
+      // And whether they name one of their friends there: only then can they be saying who may be told something (agents/tell), and only of
+      // what this Agent shares with their others. One column more, no statement.
+      const mayTell = remarks && agent.memory && agent.sharedNotes && (activity || "continues" in tapped);
       const readRecent = activity && flagsOf().recent === undefined;
       const column = readRecent ? (remarks ? recentSql("$4", "$2") : recentSql("$2", "$3")) : "";
       const owner = await t.query<{
         display_name: string;
         remarked?: Array<{ remark: string; name: string; handle: string }>;
+        named?: boolean;
         recent?: RecentActivity;
       }>(
-        `select display_name${remarks ? `, ${remarksSaidSql()} as remarked` : ""}${column} from principals where id = $1`,
+        `select display_name${remarks ? `, ${remarksSaidSql()} as remarked` : ""}${mayTell ? `, ${friendNamedSql()} as named` : ""}${column} from principals where id = $1`,
         [agent.ownerId, ...(remarks ? [run.conversationId, covers] : []), ...(readRecent ? (remarks ? [agent.id] : [agent.id, run.conversationId]) : [])],
       );
       if (readRecent) {
         const budget = Math.min(900, Math.floor(resolved.contextTokens / (12 * planned)));
         flagsOf().recent = await recentActivity(t, agent, owner.rows[0]!.recent!, config.errands.enabled, budget);
       }
+      if (owner.rows[0]!.named === true) flagsOf().named = true;
       const recent = activity ? flagsOf().recent ?? "" : "";
       const displayName = owner.rows[0]!.display_name;
       // What its Agent may be shown of its memory here (`notesFor`'s rules), read once with the rest, under the same locks.
@@ -616,6 +625,11 @@ export class DbAgentPort implements AgentPort {
       // too): what was said at or before it is not shown in the notes either, unless the asker is not later than the Agent (`notesFor`,
       // with the Agent's stay read with the scene).
       const line = group ? await askerLine(t, run.id) : 0;
+      // Whom a social reply is for, whom its owner may have allowed to be told something (memory/permits.ts): the person in this
+      // conversation, or, when another Agent brought an errand, the person whose errand it is, in the step that answers it. By the rows
+      // alone: what anyone there calls themselves is only what they typed.
+      const hears = socialScene === null ? null : socialScene.other.kind === "human" ? socialScene.other.id : state.errand_step === "answer" && errand !== null ? errand.ownerId : null;
+      if (hears !== null) flagsOf().hears = hears;
       // How the owner likes to be spoken to goes with a reply to them alone: never with an external Agent's connection check, which
       // answers no word of theirs (`isTest`, read once and only when it matters).
       const found =
@@ -628,7 +642,7 @@ export class DbAgentPort implements AgentPort {
                 ? { place: "own", manners: config.memory.learn.manner === "on" && !(await isTest()) ? config.memory.learn.mannerAt : null }
                 : group
                   ? { place: "group", conversationId: run.conversationId, line, stay: groupScene?.stay }
-                  : { place: "social" },
+                  : { place: "social", to: hears },
             );
       const notes = found === null ? NO_NOTES : fitNotes(found, place, zone, displayName, passageBudget(resolved.contextTokens, resolved.call.maxOutputTokens, config.memory.passageShare), planned).notes;
       // How its owner likes to be spoken to stands beside the message being answered (port/begin.ts): the plan keeps its room. An external
@@ -673,7 +687,7 @@ export class DbAgentPort implements AgentPort {
       // Errands (B6b): Y's answer in the errand's conversation — a social reply with one line of whose Agent asks for whom
       // (`askedByOf`, plan D28) and no `read_file`.
       const answering = social && state.errand_step === "answer" && errand !== null;
-      const askedBy = answering ? await askedByOf(t, errand.id) : null;
+      const askedBy = answering ? await askedByOf(t, errand.id, socialScene?.namesakes ?? NO_NAMESAKES) : null;
       // A reply to Y's interim is the owner's instruction for Y's next post only. Keep it out of S's history and
       // X's released revisions. Reading the original seqs again also gives a lost turn's retry the same instruction.
       let answer = "";
@@ -789,9 +803,9 @@ export class DbAgentPort implements AgentPort {
         : null;
       if (away && calls.length === 0 && told === null && !invitation && timed === null) return { end: NOTHING_LEFT };
       const cap = group
-        ? { maxTokens: config.agentGroupContextTokens, maxMessages: GROUP_CONTEXT_MESSAGES, after: invitation ? covers : line, calls }
+        ? { maxTokens: config.agentGroupContextTokens, maxMessages: GROUP_CONTEXT_MESSAGES, after: invitation ? covers : line, calls, namesakes: scene?.namesakes }
         : social
-          ? { maxTokens: config.agentGroupContextTokens, maxMessages: GROUP_CONTEXT_MESSAGES, after: 0, calls, place: "social" as const }
+          ? { maxTokens: config.agentGroupContextTokens, maxMessages: GROUP_CONTEXT_MESSAGES, after: 0, calls, place: "social" as const, namesakes: socialScene?.namesakes }
           : null;
       // The pair's summary and what of it may be shown, read once for every plan below (round 2, N-4: two indexed reads at
       // most, nothing of the conversation's history), here, under the row its job writes it under.
@@ -878,6 +892,7 @@ export class DbAgentPort implements AgentPort {
               ...(target ? { choices: true, poll: !!poll } : {}),
               ...tapped,
               ...(activity ? { activity: true as const } : {}),
+              ...(owner.rows[0]!.named === true ? { tell: true as const } : {}),
               ...(drawFor !== null ? { draw: true } : {}),
               ...(mayWeb ? { web: true } : {}),
               ...(ask ? { ask: true } : {}),
@@ -935,7 +950,7 @@ export class DbAgentPort implements AgentPort {
         if (state.follow_up_of) {
           finishAction(loaded.entries, loaded.places);
         }
-        if (invitation) loaded.entries.push({ role: "user", text: invitation.statement, attachments: [], created: true });
+        if (invitation) loaded.entries.push({ role: "user", text: invitation.statement(scene?.namesakes ?? NO_NAMESAKES), attachments: [], created: true });
         // A timer's moment: the fact, last, in the system's voice (never as if the owner had just written).
         // (Its present on the timers' clock — the worker's: `AgentPortDeps.timers.now`, the wall clock unless a test gives one.)
         if (timed !== null) loaded.entries.push({ role: "user", text: timedTurn(timed, zone, this.deps.timers?.now?.() ?? now, saidShown(timed, line, place === "own")), attachments: [], created: true });
@@ -998,7 +1013,7 @@ export class DbAgentPort implements AgentPort {
       const choiceSource = target && offer?.tools.some(t => t.name === OFFER_CHOICES)
         ? { source: { askedId: target.senderId, sourceSeq: target.seq }, poll: offer.tools.some(t => t.name === START_POLL) } : {};
       const tools = heardTo === null || refs === null ? null : { refs, heardTo, timeZone: zone, ...shown, ...draw, ...choiceSource, ...tapped };
-      return { continuedSeq: continued?.seq, basis: basisOf(state, agent, levelOf(agent, state.lane, forOthers)), resolved, loaded, covers, key, ratio, offer, removed, reserved, withoutTools, tools, recent, speaking, told: told !== null, passages: [...(told === null ? [] : [toldPassage(told)]), received, carried], forOthers, social: socialNotes, mayAsk: ask, lookOffer: lookOffer?.points, portrait, ...groupLook };
+      return { continuedSeq: continued?.seq, basis: basisOf(state, agent, levelOf(agent, state.lane, forOthers)), resolved, loaded, covers, key, learned, offer, removed, reserved, withoutTools, tools, recent, speaking, told: told !== null, passages: [...(told === null ? [] : [toldPassage(told)]), received, carried], forOthers, social: socialNotes, mayAsk: ask, lookOffer: lookOffer?.points, portrait, ...groupLook };
     }
   }
 
@@ -1059,8 +1074,8 @@ export class DbAgentPort implements AgentPort {
     }
     if (!resolved) return { end: MODEL_GONE };
     const key = ratioKey(resolved);
-    const ratio = await readRatio(t, key);
-    const planned = planRatio(ratio);
+    const learned = await readRatio(t, key);
+    const planned = planRatio(learned, resolved);
     const owner = await t.query<{ display_name: string }>("select display_name from principals where id = $1", [agent.ownerId]);
     // A notice opens with the room alone. Even a redraft is still answering that notice. Validate it again,
     // but leave the statement the pick saw out of the speaker's history. Older openings already have origin_seq.
@@ -1079,7 +1094,9 @@ export class DbAgentPort implements AgentPort {
     // right under the last one, a question perhaps: the same holds for it.
     const asked = opening ? [] : askedOf(cause);
     const after = asked.length > 0 ? await causeLine(t, run.conversationId, asked) : 0;
-    const lines = opening ? [] : await chatLines(t, run.conversationId, agent.id, GROUP_CONTEXT_MESSAGES, unprompted ? undefined : seqsOf(cause), after);
+    const namesakes = await namesakesHere(t, run.conversationId);
+    const lines = opening ? [] : (await chatLines(t, run.conversationId, agent.id, GROUP_CONTEXT_MESSAGES, unprompted ? undefined : seqsOf(cause), after))
+      .map((l) => ({ ...l, as: callName({ id: l.senderId, name: l.name, handle: l.handle }, namesakes), said: sayWhich(l.text, l.mentions, namesakes) }));
     const roster = friend ? [] : await groupRoster(t, run.conversationId);
     const people = friend ? [] : await groupPeople(t, run.conversationId);
     // Take the writer from the very line we will show. A recorded cause confers no right to see
@@ -1094,7 +1111,7 @@ export class DbAgentPort implements AgentPort {
     // What it has to talk about: its own notes outside the vault, as any conversation with others is shown them (never those about
     // its owner, never hearsay), recorded for its owner like a visitor's reply; and what it did in this room, never elsewhere.
     const ownName = owner.rows[0]!.display_name;
-    const own = start ? await loadNotes(t, { ...agent, sharedNotes: false }, { place: "social" }) : null;
+    const own = start ? await loadNotes(t, { ...agent, sharedNotes: false }, { place: "social", to: null }) : null;
     const notes = own && fitNotes(own, "social", zone, ownName, passageBudget(resolved.contextTokens, resolved.call.maxOutputTokens, config.memory.passageShare), planned).notes.self;
     const quiet = start ? quietLabel(await quietHours(t, run.conversationId)) : "";
     const fresh = notes && { quiet, notes: notes.map((m) => m.text), here: await activityHere(t, agent, run.conversationId, after) };
@@ -1104,30 +1121,31 @@ export class DbAgentPort implements AgentPort {
     const drawn = (s: SystemText): SystemText =>
       opening || fresh ? s : { ...s, text: `${s.text}\n\n${DIAGRAM_LINE_GROUP}`, rest: `${s.rest}\n\n${DIAGRAM_LINE_GROUP}` };
     const systemFor = (offer: Offer | null, mark: string, removed?: RemovedTools) => friend
-      ? friendSystemText(agent, { displayName: ownName }, friend, now, zone, mark, forCache)
+      ? friendSystemText(agent, { displayName: ownName }, friend, now, zone, mark, forCache, namesakes)
       : drawn(agentGroupSystemText(agent, ownName, roster, now, zone, mark, {
           title, look, language, removed, ownerAppellation: person === agent.ownerId ? agent.ownerAppellation : null,
-          people, opening, ...(fresh ? { start: fresh } : {}), answering: answer ?? null, redraft: row.redraft ? row.redraft_kind ?? "changed" : null,
+          people, namesakes, opening, ...(fresh ? { start: fresh } : {}), answering: answer ?? null, redraft: row.redraft ? row.redraft_kind ?? "changed" : null,
           ...(offer ? { tools: offer.web ? { web: offer.web } : {} } : {}),
         }, forCache));
     const unmarked = systemFor(null, "").text;
-    const mark = newMark((m) => unmarked.includes(m) || lines.some(l => l.text.includes(m) || l.quote?.includes(m) || l.name.includes(m)), this.deps.drawMark);
+    const mark = newMark((m) => unmarked.includes(m) || lines.some(l => l.said.includes(m) || l.quote?.includes(m) || l.as.includes(m)), this.deps.drawMark);
     // A person may sit in a group without an Agent of theirs in it. The two ends of a friendship are always owned here.
     const owns = (id: string) => friend !== null || roster.some((m) => m.ownerId === id);
-    // What several Agents have said already is not put before this one again and again, or it says it too (friends/said-before.ts).
-    const words = friend ? lines.map((l) => l.text) : saidOnce(lines);
+    // What several Agents have said already is not put before this one again and again, or it says it too (friends/said-before.ts). Whom a
+    // line means stands at its places in the whole text, so that is written in first (`said`).
+    const words = friend ? lines.map((l) => l.said) : saidOnce(lines.map((l) => ({ agent: l.agent, text: l.said })));
     const entries: ContextEntry[] = lines.map((l, i) => {
       const text = entryText(words[i]!, l.quote);
       if (l.senderId === agent.id) return { role: "assistant", text, attachments: [], ...afterClaim(l.unkept) };
       const role = speakerRole(l.senderId, l.agent ? "agent" : "human", agent.ownerId);
       return labelledEntry({ role: "user", text, attachments: [] }, {
-        name: l.name, handle: l.handle, quoted: l.quote !== null,
+        name: l.name, handle: l.handle, as: l.as, quoted: l.quote !== null,
         role: l.senderId === friend?.id ? "对方" : role === "群成员" && owns(l.senderId) ? "对方的主人" : role,
       }, mark);
     });
     const material = entries.map((entry, i) => ({ entry, speaker: lines[i]! }));
     const places = lines.map((l) => l.seq);
-    const name = friend ? labelName(friend.name, friend.handle) : "";
+    const name = friend ? callName(friend, namesakes) : "";
     // The chat may begin with the Agent's own words (its hello): a request begins with a turn that is not its own, so what is so comes
     // first, in the system's voice (context assembly drops a leading turn of the Agent's own).
     if (entries[0]?.role === "assistant") {
@@ -1184,7 +1202,7 @@ export class DbAgentPort implements AgentPort {
       };
     };
     const plain = {
-      ...groupLook, basis: basisOf(state, agent, level), resolved, key, ratio, covers,
+      ...groupLook, basis: basisOf(state, agent, level), resolved, key, learned, covers,
       told: false, forOthers: true, social: notes && { shown: notes.flatMap((m) => ("ref" in m ? [(m as { ref: ShownNote }).ref] : [])) }, mayAsk: false, friend: turn,
       ownerGroup: turn.kind === "group" && cause?.writer === "person" && answer?.senderId === agent.ownerId,
     };
@@ -1350,7 +1368,7 @@ export class DbAgentPort implements AgentPort {
   private async stepSnapshot(p: StepPending): Promise<{ end: RunEnd } | FirstPlan> {
     const { config, db } = this.deps;
     const { resolved } = p;
-    const planned = planRatio(p.ratio);
+    const planned = planRatio(p.learned, resolved);
     const now = new Date();
     return onSnapshot(db, async (s) => {
       const guard = await guardState(s, p.errandId, p.revision);
@@ -1394,7 +1412,7 @@ export class DbAgentPort implements AgentPort {
         refs: null,
       });
       const fits = (loaded: LoadedContext): boolean => holdsNewest(loaded.entries, loaded.budget, loaded.planRatio);
-      const plain = { basis: p.basis, resolved, key: p.key, ratio: p.ratio, covers: p.covers, told: false, forOthers: false, social: null, mayAsk: false, step };
+      const plain = { basis: p.basis, resolved, key: p.key, learned: p.learned, covers: p.covers, told: false, forOthers: false, social: null, mayAsk: false, step };
       for (let weight = Number.POSITIVE_INFINITY; ; ) {
         // (P4, N7: a person errand reads its tagged thread alone, and is told of a person on the other side.)
         const person = p.person === true ? { person: true as const } : {};

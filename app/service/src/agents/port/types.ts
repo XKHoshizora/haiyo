@@ -1,4 +1,5 @@
 // The port’s dependencies, the flags of a live run and the records passed between planning, admission and settlement.
+import type { Learned } from "../../metering/tokens.ts";
 import type { FastifyBaseLogger } from "fastify";
 import type { BlobStore } from "../../attachments/blob.ts";
 import type { Config, Protocol } from "../../config.ts";
@@ -59,7 +60,7 @@ export interface AgentPortDeps {
    * it is quiet, and — when the reply's context left out anything — asked for the pair's rolling summary to take it in
    * (`summarise`; the job weighs what waits before it makes a call).
    */
-  memory?: (Pick<Reviewer, "noted" | "summarise"> & Partial<Pick<Reviewer, "tidy">>) | null;
+  memory?: (Pick<Reviewer, "noted" | "summarise"> & Partial<Pick<Reviewer, "tidy" | "wrote" | "friendNamed">>) | null;
   /** The tools a reply may be offered and how they run; none (the default): no reply is offered any. */
   toolbox?: Toolbox | null;
   /** Errands (app `Deps.errands`, src/errands/seams.ts): unread in Step 0; lane B's from then on. */
@@ -125,7 +126,7 @@ export interface Toolbox {
      * Milestone 2, R2: `errand` "step" — X's step (its tools: `consult_owner` alone, or none); `consult` — the run may be offered
      * `consult_owner` (a lifted step or answer, D4).
      */
-    where: { place: Place; choices?: boolean; poll?: boolean; tapOnly?: boolean; /** The tap answers the Agent's question about a message its owner typed: `timer` may complete what that message asked for. */ continues?: true; activity?: true; web?: boolean; ask?: boolean; errand?: "opening" | "answer" | "step"; consult?: boolean; /** Pictures in chat: the reply answers a message its owner wrote, so it may be offered `generate_image`. */ draw?: boolean; /** A timer's own reply: no `timer` (agents/timers). */ timed?: true; /** Its model may make Office files. */ office?: boolean },
+    where: { place: Place; choices?: boolean; poll?: boolean; tapOnly?: boolean; /** The tap answers the Agent's question about a message its owner typed: `timer` may complete what that message asked for. */ continues?: true; /** The owner named one of their friends in what they wrote last: `may_tell` (agents/tell). */ tell?: true; activity?: true; web?: boolean; ask?: boolean; errand?: "opening" | "answer" | "step"; consult?: boolean; /** Pictures in chat: the reply answers a message its owner wrote, so it may be offered `generate_image`. */ draw?: boolean; /** A timer's own reply: no `timer` (agents/timers). */ timed?: true; /** Its model may make Office files. */ office?: boolean },
   ):{ tools: ToolSpec[]; perTool: Record<string, number>; kinds: Record<string, Activity>; web?: WebPrompt; ask?: true; /** `generate_image` is offered. */ draw?: true; repeatsToTool?: readonly string[]; statusOf?: StatusOf };
   run(scope: RunScope, call: ToolCall, signal: AbortSignal): Promise<ToolOutcome>;
 }
@@ -326,6 +327,10 @@ export interface RunFlags {
   consulted?: true;
   /** B's instruction is private until Y writes its answer through the outward guard. Never keep its text here. */
   answerMarks?: string[];
+  /** The owner's latest lines name one of their friends: after the reply, what they take back there is looked at (agents/tell/untell.ts). */
+  named?: true;
+  /** The person a social reply is for, read from the rows as it began (`NotesPlace` `to`): the outward guard of an errand's answer leaves out what its owner allowed them to be told. */
+  hears?: string | null;
   /** A delivered report in the system text is material on the plain call too, even if the tool replay was lowered. */
   receivedMaterial?: true;
   /** What the run has read (agents/given.ts): from `begin`, for the request it makes, and on with what each tool brings back (`tool`). */
@@ -464,7 +469,7 @@ export interface PlanSource<M extends Plannable> {
   /** In-site only. A lifted step or a friend turn resolves its own model through the same windows. */
   windows?: Pick<ReplyWindows, "start">;
   resolve(t: Tx, agent: AgentRow & WithStanding, level: AgentRow["reasoning"], hasAudio?: () => Promise<boolean>, viaChat?: boolean): Promise<M | null>;
-  ratio(t: Tx, m: M): Promise<{ key: string; ratio: number }>;
+  ratio(t: Tx, m: M): Promise<{ key: string; learned: Learned }>;
   tools(m: M): boolean;
   /** In-site only: the route it is called on (`routeOf`). An external Agent's own program calls its model, and what a vendor refused there is not known here. */
   route?(m: M): string;
@@ -484,7 +489,7 @@ export interface FirstPlan {
   loaded: LoadedContext;
   covers: number;
   key: string;
-  ratio: number;
+  learned: Learned;
   offer: Offer | null;
   /** The final offer alone cannot say whether the plan had to give up tools to make room for the newest message. */
   removed?: RemovedTools;
@@ -534,7 +539,7 @@ export interface StepPending {
   basis: PlanBasis;
   resolved: ResolvedRun;
   key: string;
-  ratio: number;
+  learned: Learned;
   covers: number;
   offer: Offer | null;
   errandId: string;

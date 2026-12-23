@@ -1488,9 +1488,10 @@ describe("tidy round", () => {
     const call = replyCalls()[1]!;
     const speakers = passageOf(call)!.人物与称呼.map((i) => i.said_by!);
     expect(speakers).toEqual([OWNER("tdv", "tdv"), MEMBER("tdv", "tdm")]);
-    // The roster's lines: `〔mark name｜role〕　label`, the same name, account and role.
-    expect(call.system).toMatch(/〔[a-z0-9]{6} tdv｜你的主人〕　主人（tdv（@tdv））/);
-    expect(call.system).toMatch(/〔[a-z0-9]{6} tdv｜群成员〕　tdv（@tdm）/);
+    // The roster's lines: `〔mark name｜role〕　label`, the same name, account and role; of the two of one name the mark's label says which too.
+    expect(call.system).toMatch(/〔[a-z0-9]{6} tdv（@tdv）｜你的主人〕　主人（tdv（@tdv））/);
+    expect(call.system).toMatch(/〔[a-z0-9]{6} tdv（@tdm）｜群成员〕　tdv（@tdm）/);
+    expect(call.system).toMatch(/〔[a-z0-9]{6} tdn｜群成员〕　tdn（@tdn）/);
   });
 
   it("M-E: a reply of the Agent's stored after the window's start but placed before it is counted once, from what was loaded", async () => {

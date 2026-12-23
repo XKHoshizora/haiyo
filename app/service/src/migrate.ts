@@ -193,8 +193,12 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
   "174_refused_reply_runs": "Drops only the agent_runs_content_refused_idx index a reply uses to find what its model's vendor refused. It must be undone before the migration under it.",
   "172_note_sort_waiting":
     "172's Down forgets which notes are in the vault only because the judgement model gave no answer when they were written (sort_waiting_at on owner_notes and agent_notes). They stay in the vault until their owners take them out. No note is changed or deleted. Undo before 171.",
-  "176_words_locked":
-    "176's Down REFUSES, saying how many and changing nothing, while any stored words are locked: the code before 176 cannot open them. Otherwise it drops text_keys (the known word of each key in TEXT_KEYS, and how far the locking had come), words_found_open, the indexes and functions that find open words, and puts the lengths of thirteen text columns and the size of one JSON column back. No message or note is changed. Undo before 175.",
+  "177_words_locked":
+    "177's Down REFUSES, saying how many and changing nothing, while any stored words are locked: the code before 177 cannot open them. Otherwise it drops text_keys (the known word of each key in TEXT_KEYS, and how far the locking had come), words_found_open, the indexes and functions that find open words, and puts the lengths of thirteen text columns and the size of one JSON column back. No message or note is changed. Undo before 176.",
+  "176_ratio_line":
+    "176's Down forgets how each model's reported input grows with its estimate (five columns of token_ratios). The ratios themselves stay, and are read as before it. Nothing of any person is lost; applied again, it is learned anew from the next replies. Undo before 175.",
+  "175_tell_permits":
+    "175's Down drops the tables tell_permits and permit_notes: everything owners said about whom their Agents may tell what is lost for good, and nobody is told any note of the vault, as before it. It also drops owner_notes.kept_at (when an owner last said that a note is not for others). No note is changed or deleted. Undo before 174.",
   "173_timer_lines":
     "173's Down forgets which of its owner's lines a timer was made from but the newest: a recall of an earlier one no longer stops it. Of two running timers one message asked for at the same time, the later one stops. Undo before 171.",
   "171_digest_item_version":

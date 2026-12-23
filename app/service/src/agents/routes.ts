@@ -862,7 +862,10 @@ export function registerAgentRoutes(
         return { agent: confirmed.agent, said, notice, notKept, keptAppellation: confirmed.keptAppellation };
       });
       if (!done) throw staleProposal();
-      if (done.notice) conversations.publish({ messages: [done.notice], conversations: [] }, req.log);
+      if (done.notice) {
+        conversations.publish({ messages: [done.notice], conversations: [] }, req.log);
+        app.deps.memory?.wrote(me.id);
+      }
       app.realtime.pushAgentChanged(me.id, done.agent.id);
       if (done.said) app.agentPort.announce(done.said);
       // What 确认 did not do as the card said (fix round, reviews #7 and #8): the 关于你 items not written, and the profile's 称呼 kept.

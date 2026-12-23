@@ -6,7 +6,7 @@ import type { WordsFiles } from "./files.ts";
 import { lockingKeyNumber, readmitBody, readmitText, seal, sealBody, UNOPENED_MARK } from "./lock.ts";
 
 /**
- * The job that locks what is open and never retires (docs/design/2026-12-23-sealed-at-rest.md). Migration 176 gave each locked column an
+ * The job that locks what is open and never retires (docs/design/2026-12-23-sealed-at-rest.md). Migration 177 gave each locked column an
  * index of nothing but the rows with open words, so looking costs nothing when there are none. On a site from before, that is every row,
  * and the job converts them; later, a row there means that some statement writes words without locking them: the job locks it, and the
  * operators' page names the column.
@@ -106,7 +106,7 @@ async function lockColumn(db: Db, place: string, batch: number): Promise<{ locke
 }
 
 /**
- * A stored value without the signs of the lock that are nobody's: before 176 a person could have typed one, and it means nothing now.
+ * A stored value without the signs of the lock that are nobody's: before 177 a person could have typed one, and it means nothing now.
  * (The whole tokens in it stay: `readmitText` gives them their mark back.)
  */
 function bare(value: unknown): unknown {
