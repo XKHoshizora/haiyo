@@ -384,7 +384,7 @@ describe("N: the chat header gives the title the room (the three controls stay 4
     expect(px(touch(".check-field .check")["min-height"])).toBeGreaterThanOrEqual(40);
     expect(px(touch(".btn:not(.btn-sm)")["min-height"])).toBeGreaterThanOrEqual(40);
     expect(px(touch(".menu button")["min-height"])).toBeGreaterThanOrEqual(40);
-    expect(px(touch(".memory-actions .icon-btn")["min-height"])).toBeGreaterThanOrEqual(40);
+    expect(px(touch(".memory-actions .icon-btn")["min-height"])).toBeGreaterThanOrEqual(44);
   });
 
   it("通讯录: a note between the rows begins where they do; 添加成员 does not touch the member above it", () => {

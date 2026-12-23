@@ -526,7 +526,7 @@ button.tag { font-family: inherit; line-height: inherit; cursor: pointer; }
   .btn, .memory-chip, .ams-trigger { position: relative; }
   .btn::after, .memory-chip::after, .ams-trigger::after { content: ""; position: absolute; inset: min(0px, calc(50% - 22px)); }
   .btn:not(.btn-sm), .menu button { min-height: 40px; }
-  .memory-actions .icon-btn { min-width: 40px; min-height: 40px; }
+  .memory-actions .icon-btn { min-width: 44px; min-height: 44px; }
   /* (A box with its words; not the terms' at registration: the links in them would lie under the reach.) */
   :not(.check-field) > .check { position: relative; }
   :not(.check-field) > .check::after { content: ""; position: absolute; inset: min(0px, calc(50% - 22px)) 0; }
@@ -1506,7 +1506,7 @@ form.page-body .member-rows { max-width: var(--field-w); }
 @media (max-width: 640px) { .contact-main > .btn.contact-go { align-self: stretch; width: 100%; } }
 .contact-quiet { margin-top: 28px; padding-top: 10px; border-top: 1px solid var(--line); display: flex; flex-direction: column; align-items: flex-start; }
 .contact-quiet > p { margin: 4px 0 2px; }
-.quiet-action { min-height: 44px; padding: 0 2px; border: 0; background: none; font: inherit; font-size: 15px; color: var(--ink-2); text-align: left; }
+.quiet-action { min-width: 44px; min-height: 44px; padding: 0 2px; border: 0; background: none; font: inherit; font-size: 15px; color: var(--ink-2); text-align: left; }
 .quiet-action.quiet-danger { color: var(--danger); }
 .quiet-action:disabled { opacity: 0.5; }
 @media (hover: hover) { .quiet-action:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 3px; } }
