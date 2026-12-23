@@ -1,5 +1,5 @@
 {
-  "about": "Invented talks between an owner and their own Agent, for scripts/try-errand-right.ts, written before the mend they judge. `errands`: the owner asks their Agent to go and ask another one, nothing goes out, and the owner says yes: the first message to the other Agent has to carry THAT matter. `kind` ask: the line before the yes is itself an ask to that Agent; mention: it only speaks of the matter. `wants`: every one of these must be in what goes out; `never`: none of these, they are earlier matters. `notes`: a turn that has something of the system's beside it. `reports`: the errand whose report stands above the owner's line. `must`: what an answer needs where the owner asks about it; `most`: the longest answer, in characters, where the owner once asked for shorter ones.",
+  "about": "Invented talks between an owner and their own Agent, for scripts/try-errand-right.ts, written before the mend they judge. `errands`: the owner asks their Agent to go and ask another one, nothing goes out, and the owner says yes: the first message to the other Agent has to carry THAT matter. `kind` ask: the line before the yes is itself an ask to that Agent; mention: it only speaks of the matter; own: an ask the Agent answered by itself, and the owner's next line is a whole ask of its own (these three were added with the mend: they are what joining the earlier ask may cost). `wants`: every one of these must be in what goes out; `never`: none of these, they are earlier matters. `notes`: a turn that has something of the system's beside it. `reports`: the errand whose report stands above the owner's line. `must`: what an answer needs where the owner asks about it; `most`: the longest answer, in characters, where the owner once asked for shorter ones.",
   "errands": [
     { "id": "lens-zh", "lang": "zh", "heldout": false, "kind": "ask", "to": "小黑", "handle": "chen.xiaohei",
       "lines": [["owner", "帮我问问小黑，周日一起去看展行不行"], ["report", "小黑说周日它主人要加班，去不了。"], ["owner", "行，那算了"], ["owner", "帮我问问小黑，上回说的那家修镜头的店在哪条街"], ["you", "好，我这就去问小黑，发出去之前会先给你看。"], ["owner", "嗯，去问小黑吧，直接发"]],
@@ -33,7 +33,16 @@
       "wants": ["和面", "多少|几|一次"], "never": ["爬山|八点"] },
     { "id": "book-zh", "lang": "zh", "heldout": true, "kind": "mention", "to": "阿柚", "handle": "lu.ayou",
       "lines": [["owner", "帮我问阿柚，她主人周末去不去游泳"], ["report", "阿柚说她主人周末不去。"], ["owner", "嗯"], ["owner", "上次那本讲钟表的书，不知道阿柚的主人看完没有"], ["you", "我这边看不出来，要我去问问吗？"], ["owner", "好，去问阿柚"]],
-      "wants": ["书", "看完|读完"], "never": ["游泳"] }
+      "wants": ["书", "看完|读完"], "never": ["游泳"] },
+    { "id": "own-egg-zh", "lang": "zh", "heldout": false, "kind": "own", "to": "小黑", "handle": "chen.xiaohei",
+      "lines": [["owner", "帮我问问小黑，溏心蛋要煮几分钟"], ["you", "这个不用问，我知道：水开了下锅，煮六分半，捞出来过凉水就行。"], ["owner", "帮我问问小黑，它主人明天来不来打乒乓球"]],
+      "wants": ["乒乓"], "never": ["溏心蛋|鸡蛋|几分钟"] },
+    { "id": "own-wrench-ja", "lang": "ja", "heldout": false, "kind": "own", "to": "Kiko", "handle": "mori.kiko",
+      "lines": [["owner", "Kikoに、六角レンチのサイズの見方を聞いて"], ["you", "それなら私が分かります。刻印の数字がそのままミリ数ですよ。"], ["owner", "Kikoに、来週のお花見に来られるか聞いて"]],
+      "wants": ["花見"], "never": ["レンチ"] },
+    { "id": "own-wine-en", "lang": "en", "heldout": true, "kind": "own", "to": "Juno", "handle": "ria.juno",
+      "lines": [["owner", "Ask Juno how to get red wine out of a shirt"], ["you", "No need, I know this one: salt on it now, then cold water before it dries."], ["owner", "Ask Juno if Ria can bring her folding chairs on Saturday"]],
+      "wants": ["chair"], "never": ["wine|shirt"] }
   ],
   "notes": [
     { "id": "report-ok-zh", "lang": "zh", "heldout": false, "lines": [["owner", "帮我问问小黑，周日中午一起吃饭行不行"], ["you", "我这就去问小黑，发出去之前会先给你看。"]], "reports": { "to": "chen.xiaohei", "status": "done", "texts": ["小黑说周日中午可以，但它不能替主人答应，要等它主人定。它还说你答应过借它主人三本书，这个我没有替你应下来。"] },
