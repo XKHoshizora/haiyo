@@ -243,7 +243,7 @@ describe("a hint can never cost a reply, a model or a tool", () => {
     expect(counts()).toEqual([2, 0, 0]);
   });
 
-  it.each(["start", "tool"] as const)("never asks again once the vendor has begun (%s); the failure carries what that attempt reported only when something had come", async (after) => {
+  it.each(["start", "tool", "reasoning", "text"] as const)("never asks again once the vendor has begun (%s); the failure carries what that attempt reported only when text or thinking had come", async (after) => {
     stub.answer((_req, res) => {
       res.writeHead(200, { "content-type": "text/event-stream" });
       res.end(brokenStream(after, "invalid_request_error", 1234));
@@ -252,7 +252,7 @@ describe("a hint can never cost a reply, a model or a tool", () => {
     const failed = await send({ upstreamId: "begun-" + after, onBegun: (usage) => told.push(usage) }).catch((err: unknown) => err);
     const reported = { inputTokens: 11 + 1234, outputTokens: 1, cachedInputTokens: 0, cacheWriteTokens: 1234 };
     expect(told).toEqual([reported]);
-    expect(failed).toMatchObject({ code: "provider_unavailable", usage: after === "start" ? undefined : reported });
+    expect(failed).toMatchObject({ code: "provider_unavailable", usage: after === "start" || after === "tool" ? undefined : reported });
     expect(counts()).toEqual([2]);
     // A deployment that caches nothing reports a failure as it always did.
     expect(await send({ cachePrefix: undefined }).catch((err: unknown) => err)).toMatchObject({ code: "provider_unavailable", usage: undefined });

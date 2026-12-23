@@ -1431,14 +1431,15 @@ const sendsReplay = (call: ModelCall, sent: readonly OptionalField[], lowered: b
  * may be made once more as the call without them would be, with the same tools and replay (`hintsAt`): a hint never costs a reply, and
  * only that plain request says anything about the model, its tools, a field or the length of the input. Once the vendor began, nothing
  * is asked again: no error from inside a stream is one any rule here asks again for, so that attempt is the call's last. On a
- * deployment that caches prompts its failure carries the usage the vendor reported as it began (the worker charges it) — only when
- * something of an answer had come. Before that the vendor's own count of output is no measure (Anthropic says 1 ahead of the first
- * word): `onBegun` alone was told, and nobody is charged for a call that wrote nothing.
+ * deployment that caches prompts its failure carries the usage the vendor reported as it began — only when text or thinking had come:
+ * before that the vendor's own count of output is no measure (Anthropic says 1 ahead of the first word), and `onBegun` alone was told.
+ * What a vendor counted as it broke off (an OpenAI-compatible stream that ends without its finish) goes with the failure either way
+ * (`attempt`). Who pays for it is the caller's to say.
  */
 async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refusals: Refusals, caches: PromptCaches, opening?: (tools: boolean) => void): AsyncGenerator<ModelEvent> {
   /** What the vendor reported for the attempt that failed after it began, kept on a deployment that caches prompts alone (off: as before). */
   let reported: ModelUsage | null = null;
-  /** Something of an answer came: text, thinking or a tool call. */
+  /** Text or thinking came. A tool call opened or half written is nothing a person got, and the reply is tried again by itself after it. */
   let wrote = false;
   try {
     call.signal.throwIfAborted();
@@ -1533,7 +1534,7 @@ async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refu
           }
           if (!started && wantsEffort && !sent.includes("effort")) call.onEffortLeftOut?.();
           started = true;
-          wrote ||= !("delta" in event) || event.delta !== "";
+          if (event.type === "text" || event.type === "reasoning") wrote ||= event.delta !== "";
           if (event.type === "finish") {
             reported = null;
             const { usage, truncated, reasoningTokens, toolCalls, assistant } = event;
@@ -1787,20 +1788,23 @@ async function* attempt(call: ModelCall, fetch: typeof globalThis.fetch, left: R
           throw part.error;
         case "abort":
           throw new ModelError("provider_unavailable");
-        case "finish":
+        case "finish": {
           for (const delta of fromTap(tap?.rest() ?? [])) yield { type: "reasoning", delta };
           if (tags) for (const split of tags.end()) yield split;
-          // "interrupted": the stream ended without the protocol's completion; "error": the upstream reported one.
-          if (part.finishReason === "interrupted" || part.finishReason === "error") throw new ModelError("provider_unavailable");
+          const usage = usageOf(part.totalUsage, call.protocol, tap?.promptCacheHits);
+          // "interrupted": the stream ended without the protocol's completion; "error": the upstream reported one. What it had counted
+          // by then, it bills.
+          if (part.finishReason === "interrupted" || part.finishReason === "error") throw new ModelError("provider_unavailable", undefined, usage ?? undefined);
           yield {
             type: "finish",
-            usage: usageOf(part.totalUsage, call.protocol, tap?.promptCacheHits),
+            usage,
             truncated: part.finishReason === "length",
             reasoningTokens: part.totalUsage.outputTokenDetails?.reasoningTokens ?? 0,
             toolCalls,
             assistant: assistantTurn(responded, tapped.join("")),
           };
           return;
+        }
       }
     }
     throw new ModelError("provider_unavailable");
