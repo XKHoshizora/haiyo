@@ -59,10 +59,11 @@ it("a stop is followed by nothing, words that only end the exchange by an answer
   // Four still have their turn to come. Told to be quiet they say nothing.
   const stopped = await played("zh-each", undefined, true);
   expect(ends(stopped)).toEqual([["opening", 2, "interrupted"], ["quiet", 0, "nobody"]]);
-  // Five of six still owe the person's question an answer: the next one gives it, one other takes that up, and the rest have nothing left to add.
+  // One of six has answered, one only had something to add to that, which goes, and four still owe the person's question an answer: the next
+  // one gives it, one takes that up, and the rest have nothing left to add.
   const closed = await playRoom({ room: room("zh-task"), later: true, at: 1 }, stubModels(room("zh-task")), on);
   expect(ends(closed)).toEqual([["opening", 1, "interrupted"], ["closing", 2, "nobody"]]);
-  expect(closed.talks[1]!.owed).toBe(5);
+  expect(closed.talks[1]!.owed).toBe(4);
   expect(score([closed]).afterStop).toMatchObject({ n: 0, of: 1, met: true });
   // A talk the person was going to interrupt is no measure of how long one lasts, not even when it had ended before that.
   expect(score([stopped]).endless.of).toBe(0);
