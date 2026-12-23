@@ -1,14 +1,14 @@
 /* The chart of a table an Agent made (design 2026-12-23; ui/ChartPreview.jsx), under its file card in the place of the first rows and as
    wide: no sideways scroll at any width. One colour, the text's own purple (3:1 on the surface in both themes: tests/contrast.test.js);
    what a thing is, its name and its number say, never its shade. */
-.chart-preview { display: grid; gap: 14px; margin: 4px 0 0; max-width: min(360px, 100%); min-width: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-solid); font-size: 12.5px; line-height: 1.4; color: var(--ink-2); white-space: normal; }
+.chart-preview { display: grid; gap: 14px; margin: 4px 0 0; width: 360px; max-width: 100%; min-width: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-solid); font-size: 12.5px; line-height: 1.4; color: var(--ink-2); white-space: normal; }
 .chart-preview figcaption { font-size: 12px; color: var(--ink-3); }
 .chart-preview table { width: 100%; border-collapse: collapse; }
 .chart-preview :is(th, td) { padding: 3px 0; text-align: left; font-weight: 400; vertical-align: middle; overflow-wrap: anywhere; }
 .chart-preview thead th { font-size: 12px; color: var(--ink-3); }
-.chart-preview .cell-num { width: var(--number); min-width: var(--number); padding-left: 8px; text-align: right; font-variant-numeric: tabular-nums; }
+.chart-preview .cell-num { width: calc(var(--number) + 8px); min-width: calc(var(--number) + 8px); padding-left: 8px; text-align: right; font-variant-numeric: tabular-nums; }
 .chart-preview tbody .cell-num { color: var(--ink); }
-.chart-preview tr > .chart-share { width: 3.4em; min-width: 3.4em; color: var(--ink-3); }
+.chart-preview tr > .chart-share { width: calc(3.6em + 8px); min-width: calc(3.6em + 8px); color: var(--ink-3); }
 .chart-preview tr > th[scope="row"] { width: var(--name); min-width: var(--name); }
 .chart-preview tfoot tr > * { border-top: 1px solid var(--line); }
 .chart-preview tfoot tr > :is(th, .cell-num) { font-weight: 600; color: var(--ink); }

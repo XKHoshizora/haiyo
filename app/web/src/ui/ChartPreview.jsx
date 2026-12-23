@@ -40,8 +40,8 @@ function scales(chart) {
   };
 }
 
-/** How wide a column of these texts wants to be, in em: a Chinese character is one wide, a letter or a digit a little over half. */
-const emsOf = (texts, most) => Math.min(most, Math.max(...texts.map((t) => Array.from(t).reduce((n, c) => n + (c > "\u02ff" ? 1 : 0.6), 0))));
+/** How wide a column of these texts wants to be, in em: a Chinese character is one wide, a letter or a digit (the total's are bold) under two thirds. */
+const emsOf = (texts, most) => Math.min(most, Math.max(...texts.map((t) => Array.from(t).reduce((n, c) => n + (c > "\u02ff" ? 1 : 0.64), 0))));
 const percent = (n) => `${Number(n.toFixed(2))}%`;
 
 /** Bars and shares: a name, its drawing, its number (and its percent), then what they come to. */
