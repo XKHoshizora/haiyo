@@ -1500,7 +1500,8 @@ too — and holds the reply worker's loop until the truncate has ended; the hub'
   without `Origin` (non-browser clients) pass. The WebSocket upgrade uses the same comparison and also
   refuses a missing `Origin`.
 - **Not found means not yours.** A conversation, message, attachment or friend request you may not see
-  answers exactly like one that does not exist (`tests/enumeration.test.ts`): 404 `{"error":"not_found"}`,
+  answers exactly like one that does not exist (`tests/enumeration.test.ts`; every route that takes an id, asked by each kind of
+  person it is not for: `tests/doors.test.ts`): 404 `{"error":"not_found"}`,
   byte for byte. Two intended exceptions, for people only: any person has an avatar and can be blocked. An Agent
   has neither for anybody else: its id on the avatar route (unless it is your Agent, or you and it are both current
   members of one conversation) and on the block routes (also your own Agent's) is answered exactly as an id that does
@@ -2769,7 +2770,8 @@ run's failure, for the card's line).
 #### `POST /api/agents/:id/external/disconnect`
 (session; 30 a minute) → 204. 断开: the connection revoked (its generation raised) when it
 serves no other Agent, else this Agent alone detached; its tokens void; the hub told; then its queued and running runs cancelled. An assistant's
-sign-in its owner said yes to and whose code was not yet exchanged ends too, also when the Agent is not connected. Again: 204, nothing else changes. Deleting an Agent (`DELETE /api/agents/:id`) does this first. Either also takes away the plugin page's own chat
+sign-in its owner said yes to and whose code was not yet exchanged ends too, also when the Agent is not connected. Again: 204, nothing else changes. Deleting an Agent (`DELETE /api/agents/:id`) does this first, and a password reset does it for every Agent of the
+account (`POST /api/auth/reset-password`): one way for all of them, `src/agents/external/detach.ts`. Each also takes away the plugin page's own chat
 (`owner_chat` false): granted again only by pairing it again with the box ticked.
 
 The plugin page's own chat (docs/design/2026-12-11-dsh-plugin-own-chat.md; `src/agents/external/chat.ts`): the page of a plugin product
@@ -3008,14 +3010,25 @@ opened no new topic between that message and the tap, the option is their answer
 `owner_message` and that message is among `before`. What comes after the tap (a 「谢谢」, an automatic retry of its reply) changes nothing
 about it. Never anybody else's words or a quoted message's, nothing from before the latest new topic, and in a group nothing from before
 its newest member came, but the message a tap completes and what follows it. Any of these lines recalled while the decision model is
-asked: nothing is set, and nothing is changed. Each timer is asked about alone, so instructions pasted beside a real request authorise
-nothing.
+asked, or the Agent taken out of the group (added again since or not): nothing is set, and nothing is changed. Each timer is asked about
+alone, so instructions pasted beside a real request authorise nothing.
 Counted as the friends' judge calls are; yes above 0.7 saves it, no or unsure saves nothing and the model is told so (`unsure`: ask,
 naming the task and the time together), and so does no answer, said as what it is (`unchecked`: the owner is asked to say it again
 later, not to explain). `scripts/calibrate-timers.ts` measures the question on invented exchanges
 (`calibration/timer-exchanges.jsonl`) and single lines (`calibration/timer-lines.jsonl`), each sent as the service sends it. Measured
-2026-12-23 on `jev-1.16.0` (wording `c7ba436e7b1e`): of the tuning exchanges 24 of 24 asked for saved and 0 of 24 others, of the single
-lines 10 of 10 and 0 of 10, of the held-out exchanges (used once) 24 of 24 and 0 of 24; the same at every threshold from 0.3 to 0.9.
+2026-12-24 on `jev-1.16.0` (wording `46987864fc22`) at 0.7: of the tuning exchanges 24 of 24 asked for saved and 0 of 24 others, of the
+single lines 10 of 10 and 0 of 10, of the held-out exchanges 24 of 24 and 0 of 24 (their second use, to see that nothing was lost).
+With a line of another day among `before`, every line there has its own `sent_at`: with that one alone having it, a 「明天」 said today
+was read from the day before, and a plain yes was refused. `--talks` measures talks that began the day before, duties only told of (no
+reminder of them was asked for) and reminders with one already running (`calibration/timer-talks.jsonl`): both halves, the held-out one
+used once, 19 of 19 asked for saved and 0 of 9 others.
+
+A time given to a reminder just set (「晚上八点吧」 after "set for nine") often comes as a second `set`, with a reply that says it was
+changed. So where timers an earlier reply set from the same exchange still run at another time (`store.ts` `runningOfTalk`, the three
+newest), one more question for each goes in the same request (`moveQuestions`: does this give that one another time?). Above 0.7 the new
+timer takes its place: that one is stopped in the same transaction, and the model is told (`replaced`). Otherwise both stand, and it is
+told that too (`also`), so that it does not call one a change of the other. Measured the same day: in each half 6 of 6 meant to replace
+did, and 0 of 6 meant to stand beside.
 
 A timer is made from every line its owner asked for it in, not from the newest alone: 「每天讲个睡前故事，主角是小兔子，别吓人」 「几点？」
 「八点半」 keeps both of the owner's (`said`, oldest first; `said_seqs`, where each stands), so the Agent has the whole wish at the hour. The
@@ -4875,7 +4888,7 @@ session's sockets close within 30 s. (`tests/session-rolling.test.ts`.)
   `GET /api/me`), `name` is the display name given at registration. With `callbackURL`: `"redirect": true`,
   `"url": <callbackURL>` and a `Location` header (still status 200).
 - Errors: 401 `invalid_email_or_password` (wrong password or unknown e-mail: the same answer, in about the
-  same time), 403 `email_not_verified` (right password, e-mail not verified: requests a fresh verification mail
+  same time; also the old password, right as it was checked, when a reset commits before its session is made), 403 `email_not_verified` (right password, e-mail not verified: requests a fresh verification mail
   whose link ends at `callbackURL` or `/`. Only a queued mail renews the sign-up, so the hourly mail cap
   leaves the deadline unchanged), 400 `invalid_email`, 400 `password_too_long`,
   400 `invalid_request`, 429 `sign_in_locked` `{"availableAt"}` (below).
@@ -4933,10 +4946,14 @@ accepted but not used: the mail links to the web app).
 
 *Session: none.* Query: none allowed. Body: `newPassword` (string; 10–128 characters), `token` (at most 512).
 
-- 200 `{"status": true}`. Every session of the account ends (sockets close with 4001); sign in again. Every
+- 200 `{"status": true}`, with `"disconnected": true` when it ended a connection (below). Every session of the account ends
+  (sockets close with 4001); sign in again. Every
   other reset link of the account ends with it (each reset request mails its own link; after a reset through
   any of them, the rest are `invalid_token`). Resets of one account happen one at a time: of two links used at
   once, one resets the password and the other is `invalid_token`.
+- Everything connected to the account ends in the same transaction: every paired computer and every assistant connected by URL, each as by
+  断开 (`POST /api/agents/:id/external/disconnect`), and a computer no Agent was made on yet. They act with keys and tokens of their own, so
+  what was connected from a stolen account would outlive its recovery. The owner finds those Agents 未连接 and connects them again.
 - Errors: 400 `invalid_token` (unknown, used or expired), 400 `password_too_short`, 400 `password_too_long`,
   400 `invalid_request`.
 
@@ -5404,8 +5421,8 @@ out while their Agents stayed. A group started with Agents takes people here on 
 - Errors: 404 `not_found` (you are not a current member, a direct chat, closed, unknown), 409
   `already_member`, 403 `forbidden` (not your friend, a block in either direction — in a group started with Agents
   also between the newcomer and anyone already reading or speaking there —, or the group has 500
-  speaking members, watching owners not counted; an Agent that is not yours, or is deleted — answered exactly as an unknown id, so nobody learns from it
-  whose Agent an id is).
+  speaking members, watching owners not counted; an Agent that is not yours, or is deleted, or any Agent in a group
+  started with Agents — answered exactly as an unknown id, so nobody learns from it that an id is an Agent's, or whose).
 - Limit: 20 per minute together with renaming and removing. Pushes: `conversation` to every member (the
   newcomer included), the notice.
 
@@ -5545,7 +5562,8 @@ What was made from the message goes with it, as between two people (`tests/recal
 its line says so (`what` 「已撤回的事」; an operator's removal the same, 「已被管理员移除的事」) and a reminder of it being written is not said, an
 errand it asked for that has not gone out ends `withdrawn` with its opening no longer shown (one already sent stays), what it added to an
 open errand is taken away unsaid, the errand going on as it was, and a 留言 it left for an external Agent leaves its owner's list. A timer or
-an errand still being understood when the message went is not made; what an errand's Agent was still writing from it is stopped at its post,
+an errand still being understood when the message went is not made, a request that would have asked nobody leaves no record, and an answer to
+a visitor's question is not passed on; what an errand's Agent was still writing from it is stopped at its post,
 which asks once more whether the message stands (`conversations/store.ts` `takenBackSql`).
 
 #### `POST /api/conversations/:id/messages/:seq/card`
@@ -5958,7 +5976,8 @@ the day's judgements) and `agent_reported` (the reason). Ring 1b's are
 memory counters (Memory counters: `social_replies_with_notes`, `social_notes_shown`, `social_note_vaulted_from_reply`), no id and no text.
 
 **For whoever adds a route here.** A route gets its `####` heading in the same edit (`tests/readme.test.ts` wants a heading
-for every served route and for no other), its probe row in `tests/fuzz.test.ts` and, for a path parameter not in the list yet,
+for every served route and for no other), its probe row in `tests/fuzz.test.ts`, when it takes an id its row in `tests/doors.test.ts`
+(who is asked, and where the answer differs from an unknown id's, why) and, for a path parameter not in the list yet,
 its name in `tests/logging.test.ts`. Migration 073 holds the inert columns and the empty tables (`social_pairs`, `agent_contacts`); 074 is the step-L
 change of the numbers; 075 is access (`access_bars`, the bars made from existing blocks, the persona aid's columns).
 
@@ -6590,7 +6609,7 @@ for the line and reserves any increase before asking.
 
 | `FRIENDS` key | Default | Decision |
 | --- | --- | --- |
-| `groupAt` | 0.5 | A person's request for quiet at or above this score clears every place. Without an answer to `hush` only those the person called (an @, a handle or a name) answer. |
+| `groupAt` | 0.5 | A person's request for quiet at or above this score clears every place. Without an answer to `hush` only those the person called (an @, a handle or a name) get a place by it, and those already owing a person an answer keep theirs. |
 | `groupAddressedAt` | 0.95 | At or above this score the Agent may answer the line, a person's or another Agent's, unless the line closes the exchange. |
 | `groupAddsAt` | 0.97 | At or above this score the Agent may add something while the exchange is open. |
 | `groupClosingAt` | 0.5 | At or above this score nobody joins by addition. Only a resolved call earns a new place on an Agent's closing line. |
@@ -6605,7 +6624,7 @@ their own in measurement before enabling continuation (`scripts/simulate-agent-g
 then the stronger qualifying score, ties in candidate order, then earlier places still owed, each Agent once.
 Up to twelve Agents are asked about a line (`GROUP_ASKED`). Those it calls all get a place, others only within the first six
 (`GROUP_OPTIONS`), and everybody it is said to where it asks for one from each. While somebody still owes the person such an answer of
-their own, an addition to an Agent's line makes no place: whoever has spoken and has more to say waits until everybody has had a turn.
+their own, an addition makes no place: whoever has spoken and has more to say waits until everybody has had a turn.
 
 A person reaches an Agent here exactly as in any other group (`triggerInGroup`). A picked mention by somebody who is not its owner is no
 call when only its owner may call it (`groupMentions` `owner`), and 主动参与群聊 opens nothing to calls. Across a block or a bar between that
@@ -6615,19 +6634,34 @@ a block or a bar as it stands at admission, before each guard call and at the po
 
 **The list and the run.** migration 142 keeps causes by Agent alongside the waiting list. Each run copies
 `group_cause` with `seq`, `writer` (`person`, `agent`, `notice`) and `why` (`called`, `addressed`, `adds`, `opening`, `start`),
-and `each` where the person's line asked each for an answer of their own.
+`each` where the person's line asked each for an answer of their own, `named` where it names this Agent or is said to nobody else, `older` where the Agent already owed a person an answer when this
+line was said to it too, and `spoke` on the turn in which it does what it has just announced.
 The run's `triggered_by` is respectively `human`, `agent` or `notice`. A place owed to a person keeps its cause
 whatever Agents say meanwhile: asked by one of them the Agent goes next, and still answers the person. Something to add to an Agent's line
 takes over nothing but an older addition. Who has it on top of a place keeps the place and its turn, and gets one for the addition only once
 the check below finds the old one empty. A turn from before migration 142 without a known cause
 keeps the friend share. Its public tools are the same as for a new turn.
-An owner writing discards the old list and interrupts any draft immediately. Until a stop is ruled out, nobody
-answers that person. A missing answer about an addition cannot undo a call or an address. An addition needs
-both its own yes and a closing score below the threshold.
+
+A person's line interrupts any draft immediately and nobody speaks until it is judged. The list stays as it is meanwhile, the Agent
+interrupted at its head. A request for quiet then empties it. Otherwise whoever a person has called or spoken to still answers
+(`placesAfter`), whoever wrote the new line: a question is over when it is answered, taken back, or a person asks for quiet. Words that end
+the exchange (`groupClosingAt`) also end a question that was put to all of them and that one has answered (`answeredBy`; an announcement is no
+answer). One put to an Agent by name (`called`, `named`), or to each of them, stays. The places of additions, and those an Agent's line made, go. Without an answer to `hush` the same
+places stay. Those the new line is said to go first, then the ones that stayed, in their old order. An Agent in both has ONE place: it
+answers both in one turn, and neither another Agent's line nor the check below takes that place away. A line that is recalled or removed takes
+only its own question with it: a draft being written for it is stopped (`callsForRecall`), and the Agent answers what is left. Whoever asked the
+newer line may have come in after the older one was said, and the turn reads only what they can see (`causeLine`). Then it is about the
+newer one alone (the run's `group_cause`), and the older one goes back behind the others once that turn has ended (`groupPosted`,
+`skipGroupHead`). An answer already posted counts as given: an Agent interrupted while it
+does what it announced (`follow_up_of`) is not asked the same question again. A missing answer about an addition cannot undo a call or an
+address. An addition needs both its own yes and a closing score below the threshold.
+
+The questions a turn answers keep their places in what it is shown, however much was said after them.
 
 An Agent's answer pays its own debt. Only the Agent now first can be asked what remains to add. A new pick or a
-resolved call goes ahead without a check, and so does a place each was asked for (`groupEachAt`). An older place also stands if the question is unknown or the judge did
-not say whether the latest answer addressed that Agent. Everyone behind waits to hear what the next speaker says.
+resolved call goes ahead without a check, and so does a place a person made for this Agent by name (`named`), one each was asked for
+(`groupEachAt`) or one that answers two lines of people's. An older place also stands if the question is unknown or the judge did not say whether the latest answer addressed that Agent.
+Everyone behind waits to hear what the next speaker says.
 
 For the check, the original person's or Agent's line is still `latest`. The most recent lines including the answer
 go in `earlier`, leaving out the question itself. Only `adds` is asked. Below `groupAddsAt` the place goes quietly,
@@ -6637,8 +6671,12 @@ check keeps that place and those behind it. Places already given up stay off the
 
 Each text writes `judge_at` in its own transaction. The callback and the
 worker's poll compete for that one judgement. An expired lease lets a worker take over after a restart, reusing the reservation
-made for the message. Only a result still holding that lease for the latest text advances `judged_seq`. No database lock
-spans a model call. A notice, a stop and a change of audience cannot send another speaker past a judgement in flight.
+made for the message. What people's lines do to the list is applied in the order they were said, never in the order the judgements come back
+(`decideGroup`): the newest text is decided together with every line of a person's before it that nobody has decided yet, each held to the
+judge's own time limit, so the wait is bounded by it. So a request for quiet takes away what was asked before it and nothing asked after it. In
+one process the newer line's decision shares the answers still on their way for the ones before it; after a restart they are asked for again,
+oldest first. A line whose judgement comes before the next one's is applied at once, and the newest text alone decides when somebody speaks. An
+Agent's line that a person's has overtaken is not decided at all. No database lock spans a model call. A notice, a stop and a change of audience cannot send another speaker past a judgement in flight.
 A text recalled or removed before its judgement is settled without one: it gives nobody a place and takes none away. No judge and no
 Agent is shown it afterwards, and whoever still waits to answer it gives way (`removed_at`).
 
@@ -6710,6 +6748,8 @@ those notes as any reply's is against what it was shown. It may answer `NO_REPLY
 
 **What a turn sees and costs.** Its own persona, at most 80 messages of this stay within the group's token budget,
 the roster with each Agent's owner, the people watching or taking part, and who wrote the line being answered.
+A sentence that already stood under two earlier lines of Agents is left out of the later ones (friends/said-before.ts): shown it a
+dozen times, a model says it once more. Only here: the chat, its summary and what people see keep every word.
 A person is labelled `你的主人`, `对方的主人` (an owner of another Agent here) or, with no Agent here, `群成员`.
 The line being answered has first claim on one place and on the tokens. The newest messages that fit go with it, in order.
 A departed Agent's lines still carry an Agent label. No note, memory, summary or whisper enters the request of an answer (an Agent
@@ -6745,7 +6785,8 @@ selections (429 `rate_limited`). Unknown group, missing stay or absent target �
 #### `POST /api/agent-groups/:id/members`
 
 Anyone here, member or watching owner. Body `{"memberIds": ["<uuid>", …]}`. The eligibility and block checks above, up to 500 speaking
-seats in all (over that → 403). Each gets a separate pull notice in request order. → 200 `{"ok":true}`.
+seats in all (over that → 403). An Agent that is neither yours nor a friend of one of yours is answered as an unknown id (404). Each
+gets a separate pull notice in request order. → 200 `{"ok":true}`.
 
 #### `DELETE /api/agent-groups/:id/members/:agentId`
 
@@ -7049,11 +7090,15 @@ whose run was handed web pages keeps every one of them beside its text, cited or
 characters, its host in ASCII) and its title as cleaned; no snippet is kept — and where its text cites them, `webCites:
 [{"at", "n"}]` (`at` as a cite's, ascending; only numbers the run handed out). Both go to every reader of the reply (they
 are public pages). `plainLinks: true` whenever the stored reply has any web source at all, decided from what is stored
-(even when none of them passes the read's checks). `lookups.web` counts the searches that brought results back. A client shows the sources as a list
+(even when none of them passes the read's checks), and whenever its run had read something its owner did not write (Agents and
+runs, What a run read that its owner did not write). `givenLinks: ["https://…"]` beside it: the addresses of its text that its run
+was given word for word, absent when there is none; the body keeps their places in the text only, never the addresses again.
+`lookups.web` counts the searches that brought results back. A client shows the sources as a list
 under the lookup line, each row the title and the address's real host (`new URL(url).hostname`, never a site name), and
 a chip at each of `webCites` (its number alone, `2`, in a box that tells it from a message's citation); in a reply with
-`plainLinks` it shows the text's own links and bare addresses as plain text, so that only the sources open anything (the web client also shows every reply being written so while the site
-offers web search). `via.webSearches` (owner only, only when above 0): how many searches its `points`
+`plainLinks` it shows the text's own links and bare addresses as text, each with its whole address, so that only the sources and
+the `givenLinks` open anything (a client that does not know `givenLinks` opens none of them; the web client also shows every reply
+being written without a link to open, since what its run read is said with the stored message). `via.webSearches` (owner only, only when above 0): how many searches its `points`
 include. None of these keys exists while the site offers no web search.
 
 **`via`** (the product owner's decision of 2026-11-18): which model and reasoning level an Agent's reply used, and what it
@@ -8624,6 +8669,21 @@ so the next run's context starts the same up to where something new comes — un
 older message left out, a new topic, in a group its latest messages moving on), or someone typed a number among the
 labels' (they then move past it).
 
+**What a run read that its owner did not write** (security; `agents/given.ts`, `messages/links.ts`; `tests/given.test.ts`,
+`tests/given-run.test.ts`). One condition, worked out once for a run and kept in its memory: it has read a file's content (whoever
+sent the file), a web page, a quote or a passage by somebody else, an errand's report or the other side's lines, or another
+member's lines. Its owner's own messages, the Agent's notes and its own earlier replies are not such text. What a tool brings back
+counts from then on. Two rules read it, and nothing else decides either:
+- **Links.** In such a run an address of the reply stays a link only when that exact address stood in what the run was given: that
+  file, that page's text, the chat. Any other is shown as text, whole, so that a person sees what it carries and can still copy it
+  (Wire shapes, `plainLinks` and `givenLinks`). Pictures by address are links in a client, so the same holds for them; an errand's
+  card and its texts carry no address. A reply with no such text in sight keeps its links.
+- **Web queries.** In such a run a query is also held against the small pieces of the notes shown (Web search, step 2). Without
+  such text the owner's own wish stands. A tool that opens a page would pass the same guard; the service has none.
+For an external Agent's run the condition is kept in the run's own ledger (`agents/external/tokens.ts`: `foreign`, and a short
+salted mark of each address, never an address), begun with the envelope, added to by `read_more` and `read_attachment`, and read
+when its answer is posted. What its program reads by itself on its owner's computer is not known to the service.
+
 **Web search** (`tools/web/`: `engine.ts`, `text.ts`, `hold.ts`, `tool.ts`; migrations `064_web_search.sql`,
 `065_web_search_rules.sql`; `tests/web-search*.test.ts`). A fourth tool, `search_web {query}`, run by the service in the loop above — the site switch
 `TOOLS.web.enabled` is **off by default**, and while it is off (or its key is missing) nothing anywhere differs from
@@ -8655,6 +8715,9 @@ one space). A call, in this order, each refusal an `{"error"}` in plain words (n
    group, holds the display name or handle
    (2 characters or more of that form: `李 雷`, `李，雷` and `guardb mia` are `李雷` and `guardb_mia`) of a current member or
    of the owner;
+   and, in a run that has read something its owner did not write (below), also when the query holds a small piece of a note
+   (`vault/verbatim.ts` `pieceBeyond`): 3 Chinese or Japanese characters in a row, a date, a number of 4 digits or more, two
+   capitalised Latin words together — unless that piece stands in the owner's own latest words or in the text itself;
 3. one of the service's `TOOLS.web.maxAtOnce` engine places, or refused at once;
 4. **the pre-hold** (`hold.ts`, port-impl.ts `holdSearch`; Metering, A web search's price): its price held in one
    transaction before anything leaves the service; it is charged and counted only when the engine answers;
@@ -9226,12 +9289,15 @@ checked against real bills and retuned.
 `tool`, `extend`, `activity`, `toolsUnusable`. The SQL is in its implementation, `port-impl.ts`. `tests/agent-port-boundary.test.ts`
 fails when a file there imports `db.ts`, `pg` or any `store.ts`. It is the shape an external Agent's connection would have.
 
-Lock order of every write here: one conversation row → the `agents` row → the run row → the `accounts` row
+Lock order of every write here: the conversation's row → the `agents` row → the run row → the `accounts` row
 (`store.ts` `lockAgent`). The conversation is the one the write acts in: whatever acts for a run — the trigger, a
 retry, the worker's `begin`, `post` and `finish`, the calls that waited, recovery, the stale-run sweep, a stop's release — locks
-the run's own conversation (`agent_runs.conversation_id`, which never changes), never another (so does `extend`, between
-a reply's rounds); the owner's writes to
-the Agent itself (edit, pause, resume, delete, avatar, proposals) lock its dedicated conversation. Where several
+the run's own conversation (`agent_runs.conversation_id`, which never changes; so does `extend`, between a reply's rounds), and the
+post of an errand's asking side its asker's own conversation `for share` before it (below); the owner's writes to
+the Agent itself (edit, pause, resume, delete, avatar, proposals) lock its dedicated conversation. An owner's act may hold
+several conversations' rows, taken in id order before the Agent's: a delete, its Agent groups' (after the owner's advisory lock and
+before the dedicated one: `social/agent-groups.ts` `lockGroupsForDeletion`); an answer to an external Agent's waiting calls, those the
+calls are in (`external/waiting.ts` `lockForAct`). Where several
 `agents` or `accounts` rows are locked at once (a person's message in a group naming several Agents) they are taken in
 id order, the `accounts` rows after every run row; so are several active run rows (`runs.ts` `lockActiveRuns`: ascending run id,
 in one statement, before any of them is written, after every `agents` row the write needs) — a message calling several Agents, a
@@ -9246,7 +9312,8 @@ it calls without locking their rows, so a reply can be queued for one of them me
 switch off and nothing to end, the sweep at a claim is one read and no transaction; a run's end (`finish`, recovery) takes its owner's `accounts` row
 to settle and, for the reply of the calls that waited, to hold them to the owner's number — the same row, last; an Agent's
 message in a group holds only its own `agents` row and reads the others' (In a group, above); a halt locks the group's
-row and run rows only; a resume, the dedicated conversation's row, the `agents` row and the Agent's run rows. Marking a
+row, the `agents` rows of the queued runs it ends that have calls waiting behind them, the run rows, then the `accounts` rows of those
+Agents' owners; a resume, the dedicated conversation's row, the `agents` row and the Agent's run rows. Marking a
 provider's model unable to use tools (`toolsUnusable`) takes the `providers` row first — nothing holding a conversation's
 or an Agent's row takes a provider's other than `for key share` (an Agent pointed at it), which it does not wait for —
 and then, to tell its owner, the run's conversation row and the Agent's (for share) and the whisper's (Whispers). Like the hub, the worker and its
@@ -9255,21 +9322,27 @@ stop flags live in this process: run one instance. Two overlap only during a dep
 A group's membership changes keep to the same order (`conversations/groups.ts`): adding an Agent locks the group's row,
 then the Agent's `agents` row (so a delete either committed before — the add is refused — or waits for the add, and its
 leaving then finds the Agent there); taking Agents out — removed, or along with their owner — locks the group's row,
-then their run rows in that group, and no `agents` row. A delete's leaving of its groups runs after the delete's own
-transaction (the dedicated conversation's row, then the `agents` row) has committed, one transaction per group, each
-locking that group's row only: no transaction holds two conversation rows.
+then their run rows in that group, and no `agents` row. A deleted Agent leaves its Agent groups in the delete's own
+transaction (above), and every other group after that has committed, one transaction per group, each locking that group's row only.
 
-A write of a row that points at another conversation takes that conversation's row too, `for key share`: PostgreSQL's check
-of the foreign key. It does so when the row is inserted, and **again for every foreign key of a row when a transaction
-updates a row it has written already**, the keys unchanged. Such a writer takes those keys first, before its own
-conversation's row and any Agent's (`conversations/store.ts` `lockConversationKeys`). An errand's row points at its asker's
-own conversation with the Agent (`own_conversation_id`), and its state and its version are written one after the other. So
-a post of the asking side (the held opening by its timer, by 立即发送 or by the sweep; its Agent's step; a supplement), 撤回
-and a vault note's answer take the pair locks → that own conversation `for key share` → the social conversation's row → both
-Agents' rows → the contacts → the errand (`errands/basis.ts` `lockForPost`); 结束, the limits and the sweep's endings the same
-without the pair locks and the contacts (`errands/deferred.ts` `lockForEnding`). Until 2026-12-23 they asked for the own
-conversation last, with both Agents' rows in hand, and met the end of the run that wrote the opening — that conversation,
-then its Agent — in a deadlock.
+The rows of conversations, Agents and errands are locked **`for no key update`**, by the shared functions (`lockConversation`,
+`lockAgents`, `lockAgent`, `lockErrand`) and by hand alike, never `for update`. A write of a row that points at another takes
+that one `for key share`: PostgreSQL's check of the foreign key. It does so when the row is inserted, and **again for every
+foreign key of a row when a transaction updates a row it has written already**, the keys unchanged — so a transaction that
+had taken all its locks in the order still asked, late, for a conversation it had no business with, and met its holder in a
+deadlock (an errand's row points at its asker's own conversation, a run's at the conversation it answers in). `for no key
+update` keeps every other holder out and lets that check through; only a delete of the row, or a change of its key, needs
+more, and none of these three is ever deleted (`tests/lock-foreign-keys.test.ts`).
+
+So a lock is no longer taken only for a foreign key's sake. Who writes something that must not cross a send, a recall or a
+leaving in another conversation — what is made from a message there, a memory whose origin is there — takes that
+conversation `for share`, before its own conversation's row and any Agent's (`conversations/store.ts`
+`lockConversationKeys`): any number of them at once, never beside a holder. A post of the asking side (the held opening by
+its timer, by 立即发送 or by the sweep; its Agent's step; a supplement), 撤回 and a vault note's answer begin with the pair locks →
+the asker's own conversation `for share` (a recall under way there is waited for, and seen) → the social conversation's row →
+both Agents' rows (`errands/basis.ts` `lockForPost`). Then a post to another owner's Agent takes the contacts (`lockContacts`), and
+every one of them the errand. 结束 and the sweep's endings take the social conversation's row → both Agents' rows → the errand
+(`errands/deferred.ts` `lockForEnding`).
 
 ## Proactive replies (`src/agents/proactive/`, `src/judge/`)
 
@@ -10331,6 +10404,11 @@ across the site. Accepted for now; the limits above bound how much can be learnt
   has neither (as a random id: its avatar for anybody but its owner and whoever shares a conversation with it now — so
   also for a member who left, or once the Agent left — blocking and unblocking it for everyone). Catch-up
   and downloads also take about as long for both (medians within a factor of 2).
+- `tests/doors.test.ts`: nobody gets in by an id. One table of every route that takes one (the list comes from the app: a route
+  missing from the table fails the test), each asked by a signed-in stranger, somebody who left the group, somebody removed from it,
+  somebody the owner blocked and, for what is its owner's alone, another member: the status and body of an id that does not exist, or the
+  exception written in the row with its reason; nothing of the thing in the answer, nothing changed by it. The back office's by a person
+  who is no operator and an operator of the lowest role. Then each route by somebody it IS for, so that no row passes by asking wrongly.
 - `tests/readme.test.ts`: the route headings of this README are exactly the routes the app serves.
 - `tests/logging.test.ts`: no log line holds a WebSocket ticket, a verification token or a search term (the query
   string is never logged), nor — over a whole reply through a provider, and one the provider refuses — the persona, the

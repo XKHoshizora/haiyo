@@ -325,7 +325,7 @@ describe("which model and thinking level a reply used: its Agent's owner's only"
     // A usage record that is gone (ned's provider reply: no ledger entry refers to it).
     await db.query("delete from usage_records where run_id = $1", [await runOf(w.g, w.prov.id)]);
     const theirs = (await api(app, w.ned, "GET", `/api/conversations/${w.g}/messages/${w.theirs}`)).json.message;
-    expect(Object.keys(theirs).sort()).toEqual(["conversationId", "createdAt", "kind", "senderId", "seq", "text"]);
+    expect(Object.keys(theirs).sort()).toEqual(["conversationId", "createdAt", "kind", "plainLinks", "senderId", "seq", "text"]);
   });
 });
 

@@ -56,7 +56,7 @@ export async function friendChatsCanSend(q: Queryable, conversationIds: readonly
 }
 
 /**
- * Inside a write that holds a pair chat's row: both Agents' rows `for update`, in id order (`lockAgent`'s order), so that a delete, a
+ * Inside a write that holds a pair chat's row: both Agents' rows locked, in id order (`lockAgent`'s order), so that a delete, a
  * disable or an ending that commits meanwhile is seen by the next write and not this one — what `socialPermission` does through
  * `social_pairs` for every other social conversation. The ids locked (none: no pair chat).
  */
@@ -65,7 +65,7 @@ export async function lockFriendChatAgents(t: Queryable, conversationId: string)
     `select a.principal_id from agents a
        join agent_friendships f on f.conversation_id = $1 and a.principal_id in (f.lo_id, f.hi_id)
       order by a.principal_id
-      for update of a`,
+      for no key update of a`,
     [conversationId],
   );
   return rows.map((r) => r.principal_id);

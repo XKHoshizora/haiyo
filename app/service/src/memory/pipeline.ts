@@ -129,7 +129,7 @@ async function markReviewed(q: Queryable, agentId: string, conversationId: strin
  * new to judge, read across the group's Agents) and the switch leaves it, so no other Agent there hears any less or more.
  * The caller has taken the rows of the groups written here first (`lockSwitchGroups`), before the Agent's: `locked` says which, and
  * whether this is its last try (`wait`). The groups are read again here, under the Agent's row: one the Agent joined since (a join
- * between the two reads) is taken `for key share nowait` — free, it is held from now on; held by anyone (a send there, which will ask
+ * between the two reads) is taken `for share nowait` — free, it is held from now on; held by anyone (a send there, which will ask
  * for this Agent next), `SwitchAgain` is thrown, the transaction rolls back and the caller runs it again, whose first statement then
  * takes that group with the others, in order, holding nothing. Nothing ever waits for a group while the Agent is held, except on the
  * last try (`wait`), as any lock is waited for.
@@ -199,9 +199,9 @@ export class SwitchAgain extends Error {
 
 /**
  * Before the switch's transaction takes the Agent's row (agents/routes.ts, before `lockOwnedAgent`, when the update switches `memory`):
- * the rows of the groups `memorySwitched` writes state rows for (`SWITCH_CONVERSATIONS`) `for key share` (the lock those rows'
- * foreign keys take), in id order (conversations/store.ts `lockConversationKeys`, which leaves the Agent's own conversation out:
- * `lockAgent` takes it `for update` next); their ids are returned. A send in a group takes the group's row and then the Agent's
+ * the rows of the groups `memorySwitched` writes state rows for (`SWITCH_CONVERSATIONS`) `for share`,
+ * in id order (conversations/store.ts `lockConversationKeys`, which leaves the Agent's own conversation out:
+ * `lockAgent` locks it next); their ids are returned. A send in a group takes the group's row and then the Agent's
  * (agents/store.ts's lock order): taken first, while nothing else is held, no switch ever holds the Agent while it waits for a group.
  * Nothing is taken for anyone else's Agent.
  */
@@ -233,7 +233,7 @@ async function lockJoinedSince(t: Tx, agent: Pick<AgentRow, "id" | "conversation
  * The transaction prologue of everything that writes an Agent's memory: the Agent's conversation and row locked (the order
  * every writer uses), then `work` — unless the Agent was deleted, paused or turned memory off meanwhile: then nothing
  * happens and null comes back. `groups`: the conversations `work` writes rows that point at (a group review's position and notes,
- * hearsay entries, a dream's split parts that keep a group's origin), taken `for key share` first, in id order, before the Agent's
+ * hearsay entries, a dream's split parts that keep a group's origin), taken `for share` first, in id order, before the Agent's
  * (a send there takes the group, then the Agent; conversations/store.ts `lockConversationKeys`, which leaves the Agent's own out).
  */
 export async function inLockedAgent<T>(db: Db, agentId: string, work: (t: Tx, locked: AgentRow) => Promise<T>, groups?: string | readonly string[]): Promise<T | null> {

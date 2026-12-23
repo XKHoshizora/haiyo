@@ -255,8 +255,11 @@ export function arrivingPicture(runId, reply, now = Date.now()) {
  * `forgetRevealed`); the newest REVEALED_KEPT at most. A run id is never used twice, and its text only grows.
  */
 const revealedSoFar = new Map();
-/** What a reply being written hands its text while the site offers web search (ui/cites.jsx `CitesContext`): no citation, its links plain. */
-const PLAIN_LINKS = Object.freeze({ cites: [], onJump: null, plainLinks: true });
+/**
+ * What a reply being written hands its text (ui/cites.jsx `CitesContext`): no citation, and no link to open until it is stored — only
+ * then is it said what its run had read, and so which of its links can be opened.
+ */
+const WRITING_LINKS = Object.freeze({ cites: [], onJump: null, plainLinks: true, writing: true });
 const REVEALED_KEPT = 20;
 function noteRevealed(runId, upTo) {
   if (!revealedSoFar.has(runId) && revealedSoFar.size >= REVEALED_KEPT) revealedSoFar.delete(revealedSoFar.keys().next().value);
@@ -370,9 +373,6 @@ export function StreamBubble({ conv, finishing = null, onReveal = null, onFinish
   const picture = usePictureWait(run.redraws ? null : run.id, run.since ?? conv.lastSeq, finishing ? null : run.activity ?? null);
   // What its tool looks at now, while one runs (a picture's box says it itself).
   const doing = finishing || picture.line ? null : activity === "gist" ? THINKING_BACK : activityStatus(run.activity);
-  // While the site offers web search, what any reply writes shows its links as plain text until it is stored (a reply that
-  // searched keeps them so, WebSources.jsx): this page may not have seen it search (a reload, another tab).
-  const linksPlain = state.webSearchAvailable === true ? PLAIN_LINKS : null;
   // (While its thinking streams, the line heads it, folded: the bubble keeps the dots only; so it does for the frame before
   // the first characters of the text of a reply that thought, and — under words written before a drawing — while a picture's box
   // says it is drawing.)
@@ -395,7 +395,7 @@ export function StreamBubble({ conv, finishing = null, onReveal = null, onFinish
           <div className="bubble">
             {text ? (
               <>
-                <CitesContext.Provider value={linksPlain}>
+                <CitesContext.Provider value={WRITING_LINKS}>
                   <StreamingAgentText
                     key={run.id}
                     text={text}

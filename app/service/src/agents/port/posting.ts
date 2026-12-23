@@ -8,6 +8,8 @@ import { OFFER_CHOICES } from "../../messages/choices.ts";
 import { hasVisibleText } from "../../schemas.ts";
 import type { WithExternal } from "../external/authority.ts";
 import { lockStanding } from "../external/kind.ts";
+import { ledgerLinks, parseLedger } from "../external/tokens.ts";
+import { linksOf } from "../given.ts";
 import { settleWaitingRun } from "../external/waiting.ts";
 import { withReads } from "../runtime/context.ts";
 import { askedForLook, firstLookFailed } from "../first-look.ts";
@@ -226,11 +228,12 @@ export const postingMethods = {
             errand_id: string | null;
             errand_step: ErrandStep | null;
             external_mark: string | null;
+            fetched: unknown;
             type: ConversationType;
             own: string;
           }
         >(
-          `select r.status, r.errand_id, r.errand_step, r.external_mark, c.type, ac.conversation_id as own,
+          `select r.status, r.errand_id, r.errand_step, r.external_mark, r.fetched, c.type, ac.conversation_id as own,
                   r.agent_id as run_agent_id, r.owner_id as run_owner_id, r.conversation_id as run_conversation_id, r.producer as run_producer
              from agent_runs r join conversations c on c.id = r.conversation_id join agent_conversations ac on ac.agent_id = r.agent_id
             where r.id = $1 for update of r`,
@@ -256,7 +259,10 @@ export const postingMethods = {
       let posted: Awaited<ReturnType<typeof postAsAgent>> | null = null;
       let outcome: "posted" | "refused" | "empty";
       try {
-        posted = await postAsAgent(t, run.agentId, run.conversationId, run.id, reply, found.external_mark, this.deps.config, "reply", found.errand_id, undefined, routed);
+        // What the service gave it (its ledger; none: a chat assistant, shown its owner's own lines alone — cloud/chat.ts). What its
+        // program read on its owner's computer, the service cannot know.
+        const given = found.fetched === null ? {} : { given: ledgerLinks(run.id, parseLedger(found.fetched)) };
+        posted = await postAsAgent(t, run.agentId, run.conversationId, run.id, { ...reply, ...given }, found.external_mark, this.deps.config, "reply", found.errand_id, undefined, routed);
         if (posted !== null && "refused" in posted) outcome = "refused";
         else if (!posted) outcome = "empty";
         else outcome = "posted";
@@ -371,7 +377,7 @@ export const postingMethods = {
       const accepted = !flags?.ending?.held || written.toolCalls?.some(c => c.terminal && c.name === OFFER_CHOICES);
       const choice = as === "reply" && accepted && !written.stopped && !written.truncated
         ? flags?.choice ? { choice: flags.choice } : flags?.pollPoint ? { pollPoint: flags.pollPoint } : {} : {};
-      const reply: AgentReply = { ...written, ...choice, ...remembered, toolSources: flags?.toolSources, refs: flags?.tools?.refs ?? null, ...(material ? { material: true } : {}), ...noted, ...drewFor, ...wrote, ...timers, ...set };
+      const reply: AgentReply = { ...written, ...choice, ...remembered, toolSources: flags?.toolSources, refs: flags?.tools?.refs ?? null, ...(flags?.given ? { given: linksOf(flags.given) } : {}), ...(material ? { material: true } : {}), ...noted, ...drewFor, ...wrote, ...timers, ...set };
       if (flags?.ending?.held?.unkeptAction) reply.unkeptAction = flags.ending.held.unkeptAction;
       // The invitation is made by what is POSTED: a reply carrying the line that the judge reads as asking. One cut, stopped or
       // never posted asked nothing (the next reply may ask); one that drew for its owner was told not to ask beside the request.

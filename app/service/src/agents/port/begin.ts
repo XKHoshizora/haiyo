@@ -72,6 +72,7 @@ import {
   keptAction,
 } from "./state.ts";
 import { basisOf, sameBasis, levelOf } from "./planning.ts";
+import { givenOf } from "../given.ts";
 import type { PortContext } from "./methods.ts";
 
 /**
@@ -916,6 +917,9 @@ export const beginMethods = {
     flags.material = carriedMaterial(false, result.prepared.call.messages);
     flags.activityMaterial = last?.role === "user" && !!recent;
     flags.toldMaterial = first.told;
+    // And whether any of it is somebody else's text, with the addresses it holds: which links of the reply can be tapped, and how its
+    // searches are guarded (agents/given.ts). Before any tool runs.
+    flags.given = givenOf(first.loaded, context, flags.place === "own", first.passages ?? []);
     if (first.step !== undefined) flags.step = first.step;
     if (first.friend !== undefined) flags.friend = first.friend;
     flags.model = resolved.source === "site"

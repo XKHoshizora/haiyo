@@ -18,6 +18,7 @@ import { plainPng } from "./helpers/images.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
 import { BOUNDARY, CLOSING, MULTIPART, multipart, partHead } from "./helpers/multipart.ts";
 import { providerBody } from "./helpers/providers.ts";
+import { shapeKeys } from "./helpers/shape.ts";
 import { APP_ORIGIN, issueTicket, listen, tryConnect } from "./helpers/ws.ts";
 
 /**
@@ -259,19 +260,6 @@ const HOLE = "\u0001fuzz-hole\u0001";
 /** `body` with `field` replaced by the raw JSON text `raw`. */
 function withField(body: Record<string, unknown>, field: string, raw: string): string {
   return JSON.stringify({ ...body, [field]: HOLE }).replace(JSON.stringify(HOLE), raw);
-}
-
-/** The keys of a zod object schema, looking through optional/nullable/default/pipe wrappers. */
-function shapeKeys(schema: unknown): string[] {
-  let s = schema as { _zod?: { def: Record<string, any> } } | undefined;
-  for (let depth = 0; depth < 10 && s?._zod; depth++) {
-    const def = s._zod.def;
-    if (def.type === "object") return Object.keys(def.shape);
-    if (["optional", "nullable", "default", "catch", "readonly", "nonoptional"].includes(def.type)) s = def.innerType;
-    else if (def.type === "pipe") s = def.in;
-    else return [];
-  }
-  return [];
 }
 
 const params = (url: string): string[] => [...url.matchAll(/:([A-Za-z]+)/g)].map((m) => m[1]!);

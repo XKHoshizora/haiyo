@@ -18,6 +18,8 @@ import { sweepWaiting } from "./waiting.ts";
  *  - a queued run past its deadline → its stored outcome: `failed agent_offline` (the owner's own run, 12 h), `failed agent_no_answer`
  *    (a hosted run never claimed, 30 min), or — others' run on a key, never accepted in 10 min — `cancelled`, its calls ONE 留言 (§8.3's
  *    neutral receipt to its sender, the owner's notice);
+ *  - a run whose connection was ended is overdue from then on (detach.ts `detach`): whoever ended it cancels it right after the commit, and
+ *    one that was not is ended here, by what is above;
  *  - the 留言 themselves (S4's `sweepWaiting`: 7 days, an errand's end; released calls started again).
  * Every end goes through the port's ONE external end (`ExternalEnds.end`: `recordIn` under `finish`'s locks, its 留言 settled), its deadline
  * re-read under the run's lock with the clock read after it — a run accepted, posted or heartbeated meanwhile is left as it is.

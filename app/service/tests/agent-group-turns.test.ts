@@ -17,7 +17,9 @@ const gateway = scriptedGateway();
 let searches = 0, refused = 0;
 const { app, db } = useApp({
   ...hermetic(SITE_ENV, { social: { enabled: true }, friends: { groups: true, fuse: 2, turnDelayMs: 0, groupTalk: "observe" },
-    judge: { model: "jev-1", channels: [{ url: "https://judge-a.example.test/v1/systemone", apiKeyEnv: "UPSTREAM_TEST_KEY" }], timeoutMs: 500, dailyLimit: 1000 } as never }),
+    // (`timeoutMs`: the check of whether a reply promises something has min(this, 1 s), the wait for the group's decision within it: long
+    // enough that a slow machine does not lose the call.)
+    judge: { model: "jev-1", channels: [{ url: "https://judge-a.example.test/v1/systemone", apiKeyEnv: "UPSTREAM_TEST_KEY" }], timeoutMs: 5000, dailyLimit: 1000 } as never }),
   models: gateway, judge, agentWorker: false, tools: true,
   logStream: { write(line) {
     if (JSON.parse(line).metric === "web_query_refused") refused++;
@@ -438,19 +440,24 @@ it.each(["failed", "partial", "refused"])("an Agent cannot hush earlier requests
   await answersAlone(id, y.id);
 });
 
-it.each(["failed", "partial", "refused"])("an owner's possible stop discards every old request even if the judgement is missing (%s)", async (why) => {
-  const { a, id } = await bothAsked();
+it.each(["failed", "partial", "refused"])("an owner's next line leaves every earlier request standing when nobody can say whether it asked for quiet (%s)", async (why) => {
+  const { a, x, y, id } = await bothAsked();
   const friends = app.deps.config.friends;
   const limit = friends.judgePerOwnerDay;
   try {
     if (why === "refused") friends.judgePerOwnerDay = 1;
     judge.answer(() => why === "failed" ? new Error("down") : { "addressed_*": 1 });
+    const before = (await row(id)).causes;
     await say(a, id);
-    expect((await row(id)).waiting).toEqual([]);
-    expect(await app.friends.tick()).toBe(0);
+    // Nobody is brought in by the new line either.
+    expect(await row(id)).toMatchObject({ waiting: [x.id, y.id], causes: before });
   } finally {
     friends.judgePerOwnerDay = limit;
   }
+  judge.answer(() => ({ closing: 0, "adds_*": 0, adds_waiting: 1, "addressed_*": 0 }));
+  await run("好。");
+  expect((await row(id)).waiting).toEqual([y.id]);
+  await answersAlone(id, y.id);
 });
 
 it("a queued run survives recovery and still answers before the next Agent", async () => {
@@ -1186,7 +1193,10 @@ it("a line that calls an Agent who cannot answer, paused or come in after it, is
   // A judgement that comes late finds an Agent that was not here when the line was said.
   expect((await api(app, a, "PUT", `/api/agent-groups/${id}/members/${x.id as string}/pause`, { paused: false })).status).toBe(200);
   await db.query("update memberships set joined_seq = joined_seq + 1000 where conversation_id = $1 and principal_id = $2", [id, x.id]);
-  expect(await put(called)).toEqual([false, []]);
+  // The other still owes its answer to the question before, and nothing to this one.
+  const owed = (await row(id)).causes;
+  expect(await put(called)).toEqual([false, [y.id]]);
+  expect((await row(id)).causes).toEqual(owed);
 });
 
 // The same holds for any line of a person's, called or not: a block that lands before the Agent's turn, or while it writes, keeps it from

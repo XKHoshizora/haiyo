@@ -113,7 +113,7 @@ export const takenBackSql = (conversation: string, seqs: string): string =>
 /**
  * Whether a message of `seqs` in `conversationId` was recalled by its sender or removed by an operator. For what is made FROM a message some
  * time after it was read (a timer, an errand: a model or the judgement was asked meanwhile), in the transaction that makes it, once the
- * conversation's key is held (`lockConversationKeys`): a recall holds the conversation's row, so it is wholly before this or wholly after —
+ * conversation is held shared (`lockConversationKeys`): a recall holds the conversation's row, so it is wholly before this or wholly after —
  * and then finds what was made (messages/removed.ts, errands/opening.ts `withdrawRecalled`).
  */
 export async function takenBack(q: Queryable, conversationId: string, seqs: readonly number[]): Promise<boolean> {
@@ -122,11 +122,12 @@ export async function takenBack(q: Queryable, conversationId: string, seqs: read
 }
 
 /**
- * The rows of conversations `ids` taken `for key share`, in id order, in one statement: the lock a foreign key to a conversation
- * takes when a row pointing at it is written (a note's origin, a hearsay entry's group, a review or group state row). Taken first,
- * before anything else in the transaction (agents/store.ts `lockAgent` says the order): a send holds its conversation `for update`
+ * The rows of conversations `ids` taken `for share`, in id order, in one statement, by whoever writes rows that point at them (a note's
+ * origin, a hearsay entry's group, a review or group state row) or makes something from a message there (a timer, an errand): any number
+ * of them at once, and never beside a holder of the conversation (`lockConversation`: a send, a recall, a leaving). Taken first,
+ * before anything else in the transaction (agents/store.ts `lockAgent` says the order): a send holds its conversation
  * and then asks for an Agent's row or an account's, so a writer that held one of those and then waited for the conversation could
- * close a circle. `exceptOwnOf`: an Agent whose own conversation is left out — its transaction takes that row `for update` next
+ * close a circle. `exceptOwnOf`: an Agent whose own conversation is left out — its transaction locks that row itself next
  * (`lockAgent`), and a shared lock of it taken first would leave two such transactions each waiting to strengthen theirs. `nowait`:
  * one held by anyone fails the statement at once (55P03 `lock_not_available`) instead of waiting — for a transaction that already
  * holds rows after them in the order. Returns the ids taken.
@@ -137,16 +138,23 @@ export async function lockConversationKeys(t: Tx, ids: readonly string[], opts: 
     `select id from conversations
       where id = any($1::uuid[]) and id is distinct from (select conversation_id from agent_conversations where agent_id = $2::uuid)
       order by id
-        for key share${opts.nowait === true ? " nowait" : ""}`,
+        for share${opts.nowait === true ? " nowait" : ""}`,
     [[...new Set(ids)], opts.exceptOwnOf ?? null],
   );
   return rows.map((r) => r.id);
 }
 
-/** Locks the conversation row (`select … for update`) for the rest of the transaction. */
+/**
+ * Locks the conversation row for the rest of the transaction, `for no key update`: it keeps out every other holder of it (this function,
+ * `lockConversationKeys`, an update) and lets through the one who only checks a foreign key to it (`for key share`). `for update` holds
+ * that check back as well, and PostgreSQL makes it again, for every key of a row, when one transaction writes the row a second time: a
+ * transaction that had taken all its locks in the order still asked, at its second write of an errand or a run, for a conversation whose
+ * holder was waiting for it (deadlocks, 2026-12-23; tests/lock-foreign-keys.test.ts). So the rows of conversations, Agents and errands are
+ * locked this way everywhere, by hand too. `for update` is for whoever deletes the row or changes its key, which nobody does to these.
+ */
 export async function lockConversation(t: Tx, conversationId: string): Promise<ConversationRow | null> {
   const { rows } = await t.query<ConversationDbRow>(
-    "select id, type, title, creator_id, seq, closed_at from conversations where id = $1 for update",
+    "select id, type, title, creator_id, seq, closed_at from conversations where id = $1 for no key update",
     [conversationId],
   );
   return rows[0] ? toConversation(rows[0]) : null;
@@ -252,7 +260,7 @@ export type CanSend = { ok: true } | { ok: false; reason: "blocked" | "not_frien
 
 /**
  * `lock`: inside a write that holds the conversation row (`assertCanSend`): a social conversation's participating Agents' rows are
- * taken `for update`, in id order, so that a delete, a pause or a bar committing meanwhile is seen by the next write and not this
+ * locked, in id order, so that a delete, a pause or a bar committing meanwhile is seen by the next write and not this
  * one. `config` carries the site's Agent social switch to `reach`.
  */
 interface PermissionOptions {
@@ -294,7 +302,7 @@ async function socialPermission(q: Queryable, conversationId: string, principalI
     const locked = await q.query(
       `select principal_id from agents
         where principal_id in (select p.id from social_pairs sp join principals p on p.id in (sp.a_id, sp.b_id) where sp.conversation_id = $1 and p.kind = 'agent')
-        order by principal_id for update`,
+        order by principal_id for no key update`,
       [conversationId],
     );
     // No pair there: the pair chat of two Agent friends (social/friend-chat.ts), whose Agents are locked the same way.

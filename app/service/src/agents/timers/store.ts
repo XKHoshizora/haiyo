@@ -117,8 +117,8 @@ export async function stillStands(t: Tx, conversationId: string, seqs: readonly 
  * stopped, by its owner, a member, its Agent leaving — is never made to run again by it (`ended`): only the owner's new words set a new
  * one. One still running for the same thing at the same rule, set from an earlier line of the exchange this was read from (`read`: every
  * line of it), is that timer too: a 「谢谢」 after it is not a second one. `full` at `TIMERS_PER_AGENT`. `taken_back`: a line of `read` was
- * taken back while the decision model was asked about it — nothing is set. Made at `count.from`: the clock of whoever counted it (the wall
- * clock, but in a test).
+ * taken back, or the Agent taken out of the group, while the decision model was asked about it — nothing is set. Made at `count.from`: the
+ * clock of whoever counted it (the wall clock, but in a test).
  */
 export async function createTimer(
   t: Tx,
@@ -140,6 +140,14 @@ export async function createTimer(
   );
   const was = asked.rows[0];
   if (was !== undefined) return was.state === "on" || was.state === "paused" ? { same: was } : { ended: was };
+  // The stay the owner asked it in is the one it is in: leaving stops only the timers it finds, and an Agent added again since is in
+  // another, which was told only what came after its `joined_seq`. (A leaving holds the conversation: before this, or after it.)
+  const stay = await t.query("select 1 from memberships where conversation_id = $1 and principal_id = $2 and left_seq is null and joined_seq < $3", [
+    input.conversationId,
+    input.agentId,
+    newest,
+  ]);
+  if (stay.rowCount === 0) return "taken_back";
   const count = await t.query<{ n: number }>("select count(*)::int as n from agent_timers where agent_id = $1 and state in ('on', 'paused')", [input.agentId]);
   if (count.rows[0]!.n >= TIMERS_PER_AGENT) return "full";
   const { rows } = await t.query<TimerRow>(
@@ -161,6 +169,24 @@ export async function createTimer(
     ],
   );
   return { made: rows[0]! };
+}
+
+/** Timers of one talk asked about at most: the newest. */
+const OF_TALK_MAX = 3;
+
+/**
+ * The timers of `agentId` in `conversationId` that an earlier reply (none of `mine`) set from one of the lines `read`, still running, at
+ * another rule than `rule`, the newest first: those one proposed from the same talk may be meant to replace.
+ */
+export async function runningOfTalk(q: Queryable, on: { agentId: string; conversationId: string; read: readonly number[]; mine: readonly string[]; rule: Rule }): Promise<TimerRow[]> {
+  const { rows } = await q.query<TimerRow>(
+    `select ${TIMER_COLUMNS} from agent_timers t
+      where t.agent_id = $1 and t.conversation_id = $2 and t.state in ('on', 'paused') and t.rule <> $5::jsonb
+        and (t.said_seq = any($3::bigint[]) or t.said_seqs && $3::bigint[]) and not t.id = any($4::uuid[])
+      order by t.n desc limit ${OF_TALK_MAX}`,
+    [on.agentId, on.conversationId, on.read, on.mine, JSON.stringify(on.rule)],
+  );
+  return rows;
 }
 
 /** One of `agentId`'s timers by its number, locked; in `conversationId` only, when given (a group sees its own alone). */

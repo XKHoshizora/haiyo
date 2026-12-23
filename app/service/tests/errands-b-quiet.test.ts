@@ -103,15 +103,16 @@ async function owned(tag: string) {
 const BEFORE: Record<string, Counted> = {
   // 2026-12-13: each reply makes one statement more, after its settlement — the run's content-free summary
   // (agents/diagnostics.ts: one update of its own row, no row lock asked for, nothing awaits it). Locks unchanged.
-  own: { statements: 91, locks: 24 },
-  ownTool: { statements: 110, locks: 28 },
+  // 2026-12-24: one statement less wherever a signed-in request is made: its session and login are read together (auth/auth.ts).
+  own: { statements: 90, locks: 24 },
+  ownTool: { statements: 109, locks: 28 },
   // (Fix round 3, measured on 070c83b's copy twice, 2026-11-29.)
-  ownAsk: { statements: 91, locks: 24 },
-  group: { statements: 122, locks: 28 },
-  social: { statements: 117, locks: 29 },
+  ownAsk: { statements: 90, locks: 24 },
+  group: { statements: 121, locks: 28 },
+  social: { statements: 116, locks: 29 },
   // Both counts include the errand lookup with FOR UPDATE SKIP LOCKED before the active runs are locked.
   pause: { statements: 9, locks: 5 },
-  interjection: { statements: 20, locks: 5 },
+  interjection: { statements: 19, locks: 5 },
   // (Fix round 4, item 7, measured on 070c83b's copy twice, 2026-11-29.)
   socialOff: { statements: 7, locks: 3 },
 };
@@ -133,13 +134,15 @@ const BEFORE_SHAPES: Record<string, string> = {
   // statements), metering/others.ts `othersUsage` returns the charged part beside the total (one statement, as two columns), and
   // agents/runs.ts' group mention read selects the refusal instead of filtering on it (one statement). `pause`, `interjection` and
   // `socialOff` keep their fingerprints.
-  own: "cfa50b7399cbf4e6",
-  ownTool: "548c5168a6de19bc",
-  ownAsk: "cfa50b7399cbf4e6",
-  group: "860aeaafb9b743cb",
-  social: "5a4fca4e495ba5c4",
+  // 2026-12-24: a signed-in request reads its session and its login in one statement where it took two (auth/auth.ts): one statement less
+  // and one TEXT changed in each of these but `pause` and `socialOff`, which make no request. Locks unchanged.
+  own: "f51bb7579a7e328e",
+  ownTool: "6fc79b84e7f189f9",
+  ownAsk: "f51bb7579a7e328e",
+  group: "0ff4f16a398effbe",
+  social: "07915c72cd2964ff",
   pause: "cc2fe76c00b69a49",
-  interjection: "63b978f6f3cedcde",
+  interjection: "77948c951509df7e",
   socialOff: "64031ddbc4b8d7c7",
 };
 /**
@@ -279,6 +282,9 @@ const DISABLE_KNOWN: ReadonlyArray<readonly [now: string, before: string, why: s
   ["then null when e.end_cause = ? then ? when e.end_reason = ? then case", "then null when e.end_reason = ? then case", "B3: a person card's close reads the operator's end (errands/store.ts `personCloseSql`)"],
 ];
 const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> = [
+  // 2026-12-23: the rows of conversations, Agents and errands are locked `for no key update` (conversations/store.ts `lockConversation`): the
+  // same locks, as many. (First: an entry below may spell the end of a statement that takes one.)
+  ["for no key update", "for update", "a lock no longer holds back whoever only checks a foreign key to the row"],
   // 用上了 on as shipped (2026-12-23): the fan-out's read says whether a reply of the owner's own conversation carries a mark (messages/read.ts
   // `marks`) — a column more on a statement already made; what the mark says is asked only when there is one, and none is here.
   [shapeOf(", c.type = 'agent' and exists (select 1 from note_uses nu where nu.message_id = m.id) as marked"), "", "the posting run's read also says whether the reply carries a 用上了 mark"],
@@ -743,7 +749,7 @@ describe("ordinary work stays within its statement and lock budgets with errands
     });
     console.log(`QUIET pauseRoute ${JSON.stringify(now)}`);
     // The route also reads the Agent's look for the owner's view. Only the prelock adds a locking statement.
-    expect(now).toEqual({ statements: 17, locks: 5 });
+    expect(now).toEqual({ statements: 16, locks: 5 });
   });
 
   it("an owner's interjection in a social conversation with the visitor's reply queued", async () => {

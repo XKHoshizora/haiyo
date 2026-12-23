@@ -16,7 +16,7 @@ import { createAgent } from "../../conversation.ts";
 import { lockAgent, readOwnedAgent } from "../../store.ts";
 import { byUrlSql } from "../kind.ts";
 import type { HubControl } from "../contracts.ts";
-import { detach, endDetached, lockBinding, type Detached } from "../pairing.ts";
+import { detach, endDetached, lockBinding, type Detached } from "../detach.ts";
 import { endConnection, hashOf, isSecret, issueTokens, refreshTokens, secretOf, type Tokens } from "./grant.ts";
 import { CLOUD_MCP_PATH, CLOUD_REDIRECTS, CLOUD_SCOPE, isCloudProduct, type CloudProduct } from "./products.ts";
 

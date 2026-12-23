@@ -192,7 +192,7 @@ describe("the claim at post", () => {
     await agentsLocked;
     held.release("周六可以。");
     try {
-      await someoneWaits(db, ["%from agents a%for update of a%"]);
+      await someoneWaits(db, ["%from agents a%for no key update of a%"]);
     } finally {
       release();
     }
@@ -414,7 +414,7 @@ describe("a run's end", () => {
     await isLocked;
     held.release("好的，我去说。");
     try {
-      await someoneWaits(db, ["%from errands e%for update%"]);
+      await someoneWaits(db, ["%from errands e%for no key update%"]);
       // It waits on the errand holding no row of the run's (nor of the account's): the errand comes first.
       const probe = await db.tx(async (t) => (await t.query("select 1 from agent_runs where id = $1 for update nowait", [run])).rowCount);
       expect(probe).toBe(1);

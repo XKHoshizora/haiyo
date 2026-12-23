@@ -4,7 +4,7 @@ import { writeAsks, type Ask } from "../../src/agents/external/authority.ts";
 import { setHubControl, type IssueToken, type RenderRun } from "../../src/agents/external/contracts.ts";
 import { ExternalHub, renderRun, runTokenIssuer, runToolsPassage, type HubDeps, type Session } from "../../src/agents/external/hub.ts";
 import { standingSql } from "../../src/agents/external/kind.ts";
-import { fenceRun, parseLedger } from "../../src/agents/external/tokens.ts";
+import { fenceRun, ledgerLinks, parseLedger } from "../../src/agents/external/tokens.ts";
 import { WAITING_HEAD, waitingPassage } from "../../src/agents/external/view.ts";
 import { createWaitingSeam } from "../../src/agents/external/waiting.ts";
 import { createAgentPort, type DbAgentPort } from "../../src/agents/port-impl.ts";
@@ -214,6 +214,26 @@ describe("the offer's envelope and tools (the real adapters)", () => {
     const fenced = await fenceRun(db, offer.mcp.token, () => new Date());
     expect(fenced?.runId).toBe(run.id);
     expect(fenced?.ledger.offered).toEqual({ [refs[0]!.ref]: attachmentId });
+  });
+
+  it("the ledger says whether the envelope held somebody else's text, and its post is held to it: after a file only the address in the file is a link; after its owner's words alone, every one", async () => {
+    const said = "订位在 https://menu.example/book ，详情见 https://made.example/?d=7046 。";
+    for (const file of [{ name: "menu.txt", text: "订位 https://menu.example/book" }, undefined]) {
+      const hub = hubWith();
+      const { run, connection, owner } = await ownRun(file === undefined ? {} : { file });
+      const s = await socketOf(connection);
+      hub.attach(s);
+      await hub.ready(s);
+      const { fetched } = await rowOf(run.id);
+      expect(JSON.stringify(fetched)).not.toContain("menu.example");
+      const given = ledgerLinks(run.id, parseLedger(fetched));
+      expect([given.foreign, given.has("https://menu.example/book")]).toEqual([file !== undefined, file !== undefined]);
+      await hub.accept(s, { offerId: offerIn(s)!.offerId });
+      expect(await lastPort.postExternal(run, { text: said, reasoning: "", stopped: false, truncated: false }, async () => true)).toBe("posted");
+      const wire = (await api(app, owner, "GET", `/api/conversations/${run.conversationId}/messages`)).json.messages.at(-1);
+      expect([wire.text, wire.plainLinks, wire.givenLinks]).toEqual([said, file && true, file && ["https://menu.example/book"]]);
+      hub.stop();
+    }
   });
 
   it("the order: render, then the token from that very rendering; a token that cannot be issued sends nothing and leaves the run queued, its offer rolled back", async () => {
