@@ -3,9 +3,11 @@
 import { readdirSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { effective, px, read, rulesFor, specificity, stylesheet } from "./css-rules.js";
+import { effective, parseCss, px, read, rulesFor, specificity, stylesheet } from "./css-rules.js";
 
 const rules = stylesheet();
+/** With the social pages' own sheet, which the app loads beside it. */
+const withSocial = [...rules, ...parseCss(read("src/styles/social.css"))];
 const COARSE = "(pointer: coarse)";
 const PHONE = "(max-width: 640px)";
 
@@ -393,9 +395,13 @@ describe("N: the chat header gives the title the room (the three controls stay 4
 
   it("通讯录: a note between the rows begins where they do; 添加成员 does not touch the member above it", () => {
     for (const cond of [undefined, "(pointer: coarse), (max-width: 480px)"]) {
-      for (const rule of rulesFor(rules, ".rows-note", cond)) if (rule.padding) expect(rule.padding).toMatch(/^\d+px 20px/);
+      for (const rule of rulesFor(withSocial, ".rows-note", cond)) if (rule.padding) expect(rule.padding).toMatch(/^\d+px 20px/);
     }
     expect(px(merged(rulesFor(rules, ".member-rows + .stack-actions"))["margin-top"])).toBeGreaterThanOrEqual(12);
+  });
+
+  it("最近学到的: the note under the cards keeps off the last one (stronger than the room's own `> p`, which has no room above)", () => {
+    expect(px(merged(rulesFor(withSocial, ".memory-room > .learned-scope"))["margin-top"])).toBeGreaterThanOrEqual(8);
   });
 
   it("会话资料 laid over a chat hides it: nothing of the messages shows through", () => {

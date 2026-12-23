@@ -1,6 +1,6 @@
 // The first Agent: by the form (nothing filled in, a name that is wrong, the model's menu, the draft), its greeting; and by talking: an
 // Agent with only a name and a model asks who it should be, and what comes of the talk is a card to confirm. Then its page.
-import { SMALL, test, expect, isPhone, look, onAnOpenSite, screenOf } from "./walk.mjs";
+import { SMALL, home, test, expect, isPhone, look, onAnOpenSite, screenOf } from "./walk.mjs";
 import { grantPoints } from "../support/accounts.mjs";
 import { FREE_MODEL, agentMessagesWith, chatPane, chooseModelUi, createAgentUi, goTo, openAgentDetail, sendText } from "../support/app.mjs";
 import { CONFIRMED_REPLY, modelStub } from "../support/model-stub.mjs";
@@ -81,6 +81,7 @@ test("first Agent: by talking", async ({ people }) => {
   await card.getByRole("button", { name: "确认", exact: true }).click();
   await expect(agentMessagesWith(chat, CONFIRMED_REPLY)).toHaveCount(1);
   await look(page, "224-proposal-confirmed", { settle: 800 });
-  await goTo(page, "Agent").catch(() => {});
+  await home(page);
+  await goTo(page, "Agent");
   await look(page, "225-agents-list");
 });
