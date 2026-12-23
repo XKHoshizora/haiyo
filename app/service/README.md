@@ -8855,7 +8855,7 @@ was made — calc cells and totals in it — and the first five rows of six colu
 that made it (`replay.ts` `tableFact`: the structure when it weighs at most 800, else its outline). **A chart** (`chart` on the same call, design `docs/design/2026-12-23-charts.md`; `making/chart.ts`, in the
 same worker after the checks) draws columns of the checked table: the model gives a kind and columns' titles, matched and never guessed;
 names are put together the way the column's own `total` says, a date column by month with `by: "month"`; every sum, average and percent
-is worked out exactly, there. What is drawn lives in `preview.chart`, a short summary of it (at most twelve values a column, the highest,
+is worked out exactly, there. What is drawn lives in `preview.chart`, a short summary of it (at most thirteen values a column, the highest,
 the lowest, the total) in `made.chart` — what the model is told, and what a later reply's record and `read_file` show. The guard holds
 every string of both, by itself and joined (`chartSeen`): a hit there is a hit of the file (`fileNotHere("chart")`). A chart that cannot
 be drawn never fails its table, whatever is written there (`ToolSpec.asWritten`): `said.chart.why` says why in one sentence, and what to

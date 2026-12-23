@@ -258,7 +258,7 @@ export const TABLE_ATTACHED =
 export const CHART_ATTACHED =
   "表格已经附在你这条回复上，会和这条回复一起显示成一张可以下载的文件卡片，卡片下面就是画好的图。回复里说一两句从图里看出什么就行，不要把数再列一遍；提到数，只用这里 chart、totals 和 calculated 的数，它们就是图和文件里显示的。";
 /** What to write to be drawn a table that is there already: all of it only where the table itself has to change. */
-const CHART_AGAIN = "写 name、from（这个文件的编号）和改好的 chart，不用再写 sheets；why 里说要改表的，才连改好的 sheets 一起写。";
+const CHART_AGAIN = "写 name、from（这个文件的编号）和改好的 chart，不用再写 sheets；原因里说要改表的，才连改好的 sheets 一起写。";
 /** No chart came of what was asked, though the table is right: its reason is `chart.why`, and how to ask again. */
 export const CHART_NOT_DRAWN =
   `表格已经附在你这条回复上，但是图没有画，原因在 chart 的 why 里。要补上图，就再用 send_file 发一次：${CHART_AGAIN}补上的会放进同一张卡片。没有补上就不要说有图；提到表里算出来的数，只用这里 totals 和 calculated 的数。`;
