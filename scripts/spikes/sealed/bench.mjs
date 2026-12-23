@@ -1,14 +1,15 @@
 // The daily work of a chat, on four ways of keeping a message: as today (plain, with the trigram index), A (the service seals), and B (the
-// database opens with a key lent to the session) with raw AES and with PGP. From app/service:
-//   node ../../scripts/spikes/sealed/bench.mjs <rows> [plain,a,braw,bpgp]
+// database opens with a key lent to the session) with raw AES and with PGP. `ain` is A in place: the sealed text stands inside the body where
+// the text stood, and one place opens every row (lib.mjs `openAll`). From app/service:
+//   node ../../scripts/spikes/sealed/bench.mjs <rows> [plain,a,ain,braw,bpgp]
 // Every conversation has 250 messages, their rows scattered over the table as they are when many talk at once. One connection, one
 // statement at a time. The ways take turns inside each measurement (plain, A, B, plain, A, B, …), so that whatever else the machine does
 // falls on all of them alike; `quiet` is the 10th of a hundred, the time when nothing else was in the way.
 import { randomBytes, randomUUID } from "node:crypto";
-import { aadOf, connect, dropDatabase, makeDatabase, open, random, round, seal, textOf } from "./lib.mjs";
+import { aadOf, connect, dropDatabase, makeDatabase, open, openAll, random, round, seal, sealInPlace, textOf } from "./lib.mjs";
 
 const ROWS = Number(process.argv[2] ?? 100_000);
-const WAYS = (process.argv[3] ?? "plain,a,braw,bpgp").split(",");
+const WAYS = (process.argv[3] ?? "plain,a,ain,braw,bpgp").split(",");
 const PER = 250;
 const CONVERSATIONS = Math.ceil(ROWS / PER);
 const NAME = "mai_sealed_bench";
@@ -38,7 +39,7 @@ const columns = "id bigint generated always as identity primary key, conversatio
 
 async function make(way) {
   const from = Date.now();
-  await c.query(`create table messages_${way} (${columns}${way === "plain" ? "" : ", sealed bytea"})`);
+  await c.query(`create table messages_${way} (${columns}${way === "plain" || way === "ain" ? "" : ", sealed bytea"})`);
   if (way === "a") {
     await c.query("create table conversation_keys (conversation_id uuid primary key, wrapped bytea not null)");
     await c.query("insert into conversation_keys select * from unnest($1::uuid[], $2::bytea[])", [
@@ -56,8 +57,8 @@ async function make(way) {
       const sealed = at.map((_, k) => seal(text[k], keys.get(conv[k]), aadOf(conv[k], seq[k])));
       await c.query("insert into messages_a (conversation_id, seq, sender_id, kind, body, created_at, sealed) select u.c, u.s, $5, 'text', '{}', u.w, u.b from unnest($1::uuid[], $2::bigint[], $3::timestamptz[], $4::bytea[]) u(c, s, w, b)", [conv, seq, when, sealed, sender]);
     } else {
-      const into = way === "plain" ? ["", "jsonb_build_object('text', u.t)", ""] : [", sealed", "'{}'::jsonb", `, lock_${way.slice(1)}(u.t)`];
-      await c.query(`insert into messages_${way} (conversation_id, seq, sender_id, kind, body, created_at${into[0]}) select u.c, u.s, $5, 'text', ${into[1]}, u.w${into[2]} from unnest($1::uuid[], $2::bigint[], $3::timestamptz[], $4::text[]) u(c, s, w, t)`, [conv, seq, when, text, sender]);
+      const into = way === "plain" || way === "ain" ? ["", "jsonb_build_object('text', u.t)", ""] : [", sealed", "'{}'::jsonb", `, lock_${way.slice(1)}(u.t)`];
+      await c.query(`insert into messages_${way} (conversation_id, seq, sender_id, kind, body, created_at${into[0]}) select u.c, u.s, $5, 'text', ${into[1]}, u.w${into[2]} from unnest($1::uuid[], $2::bigint[], $3::timestamptz[], $4::text[]) u(c, s, w, t)`, [conv, seq, when, way === "ain" ? text.map((t, k) => sealInPlace(t, conv[k], keys.get(conv[k]))) : text, sender]);
     }
   }
   await c.query(`create unique index messages_${way}_place on messages_${way} (conversation_id, seq)`);
@@ -67,9 +68,9 @@ async function make(way) {
   console.error(`(${way}: made in ${Math.round((Date.now() - from) / 1000)} s)`);
 }
 
-const words = { plain: "m.body ->> 'text' as text", a: "m.sealed", braw: "open_raw(m.sealed) as text", bpgp: "open_pgp(m.sealed) as text" };
+const words = { plain: "m.body ->> 'text' as text", ain: "m.body ->> 'text' as text", a: "m.sealed", braw: "open_raw(m.sealed) as text", bpgp: "open_pgp(m.sealed) as text" };
 /** What the service does with A's rows before anybody uses them. */
-const opened = (way, rows) => (way === "a" ? rows.map((r) => ({ ...r, text: open(r.sealed, keys.get(r.conversation_id), aadOf(r.conversation_id, r.seq)) })) : rows);
+const opened = (way, rows) => way === "ain" ? openAll(rows, (id) => keys.get(id)) : (way === "a" ? rows.map((r) => ({ ...r, text: open(r.sealed, keys.get(r.conversation_id), aadOf(r.conversation_id, r.seq)) })) : rows);
 
 const draw = random(42);
 const anyOf = () => conversations[Math.floor(draw() * CONVERSATIONS)];
@@ -141,7 +142,7 @@ show("one message in, no disk wait", await turns(async (way, i) => {
   const id = conversations[0], text = textOf(i + 5_000_000);
   seq++;
   if (way === "a") await c.query({ name: "in-a", text: "insert into messages_a (conversation_id, seq, sender_id, kind, body, sealed) values ($1, $2, $3, 'text', '{}', $4) returning id, created_at", values: [id, seq, sender, seal(text, keys.get(id), aadOf(id, seq))] });
-  else if (way === "plain") await c.query({ name: "in-p", text: "insert into messages_plain (conversation_id, seq, sender_id, kind, body) values ($1, $2, $3, 'text', jsonb_build_object('text', $4::text)) returning id, created_at", values: [id, seq, sender, text] });
+  else if (way === "plain" || way === "ain") await c.query({ name: `in-${way}`, text: `insert into messages_${way} (conversation_id, seq, sender_id, kind, body) values ($1, $2, $3, 'text', jsonb_build_object('text', $4::text)) returning id, created_at`, values: [id, seq, sender, way === "ain" ? sealInPlace(text, id, keys.get(id)) : text] });
   else await c.query({ name: `in-${way}`, text: `insert into messages_${way} (conversation_id, seq, sender_id, kind, body, sealed) values ($1, $2, $3, 'text', '{}', lock_${way.slice(1)}($4)) returning id, created_at`, values: [id, seq, sender, text] });
 }, 400));
 await c.end();

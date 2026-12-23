@@ -86,6 +86,45 @@ export function open(cipher, key, aad) {
 
 export const aadOf = (conversationId, seq) => Buffer.from(`haiyo/message/v1\u0000${conversationId}\u0000${seq}`, "utf8");
 
+// --- way A, in place: the sealed text stands where the text stood ----------------------------------------------------------
+// The column stays text (or a string inside the jsonb), its value is `⟦hz1:<key's id, nonce, tag, cipher in base64url>⟧`, and the one
+// door every statement goes through (src/db.ts `query`) opens whatever carries the mark in the rows it hands on: also in the middle of a
+// string, so what SQL joined, concatenated or put into a json object arrives opened. What it costs in safety: `doorRefuses`.
+
+const MARK = /⟦hz1:([A-Za-z0-9_-]+)⟧/g;
+const inPlace = (keyId) => Buffer.from(`haiyo/in-place/v1\u0000${keyId}`, "utf8");
+
+/** An empty text stays empty, so every `… <> ''` in the service's SQL means what it meant. */
+export function sealInPlace(plain, keyId, key) {
+  if (plain.trim() === "") return plain;
+  return `⟦hz1:${Buffer.concat([Buffer.from(keyId.replaceAll("-", ""), "hex"), seal(plain, key, inPlace(keyId))]).toString("base64url")}⟧`;
+}
+
+const openMarks = (text, keyOf) =>
+  text.includes("⟦hz1:")
+    ? text.replace(MARK, (_, b64) => {
+        const all = Buffer.from(b64, "base64url");
+        const id = all.toString("hex", 0, 16).replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, "$1-$2-$3-$4-$5");
+        return open(all.subarray(16), keyOf(id), inPlace(id));
+      })
+    : text;
+
+/** `value` as the caller may use it: every mark in it opened, however deep. Once only: what an opened text itself says is never opened. */
+export function openAll(value, keyOf) {
+  if (typeof value === "string") return openMarks(value, keyOf);
+  if (value === null || typeof value !== "object" || value instanceof Date || Buffer.isBuffer(value)) return value;
+  if (Array.isArray(value)) return value.map((v) => openAll(v, keyOf));
+  for (const k of Object.keys(value)) value[k] = openAll(value[k], keyOf);
+  return value;
+}
+
+/**
+ * The door's other half. Somebody who holds a stolen copy of the database could write one of its sealed texts into a field that is kept
+ * plain (their own display name) and read it back opened. So a parameter that carries the mark and was not made by `sealInPlace` just now
+ * (`made`) is refused.
+ */
+export const doorRefuses = (parameters, made) => parameters.some((p) => typeof p === "string" && p.includes("⟦hz1:") && !made.has(p));
+
 // --- the blind index -----------------------------------------------------------------------------------------------------
 
 const CJK = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uac00-\ud7af]/u;
