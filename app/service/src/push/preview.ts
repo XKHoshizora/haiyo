@@ -19,7 +19,7 @@ export const PUSH_NAME_CHARS = 40;
 /** What a group's name in a push is cut at: a group title's own limit (schemas.ts `groupTitle`). */
 export const PUSH_TITLE_CHARS = 60;
 /** The web's `PROPOSAL_ONLY` (data/viewmodel.js): a reply that is only a persona proposal. */
-export const PROPOSAL_ONLY = "[设定提议]";
+export const PROPOSAL_ONLY = "[新设定]";
 /** What a one-line preview says of a picture: a picture message, and before the words of a reply that carries one. */
 export const PICTURE_LABEL = "[图片]";
 
@@ -191,7 +191,7 @@ export interface LineInput {
 
 /**
  * The list's line for one message (`lastPreview`'s body, before 「{sender}：」): a picture 「[图片]」, a file 「[文件]」, an album its label
- * and its caption, a text as drawn (an Agent's without its Markdown markers), a reply that is only a proposal 「[设定提议]」, a reply
+ * and its caption, a text as drawn (an Agent's without its Markdown markers), a reply that is only a proposal 「[新设定]」, a reply
  * with a picture 「[图片] {its words}」, one that is only the files it wrote 「[文件]」. Not cut
  * (the push cuts it: `cutText`); whether it was cut already at the source (an Agent's text longer than the part read) in `cut`.
  * Empty: the message has nothing to show (the caller falls back to the sender's form).
@@ -279,7 +279,7 @@ export function cutText(text: string, max: number, cut = false, maxBytes = Numbe
 }
 
 /**
- * A body of `prefix` (「{sender}：」, 「{owner} 想问：」: whole, its names cut already) and `text` (cut as `cutText`), the 120 characters
+ * A body of `prefix` (「{sender}：」, 「{owner}想问：」: whole, its names cut already) and `text` (cut as `cutText`), the 120 characters
  * (`PUSH_TEXT_CHARS`) and the bytes (`PUSH_TEXT_BYTES`) covering the whole of it: the text is given what the prefix leaves. "" when
  * nothing of the text is left to show (the caller says its `sender` form then).
  */

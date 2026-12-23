@@ -86,7 +86,7 @@ export function CreateLook({ name, choice, profile, value, onChange, disabled })
           {!file && <p className="field-hint" role="status">
             {cannot || (value?.points
               ? `创建后，${who}会按档案画一张自己并设为形象，从你的点数里扣约 ${price} 点。`
-              : `${!choice || !name ? "先填好名称、选好模型。" : ""}${!profile ? "写几句简介、擅长领域或人格，就能按档案生成。" : ""}让${who}画一张自己，创建后画好就设为形象，从你的点数里扣约 ${price} 点。`)}
+              : `${!choice || !name ? "先填好名称、选好模型。" : ""}${!profile ? "写几句简介、擅长领域或人设，就能按档案生成。" : ""}让${who}画一张自己，创建后画好就设为形象，从你的点数里扣约 ${price} 点。`)}
           </p>}
           {!file && !cannot && <p className="field-hint">画面描述会发给{state.pictureVendor || "画图服务"}。创作失败不收画图的点数，聊天照常计费。</p>}
         </>

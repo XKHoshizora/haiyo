@@ -7,7 +7,7 @@
 import { useMounted } from "../ui/lifecycle.js";
 import React, { useEffect, useReducer, useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
-import { MODEL_GONE, noQuotaText, runFailureText } from "../data/errorTexts.js";
+import { ANOTHER_MODEL_HELPS, MODEL_GONE, noQuotaText, runFailureText } from "../data/errorTexts.js";
 import { providerAbilities } from "../data/model.js";
 import { ENDED_IN_GROUP, externalFailureText, retryOffered } from "../data/viewmodel.js";
 import { ACTIVITY_ASK } from "../data/errandCopy.js";
@@ -573,7 +573,7 @@ function QuotaAction({ agent }) {
 
 /**
  * A failed reply, at the end of the list: not a message (no seq, no avatar, no time, nothing to quote or find). Its
- * sentence, 重试 when trying again may work, where to fix it (usage and balance, the Agent's edit page), and a close
+ * sentence, 重试 when trying again may work, where to fix it (another model, usage and balance, the Agent's edit page), and a close
  * control. A retry refused because a reply is already going says nothing (that reply shows as it comes); any other
  * refusal says why here. In a group (`agentId`: which of my Agents) the line names the Agent, and also tells of a reply
  * a member halted or whose Agent was taken out of the group — neither can be retried.
@@ -625,8 +625,9 @@ export function RunStatusLine({ conv, run, agentId = null }) {
                 修改 Agent
               </Btn>
             )}
-            {/* (A message its model's provider refused: once another model was chosen, 重试 stands here instead.) */}
-            {(run.error === "model_gone" || (run.error === "content_refused" && !offered)) && (
+            {/* (An external Agent's model is its own product's: nothing to choose here. A message its model's provider refused: once another
+                model was chosen, 重试 stands here instead.) */}
+            {(run.error === "content_refused" ? !offered : ANOTHER_MODEL_HELPS.has(run.error)) && state.agents[agent]?.mine && !state.agents[agent].external && (
               <Btn small onClick={() => openModelChoice(dispatch, agent)}>
                 {MODEL_GONE.action}
               </Btn>
@@ -753,7 +754,7 @@ function ProposalEditor({ proposal, name, where, busy, onClose, onConfirm }) {
   // (Only what was changed is checked: the rest is the proposal's own.)
   const limits = profileProblems({ intro: edits.intro, field: edits.field, persona: edits.persona });
   const errors = {
-    persona: !("persona" in edits) ? "" : !body ? "人格文档不能为空" : limits.persona,
+    persona: !("persona" in edits) ? "" : !body ? "人设不能为空" : limits.persona,
     intro: limits.intro,
     field: limits.field,
     call: typeof edits.appellation === "string" && chars(edits.appellation) > APPELLATION_MAX ? `称呼不超过 ${APPELLATION_MAX} 个字` : "",
@@ -786,7 +787,7 @@ function ProposalEditor({ proposal, name, where, busy, onClose, onConfirm }) {
         </>
       }
     >
-      <Field label="人格文档" hint={`${chars(persona)} / ${PERSONA_MAX}`} error={shown("persona")}>
+      <Field label="人设" hint={`${chars(persona)} / ${PERSONA_MAX}`} error={shown("persona")}>
         <textarea data-autofocus rows={10} value={persona} onChange={(e) => setPersona(e.target.value)} />
       </Field>
       {hasIntro && (
@@ -824,7 +825,7 @@ function ProposalEditor({ proposal, name, where, busy, onClose, onConfirm }) {
           <Reason>{where}</Reason>
         </fieldset>
       )}
-      <Reason>{`确认后，${name}从下一次回复起按新的人格文档回复。人格文档只影响回复的方式，不授予任何权限。`}</Reason>
+      <Reason>{`确认后，${name}从下一次回复起按新的人设回复。`}</Reason>
       {refusal && (
         <p className="field-msg" role="alert">
           {refusal}
@@ -865,7 +866,7 @@ export function ProposalCard({ msg, conv }) {
     <div className="card proposal-card">
       <div className="card-head">
         <Sparkles size={18} aria-hidden="true" />
-        <strong>{decidable && !msg.text ? "设定提议（确认后生效）" : "配置提议"}</strong>
+        <strong>{`${nameOf(state, conv.agentId)}的新设定${decidable && !msg.text ? "（确认后生效）" : ""}`}</strong>
         <Tag tone={tone}>{label}</Tag>
       </div>
       <dl className="mini-kv">
@@ -891,7 +892,7 @@ export function ProposalCard({ msg, conv }) {
           </div>
         )}
         <div>
-          <dt>人格文档</dt>
+          <dt>人设</dt>
           <dd className="proposal-persona">{folded === null || expanded ? persona : folded}</dd>
         </div>
         {about.length > 0 && (

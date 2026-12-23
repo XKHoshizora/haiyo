@@ -111,6 +111,9 @@ describe("POST /api/me/delete", () => {
     expect((await del(w.p, w.p.password)).status).toBe(200);
     const res = await signIn(app, w.p.email, w.p.password);
     expect(res.statusCode).toBe(200);
+    // The answer says so, for the page to say it: this once — the next sign-in is an ordinary one.
+    expect(res.json().deletionWithdrawn).toBe(true);
+    expect((await signIn(app, w.p.email, w.p.password)).json()).not.toHaveProperty("deletionWithdrawn");
     const back = { cookie: cookieHeaderFrom(res.headers["set-cookie"]) };
     expect((await api(app, back, "GET", "/api/me")).status).toBe(200);
     expect((await db.query("select deletion_requested_at from principals where id = $1", [w.p.id])).rows[0].deletion_requested_at).toBeNull();

@@ -63,7 +63,8 @@ Railway's commands name the service: `P="--project <id> --environment <id> --ser
    this once, on paper.
 6. **How many points an owner may give out in a day** (UTC): `railway ssh $P -- node dist/cli.js ceiling:set --role owner --points <n>`.
    Until it is set, 发放点数 is refused; everything else works without it.
-7. **The first invite code:** in the back office, 邀请码, 生成邀请码. The code is shown this once. The first account made with it is an
+7. **The first invite code:** in the back office, 邀请码, 生成邀请码. The link and the code are shown this once; the link is what to send: it opens the
+   registration page with the code filled in. The first account made with it is an
    ordinary person's: being an operator and having an account on the site are two things.
 
 People can register and write to each other now. For the Agents this is still missing, the first thing first:

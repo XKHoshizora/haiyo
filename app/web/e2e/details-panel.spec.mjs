@@ -1,5 +1,5 @@
 // 会话资料 on a computer: where there is room it stands beside the chat, which stays in use; in a narrower window it lies over the chat, and then
-// nothing that is under it takes the focus. A keyboard sees where it is throughout.
+// nothing that is under it takes the focus. A keyboard sees where it is on whatever it can act on; the panel's heading is only read out.
 import { test, expect } from "./support/fixtures.mjs";
 import { befriend, uniq } from "./support/accounts.mjs";
 import { composer, openChat } from "./support/app.mjs";
@@ -42,7 +42,7 @@ test("from 1100 px 会话资料 stands beside the chat and 发送 stays free; be
     await opener.focus();
     await page.keyboard.press("Enter");
     await expect(side.getByRole("heading", { name: "会话资料" })).toBeFocused();
-    expect(await focused(page), `the panel's heading at ${width} px`).toEqual({ drawn: true, free: true, inChat: false });
+    expect(await focused(page), `the panel's heading at ${width} px`).toEqual({ drawn: false, free: true, inChat: false });
     const [beside, over] = [await main.boundingBox(), await side.boundingBox()];
     expect(beside.x + beside.width, `the chat's right edge at ${width} px`).toBeLessThanOrEqual(over.x + 0.5);
     expect(await inert()).toBe(false);

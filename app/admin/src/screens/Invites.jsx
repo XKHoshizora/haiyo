@@ -8,7 +8,8 @@ import { formatTime } from "../kit/format.js";
 
 /**
  * 邀请码 (§1.2 "Invites", §3 A): ordinary invites through `invite.create` and `invite.revoke` (app/service/src/admin/commands/invites.ts).
- * An invite is named by the first characters of its code's hash (its 编号); a created code is shown ONCE, beside the receipt, and never
+ * An invite is named by the first characters of its code's hash (its 编号); a created code is shown ONCE, beside the receipt, with the link
+ * that carries it (what one sends: opening it leaves no code to type), and never
  * again — a code whose answer was lost shows its 编号 and offers 「作废并重新生成」 (§2g).
  *
  * The service has no invite list read yet (no `GET /api/admin/invites`): the table lists the invites made or voided in this tab since
@@ -70,18 +71,24 @@ export function InvitesScreen() {
             </Space>
           }
           toInput={(v) => (Number.isInteger(v.uses) && Number.isInteger(v.ttlHours) ? { uses: v.uses, ttlHours: v.ttlHours } : null)}
-          consequence="生成后邀请码只显示这一次，请马上复制交给对方。"
+          consequence="生成后链接和邀请码只显示这一次，请马上复制交给对方。"
           submitText={() => "生成邀请码"}
           receiptLine={(r) => `已生成邀请码 ${r.receipt.result.hashPrefix} · 可以注册 ${r.receipt.result.maxUses} 次 · ${formatTime(r.receipt.result.expiresAt)} 前有效 · ${operationShort(r.receipt.operationId)}`}
           receiptExtra={(r) =>
             r.once?.code ? (
               <Space orientation="vertical">
+                <span data-testid="invite-link">
+                  <Typography.Text strong copyable={{ text: r.once.link }} style={{ fontFamily: "monospace", overflowWrap: "anywhere" }}>
+                    {r.once.link}
+                  </Typography.Text>
+                </span>
+                <Typography.Text type="secondary">把链接发给对方，打开就能注册，不用再填邀请码。链接和邀请码只显示这一次，关闭后就看不到了。</Typography.Text>
                 <span data-testid="invite-code">
-                  <Typography.Text strong copyable={{ text: r.once.code }} style={{ fontSize: 18, fontFamily: "monospace" }}>
+                  <Typography.Text type="secondary">邀请码 </Typography.Text>
+                  <Typography.Text copyable={{ text: r.once.code }} style={{ fontFamily: "monospace" }}>
                     {r.once.code}
                   </Typography.Text>
                 </span>
-                <Typography.Text type="secondary">这个码只显示这一次，关闭后就看不到了。请现在复制交给对方。</Typography.Text>
               </Space>
             ) : (
               <Space orientation="vertical">

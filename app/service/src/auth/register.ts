@@ -13,6 +13,7 @@ import { runInTransaction } from "./auth.ts";
 import { countReplacedTry, earlierTryHolding, inviteUsable, rememberInvite } from "./invites.ts";
 import { registrationAttemptMail } from "./mail-copy.ts";
 import { mailPolicy, sendMail, type MailPolicy } from "./mailer.ts";
+import { newSignupBrowser, rememberSignupBrowser } from "./signup-browser.ts";
 
 const UNIQUE_VIOLATION = "23505";
 
@@ -86,6 +87,7 @@ export function registerRegistrationRoutes(
         assertCurrentVersions({ termsVersion, privacyVersion });
       }
 
+      const browser = newSignupBrowser(config.appOrigin);
       let told: string[];
       try {
         // One transaction for the whole decision: the invite lock, the address's lock and account, removing an
@@ -136,6 +138,7 @@ export function registerRegistrationRoutes(
           // with no account left, that cannot be the case.
           const real = await client.query(`select 1 from "user" where id = $1`, [created.user.id]);
           if (real.rowCount !== 1) throw new Error("registration: Better Auth created no user for an address without one");
+          await rememberSignupBrowser(client, browser.secret, created.user.id);
 
           let principalId: string;
           try {
@@ -163,7 +166,7 @@ export function registerRegistrationRoutes(
       // Friend requests to and blocks of a replaced account are gone: their makers' lists changed.
       if (told.length > 0) social.emit(told, req.log);
       await holdUntilFloor(req, answerFloor);
-      return reply.code(201).send({ ok: true });
+      return reply.code(201).header("set-cookie", browser.cookie).send({ ok: true });
     },
   );
 }

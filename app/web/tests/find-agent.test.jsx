@@ -435,7 +435,7 @@ describe("the one Agent card (D9): every way of finding an Agent ends in it", ()
   });
 
   it("blocking someone drops the rows of their Agents (the search's, a contact card's) and a card of theirs that is open stops being actionable", async () => {
-    const friends = { friends: [PEOPLE[ANN]], incoming: [], outgoing: [], blocked: [], blockedBy: [] };
+    const friends = { friends: [PEOPLE[ANN]], incoming: [], outgoing: [], blocked: [] };
     const exact = { person: person(ANN, "ann", "小安"), agents: [profile(AGF, "ann.helper", "安安", ANN, "小安")] };
     const api = routes({ searchPrincipals: vi.fn(async (q, { exact: asked } = {}) => (asked ? { circle: [], exact } : { circle: CIRCLE })) });
     const app = await open({ api, social: friends });
@@ -527,7 +527,7 @@ describe("a person's profile (D10): name, account name, how we stand, and their 
 
   it("the contact card of a friend lists their Agents too", async () => {
     const api = routes({ searchPrincipals: vi.fn(async () => ({ circle: [], exact: { person: person(ANN, "ann", "小安"), agents: [profile(AGF, "ann.helper", "安安", ANN, "小安")] } })) });
-    await open({ api, social: { friends: [PEOPLE[ANN]], incoming: [], outgoing: [], blocked: [], blockedBy: [] } });
+    await open({ api, social: { friends: [PEOPLE[ANN]], incoming: [], outgoing: [], blocked: [] } });
     await goContacts();
     await click(screen.getByText("小安", { selector: ".list-col .row-name" }));
     expect(api.searchPrincipals).toHaveBeenCalledWith("ann", expect.objectContaining({ exact: true }));
@@ -680,7 +680,7 @@ describe("an Agent in a group (D1, D10)", () => {
     await click(top().getByRole("button", { name: "拉黑阿波" }));
     expect(top().getByRole("heading", { name: "拉黑阿波" })).toBeTruthy();
     expect(dialogs().at(-1).textContent).not.toContain("你们的私聊里会留下");
-    app.env.social = { friends: [], incoming: [], outgoing: [], blocked: [PEOPLE[BO]], blockedBy: [] };
+    app.env.social = { friends: [], incoming: [], outgoing: [], blocked: [PEOPLE[BO]] };
     await click(top().getByRole("button", { name: "确认拉黑" }));
     expect(api.blockPrincipal).toHaveBeenCalledWith(BO);
     await flush();
@@ -688,7 +688,7 @@ describe("an Agent in a group (D1, D10)", () => {
     expect(top().getByText("你已拉黑对方，需先解除拉黑。")).toBeTruthy();
     expect(top().queryByRole("button", { name: "拉黑阿波" })).toBeNull();
     await click(top().getByRole("button", { name: "解除拉黑阿波" }));
-    await click(top().getByRole("button", { name: "解除我的拉黑" }));
+    await click(top().getByRole("button", { name: "解除拉黑" }));
     expect(api.unblockPrincipal).toHaveBeenCalledWith(BO);
   });
 

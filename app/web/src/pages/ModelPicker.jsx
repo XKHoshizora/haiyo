@@ -132,6 +132,8 @@ const lower = (text) => String(text ?? "").toLowerCase();
  * row each also has `name`, `brand`, `marks` (不花点数 / 免费 / 需余额 for a site model by its tier, then what the service reports (src/ui/ModelMarks.jsx):
  * 看图 `vision`, 思考 when it can think, 工具 by the table's one rule — a site model's own `tools`; a provider model's stored `tools`, else what was learned of them on the interface it is called through (`learnedTools`), else what the catalogue reports), `terms` (what a search finds it by: its name, its id or its provider's name) and,
  * when it cannot be used, `reason` (the sentence of §9 for a model that is unavailable).
+ * `first`: the key of the model a new Agent starts on — the site's first in its operator's own order, else the first of mine that can be
+ * used; "" when there is none.
  * `offShelf`: the site's models taken off the shelf, as choices of their own (`offShelf: true`) — never offered (`choiceList` keeps one
  * only as an Agent's current model, which goes on with it).
  */
@@ -208,7 +210,8 @@ export function modelChoices(state) {
   // There is something to show: a model that can be chosen, or one that cannot with the sentence that says why (so that the
   // picker keeps the rows that tell the owner what to do, instead of a notice that only offers to add a provider).
   const any = site.length > 0 || providers.some((p) => p.models.some((m) => m.usable || m.unavailable));
-  return { site, offShelf, providers, any };
+  const first = state.siteModels.length > 0 ? siteChoice(state.siteModels[0]).key : (providers.flatMap((p) => p.models).find((m) => m.usable)?.key ?? "");
+  return { site, offShelf, providers, any, first };
 }
 
 /** A choice offered as a row of the picker (`ModelSelect`): its name, brand, marks and words it is found by; one that cannot be used says why. */
@@ -350,7 +353,7 @@ export const PROVIDERS_PAGE = { section: "settings", settingsPage: "providers", 
  * and 我的供应商 (one per provider, its models); a notice leading to Settings › 模型供应商 when nothing at all can be chosen; the
  * privacy notice beside it. `required`: the form cannot be sent without a model (said to assistive technology). `options`: `choiceList(sources, …)`; `value`: the chosen key; `onChange(key)`. Its
  * gear leads to Settings › 模型供应商, as every picker's — through `onLeave()` where the page has something to keep (the form asks
- * first when something is filled in). `focus`: the picker takes the focus once it
+ * first when something is filled in). `focus`: the picker takes the focus and opens once it
  * is shown (`openModelChoice` sent me here), then `onFocused()` — called too when what can be chosen is read and no picker
  * is shown (nothing to choose), so the asked focus never waits for a later form.
  */
@@ -361,8 +364,13 @@ export function ModelPicker({ sources, options, value, onChange, required = fals
   const showSelect = sources.status === "ready" && (!sources.nothing || chosen?.kept);
   useEffect(() => {
     if (!focus || sources.status !== "ready") return;
-    // Once what can be chosen is read: the picker takes the focus — or, with none shown, the asked focus is dropped.
-    if (showSelect) document.getElementById(id)?.focus();
+    // Once what can be chosen is read: the picker takes the focus and opens, as the quick switch does (`AgentModelSwitch`: 换一个模型 opens
+    // the menu wherever it is pressed) — or, with none shown, the asked focus is dropped.
+    if (showSelect) {
+      const button = document.getElementById(id);
+      button?.focus();
+      if (button?.getAttribute("aria-expanded") !== "true") button?.click();
+    }
     onFocused?.();
   }, [focus, showSelect, sources.status]);
   const addProvider = () => dispatch({ type: "nav", patch: PROVIDERS_PAGE });
@@ -405,7 +413,8 @@ export function ModelPicker({ sources, options, value, onChange, required = fals
             <Btn small onClick={sources.retry}>重试</Btn>
           </Reason>
         )}
-        {chosen?.kept && chosen.processor && <p className="field-hint">{rowDescription(chosen)}</p>}
+        {/* Under any model chosen, not only in the open menu: a new Agent has one from the start, and whoever takes it never opens the menu. */}
+        {chosen && rowDescription(chosen) && <p className="field-hint">{rowDescription(chosen)}</p>}
         {chosen?.paid && <p id={`${id}-paid`} className="field-hint">{paidText(sources.usage)}</p>}
       </div>
       <Notice tone="info">{PRIVACY_TEXT}</Notice>
@@ -421,7 +430,7 @@ const quickSwitches = new Map();
 
 /**
  * Opens where my Agent `agentId`'s model is chosen: a quick model switch for it on this screen (`AgentModelSwitch`: the
- * conversation's header or details panel first, else a reply's line), else its edit form, focused on its model field. The
+ * conversation's header or details panel first, else a reply's line), else its edit form, its model field's menu open. The
  * one way the 模型不可用 tag (Agents.jsx `ModelGoneTag`) and a `model_gone` status line (AgentChatBits.jsx) send its owner to
  * choose another model.
  */

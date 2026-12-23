@@ -327,7 +327,7 @@ test("a proposal in a reply is a card; a newer one supersedes it; confirming put
   // It then says so itself, in its own words (the stub answers the confirmation's call with CONFIRMED_REPLY).
   await expect(agentMessagesWith(chat, CONFIRMED_REPLY)).toHaveCount(1);
   const detail = await openAgentDetail(ann.page, name);
-  await expect(detail.locator(".kv-row").filter({ hasText: "人格文档" })).toContainText(p2);
+  await expect(detail.locator(".kv-row").filter({ hasText: "人设" })).toContainText(p2);
   // The second proposal named no 简介: the first one's was never applied.
   await expect(detail.getByText("还没有简介。")).toBeVisible();
   await capture(ann.page, "agent-detail");

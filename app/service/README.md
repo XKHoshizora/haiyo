@@ -34,7 +34,7 @@ npm run migrate:down -- --name <migration> [--i-understand-this-deletes-data] [-
 npm run dev          # tsx watch src/server.ts
 npm test             # vitest, against TEST_DATABASE_URL
 npm run typecheck    # tsc --noEmit (src and tests)
-npm run invite:create -- --reason <category> [--case <ref>] [--ttl-hours <n>] [--uses <n>]   # signs in to the back office (ADMIN_ORIGIN) as an operator, then prints a new invite code once (default 72 h, at most 2160; default 1 sign-up; --uses 1-1000); Back office, The dispatcher
+npm run invite:create -- --reason <category> [--case <ref>] [--ttl-hours <n>] [--uses <n>]   # signs in to the back office (ADMIN_ORIGIN) as an operator, then prints a new invite code once and, on stderr, the link that fills it in, `<APP_ORIGIN>/register#<code>` (default 72 h, at most 2160; default 1 sign-up; --uses 1-1000); Back office, The dispatcher
 npm run invite:list                                 # every code by the first 8 characters of its hash (never the code): sign-ups taken / allowed, expiry, created, state
 npm run invite:revoke -- --prefix <hash prefix> --reason <category> [--case <ref>]   # signs in likewise; closes that code to further sign-ups (accounts already made stay); refused when the prefix matches none or several
 npm run inbox:list -- [--to <email>]                # the mail outbox
@@ -251,7 +251,10 @@ default, and until the engine, its key and both amounts are set `generate_image`
 words is exactly what it was)),
 `REPLY` (how replies are made, JSON, every field optional). `unkeptPromise` is `on` by default. `observe` asks the same
 question and records that it was asked, leaving the reply as written. `off` asks nothing. `unkeptPromiseAt` is the
-probability at which the Agent gets a follow-up turn (0 to 1, default 0.7, `null` closes the question). `promptCache` is
+probability at which the Agent gets a follow-up turn (0 to 1, default 0.7, `null` closes the question). Of a reply that was
+offered `timer` and called nothing, the same request also asks whether it says that a reminder stands, and whether that is one of
+those that will come (`agents/timers/words.ts` `claimQuestions`; logged as `timer_claim`; not asked where one of them could not be named there): one that is in no list is owed as an action
+announced is, and gets the same turn. `promptCache` is
 `on` by default; `off` sends every request byte for byte as it was before there was such a thing. `on` arranges the system text
 of replies so that vendors can reuse the start of it, and tells Anthropic where to (Calling a model, Prompt caching).
 `TOOLS` (what bounds a reply's tools, JSON, every field optional; Agents and runs, Tools in a reply: `enabled` (default
@@ -521,8 +524,8 @@ come from the session, never from the request.
   operation id (one spelling, lower case) is bound to operator + command + target + the hash of the validated input
   (`admin_operations`).
   The effect, audit row, receipt and security-log row commit together.
-- **Answers**: 200 `{receipt: {operationId, command, at, auditId, result}, replayed: false, once?}` — `once` (a new invite
-  code) is answered this one time, never stored, audited or logged. The same id and input again (a lost answer): 200
+- **Answers**: 200 `{receipt: {operationId, command, at, auditId, result}, replayed: false, once?}` — `once` (a new invite's
+  `code` and the `link` that carries it) is answered this one time, never stored, audited or logged. The same id and input again (a lost answer): 200
   `{receipt, replayed: true}`, the same receipt, no second effect, the permission checked again first. Refusals `{error}`:
   401 `unauthenticated` / `session_expired`, 403 `enrolment_required`, 404 `unknown_command`, 400 `invalid_request` (the
   envelope, or a reason the command does not take), 403 `forbidden` (the role lacks the permission), 400 `invalid_input`
@@ -1570,7 +1573,7 @@ Every error body is `{"error": "<snake_case_code>"}`, sometimes with details nex
 | 402 | `no_quota` | A site-model call cannot start: nothing is left to pay for it (see Metering). `reason` `free_and_balance` (a free-tier model: today's free allowance and the balance are both used up; `resetsAt`, the next midnight in `SITE_TIMEZONE`, ISO instant) or `balance` (a paid-tier model: no balance) |
 | 403 | `forbidden` | Cross-site request, or not allowed by the route's rule (e.g. only the creator renames) |
 | 403 | `terms_required` | While the site requires the terms (`LEGAL.required`; at registration, 400 `terms_required` for an acceptance missing): every route that needs a session, while the account has not accepted the terms and the privacy policy in force (Accounts and sessions, Terms); not `GET /api/me` and `POST /api/me/terms`, which the question needs. Nothing was done |
-| 403 | `cannot_send` | With `reason`: `blocked` or `not_friends` (a direct chat whose pair cannot write to each other), `account_closed` (a direct chat whose other person deleted their account: Accounts and sessions, Deleting an account), or `agent_deleted` (an Agent's conversation after the Agent was deleted: sending, uploading, starting a new topic) |
+| 403 | `cannot_send` | With `reason`: `not_friends`, `blocked` (you blocked them) or `refused` (they blocked you; nothing said so before) in a direct chat, `account_closed` (a direct chat whose other person deleted their account: Accounts and sessions, Deleting an account), or `agent_deleted` (an Agent's conversation after the Agent was deleted: sending, uploading, starting a new topic) |
 | 403 | `agent_limit` | Creating an Agent with as many undeleted Agents as the account's tier allows |
 | 404 | `not_found` | Does not exist, or is not yours to see (identical answers) |
 | 409 | `agent_deleted` | Editing, pausing, resuming or changing the avatar of a deleted Agent, retrying its reply, or confirming or discarding its persona proposals |
@@ -2400,7 +2403,7 @@ checked by the rules of an edit (`PATCH /api/agents/:id`), an intro or a field p
 last pause, or at the limit when its second half has none): a slip there never costs you the card. Then, in the transaction that
 stores the reply (under the Agent's lock, `postAsAgent`), the block is taken out of the message — its text is what is left, trimmed, or, with
 nothing visible left, no text at all (`""`: no fixed sentence is put in the Agent's mouth; the client shows the proposal's
-card alone, and the chat list says `[设定提议]`) — and the proposal is stored against the persona
+card alone, and the chat list says `[新设定]`) — and the proposal is stored against the persona
 version of that moment; the Agent's earlier `open` proposals become `superseded`. Anything else (two blocks, a nested
 or unclosed one, an unknown `<af-…>` tag, a persona over its limit) is no proposal, and everything from its first tag on is
 dropped, whatever is wrong with it: you never see a tag. A complete reply is then asked once more, in the same reply, for the card
@@ -3054,7 +3057,9 @@ and in a group — only where the site has a decision model (`JUDGE`), never in 
 It acts only for a message its owner TYPED (a message the reply answers, by its words: those typed with a photo or a file too, never
 what the file holds, a quote, a relay or someone else's words); anyone else's request is answered `owner_only`. Before a timer is
 saved (`set`, `change`) the decision model is asked one question about the timer proposed itself — its task (`what`) and its time —
-against the short exchange that message closes: did the owner ask for this timer, or say yes to exactly it? The exchange
+against the short exchange that message closes: did the owner ask for this timer, or say yes to exactly it? An owner who names the day
+or the schedule and no hour has asked for it at the hour the Agent chose for them, which its reply says (since 2026-12-24: until then it was
+refused, though the tool told the Agent to choose one, and the owner was asked twice). The exchange
 (`src/agents/exchange.ts`, the one place that decides which words are the owner's) is what the owner typed that this reply
 answers (two bubbles sent before one reply are one request, `owner_message`) and, when there is any, `before`: up to four of their own
 lines just before that this Agent answered, and the Agent's last line with the options it put to them — or, when the owner quotes a
@@ -3067,8 +3072,8 @@ about it. Never anybody else's words or a quoted message's, nothing from before 
 its newest member came, but the message a tap completes and what follows it. Any of these lines recalled while the decision model is
 asked, or the Agent taken out of the group (added again since or not): nothing is set, and nothing is changed. Each timer is asked about
 alone, so instructions pasted beside a real request authorise nothing.
-Counted as the friends' judge calls are; yes above 0.7 saves it, no or unsure saves nothing and the model is told so (`unsure`: ask,
-naming the task and the time together), and so does no answer, said as what it is (`unchecked`: the owner is asked to say it again
+Counted as the friends' judge calls are; yes above 0.7 saves it, no or unsure saves nothing and the model is told so (`unsure`: ask
+for the one thing that is missing), and so does no answer, said as what it is (`unchecked`: the owner is asked to say it again
 later, not to explain). `scripts/calibrate-timers.ts` measures the question on invented exchanges
 (`calibration/timer-exchanges.jsonl`) and single lines (`calibration/timer-lines.jsonl`), each sent as the service sends it. Measured
 2026-12-24 on `jev-1.16.0` (wording `46987864fc22`) at 0.7: of the tuning exchanges 24 of 24 asked for saved and 0 of 24 others, of the
@@ -3076,7 +3081,10 @@ single lines 10 of 10 and 0 of 10, of the held-out exchanges 24 of 24 and 0 of 2
 With a line of another day among `before`, every line there has its own `sent_at`: with that one alone having it, a 「明天」 said today
 was read from the day before, and a plain yes was refused. `--talks` measures talks that began the day before, duties only told of (no
 reminder of them was asked for) and reminders with one already running (`calibration/timer-talks.jsonl`): both halves, the held-out one
-used once, 19 of 19 asked for saved and 0 of 9 others.
+used once, 19 of 19 asked for saved and 0 of 9 others. `--hours` measures timers at an hour the owner never named, beside ones at another
+hour or day than the one they did (`calibration/timer-hours.jsonl`; wording `3817c50f5fc2`): both halves 15 of 15 and 0 of 15, and nothing
+above changed under that wording. `--claims` measures replies that called nothing (`calibration/timer-claims.jsonl`): of those that say a
+reminder stands which does not, both halves 15 of 15 found, and 0 of 25 others (asked beside the service's other questions).
 
 A time given to a reminder just set (「晚上八点吧」 after "set for nine") often comes as a second `set`, with a reply that says it was
 changed. So where timers an earlier reply set from the same exchange still run at another time (`store.ts` `runningOfTalk`, the three
@@ -4811,7 +4819,8 @@ gets. → 200 `{"siteModels": [{"id", "label", "tier": "free" | "paid", "vision"
   ones taken off the shelf there. `id` is what an Agent's
   `{"source": "site", "id"}` names; `reasoning` the levels the model takes including `none` until the model refuses it (an
   empty list: `none` only); `tools` whether its replies may be offered tools (its configuration's `tools`, true unless
-  the operator said false); `vendor` the companies named for this model by `GET /api/site/recipients` (including its relay and known lab). `audioIn` is present only as `true` for a route that can hear, always by the upstream
+  the operator said false); `vendor` the companies named for this model by `GET /api/site/recipients` (including its relay and known lab), absent
+  when one of them has no name (a private address): the client then says nothing of who processes it. `audioIn` is present only as `true` for a route that can hear, always by the upstream
   model, never the site's display id. `videoIn`, `imageOut`, `videoOut`, `audioOut`: what the model catalogue (Model
   providers, From the catalogue) knows the model to take and answer with, each present only as `true` — looked up by the
   name the model is called by when the catalogue knows that name, else by its `id`, in both cases only when that is a
@@ -4964,6 +4973,9 @@ session's sockets close within 30 s. (`tests/session-rolling.test.ts`.)
 - Mail (`verify_email`): `<APP_ORIGIN>/api/auth/verify-email?token=…&callbackURL=<APP_ORIGIN>/verify` (the
   callback URL-encoded), valid 24 h; opening it lands on the client's `<APP_ORIGIN>/verify?verified=1` (or
   `/verify?error=CODE`). A link only ever verifies the account it was mailed for.
+- Cookie `signup_browser` (`src/auth/signup-browser.ts`; HttpOnly, SameSite=Lax, Path `/api/auth/verify-email`, 24 h): a random
+  secret, set by every 201 (also when nothing was created, so the answers are alike); the account made keeps its SHA-256, in
+  `verification`. The mail's link opened with it signs the person in (`GET /api/auth/verify-email`), once: both are gone then.
   The e-mail must be verified before sign-in works.
 - While the site requires the terms, the account made records the acceptance with it (Terms, below), in the same
   transaction; an address that already had a verified account gets nothing recorded (nothing was made).
@@ -4987,7 +4999,8 @@ session's sockets close within 30 s. (`tests/session-rolling.test.ts`.)
 - 200 `{"redirect": false, "user": {"id", "name", "email", "emailVerified", "image", "createdAt", "updatedAt"}}`
   with `Set-Cookie`. `user` is Better Auth's account record: its `id` is **not** the principal id (use
   `GET /api/me`), `name` is the display name given at registration. With `callbackURL`: `"redirect": true`,
-  `"url": <callbackURL>` and a `Location` header (still status 200).
+  `"url": <callbackURL>` and a `Location` header (still status 200). A sign-in that took back a request to delete the account
+  (within its 14 days) has `"deletionWithdrawn": true` as well, this once: the web app says so.
 - Errors: 401 `invalid_email_or_password` (wrong password or unknown e-mail: the same answer, in about the
   same time; also the old password, right as it was checked, when a reset commits before its session is made), 403 `email_not_verified` (right password, e-mail not verified: requests a fresh verification mail
   whose link ends at `callbackURL` or `/`. Only a queued mail renews the sign-up, so the hourly mail cap
@@ -5016,11 +5029,14 @@ session's sockets close within 30 s. (`tests/session-rolling.test.ts`.)
 *Session: none.* The link from the verification mail.
 
 - Query: `token` (at most 4096), `callbackURL` (optional redirect target). Nothing else.
+- Opened in the browser that registered (its `signup_browser` cookie: `POST /api/register`), it also signs the person in: the answer
+  sets the session cookie, once. In any other browser it only verifies — somebody else may have registered with this address and know
+  the password.
 - With `callbackURL`: 302 to `callbackURL` once verified (or already verified), adding `?verified=1` for the site's
-  `/verify` page. A bad token redirects to
+  `/verify` page and, where nobody was signed in, the e-mail after the `#` (the page fills it in at the sign-in). A bad token redirects to
   `callbackURL?error=INVALID_TOKEN` (or `TOKEN_EXPIRED`, `USER_NOT_FOUND`, `INVALID_USER`).
 - Without: 200 `{"status": true, "user": null}`, or 401 `invalid_token` / `token_expired` / `user_not_found` /
-  `invalid_user`. Verifying does not sign in.
+  `invalid_user`.
 - If the invitation ran out or was revoked, verification fails with `INVITE_USED_UP` on the redirect or
   400 `invite_used_up` without a callback. Either way the failed sign-up releases its handle.
 - A genuine, unexpired link is handled in a transaction holding its address's lock (see `POST /api/register`);
@@ -5347,9 +5363,15 @@ Nobody else is ever told it — not the one it names, not anyone you share a con
 
 A friendship is mutual and made by a request the other side accepts. Accepting creates the pair's direct
 chat (or reuses it, with a `friendship_restored` notice). Ending the friendship or a block in either
-direction keeps the chat and its history but nobody can send there (`canSend.reason` `not_friends` /
-`blocked`). Social changes push `social` to both people; changes to their direct chat also push
-`conversation` and the notice as `message`.
+direction keeps the chat and its history but nobody can send there (`canSend.reason` `not_friends`, or
+`blocked` for the one who blocked). Social changes push `social` to both people; changes to their direct chat
+also push `conversation` and the notice as `message`.
+
+Being blocked is not announced, as between people in WeChat. Nothing tells the one who was blocked before they
+send: `GET /api/social` lists only their own blocks, their `canSend` stays as if there were no block, and the
+notices of the block and of its lifting reach them as `withheld` (a place in the history, no words, nobody
+named). A message or a friend request they then send is refused with `refused`; a file is taken when it is
+picked, and the message that would carry it is refused.
 
 #### `GET /api/social`
 
@@ -5361,7 +5383,7 @@ direction keeps the chat and its history but nobody can send there (`canSend.rea
   "incoming":  [{ "id": "<request id>", "principal": { "id", "handle", "displayName", "avatarVersion" }, "createdAt": "…", "expiresAt": "…" }],
   "outgoing":  [ /* the same shape; principal is the recipient */ ],             // both newest first, live pending only
   "blocked":   [{ "id", "handle", "displayName", "avatarVersion", "kind": "human" | "agent" }],     // whom you blocked, by handle (an Agent by its full handle; a deleted Agent is not listed)
-  "blockedBy": [{ "id", "handle", "displayName", "avatarVersion" }]                               // who blocked you, by handle
+  "blockedBy": []                                                                                  // always empty (pages opened before 2026-12-24 read it)
 }
 ```
 
@@ -5372,8 +5394,8 @@ Refetch it on a `social` push.
 *Session: required.* Body: `handle` (as for lookup). → 201 `{"id": "<request id>"}`. The request expires after
 24 hours.
 
-- Errors: 404 `not_found` (no such handle), 400 `invalid_request` (yourself), 403 `blocked` (a block in
-  either direction), 409 `already_friends`, 409 `request_pending` (a live request between the two exists, in
+- Errors: 404 `not_found` (no such handle), 400 `invalid_request` (yourself), 403 `blocked` (you blocked them), 403
+  `refused` (they blocked you), 409 `already_friends`, 409 `request_pending` (a live request between the two exists, in
   either direction).
 - Limit: 20 per minute (refused requests count). Pushes: `social` to both.
 
@@ -5389,7 +5411,7 @@ expired). 404 `not_found` unless you sent or received it.
 
 - Errors: 404 `not_found` (unknown, not yours, or you are the sender), 409 `request_not_pending` (already
   decided or recorded as expired), 409 `request_expired` (pending but past 24 h; from now on it is
-  `expired`), 403 `blocked` (a block in either direction).
+  `expired`), 403 `blocked` (you blocked them), 403 `refused` (they blocked you).
 - Pushes: `social` to both; `conversation` for the direct chat (a new one, or a re-opened one with its
   `friendship_restored` notice as `message`).
 
@@ -5615,7 +5637,7 @@ owner also removes their Agent.
   deleted); anything else 400 `bad_mentions` and nothing is stored. What is typed outside them is
   read once now (Mentions); the message is stored, and answered, with `mentions` as decided. `errandReplyOf` (optional uuid;
   an errand to a person, P3 — not offered until errands to a person are built): the card of a person errand you were asked in
-  this conversation (the chip 「回复 {A} 的问题」); a text message only (with `attachmentId`: 400). While that card is open (its
+  this conversation (the chip 「回复{A}的问题」); a text message only (with `attachmentId`: 400). While that card is open (its
   errand is to you, this conversation is its thread, it has not ended, `ERRANDS.lifetimeHours` from its post have not passed, and
   its Agent may still reach you) the message is stored with the card's id (`errandReplyOf` on the wire) and goes to that errand
   only: no contact row and no visitor policy is asked, nothing is counted on the owner's others' budget, no visitor's reply is
@@ -5639,7 +5661,7 @@ owner also removes their Agent.
   and nothing is stored. A message stored before this rule (no fingerprint) is returned as before, whatever the retry carries.
   A refused send stored nothing: its key is free for a corrected request.
 - Errors: 404 `not_found` (not a current member, closed, unknown), 403 `cannot_send` with `reason`
-  `blocked` or `not_friends` (direct chats), 400 `invalid_request` (empty text without attachment, a
+  `blocked`, `refused` or `not_friends` (direct chats), 400 `invalid_request` (empty text without attachment, a
   `replyToSeq` you cannot see, an attachment that is not your unsent upload here), 400 `bad_mentions` (above).
 - In your Agent's conversation, a message (not a repeat) may start the Agent's reply in the same transaction, be
   folded into one not begun yet, or wait for the one in progress and get its own reply after it (see Agents and runs). In a
@@ -6443,7 +6465,7 @@ is sent only `null` or `"closed"`. S's `errand` also carries `ownerId`, `ownerNa
 (the Agent's held supplement `{"text", "holdUntil"}` while its preview runs, else null). A person card carries no `consulting`.
 It is open while `state` is `open`, `close` is null and `expiresAt` is ahead; nothing else — not what the Agent's last post was
 routed — opens or closes it. A card is never settled: every ending goes through the one close (src/errands/person-close.ts
-`closePerson`), which removes an unposted supplement (A's line `supplement_unsent`, 「{X} 还没发出的补充没有发给 {P}。」), ends the
+`closePerson`), which removes an unposted supplement (A's line `supplement_unsent`, 「{X}还没发出的补充没有发给{P}。」), ends the
 card, and owes the Agent's final only when the person said something no written report covers.
 
 Each route below: 404 `not_found` for anyone but who may press it, for an errand not in a state it answers, an unknown one, and while
@@ -6479,7 +6501,7 @@ card shows by its `holdUntil` alone (not the card's `version`); without it, or w
 
 #### `POST /api/errands/:id/summary`
 
-*Session: required.* Body `{"version": number}`, the card version A's card shows. 「让 {X} 总结一下」 (D12; errands milestone 2): A, while
+*Session: required.* Body `{"version": number}`, the card version A's card shows. 「让{X}总结一下」 (D12; errands milestone 2): A, while
 X's final stands refused (it could not be paid when the thread ended) and X has no run in the thread → X's final is queued as A's own run
 (lane `own`, on A's own points), covering the thread to its frozen end; 200 `{"ok": true}`. When A's points cannot pay it now (a site
 model, nothing left of what it may use), the press is answered at once with the app's usual points error — 402 `no_quota` with `reason`
@@ -6505,13 +6527,13 @@ it as a lost turn; a lost step of the Agent's is queued again once, then the car
 a reply, a supplement, 结束, 不回答 and the hold's timer all find the card closed and close it by its deadline — the asking owner's 结束
 then answers 200, the card closed with the deadline's ending, not `cancelled`; a supplement asked then becomes a new card) it closes
 `expired`: with no reply of the person's
-the line `no_reply` (「{P} 还没回复，这次已结束。」), nothing sent to the person and no final; after a reply no line — `close` reads
+the line `no_reply` (「{P}还没回复，这次已结束。」), nothing sent to the person and no final; after a reply no line — `close` reads
 `answered` and the Agent's final, when the person said something not yet reported, is what reaches its owner. The far fuse
 (`ERRANDS.turnsPerSide`) counts the Agent's posts and the steps the person's replies cause. Replies before the step's input is
 fixed are read together. Replies while the Agent writes share one further step, counted once even when the stale draft never
 posts. Reaching the cap closes the card `fuse_turns`. A person
 errand never listens, never gets a second owner's card, line, final or report, and every line its owner reads is neutral about the
-person's side (anything there that could not go on reads `unreachable`, 「联系不上 {P}」). An Agent paused or deleted, or its owner's
+person's side (anything there that could not go on reads `unreachable`, 「联系不上{P}」). An Agent paused or deleted, or its owner's
 unfriending, block or bar, halts its open person cards at once (nothing more is posted) and closes them right after commit; the
 operator's disable of an Agent halts them the same way, and the sweep closes them (within `ERRANDS.sweepMs`).
 
@@ -6519,7 +6541,7 @@ operator's disable of an Agent halts them the same way, and the sweep closes the
 
 *Session: required.* Body `{}`. 不回答 (an errand to a person, P3): the person asked, while the card is `open` and inside its
 lifetime (`ERRANDS.lifetimeHours` from its post) → 200 `{"ok": true}`; it ends `declined` (cause `declined`), the Agent's step under
-way for it stops, the asking owner reads the line `declined_by_person` (「{P} 没有回答。」), the person is told nothing. When the
+way for it stops, the asking owner reads the line `declined_by_person` (「{P}没有回答。」), the person is told nothing. When the
 person had replied on the card, the Agent's final report to its owner is owed as after any ending; otherwise none. Anyone else (the
 asking owner, a stranger), an Agent's errand, any other state, past the lifetime → 409 `errand_closed` (the send route's answer for a
 card not open to its sender), nothing changed. 404 while either switch is off, as every route here.
@@ -7009,7 +7031,7 @@ else of the Agent ever does. The member list (`GET /api/conversations/:id/member
   "peerId": "…",                                   // direct chats only: the other person of the pair
   "agentId": "…",                                  // Agent conversations only: the Agent (no peerId)
   "agent": { "paused": false, "deleted": false },  // Agent conversations only
-  "canSend": { "ok": true } | { "ok": false, "reason": "blocked" | "not_friends" | "account_closed" | "closed" | "agent_deleted" | "no_access" | "agent_unavailable" },   // a social conversation says blocked only to the one whose block it is; everyone else reads no_access (a send's 403 the same)
+  "canSend": { "ok": true } | { "ok": false, "reason": "blocked" | "not_friends" | "account_closed" | "closed" | "agent_deleted" | "no_access" | "agent_unavailable" },   // a social conversation says blocked only to the one whose block it is; everyone else reads no_access (a send's 403 the same); a direct chat says blocked only to the one whose block it is, and nothing to the other (their send is refused: `refused`)
   "social": { "participants": ["<lower id>", "<higher id>"], "agents": [{ "id": "…", "ownerId": "…" }] },   // social conversations (type "agent_social") only; nothing owner-only; myRole there: speaker for a participant, observer for a supervising owner
   "members": [{ "id": "…", "role": "speaker", "isCreator": true }],   // current members, join order; isCreator only in groups
   "lastSeq": 42,       // the conversation's newest seq (counts messages from before you joined too)
@@ -7264,17 +7286,18 @@ client can render its own:
 | `group_renamed` | `actorId`, `title` (the new one) | a rename that changes the title |
 | `friendship_ended` | `actorId` (who ended it), `principalId` (the other) | `DELETE /api/friends/:principalId`, in the pair's direct chat |
 | `friendship_restored` | `actorId` (who accepted), `principalId` (who asked) | accepting a request when the pair already has a direct chat |
-| `blocked` | `actorId` (who blocked), `principalId` (who is blocked) | a new block, in the pair's direct chat if any |
-| `unblocked` | `actorId`, `principalId` | lifting a block, in the pair's direct chat if any |
+| `blocked` | `actorId` (who blocked), `principalId` (who is blocked) | a new block, in the pair's direct chat if any; sent to `actorId` alone |
+| `unblocked` | `actorId`, `principalId` | lifting a block, in the pair's direct chat if any; sent to `actorId` alone |
+| `withheld` | none, and `text` is empty | never stored: what the other of the two is sent in the place of a `blocked` or `unblocked` notice, so that no `seq` is missing. Clients show nothing for it |
 | `topic_reset` | `actorId` (the owner) | `POST /api/conversations/:id/topic`, in an Agent's conversation: what comes before it is no longer shown to the Agent's model |
 | `memory_changed` | `actorId` = the Agent, `changeId`, `lines` (`记住了：…`, `改成了：…`, `忘掉了：…`, `锁进了保险箱：…`; while the change is pending the future tense, `要记住：…`, `要改成：…`, `要忘掉：…`, `要锁进保险箱：…`, a dream's `要合并成：…`, `要拆成：…`, written again in the past once it is applied; under an applied merge's `合并了 {k} 条：…` one `原来：…` line per note it merged, as it was; `听说：「{speaker}」在「{group}」里说：…` for hearsay; for a request to unlock, the note's text), `vaultLines` (booleans, one per line: the note is in the vault afterwards), `sourceLines` (only on a notice with an applied merge: booleans, one per line, true for each `原来：…` line — a note the merge above it joined, part of that merge's line; a client tells them by this, never by a line's text, which a note may begin with too), `pending`, `unlock`, `full`, `status` (`applied`, `undone`, `pending`, `discarded`, or `expired`: the record of the change was swept 30 days after it was over, the notice stays with the lines it was stored with and nothing to decide) | a review (小憩) or a dream (入梦) changed, or proposed to change, the Agent's notes, in the owner's own conversation with it, sent to the owner only; text “记忆已更新”; also `phase` (`"rest"`, or `"dream"` for a dream: `合并了 {k} 条：…`, `改成了：…`, `拆成了：…`, `锁进了保险箱：…`) and `count` (the number of lines); a hearsay notice `heard` (per line `{conversationId, speakerId, saidAt}`) |
 | `agents_halted` | `actorId` (who halted) | `POST /api/conversations/:id/agents/halt`, in a group that was not halted already: “{名字} 让 Agent 停止了接话” |
 | `agent_chain_paused` | `actorId` (the Agent whose message it was), `limit` (`AGENT_CHAIN_LIMIT`) | in a group, the first Agent's message that would call another Agent after the last `limit` messages that are not notices were all Agents'; once until a person writes: “Agent 已连续对话 {limit} 条，已暂停互相接话，有人发言后继续。” |
-| `agent_budget_reached` | `actorId` = `agentId` (the Agent whose `chainBudget` is reached) | in a group, the first Agent's message that would call it once its chain budget is reached — or the end of its reply that reached it, when only Agents' messages waited behind that reply (pushed after that reply's `run`); once per Agent until a person writes: “{Agent 名} 已达到本次接话的点数上限，有人发言后继续。” |
+| `agent_budget_reached` | `actorId` = `agentId` (the Agent whose `chainBudget` is reached) | in a group, the first Agent's message that would call it once its chain budget is reached — or the end of its reply that reached it, when only Agents' messages waited behind that reply (pushed after that reply's `run`); once per Agent until a person writes: “{Agent 名} 和别的 Agent 聊天花到了上限，有人说话后继续。” |
 | `others_limit_reached` | `actorId` = `agentId` (the Agent a call on was refused for it), `points` (the owner's number then), `resetsAt` (ISO instant: when replies for others work again, the end of that accounting day; absent on a notice stored before task TZ) | in the Agent's own conversation, for its owner: the first call on any of the owner's Agents by someone other than the owner that the owner's number for others' use refuses — at the trigger, as a call that waited is taken, or a reply such a call queued as it was admitted; once per site day per owner, whichever Agent it was (Agents and runs, The owner's number for others' use); the conversation the call was made in is told nothing: “别人用你的 Agent 已经花到每天上限 {points} 点，先不回复别人，下次重新算时恢复；已经在回复的会照常回完。” (no time and no 今天, which is not the accounting day for most of the world: the web says “…，先不回复别人，{resetsAt as M月D日 HH:MM in the viewer's clock} 恢复；…”) (a notice of the event it replaced, `agent_daily_budget_reached`, stored in a group before, is still read back as stored; the web draws none) |
 | `social_opened` | `actorId` (the Agent reached), `agentIds`, `ownerIds` (the owners who watch and may write) | the first message of an `agent_social` conversation (Agent social): “这是{主人}的 Agent。{主人}能看到你们的对话，也可能插话。” (two owners: their names joined by 、) |
 | `learned_week` | `actorId` (the Agent), `digestId`; to its owner also `card`: `{text, items, vault, muted}` | 越用越懂你 T0.4, in the Agent's own conversation, for its owner only: the Agent's few words about something it learned lately, appended after a reply to its owner, once a week at most (never on its own, never pushed; `memory/digest.ts`). Only the id is stored (the stored `text` is a title, “最近记下的”; “这周记下的” in one from before 2026-12-23); `card` is read when the notice is: `text` the Agent's words, or `null` once any note it listed was forgotten, put in the vault or is no longer the version the words were made from (changed, or a change of it undone); `items` the listed notes still there as they read now (`{kind, id, text}`), `vault` how many more are in the vault, `muted` whether the Agent was told 以后不用说. A notice with no note left, or whose Agent's memory was switched off since, is sent to nobody. No model is ever shown a notice; the Agent's next reply to its owner is told these words among what it did lately (agents/activity.ts), while they still hold |
-| `persona_fact` | `actorId` = `agentId`, `sentence`, `personaVersion`, `expiresAt` | ring 1a, in the Agent's own conversation, for its owner only: a sentence of the persona that looks like a fact about someone (Agent social): “人格里有句话可能被说给别人” |
+| `persona_fact` | `actorId` = `agentId`, `sentence`, `personaVersion`, `expiresAt` | ring 1a, in the Agent's own conversation, for its owner only: a sentence of the persona that looks like a fact about someone (Agent social): “人设里有句话可能被说给别人” |
 | `agent_quieted` | `actorId` = `agentId` (the Agent asked to keep quiet) | in a group, a person's message the judgement model is sure asks the Agent to be quiet, or says it is a nuisance: it hardly replies there unasked for a while (a mention still calls it); at most once an hour for each conversation and Agent; nothing says who asked: “「{Agent 名}」暂时不主动发言，需要时可以 @ 一下” |
 
 Clients must ignore fields and events they do not know: later batches add more.
@@ -7597,14 +7620,14 @@ change takes effect at the next). The phone's own "hide previews" setting still 
   group, the group's name; body the message as the conversation list's line shows it (`src/push/preview.ts`, a port of the
   web's `lastPreview` / `drawnText` / `previewOfMarkdown` held to them by `tests/push-preview.test.ts`: a mention as `@name`,
   an Agent's Markdown marks and the pipeline's marks taken out, 「[图片]」「[文件]」, an album's 「[n 张图片]」「[n 个文件]」
-  「[n 个附件]」 and its caption, 「[设定提议]」), on one line without control characters; in a group 「{sender}：{text}」. A
+  「[n 个附件]」 and its caption, 「[新设定]」), on one line without control characters; in a group 「{sender}：{text}」. A
   mention reads as the reader's app draws it: `@` and the name of a current member of the conversation (the reader's 备注名 for
   them when they gave one), else as written; in an
   Agent's social conversation (an errand's thread) and in a report, always as written. A question card — what the reader's
   wire draws as one (an Agent's text in a social conversation carrying `errand: {id}`, never a report) —: title X's name,
-  body 「{owner} 想问：{question}」, the names as the posted card says them (the errand's names as asked).
+  body 「{owner}想问：{question}」, the names as the posted card says them (the errand's names as asked).
 - `sender` — 只显示是谁发的: the same titles, body 「发来一条消息」 (in a group 「{sender}：发来一条消息」; the question card
-  「替 {owner} 来问你一件事」).
+  「替{owner}来问你一件事」).
 - `none` — 只提示有新消息: `{"title": "Haiyo", "body": "你有新消息"}`, the payload of before byte for byte but the badge.
 A sender whose name could be read as the product's, or as nothing, is named 「{name}（@{handle}）」, and a group whose title could
 be is titled 「{title}（群）」 — unless what is shown ends in 群 already (`push/alert.ts` `looksLikeProduct`, security review S3-3,

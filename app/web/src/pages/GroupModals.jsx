@@ -6,7 +6,7 @@ import { groupErrorText, socialErrorText } from "../data/errorTexts.js";
 import { groupTitle } from "../auth/validation.js";
 import { ME } from "../data/identities.js";
 import { convTitle, isAgent, myAgents, nameOf, ownerOf, shownNameOf } from "../state/selectors.js";
-import { blockBetween, directConvWith, eligibleFriends, matchesPerson, myOwnAgentRows } from "../state/social.js";
+import { directConvWith, eligibleFriends, groupFull, iBlocked, matchesPerson, myOwnAgentRows } from "../state/social.js";
 import { Avatar, Btn, Field, IdentityLine, Modal, Notice, Tag, focusInvalid } from "../ui/primitives.jsx";
 import { useMounted } from "../ui/lifecycle.js";
 import { openAgentChat } from "./AgentForm.jsx";
@@ -43,7 +43,7 @@ export function NewGroupModal({ initialAgent, onClose }) {
     if (!a.deleted) options.set(a.id, { ...a, agent: true });
   }
   for (const { friend } of held?.friends ?? []) {
-    if (options.has(friend.id) || blockBetween(state, friend.id) || blockBetween(state, friend.ownerId)) continue;
+    if (options.has(friend.id) || iBlocked(state, friend.id) || iBlocked(state, friend.ownerId)) continue;
     options.set(friend.id, { ...friend, agent: true, name: shownNameOf(state, friend), handle: `@${friend.handle}` });
   }
   const shown = [...options.values()].filter((p) => matchesPerson(p, query));
@@ -163,8 +163,10 @@ export function AddMemberModal({ conv, onClose }) {
   const agents = friendsOnly ? [] : myAgents(state).filter((a) => !a.deleted && !conv.members.includes(a.id));
   const shownAgents = agents.filter((a) => matchesPerson(a, query));
 
+  /** Why a person was not added. The service refuses without a reason; that the group is full is the one the page sees for itself. */
+  const personRefused = (e) => groupErrorText("add", e?.code === "forbidden" && groupFull(conv.members.length) ? { ...e, code: "group_full" } : e);
   const add = async (id) => {
-    const res = await run(id, () => actions.addMember(conv.id, id), (e) => groupErrorText(isAgent(state, id) ? "addAgent" : "add", e));
+    const res = await run(id, () => actions.addMember(conv.id, id), (e) => (isAgent(state, id) ? groupErrorText("addAgent", e) : personRefused(e)));
     if (res.ok) {
       setAdded((list) => [...list, id]);
       dispatch({ type: "toast", text: `已添加${nameOf(state, id)}` });
@@ -180,7 +182,7 @@ export function AddMemberModal({ conv, onClose }) {
   return (
     <Modal title="添加成员" onClose={onClose} footer={<Btn onClick={onClose}>完成</Btn>}>
       <SearchField value={query} onChange={setQuery} label={friendsOnly ? "搜索好友" : "搜索好友或我的 Agent"} />
-      {offered.length === 0 && agents.length === 0 && <p className="muted">{friendsOnly ? "没有可以添加的好友：你的好友都已在群里，或与你有拉黑关系。" : "没有可以添加的好友或 Agent：你的好友都已在群里，或与你有拉黑关系，你的 Agent 也都已在群里。"}</p>}
+      {offered.length === 0 && agents.length === 0 && <p className="muted">{friendsOnly ? "没有可以添加的好友：你的好友都已在群里，或被你拉黑了。" : "没有可以添加的好友或 Agent：你的好友都已在群里，或被你拉黑了，你的 Agent 也都已在群里。"}</p>}
       {offered.length + agents.length > 0 && shown.length + shownAgents.length === 0 && <p className="muted">{friendsOnly ? "没有找到匹配的好友。" : "没有找到匹配的好友或 Agent。"}</p>}
       <ul className="member-rows people-rows" aria-label="可添加的好友">
         {shown.map((id) => (
@@ -286,9 +288,8 @@ export function successorOf(state, conv) {
   return state.people[id] ? id : undefined;
 }
 
-/** Someone leaving alone has no second step. Tell the creator what will happen beside the
- * button in that case, and beside the choice that ends the stay when there are Agents here. */
-export function LeaveNotice({ conv, together = false }) {
+/** What becomes of the group when its creator leaves it: said where leaving is asked. */
+function LeaveNotice({ conv, together = false }) {
   const { state } = useStore();
   if (conv.admin !== ME) return null;
   const successor = successorOf(state, conv);
@@ -303,15 +304,24 @@ export function LeaveNotice({ conv, together = false }) {
   );
 }
 
-export function LeaveModal({ conv, onLeave, onClose, busy }) {
+/**
+ * 退出群聊 is asked once: the group's history is gone for me for good. `withAgents`: an Agent of mine is in the group, so the one
+ * question is also whether it stays.
+ */
+export function LeaveModal({ conv, withAgents, onLeave, onClose, busy }) {
   const { state } = useStore();
+  const title = `退出群聊「${convTitle(state, conv)}」`;
+  const cancel = <Btn data-autofocus disabled={busy} onClick={onClose}>取消</Btn>;
+  if (!withAgents) {
+    return (
+      <Modal title={title} onClose={onClose} locked={busy} footer={<>{cancel}<Btn variant="danger" disabled={busy} onClick={() => onLeave(false)}>确认退出</Btn></>}>
+        <p>退出后你不会再收到这个群的消息，也看不到群里的历史消息。</p>
+        <LeaveNotice conv={conv} />
+      </Modal>
+    );
+  }
   return (
-    <Modal
-      title={`退出群聊「${convTitle(state, conv)}」`}
-      onClose={onClose}
-      locked={busy}
-      footer={<Btn data-autofocus disabled={busy} onClick={onClose}>取消</Btn>}
-    >
+    <Modal title={title} onClose={onClose} locked={busy} footer={cancel}>
       <p>一起退出后，你将看不到群里的消息。Agent 留下，你还能旁观和发言，也可以尝试重新加入。</p>
       <LeaveNotice conv={conv} together />
       <div className="stack-actions">

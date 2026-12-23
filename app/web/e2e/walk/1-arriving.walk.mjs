@@ -14,7 +14,7 @@ async function arrive(people, label) {
 }
 
 async function fillRegister(page, { invite, email, password, displayName, handle }) {
-  await page.getByLabel("邀请码").fill(invite);
+  if (invite) await page.getByLabel("邀请码").fill(invite);
   await page.getByLabel("邮箱", { exact: true }).fill(email);
   await page.getByLabel("密码", { exact: true }).fill(password);
   await page.getByLabel("昵称").fill(displayName);
@@ -48,7 +48,15 @@ test("arriving: sign-in, register, the mail, the first screen", async ({ people 
   await page.getByRole("button", { name: "注册", exact: true }).click();
   await expect(page.locator(".field-error")).toHaveCount(1);
   await look(page, "105-register-name-taken");
-  await fillRegister(page, { ...me, invite });
+  // The invitation as it is sent, a link: nothing of the code to be seen or typed.
+  await page.goto("about:blank");
+  await page.goto(`/register#${invite}`);
+  await expect(page.getByLabel("邮箱", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("邀请码")).toHaveCount(0);
+  await look(page, "105b-register-from-a-link");
+  await fillRegister(page, me);
+  await page.getByRole("button", { name: "显示密码" }).click();
+  for (const box of await page.getByRole("checkbox").all()) await box.check();
   await look(page, "106-register-filled");
   await page.getByRole("button", { name: "注册", exact: true }).click();
   await expect(page.getByRole("heading", { name: "请查收邮箱" })).toBeVisible();
@@ -69,11 +77,13 @@ test("arriving: sign-in, register, the mail, the first screen", async ({ people 
   await page.goto("/verify?error=TOKEN_EXPIRED");
   await look(page, "110-verify-expired");
   const link = await mailLink(me.email, "verify_email");
+  // Opened on another device first: verified, and the sign-in with the address in its box. Then where the person registered: in at once.
+  const elsewhere = await arrive(people, "stranger elsewhere");
+  await elsewhere.page.goto(link);
+  await expect(elsewhere.page.getByText("邮箱已验证，现在可以登录了。")).toBeVisible();
+  await expect(elsewhere.page.getByLabel("邮箱", { exact: true })).toHaveValue(me.email);
+  await look(elsewhere.page, "111-verified");
   await page.goto(link);
-  await expect(page.getByRole("heading", { name: "邮箱已验证" })).toBeVisible();
-  await look(page, "111-verified");
-  await page.getByRole("link", { name: "去登录" }).click();
-  await signInUi(page, me);
   await expect(rail(page)).toBeVisible();
   await look(page, "112-first-screen", { settle: 800 });
   for (const [n, section] of [["113", "通讯录"], ["114", "Agent"], ["115", "设置"]]) {

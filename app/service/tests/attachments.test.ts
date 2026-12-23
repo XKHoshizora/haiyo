@@ -885,12 +885,23 @@ describe("upload refusals", () => {
     expect(blobFiles()).toEqual([]);
   });
 
+  it("a file picked for somebody who blocked me goes up as any other: the message that carries it is what is refused", async () => {
+    const [a, b] = await people("alice", "bob");
+    const { conversationId } = await befriend(app, a, b);
+    await api(app, b, "PUT", `/api/blocks/${a.id}`);
+    const up = await upload(a, conversationId, opaque(1000));
+    expect(up.status).toBe(201);
+    const sent = await sendFile(a, conversationId, up.json.id);
+    expect(sent).toMatchObject({ status: 403, json: { error: "cannot_send", reason: "refused" } });
+    expect(await count("select count(*) n from messages where kind <> 'system'")).toBe(0);
+  });
+
   it("refuses non-members, unknown conversations, chats that cannot send and signed-out callers before reading the body", async () => {
     const [a, b, c, o] = await people("alice", "bob", "carol", "oscar");
     const { conversationId: ab } = await befriend(app, a, b);
     const { conversationId: ac } = await befriend(app, a, c);
     await api(app, a, "DELETE", `/api/friends/${b.id}`);
-    await api(app, c, "PUT", `/api/blocks/${a.id}`);
+    await api(app, a, "PUT", `/api/blocks/${c.id}`);
     const data = opaque(1000);
 
     const sendRefusal = async (who: Actor, conv: string) => (await say(who, conv, "x")).json;

@@ -14,6 +14,7 @@ import { setBadge } from "./shell/push.js";
 import { useKbdMode } from "./ui/kbdFlags.js";
 import { usePlainShell } from "./ui/plainShell.js";
 import { ToastRegion } from "./ui/Toast.jsx";
+import { useSession } from "./auth/AuthRoot.jsx";
 import { pageTitle } from "./state/pageTitle.js";
 import { addressOf, keyOf } from "./state/location.js";
 import { alive, lastPageOf, sectionRoot, useAppHistory, useUp } from "./state/appHistory.js";
@@ -278,6 +279,12 @@ export default function Shell() {
   useOpenWhenPresent(state, dispatch);
   useDropStrayWindows(state, actions);
   useShellOpen(); // (A tapped notification of the iOS app: nothing in a browser.)
+  // What the sign-in that opened this app has to say (a deletion taken back): once, at the top.
+  const session = useSession();
+  useEffect(() => {
+    const text = session?.takeNews?.();
+    if (text) dispatch({ type: "toast", text });
+  }, []);
   const { nav } = state;
   const conv = state.convs[nav.convId];
   const phone = usePhone();

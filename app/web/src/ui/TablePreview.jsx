@@ -1,4 +1,5 @@
 import React from "react";
+import { WideTable } from "./WideTable.jsx";
 
 /** A cell that reads as a number (`12,000`, `-3.5`, `15%`): a column of them is set to the right, as a spreadsheet sets it. */
 const NUMBER = /^[+-]?[\d,]+(\.\d+)?%?$/;
@@ -16,7 +17,7 @@ export function TablePreview({ preview, name, tap = null }) {
   });
   return (
     <figure className="table-preview" data-opens={tap ? "" : undefined} {...tap}>
-      <div className="table-preview-scroll" tabIndex={0} role="region" aria-label={`${name} 的前几行`}>
+      <WideTable className="table-preview-scroll" tabIndex={0} role="region" aria-label={`${name} 的前几行`}>
         <table>
           <thead>
             <tr>
@@ -39,7 +40,7 @@ export function TablePreview({ preview, name, tap = null }) {
             ))}
           </tbody>
         </table>
-      </div>
+      </WideTable>
       {preview.rowCount !== undefined && preview.columnCount !== undefined && (
         <figcaption>
           共 {preview.rowCount} 行 · {preview.columnCount} 列

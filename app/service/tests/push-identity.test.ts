@@ -276,7 +276,7 @@ describe("a question card (an errand to a person)", () => {
       fake.apns!.reset();
       await posted(s, x.id, { text: "下周六你有空一起吃饭吗？", errand: { id } }, { clientTxn: `errand:${id}:opening`, replyOf: id });
       const got = parsed(token)[0]!;
-      expect(got.aps.alert).toEqual({ title: "阿助", body: d === "full" ? "Chen Jie 想问：下周六你有空一起吃饭吗？" : "替 Chen Jie 来问你一件事" });
+      expect(got.aps.alert).toEqual({ title: "阿助", body: d === "full" ? "Chen Jie想问：下周六你有空一起吃饭吗？" : "替Chen Jie来问你一件事" });
       expect(got.from).toEqual({ id: x.id, name: "阿助", avatar: expect.stringMatching(LINK("p", x.id)) });
       expect(got).not.toHaveProperty("group");
       expect(got).not.toHaveProperty("mention");

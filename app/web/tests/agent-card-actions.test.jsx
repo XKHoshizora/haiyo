@@ -86,7 +86,7 @@ function routes(over = {}) {
 async function open({ on = true, convs = [visiting()], social = {}, api = routes() } = {}) {
   const app = await openApp({
     sync: () => ({ ...syncOf([agentConv(A1, AG1), ...convs], [wire(SV, 1, AGB, "你好")], PEOPLE), ...(on ? { social: { enabled: true } } : {}) }),
-    social: { friends: [], incoming: [], outgoing: [], blocked: [], blockedBy: [], ...social },
+    social: { friends: [], incoming: [], outgoing: [], blocked: [], ...social },
     api,
     handlers: { agents: () => ({ agents: [agentOf(AG1, { model: { source: "site", id: "free-1" } })] }), models: () => MODELS },
   });
@@ -148,8 +148,7 @@ describe("the Agent's card in a social chat", () => {
     await openVisitorDetails();
     await click(within(document.querySelector(".side")).getByRole("button", { name: "拉黑" }));
     expect(inDialog().getByRole("heading", { name: "拉黑小帮手" })).toBeTruthy();
-    expect(inDialog().getByText("你和小帮手的对话会结束，小帮手不再回你的话。聊天记录还在。")).toBeTruthy();
-    expect(inDialog().getByText("拉黑期间，你找不到小帮手，也不能添加。")).toBeTruthy();
+    expect(inDialog().getByText("拉黑后，你和小帮手的对话会结束，你也找不到小帮手。聊天记录还在，你随时可以解除。")).toBeTruthy();
     await click(inDialog().getByRole("button", { name: "确认拉黑" }));
     expect(api.blockPrincipal).toHaveBeenCalledWith(AGB);
     expect(dialog()).toBeNull();
@@ -167,7 +166,9 @@ describe("the Agent's card in a social chat", () => {
     const side = within(document.querySelector(".side"));
     expect(side.queryByRole("button", { name: "拉黑" })).toBeNull();
     await click(side.getByRole("button", { name: "解除拉黑" }));
-    expect(inDialog().getByRole("heading", { name: "解除对小帮手的拉黑" })).toBeTruthy();
+    expect(inDialog().getByRole("heading", { name: "解除拉黑小帮手" })).toBeTruthy();
+    // What my own block did, no more: with its owner's block standing too, 小帮手 is still not to be found.
+    expect(dialog().querySelector("p").textContent).toBe("解除后，你这边不再挡着小帮手。");
   });
 
   it("switch off: none of the three is offered", async () => {

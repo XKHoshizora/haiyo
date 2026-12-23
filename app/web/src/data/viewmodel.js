@@ -14,7 +14,8 @@ import { remarkOf, shownName } from "./remarks.js";
 import { LINE_CODES } from "./errandCopy.js";
 import { ERRAND_UNREAD, albumOffers, applyRemoved, composerEmpty, isTwin, messageOffers, ownsAgent } from "./model.js";
 import { attachmentsPerMessage } from "./sync.js";
-import { ONE_FILE_ONLY_TEXT, albumRefusalText, chipFailureText, failedChipsText, failureText, textFailureText, uploadingText } from "./uploadErrors.js";
+import { blockedLine } from "./blockCopy.js";
+import { ONE_FILE_ONLY_TEXT, albumRefusalText, chipFailureText, failedChipsText, failureText, isTurnedAway, textFailureText, uploadingText } from "./uploadErrors.js";
 
 const dateAt = (ms) => Number.isFinite(ms) ? new Date(ms) : null;
 
@@ -122,7 +123,7 @@ export function rowMessage(messages) {
 }
 
 /** What a reply that is only a persona proposal reads as wherever its text would be shown (it has none). */
-export const PROPOSAL_ONLY = "[设定提议]";
+export const PROPOSAL_ONLY = "[新设定]";
 /** What a one-line preview says of a picture, and before the words of an Agent's reply that carries one (the service's push says the same). */
 export const PICTURE_LABEL = "[图片]";
 /** `words` as a line names a reply that carries a picture: 「[图片] {words}」, the picture alone 「[图片]」. */
@@ -411,14 +412,13 @@ export function noticeText(system, fallback, nameOf, where = {}) {
     case "friendship_restored":
       text = `${n(system.actorId)}和${n(system.principalId)}重新成为好友，可以继续发送消息`;
       break;
+    // A block and its lifting are read by the one who did it: nobody is told that they were blocked (the service sends them no such notice).
     case "blocked":
-      // "只能由对方解除" is said to the one who was blocked; the one who blocked can lift it themselves.
-      text =
-        system.actorId === ME
-          ? `${n(system.actorId)}拉黑了${n(system.principalId)}。${CANNOT_SEND_ANY_MORE}`
-          : `${n(system.actorId)}拉黑了${n(system.principalId)}，只能由对方解除。${CANNOT_SEND_ANY_MORE}`;
+      if (system.actorId !== ME) return null;
+      text = `${n(system.actorId)}拉黑了${n(system.principalId)}。${CANNOT_SEND_ANY_MORE}`;
       break;
     case "unblocked":
+      if (system.actorId !== ME) return null;
       text = `${n(system.actorId)}解除了对${n(system.principalId)}的拉黑`;
       break;
     case "memory_changed":
@@ -439,7 +439,7 @@ export function noticeText(system, fallback, nameOf, where = {}) {
       text = `${n(system.actorId)}让 Agent 停止了接话`;
       break;
     case "agent_budget_reached":
-      text = `${n(system.agentId)}已达到本次接话的点数上限，有人发言后继续。`;
+      text = `${n(system.agentId)}和别的 Agent 聊天花到了上限，有人说话后继续。`;
       break;
     case "others_limit_reached": {
       // The owner's notice, in their Agent's own conversation: others' use of their Agents reached their one number (`points`), and when
@@ -447,7 +447,7 @@ export function noticeText(system, fallback, nameOf, where = {}) {
       // notice stays in the history: never 今天, which is the viewer's day, not the accounting day's). An event without it says no time.
       if (typeof system.points !== "string" || !/^\d{1,12}(\.\d{1,6})?$/.test(system.points)) return fallback;
       const when = dateTimeText(system.resetsAt, where.timeZone);
-      text = `访客已用完每天的额度 ${formatPoints(system.points)} 点，先不回复别人，${when === null ? "下次重新算时" : `${when} `}恢复；已经在回复的会照常回完。`;
+      text = `别人已用完你定的每天 ${formatPoints(system.points)} 点，先不回复别人，${when === null ? "下次重新算时" : `${when} `}恢复；已经在回复的会照常回完。`;
       break;
     }
     case "learned_week":
@@ -461,7 +461,7 @@ export function noticeText(system, fallback, nameOf, where = {}) {
       // The persona aid's card (pages/SocialCards.jsx draws it): for its Agent's owner alone (`card`), in that Agent's own conversation, while the
       // site's Agent social switch is on. It is activity there and previews as the service's own sentence; anywhere else it shows nothing.
       if (!where.agentId || !where.social || !system.card) return null;
-      text = "人格里有句话可能被说给别人";
+      text = "人设里有句话可能被说给别人";
       break;
     case "errand":
     case "errand_vault":
@@ -1298,6 +1298,8 @@ function pendingBaseView(p, { held, alias, now }) {
     status: p.status === "checking" ? "sending" : p.status,
     // Failed, and whether it is stored could not be asked yet: never called unsent (the key only then).
     ...(p.status === "failed" && p.lost === "unknown" ? { unsure: true } : {}),
+    // Turned away by someone who blocked me: said by this line alone, in its own words (the key only then).
+    ...(p.status === "failed" && isTurnedAway(p.error) ? { turnedAway: true } : {}),
     clientTxn: p.clientTxn,
     error: p.error,
     /** While the file is queued or uploading: {phase: "queued" | "uploading", progress: 0..1}; else null. */
@@ -1335,13 +1337,10 @@ function holdOf(conv, social, people) {
   }
   // The other person deleted their account (accounts/deletion.ts): nobody can write to them; the history stays.
   if (reason === "account_closed") return { kind: "accountClosed", reason, text: "对方已注销账号，不能再发送新消息。已有历史仍可查看。", pending: [], canRestore: false };
+  // (My own block: one by the other person is told by the message they turn away alone.)
   if (reason === "blocked") {
     const name = people[conv.peerId]?.name ?? "对方";
-    const lines = [];
-    if (social?.blocked.some((p) => p.id === conv.peerId)) lines.push(`你已拉黑 ${name}`);
-    if (social?.blockedBy.some((p) => p.id === conv.peerId)) lines.push(`${name}拉黑了你，只能由对方解除`);
-    if (lines.length === 0) lines.push("存在拉黑，只能由拉黑的一方解除");
-    return { kind: "block", reason, text: `${lines.join("；")}。双方不能再发送新消息，已有历史不受影响。`, pending: lines, canRestore: false };
+    return { kind: "block", reason, text: blockedLine(name), pending: [`你已拉黑${name}`], canRestore: false };
   }
   return {
     kind: "relation",
@@ -1685,7 +1684,7 @@ function agentView(a, version, loaded) {
     privateReply: PRIVATE_REPLY[a.replyMode] ?? PRIVATE_REPLY.always,
     replyMode: a.replyMode ?? "always",
     groupMentions: a.groupMentions === "owner" ? "owner" : "members",
-    /** 一次接话最多花费: decimal points as the service says them (its default when it says nothing). */
+    /** 和别的 Agent 聊天最多花: decimal points as the service says them (its default when it says nothing). */
     chainBudget: typeof a.chainBudget === "string" ? a.chainBudget : "50",
     /** 主动参与群聊 with how readily it joins in: only the owner's view has these. */
     ...(typeof a.proactive === "boolean" ? { proactive: a.proactive } : {}),
@@ -1792,7 +1791,7 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
   // (A blocked entry may be an Agent — `kind: "agent"`, said by the service — and is then an Agent, listed below under `agents`, never a person.)
   const blockedAgents = [];
   if (social) {
-    const named = [...social.friends, ...social.blocked, ...social.blockedBy, ...social.incoming.map((r) => r.principal), ...social.outgoing.map((r) => r.principal)];
+    const named = [...social.friends, ...social.blocked, ...social.incoming.map((r) => r.principal), ...social.outgoing.map((r) => r.principal)];
     for (const p of named) {
       if (p.id === meId || people[p.id]) continue;
       if (p.kind === "agent") blockedAgents.push(p);
@@ -1976,7 +1975,6 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
     for (const r of social.outgoing) relations[`${ME}|${r.principal.id}`] = request(r, "pending");
     for (const r of social.incoming) relations[`${r.principal.id}|${ME}`] = request(r, "incoming");
     for (const p of social.blocked) blocks.push({ by: ME, target: p.id });
-    for (const p of social.blockedBy) blocks.push({ by: p.id, target: ME });
   }
 
   return {

@@ -191,7 +191,7 @@ describe("1. the asking owner's own endings of access keep declined", () => {
       await deliverAll(s.errand.id);
       const got = await ownerReads(s);
       expect(got.notice).toMatchObject({ code: "declined", card: { code: "declined" } });
-      expect(got.text).toMatch(/^发不出去：现在不能和 .+ 往来。$/);
+      expect(got.text).toMatch(/^发不出去：现在不能和\S.*\S往来。$/);
       expect(got.card).toEqual({ state: "ended", reason: "declined" });
       expect(got.published).toEqual([{ code: "declined", text: got.text }]);
     });

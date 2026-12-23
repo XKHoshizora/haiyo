@@ -130,14 +130,14 @@ describe("renderNotice of the errands' four events", () => {
     ["withdrawn", "已撤回，没有发出。"],
     ["ended_self", "已结束。"],
     ["ended_other", "对方结束了这次对话。"],
-    ["private", "没有发出：内容里有保险箱里的事。想让 小米 知道的话，再跟 小林 说一次，写明哪些可以说。"],
+    ["private", "没有发出：内容里有保险箱里的事。想让小米知道的话，再跟小林说一次，写明哪些可以说。"],
     ["expired", "等了 3 天没有新的回复，这次已结束。"],
-    ["declined", "发不出去：现在不能和 小米 往来。"],
-    ["needs_approval", "没有发出：已向 Bob 申请，同意后再让 小林 说一次。"],
-    ["unavailable_other", "小米 现在回复不了，这次已结束。"],
-    ["unavailable_self", "小林 现在没法继续，这次已结束。"],
-    ["said", "小林 补充了一句"],
-    ["asks_you", "小米 说要先问问你。"],
+    ["declined", "发不出去：现在不能和小米往来。"],
+    ["needs_approval", "没有发出：已向Bob申请，同意后再让小林说一次。"],
+    ["unavailable_other", "小米现在回复不了，这次已结束。"],
+    ["unavailable_self", "小林现在没法继续，这次已结束。"],
+    ["said", "小林补充了一句"],
+    ["asks_you", "小米说要先问问你。"],
   ];
 
   test("each row of the plan's table with real names; an unknown code; a deleted target is 某人", async () => {
@@ -147,8 +147,8 @@ describe("renderNotice of the errands' four events", () => {
     await db.query("update principals set display_name = case when id = $1 then '小林' else '小米' end where id = any(array[$1, $2]::uuid[])", [seeded.x, seeded.y]);
     const id = seeded.errand.id;
     const render = (e: SystemEvent) => renderNotice(db, seeded.own, e);
-    expect(await render({ event: "errand", actorId: seeded.x, errandId: id })).toBe("托办：小林 去找 小米");
-    expect(await render({ event: "errand_received", actorId: seeded.y, errandId: id })).toBe("Alice 的 小林 替 Alice 来找 小米 谈一件事");
+    expect(await render({ event: "errand", actorId: seeded.x, errandId: id })).toBe("托办：小林去找小米");
+    expect(await render({ event: "errand_received", actorId: seeded.y, errandId: id })).toBe("Alice的小林替Alice来找小米谈一件事");
     expect(await render({ event: "errand_vault", actorId: seeded.x, errandId: id, revision: 0 })).toBe("保险箱里有几条这次可能用得上");
     for (const [code, text] of ROWS) expect(await render({ event: "errand_line", actorId: seeded.x, errandId: id, code, n: 0 }), code).toBe(text);
     expect(await render({ event: "errand_line", actorId: seeded.x, errandId: id, code: "surprise" as LineCode, n: 0 })).toBe("托办有了新进展");
@@ -157,10 +157,10 @@ describe("renderNotice of the errands' four events", () => {
       expect(await render({ event: "errand_line", actorId: seeded.x, errandId: id, code: code as LineCode, n: 0 }), code).toBe("托办有了新进展");
     }
     await db.query("update agents set deleted_at = now() where principal_id = $1", [seeded.y]);
-    expect(await render({ event: "errand", actorId: seeded.x, errandId: id })).toBe("托办：小林 去找 某人");
-    expect(await render({ event: "errand_line", actorId: seeded.x, errandId: id, code: "unavailable_other", n: 0 })).toBe("某人 现在回复不了，这次已结束。");
+    expect(await render({ event: "errand", actorId: seeded.x, errandId: id })).toBe("托办：小林去找某人");
+    expect(await render({ event: "errand_line", actorId: seeded.x, errandId: id, code: "unavailable_other", n: 0 })).toBe("某人现在回复不了，这次已结束。");
     // An errand that is not there: every name 某人.
-    expect(await render({ event: "errand", actorId: seeded.x, errandId: "00000000-0000-4000-8000-000000000000" })).toBe("托办：某人 去找 某人");
+    expect(await render({ event: "errand", actorId: seeded.x, errandId: "00000000-0000-4000-8000-000000000000" })).toBe("托办：某人去找某人");
   });
 
   test("the expired sentence's 3 天 is the default lifetimeHours, 72 / 24", () => {

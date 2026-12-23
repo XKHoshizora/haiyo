@@ -269,11 +269,12 @@ describe.each(LAYOUTS)("a wider random walk keeps the same promises, and the dra
       else if (pick === 11) await press(screen.queryByText("模型供应商", { selector: ".list-col .row-name" }));
       else if (pick === 12) await press(within(document.querySelector(".main-col")).queryAllByRole("button", { name: /添加供应商|编辑/ })[0]);
       else if (screen.queryByRole("tab", { name: "群设置" })) {
-        // Nobody here is my Agent. Leaving from 群设置 ends my stay in one step.
+        // Nobody here is my Agent: leaving from 群设置 is asked once.
         await press(screen.queryByRole("tab", { name: "群设置" }));
         const leave = screen.queryByRole("button", { name: "退出群聊" });
         if (leave) {
           await press(leave);
+          await press(screen.queryByRole("button", { name: "确认退出" }));
           await remove(app, alive, G1);
         }
       }

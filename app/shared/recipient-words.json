@@ -27,6 +27,6 @@
     "MiniMax 国际": { "en": "MiniMax (international)", "ja": "MiniMax（国際版）" },
     "火山引擎": { "en": "Volcengine", "ja": "Volcengine（火山引擎）" },
     "硅基流动": { "en": "SiliconFlow", "ja": "SiliconFlow（硅基流动）" },
-    "名称不详的中转服务商": { "en": "a relay service of unknown name", "ja": "名称不明の中継サービス" }
+    "其他服务商": { "en": "another service provider", "ja": "その他のサービス事業者" }
   }
 }

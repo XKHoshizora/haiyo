@@ -40,7 +40,7 @@ test("what was allowed may be told where it was allowed, and nothing beyond it; 
 
 test("it plays only with three test accounts, on the acceptance site or this machine, and keeps what was said outside the repository", () => {
   const play = (...more) => () => parseArgs(["--play", "--dump", OUT, ...more], REPO);
-  assert.deepEqual({ ...play("--only", "a-file-asks")() }, { step: "play", dump: OUT, owner: 1, friend: 2, other: 3, only: ["a-file-asks"], model: "luna", lib: ".work/accept/lib.mjs", site: "https://test.haiyo.org" });
+  assert.deepEqual({ ...play("--only", "a-file-asks")() }, { step: "play", dump: OUT, owner: 1, friend: 2, other: 0, only: ["a-file-asks"], model: "luna", lib: ".work/accept/lib.mjs", site: "https://test.haiyo.org" });
   assert.throws(play("--owner", "0"), /never 0/);
   assert.throws(play("--other", "2"), /three different/);
   assert.throws(play("--site", "https://haiyo.org"), /only the acceptance site/);

@@ -39,10 +39,12 @@ for (const { vendor, hosts: names } of addresses.vendors) {
 
 /** Names that are nobody's company: a private network's, and the shared ones a hosting service lends. */
 const NO_COMPANY = /\.(internal|local|lan|home|arpa|localhost|ts\.net|workers\.dev|pages\.dev|vercel\.app|netlify\.app|onrender\.com|railway\.app|fly\.dev|herokuapp\.com|github\.io|ngrok\.(app|io)|ngrok-free\.app|trycloudflare\.com|azurewebsites\.net|run\.app|hf\.space)$/;
+/** A recipient whose address gives no name, on the public notice (which leaves nobody out). Where a model is chosen nothing is said instead (`namesOf`). */
+const NAMELESS = "其他服务商";
 /** A relay by its site's name: `api.example.com` is example.com. Never a literal IP or a single hostname. */
 function relayName(host: string): string {
   const parts = host.split(".");
-  if (NO_COMPANY.test(host) || isIP(host) || !/^[a-z0-9.-]+$/.test(host) || parts.length < 2 || parts.some((p) => !p)) return "名称不详的中转服务商";
+  if (NO_COMPANY.test(host) || isIP(host) || !/^[a-z0-9.-]+$/.test(host) || parts.length < 2 || parts.some((p) => !p)) return NAMELESS;
   // (example.co.jp, example.com.cn: the country's second level is nobody's name.)
   const kept = /^(com|net|org|co|or|ne|ac|gov|edu)$/.test(parts.at(-2)!) && parts.at(-1)!.length === 2 ? 3 : 2;
   return parts.slice(-kept).join(".");
@@ -83,6 +85,10 @@ export function modelRecipients(baseUrl: string, model: string): Terms[] {
   const maker = Object.hasOwn(vendorTerms, id) ? vendorTerms[id]! : unknown(lab);
   return maker.company === via.company ? [via] : [via, maker];
 }
+
+/** These recipients as one line for a person choosing a model; undefined when one of them has no name: never half of who reads the words. */
+export const namesOf = (recipients: Terms[]): string | undefined =>
+  recipients.some((v) => v.company === NAMELESS) ? undefined : recipients.map((v) => v.company).join("、");
 
 /** Whether a model may do Haiyo's own jobs, which nobody chooses for themselves: never where the words may train a model. */
 export const mayDoJobs = (m: { baseUrl: string; model: string }): boolean =>

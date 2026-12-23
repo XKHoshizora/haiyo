@@ -55,6 +55,7 @@ function toRow(r: RawRequest): FriendRequestRow {
 export type Refusal =
   | "not_found"
   | "blocked"
+  | "refused"
   | "already_friends"
   | "request_pending"
   | "request_expired"
@@ -62,11 +63,18 @@ export type Refusal =
 
 export type Outcome<T> = ({ ok: true } & T) | { ok: false; code: Refusal };
 
+/** A block between the two as `actor` is told of it: their own is `blocked`, one by the other `refused` (never who shut it, nor that before). */
+async function blockCode(t: Tx, actor: string, other: string): Promise<"blocked" | "refused" | null> {
+  const block = await blockBetween(t, actor, other);
+  return block === null ? null : block.blocker === actor.toLowerCase() ? "blocked" : "refused";
+}
+
 export async function sendRequest(t: Tx, fromId: string, toId: string): Promise<Outcome<{ id: string }>> {
   await lockPair(t, fromId, toId);
   // A person an operator disabled (停用账号) is not there for new contact (B34 review B5): as one nobody has.
   if (!(await ownerActive(t, toId))) return { ok: false, code: "not_found" };
-  if (await blockBetween(t, fromId, toId)) return { ok: false, code: "blocked" };
+  const block = await blockCode(t, fromId, toId);
+  if (block) return { ok: false, code: block };
   if (await areFriends(t, fromId, toId)) return { ok: false, code: "already_friends" };
   // Lapsed pending requests are persisted as expired so they free the one-pending-per-pair slot.
   await t.query(
@@ -124,7 +132,8 @@ export async function decideRequest(
   // that is not there); declining it is no contact and goes as before.
   if (decision === "accept" && !(await ownerActive(t, req.from_id))) return { ok: false, code: "not_found" };
   // A block created after the request was sent (block cancels pending ones, but be strict under the lock).
-  if (decision === "accept" && (await blockBetween(t, req.from_id, req.to_id))) return { ok: false, code: "blocked" };
+  const block = decision === "accept" ? await blockCode(t, actor, req.from_id) : null;
+  if (block) return { ok: false, code: block };
 
   const status = decision === "accept" ? "accepted" : decision === "reject" ? "rejected" : "withdrawn";
   await t.query("update friend_requests set status = $2, resolved_at = now() where id = $1", [requestId, status]);
@@ -214,7 +223,8 @@ export interface SocialView {
   outgoing: RequestEntry[];
   /** Whom the caller blocked: a person or an Agent (`kind`; an Agent by its full handle), never an Agent that is deleted. */
   blocked: Array<PublicPrincipal & { kind: "human" | "agent" }>;
-  blockedBy: PublicPrincipal[];
+  /** Always empty: nobody is told who blocked them. A page opened before that change still reads the list. */
+  blockedBy: [];
 }
 
 type PRow = { id: string; handle: string; display_name: string; avatar_version: number; remark?: string | null };
@@ -229,7 +239,7 @@ const entry = (r: RRow): RequestEntry => ({
 });
 
 /**
- * The caller's own friends, live pending requests, and block lists; nothing about anyone else's. Everyone in them with the caller's own
+ * The caller's own friends, live pending requests, and whom they blocked; nothing about anyone else's, nor who blocked the caller. Everyone in them with the caller's own
  * 备注名 for them (`remark`, principals/remarks.ts), when they gave one.
  */
 export async function socialView(db: Queryable, me: string): Promise<SocialView> {
@@ -256,16 +266,11 @@ export async function socialView(db: Queryable, me: string): Promise<SocialView>
       where b.blocker_id = $1 and not exists (select 1 from agents ag where ag.principal_id = p.id and ag.deleted_at is not null) order by p.handle`,
     [me],
   );
-  const blockedBy = await db.query<PRow>(
-    `select p.id, p.handle::text as handle, p.display_name, p.avatar_version${remark} from blocks b join principals p on p.id = b.blocker_id
-      where b.blocked_id = $1 order by p.handle`,
-    [me],
-  );
   return {
     friends: friends.rows.map(pub),
     incoming: incoming.rows.map(entry),
     outgoing: outgoing.rows.map(entry),
     blocked: blocked.rows.map((r) => ({ ...pub(r), kind: r.kind })),
-    blockedBy: blockedBy.rows.map(pub),
+    blockedBy: [],
   };
 }

@@ -12,7 +12,7 @@ import { EDIT_DEFAULTS } from "../images/settings.ts";
 import { perPrincipalLimit } from "../limits.ts";
 import { OWN_KEY_NOMINAL_MICRO, othersReplyCeilingMicro } from "../metering/others.ts";
 import { abilitiesOf, abilitiesView, modelHints, type Abilities } from "../providers/hints.ts";
-import { modelRecipients } from "../recipient-terms.ts";
+import { modelRecipients, namesOf } from "../recipient-terms.ts";
 import { requirePrincipal } from "../session.ts";
 import { processors, termsOf } from "../site-takeovers.ts";
 import { offeredTo } from "../site-models.ts";
@@ -31,8 +31,8 @@ const siteModelView = z.object({
   reasoning: z.array(z.enum(REASONING_LEVELS)),
   contextTokens: z.number(),
   tools: z.boolean(),
-  /** The same companies named by the public notice, never the address. */
-  vendor: z.string(),
+  /** The same companies named by the public notice, never the address; absent when one of them has no name. */
+  vendor: z.string().optional(),
   standInVendor: z.string().optional(),
   replacedBy: z.string().optional(),
   /** One of them may train models on what is sent (its terms, app/shared/vendor-terms.json): said where the model is chosen. */
@@ -157,6 +157,7 @@ export function registerModelRoutes(app: FastifyInstance): void {
         const main = routes[0]!;
         const called = main;
         const vendors = routes.map(r => modelRecipients(r.baseUrl, r.model));
+        const [vendor, standInVendor] = vendors.map(namesOf);
         // A backup can have a larger window. Show a bound that covers either answer on the saved choice's terms.
         const ceilings = siteLevels(called).map(level => {
           const costs = routes.map(r => othersReplyCeilingMicro(config, { ...r, ...termsOf(m, r), contextTokens: siteWindow(r), tools: m.tools }, level));
@@ -166,8 +167,8 @@ export function registerModelRoutes(app: FastifyInstance): void {
           id: m.id, label: m.label, tier: m.tier, vision: m.vision, pdf: m.pdf, tools: m.tools,
           reasoning: called.reasoning.length === 0 ? [] : siteLevels(called),
           contextTokens: siteWindow(called),
-          vendor: vendors[0]!.map(v => v.company).join("、"),
-          ...(vendors[1] ? { standInVendor: vendors[1].map(v => v.company).join("、") } : {}),
+          ...(vendor ? { vendor } : {}),
+          ...(standInVendor ? { standInVendor } : {}),
           ...(main !== m ? { replacedBy: main.label } : {}),
           ...(vendors.flat().some(v => v.trainsOnApiContent === "yes") ? { trains: true as const } : {}),
           othersCeiling: Object.fromEntries(ceilings),

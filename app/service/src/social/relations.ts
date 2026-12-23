@@ -8,7 +8,7 @@ import { orderedPair } from "./pair.ts";
 /**
  * SQL: whether there is a block, in either direction, between `one` and any of `others` — SQL expressions spliced in
  * (column references, parameter positions; `others` a comma-separated list, where a null matches nothing). The one
- * statement of the condition for queries that ask it of many rows at once (`canDirectSendMany`, agents/runs.ts);
+ * statement of the condition for queries that ask it of many rows at once (agents/runs.ts);
  * `blockBetween` asks it of one pair and says who blocked.
  */
 export const blockedEitherWay = (one: string, others: string): string =>
@@ -42,12 +42,18 @@ export async function areFriends(t: Queryable, a: string, b: string): Promise<bo
 }
 
 /**
- * Why a direct message is refused: no friendship, a block either way, or the other person has deleted their account (`account_closed`:
- * their 14 days, or erased since — accounts/deletion.ts; nobody can write to them).
+ * Why a direct message of `a`'s is refused: no friendship, a block of their own (`blocked`), a block of the other's (`refused`), or the
+ * other person has deleted their account (`account_closed`: their 14 days, or erased since — accounts/deletion.ts; nobody can write to them).
  */
-export type DirectRefusal = "not_friends" | "blocked" | "account_closed";
+export type DirectRefusal = "not_friends" | "blocked" | "refused" | "account_closed";
 
-/** Why a direct message between the two must be refused, or null. A block wins over missing friendship. */
+/**
+ * What `a` is told before they send anything: a block by the other is not announced (as between people, one learns of it from the message
+ * that does not arrive), so the conversation reads as one that takes messages.
+ */
+export const toldRefusal = (verdict: DirectRefusal | null): Exclude<DirectRefusal, "refused"> | null => (verdict === "refused" ? null : verdict);
+
+/** Why a direct message from `a` to `b` must be refused, or null. A block of one's own wins over missing friendship. */
 export async function canDirectSend(t: Queryable, a: string, b: string): Promise<null | DirectRefusal> {
   const verdict = (await canDirectSendMany(t, a, [b])).get(b.toLowerCase());
   return verdict === undefined ? "not_friends" : verdict; // no answer is a refusal, never a permission
@@ -55,18 +61,19 @@ export async function canDirectSend(t: Queryable, a: string, b: string): Promise
 
 /**
  * `canDirectSend` between `a` and each of `others` in one query (keys are lower-case ids): the one place
- * the rule is written. A block in either direction wins over a missing friendship.
+ * the rule is written. `a`'s own block wins over a missing friendship, and that over a block by the other, which is not told (`toldRefusal`).
  */
 export async function canDirectSendMany(t: Queryable, a: string, others: string[]): Promise<Map<string, null | DirectRefusal>> {
   if (others.length === 0) return new Map();
-  const { rows } = await t.query<{ other: string; blocked: boolean; friends: boolean; leaving: boolean }>(
+  const { rows } = await t.query<{ other: string; blocked: boolean; refused: boolean; friends: boolean; leaving: boolean }>(
     `select o.id as other,
             coalesce((select ${leavingSql("lp")} from principals lp where lp.id = o.id), false) as leaving,
-            ${blockedEitherWay("$1::uuid", "o.id")} as blocked,
+            exists (select 1 from blocks mine where mine.blocker_id = $1::uuid and mine.blocked_id = o.id) as blocked,
+            exists (select 1 from blocks theirs where theirs.blocker_id = o.id and theirs.blocked_id = $1::uuid) as refused,
             exists (select 1 from friendships f
                      where f.a_id = least($1::uuid, o.id) and f.b_id = greatest($1::uuid, o.id)) as friends
        from unnest($2::uuid[]) as o (id)`,
     [a, others],
   );
-  return new Map(rows.map((r) => [r.other, r.leaving ? "account_closed" : r.blocked ? "blocked" : r.friends ? null : "not_friends"]));
+  return new Map(rows.map((r) => [r.other, r.leaving ? "account_closed" : r.blocked ? "blocked" : !r.friends ? "not_friends" : r.refused ? "refused" : null]));
 }
