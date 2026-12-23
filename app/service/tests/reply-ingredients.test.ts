@@ -5,7 +5,7 @@ import { groupRuns, runAudience } from "../src/agents/runs.ts";
 import { chatLines } from "../src/agents/friends/turns.ts";
 import { NOTHING, UNAVAILABLE } from "../src/agents/runtime/port.ts";
 import {
-  ASKED_BY_HEADING, CARE, CITE_HOW, CONSULT_ALSO, DIAGRAM_HOW, DIAGRAM_LINE, DIAGRAM_LINE_GROUP, DRAW_OWNER_ONLY, DRAW_RULES, FRIEND_NO_COMMIT, HOW_TOLD,
+  ASKED_BY_HEADING, CARE, CITE_HOW, CONSULT_ALSO, DIAGRAM_HOW, DIAGRAM_LINE, DIAGRAM_LINE_GROUP, DRAW_OWNER_ONLY, DRAW_RULES, FRIEND_NO_COMMIT, HOW_TOLD, MAY_TELL_LINE,
   SUMMARY_SAID_BY, TOLD_NO_TOOLS, UNASKED_PASSAGE,
   lookPassage, NO_TOOLS, noTools, OWNER_NO_PRONOUN, REPLY_LANGUAGE_FOR, siteDate, SOCIAL_NO_COMMIT, TOOL_MATERIAL, WEB_RULES,
 } from "../src/agents/runtime/prompt.ts";
@@ -141,6 +141,9 @@ const rows: Row[] = [
   ["hearsay speakerShown NO_GROUP_TITLE NO_SPEAKER_NAME dateOf", "HeardFixture", Y, Y, S, S, S],
   ["manners speaking mannersNote MANNERS_HEADING", c => JSON.stringify([c.system, c.messages]).includes("MannerFixture"), Y, O, O, O, O],
   ["private notes", "PrivateNoteFixture", Y, O, O, O, O],
+  // (The visitor is the friend its owner allowed to be told of it; they are in the group too, and it is their Agent in the last two.)
+  ["MAY_TELL_LINE", c => c.system.includes(MAY_TELL_LINE) && c.system.includes("ToldNoteFixture"), "no: own chat", "no: others read it", Y, S, S],
+  ["told notes", "ToldNoteFixture", Y, "no: others read it", Y, S, S],
   ["remarksPassage", "备注名", Y, O, O, O, O],
   ["summaryPassage withSummary SUMMARY_HEADING SUMMARY_SAID_BY SHOWN_ROLE", SUMMARY_SAID_BY, "no: short chat", "no: short chat", S, S, S],
   ["withHistory", "有些较早的消息没有展示", "no: no gap", "no: no gap", "no: no gap", S, S],
@@ -174,6 +177,8 @@ const rows: Row[] = [
   ["generate_image", tool("generate_image"), Y, Y, O, P, T],
   ["my_activity", tool("my_activity"), Y, O, O, P, T],
   ["timer", tool("timer"), Y, Y, S, P, T],
+  // (Offered since the question holds what its owner calls a friend: 「time」, below.)
+  ["may_tell", tool("may_tell"), Y, "no: own chat only", O, P, T],
   ["offer_choices", tool("offer_choices"), Y, Y, S, P, T],
   ["start_poll", tool("start_poll"), G, Y, S, P, T],
   ["ask_agent", tool("ask_agent"), Y, O, O, P, T],
@@ -184,6 +189,9 @@ it.each(kinds)("builds the declared prompt and offer for %s", async kind => {
   const w = await room(kind);
   await db.query("insert into owner_notes (owner_id, text, vault) values ($1, 'PrivateNoteFixture', true)", [w.a.id]);
   await db.query("insert into contact_remarks (owner_id, target_id, remark) values ($1, $2, 'time')", [w.a.id, w.b.id]);
+  await db.query(`with n as (insert into owner_notes (owner_id, text, vault) values ($1, 'ToldNoteFixture', true) returning id, updated_at),
+    p as (insert into tell_permits (owner_id, person_id, words, created_at) values ($1, $2, 'WordsFixture', clock_timestamp()) returning id)
+    insert into permit_notes (permit_id, note_id, note_version, covers) select p.id, n.id, n.updated_at, true from p, n`, [w.a.id, w.b.id]);
   const source = [w.x.id, w.id, w.seq];
   await db.query(`insert into agent_hearsay (agent_id, conversation_id, speaker_id, speaker_name, text, said_at)
     select $1, conversation_id, sender_id, 'Fixture', 'HeardFixture', created_at from messages where conversation_id = $2 and seq = $3`, source);
@@ -209,6 +217,8 @@ it.each(kinds)("builds the declared prompt and offer for %s", async kind => {
   }
   for (const t of c.tools ?? []) if (!rows.some(([name]) => name === t.name)) mismatches.push(t.name);
   if ((kind === "agents" || kind === "pair") && !judged) mismatches.push("judge quote");
+  // What the owner said about whom to tell what is in no prompt at all: their own chat's tool reads it when it is called.
+  if (JSON.stringify([c.system, c.messages]).includes("WordsFixture")) mismatches.push("a permission's words");
   expect(mismatches).toEqual([]);
 });
 
