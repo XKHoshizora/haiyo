@@ -4660,8 +4660,8 @@ default: one file, sent by `POST …/messages`) or `10` (albums of 2 to 10 by `P
 reads it on every (re)connect of its sync layer and on any refusal of the album route, and assumes 1 until it has an answer. `termsRequired`: whether registration asks
 for the terms, the privacy policy and the 18+ declaration (`LEGAL.required`; Accounts and sessions, Terms): the registration
 page shows its two boxes only when it is true; when this answer has not come or could not be read it shows none and lets
-the service decide (`POST /api/register` answers 400 `terms_required` when they were needed, and the page then shows them). `mailDelivered`: whether this site really delivers mail (`MAIL_MODE=resend`;
-false in `outbox` mode, where mail is only written to `mail_outbox`). The page after registering and the
+the service decide (`POST /api/register` answers 400 `terms_required` when they were needed, and the page then shows them). `mailDelivered`: whether this site really delivers mail: `MAIL_MODE=resend` and a key to send with now, in the back office's 外部服务
+or in `RESEND_API_KEY` (false in `outbox` mode, where mail is only written to `mail_outbox`, and while no key is there, where it waits). The page after registering and the
 forgot-password page read it, so that a site that sends no mail says so (这个站点不发送邮件。请向管理员索取验证链接。)
 instead of saying a mail was sent. The same answer for every caller, signed in or not; nothing else about the mail
 or terms setup. Not rate limited (it reads no database).

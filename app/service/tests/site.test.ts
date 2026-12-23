@@ -1,10 +1,10 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { loadConfig } from "../src/config.ts";
 import { useApp } from "./helpers/harness.ts";
 
 /**
  * `GET /api/site` (README "Health", Site): what a page needs of the site's setup — whether mail is really delivered
- * (`MAIL_MODE=resend`), so the page after registering and the forgot-password page say the truth; whether registration asks
+ * (`MAIL_MODE=resend` and a key to send with), so the page after registering and the forgot-password page say the truth; whether registration asks
  * for the terms (`LEGAL.required`; the harness has it on, tests/terms.test.ts tries it off); and how many attachments one
  * message may carry (`attachmentsPerMessage`: from step 1 of several attachments in one message, the switch
  * `ATTACHMENTS_PER_MESSAGE` — 1 or 10, default 1 — advertised as set; design 2026-12-01 §3, S23) and the per-file limit in bytes.
@@ -28,6 +28,19 @@ describe("site: mail delivered (MAIL_MODE=resend)", () => {
     expect(r.statusCode).toBe(200);
     expect(r.json()).toEqual({ mailDelivered: true, termsRequired: true, attachmentsPerMessage: 1, attachmentMaxBytes: app.deps.config.attachmentMaxBytes });
     expect(r.body).not.toMatch(/re_test|mail\.example|resend/i);
+  });
+});
+
+describe("site: MAIL_MODE=resend with no key anywhere", () => {
+  const { app } = useApp({ env: { MAIL_MODE: "resend", RESEND_API_KEY: "", MAIL_FROM: "Haiyo <no-reply@mail.example>" } });
+
+  test("mailDelivered false while no key is there, so no page says a mail was sent; true from the moment one is, with no restart", async () => {
+    const delivered = async () => (await app.inject({ method: "GET", url: "/api/site" })).json().mailDelivered;
+    expect(await delivered()).toBe(false);
+    const there = vi.spyOn(app.deps.siteKeys, "siteKey").mockImplementation((slot) => (slot === "mail" ? "re_test_key_set_in_the_back_office" : null));
+    expect(await delivered()).toBe(true);
+    there.mockRestore();
+    expect(await delivered()).toBe(false);
   });
 });
 
