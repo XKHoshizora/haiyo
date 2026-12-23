@@ -40,8 +40,9 @@ export const screenOf = () => SCREENS[isPhone() ? "phone" : "desktop"];
  * failed part left hanging would hold its Agent on a site kept between runs).
  */
 export function onAnOpenSite() {
-  test.skip(!canControlService, "needs the local service, its model stub and its database");
   test.beforeAll(async () => {
+    // (Asked here and not as the file is read, which is before the setup has started the service.)
+    test.skip(!canControlService, "needs the local service, its model stub and its database");
     // (A system kept between runs, playwright.config.mjs, is an open site already.)
     if (process.env.WALK_KEPT !== "1") await restartService(OPEN_SITE);
   });
