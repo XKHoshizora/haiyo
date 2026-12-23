@@ -836,11 +836,13 @@ export async function toWireForReaders(
           full: change ? change.full : m.body.full === true,
         };
         // A card that asked first (stored in the future tense) reads in the past once its change was done: written again from what the change recorded
-        // (only what was applied: a confirmation may have left out in-place ops that went stale), its count with it.
-        if (change && m.body.pending === true && m.body.unlock !== true && (change.status === "applied" || change.status === "undone")) {
+        // (only what was applied: a confirmation may have left out in-place ops that went stale), its count with it. One that still waits is
+        // written again too: a part of it may have been closed since (memory/apply.ts `closeWaiting`).
+        const waits = change?.status === "pending";
+        if (change && m.body.pending === true && (waits || (m.body.unlock !== true && (change.status === "applied" || change.status === "undone")))) {
           const done = change.ops.filter(isNoteOp);
           if (done.length > 0) {
-            const told = (phase === "dream" ? dreamLines : linesOf)(done, false);
+            const told = (phase === "dream" ? dreamLines : linesOf)(done, waits);
             Object.assign(wire.system, told, { count: told.lines.length });
           }
         }

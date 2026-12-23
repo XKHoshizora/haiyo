@@ -22,6 +22,8 @@ export interface LearnedItem {
   text: string;
   /** The version `text` is, from the same read (write.ts `exactTs`): what a mention of it is held to (memory/digest.ts). */
   version: string;
+  /** When the note was last written: what a 删除 on the page is held to (routes.ts `mustBeAsShown`). */
+  updatedAt: Date;
   vault: boolean;
   /** A review wrote it new, a review corrected it, or the owner typed it (also over what a review had written). */
   how: "add" | "replace" | "manual";
@@ -91,7 +93,7 @@ export async function recentLearned(q: Queryable, agent: Learner, now: Date): Pr
     // The newest it learned of each note is the one shown (and the one its undo takes back).
     const newest = written.findIndex((w) => w.learned);
     const change = written[newest];
-    const item = { kind: n.kind, noteId: n.id, text: n.text, version, vault: n.vault };
+    const item = { kind: n.kind, noteId: n.id, text: n.text, version, updatedAt: n.updatedAt, vault: n.vault };
     if (change && typedSince(n.text, written.slice(0, newest + 1))) items.push({ ...item, how: "manual", at: n.updatedAt, changeId: null });
     else if (change) items.push({ ...item, how: change.how, at: change.at, changeId: change.change_id });
     else if (n.origin === "owner" && n.createdAt.getTime() > since) items.push({ ...item, how: "manual", at: n.createdAt, changeId: null });

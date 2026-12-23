@@ -303,11 +303,14 @@ function systemView(system, alias) {
 }
 
 const MEMORY_STATUSES = new Set(["applied", "undone", "pending", "discarded", "expired"]);
+const WORDLESS = new Set(["secret", "unsure", "failed", "untouched"]);
 
 /**
  * A `memory_changed` event as the chip and the cards read it: `lines` (strings only), `vaultLines` and `sourceLines` (which lines are
  * notes a merge joined) the same length (absent or malformed: all false), the three flags as booleans, and a known `status` (else the
- * flag `pending` says it); `phase` "rest" (absent or unknown) or "dream"; `count` the number the sentence says (absent: the number of lines).
+ * flag `pending` says it); `phase` "rest" (absent or unknown) or "dream"; `count` the number the sentence says (absent: the number of lines);
+ * `notKept` what I asked for and was not done: `{kind, why, text}` each (memoryPhrases.js `notKeptLine`); a secret never has a text, and
+ * the others of `WORDLESS` may come without one.
  */
 function memoryChangeView(event) {
   const lines = Array.isArray(event.lines) ? event.lines.filter((l) => typeof l === "string") : [];
@@ -327,6 +330,9 @@ function memoryChangeView(event) {
     full: event.full === true,
     phase: event.phase === "dream" ? "dream" : "rest",
     count: Number.isInteger(event.count) && event.count >= 0 ? event.count : lines.length,
+    notKept: (Array.isArray(event.notKept) ? event.notKept : [])
+      .filter((n) => (n?.kind === "owner" || n?.kind === "self") && (WORDLESS.has(n.why) || typeof n.text === "string"))
+      .map((n) => ({ kind: n.kind, why: n.why, text: n.why !== "secret" && typeof n.text === "string" ? n.text : null })),
     status: MEMORY_STATUSES.has(event.status) ? event.status : pending ? "pending" : "applied",
   };
 }
@@ -754,12 +760,15 @@ function webSourcesView(sources) {
 /**
  * A social reply's `shownNotes` (ring 1b: what its run could refer to of my notes; the service sends it to the Agent's owner alone) as
  * `[{kind, id, text}]`: each a note about me (`owner`) or one of the Agent's own (`self`), its text when it is still as that reply was
- * shown it, else null (changed since: a row with no text). [] for anything else.
+ * shown it, else null (changed since: a row with no text). [] for anything else. (A `usedNotes` reads the same, with the note's version,
+ * `updatedAt`.)
  */
 function shownNotesView(notes) {
   if (!Array.isArray(notes)) return [];
   return notes.flatMap((n) =>
-    n && (n.kind === "owner" || n.kind === "self") && typeof n.id === "string" && (n.text === null || typeof n.text === "string") ? [{ kind: n.kind, id: n.id, text: n.text }] : [],
+    n && (n.kind === "owner" || n.kind === "self") && typeof n.id === "string" && (n.text === null || typeof n.text === "string")
+      ? [{ kind: n.kind, id: n.id, text: n.text, ...(typeof n.updatedAt === "string" ? { updatedAt: n.updatedAt } : {}) }]
+      : [],
   );
 }
 

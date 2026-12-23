@@ -184,6 +184,9 @@ export function applyWaiting(state, agentId) {
   return { ...state, waiting: { ...waiting, [agentId]: (waiting[agentId] ?? 0) + 1 } };
 }
 
+/** What my Agents know of me may be another than was last read: counted, so a memory page that is open reads its room again (pages/MemoryRoom.jsx). */
+export const applyMemoryNews = (state) => ({ ...state, memoryNews: (state.memoryNews ?? 0) + 1 });
+
 /**
  * The timers of a conversation changed (the service's `timers` push: set, moved on, stopped): counted per conversation and in all
  * (`*`), so the line under an answer (pages/Timers.jsx) and an Agent's page read them again. Nothing of a timer comes with it.

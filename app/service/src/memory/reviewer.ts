@@ -24,7 +24,8 @@ const NO_CONVERSATION_KINDS: ReadonlySet<string> = new Set(["dream", "nap", "con
  * something to be remembered, forgotten or locked, and at once when the owner starts a new topic. A trigger never fires
  * unless the owner said something after what the last attempt looked at, so a review that failed is not asked again for the
  * same words — except one whose call could not start because the owner had as many calls running as they may: it is run once
- * more `RETRY_MS` later (once only). One job per Agent at a time (a trigger meanwhile waits and runs once after it), at most
+ * more `RETRY_MS` later (once only); and one the owner had asked for something in, which is tried again after the quiet time and then on
+ * the next site day (`again`, pipeline.ts `reviewOrAgain`). One job per Agent at a time (a trigger meanwhile waits and runs once after it), at most
  * `MAX_REVIEWS_AT_ONCE` overall. A review never reaches across a new topic (review.ts): one that left the owner's words of a later
  * topic asks (`more`) for another review of the pair, queued at once and run after it.
  *
@@ -78,7 +79,7 @@ export interface ReviewerDeps {
   /** The service is stopping: a job under way is told (its `closing`). `close()` ends them too. */
   closing?: AbortSignal;
   setTimer: SetTimer;
-  /** Does one job (pipeline.ts `runReview`, hearsay.ts `runFlags`, dream.ts `runDreamJob`, agents/summary/job.ts `runSummary`, by `kind`); may reject: it is logged. */
+  /** Does one job (pipeline.ts `reviewOrAgain`, hearsay.ts `runFlags`, dream.ts `runDreamJob`, agents/summary/job.ts `runSummary`, by `kind`); may reject: it is logged. */
   run(job: Job, ctx: JobContext): Promise<unknown>;
 }
 
@@ -110,7 +111,7 @@ export interface Reviewer {
   friendNamed(ownerId: string, runId: string): void;
   /**
    * After commit: Agent `agentId`'s `memory` was switched off or on (pipeline.ts `memorySwitched`). What was waiting for it is dropped —
-   * its quiet timers, its flags' wake-ups, its retry, its weekly mention, its queued reviews (one under way applies nothing once memory is off, nor once it
+   * its quiet timers, its wake-ups, its retry, its weekly mention, its queued reviews (one under way applies nothing once memory is off, nor once it
    * is on again: pipeline.ts `runReview`), and its waiting catch-ups. `lookBack` (turned on with `catchUp`): one review of its own
    * conversation `conversationId` is queued, as after a quiet time, and a catch-up for every group the switch stored one for.
    */
@@ -152,8 +153,11 @@ export function createReviewer(deps: ReviewerDeps): Reviewer {
   const stop = new AbortController();
   const closing = deps.closing ? AbortSignal.any([deps.closing, stop.signal]) : stop.signal;
   const timers = new Map<string, { clear(): void }>();
-  /** The waiting wake-ups of pairs with flags: the quiet timer (moved by every flag) and the one from the batch's first flag. */
-  const flagTimers = new Map<string, Array<{ clear(): void }>>();
+  /**
+   * The waiting wake-ups, by pair and kind of job: of a pair with flags the quiet timer (moved by every flag) and the one from the batch's
+   * first flag; of a review to be tried again (pipeline.ts `reviewOrAgain`) one.
+   */
+  const wakeUps = new Map<string, Array<{ clear(): void }>>();
   /** When each pair's paid hearsay calls were made, for the hour's cap (`FlagsContext.hearsayCalls`), by pair. */
   const hearsayCalls = new Map<string, number[]>();
   /** The newest seq the last attempt of each pair looked at (a failed call is not asked again for the same words). */
@@ -201,7 +205,10 @@ export function createReviewer(deps: ReviewerDeps): Reviewer {
       const ctx: JobContext = {
         closing,
         attempted: (seq) => attempted.set(key, Math.max(seq, attempted.get(key) ?? 0)),
-        again: (afterMs) => void (job.kind === "flags" && armFlags(job, afterMs)),
+        again: (afterMs) => {
+          if (job.kind === "flags") armAgain(job, afterMs);
+          else if (job.kind === "review") armAgain({ ...job, tries: (job.tries ?? 0) + 1 }, afterMs);
+        },
         // Queued now, it runs once this job is done (one job per Agent at a time).
         more: () => void (job.kind === "review" && enqueueIfNew(job)),
         retry: () => void (job.kind === "review" && !job.retried && armRetry(job)),
@@ -322,21 +329,22 @@ export function createReviewer(deps: ReviewerDeps): Reviewer {
   };
 
   /**
-   * (Re)arms the pair's flag wake-up: the quiet timer starts over, the maximum one starts only with the batch's first flag.
-   * `afterMs` (a wake-up that must wait for something, the hour's cap) is the time to wait instead of the quiet time, and
-   * the maximum wait does not cut it short. False when the reviewer is closed and nothing was armed.
+   * (Re)arms the pair's wake-up for a job of this kind. With flags the quiet timer starts over, and the maximum one starts only with the
+   * batch's first flag. `afterMs` (a wake-up that must wait for something, the hour's cap or a review's next try) is the time to wait instead
+   * of the quiet time, and the maximum wait does not cut it short. False when the reviewer is closed and nothing was armed.
    */
-  const armFlags = (job: FlagsJob, afterMs: number = config.memory.groupQuietMs): boolean => {
+  const armAgain = (job: FlagsJob | ReviewJob, afterMs: number = config.memory.groupQuietMs): boolean => {
     if (closed) return false;
-    const key = keyOf(job.agentId, job.conversationId);
-    const [quiet, max] = flagTimers.get(key) ?? [];
+    const key = `${keyOf(job.agentId, job.conversationId)}|${job.kind}`;
+    const [quiet, max] = wakeUps.get(key) ?? [];
     quiet?.clear();
     const wake = (): void => {
-      for (const timer of flagTimers.get(key) ?? []) timer.clear();
-      flagTimers.delete(key);
+      for (const timer of wakeUps.get(key) ?? []) timer.clear();
+      wakeUps.delete(key);
       enqueue(job);
     };
-    flagTimers.set(key, [deps.setTimer(wake, afterMs), max ?? deps.setTimer(wake, Math.max(afterMs, config.memory.groupMaxWaitMs))]);
+    const longest = job.kind === "flags" ? [max ?? deps.setTimer(wake, Math.max(afterMs, config.memory.groupMaxWaitMs))] : [];
+    wakeUps.set(key, [deps.setTimer(wake, afterMs), ...longest]);
     return true;
   };
 
@@ -428,7 +436,7 @@ export function createReviewer(deps: ReviewerDeps): Reviewer {
       enqueue({ kind: "summary", agentId, conversationId, upTo, replyId });
     },
     flagged(agentId, conversationId) {
-      armFlags({ kind: "flags", agentId, conversationId });
+      armAgain({ kind: "flags", agentId, conversationId });
     },
     changed(agentId) {
       enqueue({ kind: "nap", agentId, conversationId: "nap" });
@@ -449,10 +457,10 @@ export function createReviewer(deps: ReviewerDeps): Reviewer {
           armed.delete(key);
         }
       }
-      for (const [key, pair] of flagTimers) {
+      for (const [key, pair] of wakeUps) {
         if (!its(key)) continue;
         for (const timer of pair) timer.clear();
-        flagTimers.delete(key);
+        wakeUps.delete(key);
       }
       waiting = waiting.filter((j) => j.agentId !== agentId || (j.kind !== "review" && j.kind !== "flags" && j.kind !== "catchup" && j.kind !== "digest"));
       if (lookBack) {
@@ -514,7 +522,7 @@ export function createReviewer(deps: ReviewerDeps): Reviewer {
              join agents a on a.principal_id = f.agent_id and a.memory and not a.paused and a.deleted_at is null`,
         );
         for (const r of flags.rows) {
-          if (armFlags({ kind: "flags", agentId: r.agent_id, conversationId: r.conversation_id })) armed++;
+          if (armAgain({ kind: "flags", agentId: r.agent_id, conversationId: r.conversation_id })) armed++;
         }
         // Catch-ups a restart left unfinished (or whose job never ran) go on where they stopped.
         armed += await queueCatchUps();
@@ -525,8 +533,8 @@ export function createReviewer(deps: ReviewerDeps): Reviewer {
       closed = true;
       for (const timer of timers.values()) timer.clear();
       timers.clear();
-      for (const pair of flagTimers.values()) for (const timer of pair) timer.clear();
-      flagTimers.clear();
+      for (const pair of wakeUps.values()) for (const timer of pair) timer.clear();
+      wakeUps.clear();
       sweepTimer?.clear();
       sweepTimer = null;
       for (const timer of retries.values()) timer.clear();

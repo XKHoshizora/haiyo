@@ -359,10 +359,14 @@ describe("who is told", () => {
 
     learn().used = "on";
     const marked = async () => (await wire(w)).filter((m) => m.usedNotes).map((m) => [m.text, m.usedNotes]);
-    const soup = { kind: "owner", id: kept, text: "晚饭爱喝汤" };
-    expect(await marked()).toEqual([["来碗不放香菜的馄饨。", expect.arrayContaining([{ kind: "owner", id: note, text: "不吃香菜" }, soup])]]);
+    const soup = { kind: "owner", id: kept, text: "晚饭爱喝汤", updatedAt: expect.any(String) };
+    expect(await marked()).toEqual([["来碗不放香菜的馄饨。", expect.arrayContaining([{ kind: "owner", id: note, text: "不吃香菜", updatedAt: expect.any(String) }, soup])]]);
+    // It comes with the version a write from there is held to.
+    const shown = (await wire(w)).flatMap((m) => m.usedNotes ?? []).find((n) => n.id === note)!;
+    const patch = (text: string) => api(app, w.owner, "PATCH", `/api/memory/notes/${note}`, { text, updatedAt: shown.updatedAt });
+    expect((await patch("不吃香菜和葱")).status).toBe(200);
+    expect(await patch("不吃葱")).toMatchObject({ status: 409, json: { error: "note_changed" } });
     // The reply never saw the new words: it is not said to have used them. The other mark stands.
-    expect((await api(app, w.owner, "PATCH", `/api/memory/notes/${note}`, { text: "不吃香菜和葱" })).status).toBe(200);
     expect(await marked()).toEqual([["来碗不放香菜的馄饨。", [soup]]]);
     // An Agent whose memory is off shows nothing of it, as its list of what it learned shows nothing.
     expect((await api(app, w.owner, "PATCH", `/api/agents/${w.agent.id}`, { memory: false })).status).toBe(200);
