@@ -83,7 +83,7 @@ export const toolsMethods = {
     const box = this.deps.toolbox;
     const flags = this.flags.get(run.id);
     if (!box || !flags?.tools) return Promise.reject(new Error("no tool is offered to this run"));
-    if (flags.tools.tapOnly && (call.name === TIMER || call.name === ASK_AGENT || call.name === "my_activity")) {
+    if (flags.tools.tapOnly && ((call.name === TIMER && !flags.tools.continues) || call.name === ASK_AGENT || call.name === "my_activity")) {
       return { output: { error: UNUSABLE } };
     }
     // Pictures in chat (tools/image.ts): `generate_image` for a reply offered it — the owner's message it draws for, the worker's

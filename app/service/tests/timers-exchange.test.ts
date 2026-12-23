@@ -20,7 +20,7 @@ const judge = scriptedJudge();
 const JUDGE = { model: "jev-1", channels: [{ url: "https://judge-a.example.test/v1/systemone", apiKeyEnv: "UPSTREAM_TEST_KEY" }], timeoutMs: 500, dailyLimit: 1000 };
 const NOW = new Date("2026-12-16T06:05:00Z");
 const { app, db } = useApp({
-  env: { ...SITE_ENV, SITE_TIMEZONE: "Asia/Shanghai", JUDGE: JSON.stringify(JUDGE) },
+  env: { ...SITE_ENV, SITE_TIMEZONE: "Asia/Shanghai", JUDGE: JSON.stringify(JUDGE), CHAT_CHOICES: "on" },
   models: gateway,
   judge,
   agentWorker: false,
@@ -186,6 +186,74 @@ describe("words typed with a photo or a file", () => {
     await sayWithFile(w, "", "每天早上六点叫我起床");
     expect(await answers("这是一个闹钟的说明。", { ...PILLS, what: "叫起床" })).toMatchObject({ state: "owner_only" });
     expect(states()).toHaveLength(1);
+  });
+});
+
+describe("a tap on the Agent's own options", () => {
+  /** The Agent answers with `text` and options under it: the card's seq. */
+  const offers = async (w: Where, text: string, question: string, options: string[]): Promise<number> => {
+    gateway.callTools([{ name: "offer_choices", input: { question, options } }]);
+    await answers(text);
+    return (await db.query<{ seq: number }>("select max(seq)::int as seq from messages where conversation_id = $1", [w.conv])).rows[0]!.seq;
+  };
+  const taps = async (who: Actor, w: Where, card: number, option: number) =>
+    expect((await api(app, who, "POST", `/api/conversations/${w.conv}/messages/${card}/card`, { option, clientTxn: `te${++txn}` })).status).toBe(201);
+  const offered = () => gateway.calls.at(-1)!.tools!.map((t) => t.name);
+
+  it("answers its question: the reminder the owner typed is completed, judged by that message and the option they chose", async () => {
+    const w = await owned("te_tap");
+    const asked = await say(w.owner, w.conv, "明天提醒我给妈妈打电话");
+    const card = await offers(w, "好呀。", "几点提醒你", ["上午十点", "下午三点"]);
+    await taps(w.owner, w, card, 1);
+    expect(await answers("好，明天下午三点。", MOM)).toMatchObject({ state: "set" });
+    expect(offered()).toContain(TIMER);
+    // Nothing else is open to a tap.
+    for (const other of ["ask_agent", "my_activity"]) expect(offered()).not.toContain(other);
+    expect(states()).toEqual([
+      {
+        before: [{ owner: "明天提醒我给妈妈打电话" }, { agent: "好呀。\n几点提醒你：上午十点 / 下午三点" }],
+        owner_message: "下午三点",
+        sent_at: expect.any(String),
+        timer: { what: "给妈妈打电话", when: "once, Thursday 2026-12-17 15:00" },
+      },
+    ]);
+    // Kept as what they typed, where they typed it.
+    expect(await timersOf(w.agent.id)).toEqual([{ what: "给妈妈打电话", said: "明天提醒我给妈妈打电话", said_seq: asked, state: "on" }]);
+  });
+
+  it("asked in two steps, both choices are read", async () => {
+    const w = await owned("te_tap2");
+    await say(w.owner, w.conv, "提醒我给妈妈打电话");
+    await taps(w.owner, w, await offers(w, "好呀。", "哪天", ["今天", "明天"]), 1);
+    await taps(w.owner, w, await offers(w, "好。", "几点", ["上午十点", "下午三点"]), 1);
+    expect(await answers("好，明天下午三点。", MOM)).toMatchObject({ state: "set" });
+    expect(states()[0]).toMatchObject({ before: [{ owner: "提醒我给妈妈打电话" }, { owner: "明天" }, { agent: "好。\n几点：上午十点 / 下午三点" }], owner_message: "下午三点" });
+  });
+
+  it("no is still no: a choice of something else sets nothing", async () => {
+    const w = await owned("te_tap3");
+    await say(w.owner, w.conv, "我明天三点有个会");
+    await taps(w.owner, w, await offers(w, "想聊点什么？", "聊什么", ["会议", "笑话"]), 0);
+    judge.answer(() => ({ [TIMER_QUESTION.key]: 0.1 }));
+    expect(await answers("说说看。", { ...MOM, what: "开会" })).toMatchObject({ state: "unsure" });
+    expect(await timersOf(w.agent.id)).toEqual([]);
+  });
+
+  it("somebody else's tap, or one under words the owner has gone on from, is offered no timer", async () => {
+    const g = await grouped("te_tap4", "tetap");
+    await say(g.member, g.conv, "@tetap 每天提醒大家打卡");
+    await taps(g.member, g, await offers(g, "这个得问主人。", "要我去问吗", ["要", "不用"]), 0);
+    await answers("好，我去问。");
+    expect(offered()).not.toContain(TIMER);
+    const w = await owned("te_tap5");
+    await say(w.owner, w.conv, "明天提醒我给妈妈打电话");
+    const card = await offers(w, "好呀。", "几点提醒你", ["上午十点", "下午三点"]);
+    // (So that the next line is not answered: they went on, and tapped after it.)
+    await db.query("update agents set reply_mode = 'mention' where principal_id = $1", [w.agent.id]);
+    await say(w.owner, w.conv, "不用了");
+    await taps(w.owner, w, card, 1);
+    await answers("好，那不提醒了。");
+    expect(offered()).not.toContain(TIMER);
   });
 });
 

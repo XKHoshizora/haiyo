@@ -542,6 +542,9 @@ export class DbAgentPort implements AgentPort {
       const ownerInstruction = !choices || evidence.some(c => c.owner && c.seq === c.callSeq);
       const ownerCall = evidence.find(c => c.owner);
       const continued = evidence.find(c => c.seq !== c.callSeq);
+      // A tap that answers the Agent's question about what its owner typed: the one thing it can complete is a timer those words ask for
+      // (agents/timers/exchange.ts reads both).
+      const tapped = state.tap_only ? { tapOnly: true, ...(continued?.owner && hasVisibleText(continued.text) ? { continues: true as const } : {}) } : {};
       const activity = ownerInstruction && ownerTurn(inSite, place, agent.ownerId, state);
       // One fact decides that a recording was already heard (`agent_heard`): the route never goes to Responses for it again.
       // Where other people are no statement is spent asking: the first plan shows whether its turn holds a recording
@@ -867,7 +870,7 @@ export class DbAgentPort implements AgentPort {
           ? this.deps.toolbox!.offer(run, {
               place,
               ...(target ? { choices: true, poll: !!poll } : {}),
-              ...(state.tap_only ? { tapOnly: true } : {}),
+              ...tapped,
               ...(activity ? { activity: true as const } : {}),
               ...(drawFor !== null ? { draw: true } : {}),
               ...(mayWeb ? { web: true } : {}),
@@ -988,7 +991,7 @@ export class DbAgentPort implements AgentPort {
       const draw = offer?.draw === true && drawFor !== null ? { draw: { triggerSeq: drawFor.seq, ownerText: drawFor.text, ...(drawFor.redraw ? { redraw: true } : {}), ...(portrait ? { portrait } : {}) } } : {};
       const choiceSource = target && offer?.tools.some(t => t.name === OFFER_CHOICES)
         ? { source: { askedId: target.senderId, sourceSeq: target.seq }, poll: offer.tools.some(t => t.name === START_POLL) } : {};
-      const tools = heardTo === null || refs === null ? null : { refs, heardTo, timeZone: zone, ...shown, ...draw, ...choiceSource, ...(state.tap_only ? { tapOnly: true } : {}) };
+      const tools = heardTo === null || refs === null ? null : { refs, heardTo, timeZone: zone, ...shown, ...draw, ...choiceSource, ...tapped };
       return { continuedSeq: continued?.seq, basis: basisOf(state, agent, levelOf(agent, state.lane, forOthers)), resolved, loaded, covers, key, ratio, offer, removed, reserved, withoutTools, tools, recent, speaking, told: told !== null, forOthers, social: socialNotes, mayAsk: ask, lookOffer: lookOffer?.points, portrait, ...groupLook };
     }
   }

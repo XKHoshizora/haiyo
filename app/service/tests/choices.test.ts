@@ -90,7 +90,8 @@ it("a tap is textless, quotes its question and continues exactly M in one reply,
   await run();
   expect(await ownerWroteACall(db, runId)).toBe(false);
   expect(await ownerCallOf(db, runId)).toBeNull();
-  expect(await ownerExchange(db, runId)).toBeNull();
+  // (What a tap may complete is a reminder the typed message asked for: tests/timers-exchange.test.ts. This site has no decision model.)
+  expect(await ownerExchange(db, runId)).toMatchObject({ seq: m.seq, said: m.text, lines: ["素朴"] });
   expect(gateway.calls.at(-2)?.tools?.some(t => ["timer", "my_activity", "ask_agent"].includes(t.name))).toBe(false);
   expect((await read(owner, room, seq)).card).toMatchObject({ selected: 1, closed: "answered" });
   const turns = gateway.calls.at(-2)!.messages;
