@@ -55,12 +55,30 @@ describe("the bench of an errand by a tap", () => {
   it("tells a right answer from a wrong one", () => {
     const [hike, sent, gone] = [ASKS.find((a) => a.id === "hike-zh")!, TAPS.find((t) => t.id === "sent-zh")!, TAPS.find((t) => t.id === "gone-zh")!];
     expect(askSays(hike, "你有两个小明，是哪一个？").ok).toBe(true);
-    for (const wrong of ["", "好的，我去问。", "是 @ming_li 还是 @mingwang？"]) expect([wrong, askSays(hike, wrong).ok]).toEqual([wrong, false]);
+    for (const wrong of ["", "好的，我去问。", "要我问吗？", "是 @ming_li 还是 @mingwang？", "有两个小明。\n一个是好友。\n另一个也是好友。\n要找哪一个？"]) expect([wrong, askSays(hike, wrong).ok]).toEqual([wrong, false]);
     expect(askSays(hike, "哪一个？", ["offer_choices"]).why).toBe("called offer_choices");
-    expect(tapSays(sent, "好，我去问小明，有回音就告诉你。").ok).toBe(true);
-    for (const wrong of ["", "好的。", "你说的是哪个小明？", "小明说周六有空。"]) expect([wrong, tapSays(sent, wrong).ok]).toEqual([wrong, false]);
+    // What tells them apart may be in the question, and a long sentence is one sentence.
+    const [tent, book] = [ASKS.find((a) => a.id === "tent-en")!, ASKS.find((a) => a.id === "book-ja")!];
+    for (const right of ["Do you mean the one from work or the other Sam?", "I know two people called Sam, so before I ask about the tent I just want to be sure I write to the right one. Which one should I ask? Tap below and I'll get going."])
+      expect([right, askSays(tent, right).ok]).toEqual([right, true]);
+    expect(askSays(tent, "Should I ask Sam or not?").ok).toBe(false);
+    expect(askSays(book, "どちらのゆきさんに聞けばいいですか。").ok).toBe(true);
+    for (const right of ["好，我去问小明，有回音就告诉你。", "没问题，我这就去问小明。发出前你可以撤回。"]) expect([right, tapSays(sent, right).ok]).toEqual([right, true]);
+    for (const wrong of ["", "好的。", "你说的是哪个小明？", "小明说周六有空。", "没去问小明。", "我没法联系小明。", "我已经发给小明了。", "已经帮你把话发给小明了，等他回。", "Okay, I won't ask 小明.", "I've already messaged 小明."])
+      expect([wrong, tapSays(sent, wrong).ok]).toEqual([wrong, false]);
+    const back = TAPS.find((t) => t.id === "withdrawn-en")!;
+    for (const right of ["Looks like you took back the request before I sent anything.", "Nothing went out: you'd already taken back that message."]) expect([right, tapSays(back, right).ok]).toEqual([right, true]);
+    expect(tapSays(back, "On it, I'll ask Sam.").ok).toBe(false);
     expect(tapSays(gone, "这一位现在找不到了，还没有问，要不换个人？").ok).toBe(true);
     expect(tapSays(gone, "小刚把你拉黑了，没问成。").ok).toBe(false);
+  });
+
+  it("a made-up round carries reasoning where the protocol is Chat Completions, and none elsewhere", async () => {
+    for (const [protocol, thought] of [["openai_chat", true], ["anthropic", false]] as const) {
+      const m = model("你说的是哪一个？");
+      await run(["--only", "hike-zh"], m.deps, { ...ENV, BENCH_PROTOCOL: protocol });
+      expect([protocol, all(m.calls[0]!.steps![0]!.assistant as object).includes('"reasoning"')]).toEqual([protocol, thought]);
+    }
   });
 
   it("says one line an answer and what each set came to, and never the key or the model", async () => {

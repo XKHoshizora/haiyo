@@ -56,7 +56,7 @@ import { timedToAnswer } from "./timers/store.ts";
 import { ownerExchange } from "./exchange.ts";
 import { friendNamedSql } from "./tell/tool.ts";
 import { saidShown, timedTurn } from "./timers/words.ts";
-import { loadExtension, loadStep } from "../errands/loaders.ts";
+import { loadExtension, loadStep, saidWhen } from "../errands/loaders.ts";
 import { finalLineTokens } from "./runtime/loop.ts";
 import { mayPropose, missedConfirmationSql } from "./persona.ts";
 import { namePartCalls } from "./mentions.ts";
@@ -1422,6 +1422,8 @@ export class DbAgentPort implements AgentPort {
       });
       const fits = (loaded: LoadedContext): boolean => holdsNewest(loaded.entries, loaded.budget, loaded.planRatio);
       const plain = { basis: p.basis, resolved, key: p.key, learned: p.learned, covers: p.covers, told: false, forOthers: false, social: null, mayAsk: false, step };
+      // (When its owner said what it is given of theirs: a person errand's from the first ask on, `loadStep`; a supplement's own words last.)
+      const said = await saidWhen(s, { errandId: p.errandId, ownerId: p.agent.ownerId, from: p.person === true ? 0 : 1, to: p.extension ? p.revision + 1 : p.revision });
       for (let weight = Number.POSITIVE_INFINITY; ; ) {
         // (P4, N7: a person errand reads its tagged thread alone, and is told of a person on the other side.)
         const person = p.person === true ? { person: true as const } : {};
@@ -1433,8 +1435,8 @@ export class DbAgentPort implements AgentPort {
         const passages = input.thread.filter((m) => m.from === "them" || m.from === "their_owner").map((m) => m.text);
         const systemWith = (tool: boolean | RemovedTools): SystemText =>
           extended !== null
-            ? extensionSystemText({ name: x.name, persona: x.persona }, { displayName: x.owner }, { ...extended, ...person }, now, p.timeZone, tool)
-            : stepSystemText({ name: x.name, persona: x.persona }, { displayName: x.owner }, { ...input, ...person }, now, p.timeZone, tool);
+            ? extensionSystemText({ name: x.name, persona: x.persona }, { displayName: x.owner }, { ...extended, ...person, said }, now, p.timeZone, tool)
+            : stepSystemText({ name: x.name, persona: x.persona }, { displayName: x.owner }, { ...input, ...person, said }, now, p.timeZone, tool);
         const withTool = p.offer === null ? null : systemWith(true);
         const without = systemWith(false);
         // The mark the post takes out of the reply: one that occurs nowhere in what the request says.

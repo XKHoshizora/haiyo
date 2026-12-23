@@ -135,9 +135,9 @@ export const ASK_SEVERAL =
  * and says the names no second time. `several`: they are more than one the owner asked for, one of them first.
  */
 export const ASK_BUTTONS =
-  "主人说的对得上不止一个，named 里是每一个的名字和是谁。系统会把这几个做成按钮，放在你这条回复的下方，带着头像、名字和是谁；主人点一个，就会直接去找那一个，不用再说一遍。所以这条回复只用你自己的话问一句要找哪一个：不要再把名字列一遍，也不要用 offer_choices。";
+  "主人说的对得上不止一个，named 里是每一个的名字和是谁。系统会把这几个做成按钮，放在你这条回复的下方，带着头像、名字和是谁；主人点一个，就会直接去找那一个，不用再说一遍。所以这条回复只用你自己的话问要找哪一个，一句话就够：名字和是谁，按钮上都有，不要再说一遍，也不要用 offer_choices。";
 export const ASK_BUTTONS_SEVERAL =
-  "主人这次提到了不止一个要找的对象，named 里是每一个的名字和是谁。一次只能替主人去找一个，这次什么都还没发。系统会把这几个做成按钮，放在你这条回复的下方，带着头像、名字和是谁；主人点一个，就会直接去找那一个，其余的之后可以再让你去找。所以这条回复只用你自己的话告诉主人一次只能找一个，问先找哪一个：不要再把名字列一遍，也不要用 offer_choices。";
+  "主人这次提到了不止一个要找的对象，named 里是每一个的名字和是谁。一次只能替主人去找一个，这次什么都还没发。系统会把这几个做成按钮，放在你这条回复的下方，带着头像、名字和是谁；主人点一个，就会直接去找那一个，其余的之后可以再让你去找。所以这条回复只用你自己的话告诉主人一次只能找一个，问先找哪一个，一两句话就够：名字和是谁，按钮上都有，不要再说一遍，也不要用 offer_choices。";
 
 /** A tap on such a button came to nobody: that one cannot be found any more; or the words it was about were taken back. */
 export const ASK_TAP_GONE =

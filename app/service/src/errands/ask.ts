@@ -585,8 +585,12 @@ export function createAskTool(deps: AskToolDeps): AskTool {
       const tap = r.call_seqs.map(Number).includes(run.tap) ? await tappedOf(deps.db, run, run.tap) : null;
       const answer: ToolAnswer = tap === null ? { state: "not_named" } : await decideOnce(deps, run, [run.tap], tap);
       deps.log.info({ metric: "errand_gate", state: answer.state, tap: 1 }, "an errand was asked for with a tap");
-      // Said as it is for a tap: the one they pointed at is gone, or they took back the words it was for. Never that nobody was named.
-      if (answer.state === "not_named") return { state: "not_named", reason: "tap_gone" } as Awaited<ReturnType<AskTool>>;
+      // Said as it is for a tap: the one they pointed at is gone, or they took back the words it was for. Never that nobody was named; and
+      // an errand that went to a friend who is none any more (nobody to name now) went out all the same.
+      if (answer.state === "not_named") {
+        const kept = (await deps.db.query<StoredRow>(STORED_ROW, [run.conversationId, run.tap])).rows[0]?.outcome;
+        return (kept === "started" || kept === "extended" ? { state: kept } : { state: "not_named", reason: "tap_gone" }) as Awaited<ReturnType<AskTool>>;
+      }
       if (answer.state === "unavailable" && tap !== null && (await takenBack(deps.db, run.conversationId, tap.callSeqs))) return { state: "unavailable", reason: "tap_withdrawn" } as Awaited<ReturnType<AskTool>>;
       return answer as Awaited<ReturnType<AskTool>>;
     }
@@ -645,19 +649,20 @@ const POINTED_AT = { by: "handle", unique: true, co: true, untainted: true, conf
 
 /**
  * Whom the buttons under an ask-back stand for, in the order shown, with the words on each: the choices of the instruction stored for
- * `maxSeq` as the owner may see them now. Only where the judge passed every one of them as somebody these words ask for, there are two to
- * `SHOWN_MAX`, and none is the asking Agent itself; else null, and the owner answers in words.
+ * `maxSeq` as the owner may see them now. Only where the judge passed every one of them as somebody these words ask for, an earlier turn
+ * joined to them was meant for every one too (`AskRecord.apart`), there are two to `SHOWN_MAX`, and none is the asking Agent itself; else
+ * null, and the owner answers in words.
  */
 async function buttonsFor(deps: AskToolDeps, run: Run, maxSeq: number): Promise<{ ask: string; who: string[]; options: string[] } | null> {
   const row = (await deps.db.query<StoredRow>(STORED_ROW, [run.conversationId, maxSeq])).rows[0];
   const record = row?.outcome === "ambiguous" ? await readRecord(deps.db, row.id) : null;
-  if (row === undefined || record === null) return null;
+  if (row === undefined || record === null || record.apart) return null;
   const named = await pointedAt(deps, run.ownerId, record.asked.map((a) => a.id));
   const who = named.map((n) => n.id);
   const passed = new Set(record.keys.flatMap((k) => (k.verdict === "pass" ? k.ids : [])));
   if (who.length < 2 || record.asked.length > SHOWN_MAX || who.includes(run.agentId) || !who.every((id) => passed.has(id))) return null;
   // The words stand alone: they become the owner's own bubble. Two that would read the same say their handles too.
-  const words = named.map((n) => `${n.remark ?? n.name}（${n.type === "好友" ? "好友" : n.owner === undefined ? "我的 Agent" : `${n.owner}的 Agent`}）`);
+  const words = named.map(buttonWords);
   return { ask: row.id, who, options: words.map((w, i) => (words.indexOf(w) === words.lastIndexOf(w) ? w : `${w} ${named[i]!.handle}`)) };
 }
 
@@ -803,6 +808,9 @@ async function choicesOf(deps: SeenDeps, ownerId: string, ids: readonly string[]
     })
     .slice(0, SHOWN_MAX);
 }
+
+/** One of `named` in the words of its button: the name (the one its owner gave them, when there is one) and who that is. */
+export const buttonWords = (n: Named): string => `${n.remark ?? n.name}（${n.type === "好友" ? "好友" : n.owner === undefined ? "我的 Agent" : `${n.owner}的 Agent`}）`;
 
 /** `choicesOf` with the id of each, for the buttons that stand for them: as they are offered (`buttonsFor`), and as their owner is shown them (messages/read.ts). */
 export async function pointedAt(deps: SeenDeps, ownerId: string, ids: readonly string[]): Promise<Array<Named & { id: string }>> {
@@ -954,13 +962,13 @@ async function decideOnce(deps: AskToolDeps, run: Run, seqs: number[], tap?: Tap
           if (answer !== "again") return answer;
           await dropInterim(deps, run, now, maxSeq);
         }
-        // (For a tap, the words of the question it answers: a name typed just before it may have sent them to that one already.)
-        const made = await askedAlready(deps, run, tap?.callSeqs ?? seqs);
-        if (made !== null && made.rest.length === 0 && (tap === undefined || made.row.matched_id === tap.id)) {
+        // (A tap is the one answer to its question: a line typed after that closes the buttons, messages/choices.ts `tapChoice`.)
+        const made = tap ? null : await askedAlready(deps, run, seqs);
+        if (made !== null && made.rest.length === 0) {
           const answer = await storedAnswer(deps, run, made.row);
           return answer === "again" ? { state: "not_named" } : answer;
         }
-        return await decideReserved(deps, run, tap ? seqs : made?.rest ?? seqs, until, tap);
+        return await decideReserved(deps, run, made?.rest ?? seqs, until, tap);
       } finally {
         clearInterval(timer);
         await chain.catch(() => {});
@@ -1080,6 +1088,8 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[], until
   let said = "";
   /** The whole instruction's text, where `said` is this turn's alone: an ask nothing took joined a turn that names whom it is for. */
   let whole: string | null = null;
+  /** An earlier turn it joins was meant for one of those it now fits only (`AskRecord.apart`). */
+  let apart = false;
   const digest = (): string => saidSha256(whole ?? said);
   let reading: Reading;
   let clarify: Clarify | undefined;
@@ -1281,6 +1291,7 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[], until
         mapping = stored;
         instruction = [...new Set([...back.seqs, ...seqs])].sort((p1, p2) => p1 - p2);
         turns = back.record.turns + 1;
+        apart = back.record.apart === true || back.firstContact !== null;
       }
     }
   }
@@ -1455,6 +1466,7 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[], until
     if (unsent.length > 0 && d.outcome !== "none") {
       instruction = [...unsent.flatMap((u) => u.seqs), ...seqs];
       turns += unsent.length;
+      apart = !whomOf(d).every((id) => to.includes(id));
       // Counted, with how many turns only: no name, no text.
       deps.log.info({ metric: "errand_ask_unsent", joined: unsent.length }, "an ask that nothing took joined the next one");
     }
@@ -1569,7 +1581,7 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[], until
       const { choices, asked } = await choicesForAsk(deps, run.ownerId, d.asked, askedOf(d.asked));
       return keep(
         { state: d.outcome, handles, named: choices, reason: d.reason },
-        { reason: d.reason, strong: null, asked, mapped: mappedBesides(d.asked), keys: keyRecord() },
+        { reason: d.reason, strong: null, asked, mapped: mappedBesides(d.asked), keys: keyRecord(), ...(apart ? { apart } : {}) },
         d.outcome === "whose" ? d.asked[0] : null,
       );
     }

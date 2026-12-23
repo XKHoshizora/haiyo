@@ -1,8 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ASK_AGENT, ASK_BUTTONS, ASK_BUTTONS_SEVERAL, ASK_NOTES, ASK_NOTES_PERSON, ASK_TAP_GONE, ASK_TAP_WITHDRAWN, ASK_TAPPED } from "../src/agents/tools/ask.ts";
+import { siteDate } from "../src/agents/runtime/prompt.ts";
 import { INTENT_QUESTION } from "../src/errands/judge.ts";
 import { loadOpening } from "../src/errands/loaders.ts";
+import { SHOWN_MAX } from "../src/errands/resolve.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
+import { OFFER_CHOICES } from "../src/messages/card-label.ts";
 import { unfriend } from "../src/social/friends.ts";
 import { hermetic } from "./errands-b-config.ts";
 import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
@@ -10,7 +13,7 @@ import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge } from "./helpers/judge.ts";
 import { scriptedGateway } from "./helpers/models.ts";
-import { closeAllSockets } from "./helpers/ws.ts";
+import { closeAllSockets, connect } from "./helpers/ws.ts";
 
 /**
  * An errand by a tap (docs/design/2026-12-24-errand-by-tap.md): an owner's words fit several; the service hangs those it found under the
@@ -52,7 +55,8 @@ interface Shown {
   senderId: string | null;
   text?: string;
   card?: { question: string; options: string[]; selected: number | null; closed: string | null; who?: Array<{ id: string; name: string; handle: string; type: string; owner?: string; remark?: string } | null> };
-  tap?: { label: string };
+  tap?: { label: string; preview: string };
+  replyTo?: { text?: string };
 }
 
 let a: Actor;
@@ -85,6 +89,9 @@ const errands = async () =>
 const settle = () => db.query("update principals set name_changed_at = now() - interval '30 days'");
 const agentOf = async (owner: Actor, part: string, name: string): Promise<string> =>
   (await mustCreateAgent(app, owner, { handle: part, name, model: { source: "site", id: "fast" } })).id as string;
+/** The lines that only give the word: what to ask was said before (the judge's own reading, scripted). */
+const BARE = "去问小明吧";
+const saidIn = (state: string): string => (JSON.parse(state) as { said?: string }).said ?? "";
 
 /** The owner asks, their Agent's `ask_agent` finds several, and the Agent asks which: the asked line, and the question with its card. */
 async function offered(text = HIKE, question = ASKED): Promise<{ line: number; seq: number; asking: ModelCall }> {
@@ -112,9 +119,9 @@ const openingWritten = () => db.query("update agent_runs set status = 'done', fi
 beforeEach(async () => {
   n = 0;
   judge.calls.splice(0);
-  judge.answer((_state, questions) =>
+  judge.answer((state, questions) =>
     questions.some((q) => q.key === "intent")
-      ? { intent: Object.fromEntries(Object.keys(INTENT_QUESTION.options).map((o) => [o, o === "ask_contact" ? 0.9 : o === "mention" ? 0.1 : 0])), says_what: 0.95 }
+      ? { intent: Object.fromEntries(Object.keys(INTENT_QUESTION.options).map((o) => [o, o === "ask_contact" ? 0.9 : o === "mention" ? 0.1 : 0])), says_what: saidIn(state) === BARE ? 0.05 : 0.95 }
       : Object.fromEntries(questions.map((q) => [q.key, 0.1])),
   );
   a = await signUp(app, "tapa");
@@ -172,6 +179,41 @@ describe("two friends of one name", () => {
     expect(card!.who![i]).toMatchObject({ name: "小明", remark: "爬山的小明" });
     expect(card!.options[i]!.startsWith("爬山的小明")).toBe(true);
   });
+
+  it("the words of a button, of its bubble and of a quote of it are the name of now with the handle, and the words of then once that one is gone", async () => {
+    const { seq } = await offered();
+    const button = await buttonOf(seq, ming.id);
+    const shown = (await at(seq)).card!.options[button]!;
+    expect(shown).toBe(`小明（好友） @${ming.handle}`);
+    const { seq: tapSeq } = await tapped(seq, ming.id);
+    await db.query("insert into contact_remarks (owner_id, target_id, remark) values ($1, $2, '爬山的小明')", [a.id, ming.id]);
+    const quote = await post("messages", { text: "就是他", replyToSeq: tapSeq, clientTxn: "quote" });
+    expect(quote.status).toBe(201);
+    const now = `爬山的小明（好友） @${ming.handle}`;
+    const words = async () => [(await at(seq)).card!.options[button], (await at(tapSeq)).tap!.label, (await at(tapSeq)).tap!.preview, (await at(quote.json.message.seq)).replyTo!.text];
+    expect(await words()).toEqual([now, now, `[选项] ${now}`, `[选项] ${now}`]);
+    await db.tx((t) => unfriend(t, a.id, ming.id));
+    const then = (await db.query<{ o: string[] }>("select body -> 'card' -> 'options' as o from messages where conversation_id = $1 and seq = $2", [x.own, seq])).rows[0]!.o[button]!;
+    expect(then).not.toContain("爬山");
+    expect(await words()).toEqual([then, then, `[选项] ${then}`, `[选项] ${then}`]);
+  });
+
+  it("the last of as many as a question can have is tapped like the first", async () => {
+    const more: string[] = [];
+    for (let i = 3; i <= SHOWN_MAX; i++) {
+      const one = await signUp(app, `ming${i}`);
+      await befriend(app, a, one);
+      more.push(one.id);
+    }
+    await db.query("update principals set display_name = '小明' where id = any($1::uuid[])", [more]);
+    await settle();
+    const { seq } = await offered();
+    const { who } = (await at(seq)).card!;
+    expect(who).toHaveLength(SHOWN_MAX);
+    await tapped(seq, who!.at(-1)!.id);
+    expect(await errands()).toMatchObject([{ target: who!.at(-1)!.id }]);
+    expect((await tap(seq, SHOWN_MAX)).status).toBe(400);
+  });
 });
 
 describe("two Agents of one name", () => {
@@ -182,7 +224,7 @@ describe("two Agents of one name", () => {
     await settle();
     const { line, seq } = await offered("帮我问问阿默，周六下午去不去爬山");
     const { card } = await at(seq);
-    expect([...card!.options].sort()).toEqual(["阿默（小周的 Agent）", "阿默（小林的 Agent）"].sort());
+    expect(card!.options).toEqual(card!.who!.map((w) => `阿默（${w!.id === his ? "小周" : "小林"}的 Agent） ${w!.handle}`));
     const t = await tapped(seq, his);
     expect(await errands()).toMatchObject([{ target: his, seqs: [line, t.seq] }]);
     expect(said(t.call)).toContain(quoted(quoted(ASK_NOTES.started)));
@@ -210,14 +252,43 @@ describe("one tap, one errand", () => {
     expect((await db.query("select 1 from errand_instructions where errand_id is not null")).rowCount).toBe(1);
   });
 
-  it("the name typed first and then tapped, answered in one reply, goes out once, also when the model asks again", async () => {
+  it("a line typed after the question is its answer: the buttons count no more, unless it is taken back", async () => {
+    const { seq } = await offered();
+    const typed = await say(`@${other.handle} 那个`);
+    const late = await tap(seq, await buttonOf(seq, ming.id));
+    expect([late.status, JSON.stringify(late.json)]).toEqual([409, expect.stringContaining('"closed"')]);
+    expect((await post(`messages/${typed}/recall`, {})).status).toBeLessThan(300);
+    expect((await tap(seq, await buttonOf(seq, ming.id))).status).toBe(201);
+    gateway.reply("好，我这就去问。");
+    await run();
+    expect(await errands()).toMatchObject([{ target: ming.id }]);
+  });
+
+  it("the name typed goes out once, and the button of the other one sends nothing beside it", async () => {
     const { seq } = await offered();
     await say(`@${other.handle} 那个`);
-    expect((await tap(seq, await buttonOf(seq, other.id))).status).toBe(201);
+    expect((await tap(seq, await buttonOf(seq, ming.id))).status).toBe(409);
     gateway.callTools([{ name: ASK_AGENT, input: {} }]).reply("好，我这就去问。");
     await run();
     expect(await errands()).toMatchObject([{ target: other.id }]);
-    expect((await db.query("select 1 from errand_instructions where errand_id is not null")).rowCount).toBe(1);
+  });
+
+  it("sent, and that friend gone before the reply is made again: told as what was done, not that nothing went out", async () => {
+    const { seq } = await offered();
+    expect((await tap(seq, await buttonOf(seq, ming.id))).status).toBe(201);
+    gateway.fail("provider_rejected");
+    await run();
+    expect((await errands()).length).toBe(1);
+    await db.tx((t) => unfriend(t, a.id, ming.id));
+    await openingWritten();
+    const failed = (await db.query<{ id: string }>("select id from agent_runs where agent_id = $1 and status = 'failed'", [x.id])).rows[0]!;
+    expect((await post("runs/retry", { runId: failed.id })).status).toBe(201);
+    gateway.reply("好，这就去办。");
+    await run();
+    const told = said(gateway.calls.at(-1)!);
+    expect(told).toContain(quoted(quoted(ASK_NOTES.started)));
+    expect(told).not.toContain(quoted(quoted(ASK_TAP_GONE)));
+    expect((await errands()).length).toBe(1);
   });
 
   it("only the one asked taps, and nobody else is shown the conversation", async () => {
@@ -253,7 +324,79 @@ describe("what was so when the buttons were shown is so no more", () => {
   });
 });
 
+describe("a new topic", () => {
+  it("closes the open buttons of the conversation at once, on the open pages too, and no tap counts after it", async () => {
+    const { seq } = await offered();
+    const page = await connect(app, a);
+    expect((await post("topic", undefined)).status).toBe(201);
+    expect(await at(seq)).toMatchObject({ card: { closed: "moved_on", selected: null } });
+    await page.waitFor((f) => f.type === "message" && f.message?.seq === seq && f.message.card?.closed === "moved_on");
+    expect((await tap(seq, 0)).status).toBe(409);
+    expect(await errands()).toEqual([]);
+  });
+
+  it("closes a choice the model offered as well", async () => {
+    await say("晚上吃什么好");
+    gateway.callTools([{ name: OFFER_CHOICES, input: { question: "哪个？", options: ["面", "饭"] } }]).reply("想吃哪个？");
+    await run();
+    const seq = (await messages()).at(-1)!.seq;
+    expect((await at(seq)).card!.closed).toBeNull();
+    expect((await post("topic", undefined)).status).toBe(201);
+    expect((await at(seq)).card!.closed).toBe("moved_on");
+    expect((await tap(seq, 0)).status).toBe(409);
+  });
+});
+
+describe("the day it was said", () => {
+  const YESTERDAY = "update messages set created_at = created_at - interval '1 day' where conversation_id = $1 and seq = $2";
+  /** The request the opening was written from, after a tap on the button of `id` for words of `day`. */
+  async function written(text: string, id: () => string, day: "today" | "yesterday"): Promise<{ system: string; date: string }> {
+    const { line, seq } = await offered(text);
+    if (day === "yesterday") await db.query(YESTERDAY, [x.own, line]);
+    await tapped(seq, id());
+    gateway.reply("你好，想问你一件事。");
+    await run();
+    const at = (await db.query<{ at: Date }>("select created_at as at from messages where conversation_id = $1 and seq = $2", [x.own, line])).rows[0]!.at;
+    return { system: gateway.calls.at(-1)!.system, date: siteDate(at, app.deps.config.siteTimezone) };
+  }
+
+  it("words of yesterday are written to a friend with the date they were said on; words of today with nothing added", async () => {
+    const early = await written(HIKE, () => ming.id, "yesterday");
+    expect(early.system).toContain(`主人的话是在${early.date}说的`);
+  });
+
+  it("words of today are written with nothing added", async () => {
+    expect((await written(HIKE, () => ming.id, "today")).system).not.toContain("主人的话是在");
+  });
+
+  it("the same to an Agent", async () => {
+    await agentOf(ming, "amo", "阿默");
+    const his = await agentOf(other, "amo", "阿默");
+    await settle();
+    const early = await written("帮我问问阿默，明天去不去爬山", () => his, "yesterday");
+    expect(early.system).toContain(`主人的话是在${early.date}说的`);
+  });
+});
+
 describe("where there are no buttons", () => {
+  it("an earlier line that meant one of them only joins the next: which of them is asked in words", async () => {
+    await say(`帮我问问 @${ming.handle}，周六下午去不去爬山`);
+    gateway.reply("好，我这就去问。");
+    await run();
+    const { seq, asking } = await offered(BARE);
+    expect(answer(asking)).toMatchObject({ state: "ambiguous" });
+    expect(answer(asking).note).not.toContain(ASK_BUTTONS);
+    expect((await at(seq)).card).toBeUndefined();
+  });
+
+  it("the same earlier line without anybody of its own keeps them", async () => {
+    await say(HIKE);
+    gateway.reply("好，我这就去问。");
+    await run();
+    const { seq } = await offered(BARE);
+    expect((await at(seq)).card!.who).toHaveLength(2);
+  });
+
   it("one name found, or a choice that holds the asking Agent itself, is asked in words", async () => {
     await db.query("update principals set display_name = '小记' where id = $1", [ming.id]);
     const { seq, asking } = await offered("帮我问问小记，周六下午去不去爬山");
@@ -272,6 +415,38 @@ describe("where there are no buttons", () => {
     await run();
     expect(said(gateway.calls.at(-1)!)).not.toContain(quoted(ASK_TAPPED));
     expect(await errands()).toEqual([]);
+  });
+});
+
+describe("a choice the model makes beside the buttons", () => {
+  const second = { name: OFFER_CHOICES, input: { question: "哪个小明？", options: ["高个小明", "矮个小明"] } };
+  const shown = async () => (await messages()).filter((m) => m.senderId === x.id).at(-1)!;
+
+  it("is answered as made already, and the reply goes out with the buttons", async () => {
+    await say(HIKE);
+    gateway.callTools([{ name: ASK_AGENT, input: {} }]).callTools([second]).reply(ASKED);
+    await run();
+    const { card, text } = await shown();
+    expect([text, card!.question, card!.closed, card!.who!.length]).toEqual([ASKED, ASKED, null, 2]);
+    expect(card!.options).not.toContain("高个小明");
+    const last = gateway.calls.at(-1)!;
+    expect((last.steps ?? []).flatMap((s) => s.results).find((r) => r.name === OFFER_CHOICES)?.output).toMatchObject({ state: "offered" });
+    expect(said(last)).not.toContain("卡片未发出");
+  });
+
+  it("words said beside another call do not go out ahead of the question: one message, with the buttons", async () => {
+    const line = await say(HIKE);
+    gateway.callTools([{ name: ASK_AGENT, input: {} }]).callTools([{ name: "search_messages", input: { query: "爬山" } }], { text: "我看看。" }).reply(ASKED);
+    await run();
+    expect((await messages()).filter((m) => m.seq > line && m.senderId === x.id).map((m) => [m.text, m.card?.who?.length])).toEqual([[`我看看。\n\n${ASKED}`, 2]]);
+  });
+
+  it("with the question in the same breath: nothing more is asked of the model", async () => {
+    await say(HIKE);
+    gateway.callTools([{ name: ASK_AGENT, input: {} }]).callTools([second], { text: ASKED });
+    await run();
+    const { card, text } = await shown();
+    expect([text, card!.question, card!.who!.length]).toEqual([ASKED, ASKED, 2]);
   });
 });
 
@@ -294,4 +469,22 @@ it("a later reply is shown what came of the tap as of any ask", async () => {
   await run();
   const calls = gateway.calls.at(-1)!.messages.flatMap((m) => m.parts as Array<{ type: string; name?: string }>).filter((p) => p.name === ASK_AGENT);
   expect(calls.length).toBeGreaterThan(0);
+});
+
+it("a tap and a line answered in one reply: a later reply is shown whom the tap went to and what came back", async () => {
+  const { seq } = await offered();
+  expect((await tap(seq, await buttonOf(seq, other.id))).status).toBe(201);
+  await say("谢谢");
+  gateway.reply("好，我这就去问。");
+  await run();
+  const [e] = await errands();
+  expect(e).toMatchObject({ target: other.id });
+  await openingWritten();
+  await db.query("insert into errand_reports (errand_id, side, n, kind, text) values ($1, 'initiator', 1, 'interim', '他说周六能去')", [e!.id]);
+  await say("问得怎么样了");
+  gateway.reply("他能去。");
+  await run();
+  const told = gateway.calls.at(-1)!.messages.flatMap((m) => m.parts as Array<{ type: string; name?: string; output?: unknown }>).filter((p) => p.name === ASK_AGENT && p.type === "tool-result").map((p) => p.output);
+  const { state } = (await db.query<{ state: string }>("select state from errands where id = $1", [e!.id])).rows[0]!;
+  expect(told).toEqual([expect.objectContaining({ status: "ambiguous" }), expect.objectContaining({ to: other.handle, status: state, reports: [{ kind: "interim", text: "他说周六能去" }] })]);
 });

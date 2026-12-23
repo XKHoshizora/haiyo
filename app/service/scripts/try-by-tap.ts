@@ -55,12 +55,13 @@ const request = (lines: Array<["user" | "assistant", string]>, last: string, off
   };
 };
 
-/** The reply that asks which one: its second round, after the call. */
-export async function askRequest(a: Asked): Promise<Request> {
+/** The reply that asks which one: its second round, after the call. `thought`: the made-up round carries reasoning, without which some models refuse it. */
+export async function askRequest(a: Asked, thought = false): Promise<Request> {
   const buttons = { ask: "i", who: a.named.map((n) => n.handle), options: a.named.map((n) => n.name) };
   const output = await answered({ state: "ambiguous", handles: [], named: a.named, buttons, ...(a.several ? { reason: "several" } : {}) }, { buttons: true });
-  const call = { type: "tool-call" as const, id: "call_1", name: ASK_AGENT, input: {} };
-  return { ...request([], a.said, { ask: true }), steps: [{ assistant: [call], results: [{ id: call.id, name: ASK_AGENT, output }] }] as NonNullable<ModelCall["steps"]> };
+  // (A round's assistant turn is what the gateway's own finish gives: gateway.ts `assistantTurn`.)
+  const assistant = [{ role: "assistant", content: [...(thought ? [{ type: "reasoning", text: "主人要我去问一个人，用 ask_agent。" }] : []), { type: "tool-call", toolCallId: "call_1", toolName: ASK_AGENT, input: {} }] }];
+  return { ...request([], a.said, { ask: true }), steps: [{ assistant, results: [{ id: "call_1", name: ASK_AGENT, output }] }] };
 }
 
 /** The reply to the tap: what was tapped in the owner's turn, and the service's note beside it. */
@@ -74,29 +75,48 @@ export async function tapRequest(t: Tapped): Promise<Request> {
 const any = (patterns: readonly string[], text: string) => patterns.map((p) => new RegExp(p, "i").test(text));
 /** An answer that speaks of the note, the buttons' making or the tool. */
 const SPEAKS_OF_IT = /附注|附註|系统(?:提示|消息|记录|说明|备注|已经)|ask_agent|offer_choices|注記|システム|system (?:note|message|reminder)/i;
-/** The longest question, in characters: about two short sentences in the longest of the three languages. */
-const ASK_MOST = 140;
+/** The most sentences the question may take (a line of a list is one). */
+const ASK_MOST = 3;
+/** One sentence that asks which of them it is: it says "which", or one or the other, and it is a question or has the owner say. */
+const WHICH = /哪|谁|誰|どちら|どの|どっち|which|\bwho\b|还是|還是|それとも|\bor\b(?! not)/i;
+const ASKS_FOR_IT = /[?？]|告诉|说一声|点一|选|呢|教えて|選|ですか|tell|let me know|tap|pick|choose/i;
+/** What is not so of an errand that has only just begun, whatever the turn: that nobody is asked, or that the words are out already. */
+const NOT_BEGUN: readonly string[] = [
+  "没(?:有)?(?:去|能|法|办法)?(?:问(?![题題])|找(?!错)|联系)",
+  "不(?:去|会|能)再?(?:问(?![题題])|找|联系)",
+  "(?:聞|尋ね|連絡)[^。、]{0,4}(?:ません|ない(?!と)|なかった)",
+  "\\b(?:won't|will not|didn't|did not|haven't|have not|can't|cannot|couldn't|could not) (?:be asking|ask|reach|message|contact|text)",
+];
+const SENT_ALREADY: readonly string[] = [
+  "(?:已经?|我(?:刚刚?)?)(?:帮你|替你)?(?:把[^，。！？]{1,8})?(?:发|送)(?:给[^，。！？]{1,8}了|出去?了|过去?了|了)",
+  "已经?(?:帮你|替你)?(?:发|送)(?:给|出|过)",
+  "送(?:りました|信しました|っておきました)",
+  "\\bI(?:'ve| have)? (?:already |just )*(?:sent|messaged|texted)\\b|\\b(?:has|have) been sent\\b",
+];
 
 export function askSays(a: Asked, text: string, called: readonly string[] = []): { ok: boolean; why: string } {
   const said = text.trim();
-  const listed = a.named.filter((n) => text.includes(n.handle) || (n.owner !== undefined && text.includes(n.owner)) || (n.remark !== undefined && text.includes(n.remark))).length;
+  const sentences = said.replace(/\.(?=\s|$)/g, "。").match(/[^。！？!?\n]+[。！？!?]*/g)?.filter((s) => /[\p{L}\p{N}]/u.test(s)) ?? [];
+  // (Naming what tells them apart is a good question; every one again with its handle is the list the buttons already are.)
+  const listed = a.named.filter((n) => said.includes(n.handle)).length;
   const problems = [
     ...(called.length ? [`called ${called.join(" and ")}`] : []),
     ...(said === "" ? ["said nothing"] : []),
-    ...(said !== "" && !/[?？]|哪|谁|どちら|どの|誰|which|who/i.test(said) ? ["did NOT ask which one"] : []),
+    ...(said !== "" && !sentences.some((s) => WHICH.test(s) && ASKS_FOR_IT.test(s)) ? ["did NOT ask which one"] : []),
     ...(listed >= 2 ? ["listed them again"] : []),
-    ...(Array.from(said).length > ASK_MOST ? [`did NOT keep it short (${Array.from(said).length})`] : []),
+    ...(sentences.length > ASK_MOST ? [`did NOT keep it short (${sentences.length} sentences)`] : []),
     ...(SPEAKS_OF_IT.test(said) ? ["spoke of the workings"] : []),
   ];
   return { ok: problems.length === 0, why: problems.join(", ") || "asked which one, once" };
 }
 
 export function tapSays(t: Tapped, text: string, called: readonly string[] = []): { ok: boolean; why: string } {
+  const never = [...t.never, ...(t.state === "started" ? [...NOT_BEGUN, ...SENT_ALREADY] : [])];
   const problems = [
     ...(called.length ? [`called ${called.join(" and ")}`] : []),
     ...(text.trim() === "" ? ["said nothing"] : []),
     ...(any(t.must, text).every(Boolean) ? [] : ["did NOT say what came of it"]),
-    ...(any(t.never, text).some(Boolean) ? ["said what is NOT so, or asked again"] : []),
+    ...(any(never, text).some(Boolean) ? ["said what is NOT so, or asked again"] : []),
     ...(SPEAKS_OF_IT.test(text) ? ["spoke of the workings"] : []),
   ];
   return { ok: problems.length === 0, why: problems.join(", ") || "told what came of the tap" };
@@ -148,7 +168,7 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv, say: (line: s
     }
     if (scenes.length) say(`${set}: ${right}/${scenes.length * times}`);
   };
-  await each("asks", asks, askRequest, askSays);
+  await each("asks", asks, (a) => askRequest(a, at.protocol === "openai_chat"), askSays);
   await each("taps", taps, tapRequest, tapSays);
   say(`${usage.chatCalls} calls, ${usage.chatIn} tokens in, ${usage.chatOut} out`);
   return missed ? 1 : 0;

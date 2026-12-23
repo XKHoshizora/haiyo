@@ -179,7 +179,8 @@ it("those an errand may be for are told apart on their buttons, and one no longe
     { id: "g2", name: "小明", handle: "@me.ming", type: "Agent" },
     null,
   ];
-  const options = ["小明（好友）", "爬山的小明（好友）", "小明（小林的 Agent）", "小明（我的 Agent）", "小明（小周的 Agent）"];
+  // (The words of each option are the service's, of the same person as they are now: read out on the button, and once one is chosen.)
+  const options = ["小明（好友） @ming_li", "爬山的小明（好友） @ming_wang", "小明（小林的 Agent） @lin.ming", "小明（我的 Agent） @me.ming", "小明（小周的 Agent）"];
   render(<StoreProvider initialState={{ people: {}, agents: {} }}>
     <ChoiceCard card={{ ...card, question: "你说的是哪一个？", options, who, selected: null }} mine maker="小记" onPick={pick} />
   </StoreProvider>);
@@ -188,7 +189,7 @@ it("those an errand may be for are told apart on their buttons, and one no longe
   expect(buttons.map(b => [...b.querySelectorAll(".errand-who-1, .errand-who-2")].map(e => e.textContent))).toEqual([
     ["小明", "好友 · @ming_li"],
     ["爬山的小明", "好友 · @ming_wang"],
-    ["小明", "小林 的 Agent · @lin.ming"],
+    ["小明", "小林的 Agent · @lin.ming"],
     ["小明", "你的 Agent · @me.ming"],
     ["小明（小周的 Agent）"],
   ]);
@@ -197,8 +198,33 @@ it("those an errand may be for are told apart on their buttons, and one no longe
   expect(screen.getByRole("group", { name: "你说的是哪一个？" })).toBeTruthy();
   fireEvent.click(buttons[1]);
   expect(pick).toHaveBeenCalledWith(1);
-  await screen.findByText("已选爬山的小明（好友）");
+  await screen.findByText("已选爬山的小明（好友） @ming_wang");
   // Nor said twice where the message is found.
   const found = wire(A1, 2, AG1, "你说的是哪一个？", { card: { ...card, question: "你说的是哪一个？", options: options.slice(0, 2), who: who.slice(0, 2) } });
-  expect(hitText(searchHitView(found, { meId: ME_ID, now: Date.now() }), "小明")).toBe("你说的是哪一个？ · 小明（好友） · 爬山的小明（好友）");
+  expect(hitText(searchHitView(found, { meId: ME_ID, now: Date.now() }), "小明")).toBe("你说的是哪一个？ · 小明（好友） @ming_li · 爬山的小明（好友） @ming_wang");
+});
+
+it("whom an errand is for is over as soon as I write anything after it, and a choice the Agent makes up itself is not", () => {
+  const who = [{ id: "p1", name: "小明", handle: "@ming_li", type: "好友" }, { id: "p2", name: "小明", handle: "@ming_wang", type: "好友" }];
+  const asked = (extra) => wire(A1, 2, AG1, "你说的是哪一个？", { card: { ...card, askedId: ME_ID, ...extra } });
+  const mine = (over = {}) => ({ ...wire(A1, 3, ME_ID, "第二个"), ...over });
+  const open = (extra, after, sending = []) => {
+    const state = toView(M.applySync(M.initial(), syncOf([agentConv(A1, AG1, { lastSeq: 3 })], [asked(extra), ...after], [agentPrincipal()])), { now: Date.now() });
+    const conv = { ...state.convs[A1], messages: [...state.convs[A1].messages, ...sending] };
+    render(<StoreProvider initialState={state}><MessageItem msg={conv.messages[0]} conv={conv} /></StoreProvider>);
+    const live = screen.getAllByRole("button").filter(b => b.closest(".choice-card")).every(b => !b.disabled);
+    const over = screen.queryByText("已结束") !== null;
+    cleanup();
+    expect(over).toBe(!live);
+    return live;
+  };
+  expect(open({ who }, [])).toBe(true);
+  expect(open({ who }, [mine()])).toBe(false);
+  expect(open({}, [mine()])).toBe(true);
+  // The Agent's own next line, one of mine taken back or not sent: none of them answers it. One on its way does.
+  expect(open({ who }, [wire(A1, 3, AG1, "不急")])).toBe(true);
+  expect(open({ who }, [mine({ recalled: true, removed: true, text: undefined })])).toBe(true);
+  const pending = (status) => ({ id: "c1", seq: null, from: "me", kind: "text", text: "第二个", status, createdAt: new Date().toISOString() });
+  expect(open({ who }, [], [pending("failed")])).toBe(true);
+  expect(open({ who }, [], [pending("sending")])).toBe(false);
 });

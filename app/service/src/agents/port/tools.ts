@@ -98,6 +98,8 @@ export const toolsMethods = {
     // stopped (`ToolOutcome.carries` "note": a reply that FAILS still fails, and its files are retired with it).
     if (call.name === OFFER_CHOICES || call.name === START_POLL) {
       if (!flags.tools.source || this.deps.config.chatChoices !== "on") return { output: { error: UNUSABLE } };
+      // (Those an errand may be for hang under this reply already, by the service's own hand: that is what was wanted.)
+      if (flags.choice?.who && call.name === OFFER_CHOICES) return { output: { state: "offered", note: "按钮已经带在这条回复的下方了，就是对得上的那几个，不用再做一遍。只差你用自己的话问一句要找哪一个。" } };
       if (flags.choice) return { output: { state: "already_offered", note: "这条回复已有一组选项，其余内容请用文字说明。" } };
       if (call.name === START_POLL) {
         if (flags.place !== "group" || !flags.tools.poll) return { output: { error: UNUSABLE } };

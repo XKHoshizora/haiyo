@@ -780,14 +780,17 @@ export async function toWireForReaders(
   // (And the reports quoted by them: a quote of a report is marked to the report's owner, seam 5 of the integration.)
   const cards = await cardsFor(q, readers, [...msgs, ...quotes.values()].filter(m => m.kind === "tap" || (config.chatChoices === "on" && m.kind === "text" && m.body.card !== undefined)).map(m => m.id));
   const quotedReports = [...new Map([...quotes.values()].filter(isReport).map((m) => [m.id, m])).values()];
-  // Whom an errand is for: the ones its buttons stand for, as the owner asked may see them now (errands/ask.ts `pointedAt`).
-  const pointed = new Map<string, NonNullable<NonNullable<WireMessage["card"]>["who"]>>();
+  // Whom an errand is for: the ones its buttons stand for, as the owner asked may see them now (errands/ask.ts `pointedAt`), and the words
+  // of each — on the button as it is read out, in the tap's bubble and where that is quoted — of the same, with the handle; one who cannot
+  // be shown any more keeps the words of then.
+  const pointed = new Map<string, { who: NonNullable<NonNullable<WireMessage["card"]>["who"]>; options: string[] }>();
   for (const [key, { card, askedId }] of cards) {
     if (!card.who || !key.startsWith(`${askedId}|`)) continue;
-    const { pointedAt } = await import("../errands/ask.ts");
+    const { buttonWords, pointedAt } = await import("../errands/ask.ts");
     const deps = { db: q, config: { social: { enabled: config.social?.enabled === true }, errands: { crossOwner: config.errands?.crossOwner === true } } };
     const seen = new Map((await pointedAt(deps, askedId, card.who)).map((w) => [w.id, w]));
-    pointed.set(key, card.who.map((id) => seen.get(id) ?? null));
+    const who = card.who.map((id) => seen.get(id) ?? null);
+    pointed.set(key, { who, options: who.map((w, i) => (w ? `${buttonWords(w)} ${w.handle}` : card.options[i]!)) });
   }
   const errandMsgs = [...msgs.filter((m) => shownToAnyone.has(m.id) && (isErrandNotice(m) || isReport(m))), ...quotedReports.filter((q) => !msgs.some((m) => m.id === q.id))];
   const errands: Map<string, ErrandWire> =
@@ -912,14 +915,14 @@ export async function toWireForReaders(
       const choice = cards.get(key);
       if (wire.kind === "tap") {
         if (choice && choice.selected !== null) {
-          const label = choice.card.options[choice.selected]!;
+          const label = (pointed.get(key) ?? choice.card).options[choice.selected]!;
           wire.tap = { card: Number(choice.seq), option: choice.selected, label, preview: cardText(label) };
           wire.replyTo = { seq: Number(choice.seq), visible: true, senderId: choice.agent, text: choice.card.question, kind: "text" };
         }
       } else if (choice && config.chatChoices === "on") {
         const { question, options, askedId } = choice.card;
         wire.card = { question, options, askedId, asked: choice.asked, maker: choice.maker, selected: choice.selected,
-          closesAt: choice.closes.toISOString(), closed: choice.closed, ...(pointed.has(key) ? { who: pointed.get(key)! } : {}),
+          closesAt: choice.closes.toISOString(), closed: choice.closed, ...pointed.get(key),
           ...(choice.poll && choice.card.mode ? { mode: choice.card.mode, version: choice.poll.version, preview: pollPreview(choice.card),
             eligible: choice.poll.pending.length + choice.poll.voters.length, participants: choice.poll.voters.length,
             counts: choice.poll.counts, picks: choice.poll.picks.get(reader) ?? [], voters: config.fullVoters ? choice.poll.voters : choice.poll.faces } : {}) };
@@ -930,7 +933,7 @@ export async function toWireForReaders(
       }
       if (quote?.kind === "tap" && wire.replyTo?.visible) {
         const source = cards.get(reader + "|" + quote.id);
-        if (source && source.selected !== null) wire.replyTo.text = cardText(source.card.options[source.selected]!);
+        if (source && source.selected !== null) wire.replyTo.text = cardText((pointed.get(reader + "|" + quote.id) ?? source.card).options[source.selected]!);
         else wire.replyTo = { visible: false, seq: quote.seq };
       }
       if (quote !== null && quotedReport !== undefined && wire.replyTo?.visible === true) {

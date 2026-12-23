@@ -7,7 +7,7 @@ import { lockAccount } from "../accounts/store.ts";
 import { linkFields, type GivenLinks } from "../messages/links.ts";
 import { isCard } from "../messages/card-label.ts";
 import { replacePoll } from "../messages/polls.ts";
-import { postChoices, type Choice } from "../messages/choices.ts";
+import { closeChoices, postChoices, type Choice } from "../messages/choices.ts";
 import type { Config } from "../config.ts";
 import type { Change } from "../conversations/events.ts";
 import { currentMembership, lockConversation, VISIBLE_JOIN } from "../conversations/store.ts";
@@ -1361,7 +1361,7 @@ export async function standingAcknowledgement(q: Queryable, conversationId: stri
  * model is shown starts after the latest one (`buildContext`); history and search keep everything. 404 unless it is
  * `ownerId`'s Agent conversation; 403 `cannot_send` (`agent_deleted`) once the Agent is deleted, as a send; allowed
  * while it is paused. It neither starts a reply nor ends one under way (which was given the old topic). The Agent's rolling
- * summary of the conversation (agents/summary/) is deleted with it: it was of the old topic.
+ * summary of the conversation (agents/summary/) is deleted with it: it was of the old topic; the choices still open there are over.
  */
 export async function resetTopic(t: Tx, ownerId: string, conversationId: string): Promise<{ notice: StoredMessage; agentId: string }> {
   const agentId = await ownedAgentOf(t, ownerId, conversationId);
@@ -1377,5 +1377,7 @@ export async function resetTopic(t: Tx, ownerId: string, conversationId: string)
     await t.query("update external_desk_jobs set state = 'topic', command = null where agent_id = $1 and state = 'waiting'", [agentId]);
   }
   await forgetSummaries(t, conversationId, [agentId]);
+  // A question it asked before is one it no longer remembers: its buttons are over, on the open pages too.
+  await closeChoices(t, notice, agentId);
   return { notice, agentId };
 }
