@@ -7269,12 +7269,14 @@ sign in again; on anything else reconnect (with backoff).
 
 **Ordering and gaps.** Within one conversation a socket receives that conversation's events one at a
 time, in the order the writes announced them after commit, with `message` seqs strictly ascending
-(messages are read back from the table by seq range, not taken from the announcement) — except one repeat: your own
-Agent's reply, pushed to you once more when its run has been charged, now carrying its `via` (Wire shapes). Who receives
+(messages are read back from the table by seq range, not taken from the announcement) — except repeats: your own
+Agent's reply, pushed to you once more when its run has been charged, now carrying its `via` (Wire shapes), and an acknowledgement
+that turned out to be the reply, pushed once more to everyone, now without its `ack`. Who receives
 what is decided against the database at delivery time. Across conversations, and for `social`, there
 is no order. Messages from before you joined are never pushed, so after joining the first `message` is the
 join notice. Apply a `message` like this: `seq ≤ position` → duplicate, ignore (but when it is a copy of a message
-you hold that brings a `via` your copy lacks, replace your copy with it); `seq = position + 1`
+you hold that brings a `via` your copy lacks, or that lacks the `ack` your copy has, replace your copy with it; the second also counts
+as unread now, unless you read the conversation's `unread` since it came: then read that again rather than add to it); `seq = position + 1`
 → append and advance; `seq > position + 1` → a gap: call catch-up for that conversation from your
 position. Gaps are rare (a backlog of more than 200 messages at once, a delivery step that failed, an
 announcement race right after a server start) but always repairable this way. A `message` for a
@@ -7295,7 +7297,9 @@ starts at the join notice, nothing from before it or from your earlier stay is s
 the position of every conversation you hold; append, advance, drop the `gone` ones; repeat while
 `more`. 3. `GET /api/sync` to refresh metadata, members, read markers and principals and to find
 conversations you were added to — `conversation`, `social`, `read`, `run` and `delta` events sent while you were
-offline are not replayed. 4. Apply the buffered pushes by the rules above. Refresh run state in the
+offline are not replayed. 4. Apply the buffered pushes by the rules above. An acknowledgement you held when the connection was lost, with
+nothing later of that Agent's, may be the reply by now: read it again (`GET /api/conversations/:id/messages/:seq`), since the pages above
+may not reach it. Refresh run state in the
 background with `GET /api/runs/latest`, using the single read for an open chat omitted from the snapshot.
 
 ## Push notifications (`src/push/`)
