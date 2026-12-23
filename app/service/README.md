@@ -2964,20 +2964,29 @@ Everything else a tool says is a fixed sentence.
 ### An Agent's timers
 
 An Agent does something at a set time (docs/design/2026-12-16-agents-that-do-work.md, step 2 as built; `src/agents/timers/`,
-migration `154_agent_timers.sql`; `tests/timers.test.ts`, `tests/timers-when.test.ts`). Said in chat — 「每周一早上八点告诉我这周的天气」 —
+migration `154_agent_timers.sql`; `tests/timers.test.ts`, `tests/timers-exchange.test.ts`, `tests/timers-when.test.ts`). Said in chat — 「每周一早上八点告诉我这周的天气」 —
 the Agent sets it with its tool `timer` (`set`, `list`, `change`, `stop`; a closed shape: `once` with a date and a clock time or
 `in_minutes`, `daily`, `weekly` with days 1–7, `monthly` with a day 1–31, one clock time each), offered in its owner's own conversation
 and in a group — only where the site has a decision model (`JUDGE`), never in a social conversation, an errand or a timer's own reply.
 It acts only for a message its owner TYPED (a text message the reply answers: never a file, a quote, a relay or someone else's words);
 anyone else's request is answered `owner_only`. Before a timer is saved (`set`, `change`) the decision model is asked one question about
-the timer proposed itself — its task (`what`) and its time — against that message: did the owner ask for this timer? Each timer is asked
-about alone, so instructions pasted beside a real request authorise nothing. Counted as the friends' judge calls are; yes above 0.7 saves
-it, no or unsure saves nothing and the model is told so (`unsure`), and so does no answer, said as what it is (`unchecked`: the owner is
-asked to say it again later, not to explain). `what` is required: the Agent's own few words,
+the timer proposed itself — its task (`what`) and its time — against the short exchange that message closes: did the owner ask for this
+timer, or say yes to exactly it? The exchange (`src/agents/timers/exchange.ts`, the one place that decides which words are the owner's)
+is what the owner typed that this reply answers (two bubbles sent before one reply are one request, `owner_message`) and, when there is
+any, `before`: up to four of their own lines just before that this Agent answered, and the Agent's last line, or the line of its the
+owner quotes, with the options it put to them — named as the Agent's, so that 「下午三点」 after 「几点提醒你？」 and 「好啊」 after an offer
+are read as what they are. Never anybody else's words or a quoted message's, nothing from before the latest new topic, and in a group
+nothing from before its newest member came (they may read the timer's note). Any of these lines recalled meanwhile: nothing is set. Each
+timer is asked about alone, so instructions pasted beside a real request authorise nothing. Counted as the friends' judge calls are; yes
+above 0.7 saves it, no or unsure saves nothing and the model is told so (`unsure`: ask, naming the task and the time together), and so
+does no answer, said as what it is (`unchecked`: the owner is asked to say it again later, not to explain).
+`scripts/calibrate-timers.ts` measures the question on invented exchanges (`calibration/timer-exchanges.jsonl`) and single lines
+(`calibration/timer-lines.jsonl`), each sent as the service sends it. `what` is required: the Agent's own few words,
 never the owner's sentence copied. The next moment is counted in the
 OWNER's zone (`accounts.time_zone`): a clock time a spring-forward night skips moves on by the gap, one that happens twice is the first,
 day 31 is the last day of a shorter month; relative times count from the owner's message, and one message makes one running timer per
-rule (a retry of the reply that set it is the same timer; one that ended is never set running again by it, `ended`; `change` onto the
+rule (a retry of the reply that set it is the same timer, and so is one still running for the same thing at the same rule that an earlier
+line of the exchange set; one that ended is never set running again by it, `ended`; `change` onto the
 rule of another running timer of the same message is `same`). A `once` already past is not set (`past`). The tool answers with facts (the rule, ISO
 instants with the owner's offset), never words. `change` changes when, never what: a new thing to do is a new timer from the owner's new
 words. What is kept is the owner's own sentence (up to 500 characters) and the Agent's note of it (`what`, up to 40); at most 100 timers

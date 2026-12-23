@@ -88,46 +88,30 @@ export const WHAT_MAX = 40;
 export const cut = (s: string, max: number): string => Array.from(s).slice(0, max).join("");
 
 /**
- * The owner's own TYPED message the reply answers (the newest call of the run that its owner wrote: runs.ts `ownerCallOf`'s rule) — a
- * text message with words, never a file, a caption-less upload or a quote: what a timer is set from, and what the decision model is
- * asked about. Null when the reply answers none.
- */
-export async function ownerTypedCall(q: Queryable, runId: string): Promise<{ seq: number; text: string; at: Date } | null> {
-  const { rows } = await q.query<{ seq: string; text: string; at: Date }>(
-    `select m.seq::text as seq, m.body ->> 'text' as text, m.created_at as at
-       from agent_runs r
-       join messages m on m.conversation_id = r.conversation_id and m.seq = any(coalesce(r.call_seqs, array[r.covers_seq]))
-      where r.id = $1 and r.lane = 'own' and m.seq <= r.covers_seq and m.sender_id = r.owner_id and m.kind = 'text'
-        and coalesce(btrim(m.body ->> 'text'), '') <> ''
-      order by m.seq desc
-      limit 1`,
-    [runId],
-  );
-  return rows[0] ? { seq: Number(rows[0].seq), text: rows[0].text, at: rows[0].at } : null;
-}
-
-/**
  * A timer of `agentId` in `conversationId`, on at `count`, numbered after the Agent's last. ONE running per owner's message and rule
  * (the index `agent_timers_one_per_ask`): the same message asking for the same rule again — the reply that set it retried, the model
  * calling twice — is that timer, as it is (`same`). One that ended — stopped, by its owner, a member, its Agent leaving — is never made
- * to run again by it (`ended`): only the owner's new words set a new one. `full` at `TIMERS_PER_AGENT`. `taken_back`: the message was
- * recalled while the decision model was asked about it — nothing is set. Made at `count.from`: the clock of whoever counted it (the wall
- * clock, but in a test).
+ * to run again by it (`ended`): only the owner's new words set a new one. One still running for the same thing at the same rule, set from
+ * an earlier line of the exchange this was read from (`seqs`), is that timer too: a 「谢谢」 after it is not a second one. `full` at
+ * `TIMERS_PER_AGENT`. `taken_back`: a message it was read from was recalled while the decision model was asked about it — nothing is set.
+ * Made at `count.from`: the clock of whoever counted it (the wall clock, but in a test).
  */
 export async function createTimer(
   t: Tx,
-  input: { agentId: string; ownerId: string; conversationId: string; rule: Rule; what: string; said: string; saidSeq: number; count: Count },
+  input: { agentId: string; ownerId: string; conversationId: string; rule: Rule; what: string; said: string; saidSeq: number; seqs?: readonly number[]; count: Count },
 ): Promise<{ made: TimerRow } | { same: TimerRow } | { ended: TimerRow } | "full" | "taken_back"> {
   await lockConversationKeys(t, [input.conversationId]);
-  if (await takenBack(t, input.conversationId, [input.saidSeq])) return "taken_back";
+  const seqs = [input.saidSeq, ...(input.seqs ?? [])];
+  if (await takenBack(t, input.conversationId, seqs)) return "taken_back";
   // One at a time per Agent (two calls of one reply, or two of its replies in two rooms, may set one at once): a lock of the transaction's
   // own, on nothing anyone else locks — never a row a reply or the worker waits on.
   await t.query("select pg_advisory_xact_lock(hashtextextended('agent_timers:' || $1::text, 0))", [input.agentId]);
   const asked = await t.query<TimerRow>(
     `select ${TIMER_COLUMNS} from agent_timers t
-      where t.agent_id = $1 and t.conversation_id = $2 and t.said_seq = $3::bigint and t.rule = $4::jsonb
+      where t.agent_id = $1 and t.conversation_id = $2 and t.rule = $4::jsonb
+        and (t.said_seq = $3::bigint or (t.said_seq = any($5::bigint[]) and t.what = $6 and t.state in ('on', 'paused')))
       order by (t.state in ('on', 'paused')) desc, t.n desc limit 1`,
-    [input.agentId, input.conversationId, input.saidSeq, JSON.stringify(input.rule)],
+    [input.agentId, input.conversationId, input.saidSeq, JSON.stringify(input.rule), seqs, cut(input.what, WHAT_MAX)],
   );
   const was = asked.rows[0];
   if (was !== undefined) return was.state === "on" || was.state === "paused" ? { same: was } : { ended: was };

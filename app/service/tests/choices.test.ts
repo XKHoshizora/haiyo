@@ -1,6 +1,6 @@
 import { afterEach, expect, it } from "vitest";
 import { ownerCallOf, ownerWroteACall } from "../src/agents/runs.ts";
-import { ownerTypedCall } from "../src/agents/timers/store.ts";
+import { ownerExchange } from "../src/agents/timers/exchange.ts";
 import { project, renderEnvelope } from "../src/agents/external/view.ts";
 import { profileOf } from "../src/agents/external/profile.ts";
 import { isOwnerMessage, ownersOwnWords, writeAsks } from "../src/agents/external/authority.ts";
@@ -90,7 +90,7 @@ it("a tap is textless, quotes its question and continues exactly M in one reply,
   await run();
   expect(await ownerWroteACall(db, runId)).toBe(false);
   expect(await ownerCallOf(db, runId)).toBeNull();
-  expect(await ownerTypedCall(db, runId)).toBeNull();
+  expect(await ownerExchange(db, runId)).toBeNull();
   expect(gateway.calls.at(-2)?.tools?.some(t => ["timer", "my_activity", "ask_agent"].includes(t.name))).toBe(false);
   expect((await read(owner, room, seq)).card).toMatchObject({ selected: 1, closed: "answered" });
   const turns = gateway.calls.at(-2)!.messages;
@@ -144,7 +144,7 @@ it("newer unaddressed words invalidate every continuation without lending their 
   await run();
   expect(await ownerWroteACall(db, runId)).toBe(false);
   expect(await ownerCallOf(db, runId)).toBeNull();
-  expect(await ownerTypedCall(db, runId)).toBeNull();
+  expect(await ownerExchange(db, runId)).toBeNull();
   const offered = gateway.calls.at(-1)!.tools?.map(t => t.name);
   expect(offered).not.toContain("my_activity");
   expect(offered).not.toContain("ask_agent");
@@ -356,7 +356,7 @@ it.each([true, false])("typed calls keep their ordinary tools when folded with a
   gateway.callTools([tool]).reply("好");
   await run();
   expect(await ownerCallOf(db, id)).toMatchObject({ seq: typed.seq });
-  expect(await ownerTypedCall(db, id)).toMatchObject({ seq: typed.seq });
+  expect(await ownerExchange(db, id)).toMatchObject({ seq: typed.seq });
   expect(gateway.calls.at(-2)?.tools?.some(t => t.name === "my_activity")).toBe(true);
   expect(gateway.calls.at(-2)?.tools?.some(t => t.name === "offer_choices")).toBe(true);
   const latest = await db.query("select source_seq::int as seq from message_cards where conversation_id=$1 and closed_at is null", [room]);
