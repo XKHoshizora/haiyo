@@ -18,7 +18,8 @@ token kept in the database does not open with it, the service does not start: a 
 beside what it locks, or derived from the same master, it opens for the same people, and a backup holds it too. The price: a new key means
 rewriting rows and files, a pass of its own, and what was erased stays openable in a backup until that backup expires, as today.
 
-**One form.** `seal(text)` gives a token: a mark nobody types (U+E000), the key's number, nonce, tag, ciphertext (AES-256-GCM as in
+**One form.** `seal(text)` gives a token: a mark nobody types (U+FDD0, a noncharacter; not a private-use one, where old encodings have
+characters of their own), the key's number, nonce, tag, ciphertext (AES-256-GCM as in
 `providers/crypto.ts`), an end mark. Empty stays empty and null stays null. A token stands exactly where the words stood.
 
 **Every string is locked unless its key is listed.** `sealBody(body)` walks a message's body and locks each string in it; shape, numbers, flags and
@@ -29,11 +30,11 @@ year is locked without their thinking of it.
 **One door.** One subclass of `pg.Client`, used by every pool of the service (`db.ts`, the sign-in library's, the back office's), so transactions have it too.
 - *Out:* its type parsers for text, text arrays and JSON open every token they meet, also in the middle of a string, once, never what comes out of
   one. The 273 reading statements do not change; one release reads old rows and new ones alike; `note || $2` goes on working. A token that does not
-  open becomes 「（这段内容打不开了）」 with a second mark in it (U+E002; a one-piece token becomes absent) and an event in the log: a parser that throws
-  would close the whole chat for one bad row. **A parameter with that second mark is refused**, so nothing ever saves the sentence over words that a
+  open becomes 「（这段内容打不开了）」 with a second mark behind it (U+FDD2; a one-piece token becomes absent) and an event in the log: a parser that throws
+  would close the whole chat for one bad row. **A parameter with that sentence and its mark is refused**, so nothing ever saves the sentence over words that a
   restored key could still open: not the job, and no code that reads, changes and writes back.
 - *In:* somebody with a stolen backup and an ordinary account could otherwise paste a token into their own name and have us open it. So `seal` writes
-  a random word, made at each start, behind the mark; the client takes it off, and drops every other U+E000 from a parameter, whole token or half.
+  a random word, made at each start, behind the mark; the client takes it off, and drops every other sign of the lock from a parameter, whole token or half.
   Nobody meets an error; the pasted thing stays the gibberish it is.
 
 **What is locked is one list, and it exists.** `WORDS_PLAN` (`accounts/erase.ts:251`) already names every column with words, and its test fails on an

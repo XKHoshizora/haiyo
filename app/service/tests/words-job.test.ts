@@ -117,7 +117,7 @@ it("goes through a column in batches, leaves a row somebody holds to the next pa
   for (let i = 0; i < 5; i++) await note(a, `note ${i}`);
   await db.query("insert into owner_notes (owner_id, text) values ($1, $2 || ' and more')", [a.id, seal("locked")]);
   // What nobody can type any more, but could: the lock's own signs.
-  await db.query("insert into owner_notes (owner_id, text) values ($1, 'x' || chr(57346) || 'y' || chr(57344) || 'z'), ($1, chr(57346))", [a.id]);
+  await db.query("insert into owner_notes (owner_id, text) values ($1, 'x' || chr(64978) || 'y' || chr(64976) || 'z'), ($1, chr(64978))", [a.id]);
   await db.tx(async (held) => {
     await held.query("select 1 from owner_notes where text = 'note 3' for update");
     expect((await lockOpenWords({ db, log }, 2))["owner_notes.text"]).toBeGreaterThanOrEqual(2);

@@ -24,8 +24,8 @@ create table words_found_open (
   last_at timestamptz not null default now()
 );
 
--- What "open" means, once, for the indexes below and for whoever asks them. src/words/lock.ts has the same in TypeScript
--- (`textIsOpen`, `bodyIsOpen`, `READABLE_KEYS`, `WHOLE_TOKEN`), and tests/words-list.test.ts holds the two together. Every name is written
+-- What "open" means, once, for the indexes below and for whoever asks them. src/words/lock.ts has the same list and the same token
+-- (`READABLE_KEYS`, `WHOLE_TOKEN`), and tests/words-list.test.ts holds the two together. Every name is written
 -- with its schema: a dump is restored with an empty search path. A key added to the list needs a migration that replaces the function and
 -- makes the indexes on JSON columns again.
 create function public.words_readable_keys() returns text[] language sql immutable parallel safe as $$
@@ -38,12 +38,13 @@ create function public.words_readable_keys() returns text[] language sql immutab
   ]
 $$;
 
--- A text is open when anything but white space stands beside its whole tokens.
+-- A text is open when anything but white space stands beside its whole tokens. (U+FDD0, chr(64976), begins one: a noncharacter, which
+-- Unicode keeps for a program's own use.)
 create function public.words_open(words text) returns boolean language sql immutable parallel safe as $$
   select case
     when words is null then false
-    when strpos(words, chr(57344)) = 0 then words ~ '[^ \t\r\n]'
-    else regexp_replace(words, '\uE000[tj][0-9]{1,4}\.[A-Za-z0-9_-]{39,}\uE001', '', 'g') ~ '[^ \t\r\n]'
+    when strpos(words, chr(64976)) = 0 then words ~ '[^ \t\r\n]'
+    else regexp_replace(words, '\uFDD0[tj][0-9]{1,4}\.[A-Za-z0-9_-]{39,}\uFDD1', '', 'g') ~ '[^ \t\r\n]'
   end
 $$;
 
@@ -149,7 +150,7 @@ begin
     select tablename as t, substr(indexname, length(tablename) + 2, length(indexname) - length(tablename) - 1 - length('_open_words')) as c
       from pg_indexes where schemaname = 'public' and indexname like '%\_open\_words'
   loop
-    execute format('select count(*) from public.%I where strpos(%I::text, chr(57344)) > 0', place.t, place.c) into n;
+    execute format('select count(*) from public.%I where strpos(%I::text, chr(64976)) > 0', place.t, place.c) into n;
     held := held + n;
   end loop;
   if held > 0 then

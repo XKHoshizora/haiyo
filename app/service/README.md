@@ -5119,7 +5119,7 @@ nothing to open.
   models), or a model on the list of one of your own providers whose context is larger than the default output limit — anything
   else, a paid site model and another person's provider included, 400 `invalid_request`), `dream` (a boolean: whether your notes are consolidated while you are away), `memoryLanguage` (`null` clears it; else one of the codes `GET /api/me` lists, anything else 400 `invalid_request`: the one language your notes are written in; existing notes do not change until `POST /api/memory/language/convert`), `notificationDetail` (`"full"`, `"sender"` or `"none"`, anything else 400 `invalid_request`: what a notification shows, from the next push on) and `handle` (above), each optional but at least one; `newNotes`, `memoryModel`, `dream`, `memoryLanguage` and `notificationDetail` are read back with `GET /api/me`. The fields are written together or not at all: a refused `memoryModel`, `memoryLanguage` or `handle` leaves the name and `newNotes` as they were. `displayName`: format characters (`\p{Cf}`: bidi overrides and isolates U+202A–202E, U+2066–2069,
   U+200E, U+200F, U+061C; zero-width space U+200B; word joiner U+2060; BOM U+FEFF; soft hyphen U+00AD; …)
-  are removed, except the zero-width non-joiner and joiner (U+200C, U+200D: emoji sequences like 👩‍💻,
+  are removed, and noncharacters, except the zero-width non-joiner and joiner (U+200C, U+200D: emoji sequences like 👩‍💻,
   Persian and Indic text) and the emoji tag characters (U+E0020–U+E007F: flags like 🏴󠁧󠁢󠁥󠁮󠁧󠁿), which stay.
   Then it is trimmed; the result must be 1–40 characters, one line (no control characters, no line or
   paragraph separators), contain no lone surrogates, and contain a visible character as defined for message
@@ -5512,8 +5512,8 @@ owner also removes their Agent.
 *Session: required.* Sends a text or file message as you.
 
 - Body: `clientTxn` (required, `^[A-Za-z0-9_-]{1,64}$`: your retry key), `text` (stored as sent except that
-  bidi overrides and isolates — U+202A–U+202E, U+2066–U+2069, which would reorder what others see — are
-  removed; then trimmed; 0–8000 characters counted after that; line breaks allowed; no control character other
+  bidi overrides and isolates — U+202A–U+202E, U+2066–U+2069, which would reorder what others see — and noncharacters
+  (U+FDD0–U+FDEF and the last two of each plane, which Unicode keeps for a program's own use) are removed; then trimmed; 0–8000 characters counted after that; line breaks allowed; no control character other
   than tab, line feed and carriage return — NUL included —, no lone surrogates: otherwise 400), `attachmentId`
   (optional: your own upload in this conversation that no message carries yet; makes a `file` message with
   `text` as its caption), `replyToSeq` (optional positive integer: a message of this conversation you can
@@ -8059,7 +8059,7 @@ releases a run and after a persona draft ends, and also looks every 2 s (another
   else `[文件：name]`; audio as below, any other file as `[文件：name]` followed by its text when its bytes are text — valid UTF-8, no
   NUL, at most 1 in 100 characters a control character other than tab, line breaks and form feed; decided by the bytes,
   not the name or type — at most 100 000 characters a file and 200 000 a call (newest first), cut with `…（已截断）`, a
-  byte-order mark dropped and what message text may not hold removed (bidi controls, control characters); else
+  byte-order mark dropped and what message text may not hold removed (bidi controls, noncharacters, control characters); else
   `[文件：name]` alone. In a reply offered `read_file`, a file named so that the tool has something to say of (`tools/file.ts`
   `mayBeDocument`, by its first bytes, no child started: a modern, old or encrypted Office file or text that is not UTF-8, while
   reading is on; a text the call had no room for, always) has its label followed by the way to it, alone or in an album:
@@ -10258,7 +10258,7 @@ What people write, and what is written for them, is to lie locked in the databas
 (`docs/design/2026-12-23-sealed-at-rest.md`). **Built in two parts.** This is the first: the lock, the door, the function and its indexes, the job
 and the files' wrapper are here and tested; nothing of the service writes locked words yet, and the job is not run yet.
 
-- **The lock** (`lock.ts`): `seal(text)` gives a token that stands where the words stood: a mark (U+E000), its kind, the number of the key, and nonce,
+- **The lock** (`lock.ts`): `seal(text)` gives a token that stands where the words stood: a mark (U+FDD0, a noncharacter, which no text and no encoding means anything by), its kind, the number of the key, and nonce,
   tag and ciphertext of AES-256-GCM in base64url, with an end mark. `sealBody` locks every string in a JSON value but those under
   `READABLE_KEYS` (ids, kinds, times): a key added next year is locked without anybody thinking of it. Three keys (`toolCalls`, `queries`,
   `material`) are locked whole, as one piece. A locked value is for a statement's parameter and nowhere else.
@@ -10267,7 +10267,7 @@ and the files' wrapper are here and tested; nothing of the service writes locked
   parameter it lets a mark in only on a token this process made; from anywhere else the mark goes and the rest stays the letters it is, so nobody
   can have a token opened by pasting it into their own name. Never build a mark in SQL, and never write words into a statement's own text.
 - **Words that do not open** (another key, a damaged row) are shown as （这段内容打不开了） and a one-piece value is absent; the log says how many, by the
-  key's number (`words_unopened`). They carry a second mark (U+E002), and a statement whose parameter holds it is refused (409
+  key's number (`words_unopened`). They carry a second mark (U+FDD2), and a statement whose parameter holds the sentence with it is refused (409
   `words_unopened`): what a restored key could still open is never written over.
 - **What is locked** is decided for every column in `WORDS_PLAN` (`src/accounts/erase.ts`): `locked`, or `stays, because …`. Who, where, when, what
   kind and how many stay readable; names, handles and what an Agent says of itself to everybody do too. A column that becomes `locked` needs a
@@ -10301,7 +10301,7 @@ sent, and an orientation other than upright is written back as a minimal EXIF of
 `size` is what is stored. A picture whose structure is not read (cut off, malformed — or a JPEG of more than 65 536 markers
 outside its scans, which no picture has: `JPEG_MARKERS_MAX`, so a crafted file costs no more than a moment) is kept as sent, and
 logged without detail. Every other file — HEIC, TIFF, PDF, anything — is the person's document, kept byte for byte. The name is for display only (NFC; path, control,
-bidi and zero-width characters removed; at most 120 characters; `file` when empty). Limits per
+bidi, zero-width and noncharacters removed; at most 120 characters; `file` when empty). Limits per
 principal: 3 at a time, shared by all of their tabs (a 4th: 429 `rate_limited` with `reason: "busy"`, not counted), and 200
 uploads per hour counted once an upload holds one of the three (429 `rate_limited`). The largest file one upload may carry is
 `ATTACHMENT_MAX_BYTES` (default 100 MiB, allowed 1 MiB to 5 GiB). The stream stops with 413 `too_large` above it.
@@ -10345,7 +10345,7 @@ a client that leaves stops the child. After a wait, and whenever it starts again
 reading is off. Each view logs only `file_view`, its outcome (`shown` or the refusal's code) and the format when known.
 
 **Send.** `POST /api/conversations/:id/messages {"attachmentId": "…", "text"?: "caption", "clientTxn": "…"}`
-makes a `file` message (caption 0–8000 characters, the rules of message text — bidi overrides and isolates
+makes a `file` message (caption 0–8000 characters, the rules of message text — bidi overrides and isolates and noncharacters
 removed, control characters other than tab and line breaks refused — except that it may be empty or invisible). The attachment must be your own upload in this
 conversation that no message carries yet (400 otherwise); each upload can be sent once. Two to ten uploads go in one message
 through `POST /api/conversations/:id/albums` (Messages), all or none.
@@ -10397,7 +10397,7 @@ characters) of a message's text (captions included) or of any of a file message'
 `message_file_names`, migration 081, with a trigram index of its own; 007's index on the singular name is kept for a rollback and
 unused); system notices never match, and an
 Agent's reasoning is never looked at (whoever may read it), so a word only in it finds nothing.
-Bidi overrides and isolates are removed from `q` as they are from stored text, so a term copied with them still
+Bidi overrides and isolates and noncharacters are removed from `q` as they are from stored text, so a term copied with them still
 matches (a term of nothing else is 400).
 You only get messages you could read anyway (the same visibility rule), quotes resolved for you. `limit`
 1–50, default 20.

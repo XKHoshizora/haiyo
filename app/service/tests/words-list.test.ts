@@ -1,24 +1,25 @@
 import { afterEach, expect, it } from "vitest";
 import { LOCKED_COLUMNS } from "../src/accounts/erase.ts";
 import { checkTextKeys } from "../src/words/known.ts";
-import { admit, bodyIsOpen, MARK, parseTextKeys, READABLE_KEYS, seal, sealBody, sealPiece, textIsOpen, useTextKeys, WHOLE_TOKEN } from "../src/words/lock.ts";
+import { admit, MARK, parseTextKeys, READABLE_KEYS, seal, sealBody, sealPiece, useTextKeys, WHOLE_TOKEN } from "../src/words/lock.ts";
 import { useApp } from "./helpers/harness.ts";
+import { bodyIsOpen, textIsOpen } from "./helpers/open-words.ts";
 import { TEST_TEXT_KEYS } from "./helpers/text-keys.ts";
 
 /**
- * What is open is said twice: in TypeScript, for the lock and the job, and in SQL (migration 176), for the indexes that find an open row.
+ * What is open is said in SQL (migration 176), for the indexes that find an open row, and must be what the lock leaves open (TypeScript).
  * Here the two are held to each other, and the indexes to `WORDS_PLAN`. And the word by which a start knows its keys.
  */
 const { db } = useApp({ agentWorker: false });
 afterEach(() => useTextKeys(parseTextKeys(TEST_TEXT_KEYS)));
 
-const END = "\uE001";
+const END = "\uFDD1";
 /** As it lies in the database: what the client would have let in. */
 const lies = (v: string): string => admit(v);
 const liesBody = (v: unknown): unknown => JSON.parse(admit(JSON.stringify(v)));
 /** The marks of a value written as two signs, which SQL turns back: the client lets no mark through that is not on a token of its own. */
 const sent = (v: string): string => v.replaceAll(MARK, "⟦").replaceAll(END, "⟧");
-const BACK = "translate($1, '⟦⟧', chr(57344) || chr(57345))";
+const BACK = "translate($1, '⟦⟧', chr(64976) || chr(64977))";
 
 it("the keys that stay readable and the shape of a token are the same in SQL and in TypeScript", async () => {
   const { rows } = await db.query<{ keys: string[]; source: string }>(
@@ -56,6 +57,8 @@ it("SQL and TypeScript call the same texts open", async () => {
     [token.replace(".", ".!"), true],
     [`${MARK}t1.short${END}`, true],
     [MARK, true],
+    // The user-defined characters of old encodings are words like any other.
+    ["\uE000t1\uE001", true],
   ];
   for (const [i, [text, open]] of cases.entries()) {
     const { rows } = await db.query<{ open: boolean }>(`select public.words_open(${BACK}) as open`, [text === null ? null : sent(text)]);

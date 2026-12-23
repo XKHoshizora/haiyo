@@ -42,7 +42,7 @@ it("what was sealed lies locked and is read open, as a text, in a list and in JS
   const body = { text: "正文", event: "e", n: 1, lines: ["一"], toolCalls: [{ q: "查" }] };
   await c.query("insert into words_door values ($1, $2, $3, $4)", [1, seal("你好"), [seal("甲"), seal("乙")], sealBody(body)]);
   const at = await lies(1);
-  expect(at.t).toMatch(/^\uE000t1\.[A-Za-z0-9_-]+\uE001$/);
+  expect(at.t).toMatch(/^\uFDD0t1\.[A-Za-z0-9_-]+\uFDD1$/);
   expect(at.l.every((x) => x.startsWith(MARK))).toBe(true);
   expect(at.b).toMatchObject({ event: "e", n: 1 });
   expect(JSON.stringify(at)).not.toMatch(/你好|甲|乙|正文|一|查/);
@@ -65,16 +65,16 @@ it("old words and new ones are read alike, and an update by SQL keeps both", asy
   await c.query("insert into words_door (id, t, b) values (2, 'plain', '{\"text\": \"plain\"}')");
   await c.query("update words_door set t = t || $1, b = b || jsonb_build_object('more', $2::text) where id = 2", [seal("，新的"), seal("新的")]);
   expect(await read(2)).toMatchObject({ t: "plain，新的", b: { text: "plain", more: "新的" } });
-  expect((await lies(2)).t).toMatch(/^plain\uE000t1\./);
+  expect((await lies(2)).t).toMatch(/^plain\uFDD0t1\./);
 });
 
 it("a token somebody brought is never opened: whole, in a list, in JSON, as JSON's own spelling, or half on each side of `||`", async () => {
   const token = stolen();
   await c.query("insert into words_door values (3, $1, $2, $3)", [token, [token, `x${token}`], { text: token, deep: [{ [token]: token }] }]);
   await c.query("insert into words_door (id, b) values (4, $1::jsonb)", [JSON.stringify({ text: token })]);
-  // What JSON may spell: Postgres reads `\ue000` as the mark.
-  await c.query("insert into words_door (id, b) values (5, $1::jsonb)", [JSON.stringify({ text: token }).replace(MARK, "\\uE000")]);
-  await c.query("insert into words_door (id, b) values (6, $1::jsonb)", [JSON.stringify({ text: token }).replace(MARK, `\\u${MARK}e000`)]);
+  // What JSON may spell: Postgres reads `\ufdd0` as the mark.
+  await c.query("insert into words_door (id, b) values (5, $1::jsonb)", [JSON.stringify({ text: token }).replace(MARK, "\\uFdD0")]);
+  await c.query("insert into words_door (id, b) values (6, $1::jsonb)", [JSON.stringify({ text: token }).replace(MARK, `\\u${MARK}fdd0`)]);
   for (const cut of [1, 2, 5, 30]) {
     const { rows } = await c.query("select $1::text || $2::text as glued, jsonb_build_object('a', $1::text || $2::text) as body", [token.slice(0, cut), token.slice(cut)]);
     expect(JSON.stringify(rows)).not.toContain(SECRET);
@@ -89,9 +89,16 @@ it("a token somebody brought is never opened: whole, in a list, in JSON, as JSON
   expect((await read(3)).t).toBe(`好${token.slice(1)}`);
   await c.query("update words_door set t = $1 where id = 3", [seal(token)]);
   expect((await read(3)).t).toBe(token.slice(1));
-  // The letters `\ue000` in somebody's text about fonts are only letters, in JSON as the driver writes it.
-  await c.query("update words_door set b = $1 where id = 3", [{ text: "content: '\\ue000'" }]);
-  expect((await read(3)).b).toEqual({ text: "content: '\\ue000'" });
+  // The letters `\ufdd0` in somebody's text about characters are only letters, in JSON as the driver writes it.
+  await c.query("update words_door set b = $1 where id = 3", [{ text: "content: '\\ufdd0'" }]);
+  expect((await read(3)).b).toEqual({ text: "content: '\\ufdd0'" });
+});
+
+it("the user-defined characters of old encodings go in and come out as words: in a text, a list and JSON, locked and not", async () => {
+  const old = "外字\uE000、\uE001\uE002";
+  await c.query("insert into words_door values (8, $1, $2, $3), (9, $4, $5, $6)", [old, [old], { text: old }, seal(old), [seal(old)], sealBody({ text: old })]);
+  for (const id of [8, 9]) expect(await read(id)).toEqual({ t: old, l: [old], b: { text: old } });
+  expect(await lies(8)).toEqual({ t: old, l: [old], b: { text: old } });
 });
 
 it("words that did not open are shown as such, never throw, and are never written back; the row stays as it was", async () => {
@@ -168,7 +175,7 @@ it("a stolen token pasted as a message, a name, a remark, a group's name, an Age
   };
   expect(await paste("POST", `/api/conversations/${conv}/messages`, { text: `看 ${token}`, clientTxn: "p1" })).toBe(201);
   // As the wire may spell it, and one half of it in each of two messages.
-  const raw = await app.inject({ method: "POST", url: `/api/conversations/${conv}/messages`, headers: { cookie: a.cookie, "content-type": "application/json" }, payload: JSON.stringify({ text: token, clientTxn: "p2" }).replace(MARK, "\\ue000") });
+  const raw = await app.inject({ method: "POST", url: `/api/conversations/${conv}/messages`, headers: { cookie: a.cookie, "content-type": "application/json" }, payload: JSON.stringify({ text: token, clientTxn: "p2" }).replace(MARK, "\\ufdd0") });
   expect(raw.statusCode).toBe(201);
   expect(await paste("POST", `/api/conversations/${conv}/messages`, { text: token.slice(0, 20), clientTxn: "p3" })).toBe(201);
   expect(await paste("POST", `/api/conversations/${conv}/messages`, { text: token.slice(20), clientTxn: "p4" })).toBe(201);
@@ -194,7 +201,7 @@ it("a stolen token pasted as a message, a name, a remark, a group's name, an Age
   // And no mark got into any table. (Nothing of the service locks words yet; `text_keys` is the keys' own.)
   const { rows: tables } = await db.query<{ t: string }>("select quote_ident(tablename) as t from pg_tables where schemaname = 'public' and tablename <> 'text_keys' order by 1");
   const holding: string[] = [];
-  for (const { t } of tables) if (((await db.query(`select 1 from ${t} x where strpos(x::text, chr(57344)) > 0 limit 1`)).rowCount ?? 0) > 0) holding.push(t);
+  for (const { t } of tables) if (((await db.query(`select 1 from ${t} x where strpos(x::text, chr(64976)) > 0 limit 1`)).rowCount ?? 0) > 0) holding.push(t);
   expect(holding).toEqual([]);
 }, 60_000);
 

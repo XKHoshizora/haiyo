@@ -2,8 +2,9 @@ import { afterEach, expect, it, vi } from "vitest";
 import { loadConfig } from "../src/config.ts";
 import { AppError } from "../src/errors.ts";
 import {
-  admit, bodyIsOpen, MARK, onUnopened, openText, openValue, parseTextKeys, readmitBody, readmitText, seal, sealBody, sealPiece, textIsOpen, UNOPENED, UNOPENED_MARK, useTextKeys,
+  admit, MARK, onUnopened, openText, openValue, parseTextKeys, readmitBody, readmitText, seal, sealBody, sealPiece, UNOPENED, UNOPENED_MARK, useTextKeys,
 } from "../src/words/lock.ts";
+import { bodyIsOpen, textIsOpen } from "./helpers/open-words.ts";
 import { TEST_TEXT_KEYS } from "./helpers/text-keys.ts";
 
 /** The lock by itself (src/words/lock.ts): nothing here touches the database. `stored`: what a value is once the client has let it in. */
@@ -19,7 +20,7 @@ afterEach(() => {
 it("locks words and opens them again, never twice to the same letters, and leaves what is empty or absent as it is", () => {
   for (const text of ["你好", "a", " ", "line\nline \"quoted\" \\ back", "🙂".repeat(5000)]) {
     const at = stored(seal(text));
-    expect(at).toMatch(/^\uE000t1\.[A-Za-z0-9_-]{39,}\uE001$/);
+    expect(at).toMatch(/^\uFDD0t1\.[A-Za-z0-9_-]{39,}\uFDD1$/);
     if (text.length > 3) expect(at).not.toContain(text);
     expect(openText(at)).toBe(text);
   }
@@ -57,7 +58,7 @@ it("locks every string of a body but those under a listed key: shape, numbers an
   expect(at).toMatchObject({ event: "memory_changed", agentIds: ["a1", "a2"], count: 3, pending: false, nothing: null, empty: "", attachment: { id: "f1", size: 12, inline: false, mime: "text/plain" } });
   expect(at.lines).toHaveLength(2);
   expect(at.attachment.preview.rows[0]).toHaveLength(1);
-  for (const k of ["toolCalls", "queries", "material"]) expect(at[k]).toMatch(/^\uE000j1\./);
+  for (const k of ["toolCalls", "queries", "material"]) expect(at[k]).toMatch(/^\uFDD0j1\./);
   for (const word of ["正文", "一", "名单", "姓名", "某人", "还有这句", "找什么", "search"]) expect(JSON.stringify(at)).not.toContain(word);
   expect(openValue(at, true)).toEqual(body);
   // In a text (`body ->> 'toolCalls'`) a piece is its JSON text.
@@ -75,7 +76,7 @@ it("a date in a body is locked as the text JSON would have made of it, and stays
   const when = new Date("2026-12-23T10:00:00.000Z");
   const at = storedBody({ at: when, setAt: when }) as { at: string; setAt: string };
   expect(at.at).toBe("2026-12-23T10:00:00.000Z");
-  expect(at.setAt).toMatch(/^\uE000t1\./);
+  expect(at.setAt).toMatch(/^\uFDD0t1\./);
   expect(openValue(at, true)).toEqual({ at: "2026-12-23T10:00:00.000Z", setAt: "2026-12-23T10:00:00.000Z" });
 });
 
@@ -123,17 +124,37 @@ it("a token that does not open is a sentence with the second mark, a piece is ab
 });
 
 it("words that did not open are never written back: refused in a parameter, in `seal` and inside a body", () => {
-  for (const write of [() => admit(UNOPENED), () => seal(`前 ${UNOPENED}`), () => sealBody({ note: { text: UNOPENED } }), () => sealBody({ toolCalls: [UNOPENED] }), () => sealPiece([UNOPENED_MARK])]) {
+  for (const write of [() => admit(UNOPENED), () => seal(`前 ${UNOPENED}`), () => sealBody({ note: { text: UNOPENED } })]) {
     expect(write).toThrow(AppError);
     expect(write).toThrow("words_unopened");
   }
+  // The sentence without its mark is somebody's own words. And one piece is shown whole or not at all, so the sentence in it is another
+  // row's, quoted (what a tool read): nothing is written over, and a reply is not lost for it.
+  expect(admit(UNOPENED.slice(0, -1))).toBe(UNOPENED.slice(0, -1));
+  for (const piece of [sealPiece([UNOPENED]), (sealBody({ toolCalls: [UNOPENED] }) as unknown as { toolCalls: string }).toolCalls]) {
+    expect(openValue(stored(piece as string), true)).toEqual([UNOPENED.slice(0, -1)]);
+  }
+});
+
+it("a sign of the lock's own that somebody typed is dropped, never refused; what other characters stand near them stays as it is", () => {
+  expect([MARK, UNOPENED_MARK]).toEqual(["\uFDD0", "\uFDD2"]);
+  const typed = `a${UNOPENED_MARK}b${MARK}c`;
+  expect(admit(typed)).toBe("abc");
+  expect(admit(JSON.stringify({ text: typed }))).toBe('{"text":"abc"}');
+  expect(openText(stored(seal(typed)))).toBe("abc");
+  expect(openValue(stored(sealPiece([typed]) as string), true)).toEqual(["abc"]);
+  expect([seal(MARK), seal(UNOPENED_MARK), admit(UNOPENED_MARK)]).toEqual(["", "", ""]);
+  // U+E000 to U+E002 are characters of old fonts and encodings (Shift_JIS F040–F042): words like any other.
+  const old = "外字\uE000\uE001\uE002";
+  expect([admit(old), openText(old), openText(stored(seal(old)))]).toEqual([old, old, old]);
+  expect(openValue({ text: old }, true)).toEqual({ text: old });
 });
 
 it("the last key locks and every listed one opens; without the old one its words do not open", () => {
   const first = stored(seal("旧钥匙"));
   useTextKeys(parseTextKeys(`${TEST_TEXT_KEYS}, 2:${keyOf("b")}`));
   const second = stored(seal("新钥匙"));
-  expect(second).toMatch(/^\uE000t2\./);
+  expect(second).toMatch(/^\uFDD0t2\./);
   expect([openText(first), openText(second)]).toEqual(["旧钥匙", "新钥匙"]);
   useTextKeys(parseTextKeys(`2:${keyOf("b")}`));
   expect([openText(first), openText(second)]).toEqual([UNOPENED, "新钥匙"]);

@@ -9,13 +9,18 @@ import { AppError } from "../errors.ts";
  * A token: a mark nobody types, `t` (words) or `j` (a whole value kept as one piece), the number of the key, a dot, then nonce, tag
  * and ciphertext in base64url, and an end mark. All of it is plain characters to Postgres, JSON and an array's literal, so a token can
  * stand in the middle of a string and be glued to others by SQL.
+ *
+ * The three signs are noncharacters, which Unicode keeps for a program's own use: no encoding, font or keyboard gives one, and text that
+ * is typed or read loses them where it is cleaned (schemas.ts). A private-use character would not do: old encodings have their own there.
  */
-export const MARK = "\uE000";
-const END = "\uE001";
-/** Stands in what is shown for a token that did not open. The client refuses it in a parameter: see `refuseUnopened`. */
-export const UNOPENED_MARK = "\uE002";
+export const MARK = "\uFDD0";
+const END = "\uFDD1";
+/** Stands behind what is shown for a token that did not open. The client refuses the two together: see `refuseUnopened`. */
+export const UNOPENED_MARK = "\uFDD2";
 /** What a reader sees where words did not open (a one-piece value is absent instead). */
 export const UNOPENED = `（这段内容打不开了）${UNOPENED_MARK}`;
+/** A text without the two marks: somebody typed them, or it quotes a sentence for words that did not open. (An end mark alone says nothing.) */
+const unsigned = (text: string): string => text.replace(/[\uFDD0\uFDD2]/g, "");
 
 const NONCE_BYTES = 12;
 const TAG_BYTES = 16;
@@ -28,10 +33,10 @@ const KEY_BYTES = 32;
 const OWN = randomBytes(16).toString("base64url");
 
 /** A whole token as it is stored: at least one byte of words behind its nonce and tag. The SQL function of migration 176 has the same. */
-export const WHOLE_TOKEN = "\\uE000[tj][0-9]{1,4}\\.[A-Za-z0-9_-]{39,}\\uE001";
+export const WHOLE_TOKEN = "\\uFDD0[tj][0-9]{1,4}\\.[A-Za-z0-9_-]{39,}\\uFDD1";
 const whole = new RegExp(WHOLE_TOKEN, "g");
 /** A token or what is left of one that was cut: both are shown as words that do not open, never as a line of letters. */
-const anyToken = /\uE000([tj])([0-9]{1,4})\.([A-Za-z0-9_-]*)(\uE001?)/g;
+const anyToken = /\uFDD0([tj])([0-9]{1,4})\.([A-Za-z0-9_-]*)(\uFDD1?)/g;
 
 // ───────── the keys
 
@@ -142,10 +147,10 @@ const own = new RegExp(`${MARK}${OWN}[tj][0-9]{1,4}\\.[A-Za-z0-9_-]{39,}${END}`,
 
 /**
  * A text that is about to be stored holds the sentence for words that did not open, with its mark: it was read, and is being written
- * back over words that a restored key could still open. Refused, whoever writes it.
+ * back over words that a restored key could still open. Refused, whoever writes it. (The mark by itself is nobody's sentence: it goes.)
  */
 export function refuseUnopened(text: string): void {
-  if (text.includes(UNOPENED_MARK)) throw new AppError(409, "words_unopened");
+  if (text.includes(UNOPENED)) throw new AppError(409, "words_unopened");
 }
 
 /** The open stretches of `text` locked, its own tokens left as they are; white space between two of them is nobody's words. */
@@ -153,7 +158,7 @@ function sealAround(text: string): string {
   let out = "";
   let from = 0;
   const stretch = (s: string) => {
-    const words = s.replaceAll(MARK, "");
+    const words = unsigned(s);
     return /[^ \t\r\n]/.test(words) ? token("t", words) : words;
   };
   for (const m of text.matchAll(own)) {
@@ -175,7 +180,7 @@ export function seal(text: string | null | undefined): string | null | undefined
   refuseUnopened(text);
   if (text.includes(MARK + OWN)) return sealAround(text);
   // (A mark somebody pasted goes, as the client drops it from a text that is not locked: the rest stays the gibberish it is.)
-  const words = text.replaceAll(MARK, "");
+  const words = unsigned(text);
   return words === "" ? "" : token("t", words);
 }
 
@@ -184,10 +189,11 @@ export function sealPiece(value: unknown): unknown {
   if (value === null || value === undefined) return value;
   const json = JSON.stringify(value);
   if (json === undefined) return undefined;
-  refuseUnopened(json);
   // What holds tokens of this process already is locked string by string: what comes out of a token is never opened again.
   if (json.includes(MARK + OWN)) return walk(value, "");
-  return token("j", json.replaceAll(MARK, ""));
+  // A piece opens whole or is absent, so a sentence for words that did not open, in one, is another row's and only quoted: it is kept
+  // without its mark, and the reply whose tools read it is not lost.
+  return token("j", unsigned(json));
 }
 
 /**
@@ -278,12 +284,12 @@ export function openValue(value: unknown, pieces: boolean): unknown {
 function openIn(value: unknown, pieces: boolean): unknown {
   if (typeof value === "string") {
     if (!pieces || !value.includes(MARK)) return openText(value);
-    const piece = /^\uE000j([0-9]{1,4})\.([A-Za-z0-9_-]*)(\uE001?)$/.exec(value);
+    const piece = /^\uFDD0j([0-9]{1,4})\.([A-Za-z0-9_-]*)(\uFDD1?)$/.exec(value);
     if (!piece) return openText(value);
     const json = opened("j", piece[1]!, piece[2]!, piece[3]!);
     return json === null ? ABSENT : JSON.parse(json);
   }
-  if (Array.isArray(value)) return value.map((v) => openIn(v, pieces)).map((v) => (v === ABSENT ? null : v));
+  if (Array.isArray(value)) return value.map((v) => openValue(v, pieces));
   // (Rows, dates and buffers the driver made are not looked into: a JSON value and an array hold nothing but plain objects.)
   if (typeof value !== "object" || value === null || Object.getPrototypeOf(value) !== Object.prototype) return value;
   const out: Record<string, unknown> = {};
@@ -297,9 +303,9 @@ function openIn(value: unknown, pieces: boolean): unknown {
 
 // ───────── what the client does to a parameter
 
-const marks = new RegExp(`${MARK}(${OWN})?`, "g");
+const marks = new RegExp(`${MARK}(${OWN})?|${UNOPENED_MARK}`, "g");
 /** The mark as JSON may spell it: Postgres makes the character of it when it reads the text as JSON. (Behind `\\\\` it is only letters.) */
-const spelled = /(?<!\\)((?:\\\\)*)\\u[eE]000/g;
+const spelled = /(?<!\\)((?:\\\\)*)\\u[fF][dD][dD]0/g;
 
 /**
  * A string as it may go into the database: the word of this process comes off its tokens, and every other mark goes — a whole token's
@@ -307,22 +313,12 @@ const spelled = /(?<!\\)((?:\\\\)*)\\u[eE]000/g;
  */
 export function admit(text: string): string {
   refuseUnopened(text);
-  const own = text.includes(MARK) ? text.replace(marks, (_, word: string | undefined) => (word === undefined ? "" : MARK)) : text;
-  return own.includes("000") ? own.replace(spelled, "$1\\ufffd") : own;
+  const signed = text.includes(MARK) || text.includes(UNOPENED_MARK);
+  const own = signed ? text.replace(marks, (_, word: string | undefined) => (word === undefined ? "" : MARK)) : text;
+  return own.includes("\\u") ? own.replace(spelled, "$1\\ufffd") : own;
 }
 
-// ───────── what is still open (the job, and the list the SQL function shares)
-
-/** Whether a stored string has words that are not locked: anything but white space beside its whole tokens. */
-export const textIsOpen = (stored: string): boolean => /[^ \t\r\n]/.test(stored.includes(MARK) ? stored.replace(whole, "") : stored);
-
-/** The same of a stored JSON value: any string but under a readable key. */
-export function bodyIsOpen(stored: unknown, key = ""): boolean {
-  if (typeof stored === "string") return !readable.has(key) && textIsOpen(stored);
-  if (Array.isArray(stored)) return stored.some((v) => bodyIsOpen(v, key));
-  if (typeof stored !== "object" || stored === null) return false;
-  return Object.entries(stored).some(([k, v]) => bodyIsOpen(v, k));
-}
+// ───────── what is still open (the job)
 
 /** A stored text or JSON value, read as it lies, with its whole tokens made this process's own again: `seal` and `sealBody` leave them. */
 export const readmitText = (stored: string): string => (stored.includes(MARK) ? stored.replace(whole, (m) => MARK + OWN + m.slice(MARK.length)) : stored);
