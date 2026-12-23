@@ -322,6 +322,28 @@ function SettingsCard({ title, summary, collapsible, startOpen, opening = 0, chi
   );
 }
 
+/**
+ * 更多 in the card 基本设置: the account name, filled in already, which few people change. It opens by itself when that box needs its person
+ * (`forced`: emptied, wrong, taken), and stays open once it is right again: it never folds away what is being typed in.
+ */
+function More({ forced, children }) {
+  const [open, setOpen] = useState(false);
+  useLayoutEffect(() => {
+    if (forced) setOpen(true);
+  }, [forced]);
+  const shown = open || forced;
+  const toggle = (event) => {
+    event.preventDefault();
+    setOpen(!shown);
+  };
+  return (
+    <details className="form-more" open={shown}>
+      <summary onClick={toggle}>更多</summary>
+      {children}
+    </details>
+  );
+}
+
 /** A setting as it would be stored (the text fields trimmed, points as sent), to compare with the record's. */
 const storedValue = (setting, f) => {
   if (setting === "persona") return personaOf(f.persona);
@@ -460,7 +482,9 @@ export function AgentForm({ agent = null, connectOffered = false, connectRoutes 
   }, [recordKey, editing]);
 
   const options = choiceList(sources, agent?.model ?? null, agent?.reasoning ?? "none");
-  const choice = sources.status === "ready" ? options.find((o) => o.key === f.model) ?? null : null;
+  // A new Agent has a model from the start (`first`), until I choose another: no choice of mine, so nothing to be asked about on leaving.
+  const modelNow = f.model || (editing ? "" : sources.choices.first);
+  const choice = sources.status === "ready" ? options.find((o) => o.key === modelNow) ?? null : null;
   // The model the Agent has (saved): its look's 画一张 draws with it, whatever the form now holds unsaved.
   const savedChoice = agent && sources.status === "ready" ? options.find((o) => o.key === modelKey(agent.model ?? null)) ?? null : null;
   const levels = choice?.levels ?? ["none"];
@@ -580,7 +604,7 @@ export function AgentForm({ agent = null, connectOffered = false, connectRoutes 
     if (refusal?.code === "handle_taken") setRefusal(null);
   };
   const setModel = (key) => {
-    if (key !== f.model && firstLook?.points) setFirstLook(null);
+    if (key !== modelNow && firstLook?.points) setFirstLook(null);
     edited.current.add("model");
     // The level is not touched by it: `f.reasoning` stays the one saved or picked, and what shows (and is sent with a new model) is
     // the level that runs on the model chosen now (`effectiveLevel`, above). So a model picked and the first picked again changes
@@ -851,16 +875,6 @@ export function AgentForm({ agent = null, connectOffered = false, connectRoutes 
               <Field label="名称" error={shown("name")}>
                 <input value={f.name} onChange={setName} autoComplete="off" placeholder="例如：我的美食助手" aria-required="true" data-need="名称" />
               </Field>
-              {agent ? (
-                <div className="field">
-                  <span className="field-label">账号名</span>
-                  <p className="readonly"><Lock size={14} aria-hidden="true" /> {agent.handle}（名字部分创建后不可修改，前面跟随你的账号名）</p>
-                </div>
-              ) : (
-                <Field label="账号名" hint={AGENT_HANDLE_HINT} error={handleError}>
-                  <NamePartInput prefix={`${state.account?.handle ?? ""}.`} value={f.handle} onChange={setHandle} autoComplete="off" autoCapitalize="none" spellCheck={false} aria-required="true" data-need="账号名" />
-                </Field>
-              )}
               {external ? (
                 <div className="field">
                   <span className="field-label">回复</span>
@@ -872,7 +886,7 @@ export function AgentForm({ agent = null, connectOffered = false, connectRoutes 
                   <ModelPicker
                     sources={sources}
                     options={options}
-                    value={f.model}
+                    value={modelNow}
                     onChange={setModel}
                     required
                     focus={state.nav.agentFocus === "model"}
@@ -881,6 +895,18 @@ export function AgentForm({ agent = null, connectOffered = false, connectRoutes 
                   />
                 </>
               )}
+              <More forced={!agent && (Boolean(handleError) || !f.handle.trim())}>
+                {agent ? (
+                  <div className="field">
+                    <span className="field-label">账号名</span>
+                    <p className="readonly"><Lock size={14} aria-hidden="true" /> {agent.handle}（名字部分创建后不可修改，前面跟随你的账号名）</p>
+                  </div>
+                ) : (
+                  <Field label="账号名" hint={AGENT_HANDLE_HINT} error={handleError}>
+                    <NamePartInput prefix={`${state.account?.handle ?? ""}.`} value={f.handle} onChange={setHandle} autoComplete="off" autoCapitalize="none" spellCheck={false} aria-required="true" data-need="账号名" />
+                  </Field>
+                )}
+              </More>
             </FormCard>
             <FormCard
               title={CARD_TITLES.profile}

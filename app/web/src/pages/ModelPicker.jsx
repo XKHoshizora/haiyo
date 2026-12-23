@@ -132,6 +132,8 @@ const lower = (text) => String(text ?? "").toLowerCase();
  * row each also has `name`, `brand`, `marks` (不花点数 / 免费 / 需余额 for a site model by its tier, then what the service reports (src/ui/ModelMarks.jsx):
  * 看图 `vision`, 思考 when it can think, 工具 by the table's one rule — a site model's own `tools`; a provider model's stored `tools`, else what was learned of them on the interface it is called through (`learnedTools`), else what the catalogue reports), `terms` (what a search finds it by: its name, its id or its provider's name) and,
  * when it cannot be used, `reason` (the sentence of §9 for a model that is unavailable).
+ * `first`: the key of the model a new Agent starts on — the site's first in its operator's own order, else the first of mine that can be
+ * used; "" when there is none.
  * `offShelf`: the site's models taken off the shelf, as choices of their own (`offShelf: true`) — never offered (`choiceList` keeps one
  * only as an Agent's current model, which goes on with it).
  */
@@ -208,7 +210,8 @@ export function modelChoices(state) {
   // There is something to show: a model that can be chosen, or one that cannot with the sentence that says why (so that the
   // picker keeps the rows that tell the owner what to do, instead of a notice that only offers to add a provider).
   const any = site.length > 0 || providers.some((p) => p.models.some((m) => m.usable || m.unavailable));
-  return { site, offShelf, providers, any };
+  const first = state.siteModels.length > 0 ? siteChoice(state.siteModels[0]).key : (providers.flatMap((p) => p.models).find((m) => m.usable)?.key ?? "");
+  return { site, offShelf, providers, any, first };
 }
 
 /** A choice offered as a row of the picker (`ModelSelect`): its name, brand, marks and words it is found by; one that cannot be used says why. */

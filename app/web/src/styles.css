@@ -528,6 +528,7 @@ button.tag { font-family: inherit; line-height: inherit; cursor: pointer; }
   .btn:not(.btn-sm), .menu button { min-height: 40px; }
   .memory-actions .icon-btn { min-width: 44px; min-height: 44px; }
   .memory-add-vault { min-height: 44px; }
+  .form-more > summary { min-height: 44px; min-width: 44px; padding: 0; line-height: 44px; }
   /* (A box with its words; not the terms' at registration: the links in them would lie under the reach.) */
   :not(.check-field) > .check { position: relative; }
   :not(.check-field) > .check::after { content: ""; position: absolute; inset: min(0px, calc(50% - 22px)) 0; }
@@ -658,6 +659,13 @@ svg.model-brand { color: var(--ink-3); }
 .select-trigger {
   display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; padding: 9px 12px; border-radius: 9px; text-align: left;
   border: 1px solid var(--line-strong); background: rgba(var(--glass-rgb), 0.8); font-size: 15px; color: var(--ink);
+}
+/* In a form the model picker is a field among fields: its button is framed, as wide and as high as the plain Select's beside it. */
+.field > .model-select { display: flex; }
+.field > .model-select .ams { display: flex; flex: 1; }
+.field > .model-select .ams-trigger {
+  width: 100%; height: auto; min-height: 41px; padding: 9px 12px; border-radius: 9px; justify-content: space-between;
+  border: 1px solid var(--line-strong); background: rgba(var(--glass-rgb), 0.8); font-size: 15px; font-weight: 400;
 }
 .select-trigger .select-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Nothing chosen: the button reads its placeholder, muted. */
@@ -1547,6 +1555,7 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
 .form-card-sub { font-size: 13px; color: var(--ink-3); }
 .form-later > p + p { margin-top: 2px; }
 .form-first .notice { margin-bottom: 10px; }
+.form-more > summary { width: fit-content; padding: 6px 0; cursor: pointer; font-size: 14px; color: var(--ink-3); }
 /* A setting card's heading: plain in two columns; in one column its button — the whole row, a 44px target, the title over a one-line
    summary of what is set (cut with an ellipsis), the chevron at the right pointing up while the card is open. */
 .form-card > .form-card-head { display: flex; align-items: center; min-height: 44px; margin: 2px 0 0; font-size: 17px; font-weight: 700; }

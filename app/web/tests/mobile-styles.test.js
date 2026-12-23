@@ -23,6 +23,15 @@ describe("what stands under a message that was not sent", () => {
   });
 });
 
+describe("the Agent form's model is a field among fields", () => {
+  it("its button is as wide, as high and as framed as the plain Select's", () => {
+    const model = plain(".field > .model-select .ams-trigger");
+    for (const key of ["width", "padding", "border-radius", "border", "background", "font-size"]) expect(model[key], key).toBe(plain(".select-trigger")[key]);
+    expect(model.height).toBe("auto");
+    expect(plain(".field > .model-select").display).toBe("flex");
+  });
+});
+
 describe("a text field never makes iOS zoom the page", () => {
   const floor = rules.filter((r) => r.conditions.length === 1 && r.conditions[0] === COARSE && r.decl["font-size"] !== undefined);
   const covered = (target) => floor.some((r) => r.selectors.some((s) => s.includes(target)) && /^16px\s*!important$/.test(r.decl["font-size"]));

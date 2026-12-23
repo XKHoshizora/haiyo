@@ -135,7 +135,7 @@ describe("the model picker", () => {
 
   it("lists Haiyo 提供 (each 免费 or 需余额) and each of my providers (a tab each); a model too small to use cannot be chosen", async () => {
     await openForm();
-    expect(modelBox().textContent).toBe("请选择模型");
+    expect(modelBox().textContent).toBe("小模型");
     await openPicker();
     expect(pickerTabs().map((t) => t.getAttribute("aria-label"))).toEqual([SITE, OWN]);
     expect(groups()).toEqual([
@@ -394,7 +394,7 @@ describe("opening, closing and the keyboard", () => {
     fireEvent.pointerDown(inMain().getByLabelText("名称"));
     await flush();
     expect(listbox()).toBeNull();
-    expect(modelBox().textContent).toBe("请选择模型");
+    expect(modelBox().textContent).toBe("小模型");
     await click(modelBox());
     fireEvent.pointerDown(search());
     await flush();
@@ -469,7 +469,7 @@ describe("opening, closing and the keyboard", () => {
     fireEvent.keyDown(search(), { key: "Enter", keyCode: 229 });
     await flush();
     expect(listbox()).not.toBeNull();
-    expect(modelBox().textContent).toBe("请选择模型");
+    expect(modelBox().textContent).toBe("小模型");
     await key(search(), "Escape");
     expect(listbox()).toBeNull();
   });
@@ -482,7 +482,7 @@ describe("opening, closing and the keyboard", () => {
     expect(rowNote(tiny)).toBe("上下文太小");
     await click(tiny);
     expect(listbox()).not.toBeNull();
-    expect(modelBox().textContent).toBe("请选择模型");
+    expect(modelBox().textContent).toBe("小模型");
   });
 });
 
@@ -634,7 +634,7 @@ describe("searching", () => {
     expect(within(pickerPanel()).getByRole("button", { name: "管理供应商" })).toBeTruthy();
     await key(search(), "Enter");
     expect(listbox()).not.toBeNull();
-    expect(modelBox().textContent).toBe("请选择模型");
+    expect(modelBox().textContent).toBe("小模型");
   });
 
   it("the keyboard starts on the first row found, and Enter takes it", async () => {
@@ -815,7 +815,7 @@ describe("one provider, several interfaces", () => {
     // Not by a click, and not by the keyboard either: in its tab ↓ / ↑ stay on the one model that can be chosen.
     await click(rowOf("o9-pro"));
     expect(listbox()).not.toBeNull();
-    expect(modelBox().textContent).toBe("请选择模型");
+    expect(modelBox().textContent).toBe("小模型");
     expect(nameOf(activeRow())).toBe("gpt-x");
     await key(search(), "ArrowDown");
     expect(nameOf(activeRow())).toBe("gpt-x");
@@ -1023,7 +1023,7 @@ describe("the page's decoration of the selector's menu (logos, a thin scrollbar,
     gear.focus();
     fireEvent.keyDown(gear, { key: "Enter" });
     await flush();
-    expect(modelBox().textContent).toBe("请选择模型");
+    expect(modelBox().textContent).toBe("小模型");
     await click(gear);
     expect(pickerPanel()).toBeNull();
     expect(screen.getByRole("heading", { name: "模型供应商" })).toBeTruthy();
@@ -1096,7 +1096,7 @@ describe("on a phone (at most 600 px wide): the selector's own sheet rising from
     fireEvent.click(sheet, { clientX: 10, clientY: -10 });
     await flush();
     expect(listbox()).toBeNull();
-    expect(modelBox().textContent).toBe("请选择模型");
+    expect(modelBox().textContent).toBe("小模型");
     await click(modelBox());
     await click(within(pickerPanel()).getByRole("button", { name: "关闭" }));
     expect(listbox()).toBeNull();
