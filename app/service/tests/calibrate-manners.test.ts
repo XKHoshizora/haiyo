@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { NOTE } from "../src/agents/runtime/beside.ts";
 import { MANNERS_HEADING } from "../src/agents/runtime/prompt.ts";
 import { complaintQuestions, wishQuestions, type Direction } from "../src/memory/manner-questions.ts";
 
@@ -35,7 +36,7 @@ type Body = { state: Record<string, string>; questions: Record<string, { instruc
 const systemOf = (body: Body): string => body.messages[0]!.content as string;
 const partsOf = (body: Body): string[] => { const { content } = body.messages.at(-1)!; return typeof content === "string" ? [content] : (content as Array<{ text: string }>).map((part) => part.text); };
 /** How the model was told to speak, beside the message it answers; "" for not at all. */
-const besideOf = (body: Body): string => partsOf(body).find((text) => text.startsWith(MANNERS_HEADING)) ?? "";
+const besideOf = (body: Body): string => partsOf(body).find((text) => text.startsWith(`${NOTE}\n${MANNERS_HEADING}`)) ?? "";
 /** One fake model on this machine: `answer` gets each request's body. */
 async function serve(answer: (body: Body) => unknown): Promise<{ url: string; bodies: Body[] }> {
   const bodies: Body[] = [];

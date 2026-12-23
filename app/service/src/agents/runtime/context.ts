@@ -4,6 +4,7 @@ import { CONTEXT_HEADROOM, estimateTokens, lastToWeight, TOOL_TEXT_FACTOR, weigh
 import type { AttachmentCoverage, CoverageItem, CoverageReason } from "../../messages/model.ts";
 import type { ModelCall, Part, ReplayCall, ReplayResult, TurnPart } from "../../models/gateway.ts";
 import { characters as countCharacters, stripUnsafeText } from "../../schemas.ts";
+import { notePart } from "./beside.ts";
 import { systemTokens, type SystemText } from "./prompt.ts";
 
 /**
@@ -79,6 +80,8 @@ export interface ReplayRound {
   cardSeq?: number;
   /** The reply ended with words and this call together, with no later answering round. */
   terminal?: true;
+  /** The errand whose reports one of its results gives (agents/replay.ts `AskedFacts`). */
+  reported?: string;
 }
 
 /** One message as it may be shown: the owner's as `user`, the Agent's as `assistant`. */
@@ -972,8 +975,9 @@ export class ContextPlan {
    * `tokens`: what they are counted as at ratio 1 (`partTokens`: the estimate admission corrects and settlement learns
    * from, not the plan's count; a replayed call or result at `TOOL_TEXT_FACTOR`); `fixed`: the part of it that is images
    * and PDFs at their constants — never a replayed part, which is text (`partText`) wherever it is weighed.
+   * `reported`: the errands whose reports those turns give (`ReplayRound.reported`).
    */
-  build(): { messages: ModelCall["messages"]; tokens: number; fixed: number; stamps: PlanStamp[] } {
+  build(): { messages: ModelCall["messages"]; tokens: number; fixed: number; stamps: PlanStamp[]; reported: string[] } {
     this.noteNotShown();
     const oldestFirst = [...this.kept].reverse();
     while (oldestFirst[0]?.entry.role === "assistant") oldestFirst.shift();
@@ -995,6 +999,7 @@ export class ContextPlan {
     const cards = new Set(oldestFirst.flatMap(({ entry }) => entry.replay?.flatMap(r => r.cardSeq ?? []) ?? []));
     /** What each entry was written as (`PlanStamp`): said here, where the parts are made. */
     const stamps: PlanStamp[] = [];
+    const reported: string[] = [];
     for (const [i, { entry, contents, notes, dropped, at: entryAt, cut }] of oldestFirst.entries()) {
       const parts: Part[] = [];
       const files = filesOf(entry);
@@ -1035,15 +1040,16 @@ export class ContextPlan {
       for (const round of entry.replay ?? []) {
         add("assistant", round.terminal ? [...words, ...round.calls] : round.calls);
         add("tool", round.results);
+        if (round.reported !== undefined) reported.push(round.reported);
       }
       if (words.length && !entry.replay?.at(-1)?.terminal) add(entry.role, words);
       if (entry.after) {
-        const fact: Part[] = [{ type: "text", text: entry.after }];
+        const fact: Part[] = [notePart(entry.after)];
         add("user", fact);
         stamps.push({ at: entryAt, role: "user", parts: fact, cut: false, files: [] });
       }
       held = [];
     }
-    return { messages, tokens, fixed, stamps };
+    return { messages, tokens, fixed, stamps, reported };
   }
 }

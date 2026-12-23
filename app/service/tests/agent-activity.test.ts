@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { RECENT_HEADING } from "../src/agents/activity.ts";
+import { NOTE, NOTE_END } from "../src/agents/runtime/beside.ts";
 import { LEFT_GROUP_TITLE } from "../src/memory/passage.ts";
 import { runTool, type RunScope, type ToolDeps } from "../src/agents/tools/index.ts";
 import { RunRefs } from "../src/agents/tools/refs.ts";
@@ -86,7 +87,7 @@ describe("what an Agent did", () => {
     }
   });
 
-  it("can answer whether it just sought its owner from the last part of the first request without a tool call", async () => {
+  it("can answer whether it just sought its owner from the note before its owner's words in the first request without a tool call", async () => {
     const { b, agent, y } = await consult();
     const own = agent.conversationId;
     // Neither a receipt nor an interim report after the question is the ordinary answer that starts a new interval.
@@ -103,15 +104,17 @@ describe("what an Agent did", () => {
     await say(b, own);
     const run = app.agentWorker.runOnce();
     const call = await held.reached;
-    const last = call.messages.at(-1)!.parts.at(-1)!;
-    const tail = last.type === "text" ? last.text : "";
+    const [first, words] = call.messages.at(-1)!.parts.slice(-2);
+    const tail = first?.type === "text" ? first.text : "";
     const yes = tail.includes('"askOwner":"queued"') && tail.includes('"state":"waiting"') && tail.includes('"direction":"incoming"');
     held.release(yes ? "是。" : "没有。");
     expect(await run).toBe(true);
     expect(yes).toBe(true);
     expect(tail.includes("PRIVATE_")).toBe(false);
-    // The facts stand in the owner's own message, so they begin by saying that the owner did not write them.
-    expect(tail.startsWith(RECENT_HEADING)).toBe(true);
+    // The facts stand in the owner's own message, so they begin by saying that nobody wrote them, and end before the owner's words do begin.
+    expect(tail.startsWith(`${NOTE}\n${RECENT_HEADING}\n`)).toBe(true);
+    expect(tail.endsWith(`\n${NOTE_END}`)).toBe(true);
+    expect(words).toMatchObject({ type: "text", text: "你刚才找过我吗？" });
     expect(call.system.includes(RECENT_HEADING)).toBe(false);
     expect(call.tools?.some((t) => t.name === "my_activity")).toBe(true);
     expect(gateway.calls.length - n).toBe(1);
@@ -440,7 +443,7 @@ describe("what an Agent did", () => {
     await say(b, own);
     expect(await app.agentWorker.runOnce()).toBe(true);
     const call = gateway.calls.at(-1)!;
-    for (const part of [items, call.messages.at(-1)!.parts.at(-1), call.steps]) {
+    for (const part of [items, call.messages.at(-1)!.parts[0], call.steps]) {
       const text = JSON.stringify(part);
       expect(text.includes("replace")).toBe(true);
       expect(/PRIVATE_|CURRENT|SHARED/.test(text)).toBe(false);
@@ -513,7 +516,7 @@ describe("what an Agent did", () => {
       gateway.reply("好。");
       await say(b, agent.conversationId);
       expect(await app.agentWorker.runOnce()).toBe(true);
-      return JSON.stringify(gateway.calls.at(-1)!.messages.at(-1)!.parts.at(-1));
+      return JSON.stringify(gateway.calls.at(-1)!.messages.at(-1)!.parts[0]);
     };
     expect((await ask()).includes("incoming")).toBe(true);
     expect(await db.tx((t) => settleErrand(t, errand.id, 24))).toBe(true);
@@ -544,7 +547,7 @@ describe("what an Agent did", () => {
     gateway.reply("好。");
     await say(b, agent.conversationId);
     expect(await app.agentWorker.runOnce()).toBe(true);
-    expect(JSON.stringify(gateway.calls.at(-1)!.messages.at(-1)!.parts.at(-1)).includes("waiting")).toBe(true);
+    expect(JSON.stringify(gateway.calls.at(-1)!.messages.at(-1)!.parts[0]).includes("waiting")).toBe(true);
     await db.tx((t) => countRoute(t, errand.id, { consulting: null, consults: { initiator: "reset" } }));
     expect((await outgoing()).at === asked.at).toBe(true);
   });

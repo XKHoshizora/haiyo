@@ -5,7 +5,7 @@ import { ContextPlan } from "../src/agents/runtime/context.ts";
 import type http from "node:http";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { PROTOCOLS, type Protocol } from "../src/config.ts";
-import { createModelGateway, InputTooLong, type ModelCall, type ModelEvent, type ToolResult, type ToolSpec } from "../src/models/gateway.ts";
+import { createModelGateway, InputTooLong, type ModelCall, type ModelEvent, type Part, type ToolResult, type ToolSpec } from "../src/models/gateway.ts";
 import { createSlots } from "../src/slots.ts";
 import { answerCanned, CANNED_REASONING, cannedStream, protocolOfPath, protocolStub, STUB_MODEL, type ProtocolStub, type StubRequest } from "./helpers/models.ts";
 
@@ -269,6 +269,14 @@ describe.each(PROTOCOLS)("%s", (protocol) => {
       const flat = JSON.stringify(sent);
       expect(flat.includes(receipt) && flat.indexOf(receipt) < flat.indexOf(follow)).toBe(true);
     }
+  });
+
+  it("a note there is only for a lowered replay is no part of the request that carries the replay", async () => {
+    const messages: ModelCall["messages"] = [...REPLAYED.slice(0, -1), { role: "user", parts: [{ type: "text", text: "", note: true, whenLowered: "note-1" }, { type: "text", text: "word-2" }] }];
+    const plain = (parts: Part[]) => rawOf(call(protocol, { tools: [WEB, CLOCK], messages: [...REPLAYED.slice(0, -1), { role: "user", parts }] }));
+    expect(await rawOf(call(protocol, { tools: [WEB, CLOCK], messages }))).toBe(await plain([{ type: "text", text: "word-2" }]));
+    const lowered = await rawOf(call(protocol, { messages }));
+    expect(lowered.includes("note-1") && lowered.indexOf("note-1") < lowered.indexOf("word-2")).toBe(true);
   });
 
   it("offering tools an upstream refused before: sent without them and lowered, under the text for going without them — today's request", async () => {
