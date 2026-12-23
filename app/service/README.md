@@ -3001,8 +3001,19 @@ Counted as the friends' judge calls are; yes above 0.7 saves it, no or unsure sa
 naming the task and the time together), and so does no answer, said as what it is (`unchecked`: the owner is asked to say it again
 later, not to explain). `scripts/calibrate-timers.ts` measures the question on invented exchanges
 (`calibration/timer-exchanges.jsonl`) and single lines (`calibration/timer-lines.jsonl`), each sent as the service sends it. Measured
-2026-12-23 on `jev-1.16.0` (wording `c7ba436e7b1e`): of the tuning exchanges 24 of 24 asked for saved and 0 of 24 others, of the single
-lines 10 of 10 and 0 of 10, of the held-out exchanges (used once) 24 of 24 and 0 of 24; the same at every threshold from 0.3 to 0.9.
+2026-12-24 on `jev-1.16.0` (wording `46987864fc22`) at 0.7: of the tuning exchanges 24 of 24 asked for saved and 0 of 24 others, of the
+single lines 10 of 10 and 0 of 10, of the held-out exchanges 24 of 24 and 0 of 24 (their second use, to see that nothing was lost).
+With a line of another day among `before`, every line there has its own `sent_at`: with that one alone having it, a 「明天」 said today
+was read from the day before, and a plain yes was refused. `--talks` measures talks that began the day before, duties only told of (no
+reminder of them was asked for) and reminders with one already running (`calibration/timer-talks.jsonl`): both halves, the held-out one
+used once, 19 of 19 asked for saved and 0 of 9 others.
+
+A time given to a reminder just set (「晚上八点吧」 after "set for nine") often comes as a second `set`, with a reply that says it was
+changed. So where timers an earlier reply set from the same exchange still run at another time (`store.ts` `runningOfTalk`, the three
+newest), one more question for each goes in the same request (`moveQuestions`: does this give that one another time?). Above 0.7 the new
+timer takes its place: that one is stopped in the same transaction, and the model is told (`replaced`). Otherwise both stand, and it is
+told that too (`also`), so that it does not call one a change of the other. Measured the same day: in each half 6 of 6 meant to replace
+did, and 0 of 6 meant to stand beside.
 
 A timer is made from every line its owner asked for it in, not from the newest alone: 「每天讲个睡前故事，主角是小兔子，别吓人」 「几点？」
 「八点半」 keeps both of the owner's (`said`, oldest first; `said_seqs`, where each stands), so the Agent has the whole wish at the hour. The
