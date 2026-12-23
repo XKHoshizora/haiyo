@@ -8,6 +8,7 @@ import { estimateTokens, holdTokens, TOOL_PREAMBLE_TOKENS, TOOL_TEXT_FACTOR, wei
 import { InputTooLong, MAX_SENDS, mayThink, ModelError, RecordingRefused, type ModelCall, type SendBudget, type ModelEvent, type ModelGateway, type ModelUsage, type ToolCall, type ToolResult } from "../../models/gateway.ts";
 import { cleanModelText, hasVisibleText } from "../../schemas.ts";
 import { GENERATE_IMAGE } from "../tools/image-words.ts";
+import { SEND_FILE } from "../tools/send-file-words.ts";
 import { creditAfterCut, cutResult, FINAL_LINES, finalLineTokens, fitsSchema, isRefusal, LONGEST_FINAL_LINE, LoopGuard, OVER_CAP, REPEATED, UNUSABLE, withFinalLine } from "./loop.ts";
 import {
   BUSY,
@@ -144,6 +145,9 @@ export interface AgentWorker {
 
 type Interruption = "stop" | "timeout" | "shutdown";
 
+/** The tools whose work is a thing the person gets or does not: a picture, a file. A round cut while making one gave them nothing. */
+const MAKING: ReadonlySet<string> = new Set([GENERATE_IMAGE, SEND_FILE]);
+
 /** How a model round finished: its usage, whether it was cut at its limit, the tools it called and its assistant turn. */
 interface Finished {
   usage: ModelUsage | null;
@@ -155,7 +159,10 @@ interface Finished {
 
 /** One model round as the worker saw it end. */
 interface Round {
-  /** Its finish — or, for a failure the upstream reported usage for (`thinking_exhausted`), that usage, as cut; else null. */
+  /**
+   * Its finish — or, as cut, the usage its upstream reported with a failure: the model had finished (`thinking_exhausted`), or text or
+   * thinking had come; else null.
+   */
   finished: Finished | null;
   failure: RunErrorCode | null;
   /** A failure's upstream HTTP status, when the upstream answered with one. */
@@ -165,6 +172,10 @@ interface Round {
   opened: boolean;
   /** Whether any text or thinking came in this round (what decides whether a failure without a status is passing). */
   said: boolean;
+  /** All its vendor reported of a round that never finished: as it began (`ModelCall.onBegun`), or as it broke off having said nothing. */
+  begun?: Usage;
+  /** Nobody is charged for it (README "Forgiveness"): decided once, as it ended (`call`), for `Meter` to add up. */
+  free: boolean;
   /** The gateway knew before opening this request that it would leave its tools out. */
   omitted?: true;
   /** The gateway made this round's request again without an earlier reply's replayed tool use (`replay_lowered`). */
@@ -192,47 +203,72 @@ const CUT_SHORT: Finished = { usage: null, truncated: true, toolCalls: [], assis
  */
 const ENDED_ELSEWHERE: RunEnd = { status: "cancelled" };
 
+/** The sum of `rounds`: of what they read from a prompt cache and wrote to one, over those that said — absent when none did. */
+function sumOf(rounds: readonly Usage[]): Usage {
+  const sum: Usage = { inputTokens: 0, outputTokens: 0 };
+  for (const { inputTokens, outputTokens, cachedInputTokens: read, cacheWriteTokens: written } of rounds) {
+    sum.inputTokens += inputTokens;
+    sum.outputTokens += outputTokens;
+    if (read !== undefined) sum.cachedInputTokens = (sum.cachedInputTokens ?? 0) + read;
+    if (written !== undefined) sum.cacheWriteTokens = (sum.cacheWriteTokens ?? 0) + written;
+  }
+  return sum;
+}
+
 /**
  * What a reply's rounds used, for its one settlement (and for `extend`, which counts it the same way): each round's
- * reported usage and its estimate (`Estimated`). `usage` is the rounds' sum, or null when there is no round or any round
- * reported none — settlement then counts `estimated`, and the record says it was estimated: per round its reported
- * usage when it has one (hidden reasoning included, as the upstream counts it), its estimate only when it has none.
+ * reported usage, its estimate (`Estimated`) and whether it is `free`, which settlement takes out of the charge. `usage` is
+ * the rounds' sum, or null when there is no round or any round reported none — settlement then counts `estimated`, and the
+ * record says it was estimated: per round its reported usage when it has one (hidden reasoning included, as the upstream
+ * counts it), its estimate only when it has none. One round that reported nothing changes nothing of the others: what they
+ * read from a cache is in both sums.
  */
 class Meter {
-  private readonly rounds: Array<{ usage: Usage | null; input: number; output: number }> = [];
+  private readonly rounds: Array<{ usage: Usage | null; estimate: Usage; free: boolean }> = [];
 
-  add(usage: Usage | null, input: number, output: number): void {
-    this.rounds.push({ usage, input, output });
+  /**
+   * Counts `round` as it ended, `input` and `output` our estimate of it. One that finished, or broke off, with a report: that. One cut
+   * short by us (a stop, the time, a close): what it wrote by the estimate, on the input its vendor said as it began. A vendor that
+   * says nothing until the end leaves our estimate of the input, and the round is taken to have read from the cache at least what the
+   * round before it read or wrote there: stopping it must not cost more than letting it finish. One that broke with no report, or was
+   * never opened, used nothing that is known.
+   */
+  count({ finished, why, opened, begun, free }: Round, input: number, output: number): void {
+    if (!opened || (finished === null && why === null && begun === undefined)) return;
+    const before = finished === null && begun === undefined ? this.rounds.at(-1)?.usage : undefined;
+    const kept = (before?.cachedInputTokens ?? 0) + (before?.cacheWriteTokens ?? 0);
+    this.rounds.push({
+      usage: (finished !== null ? finished.usage : why === null ? begun : null) ?? null,
+      estimate: { inputTokens: input, ...(kept > 0 ? { cachedInputTokens: Math.min(input, kept) } : {}), ...begun, outputTokens: output },
+      free,
+    });
+  }
+
+  /** The latest round turned out to be free after all: what its tool was making when the reply was cut never arrived (`toolReply`). */
+  forgiveLast(): void {
+    const last = this.rounds.at(-1);
+    if (last) last.free = true;
   }
 
   usage(): Usage | null {
-    let inputTokens = 0;
-    let outputTokens = 0;
-    // What the rounds read from a prompt cache and wrote to one, over those that said: absent when none did.
-    let read: number | undefined;
-    let written: number | undefined;
-    for (const { usage } of this.rounds) {
-      if (usage === null) return null;
-      inputTokens += usage.inputTokens;
-      outputTokens += usage.outputTokens;
-      if (usage.cachedInputTokens !== undefined) read = (read ?? 0) + usage.cachedInputTokens;
-      if (usage.cacheWriteTokens !== undefined) written = (written ?? 0) + usage.cacheWriteTokens;
-    }
-    if (this.rounds.length === 0) return null;
-    return { inputTokens, outputTokens, ...(read === undefined ? {} : { cachedInputTokens: read }), ...(written === undefined ? {} : { cacheWriteTokens: written }) };
+    const reported = this.rounds.flatMap(({ usage }) => usage ?? []);
+    return reported.length === 0 || reported.length < this.rounds.length ? null : { ...sumOf(reported), ...this.forgiven() };
   }
 
   estimated(): Estimated {
-    let inputChars = 0;
-    let outputChars = 0;
-    for (const { usage, input, output } of this.rounds) {
-      const reported = usage !== null && isCount(usage.inputTokens) && isCount(usage.outputTokens);
-      inputChars += reported ? usage.inputTokens : input;
-      outputChars += reported ? usage.outputTokens : output;
-    }
-    return { inputChars, outputChars };
+    const { inputTokens, outputTokens, ...cache } = sumOf(this.rounds.map(counted));
+    return { inputChars: inputTokens, outputChars: outputTokens, ...cache, ...this.forgiven() };
+  }
+
+  private forgiven(): Pick<Usage, "forgiven"> {
+    const free = this.rounds.filter((r) => r.free);
+    return free.length === 0 ? {} : { forgiven: sumOf(free.map(counted)) };
   }
 }
+
+/** A round as it is counted: its report, else its estimate. */
+const counted = ({ usage, estimate }: { usage: Usage | null; estimate: Usage }): Usage =>
+  usage !== null && isCount(usage.inputTokens) && isCount(usage.outputTokens) ? usage : estimate;
 
 /** What `settledBefore` answers for a promise that had not settled in time. */
 const UNSETTLED: unique symbol = Symbol("unsettled");
@@ -408,6 +444,9 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     let recordingRefused = false;
     /** The gateway left this call's level out (the upstream refused it): what the record says was sent. */
     let leftOut = false;
+    let begun: Usage | undefined;
+    /** It was writing a call of a tool that makes something for the person (`MAKING`). */
+    let making = false;
     // A call that may be made again in another form (`retry`) keeps one count of sends with it (gateway.ts `MAX_SENDS`).
     const sends = request.sends ?? (retry?.retryOnChat || retry?.retryWindow ? { left: MAX_SENDS } : undefined);
     try {
@@ -418,6 +457,10 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
           onEffortLeftOut: () => {
             leftOut = true;
             request.onEffortLeftOut?.();
+          },
+          // (Its count of output is no measure yet: Anthropic says 1 ahead of the first word.)
+          onBegun: (usage) => {
+            begun = { ...usage, outputTokens: 0 };
           },
           ...(retry?.retryWindow ? { resizeOnRefusal: true } : {}),
           ...(retry?.retryOnChat ? { returnToChat: true } : {}),
@@ -435,6 +478,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
           // Acted on at the finish, which alone says whether the round was cut (a call offering no tools gets none).
           if (event.type === "tool_call") continue;
           if (event.type === "tool_input") {
+            making ||= MAKING.has(event.name);
             writing?.(event.name, event.input);
             continue;
           }
@@ -462,8 +506,11 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
         inputTooLong = !started && !lowered && err instanceof InputTooLong;
         recordingRefused = !started && err instanceof RecordingRefused;
         failure = err instanceof ModelError ? err.code : "provider_unavailable";
-        // A failure the upstream reported usage for (`thinking_exhausted`: the model did finish) is charged that usage.
-        if (err instanceof ModelError && err.usage) finished = { usage: err.usage, truncated: true, toolCalls: [], assistant: [], toolsRefused: false };
+        // The upstream reported usage with the failure: the model did finish (`thinking_exhausted`), or it broke off (`Round`).
+        if (err instanceof ModelError && err.usage) {
+          if (spoke || failure === "thinking_exhausted") finished = { usage: err.usage, truncated: true, toolCalls: [], assistant: [], toolsRefused: false };
+          else begun = err.usage;
+        }
         if (!(err instanceof ModelError)) log.error({ err, runId: run.id }, "agent run: the model call failed unexpectedly");
         // An upstream that refused (429) or failed (5xx) is counted: an operator reads how often from the log.
         status = err instanceof ModelError ? err.upstreamStatus : undefined;
@@ -494,16 +541,29 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       record.tool_rounds = 0;
       record.plain_fallback = false;
     }
-    // A round that reported nothing says nothing about the others, and a reply none of whose rounds did stays unknown. Each count is
-    // a part of that round's input already. Only a deployment that caches prompts keeps them: elsewhere they stay null.
+    // A round that reported nothing says nothing about the others, and a reply none of whose rounds did stays unknown (one that never
+    // finished: what its vendor said as it began). Each count is a part of that round's input already. Only a deployment that caches
+    // prompts keeps them: elsewhere they stay null.
     if (diagnostics?.record.shown_entries != null && diagnostics.cachesPrompts === true) {
       const { record } = diagnostics;
-      const { cachedInputTokens: read, cacheWriteTokens: written } = finished?.usage ?? {};
+      const { cachedInputTokens: read, cacheWriteTokens: written } = finished?.usage ?? begun ?? {};
       if (read !== undefined) record.cache_read_tokens = (record.cache_read_tokens ?? 0) + read;
       if (written !== undefined) record.cache_write_tokens = (record.cache_write_tokens ?? 0) + written;
     }
+    const cut = why as Interruption | null;
+    const ended = finished as Finished | null;
+    // The one decision on who pays for this round (README "Forgiveness"); everything after it only adds up. It goes by what had come of
+    // it, shown to somebody or not, so a group's reply costs what the same one costs in its own conversation.
+    // - It finished: its person pays. Not for an empty one, nor one that broke off after some words, of which its vendor counted no output.
+    // - Its person stopped it: they pay for what it did, but not while it was writing a picture's or a file's call.
+    // - Its vendor broke off, or our time cut it: nobody pays when no text or thinking had come — nor when the vendor broke off after
+    //   some and reported nothing: what it said is lost with the reply.
+    const free =
+      ended !== null ? !ended.usage?.outputTokens && (failure !== null || (!spoke && ended.toolCalls.length === 0))
+      : cut === "stop" ? making
+      : cut === null || !spoke;
     return {
-      finished, failure, ...(status === undefined ? {} : { status }), why: why as Interruption | null, opened, said: spoke,
+      finished, failure, ...(status === undefined ? {} : { status }), why: cut, opened, said: spoke, free, ...(begun ? { begun } : {}),
       ...(lowered ? { lowered } : {}), ...(inputTooLong ? { inputTooLong: true as const } : {}), ...(sent === false ? { omitted: true as const } : {}),
       ...(recordingRefused ? { recordingRefused: true as const } : {}),
       ...(sends ? { sends } : {}),
@@ -759,9 +819,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       prepared.diagnostics,
     );
     const input = prepared.inputChars + estimateTokens(text + OWN_WORDS_TURN);
-    // A failed call counts only what its upstream reported; an answer, or what a stop left, what it said.
-    if (again.finished !== null) meter.add(again.finished.usage, input, estimateTokens(said.text) + estimateTokens(said.reasoning));
-    else if (again.why !== null && again.opened && again.failure === null) meter.add(null, input, estimateTokens(said.text) + estimateTokens(said.reasoning));
+    meter.count(again, input, estimateTokens(said.text) + estimateTokens(said.reasoning));
     log.info({ metric: "proposal_own_words", runId: run.id, answered: again.finished !== null }, "agent run: its proposal came with no words of its own; asked once more");
     if (again.finished === null || again.finished.truncated) return true;
     const words = cleanModelText(said.text);
@@ -843,22 +901,23 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     const round = await call(run, sends ? { ...prepared.call, sends } : prepared.call, (kind, delta) => out.add(kind, delta), shutdown, remaining, prepared.diagnostics, retried ? undefined : prepared);
     if (!retried && (round.inputTooLong || round.recordingRefused) && (await retryPlan(run, prepared, round, shutdown, start, start + limit))) return;
     if (round.finished && !round.failure && !round.why) prepared.rememberWindow?.();
-    const usage = round.finished?.usage ?? null;
     // A call never made (a stop or pause landed between `begin` and it) costs nothing, not even its input.
-    const fallback = round.opened ? { inputChars: prepared.inputChars, outputChars: out.outputChars() } : NOTHING;
-    // A failed call is charged only what the upstream reported: what it said is discarded and not counted. Whether the reply
-    // had produced anything (port.ts `passingEnding`): what its one call streamed.
+    const meter = new Meter();
+    meter.count(round, prepared.inputChars, out.outputChars());
     // A card that came bare is asked once more for its words (`withOwnWords`): then settled on both calls.
-    if (round.finished !== null) {
-      const meter = new Meter();
-      meter.add(usage, prepared.inputChars, out.outputChars());
-      if (await withOwnWords(run, prepared, prepared.call, out, round, meter, shutdown)) {
-        const both = meter.estimated();
-        return conclude(run, out, { ...round, progress: true }, meter.usage(), both, both);
-      }
+    if (round.finished !== null && (await withOwnWords(run, prepared, prepared.call, out, round, meter, shutdown))) {
+      const both = meter.estimated();
+      return conclude(run, out, { ...round, progress: true }, meter.usage(), both, both);
     }
+    // A reply of one call that fails is charged only what its vendor reported: on our estimate nobody pays, what it said is discarded
+    // and not counted, and its input is the site's cost. Whether the reply had produced anything (port.ts `passingEnding`): what its
+    // one call streamed.
+    const unreported = round.opened && round.finished === null && round.why === null;
+    const fallback: Estimated = unreported ? { inputChars: prepared.inputChars, outputChars: 0 } : meter.estimated();
+    const { inputChars, outputChars: _said, forgiven: _free, ...cache } = fallback;
+    const unpaid: Estimated = { inputChars, outputChars: 0, ...cache, forgiven: { inputTokens: inputChars, outputTokens: 0, ...cache } };
     // Ended by time, a model that may think was ended by the far ceiling (its only clock): always a failure (`conclude`).
-    return conclude(run, out, { ...round, progress: round.said, ceiling: round.why === "timeout" && mayThink(prepared.call) }, usage, fallback, { ...fallback, outputChars: 0 });
+    return conclude(run, out, { ...round, progress: round.said, ceiling: round.why === "timeout" && mayThink(prepared.call) }, meter.usage(), fallback, unpaid);
   }
 
   /**
@@ -896,7 +955,8 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
    * reply says after it; a later round's text before its calls is part of the answer. One settlement: the rounds' summed usage, or with any round unreported the sum, per round, of its
    * reported usage, or of its estimate when it reported none (the conversation's, plus the tools and the steps it carried,
    * at the model's ratio — no tools for a round whose upstream refused them; what it wrote, its calls included); a round
-   * that failed counts only the usage its upstream reported. Only counts and outcome classes are logged.
+   * that failed counts only the usage its upstream reported. Who pays for a round is decided as it ends (`Round.free`), and once more
+   * for the one whose picture or file was still being made when the reply was cut. Only counts and outcome classes are logged.
    */
   async function toolReply(run: RunTicket, prepared: Prepared, bounds: ToolRun, shutdown: AbortSignal, start: number, retried: boolean, sends?: SendBudget): Promise<void> {
     const limits = opts.tools ?? DEFAULT_TOOLS;
@@ -955,7 +1015,6 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     let forced: RunDiagnostics["forced_final"] = null;
     let cardOffered = false;
     let cardRefused = false;
-    let reportedBeforeRepair: Usage | null = null;
     /** The upstream refused a later round: the reply is asked for once more as one without tools (`prepared.call`). */
     let plain = false;
     /** A round so far was answered with the earlier replies' replayed tool use reaching the model (`Answered`, ruling i). */
@@ -975,6 +1034,8 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       if (outcome.carries === true) carrying = true;
       else if (outcome.carries === "note" && carrying === false) carrying = "note";
     };
+    /** The tool whose picture or file was not made yet when the reply was cut (`MAKING`): its round is free if that never arrived. */
+    let unmade: string | null = null;
     /** A drawing may still commit after a stop or timeout has cut off its answer. */
     const abandoned: Array<{ tool: string; settled: Promise<ToolOutcome | null> }> = [];
     /** What the tools that ran looked up, for the reply's message. */
@@ -1053,13 +1114,13 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       if (patient) deadline += Date.now() - calledAt;
       deadline = Math.min(deadline, until);
       const { finished } = again;
-      // An interruption with no report adds nothing. Only a completed answer can need an estimate.
-      if (!finished) return;
-      if (!finished.usage) reportedBeforeRepair = meter.usage();
+      // One that never finished adds nothing to what the reply costs, a stopped one neither: the person has their answer. What its
+      // vendor reported is the site's. Only a completed answer can need an estimate.
+      if (!finished) return meter.count({ ...again, why: null, free: true }, 0, 0);
       const sent = finished.toolsRefused || again.omitted ? "" : definitions;
       const input = prepared.inputChars + estimateTokens(sent + text + prompt, bounds.ratio);
       const calls = finished.toolCalls.length ? estimateTokens(JSON.stringify(finished.toolCalls)) : 0;
-      meter.add(finished.usage, input, estimateTokens(said.text) + estimateTokens(said.reasoning) + calls);
+      meter.count(again, input, estimateTokens(said.text) + estimateTokens(said.reasoning) + calls);
       if (finished.truncated || finished.toolsRefused || again.omitted || again.failure || again.why || interrupted()) return;
       const card = finished.toolCalls[0];
       if (!card || finished.toolCalls.length !== 1 || card.name !== name || !fitsSchema(card.input, spec.parameters) || guard.admit(card) !== "run") return;
@@ -1144,8 +1205,11 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       const input = plain
         ? prepared.inputChars
         : prepared.inputChars + estimateTokens(toolsText + (steps.length > 0 ? JSON.stringify(steps) : "") + request.system.slice(prepared.call.system.length), bounds.ratio);
+      // A round whose upstream refused the tools was answered without them: its input is the conversation's alone.
+      const refused = finished?.toolsRefused === true && forced === null;
+      const calls = finished !== null && finished.toolCalls.length > 0 ? estimateTokens(JSON.stringify(finished.toolCalls)) : 0;
       // A failed round counts only what its upstream reported, even if we still have an answer to post.
-      if (round.failure !== null && finished?.usage) meter.add(finished.usage, input, 0);
+      meter.count(round, refused ? prepared.inputChars : input, estimateTokens(said.text) + estimateTokens(said.reasoning) + calls);
       // A correction can improve an answer, but a refusal or a broken stream must not cost the owner the
       // answer already written. Only that very call can fall back: after a tool ran, the first draft would
       // precede its result. Keep the original finish and the steps it saw, discard any half of the new draft,
@@ -1177,15 +1241,10 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       }
       if (finished === null) {
         // Interrupted (stop, time, close: what it wrote counts), or cut off by the upstream (failed: nothing does).
-        if (round.why !== null && round.opened) meter.add(null, input, estimateTokens(said.text) + estimateTokens(said.reasoning));
         // (The only clock on a call of a model that may think is the ceiling.)
         ending = { last: { ...round, ceiling: round.why === "timeout" && patient } };
         break;
       }
-      const calls = finished.toolCalls.length > 0 ? estimateTokens(JSON.stringify(finished.toolCalls)) : 0;
-      // A round whose upstream refused the tools was answered without them: its input is the conversation's alone.
-      const refused = finished.toolsRefused && forced === null;
-      meter.add(finished.usage, refused ? prepared.inputChars : input, estimateTokens(said.text) + estimateTokens(said.reasoning) + calls);
       if (refused) {
         // Its upstream refused the tools: this round's text is the answer, and nothing more is called.
         await toolsUnusable(run, "refused");
@@ -1358,6 +1417,8 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
         left -= estimateTokens(JSON.stringify(result), toolRatio);
       }
       if (cut !== null) {
+        // (By our time limit, as for any round it cuts: only when no text or thinking had come of it.)
+        if (cut === "stop" || !round.said) unmade = finished.toolCalls.slice(results.length).find((c) => MAKING.has(c.name))?.name ?? null;
         ending = { last: { finished: null, failure: null, why: cut, ceiling: cut === "timeout" && atCeiling() } };
         break;
       }
@@ -1442,11 +1503,12 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       }
       if (shown === "image") port.activity(run, carrying === true ? "picture" : "picture_failed");
     } else if (rewriting && drawing === 0) port.activity(run, "picture_failed");
+    // (A picture can have been stored all the same, and is then in the reply; a file cut off never is.)
+    if (unmade !== null && !(unmade === GENERATE_IMAGE && carrying === true)) meter.forgiveLast();
     quiet();
     log.info({ metric: "tool_rounds", runId: run.id, ...tally, final: forced !== null }, "agent run: its tool rounds");
     const settle = () => {
       const estimate = meter.estimated();
-      if (reportedBeforeRepair) estimate.reported = reportedBeforeRepair;
       return conclude(run, out, { ...ending.last, progress }, meter.usage(), estimate, estimate, ending.noAnswer, looked.fields(), trace, replayed ? {} : { replayed }, carrying);
     };
     if (!cardRefused) {
@@ -1481,7 +1543,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       (kind, delta) => out.add(kind, delta), shutdown,
       Math.max(0, patient ? ceiling - Date.now() : Math.min(opts.runTimeoutMs, deadline - Date.now())), prepared.diagnostics);
     const input = prepared.inputChars + estimateTokens(toolsText + stepText + system.slice(prepared.call.system.length), bounds.ratio);
-    if (last.finished || (last.why && last.opened)) meter.add(last.finished?.usage ?? null, input, out.outputChars());
+    meter.count(last, input, out.outputChars());
     if (last.failure === null && (last.finished || last.said)) {
       const given = pages.slice(credited).flat();
       if (given.length) port.credit?.(run, given);

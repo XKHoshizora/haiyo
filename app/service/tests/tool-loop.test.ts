@@ -637,8 +637,8 @@ describe("a reply that offers tools", () => {
     const fake = fakePort();
     await runOn(fake, gateway);
     expect(gateway.calls).toHaveLength(3);
-    // (`onEffortLeftOut`: the worker hears of a level left out for its record, and passes it on.)
-    const { signal: _signal, onEffortLeftOut: _told, ...plain } = gateway.calls[2]!;
+    // (`onEffortLeftOut`: the worker hears of a level left out for its record, and passes it on; `onBegun`: of what the vendor read.)
+    const { signal: _signal, onEffortLeftOut: _told, onBegun: _begun, ...plain } = gateway.calls[2]!;
     expect(plain).toStrictEqual(fake.prepared.call); // no tools, no steps, no choice: the ordinary call
     expect(fake.acks.map((a) => a.text)).toEqual(["我先查一下。"]);
     expect(fake.posted.map((p) => p.text)).toEqual(["不查也能说：川菜。"]);
@@ -680,7 +680,7 @@ describe("a reply that offers tools", () => {
     expect(gateway.calls).toHaveLength(3);
     // The rounds that send the tools carry both texts (the gateway sends the second only if the tools are not sent).
     expect([gateway.calls[0]!.system, gateway.calls[0]!.systemWithoutTools]).toEqual([SYSTEM, PLAIN]);
-    const { signal: _signal, onEffortLeftOut: _told, ...plain } = gateway.calls[2]!;
+    const { signal: _signal, onEffortLeftOut: _told, onBegun: _begun, ...plain } = gateway.calls[2]!;
     const { systemWithoutTools: _without, ...ordinary } = fake.prepared.call;
     expect(plain).toStrictEqual({ ...ordinary, system: PLAIN });
     // Its cost was held at its own text's bound.
@@ -1259,14 +1259,15 @@ describe("a reply that offers no tools", () => {
     const fake = fakePort({ tools: [] });
     await runOn(fake, gateway);
     expect(gateway.calls).toHaveLength(1);
-    const { signal, onEffortLeftOut, ...sent } = gateway.calls[0]!;
+    const { signal, onEffortLeftOut, onBegun, ...sent } = gateway.calls[0]!;
     expect(signal).toBeInstanceOf(AbortSignal);
-    // The worker only listens for a level left out (its record), and passes it on.
-    expect(typeof onEffortLeftOut).toBe("function");
+    // The worker only listens: for a level left out (its record), which it passes on, and for what the vendor read (its settlement).
+    expect([typeof onEffortLeftOut, typeof onBegun]).toEqual(["function", "function"]);
     expect(sent).toStrictEqual(fake.prepared.call);
     expect(fake.posted).toEqual([{ text: "你好！", reasoning: "想一想", stopped: false, truncated: false }]);
     expect(fake.finished).toEqual([
-      { end: { status: "done" }, usage: U(50, 5), fallback: { inputChars: 120, outputChars: estimateTokens("你好！") + estimateTokens("想一想") } },
+      // (What a settlement without a report would count is the report where there is one, as for a reply with tools.)
+      { end: { status: "done" }, usage: U(50, 5), fallback: { inputChars: 50, outputChars: 5 } },
     ]);
     expect([fake.tools, fake.extends, fake.activities, fake.unusable]).toEqual([[], [], [], []]);
   });

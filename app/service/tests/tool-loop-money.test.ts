@@ -796,7 +796,7 @@ describe("the money of a reply that offers tools", () => {
 
     // The reply's time (TOOLS.runTimeoutMs) runs out in its second round: what it wrote before its tool was its
     // acknowledgement, posted then, and it wrote nothing after it — failed as a reply that timed out having said nothing;
-    // settled on the first round's usage and the second's estimate.
+    // settled on the first round's usage and the second's estimate, of which nothing had come: only the first round is charged.
     const slow = scriptedGateway().callTools([{ name: "search", input: { query: "a" } }], { usage: U(1000, 50), text: "我先查一下。" });
     const hung = slow.hang();
     const b = await owned("endtimeout", PAID);
@@ -812,7 +812,8 @@ describe("the money of a reply that offers tools", () => {
     const said = (await api(app, b.owner, "GET", `/api/conversations/${b.conv}/messages`)).json.messages.filter((m: any) => m.senderId === b.agent.id);
     expect(said).toMatchObject([{ text: "我先查一下。", ack: true }]);
     const [timedRecord] = await recordsOf(timedOut.id);
-    expect(timedRecord).toMatchObject({ estimated: true, outcome: "failed", forgiven: "0" });
+    expect(timedRecord).toMatchObject({ estimated: true, outcome: "failed", balance: costOf(U(1000, 50)).toString() });
+    expect(BigInt(timedRecord.forgiven)).toBe(costOf(U(timedRecord.input - 1000, 0)));
     expect(timedRecord.input).toBeGreaterThan(1000);
     expect(timedRecord.output).toBe(50);
 

@@ -1241,8 +1241,9 @@ before 123.
 
 **Migration 148 (cached input: `148_cached_input_price.sql`).** It adds `agent_runs.cached_input_micro_per_token`, the price for input
 read from a prompt cache a run was admitted at (null: none, the input price), and `usage_records.cache_read_tokens`,
-`cache_write_tokens`, what the upstream said a call read from a cache and wrote to one (parts of `input_tokens`; null: not said, or
-estimated). No row changes and nothing needs a stop. Its Down drops the three; a reply still running settles its cached input at the
+`cache_write_tokens`, what the upstream said a call read from a cache and wrote to one (parts of `input_tokens`; null: not said; a
+reply's round cut off before its vendor could say is taken to have read what the round before it left there: Agents and runs, Tools in
+a reply). No row changes and nothing needs a stop. Its Down drops the three; a reply still running settles its cached input at the
 input price: `node dist/cli.js migrate:down --name 148_cached_input_price --i-understand-this-deletes-data --in-production`.
 
 **Migration 091 (the back office's operators: `091_operators.sql`).** It creates the schema `operator_auth` — the
@@ -2467,9 +2468,9 @@ the client says the Agent is greeting you while it is written; such a run is nev
 reported; retry, or choose a lower reasoning level —, `took_too_long` — the reply's own time ran out before it had anything to post
 (`AGENT_RUN_TIMEOUT_MS`, with tools `TOOLS.runTimeoutMs` in all, for a model that cannot be thinking; the far ceiling
 `MODEL_CALL_CEILING_MS` for one that may; or its tools took `TOOLS.runTimeoutMs`): its model was reached and was still
-working; a reply of one call is charged only what its upstream reported, so as a rule nothing, and a reply with tools
-what its finished rounds reported and, for the round that was under way, its input as estimated and what it had
-written (Metering); never tried again by itself (Automatic retry); retry, or choose a lower reasoning level —, `model_gone` — the Agent's model is not there to call any more (someone else's call on it is recorded so at once, queuing nothing; your own call queues a reply that ends so as it begins)
+working; a reply of one call is charged nothing, and a reply with tools what its finished rounds reported and, only if text or
+thinking of the round under way had come, that round's input (as its vendor said when it began, else as estimated) and what it had
+written (Metering, Forgiveness); never tried again by itself (Automatic retry); retry, or choose a lower reasoning level —, `model_gone` — the Agent's model is not there to call any more (someone else's call on it is recorded so at once, queuing nothing; your own call queues a reply that ends so as it begins)
 (`modelUsable` false, Agent): no call was made; choose another model —, `model_refused` — the provider does not serve
 the model on the interface it was called through (Calling a model, Failures); never tried again by itself; choose another
 interface for the model on its provider, tick the interface it is served on, or choose another model —, or
@@ -4533,8 +4534,11 @@ words of its own (4xx, but 401, 403, 408 and 429) from a route that never answer
 block: they go off only if the plain request is answered. Nothing else is asked again: a busy or slow upstream (408, 429, 503, 529), a
 5xx in words of its own (the service tries a reply again by itself after one, and each of those tries stays one request), and any
 failure on a route that has answered a hinted request, where the hints stay on. Only the plain request says anything about the model,
-its tools, a field or the length of the input. Once the vendor began nothing is asked again, and with the switch on the failure carries
-the usage the vendor reported in `message_start` (its input, read and written included), which the reply is charged.
+its tools, a field or the length of the input. Once the vendor began nothing is asked again. A call that breaks after text or
+thinking had come carries, with the switch on, the usage the vendor reported in `message_start` (its input, read and written included),
+which the reply is charged. One that breaks before that, with nothing or with a tool call opened or half written, costs its person
+nothing, however often it is tried again (Metering, Forgiveness): what the vendor said it read is the site's cost. The same two cases
+hold for what a vendor counts as it breaks off (an OpenAI-compatible stream that ends without its finish).
 Reasoning, tools and everything after work as above. Judgements, summaries, memory and errand steps never ask for a cache.
 
 What follows for a person choosing a model and a level:
@@ -8380,9 +8384,13 @@ the calls that ran and answered with something usable looked up goes with the po
 summed usage, or, with any round unreported (the record then says `estimated`), the sum, per round, of its reported usage
 (its hidden reasoning included, as the upstream counts it), or of its estimate when it reported none — the
 conversation's, plus the tools and the rounds it carried (none for a round whose upstream refused the tools), at the
-model's ratio; what it wrote, its tool calls included; a round that failed counts only the usage its upstream reported,
-and the rounds that completed before it count as any: a reply that fails, or answers nothing, after them is charged what
-they used. Such a reply teaches the ratio nothing (Metering, Token estimates). Only counts and
+model's ratio; what it wrote, its tool calls included. A round cut off by a stop or the time counts as its input what its
+vendor said as it began (Anthropic's `message_start`, `ModelCall.onBegun`; none said: the estimate, of which it is taken to have read
+from the cache at least what the round before it read or wrote there, so that stopping a reply does not cost more than letting it
+finish). One round that reported nothing changes nothing of the others: what they read from a prompt cache keeps its price
+(`tests/stopped-reply-cost.test.ts`). A round that failed counts only the usage its upstream reported. Whether anybody pays for a round
+is decided for each one as it ends (Metering, Forgiveness), and the rounds that completed count as any: a reply that fails, or answers
+nothing, after them is charged what they used. Such a reply teaches the ratio nothing (Metering, Token estimates). Only counts and
 outcome classes are logged: never a tool's input or output, the model's text, or a name it made up.
 
 **The three tools** (`tools/index.ts`, `tools/search.ts`, `tools/clock.ts`, `tools/file.ts`, `tools/refs.ts`;
@@ -8748,7 +8756,7 @@ In a group only the call behind a card it posted there can return.
 | In a group, another Agent's message called for it, or nobody did (Proactive replies), and a member halted Agents (Agents in a group) | queued: none, no call made, no usage record; running and not yet posted: none, what it had said is discarded, what it used is settled | `cancelled`, `halted` |
 | Paused or deleted while running, before it posted (resumed since or not) | none; what it had said is discarded, what it used is settled | `cancelled`, `agent_paused` / `agent_deleted` |
 | The Agent left the run's group (taken out by the creator or its owner, or along with its owner), or is otherwise no longer a member there when the run begins or posts | queued: none, no call made, no usage record; running and not yet posted (added back since or not): none, what it had said is discarded, what it used is settled | `cancelled`, `agent_removed`; what waited for it there is dropped |
-| The provider failed (key refused, unreachable, address refused, the model refused on its interface: `model_refused`, not retryable while the model is called the same way), or cut the stream off midway | none; what it had said is discarded | `failed` with that code (a cut-off stream: `provider_unavailable`); charged only what the upstream reported, so as a rule nothing (a reply with tools: and what its rounds before it used) |
+| The provider failed (key refused, unreachable, address refused, the model refused on its interface: `model_refused`, not retryable while the model is called the same way), or cut the stream off midway | none; what it had said is discarded | `failed` with that code (a cut-off stream: `provider_unavailable`); charged only what the upstream reported, so as a rule nothing, and never for a call of which no text or thinking had come (a reply with tools: and what its rounds before it used) |
 | The model stopped at its output limit having only thought (no visible text; reasoning came, or the upstream reported reasoning tokens) | none; the reasoning streamed meanwhile is discarded | `failed`, `thinking_exhausted`, retryable; charged what the upstream reported |
 | The reply could not be stored (or the run started) for the service's own reasons | none | `failed`, `busy`, retryable; charged nothing: the usage record keeps the true cost, all of it forgiven |
 | Nothing left to pay for it | none, no call made | `failed`, `no_quota` |
@@ -8758,7 +8766,7 @@ In a group only the call behind a card it posted there can return.
 | Everything it was to answer is before a new topic (started while it was queued, or a retry after one) | none, no call made | `cancelled` with no error, not retryable; charged nothing; what the owner wrote meanwhile gets its own reply |
 | The model's context cannot hold the owner's newest message (or 200 tokens of it) after the system text | none, no call made | `failed`, `context_too_small`, not retryable; charged nothing |
 | Nothing to answer otherwise, or its attachments could not be read (two reads failed before any succeeded, or reading took longer than `AGENT_RUN_TIMEOUT_MS`) | none, no call made | `failed`, `busy`, retryable; charged nothing |
-| `AGENT_RUN_TIMEOUT_MS` (2 minutes) passed, or for a reply with tools `TOOLS.runTimeoutMs` (5 minutes) in all; for a model that may think, `MODEL_CALL_CEILING_MS` (30 minutes) in all, or its tools took `TOOLS.runTimeoutMs` | what had been said, `truncated: true`, without what follows an unfinished proposal block's `<af-` (nothing said, or nothing before that — and ALWAYS when it was `MODEL_CALL_CEILING_MS` that passed, whatever had been said, which is then discarded: `failed`, `took_too_long`, retryable, never tried again by itself (Automatic retry); a reply of one call charged only what its upstream reported, one with tools what its finished rounds reported and the unfinished round's estimated input and what it had written) | `done` |
+| `AGENT_RUN_TIMEOUT_MS` (2 minutes) passed, or for a reply with tools `TOOLS.runTimeoutMs` (5 minutes) in all; for a model that may think, `MODEL_CALL_CEILING_MS` (30 minutes) in all, or its tools took `TOOLS.runTimeoutMs` | what had been said, `truncated: true`, without what follows an unfinished proposal block's `<af-` (nothing said, or nothing before that — and ALWAYS when it was `MODEL_CALL_CEILING_MS` that passed, whatever had been said, which is then discarded: `failed`, `took_too_long`, retryable, never tried again by itself (Automatic retry); a reply of one call charged nothing, one with tools what its finished rounds reported and, only if text or thinking of the unfinished round had come, that round's input and what it had written) | `done` |
 | The service closed during the call, or while its attachments were read | none | ended by the closing service itself as recovery ends one (Shutdown, below): `failed`, `provider_unavailable`, retryable; charged nothing. Only if that cannot be written (or the process died): left `running`, then recovered at the next start, or by the stale-run sweep of an instance still running |
 
 Failures are never messages: no seq, not in search or unread counts, never shown to a model. The owner sees them on the
@@ -8954,8 +8962,8 @@ Markdown kept beside the file; each, then joined; any hit and nothing is sent, t
 says and no further: `12.50 USD` is a number, not an item; `# C#` is the heading C#; a table has at most 12 columns. Every stretch of
 East Asian text is in the font that has it, in Word as in a PDF (pdf.ts `glyphPicker`: Noto Sans JP or SC; a simplified 张 in a Japanese
 document in 等线), a table cell too; a tab is drawn as spaces; a table row taller than a page is split between pages, its header drawn
-again; a picture no taller than the page. A reply that was writing a file for its owner and ended — stopped, out of time, its last
-round lost — with nothing of it reaching them is charged nothing (port-impl.ts `fileUndelivered`). Word is written by `docx` (every run with the language's East Asian font and `w:lang`;
+again; a picture no taller than the page. A reply its person stops while it is writing or making a file is not charged for that
+round; the rounds before it are charged, as they are when the reply fails by itself after a file was made (Metering, Forgiveness). Word is written by `docx` (every run with the language's East Asian font and `w:lang`;
 no external relationship — a link is its words and its address —, field, template or macro) and read back by our own reader before it
 is stored; PDF by `pdfkit` on A4 with Noto Sans CJK SC or JP (`assets/fonts`, SIL OFL 1.1; kana means Japanese), only the glyphs used
 embedded, a character the document's font lacks drawn with the other, one neither has refused with the characters named (`glyphsMissing`).
@@ -9624,7 +9632,7 @@ lower than 0.8 — a fifth off what calls settled on an estimate are charged, me
 1.25 it is 36 %) — and no higher than 2, where every owner's context on that model is planned at half its weight (a
 small context's Agents with long system texts then fail `context_too_small`) until honest samples pull it back, a tenth
 of the way each. Nothing is learned from an estimate under 200, a reported count that is not a whole number above 0, a draft or a
-memory call, or a settlement on an estimate. A ratio is used once it has 5 samples (1 until then), held to [0.8, 2], and
+memory call, a settlement on an estimate, or a reply with a round nobody pays for (Forgiveness). A ratio is used once it has 5 samples (1 until then), held to [0.8, 2], and
 read once per call: a call settled with no usage reported is charged its text's estimate times the ratio, rounded up,
 plus its images and PDFs at their constants (drafts and memory calls too), and at most what it held; and its context is
 planned at the ratio when it is above 1 (a ratio below 1 never lets more be sent), keeping a tenth of the room free
@@ -9810,7 +9818,8 @@ removed that site model from `SITE_MODELS` while the call
 ran: then it cannot be priced, its true cost is recorded as 0 and `estimated`, nothing is charged, and the log says so
 (warn, with the run and the model). A call that failed (the provider's error, a stream it cut off midway, an answer
 with nothing in it, nothing said before the time limit) is charged only what the upstream reported: what it streamed
-before it failed is discarded and not counted, so with no usage reported it costs nothing (a reply with tools is settled
+before it failed is discarded and not counted, so with no usage reported it costs nothing, and nor does one that broke before any
+text or thinking had come, whatever its vendor had reported by then (Forgiveness; a reply with tools is settled
 once for all its rounds: one that fails, or answers nothing, after rounds that completed is charged what those rounds
 used — Agents and runs, Tools in a reply). A run that never reached
 admission costs nothing either, and nor does one admitted whose model was never called (a stop, pause or delete that
@@ -9899,9 +9908,10 @@ each cost, else the estimate), `pictures` (`image_days`: each request at what on
 size is not; a measured cost would be written where every judgement passes, `judge/client.ts` `ask`, into a column of its own). Not in
 it: the descriptions of Agents' looks (`look_days`), a few hundred calls a day at most, which keep no cost.
 `models` is each site day's `usage_records` of source `site` — replies, memory calls and rolling summaries, persona drafts — at their
-true cost (`cost_micro` less their searches' `web_micro`), whoever paid, and a call that failed with nothing written (settled at 0,
-paid by nobody) at what its upstream read, at the input price its run was admitted at; at one point to $0.001 of the upstream's list
-price (input read from a vendor's cache is priced in full, as settlement prices it). A call under way is counted once it has settled.
+true cost (`cost_micro` less their searches' `web_micro`), whoever paid, what nobody paid for included (Forgiveness); a call that failed
+with nothing written was recorded at 0 until 2026-12-23, and such a record counts what its upstream read, at the input price its run was
+admitted at. At one point to $0.001 of the upstream's list price (input read from a vendor's cache at its cached price, as settlement
+prices it). A call under way is counted once it has settled.
 A day holding pictures, judgements or a call whose usage its upstream did not report (the record's `estimated`: the service counted
 characters) is an estimate and says so (`estimated`; 模型与功能 and the mails write 约). Calls on people's own keys are not the
 site's money. Operators read it on 模型与功能 (`GET /api/admin/site` `spent`) and in the daily health mail, and
@@ -10002,6 +10012,17 @@ allowance — and recorded as such (`forgiven_micro`):
   round, a draft) — what could not be reserved at the time is the site's, even when the pots have points again by the
   time it settles (The pool); by the old rule (a run the old code admitted), whatever of an allowance charge exceeds what
   is left of that day's allowance (not moved to the balance, nor to the next day);
+- a round of a reply that nobody pays for. It is one decision for each round, made as the round ends and kept with it
+  (`agents/runtime/worker.ts` `Round.free`); settlement only adds up (`Usage.forgiven`). A reply of one call is one round:
+  - a finished round, and a search that answered, are charged, whatever happens later;
+  - a round that ended without its person wanting it, and of which no text or thinking had come, is not charged: its vendor broke off, or
+    our time limit cut it. What its vendor reported of it is the site's cost (`tests/broken-call-cost.test.ts`);
+  - a round its person stopped is charged for what it did, except when it was making a picture or a file that did not arrive: then that
+    round is not charged, and only that round (`tests/stopped-drawing-cost.test.ts`; the picture itself is never charged then: Pictures).
+    A file or a picture that had been made or refused by then forgives nothing;
+  - an Agent's own conversation and a group are the same, though only the first shows a reply as it is written.
+
+  A memory call or a draft goes by the same rule, as one round (`metering/owner-call.ts`);
 - all of it when the reply could not be stored for the service's own reasons (run error `busy`: the record keeps the
   true cost), and for a run recovered at start-up (settled on no tokens at all: whatever the upstream reported died with
   the process).
