@@ -169,3 +169,36 @@ it("a withdrawal asks for that state and announces the selection the server actu
   expect(pick).toHaveBeenCalledWith(0, false);
   await screen.findByText("已认领周六");
 });
+
+it("those an errand may be for are told apart on their buttons, and one no longer found keeps the words it was shown with", async () => {
+  const pick = vi.fn().mockResolvedValue({ ok: true });
+  const who = [
+    { id: "p1", name: "小明", handle: "@ming_li", type: "好友" },
+    { id: "p2", name: "小明", handle: "@ming_wang", type: "好友", remark: "爬山的小明" },
+    { id: "g1", name: "小明", handle: "@lin.ming", type: "Agent", owner: "小林" },
+    { id: "g2", name: "小明", handle: "@me.ming", type: "Agent" },
+    null,
+  ];
+  const options = ["小明（好友）", "爬山的小明（好友）", "小明（小林的 Agent）", "小明（我的 Agent）", "小明（小周的 Agent）"];
+  render(<StoreProvider initialState={{ people: {}, agents: {} }}>
+    <ChoiceCard card={{ ...card, question: "你说的是哪一个？", options, who, selected: null }} mine maker="小记" onPick={pick} />
+  </StoreProvider>);
+  const buttons = screen.getAllByRole("button");
+  expect(buttons.map(b => b.getAttribute("aria-label"))).toEqual(options);
+  expect(buttons.map(b => [...b.querySelectorAll(".errand-who-1, .errand-who-2")].map(e => e.textContent))).toEqual([
+    ["小明", "好友 · @ming_li"],
+    ["爬山的小明", "好友 · @ming_wang"],
+    ["小明", "小林 的 Agent · @lin.ming"],
+    ["小明", "你的 Agent · @me.ming"],
+    ["小明（小周的 Agent）"],
+  ]);
+  // The question is the reply right above: it is not drawn again, and the group is still called by it.
+  expect(screen.queryByText("你说的是哪一个？")).toBeNull();
+  expect(screen.getByRole("group", { name: "你说的是哪一个？" })).toBeTruthy();
+  fireEvent.click(buttons[1]);
+  expect(pick).toHaveBeenCalledWith(1);
+  await screen.findByText("已选爬山的小明（好友）");
+  // Nor said twice where the message is found.
+  const found = wire(A1, 2, AG1, "你说的是哪一个？", { card: { ...card, question: "你说的是哪一个？", options: options.slice(0, 2), who: who.slice(0, 2) } });
+  expect(hitText(searchHitView(found, { meId: ME_ID, now: Date.now() }), "小明")).toBe("你说的是哪一个？ · 小明（好友） · 爬山的小明（好友）");
+});

@@ -22,7 +22,14 @@ export const choiceSpec: ToolSpec = {
   },
 };
 
-export type Choice = z.infer<typeof choiceInput> & { askedId: string; sourceSeq: number; mode?: "vote" | "signup"; closesAt?: string; closesOffsetMs?: number };
+/**
+ * `ask` and `who`: a choice the service made of whom an errand is for (docs/design/2026-12-24-errand-by-tap.md) — the stored instruction
+ * whose question it answers, and the principal each option stands for. Kept with the card; the page is given what the one asked may see of
+ * each (read.ts), never these.
+ */
+export type Choice = z.infer<typeof choiceInput> & {
+  askedId: string; sourceSeq: number; mode?: "vote" | "signup"; closesAt?: string; closesOffsetMs?: number; ask?: string; who?: string[];
+};
 
 // Only the first reply to a single tap may use M for web search, drawing and a follow-up
 // question. Any other call (including a relay) leaves just the actual human words in scope.

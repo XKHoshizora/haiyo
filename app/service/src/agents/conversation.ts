@@ -859,7 +859,8 @@ export async function postAsAgent(
   Object.assign(body, hidden === null ? cited : shownFields(cited, hidden));
   const choices = config.chatChoices === "on" && !social && !ack;
   if (reply.choice && !choices) throw new CardRefused(null);
-  const card = reply.choice;
+  // (Whom an errand is for: the question is the reply's own words, which stand right above the buttons.)
+  const card = reply.choice?.who ? { ...reply.choice, question: [...text.replace(/\s+/g, " ").trim()].slice(0, 40).join("") } : reply.choice;
   let changedPolls: string[] = [];
   if (card?.mode) {
     const checked = await replacePoll(t, conversationId, agentId, card);

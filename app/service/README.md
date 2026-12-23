@@ -5686,6 +5686,11 @@ The option is the zero-based index in the question message's `card.options`. The
 A late, unavailable or already answered choice returns 409 `closed`. A different request under one key returns 409 `client_txn_reused`.
 People may always type instead. Choices close on the next answer to that person or after 24 hours.
 
+A choice is the model's own (`offer_choices`) or the service's: where `ask_agent` found several an errand may be for, the
+service hangs those under the Agent's question (`card.who`, "Errands"), and the tap sends the errand. `who` holds, for
+each option in order, `{id, name, handle, type, owner?, remark?}` as the owner may see that one now, or null once they may
+not; it is absent on every other card. The words in `options` stand alone, for the tap's own bubble and an older page.
+
 An Agent's words can carry `card: {question, options, askedId, asked, maker, closesAt, closed, selected}`.
 The reason is null while open, otherwise `answered`, `moved_on`, `time` or `gone`. The selected index is nullable.
 A `tap` message stores only the card sequence and option. It has no text field on the wire.
@@ -6273,6 +6278,16 @@ judge (`SAYS_WHAT`), asked with `intent` and only when such an ask stands right 
 Never joined: words that only speak of the recipient, a turn whose reply the owner stopped (before it began too), one they took back, one
 before other words of theirs or a new topic, one said at the desk. Counted `errand_ask_unsent` with how many turns joined. Such an ask is
 spent: 重试 of the earlier reply is answered with the errand its words went into (`askedAlready`), and only lines written since are read.
+
+With `CHAT_CHOICES=on`, an in-site Agent's `ambiguous` brings its answer with it (docs/design/2026-12-24-errand-by-tap.md): where the
+judgement passed every one of the two to eight it asks between, and the asking Agent is none of them, the service hangs them under that
+reply as buttons (`buttonsFor`), and the Agent only asks which. The card keeps the instruction it belongs to (`ask`) and one principal id a
+button (`who`); neither a name nor an id comes from the model or from the page. The tap is a reply of its own, and as it is prepared the
+service asks for it (`askPointed`, `AskTool`'s `tap`): the words are the instruction's, the recipient is that id, and friendship, permission,
+the day's numbers and a busy pair are checked as for a typed name, under the same locks; the judge is not asked again. The Agent reads
+the answer in a note beside the tap (`tapNote`) and is offered no `ask_agent`. One tap is one errand, however often its reply is made; one
+who cannot be found any more (`tap_gone`) or a line taken back (`tap_withdrawn`) sends nothing and is said, and after the first the question
+stays open for a name typed next.
 
 In the talk an opening is shown, the owner's words of an errand made before are marked `sent` (loaders.ts `loadOpening`), and one sentence
 says what that means (`OPENING_SENT`; it is there only where a line is marked). A go-ahead for something the owner only spoke of (「也不知道他有没有
@@ -8917,6 +8932,7 @@ In a group only the call behind a card it posted there can return.
   and the clock is still `TOOLS.web.perReply` + `searchPerReply` + `timePerReply` (10 by default).
   A reply that loops past it keeps no trace. A refusal keeps a known refusal sentence or the neutral
   `UNUSABLE`, never the argument. Only the drawing that actually passed the guard and ran can keep a description.
+  The reply to a tap on one an errand may be for keeps `ask_agent` too: the service ran it, and its report belongs there.
   `conversations/events.ts` removes context-only keys before any listener gets the event, including for the owner.
 - *What can return as a call.* `replayOf` checks each input once per fit against the actual tool parameters
   and the file numbers assigned on this request. Only a whole input has `bindings`, the private map from its

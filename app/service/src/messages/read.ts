@@ -777,6 +777,15 @@ export async function toWireForReaders(
   // (And the reports quoted by them: a quote of a report is marked to the report's owner, seam 5 of the integration.)
   const cards = await cardsFor(q, readers, [...msgs, ...quotes.values()].filter(m => m.kind === "tap" || (config.chatChoices === "on" && m.kind === "text" && m.body.card !== undefined)).map(m => m.id));
   const quotedReports = [...new Map([...quotes.values()].filter(isReport).map((m) => [m.id, m])).values()];
+  // Whom an errand is for: the ones its buttons stand for, as the owner asked may see them now (errands/ask.ts `pointedAt`).
+  const pointed = new Map<string, NonNullable<NonNullable<WireMessage["card"]>["who"]>>();
+  for (const [key, { card, askedId }] of cards) {
+    if (!card.who || !key.startsWith(`${askedId}|`)) continue;
+    const { pointedAt } = await import("../errands/ask.ts");
+    const deps = { db: q, config: { social: { enabled: config.social?.enabled === true }, errands: { crossOwner: config.errands?.crossOwner === true } } };
+    const seen = new Map((await pointedAt(deps, askedId, card.who)).map((w) => [w.id, w]));
+    pointed.set(key, card.who.map((id) => seen.get(id) ?? null));
+  }
   const errandMsgs = [...msgs.filter((m) => shownToAnyone.has(m.id) && (isErrandNotice(m) || isReport(m))), ...quotedReports.filter((q) => !msgs.some((m) => m.id === q.id))];
   const errands: Map<string, ErrandWire> =
     errandMsgs.length === 0
@@ -901,7 +910,7 @@ export async function toWireForReaders(
       } else if (choice && config.chatChoices === "on") {
         const { question, options, askedId } = choice.card;
         wire.card = { question, options, askedId, asked: choice.asked, maker: choice.maker, selected: choice.selected,
-          closesAt: choice.closes.toISOString(), closed: choice.closed,
+          closesAt: choice.closes.toISOString(), closed: choice.closed, ...(pointed.has(key) ? { who: pointed.get(key)! } : {}),
           ...(choice.poll && choice.card.mode ? { mode: choice.card.mode, version: choice.poll.version, preview: pollPreview(choice.card),
             eligible: choice.poll.pending.length + choice.poll.voters.length, participants: choice.poll.voters.length,
             counts: choice.poll.counts, picks: choice.poll.picks.get(reader) ?? [], voters: config.fullVoters ? choice.poll.voters : choice.poll.faces } : {}) };

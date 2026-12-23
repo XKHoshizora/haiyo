@@ -243,7 +243,8 @@ export const toolsMethods = {
         return Promise.resolve({ output: { error: WEB_QUERY_PRIVATE } });
       }
     }
-    const scope: WebScope = { ...run, place: flags.place, refs: flags.tools.refs, heardTo: flags.tools.heardTo, timeZone: flags.tools.timeZone, mark: flags.mark, shownFrom: flags.tools.shownFrom, ...web, ...(rounds > 0 ? { roundsWithResults: rounds } : {}), ...(flags.filesRead ? { creditsFiles: true as const } : {}) };
+    const scope: WebScope = { ...run, place: flags.place, refs: flags.tools.refs, heardTo: flags.tools.heardTo, timeZone: flags.tools.timeZone, mark: flags.mark, shownFrom: flags.tools.shownFrom, ...web, ...(rounds > 0 ? { roundsWithResults: rounds } : {}), ...(flags.filesRead ? { creditsFiles: true as const } : {}),
+      ...(call.name === ASK_AGENT && flags.tools.source && !flags.choice && this.deps.config.chatChoices === "on" ? { buttons: true as const } : {}) };
     if (call.name === "my_activity") {
       if (flags.recent === undefined || flags.place !== "own" || flags.errand !== null || flags.friend !== undefined) return { output: { error: UNUSABLE } };
       // A stopped answer can be posted without its trace. Remember a successful private read on the run
@@ -257,6 +258,8 @@ export const toolsMethods = {
     // What it reads from here on counts too: a file it opens, the pages of a search, somebody else's lines it finds (agents/given.ts).
     if (call.name !== CONSULT_OWNER) return box.run(scope, call, signal).then((out) => {
       if (flags.given) readResult(flags.given, call.name, out.output, (who) => who === BY_YOU || who.endsWith(`｜${"你的主人" satisfies SpeakerRole}`));
+      // Whom an errand may be for hangs under this reply, by the service's own hand: the question is the reply's words (conversation.ts).
+      if (out.buttons && flags.tools?.source) flags.choice = { question: "", ...out.buttons, ...flags.tools.source };
       return out;
     });
     // Milestone 2 (R4, carried K1; D4): `consult_owner` answered `noted` — the post's claim counts the consultation once (`RoutedPost`).
