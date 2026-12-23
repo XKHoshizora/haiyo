@@ -302,7 +302,7 @@ async function publishExtension(
   return { message, fused: false };
 }
 
-/** The post's locks in basis.ts's order (pair locks → A's own conversation's key → S → both Agents → contacts → the errand → A's and X's memory): S, the errand. */
+/** The post's locks in basis.ts's order (pair locks → A's own conversation → S → both Agents → contacts → the errand → A's and X's memory): S, the errand. */
 async function lockPost(t: Tx, head: ErrandRow): Promise<{ s: string | null; e: ErrandRow | null }> {
   const s = await lockForPost(t, head);
   await lockContacts(t, head);

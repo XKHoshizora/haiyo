@@ -1,6 +1,6 @@
 import type { EndedRuns } from "../agents/group-leave.ts";
 import { lockAgents } from "../agents/store.ts";
-import { lockConversation, lockConversationKeys } from "../conversations/store.ts";
+import { lockConversation } from "../conversations/store.ts";
 import type { Db, Tx } from "../db.ts";
 import { takeFinals } from "./engine.ts";
 import { closePerson } from "./person-close.ts";
@@ -8,14 +8,10 @@ import { endErrand, haltedEnding, haltedPrefix, isPerson, lockErrand } from "./s
 import type { ErrandRow } from "./types.ts";
 
 /**
- * THE ending's locks (I3-4): A's own conversation with X `for key share`, S's row when the errand has one, both Agents in id order, then
- * the errand — its row as it stands under them. The one helper of End, the limits, the sweep and `endDeferred`. The key comes first for
- * the reason said at basis.ts `lockForPost`: an ending writes the errand more than once. (That conversation is written once with the
- * errand and never changes: read without a lock.)
+ * THE ending's locks (I3-4): S's row when the errand has one, both Agents in id order, then the errand — its row as it stands under
+ * them. The one helper of End, the sweep and `endDeferred`.
  */
 export async function lockForEnding(t: Tx, e: Pick<ErrandRow, "id" | "conversationId" | "initiatorId" | "targetId">): Promise<ErrandRow | null> {
-  const own = await t.query<{ id: string }>("select own_conversation_id as id from errands where id = $1", [e.id]);
-  await lockConversationKeys(t, own.rows.map((r) => r.id));
   if (e.conversationId !== null) await lockConversation(t, e.conversationId);
   await lockAgents(t, [e.initiatorId, e.targetId]);
   return lockErrand(t, e.id);

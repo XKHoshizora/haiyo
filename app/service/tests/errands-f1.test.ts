@@ -20,7 +20,7 @@ import { createAgentPort } from "../src/agents/port-impl.ts";
 import { createAgentWorker } from "../src/agents/runtime/worker.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
 import { scriptedGateway } from "./helpers/models.ts";
-import { signUp, type Actor } from "./helpers/actors.ts";
+import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { seedErrand } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
@@ -60,11 +60,28 @@ const intentIs = (p: number): Record<string, number> =>
 let started: string[] = [];
 let asked: Array<{ said: string; report: string }> = [];
 let continues: "yes" | "no" | "unavailable" = "yes";
+/** What happens while the next question of the tool's is out, once. */
+let meanwhile: (() => Promise<void>) | null = null;
+const out = async () => {
+  const act = meanwhile;
+  meanwhile = null;
+  await act?.();
+};
 const continuesDouble: ContinuationJudge = async (_ownerId, state) => {
   asked.push(state);
+  await out();
   return continues;
 };
-const tool = (c: Config = config()) => createAskTool({ db, judge, config: c, log, started: (id) => void started.push(id), continues: continuesDouble });
+const judging: typeof judge = {
+  ...judge,
+  // (Answered first: what happens meanwhile is not held to the call's own time.)
+  ask: async (...args) => {
+    const answers = await judge.ask(...args);
+    await out();
+    return answers;
+  },
+};
+const tool = (c: Config = config()) => createAskTool({ db, judge: judging, config: c, log, started: (id) => void started.push(id), continues: continuesDouble });
 
 let a: Actor;
 let b: Actor;
@@ -135,11 +152,50 @@ beforeEach(async () => {
   started = [];
   asked = [];
   continues = "yes";
+  meanwhile = null;
   a = await signUp(app, "azhe");
   b = await signUp(app, "xzhou");
   x = await agentOf(a, "xa", "小记");
   y = await agentOf(b, "amo", "阿默");
   await db.query("update principals set name_changed_at = now() - interval '30 days'");
+});
+
+/** `owner` takes back the last thing they said to `agent`. */
+const takeBack = (owner: Actor, agent: AgentOf) => async () => {
+  const { rows } = await db.query<{ seq: string }>("select max(seq)::text as seq from messages where conversation_id = $1 and sender_id = $2", [agent.own, owner.id]);
+  expect((await api(app, owner, "POST", `/api/conversations/${agent.own}/messages/${rows[0]!.seq}/recall`, {})).status).toBe(200);
+};
+
+describe("words taken back while the decision model reads them", () => {
+  test("an ask that asked nobody leaves no trace: neither what became of it nor the names typed in it", async () => {
+    judge.answer(() => ({ intent: intentIs(0.1) }));
+    const kept = () => count("errand_instructions i join errand_marks k on starts_with(k.key, 'errand-ask:' || i.id)");
+    await agentOf(a, "zz", "小郑");
+    meanwhile = takeBack(a, x);
+    expect((await turn(a, x, "我昨天碰到小郑了")).got).toEqual({ state: "unavailable" });
+    expect(judge.calls).toHaveLength(1);
+    expect(await count("errand_instructions")).toBe(0);
+    expect(await count("errand_marks where key like 'errand-ask:%'")).toBe(0);
+    // (The same words that stand are kept, with the name.)
+    expect((await turn(a, x, "我昨天碰到小郑了")).got.state).toBe("not_asked");
+    expect(await kept()).toBeGreaterThan(0);
+  });
+
+  test("an answer to a visitor's question goes nowhere: the question is still out, and nothing is queued", async () => {
+    const s = await thread("open");
+    await message(s.s!, x.id, "明天能来吗？");
+    await message(s.s!, y.id, "我先问问主人。");
+    await db.query("update errands set target_consults = 1, consulting = 'target', next_side = null, idle_since = now() where id = $1", [s.errand.id]);
+    await report(s.errand.id, "target", "明天能来吗？", "interim");
+    const before = await readErrandRow(db, s.errand.id);
+    meanwhile = takeBack(b, y);
+    expect((await turn(b, y, "可以，午饭后到。")).got).toEqual({ state: "unavailable" });
+    expect(asked).toHaveLength(1);
+    expect(await readErrandRow(db, s.errand.id)).toEqual(before);
+    expect(await count("errand_instructions")).toBe(0);
+    expect(await count("errand_marks where key like 'errand-answer:%'")).toBe(0);
+    expect(await count("agent_runs where errand_id = $1 and errand_step = 'answer'", [s.errand.id])).toBe(0);
+  });
 });
 
 describe("F1: an owner's answer to a report goes back (binding, both sides, after the end)", () => {

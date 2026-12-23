@@ -117,8 +117,8 @@ export async function stillStands(t: Tx, conversationId: string, seqs: readonly 
  * stopped, by its owner, a member, its Agent leaving — is never made to run again by it (`ended`): only the owner's new words set a new
  * one. One still running for the same thing at the same rule, set from an earlier line of the exchange this was read from (`read`: every
  * line of it), is that timer too: a 「谢谢」 after it is not a second one. `full` at `TIMERS_PER_AGENT`. `taken_back`: a line of `read` was
- * taken back while the decision model was asked about it — nothing is set. Made at `count.from`: the clock of whoever counted it (the wall
- * clock, but in a test).
+ * taken back, or the Agent taken out of the group, while the decision model was asked about it — nothing is set. Made at `count.from`: the
+ * clock of whoever counted it (the wall clock, but in a test).
  */
 export async function createTimer(
   t: Tx,
@@ -140,6 +140,14 @@ export async function createTimer(
   );
   const was = asked.rows[0];
   if (was !== undefined) return was.state === "on" || was.state === "paused" ? { same: was } : { ended: was };
+  // The stay the owner asked it in is the one it is in: leaving stops only the timers it finds, and an Agent added again since is in
+  // another, which was told only what came after its `joined_seq`. (A leaving holds the conversation: before this, or after it.)
+  const stay = await t.query("select 1 from memberships where conversation_id = $1 and principal_id = $2 and left_seq is null and joined_seq < $3", [
+    input.conversationId,
+    input.agentId,
+    newest,
+  ]);
+  if (stay.rowCount === 0) return "taken_back";
   const count = await t.query<{ n: number }>("select count(*)::int as n from agent_timers where agent_id = $1 and state in ('on', 'paused')", [input.agentId]);
   if (count.rows[0]!.n >= TIMERS_PER_AGENT) return "full";
   const { rows } = await t.query<TimerRow>(

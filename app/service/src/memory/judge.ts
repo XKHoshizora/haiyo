@@ -73,7 +73,7 @@ export function startNoteJudge(deps: NoteJudgeDeps, opts: { timer?: false } = {}
             and not ${disabledSql("p.owner_id")}
           order by p.owner_id, a.principal_id
           limit 1
-          for update of a skip locked
+          for no key update of a skip locked
        )
        update agents a set persona_checked_version = a.persona_version
          from picked, principals p, principals o

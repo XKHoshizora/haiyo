@@ -316,7 +316,7 @@ export async function notesPass(
     // An extension's (S3 fix round 1, #7): leased only while its thread is open at R (= revision − 1) — a thread ended, settled or moved
     // on is never judged, however often a recovery comes back after the lease ran out.
     if (extension) {
-      const open = await t.query("select 1 from errands where id = $1 and state = 'open' and revision = $2::int - 1 for update", [errandId, revision]);
+      const open = await t.query("select 1 from errands where id = $1 and state = 'open' and revision = $2::int - 1 for no key update", [errandId, revision]);
       if ((open.rowCount ?? 0) === 0) return "lost" as const;
     }
     if (!(await leaseNotesPass(t, errandId, revision, E.notesLeaseSeconds))) return null;

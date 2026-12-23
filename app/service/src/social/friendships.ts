@@ -82,7 +82,7 @@ async function lockFriendPair(t: Tx, xId: string, yId: string): Promise<Locked |
   if (chat.rows[0]?.conversation_id) await lockConversation(t, chat.rows[0].conversation_id);
   const agents = await t.query<{ principal_id: string; contact_policy: Party["policy"]; contact_picked: boolean; deleted: boolean; disabled: boolean }>(
     `select principal_id, contact_policy, contact_picked, deleted_at is not null as deleted, disabled_at is not null as disabled
-       from agents where principal_id = any($1::uuid[]) order by principal_id for update`,
+       from agents where principal_id = any($1::uuid[]) order by principal_id for no key update`,
     [[xId, yId]],
   );
   const party = (id: string, ownerId: string): Party | null => {

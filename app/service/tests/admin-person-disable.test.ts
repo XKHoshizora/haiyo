@@ -269,7 +269,7 @@ describe("person.disable and a reply settling meanwhile (B34 review B8)", () => 
     await hasLock;
     const disabling = send(owner, "person.disable", { personId: w.p.id });
     // The disable has the person's row and waits for the Agent's.
-    await until(async () => (await db.query("select count(*)::int as n from pg_stat_activity where wait_event_type = 'Lock' and query like '%for update of a%'")).rows[0].n > 0);
+    await until(async () => (await db.query("select count(*)::int as n from pg_stat_activity where wait_event_type = 'Lock' and query like '%for no key update of a%'")).rows[0].n > 0);
     release();
     expect(await settling).toBe("settled");
     expect((await disabling).status).toBe(200);

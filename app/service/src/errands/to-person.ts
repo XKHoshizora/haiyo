@@ -109,9 +109,9 @@ async function heldReason(t: Tx, e: { id: string; revision: number }): Promise<"
  *   1. the instruction's lock (`lockInstruction`: only copies of this instruction take it);
  *   2. the pair advisory locks of (A, P) and (X, P) (`lockPairs`, in their own order — what an unfriending, a block or a bar between them
  *      holds while it ends A's person errands, person-reach.ts `endUnreachable`);
- *   3. A's own conversation `for key share` (the inserts' foreign keys, as `askForAgent`);
- *   4. S's row `for update`, when P and X have one (`social_pairs`);
- *   5. X's `agents` row `for update` (P has none: a person);
+ *   3. A's own conversation `for share` (what this is asked in may be recalled, as `askForAgent`);
+ *   4. S's row, when P and X have one (`social_pairs`);
+ *   5. X's `agents` row (P has none: a person);
  *   6. an extended errand's row (`lockErrand`), after the Agent's row and before the account;
  *   7. A's account (`lockAccounts`).
  * Then:

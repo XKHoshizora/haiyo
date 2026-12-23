@@ -248,7 +248,7 @@ async function addAgent(t: Tx, conversationId: string, actorId: string, agentId:
   const { conversation } = await lockGroup(t, conversationId, actorId);
   if (ownerId !== actorId) throw forbidden();
   const { rows } = await t.query<{ deleted: boolean; external: boolean }>(
-    "select deleted_at is not null as deleted, producer = 'external' as external from agents where principal_id = $1 for update",
+    "select deleted_at is not null as deleted, producer = 'external' as external from agents where principal_id = $1 for no key update",
     [agentId],
   );
   if (rows[0]?.deleted !== false) throw forbidden();

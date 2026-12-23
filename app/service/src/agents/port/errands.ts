@@ -187,7 +187,7 @@ export async function lockOwedHere(t: Tx, agentId: string, conversationId: strin
     `select e.id from errands e
       where (e.initiator_id = $1 and ${owedSql("initiator")} is not null and (e.own_conversation_id = $2 or e.conversation_id = $2))
          or (e.target_id = $1 and ${owedSql("target")} is not null and e.conversation_id = $2)
-      order by e.id for update`,
+      order by e.id for no key update`,
     [agentId, conversationId],
   );
   return (rowCount ?? 0) > 0;
@@ -212,7 +212,7 @@ export async function lockThreadOf(t: Tx, conversationId: string, errandId: stri
     `select e.id from errands e
       where e.id = $2 or (e.conversation_id = $1 and (${owedSql("initiator")} is not null or ${owedSql("target")} is not null))
          or (e.own_conversation_id = $1 and ${owedSql("initiator")} is not null)
-      order by e.id for update`,
+      order by e.id for no key update`,
     [conversationId, errandId],
   );
 }

@@ -2995,8 +2995,8 @@ opened no new topic between that message and the tap, the option is their answer
 `owner_message` and that message is among `before`. What comes after the tap (a 「谢谢」, an automatic retry of its reply) changes nothing
 about it. Never anybody else's words or a quoted message's, nothing from before the latest new topic, and in a group nothing from before
 its newest member came, but the message a tap completes and what follows it. Any of these lines recalled while the decision model is
-asked: nothing is set, and nothing is changed. Each timer is asked about alone, so instructions pasted beside a real request authorise
-nothing.
+asked, or the Agent taken out of the group (added again since or not): nothing is set, and nothing is changed. Each timer is asked about
+alone, so instructions pasted beside a real request authorise nothing.
 Counted as the friends' judge calls are; yes above 0.7 saves it, no or unsure saves nothing and the model is told so (`unsure`: ask,
 naming the task and the time together), and so does no answer, said as what it is (`unchecked`: the owner is asked to say it again
 later, not to explain). `scripts/calibrate-timers.ts` measures the question on invented exchanges
@@ -5519,7 +5519,8 @@ What was made from the message goes with it, as between two people (`tests/recal
 its line says so (`what` 「已撤回的事」; an operator's removal the same, 「已被管理员移除的事」) and a reminder of it being written is not said, an
 errand it asked for that has not gone out ends `withdrawn` with its opening no longer shown (one already sent stays), what it added to an
 open errand is taken away unsaid, the errand going on as it was, and a 留言 it left for an external Agent leaves its owner's list. A timer or
-an errand still being understood when the message went is not made; what an errand's Agent was still writing from it is stopped at its post,
+an errand still being understood when the message went is not made, a request that would have asked nobody leaves no record, and an answer to
+a visitor's question is not passed on; what an errand's Agent was still writing from it is stopped at its post,
 which asks once more whether the message stands (`conversations/store.ts` `takenBackSql`).
 
 #### `POST /api/conversations/:id/messages/:seq/card`
@@ -9218,12 +9219,15 @@ checked against real bills and retuned.
 `tool`, `extend`, `activity`, `toolsUnusable`. The SQL is in its implementation, `port-impl.ts`. `tests/agent-port-boundary.test.ts`
 fails when a file there imports `db.ts`, `pg` or any `store.ts`. It is the shape an external Agent's connection would have.
 
-Lock order of every write here: one conversation row → the `agents` row → the run row → the `accounts` row
+Lock order of every write here: the conversation's row → the `agents` row → the run row → the `accounts` row
 (`store.ts` `lockAgent`). The conversation is the one the write acts in: whatever acts for a run — the trigger, a
 retry, the worker's `begin`, `post` and `finish`, the calls that waited, recovery, the stale-run sweep, a stop's release — locks
-the run's own conversation (`agent_runs.conversation_id`, which never changes), never another (so does `extend`, between
-a reply's rounds); the owner's writes to
-the Agent itself (edit, pause, resume, delete, avatar, proposals) lock its dedicated conversation. Where several
+the run's own conversation (`agent_runs.conversation_id`, which never changes; so does `extend`, between a reply's rounds), and the
+post of an errand's asking side its asker's own conversation `for share` before it (below); the owner's writes to
+the Agent itself (edit, pause, resume, delete, avatar, proposals) lock its dedicated conversation. An owner's act may hold
+several conversations' rows, taken in id order before the Agent's: a delete, its Agent groups' (after the owner's advisory lock and
+before the dedicated one: `social/agent-groups.ts` `lockGroupsForDeletion`); an answer to an external Agent's waiting calls, those the
+calls are in (`external/waiting.ts` `lockForAct`). Where several
 `agents` or `accounts` rows are locked at once (a person's message in a group naming several Agents) they are taken in
 id order, the `accounts` rows after every run row; so are several active run rows (`runs.ts` `lockActiveRuns`: ascending run id,
 in one statement, before any of them is written, after every `agents` row the write needs) — a message calling several Agents, a
@@ -9238,7 +9242,8 @@ it calls without locking their rows, so a reply can be queued for one of them me
 switch off and nothing to end, the sweep at a claim is one read and no transaction; a run's end (`finish`, recovery) takes its owner's `accounts` row
 to settle and, for the reply of the calls that waited, to hold them to the owner's number — the same row, last; an Agent's
 message in a group holds only its own `agents` row and reads the others' (In a group, above); a halt locks the group's
-row and run rows only; a resume, the dedicated conversation's row, the `agents` row and the Agent's run rows. Marking a
+row, the `agents` rows of the queued runs it ends that have calls waiting behind them, the run rows, then the `accounts` rows of those
+Agents' owners; a resume, the dedicated conversation's row, the `agents` row and the Agent's run rows. Marking a
 provider's model unable to use tools (`toolsUnusable`) takes the `providers` row first — nothing holding a conversation's
 or an Agent's row takes a provider's other than `for key share` (an Agent pointed at it), which it does not wait for —
 and then, to tell its owner, the run's conversation row and the Agent's (for share) and the whisper's (Whispers). Like the hub, the worker and its
@@ -9247,21 +9252,27 @@ stop flags live in this process: run one instance. Two overlap only during a dep
 A group's membership changes keep to the same order (`conversations/groups.ts`): adding an Agent locks the group's row,
 then the Agent's `agents` row (so a delete either committed before — the add is refused — or waits for the add, and its
 leaving then finds the Agent there); taking Agents out — removed, or along with their owner — locks the group's row,
-then their run rows in that group, and no `agents` row. A delete's leaving of its groups runs after the delete's own
-transaction (the dedicated conversation's row, then the `agents` row) has committed, one transaction per group, each
-locking that group's row only: no transaction holds two conversation rows.
+then their run rows in that group, and no `agents` row. A deleted Agent leaves its Agent groups in the delete's own
+transaction (above), and every other group after that has committed, one transaction per group, each locking that group's row only.
 
-A write of a row that points at another conversation takes that conversation's row too, `for key share`: PostgreSQL's check
-of the foreign key. It does so when the row is inserted, and **again for every foreign key of a row when a transaction
-updates a row it has written already**, the keys unchanged. Such a writer takes those keys first, before its own
-conversation's row and any Agent's (`conversations/store.ts` `lockConversationKeys`). An errand's row points at its asker's
-own conversation with the Agent (`own_conversation_id`), and its state and its version are written one after the other. So
-a post of the asking side (the held opening by its timer, by 立即发送 or by the sweep; its Agent's step; a supplement), 撤回
-and a vault note's answer take the pair locks → that own conversation `for key share` → the social conversation's row → both
-Agents' rows → the contacts → the errand (`errands/basis.ts` `lockForPost`); 结束, the limits and the sweep's endings the same
-without the pair locks and the contacts (`errands/deferred.ts` `lockForEnding`). Until 2026-12-23 they asked for the own
-conversation last, with both Agents' rows in hand, and met the end of the run that wrote the opening — that conversation,
-then its Agent — in a deadlock.
+The rows of conversations, Agents and errands are locked **`for no key update`**, by the shared functions (`lockConversation`,
+`lockAgents`, `lockAgent`, `lockErrand`) and by hand alike, never `for update`. A write of a row that points at another takes
+that one `for key share`: PostgreSQL's check of the foreign key. It does so when the row is inserted, and **again for every
+foreign key of a row when a transaction updates a row it has written already**, the keys unchanged — so a transaction that
+had taken all its locks in the order still asked, late, for a conversation it had no business with, and met its holder in a
+deadlock (an errand's row points at its asker's own conversation, a run's at the conversation it answers in). `for no key
+update` keeps every other holder out and lets that check through; only a delete of the row, or a change of its key, needs
+more, and none of these three is ever deleted (`tests/lock-foreign-keys.test.ts`).
+
+So a lock is no longer taken only for a foreign key's sake. Who writes something that must not cross a send, a recall or a
+leaving in another conversation — what is made from a message there, a memory whose origin is there — takes that
+conversation `for share`, before its own conversation's row and any Agent's (`conversations/store.ts`
+`lockConversationKeys`): any number of them at once, never beside a holder. A post of the asking side (the held opening by
+its timer, by 立即发送 or by the sweep; its Agent's step; a supplement), 撤回 and a vault note's answer begin with the pair locks →
+the asker's own conversation `for share` (a recall under way there is waited for, and seen) → the social conversation's row →
+both Agents' rows (`errands/basis.ts` `lockForPost`). Then a post to another owner's Agent takes the contacts (`lockContacts`), and
+every one of them the errand. 结束 and the sweep's endings take the social conversation's row → both Agents' rows → the errand
+(`errands/deferred.ts` `lockForEnding`).
 
 ## Proactive replies (`src/agents/proactive/`, `src/judge/`)
 

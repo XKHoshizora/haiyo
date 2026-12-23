@@ -106,7 +106,7 @@ export async function checkGroupAgents(t: Tx, actor: string, ids: string[], when
     `select a.principal_id as id, a.producer = 'external' as external from agents a join principals p on p.id = a.principal_id
       where p.id = any($1::uuid[]) and a.deleted_at is null and a.disabled_at is null
         and (a.producer <> 'external' or ($2 and p.owner_id = $3))
-        and not ${disabledSql("p.owner_id")} order by a.principal_id for update of a`, [ids, when === "create", actor],
+        and not ${disabledSql("p.owner_id")} order by a.principal_id for no key update of a`, [ids, when === "create", actor],
   );
   if (live.rowCount !== ids.length) throw when === "create" ? forbidden() : notFound();
   // Any of the watcher's own Agents can supply the friendship, even one that is not in the group. Lock the witness so an unfriend
@@ -275,7 +275,7 @@ export async function lockGroupsForDeletion(t: Tx, who: Leaving): Promise<string
       where exists (
         select 1 from memberships m join principals p on p.id = m.principal_id
          where m.conversation_id = c.id and m.left_seq is null and p.owner_id = $1 and ($2::uuid is null or p.id = $2))
-      order by c.id for update of c`, [who.ownerId, who.agentId ?? null],
+      order by c.id for no key update of c`, [who.ownerId, who.agentId ?? null],
   );
   return groups.rows.map((g) => g.id);
 }
