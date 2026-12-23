@@ -172,6 +172,8 @@ export function lastPreview(state, conv) {
   // A reply that is only a persona proposal has no text of its own.
   if (last.kind === "text" && last.proposal && !body) body = PROPOSAL_ONLY;
   if (last.card?.preview) body = last.card.preview;
+  // (Mine that did not go: the row says so, where the last words of a chat are taken to have been said.)
+  if (last.status === "failed") body = `[没有发出去] ${body}`;
   const group = conv.type === "group" || conv.type === "social";
   if (group && last.from === ME) return `你：${body}`;
   if (group && last.from) return `${senderName(state, last.from)}：${body}`;

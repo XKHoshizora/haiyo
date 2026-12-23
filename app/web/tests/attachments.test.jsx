@@ -327,7 +327,7 @@ describe("failures", () => {
     fireEvent.click(screen.getByRole("button", { name: "发送" }));
     await flush();
     const li = mine()[0];
-    expect(within(li).getByText(/发送失败，未发布/)).toBeTruthy();
+    expect(within(li).getByText(/没有发出去/)).toBeTruthy();
     expect(within(li).queryByRole("button", { name: "取消" })).toBeNull();
     fireEvent.click(within(li).getByRole("button", { name: /重试/ }));
     await flush();

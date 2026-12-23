@@ -8,7 +8,7 @@
 //
 // The service is asked for a conversation's timers once per conversation and push (`state.timersNews`, the `timers` push): every line in
 // it reads the same answer.
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { dateTimeText } from "../data/errorTexts.js";
 import { isEnter, isEscape } from "../ui/keys.js";
@@ -159,7 +159,17 @@ export function TimerLine({ timer, page = false, onChanged }) {
   const [changing, setChanging] = useState(false);
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState(null);
+  const line = useRef(null);
+  const change = useRef(null);
+  /** Whether the field that is going away still has the focus (Enter, Esc): 改 takes it back. Left for something else, it stays there. */
+  const back = useRef(false);
+  useLayoutEffect(() => {
+    if (changing || !back.current) return;
+    back.current = false;
+    change.current?.focus({ preventScroll: true });
+  }, [changing]);
   const done = (next, error) => {
+    back.current = changing && line.current?.contains(document.activeElement) === true;
     setChanging(false);
     setSaid(error ?? null);
     if (next && next.id) {
@@ -179,7 +189,7 @@ export function TimerLine({ timer, page = false, onChanged }) {
   const group = timer.where?.own === false;
   const where = timer.where?.own ? "私聊" : `「${timer.where?.title ?? "群聊"}」`;
   return (
-    <div className={`timer-line${on || paused ? "" : " timer-ended"}`} data-timer={timer.id}>
+    <div className={`timer-line${on || paused ? "" : " timer-ended"}`} data-timer={timer.id} ref={line}>
       <span className="timer-what">
         <b>{ruleText(timer.rule)}</b>
         {group && "（按主人时间）"}
@@ -201,7 +211,7 @@ export function TimerLine({ timer, page = false, onChanged }) {
               </Btn>
             )}
             {on && timer.mine && (
-              <Btn small disabled={busy} onClick={() => { setSaid(null); setChanging(true); }}>
+              <Btn small ref={change} disabled={busy} onClick={() => { setSaid(null); setChanging(true); }}>
                 改
               </Btn>
             )}

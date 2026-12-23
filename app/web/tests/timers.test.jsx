@@ -97,12 +97,15 @@ describe("the line under an answer", () => {
     fireEvent.keyDown(field, { key: "Escape" });
     await flush();
     expect(routes.changeTimer).not.toHaveBeenCalled();
+    // The field went from under the focus: it is back on what opened it, never lost to an empty line of the chat.
+    expect(document.activeElement).toBe(within(lineIn(2)).getByRole("button", { name: "改" }));
     await click(within(lineIn(2)).getByRole("button", { name: "改" }));
     fireEvent.change(within(lineIn(2)).getByLabelText("几点"), { target: { value: "07:30" } });
     fireEvent.keyDown(within(lineIn(2)).getByLabelText("几点"), { key: "Enter" });
     await flush();
     expect(routes.changeTimer).toHaveBeenCalledWith(T1, { time: "07:30" });
     expect(lineIn(2).textContent).toContain("每周一 7:30");
+    expect(document.activeElement).toBe(within(lineIn(2)).getByRole("button", { name: "改" }));
   });
 
   it("改 onto the time of another of the same words: said in place, nothing changes", async () => {

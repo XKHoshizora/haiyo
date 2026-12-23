@@ -165,7 +165,7 @@ export function SettingsList() {
         </div>
       </div>
       <ul className="rows">
-        <SettingsRow name={SETTINGS_PAGE_NAMES.profile} note="昵称、头像与账户" onOpen={() => open({ settingsPage: "profile" })} />
+        <SettingsRow name={SETTINGS_PAGE_NAMES.profile} note="昵称、头像与账号" onOpen={() => open({ settingsPage: "profile" })} />
         <SettingsRow name={SETTINGS_PAGE_NAMES.providers} note="你自己的模型服务账号与密钥" onOpen={() => open({ settingsPage: "providers" })} />
         <SettingsRow name={SETTINGS_PAGE_NAMES.usage} note="今日免费额度、余额与最近用量" onOpen={() => open({ settingsPage: "usage" })} />
         <SettingsRow name={SETTINGS_PAGE_NAMES.others} note="访客的每日额度和用量" onOpen={() => open({ settingsPage: "others" })} />
@@ -381,7 +381,7 @@ function ProfilePage() {
         <AvatarEditor upload={actions.uploadAvatar} errorText={(e) => profileErrorText("avatar", e)} />
         <NameForm account={account} />
         <HandleForm account={account} />
-        <h3>账户</h3>
+        <h3>账号</h3>
         <KV rows={[["邮箱", account.email ?? ""]]} />
         <p className="muted">邮箱不能修改。</p>
         {signOut && (

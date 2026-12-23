@@ -348,6 +348,8 @@ button:disabled { cursor: not-allowed; }
    ui/composerKeyboard.js. Its look is a disabled button's.) */
 html[data-kbd="3"] .btn[aria-disabled="true"] { cursor: not-allowed; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+/* A page's heading takes the focus when the page changes, for whoever listens (ui/focusRules.js): nobody pressed it and it does nothing, so no box round it. */
+:is(h1, h2, h3)[tabindex="-1"]:focus-visible { outline: none; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 .muted { color: var(--ink-3); }
 .lab-logo { display: inline-block; flex: none; vertical-align: -0.2em; margin-right: 6px; }
@@ -520,6 +522,11 @@ button.tag { font-family: inherit; line-height: inherit; cursor: pointer; }
 :where(a).btn { color: inherit; text-decoration: none; }
 @media (hover: hover) { .btn:hover:not(:disabled) { background: var(--surface-solid); } }
 .btn-sm { height: 30px; padding: 0 11px; font-size: 13px; border-radius: 8px; }
+/* On a touch screen the small ones, and the two quiet triggers of a chat, keep their size and are hit at least 40px high (an invisible reach). */
+@media (pointer: coarse), (max-width: 480px) {
+  .btn-sm, .memory-chip, .ams-trigger { position: relative; }
+  .btn-sm::after, .memory-chip::after, .ams-trigger::after { content: ""; position: absolute; inset: -6px 0; }
+}
 .btn-primary { background: var(--purple); border-color: var(--purple); color: var(--on-accent); }
 @media (hover: hover) { .btn-primary:hover:not(:disabled) { background: var(--accent-hover); } }
 .btn-danger { color: var(--danger); border-color: rgba(var(--danger-rgb), 0.4); }
@@ -990,7 +997,7 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 .thinking-text { margin-top: 4px; padding: 4px 10px; border-left: 3px solid var(--line-strong); white-space: pre-wrap; word-break: break-word; }
 .proposal-persona { white-space: pre-wrap; overflow-wrap: anywhere; }
 /* A proposal's 关于你: what the Agent learned about me (on the card a short list; in the editor one line each, with a remove button). */
-.proposal-about { margin: 0; padding-left: 18px; overflow-wrap: anywhere; }
+.proposal-about { margin: 0; padding-left: 18px; list-style: disc; overflow-wrap: anywhere; }
 .proposal-not-kept { display: block; margin-top: 4px; overflow-wrap: anywhere; }
 .proposal-about-edit { border: 0; margin: 0 0 12px; padding: 0; min-width: 0; }
 .proposal-about-edit legend { padding: 0; margin-bottom: 6px; font-weight: 600; }
@@ -1461,7 +1468,8 @@ form.page-body .member-rows { max-width: var(--field-w); }
 .kv { border-top: 1px solid var(--line); margin: 8px 0; }
 .kv-row { display: flex; gap: 16px; padding: 9px 4px; border-bottom: 1px solid var(--line); font-size: 15px; }
 .kv-row dt { flex: none; width: 190px; font-weight: 600; }
-.kv-row dd { flex: 1; min-width: 0; }
+/* (Lines stay lines: a persona is written in them.) */
+.kv-row dd { flex: 1; min-width: 0; white-space: pre-line; }
 .check { display: inline-flex; align-items: center; gap: 10px; font-size: 16px; }
 .check input, .checks input { width: 18px; height: 18px; accent-color: var(--purple); flex: none; }
 .stack-actions { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
@@ -1780,6 +1788,8 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
 .auth-head h1 { font-size: 22px; font-weight: 700; }
 .auth-form { display: flex; flex-direction: column; gap: 4px; }
 .auth-form .field { max-width: none; }
+/* The first field that is wrong is brought up with its name above it, not with its box at the very edge of the screen. */
+.auth-form input { scroll-margin-block: 48px; }
 .auth-card .notice { margin: 6px 0; }
 .auth-submit { width: 100%; height: 44px; margin-top: 12px; font-size: 16px; }
 .auth-foot { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
@@ -1800,7 +1810,8 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
 /* Settings › 关于: rows that are links (a new tab), looking like the buttons around them. */
 .rows a.row { color: inherit; text-decoration: none; }
 .check-field .check { align-items: flex-start; font-size: 15px; font-weight: 400; line-height: 1.5; cursor: pointer; }
-.check-field .check input { margin-top: 2px; }
+.check-field .check input { margin: 2px 0 0; }
+@media (pointer: coarse), (max-width: 480px) { .check-field .check { min-height: 44px; padding: 10px 0; box-sizing: border-box; } }
 /* What a box needs, or what it means, under its sentence (past the box and its gap). */
 .check-field > .field-hint, .check-field > .field-msg { padding-left: 28px; }
 /* A link inside the sentence of a box reads as part of it (an inline link: its line is its target). */

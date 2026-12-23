@@ -34,7 +34,7 @@ test("spec §7.19: after a service restart the clients reconnect and continue; n
   try {
     await composer(annChat).fill(during);
     await composer(annChat).press("Enter");
-    await expect(messagesWith(annChat, during).getByText("发送失败，未发布")).toBeVisible();
+    await expect(messagesWith(annChat, during).getByText("没有发出去")).toBeVisible();
   } finally {
     await startService(); // also when the test fails here: the specs after it need the service
   }

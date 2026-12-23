@@ -374,6 +374,18 @@ describe("N: the chat header gives the title the room (the three controls stay 4
     expect(px(narrow(".chat-head .icon-btn").width)).toBeGreaterThanOrEqual(44);
   });
 
+  it("a small button, a memory's chip and the model's trigger keep their size and take a finger's 40px (an invisible reach)", () => {
+    const TOUCH = "(pointer: coarse), (max-width: 480px)";
+    const touch = (selector) => merged(rulesFor(rules, selector, TOUCH));
+    for (const [selector, height] of [[".btn-sm", 30], [".memory-chip", 28], [".ams-trigger", 32]]) {
+      const reach = touch(`${selector}::after`);
+      expect(reach.position, selector).toBe("absolute");
+      expect(height - 2 * parseFloat(reach.inset), selector).toBeGreaterThanOrEqual(40);
+      expect(touch(selector).position, selector).toBe("relative");
+    }
+    expect(px(touch(".check-field .check")["min-height"])).toBeGreaterThanOrEqual(40);
+  });
+
   it("the title wraps to two lines before it is cut with an ellipsis", () => {
     const title = narrow(".chat-title h2");
     expect(title["white-space"]).toBe("normal");
