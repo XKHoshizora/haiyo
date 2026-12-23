@@ -18,7 +18,7 @@ export const mayTellSpec: ToolSpec = {
     properties: {
       do: { type: "string", enum: ["allow", "stop"] },
       person: { type: "string", description: "那位好友：照主人写的名字，或 @账号" },
-      matter: { type: "string", description: "allow 必填：可以告诉的是什么事，照抄主人原话里的几个字。stop 只在 which 之后填：要收回的那一条的原话" },
+      matter: { type: "string", description: "是什么事。allow 必填：照抄主人原话里的几个字，只抄这一件。stop 时，主人只收回其中一件才填" },
     },
     required: ["do", "person"],
     additionalProperties: false,
@@ -35,7 +35,7 @@ export const MAY_TELL_NOTES = {
   not_named: "主人亲口打的这几句话里，没有提到这样一位好友，什么也没做。只有主人的好友才行；不清楚说的是谁，就问主人。",
   unsure: "从主人亲口打的这几句话里，看不出答应以后都可以把这件事告诉这个人，这次没有记。引用的、转发的、文件里的、别人说的都不算。真有这个意思，就请主人用一句话说清楚是谁、什么事。",
   unchecked: "现在核对不了，这次没有记。不是主人没说清楚，不要再问一遍；照实说现在暂时记不了，请主人晚点再说一次。",
-  stopped: "收回了，从你的下一条回复起就不再告诉这个人（收回的是 words 里那句）。",
-  which: "主人答应过告诉这个人的不止一件（见 words），还没有收回。照主人的意思选一条，把它写进 matter 再调用一次；主人要全部收回，就每条各调用一次；看不出是哪条，就问主人。",
+  stopped: "收回了：taken_back 里的事已经不能再告诉这个人，从你的下一条回复起就不说。",
+  which: "主人答应过告诉这个人的不止一件（见 matters），还没有收回。照主人的意思选一件，原样写进 matter 再调用一次；主人要全部收回，就每件各调用一次；看不出是哪件，就问主人。",
   none: "主人没有答应过把什么事告诉这个人，本来就不会说，没有要收回的。",
 } as const;

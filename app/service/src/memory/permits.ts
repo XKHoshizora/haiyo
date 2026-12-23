@@ -6,11 +6,14 @@ import { exactTs, lockRoom } from "./write.ts";
  * something, kept with that person. A note in the vault that everything in it falls under is given to the owner's Agent in a one-to-one
  * talk with that person, and nowhere else. Of two things the owner said the later one counts.
  *
+ * A permission is a person, a matter and the owner's words, never the words alone: 「行程可以告诉小林，工资可以告诉阿澈」 is two of them, and what
+ * 小林 may be told is judged about her and her matter (permit-questions.ts).
+ *
  * `coveredSql` is the one place that says which notes those are. Everything else — the reply, the check before an errand's answer is posted,
  * the guards on what goes out, the memory page — asks it, about the person on the other side as the rows name them.
  *
- * The words of a permission are read by the owner's own chat (its tool) and by the memory page, and are what the judgement model is asked
- * about (coverage.ts). Nobody else reads them. Every write here takes the owner's room (`lockRoom`), as every write of a note does.
+ * What a permission says is read by the owner's own chat (its tool, and the look at what they said against it: agents/tell) and by the
+ * memory page, and is what the judgement model is asked about (coverage.ts). Nobody else reads it. Every write here takes the owner's room (`lockRoom`), as every write of a note does.
  */
 
 /** SQL: permission `p` counts now: its owner and its person are friends, and were when it was given. Friends again later, it stays ended. */
@@ -37,43 +40,52 @@ export const coveredSql = (n: string, to: string): string =>
 export const coveredIdsSql = (owner: string, to: string): string =>
   `(select coalesce(json_agg(cn.id), '[]'::json) from owner_notes cn where cn.owner_id = ${owner} and cn.vault and ${coveredSql("cn", to)})`;
 
-export interface Permit {
+/** What the owner allowed: about whom, as they called them, and what (`matter`, a piece of what they typed), in the lines they said it in (`words`). */
+export interface Allowed {
+  called: string;
+  matter: string;
+  words: string;
+}
+export interface Permit extends Allowed {
   id: string;
   personId: string;
-  /** What the owner typed, a piece of it exactly. */
-  words: string;
   createdAt: Date;
 }
 
 /** The owner's permissions that count now, the newest first; those for one person only with `personId`. */
 export async function listPermits(q: Queryable, ownerId: string, personId?: string): Promise<Permit[]> {
-  const { rows } = await q.query<{ id: string; person_id: string; words: string; created_at: Date }>(
-    `select tp.id, tp.person_id, tp.words, tp.created_at from tell_permits tp
+  const { rows } = await q.query<Allowed & { id: string; person_id: string; created_at: Date }>(
+    `select tp.id, tp.person_id, tp.called, tp.matter, tp.words, tp.created_at from tell_permits tp
       where tp.owner_id = $1 and ($2::uuid is null or tp.person_id = $2) and ${permitStandsSql("tp")}
       order by tp.created_at desc, tp.id`,
     [ownerId, personId ?? null],
   );
-  return rows.map((r) => ({ id: r.id, personId: r.person_id, words: r.words, createdAt: r.created_at }));
+  return rows.map(({ id, person_id, created_at, ...allowed }) => ({ id, personId: person_id, ...allowed, createdAt: created_at }));
 }
 
 /**
- * The owner said at `saidAt` that `personId` may be told what `words` say. The same words for the same person again are the same permission,
- * given anew: what was judged of it still holds. Returns whether it stands: false when the two are no friends (any more), and nothing is
- * written.
+ * The owner said at `saidAt` that `personId` may be told of `allowed`. The same said again is the same permission, given anew: what was judged
+ * of it still holds. The same matter in other words takes the earlier one's place, for the later word counts: were both to stand, 「行程可以
+ * 告诉小林，但酒店别说」 would leave the hotel to the 「行程可以告诉小林」 of last week. Returns whether it stands: false when the two are no friends
+ * (any more), and nothing is written.
  */
-export async function givePermit(t: Tx, ownerId: string, personId: string, words: string, saidAt: Date): Promise<boolean> {
+export async function givePermit(t: Tx, ownerId: string, personId: string, { called, matter, words }: Allowed, saidAt: Date): Promise<boolean> {
   await lockRoom(t, { kind: "owner", ownerId });
   const { rows } = await t.query<{ stands: boolean }>(`select ${permitStandsSql("tp")} as stands from (select $1::uuid as owner_id, $2::uuid as person_id, $3::timestamptz as created_at) tp`, [ownerId, personId, saidAt]);
   if (!rows[0]!.stands) return false;
-  const again = await t.query("update tell_permits set created_at = greatest(created_at, $4) where owner_id = $1 and person_id = $2 and words = $3", [ownerId, personId, words, saidAt]);
-  if (again.rowCount === 0) await t.query("insert into tell_permits (owner_id, person_id, words, created_at) values ($1, $2, $3, $4)", [ownerId, personId, words, saidAt]);
+  const given = await t.query<Allowed & { id: string }>("select id, called, matter, words from tell_permits where owner_id = $1 and person_id = $2", [ownerId, personId]);
+  const before = given.rows.filter((p) => p.matter === matter);
+  const same = before.find((p) => p.words === words && p.called === called);
+  await t.query("delete from tell_permits where id = any($1::uuid[])", [before.filter((p) => p !== same).map((p) => p.id)]);
+  if (same) await t.query("update tell_permits set created_at = greatest(created_at, $2) where id = $1", [same.id, saidAt]);
+  else await t.query("insert into tell_permits (owner_id, person_id, called, matter, words, created_at) values ($1, $2, $3, $4, $5, $6)", [ownerId, personId, called, matter, words, saidAt]);
   return true;
 }
 
-/** Ends one permission of the owner's; false when they have none such. */
-export async function endPermit(t: Tx, ownerId: string, id: string): Promise<boolean> {
+/** Ends one permission of the owner's; false when they have none such. With `saidAt`, when they said so: not one they have given since. */
+export async function endPermit(t: Tx, ownerId: string, id: string, saidAt: Date | null = null): Promise<boolean> {
   await lockRoom(t, { kind: "owner", ownerId });
-  const { rowCount } = await t.query("delete from tell_permits where id = $1 and owner_id = $2", [id, ownerId]);
+  const { rowCount } = await t.query("delete from tell_permits where id = $1 and owner_id = $2 and created_at < coalesce($3::timestamptz, 'infinity'::timestamptz)", [id, ownerId, saidAt]);
   return rowCount === 1;
 }
 
@@ -93,23 +105,22 @@ export const UNASKED = (p: string, n: string): string =>
   `(${n}.owner_id = ${p}.owner_id and ${n}.vault and ${notKeptSinceSql(p, n)}
     and not exists (select 1 from permit_notes pn where pn.permit_id = ${p}.id and pn.note_id = ${n}.id and pn.note_version = ${n}.updated_at))`;
 
-export interface Unasked {
+export interface Unasked extends Allowed {
   permitId: string;
-  words: string;
   noteId: string;
   version: string;
 }
 
 /** The owner's permissions that stand, each with the notes it is still to be asked about (`UNASKED`), the newest first. Nearly always nothing. */
 export async function unaskedOf(q: Queryable, ownerId: string): Promise<Unasked[]> {
-  const { rows } = await q.query<{ permit_id: string; words: string; note_id: string; version: string }>(
-    `select tp.id as permit_id, tp.words, n.id as note_id, ${exactTs("n.updated_at")} as version
+  const { rows } = await q.query<Allowed & { permit_id: string; note_id: string; version: string }>(
+    `select tp.id as permit_id, tp.called, tp.matter, tp.words, n.id as note_id, ${exactTs("n.updated_at")} as version
        from tell_permits tp join owner_notes n on ${UNASKED("tp", "n")}
       where tp.owner_id = $1 and ${permitStandsSql("tp")}
       order by tp.created_at desc, tp.id, n.created_at desc, n.id`,
     [ownerId],
   );
-  return rows.map((r) => ({ permitId: r.permit_id, words: r.words, noteId: r.note_id, version: r.version }));
+  return rows.map(({ permit_id, note_id, ...rest }) => ({ permitId: permit_id, noteId: note_id, ...rest }));
 }
 
 /**

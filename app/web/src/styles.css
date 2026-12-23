@@ -997,7 +997,7 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 .memory-permits { margin-top: 18px; }
 .memory-permits h4 { margin: 0 0 8px; font-size: 14px; color: var(--ink-2); }
 /* What I said over two messages stands on two lines. */
-.memory-permits .memory-text { white-space: pre-line; }
+.memory-permits .memory-said { margin: 2px 0 0; white-space: pre-line; overflow-wrap: anywhere; }
 .thinking { font-size: 13px; color: var(--ink-2); }
 .thinking > summary { width: fit-content; cursor: pointer; }
 /* Folded until the reader opens it, its header is the only way in: a 44px target on a touch screen or a narrow one, that

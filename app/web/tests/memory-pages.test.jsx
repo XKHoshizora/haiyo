@@ -8,7 +8,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { A1, A2, AG1, AG2, MODELS, P1, PRINCIPALS, ME, agentConv, agentOf, agentPrincipal, apiError, deferred, providerOf, syncOf } from "./fixtures.js";
-import { click, elapse, flush, inMain, installBrowser, mainText, openApp } from "./harness.jsx";
+import { click, elapse, flush, inMain, installBrowser, mainText, openApp, push } from "./harness.jsx";
 import { optionsOf, pickOption } from "./select-helpers.js";
 import { checkedRow, pickerButton, pickerList, pickerPanel, pickerRow, pickerTabs, pickerTabsShown, rowName, rowNote, rowText, showTab } from "./model-select-helpers.js";
 import { weightOf } from "../src/data/memoryWeight.js";
@@ -428,7 +428,7 @@ describe("the 关于我 room on the Settings page", () => {
 
 describe("可以告诉谁", () => {
   const LIN = "3f0d1c52-8a5b-4b5e-9a43-0f3d5b2c7e11";
-  const permit = (id, words, person = {}) => ({ id, words, person: { id: LIN, displayName: "林月", handle: "lin", ...person }, createdAt: when(12) });
+  const permit = (id, words, person = {}, matter = "行程") => ({ id, matter, words, person: { id: LIN, displayName: "林月", handle: "lin", ...person }, createdAt: when(12) });
   const vaulted = (id, text, fields = {}) => note(id, text, { vault: true, ...fields });
 
   it("is not on the page while I allowed nothing, and never on an Agent's own page", async () => {
@@ -439,7 +439,7 @@ describe("可以告诉谁", () => {
     expect(mainText()).not.toMatch(/可以告诉/);
   });
 
-  it("lists what I said, whom it is for by the name I gave them and their handle, and marks the notes in the vault it reaches", async () => {
+  it("lists whom it is for by the name I gave them and what, with what I said under it, and marks the notes in the vault it reaches", async () => {
     const svc = service({
       notes: [note("o", "我不吃辣", { toldTo: [LIN] }), vaulted("a", "下周在成都出差", { toldTo: [LIN] }), vaulted("b", "在看心理医生")],
       permits: [permit("p1", "以后小林问我的行程，直接告诉她就好", { remark: "小林" })],
@@ -449,7 +449,7 @@ describe("可以告诉谁", () => {
     const list = scope.querySelector(".memory-permits");
     expect(within(list).getByRole("heading").textContent).toBe("可以告诉谁");
     expect(rowsOf(list)).toHaveLength(1);
-    expect(rowsOf(list)[0].textContent).toMatch(/以后小林问我的行程，直接告诉她就好小林（@lin） · /);
+    expect(rowsOf(list)[0].textContent).toMatch(/^小林：行程你说的是：以后小林问我的行程，直接告诉她就好@lin · /);
     expect(rowWith(scope, "下周在成都出差").textContent).toContain("可以告诉 小林");
     expect(rowWith(scope, "在看心理医生").textContent).not.toContain("可以告诉");
     // A note outside the vault is anybody's to be told of: marking it would say that it is not.
@@ -463,8 +463,18 @@ describe("可以告诉谁", () => {
       notes: [vaulted("a", "下周在成都出差", { toldTo: [LIN, CHE] })],
       permits: [permit("p1", "行程可以告诉小林"), permit("p2", "行程也可以告诉阿澈", { id: CHE, displayName: "阿澈", handle: "che" })],
     });
-    await openPalace(svc);
+    const { transport } = await openPalace(svc);
     expect(rowWith(room("关于我"), "下周在成都出差").textContent).toContain("可以告诉 林月、阿澈");
+
+    // Taken back in a chat while the page is open: the `memory` push reads the room again, and what I am typing stays.
+    typeInto(inRoom("关于我").getByLabelText("新的笔记"), "写到一半");
+    svc.permits = svc.permits.slice(1);
+    svc.notes[0].toldTo = [CHE];
+    await push(transport, { type: "memory" });
+    await flush();
+    expect(rowsOf(room("关于我").querySelector(".memory-permits"))).toHaveLength(1);
+    expect(rowWith(room("关于我"), "下周在成都出差").textContent).toMatch(/可以告诉 阿澈/);
+    expect(inRoom("关于我").getByLabelText("新的笔记").value).toBe("写到一半");
   });
 
   it("删除 takes one back after asking once; the marks and the list go with the last one, and the focus stays in the room", async () => {

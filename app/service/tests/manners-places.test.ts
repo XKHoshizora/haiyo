@@ -137,10 +137,10 @@ async function asked(who: Actor, conv: string, text: string): Promise<string> {
 }
 
 describe("what an owner said about whom to tell what", () => {
-  it("is read by their own chat, their memory page and the question it is asked with, and by nothing else", () => {
+  it("is read by their own chat, the look at what they said there, their memory page and the question it is asked with, and by nothing else", () => {
     // (docs/design/2026-12-23-who-may-be-told.md: a table of its own, so that no place that reads notes meets it by accident.)
     expect(naming(/\btell_permits\b/)).toEqual(["accounts/erase.ts", "memory/coverage.ts", "memory/permits.ts", "migrate.ts"]);
-    expect(naming(/\blistPermits\b/)).toEqual(["agents/tell/tool.ts", "memory/permits.ts", "memory/routes.ts"]);
+    expect(naming(/\blistPermits\b/)).toEqual(["agents/tell/tool.ts", "agents/tell/untell.ts", "memory/permits.ts", "memory/routes.ts"]);
     expect(naming(/\bunaskedOf\b/)).toEqual(["memory/coverage.ts", "memory/permits.ts"]);
   });
 });

@@ -7,6 +7,7 @@ import { notAcknowledgement, notReport } from "../messages/model.ts";
 import { socialPlaceSql } from "../social/place.ts";
 import { liveAgents, newDreamState, SWEEP_JOB, type DreamContext, type DreamJob, type NapJob, type SweepJob } from "./dream.ts";
 import { digestsOpen, type DigestJob } from "./digest.ts";
+import { untellJob, type UntellJob } from "../agents/tell/untell.ts";
 import { coverJob, type CoverJob } from "./coverage.ts";
 import type { FlagsContext, FlagsJob } from "./hearsay.ts";
 import type { ConversionState, ConvertJob, ConvertResult, MemoryLanguage } from "./language.ts";
@@ -15,7 +16,7 @@ import { countDroppedFlags } from "./stats.ts";
 import { EXPLICIT } from "./review.ts";
 
 /** The kinds of job that name no conversation: memory's own housekeeping, which `pump` lets through whatever a conversation is. Every other kind is asked whether its conversation is a social one. */
-const NO_CONVERSATION_KINDS: ReadonlySet<string> = new Set(["dream", "nap", "convert", "sweep", "cover"]);
+const NO_CONVERSATION_KINDS: ReadonlySet<string> = new Set(["dream", "nap", "convert", "sweep", "cover", "untell"]);
 
 /**
  * When a review runs (what it does is pipeline.ts): after an Agent's reply, once the conversation has been quiet
@@ -65,7 +66,7 @@ export const realTimer: SetTimer = (fn, ms) => {
   return { clear: () => clearTimeout(timer) };
 };
 
-export type Job = ReviewJob | FlagsJob | DreamJob | NapJob | SweepJob | ConvertJob | CatchUpJob | SummaryJob | DigestJob | CoverJob;
+export type Job = ReviewJob | FlagsJob | DreamJob | NapJob | SweepJob | ConvertJob | CatchUpJob | SummaryJob | DigestJob | CoverJob | UntellJob;
 
 /** What a job is handed: the context of every kind (each job uses what its kind needs). */
 export type JobContext = FlagsContext & DreamContext & CatchUpContext & SummaryContext;
@@ -102,6 +103,11 @@ export interface Reviewer {
    * judged under what they allowed are judged now (coverage.ts). One look at the rows, and nothing more, for an owner who allowed nothing.
    */
   wrote(ownerId: string): void;
+  /**
+   * After the reply `runId` in an owner's own chat, whose latest lines name a friend: a permission they take back there ends, also when the
+   * Agent called no `may_tell` for it (agents/tell/untell.ts).
+   */
+  friendNamed(ownerId: string, runId: string): void;
   /**
    * After commit: Agent `agentId`'s `memory` was switched off or on (pipeline.ts `memorySwitched`). What was waiting for it is dropped —
    * its quiet timers, its flags' wake-ups, its retry, its weekly mention, its queued reviews (one under way applies nothing once memory is off, nor once it
@@ -429,6 +435,9 @@ export function createReviewer(deps: ReviewerDeps): Reviewer {
     },
     wrote(ownerId) {
       enqueue(coverJob(ownerId));
+    },
+    friendNamed(ownerId, runId) {
+      enqueue(untellJob(ownerId, runId));
     },
     switched(agentId, conversationId, lookBack) {
       if (closed) return;

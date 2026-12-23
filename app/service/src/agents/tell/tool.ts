@@ -21,7 +21,8 @@ import { MAY_TELL_NOTES, NEEDS_MATTER } from "./words.ts";
  *   never chosen between here: `ambiguous`, with their handles, until the owner types one or taps the option that names one.
  * - Whether: the decision model is asked one question about those lines, that friend and that matter. No is `unsure`, no answer is
  *   `unchecked`, and neither keeps anything.
- * - What is kept: the owner's own words, exactly (`wordsFrom`). Which notes they reach is asked afterwards (memory/coverage.ts).
+ * - What is kept: this friend, this matter, and the lines the question was asked about, exactly. Which notes that reaches is asked
+ *   afterwards (memory/coverage.ts).
  * - `stop` asks nobody and needs less: it can only make the Agent say less.
  *
  * Nothing here logs a name, a word or the matter.
@@ -86,9 +87,10 @@ function singledOut(ids: ReadonlySet<string>, answers: readonly OwnLine[], rows:
 }
 
 /**
- * The owner's lines a permission is read from, whole: those typed since the Agent's last reply, when they name both the friend and the
- * matter. When they hold one half only, because the Agent had asked for it, the lines before it count too, for the other half alone: a
- * permission complete in an earlier line was answered then, and may have been taken back on the memory page since. Null: they do not say it.
+ * The owner's lines a permission is read from, whole, and kept in: those typed since the Agent's last reply, when they name both the friend
+ * and the matter. When they hold one half only, because the Agent had asked for it, the lines before it count too, from the one that holds
+ * the other half on: a permission complete in an earlier line was answered then, and may have been taken back on the memory page since.
+ * Null: they do not say it.
  */
 function linesOf(own: readonly OwnLine[], person: string, matter: string, rows: readonly Row[]): OwnLine[] | null {
   const typed = own.filter((l) => !l.tapped);
@@ -97,29 +99,10 @@ function linesOf(own: readonly OwnLine[], person: string, matter: string, rows: 
   const tapped = own.some((l) => l.tapped && l.fresh);
   const holds = (lines: readonly OwnLine[]): boolean => lines.some((l) => foldKey(l.text).includes(foldKey(matter)));
   const names = (lines: readonly OwnLine[]): boolean => named(person, lines, rows) !== null;
-  if (holds(fresh)) return names(fresh) ? fresh : names(before) && !holds(before) ? typed : null;
+  const both = () => typed.slice(Math.max(0, Math.min(...[holds, names].map((half) => typed.findLastIndex((l) => half([l]))))));
+  if (holds(fresh)) return names(fresh) ? fresh : names(before) && !holds(before) ? both() : null;
   const answered = fresh.length === 0 ? tapped : fresh.every((l) => justNames(l.text, rows));
-  return answered && holds(before) && names(typed) ? typed : null;
-}
-
-/**
- * What is kept: the owner's words as they typed them, from the last line that names the friend or the last that holds the matter, whichever
- * comes first, to the end — 「酒店不用说」 in the next message is part of it. `at`: when the first of them was sent, so that whatever the owner
- * said against it since then counts. Null: too much to be one permission.
- */
-function wordsFrom(lines: readonly OwnLine[], person: string, matter: string, rows: readonly Row[]): { words: string; at: Date } | null {
-  const pieces = lines.flatMap((l) => l.text.split(/\r?\n/).filter((t) => t.trim() !== "").map((text) => ({ ...l, text })));
-  const last = (test: (l: OwnLine) => boolean): number => {
-    const i = pieces.findLastIndex(test);
-    return i === -1 ? 0 : i;
-  };
-  const from = Math.min(
-    last((l) => named(person, [l], rows) !== null),
-    last((l) => foldKey(l.text).includes(foldKey(matter))),
-  );
-  const kept = pieces.slice(from);
-  const words = kept.map((l) => l.text.trim()).join("\n");
-  return words === "" || Array.from(words).length > WORDS_MAX ? null : { words, at: kept[0]!.at };
+  return answered && holds(before) && names(typed) ? both() : null;
 }
 
 /** How many of the owner's latest lines a friend's name is looked for in: what the exchange is read from (exchange.ts), about. */
@@ -165,12 +148,13 @@ export async function mayTellTool(deps: MayTellDeps, scope: MayTellScope, input:
     const holders = rows.filter((r) => permits.some((p) => p.personId === r.id));
     if (holders.length === 0) return answer("none");
     if (holders.length > 1) return ambiguous(holders);
-    const said = permits.filter((p) => foldKey(p.words) === foldKey(matter));
-    const meant = permits.length === 1 || matter === "" ? permits : said.length > 0 ? said : permits.filter((p) => foldKey(p.words).includes(foldKey(matter)));
-    if (meant.length !== 1) return answer("which", { person: personFact(holders[0]!), words: permits.map((p) => p.words) });
+    const want = foldKey(matter);
+    const exact = permits.filter((p) => p.matter === matter);
+    const meant = permits.length === 1 || want === "" ? permits : exact.length > 0 ? exact : permits.filter((p) => foldKey(p.matter).includes(want) || want.includes(foldKey(p.matter)));
+    if (meant.length !== 1) return answer("which", { person: personFact(holders[0]!), matters: permits.map((p) => p.matter) });
     // (Gone already is as good: what the owner asked for is so.)
     await db.tx((t) => endPermit(t, ownerId, meant[0]!.id));
-    return answer("stopped", { person: personFact(holders[0]!), words: meant[0]!.words });
+    return answer("stopped", { person: personFact(holders[0]!), taken_back: meant[0]!.matter });
   }
 
   const typed = call.own.filter((l) => !l.tapped);
@@ -183,8 +167,8 @@ export async function mayTellTool(deps: MayTellDeps, scope: MayTellScope, input:
   const only = whom.ids.size === 1 ? [...whom.ids][0]! : singledOut(whom.ids, answers, rows);
   if (only === null) return ambiguous(rows.filter((r) => whom.ids.has(r.id)));
   const friend = rows.find((r) => r.id === only)!;
-  const kept = wordsFrom(lines, person, matter, rows);
-  if (kept === null) return answer("unsure");
+  const words = lines.map((l) => l.text.trim()).join("\n");
+  if (Array.from(words).length > WORDS_MAX) return answer("unsure");
   // What the owner called them; of two who go by that name, the handle says which.
   const called = whom.ids.size === 1 ? whom.typed : `${whom.typed}（@${friend.handle}）`;
   const asked = await askAllOutcome({ ...deps, ownerId }, JSON.stringify(saidState(lines.map((l) => l.text), called, matter)), [SAID_QUESTION], "told", { closing: signal, json: true });
@@ -193,9 +177,10 @@ export async function mayTellTool(deps: MayTellDeps, scope: MayTellScope, input:
   const done = await db.tx(async (t) => {
     // (A line taken back while the question was asked says nothing any more.)
     if (!(await stillStands(t, scope.conversationId, call.seqs))) return "unsure" as const;
-    return (await givePermit(t, ownerId, friend.id, kept.words, kept.at)) ? ("kept" as const) : ("not_named" as const);
+    // As of the last of the lines: 「别告诉别人」 in the bubble after it is about everybody else (memory/permits.ts `notKeptSinceSql`).
+    return (await givePermit(t, ownerId, friend.id, { called, matter, words }, lines.at(-1)!.at)) ? ("kept" as const) : ("not_named" as const);
   });
   if (done !== "kept") return answer(done);
   deps.wrote?.(ownerId);
-  return answer("kept", { person: personFact(friend), words: kept.words });
+  return answer("kept", { person: personFact(friend), matter });
 }

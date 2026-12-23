@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { Answer } from "../src/judge/client.ts";
-import { ABOUT_AT, COVERED_AT, coveredState, mayBeTold, noteQuestions, SAID_AT, SAID_QUESTION, saidSo, saidState } from "../src/memory/permit-questions.ts";
+import { ABOUT_AT, COVERED_AT, coveredState, mayBeTold, noteQuestions, SAID_AT, SAID_QUESTION, saidSo, saidState, UNTELL_AT, UNTELL_QUESTION, untold } from "../src/memory/permit-questions.ts";
 
 // The questions are measured word for word (scripts/permit-probe.ts), so nothing here pins a sentence: what can go wrong unseen is what
 // goes where, and what code makes of the answers.
@@ -10,25 +10,30 @@ it("what the owner said goes into the state as typed, line by line, with the per
   expect(saidState(["对了", "我的课表她问就给"], "乐乐", "我的课表")).toEqual({ owner_lines: ["对了", "我的课表她问就给"], person: "乐乐", matter: "我的课表" });
 });
 
-it("the notes go into the state by a name each, in their order, beside the owner's words", () => {
+const LELE = { called: "乐乐", matter: "课表", words: "课表乐乐问就给，成绩可以跟阿福说" };
+it("the notes go into the state by a name each, in their order, beside whom and what it is about and the owner's words", () => {
   const notes = Array.from({ length: 12 }, (_, i) => `note ${i}`);
-  const state = coveredState("乐乐问我的课表就给", notes);
-  expect(state.allowed).toBe("乐乐问我的课表就给");
+  const state = coveredState(LELE, notes);
+  expect(state).toMatchObject({ person: "乐乐", matter: "课表", said: LELE.words });
   expect(Object.entries(state.notes)).toEqual(notes.map((text, i) => [`n${i + 1}`, text]));
 });
 
 it("each note has three questions of its own, which name that note and no other, and only fields the state has", () => {
-  const { notes } = coveredState("…", ["a", "b", "c"]);
+  const { notes } = coveredState(LELE, ["a", "b", "c"]);
   const all = [0, 1, 2].map(noteQuestions);
   expect(new Set(all.flat().map((q) => q.key)).size).toBe(9);
   const named = (q: unknown) => [...new Set([...JSON.stringify(q).matchAll(/`([^`]+)`/g)].map((m) => m[1]!))].sort();
-  all.forEach((questions, i) => questions.forEach((q) => expect(named(q)).toEqual(["allowed", `notes.${Object.keys(notes)[i]}`])));
-  expect(named(SAID_QUESTION)).toEqual(Object.keys(saidState(["…"], "…", "…")).sort());
+  all.forEach((questions, i) => {
+    const note = `notes.${Object.keys(notes)[i]}`;
+    expect(questions.map(named)).toEqual([["matter", note, "person", "said"], ["matter", note, "person", "said"], [note, "person"]]);
+  });
+  for (const q of [SAID_QUESTION, UNTELL_QUESTION]) expect(named(q)).toEqual(Object.keys(saidState(["…"], "…", "…")).sort());
 });
 
-it("the owner said so from the threshold on, and not when the question was left unanswered", () => {
+it("the owner said so, or took it back, from the threshold on, and not when the question was left unanswered", () => {
   expect([SAID_AT, SAID_AT - 0.01].map((said) => saidSo(answers({ said })))).toEqual([true, false]);
-  expect(saidSo(answers({}))).toBe(false);
+  expect([UNTELL_AT, UNTELL_AT - 0.01].map((untell) => untold(answers({ untell })))).toEqual([true, false]);
+  expect([saidSo(answers({})), untold(answers({}))]).toEqual([false, false]);
 });
 
 it("a note may be told when it is covered and no slip, taken together, and does not speak of the person who may be told", () => {

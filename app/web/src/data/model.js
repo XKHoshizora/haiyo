@@ -1854,7 +1854,7 @@ const isNote = (n) =>
   n && typeof n.id === "string" && typeof n.text === "string" && typeof n.createdAt === "string" && n.source && typeof n.source === "object";
 const isHeard = (h) => h && typeof h.id === "string" && typeof h.text === "string" && typeof h.speakerName === "string";
 const count = (n) => (Number.isFinite(n) && n >= 0 ? n : 0);
-const isPermit = (p) => p && typeof p.id === "string" && typeof p.words === "string" && typeof p.createdAt === "string" && typeof p.person?.id === "string" && typeof p.person.displayName === "string";
+const isPermit = (p) => p && typeof p.id === "string" && typeof p.matter === "string" && typeof p.words === "string" && typeof p.createdAt === "string" && typeof p.person?.id === "string" && typeof p.person.displayName === "string";
 
 /**
  * A room as `GET /api/memory/notes` or `GET /api/agents/:id/memory` answers it, with only what the pages read: the notes

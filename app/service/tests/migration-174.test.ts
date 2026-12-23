@@ -17,10 +17,10 @@ afterAll(async () => {
 it("174 leaves every note there is as it is, both ways; its Down is declared", async () => {
   const [owner, person] = [await signUp(app, "mig174"), await signUp(app, "mig174b")];
   await db.query("insert into owner_notes (owner_id, text, vault, vault_by) values ($1, '周三去上海', true, 'owner')", [owner.id]);
-  const permit = "insert into tell_permits (owner_id, person_id, words, created_at) values ($1, $2, $3, now())";
-  await db.query(permit, [owner.id, person.id, "行程可以告诉她"]);
-  await expect(db.query(permit, [owner.id, owner.id, "行程可以告诉我"])).rejects.toMatchObject({ code: "23514" });
-  await expect(db.query(permit, [owner.id, person.id, ""])).rejects.toMatchObject({ code: "23514" });
+  const permit = "insert into tell_permits (owner_id, person_id, called, matter, words, created_at) values ($1, $2, $3, $4, $5, now())";
+  await db.query(permit, [owner.id, person.id, "她", "行程", "行程可以告诉她"]);
+  await expect(db.query(permit, [owner.id, owner.id, "我", "行程", "行程可以告诉我"])).rejects.toMatchObject({ code: "23514" });
+  for (const empty of [["", "行程", "行程可以"], ["她", "", "可以告诉她"], ["她", "行程", ""]]) await expect(db.query(permit, [owner.id, person.id, ...empty])).rejects.toMatchObject({ code: "23514" });
   const notes = async () => (await db.query("select id, text, vault, vault_by, unsure, updated_at from owner_notes where owner_id = $1", [owner.id])).rows;
   const before = await notes();
 

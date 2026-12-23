@@ -9,7 +9,7 @@ import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge, type ScriptedAnswers } from "./helpers/judge.ts";
 import { scriptedGateway } from "./helpers/models.ts";
-import { closeAllSockets } from "./helpers/ws.ts";
+import { closeAllSockets, connect } from "./helpers/ws.ts";
 
 /**
  * Which notes a permission reaches (src/memory/coverage.ts): when the judgement model is asked, about what, over which state, and what an
@@ -26,8 +26,8 @@ const judge = scriptedJudge();
 const { app, db, clock } = useApp({ env: { ...SITE_ENV, RATE_LIMIT_SCALE: "1000" }, models: gateway, judge, agentWorker: false, memory: true, config: { judge: JUDGE } });
 const memory = () => app.deps.memory!;
 
-type State = { allowed: string; notes: Record<string, string> };
-const parsed = (state: string): State | null => (state.startsWith('{"allowed"') ? (JSON.parse(state) as State) : null);
+type State = { person: string; matter: string; said: string; notes: Record<string, string> };
+const parsed = (state: string): State | null => (state.startsWith('{"person"') ? (JSON.parse(state) as State) : null);
 /** What the model says of each note in the state, by its text; `null`: no answer to one of its three questions. */
 const says = (of: (text: string) => boolean | null) => (state: string): ScriptedAnswers => {
   const read = parsed(state);
@@ -73,9 +73,9 @@ type World = Awaited<ReturnType<typeof world>>;
 const note = async (w: World, text: string, vault = true): Promise<string> =>
   (await db.query<{ id: string }>("insert into owner_notes (owner_id, text, vault, created_at) values ($1, $2, $3, clock_timestamp()) returning id", [w.owner.id, text, vault])).rows[0]!.id;
 /** The owner allows it and what follows of it is done. */
-async function allow(w: World, words = "以后小林问我的行程，直接告诉她就好", to: Actor = w.lin): Promise<void> {
+async function allow(w: World, words = "以后小林问我的行程，直接告诉她就好", given: Array<[called: string, matter: string, to: Actor]> = [["小林", "我的行程", w.lin]]): Promise<void> {
   const saidAt = (await db.query<{ at: Date }>("select clock_timestamp() as at")).rows[0]!.at;
-  expect(await db.tx((t) => givePermit(t, w.owner.id, to.id, words, saidAt))).toBe(true);
+  for (const [called, matter, to] of given) expect(await db.tx((t) => givePermit(t, w.owner.id, to.id, { called, matter, words }, saidAt))).toBe(true);
   memory().wrote(w.owner.id);
   await memory().idle();
 }
@@ -108,7 +108,7 @@ describe("when a permission is given", () => {
     expect(more).toEqual([]);
     expect(one!.about.sort()).toEqual(["下周二到周四在成都出差", "在看心理医生"]);
     expect(one!.questions).toBe(6);
-    expect(one!.state.allowed).toBe("以后小林问我的行程，直接告诉她就好");
+    expect(one!.state).toMatchObject({ person: "小林", matter: "我的行程", said: "以后小林问我的行程，直接告诉她就好" });
     // (The open note is no secret and is not sent.)
     expect(Object.values(one!.state.notes)).toHaveLength(NOTES_AT_LEAST);
     expect(Object.values(one!.state.notes).slice(2)).toEqual(COVERED_FILLERS.zh.slice(0, NOTES_AT_LEAST - 2));
@@ -119,6 +119,36 @@ describe("when a permission is given", () => {
     await memory().idle();
     await sweep();
     expect(asked(from)).toHaveLength(1);
+  });
+
+  it("of two friends allowed two things in one sentence, each is asked about with their own matter: neither hears the other's", async () => {
+    const w = await world();
+    const che = await signUp(app, `cv_che${n}`);
+    await befriend(app, w.owner, che);
+    const [trip, pay] = [await note(w, "下周二到周四在成都出差"), await note(w, "工资涨到两万")];
+    judge.answer((state) => {
+      const read = parsed(state);
+      return read === null ? {} : says((text) => text.includes(read.matter === "工资" ? "工资" : "出差"))(state);
+    });
+    const from = judge.calls.length;
+    const said = "行程可以告诉小林，工资可以告诉阿澈";
+    await allow(w, said, [["小林", "行程", w.lin], ["阿澈", "工资", che]]);
+    expect(asked(from).map(({ state }) => [state.person, state.matter, state.said]).sort()).toEqual([["小林", "行程", said], ["阿澈", "工资", said]].sort());
+    expect(await toldOf(db, w.owner.id)).toEqual(new Map([[trip, [w.lin.id]], [pay, [che.id]]]));
+  });
+
+  it("the owner's open pages are told once a note is found that it reaches, and nobody is told of a no", async () => {
+    const w = await world();
+    const [mine, hers] = [await connect(app, w.owner), await connect(app, w.lin)];
+    const told = (socket: typeof mine) => socket.events.filter((p) => p.type === "memory").length;
+    await note(w, "在看心理医生");
+    await allow(w);
+    expect(told(mine)).toBe(0);
+    await note(w, "下周二到周四在成都出差");
+    memory().wrote(w.owner.id);
+    await memory().idle();
+    await mine.next((p) => p.type === "memory");
+    expect([told(mine), told(hers)]).toEqual([1, 0]);
   });
 
   it("twenty at a time; the state then holds those twenty, and the last ones among the owner's other notes", async () => {
@@ -135,11 +165,11 @@ describe("when a permission is given", () => {
     const w = await world();
     await note(w, "On a business trip to Oslo until Friday");
     const from = judge.calls.length;
-    await allow(w, "You can tell Lin about my trips");
+    await allow(w, "You can tell Lin about my trips", [["Lin", "my trips", w.lin]]);
     expect(Object.values(asked(from)[0]!.state.notes)[1]).toBe(COVERED_FILLERS.en[0]);
     const v = await world();
     await note(v, "来週の火曜から木曜まで大阪に出差");
-    await allow(v, "リンには予定を教えていいよ");
+    await allow(v, "リンには予定を教えていいよ", [["リン", "予定", v.lin]]);
     expect(Object.values(asked(from)[1]!.state.notes)[1]).toBe(COVERED_FILLERS.ja[0]);
   });
 
@@ -186,6 +216,17 @@ describe("when a note is written", () => {
     await memory().idle();
     expect(asked(from).map((a) => a.about)).toEqual([["周三去广州出差"]]);
     expect(await told(w)).toHaveLength(1);
+  });
+
+  it("a review that writes the permission itself down as a note writes it into the vault: no friend is told whom the owner tells what", async () => {
+    const w = await world();
+    expect((await api(app, w.owner, "POST", `/api/conversations/${w.agent.conversationId}/messages`, { text: "记住，行程可以告诉小林", clientTxn: `cvp${n}` })).status).toBe(201);
+    // (The sorting would let it out: what it is asked about says nothing private.)
+    gateway.reply("好的。").reply(JSON.stringify({ ops: [{ op: "add", kind: "owner", text: "主人允许把行程告诉小林" }] }));
+    judge.answer((state) => (parsed(state) === null ? { sort: 0.99, "faithful*": 0.9, explicit_forget: 0.9 } : trips(state)));
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    await memory().idle();
+    expect((await db.query("select text, vault from owner_notes where owner_id = $1", [w.owner.id])).rows).toEqual([{ text: "主人允许把行程告诉小林", vault: true }]);
   });
 
   it("an answer that arrives after the note was written again says nothing of it, and it is asked about anew", async () => {

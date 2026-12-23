@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MAY_TELL, MAY_TELL_NOTES } from "../src/agents/tell/words.ts";
 import { WORDS_MAX } from "../src/agents/tell/tool.ts";
-import { SAID_QUESTION } from "../src/memory/permit-questions.ts";
-import { listPermits } from "../src/memory/permits.ts";
+import { SAID_QUESTION, UNTELL_QUESTION } from "../src/memory/permit-questions.ts";
+import { listPermits, toldOf } from "../src/memory/permits.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
 import { api, befriend, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
@@ -11,10 +11,11 @@ import { scriptedJudge, type ScriptedAnswers } from "./helpers/judge.ts";
 import { scriptedGateway } from "./helpers/models.ts";
 import { MULTIPART, multipart } from "./helpers/multipart.ts";
 import { seedSocial } from "./helpers/social.ts";
+import { closeAllSockets, connect } from "./helpers/ws.ts";
 
 /**
- * The owner says who may be told what (src/agents/tell/tool.ts; docs/design/2026-12-23-who-may-be-told.md, "Who recognises it"): when the
- * tool is offered, whose words it acts on, whom it means, and what it keeps. The chat model and the decision model are scripted: what they
+ * The owner says who may be told what (src/agents/tell; docs/design/2026-12-23-who-may-be-told.md, "Who recognises it"): when the tool is
+ * offered, whose words it acts on, whom it means, what it keeps, and what ends though the Agent called nothing. The chat model and the decision model are scripted: what they
  * make of real sentences is measured by scripts/permit-probe.ts and scripts/try-may-tell.ts.
  */
 const gateway = scriptedGateway();
@@ -30,17 +31,22 @@ const { app, db } = useApp({
 });
 const memory = () => app.deps.memory!;
 
-/** Yes to 「did the owner say so」 with `said`; a note that speaks of a trip falls within what was allowed. */
-const says = (said: number | null) => (state: string): ScriptedAnswers => {
-  const { notes } = JSON.parse(state) as { notes?: Record<string, string> };
-  if (notes === undefined) return said === null ? {} : { [SAID_QUESTION.key]: said };
-  return Object.fromEntries(Object.entries(notes).flatMap(([k, text]) => [[`covered_${k}`, text.includes("出差") ? 0.95 : 0.1], [`slip_${k}`, 0.05], [`about_${k}`, 0.02]]));
+/**
+ * Yes to 「did the owner say so」 with `said`, and to 「do they take it back」 for the matters `ended`; a note that speaks of a trip falls within
+ * any matter but the salary, and one of the salary within that.
+ */
+const says = (said: number | null, ended: string[] = []) => (state: string): ScriptedAnswers => {
+  const { matter, notes } = JSON.parse(state) as { matter: string; notes?: Record<string, string> };
+  if (notes === undefined) return said === null ? {} : { [SAID_QUESTION.key]: said, [UNTELL_QUESTION.key]: ended.includes(matter) ? 0.9 : 0.1 };
+  const holds = matter === "工资" ? "工资" : "出差";
+  return Object.fromEntries(Object.entries(notes).flatMap(([k, text]) => [[`covered_${k}`, text.includes(holds) ? 0.95 : 0.1], [`slip_${k}`, 0.05], [`about_${k}`, 0.02]]));
 };
 beforeEach(() => {
   judge.calls.length = 0;
   judge.answer(says(0.95));
 });
 afterEach(async () => {
+  await closeAllSockets();
   await memory().idle();
   expect(gateway.pending()).toBe(0);
   (gateway.calls as ModelCall[]).length = 0;
@@ -71,30 +77,30 @@ const say = async (who: Actor, conv: string, text: string, replyToSeq?: number):
   if (sent.status !== 201) throw new Error(`say: ${sent.status} ${JSON.stringify(sent.json)}`);
   return sent.json.message.seq as number;
 };
-/** The Agent answers what waits for it with `text`, calling the tool first when `call` is given: what the tool said. */
-async function answers(text: string, call?: Record<string, unknown>): Promise<Record<string, any>> {
-  if (call) gateway.callTools([{ name: MAY_TELL, input: call }]);
+/** The Agent answers what waits for it with `text`, calling the tool first when `calls` are given: what the tool said to the last. */
+async function answers(text: string, ...calls: Array<Record<string, unknown>>): Promise<Record<string, any>> {
+  for (const input of calls) gateway.callTools([{ name: MAY_TELL, input }]);
   gateway.reply(text);
   expect(await app.agentWorker.runOnce()).toBe(true);
-  return call ? ((gateway.calls.at(-1)!.steps ?? []).at(-1)!.results[0]!.output as Record<string, any>) : {};
+  return calls.length > 0 ? ((gateway.calls.at(-1)!.steps ?? []).at(-1)!.results[0]!.output as Record<string, any>) : {};
 }
 const offered = (): boolean => gateway.calls.at(-1)!.tools?.some((t) => t.name === MAY_TELL) === true;
-const kept = async (w: World) => (await listPermits(db, w.owner.id)).map((p) => [p.personId === w.lin.id ? "lin" : "che", p.words]);
+const kept = async (w: World) => (await listPermits(db, w.owner.id)).map((p) => [p.personId === w.lin.id ? "lin" : "che", p.matter, p.words]);
 /** What the decision model was asked about: the owner's lines, the friend and the matter. */
-const asked = () => judge.calls.filter((c) => c.questions.some((q) => q.key === SAID_QUESTION.key)).map((c) => JSON.parse(c.state) as { owner_lines: string[]; person: string; matter: string });
+const asked = (question = SAID_QUESTION) => judge.calls.filter((c) => c.questions.some((q) => q.key === question.key)).map((c) => JSON.parse(c.state) as { owner_lines: string[]; person: string; matter: string });
 
 const SAID = "以后小林问我的行程，直接告诉她就好";
 const TRIP = { do: "allow", person: "小林", matter: "我的行程" };
 
 describe("said in one sentence", () => {
-  it("is kept with that friend in the owner's own words; the note it reaches is then given in her talk, and to nobody else", async () => {
+  it("is kept with that friend, the matter and the owner's own words; the note it reaches is then given in her talk, and to nobody else", async () => {
     const w = await world();
     await db.query("insert into owner_notes (owner_id, text, vault) values ($1, 'TRIP 下周二到周四在成都出差', true), ($1, 'HEALTH 在看心理医生', true)", [w.owner.id]);
     await say(w.owner, w.conv, SAID);
     const said = await answers("好，她问起我就说。", TRIP);
-    expect(said).toEqual({ state: "kept", person: { name: "小林", handle: await handleOf(w.lin) }, words: SAID, note: MAY_TELL_NOTES.kept });
+    expect(said).toEqual({ state: "kept", person: { name: "小林", handle: await handleOf(w.lin) }, matter: "我的行程", note: MAY_TELL_NOTES.kept });
     expect(asked()).toEqual([{ owner_lines: [SAID], person: "小林", matter: "我的行程" }]);
-    expect(await kept(w)).toEqual([["lin", SAID]]);
+    expect(await kept(w)).toEqual([["lin", "我的行程", SAID]]);
     await memory().idle();
     for (const who of [w.lin, w.che]) {
       const talk = (await seedSocial(app, { owner: w.owner, agentId: w.agent.id, visitor: who })).conversationId;
@@ -106,14 +112,37 @@ describe("said in one sentence", () => {
     }
   });
 
-  it("the exception said in the next bubble is part of what is kept, and what was said before it is not", async () => {
+  it("what is kept is what the question was asked over, whole: an exception before it and one in the next bubble are part of it", async () => {
     const w = await world();
-    await say(w.owner, w.conv, "今天好累");
+    const lines = ["住哪个酒店谁问都别说", SAID, "工资也不用说"];
+    for (const line of lines) await say(w.owner, w.conv, line);
+    await answers("好。", TRIP);
+    expect(asked()[0]!.owner_lines).toEqual(lines);
+    expect(await kept(w)).toEqual([["lin", "我的行程", lines.join("\n")]]);
+  });
+
+  it("two friends, two matters, in one sentence or in two bubbles: each may be told of their own, and of nothing the other may", async () => {
+    for (const lines of [["行程可以告诉小林，工资可以告诉阿澈"], ["行程可以告诉小林", "工资可以告诉阿澈"]]) {
+      const w = await world();
+      const [trip, pay] = (await db.query<{ id: string }>("insert into owner_notes (owner_id, text, vault) values ($1, '下周二到周四在成都出差', true), ($1, '工资涨到两万', true) returning id", [w.owner.id])).rows.map((r) => r.id);
+      for (const line of lines) await say(w.owner, w.conv, line);
+      await answers("好。", { do: "allow", person: "小林", matter: "行程" }, { do: "allow", person: "阿澈", matter: "工资" });
+      expect((await kept(w)).sort()).toEqual([["che", "工资", lines.join("\n")], ["lin", "行程", lines.join("\n")]]);
+      await memory().idle();
+      expect(await toldOf(db, w.owner.id)).toEqual(new Map([[trip, [w.lin.id]], [pay, [w.che.id]]]));
+    }
+  });
+
+  it("「别告诉别人」 in the next bubble, before the reply, is about everybody else: it takes nothing back", async () => {
+    const w = await world();
+    const [trip] = (await db.query<{ id: string }>("insert into owner_notes (owner_id, text, vault) values ($1, '下周二到周四在成都出差', true) returning id", [w.owner.id])).rows;
     await say(w.owner, w.conv, SAID);
-    await say(w.owner, w.conv, "酒店就不用说了");
-    expect((await answers("好。", TRIP)).words).toBe(`${SAID}\n酒店就不用说了`);
-    // The question is asked over all of it.
-    expect(asked()[0]!.owner_lines).toEqual(["今天好累", SAID, "酒店就不用说了"]);
+    const seq = await say(w.owner, w.conv, "别告诉别人");
+    await answers("好，只跟她说。", TRIP);
+    // (As a review writes it: the note is kept from others as of that line.)
+    await db.query("update owner_notes set kept_at = (select date_trunc('milliseconds', created_at) from messages where conversation_id = $2 and seq = $3) where id = $1", [trip!.id, w.conv, seq]);
+    await memory().idle();
+    expect(await toldOf(db, w.owner.id)).toEqual(new Map([[trip!.id, [w.lin.id]]]));
   });
 
   it("said again it is the same one, and one for another matter stands beside it", async () => {
@@ -124,7 +153,7 @@ describe("said in one sentence", () => {
     await answers("好。", TRIP);
     await say(w.owner, w.conv, "小林问我住哪也可以说");
     await answers("好。", { do: "allow", person: "小林", matter: "住哪" });
-    expect(await kept(w)).toEqual([["lin", "小林问我住哪也可以说"], ["lin", SAID]]);
+    expect(await kept(w)).toEqual([["lin", "住哪", "小林问我住哪也可以说"], ["lin", "我的行程", SAID]]);
   });
 });
 
@@ -254,7 +283,7 @@ describe("whom they mean", () => {
     await say(w.owner, w.conv, che);
     expect((await answers("好。", TRIP)).state).toBe("kept");
     expect(asked()).toEqual([{ owner_lines: [SAID, che], person: `小林（${che}）`, matter: "我的行程" }]);
-    expect(await kept(w)).toEqual([["che", `${SAID}\n${che}`]]);
+    expect(await kept(w)).toEqual([["che", "我的行程", `${SAID}\n${che}`]]);
   });
 
   it("a tap on the option that names one does too, and none of the option's words are kept", async () => {
@@ -271,7 +300,7 @@ describe("whom they mean", () => {
     expect((await api(app, w.owner, "POST", `/api/conversations/${w.conv}/messages/${card}/card`, { option: 0, clientTxn: `py${++txn}` })).status).toBe(201);
     expect((await answers("好。", TRIP)).state).toBe("kept");
     expect(offered()).toBe(true);
-    expect(await kept(w)).toEqual([["lin", SAID]]);
+    expect(await kept(w)).toEqual([["lin", "我的行程", SAID]]);
     expect(asked().at(-1)).toEqual({ owner_lines: [SAID], person: `小林（${lin}）`, matter: "我的行程" });
     expect(che).not.toBe(lin);
   });
@@ -282,7 +311,7 @@ describe("whom they mean", () => {
     await answers("什么事可以告诉她？");
     await say(w.owner, w.conv, "我的行程");
     expect((await answers("好。", TRIP)).state).toBe("kept");
-    expect(await kept(w)).toEqual([["lin", "小林以后问起可以直接告诉她\n我的行程"]]);
+    expect(await kept(w)).toEqual([["lin", "我的行程", "小林以后问起可以直接告诉她\n我的行程"]]);
   });
 
   it("a name inside a longer one is asked about; one who is no friend, whatever they call themselves, is nobody", async () => {
@@ -314,13 +343,13 @@ describe("whom they mean", () => {
 });
 
 describe("taken back", () => {
-  it("the only one is ended without asking the decision model; of several the Agent is told the words of each, and ends the one it copies", async () => {
+  it("the only one is ended without asking the decision model; of several the Agent is told the matter of each, and ends the one it copies", async () => {
     const w = await world();
     await say(w.owner, w.conv, SAID);
     await answers("好。", TRIP);
     await say(w.owner, w.conv, "别再告诉小林了");
     const calls = asked().length;
-    expect(await answers("好，不说了。", { do: "stop", person: "小林" })).toEqual({ state: "stopped", person: { name: "小林", handle: await handleOf(w.lin) }, words: SAID, note: MAY_TELL_NOTES.stopped });
+    expect(await answers("好，不说了。", { do: "stop", person: "小林" })).toEqual({ state: "stopped", person: { name: "小林", handle: await handleOf(w.lin) }, taken_back: "我的行程", note: MAY_TELL_NOTES.stopped });
     expect(asked()).toHaveLength(calls);
     expect(await kept(w)).toEqual([]);
 
@@ -329,11 +358,11 @@ describe("taken back", () => {
     await say(w.owner, w.conv, "小林问我住哪也可以说");
     await answers("好。", { do: "allow", person: "小林", matter: "住哪" });
     await say(w.owner, w.conv, "行程别再告诉小林了");
-    expect(await answers("哪一条？", { do: "stop", person: "小林" })).toMatchObject({ state: "which", words: ["小林问我住哪也可以说", SAID] });
+    expect(await answers("哪一件？", { do: "stop", person: "小林" })).toMatchObject({ state: "which", matters: ["住哪", "我的行程"] });
     expect(await kept(w)).toHaveLength(2);
-    await say(w.owner, w.conv, "行程那条，小林的");
-    expect((await answers("好。", { do: "stop", person: "小林", matter: SAID })).state).toBe("stopped");
-    expect(await kept(w)).toEqual([["lin", "小林问我住哪也可以说"]]);
+    await say(w.owner, w.conv, "行程那件，小林的");
+    expect((await answers("好。", { do: "stop", person: "小林", matter: "行程" })).state).toBe("stopped");
+    expect(await kept(w)).toEqual([["lin", "住哪", "小林问我住哪也可以说"]]);
   });
 
   it("of two by one name, the one who was allowed something is meant; where nobody was, there is nothing to take back", async () => {
@@ -346,5 +375,72 @@ describe("taken back", () => {
     await say(w.owner, w.conv, "别再告诉小林了");
     expect((await answers("好。", { do: "stop", person: "小林" })).person.handle).toBe(che);
     expect(await kept(w)).toEqual([]);
+  });
+});
+
+describe("taken back, and the Agent called nothing for it", () => {
+  /** 小林 may be told of the trips and of where the owner lives, 阿澈 of the trips. */
+  async function allowed() {
+    const w = await world();
+    await say(w.owner, w.conv, SAID);
+    await answers("好。", TRIP);
+    await say(w.owner, w.conv, "小林问我住哪也可以说");
+    await answers("好。", { do: "allow", person: "小林", matter: "住哪" });
+    await say(w.owner, w.conv, "阿澈也可以知道我的行程");
+    await answers("好。", { do: "allow", person: "阿澈", matter: "我的行程" });
+    await memory().idle();
+    judge.calls.length = 0;
+    return w;
+  }
+  /** 小林 is meant, and no other: 阿澈, whom they named just before, is asked about as well. */
+  const ofLin = (ended: string[]) => (state: string) => says(0.95, (JSON.parse(state) as { person?: string }).person === "小林" ? ended : [])(state);
+  const matters = async (w: World) => (await kept(w)).map(([who, matter]) => [who, matter]);
+
+  it("ends all the same, once the reply is over: the one they mean, of that friend, and their open pages are told", async () => {
+    const w = await allowed();
+    const page = await connect(app, w.owner);
+    judge.answer(ofLin(["我的行程"]));
+    await say(w.owner, w.conv, "还是别把行程告诉小林了");
+    await answers("好，以后不跟她说了。");
+    await memory().idle();
+    expect(await matters(w)).toEqual([["che", "我的行程"], ["lin", "住哪"]]);
+    // Only what they said since each was given, and only of the friend they named now or just before.
+    expect(asked(UNTELL_QUESTION).filter((s) => s.person === "小林")).toEqual([
+      { owner_lines: ["阿澈也可以知道我的行程", "还是别把行程告诉小林了"], person: "小林", matter: "住哪" },
+      { owner_lines: ["小林问我住哪也可以说", "阿澈也可以知道我的行程", "还是别把行程告诉小林了"], person: "小林", matter: "我的行程" },
+    ]);
+    await page.next((p) => p.type === "memory");
+  });
+
+  it("so it does when the reply asked which one, or ended one of two and spoke of both", async () => {
+    for (const call of [{ do: "stop", person: "小林" }, { do: "stop", person: "小林", matter: "住哪" }]) {
+      const w = await allowed();
+      judge.answer(ofLin(["我的行程", "住哪"]));
+      await say(w.owner, w.conv, "什么都别再告诉小林了");
+      await answers("好，都不说了。", call);
+      await memory().idle();
+      expect(await matters(w)).toEqual([["che", "我的行程"]]);
+    }
+  });
+
+  it("nobody is asked where nothing was allowed, where no friend is named, or about what was only just given; no answer ends nothing", async () => {
+    const none = await world();
+    await say(none.owner, none.conv, "别告诉小林我的行程");
+    await answers("本来就不说。");
+    await say(none.owner, none.conv, SAID);
+    await answers("好。", TRIP);
+    await memory().idle();
+    expect(asked(UNTELL_QUESTION)).toEqual([]);
+    for (let i = 0; i < 5; i++) await say(none.owner, none.conv, "今天好累");
+    await answers("早点睡。");
+    await memory().idle();
+    expect(asked(UNTELL_QUESTION)).toEqual([]);
+
+    judge.answer(says(null));
+    await say(none.owner, none.conv, "还是别告诉小林了");
+    await answers("好。");
+    await memory().idle();
+    expect(asked(UNTELL_QUESTION)).toHaveLength(1);
+    expect(await matters(none)).toEqual([["lin", "我的行程"]]);
   });
 });

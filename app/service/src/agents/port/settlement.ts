@@ -122,6 +122,8 @@ export const settlementMethods = {
     if (friend) this.deps.friends?.wake();
     if (!result) return;
     await this.afterRecorded(run, result, { leftOut, social: known !== undefined ? known.place === "social" : result.social === true });
+    // The owner named a friend: what they take back there ends, whether or not the reply called the tool for it.
+    if (result.reply !== null && known?.named) this.deps.memory?.friendNamed?.(run.ownerId, run.id);
     // Only this settlement's own commit, never a run we merely announced after somebody else ended it.
     // Settlement has released the Agent and conversation locks. Learning takes the provider lock on its own, and
     // must never turn a posted reply into a failure. Only a completed reply or the gateway's permanent refusal

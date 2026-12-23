@@ -41,13 +41,15 @@ function sourceLine(note, agentName) {
 }
 
 /**
- * A room as the service holds it (`GET`), read when the page opens and again after every write (`reload`, which keeps
- * what is shown meanwhile and says whether it got the room). `agentId` null is 关于我. `failure` is the sentence of the last
- * read that failed; `stale` says the last read failed (a page with a room shows `StaleLine`, one without shows `failure`).
+ * A room as the service holds it (`GET`), read when the page opens, again after every write (`reload`, which keeps
+ * what is shown meanwhile and says whether it got the room), and, for 关于我, when the service says that whom I let be told of
+ * something changed (`state.memoryNews`: which notes a permission reaches is decided a moment after the note is written).
+ * `agentId` null is 关于我. `failure` is the sentence of the last read that failed; `stale` says the last read failed (a page with a room shows `StaleLine`, one without shows `failure`).
  * `capLeft(n)` takes the room's remaining characters from a refusal ("room_full") at once.
  */
 export function useMemoryRoom(agentId = null) {
-  const { actions } = useStore();
+  const { actions, state } = useStore();
+  const news = agentId === null ? state.memoryNews : 0;
   const [room, setRoom] = useState(null);
   const [failure, setFailure] = useState("");
   const [stale, setStale] = useState(false);
@@ -74,7 +76,7 @@ export function useMemoryRoom(agentId = null) {
     return () => {
       alive.current = false;
     };
-  }, [reload]);
+  }, [reload, news]);
   return { room, failure, stale, reload, capLeft };
 }
 
@@ -275,7 +277,7 @@ function NoteRow({ agentId, agentName, note, told, left, memory, leaving }) {
   );
 }
 
-/** One thing I allowed a friend to be told, in the words I said it in; 删除 takes it back. */
+/** One thing I allowed a friend to be told, and under it the words I said it in; 删除 takes it back. */
 function PermitRow({ permit, memory, leaving }) {
   const { actions } = useStore();
   const { pending, error, write } = useNoteWrite(memory);
@@ -287,9 +289,10 @@ function PermitRow({ permit, memory, leaving }) {
   return (
     <li className="memory-row" data-memory-id={permit.id}>
       <div className="memory-body">
-        <p className="memory-text" id={textId}>{permit.words}</p>
+        <p className="memory-text" id={textId}>{calledOf(permit.person)}：{permit.matter}</p>
+        <p className="memory-said muted">你说的是：{permit.words}</p>
         <p className="memory-source muted">
-          {calledOf(permit.person)}（@{permit.person.handle}） · {formatAt(Date.parse(permit.createdAt), Date.now())}
+          @{permit.person.handle} · {formatAt(Date.parse(permit.createdAt), Date.now())}
         </p>
         {error && <p className="field-msg" role="alert">{error}</p>}
       </div>

@@ -45,6 +45,7 @@ import { runCatchUp } from "./memory/catchup.ts";
 import { runFlags } from "./memory/hearsay.ts";
 import { runReview } from "./memory/pipeline.ts";
 import { setModelEntryMax } from "./memory/clean.ts";
+import { runUntell } from "./agents/tell/untell.ts";
 import { runCover } from "./memory/coverage.ts";
 import { createReviewer, realTimer, type Reviewer, type SetTimer } from "./memory/reviewer.ts";
 import { createAgentPort, recoverRuns, startStaleRunSweep, sweepStaleRuns, type DbAgentPort } from "./agents/port-impl.ts";
@@ -1076,7 +1077,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
             closing: memoryClosing.signal,
             setTimer: memoryAsked.setTimer ?? realTimer,
             run: (job, ctx) => {
-              const pipeline = { db: deps.db, config, models: deps.models, judge: deps.judge, log: app.log, inFlight: memoryRuns, conversations: deps.conversations, now: memoryAsked.now ?? Date.now };
+              const pipeline = { db: deps.db, config, models: deps.models, judge: deps.judge, log: app.log, inFlight: memoryRuns, conversations: deps.conversations, pages: app.realtime, now: memoryAsked.now ?? Date.now };
               switch (job.kind) {
                 case "review":
                   return runReview(pipeline, job, ctx);
@@ -1090,6 +1091,8 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
                   return runDigestJob(pipeline, job, ctx);
                 case "cover":
                   return runCover(pipeline, job, ctx);
+                case "untell":
+                  return runUntell(pipeline, job, ctx);
                 default:
                   return runDreamJob(pipeline, job, ctx);
               }

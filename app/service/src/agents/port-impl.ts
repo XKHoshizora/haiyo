@@ -609,6 +609,7 @@ export class DbAgentPort implements AgentPort {
         const budget = Math.min(900, Math.floor(resolved.contextTokens / (12 * planned)));
         flagsOf().recent = await recentActivity(t, agent, owner.rows[0]!.recent!, config.errands.enabled, budget);
       }
+      if (owner.rows[0]!.named === true) flagsOf().named = true;
       const recent = activity ? flagsOf().recent ?? "" : "";
       const displayName = owner.rows[0]!.display_name;
       // What its Agent may be shown of its memory here (`notesFor`'s rules), read once with the rest, under the same locks.

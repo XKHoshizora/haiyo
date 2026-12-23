@@ -62,7 +62,7 @@ async function world() {
   const health = await note(HEALTH, true);
   await note(OPEN, false);
   const saidAt = (await db.query<{ at: Date }>("select clock_timestamp() as at")).rows[0]!.at;
-  await db.tx((x) => givePermit(x, owner.id, lin.id, "以后小林问我的行程，直接告诉她就好", saidAt));
+  await db.tx((x) => givePermit(x, owner.id, lin.id, { called: "小林", matter: "我的行程", words: "以后小林问我的行程，直接告诉她就好" }, saidAt));
   const permit = (await listPermits(db, owner.id))[0]!.id;
   await db.tx((x) => writeCoverage(x, owner.id, permit, [
     { noteId: trip.id, version: trip.version, covers: true },

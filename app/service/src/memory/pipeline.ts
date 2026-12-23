@@ -3,6 +3,7 @@ import { listenersFor } from "../agents/proactive/listeners.ts";
 import { liveAgent, lockAgent, type AgentRow } from "../agents/store.ts";
 import type { Config } from "../config.ts";
 import type { ConversationEvents } from "../conversations/events.ts";
+import type { Hub } from "../sync/hub.ts";
 import { lockConversationKeys } from "../conversations/store.ts";
 import { appendSystem } from "../conversations/system.ts";
 import { ownOrGroupPlaceSql } from "../social/memory-places.ts";
@@ -48,6 +49,8 @@ export interface PipelineDeps {
   /** The memory calls this process is working on, by run id (the stale-run sweep leaves them alone). */
   inFlight: Set<string>;
   conversations: Pick<ConversationEvents, "publish">;
+  /** An open memory page of the owner's is told to read again when a permission, or what it reaches, changed behind it (coverage.ts, agents/tell/untell.ts). */
+  pages?: Pick<Hub, "pushMemory">;
   now: () => number;
 }
 

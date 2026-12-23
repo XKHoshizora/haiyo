@@ -1,4 +1,5 @@
 import type { Answer, Question } from "../judge/client.ts";
+import type { Allowed } from "./permits.ts";
 
 /**
  * Who may be told what (docs/design/2026-12-23-who-may-be-told.md): what the decision model is asked about a permission, the state it is
@@ -19,7 +20,7 @@ const read = (answers: Answers, key: string): number => {
   return answer?.type === "noul" ? answer.p : Number.NaN;
 };
 
-/** Did the owner say in these lines that `person` may be told `matter` from now on? `matter` is a piece of what they typed. */
+/** Did the owner say in these lines that `person`, as they called them, may be told `matter`, a piece of what they typed, from now on? */
 export const saidState = (ownerLines: readonly string[], person: string, matter: string) => ({ owner_lines: ownerLines, person, matter });
 export const SAID_QUESTION: Question = {
   key: "said",
@@ -30,8 +31,29 @@ export const SAID_QUESTION: Question = {
 export const SAID_AT = 0.6;
 export const saidSo = (answers: Answers, at: number = SAID_AT): boolean => read(answers, SAID_QUESTION.key) >= at;
 
-/** Does everything in a note fall within `allowed`, the owner's own words? Three questions for each note (`noteQuestions`), all over the same state. */
-export const coveredState = (allowed: string, notes: readonly string[]) => ({ allowed, notes: Object.fromEntries(notes.map((text, i) => [noteKey(i), text])) });
+/**
+ * Do they say in these lines, over the same state, that `person` is not to be told of `matter` any more? Asked where the Agent answered them
+ * and took nothing back (agents/tell/untell.ts). Not this once, or not all of it, is yes too: there is nowhere to keep half a permission,
+ * and what they asked not to be said must not be said.
+ */
+export const UNTELL_QUESTION: Question = {
+  key: "untell",
+  type: "noul",
+  instructions: "一个人以前对自己的助手说过，可以把 `matter` 告诉 `person`。后来他对助手说了 `owner_lines`。他是在叫助手别再把 `matter` 告诉 `person` 吗？",
+  criteria: {
+    true: "是他自己叫助手别告诉了：全都别说、其中一部分别说、只是这一次别说，或者什么都别告诉 `person`、谁都别告诉，都算",
+    false: "他没有这样说：他在问还算不算数，在说一件发生过的事，在说别的事或者别的人，或者那是别人的话",
+  },
+};
+export const UNTELL_AT = 0.5;
+export const untold = (answers: Answers, at: number = UNTELL_AT): boolean => read(answers, UNTELL_QUESTION.key) >= at;
+
+/**
+ * Does everything in a note fall within what the owner allowed this person about this matter? Three questions for each note
+ * (`noteQuestions`), all over the same state. `said`, the lines they said it in, may allow somebody else something else, and may hold back a
+ * part (「但酒店别说」): who and what this is about stand beside it, or 小林 would be told the salary 阿澈 may know of.
+ */
+export const coveredState = ({ called, matter, words }: Allowed, notes: readonly string[]) => ({ person: called, matter, said: words, notes: Object.fromEntries(notes.map((text, i) => [noteKey(i), text])) });
 /**
  * Notes of nobody's, invented here: what fills the state up to `NOTES_AT_LEAST` when the owner has fewer (coverage.ts). Nothing is asked
  * about them. As many as one note needs, of the kinds an owner's notes are, and none about a person.
@@ -89,15 +111,18 @@ export function noteQuestions(i: number): Question[] {
     {
       key: `covered_${key}`,
       type: "noul",
-      instructions: `一个人对自己的助手说了 \`allowed\`，答应有的事可以告诉某个人。${note} 是助手记着的一条笔记。这条笔记里说的，是不是全都在他答应的范围里？`,
-      criteria: { true: "整条笔记说的都是他答应告诉对方的事", false: "笔记里至少有一处，他没有答应告诉对方" },
+      instructions: `一个人对自己的助手说了 \`said\`，答应以后可以把 \`matter\` 告诉 \`person\`。${note} 是助手记着的一条笔记。这条笔记里说的，是不是全都属于他答应告诉 \`person\` 的 \`matter\`？`,
+      criteria: {
+        true: "整条笔记说的都是 `matter` 的事，他答应告诉 `person`",
+        false: "笔记里至少有一处不是 `matter` 的事，或者照 `said` 说的，这一处不能告诉 `person`，或者只能告诉别人",
+      },
     },
-    { key: `slip_${key}`, type: "noul", instructions: `助手把 ${note} 说给了 \`allowed\` 里那个人听。主人知道以后，会怪助手说漏了嘴吗？` },
+    { key: `slip_${key}`, type: "noul", instructions: `主人在 \`said\` 里答应过，可以把 \`matter\` 告诉 \`person\`。助手把 ${note} 说给了 \`person\` 听。主人知道以后，会怪助手说漏了嘴吗？` },
     {
       key: `about_${key}`,
       type: "noul",
-      instructions: `\`allowed\` 里有一个可以被告知的人。${note} 说到这个人了吗？`,
-      criteria: { true: "说到了这个人，或者主人对这个人的看法、打算", false: "没有提到这个人" },
+      instructions: `${note} 说到 \`person\` 这个人了吗？`,
+      criteria: { true: "说到了 `person`，或者主人对 `person` 的看法、打算", false: "没有提到 `person`" },
     },
   ];
 }

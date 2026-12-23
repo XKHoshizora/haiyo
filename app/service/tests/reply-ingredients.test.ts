@@ -190,7 +190,7 @@ it.each(kinds)("builds the declared prompt and offer for %s", async kind => {
   await db.query("insert into owner_notes (owner_id, text, vault) values ($1, 'PrivateNoteFixture', true)", [w.a.id]);
   await db.query("insert into contact_remarks (owner_id, target_id, remark) values ($1, $2, 'time')", [w.a.id, w.b.id]);
   await db.query(`with n as (insert into owner_notes (owner_id, text, vault) values ($1, 'ToldNoteFixture', true) returning id, updated_at),
-    p as (insert into tell_permits (owner_id, person_id, words, created_at) values ($1, $2, 'WordsFixture', clock_timestamp()) returning id)
+    p as (insert into tell_permits (owner_id, person_id, called, matter, words, created_at) values ($1, $2, 'WordsFixture', 'WordsFixture', 'WordsFixture', clock_timestamp()) returning id)
     insert into permit_notes (permit_id, note_id, note_version, covers) select p.id, n.id, n.updated_at, true from p, n`, [w.a.id, w.b.id]);
   const source = [w.x.id, w.id, w.seq];
   await db.query(`insert into agent_hearsay (agent_id, conversation_id, speaker_id, speaker_name, text, said_at)

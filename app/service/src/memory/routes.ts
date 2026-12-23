@@ -77,7 +77,7 @@ const noteView = z.object({
 });
 const roomView = z.object({ notes: z.array(noteView), used: z.number(), limit: z.number(), maxNotes: z.number() });
 /** The owner's room says too whom they allowed to be told something (permits.ts), and on a note, who may be told that one (their ids). */
-const permitView = z.object({ id: z.string(), words: z.string(), person: z.object({ id: z.string(), displayName: z.string(), remark: z.string().optional(), handle: z.string() }), createdAt: z.string() });
+const permitView = z.object({ id: z.string(), matter: z.string(), words: z.string(), person: z.object({ id: z.string(), displayName: z.string(), remark: z.string().optional(), handle: z.string() }), createdAt: z.string() });
 const ownerRoomView = roomView.extend({ notes: z.array(noteView.extend({ toldTo: z.array(z.string()).optional() })), permits: z.array(permitView).optional() });
 const hearsayView = z.object({
   id: z.string(),
@@ -168,7 +168,7 @@ export function registerMemoryRoutes(app: FastifyInstance, { readLimit }: { read
       ...room,
       notes: room.notes.map((n) => (told.has(n.id) ? { ...n, toldTo: told.get(n.id)! } : n)),
       // (One whose friendship ended between the two reads is not there any more.)
-      permits: permits.flatMap((p) => (people.has(p.personId) ? [{ id: p.id, words: p.words, person: people.get(p.personId)!, createdAt: p.createdAt.toISOString() }] : [])),
+      permits: permits.flatMap((p) => (people.has(p.personId) ? [{ id: p.id, matter: p.matter, words: p.words, person: people.get(p.personId)!, createdAt: p.createdAt.toISOString() }] : [])),
     };
   }
 

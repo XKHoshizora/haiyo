@@ -1196,8 +1196,8 @@ that write left it, and says so only while the two are the same, so any write th
 before this one, which knows nothing of the column and may run beside it: it needs no stop. No note from before it has the mark: those stay
 where they are.
 
-**Migration 174 (`174_tell_permits.sql`).** It adds `tell_permits` (what the owner allowed one friend to be told, in their own words),
-`permit_notes` (which of the owner's notes fall within those words, by the version judged) and `owner_notes.kept_at` (when the owner last
+**Migration 174 (`174_tell_permits.sql`).** It adds `tell_permits` (what the owner allowed one friend to be told: the matter, and their own words),
+`permit_notes` (which of the owner's notes fall within one of them, by the version judged) and `owner_notes.kept_at` (when the owner last
 said that a note is not for others; An Agent's memory, *Who may be told what*). New tables and a nullable column that the code before it
 never reads: it needs no stop; a note that code writes gets a new `updated_at`, so no older judgement counts for it. Its Down drops them:
 every permission is lost, no note is: `node dist/cli.js migrate:down --name 174_tell_permits --i-understand-this-deletes-data --in-production`.
@@ -3206,8 +3206,8 @@ the owner chose for. A text edit that changes nothing (the same text, no `vault`
 
 → 200 `{"notes": [Note], "used": n, "limit": n, "maxNotes": n}` (`maxNotes`: how many notes the room holds at most, `MEMORY.roomNotes`; the web refuses an add at it): the notes about you that all your Agents share (those with `sharedNotes`),
 oldest first; `used` and `limit` in weight. While you have allowed a friend to be told something (An Agent's memory, *Who may be told
-what*) there are two more: `"permits": [{"id", "words", "person": {"id", "displayName", "remark"?, "handle"}, "createdAt"}]`, the newest
-first — `words` what you typed, `createdAt` when — and on each note in the vault that may be told to somebody, `"toldTo": [the ids of those
+what*) there are two more: `"permits": [{"id", "matter", "words", "person": {"id", "displayName", "remark"?, "handle"}, "createdAt"}]`, the newest
+first — `matter` what they may be told of, a piece of `words`, what you typed; `createdAt` when — and on each note in the vault that may be told to somebody, `"toldTo": [the ids of those
 people]`. Without any permission neither key is there.
 
 #### `DELETE /api/memory/permits/:id`
@@ -3460,20 +3460,30 @@ friend's Agent, and nowhere else: not to another person, not in a group with tha
   one of the owner's friends is named, by name, 备注名 or handle, in the last five lines the owner wrote there (a column of a statement that
   is made anyway, no request). It acts on what the owner typed since the Agent's last reply (`src/agents/exchange.ts`, as `timer`), never on
   a quote, a file, an option's words or the Agent's own; one question, `said`, is asked of the decision model (yes from 0.6). The person is
-  one of the owner's current friends (`errands/resolve.ts`); two who go by the name are asked about, never chosen between. What is kept is a
-  piece of the owner's words, exactly, at most 400 characters, and the friend's id: who takes the name later has nothing. The tool answers
-  `kept`, `ambiguous`, `not_named`, `unsure`, `unchecked`, `stopped`, `which` or `none`. `stop` asks nobody.
+  one of the owner's current friends (`errands/resolve.ts`); two who go by the name are asked about, never chosen between. A permission is
+  that friend (their id: who takes the name later has nothing), the matter, a piece of what the owner typed, and the lines the question was
+  asked about, whole, at most 400 characters; it dates from the last of them. 「行程可以告诉小林，工资可以告诉阿澈」 is two, and each ends alone;
+  the same matter said again in other words takes the earlier one's place. The tool answers `kept`, `ambiguous`, `not_named`, `unsure`,
+  `unchecked`, `stopped`, `which` or `none`. `stop` asks nobody.
+- *Taking it back without the tool* (`src/agents/tell/untell.ts`): an Agent may answer 「好，不说了」 and call nothing. So after a reply in
+  the owner's own chat where their latest lines name a friend, the decision model is asked, for each permission that friend has and over
+  what the owner typed since they gave it, whether they say there that it holds no longer (`untell`, yes from 0.5: part of it, or not this
+  once, is yes too); those it says yes to end. No permission, no question; no answer, nothing ends and it is not asked again.
 - *Which notes*: when a permission is made, and when a note of an owner who has one is new or changed, the decision model is asked three
-  things of each note in the vault, twenty notes a request: is it covered by the words, does it hold anything beyond them, is it about
-  somebody else (`mayBeTold`). The answer counts for that version of the note alone. A note it gave no answer about is not told, and is asked
+  things of each note in the vault, twenty notes a request, with the person, the matter and the owner's words beside them: does everything in
+  it fall within what the owner allowed this person about this matter (`covered`), would the owner say that it had slipped out (`slip`), does
+  it speak of the very person who may be told (`about`). The rule over the three is `mayBeTold`. The answer counts for that version of the note alone. A note it gave no answer about is not told, and is asked
   about again by the pass that judges waiting notes. A message, a visitor or an errand asks nothing.
 - *The later word counts*: 以后别说, a lock or 「这条别跟别人说」 sets the note's `kept_at`, and a permission from before it does not reach the
-  note; a merge and a split carry the latest one of their sources, and an undo puts it back. The end of a friendship ends its permissions,
+  note; a merge and a split carry the latest one of their sources, so does what is written while the same review removes such a note, and an undo
+  puts it back. The end of a friendship ends its permissions,
   also when the two become friends again.
 - *Where it takes effect*: `coveredSql` is the one expression that says whether a note may be told to a person. The passage of a social
   reply (its key `may_tell`, with a line on how to use it), the check that what a reply was shown is still so when it is posted, and what the
   guards of an errand's answer hold back read it. A permission taken back while an answer is being written ends that answer.
-- *Who reads the words*: the owner's own chat, by the tool, and the memory page. They are in no notice, no log and no other person's
+- *No note says it*: a note of who may be told something, or may not (「主人允许把行程告诉小林」), goes into the vault whatever its owner's
+  setting (`sort.ts` `WHO_MAY_KNOW`).
+- *Who reads the words*: the owner's own chat, by the tool and by the look after the reply, and the memory page. They are in no notice, no log and no other person's
   prompt. They are deleted with the owner's account, and with the friend's.
 
 **One language** (`src/memory/language.ts`; `tests/memory-language.test.ts`). The notes read like one person's notebook: written in
@@ -7189,6 +7199,9 @@ Clients must ignore fields and events they do not know: later batches add more.
                                         // bubble; the posted `message` replaces the bubble
 { "type": "read", "conversationId": "…", "principalId": "…", "seq": 41 }   // direct chats (either side); in your
                                         // Agent's conversation, the Agent's marker
+{ "type": "memory" }                    // whom your Agents may tell what changed without a write of yours on the memory page (a
+                                        // note was found to fall within a permission, or one you took back in a chat ended):
+                                        // GET /api/memory/notes, where it is shown. To your sockets alone.
 { "type": "whisper", "whisper": WireWhisper }   // a whisper of yours was made, answered or expired (Whispers): to you
                                         // only, in order with that conversation's messages; replace the copy you hold
 { "type": "pong" }                      // answer to your { "type": "ping" }
@@ -10092,6 +10105,8 @@ container `node dist/cli.js memory:stats --days 7` (`npm run memory:stats`, `mem
 | `manner_yes`, `manner_no`, `manner_undone` | the owner's 对，就这样, 不是 and 撤销 |
 | `judge_memory_call_told` | one request whether the owner said that a friend may be told something (charged to the owner and the site) |
 | `judge_memory_call_covers` | one request about up to twenty notes under one permission (charged to the owner and the site) |
+| `judge_memory_call_untell` | one request whether the owner took one permission back (charged to the owner and the site) |
+| `permit_untold` | a permission ended because the owner took it back in words, and the reply had not ended it |
 | `cover_yes`, `cover_no` | a note was judged to fall within a permission, or not to (an answer that came too late to be written is counted too) |
 | `judge_memory_call_manner` | one request about a complaint, its wording or the persona (charged to the owner and the site) |
 | `digest_said`, `digest_not_now`, `digest_dropped` | an Agent's mention of what it learned (越用越懂你 T0.4, `MEMORY.learn.digest`), one memory call at most each: its words were said; it answered that now is not the moment; nothing was said for another reason — no usable answer (the call could not start or failed, included), or by then a note had changed or the owner had gone on |

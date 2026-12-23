@@ -8,7 +8,7 @@ import { listRoomExact } from "./write.ts";
 
 /**
  * Which notes a permission reaches (docs/design/2026-12-23-who-may-be-told.md; permits.ts): the judgement model is asked, once for each
- * note in the vault as it is written, whether everything in it falls within what the owner said. It is asked when a permission is given
+ * note in the vault as it is written, whether everything in it falls within what the owner allowed this person about this matter. It is asked when a permission is given
  * (about every note there) and when a note is written while one stands (about that note); never by a message, a visitor or an errand.
  *
  * Until it has answered, the note is not told: no answer is no. What stays unasked (the model is away, the owner's or the site's day is
@@ -24,7 +24,7 @@ export interface CoverJob {
 }
 export const coverJob = (ownerId: string): CoverJob => ({ kind: "cover", agentId: `cover:${ownerId}`, conversationId: "cover", ownerId });
 
-type CoverDeps = Pick<PipelineDeps, "db" | "judge" | "config" | "log" | "now">;
+type CoverDeps = Pick<PipelineDeps, "db" | "judge" | "config" | "log" | "now" | "pages">;
 
 /**
  * The owners (all, or just `only`) with something to ask about and an Agent that could tell it: one that remembers and reads the notes
@@ -72,7 +72,7 @@ async function cover(deps: CoverDeps, ownerId: string, closing: AbortSignal, cei
         const asked = vault.filter((e) => batch.some((u) => u.noteId === e.note.id && u.version === e.updatedAt));
         if (asked.length === 0) continue;
         const others = vault.filter((e) => !asked.includes(e));
-        const state = coveredState(batch[0]!.words, filled(asked.map((e) => e.note.text), others.map((e) => e.note.text)));
+        const state = coveredState(batch[0]!, filled(asked.map((e) => e.note.text), others.map((e) => e.note.text)));
         const questions = asked.flatMap((_, i) => noteQuestions(i));
         const got = await askAllOutcome({ db, judge, config, log, ownerId }, JSON.stringify(state), questions, "covers", { closing, ceiling, json: true });
         if (got.answers === null) return { why: got.why, asked: got.started };
@@ -87,6 +87,8 @@ async function cover(deps: CoverDeps, ownerId: string, closing: AbortSignal, cei
   } finally {
     count(db, "cover_yes", covered);
     count(db, "cover_no", not);
+    // (A note just written has no 「可以告诉」 on the page until this.)
+    if (covered > 0) deps.pages?.pushMemory(ownerId);
   }
 }
 

@@ -59,7 +59,7 @@ export interface AgentPortDeps {
    * it is quiet, and — when the reply's context left out anything — asked for the pair's rolling summary to take it in
    * (`summarise`; the job weighs what waits before it makes a call).
    */
-  memory?: (Pick<Reviewer, "noted" | "summarise"> & Partial<Pick<Reviewer, "tidy" | "wrote">>) | null;
+  memory?: (Pick<Reviewer, "noted" | "summarise"> & Partial<Pick<Reviewer, "tidy" | "wrote" | "friendNamed">>) | null;
   /** The tools a reply may be offered and how they run; none (the default): no reply is offered any. */
   toolbox?: Toolbox | null;
   /** Errands (app `Deps.errands`, src/errands/seams.ts): unread in Step 0; lane B's from then on. */
@@ -326,6 +326,8 @@ export interface RunFlags {
   consulted?: true;
   /** B's instruction is private until Y writes its answer through the outward guard. Never keep its text here. */
   answerMarks?: string[];
+  /** The owner's latest lines name one of their friends: after the reply, what they take back there is looked at (agents/tell/untell.ts). */
+  named?: true;
   /** The person a social reply is for, read from the rows as it began (`NotesPlace` `to`): the outward guard of an errand's answer leaves out what its owner allowed them to be told. */
   hears?: string | null;
   /** A delivered report in the system text is material on the plain call too, even if the tool replay was lowered. */
