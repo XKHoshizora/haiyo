@@ -71,7 +71,6 @@ export const toolsMethods = {
     const flags = this.flags.get(run.id);
     // (Nor does a run that serves an errand: an opening is never streamed to its owner, B4a.)
     if (!flags || flags.silenced || flags.place !== "own" || flags.errand !== null) return;
-    if (delta.text || delta.reasoning) flags.streamed = true;
     this.deps.realtime.pushDelta(run.ownerId, run.conversationId, run.id, delta, () => !flags.silenced);
   },
 
@@ -139,7 +138,6 @@ export const toolsMethods = {
         },
       };
       const scope: RunScope = { ...run, place: flags.place, refs: flags.tools.refs, heardTo: flags.tools.heardTo, timeZone: flags.tools.timeZone, mark: flags.mark, send };
-      flags.sendingFile = true;
       return box.run(scope, call, signal).then((out) => (flags.picture !== undefined ? { ...out, carries: true as const } : (flags.files?.length ?? 0) > 0 ? { ...out, carries: "note" as const } : out));
     }
     if (call.name === GENERATE_IMAGE) {

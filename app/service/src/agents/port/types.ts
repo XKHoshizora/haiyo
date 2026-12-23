@@ -349,10 +349,6 @@ export interface RunFlags {
    * the run ends (`retireFiles`). Absent: it wrote none. Only the files' wire fields: never a character of their content.
    */
   files?: AttachmentRef[];
-  /** It called `send_file`: a file was being written for it. Ending with nothing of it reaching its owner, it charges nothing (`end`). */
-  sendingFile?: true;
-  /** Something of it — text, thinking — was streamed to its owner live (`emit`). */
-  streamed?: true;
   spareFiles?: AttachmentRef[];
   /**
    * Agent friends (step A §3.1): the run is a turn of a friend chat — the friendship and the revision it was made for (its row's, read

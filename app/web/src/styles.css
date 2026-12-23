@@ -532,6 +532,8 @@ button.tag { font-family: inherit; line-height: inherit; cursor: pointer; }
   /* (A box with its words; not the terms' at registration: the links in them would lie under the reach.) */
   :not(.check-field) > .check { position: relative; }
   :not(.check-field) > .check::after { content: ""; position: absolute; inset: min(0px, calc(50% - 22px)) 0; }
+  /* (The box itself is pressed as itself, not through the reach laid over the line.) */
+  :not(.check-field) > .check > input { position: relative; z-index: 1; }
 }
 .btn-primary { background: var(--purple); border-color: var(--purple); color: var(--on-accent); }
 @media (hover: hover) { .btn-primary:hover:not(:disabled) { background: var(--accent-hover); } }

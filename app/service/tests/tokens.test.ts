@@ -420,6 +420,13 @@ describe("replies learn their model's ratio; what they are held at does not depe
     expect(second.input_estimate).toBeGreaterThanOrEqual(200);
     await expectRatio("site:fast", 0.9 + 0.1 * ((2 * estimate) / second.input_estimate!), 1);
 
+    // A call with a part nobody pays for — it broke before it wrote anything — is no measure of the text: nothing learned.
+    await say(owner, conv, text);
+    gateway.fail("provider_unavailable", { usage: { inputTokens: 4 * estimate, outputTokens: 0 } });
+    await app.agentWorker.runOnce();
+    expect(await recordOf((await runOf(conv)).id)).toEqual({ input: 4 * estimate, estimated: false });
+    expect((await ratioRow("site:fast"))!.samples).toBe(1);
+
     const quiet = await owned("quiet");
     await say(quiet.owner, quiet.conv, text);
     gateway.reply("好的。");

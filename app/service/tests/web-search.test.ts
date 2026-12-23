@@ -47,6 +47,8 @@ const PAID = { source: "site", id: "meter_paid" } as const;
 const FREE = { source: "site", id: "meter_free" } as const;
 const POINT = 1_000_000n;
 const PRICE = 770_350n;
+/** What a call that broke before anything had come reported: nobody pays for it (`Usage.forgiven`). */
+const BROKE = { inputTokens: 500, outputTokens: 0, forgiven: { inputTokens: 500, outputTokens: 0 } };
 /** The site's estimate of one search in this file, in micro-USD: the fuse's 12 searches are $0.024. */
 const COST = 2000;
 const TWELVE = { siteUsdPerDay: 0.024 };
@@ -598,11 +600,12 @@ describe("the pre-hold's money (the pool: the price, or the last of what is left
 
   it("a reply with a search held for less than its price that fails, or is forgiven whole: settles without error — the search charged what was held, or nothing", async () => {
     const config = webConfig();
-    // Failed with no output: the model costs nothing; the search stands, at what was held (the rest of its price is not recorded).
+    // Failed with nothing written: nobody pays for the call, 500 × 100 = 50 000 of the site's; the search stands, at what was held (the
+    // rest of its price is not recorded).
     const f = await admitted("monh_failed", PAID, 2_500_000n, 3n * POINT);
     await preHold(f, config);
-    await db.tx((t) => settle(t, config, f.runId, { inputTokens: 500, outputTokens: 0 }, { inputChars: 0, outputChars: 0 }, "failed", new Date(), { log: app.log }));
-    expect(await recordOf(f.runId)).toMatchObject({ cost: "500000", balance: "500000", free: "0", forgiven: "0", web_searches: 1, web_micro: "500000" });
+    await db.tx((t) => settle(t, config, f.runId, BROKE, { inputChars: 0, outputChars: 0 }, "failed", new Date(), { log: app.log }));
+    expect(await recordOf(f.runId)).toMatchObject({ cost: "550000", balance: "500000", free: "0", forgiven: "50000", web_searches: 1, web_micro: "500000" });
     // Our own failure (`busy`): all of it forgiven, the search's 0.5 too; the count stands.
     const b = await admitted("monh_busy", PAID, 2_500_000n, 3n * POINT);
     await preHold(b, config);
@@ -634,11 +637,11 @@ describe("the pre-hold's money (the pool: the price, or the last of what is left
       web_searches: 1,
       web_micro: PRICE.toString(),
     });
-    // A failed call that produced no output costs nothing of the model; the search stands.
+    // A failed call of which nothing had come costs its owner nothing of the model; the search stands.
     const f = await admitted("monf");
     await preHold(f, config);
-    await db.tx((t) => settle(t, config, f.runId, { inputTokens: 500, outputTokens: 0 }, { inputChars: 0, outputChars: 0 }, "failed", new Date(), { log: app.log }));
-    expect(await recordOf(f.runId)).toMatchObject({ cost: PRICE.toString(), balance: "0", free: PRICE.toString(), forgiven: "0" });
+    await db.tx((t) => settle(t, config, f.runId, BROKE, { inputChars: 0, outputChars: 0 }, "failed", new Date(), { log: app.log }));
+    expect(await recordOf(f.runId)).toMatchObject({ cost: (PRICE + 50_000n).toString(), balance: "0", free: PRICE.toString(), forgiven: "50000" });
     // Our own failure (`busy`) forgives all of it, the search too; the count stands.
     const b = await admitted("mong");
     await preHold(b, config);

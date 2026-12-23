@@ -372,10 +372,10 @@ describe("the picture transaction decides what the reply carries", () => {
 });
 
 describe("a picture call the reply leaves after the grace", () => {
-  it.each(["the first draft", "a correction after a discarded picture label"])("a stop before storage on %s posts and charges nothing even if the call ignores its abort", async (draft) => {
+  it.each(["the first draft", "a correction after a discarded picture label"])("a stop before storage on %s posts nothing and charges neither the picture nor the round that asked for it, even if the call ignores its abort", async (draft) => {
     const { owner, agentId, conv } = await asked("ib_left");
     const corrected = draft !== "the first draft";
-    if (corrected) gateway.reply("[图片：按主人的话「画一只猫」画的]");
+    if (corrected) gateway.reply("[图片：按主人的话「画一只猫」画的]", { usage: { inputTokens: 1000, outputTokens: 100 } });
     draw("");
     const emitted = vi.spyOn(app.agentPort, "emit");
     const pictures = app.deps.pictures!;
@@ -399,7 +399,8 @@ describe("a picture call the reply leaves after the grace", () => {
     }
     expect(await runOf(conv)).toEqual({ status: "stopped", error: null });
     expect((await fromAgent(owner, conv, agentId)).length).toBe(0);
-    expect(await freeUsed(owner.id)).toBe("0");
+    // The draft before the correction had finished: 1 000 × 1 + 100 × 2.
+    expect(await freeUsed(owner.id)).toBe(corrected ? "1200" : "0");
     expect(await records(conv)).toEqual([{ n: 1, state: "unknown", charged: "0" }]);
     expect(await pictureCharges(owner.id)).toBe("0");
   });

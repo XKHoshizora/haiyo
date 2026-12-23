@@ -201,7 +201,7 @@ export async function ownerCall(deps: OwnerCallDeps, spec: OwnerCallSpec, closin
       if (!closing.aborted && !deadline.aborted && !spec.stop?.aborted) {
         failure = err instanceof ModelError ? err.code : "provider_unavailable";
         if (err instanceof ModelError) upstreamStatus = err.upstreamStatus;
-        // A failure the upstream reported usage for (`thinking_exhausted`) is charged that usage.
+        // What the upstream reported with the failure (`thinking_exhausted`, or a stream that broke off): who pays is decided below.
         if (err instanceof ModelError && err.usage) finished = { usage: err.usage, truncated: false };
         if (!(err instanceof ModelError)) log.error({ err, runId: started.runId }, `${label}: the model call failed unexpectedly`);
       }
@@ -230,7 +230,12 @@ export async function ownerCall(deps: OwnerCallDeps, spec: OwnerCallSpec, closin
           return;
         }
         const settledAt = new Date();
-        const settled = await settle(t, config, started.runId, finished?.usage ?? null, { inputChars: started.input, outputChars }, end.status, settledAt, { forgiveAll: abandoned, log });
+        // The one decision on who pays for this call, by the rule of a reply's round (runtime/worker.ts `call`): its owner, for one that
+        // finished or had begun to answer, at what its vendor reported. Nobody, for one that broke off or was cut before any text or
+        // thinking had come, nor for a failed one its vendor reported no output of. What it read is then the site's cost.
+        const silent = text === "" && reasoning === "" && failure !== "thinking_exhausted" && failure !== null;
+        const free = abandoned || (end.status === "failed" && (silent || !finished?.usage?.outputTokens));
+        const settled = await settle(t, config, started.runId, finished?.usage ?? null, { inputChars: started.input, outputChars }, end.status, settledAt, { forgiveAll: free, log });
         // A draft's spending may call for a reminder about money, in the same transaction (a memory call's never does:
         // it is the site's own allowance).
         if (spec.purpose === "draft") reminder = await remindInSettlement(t, config, ownerId, settled, settledAt, null);

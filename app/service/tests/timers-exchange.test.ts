@@ -92,6 +92,14 @@ const joins = async (g: Where, name: string): Promise<Actor> => {
   expect((await api(app, g.owner, "POST", `/api/conversations/${g.conv}/members`, { principalId: late.id })).status).toBe(201);
   return late;
 };
+/**
+ * The first line before the owner's is no part of what they asked for. Only the timer's own request is answered: a yes to the check of what a
+ * reply promised (agents/promise.ts) would make a reply of its own, which the next `runOnce` takes in place of the one awaited.
+ */
+const firstStoodBy = () =>
+  judge.answer((_state, questions) =>
+    questions.some((q) => q.key === TIMER_QUESTION.key) ? Object.fromEntries(questions.map((q) => [q.key, q.instructions.includes("`before[0].owner`") ? 0.1 : 0.95])) : {},
+  );
 const states = () => judge.calls.filter((c) => c.questions.some((q) => q.key === TIMER_QUESTION.key)).map((c) => JSON.parse(c.state) as Record<string, any>);
 const timersOf = async (agentId: string) =>
   (await db.query<{ what: string; said: string; said_seqs: number[]; state: string }>("select what, said, said_seqs::int[] as said_seqs, state from agent_timers where agent_id = $1 order by n", [agentId])).rows;
@@ -340,7 +348,7 @@ describe("every line it was made from", () => {
     const w = await owned("te_lines");
     await say(w.owner, w.conv, "今天好累");
     await answers("辛苦啦。");
-    judge.answer((_state, questions) => Object.fromEntries(questions.map((q) => [q.key, q.instructions.includes("`before[0].owner`") ? 0.1 : 0.95])));
+    firstStoodBy();
     const first = await agreed(w);
     const asking = judge.calls.at(-1)!;
     expect(asking.questions).toHaveLength(3);
@@ -369,7 +377,7 @@ describe("every line it was made from", () => {
     const g = await grouped("te_backg", "tebackg");
     await say(g.owner, g.conv, "@tebackg 早");
     await answers("早呀。");
-    judge.answer((_state, questions) => Object.fromEntries(questions.map((q) => [q.key, q.instructions.includes("`before[0].owner`") ? 0.1 : 0.95])));
+    firstStoodBy();
     const first = await agreed(g, "@tebackg ");
     await recall(g.owner, g.conv, first - 2);
     expect((await timersOf(g.agent.id))[0]).toMatchObject({ state: "on", said_seqs: [first, first + 2] });
