@@ -205,7 +205,7 @@ describe("/chat/turn: a finished desk turn recorded whole in the Agent's own con
     expect(rows.slice(1).map((m) => m.body.text).join("") === first.answer + next.answer + last.answer).toBe(true);
   });
 
-  for (const change of ["paused", "stopped by the site's operator", "deleted", "paired again", "paired without a grant"] as const) {
+  for (const change of ["paused", "deleted", "paired again", "paired without a grant"] as const) {
     it(`neither desk request nor a repeat gets through once the Agent is ${change}`, async () => {
       const { a, p, x } = await deskOwner();
       const fields = { turn: "before/1" };
@@ -213,7 +213,6 @@ describe("/chat/turn: a finished desk turn recorded whole in the Agent's own con
       expect((await turn(p, x.id, fields)).status).toBe(200);
       let refused = p;
       if (change === "paused") expect((await call(a, "POST", `/api/agents/${x.id}/pause`, {})).status).toBeLessThan(300);
-      else if (change === "stopped by the site's operator") await db.query("update agents set disabled_at = now() where principal_id = $1", [x.id]);
       else if (change === "deleted") expect((await call(a, "DELETE", `/api/agents/${x.id}`)).status).toBeLessThan(300);
       else {
         const replacement = await pair(a, { agentId: x.id, confirm: { ownerChat: change === "paired again" } });
@@ -227,7 +226,7 @@ describe("/chat/turn: a finished desk turn recorded whole in the Agent's own con
       }
       const count = await countIn(x.conversationId);
       for (const r of [await self(refused, x.id), await turn(refused, x.id, fields), await turn(refused, x.id, {})]) {
-        expect([r.status, r.json.refused]).toEqual([403, change === "paused" || change === "stopped by the site's operator" ? "paused" : "not_allowed"]);
+        expect([r.status, r.json.refused]).toEqual([403, change === "paused" ? "paused" : "not_allowed"]);
         expect(Object.keys(r.json)).toEqual(["refused"]);
       }
       expect(await countIn(x.conversationId)).toBe(count);

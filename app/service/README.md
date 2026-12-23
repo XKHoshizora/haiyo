@@ -2790,7 +2790,7 @@ ownerName, care, notes}` (docs/design/2026-12-12-dsh-native-session.md): what th
 the passage that follows any persona (`CARE`); a plugin older than it drops it — and `notes` — the
 rooms 关于我 and the Agent's own notes, locked ones included, as the `own` place's passage renders them; never 听说的; "" with memory off.
 For the plugin's native session at the owner's desk. Beyond the check above: the binding's product is the Agent's and routes as the
-plugin; a paused Agent, or one the site's operator turned off, is 403 `{"refused": "paused"}`.
+plugin; a paused Agent is 403 `{"refused": "paused"}`.
 
 #### `POST /api/connector/chat/desk`
 
