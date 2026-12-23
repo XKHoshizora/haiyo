@@ -692,6 +692,28 @@ describe("composer", () => {
     expect(item().querySelector(".receipt").textContent.trim()).toBe("已发送");
   });
 
+  it.each([
+    ["too many at once", apiError(429, "rate_limited"), "发得太快了，过一会儿再试", "重试"],
+    ["the site in trouble", apiError(500, "internal"), "暂时发不出去，请稍后重试", "重试"],
+    ["no network", apiError(0, "network_error"), "网络连接失败，请检查网络后重试", "重试"],
+    ["refused as it is", apiError(400, "invalid_request"), "这条消息发不出去，改一下再发", "改一下"],
+  ])("a failed text says why — %s — and offers what can be done, 删除 among it", async (_what, error, why, first) => {
+    const { layer } = await openApp({ api: { sendMessage: vi.fn(async () => Promise.reject(error)) } });
+    await openChat("小安");
+    type("在吗");
+    press("Enter");
+    await flush();
+    const item = () => screen.queryByText("在吗", { selector: ".bubble" })?.closest("li") ?? null;
+    expect(within(item()).getByText("发送失败，未发布")).toBeTruthy();
+    expect(within(item()).getByText(why)).toBeTruthy();
+    expect(item().textContent).not.toContain("文件");
+    expect(within(item()).getAllByRole("button").map((b) => b.textContent.trim())).toEqual([first, "删除"]);
+    fireEvent.click(within(item()).getByRole("button", { name: "删除" }));
+    await flush();
+    expect(item()).toBeNull();
+    expect(layer.getSnapshot().model.pending).toEqual({});
+  });
+
   it("cannot_send shows the hold notice with the real reason and disables the composer", async () => {
     const { api, transport } = await openApp({ api: { sendMessage: vi.fn(async () => Promise.reject(apiError(403, "cannot_send", "blocked"))) } });
     transport.handlers.conversation = () => direct(D1, ANN, { lastSeq: 3, readSeq: 3, canSend: { ok: false, reason: "blocked" } });

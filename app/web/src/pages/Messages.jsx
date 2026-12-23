@@ -398,8 +398,6 @@ function Body({ msg, conv, agent, onJump, arrives = null, redrawing = false }) {
   );
 }
 
-/** A text the service refused because one of its picked mentions is no longer here (`bad_mentions`): 改一下 puts it back. */
-export const STALE_MENTION_TEXT = "有一个 @ 的对象已经不在这里了，改一下再发。";
 /** A send whose answer was lost while nobody could say whether it is stored: never called unsent (it may be there for everyone else). */
 export const UNSURE_TEXT = "还不确定有没有发出";
 export const UNSURE_NOTE = "恢复连接后会自动确认";
@@ -621,7 +619,6 @@ export function MessageItem({ msg, fresh = false, conv, onReply, onJump, remote 
       dispatch({ type: "toast", text: res.error?.code === "composer_busy" ? REVISE_WAITS_TEXT : failureText(res.error) });
     }
   };
-  const failedLabel = msg.unsure ? UNSURE_TEXT : "发送失败，未发布";
   // Version B (the owner's choice, 2026-12-16): over a message, only what tells something there — in a group the speaker (never me) and
   // their marks; anywhere a desk mark or a thread's tag. No time: the conversation's time lines (ChatView) and, in full, a hover's title,
   // the message's menu and, for a screen reader, the line that says who and when.
@@ -695,15 +692,15 @@ export function MessageItem({ msg, fresh = false, conv, onReply, onJump, remote 
         <div className="msg-foot">
           {agent && msg.stopped && <Tag tone="muted">已停止</Tag>}
           {agent && msg.truncated && <Tag tone="muted">已截断</Tag>}
-          {msg.status === "failed" && Array.isArray(msg.offers) ? (
-            // A failed album, or a failed staged file (design 2026-12-01 §5): why (an album's refusal counted by state), and only what
-            // its entry offers — 重试 where sending it again can go, 编辑 (back into the composer, once it is empty) where it would be
-            // refused the same way, and 删除.
+          {msg.status === "failed" ? (
+            // A message of mine not sent, whatever it carries (design 2026-12-01 §5): why (an album's refusal counted by state), and only
+            // what its entry offers — 重试 where sending it again can go, 编辑 (back into the composer; with files, once it is empty) where
+            // it would be refused the same way, and 删除.
             <>
               <span className="failed">
-                <CircleAlert size={14} aria-hidden="true" /> {failedLabel}
+                <CircleAlert size={14} aria-hidden="true" /> {msg.unsure ? UNSURE_TEXT : "发送失败，未发布"}
               </span>
-              <span className="muted">{msg.unsure ? UNSURE_NOTE : msg.failure ?? (msg.error?.code === "bad_mentions" ? STALE_MENTION_TEXT : failureText(msg.error))}</span>
+              <span className="muted">{msg.unsure ? UNSURE_NOTE : msg.failure}</span>
               {msg.offers.includes("retry") && (
                 <Btn small onClick={retry}>
                   <RotateCw size={14} aria-hidden="true" /> 重试
@@ -711,7 +708,7 @@ export function MessageItem({ msg, fresh = false, conv, onReply, onJump, remote 
               )}
               {msg.offers.includes("revise") && (
                 <Btn small disabled={!msg.reviseReady} reason={REVISE_WAITS_TEXT} onClick={revise}>
-                  编辑
+                  {msg.kind === "text" ? "改一下" : "编辑"}
                 </Btn>
               )}
               {msg.offers.includes("discard") && (
@@ -720,26 +717,6 @@ export function MessageItem({ msg, fresh = false, conv, onReply, onJump, remote 
                 </Btn>
               )}
               {!msg.reviseReady && msg.offers.includes("revise") && <span className="muted">{REVISE_WAITS_TEXT}</span>}
-            </>
-          ) : msg.status === "failed" ? (
-            <>
-              <span className="failed">
-                <CircleAlert size={14} aria-hidden="true" /> {failedLabel}
-              </span>
-              {msg.unsure && <span className="muted">{UNSURE_NOTE}</span>}
-              {msg.error?.code === "bad_mentions" && (
-                <>
-                  {!msg.unsure && <span className="muted">{STALE_MENTION_TEXT}</span>}
-                  <Btn small onClick={revise}>
-                    改一下
-                  </Btn>
-                </>
-              )}
-              {msg.error?.code !== "bad_mentions" && (
-                <Btn small onClick={retry}>
-                  <RotateCw size={14} aria-hidden="true" /> 重试
-                </Btn>
-              )}
             </>
           ) : msg.upload ? (
             <>

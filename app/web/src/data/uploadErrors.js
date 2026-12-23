@@ -1,9 +1,9 @@
-// Why a file could not be sent, in the words the timeline and the toasts use. Input: {code, reason, status}
+// Why a message or its file could not be sent, in the words the timeline and the toasts use. Input: {code, reason, status}
 // as `ApiError`s and the unsent entries carry them.
 
 const NO_SPACE = "附件空间已满，请移除这个附件";
 
-export function failureText(error) {
+export function failureText(error, otherwise = "文件未能发送，请稍后重试") {
   const code = error?.code;
   if (code === "too_large" && error?.reason === "quota") return NO_SPACE;
   // A proxy in front of the service may refuse a big body with its own plain 413.
@@ -19,12 +19,22 @@ export function failureText(error) {
       return "网络连接失败，请检查网络后重试";
     case "stale":
       return "会话状态已变化，请重新发送";
+    // One of its picked mentions is no longer here: 改一下 (编辑 on a file) puts it back in the composer.
+    case "bad_mentions":
+      return "有一个 @ 的对象已经不在这里了，改一下再发。";
     // Its file is not at the service, nor here any more (the page was loaded again before it had gone up).
     case "expired":
       return "附件已失效，请重新选择文件";
     default:
-      return "文件未能发送，请稍后重试";
+      return otherwise;
   }
+}
+
+/** Why a text was not sent: as a file, but for what would speak of a file. */
+export function textFailureText(error) {
+  if (error?.code === "rate_limited") return "发得太快了，过一会儿再试";
+  if (error?.code === "invalid_request") return "这条消息发不出去，改一下再发";
+  return failureText(error, "暂时发不出去，请稍后重试");
 }
 
 /** A retry would be refused the same way: the file itself is the problem. */

@@ -24,7 +24,6 @@ import {
   refillAlbum,
   refillFile,
   replaceAlbumIds,
-  stagedFileOffers,
   setSiteLimits,
   setStagedItem,
   setStagedNotice,
@@ -73,6 +72,7 @@ import {
   markSending,
 
   markUploading,
+  messageOffers,
   noteGreeting,
   mayWhisper,
   modelLevels,
@@ -452,21 +452,19 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
 
   /**
    * Sends a failed message again with the same clientTxn. A file whose upload failed is uploaded again (queued like
-   * any other); one that was uploaded is only sent again, never uploaded twice. A message refused for a stale mention
-   * (`bad_mentions`) is not sent again as it is: it goes back to its composer instead (`reviseFailed`).
+   * any other); one that was uploaded is only sent again, never uploaded twice. One that would be refused the same way again (a stale
+   * mention, its upload swept: `messageOffers`) is not sent as it is: it goes back to its composer instead (`reviseFailed`; F6).
    */
   function retrySend(clientTxn) {
     const p = getModel().pending[clientTxn];
     if (!p || p.status !== "failed") return refused("not_found", clientTxn);
-    if (p.error?.code === "bad_mentions") return refused("bad_mentions", clientTxn);
     // An album: the same key and the same payload — unless what refused it would refuse it again (it offers 编辑 instead).
     if (p.attachments) {
       if (albumOffers(p.error)[0] !== "retry") return refused(p.error?.code ?? "unknown", clientTxn);
       setModel(markSending(getModel(), { clientTxn, conversationId: p.conversationId }));
       return deliverAlbum(clientTxn);
     }
-    // A staged file refused so that the same id would be refused again (its upload swept): 编辑 instead (F6).
-    if (p.file && stagedFileOffers(p.error)[0] !== "retry") return refused(p.error?.code ?? "unknown", clientTxn);
+    if (messageOffers(p.error)[0] !== "retry") return refused(p.error?.code ?? "unknown", clientTxn);
     // (An upload of an earlier stay is not reused either: it is uploaded again into this one.)
     if (p.file && (!p.attachment || p.error?.code === "stale")) {
       if (!files.has(clientTxn)) return refused("not_found", clientTxn);
@@ -847,7 +845,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
   /** Check the server first. A failed send may have arrived, and must not go back into the composer twice. */
   async function reviseAsking(clientTxn) {
     const p = getModel().pending[clientTxn];
-    if (p?.status !== "failed" || (p.file && !p.attachment && !stagedFileOffers(p.error).includes("revise"))) return { ok: false, error: dropped("not_found") };
+    if (p?.status !== "failed" || (p.file && !p.attachment && !messageOffers(p.error).includes("revise"))) return { ok: false, error: dropped("not_found") };
     const token = tokenFor(p.conversationId);
     const found = await lookup(p.conversationId, clientTxn, token);
     if (staleness(token) || getModel().pending[clientTxn]?.status !== "failed") return { ok: false, error: dropped("stale") };

@@ -12,9 +12,9 @@ import { mentionsIn } from "./mentions.js";
 import { isPersonThread, openingOf, replyOfMessage } from "./personErrand.js";
 import { remarkOf, shownName } from "./remarks.js";
 import { LINE_CODES } from "./errandCopy.js";
-import { ERRAND_UNREAD, albumOffers, applyRemoved, composerEmpty, isTwin, ownsAgent, stagedFileOffers } from "./model.js";
+import { ERRAND_UNREAD, albumOffers, applyRemoved, composerEmpty, isTwin, messageOffers, ownsAgent } from "./model.js";
 import { attachmentsPerMessage } from "./sync.js";
-import { ONE_FILE_ONLY_TEXT, albumRefusalText, chipFailureText, failedChipsText, uploadingText } from "./uploadErrors.js";
+import { ONE_FILE_ONLY_TEXT, albumRefusalText, chipFailureText, failedChipsText, failureText, textFailureText, uploadingText } from "./uploadErrors.js";
 
 const dateAt = (ms) => Number.isFinite(ms) ? new Date(ms) : null;
 
@@ -1232,10 +1232,13 @@ function pendingAlbumView(p, { held, alias, now, model }) {
 
 function pendingView(p, { held, alias, now, model }) {
   const view = pendingBaseView(p, { held, alias, now });
-  // A failed staged file (fix round 1, F5-F6): 编辑 or 重试, and 删除, as a failed album offers them; any other entry as before.
-  if (p.file && p.status === "failed") {
-    view.offers = stagedFileOffers(p.error);
-    view.reviseReady = composerEmpty(model, p.conversationId);
+  // A failed text or staged file (fix round 1, F5-F6): why, 编辑 or 重试, and 删除, as a failed album offers them. (Words go back into a
+  // composer that holds others, after them; a file only into an empty one.)
+  if (p.status === "failed") {
+    const file = Boolean(p.file || p.attachment);
+    view.offers = messageOffers(p.error);
+    view.reviseReady = !file || composerEmpty(model, p.conversationId);
+    view.failure = file ? failureText(p.error) : textFailureText(p.error);
   }
   return view;
 }

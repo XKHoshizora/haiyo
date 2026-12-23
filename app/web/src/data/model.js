@@ -1568,10 +1568,10 @@ function refillWith(state, p, items) {
 }
 
 /**
- * What a failed staged file offers, besides 删除: 编辑 when sending it again would be refused the same way — a stale mention, or its
- * upload is gone (`uploadGone`) —, else 重试 (fix round 1, F5-F6).
+ * What a failed text or staged file offers, besides 删除: 编辑 when sending it again would be refused the same way — a stale mention, its
+ * upload is gone (`uploadGone`), a text the service does not take as it is (`invalid_request` too) —, else 重试 (fix round 1, F5-F6).
  */
-export function stagedFileOffers(error) {
+export function messageOffers(error) {
   return retryHopeless(error) || error?.code === "bad_mentions" || uploadGone(error) ? ["revise", "discard"] : ["retry", "discard"];
 }
 
