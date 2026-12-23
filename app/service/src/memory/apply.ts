@@ -6,6 +6,7 @@ import type { Op } from "./ops.ts";
 import { keptOrigin } from "./origin.ts";
 import { hearsayCost, hearsayUsed, type Note, type NoteKind, type Rooms, type Sorted } from "./store.ts";
 import { weight, weightOf } from "./weight.ts";
+import { didOpen } from "../words/lock.ts";
 import {
   deleteHearsay,
   deleteNote,
@@ -347,6 +348,8 @@ function allowed(who: Who, kind: NoteKind): boolean {
  * first). When a replace, remove or lock names a note whose `updated_at` is no longer what the review read (`refs`), or when the room
  * cannot take one of them, every replace, remove and lock is dropped (all or nothing). The result lists removes, replaces and locks first, then the adds, so the notes added
  * list in op order; `waiting` holds the adds and replaces whose text waits for its judgement once written. Nothing is written.
+ * A note whose words did not open (words/lock.ts) is touched by nobody but its owner: what a model says of it, it says of a sentence that
+ * stands for the words.
  */
 function plan(state: State, who: Who, ops: Op[], refs: ReadonlyMap<string, ReadNote>, opts: ApplyOpts): { stored: StoredOp[]; waiting: Set<StoredOp>; full: boolean; unlocks: string[] } {
   // The in-place ops of an answer stand or fall together (the room check of one counts on the space another frees): when one names a note that changed (or is
@@ -378,7 +381,7 @@ function plan(state: State, who: Who, ops: Op[], refs: ReadonlyMap<string, ReadN
     const target = refs.get(op.ref);
     if (!target || !allowed(who, target.kind)) return;
     const note = state[target.kind].get(target.id);
-    if (!note) return;
+    if (!note || !didOpen(note.text)) return;
     if (op.op === "unlock") {
       if (note.vault && !unlocks.includes(op.ref)) unlocks.push(op.ref);
       return;
@@ -652,7 +655,8 @@ export interface DreamApplyOpts {
  * growing ones in op order, each dropped when its room would pass its limit). An op names notes by the refs the model was
  * shown; one that names a note that changed since it was read, that is not of a room this dream may change, that another op
  * took, or whose notes are not all of one room, is dropped. The vault only fills here: a merge with a note in the vault, and
- * every part of a split vault note, is in the vault; no op takes a note out of it. Nothing is written.
+ * every part of a split vault note, is in the vault; no op takes a note out of it. One whose words did not open is left alone, as in
+ * `plan`. Nothing is written.
  */
 function planDream(state: State, who: Who, ops: DreamOp[], refs: Map<string, { kind: NoteKind; id: string }>, opts: DreamApplyOpts): { stored: StoredOp[]; full: boolean; noRoom: number } {
   const touched = new Set<string>();
@@ -660,7 +664,7 @@ function planDream(state: State, who: Who, ops: DreamOp[], refs: Map<string, { k
     const target = refs.get(ref);
     if (!target || !allowed(who, target.kind)) return null;
     const note = state[target.kind].get(target.id);
-    if (!note || touched.has(note.id) || state.exact.get(note.id)?.updatedAt !== opts.read.get(note.id)) return null;
+    if (!note || !didOpen(note.text) || touched.has(note.id) || state.exact.get(note.id)?.updatedAt !== opts.read.get(note.id)) return null;
     return note;
   };
   const verdictOf = (kind: NoteKind, text: string) => opts.vaults.get(vaultKey(kind, text));
@@ -759,7 +763,7 @@ function planDream(state: State, who: Who, ops: DreamOp[], refs: Map<string, { k
     if (!allowed(who, kind)) continue;
     for (const note of state[kind].values()) {
       const verdict = opts.resorted.get(note.id);
-      if (!verdict?.vault || touched.has(note.id) || note.vault || note.vaultBy === "owner" || state.exact.get(note.id)?.updatedAt !== opts.read.get(note.id)) continue;
+      if (!verdict?.vault || !didOpen(note.text) || touched.has(note.id) || note.vault || note.vaultBy === "owner" || state.exact.get(note.id)?.updatedAt !== opts.read.get(note.id)) continue;
       stored.push({ ...snapshot(base("lock", kind, note.id), note, state), after: note.text, vaultAfter: true, vaultByAfter: "auto", unsureAfter: verdict.unsure });
     }
   }
@@ -803,6 +807,7 @@ export interface NewHearsay {
  * oldest entries — of any group, the new ones last — until the room holds at most `room` weight, and records it all
  * as one applied change. Nothing is written, and null comes back, when no entry is left to insert (none given, or the
  * room cannot hold any) or the Agent is not the owner's: a drop alone is never applied. `added` lists what was inserted.
+ * An entry whose words did not open is neither dropped nor trimmed (the change could not say what it took), and takes no room.
  */
 export async function applyHearsay(
   t: Tx,
@@ -813,7 +818,7 @@ export async function applyHearsay(
   await lockAccount(t, w.ownerId);
   if (!(await ownsAgent(t, w))) return null;
   await lockHearsay(t, w.agentId);
-  const existing = await listHearsayExact(t, w.agentId);
+  const existing = (await listHearsayExact(t, w.agentId)).filter((e) => didOpen([e.text, e.speakerName]));
   const dropped = existing.filter((e) => opts.drop.has(e.id));
   // In the order a room trims: what is kept, oldest first, then what comes in.
   const line: Array<{ old: HearsayExact } | { entry: NewHearsay }> = [
@@ -862,7 +867,7 @@ export async function proposeUnlocks(t: Tx, who: Ids, conversationId: string, no
   const seen = new Set<string>();
   for (const target of notes) {
     const note = state[target.kind].get(target.id);
-    if (!note || !note.vault || seen.has(note.id)) continue;
+    if (!note || !note.vault || !didOpen(note.text) || seen.has(note.id)) continue;
     seen.add(note.id);
     stored.push({ ...snapshot(base("unlock", target.kind, note.id), note, state), after: note.text, vaultAfter: false, vaultByAfter: "owner", unsureAfter: false });
   }

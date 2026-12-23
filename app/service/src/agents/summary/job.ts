@@ -11,6 +11,7 @@ import { attachmentLabel, entryText, minimalTokens } from "../runtime/context.ts
 import { namesakesHere, sayWhich } from "../names.ts";
 import { drawMark, NO_NAMESAKES, speakerRole } from "../runtime/prompt.ts";
 import { placeOf, type Place } from "../../social/place.ts";
+import { didOpen } from "../../words/lock.ts";
 import { liveAgent, lockAgent } from "../store.ts";
 import { atLongest, callPerson, capped, hasItems, mapItems, noItems, parseSummary, shownForm, summaryInput, summarySystem, whoIn, type Sections } from "./prompt.ts";
 import {
@@ -297,7 +298,8 @@ function outcomeOf(report: MemoryCallReport, answer: string | null): "unchanged"
  * `job.upTo`, at most `SUMMARY_MAX_MESSAGES` of them — or the fewer its streak allows — and at most what a review is shown
  * in weight (`reviewMessages` × `reviewMessageWeight`, each cut at `reviewMessageWeight`), cut between places, so that an
  * exchange is never split; the rest waits for the next job. A summary written before migration 059 (text only) is none to
- * build on: the window starts where a first summary's would.
+ * build on: the window starts where a first summary's would. One whose words did not open is left as it lies, and no window is folded
+ * into it: nobody could say what it held.
  *
  * Before the window is read, the pair's state (one row: not due, nothing else is read, however many replies come
  * meanwhile). Then the window is weighed and `shouldCall` decides; then whether a call could start now (the memory
@@ -321,6 +323,7 @@ export async function runSummary(deps: SummaryDeps, job: SummaryJob, ctx: Summar
   const base = await summaryBase(db, agent.id, job.conversationId);
   if (base === null) return;
   const stored = await readSummary(db, job.conversationId, agent.id);
+  if (!didOpen(stored?.items)) return outcomeOfJob("busy");
   // A summary from before where the Agent may be shown the conversation from now (a new topic, a new stay) is no summary;
   // nor, to build on, is one of text only (written before migration 059: its speakers were text).
   // A foreground call reads for this asker too. The pair may have met long before them: even the old

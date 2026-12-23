@@ -45,14 +45,15 @@ function databaseUrl(): string {
 
 /**
  * The database, for a command that prints what people wrote or writes it: with the keys, and only when they are this database's, as the
- * server makes sure at its start (words/known.ts). It never makes a key's record: that is the server's. (`migrate` and `database:account`
- * have to do with no word of anybody's, and run without.)
+ * server makes sure at its start (words/known.ts). A command locks what it writes, as the server does, so the first of the two makes the
+ * key's record. (`migrate` and `database:account` have to do with no word of anybody's, and run without.)
  */
 async function openDb(url: string, options?: Parameters<typeof createDb>[1]): Promise<Db> {
-  holdTextKeys({ textKeys: process.env.TEXT_KEYS ? parseTextKeys(process.env.TEXT_KEYS) : null });
+  const sealWords = process.env.TEXT_SEAL !== "read";
+  holdTextKeys({ textKeys: process.env.TEXT_KEYS ? parseTextKeys(process.env.TEXT_KEYS) : null, sealWords });
   const db = createDb(url, options);
   try {
-    await checkTextKeys(db, false);
+    await checkTextKeys(db, sealWords);
   } catch (err) {
     await db.close().catch(() => {});
     throw err;

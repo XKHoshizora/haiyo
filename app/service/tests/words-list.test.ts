@@ -1,10 +1,9 @@
 import { afterEach, expect, it } from "vitest";
-import { LOCKED_COLUMNS } from "../src/accounts/erase.ts";
 import { checkTextKeys } from "../src/words/known.ts";
-import { admit, MARK, parseTextKeys, READABLE_KEYS, seal, sealBody, sealPiece, useTextKeys, WHOLE_TOKEN } from "../src/words/lock.ts";
+import { admit, bodyIsOpen, MARK, parseTextKeys, READABLE_KEYS, seal, sealBody, sealPiece, useTextKeys, WHOLE_TOKEN } from "../src/words/lock.ts";
+import { JSON_WORDS, LOCKED_COLUMNS } from "../src/words/plan.ts";
 import { useApp } from "./helpers/harness.ts";
 import { holdLocks, waitersBehind } from "./helpers/locks.ts";
-import { bodyIsOpen, textIsOpen } from "./helpers/open-words.ts";
 import { TEST_TEXT_KEYS } from "./helpers/text-keys.ts";
 
 /**
@@ -67,7 +66,7 @@ it("SQL and TypeScript call the same texts open", async () => {
   ];
   for (const [i, [text, open]] of cases.entries()) {
     const { rows } = await db.query<{ open: boolean }>(`select public.words_open(${BACK}) as open`, [text === null ? null : sent(text)]);
-    expect([i, text === null ? false : textIsOpen(text), rows[0]!.open]).toEqual([i, open, open]);
+    expect([i, text === null ? false : bodyIsOpen(text), rows[0]!.open]).toEqual([i, open, open]);
   }
 });
 
@@ -117,6 +116,11 @@ it("every locked column has its index of open rows, and there is no other: a col
     expect(LOCKED_COLUMNS).toContain(`${r.t}.${column}`);
     expect(r.def).toMatch(new RegExp(`WHERE (public\\.)?words_open\\(${column}\\)$`));
   }
+  // Which of them hold JSON: a parameter for one is locked string by string (words/statement.ts).
+  const types = await db.query<{ place: string; type: string }>("select table_name || '.' || column_name as place, data_type as type from information_schema.columns where table_schema = 'public'");
+  const of = new Map(types.rows.map((r) => [r.place, r.type]));
+  expect([...new Set(LOCKED_COLUMNS.map((c) => of.get(c)))].sort()).toEqual(["jsonb", "text"]);
+  expect(LOCKED_COLUMNS.filter((c) => of.get(c) === "jsonb").sort()).toEqual([...JSON_WORDS].sort());
   // The question the job asks is answered from the index alone.
   const plan = await db.tx(async (t) => {
     await t.query("set local enable_seqscan = off");

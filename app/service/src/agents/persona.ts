@@ -8,6 +8,7 @@ import type { Reminded } from "../metering/reminders.ts";
 import { ModelError, type ModelGateway } from "../models/gateway.ts";
 import { resolveModel } from "../models/resolve.ts";
 import { characters, hasVisibleText, stripUnsafeText, userText } from "../schemas.ts";
+import { refuseUnopened } from "../words/lock.ts";
 import { hasVerticalSpace, shownAppellation } from "./runtime/prompt.ts";
 import { assertModelChoice, lockOwnedAgent, readOwnedAgent, updateAgent, type AgentModel, type AgentRow } from "./store.ts";
 
@@ -345,12 +346,14 @@ export async function recordNotKept(t: Tx, proposalId: string, notKept: readonly
  * of the card never overwrites (fix round, review #7: compared here, under the lock every edit of the Agent takes; `keptAppellation`
  * says which was kept). Its 关于你 (the owner's edit where given, else the proposal's) is handed back, not written here: the caller writes
  * it in this transaction by the memory's rules (memory/about.ts) and records what was not written (`recordNotKept`). Nothing else of the
- * Agent can change here. The proposal row keeps what was CONFIRMED — the persona, intro, field, 称呼 and 关于你 as the owner edited them,
+ * Agent can change here. (A persona that did not open — words/lock.ts — is not replaced by one its Agent wrote without having read it: 409
+ * `words_unopened`. Its owner may still write a new one in the form.) The proposal row keeps what was CONFIRMED — the persona, intro, field, 称呼 and 关于你 as the owner edited them,
  * an item removed gone — so the reloaded card and the model's later context (agents/context.ts) show the owner's edits.
  */
 export async function confirmProposal(t: Tx, ownerId: string, agentId: string, proposalId: string, edit: PersonaEdit): Promise<Confirmed | null> {
   const { agent, proposal } = await lockProposal(t, ownerId, agentId, proposalId);
   if (!(await stillOpen(t, agent, proposal))) return null;
+  refuseUnopened(JSON.stringify([agent.persona, agent.intro, agent.field, proposal]));
   const persona = proposedPersona.safeParse(edit.persona ?? proposal.persona);
   const intro = agentIntro.safeParse(edit.intro ?? proposal.intro ?? agent.intro);
   const field = agentField.safeParse(edit.field ?? proposal.field ?? agent.field);

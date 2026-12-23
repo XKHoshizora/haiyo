@@ -92,7 +92,7 @@ alter table image_generations drop constraint image_generations_subject_check;
 alter table lesson_digests drop constraint lesson_digests_text_check, add constraint lesson_digests_text_check check (text <> '');
 alter table owner_notes drop constraint owner_notes_text_check, add constraint owner_notes_text_check check (text <> '');
 
--- One index a locked column (src/accounts/erase.ts `WORDS_PLAN`), of nothing but the rows that have open words: empty when all is well, so
+-- One index a locked column (src/words/plan.ts `WORDS_PLAN`), of nothing but the rows that have open words: empty when all is well, so
 -- asking costs nothing at any size. (The indexed value is a constant: the job wants the rows, in any order.)
 create index agent_runs_errand_basis_open_words on agent_runs ((0)) where public.words_open(errand_basis);
 create index agent_runs_timed_open_words on agent_runs ((0)) where public.words_open(timed);

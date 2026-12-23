@@ -1,9 +1,10 @@
-import { LOCKED_COLUMNS } from "../accounts/erase.ts";
+import type { BlobStore } from "../attachments/blob.ts";
 import { holdBlob, referenced } from "../attachments/pending.ts";
 import type { Db, Queryable } from "../db.ts";
 import { AS_STORED } from "./door.ts";
-import type { WordsFiles } from "./files.ts";
-import { lockingKeyNumber, readmitBody, readmitText, seal, sealBody, UNOPENED_MARK } from "./lock.ts";
+import { locksFiles, type WordsFiles } from "./files.ts";
+import { keyed, lockingKeyNumber, readmitBody, readmitText, seal, sealBody, UNOPENED_MARK } from "./lock.ts";
+import { LOCKED_COLUMNS } from "./plan.ts";
 
 /**
  * The job that locks what is open and never retires (docs/design/2026-12-23-sealed-at-rest.md). Migration 177 gave each locked column an
@@ -20,10 +21,22 @@ type Log = { info: (o: object, m: string) => void; error: (o: object, m: string)
 const BATCH = 500;
 /** So many failures in one column, or among the files, are no bad rows any more (the store is away, a rule refuses them all): the next pass goes on. */
 const TOO_MANY = 500;
-const codeOf = (err: unknown): string => String((err as { code?: unknown } | null)?.code ?? (err instanceof Error ? err.name : "unknown"));
+/** (Never the error itself: the database's quotes the row it is about.) */
+export const codeOf = (err: unknown): string => String((err as { code?: unknown } | null)?.code ?? (err instanceof Error ? err.name : "unknown"));
 
-/** Both passes, by one copy of the service at a time; null when another is at it. */
-export async function lockWhatIsOpen(deps: { db: Db; blobs: WordsFiles; log: Log }): Promise<{ words: Record<string, number>; files: number } | null> {
+/**
+ * `stop`: the service is being stopped, or the job is to end for another reason. It ends between two batches of rows, or two files, and the
+ * next pass goes on from there.
+ */
+interface JobDeps {
+  db: Db;
+  blobs: WordsFiles;
+  log: Log;
+  stop?: AbortSignal;
+}
+
+/** All its passes, by one copy of the service at a time; null when another is at it. */
+export async function lockWhatIsOpen({ blobs, ...deps }: Omit<JobDeps, "blobs"> & { blobs: BlobStore }): Promise<{ words: Record<string, number>; hashes: number; files: number } | null> {
   const lock = "hashtextextended('words_job', 0)";
   // (A lock of the connection's, not of a transaction's: a pass over a large site takes long. A connection that breaks lets it go, and what
   // two copies then do at once is still right: every row and every file has a lock of its own.)
@@ -33,7 +46,7 @@ export async function lockWhatIsOpen(deps: { db: Db; blobs: WordsFiles; log: Log
   let mine = false;
   try {
     mine = (await connection.query<{ mine: boolean }>(`select pg_try_advisory_lock(${lock}) as mine`)).rows[0]!.mine;
-    return mine ? { words: await lockOpenWords(deps), files: await lockOldFiles(deps) } : null;
+    return mine ? { words: await lockOpenWords(deps), hashes: await keyOldHashes(deps), files: locksFiles(blobs) ? await lockOldFiles({ ...deps, blobs }) : 0 } : null;
   } finally {
     const letGo = mine ? await connection.query(`select pg_advisory_unlock(${lock})`).then(() => true, () => false) : true;
     connection.removeListener("error", broken);
@@ -89,10 +102,10 @@ async function lockSome(db: Db, place: string, batch: number, passed: readonly s
 }
 
 /** Every open row of a column, a batch at a time. A batch with a row that cannot be locked is done again without it. */
-async function lockColumn(db: Db, place: string, batch: number): Promise<{ locked: number; failed: number; code: string }> {
+async function lockColumn({ db, stop }: Pick<JobDeps, "db" | "stop">, place: string, batch: number): Promise<{ locked: number; failed: number; code: string }> {
   const passed: string[] = [];
   let [locked, code] = [0, ""];
-  for (let n = batch; n === batch && passed.length < TOO_MANY; ) {
+  for (let n = batch; n === batch && passed.length < TOO_MANY && !stop?.aborted; ) {
     try {
       n = await lockSome(db, place, batch, passed);
       locked += n;
@@ -123,14 +136,14 @@ const lockedText = (stored: string): string => seal(readmitText(bare(stored) as 
  * then on what a later one finds was written without a lock, which is an error of the service's and goes on the operators' page
  * (`words_found_open`). Not the pass that converted the rest: an instance of the release before may still have been writing beside it.
  */
-export async function lockOpenWords(deps: { db: Db; log: Log }, batch = BATCH): Promise<Record<string, number>> {
+export async function lockOpenWords(deps: Omit<JobDeps, "blobs">, batch = BATCH): Promise<Record<string, number>> {
   const { db, log } = deps;
   const found: Record<string, number> = {};
   const { rows } = await db.query("select 1 from text_keys where words_done_at is not null limit 1");
   const converted = rows.length > 0;
   const open = await openPlaces(db);
   for (const place of open) {
-    const { locked, failed, code } = await lockColumn(db, place, batch);
+    const { locked, failed, code } = await lockColumn(deps, place, batch);
     if (failed > 0) log.error({ metric: "words_not_locked", column: place, rows: failed, code }, "words could not be locked; the next pass tries them again");
     if (locked === 0) continue;
     found[place] = locked;
@@ -152,6 +165,37 @@ export async function lockOpenWords(deps: { db: Db; log: Log }, batch = BATCH): 
   return found;
 }
 
+/** The hashes of words that are compared (lock.ts `keyed`), and whose each is. */
+const HASHES = [
+  { table: "messages", column: "client_fingerprint", whose: "sender_id" },
+  { table: "external_desk_turns", column: "hash", whose: "agent_id" },
+];
+
+/**
+ * The hashes of words from before they had a key are hashed once more, with it: plain, a short text is found by trying. Two indexes of
+ * nothing but those (migration NNN) say where they are. How many there were.
+ */
+export async function keyOldHashes({ db, stop }: Pick<JobDeps, "db" | "stop">, batch = BATCH): Promise<number> {
+  let done = 0;
+  for (const { table, column, whose } of HASHES) {
+    for (let n = batch; n === batch && !stop?.aborted; done += n) {
+      n = await db.tx(async (t) => {
+        await t.query("set local enable_seqscan = off");
+        const { rows } = await t.query<{ at: string; whose: string; hash: string }>(
+          `select ctid::text as at, ${whose}::text as whose, ${column} as hash from ${table} where ${column} ~ '^[0-9a-f]{64}$' limit $1 for update skip locked`,
+          [batch],
+        );
+        await t.query(`update ${table} x set ${column} = n.hash from unnest($1::text[], $2::text[]) as n (at, hash) where x.ctid = n.at::tid`, [
+          rows.map((r) => r.at),
+          rows.map((r) => keyed(r.whose, r.hash)),
+        ]);
+        return rows.length;
+      });
+    }
+  }
+  return done;
+}
+
 /** Every file a row names, and when it was stored: null for the picture of a person, an Agent or a group, whose row does not say. */
 const FILES = `select blob_key as key, created_at as at from attachments union all select original_key, created_at from attachments
   union all select full_key, updated_at from agent_looks union all select card_key, updated_at from agent_looks
@@ -166,8 +210,8 @@ const pictures = new Set<string>();
  * (`files_done_at`), and a later pass looks again at what was stored since an hour before it: an instance of the version before may still
  * have been writing, or have been put back for a while, and it stores open files. Each that fails at none moves the time on.
  */
-export async function lockOldFiles(deps: { db: Db; blobs: WordsFiles; log: Log }, batch = BATCH): Promise<number> {
-  const { db, blobs, log } = deps;
+export async function lockOldFiles(deps: JobDeps, batch = BATCH): Promise<number> {
+  const { db, blobs, log, stop } = deps;
   const number = lockingKeyNumber();
   const { rows: [state] } = await db.query<{ after: string; since: Date | null; now: Date }>(
     "select files_after as after, files_done_at - interval '1 hour' as since, now() as now from text_keys where number = $1",
@@ -184,6 +228,7 @@ export async function lockOldFiles(deps: { db: Db; blobs: WordsFiles; log: Log }
       [after, since, batch],
     );
     for (const { key, at } of rows) {
+      if (stop?.aborted) return locked;
       after = key;
       const picture = at === null ? `${number} ${key}` : null;
       if (picture !== null && pictures.has(picture)) continue;

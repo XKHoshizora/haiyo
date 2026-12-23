@@ -1,5 +1,6 @@
 import { ianaZone, UNKNOWN_ZONE } from "../../accounts/zone.ts";
 import type { Queryable, Tx } from "../../db.ts";
+import { keyed } from "../../words/lock.ts";
 import { cut, SAID_MAX, stillStands, type SaidLine } from "../exchange.ts";
 import { momentAfter, ruleOf, type Rule } from "./when.ts";
 import { timedOf, type Timed } from "./words.ts";
@@ -93,7 +94,8 @@ export const WHAT_MAX = 40;
  * first: exchange.ts), every one of which it keeps. ONE running per newest line, rule and thing to do (the index
  * `agent_timers_one_per_ask`): the same again — the model calling twice, the reply that set it made again — is that timer, as it is (`same`).
  * A reply made again may word the thing otherwise, so another `what` is a second timer only when this reply has that one already (`mine`,
- * the timers it has set or found so far): two things asked for at one time are two, and trying again makes no third. One that ended —
+ * the timers it has set or found so far): two things asked for at one time are two, and trying again makes no third. (The index has no
+ * words, which are locked: it holds a hash of them, made with a key, `what_mac`.) One that ended —
  * stopped, by its owner, a member, its Agent leaving — is never made to run again by it (`ended`): only the owner's new words set a new
  * one. One still running for the same thing at the same rule, set from an earlier line of the exchange this was read from (`read`: every
  * line of it), is that timer too: a 「谢谢」 after it is not a second one. `full` at `TIMERS_PER_AGENT`. `taken_back`: a line of `read` was
@@ -112,14 +114,14 @@ export async function createTimer(
   await t.query("select pg_advisory_xact_lock(hashtextextended('agent_timers:' || $1::text, 0))", [input.agentId]);
   const asked = await t.query<TimerRow>(
     `select ${TIMER_COLUMNS} from agent_timers t
-      where t.agent_id = $1 and t.conversation_id = $2 and t.rule = $4::jsonb
-        and ((t.said_seq = $3::bigint and (t.what = $6 or not t.id = any($7::uuid[])))
-             or (t.said_seq = any($5::bigint[]) and t.what = $6 and t.state in ('on', 'paused')))
-      order by (t.what = $6) desc, (t.state in ('on', 'paused')) desc, t.n limit 1`,
-    [input.agentId, input.conversationId, newest, JSON.stringify(input.rule), input.read, what, input.mine],
+      where t.agent_id = $1 and t.conversation_id = $2 and t.rule = $4::jsonb and (t.said_seq = $3::bigint or t.said_seq = any($5::bigint[]))
+      order by (t.state in ('on', 'paused')) desc, t.n`,
+    [input.agentId, input.conversationId, newest, JSON.stringify(input.rule), input.read],
   );
-  const was = asked.rows[0];
-  if (was !== undefined) return was.state === "on" || was.state === "paused" ? { same: was } : { ended: was };
+  // (What it does is locked where it lies: compared here, of the few at this rule.)
+  const runs = (r: TimerRow): boolean => r.state === "on" || r.state === "paused";
+  const was = asked.rows.find((r) => r.what === what && (Number(r.said_seq) === newest || runs(r))) ?? asked.rows.find((r) => Number(r.said_seq) === newest && !input.mine.includes(r.id));
+  if (was !== undefined) return runs(was) ? { same: was } : { ended: was };
   // The stay the owner asked it in is the one it is in: leaving stops only the timers it finds, and an Agent added again since is in
   // another, which was told only what came after its `joined_seq`. (A leaving holds the conversation: before this, or after it.)
   const stay = await t.query("select 1 from memberships where conversation_id = $1 and principal_id = $2 and left_seq is null and joined_seq < $3", [
@@ -131,8 +133,8 @@ export async function createTimer(
   const count = await t.query<{ n: number }>("select count(*)::int as n from agent_timers where agent_id = $1 and state in ('on', 'paused')", [input.agentId]);
   if (count.rows[0]!.n >= TIMERS_PER_AGENT) return "full";
   const { rows } = await t.query<TimerRow>(
-    `insert into agent_timers as t (agent_id, owner_id, conversation_id, n, rule, what, said, said_seq, said_seqs, next_at, zone, from_at, created_at)
-     values ($1, $2, $3, (select coalesce(max(n), 0) + 1 from agent_timers where agent_id = $1), $4::jsonb, $5, $6, $7, $8, $9, $10, $11, $11)
+    `insert into agent_timers as t (agent_id, owner_id, conversation_id, n, rule, what, said, said_seq, said_seqs, next_at, zone, from_at, created_at, what_mac)
+     values ($1, $2, $3, (select coalesce(max(n), 0) + 1 from agent_timers where agent_id = $1), $4::jsonb, $5, $6, $7, $8, $9, $10, $11, $11, $12)
      returning ${TIMER_COLUMNS}`,
     [
       input.agentId,
@@ -146,6 +148,7 @@ export async function createTimer(
       input.count.nextAt,
       input.count.clock.held,
       input.count.from,
+      keyed(input.agentId, what),
     ],
   );
   return { made: rows[0]! };
@@ -193,12 +196,13 @@ export async function lockTimer(t: Tx, id: string): Promise<TimerRow | null> {
  */
 export async function changeTimer(t: Tx, row: TimerRow, rule: Rule, count: Count): Promise<TimerRow | { same: TimerRow }> {
   if (row.said_seq !== null) {
-    const twin = await t.query<TimerRow>(
+    const twins = await t.query<TimerRow>(
       `select ${TIMER_COLUMNS} from agent_timers t
-        where t.agent_id = $1 and t.conversation_id = $2 and t.said_seq = $3::bigint and t.rule = $4::jsonb and t.what = $6 and t.state in ('on', 'paused') and t.id <> $5`,
-      [row.agent_id, row.conversation_id, row.said_seq, JSON.stringify(rule), row.id, row.what],
+        where t.agent_id = $1 and t.conversation_id = $2 and t.said_seq = $3::bigint and t.rule = $4::jsonb and t.state in ('on', 'paused') and t.id <> $5`,
+      [row.agent_id, row.conversation_id, row.said_seq, JSON.stringify(rule), row.id],
     );
-    if (twin.rows[0]) return { same: twin.rows[0] };
+    const twin = twins.rows.find((r) => r.what === row.what);
+    if (twin) return { same: twin };
   }
   const { rows } = await t.query<TimerRow>(
     `update agent_timers t set rule = $2::jsonb, state = 'on', why = null, next_at = $3, zone = $4, from_at = $5, missed = null, changed_at = now()
@@ -231,7 +235,7 @@ export const TIMER_OF_REMOVED = "已被管理员移除的事";
  */
 export async function forgetTimersOf(t: Tx, conversationId: string, seq: number, note: string): Promise<boolean> {
   const { rows } = await t.query<{ id: string }>(
-    `update agent_timers t set said = '', what = $3, next_at = null, changed_at = now(),
+    `update agent_timers t set said = '', what = $3, what_mac = null, next_at = null, changed_at = now(),
             state = case when t.state in ('on', 'paused') then 'stopped' else t.state end, why = case when t.state in ('on', 'paused') then 'owner' else t.why end
       where t.conversation_id = $1 and (t.said_seq = $2 or $2 = any(t.said_seqs)) returning t.id::text as id`,
     [conversationId, seq, note],

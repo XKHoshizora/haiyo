@@ -54,7 +54,7 @@ import { firstLookFailed, firstLookSql, firstLookTurn, lookPrice, type Portrait 
 import { ledgerOn } from "../images/settings.ts";
 import { timedToAnswer } from "./timers/store.ts";
 import { ownerExchange } from "./exchange.ts";
-import { friendNamedSql } from "./tell/tool.ts";
+import { friendNamed, friendNamedSql, type FriendsRead } from "./tell/tool.ts";
 import { saidShown, timedTurn } from "./timers/words.ts";
 import { loadExtension, loadStep } from "../errands/loaders.ts";
 import { finalLineTokens } from "./runtime/loop.ts";
@@ -109,7 +109,7 @@ import {
   agentGroupSystemText,
   groupStartTurn,
 } from "./runtime/prompt.ts";
-import { outwardSql, type OutwardWords, remarksSaidSql, saidOutward } from "../principals/remarks.ts";
+import { outwardSql, type OutwardWords, type RemarksRead, remarksSaid, remarksSaidSql, saidOutward } from "../principals/remarks.ts";
 import { dropRefusedCalls, ownerCallOf, ownerWroteACall, type Announced } from "./runs.ts";
 import { originOnly } from "./origin.ts";
 import { lockAgent, type AgentRow } from "./store.ts";
@@ -608,8 +608,8 @@ export class DbAgentPort implements AgentPort {
       const column = readRecent ? (remarks ? recentSql("$4", "$2") : recentSql("$2", "$3")) : "";
       const owner = await t.query<{
         display_name: string;
-        remarked?: Array<{ remark: string; name: string; handle: string }>;
-        named?: boolean;
+        remarked?: RemarksRead;
+        named?: FriendsRead;
         recent?: RecentActivity;
       }>(
         `select display_name${remarks ? `, ${remarksSaidSql()} as remarked` : ""}${mayTell ? `, ${friendNamedSql()} as named` : ""}${column} from principals where id = $1`,
@@ -619,7 +619,9 @@ export class DbAgentPort implements AgentPort {
         const budget = Math.min(900, Math.floor(resolved.contextTokens / (12 * planned)));
         flagsOf().recent = { facts: await recentActivity(t, agent, owner.rows[0]!.recent!, config.errands.enabled), budget };
       }
-      if (owner.rows[0]!.named === true) flagsOf().named = true;
+      const [remarkedRead, friendsRead] = [owner.rows[0]!.remarked, owner.rows[0]!.named];
+      const namesFriend = friendsRead !== undefined && friendNamed(friendsRead);
+      if (namesFriend) flagsOf().named = true;
       const recent = activity ? flagsOf().recent : undefined;
       const displayName = owner.rows[0]!.display_name;
       // What its Agent may be shown of its memory here (`notesFor`'s rules), read once with the rest, under the same locks.
@@ -733,7 +735,7 @@ export class DbAgentPort implements AgentPort {
       const { look, groupLook } = replyLook(state, place, told !== null, socialScene?.other.kind ?? null);
       // 备注名, slice 2: in the Agent's own conversation with its owner — an ordinary reply there, never an errand's run (those returned
       // above) — whom the names its owner gave people mean, for the ones its owner's latest messages hold; last in its system text.
-      const remarked = remarksPassage(owner.rows[0]!.remarked ?? []);
+      const remarked = remarksPassage(remarkedRead === undefined ? [] : remarksSaid(remarkedRead));
       // One extra fact for ONE reply in the owner's conversation. It travels in the measured part of both plans, disappearing
       // with the tool if the model cannot take it. The invitation itself asks nothing of a tool, as a confirmation never does.
       let lookOffer: { points: string; ordinary: boolean } | undefined;
@@ -894,7 +896,7 @@ export class DbAgentPort implements AgentPort {
               ...(target ? { choices: true, poll: !!poll } : {}),
               ...tapped,
               ...(activity ? { activity: true as const } : {}),
-              ...(owner.rows[0]!.named === true ? { tell: true as const } : {}),
+              ...(namesFriend ? { tell: true as const } : {}),
               ...(drawFor !== null ? { draw: true } : {}),
               ...(mayWeb ? { web: true } : {}),
               ...(ask ? { ask: true } : {}),

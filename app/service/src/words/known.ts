@@ -1,6 +1,6 @@
 import type { Config } from "../config.ts";
 import type { Db, Queryable } from "../db.ts";
-import { haveTextKeys, lockingKeyNumber, seal, textKeys, useTextKeys } from "./lock.ts";
+import { haveTextKeys, lockingKeyNumber, lockNewWords, seal, textKeys, useTextKeys } from "./lock.ts";
 
 /**
  * The service does not start without its keys, nor with ones that are not this database's (docs/design/2026-12-23-sealed-at-rest.md):
@@ -9,13 +9,12 @@ import { haveTextKeys, lockingKeyNumber, seal, textKeys, useTextKeys } from "./l
  */
 const KNOWN = "Haiyo";
 
-/** The second part of the change turns this on, with the statements that write words. */
-const WORDS_ARE_LOCKED: boolean = false;
-/** Whether new words and new files are locked, or only opened (`TEXT_SEAL=read`). THE one place that says so. */
-export const locksNow = (config: Pick<Config, "sealWords">): boolean => WORDS_ARE_LOCKED && config.sealWords;
-
-/** This process's keys from its configuration. (A test process gives them once, for every app it builds.) */
-export function holdTextKeys(config: Pick<Config, "textKeys">): void {
+/**
+ * This process's keys from its configuration, and whether it locks new words or only opens (`TEXT_SEAL=read`, the one step back). (A test
+ * process gives the keys once, for every app it builds.)
+ */
+export function holdTextKeys(config: Pick<Config, "textKeys" | "sealWords">): void {
+  lockNewWords(config.sealWords);
   if (config.textKeys) useTextKeys(config.textKeys);
   else if (!haveTextKeys()) {
     throw new Error(

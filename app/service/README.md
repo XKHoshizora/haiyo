@@ -10390,7 +10390,7 @@ and the files' wrapper are here and tested; nothing of the service writes locked
 - **Words that do not open** (another key, a damaged row) are shown as （这段内容打不开了） and a one-piece value is absent; the log says how many, by the
   key's number (`words_unopened`). They carry a second mark (U+FDD2), and a statement whose parameter holds the sentence with it is refused (409
   `words_unopened`): what a restored key could still open is never written over.
-- **What is locked** is decided for every column in `WORDS_PLAN` (`src/accounts/erase.ts`): `locked`, or `stays, because …`. Who, where, when, what
+- **What is locked** is decided for every column in `WORDS_PLAN` (`src/words/plan.ts`): `locked`, or `stays, because …`. Who, where, when, what
   kind and how many stay readable; names, handles and what an Agent says of itself to everybody do too. A column that becomes `locked` needs a
   migration with its index, and a key added to `READABLE_KEYS` one that replaces `public.words_readable_keys` and makes the indexes on JSON
   columns again (`tests/words-list.test.ts` holds the lists to each other).

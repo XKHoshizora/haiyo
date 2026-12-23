@@ -1,5 +1,6 @@
 import { cleanText } from "../agents/runtime/prompt.ts";
 import { weight } from "./weight.ts";
+import { saysUnopened } from "../words/lock.ts";
 
 /**
  * What may be stored as a note. A note is stored as it was written (no folding, no stripping of brackets, quotes or
@@ -53,10 +54,10 @@ const BARE_DOMAIN_PATH = /\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?!(?:js|ts|py|md|go|rs
 
 export { cleanText };
 
-/** The cleaned text; null when nothing is left or it looks like a key or secret. */
+/** The cleaned text; null when nothing is left, it looks like a key or secret, or it says of words that they did not open: that is no memory. */
 function tidy(text: string): string | null {
   const clean = cleanText(text);
-  return clean === "" || keyLike(clean) ? null : clean;
+  return clean === "" || keyLike(clean) || saysUnopened(clean) ? null : clean;
 }
 
 /** What the owner typed as a note. No limit but the room's, and no rule about instructions or links. */

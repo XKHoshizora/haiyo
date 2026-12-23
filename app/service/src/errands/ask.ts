@@ -10,6 +10,7 @@ import { lockConversation, lockConversationKeys, takenBack } from "../conversati
 import type { Db, Queryable, Tx } from "../db.ts";
 import { notDesk } from "../messages/model.ts";
 import { modelUsable } from "../models/resolve.ts";
+import { keyed } from "../words/lock.ts";
 import type { Notifier } from "../push/notify.ts";
 import { addContact } from "../social/agent-contacts.ts";
 import type { SocialEvents } from "../social/events.ts";
@@ -18,7 +19,7 @@ import type { Judge } from "../judge/client.ts";
 import { handleOf } from "../principals/store.ts";
 import { remarksGiven } from "../principals/remarks.ts";
 import { closedBySubject, discoverable, discoverableSql, reach } from "../social/reach.ts";
-import { type AskedAgent, type AskRecord, type KeyVerdict, readRecord, saidSha256, storeRecord, storeRetryChoices } from "./askback.ts";
+import { type AskedAgent, type AskRecord, forgetRecord, type KeyVerdict, readRecord, saidSha256, storeRecord, storeRetryChoices } from "./askback.ts";
 import { intentScored, reserveContinues, reserveIntent, saysNothing, saysWhat } from "./judge.ts";
 import { askerAdmissible, threadsReached } from "./limits.ts";
 import { ownerMayErrand } from "./owners.ts";
@@ -794,7 +795,7 @@ async function dropInterim(deps: AskDeps, run: Run, row: StoredRow, maxSeq: numb
   await deps.db.tx(async (t) => {
     await lockInstruction(t, run.conversationId, maxSeq);
     const gone = await t.query("delete from errand_instructions where id = $1 and outcome = 'not_named' returning id", [row.id]);
-    if (gone.rows.length > 0) await t.query("delete from errand_marks where key like $1", [`errand-ask:${row.id}:%`]);
+    if (gone.rows.length > 0) await forgetRecord(t, row.id);
   });
 }
 
@@ -1002,7 +1003,7 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[], until
   let said = "";
   /** The whole instruction's text, where `said` is this turn's alone: an ask nothing took joined a turn that names whom it is for. */
   let whole: string | null = null;
-  const digest = (): string => saidSha256(whole ?? said);
+  const digest = (): string => keyed(run.conversationId, saidSha256(whole ?? said));
   let reading: Reading;
   let clarify: Clarify | undefined;
   /** R-f: the ask-back's mapping — every Agent it holds with its keys as shown — when this turn answers it. */

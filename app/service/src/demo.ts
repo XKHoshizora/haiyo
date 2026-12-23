@@ -235,12 +235,12 @@ export async function seedDemo(db: Db, config: Config, auth: Auth, input: DemoIn
     }
 
     // The group: the one it made where all four still are, or a new one (also after a review left it).
-    const groups = await t.query<{ id: string }>(
-      "select id from conversations where type = 'group' and creator_id = $1 and title = $2 and closed_at is null order by created_at",
-      [reviewerId, GROUP_TITLE],
+    const groups = await t.query<{ id: string; title: string | null }>(
+      "select id, title from conversations where type = 'group' and creator_id = $1 and closed_at is null order by created_at",
+      [reviewerId],
     );
     let groupId: string | null = null;
-    for (const g of groups.rows) {
+    for (const g of groups.rows.filter((r) => r.title === GROUP_TITLE)) {
       const members = new Set(await currentMemberIds(t, g.id));
       if ([reviewerId, ...memberIds].every((id) => members.has(id))) {
         groupId = g.id;

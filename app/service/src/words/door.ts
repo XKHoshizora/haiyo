@@ -1,11 +1,14 @@
 import pg from "pg";
-import { admit, MARK, openValue } from "./lock.ts";
+import { admit, locksNewWords, MARK, openValue, refuseSentence, seal, sealBody } from "./lock.ts";
+import { wordsGoingIn, type Carries } from "./statement.ts";
 
 /**
  * The one door between the service and its database (docs/design/2026-12-23-sealed-at-rest.md): every pool and every connection of the
  * service is made here, so that nothing has to know what is locked.
  *
  *  - Out: every token a statement gives back is opened, in a text, a list or JSON, wherever it stands, once.
+ *  - In: a parameter that a statement writes into a locked column (`WORDS_PLAN`, plan.ts) is locked, whoever wrote the statement: the door
+ *    reads that from the statement itself (statement.ts). This is the one place that locks words.
  *  - In: only a token this process made (`seal`, lock.ts) may go in, and only as a parameter. A mark that somebody else brought, whole
  *    or half, is dropped, and what was read as words that did not open is never written back over them.
  *
@@ -45,24 +48,46 @@ function admitted(value: unknown): unknown {
   return admit(JSON.stringify(value));
 }
 
-const NOT_A_STATEMENT = "a statement goes to the database as its text and its values";
-
-/** The values of a statement: a list, or none. (Anything else would go past this look at them.) */
-function admittedValues(values: unknown): unknown {
-  if (values === undefined || values === null) return values;
-  if (!Array.isArray(values)) throw new Error(NOT_A_STATEMENT);
-  return values.map(admitted);
+/** A parameter that goes into a locked column: its words locked. */
+function locked(value: unknown, carries: Carries): unknown {
+  if (value === null || value === undefined) return value;
+  if (carries === "text") {
+    const text = typeof value === "string" ? value : typeof value === "object" ? JSON.stringify(value) : String(value);
+    refuseSentence(text);
+    return admit(seal(text));
+  }
+  let body = value;
+  if (typeof value === "string") {
+    try {
+      body = JSON.parse(value);
+    } catch {
+      // (No JSON: the database says so, in its own words. An error of ours would quote what it was.)
+      return admitted(value);
+    }
+  }
+  return admit(JSON.stringify(sealBody(body)));
 }
 
-/** A statement as its text, or as a configuration with its text and perhaps its values. */
-function admittedStatement(statement: unknown): unknown {
-  const config = typeof statement === "string" ? null : ({ ...(statement as pg.QueryConfig) } satisfies Partial<pg.QueryConfig>);
-  const text = config ? config.text : (statement as string);
+const NOT_A_STATEMENT = "a statement goes to the database as its text and its values";
+
+/** The values of the statement `text`: a list, or none. (Anything else would go past this look at them.) */
+function admittedValues(text: string, values: unknown): unknown {
+  if (values === undefined || values === null) return values;
+  if (!Array.isArray(values)) throw new Error(NOT_A_STATEMENT);
+  const words = locksNewWords() ? wordsGoingIn(text) : null;
+  return values.map((value, i) => {
+    const carries = words?.get(i + 1);
+    return carries ? locked(value, carries) : admitted(value);
+  });
+}
+
+/** The text of a statement given as its text, or as a configuration with its text and perhaps its values. */
+function textOf(statement: unknown): string {
+  const text = typeof statement === "string" ? statement : (statement as Partial<pg.QueryConfig> | null)?.text;
   // A cursor, a copy, a query object: it would write its own parameters and read with its own parsers.
   if (typeof text !== "string") throw new Error(NOT_A_STATEMENT);
   if (text.includes(MARK)) throw new Error("words go to the database as a parameter, never in the statement");
-  if (!config) return statement;
-  return config.values === undefined ? config : { ...config, values: admittedValues(config.values) };
+  return text;
 }
 
 /** `config` with this door's parsers. (By its properties' descriptors: the pool hides the password from an ordinary copy.) */
@@ -83,10 +108,16 @@ export class WordsClient extends pg.Client {
   // the tests that count statements do, sees what it saw before. A statement refused here fails as one the database refused does.)
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   override query(...args: any[]): any {
-    const callback = args.slice(1).find((a) => typeof a === "function") as ((err: Error) => void) | undefined;
+    const [statement, ...rest] = args as [unknown, ...unknown[]];
+    const callback = rest.find((a) => typeof a === "function") as ((err: Error) => void) | undefined;
     let sent: unknown[];
     try {
-      sent = args.map((given: unknown, i) => (i === 0 ? admittedStatement(given) : typeof given === "function" ? given : admittedValues(given)));
+      const text = textOf(statement);
+      const values = (statement as Partial<pg.QueryConfig>).values;
+      sent = [
+        typeof statement === "string" ? statement : { ...(statement as pg.QueryConfig), ...(values === undefined ? {} : { values: admittedValues(text, values) }) },
+        ...rest.map((given) => (typeof given === "function" ? given : admittedValues(text, given))),
+      ];
     } catch (err) {
       if (!callback) return Promise.reject(err as Error);
       process.nextTick(callback, err);

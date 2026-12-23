@@ -2,10 +2,11 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, expect, it } from "vitest";
-import { eraseDue, ERASED_NAME, ERASURE_PLAN, LOCKED_COLUMNS, WORDS_PLAN, wordsStatements } from "../src/accounts/erase.ts";
+import { eraseDue, ERASED_NAME, ERASURE_PLAN } from "../src/accounts/erase.ts";
 import { DELETION_GRACE_DAYS } from "../src/accounts/withdraw.ts";
 import { fsBlobStore } from "../src/attachments/blob.ts";
 import { readRecord, saidSha256, storeRecord } from "../src/errands/askback.ts";
+import { LOCKED_COLUMNS, WORDS_PLAN, wordsStatements } from "../src/words/plan.ts";
 import { signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
 import { seedErrand } from "./helpers/errands.ts";
@@ -13,7 +14,7 @@ import { useApp } from "./helpers/harness.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
 
 /**
- * What an erased account leaves of its WORDS (accounts/erase.ts `WORDS_PLAN`; docs/design/2026-12-16-public-trial-readiness.md §E). The
+ * What an erased account leaves of its WORDS (words/plan.ts `WORDS_PLAN`; docs/design/2026-12-16-public-trial-readiness.md §E). The
  * rows that name a person are the other guard's (account-deletion.test.ts); a row that stays as a shell — a run, an errand — was found
  * still holding a sentence of theirs, so every column that can hold one has its decision here, and the whole database is read after one.
  */
@@ -28,11 +29,11 @@ async function erase(who: Actor) {
   expect((await db.query("select erased_at from principals where id = $1", [who.id])).rows[0].erased_at).not.toBeNull();
 }
 
-/** The tables where `word` is anywhere in a row, read as text. */
+/** The tables where `word` is anywhere in a row, read as text: every row, for what is locked is open only here. */
 async function holding(word: string): Promise<string[]> {
   const { rows } = await db.query<{ t: string }>("select quote_ident(tablename) as t from pg_tables where schemaname = 'public' order by 1");
   const found: string[] = [];
-  for (const { t } of rows) if (((await db.query(`select 1 from ${t} x where strpos(x::text, $1) > 0 limit 1`, [word])).rowCount ?? 0) > 0) found.push(t);
+  for (const { t } of rows) if ((await db.query<{ row: string }>(`select x::text as row from ${t} x`)).rows.some((r) => r.row.includes(word))) found.push(t);
   return found;
 }
 
@@ -89,8 +90,8 @@ it("after an erasure nothing of theirs is anywhere in the database: not in a run
   const timed = JSON.stringify({ id: "11111111-1111-4111-8111-111111111111", n: 1, said: mine, saidSeq: 1, what: mine, setAt: "2026-12-20T00:00:00.000Z", at: "2026-12-21T00:00:00.000Z" });
   await db.query(
     `insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, covers_seq, triggered_by, caller_id, lane, asker_ids, call_seqs, timed, errand_basis, error, diagnostics, shown_notes, finished_at)
-     values ('reply', $1, $2, $3, 'done', 1, 'timed', $3, 'own', array[$3::uuid], '{}', $4::jsonb, $5, $5, to_jsonb($5::text), to_jsonb(array[$5::text]), now())`,
-    [e.own, e.x, p.id, timed, mine],
+     values ('reply', $1, $2, $3, 'done', 1, 'timed', $3, 'own', array[$3::uuid], '{}', $4::jsonb, $5, $6, to_jsonb($6::text), to_jsonb(array[$6::text]), now())`,
+    [e.own, e.x, p.id, timed, mine, mine],
   );
   // What was asked, as the resolver keeps it: once by them, once by the other owner of them.
   const ask = async (own: string, name: string, id: string) => {
@@ -121,7 +122,7 @@ it("after an erasure nothing of theirs is anywhere in the database: not in a run
   expect((await db.query("select triggered_by, timed ? 'id' as from_timer from agent_runs where triggered_by = 'timed' and owner_id = $1", [p.id])).rows).toEqual([{ triggered_by: "timed", from_timer: true }]);
   // The other owner's: what their own Agent was about to say and what it told them, and the notices, from 已注销用户.
   expect((await db.query("select opening_text from errands where id = $1", [back.errand.id])).rows[0].opening_text).toBe(theirs);
-  expect((await db.query("select errand_id::text, side from errand_reports where text = $1 order by side", [theirs])).rows).toEqual([
+  expect((await db.query("select errand_id::text, side, text from errand_reports order by side")).rows.flatMap((r) => (r.text === theirs ? [{ errand_id: r.errand_id, side: r.side }] : []))).toEqual([
     { errand_id: back.errand.id, side: "initiator" },
     { errand_id: e.errand.id, side: "target" },
   ]);

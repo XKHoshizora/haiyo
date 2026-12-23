@@ -25,6 +25,7 @@ import { eraseDue, reapplyErasureList } from "./accounts/erase.ts";
 import { createBlobStore, type BlobStore } from "./attachments/blob.ts";
 import { registerBodyDeadline } from "./body-deadline.ts";
 import { runSweep, startSweeper } from "./attachments/sweeper.ts";
+import { codeOf, forgetLocked, lockWhatIsOpen } from "./words/job.ts";
 import { configureStats } from "./memory/stats.ts";
 import { sweepMemoryChanges } from "./memory/sweep.ts";
 import { sweepExpiredSignups } from "./auth/invites.ts";
@@ -40,7 +41,7 @@ import { createLookWriter, lookWriterModel, type LookWriter } from "./agents/loo
 import { listenLookChanges } from "./agents/look-signal.ts";
 import type pg from "pg";
 import { WordsClient } from "./words/door.ts";
-import { checkTextKeys, holdTextKeys, locksNow } from "./words/known.ts";
+import { checkTextKeys, holdTextKeys } from "./words/known.ts";
 import { onUnopened } from "./words/lock.ts";
 import { runDigestJob } from "./memory/digest.ts";
 import { runDreamJob } from "./memory/dream.ts";
@@ -296,6 +297,8 @@ export interface BuildOptions {
    * (`app.staleRunSweep.run()` still sweeps by hand), or shorter delays.
    */
   staleRunSweep?: false | { initialDelayMs?: number; intervalMs?: number };
+  /** The job that locks what is open (src/words/job.ts; default: first a minute after start, then every ten). Tests: `false` turns it off. */
+  wordsJob?: false | { initialDelayMs?: number; intervalMs?: number };
   /**
    * The proactive scheduler (`Deps.proactive`), built when the judgement model is configured, waiting
    * `PROACTIVE.debounceMs`. Tests: `false` builds none, `{ delayMs }` a shorter wait.
@@ -656,7 +659,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   const ownsDb = overrides.db === undefined;
   const db = overrides.db ?? createDb(loaded.databaseUrl, { statementTimeoutMs: loaded.dbStatementTimeoutMs, acquireTimeoutMs: loaded.dbAcquireTimeoutMs });
   // Before anything is read: a key that does not open what this database holds must not get as far as writing.
-  await checkTextKeys(db, locksNow(loaded)).catch(async (err: unknown) => {
+  await checkTextKeys(db, loaded.sealWords).catch(async (err: unknown) => {
     if (ownsDb) await db.close().catch(() => {});
     throw err;
   });
@@ -1349,6 +1352,23 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
     }
   });
   app.addHook("onClose", async () => staleTimer?.stop());
+
+  // What people write is locked as it is written (words/door.ts); this locks what a site from before holds, and whatever was missed. While
+  // nothing new is locked (`TEXT_SEAL=read`) it rests, and forgets that it was ever done.
+  const wordsStop = new AbortController();
+  const lockWords = () =>
+    lockWhatIsOpen({ db: deps.db, blobs: deps.blobs, log: app.log, stop: wordsStop.signal }).catch((err: unknown) => {
+      app.log.error({ metric: "words_job_failed", code: codeOf(err) }, "the job that locks what is open failed; it runs again shortly");
+    });
+  let wordsTimer: { stop(): Promise<void> } | undefined;
+  app.addHook("onReady", async () => {
+    if (!config.sealWords) await forgetLocked(deps.db).catch((err: unknown) => app.log.error({ metric: "words_job_failed", code: codeOf(err) }, "TEXT_SEAL=read: what was locked before could not be noted"));
+    else if (options.wordsJob !== false) wordsTimer = startStaleRunSweep(lockWords, app.log, { intervalMs: 10 * 60_000, ...options.wordsJob });
+  });
+  app.addHook("onClose", async () => {
+    wordsStop.abort();
+    await wordsTimer?.stop();
+  });
 
   // Mail in `resend` mode: the rows are written with the work that causes them; this delivers them afterwards, outside every request.
   // Its key is read at each call (src/site-keys.ts, slot `mail`: the back office's, else RESEND_API_KEY): a key changed in the back

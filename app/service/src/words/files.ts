@@ -222,6 +222,9 @@ export interface WordsFiles extends BlobStore {
   relock(key: string): Promise<boolean>;
 }
 
+/** Whether `store` locks its files. (The service's own does; one a test gives the app may not.) */
+export const locksFiles = (store: BlobStore): store is WordsFiles => "relock" in store;
+
 /** How often a ranged read begins again because another file took the place of the one it had begun with. (The job does that once.) */
 const TRIES = 3;
 

@@ -2,9 +2,8 @@ import { afterEach, expect, it, vi } from "vitest";
 import { loadConfig } from "../src/config.ts";
 import { AppError } from "../src/errors.ts";
 import {
-  admit, MARK, onUnopened, openText, openValue, parseTextKeys, readmitBody, readmitText, seal, sealBody, sealPiece, UNOPENED, UNOPENED_MARK, useTextKeys,
+  admit, bodyIsOpen, MARK, onUnopened, openText, openValue, parseTextKeys, readmitBody, readmitText, seal, sealBody, sealPiece, UNOPENED, UNOPENED_MARK, useTextKeys,
 } from "../src/words/lock.ts";
-import { bodyIsOpen, textIsOpen } from "./helpers/open-words.ts";
 import { TEST_TEXT_KEYS } from "./helpers/text-keys.ts";
 
 /** The lock by itself (src/words/lock.ts): nothing here touches the database. `stored`: what a value is once the client has let it in. */
@@ -18,7 +17,7 @@ afterEach(() => {
 });
 
 it("locks words and opens them again, never twice to the same letters, and leaves what is empty or absent as it is", () => {
-  for (const text of ["你好", "a", " ", "line\nline \"quoted\" \\ back", "🙂".repeat(5000)]) {
+  for (const text of ["你好", "a", " a ", "line\nline \"quoted\" \\ back", "🙂".repeat(5000)]) {
     const at = stored(seal(text));
     expect(at).toMatch(/^\uFDD0t1\.[A-Za-z0-9_-]{39,}\uFDD1$/);
     if (text.length > 3) expect(at).not.toContain(text);
@@ -92,9 +91,9 @@ it("only what this process locked keeps its mark on the way in; a token from any
 it("sealed twice is sealed once, and a text or a body that is partly locked is locked for the rest", () => {
   expect(openText(stored(seal(seal("一次"))))).toBe("一次");
   const half = readmitText(`${stored(seal("锁好的"))}，后来加的`);
-  expect(textIsOpen(stored(half))).toBe(true);
+  expect(bodyIsOpen(stored(half))).toBe(true);
   const all = stored(seal(half));
-  expect(textIsOpen(all)).toBe(false);
+  expect(bodyIsOpen(all)).toBe(false);
   expect(openText(all)).toBe("锁好的，后来加的");
 
   const old = { ...(storedBody({ text: "锁好的", toolCalls: [{ q: "也锁好的" }] }) as object), text2: "没锁", queries: ["没锁"] };
@@ -190,7 +189,7 @@ it("the service does not start without a key, and says how to make one; a config
   // (A process of its own has no key yet: this one's was given to it before the file.)
   vi.resetModules();
   const fresh = await import("../src/words/known.ts");
-  expect(() => fresh.holdTextKeys({ textKeys: null })).toThrow(/TEXT_KEYS.*does not start without it.*openssl rand -base64 32/);
+  expect(() => fresh.holdTextKeys({ textKeys: null, sealWords: true })).toThrow(/TEXT_KEYS.*does not start without it.*openssl rand -base64 32/);
   expect(() => fresh.holdTextKeys(loadConfig({ ...base, TEXT_KEYS: TEST_TEXT_KEYS }))).not.toThrow();
-  expect(() => fresh.holdTextKeys({ textKeys: null })).not.toThrow();
+  expect(() => fresh.holdTextKeys({ textKeys: null, sealWords: true })).not.toThrow();
 });

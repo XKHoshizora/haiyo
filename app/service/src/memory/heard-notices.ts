@@ -1,4 +1,5 @@
 import type { Tx } from "../db.ts";
+import { didOpen } from "../words/lock.ts";
 
 /**
  * What an owner's Agent heard in a group lives in three places: the hearsay entry (`agent_hearsay`), the record of the memory change that
@@ -8,6 +9,7 @@ import type { Tx } from "../db.ts";
  * - the change records (`ops`), by the speaker's id and the time and group heard;
  * - a notice's line, by the notice's own per-line link (`heard`: `{conversationId, speakerId, saidAt}`, written since 2026-12-16).
  * An older notice without that link is left as it is: no line is matched by its position or by a name (on the hardening list).
+ * So is a record or a notice whose words did not open (words/lock.ts): nobody can read them, and a key put back finds them whole.
  * Each notice changed is returned, so its owner's open page is sent it again.
  */
 export interface NoticeChanged {
@@ -28,10 +30,11 @@ const isOp = (o: unknown): o is Record<string, unknown> => typeof o === "object"
 
 /** The change records whose hearsay operations match `which`: each with its `hearsay_add` operations in order. */
 async function changesWith(t: Tx, filter: string, params: unknown[]): Promise<Array<{ id: string; ops: Array<Record<string, unknown>> }>> {
-  return (await t.query<{ id: string; ops: Array<Record<string, unknown>> }>(
+  const { rows } = await t.query<{ id: string; ops: Array<Record<string, unknown>> }>(
     `select id::text, ops from memory_changes c where exists (select 1 from jsonb_array_elements(c.ops) o where ${filter}) for update`,
     params,
-  )).rows;
+  );
+  return rows.filter((c) => didOpen(c.ops));
 }
 
 /**
@@ -61,7 +64,7 @@ async function rewriteNotices(
       const linked = typeof line === "string" && isOp(h) && o.heardMatch({ conversationId: String(h.conversationId), speakerId: String(h.speakerId), saidAt: String(h.saidAt) });
       return linked ? o.rewrite(line as string) : line;
     });
-    if (next.every((l, i) => l === lines[i])) continue;
+    if (next.every((l, i) => l === lines[i]) || !didOpen(lines)) continue;
     await t.query("update messages set body = jsonb_set(body, '{lines}', $2::jsonb) where id = $1", [r.id, JSON.stringify(next)]);
     if (r.owner_id) changed.push({ conversationId: r.conversation_id, seq: Number(r.seq), ownerId: r.owner_id });
   }

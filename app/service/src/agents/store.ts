@@ -11,6 +11,7 @@ import { lockProviderModels } from "../providers/store.ts";
 import { dropLook } from "./look-store.ts";
 import { forgetSummaries } from "./summary/store.ts";
 import { parseStanding, type WithStanding } from "./external/authority.ts";
+import { sentBack } from "../words/lock.ts";
 
 export type ReplyMode = "always" | "mention";
 
@@ -393,28 +394,33 @@ export interface AgentPatch {
   model?: AgentModel;
 }
 
-/** Applies an edit to a locked, undeleted Agent; a persona that differs from the stored one is a new version. */
+/**
+ * Applies an edit to a locked, undeleted Agent; a persona that differs from the stored one is a new version. The words of the Agent that the
+ * edit does not change are not written again: one that did not open (words/lock.ts) stays as it lies, and holds up no other setting.
+ */
 export async function updateAgent(t: Tx, current: AgentRow, patch: AgentPatch): Promise<AgentRow> {
   const next = { ...current, ...patch };
-  const personaVersion = next.persona === current.persona ? current.personaVersion : current.personaVersion + 1;
+  const newWords = (of: "intro" | "field" | "persona") => (sentBack(next[of], current[of]) ? null : next[of]);
+  const newCall = !sentBack(next.ownerAppellation, current.ownerAppellation);
+  const personaVersion = newWords("persona") === null ? current.personaVersion : current.personaVersion + 1;
   await t.query(
-    `update agents set intro = $2, field = $3, persona = $4, persona_version = $5, reply_mode = $6, group_mentions = $7,
+    `update agents set intro = coalesce($2, intro), field = coalesce($3, field), persona = coalesce($4, persona), persona_version = $5, reply_mode = $6, group_mentions = $7,
             reasoning = $8, model_source = $9, site_model_id = $10, provider_id = $11, provider_model = $12, chain_budget_micro = $13,
-            owner_appellation = $14, proactive = $15, proactive_level = $16, memory = $17, memory_ask = $18, shared_notes = $19,
+            owner_appellation = case when $24::boolean then $14 else owner_appellation end, proactive = $15, proactive_level = $16, memory = $17, memory_ask = $18, shared_notes = $19,
             whisper_elsewhere = $20, web_search = $21, others_reasoning = $22, proactive_reasoning = $23
       where principal_id = $1`,
     [
       current.id,
-      next.intro,
-      next.field,
-      next.persona,
+      newWords("intro"),
+      newWords("field"),
+      newWords("persona"),
       personaVersion,
       next.replyMode,
       next.groupMentions,
       next.reasoning,
       ...modelParams(next.model),
       next.chainBudgetMicro.toString(),
-      next.ownerAppellation,
+      newCall ? next.ownerAppellation : null,
       next.proactive,
       next.proactiveLevel,
       next.memory,
@@ -424,6 +430,7 @@ export async function updateAgent(t: Tx, current: AgentRow, patch: AgentPatch): 
       next.webSearch,
       next.othersReasoning,
       next.proactiveReasoning,
+      newCall,
     ],
   );
   // A new name is a name given now (`name_changed_at`, migration 080: an errand's notes pass reads a rename since the instruction, errands/notes.ts).
@@ -530,18 +537,20 @@ export async function setAppellation(t: Tx, agent: AgentRow, targetId: string, a
     [targetId, agent.id, agent.ownerId],
   );
   if (!qualifies.rowCount) throw notFound();
-  const { rows } = await t.query<{ n: number; has: boolean }>(
-    "select count(*)::int as n, coalesce(bool_or(principal_id = $2), false) as has from agent_appellations where agent_id = $1",
+  const { rows } = await t.query<{ n: number; now: string | null }>(
+    `select (select count(*)::int from agent_appellations where agent_id = $1) as n,
+            (select x.appellation from agent_appellations x where x.agent_id = $1 and x.principal_id = $2) as now`,
     [agent.id, targetId],
   );
-  if (!rows[0]!.has && rows[0]!.n >= MAX_APPELLATIONS) throw new AppError(409, "too_many");
-  const { rowCount } = await t.query(
+  const { n, now } = rows[0]!;
+  if (now === appellation) return false;
+  if (now === null && n >= MAX_APPELLATIONS) throw new AppError(409, "too_many");
+  await t.query(
     `insert into agent_appellations (agent_id, principal_id, appellation) values ($1, $2, $3)
-     on conflict (agent_id, principal_id) do update set appellation = excluded.appellation
-       where agent_appellations.appellation <> excluded.appellation`,
+     on conflict (agent_id, principal_id) do update set appellation = excluded.appellation`,
     [agent.id, targetId, appellation],
   );
-  return (rowCount ?? 0) > 0;
+  return true;
 }
 
 /** Removes what `agentId` calls `targetId`; false when there was no such row. */
