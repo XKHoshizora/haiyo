@@ -404,6 +404,14 @@ describe("N: the chat header gives the title the room (the three controls stay 4
     expect(px(merged(rulesFor(withSocial, ".memory-room > .learned-scope"))["margin-top"])).toBeGreaterThanOrEqual(8);
   });
 
+  it("the Agent form's bar hides the fields it stands over: their words do not show through between its own", () => {
+    expect(merged(rulesFor(rules, ".form-bar")).background).toBe("var(--surface-solid)");
+  });
+
+  it("who asks for my Agent and until when is read whole in the contacts, on a second line when the buttons leave no room", () => {
+    expect(merged(rulesFor(withSocial, ".social-row .row-preview"))).toMatchObject({ "white-space": "normal", "overflow-wrap": "anywhere" });
+  });
+
   it("会话资料 laid over a chat hides it: nothing of the messages shows through", () => {
     const over = merged(rulesFor(rules, ".side-col", "(max-width: 1280px)"));
     expect(over.position).toBe("absolute");

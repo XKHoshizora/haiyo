@@ -24,6 +24,8 @@
 /* ───────── the contacts page's Agent rows */
 .social-row { display: flex; align-items: center; gap: 12px; padding: 8px 20px; min-width: 0; }
 .social-row .row-body { flex: 1; min-width: 0; }
+/* Who asks and until when is what the answer rests on: beside the two buttons it wraps instead of being cut. */
+.social-row .row-preview { white-space: normal; overflow-wrap: anywhere; }
 .social-row-actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; flex: none; }
 .social-convs .row { width: 100%; }
 

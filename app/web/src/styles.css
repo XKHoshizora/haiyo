@@ -1592,10 +1592,10 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
    (a live region taken out of the page is often not announced when it comes back). */
 .form-actions .form-status { margin-right: auto; display: flex; flex-direction: column; }
 /* The Agent form's bar: a card stuck to the foot of the page's scroll area (clear of the home indicator), in the flow at the end, so
-   scrolled to the bottom it sits under the last field and covers nothing. The status line takes what room the buttons leave, or a row. */
+   scrolled to the bottom it sits under the last field and covers nothing. Opaque: the words it stands over would read as its own. The status line takes what room the buttons leave, or a row. */
 .form-bar {
   position: sticky; bottom: calc(10px + env(safe-area-inset-bottom)); z-index: 2; margin-top: 16px; padding: 10px 14px;
-  border: 1px solid var(--line); border-radius: var(--radius); background: rgba(var(--glass-rgb), 0.94); box-shadow: var(--shadow-bar);
+  border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-solid); box-shadow: var(--shadow-bar);
 }
 .form-bar .form-status { flex: 1 1 200px; min-width: 0; }
 .form-bar .form-status .reason { margin: 2px 0; }
