@@ -171,6 +171,6 @@ const big = PEOPLE[2];
 await plan("plain, the rare word", `select ${LIST} from messages_plain m where m.conversation_id = any($1::uuid[]) and (m.body ->> 'text') ilike $2 order by m.created_at desc limit 51`, [big.conversations, `%${TERMS[1][1]}%`]);
 await plan("blind-1, the rare word", `select ${LIST} from messages_a m where m.conversation_id = any($1::uuid[]) and m.marks_1 @> $2::int4[] order by m.created_at desc limit 102`, [big.conversations, `{${piecesOf(TERMS[1][1]).map((x) => blind(siteHash, x)).join(",")}}`]);
 const own = piecesOf(TERMS[1][1]).map((x) => big.conversations.map((id) => blind(hashKeys.get(id), x)));
-await plan("blind-c, the rare word", `select ${LIST} from messages_a m where m.conversation_id = any($1::uuid[]) and ${own.map((_, k) => `m.marks_c && ${k + 2}::int4[]`).join(" and ")} order by m.created_at desc limit 102`, [big.conversations, ...own]);
+await plan("blind-c, the rare word", `select ${LIST} from messages_a m where m.conversation_id = any($1::uuid[]) and ${own.map((_, k) => `m.marks_c && $${k + 2}::int4[]`).join(" and ")} order by m.created_at desc limit 102`, [big.conversations, ...own]);
 await c.end();
 if (!process.argv.includes("--keep")) await dropDatabase(NAME);
