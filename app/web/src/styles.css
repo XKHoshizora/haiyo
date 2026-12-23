@@ -348,6 +348,9 @@ button:disabled { cursor: not-allowed; }
    ui/composerKeyboard.js. Its look is a disabled button's.) */
 html[data-kbd="3"] .btn[aria-disabled="true"] { cursor: not-allowed; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+/* The ring is for what a person can act on. A heading only takes the focus from the app, so that a screen reader says what opened (ui/focusRules.js,
+   auth/AuthRoot.jsx); opened without a press before it (a link, a reload), a browser would draw the ring round it. This is for every page. */
+:is(h1, h2, h3, h4, h5, h6):focus-visible { outline: none; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 .muted { color: var(--ink-3); }
 .lab-logo { display: inline-block; flex: none; vertical-align: -0.2em; margin-right: 6px; }
