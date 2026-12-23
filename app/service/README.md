@@ -1196,6 +1196,9 @@ that write left it, and says so only while the two are the same, so any write th
 before this one, which knows nothing of the column and may run beside it: it needs no stop. No note from before it has the mark: those stay
 where they are.
 
+**Migration 177 (`177_refused_reply_runs.sql`).** It adds one partial index on `agent_runs`, of the replies that failed `content_refused`
+(What the model is shown). It needs no stop, and its Down drops the index alone (`tests/migration-177.test.ts`).
+
 **Migration 117 (the fresh accounting day's mark: `117_accounting_fresh_days.sql`).** It adds `accounting_fresh_days` (one row a
 run of `accounting:fresh-day`, keyed by the accounting date it started afresh, with the `SITE_TIMEZONE` it ran under, how many
 counter rows went and when; above) (`tests/migration-117-accounting-fresh-days.test.ts`). A new table that only the command reads:
@@ -2479,7 +2482,8 @@ written (Metering, Forgiveness); never tried again by itself (Automatic retry); 
 the model on the interface it was called through (Calling a model, Failures); never tried again by itself; choose another
 interface for the model on its provider, tick the interface it is served on, or choose another model —, `content_refused` — the
 provider does not accept the message (Calling a model, Failures); the same request would be refused again, so it is never tried again by
-itself, and the message is left out of what that model is sent from then on (What the model is shown): the conversation goes on, and
+itself, and the message is left out of what that model is sent from then on (What the model is shown), after a second refusal in a row all that
+was new since its last answer: the conversation goes on, and
 another model, or a new topic, are there too —, `answer_refused` — the provider held back what the model wrote; nothing is left out, and a
 retry may bring another answer; charged what the upstream reported —, or
 `busy`: the service's own trouble — the reply could not be started or stored, its attachments could not be read, or
@@ -7971,11 +7975,15 @@ releases a run and after a persona draft ends, and also looks every 2 s (another
   there are `assistant`, placed by what their runs covered; the call ends on the newest message of someone else's. A
   group has no new topic. Nothing of another conversation is read: the group's run reads the group, the Agent's own
   conversation reads only itself.
-  A message the model's provider refused is left out from then on (`context.ts` `REFUSED_THERE`), or it would have every later reply
-  there refused with it: the calls of each run of this Agent's here that failed `content_refused` on the route this reply is called on
-  (`agent_runs.error`, `route`, `call_seqs`: nothing else is kept for it). Only those, which were new to that run; never one this
-  reply itself answers, nor anything of the Agent's own. Another model, or the same one by another way, is shown them as ever, and so is everyone who reads the
-  conversation.
+  What the model's provider refused is left out from then on (`context.ts` `refusedThere`), or it would have every later reply
+  there refused with it. The run rows are all that remembers it (`agent_runs.error`, `route`, `call_seqs`, `covers_seq`; the index of
+  migration 177): each run of this Agent's here that failed `content_refused` on the route this reply is called on leaves out its own
+  calls; and one that failed so when another had already, with no reply answered on that route between them, leaves out everything after
+  what the last answered one covered, up to what it covered itself (none answered there yet: everything up to it), the Agent's own words
+  included. Its calls were not the trouble, then, but a line nobody called the Agent with, or one from before the model was changed. So one
+  bad line costs itself alone, and no conversation is blocked for more than two replies. Never one this reply itself answers. A quote of
+  one is left out as a quote the Agent may not see is. Another model, or the same one by another way, is shown it all as ever, and so is
+  everyone who reads the conversation. (Not covered: the summary of older messages, which another model writes.)
   A reply of the Agent's that proposed a persona is shown as its text followed by the proposal written out again as its
   block (Persona proposals, "What the Agent sees of it later"); it counts toward the budget like any text.
 - Attachments, read only through the download's own permission with the Agent as reader, and only after their stored

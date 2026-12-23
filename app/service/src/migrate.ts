@@ -189,6 +189,7 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
     "131's Down drops agent_runs.group_look_shown: whether an answer being written in a group was shown the look. A run in flight at that moment is prepared again by the next worker, which decides afresh; nothing said or charged changes. It must be undone before 130.",
   "132_group_seats":
     "132's Down drops memberships.seat_version and attention_after_seq. A change of seat and where counting began are forgotten. Roles, stays and read markers remain. It must be undone before 131.",
+  "177_refused_reply_runs": "Drops only the agent_runs_content_refused_idx index a reply uses to find what its model's vendor refused. It must be undone before the migration under it.",
   "172_note_sort_waiting":
     "172's Down forgets which notes are in the vault only because the judgement model gave no answer when they were written (sort_waiting_at on owner_notes and agent_notes). They stay in the vault until their owners take them out. No note is changed or deleted. Undo before 171.",
   "173_timer_lines":

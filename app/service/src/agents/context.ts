@@ -122,7 +122,7 @@ export interface ContextRun {
   hears?: true;
   /**
    * The route the reply will be called on (models/resolve.ts `routeOf`; port-impl.ts `begin`, in-site replies): a message that route's
-   * vendor refused is left out of what is shown (`REFUSED_THERE`). Absent: none is.
+   * vendor refused is left out of what is shown (`refusedThere`). Absent: none is.
    */
   route?: string;
   /** Retry a preview whose optional read failed in a fresh transaction. No summary and no more counts. */
@@ -893,7 +893,7 @@ const notThread = (run: Pick<ContextRun, "notThreads">, m: string): string => (r
 // and a floor set by the people whose messages this turn answers.
 export async function loadQuotes(
   q: Queryable,
-  run: Pick<ContextRun, "conversationId" | "choices" | "notThreads" | "refs" | "upTo"> & { agentId: string | null },
+  run: Pick<ContextRun, "conversationId" | "choices" | "notThreads" | "refs" | "upTo" | "route"> & { agentId: string | null },
   targets: readonly unknown[],
   after = 0,
 ) {
@@ -911,8 +911,8 @@ export async function loadQuotes(
       `select ${run.choices ? "case when m.kind = 'tap' then m.id end as tap_id, " : ""}m.seq::text as seq, m.body ->> 'text' as text, ${attachmentsSql("m")} as attachments,
               case when $5::boolean and m.kind = 'file' then ${ownFilesSql("m")} end as own_files
          from messages m ${run.agentId === null ? "" : VISIBLE_JOIN}
-        where ${run.agentId === null ? "$1::uuid is null and " : ""}m.conversation_id = $2 and m.seq = any($3::bigint[]) and m.removed_at is null and m.seq > $4 and ${notReport("m")}${notThread(run, "m")}`,
-      [run.agentId, run.conversationId, quotedSeqs, after, run.refs !== undefined],
+        where ${run.agentId === null ? "$1::uuid is null and " : ""}m.conversation_id = $2 and m.seq = any($3::bigint[]) and m.removed_at is null and m.seq > $4 and ${notReport("m")}${notThread(run, "m")}${run.route === undefined ? "" : ` and not m.seq <@ ${refusedThere("$6")}`}`,
+      [run.agentId, run.conversationId, quotedSeqs, after, run.refs !== undefined, ...(run.route === undefined ? [] : [run.route])],
     );
     const taps = run.agentId === null ? null : await cardsFor(q, [run.agentId], quoted.rows.flatMap(r => r.tap_id ? [r.tap_id] : []), run.upTo);
     for (const r of quoted.rows) {
@@ -936,14 +936,32 @@ export async function loadQuotes(
 }
 
 /**
- * SQL, an array of seqs: the messages the vendor of route `$16` will not take from this Agent (`$1`) in this conversation (`$2`). The run
- * that failed `content_refused` is the one that remembers it, by its route and the calls it answered: sent again, they would have every
- * later reply here refused with them. Only the calls, which were new to that run: what else it carried had been taken before. A run that
- * answered none names none. One array for the whole statement, whatever the page's size.
+ * SQL, a multirange of seqs: what the vendor of the route in `route` (a parameter, "$16") will not take from this Agent (`$1`) in this
+ * conversation (`$2`); sent again, it would have every later reply here refused with it. The runs that failed `content_refused` (`f`) are
+ * what remembers it, each judged by the last run of the same three that was answered before it (`d`):
+ * - its own calls, always: they are what was new;
+ * - when another had been refused since `d` too, everything after what `d` covered up to what `f` covered (with no `d`, everything up to
+ *   there). The calls were left out already and it was refused all the same: the trouble is in a line nobody called it with, in a line
+ *   from before the model was changed, or in an answer of its own, and nothing says which.
+ * So one bad line costs itself, and never blocks a conversation for more than two replies. One value for the whole statement, whatever the
+ * page's size, and an empty one from an empty corner of an index (migration 177) where nothing was refused.
  */
-export const REFUSED_THERE = `coalesce((select array_agg(s.seq) from agent_runs f cross join unnest(f.call_seqs) as s (seq)
+export const refusedThere = (route: string): string => `coalesce((select range_agg(x.seqs) from agent_runs f
+          left join lateral (select a.covers_seq, a.created_at from agent_runs a
+                              where a.agent_id = $1 and a.conversation_id = $2 and a.purpose = 'reply' and a.status = 'done' and a.route = ${route}::text
+                                and a.created_at < f.created_at
+                              order by a.created_at desc limit 1) d on true
+          cross join lateral (
+            select int8range(c.seq, c.seq, '[]') as seqs from unnest(f.call_seqs) as c (seq)
+            union all
+            select int8range(d.covers_seq, f.covers_seq, '(]')
+             where f.covers_seq > coalesce(d.covers_seq, -1)
+               and exists (select 1 from agent_runs e
+                            where e.agent_id = $1 and e.conversation_id = $2 and e.purpose = 'reply' and e.status = 'failed' and e.error = 'content_refused'
+                              and e.route = ${route}::text and e.created_at < f.created_at and (d.created_at is null or e.created_at > d.created_at))
+          ) x
           where f.agent_id = $1 and f.conversation_id = $2 and f.purpose = 'reply' and f.status = 'failed' and f.error = 'content_refused'
-            and f.route = $16::text), '{}'::bigint[])`;
+            and f.route = ${route}::text), '{}'::int8multirange)`;
 
 async function loadPage(
   q: Queryable,
@@ -1002,7 +1020,7 @@ async function loadPage(
         and ($12::bigint[] is null or m.seq = any($12::bigint[]))${
           // (Never one this very reply answers: it is asked to.)
           run.route === undefined ? "" : `
-        and (m.sender_id = $1 or m.seq = any($9::bigint[]) or m.seq = any($15::bigint[]) or m.seq <> all(${REFUSED_THERE}))`
+        and (m.seq = any($9::bigint[]) or m.seq = any($15::bigint[]) or not m.seq <@ ${refusedThere("$16")})`
         }
       order by m.seq desc
       limit $7) p
