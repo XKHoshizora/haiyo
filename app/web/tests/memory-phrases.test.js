@@ -87,7 +87,7 @@ describe("memorySentence", () => {
     expect(said([{ ...rule, why: "failed" }])).toBe("小助手有 1 件事没记下");
     expect(said([{ ...rule, why: "failed", text: null }])).toBe("小助手有 1 件事没做成");
     expect(said([rule, { ...rule, why: "untouched" }])).toBe("小助手有 2 件事没做成");
-    expect(said([rule], { lines: ["忘掉了：x"], count: 1, full: true })).toBe("小助手小憩时理了理记忆 · 有 1 件事没记下 · 快满了");
+    expect(said([rule], { lines: ["忘掉了：x"], count: 1, full: true })).toBe("小助手理了理记忆 · 有 1 件事没记下 · 快满了");
   });
   it("what could not be done this time says so, with the way to do it by hand; a note that holds a password is never written out", () => {
     const read = (n) => `${notKeptLine(n, "「关于我」")} ${notKeptWay(n)}`;
