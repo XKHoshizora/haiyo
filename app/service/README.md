@@ -6870,9 +6870,11 @@ could not be written, and on every other file. A client that does not know it ig
 160) carries, to every reader of the reply, `"preview": {"columns": ["供应商", …], "rows": [["A公司", "12,000", …], …], "rowCount": 3,
 "columnCount": 5}` inside its entry of `files`: the first five rows of six columns of its first sheet as the file shows them, and its
 size; where a chart was asked for with it, also `"chart": {"kind": "bar" | "line" | "pie", "names": "日期", "labels": ["9月", …],
-"at"?: ["2026-09-01", …], "rest"?: true, "series": [{"title": "支出（元）", "unit"?: "元", "values": ["3,420", …], "shares"?: ["29.6%", …],
-"total"?: "11,560"}], "note"?: "按月合计，共 46 行"}` — every name and number as text, as it is shown, one value for each label (`""` for
-an empty cell); a client reads the lengths from those texts, shows the chart in the place of the first rows, and shows the first rows if
+"at"?: ["2026-09-01", …], "rest"?: true, "series": [{"title": "支出（元）", "unit"?: "元", "values": ["3,420", …], "exact": [3420, …],
+"shares"?: ["29.6%", …], "total"?: "11,560"}], "note"?: "按月合计，共 46 行"}` — every name and number as text, as it is shown, one value for
+each label (`""` for an empty cell); `exact` holds the same numbers before they were rounded for the eye, which every length is drawn from
+(`null`: nothing to draw); `at` is there for a line over months, whose names are no dates. The words are Chinese like the rest of the
+page, the names of months in the table's language. A client shows the chart in the place of the first rows, and shows the first rows if
 it does not know the key or its kind; a Word file's or a PDF's `"preview": {"title": "周会纪要", "lines": ["…", "…", "…"], "pages": 2}` (its title, its first three lines,
 a PDF's pages) — read from the file's row in one more query, never stored in the body; absent on every other file.
 
@@ -8856,8 +8858,10 @@ names are put together the way the column's own `total` says, a date column by m
 is worked out exactly, there. What is drawn lives in `preview.chart`, a short summary of it (at most twelve values a column, the highest,
 the lowest, the total) in `made.chart` — what the model is told, and what a later reply's record and `read_file` show. The guard holds
 every string of both, by itself and joined (`chartSeen`): a hit there is a hit of the file (`fileNotHere("chart")`). A chart that cannot
-be drawn never fails its table: `said.chart.why` says why in one sentence. `from` and `chart` without `sheets` draws an earlier table's
-stored rows: a new file, or the chart of a table of the same reply that went without (`SendScope.mine`). Only a reply offered `chart` is
+be drawn never fails its table, whatever is written there (`ToolSpec.asWritten`): `said.chart.why` says why in one sentence, and what to
+write instead. `from` and `chart` without `sheets` draws an earlier table's stored rows as a new file. A `from` that names a file of the
+same reply (`SendScope.mine`) puts the new one in its place, under its number (`RunRefs.refile`), so that a second try leaves one card;
+only a drawing asked of a table that has one already is a second card. Only a reply offered `chart` is
 told to put real numbers into one (`DIAGRAM_LINE_CHART`, `offersChart`). `node scripts/try-charts.mjs` asks a real model twelve invented
 requests, three of which must not become a chart (`BENCH_BASE_URL`, `BENCH_KEY`, `BENCH_MODEL`; `--dry-run` without a network). A change is a new structure with
 `from`: a new file beside the earlier one (the same name gets the next number), and the answer says what changed, counted by us per

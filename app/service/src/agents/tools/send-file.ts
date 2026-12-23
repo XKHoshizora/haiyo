@@ -461,6 +461,9 @@ export async function sendFileTool(deps: Deps, scope: Scope, input: SendInput, s
     }
   }
 
+  // (A number the one before was given, to stay apart from an earlier file, stays with its place.)
+  if (instead !== null && nextName(name).toLowerCase() === instead.name.toLowerCase()) name = instead.name;
+
   const noRoom = instead === null ? full() : null;
   if (noRoom !== null) return refused("count", noRoom);
   // The place's notes, for the guard the worker runs over the file it writes (none in the Agent's own conversation).
