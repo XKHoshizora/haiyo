@@ -1184,6 +1184,12 @@ never reads: it needs no stop. Its Down drops them — every mark and every week
 an Agent's mention was made from. The words are shown only while the note still has it, so an undo, which puts a note's earlier time back,
 takes them away too. A nullable column the code before it never reads: it needs no stop. A row without it no longer shows its words.
 
+**Migration 172 (`172_note_sort_waiting.sql`).** It adds `sort_waiting_at` to `owner_notes` and `agent_notes`: the note is in the vault only
+because nobody could judge it, and is judged later (An Agent's memory, *A note nobody could judge*). It holds the note's own `updated_at` as
+that write left it, and says so only while the two are the same, so any write that does not say it again ends it: also one of the version
+before this one, which knows nothing of the column and may run beside it: it needs no stop. No note from before it has the mark: those stay
+where they are.
+
 **Migration 117 (the fresh accounting day's mark: `117_accounting_fresh_days.sql`).** It adds `accounting_fresh_days` (one row a
 run of `accounting:fresh-day`, keyed by the accounting date it started afresh, with the `SITE_TIMEZONE` it ran under, how many
 counter rows went and when; above) (`tests/migration-117-accounting-fresh-days.test.ts`). A new table that only the command reads:
@@ -3132,7 +3138,8 @@ An entry
 may be as long as its room has space (`roomOwner` 2000, `roomSelf` 3000 weight); otherwise 409 `{"error":
 "room_full", "left": n}` (`left` is a number and `count` a boolean, the only details that are not strings; `left` is about the room: for an addition what space is
 left, for an edit how long the new text may be, the note's old text counted as freed; an addition refused because the room already holds `roomNotes` notes adds `"count": true`, `left` still the weight really left) and nothing is stored. **The vault only fills by itself:** a note leaves it only when the
-owner sends `"vault": false` here. Any `vault` the owner sends is their choice, `unsure` becomes `false`, and no code
+owner sends `"vault": false` here, or, the one exception, when it was in there only because nobody could judge it (*A note nobody could
+judge*, below). Any `vault` the owner sends is their choice, `unsure` becomes `false`, and no code
 sorts that note again; without one a new note goes by the owner's setting (`newNotes`: `vault`, `open`, or `auto`: asked
 of the judgement model, in the vault when that cannot be asked or is not sure), and a text edit alone may move a note
 outside the vault into it (judged again; `unsure` then comes from that judgement) but never out, and never touches a note
@@ -3307,6 +3314,21 @@ as a review is (`memoryCall`, purpose `memory`: one call per room; the judgement
   in a day per owner, counted in this process's memory; rooms already done are not paid for again. What is remembered in
   memory (the failures, the rooms done) expires after 24 hours: a room that failed three times yesterday is tried again today.
   A room that napped, or was consolidated, within `dreamEveryMs` is not consolidated again by the sweep.
+- *A note nobody could judge* (`memory/waiting.ts`): while the judgement model gives no answer to the sorting — it is away, a day's limit is
+  reached, there is none — a new note goes into the vault, as safe as one judged private, and is marked as waiting there
+  (`sort_waiting_at`, migration 172). To everyone, its owner's page and every prompt included, it is a note in the vault and nothing else.
+  The same sweep, once it has queued the dreams, judges the waiting notes: one request each, one after another, the oldest first whoever's
+  it is. One that may be shared leaves the vault, one found private or unsure stays, and either waits no more. Nobody is asked or told, no
+  change is recorded and the note's `updatedAt` stays, so the change that made it is still undone. It takes at most half of the owner's
+  judgements of the day (`judgePerOwnerDay`, rounded down) and half of memory's of the site's (`judgeShare`): by default 150 of an owner's
+  and 4 000 in all, so what is written today is still sorted at once; the rest waits for the next day, and nothing is given up on. A request
+  that fails ends the pass until the next sweep, which asks about another note first: while the model is away that is one request a sweep. A
+  pass that has taken `dreamSweepMs` ends too, and the next sweep goes on. **Only a text as it was just written waits**: a note its owner
+  wrote, or an add or replace a review applied at once. One joined, split or restated by a merge or a dream, confirmed from a card, or put back by
+  an undo stays in the vault it is in. So does one that was judged, one the owner put or locked in the vault or has edited there, one an
+  answer asked to `lock` (also when the lock was dropped with the answer's other ops), one the owner would not take out when a card asked,
+  and any from before the mark. While such a card is open, while the owner's new notes all go into the vault (`newNotes` `vault`), or with
+  no Agent that remembers and reads that room, nothing is asked about a note and it waits on.
 - *A nap*: right after a change was applied or confirmed leaves a room at or above `napAt` of its limit, that room is
   consolidated at once, without waiting for idleness, at most once per `dreamEveryMs` per room (in this process's memory), and
   never with the owner's 入梦 switch off. A nap does not set `dreamed_at`. A room counts as consolidated only once the job has run, so
@@ -9862,7 +9884,7 @@ container `node dist/cli.js memory:stats --days 7` (`npm run memory:stats`, `mem
 | `review_failed` | a review's call returned nothing: no model to call on, too many calls running, or it failed (not one the memory allowance refused, which is `memory_refused_allowance`; not an answer that cannot be used; not the service stopping) |
 | `memory_refused_allowance` | a memory call (a review, a hearsay call, a dream or nap, a conversion, a rolling summary) was not started because the owner's memory allowance was spent; also a hearsay wake-up that kept its flags for the next site day without asking the judgement model, and a summary job that found it spent before reading its window |
 | `note_added`, `note_replaced`, `note_removed`, `note_locked` | a review's op was applied (not a pending card's; a confirmed card counts `card_confirmed` only; a merge counts `merge_joined` only) |
-| `lock_auto` | a review's `lock` applied at once, nobody asked (one per lock; every lock a review applies now is one; a lock of a note the owner took out of the vault, or of one already in it, is dropped and counts nothing) |
+| `lock_auto` | a review's `lock` applied at once, nobody asked (one per lock; every lock a review applies now is one; a lock of a note the owner took out of the vault, or of one already in it, is dropped and counts nothing; one that waited there for its judgement waits no more) |
 | `merge_joined` | a review's `merge` op, its notes joined in their own words, applied at once as a dream's merge (`MEMORY.mergeAuto` `"on"`; one put on a card by 先问我再记 counts `card_shown_ask_first` instead). Days before 2026-11-21 have `merge_auto` (a merge the judgement found faithful) and `merge_would_auto` / `merge_would_card` (observed) |
 | `merge_join_skipped` | a review's merge whose joined note could not be written — longer than `modelEntryMax`, or its room too full — so nothing happened to its notes |
 | `catchup_group_jobs`, `catchup_lines_judged`, `catchup_flags` | 也回顾一下 in a group (`memory/catchup.ts`): a catch-up that got going, counted once, when its first window is done (a job resumed after a restart does not count it again; one that stops before its first window is not counted); the lines its questions were about (others' lines for the hearsay question, the owner's for the owner's own; not an Agent's line, nor a blocked sender's); the flags it wrote (acted on as any flag) |
@@ -9882,6 +9904,7 @@ container `node dist/cli.js memory:stats --days 7` (`npm run memory:stats`, `mem
 | `dream_failed` | a dream or nap job had a room whose call failed (one of the day's three tries; a call the memory allowance refused is no failure and no try: `memory_refused_allowance`, and the owner's dreams wait for the next site day) |
 | `dream_merge`, `dream_rewrite`, `dream_split`, `dream_lock` | the model's op was applied (not a pending card's, not a language conversion's) |
 | `dream_resort_locked` | a new open note locked again by the dream's re-sort (not by an op of the model) |
+| `sort_late_opened`, `sort_late_kept` | a note that had waited for its judgement (*A note nobody could judge*) was judged: it left the vault, or stayed (found private, or unsure) |
 | `judge_memory_call_sort`, `_same`, `_faithful`, `_precheck`, `_explicit`, `_persona` | the judgement model was asked, by purpose (after the owner's and the site's limits let it; `_persona`: a sentence of a persona, by the persona aid) |
 | `judge_memory_call_gate` | one request for the write gate's four questions with the gate on, charged to the owner and the site after the other checks |
 | `judge_memory_call_gate_observe` | one request in observation (also a replace with the gate off). The same limits must let it through, but this is its only count. Both the owner's and the site's allowances stay available to later reviews |

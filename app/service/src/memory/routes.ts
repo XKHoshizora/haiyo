@@ -24,7 +24,7 @@ import { ownerNote } from "./clean.ts";
 import { keptOrigin } from "./origin.ts";
 import { sortNote } from "./sort.ts";
 import { changeKind, count, countDecision } from "./stats.ts";
-import { getMemoryLanguage, getNewNotes, hearsayUsed, listHearsay, roomOf, type Note } from "./store.ts";
+import { getMemoryLanguage, getNewNotes, hearsayUsed, listHearsay, roomOf, type Note, type Sorted } from "./store.ts";
 import { weight, weightOf } from "./weight.ts";
 import { deleteNote, fits, insertNote, listRoom, listRoomExact, lockHearsay, lockRoom, readNote, roomLimit, takeHearsay, updateNote, type Room } from "./write.ts";
 
@@ -177,7 +177,7 @@ export function registerMemoryRoutes(app: FastifyInstance, { readLimit }: { read
     const fullNow = noRoomFor(room, await listRoom(db, room), text);
     if (fullNow) throw fullNow;
     // The owner's own choice is final; otherwise their setting decides, `auto` by the judge (sort.ts: vault when it cannot answer).
-    const sorted =
+    const sorted: Sorted =
       body.vault === undefined ? await sortNote(sortDeps(log, ownerId), text, room.kind, await getNewNotes(db, ownerId)) : { vault: body.vault, unsure: false };
     // The answer is the row this transaction wrote, read in it (fix round 1, F2): nothing done after the commit can turn it into a 404.
     return db.tx(async (t) => {
@@ -189,6 +189,7 @@ export function registerMemoryRoutes(app: FastifyInstance, { readLimit }: { read
         vault: sorted.vault,
         vaultBy: body.vault === undefined ? "auto" : "owner",
         unsure: sorted.unsure,
+        waiting: sorted.waiting,
         origin: "owner",
         originConversationId: null,
       });
@@ -215,12 +216,17 @@ export function registerMemoryRoutes(app: FastifyInstance, { readLimit }: { read
       const note = notes.find((n) => n.id === noteId);
       if (!note) throw notFound();
       if (text !== undefined && !editFits(room, notes, note, text)) throw roomFull(leftIn(room, notes, note));
+      // In the vault when it was read above, so its new text was not sorted; and its old one has been judged fit to share since (waiting.ts).
+      // The owner edited a note in the vault: it stays there.
+      const leftSince = text !== undefined && text !== note.text && before.vault && !note.vault && note.vaultBy === "auto";
       const patch =
         body.vault !== undefined
           ? { vault: body.vault, vaultBy: "owner" as const, unsure: false }
           : sorted?.vault && !note.vault && note.vaultBy === "auto"
-            ? { vault: true, unsure: sorted.unsure }
-            : {};
+            ? { vault: true, unsure: sorted.unsure, waiting: sorted.waiting }
+            : leftSince
+              ? { vault: true, unsure: false }
+              : {};
       const changed = (text !== undefined && text !== note.text) || Object.keys(patch).length > 0;
       // A text the owner typed may hold anything, so the note no longer began only where it did (origin.ts).
       const typed = text !== undefined && text !== note.text ? { text, originConversationId: keptOrigin(note.originConversationId, { from: "owner" }) } : {};

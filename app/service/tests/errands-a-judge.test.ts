@@ -228,7 +228,7 @@ describe("the shares of the site's day", () => {
     const c = config();
     await seedMemory(c.memory.judgeShare * JUDGE.dailyLimit);
     judge.answer(() => ({ sort: 0.99, intent: intentIs(0.9) }));
-    expect(await sortNote(sortDeps(c), "喜欢川菜", "owner", "auto")).toEqual({ vault: true, unsure: false });
+    expect(await sortNote(sortDeps(c), "喜欢川菜", "owner", "auto")).toEqual({ vault: true, unsure: false, waiting: true });
     expect(judge.calls).toHaveLength(0);
     expect((await intentScored(deps(c), owner, TEXT, WHO)).verdict).toBe("yes");
   });
@@ -249,7 +249,7 @@ describe("the shares of the site's day", () => {
     const c = config({}, { judgeShare: 1 });
     await seedSite(JUDGE.dailyLimit);
     judge.answer(() => ({ sort: 0.99, intent: intentIs(0.9) }));
-    expect(await sortNote(sortDeps(c), "喜欢川菜", "owner", "auto")).toEqual({ vault: true, unsure: false });
+    expect(await sortNote(sortDeps(c), "喜欢川菜", "owner", "auto")).toEqual({ vault: true, unsure: false, waiting: true });
     expect((await intentScored(deps(c), owner, TEXT, WHO)).verdict).toBe("unavailable");
     expect(judge.calls).toHaveLength(0);
     expect(refused()).toEqual([expect.objectContaining({ which: "intent", reason: "site" })]);

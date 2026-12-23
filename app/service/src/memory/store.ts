@@ -24,6 +24,8 @@ export interface Note {
   vaultBy: "auto" | "owner";
   /** The sorting was not sure: it went into the vault until the owner looks. */
   unsure: boolean;
+  /** In the vault only because nobody could judge it (`Sorted.waiting`): still a note in the vault to everyone, until it is judged (waiting.ts). */
+  waiting: boolean;
   /** The conversation it was learned in (null once that is gone, or when typed in the notes page). */
   originConversationId: string | null;
   origin: "review" | "owner" | "hearsay";
@@ -33,6 +35,16 @@ export interface Note {
   strength: number;
   /** When it was last written or mentioned again. */
   seenAt: Date;
+}
+
+/**
+ * Where a text belongs (sort.ts `sortNote`). `waiting`: in the vault because nobody could judge it — no judgement model, a day's limit, no
+ * answer — and not because it was found private; it is judged once somebody can (waiting.ts).
+ */
+export interface Sorted {
+  vault: boolean;
+  unsure: boolean;
+  waiting?: boolean;
 }
 
 export interface Hearsay {
@@ -78,9 +90,15 @@ export interface NoteRow {
   updated_at: Date;
   strength: number;
   seen_at: Date;
+  waiting: boolean;
 }
 
-export const NOTE_COLUMNS = "id, text, vault, vault_by, unsure, origin_conversation_id, origin, created_at, updated_at, strength, seen_at";
+/**
+ * SQL: the note is in the vault only until it is judged. The mark is the `updated_at` of the write that put it there, so that any write
+ * since which did not say otherwise has ended it (migration 172).
+ */
+export const WAITING = "(vault and vault_by = 'auto' and sort_waiting_at is not null and sort_waiting_at = updated_at)";
+export const NOTE_COLUMNS = `id, text, vault, vault_by, unsure, origin_conversation_id, origin, created_at, updated_at, strength, seen_at, ${WAITING} as waiting`;
 
 export const toNote = (kind: NoteKind, r: NoteRow): Note => ({
   id: r.id,
@@ -95,6 +113,7 @@ export const toNote = (kind: NoteKind, r: NoteRow): Note => ({
   updatedAt: r.updated_at,
   strength: r.strength,
   seenAt: r.seen_at,
+  waiting: r.waiting,
 });
 
 /** Every note about the owner, oldest first. */

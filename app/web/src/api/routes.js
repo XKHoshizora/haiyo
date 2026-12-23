@@ -86,7 +86,7 @@ export const setRemark = (principalId, remark) => request("PUT", `/api/principal
 export const unblockPrincipal = (principalId) => request("DELETE", `/api/blocks/${seg(principalId)}`);
 
 // ───────── conversations
-export const createGroup = ({ title, memberIds, agentIds }) => request("POST", "/api/conversations", { title, memberIds, agentIds });
+export const createGroup = ({ title, memberIds, agentIds, clientTxn }) => request("POST", "/api/conversations", { title, memberIds, agentIds, clientTxn });
 /** One conversation in the shape of a `/api/sync` entry (404 when you are not a member now). */
 export const getConversation = (conversationId) => request("GET", `/api/conversations/${seg(conversationId)}`);
 export const renameGroup = (conversationId, title) => request("PATCH", `/api/conversations/${seg(conversationId)}`, { title });

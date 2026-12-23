@@ -4,6 +4,8 @@
  */
 
 export const FILE_NAME_MAX_CHARS = 120;
+/** The longest ending, its dot included, taken for an extension (as `EXTENSION_MAX` of the web's ui/fileKind.js). */
+const EXTENSION_MAX_CHARS = 16;
 
 /** Control, format (bidi overrides, zero-width...), lone surrogate and line/paragraph separator characters. */
 const UNSAFE_CHARS = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/gu;
@@ -11,11 +13,15 @@ const UNSAFE_CHARS = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/gu;
 /**
  * A client-supplied file name made fit for display (it is never used as a path): unsafe characters
  * removed, NFC, only the last path segment, trimmed, at most 120 characters; "file" when nothing is left.
+ * A longer name is cut before its extension: what a file opens with, here and on a computer, is told by that.
  */
 export function sanitizeFileName(raw: string | undefined): string {
   const clean = (raw ?? "").replace(UNSAFE_CHARS, "").normalize("NFC");
   const last = clean.slice(Math.max(clean.lastIndexOf("/"), clean.lastIndexOf("\\")) + 1).trim();
-  const capped = Array.from(last).slice(0, FILE_NAME_MAX_CHARS).join("").trimEnd();
+  const chars = Array.from(last);
+  const dot = chars.lastIndexOf(".");
+  const extension = chars.length > FILE_NAME_MAX_CHARS && dot > 0 && chars.length - dot <= EXTENSION_MAX_CHARS ? chars.slice(dot).join("") : "";
+  const capped = chars.slice(0, FILE_NAME_MAX_CHARS - Array.from(extension).length).join("").trimEnd() + extension;
   return capped === "" || capped === "." || capped === ".." ? "file" : capped;
 }
 
