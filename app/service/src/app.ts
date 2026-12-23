@@ -40,7 +40,7 @@ import { createLookWriter, lookWriterModel, type LookWriter } from "./agents/loo
 import { listenLookChanges } from "./agents/look-signal.ts";
 import type pg from "pg";
 import { WordsClient } from "./words/door.ts";
-import { checkTextKeys, holdTextKeys } from "./words/known.ts";
+import { checkTextKeys, holdTextKeys, locksNow } from "./words/known.ts";
 import { onUnopened } from "./words/lock.ts";
 import { runDigestJob } from "./memory/digest.ts";
 import { runDreamJob } from "./memory/dream.ts";
@@ -654,7 +654,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   const ownsDb = overrides.db === undefined;
   const db = overrides.db ?? createDb(loaded.databaseUrl, { statementTimeoutMs: loaded.dbStatementTimeoutMs, acquireTimeoutMs: loaded.dbAcquireTimeoutMs });
   // Before anything is read: a key that does not open what this database holds must not get as far as writing.
-  await checkTextKeys(db).catch(async (err: unknown) => {
+  await checkTextKeys(db, locksNow(loaded)).catch(async (err: unknown) => {
     if (ownsDb) await db.close().catch(() => {});
     throw err;
   });

@@ -31,9 +31,13 @@ const keys = async () => (await db.query("select number, words_done_at is not nu
 
 beforeEach(async () => {
   said.length = 0;
-  await checkTextKeys(db);
+  await checkTextKeys(db, true);
 });
-afterEach(() => useTextKeys(parseTextKeys(TEST_TEXT_KEYS)));
+afterEach(async () => {
+  useTextKeys(parseTextKeys(TEST_TEXT_KEYS));
+  // (The next file starts its service on this very database: a record of another key would stop it.)
+  await db.query("delete from text_keys");
+});
 
 /** The tables where `word` is anywhere in a row as it lies. */
 async function holding(word: string): Promise<string[]> {
@@ -180,7 +184,7 @@ it("every file is written again under its lock; people download the same bytes, 
   expect(await keys()).toMatchObject([{ after: "", files: true }]);
 
   useTextKeys(parseTextKeys(`${TEST_TEXT_KEYS},2:${Buffer.alloc(32, "second").toString("base64")}`));
-  await checkTextKeys(db);
+  await checkTextKeys(db, true);
   expect(await lockOldFiles({ db, blobs, log })).toBe(2);
   useTextKeys(parseTextKeys(`2:${Buffer.alloc(32, "second").toString("base64")}`));
   for (const [i, id] of ids.entries()) expect((await download(b, id)).equals(bytes[i]!)).toBe(true);

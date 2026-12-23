@@ -1910,7 +1910,7 @@ export interface Config {
   providerKeySecret: string;
   /** The keys of what people write (`TEXT_KEYS`), or null when none is set: the app then does not start (src/words/known.ts). */
   textKeys: TextKeys | null;
-  /** Whether new words are locked (`TEXT_SEAL` unset) or only opened (`read`). Nothing reads it yet: the writers come with part 2. */
+  /** Whether new words are to be locked (`TEXT_SEAL` unset) or only opened (`read`); asked through words/known.ts `locksNow` alone. */
   sealWords: boolean;
   /**
    * The models the site offers: the deployment's `SITE_MODELS` as loaded, then — once the app has published them (src/site-config.ts

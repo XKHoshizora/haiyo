@@ -145,8 +145,9 @@ value is never port 0),
 every call with such a key — a reply, a persona draft, a provider's test, model list, refresh and detection — is then `provider_rejected`, as a key
 the provider refused, and the log says why, until its owner saves the key again with `PATCH`; keep the secret with the database backups),
 `TEXT_KEYS` (**required**, a secret: what people write is locked with it, Words are locked where they lie; `1:<32 random bytes in base64>`, as
-`openssl rand -base64 32` prints them, more of them behind commas, each with a number of its own: the last one locks, every one listed opens. The
-service does not start without it, nor when the database was locked with a key that is not listed or is another one under the same number),
+`openssl rand -base64 32` prints them, more of them behind commas, each with a number of its own: the last one locks, every one listed opens. Neither the
+service nor a command that opens the database starts without it, nor when a key that has locked words here is not listed or is another one under
+the same number; what to do then stands in the error and under Words are locked where they lie),
 `TEXT_SEAL` (`read`: locked words are opened and new ones are written open; unset: new words are locked. **Without effect yet**: nothing writes
 locked words before the second part of the change),
 `SITE_MODELS` (the models the site offers: a JSON array, default none; each entry has `id`, `label`, `tier` `free`|`paid`, `protocol`
@@ -10287,8 +10288,12 @@ and the files' wrapper are here and tested; nothing of the service writes locked
   asks the store twice, for the header and for one exact range of whole pieces, of the very file whose header it was (its ETag; on a disk its
   number, time and size): when the job has put another in its place it begins again. Whoever writes a file writes it apart, under a name of their
   own, and it takes its place when it is whole. The erasure list (`erasures-list`) is never locked.
-- **The key** (`known.ts`): `TEXT_KEYS` (Configuration). Each start opens one known word for every key the database was ever locked with, and stops
-  when one does not open. Nothing prints a key or a word: errors and logs have a key's number, a column's name and counts.
+- **The key** (`known.ts`): `TEXT_KEYS` (Configuration). The first start that locks with a key keeps one known word locked with it (`text_keys`);
+  each later start, and each command, opens every such word and stops when one does not open. While nothing is locked yet nothing is kept, so a
+  mistyped key does no harm. After that a start that is refused has the wrong `TEXT_KEYS`: give it the key it had, under its number, and put a new
+  one behind it under the next. Only when that key's first start was itself the mistake, and nobody has written anything since, forget it:
+  `delete from text_keys where number = <n>`. (If somebody has, their words open with that key alone: it stays listed, and the right one goes
+  behind it.) Nothing prints a key or a word: errors and logs have a key's number, a column's name and counts.
 
 ## Attachments (`src/attachments/`)
 

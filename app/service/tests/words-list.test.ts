@@ -3,6 +3,7 @@ import { LOCKED_COLUMNS } from "../src/accounts/erase.ts";
 import { checkTextKeys } from "../src/words/known.ts";
 import { admit, MARK, parseTextKeys, READABLE_KEYS, seal, sealBody, sealPiece, useTextKeys, WHOLE_TOKEN } from "../src/words/lock.ts";
 import { useApp } from "./helpers/harness.ts";
+import { holdLocks, waitersBehind } from "./helpers/locks.ts";
 import { bodyIsOpen, textIsOpen } from "./helpers/open-words.ts";
 import { TEST_TEXT_KEYS } from "./helpers/text-keys.ts";
 
@@ -11,7 +12,11 @@ import { TEST_TEXT_KEYS } from "./helpers/text-keys.ts";
  * Here the two are held to each other, and the indexes to `WORDS_PLAN`. And the word by which a start knows its keys.
  */
 const { db } = useApp({ agentWorker: false });
-afterEach(() => useTextKeys(parseTextKeys(TEST_TEXT_KEYS)));
+afterEach(async () => {
+  useTextKeys(parseTextKeys(TEST_TEXT_KEYS));
+  // (The next file starts its service on this very database: a record of another key would stop it.)
+  await db.query("delete from text_keys");
+});
 
 const END = "\uFDD1";
 /** As it lies in the database: what the client would have let in. */
@@ -143,32 +148,62 @@ it("no index, check, trigger or function compares a locked column with a fixed w
 const key = (n: number, fill: string): string => `${n}:${Buffer.alloc(32, fill).toString("base64")}`;
 const known = async () => (await db.query<{ number: number }>("select number from text_keys order by number")).rows.map((r) => r.number);
 
-it("a start with a new key keeps its known word; from then on another key under that number, or none, is refused, by its number alone", async () => {
+it("while nothing is locked yet no key leaves a record, so one start with a mistyped key does not keep the right one out", async () => {
   await db.query("delete from text_keys");
-  await checkTextKeys(db);
-  await checkTextKeys(db);
+  useTextKeys(parseTextKeys(key(1, "mistyped")));
+  await checkTextKeys(db, false);
+  useTextKeys(parseTextKeys(TEST_TEXT_KEYS));
+  await checkTextKeys(db, false);
+  expect(await known()).toEqual([]);
+});
+
+it("the first start that locks with a key keeps its known word; from then on another key under that number, or none, is refused, and told what to do", async () => {
+  await db.query("delete from text_keys");
+  await checkTextKeys(db, true);
+  await checkTextKeys(db, true);
   expect(await known()).toEqual([1]);
 
-  useTextKeys(parseTextKeys(key(1, "another")));
-  await expect(checkTextKeys(db)).rejects.toThrow("TEXT_KEYS: this database holds words locked with key 1, and the key given under that number is another one: the service does not start");
-  useTextKeys(parseTextKeys(key(2, "second")));
-  await expect(checkTextKeys(db)).rejects.toThrow("locked with key 1, and TEXT_KEYS does not list it");
+  // (Also where nothing is locked any more, as with `TEXT_SEAL=read`: what was locked must open.)
+  for (const locks of [true, false]) {
+    useTextKeys(parseTextKeys(key(1, "another")));
+    const today = new Date().toISOString().slice(0, 10);
+    const refused = await checkTextKeys(db, locks).catch((err: Error) => err.message);
+    expect(refused).toContain(`TEXT_KEYS: what is written here is locked with key 1 since ${today}, and the key given under that number is another one`);
+    // The two ways on; the second only while nothing was written with it.
+    expect(refused).toContain("a new key goes behind it, under a number of its own");
+    expect(refused).toContain("`delete from text_keys where number = 1`");
+    useTextKeys(parseTextKeys(key(2, "second")));
+    await expect(checkTextKeys(db, locks)).rejects.toThrow("and TEXT_KEYS does not list it");
+  }
   expect(await known()).toEqual([1]);
 
   // A second key beside the first: the last one locks, and both must open from now on.
   useTextKeys(parseTextKeys(`${TEST_TEXT_KEYS},${key(2, "second")}`));
-  await checkTextKeys(db);
+  await checkTextKeys(db, true);
   expect(await known()).toEqual([1, 2]);
   useTextKeys(parseTextKeys(TEST_TEXT_KEYS));
-  await expect(checkTextKeys(db)).rejects.toThrow("key 2, and TEXT_KEYS does not list it");
+  await expect(checkTextKeys(db, true)).rejects.toThrow("with key 2 since");
 });
 
-it("two instances that start at once with one key agree, and one with another key under the number does not start", async () => {
+it("instances that start at once with one key agree; of two first starts with different keys one keeps its record and the other does not start", async () => {
   await db.query("delete from text_keys");
-  await Promise.all([checkTextKeys(db), checkTextKeys(db), checkTextKeys(db)]);
+  await Promise.all([checkTextKeys(db, true), checkTextKeys(db, true), checkTextKeys(db, true)]);
   expect(await known()).toEqual([1]);
-  // The other instance wrote its word between this one's look and its own write.
-  const late = { query: (async (text: string, values?: unknown[]) => (text.startsWith("select") && !late.seen ? ((late.seen = true), { rows: [] }) : db.query(text, values))) as typeof db.query, seen: false };
-  useTextKeys(parseTextKeys(key(1, "another")));
-  await expect(checkTextKeys(late)).rejects.toThrow("the key given under that number is another one");
+
+  await db.query("delete from text_keys");
+  // The other instance, with a key of another number, is writing its record as this one looks.
+  useTextKeys(parseTextKeys(key(2, "second")));
+  const word = seal("Haiyo");
+  const other = holdLocks(db, async (t) => {
+    await t.query("select pg_advisory_xact_lock(hashtextextended('text_keys', 0))");
+    await t.query("insert into text_keys (number, known) values (2, $1)", [word]);
+  });
+  const pid = await other.pid;
+  useTextKeys(parseTextKeys(TEST_TEXT_KEYS));
+  const late = checkTextKeys(db, true).then(() => "started", (err: Error) => err.message);
+  expect(await waitersBehind(db, pid)).toBe(true);
+  other.release();
+  await other.done;
+  expect(await late).toContain("with key 2 since");
+  expect(await known()).toEqual([2]);
 });

@@ -18,15 +18,14 @@ import { CHANGE_KEEP_DAYS, sweepMemoryChanges } from "./memory/sweep.ts";
 import { expireWhispers, removeOldWhispers, WHISPER_KEEP_DAYS, WHISPER_OPEN_DAYS } from "./whispers/store.ts";
 import { deliverReminders } from "./metering/reminders.ts";
 import { askHidden } from "./prompt.ts";
-import { parseTextKeys, useTextKeys } from "./words/lock.ts";
+import { checkTextKeys, holdTextKeys } from "./words/known.ts";
+import { parseTextKeys } from "./words/lock.ts";
 import { CONFIRM_FLAG, DOWN_REMOVES, PRODUCTION_FLAG, migrateForDeploy, undoMigration } from "./migrate.ts";
 
 // An error a command does not catch is written as the service's log writes one (log-errors.ts): never a database error's row.
 exitOnUncaught();
 
 loadDotenv({ quiet: true });
-// Commands print and write what people wrote; one that does neither (`migrate`) runs without the keys.
-if (process.env.TEXT_KEYS) useTextKeys(parseTextKeys(process.env.TEXT_KEYS));
 applyConnectTuning(); // the sweep reaches an S3 endpoint and every command a database: the same allowance as the service
 
 const USAGE =
@@ -42,6 +41,23 @@ function databaseUrl(): string {
   const url = process.env.DATABASE_URL;
   if (!url) throw new Error("DATABASE_URL is not set");
   return url;
+}
+
+/**
+ * The database, for a command that prints what people wrote or writes it: with the keys, and only when they are this database's, as the
+ * server makes sure at its start (words/known.ts). It never makes a key's record: that is the server's. (`migrate` and `database:account`
+ * have to do with no word of anybody's, and run without.)
+ */
+async function openDb(url: string, options?: Parameters<typeof createDb>[1]): Promise<Db> {
+  holdTextKeys({ textKeys: process.env.TEXT_KEYS ? parseTextKeys(process.env.TEXT_KEYS) : null });
+  const db = createDb(url, options);
+  try {
+    await checkTextKeys(db, false);
+  } catch (err) {
+    await db.close().catch(() => {});
+    throw err;
+  }
+  return db;
 }
 
 function flag(args: string[], name: string): string | undefined {
@@ -164,7 +180,7 @@ if (command === "migrate") {
     process.exitCode = 1;
   }
 } else if (command === "invite:list") {
-  const db = createDb(databaseUrl());
+  const db = await openDb(databaseUrl());
   try {
     // Hash prefixes only, never a code (a code is shown once, when it is made).
     const rows = await listInvites(db);
@@ -179,7 +195,7 @@ if (command === "migrate") {
   }
 } else if (command === "inbox:list") {
   const to = flag(args, "--to");
-  const db = createDb(databaseUrl());
+  const db = await openDb(databaseUrl());
   try {
     const { rows } = await db.query<{ id: string; created_at: Date; recipient: string; kind: string; subject: string; body: string }>(
       `select id, created_at, recipient, kind, subject, body from mail_outbox
@@ -194,7 +210,7 @@ if (command === "migrate") {
   }
 } else if (command === "mail:status") {
   // Counts only (no address, no text): how many mails wait for the sender, were sent, or failed (README "Mail").
-  const db = createDb(databaseUrl());
+  const db = await openDb(databaseUrl());
   try {
     const c = await mailCounts(db);
     console.log("day         queued  sent  failed  expired  capped  retries");
@@ -213,7 +229,7 @@ if (command === "migrate") {
   if (!/^\d+$/.test(raw)) throw new Error("--older-than must be a whole number of minutes");
   const olderThan = Number(raw);
   const config = loadConfig(); // the blob store settings, as the server uses them
-  const db = createDb(config.databaseUrl, { statementTimeoutMs: config.dbStatementTimeoutMs, acquireTimeoutMs: config.dbAcquireTimeoutMs });
+  const db = await openDb(config.databaseUrl, { statementTimeoutMs: config.dbStatementTimeoutMs, acquireTimeoutMs: config.dbAcquireTimeoutMs });
   // What it counts (the cards it discards, `card_expired`) is counted on the site's day, as the server counts it.
   configureStats({ siteTimezone: config.siteTimezone, log: null });
   try {
@@ -258,7 +274,7 @@ if (command === "migrate") {
     const known = Object.keys(loadConfig().agentTiers);
     if (!known.includes(tier)) throw new Error(`unknown tier "${tier}"; AGENT_TIERS has: ${known.join(", ")}`);
   }
-  const db = createDb(databaseUrl());
+  const db = await openDb(databaseUrl());
   try {
     const person = await humanByHandle(db, handle);
     if (command === "credits:grant") {
@@ -286,7 +302,7 @@ if (command === "migrate") {
   // The list the site uses (src/site-config.ts: the deployment's SITE_MODELS with what the back office says, and the models it added),
   // each with where it comes from. Prices are micro-points per token. No key (nor its variable) is ever read or printed.
   const config = loadConfig();
-  const db = createDb(config.databaseUrl, { statementTimeoutMs: config.dbStatementTimeoutMs, acquireTimeoutMs: config.dbAcquireTimeoutMs });
+  const db = await openDb(config.databaseUrl, { statementTimeoutMs: config.dbStatementTimeoutMs, acquireTimeoutMs: config.dbAcquireTimeoutMs });
   try {
     const { models, live } = await loadSiteModels(db, config.siteModels, { warn: (_details, msg) => console.error(msg) });
     for (const line of describeSiteModels(models, live)) console.log(line);
@@ -307,7 +323,7 @@ if (command === "migrate") {
   const { createAuth, createSessionEvents } = await import("./auth/auth.ts");
   const { DemoRefused, seedDemo } = await import("./demo.ts");
   const config = loadConfig();
-  const db = createDb(config.databaseUrl, { statementTimeoutMs: config.dbStatementTimeoutMs, acquireTimeoutMs: config.dbAcquireTimeoutMs });
+  const db = await openDb(config.databaseUrl, { statementTimeoutMs: config.dbStatementTimeoutMs, acquireTimeoutMs: config.dbAcquireTimeoutMs });
   // Better Auth's own errors, by their message only (it logs no secret; there is no request log here).
   const auth = createAuth(config, db, createSessionEvents(), { error: ((what: unknown, msg?: string) => console.error(msg ?? String(what))) as never });
   try {
@@ -328,7 +344,7 @@ if (command === "migrate") {
   const handle = args[0];
   if (handle === undefined || handle.startsWith("--")) throw new Error(`${command} needs the Agent's full handle (<owner>.<name>)`);
   const { disableAgent, enableAgent } = await import("./social/reports.ts");
-  const db = createDb(databaseUrl());
+  const db = await openDb(databaseUrl());
   try {
     if (command === "agent:disable") {
       const r = await db.tx((t) => disableAgent(t, handle));
@@ -345,7 +361,7 @@ if (command === "migrate") {
 } else if (command === "reports:list") {
   // One line per report: the id's prefix, never the note, a message or the reporter's name (their id's prefix only).
   const { listReports, REPORT_PREFIX_MIN } = await import("./social/reports.ts");
-  const db = createDb(databaseUrl());
+  const db = await openDb(databaseUrl());
   try {
     console.log("id	created	agent	reason	reporter	note	conversation	state");
     for (const r of await listReports(db, { open: args.includes("--open") })) {
@@ -362,7 +378,7 @@ if (command === "migrate") {
   const outcome = requiredFlag(args, "--outcome");
   if (outcome !== "disabled" && outcome !== "dismissed") throw new Error("--outcome must be disabled or dismissed");
   const { closeReport } = await import("./social/reports.ts");
-  const db = createDb(databaseUrl());
+  const db = await openDb(databaseUrl());
   try {
     const r = await db.tx((t) => closeReport(t, prefix, outcome));
     if ("refused" in r) {
@@ -388,7 +404,7 @@ if (command === "migrate") {
   // it is still the current one ("-" once replaced, removed or hidden: nothing of it is left). Never a conversation.
   const { listHeldLooks, listLookReports } = await import("./agents/look-moderation.ts");
   const { REPORT_PREFIX_MIN } = await import("./social/reports.ts");
-  const db = createDb(databaseUrl());
+  const db = await openDb(databaseUrl());
   try {
     if (args.includes("--held")) {
       console.log("agent	id	revision	state");
@@ -424,7 +440,7 @@ if (command === "migrate") {
   const { readLookFile } = await import("./agents/look-store.ts");
   const config = loadConfig(); // the blob store, as the server uses it
   const blobs = createBlobStore(config);
-  const db = createDb(config.databaseUrl, { statementTimeoutMs: config.dbStatementTimeoutMs, acquireTimeoutMs: config.dbAcquireTimeoutMs });
+  const db = await openDb(config.databaseUrl, { statementTimeoutMs: config.dbStatementTimeoutMs, acquireTimeoutMs: config.dbAcquireTimeoutMs });
   try {
     const r = await heldLookFile(db, handle);
     if ("refused" in r) {
@@ -452,7 +468,7 @@ if (command === "migrate") {
   const { hideLook, reportedLookFile } = await import("./agents/look-moderation.ts");
   const config = loadConfig(); // the blob store, as the server uses it
   const blobs = createBlobStore(config);
-  const db = createDb(config.databaseUrl, { statementTimeoutMs: config.dbStatementTimeoutMs, acquireTimeoutMs: config.dbAcquireTimeoutMs });
+  const db = await openDb(config.databaseUrl, { statementTimeoutMs: config.dbStatementTimeoutMs, acquireTimeoutMs: config.dbAcquireTimeoutMs });
   const refusal = (r: string): string =>
     r === "short" ? "give at least 8 characters of the report's id (see look:list)"
     : r === "not_found" ? "no look report starts with that"
@@ -492,7 +508,7 @@ if (command === "migrate") {
   if (handle === undefined || handle.startsWith("--")) throw new Error("look:release needs the Agent's full handle (<owner>.<name>)");
   if (revision === undefined || !/^[1-9][0-9]{0,9}$/.test(revision)) throw new Error("look:release needs the look's revision you reviewed (look:list --held shows it)");
   const { releaseLook } = await import("./agents/look-moderation.ts");
-  const db = createDb(databaseUrl());
+  const db = await openDb(databaseUrl());
   try {
     const r = await releaseLook(db, handle, Number(revision));
     if (r === null) throw new Error(`no such Agent: ${handle}`);
@@ -512,7 +528,7 @@ if (command === "migrate") {
   // counters of today's accounting date start at nothing, so the moved boundary costs nobody an allowance. Counts only. Once an accounting
   // date (migration 117): a second run that date changes nothing and fails, saying when the first ran.
   const config = loadConfig();
-  const db = createDb(config.databaseUrl);
+  const db = await openDb(config.databaseUrl);
   try {
     const { rows, already } = await freshAccountingDay(db, new Date(), config.siteTimezone);
     if (already !== null) throw new Error(`today's accounting date in ${config.siteTimezone} was already started afresh at ${already.toISOString()}: nothing changed`);
@@ -535,7 +551,7 @@ if (command === "migrate") {
   // The audit row's outside witness (§2e), as the service emits it: one structured line with the row's fields and hash, on stdout.
   const out = { info: (details: Record<string, unknown>) => console.log(JSON.stringify(details)) };
   const { mailPolicy } = await import("./auth/mailer.ts");
-  const db = createDb(config.databaseUrl, { statementTimeoutMs: config.dbStatementTimeoutMs, acquireTimeoutMs: config.dbAcquireTimeoutMs });
+  const db = await openDb(config.databaseUrl, { statementTimeoutMs: config.dbStatementTimeoutMs, acquireTimeoutMs: config.dbAcquireTimeoutMs });
   const op = createOperatorAuth({
     adminOrigin: config.admin.origin,
     secret: config.admin.authSecret,
@@ -580,7 +596,7 @@ if (command === "migrate") {
   }
   const { setCeiling } = await import("./admin/ceilings.ts");
   const { witness } = await import("./admin/audit.ts");
-  const db = createDb(databaseUrl());
+  const db = await openDb(databaseUrl());
   try {
     const r = await setCeiling(db, role as (typeof ROLES)[number], micro);
     // The audit row's outside witness (§2e), as operator:bootstrap prints it.
@@ -593,7 +609,7 @@ if (command === "migrate") {
   // The memory counters (README "Memory counters"): counts only, no owner, conversation or text; days as columns.
   const days = Number(flag(args, "--days") ?? "7");
   if (!Number.isInteger(days) || days < 1 || days > 366) throw new Error("--days needs a whole number from 1 to 366");
-  const db = createDb(databaseUrl());
+  const db = await openDb(databaseUrl());
   try {
     console.log(formatStats(await readStats(db, days), days));
   } finally {

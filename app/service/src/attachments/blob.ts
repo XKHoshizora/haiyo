@@ -9,6 +9,7 @@ import { Upload } from "@aws-sdk/lib-storage";
 import type { Config } from "../config.ts";
 import { untilAborted } from "../until-aborted.ts";
 import { lockedFiles, type WordsFiles } from "../words/files.ts";
+import { locksNow } from "../words/known.ts";
 
 /** An inclusive byte range of a blob (the HTTP kind: both ends are bytes of the file). */
 export interface ByteRange {
@@ -290,10 +291,10 @@ export const ERASURE_LIST_KEY = "erasures-list";
 
 /**
  * `fsBlobStore(config.blobDir)` unless the S3 settings are present, behind the lock of words/files.ts: it opens locked files and reads old
- * ones as they are. New ones are not locked yet: that begins with the words of the database (the second part of the change).
+ * ones as they are. Whether new ones are locked is said where it is said for the words (words/known.ts `locksNow`).
  */
 export function createBlobStore(config: Config): WordsFiles {
-  return lockedFiles(config.s3 ? s3BlobStore(config.s3) : fsBlobStore(config.blobDir), { lock: false, readable: [ERASURE_LIST_KEY] });
+  return lockedFiles(config.s3 ? s3BlobStore(config.s3) : fsBlobStore(config.blobDir), { lock: locksNow(config), readable: [ERASURE_LIST_KEY] });
 }
 
 export function isMissingBlob(err: unknown): boolean {
