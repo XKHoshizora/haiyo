@@ -6,7 +6,7 @@ import { useApp } from "./helpers/harness.ts";
 import { TEST_TEXT_KEYS } from "./helpers/text-keys.ts";
 
 /**
- * What is open is said twice: in TypeScript, for the lock and the job, and in SQL (migration 175), for the indexes that find an open row.
+ * What is open is said twice: in TypeScript, for the lock and the job, and in SQL (migration 176), for the indexes that find an open row.
  * Here the two are held to each other, and the indexes to `WORDS_PLAN`. And the word by which a start knows its keys.
  */
 const { db } = useApp({ agentWorker: false });

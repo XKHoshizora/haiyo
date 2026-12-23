@@ -238,7 +238,7 @@ export type WordsAct =
 
 /**
  * Whether what a column holds can be read by whoever has the database, a dump or a disk (docs/design/2026-12-23-sealed-at-rest.md):
- * `locked` — every string of it is a token of src/words/lock.ts, migration 175 has an index of the rows where one is not, and the job
+ * `locked` — every string of it is a token of src/words/lock.ts, migration 176 has an index of the rows where one is not, and the job
  * (src/words/job.ts) locks what it finds there — or it stays readable, and why. Who, where, when, what kind and how many stay; what
  * somebody wrote, or had written for them, does not.
  */
@@ -267,7 +267,7 @@ const LOGIN = "stays, because the login is found by it";
  * whether the column is locked. Every text, JSON or bytes column of the service's tables is here, but those whose values the schema itself
  * closes to a fixed list. (The operators' login has a schema of its own, `operator_auth`: no person's words are in it.)
  * tests/erasure-words.test.ts reads the schema and fails when a new column is not here: a row kept as a shell (a run, an errand) was twice
- * found still holding a sentence of theirs (2026-12-23). A column that becomes `locked` needs a migration with its index (175 says how).
+ * found still holding a sentence of theirs (2026-12-23). A column that becomes `locked` needs a migration with its index (176 says how).
  */
 export const WORDS_PLAN: readonly WordsEntry[] = [
   // ── Rows that stay as shells and lose their words
@@ -447,7 +447,7 @@ export const WORDS_PLAN: readonly WordsEntry[] = [
   { table: "pgmigrations", columns: ["name"], act: "none", lock: SITE, why: "a migration's name" },
 ];
 
-/** The locked columns as `table.column`: what migration 175 indexes and the job (src/words/job.ts) looks at. */
+/** The locked columns as `table.column`: what migration 176 indexes and the job (src/words/job.ts) looks at. */
 export const LOCKED_COLUMNS: readonly string[] = WORDS_PLAN.flatMap((e) => (e.lock === "locked" ? e.columns.map((c) => `${e.table}.${c}`) : []));
 
 /** The `clear` entries of `WORDS_PLAN`, as statements on `$1` (the person's id and their Agents'). */

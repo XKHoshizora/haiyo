@@ -5,7 +5,7 @@ import { haveTextKeys, lockingKeyNumber, seal, textKeys, useTextKeys } from "./l
 /**
  * The service does not start without its keys, nor with ones that are not this database's (docs/design/2026-12-23-sealed-at-rest.md):
  * whatever it wrote with a wrong key would be lost for whoever holds the right one. For each key a sentence everybody may know is kept
- * locked in the database (`text_keys`, migration 175), and at each start every one of them must open.
+ * locked in the database (`text_keys`, migration 176), and at each start every one of them must open.
  */
 const KNOWN = "Haiyo";
 
@@ -27,7 +27,7 @@ export async function checkTextKeys(db: Queryable): Promise<void> {
   try {
     rows = await read();
   } catch (err) {
-    // (A schema below 175 has no such table, and nothing in it is locked.)
+    // (A schema below 176 has no such table, and nothing in it is locked.)
     if ((err as { code?: unknown }).code === "42P01") return;
     throw err;
   }

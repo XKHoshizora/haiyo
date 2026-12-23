@@ -138,7 +138,7 @@ create index agent_reports_note_open_words on agent_reports ((0)) where public.w
 create index look_reports_note_open_words on look_reports ((0)) where public.words_open(note);
 
 -- Down Migration
--- Before anything is locked nothing is lost by it. After, the code before 175 would show every locked word as a line of letters: refused.
+-- Before anything is locked nothing is lost by it. After, the code before 176 would show every locked word as a line of letters: refused.
 do $$
 declare
   place record;
@@ -153,7 +153,7 @@ begin
     held := held + n;
   end loop;
   if held > 0 then
-    raise exception '175 Down refused: % stored values are locked, and the code before 175 cannot open them', held;
+    raise exception '176 Down refused: % stored values are locked, and the code before 176 cannot open them', held;
   end if;
 end $$;
 drop index look_reports_note_open_words;
