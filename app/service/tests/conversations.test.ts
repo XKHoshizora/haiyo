@@ -90,6 +90,27 @@ describe("group creation", () => {
 
     expect(await count("select count(*) n from conversations where type = 'group'")).toBe(1);
   });
+
+  it("the same press asked again answers with the group it made, also at the same moment; another person's press never meets it", async () => {
+    const [a, b, c] = await people("alice", "bob", "carol");
+    for (const [x, y] of [[a, b], [a, c], [b, c]] as const) await befriend(app, x, y);
+    const clientTxn = "3f0c0b8e-8f0a-4a53-9a51-6a3a4b0c9d21";
+    const press = (who: Actor, others: Actor[], key: string) =>
+      api(app, who, "POST", "/api/conversations", { title: "周末", memberIds: others.map((o) => o.id), clientTxn: key });
+    const [first, second] = await Promise.all([press(a, [b, c], clientTxn), press(a, [b, c], clientTxn)]);
+    expect([first.status, second.status]).toEqual([201, 201]);
+    expect(second.json.id).toBe(first.json.id);
+    expect((await press(a, [b, c], clientTxn.toUpperCase())).json).toEqual({ id: first.json.id });
+    expect((await history(a, first.json.id)).json.messages).toHaveLength(1);
+    expect(await memberIds(a, first.json.id)).toEqual([a.id, b.id, c.id].sort());
+
+    const others = await press(b, [a, c], clientTxn);
+    expect(others.status).toBe(201);
+    expect(others.json.id).not.toBe(first.json.id);
+    expect((await press(a, [b, c], "3f0c0b8e-8f0a-4a53-9a51-6a3a4b0c9d22")).json.id).not.toBe(first.json.id);
+    expect((await press(a, [b, c], "not-a-key")).status).toBe(400);
+    expect(await count("select count(*) n from conversations where type = 'group'")).toBe(3);
+  });
 });
 
 describe("membership rules", () => {

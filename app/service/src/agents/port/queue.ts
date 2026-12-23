@@ -300,6 +300,7 @@ export const queueMethods = {
     // Tried again by the system: its owner alone is told of the queued retry (as `finish` tells it); nothing else.
     if (retried !== null && "retry" in retried) this.deps.realtime.pushRunToOwner(retried.retry.conversationId, retried.retry.run);
     else for (const a of recovered.runs) this.announce(a);
+    if (recovered.timed) for (const a of recovered.runs) this.deps.timers?.changed(a.conversationId);
     await this.afterErrand(recovered.errand);
     this.actOnTold(recovered.told);
     return true;

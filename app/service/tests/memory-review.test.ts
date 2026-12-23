@@ -1751,6 +1751,42 @@ describe("less of the Agent's own words, and destructive ops need the owner's", 
     expect(await texts(w)).toEqual(expect.arrayContaining([["喜欢喝茶", false], ["住在上海", false]]));
   });
 
+  it("a lock dropped with the other in-place ops of its answer changes nothing anybody sees, but its note, in the vault only until it can be judged, waits no more: it stays there", async () => {
+    /** The owner's second note, in the vault since nobody could judge it. */
+    const waitsFor = async (w: World) => {
+      const { rows } = await db.query<{ id: string }>(
+        "update owner_notes set vault = true, vault_by = 'auto', sort_waiting_at = updated_at where owner_id = $1 and text = '住在上海' returning id",
+        [w.owner.id],
+      );
+      return async () => (await db.query("select vault, vault_by, sort_waiting_at is not null as waiting, updated_at::text as at from owner_notes where id = $1", [rows[0]!.id])).rows[0];
+    };
+    const changes = async (w: World) => (await db.query("select count(*)::int as n from memory_changes where owner_id = $1", [w.owner.id])).rows[0].n;
+
+    // Because a waiting card touches the note of another op; there is nothing else in the answer to apply.
+    const w = await heldWorld("nel");
+    const note = await waitsFor(w);
+    judge.answer(() => ({ sort: 0.05, explicit_forget: 0.1 }));
+    await exchange(w, "今天天气不错");
+    await quietThen(ops({ op: "remove", ref: "n1" }));
+    expect([await changes(w), (await chips(w.owner, w.conv)).length]).toEqual([1, 1]);
+    const was = await note();
+    expect(was).toMatchObject({ vault: true, waiting: true });
+    await exchange(w, "住址别让别人知道");
+    await quietThen(ops({ op: "remove", ref: "n1" }, { op: "lock", ref: "n2" }));
+    expect(await note()).toEqual({ ...was, waiting: false });
+    expect([await changes(w), (await chips(w.owner, w.conv)).length]).toEqual([1, 1]);
+    expect(await texts(w)).toEqual([["喜欢喝茶", false], ["住在上海", true]]);
+
+    // Because another op was refused for its shape.
+    const v = await heldWorld("nil");
+    const other = await waitsFor(v);
+    await exchange(v, "住址别让别人知道");
+    await quietThen(ops({ op: "replace", ref: "n1", text: "喜欢喝咖啡", why: "said so" }, { op: "lock", ref: "n2" }));
+    expect(await other()).toMatchObject({ vault: true, vault_by: "auto", waiting: false });
+    expect([await changes(v), (await chips(v.owner, v.conv)).length]).toEqual([0, 0]);
+    expect(await texts(v)).toEqual([["喜欢喝茶", false], ["住在上海", true]]);
+  });
+
   it("a replace n1 + remove n2 held, then a second review that answers a reworded replace n1 + remove n2: nothing in place is applied or newly held, and the first card still confirms both", async () => {
     const w = await owned("hug");
     // Not asked for: held.

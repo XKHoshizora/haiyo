@@ -2,7 +2,7 @@
 // Attachments in the chat pages: picking, paste, drop, progress, cancel, failures, retry, and how files and images are shown.
 import { setupChatBrowser, flush } from "./chat-browser.js";
 import React from "react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { App } from "../src/App.jsx";
 import { createDataLayer } from "../src/data/store.jsx";
@@ -32,6 +32,7 @@ function chatApi(over = {}) {
   uploads = fakeUploads();
   return {
     sendMessage: vi.fn(() => new Promise(() => {})),
+    sentByTxn: vi.fn(async () => Promise.reject(apiError(404, "not_found"))),
     markRead: vi.fn(async (_id, seq) => ({ readSeq: seq })),
     listMessages: vi.fn(async () => ({ messages: [], nextBefore: null })),
     uploadAttachment: uploads.uploadAttachment,
@@ -47,10 +48,11 @@ async function openApp({ sync = baseSync, api = {}, handlers = {}, attachmentMax
   transport.getSite = async () => ({ attachmentMaxBytes });
   const calls = chatApi(api);
   let n = 0;
-  const layer = createDataLayer({ transport, api: calls, timers: fakeTimers(), now: () => NOW, random: () => 0.5, uuid: () => `tx-${++n}` });
+  const timers = fakeTimers();
+  const layer = createDataLayer({ transport, api: calls, timers, now: () => NOW, random: () => 0.5, uuid: () => `tx-${++n}` });
   render(<App api={{ getMe: async () => ME }} createLayer={() => layer} />);
   await flush();
-  return { layer, transport, api: calls };
+  return { layer, transport, api: calls, timers };
 }
 const openChat = async (name) => {
   fireEvent.click(screen.getByText(name, { selector: ".list-col .row-name" }));
@@ -417,14 +419,81 @@ describe("showing attachments", () => {
     });
   });
 
-  it("an image that fails to load becomes the neutral 文件不可用 card", async () => {
-    await openApp();
-    await openChat("小安");
-    fireEvent.error(timeline().querySelector("figure.attachment-image img"));
-    expect(timeline().querySelector("figure.attachment-image")).toBeNull();
-    const li = [...timeline().querySelectorAll("li.msg")].find((x) => x.textContent.includes("文件不可用"));
-    expect(within(li).getByText("咖啡馆.png")).toBeTruthy();
-    expect(li.querySelector("a")).toBeNull();
+  describe.each([
+    ["the picture of a message", D1, wire(D1, 3, ANN, "看看这个", { kind: "file", attachment: { id: IMG_ID, name: "咖啡馆.png", size: 245760, inline: true } })],
+    ["a picture of an album", D1, album(D1, 3, ANN, [ATT(1, { name: "别的.png", inline: true }), { ...ATT(2, { inline: true }), id: IMG_ID, name: "咖啡馆.png" }], "看看这个")],
+  ])("%s that does not load", (_what, chat, message) => {
+    afterEach(() => vi.unstubAllGlobals());
+    const url = `/api/attachments/${IMG_ID}`;
+    const li = () => timeline().querySelector("li[data-msg='m3']");
+    const picture = () => li().querySelector(`img[src="${url}"]`);
+    const again = () => within(li()).queryByRole("button", { name: "咖啡馆.png：图片没加载出来，点一下重试" });
+    /** The chat open with the picture failed; `there`: what the service says of the file when it is asked (null: no answer). */
+    const failed = async (there) => {
+      const asked = vi.fn(async (_path, init) => {
+        if (init?.method !== "HEAD" || there === null) throw new TypeError("Failed to fetch");
+        return new Response(null, { status: there });
+      });
+      vi.stubGlobal("fetch", asked);
+      const env = await openApp({ sync: () => syncOf([direct(chat, ANN, { lastSeq: 3, readSeq: 3 })], [...range(chat, 1, 2), message]) });
+      await openChat("小安");
+      fireEvent.error(picture());
+      await flush();
+      return { ...env, asked };
+    };
+
+    it.each([
+      ["nobody answers", null],
+      ["the service has it after all", 200],
+      ["the service is in trouble", 503],
+    ])("%s: it says so and offers another try, which draws the picture again", async (_how, there) => {
+      const { asked } = await failed(there);
+      expect(asked).toHaveBeenCalledWith(url, expect.objectContaining({ method: "HEAD" }));
+      expect(picture()).toBeNull();
+      expect(li().textContent).not.toContain("文件不可用");
+      fireEvent.click(again());
+      expect(picture()).not.toBeNull();
+      expect(again()).toBeNull();
+    });
+
+    it("an answer about an earlier try that comes after 重试 says nothing of the later one", async () => {
+      const { asked } = await failed(200);
+      let late;
+      asked.mockImplementationOnce(() => new Promise((resolve) => (late = resolve)));
+      fireEvent.click(again());
+      fireEvent.error(picture()); // (this try's answer is slow …)
+      await flush();
+      fireEvent.click(again()); // (… 重试 is pressed meanwhile, and the service has the file)
+      fireEvent.error(picture());
+      await flush();
+      late(new Response(null, { status: 404 }));
+      await flush();
+      expect(li().textContent).not.toContain("文件不可用");
+      fireEvent.click(again());
+      expect(picture()).not.toBeNull();
+    });
+
+    it("it is asked for again by itself when the connection is back", async () => {
+      const { transport, timers } = await failed(null);
+      expect(again()).not.toBeNull();
+      act(() => transport.socket.drop(1006));
+      await flush();
+      expect(picture()).toBeNull();
+      await act(async () => timers.advance(60_000));
+      await flush();
+      expect(picture()).not.toBeNull();
+    });
+
+    it("the service says it is gone: 文件不可用, with its name, and nothing to press; a new connection changes nothing", async () => {
+      const { transport, timers } = await failed(404);
+      expect(within(li()).getByText("文件不可用")).toBeTruthy();
+      expect(within(li()).getByText("咖啡馆.png")).toBeTruthy();
+      expect(again()).toBeNull();
+      act(() => transport.socket.drop(1006));
+      await act(async () => timers.advance(60_000));
+      await flush();
+      expect(within(li()).getByText("文件不可用")).toBeTruthy();
+    });
   });
 
   it("a file is a card with its name as text, a human size and a download link; no markup from the name", async () => {

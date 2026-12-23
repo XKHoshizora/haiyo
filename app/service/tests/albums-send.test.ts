@@ -56,8 +56,8 @@ function helpers(app: ReturnType<typeof useApp>["app"], db: ReturnType<typeof us
 const fingerprint = (text: string, ids: string[], replyToSeq: number | null, mentions: Array<[string, number, number]>) =>
   createHash("sha256").update(JSON.stringify([text, ids, replyToSeq, mentions])).digest("hex");
 
-describe("the album route, switch on (ATTACHMENTS_PER_MESSAGE=10)", () => {
-  const { app, db } = useApp({ blobs, env: { ATTACHMENTS_PER_MESSAGE: "10" } });
+describe("the album route, as shipped (ATTACHMENTS_PER_MESSAGE unset: 10)", () => {
+  const { app, db } = useApp({ blobs });
   const h = helpers(app, db);
 
   it("2 and 10 files: one file message, the files in the picker's order, every one linked to it, caption and hint, readable and downloadable by a member", async () => {
@@ -403,8 +403,8 @@ describe("the album route, switch on (ATTACHMENTS_PER_MESSAGE=10)", () => {
   });
 });
 
-describe("the album route, switch at its shipped value (ATTACHMENTS_PER_MESSAGE unset: 1)", () => {
-  const { app, db } = useApp({ blobs });
+describe("the album route, switched off (ATTACHMENTS_PER_MESSAGE=1)", () => {
+  const { app, db } = useApp({ blobs, env: { ATTACHMENTS_PER_MESSAGE: "1" } });
   const h = helpers(app, db);
 
   it("409 albums_unavailable for any album, nothing stored or linked; one file still goes through today's route", async () => {
@@ -435,7 +435,7 @@ describe("the album route, switch at its shipped value (ATTACHMENTS_PER_MESSAGE 
     expect(await h.messages(dm)).toBe(before);
   });
 
-  it("the fingerprint is held to at the shipped switch too (§4.3, step 1, both routes): a changed repeat is 409, a same one a duplicate, a row without one keeps today's answer", async () => {
+  it("the fingerprint is held to with albums off too (§4.3, step 1, both routes): a changed repeat is 409, a same one a duplicate, a row without one keeps today's answer", async () => {
     const [a, b] = [await signUp(app, "alice"), await signUp(app, "bob")];
     const { conversationId: dm } = await befriend(app, a, b);
     const k = key();

@@ -23,7 +23,8 @@ test("spec §7.5: offline, the peer's five messages arrive once; the failed send
   await composer(annChat).fill(mine);
   await composer(annChat).press("Enter");
   const failed = messagesWith(annChat, mine);
-  await expect(failed.getByText("发送失败，未发布")).toBeVisible();
+  // Nobody can be asked whether it was stored while offline: it is not called unsent yet.
+  await expect(failed.getByText("还不确定有没有发出")).toBeVisible();
   await expect(messagesWith(annChat, "离线期间")).toHaveCount(0);
 
   await ann.context.setOffline(false);
@@ -31,6 +32,8 @@ test("spec §7.5: offline, the peer's five messages arrive once; the failed send
   const order = (await messageList(annChat).getByRole("listitem").allInnerTexts()).filter((t) => t.includes("离线期间"));
   expect(order.map((t) => burst.findIndex((b) => t.includes(b)))).toEqual([0, 1, 2, 3, 4]);
 
+  // Back online it was asked about by itself: it never left this browser.
+  await expect(failed.getByText("发送失败，未发布")).toBeVisible({ timeout: RECONNECT_MS });
   await failed.getByRole("button", { name: "重试" }).click();
   await expectStored(annChat, mine);
   await expectStored(boChat, mine);
@@ -43,7 +46,7 @@ test("spec §7.5: offline, the peer's five messages arrive once; the failed send
   }
 });
 
-test("spec §7.5: a send whose answer was lost is stored once after the retry", async ({ people }) => {
+test("spec §7.5: a send whose answer was lost shows as the stored message by itself, once", async ({ people }) => {
   const [ann, bo] = await people.friendsOf(["Ann", "Bo"]);
   const annChat = await openChat(ann.page, bo.displayName);
   const boChat = await openChat(bo.page, ann.displayName);
@@ -61,11 +64,9 @@ test("spec §7.5: a send whose answer was lost is stored once after the retry", 
   );
   await composer(annChat).fill(text);
   await composer(annChat).press("Enter");
-  await expect(messagesWith(annChat, text).getByText("发送失败，未发布")).toBeVisible();
-  await expectStored(boChat, text);
-
-  await messagesWith(annChat, text).getByRole("button", { name: "重试" }).click();
+  // The page asks the service what became of it: no 重试 is needed.
   await expectStored(annChat, text);
+  await expectStored(boChat, text);
   await bo.page.reload();
   await expect(messagesWith(await openChat(bo.page, ann.displayName), text)).toHaveCount(1);
 });

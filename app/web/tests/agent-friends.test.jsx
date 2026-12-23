@@ -458,7 +458,7 @@ describe("Agent groups", () => {
     const submit = modal.getByRole("button", { name: "发起群聊" });
     expect(submit.disabled).toBe(false);
     await click(submit);
-    expect(createGroup).toHaveBeenCalledWith({ title: [row, other].map((r) => r.friend.displayName).join("、"), memberIds: [], agentIds: [TUAN, other.friend.id] });
+    expect(createGroup).toHaveBeenCalledWith({ title: [row, other].map((r) => r.friend.displayName).join("、"), memberIds: [], agentIds: [TUAN, other.friend.id], clientTxn: expect.any(String) });
     expect(toastText()).toContain("自己的 Agent");
     expect(modal.getByRole("button", { name: "发起群聊" }).disabled).toBe(false);
   });
@@ -470,7 +470,7 @@ describe("Agent groups", () => {
     await click(modal.getByRole("checkbox", { name: new RegExp(PEOPLE[ANN].displayName) }));
     await click(modal.getByRole("checkbox", { name: new RegExp(row.friend.displayName) }));
     await click(modal.getByRole("button", { name: "发起群聊" }));
-    expect(createGroup).toHaveBeenCalledWith({ title: [PEOPLE[ANN].displayName, row.friend.displayName].join("、"), memberIds: [ANN], agentIds: [TUAN] });
+    expect(createGroup).toHaveBeenCalledWith({ title: [PEOPLE[ANN].displayName, row.friend.displayName].join("、"), memberIds: [ANN], agentIds: [TUAN], clientTxn: expect.any(String) });
   });
 
   it("before creation the picker says once who else can read even when two Agents bring the same owner", async () => {
@@ -515,7 +515,7 @@ describe("Agent groups", () => {
     expect(modal.getByRole("button", { name: "打开对话" })).toBeTruthy();
     await click(modal.getByRole("checkbox", { name: /小助手/ }));
     await click(modal.getByRole("button", { name: "发起群聊" }));
-    expect(createGroup).toHaveBeenCalledWith({ title: "团子、小助手", memberIds: [], agentIds: [TUAN, AG1] });
+    expect(createGroup).toHaveBeenCalledWith({ title: "团子、小助手", memberIds: [], agentIds: [TUAN, AG1], clientTxn: expect.any(String) });
   });
 
   it("picking only my Agent goes straight to our chat", async () => {
@@ -631,7 +631,7 @@ describe("Agent groups", () => {
     await click(modal.getByRole("checkbox", { name: /团子/ }));
     expect(modal.getByRole("textbox", { name: /群名称/ }).value).toBe("小助手、团子");
     await click(modal.getByRole("button", { name: "发起群聊" }));
-    expect(createGroup).toHaveBeenCalledWith({ title: "小助手、团子", memberIds: [], agentIds: [AG1, TUAN] });
+    expect(createGroup).toHaveBeenCalledWith({ title: "小助手、团子", memberIds: [], agentIds: [AG1, TUAN], clientTxn: expect.any(String) });
   });
 
   it("a watcher finds a group with its Agent count, writes as owner, sees each owner and can stop or withdraw only their own Agent", async () => {

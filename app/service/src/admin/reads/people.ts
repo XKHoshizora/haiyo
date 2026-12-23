@@ -8,6 +8,7 @@ import { finalAt } from "../../accounts/withdraw.ts";
 import { operatorDisabledSql } from "../../principals/active.ts";
 import { siteNumber } from "../../site-numbers.ts";
 import { ceilingToday } from "../ceilings.ts";
+import { refusalMessage } from "../copy.ts";
 import { can, type Role } from "../permissions.ts";
 
 /**
@@ -88,6 +89,8 @@ export interface PersonSummary extends FoundPerson {
   ownAccount: boolean;
   /** What the operator's role may still grant today (the ceiling), or null when the role may not grant. */
   grantLeft: string | null;
+  /** The role may grant but no daily number was ever set for it: the refusal's own sentence, which the page shows in place of the grant. Else null. */
+  grantBlocked: string | null;
 }
 
 /** The summary of person `id`, or null when no person has that id (an Agent is not a person). */
@@ -123,7 +126,7 @@ export async function personSummary(t: Tx, config: Pick<Config, "freeDailyMicro"
   const pots = { A: left > 0n ? left : 0n, B: BigInt(r.balance ?? "0") };
   const unreserved = room(pots, await readParts(t, id, null, true), "B");
   const positive = pots.B > 0n ? pots.B : 0n;
-  const grantLeft = can(viewer.role, "points.grant") ? formatPoints((await ceilingToday(t, viewer.role)).leftMicro) : null;
+  const ceiling = can(viewer.role, "points.grant") ? await ceilingToday(t, viewer.role) : null;
   return {
     id,
     handle: r.handle,
@@ -144,7 +147,8 @@ export async function personSummary(t: Tx, config: Pick<Config, "freeDailyMicro"
     held: formatPoints(positive - unreserved),
     free: { used: formatPoints(used), allowance: formatPoints(allowance) },
     ownAccount: r.own,
-    grantLeft,
+    grantLeft: ceiling === null ? null : formatPoints(ceiling.leftMicro),
+    grantBlocked: ceiling?.ceilingMicro === null ? (refusalMessage("no_ceiling", { role: viewer.role }) ?? null) : null,
   };
 }
 

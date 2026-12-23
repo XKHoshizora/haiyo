@@ -49,6 +49,15 @@ describe("a member row whose face and name are one button", () => {
   });
 });
 
+describe("a dialog whose title is a person's name", () => {
+  it("lets a name of forty wide letters wrap, so that the × keeps its place on a narrow phone", () => {
+    expect(at(".modal-head h2", null)).toMatchObject({ "min-width": "0", "overflow-wrap": "anywhere" });
+    expect(at(".modal-head .icon-btn", null).flex).toBe("none");
+    // 「{name}的 Agent」 under it: the same name, or the sheet would scroll sideways.
+    expect(at(".modal-body h3", null)["overflow-wrap"]).toBe("anywhere");
+  });
+});
+
 describe("my Agents' list", () => {
   const rule = (selector) => merged(others.filter((r) => r.conditions.length === 0 && r.selectors.includes(selector)));
   it("lets a long name give way down to its six characters before its status tag gives any", () => {

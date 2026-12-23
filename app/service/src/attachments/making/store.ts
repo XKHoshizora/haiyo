@@ -1,5 +1,6 @@
 import { isRecord } from "../../record.ts";
 import type { Queryable, Tx } from "../../db.ts";
+import { isChart } from "./chart.ts";
 import type { DocumentPreview, MadeDocument } from "./document.ts";
 import { COLUMN_TYPES, TOTAL_KINDS, type Preview, type Table } from "./table.ts";
 
@@ -8,11 +9,11 @@ export type Made = Table | MadeDocument;
 
 /**
  * Where a made file's structure and preview are kept (migration 160: `attachments.made`, `attachments.preview`), beside the file's own
- * row. Written once, in the transaction that stores the file; read back only through a check of its shape, so a row written by another
- * version of the service is either understood or not shown — never half-read.
+ * row. Written in the transaction that stores the file, never again; read back only through a check of its shape, so a row written by
+ * another version of the service is either understood or not shown — never half-read.
  */
 
-/** Names the structure and the preview of the file stored as `attachmentId`, in the caller's transaction (the one that stored it). */
+/** Names the structure and the preview of the file stored as `attachmentId`, in the caller's transaction, while no message holds it yet. */
 export async function nameMade(t: Tx, attachmentId: string, made: Made, preview: Preview | DocumentPreview): Promise<void> {
   await t.query("update attachments set made = $2::jsonb, preview = $3::jsonb where id = $1", [attachmentId, JSON.stringify(made), JSON.stringify(preview)]);
 }
@@ -21,7 +22,7 @@ const isCell = (v: unknown): boolean => v === null || typeof v === "string" || (
 
 /** Whether `v` is a structure `nameMade` writes. */
 export function isTable(v: unknown): v is Table {
-  if (!isRecord(v) || v.kind !== "xlsx" || !Array.isArray(v.sheets) || v.sheets.length === 0) return false;
+  if (!isRecord(v) || v.kind !== "xlsx" || !Array.isArray(v.sheets) || v.sheets.length === 0 || (v.chart !== undefined && !isRecord(v.chart))) return false;
   return v.sheets.every(
     (s) =>
       isRecord(s) &&
@@ -94,6 +95,13 @@ export async function previewsOf(q: Queryable, files: ReadonlyArray<{ id: string
     "select a.id, a.message_id::text as message_id, a.preview from attachments a join unnest($1::uuid[], $2::bigint[]) as w(id, message_id) on a.id = w.id and a.message_id = w.message_id where a.preview is not null",
     [wanted.map((f) => f.id), wanted.map((f) => String(f.messageId))],
   );
-  for (const r of rows) if (isPreview(r.preview)) out.set(`${r.message_id}/${r.id.toLowerCase()}`, r.preview);
+  for (const r of rows) if (isPreview(r.preview)) out.set(`${r.message_id}/${r.id.toLowerCase()}`, withChart(r.preview));
   return out;
+}
+
+/** A preview with its chart, where that is one this version draws: else the first rows alone, as before there were charts. */
+function withChart(preview: Preview | DocumentPreview): Preview | DocumentPreview {
+  if (!("chart" in preview) || isChart(preview.chart)) return preview;
+  const { chart: _, ...rows } = preview;
+  return rows;
 }

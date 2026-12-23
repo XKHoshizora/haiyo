@@ -20,6 +20,7 @@ import { withoutBidiControls } from "../ui/markdownRules.js";
 import { REVEAL_FINISH_MS } from "../ui/reveal.js";
 import { DeskFact, useDesk } from "./Desk.jsx";
 import { MessageItem, drawsRow } from "./Messages.jsx";
+import { MemberSheet } from "./PersonProfile.jsx";
 import { tailTimeLine, timeLinesFor } from "../ui/timeLines.js";
 import { GrowContext, ImageViewerProvider } from "../ui/ImageViewer.jsx";
 import {
@@ -244,6 +245,8 @@ export function ChatView({ conv, covered = false }) {
   /** The seq of the message just jumped to, highlighted for FLASH_MS. */
   const [flash, setFlash] = useState(null);
   const [dropping, setDropping] = useState(false);
+  /** The member whose picture beside a message was pressed: their sheet, held here because the message may leave the list while it is open. */
+  const [memberOpen, setMemberOpen] = useState(null);
   const sendBlock = publishBlock(state, conv);
   // An errand to a person, as P (state/question.js): the question the composer answers, the card open now. Redrawn at the open card's
   // expiry, so the card, the chip and the send change together (state/questionOpen.js); a 不回答 still in its 撤销 window goes when P leaves.
@@ -434,10 +437,12 @@ export function ChatView({ conv, covered = false }) {
   });
   const hasAgents = runsHeld && (isSocialConv(conv) || conv.members.some((id) => isAgent(state, id)));
   const live = state.connection === "live";
+  /** What stands under each message of mine that is not sent (it grows when one fails: why, and its buttons). */
+  const unsent = messages.filter((m) => m.seq === null).map((m) => `${m.id}:${m.status}:${m.unsure ?? false}:${m.reviseReady ?? true}`).join(",");
   /** What changes at the end of the list besides messages: the bubble growing, the status lines coming or going. */
   const tail = `${replying ? `${run.id}:${conv.stream?.text.length ?? 0}:${conv.stream?.reasoning.length ?? 0}:${run.activity ?? ""}` : ""}|${finishing ? `finishing:${finishing.runId}` : ""}|${failedRun?.id ?? ""}|${groupRows
     .map((r) => `${r.agentId}:${r.kind}:${r.run?.id ?? ""}:${r.activity ?? ""}${r.line ? `:${r.line}` : ""}`)
-    .join(",")}|${whispers.map((w) => `${w.id}:${w.status}`).join(",")}${externalLine ? `|${externalLine}` : ""}`;
+    .join(",")}|${whispers.map((w) => `${w.id}:${w.status}`).join(",")}${externalLine ? `|${externalLine}` : ""}|${unsent}`;
   // On reconnect this also covers an open chat too old for the batch.
   useEffect(() => {
     if ((agentChat || hasAgents) && live) actions.loadChatRuns(conv.id);
@@ -480,8 +485,7 @@ export function ChatView({ conv, covered = false }) {
     setQuery("");
   }, [conv.id]);
 
-  // (Each failed album of mine is looked up by the data layer itself once the conversations have loaded after a start, whichever page
-  // is open: data/store.jsx.)
+  // (A message of mine nobody knows the fate of is asked about by the data layer itself, whichever page is open: data/unsure.js.)
 
   useEffect(() => {
     const seq = newestReply?.seq ?? 0;
@@ -898,7 +902,7 @@ export function ChatView({ conv, covered = false }) {
                 <Whisper key={`w:${whisper.id}`} whisper={whisper} conv={conv} />
               ) : [
                 timeLine(`t:${msg.id}`, timeLines.get(msg.id)),
-                <MessageItem key={msg.id} fresh={fresh(msg)} remote={remote} msg={msg} conv={conv} thinkingOpen={msg.id === openThinkingOf} pictureArrives={arrivals.get(msg.id) ?? null} pictureRedrawing={Boolean(msg.pictureFailed) && redrawing.has(`${msg.from}:${msg.pictureFor}`)} flash={flash !== null && msg.seq === flash} onReply={block ? () => dispatch({ type: "toast", text: block.text }) : quote} onJump={jumpTo} />,
+                <MessageItem key={msg.id} fresh={fresh(msg)} remote={remote} msg={msg} conv={conv} thinkingOpen={msg.id === openThinkingOf} pictureArrives={arrivals.get(msg.id) ?? null} pictureRedrawing={Boolean(msg.pictureFailed) && redrawing.has(`${msg.from}:${msg.pictureFor}`)} flash={flash !== null && msg.seq === flash} onReply={block ? () => dispatch({ type: "toast", text: block.text }) : quote} onJump={jumpTo} onOpenMember={setMemberOpen} />,
                 gistAfterId !== null && msg.id === gistAfterId ? <GistDivider key={`gist:${gistAt}`} state="done" agentName={agent?.name ?? convTitle(state, conv)} /> : null,
               ],
             )}
@@ -956,6 +960,7 @@ export function ChatView({ conv, covered = false }) {
           {announcement}
         </p>
       )}
+      {memberOpen && <MemberSheet id={memberOpen} onClose={() => setMemberOpen(null)} />}
     </section>
   );
 }

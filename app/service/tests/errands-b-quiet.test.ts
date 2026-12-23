@@ -492,6 +492,11 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
     "attachment_coverage = $4::jsonb where id = $1",
     "越用越懂你 T0.2: a reply in the owner's own conversation records the new notes it carried in the admission's one update of its run (port-impl.ts step 3) — a column more in a statement that was already made, no statement more, no lock more (the scenarios' counts are unchanged: 90/24 for `own`)",
   ],
+  [
+    ", (vault and vault_by = ? and sort_waiting_at is not null and sort_waiting_at = updated_at) as waiting",
+    "",
+    "2026-12-23 (migration 172): the reads of the notes also say which of them wait for a judgement (memory/store.ts `WAITING`) — a column more of the same rows; no statement and no lock more",
+  ],
   ...["owner_notes where owner_id", "agent_notes where agent_id"].map(
     (room) =>
       [

@@ -184,7 +184,7 @@ describe("understanding the time", () => {
       { db: app.deps.db, now: () => later, judge: { judge, config: app.deps.config, log: app.log } },
       { runId: run, agentId: w.agent.id, ownerId: w.owner.id, conversationId: w.conv, place: "own" },
       { do: "set", repeat: "once", in_minutes: 20, what: "叫你" },
-      () => {},
+      [],
     );
     expect(again.output).toMatchObject({ state: "set", number: made!.n });
     expect(await timersOf(w.agent.id)).toHaveLength(1);
@@ -623,7 +623,7 @@ describe("a retry of the reply that set it", () => {
         { db: app.deps.db, now: () => NOW, judge: { judge, config: app.deps.config, log: app.log } },
         { runId: await latestRunId(db, w.conv), agentId: w.agent.id, ownerId: w.owner.id, conversationId: w.conv, place },
         input,
-        () => {},
+        [],
       )
     ).output as Record<string, unknown>;
 
@@ -644,20 +644,22 @@ describe("a retry of the reply that set it", () => {
     expect(await timersOf(g.agent.id)).toEqual([expect.objectContaining({ state: "stopped", why: "left" })]);
   });
 
-  it("one running timer per message and rule — one that ended holds nothing; and a message's seq is its room's", async () => {
+  it("one running timer per message, rule and thing to do — one that ended holds nothing; and a message's seq is its room's", async () => {
     const w = await owned("tm_twin");
     await say(w.owner, w.conv, "每天早上八点和九点各提醒我一次");
     gateway
       .callTools([
-        { name: TIMER, input: { do: "set", repeat: "daily", time: "08:00", what: "八点提醒" } },
-        { name: TIMER, input: { do: "set", repeat: "daily", time: "09:00", what: "九点提醒" } },
+        { name: TIMER, input: { do: "set", repeat: "daily", time: "08:00", what: "吃药" } },
+        { name: TIMER, input: { do: "set", repeat: "daily", time: "09:00", what: "吃药" } },
+        { name: TIMER, input: { do: "set", repeat: "daily", time: "10:00", what: "浇花" } },
       ])
       .reply("好。");
     await app.agentWorker.runOnce();
-    const [eight, nine] = await timersOf(w.agent.id);
-    // Both running: moving 8:00 onto 9:00 would make the same timer twice — refused, by the line and by the tool.
+    const [eight, nine, flowers] = await timersOf(w.agent.id);
+    // Both running: moving 8:00 onto 9:00 would make the same timer twice — refused, by the line and by the tool. Another thing may be done then.
     expect([(await api(app, w.owner, "PATCH", `/api/timers/${eight!.id}`, { time: "09:00" })).status]).toEqual([409]);
     expect((await api(app, w.owner, "PATCH", `/api/timers/${eight!.id}`, { time: "09:00" })).json.error).toBe("timer_same");
+    expect((await api(app, w.owner, "PATCH", `/api/timers/${flowers!.id}`, { time: "09:00" })).status).toBe(200);
     // 9:00 stopped: it holds nothing, and 8:00 moves onto 9:00.
     expect((await api(app, w.owner, "POST", `/api/timers/${nine!.id}/stop`, {})).status).toBe(200);
     expect((await api(app, w.owner, "PATCH", `/api/timers/${eight!.id}`, { time: "09:00" })).json).toMatchObject({ state: "on", rule: { time: "09:00" } });
@@ -667,7 +669,7 @@ describe("a retry of the reply that set it", () => {
     const rule = { repeat: "daily", time: "07:00" } as const;
     const make = (conversationId: string) =>
       db.tx(async (t) =>
-        createTimer(t, { agentId: g.agent.id, ownerId: g.owner.id, conversationId, rule, what: "早", said: "话", saidSeq: 3, count: { nextAt: new Date(MONDAY_8), clock: await ownerClock(t, g.owner.id), from: NOW } }),
+        createTimer(t, { agentId: g.agent.id, ownerId: g.owner.id, conversationId, rule, what: "早", from: [{ seq: 3, text: "话" }], read: [3], mine: [], count: { nextAt: new Date(MONDAY_8), clock: await ownerClock(t, g.owner.id), from: NOW } }),
       );
     expect(await make(g.agent.conversationId as string)).toHaveProperty("made");
     expect(await make(g.conv)).toHaveProperty("made");
