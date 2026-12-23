@@ -6,16 +6,16 @@ import { testDatabaseUrl } from "./helpers/env.ts";
 import { useApp } from "./helpers/harness.ts";
 import { undoAfter } from "./helpers/migrations.ts";
 
-/** Migration 174: who may be told what is kept in two tables of its own, and on a note only when it was last said not to be for others. */
+/** Migration 175: who may be told what is kept in two tables of its own, and on a note only when it was last said not to be for others. */
 const { app, db } = useApp({ env: SITE_ENV, agentWorker: false });
-const NAME = "174_tell_permits";
+const NAME = "175_tell_permits";
 
 afterAll(async () => {
   await runMigrations(testDatabaseUrl(), { quiet: true });
 });
 
-it("174 leaves every note there is as it is, both ways; its Down is declared", async () => {
-  const [owner, person] = [await signUp(app, "mig174"), await signUp(app, "mig174b")];
+it("175 leaves every note there is as it is, both ways; its Down is declared", async () => {
+  const [owner, person] = [await signUp(app, "mig175"), await signUp(app, "mig175b")];
   await db.query("insert into owner_notes (owner_id, text, vault, vault_by) values ($1, '周三去上海', true, 'owner')", [owner.id]);
   const permit = "insert into tell_permits (owner_id, person_id, called, matter, words, created_at) values ($1, $2, $3, $4, $5, now())";
   await db.query(permit, [owner.id, person.id, "她", "行程", "行程可以告诉她"]);

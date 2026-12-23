@@ -97,7 +97,7 @@ export interface StoredOp extends AppliedOp {
   /**
    * When the owner had last said that the note is not for others (`ExactNote.keptAt`). After: of a `merge` what the joined note takes, the
    * latest of its notes; of an `add` or a `replace` when they said it of what was written (`ApplyOpts.keptAt`), or of a note removed with it. Absent in changes made before
-   * migration 174: never.
+   * migration 175: never.
    */
   keptAtBefore?: string | null;
   keptAtAfter?: string | null;

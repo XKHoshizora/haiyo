@@ -1196,11 +1196,11 @@ that write left it, and says so only while the two are the same, so any write th
 before this one, which knows nothing of the column and may run beside it: it needs no stop. No note from before it has the mark: those stay
 where they are.
 
-**Migration 174 (`174_tell_permits.sql`).** It adds `tell_permits` (what the owner allowed one friend to be told: the matter, and their own words),
+**Migration 175 (`175_tell_permits.sql`).** It adds `tell_permits` (what the owner allowed one friend to be told: the matter, and their own words),
 `permit_notes` (which of the owner's notes fall within one of them, by the version judged) and `owner_notes.kept_at` (when the owner last
 said that a note is not for others; An Agent's memory, *Who may be told what*). New tables and a nullable column that the code before it
 never reads: it needs no stop; a note that code writes gets a new `updated_at`, so no older judgement counts for it. Its Down drops them:
-every permission is lost, no note is: `node dist/cli.js migrate:down --name 174_tell_permits --i-understand-this-deletes-data --in-production`.
+every permission is lost, no note is: `node dist/cli.js migrate:down --name 175_tell_permits --i-understand-this-deletes-data --in-production`.
 
 **Migration 177 (`177_refused_reply_runs.sql`).** It adds one partial index on `agent_runs`, of the replies that failed `content_refused`
 (What the model is shown). It needs no stop, and its Down drops the index alone (`tests/migration-177.test.ts`).
@@ -3466,7 +3466,7 @@ as a review is (`memoryCall`, purpose `memory`: one call per room; the judgement
 - *The notice*: the `memory_changed` event of a dream has `phase: "dream"`; every other (a review's, hearsay) `phase: "rest"`; `count`
   is the number of its lines.
 
-**Who may be told what** (`src/memory/permits.ts`, `coverage.ts`, `permit-questions.ts`, `src/agents/tell/`; migration 174;
+**Who may be told what** (`src/memory/permits.ts`, `coverage.ts`, `permit-questions.ts`, `src/agents/tell/`; migration 175;
 docs/design/2026-12-23-who-may-be-told.md). An owner says in their own chat with an Agent 「以后小林问我的行程，直接告诉她就好」, and from then on
 the notes in the vault that everything in them falls under are given to their Agents in a one-to-one talk with that friend, or with that
 friend's Agent, and nowhere else: not to another person, not in a group with that friend in it, not among friends' Agents.

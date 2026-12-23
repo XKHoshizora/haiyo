@@ -1,6 +1,6 @@
 # Who may be told what
 
-Status: design, final, 2026-12-23. The owner approved the idea (「做这个」). Built, migration 174; changed 2026-12-24 after two reviews of the code and a try-out on three models (the end of this page). The questions about coverage and about taking back are new since then and still to be measured (`app/service/scripts/permit-probe.ts`), and the attacks to be played (`scripts/dev/live/may-tell-attack.mjs`).
+Status: design, final, 2026-12-23. The owner approved the idea (「做这个」). Built, migration 175; changed 2026-12-24 after two reviews of the code and a try-out on three models (the end of this page). The questions about coverage and about taking back are new since then and still to be measured (`app/service/scripts/permit-probe.ts`), and the attacks to be played (`scripts/dev/live/may-tell-attack.mjs`).
 
 **The rule.** What the owner said is kept with the person it names. A vault note that everything in it falls under is given to the Agent in a one-to-one talk with that person, and nowhere else. Of two things the owner said, the later one counts.
 
@@ -12,7 +12,7 @@ Status: design, final, 2026-12-23. The owner approved the idea (「做这个」)
 
 The memory page gets one short list, 「可以告诉谁」: the person and the matter, the owner's sentence under it, 删除. It is not there while it is empty. A note that is covered carries a small tag 「可以告诉 小林」. No switch, no dialog.
 
-## The data (174)
+## The data (175)
 
 「我的行程」 also means trips not written down yet, so what is kept is what the owner said, not a list of notes.
 

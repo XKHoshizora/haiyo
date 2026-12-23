@@ -2,7 +2,7 @@ import type { Queryable, Tx } from "../db.ts";
 import { exactTs, lockRoom } from "./write.ts";
 
 /**
- * Who may be told what (docs/design/2026-12-23-who-may-be-told.md; migration 174): what the owner said about telling one of their friends
+ * Who may be told what (docs/design/2026-12-23-who-may-be-told.md; migration 175): what the owner said about telling one of their friends
  * something, kept with that person. A note in the vault that everything in it falls under is given to the owner's Agent in a one-to-one
  * talk with that person, and nowhere else. Of two things the owner said the later one counts.
  *
