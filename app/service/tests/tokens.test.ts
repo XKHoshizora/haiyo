@@ -8,6 +8,7 @@ import { IMAGE_TOKENS } from "../src/metering/prices.ts";
 import { settle, type SettleLog } from "../src/metering/settle.ts";
 import {
   CONTEXT_HEADROOM,
+  correctedEstimate,
   cutToWeight,
   estimateTokens,
   holdTokens,
@@ -18,6 +19,7 @@ import {
   TOKENS_PER_WEIGHT,
   weight,
   weightOf,
+  weightWithin,
 } from "../src/metering/tokens.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
@@ -189,11 +191,12 @@ describe("one ruler", () => {
 
   it("a context is planned at its model's ratio when above 1, with a tenth of its room free: 13 English messages at 1, 9 at 1.5, 13 at 0.6 and 0.8", () => {
     expect(CONTEXT_HEADROOM).toBe(0.1);
-    expect([planRatio(0.6), planRatio(0.8), planRatio(1), planRatio(1.5)]).toEqual([1, 1, 1, 1.5]);
     // A 1 600-token context, 100 for the output, no system text: 1 500 for the conversation, 150 of it kept free.
-    const budget = (ratio: number) => contextBudget(1600, 100, NO_SYSTEM, planRatio(ratio));
+    const plan = (ratio: number) => planRatio({ ratio, added: 0 }, { contextTokens: 1600, call: { maxOutputTokens: 100 } });
+    expect([plan(0.6), plan(0.8), plan(1), plan(1.5)]).toEqual([1, 1, 1, 1.5]);
+    const budget = (ratio: number) => contextBudget(1600, 100, NO_SYSTEM, plan(ratio));
     expect(budget(1)).toBe(1350);
-    const kept = (ratio: number) => keptAt(budget(ratio), planRatio(ratio));
+    const kept = (ratio: number) => keptAt(budget(ratio), plan(ratio));
     expect([1, 1.5, 0.6, 0.8].map((r) => kept(r).length)).toEqual([13, 9, 13, 13]);
     expect(kept(1)).toEqual(ENGLISH.slice(8).map((e) => e.text));
     expect(kept(1.5)).toEqual(ENGLISH.slice(12).map((e) => e.text));
@@ -201,6 +204,28 @@ describe("one ruler", () => {
     // The system text is counted at the ratio too: 300 letters are 100 tokens at 1, 150 at 1.5.
     const system = { rest: "a".repeat(300), passage: "" };
     expect([contextBudget(1600, 100, system, 1), contextBudget(1600, 100, system, 1.5)]).toEqual([1260, 1215]);
+  });
+
+  it("what comes with every request is planned for: a full plan and the output fit the window, small or large", () => {
+    const added = 3_100;
+    for (const ratio of [0.8, 1, 1.4]) {
+      for (const contextTokens of [8_000, 16_000, 32_000, 64_000, 200_000]) {
+        const maxOutputTokens = 2_048;
+        const planned = planRatio({ ratio, added }, { contextTokens, call: { maxOutputTokens } });
+        const system = { rest: "a".repeat(3 * 1_000), passage: "" };
+        const budget = contextBudget(contextTokens, maxOutputTokens, system, planned);
+        expect(budget).toBeGreaterThan(0);
+        // As much text as the plan takes, counted as the model counts it, and what comes with every request.
+        const sent = ratio * (1_000 + weightWithin(budget, planned)) + added;
+        expect(sent + maxOutputTokens).toBeLessThanOrEqual(contextTokens);
+      }
+    }
+    // On a large window it takes next to nothing of the conversation.
+    expect(planRatio({ ratio: 1, added }, { contextTokens: 200_000, call: { maxOutputTokens: 8_000 } })).toBeLessThan(1.02);
+    // And with less room than that, a plan is still a number above none.
+    expect(planRatio({ ratio: 1, added }, { contextTokens: 3_000, call: { maxOutputTokens: 1_000 } })).toBe(4);
+    // A call with no usage reported is settled with it, once.
+    expect(correctedEstimate(1_500, 500, 1.2, added)).toBe(1_200 + 500 + added);
   });
 
   it("a reply's output is counted in weight when the upstream reports no usage", () => {
@@ -239,10 +264,47 @@ describe("the learned ratio", () => {
       expect(row.ratio).toBeLessThan(1.3);
       expect(row.ratio).toBeCloseTo(1.3 - 0.3 * 0.9 ** n, 10);
       last = row.ratio;
-      expect(await db.tx((t) => readRatio(t, key))).toBe(n < 5 ? 1 : row.ratio);
+      expect(await db.tx((t) => readRatio(t, key))).toEqual({ ratio: n < 5 ? 1 : row.ratio, added: 0 });
     }
     expect(last).toBeCloseTo(1.2635, 3);
-    expect(await db.tx((t) => readRatio(t, "site:unknown"))).toBe(1);
+    expect(await db.tx((t) => readRatio(t, "site:unknown"))).toEqual({ ratio: 1, added: 0 });
+  });
+
+  it("what a relay adds to every request is read apart from what a weight costs, once the estimates lie apart; until then, and for a model with nothing added, the ratio as ever", async () => {
+    // A relay's own 3 100 tokens in front of every request, and a model that counts a weight as one token.
+    const short = [1000, 1010, 990, 1005, 995, 1000, 1010, 990];
+    for (const estimate of short) await db.tx((t) => learnRatio(t, "site:relayed", estimate, estimate + 3100));
+    const before = (await ratioRow("site:relayed"))!.ratio;
+    expect(before).toBeGreaterThan(1.5);
+    // All of one length: nothing says which part grows.
+    expect(await db.tx((t) => readRatio(t, "site:relayed"))).toEqual({ ratio: before, added: 0 });
+    for (const estimate of [400, 2400, 700, 3000, 1200, 2000]) await db.tx((t) => learnRatio(t, "site:relayed", estimate, estimate + 3100));
+    expect((await ratioRow("site:relayed"))!.ratio).toBeGreaterThan(1.7);
+    const relayed = await db.tx((t) => readRatio(t, "site:relayed"));
+    expect(relayed.ratio).toBeCloseTo(1, 6);
+    expect(relayed.added).toBe(3100);
+
+    // The same lengths, nothing added, and a model that counts a weight as 1.4 tokens: its ratio, as ever.
+    for (const estimate of [...short, 400, 2400, 700, 3000, 1200, 2000]) await db.tx((t) => learnRatio(t, "site:dense", estimate, Math.round(estimate * 1.4)));
+    expect(await db.tx((t) => readRatio(t, "site:dense"))).toEqual({ ratio: (await ratioRow("site:dense"))!.ratio, added: 0 });
+
+    // One long English reply among short Chinese ones is not a line: nothing comes with every request, and the ratio stands.
+    for (const estimate of [...short, 1000, 1010]) await db.tx((t) => learnRatio(t, "site:mixed", estimate, Math.round(estimate * 1.3)));
+    await db.tx((t) => learnRatio(t, "site:mixed", 5_300, 3_700));
+    expect(await db.tx((t) => readRatio(t, "site:mixed"))).toEqual({ ratio: (await ratioRow("site:mixed"))!.ratio, added: 0 });
+
+    // A vendor that once reports nonsense: held to what the most ratio and the most added make of the estimate.
+    for (const estimate of [...short, 1000, 1010]) await db.tx((t) => learnRatio(t, "site:nonsense", estimate, estimate));
+    await db.tx((t) => learnRatio(t, "site:nonsense", 400, 5_000_000));
+    const nonsense = await db.tx((t) => readRatio(t, "site:nonsense"));
+    expect(nonsense.ratio).toBeLessThanOrEqual(2);
+    expect(nonsense.added).toBeLessThanOrEqual(2_000);
+
+    // A row from before the line was kept: its ratio, until replies seen since say more.
+    await db.query("insert into token_ratios (key, ratio, samples, updated_at) values ('site:old', 1.6, 90, now())");
+    expect(await db.tx((t) => readRatio(t, "site:old"))).toEqual({ ratio: 1.6, added: 0 });
+    await db.tx((t) => learnRatio(t, "site:old", 1000, 1600));
+    expect((await db.tx((t) => readRatio(t, "site:old"))).ratio).toBeCloseTo(1.6, 6);
   });
 
   it("stays within [0.8, 2] whatever is reported, and a stored ratio outside it is read clamped", async () => {
@@ -263,8 +325,8 @@ describe("the learned ratio", () => {
     await expectRatio("site:down", 0.9 + 0.08, 1);
 
     await db.query("insert into token_ratios (key, ratio, samples, updated_at) values ('site:x', 7, 9, now()), ('site:y', 0.1, 9, now())");
-    expect(await db.tx((t) => readRatio(t, "site:x"))).toBe(2);
-    expect(await db.tx((t) => readRatio(t, "site:y"))).toBe(0.8);
+    expect(await db.tx((t) => readRatio(t, "site:x"))).toEqual({ ratio: 2, added: 0 });
+    expect(await db.tx((t) => readRatio(t, "site:y"))).toEqual({ ratio: 0.8, added: 0 });
   });
 
   it("learns nothing from an estimate under 200 or a reported count that is not a whole positive number", async () => {
@@ -360,7 +422,7 @@ describe("the learned ratio", () => {
 
   it("a read that fails is 1 and throws nothing", async () => {
     const failing = { query: async () => Promise.reject(new Error("the database is gone")) } as unknown as Tx;
-    expect(await readRatio(failing, "site:fast")).toBe(1);
+    expect(await readRatio(failing, "site:fast")).toEqual({ ratio: 1, added: 0 });
     await expect(learnRatio(failing, "site:fast", 1000, 1300)).resolves.toBeUndefined();
   });
 });
