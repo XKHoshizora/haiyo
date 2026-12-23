@@ -10,7 +10,8 @@ import { pairOwnerDisabledSql } from "../../principals/active.ts";
 import { handleOf } from "../../principals/store.ts";
 import { loadQuotes } from "../context.ts";
 import { entryText } from "../runtime/context.ts";
-import { labelName, oneLine } from "../runtime/prompt.ts";
+import { namesakesHere } from "../names.ts";
+import { callName, labelName, oneLine, withHandle, type Namesakes } from "../runtime/prompt.ts";
 import { askFriendJudge, reserveFriendCalls } from "./judge.ts";
 
 /**
@@ -203,30 +204,25 @@ export function pickSpeaker(answer: Answer | undefined, keys: readonly string[],
 /** The first `chars` characters of `text` once it is on one line. */
 const cut = (text: string, chars: number): string => Array.from(text).slice(0, chars).join("");
 
-/** The handles, by id, of those of `all` whose name another of them has too. */
-export function sameNamed(all: ReadonlyArray<{ id: string; name: string; handle: string }>): Map<string, string> {
-  return new Map(all.filter((m) => all.some((o) => o !== m && o.name === m.name)).map((m) => [m.id, m.handle]));
-}
-
 /**
- * A line's text as a decision is shown it: after each mention of an Agent in `shared` (`sameNamed`), its handle. 「@小明」 says to a reader of the
+ * A line's text as a decision is shown it: after each mention of one of `shared` (`namesakesHere`), its handle. 「@小明」 says to a reader of the
  * words alone that either 小明 was meant, and the other one answered beside the one picked (0.95 to 0.97, 2026-12-23): who was meant is
  * stored with the message, so the words say it. `mentions`: the stored ones, in the order of the text; never read from the words, where a
  * name may be the beginning of another or stand in a quote.
  */
-export function sayWhich(text: string, mentions: readonly Mention[] | null, shared: ReadonlyMap<string, string>): string {
+export function sayWhich(text: string, mentions: readonly Mention[] | null, shared: Namesakes): string {
   let said = "", at = 0;
   for (const { id, start, length } of mentions ?? []) {
-    const handle = shared.get(id);
+    const handle = shared.get(id)?.handle;
     if (handle === undefined || text.slice(start + 1, start + length).toLowerCase() === handle.toLowerCase()) continue; // (typed as its handle: said already)
-    said += `${text.slice(at, start + length)}（@${handle}）`;
+    said += withHandle(text.slice(at, start + length), handle);
     at = start + length;
   }
   return said + text.slice(at);
 }
 
 /** The newest `limit` messages of friend chat `conversationId` up to `upTo` that still have their words (none recalled or removed), oldest
- * first, their text whole (a file: its caption or its names). */
+ * first, their text whole (a file: its caption or its names). Who said each, and whom it names, by `callName`. */
 async function chatLines(q: Queryable, conversationId: string, upTo: number | null, limit: number, deciding: boolean): Promise<Array<TranscriptLine & { seq: number; senderId: string }>> {
   const { rows } = await q.query<{ seq: string; reply_to: number | null; sender_id: string; sender_kind: string; name: string; handle: string; kind: string; text: string | null; mentions: Mention[] | null; files: string[] }>(
     `select m.seq::text as seq, m.mentions, m.body -> 'replyToSeq' as reply_to, m.sender_id, p.kind as sender_kind, p.display_name as name, ${handleOf("p")} as handle, m.kind, m.body ->> 'text' as text,
@@ -236,18 +232,14 @@ async function chatLines(q: Queryable, conversationId: string, upTo: number | nu
       order by m.seq desc limit $3`,
     [conversationId, upTo, limit],
   );
-  // Only the decision about answering a line needs its quote, and whom it names. Keep START's transcript unchanged.
+  // Only the decision about answering a line needs its quote.
   // Fold the two texts separately so the quote never runs into the words being answered.
   const quotes = deciding ? await loadQuotes(q, { conversationId, agentId: null }, rows.map(r => r.reply_to)) : null;
-  const here = !deciding || !rows.some((r) => r.mentions?.length) ? [] : (await q.query<{ id: string; name: string; handle: string }>(
-    `select p.id, p.display_name as name, ${handleOf("p")} as handle from memberships m join principals p on p.id = m.principal_id
-      where m.conversation_id = $1 and m.left_seq is null and p.kind = 'agent'`, [conversationId],
-  )).rows;
-  const shared = sameNamed(here.map((a) => ({ ...a, name: labelName(a.name, a.handle) })));
+  const shared = await namesakesHere(q, conversationId);
   return rows.reverse().map((r) => ({
     seq: Number(r.seq),
     senderId: r.sender_id,
-    name: labelName(r.name, r.handle),
+    name: callName(labelName(r.name, r.handle), r.handle, shared),
     agent: r.sender_kind === "agent",
     text: entryText(oneLine(r.kind !== "file" ? sayWhich(r.text ?? "", r.mentions, shared) : `[文件] ${r.text ? sayWhich(r.text, r.mentions, shared) : r.files.join("、")}`), quotes?.quoteFor(r.reply_to) ?? null),
   }));
@@ -291,7 +283,7 @@ export interface ContinueDeps {
 /** What `decideContinue` came to: the turn it wrote (due at `dueAt`), or why nobody speaks (counted, never told to anyone). */
 export type Continued = { speaker: string; dueAt: Date } | { nobody: "closed" | "stale" | "waiting" | "no_option" | "refused" | "no_answer" | "judged" | "moved" };
 
-/** A side of a friend chat as CONTINUE reads it: its Agent (`name` as a label shows it) and its owner (`ownerName`, likewise). */
+/** A side of a friend chat as CONTINUE reads it: its Agent (`name` as `callName` gives it) and its owner (`ownerName`, likewise). */
 interface ChatSide {
   agentId: string;
   ownerId: string;
@@ -314,7 +306,7 @@ interface ChatState {
   latest: { seq: number; senderId: string; senderKind: "human" | "agent" } | null;
 }
 
-async function chatState(q: Queryable, friendshipId: string): Promise<ChatState | null> {
+async function chatState(q: Queryable, friendshipId: string, conversationId: string): Promise<ChatState | null> {
   const { rows } = await q.query<{
     state: string;
     revision: number;
@@ -344,6 +336,7 @@ async function chatState(q: Queryable, friendshipId: string): Promise<ChatState 
   );
   const r = rows[0];
   if (!r) return null;
+  const shared = await namesakesHere(q, conversationId);
   return {
     state: r.state,
     revision: r.revision,
@@ -353,8 +346,8 @@ async function chatState(q: Queryable, friendshipId: string): Promise<ChatState 
     sides: (r.sides ?? []).map((s) => ({
       agentId: s.agentId,
       ownerId: s.ownerId,
-      name: labelName(s.name, s.handle),
-      ownerName: labelName(s.ownerName, s.ownerHandle),
+      name: callName(labelName(s.name, s.handle), s.handle, shared),
+      ownerName: callName(labelName(s.ownerName, s.ownerHandle), s.ownerHandle, shared),
       paused: s.paused,
       unavailable: s.unavailable,
       active: s.active,
@@ -395,7 +388,7 @@ export async function decideContinue(deps: ContinueDeps, at: { friendshipId: str
     return c;
   };
   if (!config.friends.continues) return { nobody: "closed" };
-  const chat = await chatState(db, at.friendshipId);
+  const chat = await chatState(db, at.friendshipId, at.conversationId);
   if (chat === null || chat.state !== "live" || chat.fused || chat.latest === null || chat.latest.seq !== at.seq || chat.sides.length !== 2) return done({ nobody: "stale" });
   if (chat.waiting) return done({ nobody: "waiting" });
   const sender = chat.latest;

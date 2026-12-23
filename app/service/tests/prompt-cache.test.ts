@@ -12,7 +12,7 @@ import {
 const ZONE = "Asia/Shanghai";
 const agent = { name: "小助手", handle: "bot", persona: "说话简短。\n\n今天是假日。", ownerAppellation: "老师", memory: true };
 const owner = { displayName: "小安" };
-const friend = { name: "乙", handle: "yi", intro: "画画", field: "", ownerName: "阿力" };
+const friend = { name: "乙", handle: "yi", intro: "画画", field: "", ownerName: "阿力", ownerHandle: "ali" };
 const people = [{ name: "阿力", handle: "ali", role: "群成员" as const, appellation: "力哥" }];
 const note = { ...NO_NOTES, owner: [{ text: "主人喜欢茶" }] } as unknown as typeof NO_NOTES;
 

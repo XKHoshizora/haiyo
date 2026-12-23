@@ -184,18 +184,19 @@ export interface FriendFacts {
   field: string;
   ownerId: string;
   ownerName: string;
+  ownerHandle: string;
 }
 
 /** The public card of Agent `friendId` and its owner's name, as they are now. */
 export async function friendFacts(q: Queryable, friendId: string): Promise<FriendFacts | null> {
-  const { rows } = await q.query<{ id: string; name: string; handle: string; intro: string; field: string; owner_id: string; owner_name: string }>(
-    `select p.id, p.display_name as name, ${handleOf("p")} as handle, a.intro, a.field, p.owner_id, o.display_name as owner_name
+  const { rows } = await q.query<{ id: string; name: string; handle: string; intro: string; field: string; owner_id: string; owner_name: string; owner_handle: string }>(
+    `select p.id, p.display_name as name, ${handleOf("p")} as handle, a.intro, a.field, p.owner_id, o.display_name as owner_name, ${handleOf("o")} as owner_handle
        from principals p join agents a on a.principal_id = p.id join principals o on o.id = p.owner_id
       where p.id = $1`,
     [friendId],
   );
   const r = rows[0];
-  return r ? { id: r.id, name: r.name, handle: r.handle, intro: r.intro, field: r.field, ownerId: r.owner_id, ownerName: r.owner_name } : null;
+  return r ? { id: r.id, name: r.name, handle: r.handle, intro: r.intro, field: r.field, ownerId: r.owner_id, ownerName: r.owner_name, ownerHandle: r.owner_handle } : null;
 }
 
 /**

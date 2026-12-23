@@ -4,6 +4,7 @@ import pg from "pg";
 import { describe, expect, it } from "vitest";
 import { missedConfirmationSql } from "../src/agents/persona.ts";
 import { recentSql } from "../src/agents/activity.ts";
+import { everybodyHereSql } from "../src/agents/names.ts";
 import { unaskedSql } from "../src/agents/origin.ts";
 import { createAgentPort } from "../src/agents/port-impl.ts";
 import { callsForRecall, interruptRuns } from "../src/agents/runs.ts";
@@ -616,6 +617,11 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
     ),
     "select others_points_micro::text as points from accounts where principal_id = $1",
     "hardening (admission reserves nothing against N): the admission of a reply for others reads N together with what the owner's other replies for others hold in flight (metering/others.ts `othersAdmission`) — the same one statement, widened; no statement more, no lock more",
+  ],
+  [
+    `, ${shapeOf(everybodyHereSql("$1"))} as here`,
+    "",
+    "two of one name: the group scene's title read and the social scene's pair read also return everybody whose name the reply may read (agents/names.ts `everybodyHereSql`), so that two of one name are told apart — a column more, no statement more, no lock more",
   ],
   // (Last: the entries above spell some statements by calling today's helpers — L3's `lookSeenSql` — whose text holds the disable's
   // predicate; these then take it out of the statements no entry above rewrote.)

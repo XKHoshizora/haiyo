@@ -1,5 +1,6 @@
 import type { FriendsConfig } from "../../config.ts";
 import type { Answer, Question } from "../../judge/client.ts";
+import { callName, sameNamed, type Namesakes } from "../runtime/prompt.ts";
 import { HUSH, hushQuestion, type TranscriptLine } from "./continue.ts";
 
 export interface Candidate {
@@ -55,9 +56,10 @@ export function whomItCalls(all: readonly Candidate[], writer: string, text: str
 
 /** In order to ask about them, BEFORE the owner's share is read. Count equal names across the whole roster first: a stop, or
  * being the writer, does not make the other Agent of that name the one the message meant. A picked mention names its id, even when
- * the text alone would be ambiguous. Agent posts carry no picked mentions, so a written full handle counts too. */
+ * the text alone would be ambiguous. Agent posts carry no picked mentions, so a written full handle counts too. `namesakes`: those of the
+ * whole group, a person or one who has left included (`namesakesHere`); absent, those among `all`. */
 export function candidates<T extends Candidate>(
-  all: T[], writer: string, text: string, mentions: string[], person = false,
+  all: T[], writer: string, text: string, mentions: string[], person = false, namesakes: Namesakes = sameNamed(all),
 ): Array<T & { label: string; named: boolean; mentioned: boolean }> {
   const counts = new Map<string, number>();
   for (const m of all) counts.set(m.name, (counts.get(m.name) ?? 0) + 1);
@@ -66,7 +68,7 @@ export function candidates<T extends Candidate>(
   const named = new Set([...mentions, ...[...byHandle, ...byName.filter((m) => counts.get(m.name) === 1)].map((m) => m.id)]);
   // 主动参与 is about speaking unasked. A person who writes to the room has asked: every Agent may be the one addressed.
   return all.filter((m) => !m.unavailable && m.id !== writer && (m.proactive || person || mentions.includes(m.id)))
-    .map((m) => ({ ...m, named: named.has(m.id), mentioned: mentions.includes(m.id), label: counts.get(m.name) === 1 ? m.name : `${m.name}（@${m.handle}）` }))
+    .map((m) => ({ ...m, named: named.has(m.id), mentioned: mentions.includes(m.id), label: callName(m.name, m.handle, namesakes) }))
     .sort((a, b) => Number(b.mentioned) - Number(a.mentioned) || Number(b.named) - Number(a.named) || a.last - b.last);
 }
 
@@ -81,7 +83,7 @@ export interface Picked {
 }
 
 /** The measured JSON (group-talk, 2026-12-15). Keep it an object all the way to the judge. A name here is the same label
- * as in the question, including a handle when the room has two Agents of that name. Only the public card supplies persona. */
+ * as in the question, and as who said each line, including a handle when two here have that name. Only the public card supplies persona. */
 export const groupState = (
   room: readonly { name: string; owner: string; persona: string }[], watchers: readonly string[],
   s: { earlier: TranscriptLine[]; latest: TranscriptLine }, x: string,

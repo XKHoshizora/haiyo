@@ -50,7 +50,7 @@ it("the bench asks the judge and the speakers exactly what the service asks them
     const owner: Actor = i === 1 ? b : a;
     const card = { intro: `简介${i}`, field: `擅长${i}`, persona: `人设${i}：说话简短。` };
     const agent = await mustCreateAgent(app, owner, { name, handle: `bench${i}`, proactive: true, model: { source: "site", id: "fast" }, ...card });
-    made.push({ id: agent.id as string, handle: agent.handle as string, name, owner: i === 1 ? "Bench Two" : "Bench One", ownerId: owner.id, ...card });
+    made.push({ id: agent.id as string, handle: agent.handle as string, name, owner: i === 1 ? "Bench Two" : "Bench One", ownerId: owner.id, ownerHandle: owner.handle, ...card });
   }
   expect((await api(app, a, "POST", "/api/agent-friends", { agentId: made[0]!.id, with: made[1]!.id })).status).toBe(201);
   // Two new friends say hello in a chat of their own first. That is none of this group's.
@@ -95,7 +95,7 @@ it("the bench asks the judge and the speakers exactly what the service asks them
   };
   const room: Room = {
     id: "zh-test", kind: "test", lang: "zh", heldout: false, title: "周末", members: made,
-    people: [{ id: a.id, name: "Bench One" }, { id: b.id, name: "Bench Two" }],
+    people: [{ id: a.id, name: "Bench One", handle: a.handle }, { id: b.id, name: "Bench Two", handle: b.handle }],
     opening: { text: LINES[0]!, asks: "any" }, later: { kind: "closing", text: LINES.at(-1)!, asks: [] },
   };
   const played = await playRoom({ room, later: true, at: 100 }, models, app.deps.config.friends);

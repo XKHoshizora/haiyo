@@ -6,7 +6,8 @@ import type { Judge, Question } from "../../judge/client.ts";
 import { friendSpent } from "../../metering/others.ts";
 import { pairOwnerDisabledSql } from "../../principals/active.ts";
 import { handleOf } from "../../principals/store.ts";
-import { labelName, labelSafe } from "../runtime/prompt.ts";
+import { namesakesHere } from "../names.ts";
+import { callName, labelName, labelSafe } from "../runtime/prompt.ts";
 import { chatTranscript, NOBODY, pickSpeaker, transcriptOf, type TranscriptLine } from "./continue.ts";
 import { askFriendJudge, reserveFriendCalls } from "./judge.ts";
 
@@ -127,6 +128,7 @@ export async function leaseQuietPair(deps: StartDeps): Promise<StartLease | null
   );
   const r = rows[0];
   if (!r) return null;
+  const shared = await namesakesHere(deps.db, r.conversation_id);
   return {
     friendshipId: r.id,
     conversationId: r.conversation_id,
@@ -134,7 +136,7 @@ export async function leaseQuietPair(deps: StartDeps): Promise<StartLease | null
     revision: r.revision,
     lastSeq: Number(r.last_seq ?? 0),
     quietHours: r.quiet_hours,
-    sides: (r.sides ?? []).map((s) => ({ agentId: s.agentId, ownerId: s.ownerId, name: labelName(s.name, s.handle), intro: labelSafe(s.intro), field: labelSafe(s.field), unavailable: s.unavailable })),
+    sides: (r.sides ?? []).map((s) => ({ agentId: s.agentId, ownerId: s.ownerId, name: callName(labelName(s.name, s.handle), s.handle, shared), intro: labelSafe(s.intro), field: labelSafe(s.field), unavailable: s.unavailable })),
   };
 }
 

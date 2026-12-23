@@ -2,7 +2,8 @@
 // are authored here. The offline check sends nothing. A measurement prints only counts, never a state, an answer or an error body.
 import { friendsSchema } from "../src/config.ts";
 import { createJudge, type Answer } from "../src/judge/client.ts";
-import { answeredAll, HUSH, sameNamed, sayWhich, type TranscriptLine } from "../src/agents/friends/continue.ts";
+import { answeredAll, HUSH, sayWhich, type TranscriptLine } from "../src/agents/friends/continue.ts";
+import { callName, sameNamed } from "../src/agents/runtime/prompt.ts";
 import { candidates, GROUP_OPTIONS, groupQuestions, groupState, decideLine, rulesFor, whomItCalls } from "../src/agents/friends/group-decision.ts";
 
 const halves = [
@@ -83,8 +84,9 @@ async function measure(half: number) {
         owed = [...new Set([...wanted, ...owed])];
         // (A line here picks one Agent at most, and begins with it.)
         const mentions = picked.map((id) => ({ id, start: 0, length: 1 + roster.find((m) => m.id === id)!.name.length }));
-        const latest = { name: agent?.name ?? writer, text: sayWhich(text, mentions, sameNamed(roster)), agent: Boolean(agent) };
-        const room = roster.map((m) => ({ name: options.find((o) => o.id === m.id)?.label ?? m.name, owner: host, persona: "" }));
+        const shared = sameNamed(roster);
+        const latest = { name: agent ? callName(agent.name, agent.handle, shared) : writer, text: sayWhich(text, mentions, shared), agent: Boolean(agent) };
+        const room = roster.map((m) => ({ name: callName(m.name, m.handle, shared), owner: host, persona: "" }));
         const held = rulesFor(rules, { picked, called: whomItCalls(roster, writer, text, picked) }, options);
         const requests = groupQuestions(options, !agent, held);
         const questions = requests.flatMap((r) => r.questions);

@@ -123,7 +123,7 @@ const rows: Row[] = [
   ["lookStretch withLook", lookPassage(look), Y, Y, Y, "no: pair", Y],
   ["shownAppellation appellation ownerAddress", nickname, Y, Y, O, "no: pair", Y],
   ["groupTitle named", title, G, Y, G, G, Y],
-  ["ROSTER_HEADING roster label MORE_PEOPLE personLabel OWNER_WORD", c => c.system.includes("群里的人") || c.system.includes("群成员、各位"), G, Y, G, G, Y],
+  ["ROSTER_HEADING roster label MORE_PEOPLE personLabel OWNER_WORD withHandle callName NO_NAMESAKES", c => c.system.includes("群里的人") || c.system.includes("群成员、各位"), G, Y, G, G, Y],
   ["peer introduction others intro", "IntroFixture", G, Y, "no: no peer", Y, Y],
   ["peer field", "FieldFixture", G, "no: intro only", "no: no peer", Y, Y],
   ["speakerLabel scene labelName OPEN SEPARATOR CLOSE", "只有带暗记", "no: one speaker", Y, Y, Y, Y],

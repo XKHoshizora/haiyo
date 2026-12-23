@@ -97,6 +97,7 @@ export interface CardRow {
   agent: string;
   maker: string;
   asked: string;
+  askedId: string;
   card: Choice;
   poll?: PollState;
   closes: Date;
@@ -115,7 +116,7 @@ export async function cardsFor(q: Queryable, readers: string[], ids: string[], u
   if (!ids.length) return result;
   const { rows } = await q.query<CardRow & { reader: string; id: string; aid: string | null }>(
     `select vis.principal_id as reader, m.id, m.seq, m.conversation_id as room, c.agent_id as agent,
-            maker.display_name as maker, asked.display_name as asked, m.body->'card' as card,
+            maker.display_name as maker, asked.display_name as asked, c.asked_id as "askedId", m.body->'card' as card,
             c.closes_at as closes, coalesce(c.closed_at, case when c.closes_at <= now() then c.closes_at end, a.deleted_at) as "closedAt",
             coalesce(c.closed_why,case when c.closes_at <= now() then 'time'
               when a.deleted_at is not null or am.id is null then 'gone' end) as closed,

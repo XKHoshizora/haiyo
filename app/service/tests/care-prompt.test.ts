@@ -32,9 +32,9 @@ const builders: Record<string, Record<string, (persona: string) => SystemText>> 
   },
   socialSystemText: { "a visitor": (p) => prompt.socialSystemText(agent(p), [owner], { ...to, kind: "human" }, NOW, ZONE, "aaaaaa") },
   agentGroupSystemText: {
-    "a group of Agents": (p) => prompt.agentGroupSystemText(agent(p), "小安", [], NOW, ZONE, "aaaaaa", { people: [], opening: false, answering: { name: "小安", agent: false }, redraft: null }),
+    "a group of Agents": (p) => prompt.agentGroupSystemText(agent(p), "小安", [], NOW, ZONE, "aaaaaa", { people: [], opening: false, answering: { name: "小安", handle: "an", agent: false }, redraft: null }),
   },
-  friendSystemText: { "a friend's chat": (p) => prompt.friendSystemText(agent(p), owner, { ...to, intro: "", field: "", ownerName: "阿力" }, NOW, ZONE, "aaaaaa") },
+  friendSystemText: { "a friend's chat": (p) => prompt.friendSystemText(agent(p), owner, { ...to, intro: "", field: "", ownerName: "阿力", ownerHandle: "ali" }, NOW, ZONE, "aaaaaa") },
   openingSystemText: {
     "to an Agent": (p) => prompt.openingSystemText(agent(p), owner, { to, notes: [] }, NOW, ZONE),
     "to a person": (p) => prompt.openingSystemText(agent(p), owner, { to, notes: [], person: true }, NOW, ZONE),

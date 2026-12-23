@@ -34,7 +34,8 @@ import { handleOf } from "../../principals/store.ts";
 import { friendSpeaks, type FriendRefusal } from "../../social/friend-chat.ts";
 import { refusedInGroup } from "../refusal.ts";
 import { RUN_COLUMNS, toWireRun, type RunRow } from "../runs.ts";
-import { labelName, labelSafe, oneLine } from "../runtime/prompt.ts";
+import { namesakesHere } from "../names.ts";
+import { callName, labelName, labelSafe, oneLine, type Namesakes } from "../runtime/prompt.ts";
 import { lockAgent } from "../store.ts";
 import { chatTranscript, continueLines, type TranscriptLine } from "./continue.ts";
 import { candidates, GROUP_ASKED, groupQuestions, groupState, decideLine, nothingToAdd, rulesFor, toldToStop, waitingQuestion, whomItCalls, type Candidate, type Picked } from "./group-decision.ts";
@@ -86,6 +87,7 @@ export const LINE_COLUMNS = `p.id as sender, p.kind = 'human' as human, m.mentio
 interface Member extends Candidate {
   ownerId: string;
   owner: string;
+  ownerHandle: string;
   joined: number;
   intro: string;
   field: string;
@@ -96,7 +98,7 @@ interface Member extends Candidate {
  * the public facts alone. A former stay is never counted towards how long a member has been quiet in this one. */
 export async function groupRoster(q: Queryable, id: string): Promise<Member[]> {
   const { rows } = await q.query<Member>(
-    `select p.id, p.display_name as name, ${handleOf("p")} as handle, p.owner_id as "ownerId", o.display_name as owner, a.proactive, a.intro, a.field,
+    `select p.id, p.display_name as name, ${handleOf("p")} as handle, p.owner_id as "ownerId", o.display_name as owner, ${handleOf("o")} as "ownerHandle", a.proactive, a.intro, a.field,
             (m.group_stopped or a.paused or a.deleted_at is not null or a.disabled_at is not null or a.model_source is null
               or a.producer = 'external' or ${principalDisabledSql("o")}) as unavailable,
             m.joined_seq::float8 as joined, coalesce(s.last_seq, m.joined_seq)::float8 as last
@@ -119,8 +121,8 @@ export const publicCard = (intro: string, field: string): string =>
 /** The owner watching a group can also take a speaking seat. A person's seat, never the ownership of an Agent,
  * tells us which it is. Keep the speakers too: they are part of the room the Agent needs to know about. */
 export async function groupPeople(q: Queryable, id: string) {
-  const { rows } = await q.query<{ id: string; name: string; watching: boolean }>(
-    `select p.id, p.display_name as name, m.role = 'observer' as watching from memberships m join principals p on p.id = m.principal_id
+  const { rows } = await q.query<{ id: string; name: string; handle: string; watching: boolean }>(
+    `select p.id, p.display_name as name, ${handleOf("p")} as handle, m.role = 'observer' as watching from memberships m join principals p on p.id = m.principal_id
       where m.conversation_id = $1 and m.left_seq is null and p.kind = 'human' order by m.joined_seq, m.id`, [id],
   );
   return rows.map((m) => ({ ...m, name: labelSafe(m.name) }));
@@ -149,8 +151,8 @@ export async function shutTo(q: Queryable, id: string, line: Line): Promise<Set<
 
 /** Who may answer a line, in the order to ask about them: whoever has been here since before it and is not `shut` to it. Those are left
  * out altogether, as an ordinary group's Agent stays silent: nobody is told, and no judgement is spent on them. */
-export const answerers = (roster: Member[], line: Line, shut: ReadonlySet<string>) =>
-  candidates(roster.filter((m) => m.joined < line.seq), line.sender, line.text, pickedIn(line), line.human).filter((m) => !shut.has(m.id));
+export const answerers = (roster: Member[], line: Line, shut: ReadonlySet<string>, namesakes: Namesakes) =>
+  candidates(roster.filter((m) => m.joined < line.seq), line.sender, line.text, pickedIn(line), line.human, namesakes).filter((m) => !shut.has(m.id));
 
 /** An owner's own question to their own Agent: answered at their own expense, never from the friends' share. */
 export const isOwners = (line: Line, agent: { ownerId: string }): boolean => line.human && agent.ownerId === line.sender;
@@ -349,8 +351,10 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
     const message = { seq, ...found.rows[0] };
     const everybody = await groupRoster(t, id);
     const roster = everybody.filter((m) => m.joined < seq);
+    const namesakes = await namesakesHere(t, id);
     return {
-      message, roster, called: calledIn(everybody, message), people: await groupPeople(t, id), ranked: answerers(roster, message, await shutTo(t, id, message)),
+      message, roster, called: calledIn(everybody, message), people: await groupPeople(t, id), namesakes,
+      ranked: answerers(roster, message, await shutTo(t, id, message), namesakes),
     };
   });
   if (!snapshot) return null;
@@ -378,9 +382,9 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
   // even if another candidate's call failed altogether.
   const rules = rulesFor(config.friends, { picked: pickedIn(message), called: snapshot.called }, options);
   const requests = groupQuestions(options, message.human, rules);
-  const labels = new Map(ranked.map((m) => [m.id, m.label]));
-  const room = roster.map((m) => ({ ...m, name: labels.get(m.id) ?? m.name }));
-  const watchers = snapshot.people.filter((m) => m.watching).map((m) => m.name);
+  const shown = (name: string, handle: string): string => callName(name, handle, snapshot.namesakes);
+  const room = roster.map((m) => ({ ...m, name: shown(m.name, m.handle), owner: shown(m.owner, m.ownerHandle) }));
+  const watchers = snapshot.people.filter((m) => m.watching).map((m) => shown(m.name, m.handle));
   const replies = lines && await reserveGroupJudgement(deps, message.owner, id, message.lease, requests.length) === null
     ? await Promise.all(requests.map(({ x, questions }) => askFriendJudge(deps, groupState(room, watchers, lines, x), questions)))
     : null;
