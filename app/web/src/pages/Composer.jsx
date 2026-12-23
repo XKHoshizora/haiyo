@@ -9,7 +9,7 @@ import { useStageFiles } from "./useSendFiles.js";
 import { QUESTION_ENDED, REPLY_TEXT_ONLY, replyChip, replyChipRemove } from "../data/errandCopy.js";
 import { quoteWords, replyTarget } from "./messageActions.js";
 import { hasVisibleText, messageText } from "../auth/validation.js";
-import { MENTION_LIMIT, afterEdit, capped, caretOutside, mentionName, mentionSegments, mentionsIn, settleEdits, tagEndingAt, tagStartingAt, typedNames, withoutAddressed, withoutStale } from "../data/mentions.js";
+import { MENTION_LIMIT, afterEdit, capped, caretOutside, mentionName, mentionSegments, mentionsIn, settleEdits, tagEndingAt, tagStartingAt, typedAt, typedNames, withoutAddressed, withoutStale } from "../data/mentions.js";
 import { formatSize } from "../data/viewmodel.js";
 import { retryHopeless } from "../data/uploadErrors.js";
 import { Smile, Image, Paperclip, AtSign, X, FileText } from "../icons.js";
@@ -307,10 +307,9 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
 
   const detect = (value, start, end = start, held = current.current.tags) => {
     selection.current = {start,end};
-    const found = start === end && value.slice(0,start).match(/(?:^|\s)@([^\s@]*)$/u);
-    const at = found ? start - found[1].length - 1 : -1;
     // (A tag's own @ opens nothing: the caret is only at the end of a tag.)
-    if (found && !held.some(t => t.start === at)) { setMention({start:at,end:start,query:found[1]}); setActive(0); setEmojiOpen(false); }
+    const typed = start === end ? typedAt(value, start, held) : null;
+    if (typed) { setMention({start:typed.start,end:start,query:typed.query}); setActive(0); setEmojiOpen(false); }
     else setMention(null);
   };
 
