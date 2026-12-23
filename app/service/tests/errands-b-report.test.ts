@@ -41,8 +41,7 @@ afterEach(() => {
 const errands: ErrandsDeps = { ...errandsNotBuilt, askerAdmissible: async () => "ok", afterCommit: (errandId) => void after.push(errandId) };
 const log = { info: () => {}, warn: () => {}, error: () => {} };
 
-function rig(gateway: ScriptedGateway = scriptedGateway()): { port: DbAgentPort; worker: AgentWorker; gateway: ScriptedGateway } {
-  const config = configWith();
+function rig(gateway: ScriptedGateway = scriptedGateway(), config: Config = configWith()): { port: DbAgentPort; worker: AgentWorker; gateway: ScriptedGateway } {
   const { db: pool, blobs, conversations, reads } = app.deps;
   const port = createAgentPort({ db: pool, config, blobs, realtime: app.realtime, conversations, reads, log, errands });
   return { port, gateway, worker: createAgentWorker({ port, models: gateway, runTimeoutMs: config.agentRunTimeoutMs, maxRunsInFlight: 1, background: false, log: app.log, tools: config.tools }) };
@@ -111,6 +110,15 @@ describe("B9: X's report run", () => {
     expect(JSON.stringify(call.messages)).toContain(REPORT_TURN);
     expect(call.messages.length).toBe(1);
     expect(await runRow(e.run)).toEqual({ status: "done", error: null });
+  });
+
+  it("a model that may think has the lowest level's allowance on top of the report's 600", async () => {
+    const c = configWith();
+    const r = rig(undefined, { ...c, siteModels: c.siteModels.map((m) => (m.id === "fast" ? { ...m, reasoning: ["low"] } : m)) });
+    await settled(await signUp(app, "Rt"), await signUp(app, "Ru"));
+    r.gateway.reply("对方说周六下午三点以后可以。");
+    expect(await r.worker.runOnce()).toBe(true);
+    expect([r.gateway.calls[0]!.reasoning, r.gateway.calls[0]!.maxOutputTokens]).toEqual(["none", 600 + c.reasoningAllowanceTokens.low]);
   });
 
   it("its post is the report's row and its delivery, in one transaction: no message anywhere, no frame to A or B, the errands' door after commit", async () => {

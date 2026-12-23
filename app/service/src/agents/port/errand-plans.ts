@@ -1,7 +1,7 @@
 // Plans for errand openings, steps and reports, including the pages of a report.
 import type { Tx } from "../../db.ts";
 import { estimateTokens, planRatio, ratioKey, readRatio, TOOL_PREAMBLE_TOKENS, TOOL_TEXT_FACTOR, type Learned } from "../../metering/tokens.ts";
-import { KeyOriginError, ReplyWindows, resolveForRun, type ResolvedRun } from "../../models/resolve.ts";
+import { heldToAnswer, KeyOriginError, ReplyWindows, resolveForRun, type ResolvedRun } from "../../models/resolve.ts";
 import { RunRefs } from "../tools/refs.ts";
 import { KeyUnreadableError } from "../../providers/crypto.ts";
 import type { LoadedContext } from "../context.ts";
@@ -37,7 +37,7 @@ export const errandPlansMethods = {
    * `loadOpening`'s and nothing of the ordinary own arm's — the system text `openingSystemText` (the persona, whom it writes to, the notes
    * A's card lists; no memory passage, no summary, no replay, no proposal rules), then the history (A's other messages without their
    * quotes, X's material-free replies; none on attempt 2) and the full instruction as the last turn. Lane `own`, not for others; no
-   * reasoning, its output at most `ERRANDS.openingOutputTokens`. Counted: `errand_opening_replies` (X's replies read and skipped).
+   * reasoning, its output at most `ERRANDS.openingOutputTokens` (`heldToAnswer`). Counted: `errand_opening_replies` (X's replies read and skipped).
    */
   async openingPlan<M extends Plannable>(
     t: Tx,
@@ -60,7 +60,7 @@ export const errandPlansMethods = {
       return { end: KEY_UNREADABLE };
     }
     if (!found) return { end: MODEL_GONE };
-    const resolved: M = { ...found, call: { ...found.call, maxOutputTokens: Math.min(found.call.maxOutputTokens, config.errands.openingOutputTokens) } };
+    const resolved = heldToAnswer(config, found, config.errands.openingOutputTokens);
     const { key, learned } = await source.ratio(t, resolved);
     const planned = planRatio(learned, resolved);
     // An errand to a PERSON (P4; P2 review, findings 1 and 8): X is given the instruction(s) and the listed notes (and the report the
@@ -144,7 +144,7 @@ export const errandPlansMethods = {
 
   /**
    * Milestone 2, R2 (D5): `begin`'s first step for X's lifted step, under `lockRun` with its errand admitted (exactly its turn): the model
-   * (no reasoning, its output at most `ERRANDS.stepOutputTokens`), its ratio, and the offer — `consult_owner` alone (`where.errand` "step"),
+   * (no reasoning, its output at most `ERRANDS.stepOutputTokens`: `heldToAnswer`), its ratio, and the offer — `consult_owner` alone (`where.errand` "step"),
    * where a reply may be offered tools at all. Nothing of the step's input is read here: it is read after this transaction, in ONE snapshot
    * with the guard state (`stepSnapshot`). Only X's own run (admission holds a step to its initiator).
    * Milestone 2, R7 (D7): X's EXTENSION (`extension`) the same way, at its revision R + 1 read at R; offered the guarded web search alone
@@ -162,7 +162,7 @@ export const errandPlansMethods = {
       return { end: KEY_UNREADABLE };
     }
     if (!found) return { end: MODEL_GONE };
-    const resolved: ResolvedRun = { ...found, call: { ...found.call, maxOutputTokens: Math.min(found.call.maxOutputTokens, config.errands.stepOutputTokens) } };
+    const resolved = heldToAnswer(config, found, config.errands.stepOutputTokens);
     const key = ratioKey(resolved);
     const learned = await readRatio(t, key);
     // (R6, D5/D11: the guarded web search where X has it — `where.web`, as every reply's offer says it; the toolbox decides.)
@@ -198,7 +198,7 @@ export const errandPlansMethods = {
    * `begin`'s first step for an Agent's report (plan B9; v2 §3.5), under `lockRun` with its errand admitted (its kind in a state that
    * runs it): the request is `loadReport`'s and nothing else — the system text `reportSystemText` (the persona, whom it talked with, the
    * notes the owner's card listed at the run's revision, the thread through `withoutLinksAndCalls` as material, no tool) and one fixed
-   * turn (`REPORT_TURN`). Lane `own` (caller A), not for others; no reasoning; its output at most `ERRANDS.reportOutputTokens`. The same
+   * turn (`REPORT_TURN`). Lane `own` (caller A), not for others; no reasoning; its output at most `ERRANDS.reportOutputTokens` (`heldToAnswer`). The same
    * for `final`, `late` and `interim`.
    */
   async reportPlan<M extends Plannable>(
@@ -229,7 +229,7 @@ export const errandPlansMethods = {
     // (R5 fix round 1, finding 5: Y's report is held to `ERRANDS.endReportOutputTokens` — its call and its hold, both read from `resolved`.
     // The ratio is read before the refusal below, as it always was: milestone 1's statements for a refused ticket unchanged.)
     const outputCap = side === "target" ? config.errands.endReportOutputTokens : config.errands.reportOutputTokens;
-    const resolved: M = { ...found, call: { ...found.call, maxOutputTokens: Math.min(found.call.maxOutputTokens, outputCap) } };
+    const resolved = heldToAnswer(config, found, outputCap);
     const { key, learned } = await source.ratio(t, resolved);
     const planned = planRatio(learned, resolved);
     const covers = Number(state.covers_seq ?? 0);

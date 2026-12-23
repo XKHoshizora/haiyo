@@ -187,6 +187,22 @@ describe("R2 (D5): X's step input — the listed set, released instructions, the
   });
 });
 
+describe("the room a model that may think has for a step", () => {
+  test("the lowest level's allowance is on top of stepOutputTokens; another model has the step's limit alone", async () => {
+    const c = config();
+    const thinking = { ...c, siteModels: c.siteModels.map((m) => (m.id === "fast" ? { ...m, reasoning: ["low" as const] } : m)) };
+    for (const [tag, cfg, limit] of [["plain", c, 600], ["thinks", thinking, 600 + c.reasoningAllowanceTokens.low]] as const) {
+      const st = await stepReady(tag);
+      const r = rig({ config: cfg });
+      r.gateway.reply("好的，我问问主人几点合适。");
+      expect(await r.worker.runOnce()).toBe(true);
+      expect([r.gateway.calls[0]!.reasoning, r.gateway.calls[0]!.maxOutputTokens]).toEqual(["none", limit]);
+      // (Y's own turn, queued by X's message.)
+      await db.query("update agent_runs set status = 'cancelled', finished_at = now() where conversation_id = $1 and status = 'queued'", [st.s]);
+    }
+  });
+});
+
 describe("R2 fix round 1, finding 5: the step's input — the whole thread when it fits; the persona read in the snapshot", () => {
   test("an early word of B's beyond stepThreadWeight of later speech is still given when the model has room", async () => {
     const st = await stepReady("whole");

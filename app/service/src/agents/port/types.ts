@@ -453,14 +453,14 @@ export type ExternalOffer<O> = (
 ) => Promise<O>;
 /**
  * External Agents (S1, design §3.2): what the plan reads of the model it is planned for — its room (`contextTokens`), its output limit
- * (`call.maxOutputTokens`) and whether it is shown images and PDFs (`vision`, `pdf`). A site model (`Resolved`) and an external Agent's
+ * (`call.maxOutputTokens`), whether it may think unasked (`call.thinks`) and whether it is shown images and PDFs (`vision`, `pdf`). A site model (`Resolved`) and an external Agent's
  * product profile (agents/external/profile.ts `ExternalProfile`) both are.
  */
 export interface Plannable {
   contextTokens: number;
   vision: boolean;
   pdf: boolean;
-  call: { maxOutputTokens: number };
+  call: { maxOutputTokens: number; thinks?: boolean };
 }
 /**
  * Where `planIn` (and an errand's `openingPlan` and `reportPlan`) reads its model: `resolve` it (null: none — `model_gone`), its learned

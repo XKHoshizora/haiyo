@@ -6312,6 +6312,8 @@ calls), so that its owner's answer to a report starts the next errand, as an in-
 - `stepThreadWeight` (6000; 1–200 000), `stepOutputTokens` (600; 1–100 000): a step's thread weight and output tokens.
 - `stepSearches` (1; 0–10), `threadSearchesPerSide` (10; 0–20): web searches in one step, and in a whole thread for one side.
 - `reportOutputTokens` (600; 1–100 000), `endReportOutputTokens` (300; 1–100 000): output tokens of a report and of an end report.
+  (These four output limits are the answer's. No thinking is asked for, but a model that may think can do it all the same, inside the
+  output limit: such a one gets the thinking allowance of `low`, `REASONING_ALLOWANCE_TOKENS`, on top, as a reply at that level does. It is held for too.)
 - `interimReports` (3; 0–20), `lateReports` (2; 0–20): interim and late reports a side, at most.
 - `holdSeconds` (10; 0–600): how long the opening is held on the owner's card before it is sent.
 - `pushQuietMinutes` (10; 0–1440): the quiet window of a phone's errand pushes.
