@@ -14,7 +14,8 @@ import { AppError, isBusy } from "../errors.ts";
 import { PRODUCT_NAME } from "../brand.ts";
 import { addressKey, failureLock } from "../limits.ts";
 import { withdrawDeletion } from "../accounts/withdraw.ts";
-import { endConnectionsOfAccount } from "../agents/external/cloud/revoke.ts";
+import { hubControl } from "../agents/external/contracts.ts";
+import { afterConnectionsEnded, endConnections, lockConnectedAgents } from "../agents/external/detach.ts";
 import { leavingSql, operatorDisabledSql } from "../principals/active.ts";
 import { findAccountByEmail, lockAccountEmail, removeUnverifiedAccount } from "./accounts.ts";
 import { holdUntilFloor, startAnswerClock, type AnswerFloor } from "./answer-floor.ts";
@@ -53,14 +54,14 @@ interface OuterTransaction {
    * Announcements to make once the transaction has committed (dropped if it rolls back), when whoever opened it
    * runs them (`answerInTransaction`); without it they are made at once.
    */
-  afterCommit?: Array<() => void>;
+  afterCommit?: Array<() => void | Promise<void>>;
 }
 
 /** Runs `announce` once the transaction of ours it happens in has committed, or at once outside one. */
-function whenCommitted(announce: () => void): void {
+function whenCommitted(announce: () => void | Promise<void>): void {
   const queue = outerTx.getStore()?.afterCommit;
   if (queue) queue.push(announce);
-  else announce();
+  else void announce();
 }
 
 const outerTx = new AsyncLocalStorage<OuterTransaction>();
@@ -520,7 +521,7 @@ function inviteRunOutAnswer(callbackURL: string | undefined, appOrigin: string):
 /** Runs `fn` in a transaction of ours that Better Auth's queries join. */
 async function answerInTransaction(db: Db, fn: (t: Tx) => Promise<TransactionAnswer>): Promise<Response> {
   // Announcements made inside (ended sessions) wait for the commit; a rollback drops them.
-  const afterCommit: Array<() => void> = [];
+  const afterCommit: Array<() => void | Promise<void>> = [];
   let response: Response;
   try {
     response = await db.tx((t) =>
@@ -539,7 +540,7 @@ async function answerInTransaction(db: Db, fn: (t: Tx) => Promise<TransactionAns
     if (err instanceof Unsuccessful) return err.response;
     throw err;
   }
-  for (const announce of afterCommit) announce();
+  for (const announce of afterCommit) await announce();
   return response;
 }
 
@@ -673,11 +674,16 @@ export function registerAuthRoutes(app: FastifyInstance, rateLimitScale: number,
       // once the second finds itself already gone.
       transaction: async (req) => async (t, handle) => {
         const owner = await lockResetLinkOwner(t, (req.body as { token: string }).token);
+        // (Before the sessions go: `lockConnectedAgents` says why.)
+        const agents = owner === null ? [] : await lockConnectedAgents(t, owner.userId);
         const response = await handle();
         if (response.ok && owner !== null) {
           await t.query(`delete from verification where value = $1 and identifier like 'reset-password:%'`, [owner.userId]);
-          // As it ends every sign-in: every assistant connected by URL (a stolen account's connections do not outlive its recovery).
-          await endConnectionsOfAccount(t, owner.userId);
+          // As it ends every sign-in: every computer paired and every assistant connected by URL (a stolen account's connections do not
+          // outlive its recovery). From the commit on they are refused; what is left then — closing the sockets, ending their replies — is
+          // never the reset's failure: the hub's sweep ends what this could not.
+          const ended = await endConnections(t, owner.userId, agents);
+          whenCommitted(() => afterConnectionsEnded(app, hubControl(), ended).catch((err) => req.log.error({ err }, "could not end the replies of a reset account's connections")));
           resetOwners.set(req, owner.email);
         }
         return response;

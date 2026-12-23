@@ -10,6 +10,7 @@ import { currentMembership } from "../../conversations/store.ts";
 import { uuidParam } from "../../schemas.ts";
 import { accountEligible, requirePrincipal } from "../../session.ts";
 import { lockAgent } from "../store.ts";
+import { DESK_JOB_AT_WORK as active } from "./detach.ts";
 import type { OwnerChatAccess } from "./chat.ts";
 import type { HubControl } from "./contracts.ts";
 import { DEADLINES } from "./sweep.ts";
@@ -30,7 +31,6 @@ export function plainDeskInput(input: unknown): boolean {
 type Target = { agentId: string; ownerId: string; conversationId: string };
 type Binding = { connection_id: string; generation: string; desk_enabled: boolean; desk_epoch: string; desk_counter: string; desk_mode: "ask" | "full" | null };
 const refused = () => new AppError(403, "not_allowed");
-const active = "('handed','claimed','stopping')";
 
 async function own(t: Tx, conversationId: string, ownerId: string, candidate = false): Promise<Target | null> {
   const { rows } = await t.query<{ agent_id: string }>(
@@ -115,14 +115,6 @@ export async function expireDesk(q: Queryable, id: string | null = null, seqs: n
         for update ${id === null ? "skip locked" : ""}
      ) update external_desk_jobs j set command = null, state = case when j.state = 'waiting' then 'expired' else 'uncertain' end
        from due where j.agent_id = due.agent_id and j.request_id = due.request_id`, [id, DEADLINES.ownHours, seqs]);
-}
-
-/** The old computer cannot confirm anything after detach. An old handout is uncertain, never a command for its successor. The next
- * pairing's computer counts its switch changes from the start again. */
-export async function detachDesk(t: Tx, id: string): Promise<void> {
-  await t.query("update external_agents set desk_enabled = false, desk_mode = null, desk_epoch = desk_epoch + 1, desk_counter = 0 where agent_id = $1", [id]);
-  await t.query(`update external_desk_jobs set state = case when state = 'waiting' then 'off' else 'uncertain' end, command = null
-    where agent_id = $1 and (state = 'waiting' or state in ${active})`, [id]);
 }
 
 export const requestId = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);

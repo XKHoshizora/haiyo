@@ -2742,7 +2742,8 @@ run's failure, for the card's line).
 #### `POST /api/agents/:id/external/disconnect`
 (session; 30 a minute) → 204. 断开: the connection revoked (its generation raised) when it
 serves no other Agent, else this Agent alone detached; its tokens void; the hub told; then its queued and running runs cancelled. An assistant's
-sign-in its owner said yes to and whose code was not yet exchanged ends too, also when the Agent is not connected. Again: 204, nothing else changes. Deleting an Agent (`DELETE /api/agents/:id`) does this first. Either also takes away the plugin page's own chat
+sign-in its owner said yes to and whose code was not yet exchanged ends too, also when the Agent is not connected. Again: 204, nothing else changes. Deleting an Agent (`DELETE /api/agents/:id`) does this first, and a password reset does it for every Agent of the
+account (`POST /api/auth/reset-password`): one way for all of them, `src/agents/external/detach.ts`. Each also takes away the plugin page's own chat
 (`owner_chat` false): granted again only by pairing it again with the box ticked.
 
 The plugin page's own chat (docs/design/2026-12-11-dsh-plugin-own-chat.md; `src/agents/external/chat.ts`): the page of a plugin product
@@ -4828,6 +4829,9 @@ accepted but not used: the mail links to the web app).
   other reset link of the account ends with it (each reset request mails its own link; after a reset through
   any of them, the rest are `invalid_token`). Resets of one account happen one at a time: of two links used at
   once, one resets the password and the other is `invalid_token`.
+- Everything connected to the account ends in the same transaction: every paired computer and every assistant connected by URL, each as by
+  断开 (`POST /api/agents/:id/external/disconnect`), and a computer no Agent was made on yet. They act with keys and tokens of their own, so
+  what was connected from a stolen account would outlive its recovery. The owner finds those Agents 未连接 and connects them again.
 - Errors: 400 `invalid_token` (unknown, used or expired), 400 `password_too_short`, 400 `password_too_long`,
   400 `invalid_request`.
 
