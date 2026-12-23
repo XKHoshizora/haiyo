@@ -189,7 +189,7 @@ deployment most often sets; every variable there is, with its default and its ra
 | `AUTH_SECRET` | Signs sessions and tokens; at least 32 characters; keep it stable (changing it signs everyone out). | a long random string |
 | `PROVIDER_KEY_SECRET` | Encrypts the API keys people save for their own model providers; at least 32 characters. **Back it up with the database**: a database restored without it (or with another value) cannot open those keys — each provider then fails until its owner saves the key again. Keep it stable. | a long random string, other than `AUTH_SECRET` |
 | `TEXT_KEYS` | A **secret**: what people write is locked with it (What people write is locked, below). `1:` and what `openssl rand -base64 32` prints. **Keep it in the password manager too, and never beside a backup**: without it every message is lost for good, and a backup next to it is one anybody can read. | a key of its own, never the live site's |
-| `TEXT_SEAL` | `read`: locked words are opened, new ones are written open. Unset: new words are locked. Without effect until the second part of the change. | unset |
+| `TEXT_SEAL` | Unset: what people write is locked. `read`: locked words are opened, new ones are written open — the one step back (What people write is locked, below). | unset |
 | `SITE_MODELS` | The models the site offers (JSON array; see `app/service/README.md`, Configuration). Each names in `apiKeyEnv` another variable that holds its upstream key — set that variable too; it may not be `DATABASE_URL`, `AUTH_SECRET`, `PROVIDER_KEY_SECRET`, `TEXT_KEYS`, `S3_ACCESS_KEY_ID` or `S3_SECRET_ACCESS_KEY` (start-up fails naming the model). Two models may share one. Default: none. | the acceptance models, each with its key variable |
 | `SITE_MODELS_WARN_USD_PER_DAY` | US dollars a site day (`20`, `2.5`): the service logs a WARN line (`site_models_spend`, `share` 80, then 100) when all the site itself spent that day — its models (replies, memory, summaries, persona drafts, at their prices, 1 point being $0.001), web searches, pictures and judgements — reaches 80 % and 100 % of it. A warning only: nobody is refused because of it. The same spending is on 站点模型 in the back office whether or not this is set. Unset: no warning, so set it on a site open to the public. | what a normal day may cost |
 | `JUDGE` | The judgement model that lets an Agent whose owner turned 主动参与群聊 on reply in a group without being @-mentioned (JSON; see `app/service/README.md`, Proactive replies). Shape: `{"model":"<model name and version>","channels":[{"url":"https://judge.example.com/v1/judge","apiKeyEnv":"JUDGE_KEY"},{"url":"https://judge-relay.example.com/v1/judge","apiKeyEnv":"JUDGE_RELAY_KEY","model":"<the relay's name for it, if another>"}],"timeoutMs":4000,"dailyLimit":1000000}`. Name a version, not an alias that moves (`jev-1.14.0`, not `jev-latest`): the thresholds were measured with one — one or two channels, tried in order, each `url` the endpoint itself (kept exactly as given); each `apiKeyEnv` names another variable that holds that channel's key — set it too (not one of the service's own secret variables; start-up fails naming it). `timeoutMs` 500–30000 (default 4000), `dailyLimit` judgements a site day, 1–10000000 (default 1000000; the judge channel's quota must allow it). Unset: no Agent replies unasked, the setting is refused and the web client does not show it. The judgements cost the site, never a user. | the judgement model, two channels (official and relay), each with its key variable |
@@ -292,14 +292,29 @@ object is a broken attachment. Rehearsed on the acceptance environment on 2026-1
 
 ## What people write is locked
 
-Words and files are to lie locked in the database and the file store, and only the running service opens them
+Words and files lie locked in the database and the file store, and only the running service opens them
 (`docs/design/2026-12-23-sealed-at-rest.md`). The key is `TEXT_KEYS`; the service refuses to start without it, and with one that does not
 open what the database holds.
 
 - **A new site:** `openssl rand -base64 32`, then `TEXT_KEYS=1:<what it printed>`. Put it in the password manager before the first start. Nothing else.
-- **An existing one:** set `TEXT_KEYS` the same way **before** deploying the release that first asks for it (migration 177); without it that release
-  does not start, and the one before it goes on serving. The release changes nothing that is stored. What is there is locked later, by the release
-  that also locks new words: its own steps are written here when it comes.
+- **An existing one**, in this order:
+  1. Make the key as above, put it in the password manager, and set `TEXT_KEYS` **before** the deploy. Without it the release does not start, and the
+     one before it goes on serving.
+  2. Take a database dump. (It is the last one with open words: step 5 deletes it.)
+  3. Stop the service and deploy the release: its migrations (177 and the two after it, `app/service/README.md`, Database) want nobody writing. From its
+     start new words and files are locked, and a minute later a job begins to lock what was there, in small steps, beside the ordinary work.
+  4. Wait for two lines in the log, `words_all_locked` and `files_all_locked`: they come ten minutes or more after the last row and file were done. A line
+     `words_not_locked` or `files_not_locked` says that some could not be: nothing is called done while there are any.
+  5. What was open is still there: in the rows' old versions on the database's disk, in its backups, and in the file store if it keeps old versions
+     of an object. Take a dump, restore it into a **new** database (Backup and restore, above), point the service at that one, and delete the old
+     database with its backups, the dump of step 2 and the store's old versions. Until this is done a backup from before can be read by anybody who has it,
+     and the privacy policy says that none can.
+  6. Look for yourself: `node scripts/dev/words-in-dump.mjs --words <a list> --dump <af.sql> --files <a folder>` counts how many of the words you know
+     somebody wrote (a line each) lie open in a dump written out as plain SQL (`pg_restore -f af.sql af.dump`), and in a folder with a copy of the files and a
+     day of logs. It prints numbers and tables' names, never a word.
+- **The one step back** is `TEXT_SEAL=read` and a restart: new words are written open, locked ones are still opened. The releases before this one do not
+  know the lock and would show people signs in place of words: never go back to one. Taken away again, the job locks what was written meanwhile.
+- **Later**, words found without a lock are a fault of a statement: they are locked, and the back office names the column on 模型与功能.
 - **A second key** (the first may have been seen): add it behind a comma with the next number, `1:<old>,2:<new>`. The last one locks from then on; the old
   one must stay in the list as long as anything is locked with it.
 

@@ -470,7 +470,8 @@ it("keeps both lone card calls privately and shows each once on the third reques
 
 it("retains the full dated fact without guessing an old call, even beside another replay", async () => {
   const { owner, room, seq } = await offer();
-  await db.query("update messages set body=jsonb_set(body,'{toolCalls}',(select jsonb_agg(c) from jsonb_array_elements(body->'toolCalls') c where c->>'name'='search_messages')) where conversation_id=$1 and seq=$2", [room, seq]);
+  const { body } = (await db.query<{ body: { toolCalls: Array<{ name: string }> } }>("select body from messages where conversation_id=$1 and seq=$2", [room, seq])).rows[0]!;
+  await db.query("update messages set body=$3::jsonb where conversation_id=$1 and seq=$2", [room, seq, JSON.stringify({ ...body, toolCalls: body.toolCalls.filter(c => c.name === "search_messages") })]);
   await say(owner, room, "再来");
   gateway.reply("好");
   await run();

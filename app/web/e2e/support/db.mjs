@@ -1,23 +1,6 @@
 // Direct changes to the local suite's own database (E2E_DATABASE, af_e2e by default) for what no person can do in the
-// app, such as a message sent yesterday. Local mode only; the connection is refused unless it really is that database.
-import { createRequire } from "node:module";
-import path from "node:path";
-import { E2E_DATABASE, REMOTE, SERVICE_DIR, e2eDatabaseUrl } from "./env.mjs";
-
-/** Runs `work(client)` on a connection to the suite's database; resolves with what it returns. */
-async function withDatabase(work) {
-  if (REMOTE) throw new Error("the database is reachable only in the local suite");
-  const pg = createRequire(path.join(SERVICE_DIR, "package.json"))("pg");
-  const client = new pg.Client({ connectionString: e2eDatabaseUrl() });
-  await client.connect();
-  try {
-    const { rows } = await client.query("select current_database() as name");
-    if (rows[0].name !== E2E_DATABASE) throw new Error(`refusing to change database ${rows[0].name}`);
-    return await work(client);
-  } finally {
-    await client.end();
-  }
-}
+// app, such as a message sent yesterday. Local mode only, through the service's own door (words.mjs).
+import { withDatabase } from "./words.mjs";
 
 /**
  * Records that others' use of `ownerId`'s Agent `agentId` (its own conversation `conversationId`) was charged `micro` micro-points today:
