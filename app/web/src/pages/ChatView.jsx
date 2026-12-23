@@ -20,6 +20,7 @@ import { withoutBidiControls } from "../ui/markdownRules.js";
 import { REVEAL_FINISH_MS } from "../ui/reveal.js";
 import { DeskFact, useDesk } from "./Desk.jsx";
 import { MessageItem, drawsRow } from "./Messages.jsx";
+import { MemberSheet } from "./PersonProfile.jsx";
 import { tailTimeLine, timeLinesFor } from "../ui/timeLines.js";
 import { GrowContext, ImageViewerProvider } from "../ui/ImageViewer.jsx";
 import {
@@ -244,6 +245,8 @@ export function ChatView({ conv, covered = false }) {
   /** The seq of the message just jumped to, highlighted for FLASH_MS. */
   const [flash, setFlash] = useState(null);
   const [dropping, setDropping] = useState(false);
+  /** The member whose picture beside a message was pressed: their sheet, held here because the message may leave the list while it is open. */
+  const [memberOpen, setMemberOpen] = useState(null);
   const sendBlock = publishBlock(state, conv);
   // An errand to a person, as P (state/question.js): the question the composer answers, the card open now. Redrawn at the open card's
   // expiry, so the card, the chip and the send change together (state/questionOpen.js); a 不回答 still in its 撤销 window goes when P leaves.
@@ -898,7 +901,7 @@ export function ChatView({ conv, covered = false }) {
                 <Whisper key={`w:${whisper.id}`} whisper={whisper} conv={conv} />
               ) : [
                 timeLine(`t:${msg.id}`, timeLines.get(msg.id)),
-                <MessageItem key={msg.id} fresh={fresh(msg)} remote={remote} msg={msg} conv={conv} thinkingOpen={msg.id === openThinkingOf} pictureArrives={arrivals.get(msg.id) ?? null} pictureRedrawing={Boolean(msg.pictureFailed) && redrawing.has(`${msg.from}:${msg.pictureFor}`)} flash={flash !== null && msg.seq === flash} onReply={block ? () => dispatch({ type: "toast", text: block.text }) : quote} onJump={jumpTo} />,
+                <MessageItem key={msg.id} fresh={fresh(msg)} remote={remote} msg={msg} conv={conv} thinkingOpen={msg.id === openThinkingOf} pictureArrives={arrivals.get(msg.id) ?? null} pictureRedrawing={Boolean(msg.pictureFailed) && redrawing.has(`${msg.from}:${msg.pictureFor}`)} flash={flash !== null && msg.seq === flash} onReply={block ? () => dispatch({ type: "toast", text: block.text }) : quote} onJump={jumpTo} onOpenMember={setMemberOpen} />,
                 gistAfterId !== null && msg.id === gistAfterId ? <GistDivider key={`gist:${gistAt}`} state="done" agentName={agent?.name ?? convTitle(state, conv)} /> : null,
               ],
             )}
@@ -956,6 +959,7 @@ export function ChatView({ conv, covered = false }) {
           {announcement}
         </p>
       )}
+      {memberOpen && <MemberSheet id={memberOpen} onClose={() => setMemberOpen(null)} />}
     </section>
   );
 }

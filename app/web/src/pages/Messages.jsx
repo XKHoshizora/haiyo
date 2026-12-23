@@ -35,7 +35,7 @@ import { AgentModelSwitch, everywhereNote, levelLabel } from "./ModelPicker.jsx"
 import { AgentText, ProposalCard, Thinking, TopicDivider } from "./AgentChatBits.jsx";
 import { LearnedWeek, learnedWeekDraws } from "./LearnedWeek.jsx";
 import { MemoryNotice, memoryNoticeDraws } from "./MemoryChip.jsx";
-import { MemberSheet } from "./PersonProfile.jsx";
+import { memberOpens } from "./PersonProfile.jsx";
 import { PersonaFactCard } from "./SocialCards.jsx";
 import { ErrandCard, errandCardDraws } from "./ErrandCard.jsx";
 import { ErrandVaultCard } from "./ErrandVaultCard.jsx";
@@ -525,27 +525,22 @@ export function drawsRow(state, conv, msg) {
 export const isPairChat = (conv) => conv.type === "human" || conv.type === "agent";
 
 /**
- * The picture beside a message. Another person's, in a group, opens their profile (the sheet the member list opens): from there they can be
- * asked to be a friend, blocked or reported. While the site's social switch is off there is no such sheet, and the picture is only a picture,
- * as every other one is.
+ * The picture beside a message. Another member's, in a group, opens what the member list opens (`memberOpens`): a person's profile — from
+ * there they can be asked to be a friend, blocked, reported or given a 备注名 —, or an Agent's card. The sheet is the chat's (`onOpen(id)`,
+ * ChatView.jsx), not this row's: the message may be recalled, or the list read again, while it is open.
  */
-function SenderFace({ id, conv, name }) {
+function SenderFace({ id, conv, name, onOpen }) {
   const { state } = useStore();
-  const [open, setOpen] = useState(false);
-  const who = state.people[id];
   const face = <Avatar id={id} size={40} />;
-  if (conv.type !== "group" || id === ME || !socialOn(state) || !who || who.erased) return face;
+  if (conv.type !== "group" || !onOpen || !memberOpens(state, id)) return face;
   return (
-    <>
-      <button type="button" className="msg-face" aria-label={`${name}的资料`} onClick={() => setOpen(true)}>
-        {face}
-      </button>
-      {open && <MemberSheet id={id} onClose={() => setOpen(false)} />}
-    </>
+    <button type="button" className="msg-face" aria-label={`${name}的资料`} onClick={() => onOpen(id)}>
+      {face}
+    </button>
   );
 }
 
-export function MessageItem({ msg, fresh = false, conv, onReply, onJump, remote = null, flash = false, thinkingOpen = false, pictureArrives = null, pictureRedrawing = false }) {
+export function MessageItem({ msg, fresh = false, conv, onReply, onJump, onOpenMember = null, remote = null, flash = false, thinkingOpen = false, pictureArrives = null, pictureRedrawing = false }) {
   const { state, dispatch, actions } = useStore();
   // The menu of a bubble (long-press, right-click, the context-menu key): ui/BubbleMenu.jsx.
   // (Its menu also says when it was sent, in full: the time is no longer over each message.)
@@ -635,7 +630,7 @@ export function MessageItem({ msg, fresh = false, conv, onReply, onJump, remote 
     <li className={`msg ${mine ? "mine" : "theirs"}${agent ? " from-agent" : ""}${flash ? " flash" : ""}`} data-msg={msg.id} data-desk-seq={mine && msg.deskJob ? msg.seq : undefined}>
       {/* (Who and when, for a screen reader, on every message: the face says neither, and the time is no longer drawn on it.) */}
       <span className="sr-only">{msg.atTitle ? `${who}，${msg.atTitle}` : who}</span>
-      <SenderFace id={msg.from} conv={conv} name={who} />
+      <SenderFace id={msg.from} conv={conv} name={who} onOpen={onOpenMember} />
       <div className="msg-main" title={msg.atTitle || undefined} {...bubbleMenu.bind}>
         {meta && (
           <div className="msg-meta">

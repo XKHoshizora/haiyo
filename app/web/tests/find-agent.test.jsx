@@ -2,7 +2,8 @@
 // Finding someone's Agent (find-agent design, rulings D1-D10): the add dialog searches my circle as I type (300 ms after the last key, the
 // newest request wins, a refusal of the suggestions is quiet) and an exact account name on 查找 / Enter; every Agent found ends in the one
 // card (its disclosure before 添加{name}); a person opens their profile with their Agents; a group's members are buttons of their own; a
-// share link `/a/<id>` opens the card. While the site's switch is off none of it is drawn and no route of it is called.
+// share link `/a/<id>` opens the card. While the site's switch is off no Agent of others' is drawn and no route of it is called; a person
+// of a group still opens, with 备注名, 拉黑 and 举报.
 import "./markdown-ready.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
@@ -623,24 +624,20 @@ describe("an Agent in a group (D1, D10)", () => {
     expect(dialogs()).toHaveLength(0);
   });
 
-  it("the switch turned off while a person's profile is open from the details panel: it closes", async () => {
-    const api = routes({ searchPrincipals: vi.fn(async () => ({ circle: [], exact: { person: person(BO, "bo", "阿波"), agents: [] } })) });
+  it("the switch turned off while a person's profile is open from the details panel: it stays, without their Agents", async () => {
+    const api = routes({ searchPrincipals: vi.fn(async () => ({ circle: [], exact: { person: person(BO, "bo", "阿波"), agents: [profile(AGG, "bo.cook", "厨师", BO, "阿波")] } })) });
     const app = await open({ api, convs: [groupWith()], principals: GROUP_PRINCIPALS });
     await click(screen.getByText("周末小组", { selector: ".list-col .row-name" }));
     fireEvent.click(button("会话资料"));
     await flush();
     await click(within(document.querySelector(".side-col")).getByRole("button", { name: /阿波/ }));
-    expect(top().getByRole("heading", { name: "阿波" })).toBeTruthy();
+    expect(top().getByRole("list", { name: "阿波的 Agent" })).toBeTruthy();
     app.env.sync = () => syncOf([groupWith()], [], GROUP_PRINCIPALS);
     await act(async () => app.layer.actions.syncNow());
     await flush();
-    expect(dialogs()).toHaveLength(0);
-    // Closed, not hidden: with the switch back on the profile does not come back by itself.
-    app.env.sync = () => ({ ...syncOf([groupWith()], [], GROUP_PRINCIPALS), social: { enabled: true } });
-    await act(async () => app.layer.actions.syncNow());
-    await flush();
-    expect(within(document.querySelector(".side-col")).getByRole("button", { name: /阿波/ })).toBeTruthy();
-    expect(dialogs()).toHaveLength(0);
+    expect(top().getByRole("heading", { name: "阿波" })).toBeTruthy();
+    expect(top().queryByRole("list", { name: "阿波的 Agent" })).toBeNull();
+    expect(top().getByRole("button", { name: "拉黑阿波" })).toBeTruthy();
   });
 
   it("my own Agent: its card without a button, and nothing is asked", async () => {
@@ -713,19 +710,58 @@ describe("an Agent in a group (D1, D10)", () => {
     expect(api.blockPrincipal).toHaveBeenCalledWith(STR);
   });
 
-  it("a person's picture beside their message in the group opens the same profile; an Agent's and mine are pictures as before", async () => {
-    const api = routes({ searchPrincipals: vi.fn(async () => ({ circle: [], exact: { person: person(BO, "bo", "阿波"), agents: [] } })) });
-    const said = [wire(G1, 1, BO, "早"), wire(G1, 2, ME_ID, "早"), wire(G1, 3, AGG, "早")];
-    await open({ api, convs: [{ ...groupWith([AGG]), lastSeq: 3, readSeq: 3 }], messages: said, principals: GROUP_PRINCIPALS });
+  /** The group with a line from 阿波, one from me and one from 厨师, open. */
+  const SAID = [wire(G1, 1, BO, "早"), wire(G1, 2, ME_ID, "早"), wire(G1, 3, AGG, "早")];
+  const openSaid = async (options) => {
+    const app = await open({ convs: [{ ...groupWith([AGG]), lastSeq: 3, readSeq: 3 }], messages: SAID, principals: GROUP_PRINCIPALS, ...options });
     await click(screen.getByText("周末小组", { selector: ".list-col .row-name" }));
     await flush();
-    const rows = [...document.querySelectorAll("li[data-msg]")];
-    expect(rows.map((row) => row.querySelectorAll(".msg-face").length)).toEqual([1, 0, 0]);
-    await click(within(rows[0]).getByRole("button", { name: "阿波的资料" }));
+    return app;
+  };
+  const messageRows = () => [...document.querySelectorAll("li[data-msg]")];
+  const facesThatOpen = () => messageRows().map((row) => row.querySelector(".msg-face")?.getAttribute("aria-label") ?? null);
+
+  it("the picture beside a message in the group opens what the member list opens: a person's profile, an Agent's card; mine is a picture", async () => {
+    const api = routes({
+      searchPrincipals: vi.fn(async () => ({ circle: [], exact: { person: person(BO, "bo", "阿波"), agents: [] } })),
+      agentCard: vi.fn(async () => profile(AGG, "bo.cook", "厨师", BO, "阿波")),
+    });
+    await openSaid({ api });
+    expect(facesThatOpen()).toEqual(["阿波的资料", null, "厨师的资料"]);
+    await click(button("阿波的资料"));
     expect(top().getByRole("heading", { name: "阿波" })).toBeTruthy();
     expect(top().getByRole("button", { name: "拉黑阿波" })).toBeTruthy();
     await click(top().getByRole("button", { name: "关闭" }));
     expect(dialogs()).toHaveLength(0);
+    await click(button("厨师的资料"));
+    expect(top().getByRole("button", { name: "添加厨师" })).toBeTruthy();
+    await click(top().getByRole("button", { name: "关闭" }));
+    expect(dialogs()).toHaveLength(0);
+  });
+
+  it("the message is recalled, and gone from the list read again, while I write a 备注名: the editor stays with what I wrote, and saves it", async () => {
+    const api = routes({
+      searchPrincipals: vi.fn(async () => ({ circle: [], exact: { person: person(BO, "bo", "阿波"), agents: [] } })),
+      setRemark: vi.fn(async (id, remark) => ({ id, remark })),
+    });
+    const app = await openSaid({ api });
+    await click(button("阿波的资料"));
+    await click(top().getByRole("button", { name: /备注名/ }));
+    fireEvent.change(top().getByRole("textbox"), { target: { value: "波哥" } });
+    await push(app.transport, { type: "removed", conversationId: G1, seq: 1, recalled: true });
+    await flush();
+    expect(facesThatOpen()).toEqual([null, null, "厨师的资料"]);
+    expect(top().getByRole("textbox").value).toBe("波哥");
+    // Read again from a later place: 阿波's line is no longer on this page at all.
+    const later = [wire(G1, 40, AGG, "晚")];
+    app.env.sync = () => ({ ...syncOf([{ ...groupWith([AGG]), lastSeq: 40, readSeq: 40 }], later, GROUP_PRINCIPALS), social: { enabled: true } });
+    await act(async () => app.layer.actions.syncNow());
+    await flush();
+    expect(facesThatOpen().at(-1)).toBe("厨师的资料");
+    expect(top().getByRole("textbox").value).toBe("波哥");
+    await click(top().getByRole("button", { name: "保存" }));
+    expect(api.setRemark).toHaveBeenCalledWith(BO, "波哥");
+    expect(dialogs()).toHaveLength(1);
   });
 
   it("the details panel's members are buttons too, apart from the model switch", async () => {
@@ -739,13 +775,38 @@ describe("an Agent in a group (D1, D10)", () => {
     expect(top().getByRole("button", { name: "添加厨师" })).toBeTruthy();
   });
 
-  it("switch off: the member list is as it was (no member buttons) and no route of it is called", async () => {
+  /** 阿波's profile while the switch is off: 备注名, 拉黑 and 举报, nothing of anyone's Agents. */
+  const personWithoutAgents = () => {
+    expect(top().getByRole("heading", { name: "阿波" })).toBeTruthy();
+    for (const name of [/备注名/, "发送好友申请", "拉黑阿波", "举报阿波"]) expect(top().getByRole("button", { name })).toBeTruthy();
+    expect(headings()).toEqual([]);
+  };
+
+  it("switch off: a person of the group still opens, from the member list and the details panel; an Agent does not, and no route of the switch is called", async () => {
     const api = routes();
     await open({ on: false, api, convs: [groupWith([AGG])], principals: GROUP_PRINCIPALS });
-    await openMembers();
+    await click(screen.getByText("周末小组", { selector: ".list-col .row-name" }));
+    fireEvent.click(button("会话资料"));
+    await flush();
+    const side = within(document.querySelector(".side-col"));
+    expect(side.queryByRole("button", { name: /厨师/ })).toBeNull();
+    await click(side.getByRole("button", { name: /阿波/ }));
+    personWithoutAgents();
+    await click(top().getByRole("button", { name: "关闭" }));
+    await click(side.getByRole("button", { name: "打开群资料" }));
     expect(within(memberRow("厨师")).getAllByRole("button").map((b) => b.textContent)).toEqual(["移除"]);
-    expect(within(memberRow("阿波")).getAllByRole("button").map((b) => b.textContent)).toEqual(["移除"]);
+    await click(within(memberRow("阿波")).getAllByRole("button")[0]);
+    personWithoutAgents();
     expect(api.agentCard).not.toHaveBeenCalled();
+    expect(api.searchPrincipals).not.toHaveBeenCalled();
+  });
+
+  it("switch off: a person's picture beside their message opens them too; an Agent's is a picture", async () => {
+    const api = routes();
+    await openSaid({ on: false, api });
+    expect(facesThatOpen()).toEqual(["阿波的资料", null, null]);
+    await click(button("阿波的资料"));
+    personWithoutAgents();
     expect(api.searchPrincipals).not.toHaveBeenCalled();
   });
 });

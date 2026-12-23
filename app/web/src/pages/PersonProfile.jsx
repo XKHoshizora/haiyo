@@ -1,12 +1,12 @@
 // A person's profile (find-agent A, D10): their picture, name and account name, how we stand (the friend request), 「{name}的 Agent」 —
 // the Agents of theirs I may see, for whoever knows their account name (R2), each opening the one card (AgentCard.jsx) — and, last, 拉黑 and
-// 举报: it is the only page of a stranger met in a group. Also for a person this page holds nothing of (a search's result): the person is
-// what the caller hands in.
-import { useCloseWhenDisabled } from "../ui/lifecycle.js";
+// 举报: it is the only page of a stranger met in a group, so it is there whatever the site's social switch says; only their Agents wait for
+// it. Also for a person this page holds nothing of (a search's result): the person is what the caller hands in.
 import React, { useEffect, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { ReadFailure } from "./ReadFailure.jsx";
 import { friendErrorText } from "../data/errorTexts.js";
+import { ME } from "../data/identities.js";
 import { isAgent, nameOf, shownNameOf } from "../state/selectors.js";
 import { blockedMe, dealtWith, iBlocked, relationOf, socialOn } from "../state/social.js";
 import { Avatar, Btn, Modal, Reason } from "../ui/primitives.jsx";
@@ -119,16 +119,12 @@ export function PersonAgents({ person, agents: given = null, onLive }) {
  * The profile in a sheet (its title is the person's name), over the page or the dialog it was opened from. `person`: {id, handle (without
  * the @), displayName}; `agents`: their Agents when in hand. `onLive()`: an Agent of theirs let me in at once (this sheet closes first).
  * `met`: the caller knows them from a conversation of ours, so 举报 is offered even when this page holds no trace of it (they left since).
- * The site's switch turned off closes it (G5).
  */
 export function PersonProfile({ person: given, agents = null, onClose, onLive, returnTo = null, met = false }) {
   const { state } = useStore();
   const [blocking, setBlocking] = useState(false);
   // The person with the 备注名 I saved here since (one this page does not hold: what was handed in is from before).
   const [person, remarkSaved] = useSavedProfile(given);
-  const on = socialOn(state);
-  useCloseWhenDisabled(on, onClose);
-  if (!on) return null;
   // The name I am shown (my 备注名 for them, when I gave one): the sheet's title; their own then under it (`RealNameLine`).
   const name = shownNameOf(state, person);
   const live = () => {
@@ -152,7 +148,7 @@ export function PersonProfile({ person: given, agents = null, onClose, onLive, r
         </ul>
         <Reason>{whyNot(state, person)}</Reason>
         <RemarkRow id={person.id} profile={person} onSaved={remarkSaved} />
-        <PersonAgents person={{ ...person, displayName: name }} agents={agents} onLive={live} />
+        {socialOn(state) && <PersonAgents person={{ ...person, displayName: name }} agents={agents} onLive={live} />}
         {person.id !== state.account?.id && (
           <div className="contact-quiet">
             <BlockAndReport id={person.id} name={name} onBlock={() => setBlocking(true)} report={met || dealtWith(state, person.id)} />
@@ -164,7 +160,17 @@ export function PersonProfile({ person: given, agents = null, onClose, onLive, r
   );
 }
 
-/** A member of a group, opened from its list (a person also from the picture beside their message): an Agent's card, asked by its id (D1), or a person's profile. */
+/**
+ * Whether a member of a group opens (`MemberSheet`), in its lists and from the picture beside a message alike: a person always, an Agent
+ * while the site's social switch is on (its card is that switch's); never me, nor an erased account.
+ */
+export function memberOpens(state, id) {
+  if (id === ME) return false;
+  if (isAgent(state, id)) return socialOn(state) && !state.agents[id].erased;
+  return Boolean(state.people[id]) && !state.people[id].erased;
+}
+
+/** A member of a group, opened from its lists or from the picture beside a message (`memberOpens`): an Agent's card, asked by its id (D1), or a person's profile. */
 export function MemberSheet({ id, onClose }) {
   const { state } = useStore();
   // An erased account (accounts/erase.ts) has nothing to open: its name is all there is.
