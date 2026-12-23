@@ -223,11 +223,11 @@ export async function keepInVault(t: Tx, room: Room, id: string): Promise<void> 
 }
 
 /**
- * The owner said at `at` that these notes of `room` are not for others (under `lockRoom`): no permission given before that reaches them
+ * The owner said at `at` (a time, or one as `exactTs` prints it) that these notes of `room` are not for others (under `lockRoom`): no permission given before that reaches them
  * (permits.ts). Never earlier than what is there. `updated_at` is not touched: a note in the vault already says what it said. The Agent's
  * own notes are told to nobody by a permission, so there is nothing to write of them.
  */
-export async function keepFromOthers(t: Tx, room: Room, ids: ReadonlyArray<string>, at: Date | "now"): Promise<void> {
+export async function keepFromOthers(t: Tx, room: Room, ids: ReadonlyArray<string>, at: Date | string): Promise<void> {
   if (room.kind !== "owner" || ids.length === 0) return;
   await t.query("update owner_notes set kept_at = greatest(kept_at, coalesce($3::timestamptz, clock_timestamp())) where owner_id = $1 and id = any($2::uuid[])", [room.ownerId, ids, at === "now" ? null : at]);
 }

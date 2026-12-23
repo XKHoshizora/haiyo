@@ -96,7 +96,7 @@ export interface StoredOp extends AppliedOp {
   originAfter?: string | null;
   /**
    * When the owner had last said that the note is not for others (`ExactNote.keptAt`). After: of a `merge` what the joined note takes, the
-   * latest of its notes; of an `add` or a `replace` when they said it of what was written (`ApplyOpts.keptAt`). Absent in changes made before
+   * latest of its notes; of an `add` or a `replace` when they said it of what was written (`ApplyOpts.keptAt`), or of a note removed with it. Absent in changes made before
    * migration 174: never.
    */
   keptAtBefore?: string | null;
@@ -433,8 +433,11 @@ function plan(state: State, who: Who, ops: Op[], refs: ReadonlyMap<string, ReadN
 
   const stored: StoredOp[] = [];
   const waiting = new Set<StoredOp>();
-  // (To the microsecond, as `exactTs` prints one.)
-  const said = opts.keptAt === undefined ? {} : { keptAtAfter: opts.keptAt.toISOString().replace("Z", "000Z") };
+  // Said of what this answer writes; or of a note in the vault that it removes, for what that one said may stand in any of these texts now
+  // (as its place in the vault goes with it: pipeline.ts `vaultBesideVaultRemoves`). (To the microsecond, as `exactTs` prints one.)
+  const removed = kept.filter((c) => c.op === "remove" && c.note.vault && !rejected.has(c.index));
+  const keptAtAfter = latest([opts.keptAt?.toISOString().replace("Z", "000Z"), ...removed.map((c) => state.exact.get(c.note.id)!.keptAt)]);
+  const said = keptAtAfter === null ? {} : { keptAtAfter };
   for (const { index, op, note, text } of kept) {
     if (rejected.has(index)) continue;
     const s = snapshot(base(op, note.kind, note.id), note, state);
@@ -538,7 +541,7 @@ async function execute(t: Tx, w: Ids, stored: StoredOp[], waiting: ReadonlySet<S
     } else {
       throw new Error("an unlock is only ever applied by confirmChange");
     }
-    if (took && (s.op === "add" || s.op === "replace") && s.keptAtAfter != null) await keepFromOthers(t, room, [s.noteId!], new Date(s.keptAtAfter));
+    if (took && (s.op === "add" || s.op === "replace") && s.keptAtAfter != null) await keepFromOthers(t, room, [s.noteId!], s.keptAtAfter);
     if (took) done.push(s);
   }
   return done;

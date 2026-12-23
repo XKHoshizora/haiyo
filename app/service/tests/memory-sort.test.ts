@@ -131,6 +131,31 @@ describe("sortNote", () => {
     expect(await used()).toBe(0);
   });
 
+  it("a note of who may be told something, or may not, stays in the vault whatever the setting, and nobody is asked", async () => {
+    const vaulted = async (text: string) => {
+      const calls = judge.calls.length;
+      const sorted = await sortNote(deps(), text, "owner", "open");
+      return [text, sorted.vault, judge.calls.length - calls];
+    };
+    for (const text of [
+      "主人允许把行程告诉小林",
+      "小林问起行程，可以直接告诉她",
+      "行程直接告诉小林就好",
+      "愿意让小林知道自己的行程",
+      "面试的事别跟同事说",
+      "体检结果不要告诉阿澈",
+      "美咲には出張の予定を教えていい",
+      "健太に転職の話をしないように、同僚には言わないでほしい",
+      "予定を美咲に伝えることを許可した",
+      "Mei may be told about the trips",
+      "It is fine to tell Oskar where the owner is",
+      "Doesn't want colleagues told about the interview",
+      "Mei can know about the new job",
+    ])
+      expect(await vaulted(text)).toEqual([text, true, 0]);
+    for (const text of ["喜欢喝美式", "告诉主人结论再说理由", "别人送的茶不喝", "不知道怎么做菜", "可以吃辣", "猫の話が好き", "英語を教えている", "Doesn't know Python", "Likes to be told the answer first", "Can cook, and lets the cat sleep on the bed"])
+      expect(await vaulted(text)).toEqual([text, false, 0]);
+  });
   it("an error, a missing answer, a hang, no judge, no judge config, the daily limit: into the vault, where it waits to be judged", async () => {
     const vault = UNANSWERED;
     judge.answer(() => new JudgeError("auth"));
