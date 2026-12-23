@@ -302,7 +302,7 @@ async function publishExtension(
   return { message, fused: false };
 }
 
-/** The post's locks, in basis.ts's order (pair locks → S → both Agents → contacts → the errand → A's and X's memory locks): S and the errand. */
+/** The post's locks in basis.ts's order (pair locks → A's own conversation's key → S → both Agents → contacts → the errand → A's and X's memory): S, the errand. */
 async function lockPost(t: Tx, head: ErrandRow): Promise<{ s: string | null; e: ErrandRow | null }> {
   const s = await lockForPost(t, head);
   await lockContacts(t, head);
@@ -405,8 +405,8 @@ async function endForPrivacy(deps: ExtensionDeps, head: ErrandRow, runId: string
  *  1. outside any transaction, against revision R (the run's input; nothing staged at R + 1 is released yet, so a staged vault note in the
  *     text is a hit): the verbatim guard (`guardHit`) and `reveals` (the site judge, fail closed) on one snapshot (`guardState`) → a hit
  *     (or `reveals` not counted) → the thread ended in its own commit (`endForPrivacy`, fix round 1, #3) → `private`, nothing posted;
- *  2. ONE transaction under the opening's lock order (basis.ts: pair locks → S → both Agents → contacts → the errand → A's and X's memory
- *     locks): the errand still `open` at R in S, the run still running, not interrupted; every message its instruction came from still there —
+ *  2. ONE transaction under the opening's lock order (`lockPost`, above): the errand still `open` at R in S, the run still running, not
+ *     interrupted; every message its instruction came from still there —
  *     one recalled while it was written → the addition taken away as 撤回 takes a held one (`takeAway`), the thread as it was, nobody told
  *     → `refused`; then, as every post of the thread (fix round 1, #2
  *     and #5; agents/conversation.ts `errandRefusal`): a switch off (`ERRANDS.enabled`, `SOCIAL.enabled`, `crossOwner` for a cross-owner
