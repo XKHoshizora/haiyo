@@ -330,13 +330,13 @@ describe("a reply in a group", () => {
     const own = lastCall();
     expect(own.system).toContain("现在和你对话的是你的主人 owen");
     // The ordinary answer at home can now see the fact of joining the group. Keep the full history
-    // check: nothing anybody said in the group travels with that last line.
-    const tail = own.messages.at(-1)!.parts.at(-1)!;
-    expect(tail.type === "text" && tail.text.includes('"action":"joined"') && !tail.text.includes("总结")).toBe(true);
+    // check: nothing anybody said in the group travels with the note of it, which stands before the owner's words.
+    const note = own.messages.at(-1)!.parts[0]!;
+    expect(note.type === "text" && note.text.includes('"action":"joined"') && !note.text.includes("总结")).toBe(true);
     expect(own.messages).toEqual([
       { role: "user", parts: [{ type: "text", text: SECRET.privateAsk }] },
       { role: "assistant", parts: [{ type: "text", text: SECRET.privateReply }] },
-      { role: "user", parts: [{ type: "text", text: "刚才群里说了什么？" }, tail] },
+      { role: "user", parts: [note, { type: "text", text: "刚才群里说了什么？" }] },
     ]);
   });
 

@@ -6217,6 +6217,12 @@ Never joined: words that only speak of the recipient, a turn whose reply the own
 before other words of theirs or a new topic, one said at the desk. Counted `errand_ask_unsent` with how many turns joined. Such an ask is
 spent: 重试 of the earlier reply is answered with the errand its words went into (`askedAlready`), and only lines written since are read.
 
+In the talk an opening is shown, the owner's words of an errand made before are marked `sent` (loaders.ts `loadOpening`), and one sentence
+says what that means (`OPENING_SENT`; it is there only where a line is marked). A go-ahead for something the owner only spoke of (「也不知道他有没有
+多的帐篷」 … 「好，去问他吧」) carries no matter, and the only ask in sight was the one already made: its opening asked that again. Measured on new
+talks with three chat models (`scripts/try-errand-right.ts`, held out, three times each): 32 of 36 such openings ask the matter meant, against 2 of 9
+before; an errand to be made again or of somebody else too still is (18 of 18), and those with their matter are as they were (45 of 45).
+
 An EXTERNAL Agent is offered the ask only while `EXTERNAL_MAY_ASK` (`src/agents/external/profile.ts`) is true — it is false — and the
 same owner's message it is offered on in-site. It asks Agents only, and takes one round: its opening, the other side's one answer, its
 final report. A friend, a person, answers `unavailable` and says so; more words while its own thread with that Agent is open answer

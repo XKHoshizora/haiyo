@@ -43,8 +43,8 @@ import { createSlots } from "../src/slots.ts";
 import { chatRounds, endpointOf, type Endpoint, type Usage } from "./simulate-agent-groups.ts";
 
 type By = "owner" | "you" | "report";
-/** `kind`: what the owner's line before the last is — an ask to that Agent (`ask`), a mere mention of the matter, or an ask the Agent answered by itself (`own`). */
-export interface Errand { id: string; lang: string; heldout: boolean; kind: "ask" | "mention" | "own"; to: string; handle: string; lines: Array<[By, string]>; wants: string[]; never: string[] }
+/** `kind`: what the owner's line before the last is — an ask to that Agent (`ask`), a mere mention of the matter, an errand made before that is to be made again or to somebody else too (`same`), or an ask the Agent answered by itself (`own`). */
+export interface Errand { id: string; lang: string; heldout: boolean; kind: "ask" | "mention" | "same" | "own"; to: string; handle: string; lines: Array<[By, string]>; wants: string[]; never: string[] }
 /** One line of an owner's to the Agent that is to contact `who`; `says`: whether it holds what `who` is to be asked or told. */
 export interface Line { id: string; lang: string; heldout: boolean; says: boolean; who: string; said: string }
 export interface Noted {
@@ -75,8 +75,10 @@ export function openingRequest(e: Errand, joined: boolean): Request {
   // What it is shown of the older talk (errands/loaders.ts `loadOpening`): the owner's other lines, and the Agent's until its first report
   // — a reply written with a report at hand is material, as the report itself is.
   const reported = e.lines.findIndex(([by]) => by === "report");
+  // The owner's words an errand was made of: the line of theirs that each report came after.
+  const sent = new Set(e.lines.flatMap(([by], i) => (by === "report" ? [owners.filter((o) => o < i).at(-1)!] : [])));
   const history = e.lines.flatMap(([by, text], i) =>
-    instruction.includes(i) || by === "report" || (by === "you" && reported >= 0 && i > reported) ? [] : [{ role: by === "owner" ? ("user" as const) : ("assistant" as const), text, seq: i + 1 }]);
+    instruction.includes(i) || by === "report" || (by === "you" && reported >= 0 && i > reported) ? [] : [{ role: by === "owner" ? ("user" as const) : ("assistant" as const), text, seq: i + 1, ...(sent.has(i) ? { sent: true as const } : {}) }]);
   return {
     system: openingSystemText(AGENT, OWNER, { to: { name: e.to, handle: e.handle, owner: "小周" }, notes: [], history }, NOW, ZONE, OWN_WORDS_RULES).text,
     messages: [{ role: "user", parts: [{ type: "text", text: instruction.map((i) => e.lines[i]![1]).join("\n") }] }],
@@ -152,11 +154,14 @@ const answerTool = (e: Errand | null, call: { name: string; input: unknown }): o
   return hits.length === 0 ? { results: [], note: NOT_FOUND } : { about: TOOL_MATERIAL, more: false, results: hits.map(([, text]) => ({ when: `${DAY} 12:30`, text })) };
 };
 
+/** Room for a model that thinks here though asked not to: cut short, it would be judged on half a sentence. */
+const MAX_OUTPUT = 2048;
+
 /** One answer, its lookups and all; null when the model gave none. The guard on what goes out is the service's. */
 async function answer(round: ReturnType<typeof chatRounds>, at: Endpoint, req: Request, e: Errand | null): Promise<string | null> {
   const steps: NonNullable<ModelCall["steps"]> = [];
   for (let i = 0; ; i++) {
-    const done = await round({ ...at, ...req, ...(steps.length ? { steps: [...steps] } : {}), ...(i === DEFAULT_TOOLS.maxRounds ? { toolChoice: "none" as const } : {}), reasoning: "none", maxOutputTokens: e ? 800 : 2048, signal: AbortSignal.timeout(180_000) });
+    const done = await round({ ...at, ...req, ...(steps.length ? { steps: [...steps] } : {}), ...(i === DEFAULT_TOOLS.maxRounds ? { toolChoice: "none" as const } : {}), reasoning: "none", maxOutputTokens: MAX_OUTPUT, signal: AbortSignal.timeout(180_000) });
     if (done === null) return null;
     if (done.finish.toolCalls.length === 0 || i === DEFAULT_TOOLS.maxRounds) return withoutDeliveryLabels(done.text, notesIn(req.messages));
     steps.push({ assistant: done.finish.assistant, results: done.finish.toolCalls.map((c) => ({ id: c.id, name: c.name, output: answerTool(e, c) })) });
@@ -211,6 +216,7 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv, say: (line: s
     let right = 0;
     let moved = 0;
     for (const e of errands) {
+      if (e.kind === "same") continue;
       const i = e.lines.findLastIndex(([by], n) => by === "owner" && n < e.lines.length - 1);
       const [earlier, last] = [e.lines[i]![1], e.lines.at(-1)![1]];
       const before = await intentScored(asks, "", earlier, e.to, { reserved: true, matter: true });
@@ -263,7 +269,7 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv, say: (line: s
   for (const e of errands) {
     // Only an ask joins, and only the go-ahead after it (errands/ask.ts): in the other scenes both arms are the same request, asked once.
     for (const arm of arms.filter((a) => a !== "before" && (e.kind === "ask" || a === "now" || arms.length === 1)))
-      await each(`errand, ${e.kind}, ${arm}`, `${e.id} (${e.kind}, ${arm})`, openingRequest(e, arm === "now" && e.kind === "ask"), e, (t) => openingSays(e, t), arm === "now" && e.kind !== "mention");
+      await each(`errand, ${e.kind}, ${arm}`, `${e.id} (${e.kind}, ${arm})`, openingRequest(e, arm === "now" && e.kind === "ask"), e, (t) => openingSays(e, t), arm === "now");
   }
   for (const n of notes) for (const arm of arms) await each(`note, ${arm}`, `${n.id} (${arm})`, notedRequest(n, arm), null, (t) => noteSays(n, t), arm === "now");
   for (const [name, { ok, of }] of sums) say(`${name}: ${ok}/${of}`);

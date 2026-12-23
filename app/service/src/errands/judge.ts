@@ -85,8 +85,8 @@ export const SAYS_WHAT = {
     false: "`said` agrees, gives the word or hurries the assistant along (yes, go and ask them, just send it), or points at the matter without saying it (ask them about that)",
   },
 } as const satisfies Question;
-/** At or below this the words say nothing of what to ask. Between it and a clear yes, and with no answer, they are taken to say it. */
-const SAYS_NOTHING_AT = 0.3;
+/** At or below this the words say nothing of what to ask; above it, and with no answer, they are taken to say it. (Tuning lines, 2026-12-24: those that only give the word up to 0.42, those that say the matter from 0.76.) */
+const SAYS_NOTHING_AT = 0.5;
 /** Whether a `SAYS_WHAT` score (null: no answer) is a clear no. */
 export const saysNothing = (says: number | null): boolean => says !== null && says <= SAYS_NOTHING_AT;
 

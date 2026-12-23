@@ -1,6 +1,7 @@
 import { noActivity } from "./helpers/no-activity.ts";
 import { afterEach, describe, expect, it } from "vitest";
 import { createAgentPort, recoverRuns, type DbAgentPort } from "../src/agents/port-impl.ts";
+import { OPENING_SENT } from "../src/agents/runtime/prompt.ts";
 import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worker.ts";
 import type { Config } from "../src/config.ts";
 import { lockConversation } from "../src/conversations/store.ts";
@@ -178,6 +179,35 @@ describe("the opening's request", () => {
     await instruct(e2, "告诉对方周六见。");
     const all = sent(await runOpening(r));
     expect([all.includes("X_OLD"), all.includes("X_NEW"), all.includes("A_ONE")]).toEqual([false, true, true]);
+  });
+
+  it("A's words an errand was made of before are marked `sent`, no others; what the mark says stands only where one is", async () => {
+    const r = rig();
+    const e = await drafting(await signUp(app, "Sn"));
+    const seq = await say(e.own, e.errand.ownerId, { text: "SENT_ONE 去问对方几点集合" });
+    const run = await db.query<{ id: string }>(
+      `insert into agent_runs (purpose, status, conversation_id, agent_id, owner_id, caller_id, lane, triggered_by, covers_seq, call_seqs, finished_at)
+       values ('reply', 'done', $1, $2, $3, $3, 'own', 'human', $4, array[$4::bigint], now()) returning id`,
+      [e.own, e.x, e.errand.ownerId, seq],
+    );
+    const earlier = await drafting(await signUp(app, "Sn2"));
+    await db.query(
+      `insert into errand_instructions (own_conversation_id, max_seq, call_seqs, ask_run_id, outcome, errand_id, revision)
+       values ($1, $2, array[$2::bigint], $3, 'started', $4, 0)`,
+      [e.own, seq, run.rows[0]!.id, earlier.errand.id],
+    );
+    await say(e.own, e.errand.ownerId, { text: "NOT_SENT 也不知道他有没有多的帐篷" });
+    await instruct(e, "好，去问他吧。");
+    const { system } = await runOpening(r);
+    expect(system).toContain('{"from":"owner","text":"SENT_ONE 去问对方几点集合","sent":true}');
+    expect(system).toContain('{"from":"owner","text":"NOT_SENT 也不知道他有没有多的帐篷"}');
+    expect(system).toContain(OPENING_SENT);
+
+    const plain = await drafting(await signUp(app, "Sn3"));
+    await say(plain.own, plain.errand.ownerId, { text: "NOT_SENT 也不知道他有没有多的帐篷" });
+    await instruct(plain, "好，去问他吧。");
+    const other = await runOpening(r);
+    expect([other.system.includes("NOT_SENT"), other.system.includes('"sent"'), other.system.includes(OPENING_SENT)]).toEqual([true, false, false]);
   });
 
   it("a canary inside 「…」 in an earlier message of A's is absent; the same inside the instruction is present", async () => {

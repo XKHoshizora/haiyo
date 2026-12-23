@@ -196,7 +196,7 @@ describe("a line that says what to ask is an errand of its own", () => {
 
   test("not clear, or not answered: the line stands alone, as if nothing had been before it", async () => {
     await onlySaid(SIGN_UP);
-    judge.answer((state) => ({ ...reads(saidIn(state)), says_what: 0.5 }));
+    judge.answer((state) => ({ ...reads(saidIn(state)), says_what: 0.6 }));
     await own(GO);
     await over();
     await onlySaid(SIGN_UP);
