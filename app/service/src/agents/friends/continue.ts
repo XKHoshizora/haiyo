@@ -204,7 +204,6 @@ export function pickSpeaker(answer: Answer | undefined, keys: readonly string[],
 /** The first `chars` characters of `text` once it is on one line. */
 const cut = (text: string, chars: number): string => Array.from(text).slice(0, chars).join("");
 
-
 /** The newest `limit` messages of friend chat `conversationId` up to `upTo` that still have their words (none recalled or removed), oldest
  * first, their text whole (a file: its caption or its names). Who said each, and whom it names, by `callName`. */
 async function chatLines(q: Queryable, conversationId: string, upTo: number | null, limit: number, deciding: boolean): Promise<Array<TranscriptLine & { seq: number; senderId: string }>> {
