@@ -1661,6 +1661,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
   },
   "search": {
     "miaTableHere": {
+      "lookedTo": null,
       "messages": [
         {
           "attachment": {
@@ -1704,6 +1705,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
       },
     },
     "ownerContract": {
+      "lookedTo": null,
       "messages": [
         {
           "attachment": {
@@ -1733,6 +1735,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
       },
     },
     "ownerNote": {
+      "lookedTo": null,
       "messages": [
         {
           "conversationId": "<id1>",
@@ -1770,6 +1773,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
       },
     },
     "ownerPhotoHere": {
+      "lookedTo": null,
       "messages": [
         {
           "attachment": {
@@ -1799,6 +1803,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
       },
     },
     "ownerTable": {
+      "lookedTo": null,
       "messages": [
         {
           "attachment": {
@@ -1842,6 +1847,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
       },
     },
     "ownerTextHere": {
+      "lookedTo": null,
       "messages": [
         {
           "conversationId": "<id1>",

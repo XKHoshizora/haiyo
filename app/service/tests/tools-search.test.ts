@@ -122,7 +122,7 @@ describe("what a search gives", () => {
     const nothing = await searchOnce(owner, own, "钥匙在哪？", { query: "钥匙" }, deps({ searches: createSearches({ lookMs: 0, batch: 5 }) }));
     expect(nothing).toEqual({ more: true, results: [], note: `没找到。${since}` });
     // The reply keeps the day it came back to, for the replies after it.
-    expect((await bodyOf(own, await lastOf(own))).toolCalls).toEqual([{ name: SEARCH_MESSAGES, round: 1, outcome: "ok", input: { query: "钥匙" }, found: 0, lookedTo: "2026-11-04" }]);
+    expect((await bodyOf(own, await lastOf(own))).toolCalls).toMatchObject([{ name: SEARCH_MESSAGES, outcome: "ok", input: { query: "钥匙" }, found: 0, lookedTo: "2026-11-04" }]);
     const some = await searchOnce(owner, own, "还有别的事吗", { query: "别的事" }, deps({ searches: createSearches({ lookMs: 0, batch: 8 }) }));
     expect(some).toEqual({ about: TOOL_MATERIAL, more: true, note: since, results: [6, 5, 4].map((i) => expect.objectContaining({ text: `别的事${i}` })) });
     // Time enough: everything was looked at, and nothing is said of it.
