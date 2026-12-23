@@ -240,12 +240,29 @@ function tablePreviewOf(p) {
   if ([p.rowCount, p.columnCount].some((n) => n !== undefined && (!Number.isSafeInteger(n) || n < 0))) return null;
   if (p.columns.length === 0) return null;
   const width = Math.min(p.columns.length, PREVIEW_COLUMNS);
+  const chart = chartOf(p.chart);
   return {
     columns: p.columns.slice(0, width),
     rows: p.rows.slice(0, PREVIEW_ROWS).map((row) => Array.from({ length: width }, (_, i) => row[i] ?? "")),
     ...(p.rowCount === undefined ? {} : { rowCount: p.rowCount }),
     ...(p.columnCount === undefined ? {} : { columnCount: p.columnCount }),
+    ...(chart ? { chart } : {}),
   };
+}
+
+const CHART_KINDS = ["bar", "line", "pie"];
+/**
+ * The chart of a table made here (the service's attachments/making/chart.ts `Chart`): a name for each row, and each number column's values
+ * as the file shows them. Anything else than one whole chart is null, and the first rows are shown as if there were none.
+ */
+function chartOf(c) {
+  if (!c || typeof c !== "object" || !CHART_KINDS.includes(c.kind) || typeof c.names !== "string" || !strings(c.labels) || c.labels.length === 0) return null;
+  const column = (v) => strings(v) && v.length === c.labels.length;
+  const text = (v) => v === undefined || typeof v === "string";
+  if ((c.at !== undefined && !column(c.at)) || !text(c.note) || !Array.isArray(c.series) || c.series.length === 0) return null;
+  if (!c.series.every((s) => s && typeof s === "object" && typeof s.title === "string" && column(s.values) && (s.shares === undefined || column(s.shares)) && text(s.unit) && text(s.total))) return null;
+  const { kind, names, labels, at, note, series } = c;
+  return { kind, names, labels, at, note, rest: c.rest === true, series: series.map(({ title, unit, values, shares, total }) => ({ title, unit, values, shares, total })) };
 }
 
 /**

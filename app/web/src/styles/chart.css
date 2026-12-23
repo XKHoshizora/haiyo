@@ -1,0 +1,44 @@
+/* The chart of a table an Agent made (design 2026-12-23; ui/ChartPreview.jsx), under its file card in the place of the first rows and as
+   wide: no sideways scroll at any width. One colour, the text's own purple (3:1 on the surface in both themes: tests/contrast.test.js);
+   what a thing is, its name and its number say, never its shade. */
+.chart-preview { display: grid; gap: 14px; margin: 4px 0 0; max-width: min(360px, 100%); min-width: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-solid); font-size: 12.5px; line-height: 1.4; color: var(--ink-2); white-space: normal; }
+.chart-preview figcaption { font-size: 12px; color: var(--ink-3); }
+.chart-preview table { width: 100%; border-collapse: collapse; }
+.chart-preview :is(th, td) { padding: 3px 0; text-align: left; font-weight: 400; vertical-align: middle; overflow-wrap: anywhere; }
+.chart-preview thead th { font-size: 12px; color: var(--ink-3); }
+.chart-preview .cell-num { width: var(--number); min-width: var(--number); padding-left: 8px; text-align: right; font-variant-numeric: tabular-nums; }
+.chart-preview tbody .cell-num { color: var(--ink); }
+.chart-preview tr > .chart-share { width: 3.4em; min-width: 3.4em; color: var(--ink-3); }
+.chart-preview tr > th[scope="row"] { width: var(--name); min-width: var(--name); }
+.chart-preview tfoot tr > * { border-top: 1px solid var(--line); }
+.chart-preview tfoot tr > :is(th, .cell-num) { font-weight: 600; color: var(--ink); }
+.chart-preview .chart-mark { padding-left: 8px; }
+.chart-track { position: relative; display: block; height: 10px; min-width: 40px; }
+.chart-track i { position: absolute; top: 0; bottom: 0; min-width: 2px; border-radius: 3px; background: var(--purple-text); }
+.chart-track b { position: absolute; top: -4px; bottom: -4px; width: 1px; background: var(--line-strong); }
+
+.chart-ring { justify-self: center; width: 132px; height: 132px; }
+.chart-ring circle { fill: none; stroke: var(--purple-text); }
+.chart-ring + table { margin-top: -6px; }
+
+.chart-line { display: grid; gap: 4px; min-width: 0; }
+.chart-line strong { font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+.chart-ends { display: flex; flex-wrap: wrap; gap: 0 14px; margin: 0; }
+.chart-ends > div { display: flex; align-items: baseline; gap: 5px; min-width: 0; }
+.chart-ends dt { color: var(--ink-3); }
+.chart-ends dd { margin: 0; overflow-wrap: anywhere; }
+.chart-ends b { font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }
+/* The two points the words above name: a full dot for the highest, a ring for the lowest, beside the word and on the line alike. */
+.chart-ends dt::before, .chart-plot i { content: ""; width: 8px; height: 8px; border: 2px solid var(--purple-text); border-radius: 50%; background: var(--purple-text); }
+.chart-ends dt::before { display: inline-block; margin-right: 4px; }
+.chart-ends dt[data-end="low"]::before, .chart-plot i[data-end="low"] { background: var(--surface-solid); }
+.chart-plot { position: relative; height: 96px; margin: 8px 5px; }
+.chart-plot svg { position: absolute; inset: 0; display: block; width: 100%; height: 100%; overflow: visible; }
+.chart-plot path { fill: none; stroke: var(--purple-text); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.chart-plot .chart-zero { stroke: var(--line-strong); stroke-width: 1; }
+.chart-plot i { position: absolute; transform: translate(-50%, -50%); outline: 2px solid var(--surface-solid); }
+.chart-axis { display: flex; justify-content: space-between; gap: 12px; padding-top: 4px; border-top: 1px solid var(--line); font-size: 12px; color: var(--ink-3); }
+.chart-line summary { width: fit-content; padding: 4px 0; cursor: pointer; color: var(--purple-text); }
+.chart-line details { cursor: auto; }
+.chart-points { max-height: 220px; overflow-y: auto; overscroll-behavior-y: contain; }
+.chart-points:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
