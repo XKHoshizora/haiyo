@@ -230,6 +230,29 @@ describe("accounts", () => {
     expect((await signIn(app, a.email, newPassword)).statusCode).toBe(200);
   });
 
+  test("a sign-in whose password was checked just before a reset commits gets no session: the old password opens nothing after the reset", async () => {
+    const a = await signUp(app, "reset_meanwhile");
+    await api(app, null, "POST", "/api/auth/request-password-reset", { email: a.email });
+    const token = await resetToken(a.email);
+    // Better Auth has checked the password and is about to make the session (its hook asks whether the person may have one): the whole
+    // reset happens here.
+    const pool = app.deps.db;
+    const query = pool.query.bind(pool);
+    let reset: { status: number } | null = null;
+    const between = vi.spyOn(pool, "query").mockImplementation((async (sql: string, params?: unknown[]) => {
+      if (reset === null && sql.includes(" as leaving from principals")) {
+        reset = { status: 0 };
+        reset = await api(app, null, "POST", "/api/auth/reset-password", { newPassword: "an entirely new password", token });
+      }
+      return query(sql, params);
+    }) as typeof pool.query);
+    const late = await signIn(app, a.email, a.password).finally(() => between.mockRestore());
+    expect(reset).toMatchObject({ status: 200 });
+    expect([late.statusCode, late.json(), late.headers["set-cookie"]]).toEqual([401, { error: "invalid_email_or_password" }, undefined]);
+    expect(await count(`select count(*) n from "session" s join "user" u on u.id = s."userId" where u.email = $1`, [a.email])).toBe(0);
+    expect((await signIn(app, a.email, "an entirely new password")).statusCode).toBe(200);
+  });
+
   /** The tokens of every reset mail to `email`, oldest first. */
   async function resetTokens(email: string): Promise<string[]> {
     const { rows } = await db.query<{ body: string }>(

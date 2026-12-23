@@ -4840,7 +4840,7 @@ session's sockets close within 30 s. (`tests/session-rolling.test.ts`.)
   `GET /api/me`), `name` is the display name given at registration. With `callbackURL`: `"redirect": true`,
   `"url": <callbackURL>` and a `Location` header (still status 200).
 - Errors: 401 `invalid_email_or_password` (wrong password or unknown e-mail: the same answer, in about the
-  same time), 403 `email_not_verified` (right password, e-mail not verified: requests a fresh verification mail
+  same time; also the old password, right as it was checked, when a reset commits before its session is made), 403 `email_not_verified` (right password, e-mail not verified: requests a fresh verification mail
   whose link ends at `callbackURL` or `/`. Only a queued mail renews the sign-up, so the hourly mail cap
   leaves the deadline unchanged), 400 `invalid_email`, 400 `password_too_long`,
   400 `invalid_request`, 429 `sign_in_locked` `{"availableAt"}` (below).

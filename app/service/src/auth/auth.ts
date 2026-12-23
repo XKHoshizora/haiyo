@@ -489,6 +489,8 @@ interface Endpoint {
    * request on. An error rolls back unless the work explicitly commits a recovery.
    */
   transaction?: (req: FastifyRequest) => Promise<TransactionWork | null>;
+  /** Has Better Auth handle the request (`handle`) and answers it, with nothing of ours held meanwhile. */
+  around?: (req: FastifyRequest, handle: () => Promise<Response>) => Promise<Response>;
   /** Once the reply is sent, whatever answered it (Better Auth, a limiter, a schema, an error): its status. */
   settle?: (req: FastifyRequest, status: number) => void;
 }
@@ -558,6 +560,36 @@ async function lockResetLinkOwner(t: Tx, token: string): Promise<{ userId: strin
   return rows[0] ?? null;
 }
 
+/** The password stored for `email` (its hash), or null: no such account. */
+async function storedPassword(q: Queryable, email: string): Promise<string | null> {
+  const { rows } = await q.query<{ password: string | null }>(
+    `select a.password from "user" u join account a on a."userId" = u.id and a."providerId" = 'credential' where u.email = $1`,
+    [email],
+  );
+  return rows[0]?.password ?? null;
+}
+
+/**
+ * A sign-in of `email` (`handle`) whose session does not outlive the password it was given for. Better Auth checks the password and then
+ * makes the session, each by itself: a reset that commits in between has ended the account's sessions before this one is there. So once
+ * the session is made, the password stored must still be the one from before the check, read behind the lock a reset holds
+ * (`lockResetLinkOwner`); a reset that begins after that finds the session and ends it. If it is another one, the session goes and the
+ * answer is a wrong password's.
+ */
+async function signInUnlessReset(db: Db, email: string, handle: () => Promise<Response>): Promise<Response> {
+  const checked = await storedPassword(db, email);
+  const response = await handle();
+  if (!response.ok) return response;
+  const { token } = (await response.clone().json()) as { token: string };
+  const stands = await db.tx(async (t) => {
+    await t.query(`select 1 from "user" where email = $1 for share`, [email]);
+    if ((await storedPassword(t, email)) === checked) return true;
+    await t.query("delete from session where token = $1", [token]);
+    return false;
+  });
+  return stands ? response : new Response(JSON.stringify({ code: "INVALID_EMAIL_OR_PASSWORD" }), { status: 401, headers: { "content-type": "application/json" } });
+}
+
 /**
  * The e-mail a verification link's token names: its JWT payload, read without checking the signature (Better Auth
  * checks it and refuses the link if it is wrong). Null when it names none.
@@ -611,6 +643,10 @@ export function registerAuthRoutes(app: FastifyInstance, rateLimitScale: number,
       limit: signIn,
       query: noQuery,
       body: z.object({ email: storableText(254), password, callbackURL: redirect.optional(), rememberMe: z.boolean().optional() }),
+      around: (req, handle) => {
+        const email = bodyEmail(req);
+        return email === undefined ? handle() : signInUnlessReset(app.deps.db, email, handle);
+      },
       settle: settleSignIn,
     },
     "POST /sign-out": { limit: null, query: noQuery, body: noBody },
@@ -717,7 +753,8 @@ export function registerAuthRoutes(app: FastifyInstance, rateLimitScale: number,
     const watch: Watch = {};
     const response = await watches.run(watch, async () => {
       const work = endpoint.transaction ? await endpoint.transaction(req) : null;
-      return work ? answerInTransaction(app.deps.db, (t) => work(t, handle)) : handle();
+      if (work) return answerInTransaction(app.deps.db, (t) => work(t, handle));
+      return endpoint.around ? endpoint.around(req, handle) : handle();
     });
     if (response.status >= 400) {
       const body = await response.text();
