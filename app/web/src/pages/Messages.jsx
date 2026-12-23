@@ -400,7 +400,7 @@ function Body({ msg, conv, agent, onJump, arrives = null, redrawing = false }) {
 
 /** A send whose answer was lost while nobody could say whether it is stored: never called unsent (it may be there for everyone else). */
 export const UNSURE_TEXT = "还不确定有没有发出";
-export const UNSURE_NOTE = "恢复连接后会自动确认";
+export const UNSURE_NOTE = "会自动确认，稍等就好";
 /** Why 编辑 on a failed album waits: what it gives back goes into an empty composer only. */
 export const REVISE_WAITS_TEXT = "输入框清空后才能编辑";
 /**

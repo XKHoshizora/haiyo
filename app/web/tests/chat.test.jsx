@@ -684,12 +684,32 @@ describe("composer", () => {
     await flush();
     const item = () => screen.getByText("在吗", { selector: ".bubble" }).closest("li");
     expect(item().querySelector(".msg-foot").textContent).toContain("还不确定有没有发出");
-    expect(item().querySelector(".msg-foot").textContent).toContain("恢复连接后会自动确认");
+    expect(item().querySelector(".msg-foot").textContent).toContain("会自动确认，稍等就好");
     expect(item().textContent).not.toContain("未发布");
     api.sendMessage.mockResolvedValueOnce({ message: wire(D1, 4, ME_ID, "在吗"), duplicate: true });
     fireEvent.click(within(item()).getByRole("button", { name: /重试/ }));
     await flush();
     expect(item().querySelector(".receipt").textContent.trim()).toBe("已发送");
+  });
+
+  it("a line of mine that grows when it fails keeps a list at its newest message there; scrolled up, nothing moves", async () => {
+    const answer = deferred();
+    await openApp({ api: { sendMessage: vi.fn(() => answer.promise) } });
+    await openChat("小安");
+    type("在吗");
+    press("Enter");
+    await flush();
+    const list = tallList(2400);
+    list.scrollTop = 0; // (where it would stay if nothing followed the line's new height; no scroll of the reader's own)
+    answer.reject(apiError(0, "network_error"));
+    await flush();
+    expect(screen.getByText(/发送失败，未发布/)).toBeTruthy();
+    expect(list.scrollTop).toBe(3000);
+    list.scrollTop = 100;
+    fireEvent.scroll(list);
+    fireEvent.click(screen.getByRole("button", { name: /重试/ }));
+    await flush();
+    expect(list.scrollTop).toBe(100);
   });
 
   it.each([

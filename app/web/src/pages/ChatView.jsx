@@ -434,10 +434,12 @@ export function ChatView({ conv, covered = false }) {
   });
   const hasAgents = runsHeld && (isSocialConv(conv) || conv.members.some((id) => isAgent(state, id)));
   const live = state.connection === "live";
+  /** What stands under each message of mine that is not sent (it grows when one fails: why, and its buttons). */
+  const unsent = messages.filter((m) => m.seq === null).map((m) => `${m.id}:${m.status}:${m.unsure ?? false}:${m.reviseReady ?? true}`).join(",");
   /** What changes at the end of the list besides messages: the bubble growing, the status lines coming or going. */
   const tail = `${replying ? `${run.id}:${conv.stream?.text.length ?? 0}:${conv.stream?.reasoning.length ?? 0}:${run.activity ?? ""}` : ""}|${finishing ? `finishing:${finishing.runId}` : ""}|${failedRun?.id ?? ""}|${groupRows
     .map((r) => `${r.agentId}:${r.kind}:${r.run?.id ?? ""}:${r.activity ?? ""}${r.line ? `:${r.line}` : ""}`)
-    .join(",")}|${whispers.map((w) => `${w.id}:${w.status}`).join(",")}${externalLine ? `|${externalLine}` : ""}`;
+    .join(",")}|${whispers.map((w) => `${w.id}:${w.status}`).join(",")}${externalLine ? `|${externalLine}` : ""}|${unsent}`;
   // On reconnect this also covers an open chat too old for the batch.
   useEffect(() => {
     if ((agentChat || hasAgents) && live) actions.loadChatRuns(conv.id);
