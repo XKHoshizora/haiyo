@@ -48,7 +48,7 @@ type Step =
   | { kind: "tools"; calls: Array<{ name: string; input: unknown; id?: string; text?: string }>; options: CallToolsOptions }
   | { kind: "fail"; code: ModelErrorCode; afterText: string; afterReasoning: string; status?: number; usage?: ModelUsage; begun?: ModelUsage }
   | { kind: "cut"; text: string; reasoning: string }
-  | { kind: "hang"; before: string; thought: string; begun?: ModelUsage; gate: Promise<Answer>; reached: (call: ModelCall) => void };
+  | { kind: "hang"; before: string; thought: string; begun?: ModelUsage; writing?: string; gate: Promise<Answer>; reached: (call: ModelCall) => void };
 
 export interface ScriptedGateway extends ModelGateway {
   /**
@@ -89,6 +89,8 @@ export interface ScriptedGateway extends ModelGateway {
    * streams `rest` and finishes. `begun`: as for `fail`.
    */
   hangAfter(text: string, reasoning?: string, begun?: ModelUsage): Hold;
+  /** The next call starts writing a call of `tool`, then hangs as `hang` does. */
+  hangWriting(tool: string, begun?: ModelUsage): Hold;
   /** The next call finishes at once with no text and no usage. */
   empty(): ScriptedGateway;
   /** Steps queued and not yet taken by a call. */
@@ -244,6 +246,7 @@ export function scriptedGateway(): ScriptedGateway {
     if (scripted.kind === "hang") {
       yield* emit("reasoning", scripted.thought);
       yield* emit("text", scripted.before);
+      if (scripted.writing !== undefined) yield { type: "tool_input", name: scripted.writing, input: "" };
       scripted.reached(call);
       step = await abortable(scripted.gate, signal);
     } else {
@@ -295,6 +298,20 @@ export function scriptedGateway(): ScriptedGateway {
     yield step.toolsRefused && offered.size > 0 ? { ...finish, toolsRefused: true } : finish;
   }
 
+  function hanging(step: Pick<Extract<Step, { kind: "hang" }>, "before" | "thought" | "begun" | "writing">): Hold {
+    let open!: (answer: Answer) => void;
+    let reached!: (call: ModelCall) => void;
+    const gate = new Promise<Answer>((resolve) => (open = resolve));
+    const reachedPromise = new Promise<ModelCall>((resolve) => (reached = resolve));
+    queue.push({ kind: "hang", ...step, gate, reached });
+    return {
+      reached: reachedPromise,
+      release(text, options = {}) {
+        open(text === undefined ? { kind: "empty" } : { kind: "reply", text, options });
+      },
+    };
+  }
+
   const gateway: ScriptedGateway = {
     calls,
     models: [],
@@ -331,17 +348,10 @@ export function scriptedGateway(): ScriptedGateway {
       return gateway.hangAfter("", "", begun);
     },
     hangAfter(before, thought = "", begun) {
-      let open!: (answer: Answer) => void;
-      let reached!: (call: ModelCall) => void;
-      const gate = new Promise<Answer>((resolve) => (open = resolve));
-      const reachedPromise = new Promise<ModelCall>((resolve) => (reached = resolve));
-      queue.push({ kind: "hang", before, thought, ...(begun ? { begun } : {}), gate, reached });
-      return {
-        reached: reachedPromise,
-        release(text, options = {}) {
-          open(text === undefined ? { kind: "empty" } : { kind: "reply", text, options });
-        },
-      };
+      return hanging({ before, thought, begun });
+    },
+    hangWriting(tool, begun) {
+      return hanging({ before: "", thought: "", begun, writing: tool });
     },
     empty() {
       queue.push({ kind: "empty" });

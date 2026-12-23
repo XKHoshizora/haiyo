@@ -475,14 +475,8 @@ export const settlementMethods = {
       // On its owner's own key, what its calls carried of a clip somebody else sent and has not been counted yet (`countClips`).
       const runFlags = this.flags.get(run.id);
       if (!external) await countClips(t, run.id, runFlags);
-      // A reply that was writing a file for its owner and ended — stopped, out of time, its last round lost — with nothing of it reaching
-      // them (no message, nothing streamed to them live: `streamed`, not `progressed`, which a tool round sets too): charges nothing. What it
-      // wrote went into a file nobody got. (Anything streamed was seen live, and is settled as any reply: S2.)
-      const fileUndelivered = runFlags?.sendingFile === true && runFlags.streamed !== true && reply === undefined && (final.status === "failed" || final.status === "cancelled" || final.status === "stopped");
-      // A stop that cut a drawing off, before any words, picture or file of the reply reached the owner, also forgives the model round
-      // that asked for the picture (the picture itself is released above). The other rounds and the searches that answered are charged.
-      const stoppedDrawing = final.status === "stopped" && runFlags?.streamed !== true && reply === undefined ? runFlags?.stoppedDrawing : undefined;
-      const settled = await settle(t, config, run.id, usage, fallback, final.status, now, { forgiveAll: ours || undelivered || fileUndelivered, ...(stoppedDrawing ? { forgive: stoppedDrawing } : {}), log: this.deps.log });
+      // (Which of its rounds nobody is charged for was decided as each ended, and is in `usage` and `fallback`: `forgiven`.)
+      const settled = await settle(t, config, run.id, usage, fallback, final.status, now, { forgiveAll: ours || undelivered, log: this.deps.log });
       // In the same transaction, under the account lock settlement took: the reminder about money it calls for, if any,
       // recorded (its whisper is made after commit, `finish`) — for the Agent's own conversation, or, its Agent deleted,
       // the conversation of the Agent its owner used last.

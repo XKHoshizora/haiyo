@@ -190,7 +190,8 @@ export interface FileCredit {
  * model's learned ratio; metering/tokens.ts), whole numbers of 0 or more — what settlement falls back on (settle.ts
  * `fallback`); for a reply of several rounds, each round that reported its usage counts that instead (`finish`), and one
  * cut off after its vendor began, the input the vendor said then. The field names are settlement's own. The two cache
- * counts are parts of `inputChars`, as those rounds reported them: never estimated.
+ * counts are parts of `inputChars`, as those rounds reported them; of a round cut off with nothing reported, at least what the round
+ * before it had left in the cache (runtime/worker.ts `Meter`).
  */
 export interface Estimated {
   inputChars: number;
@@ -212,8 +213,8 @@ export interface Estimated {
  * retry the reply as usual; the calls did finish and are charged as usual.
  * `thinking_exhausted`: the model stopped at its output limit having only thought, no answer (charged what the
  * upstream reported). `took_too_long`: the reply's own time ran out (`AGENT_RUN_TIMEOUT_MS`, `TOOLS.runTimeoutMs`) before
- * it had anything to post — the model was reached and was still working (thinking, most often); charged only what an
- * upstream reported. `model_gone`: the Agent's model is not there to call any more — its provider model off the
+ * it had anything to post — the model was reached and was still working (thinking, most often); a round it cut before any text or
+ * thinking had come is not charged. `model_gone`: the Agent's model is not there to call any more — its provider model off the
  * provider's list or called through none of its provider's interfaces (unavailable), its provider gone, a site model no
  * longer configured (models/resolve.ts `resolveModel` null); no
  * call is made, and only choosing another model helps. `model_refused`: the provider does not serve the model on the
@@ -413,8 +414,8 @@ export interface Usage {
   cachedInputTokens?: number;
   cacheWriteTokens?: number;
   /**
-   * What of these counts the calls that broke before they wrote anything used: the vendor bills the site for them, so they are in the
-   * true cost, and the reply's payer is never charged them (metering/settle.ts). Absent: there was none.
+   * What of these counts the rounds nobody is charged for used (runtime/worker.ts `Round.free`; README "Forgiveness"): the vendor bills
+   * the site for them, so they are in the true cost, and settlement takes them out of the charge. Absent: there was none.
    */
   forgiven?: Counts;
 }
@@ -423,8 +424,6 @@ export interface Usage {
 export interface SpentSoFar {
   usage: Usage | null;
   estimated: Estimated;
-  /** What the round that makes this tool call used, of the above: a stop that cuts its drawing off forgives it. */
-  round?: Counts;
 }
 
 export interface AgentPort {

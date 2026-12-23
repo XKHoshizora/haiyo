@@ -63,15 +63,16 @@ const lookUp = () =>
 const BEGUN = { inputTokens: 2000, outputTokens: 1, cachedInputTokens: 1500, cacheWriteTokens: 400 };
 
 describe("a reply its owner stops", () => {
-  it("keeps the cache's price of the rounds it finished, though the round cut off reported nothing", async () => {
+  it("whose vendor reports only at the end: keeps the cache's price of the rounds it finished, and takes the round cut off to have read what the round before it had left there", async () => {
     const { owner, conv } = await asked();
     lookUp();
     const run = await stoppedAt(gateway.hang(), owner, conv);
     const r = await record(run);
-    expect(r).toMatchObject({ outcome: "stopped", estimated: true, output: 10, read: 800, written: 150, forgiven: 0 });
-    // The first round's 38 000. Beside it, only the estimate of the second round's input, all of it at 100: nobody said what of it was read.
-    expect(r.input).toBeGreaterThan(1000);
-    expect(r.cost - (r.input - 1000) * 100).toBe(38_000);
+    // The first round read 800 and wrote 150: the second is taken to have read those 950, as its vendor would have said at its end.
+    expect(r).toMatchObject({ outcome: "stopped", estimated: true, output: 10, read: 1750, written: 150, forgiven: 0 });
+    // The first round's 38 000 and 950 × 10 = 9 500; the rest of the second round's estimated input at 100.
+    expect(r.input).toBeGreaterThan(1950);
+    expect(r.cost - (r.input - 1950) * 100).toBe(47_500);
     expect(r.charged).toBe(r.cost);
   });
 
