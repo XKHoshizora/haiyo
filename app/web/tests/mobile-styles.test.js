@@ -3,9 +3,11 @@
 import { readdirSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { effective, px, read, rulesFor, specificity, stylesheet } from "./css-rules.js";
+import { effective, parseCss, px, read, rulesFor, specificity, stylesheet } from "./css-rules.js";
 
 const rules = stylesheet();
+/** With the social pages' own sheet, which the app loads beside it. */
+const withSocial = [...rules, ...parseCss(read("src/styles/social.css"))];
 const COARSE = "(pointer: coarse)";
 const PHONE = "(max-width: 640px)";
 
@@ -183,12 +185,13 @@ describe("the chat header on a phone is one row", () => {
   });
 });
 
-describe("the two widths are one number each", () => {
+describe("the widths are one number each", () => {
   it("the stylesheet's media queries use the constants of ui/breakpoints.js", async () => {
-    const { ONE_COLUMN_MAX, PHONE_MAX } = await import("../src/ui/breakpoints.js");
+    const { ONE_COLUMN_MAX, PHONE_MAX, SIDE_OVER_MAX } = await import("../src/ui/breakpoints.js");
     const conditions = new Set(rules.flatMap((r) => r.conditions));
     expect(conditions.has(`(max-width: ${ONE_COLUMN_MAX}px)`)).toBe(true);
     expect(conditions.has(`(max-width: ${PHONE_MAX}px)`)).toBe(true);
+    expect(conditions.has(`(max-width: ${SIDE_OVER_MAX}px)`)).toBe(true);
     const { PHONE_QUERY } = await import("../src/ui/pointer.js");
     expect(PHONE_QUERY).toBe(`(max-width: ${PHONE_MAX}px)`);
   });
@@ -247,7 +250,7 @@ describe("the pages on a phone (the owner's TestFlight screenshots, A to C)", ()
     // Once: with the tab bar below the list, the bar has the room (the list does not add it again).
     expect(rulesFor(rules, ".rows", null).every((r) => !String(r.decl["padding-bottom"] ?? "").includes("env("))).toBe(true);
     // And the overlay panel sits on the screen's bottom edge: its own body carries the room.
-    expect(plainDecl(".side-col")["bottom"] ?? merged(rulesFor(rules, ".side-col", "(max-width: 1280px)")).bottom).toBe("0");
+    expect(plainDecl(".side-col")["bottom"] ?? merged(rulesFor(rules, ".side-col", "(max-width: 1099px)")).bottom).toBe("0");
   });
 
   it("A: the sign-in page is a scrolling layer over the visible part, its card centred by auto margins (a tall card starts at the top, never centred out of reach)", () => {
@@ -379,6 +382,47 @@ describe("N: the chat header gives the title the room (the three controls stay 4
     expect(bare["box-shadow"]).toBe("none");
     expect(bare["border-color"]).toBe("transparent");
     expect(px(narrow(".chat-head .icon-btn").width)).toBeGreaterThanOrEqual(44);
+  });
+
+  // (That what is drawn small takes a finger is measured on the page: e2e/touch-targets.spec.mjs.)
+  it("a button, a menu's line and a box with its words are high enough on a touch screen", () => {
+    const TOUCH = "(pointer: coarse), (max-width: 480px)";
+    const touch = (selector) => merged(rulesFor(rules, selector, TOUCH));
+    expect(px(touch(".check-field .check")["min-height"])).toBeGreaterThanOrEqual(40);
+    expect(px(touch(".btn:not(.btn-sm)")["min-height"])).toBeGreaterThanOrEqual(40);
+    expect(px(touch(".menu button")["min-height"])).toBeGreaterThanOrEqual(40);
+    expect(px(touch(".memory-actions .icon-btn")["min-height"])).toBeGreaterThanOrEqual(44);
+    expect(px(touch(".memory-add-vault")["min-height"])).toBeGreaterThanOrEqual(44);
+  });
+
+  it("通讯录: a note between the rows begins where they do; 添加成员 does not touch the member above it", () => {
+    for (const cond of [undefined, "(pointer: coarse), (max-width: 480px)"]) {
+      for (const rule of rulesFor(withSocial, ".rows-note", cond)) if (rule.padding) expect(rule.padding).toMatch(/^\d+px 20px/);
+    }
+    expect(px(merged(rulesFor(rules, ".member-rows + .stack-actions"))["margin-top"])).toBeGreaterThanOrEqual(12);
+  });
+
+  it("最近学到的: the note under the cards keeps off the last one (stronger than the room's own `> p`, which has no room above)", () => {
+    expect(px(merged(rulesFor(withSocial, ".memory-room > .learned-scope"))["margin-top"])).toBeGreaterThanOrEqual(8);
+  });
+
+  it("the Agent form's bar hides the fields it stands over: their words do not show through between its own", () => {
+    expect(merged(rulesFor(rules, ".form-bar")).background).toBe("var(--surface-solid)");
+  });
+
+  it("who asks for my Agent and until when is read whole in the contacts, on a second line when the buttons leave no room", () => {
+    expect(merged(rulesFor(withSocial, ".social-row .row-preview"))).toMatchObject({ "white-space": "normal", "overflow-wrap": "anywhere" });
+  });
+
+  it("the × of what I am replying to takes a finger, an errand's chip and a quote's alike", () => {
+    expect(merged(rulesFor(withSocial, ".reply-chip .icon-btn", null)).position).toBe("relative");
+    expect(merged(rulesFor(withSocial, ".reply-chip .icon-btn::after", "(pointer: coarse), (max-width: 480px)")).inset).toBe("-9px");
+  });
+
+  it("会话资料 laid over a chat hides it: nothing of the messages shows through", () => {
+    const over = merged(rulesFor(rules, ".side-col", "(max-width: 1099px)"));
+    expect(over.position).toBe("absolute");
+    expect(over.background).toBe("var(--surface-solid)");
   });
 
   it("the title wraps to two lines before it is cut with an ellipsis", () => {

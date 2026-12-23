@@ -1,4 +1,5 @@
 import { isRecord } from "../../record.ts";
+import type { Chart, ChartSaid } from "./chart.ts";
 import { add, decimalText, DIGITS_MAX, div, exactScale, excelDigits, fixed, HUNDRED, mul, neg, parseDecimal, rat, roundHalfAway, roundHalfEven, shortestDecimal, significantDigits, sub, toNumber, ZERO, type Rat } from "./decimal.ts";
 
 /**
@@ -26,7 +27,7 @@ export const COLUMN_TYPES = ["text", "number", "money", "percent", "date", "link
 export type ColumnType = (typeof COLUMN_TYPES)[number];
 export const TOTAL_KINDS = ["sum", "avg"] as const;
 export type TotalKind = (typeof TOTAL_KINDS)[number];
-/** The most decimals a column may state. */
+/** The most decimals the model may state for a column. */
 export const DECIMALS_MAX = 6;
 /** The decimals a division is rounded to when its column states none. */
 export const DECIMALS_DEFAULT = 2;
@@ -60,6 +61,8 @@ export interface Sheet {
 export interface Table {
   kind: "xlsx";
   sheets: Sheet[];
+  /** What the model was told of the chart drawn of it (chart.ts): a later reply reads the same. */
+  chart?: ChartSaid;
 }
 
 /** The most problems one answer lists; the rest are counted (「还有 N 处」). */
@@ -432,9 +435,10 @@ const UNIT = /^[^\d"'\\[\]()（）\n\t]{1,8}$/u;
 
 /**
  * Checks what the model wrote as `sheets` and calculates it, exactly. Every problem is one plain fact, in the order met; nothing is
- * made when there is one.
+ * made when there is one. `stored`: a table made here, read back to be written again. Its decimals may be ours (`calculate` gives a
+ * division as many as it needs), so the bound set for what a model writes is not asked of them.
  */
-export function checkTable(input: unknown, clean: (text: string) => string = (text) => text): CheckOutcome {
+export function checkTable(input: unknown, clean: (text: string) => string = (text) => text, stored = false): CheckOutcome {
   const problems: Problem[] = [];
   const problem = (check: Check, text: string) => void problems.push({ check, text });
   if (!Array.isArray(input) || input.length === 0) return { ok: false, problems: [{ check: "empty", text: "sheets 是空的：至少要有一张表，每张表写 columns 和 rows。" }] };
@@ -476,7 +480,7 @@ export function checkTable(input: unknown, clean: (text: string) => string = (te
       if (col.decimals !== undefined && col.decimals !== null) {
         const decimals = wholeOf(col.decimals);
         if (!numeric) problem("shape", `${sheetLabel}「${title}」不是数字列，不写 decimals。`);
-        else if (!Number.isSafeInteger(decimals) || decimals < 0 || decimals > DECIMALS_MAX) problem("shape", `${sheetLabel}「${title}」的 decimals 是 0 到 ${DECIMALS_MAX} 的整数。`);
+        else if (!Number.isSafeInteger(decimals) || decimals < 0 || decimals > (stored ? DIGITS_MAX : DECIMALS_MAX)) problem("shape", `${sheetLabel}「${title}」的 decimals 是 0 到 ${DECIMALS_MAX} 的整数。`);
         else column.decimals = decimals;
       }
       if (col.calc !== undefined && col.calc !== null && col.calc !== "") {
@@ -929,6 +933,8 @@ export interface Preview {
   rows: string[][];
   rowCount?: number;
   columnCount?: number;
+  /** The chart asked for with the table (chart.ts): shown where the first rows stand. */
+  chart?: Chart;
 }
 
 export const shortenCell = (s: string, max: number): string => {
@@ -955,8 +961,8 @@ export function previewOf(table: Table): Preview {
   };
 }
 
-/** The table as the model reads it later (`read_file`, a later reply's record): the stored structure, as it is. */
-export const modelView = (table: Table): { sheets: Sheet[] } => ({ sheets: table.sheets });
+/** The table as the model reads it later (`read_file`, a later reply's record): the stored structure, as it is, and what was drawn of it. */
+export const modelView = (table: Table): { sheets: Sheet[]; chart?: ChartSaid } => ({ sheets: table.sheets, ...(table.chart === undefined ? {} : { chart: table.chart }) });
 
 /** What the model is told of the totals it declared, by sheet and column: the numbers we calculated, so it never calculates them. */
 export function totalsSaid(table: Table): Array<{ sheet?: string; column: string; total: TotalKind; value: number }> {

@@ -52,7 +52,10 @@ it("a tap draws under the ordinary limit for M, with no extra judgement or owner
   expect(judge.calls.some(c => c.questions.some(q => q.key === "continues"))).toBe(false);
   expect(draws).toBe(1);
   expect((await db.query("select trigger_seq::int as seq from image_generations")).rows).toEqual([{ seq: first.json.message.seq }]);
-  expect(gateway.calls.at(-2)?.tools?.some(t => ["timer", "ask_agent", "my_activity"].includes(t.name))).toBe(false);
+  expect(gateway.calls.at(-2)?.tools?.some(t => ["ask_agent", "my_activity"].includes(t.name))).toBe(false);
+  // (The tap answers the Agent's question about words its owner typed: a timer they ask for may be completed by it. Whether they do is for
+  // the timer's own reader to say, agents/exchange.ts.)
+  expect(gateway.calls.at(-2)?.tools?.some(t => t.name === "timer")).toBe(true);
   expect(gateway.calls.at(-4)?.tools?.some(t => t.name === "timer")).toBe(true);
 });
 
@@ -85,7 +88,7 @@ it("a later line after planning takes drawing away at admission and leaves the t
   }
   expect(wrote).toBe(true);
   expect(gateway.calls.length).toBe(before + 1);
-  expect(gateway.calls.at(-1)?.tools?.some(t => ["timer", "ask_agent", "my_activity", "generate_image", "offer_choices"].includes(t.name))).toBe(false);
+  expect(gateway.calls.at(-1)?.tools?.some(t => ["ask_agent", "my_activity", "generate_image", "offer_choices"].includes(t.name))).toBe(false);
 });
 
 it.each([true, false])("web search uses only M when it is current at admission (%s)", async current => {
@@ -139,5 +142,5 @@ it("a relay folded after a tap cannot use M to draw", async () => {
   expect(queued.rows).toEqual([{ calls: 2 }]);
   gateway.reply("好");
   expect(await app.agentWorker.runOnce()).toBe(true);
-  expect(gateway.calls.at(-1)?.tools?.some(t => ["generate_image", "timer", "my_activity", "ask_agent"].includes(t.name))).toBe(false);
+  expect(gateway.calls.at(-1)?.tools?.some(t => ["generate_image", "my_activity", "ask_agent"].includes(t.name))).toBe(false);
 });

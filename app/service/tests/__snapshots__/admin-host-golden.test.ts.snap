@@ -63,10 +63,10 @@ exports[`ADMIN_ORIGIN unset: the people's site answers exactly as before the bac
     "status": 404,
   },
   {
-    "body": "{"mailDelivered":false,"termsRequired":true,"attachmentsPerMessage":1,"attachmentMaxBytes":104857600}",
+    "body": "{"mailDelivered":false,"termsRequired":true,"attachmentsPerMessage":10,"attachmentMaxBytes":104857600}",
     "headers": {
       "cache-control": "no-store",
-      "content-length": "101",
+      "content-length": "102",
       "content-type": "application/json; charset=utf-8",
       "x-content-type-options": "nosniff",
     },

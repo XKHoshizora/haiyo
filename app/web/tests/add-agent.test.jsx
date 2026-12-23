@@ -131,7 +131,7 @@ describe("the add dialog", () => {
     await click(button("添加小帮手"));
     expect(toastText()).toBe("申请已发送");
     expect(inDialog().getAllByText("已发给阿波，等对方同意。7 天没有回应会自动取消。")).toHaveLength(1);
-    expect(inDialog().queryByText("已经申请过了，在等阿波同意。")).toBeNull();
+    expect(inDialog().queryByText("申请已发送，在等阿波同意。")).toBeNull();
     expect(dialog().textContent).not.toContain("天内有效");
     expect(button("添加小帮手").disabled).toBe(true);
   });
@@ -229,6 +229,51 @@ describe("the contacts page", () => {
     await click(within(dialog()).getByRole("button", { name: "确认移除" }));
     expect(api.removeAgentContact).toHaveBeenCalledWith(AGB, ME_ID);
     expect(document.body.textContent).not.toContain("b8");
+  });
+
+  const STRANGER = "00000000-0000-4000-8000-0000000000c7";
+  const helper = { handle: "bobby.helper", displayName: "旅伴", ownerName: "阿波" };
+  const askedFor = (agent) => ({ mine: [{ agentId: STRANGER, state: "requested", conversationId: null, since: new Date(NOW).toISOString(), until: new Date(NOW + 86_400_000).toISOString(), ended: null, ...(agent ? { agent } : {}) }], waiting: [] });
+  const added = () => screen.getByText("我添加的 Agent", { selector: ".rows-label" }).nextElementSibling.querySelector(".row-name").textContent;
+  const find = async (text) => {
+    fireEvent.change(screen.getByLabelText("搜索联系人的名字或账号"), { target: { value: text } });
+    await flush();
+  };
+
+  it("an Agent I asked for, whose owner has not answered, is called by its name — by mine for it when I gave one —, as the list says it: no card is read", async () => {
+    const api = routes({ agentCard: vi.fn() });
+    await open({ contacts: askedFor(helper), api });
+    await goContacts();
+    expect(added()).toBe("旅伴");
+    expect(rowOf("旅伴").textContent).toContain("等主人同意");
+    cleanup();
+    await open({ contacts: askedFor({ ...helper, remark: "小旅" }), api });
+    await goContacts();
+    expect(added()).toBe("小旅");
+    expect(api.agentCard).not.toHaveBeenCalled();
+  });
+
+  it("the search finds an Agent I asked for by the name shown, by its own name and by its account name", async () => {
+    await open({ contacts: askedFor({ ...helper, remark: "小旅" }) });
+    await goContacts();
+    for (const text of ["小旅", "旅伴", "@bobby.helper"]) {
+      await find(text);
+      expect(added(), text).toBe("小旅");
+    }
+    await find("没有这个");
+    expect(screen.queryByText("小旅")).toBeNull();
+    expect(screen.getByText("没有找到匹配的联系人")).toBeTruthy();
+  });
+
+  it("an Agent just added has its name before its conversation came; one hidden from me since is 「Agent」", async () => {
+    const live = (agent) => ({ mine: [{ agentId: STRANGER, state: "live", conversationId: "00000000-0000-4000-8000-0000000000c9", since: new Date(NOW).toISOString(), until: null, ended: null, agent }], waiting: [] });
+    await open({ contacts: live(helper) });
+    await goContacts();
+    expect(added()).toBe("旅伴");
+    cleanup();
+    await open({ contacts: askedFor(null) });
+    await goContacts();
+    expect(added()).toBe("Agent");
   });
 
   it("a request on my Agent that runs out while shown stops offering 同意 and 拒绝 at that minute and reads 已过期 (held until the next fetch)", async () => {

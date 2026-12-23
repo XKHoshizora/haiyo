@@ -8,6 +8,7 @@ import {
   agentCardColumnsFor,
   AGENT_HANDLE_PATTERN,
   agentCardOf,
+  agentSeenSql,
   findAgentByHandle,
   findByHandle,
   handleOf,
@@ -54,6 +55,25 @@ export async function findAgentCard(q: Queryable, agentId: string | null, viewer
     [agentId, viewerId],
   );
   return rows[0] ? agentCardOf(rows[0]) : null;
+}
+
+/** Who an Agent is, in a list that names it beside something else (`GET /api/agent-contacts`): what its card says of the same. */
+export type AgentName = Pick<AgentCard, "handle" | "displayName" | "ownerName" | "remark">;
+
+/**
+ * Who the Agents `ids` are to `viewerId`, by id, in one statement. Only those the viewer may see (`agentSeenSql`, as whose picture they
+ * may load): discoverable to them, or in a conversation with them. One hidden from them since is left out, as its card is a 404.
+ */
+export async function agentNamesOf(q: Queryable, ids: readonly string[], viewerId: string, config: Pick<Config, "social">): Promise<Map<string, AgentName>> {
+  if (ids.length === 0) return new Map();
+  const remark = remarkColumn(await remarksThere(q), "ag", "$2::uuid");
+  const { rows } = await q.query<{ id: string; handle: string; display_name: string; owner_name: string; remark?: string | null }>(
+    `select ag.id, ${handleOf("ag")} as handle, ag.display_name, o.display_name as owner_name${remark}
+       from principals ag join principals o on o.id = ag.owner_id
+      where ag.id = any($1::uuid[]) and ag.kind = 'agent' and ${agentSeenSql("ag", "$2::uuid", config)}`,
+    [[...new Set(ids)], viewerId],
+  );
+  return new Map(rows.map((r) => [r.id, { handle: r.handle, displayName: r.display_name, ownerName: r.owner_name, ...remarkOf(r) }]));
 }
 
 /**

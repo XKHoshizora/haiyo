@@ -1,8 +1,11 @@
 // Where the focus may go, and the one fallback chain used whenever what had it went away (a dialog that closed, a row that was
 // removed, a page that changed): ui/layers.js, ui/routeFocus.js. The focus is never left on <body>.
 
-/** On screen and reachable: connected, drawn (not under `display: none`), not inside an inert part of the page. */
-export const shown = (el) => el instanceof HTMLElement && el.isConnected && el.getClientRects().length > 0 && !el.closest("[inert]");
+/**
+ * On screen and reachable: connected, drawn (not under `display: none`), not inside an inert part of the page, nor inside one kept from
+ * screen readers (the empty line at a chat's foot took the focus, and its outline, when a field above it went away).
+ */
+export const shown = (el) => el instanceof HTMLElement && el.isConnected && el.getClientRects().length > 0 && !el.closest('[inert], [aria-hidden="true"]');
 /** The focus is nowhere a person can see: on <body>, or on something hidden, removed or made inert. */
 export const lost = () => document.activeElement === document.body || !shown(document.activeElement);
 

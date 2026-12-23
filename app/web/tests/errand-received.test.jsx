@@ -5,7 +5,7 @@
 // else's Agent (the one trace of an unsent errand, made under 需要我同意), each with 撤回申请; one that ran out is handled as my own asks are.
 import "./markdown-ready.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { A1, AG1, AG2, BO, MODELS, ME_ID, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, emptySocial, notice, syncOf, wire } from "./fixtures.js";
 import { NOW, click, flush, goContacts, installBrowser, openApp, push } from "./harness.jsx";
 import { lapsedRequests } from "../src/state/social.js";
@@ -271,6 +271,14 @@ describe("我的 Agent 发出的申请", () => {
   it("an Agent asked whom this page does not hold is named with no guess: 「Agent」, its owner 「某人」", async () => {
     await openContacts({ mine: [myAsk({ agentId: "00000000-0000-4000-8000-0000000000bf" })], waiting: [] });
     expect(askRows()[0].querySelector(".row-name").textContent).toBe("小助手 想和 某人 的 Agent 对话 · 等待同意");
+  });
+
+  it("an Agent asked whom only the list names is called as it says, its owner too, and the search finds the row by either", async () => {
+    await openContacts({ mine: [myAsk({ agentId: "00000000-0000-4000-8000-0000000000bf", agent: { handle: "zhou.mi", displayName: "小米", ownerName: "老周" } })], waiting: [] });
+    expect(askRows()[0].querySelector(".row-name").textContent).toBe("小助手 想和 老周 的 小米 对话 · 等待同意");
+    fireEvent.change(screen.getByLabelText("搜索联系人的名字或账号"), { target: { value: "老周" } });
+    await flush();
+    expect(askRows()).toHaveLength(1);
   });
 
   it("is not listed among the Agents I added, and my own asks read exactly as before", async () => {

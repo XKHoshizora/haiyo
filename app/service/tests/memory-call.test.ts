@@ -119,7 +119,7 @@ describe("memoryCall", () => {
     expect(await runs(owner.id)).toEqual([]);
   });
 
-  it("a model that fails: null, charged only what the upstream reported, the hold released", async () => {
+  it("a model that fails: null, charged what it used when it had finished, nothing when it broke off with nothing said, the hold released", async () => {
     const owner = await signUp(app, "memfail");
     gateway.fail("thinking_exhausted", { usage: USAGE });
     expect(await memoryCall(deps(), owner.id, INPUT, never)).toBeNull();
@@ -130,7 +130,15 @@ describe("memoryCall", () => {
     gateway.fail("provider_unavailable");
     expect(await memoryCall(deps(), other.id, INPUT, never)).toBeNull();
     expect(await runs(other.id)).toMatchObject([{ status: "failed", error: "provider_unavailable", hold: "0" }]);
-    expect(await records(other.id)).toMatchObject([{ outcome: "failed", cost_micro: "0" }]);
+    const [broke] = await records(other.id);
+    expect(broke).toMatchObject({ outcome: "failed", output_tokens: "0", memory_micro: "0", forgiven_micro: broke.cost_micro });
+    expect(await memoryUsed(other.id)).toEqual([]);
+
+    // What its vendor counted as it broke off, no text or thinking having come, is the site's cost.
+    const third = await signUp(app, "memfail3");
+    gateway.fail("provider_unavailable", { usage: USAGE });
+    expect(await memoryCall(deps(), third.id, INPUT, never)).toBeNull();
+    expect(await records(third.id)).toMatchObject([{ outcome: "failed", cost_micro: costOf(USAGE).toString(), memory_micro: "0", forgiven_micro: costOf(USAGE).toString() }]);
   });
 
   it("a model that hangs is cut at the run time limit: null, no run left running, the hold released", async () => {

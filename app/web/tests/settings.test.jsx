@@ -54,6 +54,31 @@ describe("settings list", () => {
   });
 });
 
+describe("settings list: which page is open", () => {
+  const marked = () => [...document.querySelectorAll(".list-col .row.active")].map((row) => [row.querySelector(".row-name").textContent, row.getAttribute("aria-current")]);
+
+  it("marks the page open beside the list, for the eye and for a screen reader, and moves the mark with it", async () => {
+    await openApp({ sync: baseSync });
+    await goSettings();
+    expect(marked()).toEqual([["我的资料", "page"]]);
+    fireEvent.click(settingsRow("拉黑"));
+    await flush();
+    expect(marked()).toEqual([["拉黑", "page"]]);
+  });
+
+  it.each([390, 641, 860])("marks nothing in one column (%i px), where the list stands alone", async (width) => {
+    vi.stubGlobal("matchMedia", (query) => ({ matches: width <= Number(/^\(max-width: (\d+)px\)$/.exec(query)?.[1] ?? 0), media: query, addEventListener() {}, removeEventListener() {} }));
+    try {
+      await openApp({ sync: baseSync });
+      await goSettings();
+      expect(settingsRow("我的资料")).toBeTruthy();
+      expect(marked()).toEqual([]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
 describe("settings list: the terms, the privacy policy and the contact page", () => {
   it("are rows of the list under 关于, each opening its public page in a new tab", async () => {
     await openApp({ sync: baseSync });
@@ -78,6 +103,13 @@ describe("profile page", () => {
     expect(inMain().queryByDisplayValue("me@example.test")).toBeNull();
     expect(inMain().queryByDisplayValue("@me_one")).toBeNull();
     expect(nameBox().value).toBe("Mei");
+  });
+
+  it("修改密码 leads to the page that sends the link to set a new one", async () => {
+    await openApp({ sync: baseSync });
+    await goSettings();
+    fireEvent.click(inMain().getByRole("button", { name: "修改密码" }));
+    expect(window.location.pathname).toBe("/forgot");
   });
 
   it("keeps the sign-out button, in an action row spaced like the avatar's (not stuck to the hint above it)", async () => {
@@ -538,8 +570,8 @@ describe("the Agent entry", () => {
     fireEvent.click(rail(/^Agent/));
     await flush();
     expect(document.querySelector(".list-col h1").textContent).toBe("我的 Agent");
-    expect(document.querySelector(".list-col .rows-empty").textContent).toBe("还没有 Agent，点右上角的“+”创建一个");
-    expect(document.querySelector(".main-col .empty-main").textContent).toBe("选择一个 Agent");
+    expect(document.querySelector(".list-col .start-here .start-line").textContent).toBe("还没有 Agent");
+    expect(document.querySelector(".main-col .start-here .start-line").textContent).toBe("还没有 Agent");
     expect(document.querySelectorAll(".list-col .row")).toHaveLength(0);
   });
 });
