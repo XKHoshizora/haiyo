@@ -1,4 +1,5 @@
 import type { FastifyInstance } from "fastify";
+import pg from "pg";
 import { describe, expect, onTestFinished, test, vi } from "vitest";
 import { buildApp } from "../src/app.ts";
 import { onSessionEnded, runInTransaction, switchablePool } from "../src/auth/auth.ts";
@@ -681,6 +682,24 @@ describe("accounts", () => {
     }
     const ratio = Math.max(median(known), median(unknown)) / Math.min(median(known), median(unknown));
     expect(ratio).toBeLessThan(3);
+  });
+});
+
+describe("who is acting", () => {
+  const { app } = useApp();
+
+  test("a signed-in request reads its session and its login in one statement: every request of everybody asks this", async () => {
+    const ann = await signUp(app, "once_ann");
+    const spy = vi.spyOn(pg.Client.prototype, "query");
+    try {
+      const me = await api(app, ann, "GET", "/api/me");
+      expect(me.status).toBe(200);
+      expect(me.json).toMatchObject({ id: ann.id, handle: "once_ann", email: ann.email });
+      const asked = spy.mock.calls.map(([q]) => (typeof q === "string" ? q : ((q as { text?: string } | undefined)?.text ?? "")));
+      expect(asked.filter((text) => /"(session|user)"/.test(text))).toHaveLength(1);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
 
