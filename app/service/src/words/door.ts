@@ -45,6 +45,26 @@ function admitted(value: unknown): unknown {
   return admit(JSON.stringify(value));
 }
 
+const NOT_A_STATEMENT = "a statement goes to the database as its text and its values";
+
+/** The values of a statement: a list, or none. (Anything else would go past this look at them.) */
+function admittedValues(values: unknown): unknown {
+  if (values === undefined || values === null) return values;
+  if (!Array.isArray(values)) throw new Error(NOT_A_STATEMENT);
+  return values.map(admitted);
+}
+
+/** A statement as its text, or as a configuration with its text and perhaps its values. */
+function admittedStatement(statement: unknown): unknown {
+  const config = typeof statement === "string" ? null : ({ ...(statement as pg.QueryConfig) } satisfies Partial<pg.QueryConfig>);
+  const text = config ? config.text : (statement as string);
+  // A cursor, a copy, a query object: it would write its own parameters and read with its own parsers.
+  if (typeof text !== "string") throw new Error(NOT_A_STATEMENT);
+  if (text.includes(MARK)) throw new Error("words go to the database as a parameter, never in the statement");
+  if (!config) return statement;
+  return config.values === undefined ? config : { ...config, values: admittedValues(config.values) };
+}
+
 /** `config` with this door's parsers. (By its properties' descriptors: the pool hides the password from an ordinary copy.) */
 function throughTheDoor(config: string | pg.ClientConfig | undefined): pg.ClientConfig {
   const given = typeof config === "string" ? { connectionString: config } : (config ?? {});
@@ -59,25 +79,20 @@ export class WordsClient extends pg.Client {
   }
 
   // (The driver takes a text or a configuration, then values, then a callback, each of the last two optional: the shapes of
-  // `ClientBase.query`. A statement refused here fails as one the database refused does.)
+  // `ClientBase.query`. Each goes on in the place and the form it came in, only its values looked at: what looks on at the driver, as
+  // the tests that count statements do, sees what it saw before. A statement refused here fails as one the database refused does.)
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   override query(...args: any[]): any {
-    const [first, second, third] = args as [unknown, unknown, unknown];
-    const callback = [second, third].find((a) => typeof a === "function") as ((err: Error) => void) | undefined;
-    let config: pg.QueryConfig;
+    const callback = args.slice(1).find((a) => typeof a === "function") as ((err: Error) => void) | undefined;
+    let sent: unknown[];
     try {
-      const given = typeof first === "string" ? { text: first } : ({ ...(first as pg.QueryConfig) } satisfies Partial<pg.QueryConfig>);
-      // A cursor, a copy, a query object: it would write its own parameters and read with its own parsers.
-      if (typeof given.text !== "string") throw new Error("a statement goes to the database as its text and its values");
-      if (given.text.includes(MARK)) throw new Error("words go to the database as a parameter, never in the statement");
-      const values = Array.isArray(second) ? second : given.values;
-      config = { ...given, ...(values === undefined ? {} : { values: (values as unknown[]).map(admitted) }) };
+      sent = args.map((given: unknown, i) => (i === 0 ? admittedStatement(given) : typeof given === "function" ? given : admittedValues(given)));
     } catch (err) {
       if (!callback) return Promise.reject(err as Error);
       process.nextTick(callback, err);
       return undefined;
     }
-    return callback ? super.query(config, callback) : super.query(config);
+    return (super.query as (...a: unknown[]) => unknown)(...sent);
   }
 }
 

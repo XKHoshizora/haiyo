@@ -2,7 +2,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { AS_STORED, wordsPool } from "../src/words/door.ts";
 import { admit, MARK, seal, sealBody, sealPiece, UNOPENED } from "../src/words/lock.ts";
 import { api, group, signUp } from "./helpers/actors.ts";
@@ -116,6 +116,35 @@ it("a statement goes in as a text and its values: words in the statement itself,
   // Dates, buffers, numbers and null go in as they always did.
   const when = new Date("2026-12-23T00:00:00.000Z");
   expect((await c.query("select $1::timestamptz as a, $2::bytea as b, $3::int as c, $4::text as d", [when, Buffer.from("x"), 3, null])).rows[0]).toEqual({ a: when, b: Buffer.from("x"), c: 3, d: null });
+});
+
+it("a statement reaches the driver in the form it was given, once, so that what counts statements there counts these", async () => {
+  // (Many tests look on at `pg.Client.prototype.query` for how often a table is asked: a text must still be a text there.)
+  const own = wordsPool({ connectionString: testDatabaseUrl(), max: 1 });
+  const spy = vi.spyOn(pg.Client.prototype, "query") as unknown as { mock: { calls: unknown[][] }; mockRestore(): void };
+  try {
+    const token = stolen();
+    expect((await own.query("select $1::text as shape", [token])).rows).toEqual([{ shape: token.slice(1) }]);
+    await own.query("select 1 as shape");
+    await c.query("select 2 as shape");
+    await c.query({ text: "select $1::text as shape", rowMode: "array" }, [token]);
+    await c.query({ text: "select $1::text as shape", values: [token] });
+    const calls = spy.mock.calls.filter(([q]) => (typeof q === "string" ? q : (q as { text: string }).text).includes("as shape"));
+    expect(calls.map(([q, v]) => [q, Array.isArray(v) ? v : null])).toEqual([
+      ["select $1::text as shape", [token.slice(1)]],
+      ["select 1 as shape", null],
+      ["select 2 as shape", null],
+      [{ text: "select $1::text as shape", rowMode: "array" }, [token.slice(1)]],
+      [{ text: "select $1::text as shape", values: [token.slice(1)] }, null],
+    ]);
+  } finally {
+    spy.mockRestore();
+    await own.end();
+  }
+  // Values that are no list would go past the door's look at them.
+  for (const args of [["select $1::text", MARK], [{ text: "select $1::text", values: MARK }], [{ text: "select $1::text" }, { 0: MARK, length: 1 }]]) {
+    await expect((c.query as (...a: unknown[]) => Promise<unknown>)(...args)).rejects.toThrow("its text and its values");
+  }
 });
 
 it("one piece that is null, a list or a flag comes back as it went in", async () => {
