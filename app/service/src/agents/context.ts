@@ -120,6 +120,11 @@ export interface ContextRun {
    * conversation only the owner's own turn (`ownerTurn`) sends one; where other people are, any of the reply's current turn, as a picture.
    */
   hears?: true;
+  /**
+   * The route the reply will be called on (models/resolve.ts `routeOf`; port-impl.ts `begin`, in-site replies): a message that route's
+   * vendor refused is left out of what is shown (`REFUSED_THERE`). Absent: none is.
+   */
+  route?: string;
   /** Retry a preview whose optional read failed in a fresh transaction. No summary and no more counts. */
   skipSummary?: boolean;
   /** Omitted by readers other than the in-site reply planner. */
@@ -930,6 +935,16 @@ export async function loadQuotes(
   return { quoteFor, quotedFiles, quotedOwn };
 }
 
+/**
+ * SQL, an array of seqs: the messages the vendor of route `$16` will not take from this Agent (`$1`) in this conversation (`$2`). The run
+ * that failed `content_refused` is the one that remembers it, by its route and the calls it answered: sent again, they would have every
+ * later reply here refused with them. Only the calls, which were new to that run: what else it carried had been taken before. A run that
+ * answered none names none. One array for the whole statement, whatever the page's size.
+ */
+export const REFUSED_THERE = `coalesce((select array_agg(s.seq) from agent_runs f cross join unnest(f.call_seqs) as s (seq)
+          where f.agent_id = $1 and f.conversation_id = $2 and f.purpose = 'reply' and f.status = 'failed' and f.error = 'content_refused'
+            and f.route = $16::text), '{}'::bigint[])`;
+
 async function loadPage(
   q: Queryable,
   run: ContextRun,
@@ -984,7 +999,11 @@ async function loadPage(
         and ((m.seq > $3 and (coalesce(r.covers_seq, m.seq) > $3 or r.greets is true)) or m.seq = any($9::bigint[]))
         and (m.sender_id = $6 or ($8::boolean and m.sender_id <> $1) or coalesce(r.covers_seq, m.seq) <= $5)
         and ($10::bigint is null or m.seq <= $10::bigint or (m.sender_id = $1 and r.covers_seq is not null and r.covers_seq <= $10::bigint))
-        and ($12::bigint[] is null or m.seq = any($12::bigint[]))
+        and ($12::bigint[] is null or m.seq = any($12::bigint[]))${
+          // (Never one this very reply answers: it is asked to.)
+          run.route === undefined ? "" : `
+        and (m.sender_id = $1 or m.seq = any($9::bigint[]) or m.seq = any($15::bigint[]) or m.seq <> all(${REFUSED_THERE}))`
+        }
       order by m.seq desc
       limit $7) p
       order by p.seq::bigint desc`,
@@ -1004,6 +1023,7 @@ async function loadPage(
       unread,
       run.refs !== undefined,
       run.addressed ?? [],
+      ...(run.route === undefined ? [] : [run.route]),
     ],
   );
   // The inline attachment is evidence of a drawing only while its captured record still names it (093: deleting the

@@ -1198,10 +1198,10 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
         break;
       }
       if (round.failure !== null) {
-        // A later round the upstream refused (400, 422: something in the rounds it will not take, which nothing of ours can
-        // mend): once, the reply is asked for as one that offers no tools, from the conversation alone, its cost held first.
+        // A later round the upstream refused (400, 422, or as content: something in the rounds it will not take, which nothing of ours
+        // can mend): once, the reply is asked for as one that offers no tools, from the conversation alone, its cost held first.
         // Not a refusal of the model on its interface (`model_refused`, design §7): no request of it would be served.
-        if (steps.length > 0 && !plain && round.failure === "provider_unavailable" && (round.status === 400 || round.status === 422)) {
+        if (steps.length > 0 && !plain && (round.failure === "content_refused" || (round.failure === "provider_unavailable" && (round.status === 400 || round.status === 422)))) {
           const next = await extend(holdTokens([ordinary.system, ...texts], bounds.contextTokens, prepared.call.maxOutputTokens));
           if (next === "stop" || next === "busy") {
             ending = { last: { finished: CUT_SHORT, failure: null, why: null }, noAnswer: next === "stop" ? ENDED_ELSEWHERE : BUSY };

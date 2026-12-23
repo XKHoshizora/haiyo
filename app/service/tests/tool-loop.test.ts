@@ -647,6 +647,16 @@ describe("a reply that offers tools", () => {
     expect(fake.extends).toHaveLength(2);
     expect(fake.unusable).toEqual([]);
 
+    // What a tool brought back may be what its vendor will not take, whatever the status: the message was answered before it.
+    const taken = scriptedGateway()
+      .callTools([{ name: "search", input: { query: "a" } }])
+      .fail("content_refused", { status: 451 })
+      .reply("不查也能说。");
+    const without = fakePort();
+    await runOn(without, taken);
+    expect(taken.calls).toHaveLength(3);
+    expect(without.posted.map((p) => p.text)).toEqual(["不查也能说。"]);
+
     // A 422 likewise; an upstream that failed otherwise (5xx, unreachable) is the reply's failure, as for one call.
     const failing = scriptedGateway()
       .callTools([{ name: "search", input: { query: "a" } }])

@@ -11,7 +11,7 @@ import { freshRefs, loadNotes, type ShownNote } from "../memory/passage.ts";
 import { isCard } from "../messages/card-label.ts";
 import { groupCanPoll, START_POLL } from "../messages/polls.ts";
 import { choiceCalls, OFFER_CHOICES } from "../messages/choices.ts";
-import { KeyOriginError, ReplyWindows, resolveForRun, type ResolvedRun } from "../models/resolve.ts";
+import { KeyOriginError, ReplyWindows, resolveForRun, routeOf, type ResolvedRun } from "../models/resolve.ts";
 import type { RunDiagnostics } from "./diagnostics.ts";
 import { afterClaim } from "./runtime/deliveries.ts";
 import { hasVisibleText } from "../schemas.ts";
@@ -294,6 +294,7 @@ export class DbAgentPort implements AgentPort {
         return { key, ratio: await readRatio(t, key) };
       },
       tools: (m) => m.tools,
+      route: (m) => routeOf(m.call),
     };
   }
   private readonly siteModel = this.siteSource(this.windows);
@@ -800,6 +801,7 @@ export class DbAgentPort implements AgentPort {
         group: cap,
         ...(activity ? { ownerTurn: true as const } : {}),
         ...(inSite && state.errand_id === null ? { hears: true as const } : {}),
+        ...(source.route ? { route: source.route(resolved) } : {}),
         skipSummary,
         planRatio: planned,
         summary,

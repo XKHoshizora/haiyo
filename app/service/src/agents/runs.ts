@@ -77,13 +77,15 @@ export type RunStatus = (typeof RUN_STATUSES)[number];
 /**
  * Errors after which trying again unchanged does not help (the key, the address, the Agent itself, a context too small
  * for the persona, a model its interface does not serve — design 2026-12-04 §7: the owner must change something first). A model that is gone (`model_gone`) is `retryable`'s own
- * case: it follows the Agent's model as it is now. So is a model refused (`model_refused`) once the Agent's route is known: it is
+ * case: it follows the Agent's model as it is now. So is a refusal of `REFUSED_THERE` once the Agent's route is known: it is
  * retryable on another route than the one refused (`refusedRoute`).
  */
-const NOT_RETRYABLE: ReadonlySet<string> = new Set(["provider_rejected", "address_not_allowed", "agent_deleted", "context_too_small", "model_refused"]);
+const NOT_RETRYABLE: ReadonlySet<string> = new Set(["provider_rejected", "address_not_allowed", "agent_deleted", "context_too_small", "model_refused", "content_refused"]);
+/** The refusals that say something of the route alone: the model on its interface (`model_refused`), the message to that vendor (`content_refused`). */
+const REFUSED_THERE: ReadonlySet<string> = new Set(["model_refused", "content_refused"]);
 
 /**
- * Whether run `r`, failed `model_refused`, would be tried again on the route it was refused on: the Agent's route now (`route`,
+ * Whether run `r`, failed by one of `REFUSED_THERE`, would be tried again on the route it was refused on: the Agent's route now (`route`,
  * models/resolve.ts `modelRoutes`) is the one the run was admitted on (`r.route`), or that one is not known (a run from before it
  * was recorded). A switch of model, of interface or of the interface's address is another route.
  */
@@ -94,21 +96,21 @@ const refusedRoute = (r: Pick<RunRow, "route">, route: string): boolean => r.rou
  * `NOT_RETRYABLE`), and the Agent's model is there to call — while it is not, a retry is refused (409 `model_gone`, `retryRun`),
  * and a run that failed `model_gone` is retryable again once it is. `route`: the Agent's model's route as the reader knows it now
  * (`GET …/run`, `GET …/runs`: models/resolve.ts `modelRoutes`, null when it is not there to call); then a run refused
- * `model_refused` is retryable once that route is another than the one it was refused on (`refusedRoute`). Absent: as it was when
+ * there (`REFUSED_THERE`) is retryable once that route is another than the one it was refused on (`refusedRoute`). Absent: as it was when
  * the run ended — usable, unless it ended `model_gone`, and a refused run not retryable.
  */
 export const retryable = (r: Pick<RunRow, "status" | "error" | "route">, route?: string | null): boolean => {
   if (r.status !== "failed") return false;
   if (route === undefined) return r.error !== "model_gone" && !NOT_RETRYABLE.has(r.error ?? "");
   if (route === null) return false;
-  if (r.error === "model_refused") return !refusedRoute(r, route);
+  if (REFUSED_THERE.has(r.error ?? "")) return !refusedRoute(r, route);
   return !NOT_RETRYABLE.has(r.error ?? "");
 };
 
 /**
  * What `retryable` reads as the route of an external Agent's run (it has no model): a route while its product can reply (`ok`: bound,
  * and THE evaluator would retry it), null — "not there to call" — otherwise. Never compared with a refused route: an external run is
- * never refused `model_refused`.
+ * never refused by one of `REFUSED_THERE`.
  */
 export const externalRoute = (ok: boolean): string | null => (ok ? "external" : null);
 
@@ -187,7 +189,7 @@ export interface RunRow {
   tellable_until?: Date | null;
   /**
    * The route its call was admitted on (models/resolve.ts `routeOf`); null when it was never admitted. Read only for a run refused
-   * `model_refused` (`withRefusedRoutes`), the one whose `retryable` turns on it; never on the wire.
+   * by one of `REFUSED_THERE` (`withRefusedRoutes`), those whose `retryable` turns on it; never on the wire.
    */
   route?: string | null;
   /** A new Agent's first reply (`agent_runs.greets`); absent: not read (as false). */
@@ -202,12 +204,12 @@ export interface RunRow {
 export const RUN_COLUMNS = "r.id, r.status, r.error, r.resets_at, r.dismissed_at, r.greets, r.follow_up_of, r.redraw_seq::text as redraw_seq";
 
 /**
- * Each failed one of `rows` refused `model_refused` gets its `route` (`RunRow.route`), in place: so `retryable` can tell whether the
+ * Each failed one of `rows` refused by one of `REFUSED_THERE` gets its `route` (`RunRow.route`), in place: so `retryable` can tell whether the
  * Agent's route now is the one refused. One statement, and only when there is such a run (no other read changes); others are left as
  * they are.
  */
 export async function withRefusedRoutes<R extends RunRow>(q: Queryable, rows: readonly R[]): Promise<readonly R[]> {
-  const refused = rows.filter((r) => r.status === "failed" && r.error === "model_refused" && r.route === undefined);
+  const refused = rows.filter((r) => r.status === "failed" && REFUSED_THERE.has(r.error ?? "") && r.route === undefined);
   if (refused.length === 0) return rows;
   const found = await q.query<{ id: string; route: string | null }>("select id, route from agent_runs where id = any($1::uuid[])", [refused.map((r) => r.id)]);
   for (const r of refused) r.route = found.rows.find((f) => f.id === r.id)?.route ?? null;
@@ -3138,8 +3140,8 @@ interface FailedRun {
  * `invalid_request` when the run did not fail, it is from before the Agent's current stay in the group, or the Agent has no model;
  * 409 `nothing_to_retry` (the web's quiet answer: the failure is closed) when a later run took it on since or no call of it is left (nor,
  * of a reply nobody asked for, the message it was decided on); 409 `model_gone` while its model is not there to call (`retryable`'s rule); 409
- * `stale_whisper` for a told reply whose whisper reads open no more; 409 `model_refused` for a run its model's interface refused, while
- * the Agent's model's route is still the one refused (`retryable`: a switch of model or interface lets it be tried there) — each after
+ * `stale_whisper` for a told reply whose whisper reads open no more; 409 `model_refused` for a run its model's interface refused, and
+ * `content_refused` for one whose message its model's provider refused, while the Agent's model's route is still the one refused (`retryable`: a switch of model or interface lets it be tried there) — each after
  * `nothing_to_retry`, which wins when nothing is left to answer;
  * 429 over the owner's own `agentRunsPerMinute`.
  * An external Agent's (with the external seam; external Agents design §2.3, `owner_retry`): able while bound (`canReply`, else 400 as
@@ -3231,9 +3233,10 @@ export async function retryRun(
   if ((!zeroCall && calls.length === 0) || failed.origin_gone) throw new AppError(409, "nothing_to_retry");
   const route = await modelRouteOf(t, config, agent);
   if (route === null) throw new AppError(409, "model_gone");
-  // Its model's upstream does not serve it on the route it was called on (design 2026-12-04 §7): a permanent refusal is never tried
-  // again there. Once the owner switched the Agent's model or its interface (another route), it is tried there (`retryable`'s rule).
-  if (failed.error === "model_refused" && !retryable(failed, route)) throw new AppError(409, "model_refused");
+  // Its model's upstream does not serve it on the route it was called on (design 2026-12-04 §7), or will not take the message: a permanent
+  // refusal is never tried again there. Once the owner switched the Agent's model or its interface (another route), it is tried there
+  // (`retryable`'s rule).
+  if (REFUSED_THERE.has(failed.error ?? "") && !retryable(failed, route)) throw new AppError(409, failed.error!);
   // A told reply tells again only a whisper that reads open (whispers/store.ts `mayTell`, the one rule a press and a told
   // reply's beginning keep too): declined and expired are final. Under the conversation's row and the Agent's, held.
   if (failed.whisper_id !== null && !(await mayTell(t, { id: failed.whisper_id, ownerId }, { ttlHours: config.whispers.elsewhereTtlHours })).may) {

@@ -90,9 +90,58 @@ describe("upstream refusals and failures become ModelError codes", () => {
     ]) {
       stub.answer(respond(400, JSON.stringify(body)));
       const { error } = await run(gateway.stream(call("openai_chat", { resizeOnRefusal: true })));
-      expectModelError(error, "provider_unavailable", 400);
+      expectModelError(error, JSON.stringify(body).includes("content_filter") ? "content_refused" : "provider_unavailable", 400);
       expect.soft(error instanceof InputTooLong).toBe(false);
     }
+  });
+
+  it("a vendor that will not take the content says so in a code of its own, by code, type or words; what it wrote and held back is told apart", async () => {
+    for (const [status, body, code] of [
+      // DeepSeek: only the words tell it.
+      [400, { error: { message: "Content Exists Risk", type: "invalid_request_error", param: null, code: "invalid_request_error" } }, "content_refused"],
+      // Alibaba Model Studio, compatible and native, for what was sent and for what was written.
+      [400, { error: { code: "data_inspection_failed", type: "data_inspection_failed", message: "Input data may contain inappropriate content." } }, "content_refused"],
+      [400, { code: "DataInspectionFailed", message: "Input data may contain inappropriate content." }, "content_refused"],
+      [400, { error: { code: "data_inspection_failed", message: "Output data may contain inappropriate content." } }, "answer_refused"],
+      // Kimi: for either, and it does not say which.
+      [400, { error: { type: "content_filter", message: "The request was rejected because it was considered high risk" } }, "content_refused"],
+      // (A number alone says nothing: another vendor's may mean anything.)
+      [400, { error: { code: "1301", message: "系统检测到输入或生成内容可能包含不安全或敏感内容，请您避免输入易产生敏感内容的提示语" } }, "content_refused"],
+      [400, { error: { code: 1026, message: "input new_sensitive" } }, "content_refused"],
+      [400, { error: { code: 1027, message: "output new_sensitive" } }, "answer_refused"],
+      [400, { error: { code: "1301", message: "invalid parameter" } }, "provider_unavailable"],
+      [451, { error: { message: "blocked" } }, "content_refused"],
+      // A relay puts the vendor's words into its own body and gives it another status.
+      [500, { error: { message: "Content Exists Risk (request id: 2026)", type: "upstream_error", code: "bad_response_status_code" } }, "content_refused"],
+      // Not a content refusal: the words of another one, and a page.
+      [400, { error: { code: "invalid_parameter", message: "content is required" } }, "provider_unavailable"],
+      [400, { error: { message: "Invalid content type: image/bmp" } }, "provider_unavailable"],
+    ] as const) {
+      const before = stub.requests.length;
+      stub.answer(respond(status, JSON.stringify(body)));
+      const { error } = await run(gateway.stream(call("openai_chat")));
+      expectModelError(error, code, status);
+      // Nothing we could leave out or lower makes the content another one: it is asked once.
+      if (code !== "provider_unavailable") expect(stub.requests.length - before).toBe(1);
+    }
+  });
+
+  it("a refusal that comes once the answer has begun is of the answer; an answer held back with nothing in it is no empty answer", async () => {
+    const chunk = (delta: unknown, finish: string | null = null) => `data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", created: 1, model: "m", choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
+    const stream = (...parts: string[]) => respond(200, parts.join(""), "text/event-stream");
+    const refused = `data: ${JSON.stringify({ error: { code: "data_inspection_failed", message: "data may contain inappropriate content." } })}\n\n`;
+    // (500: what the SDK calls any error of a stream that had begun with a 200.)
+    stub.answer(stream(chunk({ role: "assistant", content: "从前" }), refused));
+    expectModelError((await run(gateway.stream(call("openai_chat")))).error, "answer_refused", 500);
+    stub.answer(stream(refused));
+    expectModelError((await run(gateway.stream(call("openai_chat")))).error, "content_refused", 500);
+    stub.answer(stream(chunk({ role: "assistant", content: "" }), chunk({}, "content_filter"), "data: [DONE]\n\n"));
+    expectModelError((await run(gateway.stream(call("openai_chat")))).error, "answer_refused");
+    // With words in it the answer stands as far as it goes.
+    stub.answer(stream(chunk({ role: "assistant", content: "从前有座山。" }), chunk({}, "content_filter"), "data: [DONE]\n\n"));
+    const kept = await run(gateway.stream(call("openai_chat")));
+    expect(kept.error).toBeNull();
+    expect(kept.events.at(-1)).toMatchObject({ type: "finish" });
   });
 
   it("recognises only positive refusals of the input, without retaining the upstream body", async () => {

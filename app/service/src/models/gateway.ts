@@ -305,9 +305,10 @@ export interface ModelGateway {
  * The codes a model call fails with: those of a provider call (the address guard's, the provider's refusal, the rest),
  * `thinking_exhausted`: the model stopped at its output limit having only thought — no answer, though reasoning came or
  * reasoning tokens were reported; and `model_refused`: the provider will not serve this model on the interface it was
- * called through (`refusalOf`). A reply may retry it only on a different model before any progress.
+ * called through (`refusalOf`). A reply may retry it only on a different model before any progress. `content_refused`: the provider
+ * will not take what was sent; `answer_refused`: it held back what the model wrote (`contentRefusal`).
  */
-export type ModelErrorCode = ProviderCallCode | "thinking_exhausted" | "model_refused";
+export type ModelErrorCode = ProviderCallCode | "thinking_exhausted" | "model_refused" | "content_refused" | "answer_refused";
 
 /**
  * THE rule of a model call that failed for a reason that clears by itself (a transient failure): the provider could not
@@ -331,6 +332,8 @@ const MESSAGES: Readonly<Record<ModelErrorCode, string>> = {
   address_not_allowed: "The model provider's address is not allowed.",
   thinking_exhausted: "The model used its whole output limit thinking and gave no answer.",
   model_refused: "The model provider does not serve this model on the interface it was called through.",
+  content_refused: "The model provider does not accept the content it was sent.",
+  answer_refused: "The model provider held back the answer.",
 };
 
 /**
@@ -798,6 +801,52 @@ export function refusalOf(err: unknown, model: string): InterfaceRefusal | null 
   const text = withoutModel(message, model);
   const refused = NOT_ON_INTERFACE.test(text) && !TOO_LONG.test(text) && !MEDIA_WORDS.test(text) && !FIELD_REJECTED.some((words) => words.test(text));
   return refused ? { status, by: "text" } : null;
+}
+
+/** THE signs of a vendor's content refusal (`contentRefusal`), all here. A code or type that says it by itself, in lower case: Alibaba Model
+ * Studio's two spellings, and Kimi's, which is also what the OpenAI-compatible ones say. */
+const CONTENT_CODES: ReadonlySet<string> = new Set(["data_inspection_failed", "datainspectionfailed", "content_filter"]);
+/** Words that say it: DeepSeek's (its code is only `invalid_request_error`), Kimi's and Alibaba's, which a relay may pass on without the code. */
+const CONTENT_WORDS = /content exists risk|considered high risk|may contain inappropriate content/i;
+/** Numbers that say it only beside words about sensitive content, since a number may mean anything elsewhere (GLM 1301; MiniMax 1026, and 1027 for
+ * an answer; read from a secondary source, never seen here). */
+const CONTENT_NUMBERS: ReadonlySet<string> = new Set(["1301", "1026", "1027"]);
+const SENSITIVE_WORDS = /sensitive|敏感|不安全/i;
+/** A 451 says it too (StepFun, same source), unless it is about where the caller is. */
+const PLACE_WORDS = /region|countr|territor|地区|国家/i;
+const OF_THE_ANSWER = /\b(?:output|response|completion|generated)\b|输出|生成/i;
+const OF_WHAT_WAS_SENT = /\b(?:input|prompt|request)\b|输入/i;
+
+/**
+ * Whether a failure is the vendor refusing content, and whose: `content_refused`, what it was sent — also when it does not say which —;
+ * `answer_refused`, what the model wrote: the refusal came once the answer had begun (`started`), or its words speak of the answer
+ * alone. Read from the error answer's code, type and message, whatever its status (a relay gives it another), or from the same three
+ * of an error inside the stream. Null: not such a refusal. Only read here; nothing of it is kept.
+ */
+export function contentRefusal(err: unknown, started: boolean): { code: "content_refused" | "answer_refused"; status?: number } | null {
+  const answer = apiFailure(err);
+  let body: unknown = answer === undefined ? err : (answer.responseBody ?? "");
+  if (typeof body === "string") {
+    try {
+      body = JSON.parse(body);
+    } catch {
+      // not JSON: read as text below
+    }
+  }
+  const parsed = record(body);
+  const error = record(parsed?.error);
+  const said = [error?.code, error?.type, parsed?.code, parsed?.type].flatMap((c) => (typeof c === "string" || typeof c === "number" ? [String(c).toLowerCase()] : []));
+  const message = [error?.message, parsed?.message, parsed?.error, body].find((m): m is string => typeof m === "string") ?? "";
+  // (A page is a proxy's own, no answer of the vendor's about the content.)
+  const words = /^\s*</.test(message) ? "" : message.slice(0, REFUSAL_CHARS);
+  const refused =
+    said.some((c) => CONTENT_CODES.has(c)) ||
+    CONTENT_WORDS.test(words) ||
+    (said.some((c) => CONTENT_NUMBERS.has(c)) && SENSITIVE_WORDS.test(words)) ||
+    (answer?.statusCode === 451 && !PLACE_WORDS.test(words));
+  if (!refused) return null;
+  const ofTheAnswer = started || (OF_THE_ANSWER.test(words) && !OF_WHAT_WAS_SENT.test(words));
+  return { code: ofTheAnswer ? "answer_refused" : "content_refused", ...(answer?.statusCode === undefined ? {} : { status: answer.statusCode }) };
 }
 
 /**
@@ -1349,13 +1398,14 @@ function responsesRefusal(err: unknown): number | null {
 }
 
 /**
- * `attempt`'s events: its finish also says how many reasoning tokens the upstream reported (0: none). `begun`, once and before any
+ * `attempt`'s events: its finish also says how many reasoning tokens the upstream reported (0: none), and whether the vendor's content
+ * filter ended the answer (`heldBack`). `begun`, once and before any
  * other: the vendor has begun to generate — it took the request and reported its usage (Anthropic's `message_start`: `usage`, the
  * input it counted) or sent the first of the answer. From there it may charge for the request whatever happens.
  */
 type AttemptEvent =
   | Exclude<ModelEvent, { type: "finish" } | { type: "replay_lowered" }>
-  | (Omit<Extract<ModelEvent, { type: "finish" }>, "toolsRefused"> & { reasoningTokens: number })
+  | (Omit<Extract<ModelEvent, { type: "finish" }>, "toolsRefused"> & { reasoningTokens: number; heldBack: boolean })
   | { type: "begun"; usage: ModelUsage | null };
 
 /** The stream's own parts, which say nothing of the vendor: its start, a step's, a failure, a keep-alive. */
@@ -1406,7 +1456,11 @@ const sendsReplay = (call: ModelCall, sent: readonly OptionalField[], lowered: b
  * request's one change. Tools are never left out of a call with `steps`. A call that offered tools and did not send
  * them finishes `toolsRefused`. A model that stopped for length with no answer (no text that shows anything, no tool
  * call with an input), having reasoned — reasoning came, or the upstream reported reasoning tokens — ends
- * `thinking_exhausted`, with the usage it reported, instead of finishing.
+ * `thinking_exhausted`, with the usage it reported, instead of finishing. An answer its vendor's content filter ended with nothing in it
+ * ends `answer_refused`, likewise; with something in it, it stands as far as it goes.
+ *
+ * A vendor's refusal of the content (`contentRefusal`) is read before every rule below and ends the call at once: the same content asks
+ * for the same refusal whatever field, replay or recording is left out, and it says nothing about any of them.
  *
  * A refusal of the audio alone replaces it with the label once, before deciding about the model or fields. The
  * resulting request still gets the ordinary fallbacks below. An upstream that does not serve the model on this
@@ -1523,6 +1577,7 @@ async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refu
             reported = null;
             const { usage, truncated, reasoningTokens, toolCalls, assistant } = event;
             if (truncated && !answered && (thought || reasoningTokens > 0)) throw new ModelError("thinking_exhausted", undefined, usage ?? undefined);
+            if (event.heldBack && !answered) throw new ModelError("answer_refused", undefined, usage ?? undefined);
             // An answer: finished as the model meant to, with words or a whole tool call. A finish at the length limit is none.
             if (answered && !truncated) {
               if (offSent(sent)) refusals.takeOff(effortId);
@@ -1539,6 +1594,8 @@ async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refu
         }
         return;
       } catch (err) {
+        const content = call.signal.aborted ? null : contentRefusal(err, started);
+        if (content !== null) throw new ModelError(content.code, content.status);
         /** Another request may still be sent for this call: not after it was stopped, and `MAX_SENDS` at most in all. */
         const another = !call.signal.aborted && budget.left > 0;
         /**
@@ -1781,6 +1838,7 @@ async function* attempt(call: ModelCall, fetch: typeof globalThis.fetch, left: R
             type: "finish",
             usage: usageOf(part.totalUsage, call.protocol, tap?.promptCacheHits),
             truncated: part.finishReason === "length",
+            heldBack: part.finishReason === "content-filter",
             reasoningTokens: part.totalUsage.outputTokenDetails?.reasoningTokens ?? 0,
             toolCalls,
             assistant: assistantTurn(responded, tapped.join("")),

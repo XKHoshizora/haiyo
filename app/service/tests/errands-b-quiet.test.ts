@@ -4,6 +4,7 @@ import pg from "pg";
 import { describe, expect, it } from "vitest";
 import { missedConfirmationSql } from "../src/agents/persona.ts";
 import { recentSql } from "../src/agents/activity.ts";
+import { REFUSED_THERE } from "../src/agents/context.ts";
 import { unaskedSql } from "../src/agents/origin.ts";
 import { createAgentPort } from "../src/agents/port-impl.ts";
 import { callsForRecall, interruptRuns } from "../src/agents/runs.ts";
@@ -282,6 +283,13 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
   // `marks`) — a column more on a statement already made; what the mark says is asked only when there is one, and none is here.
   [shapeOf(", c.type = 'agent' and exists (select 1 from note_uses nu where nu.message_id = m.id) as marked"), "", "the posting run's read also says whether the reply carries a 用上了 mark"],
   [", posting.marked", "", "the same, handed out"],
+  // 2026-12-23: a message this route's vendor refused is left out of the page (context.ts `REFUSED_THERE`); one predicate more on the read
+  // already made, whose one subquery is answered once for the whole page.
+  [
+    shapeOf(` and (m.sender_id = $1 or m.seq = any($9::bigint[]) or m.seq = any($15::bigint[]) or m.seq <> all(${REFUSED_THERE}))`),
+    "",
+    "the page's read leaves out what the model's vendor refused here",
+  ],
   // 2026-12-23: a call whose message was recalled or removed no longer stands (runs.ts `callRefusedSql`); one predicate more, nothing else.
   ["(m.removed_at is not null or ", "(", "a group's call falls with its message"],
   [

@@ -1524,6 +1524,7 @@ Every error body is `{"error": "<snake_case_code>"}`, sometimes with details nex
 | 409 | `nothing_to_retry` | Retrying a failure nothing of which is left to answer: each of its calls refused since, or a later reply took it on (the web closes the failure quietly) |
 | 409 | `model_gone` | Retrying while the Agent's model is not there to call (its `modelUsable` is false); also a run's error (Run): its model was not there to call, so no call was made |
 | 409 | `model_refused` | Retrying a reply whose model the provider refused on the interface it was called through, while the Agent's model is still called the same way (Run); also a run's error, and 502 from `POST /api/agents/draft-persona`: the provider does not serve that model on that interface (Calling a model, Failures) |
+| 409 | `content_refused` | Retrying a reply whose message the model's provider would not take, while the Agent's model is still called the same way (Run); also a run's error, and 502 from `POST /api/agents/draft-persona`: the provider does not accept the content it was sent (Calling a model, Failures) |
 | 409 | `route_change` | A provider edit or refresh needs confirmation of the current `changes` (Model providers). Nothing was written |
 | 409 | `listing_stale` | Applying a provider's model list with a `listingRev` that is not the stored one, or one read at addresses the provider no longer has; also a list or refresh that an address edit, or the key saved again, overtook. List again (Model providers) |
 | 409 | `stale_proposal` | Confirming or discarding a persona proposal that can no longer be acted on: confirmed already, discarded (confirming), superseded by a newer one, or made against a persona that has changed since (see Persona proposals) |
@@ -1982,7 +1983,8 @@ save the Agent to keep it.
   calls together); 502 `provider_unavailable` when the model cannot be called (a site model whose key variable is unset); 502
   `provider_rejected` when your provider's saved key cannot be opened (Model providers: save it again); 400
   `address_not_allowed` when the model's interface address is on an origin the saved key was not entered for.
-- The call failing: 502 `provider_rejected` / `provider_unpaid` / `provider_unavailable` / `thinking_exhausted` / `model_refused`, 400
+- The call failing: 502 `provider_rejected` / `provider_unpaid` / `provider_unavailable` / `thinking_exhausted` / `model_refused` /
+  `content_refused` / `answer_refused`, 400
   `address_not_allowed`, charged as a failed reply is (only what the upstream reported). An answer with nothing usable in it is 502 `provider_unavailable`. After
   its deadline — `AGENT_RUN_TIMEOUT_MS`, but at most `HTTP_CONNECTION_TIMEOUT_MS` less 10 s, so it answers before the
   server closes the idle connection (110 s with the defaults) — the call is ended: what it had written is the answer
@@ -2413,10 +2415,10 @@ was produced none of these is passing (the reply already spent and did things; r
 acceptable): it is the ordinary failure, with 重试. The reply's own time running out (`took_too_long`) is never
 passing either, whatever had come: its model was reached and was still working, so another attempt would most likely
 wait as long again, and its owner's provider may bill each attempt's thinking — the failure is shown at once, with 重试.
-An answer that finished with nothing in it (a content refusal, only
+An answer that finished with nothing in it (only
 thinking, a persona block cut at the limit, a group reply that was only its mark) is the provider's answer and is not
 retried; nor is anything else (no money, a model gone, a model its interface refused — `model_refused`, Calling a
-model —, a key or request refused, a context too small, a stop, a pause, a delete). Which runs (the table): an ordinary reply in the Agent's own conversation or in a
+model —, content its provider refused, `content_refused` or `answer_refused`, a key or request refused, a context too small, a stop, a pause, a delete). Which runs (the table): an ordinary reply in the Agent's own conversation or in a
 group, whoever called it (an Agent's relayed call included) — never a reply nobody asked for (lane `proactive`), a
 told reply (`告诉他们`: its owner has just pressed it; its whisper reads open again and offers 重试; a member's call that
 waited behind it gets its own reply as it ends), a new Agent's greeting (what its owner wrote while it ran always gets an
@@ -2460,7 +2462,11 @@ what its finished rounds reported and, for the round that was under way, its inp
 written (Metering); never tried again by itself (Automatic retry); retry, or choose a lower reasoning level —, `model_gone` — the Agent's model is not there to call any more (someone else's call on it is recorded so at once, queuing nothing; your own call queues a reply that ends so as it begins)
 (`modelUsable` false, Agent): no call was made; choose another model —, `model_refused` — the provider does not serve
 the model on the interface it was called through (Calling a model, Failures); never tried again by itself; choose another
-interface for the model on its provider, tick the interface it is served on, or choose another model —, or
+interface for the model on its provider, tick the interface it is served on, or choose another model —, `content_refused` — the
+provider does not accept the message (Calling a model, Failures); the same request would be refused again, so it is never tried again by
+itself, and the message is left out of what that model is sent from then on (What the model is shown): the conversation goes on, and
+another model, or a new topic, are there too —, `answer_refused` — the provider held back what the model wrote; nothing is left out, and a
+retry may bring another answer; charged what the upstream reported —, or
 `busy`: the service's own trouble — the reply could not be started or stored, its attachments could not be read, or
 there was nothing to answer — which costs you nothing; `provider_unavailable` is also what a reply that was under way
 when the service restarted ends with, and one the stale-run sweep released; `rate_limited`: you had started
@@ -2479,7 +2485,7 @@ such a person is dropped and the others are still answered; with none left nothi
 `retryable`: it failed and trying again as it is may work (false
 for a follow-up to an announcement, after `provider_rejected`, `address_not_allowed` and `context_too_small`, while the Agent's model is not there to call —
 `modelUsable` false (Agent): a `model_gone` failure is retryable again once it is, as read now by `GET …/run` and
-`GET …/runs` —, after `model_refused` while the Agent's model is still called the same way, and for every run that did
+`GET …/runs` —, after `model_refused` and `content_refused` while the Agent's model is still called the same way, and for every run that did
 not fail; true
 after `rate_limited`, which a retry within the same minute meets again as 429). `retryableUntil` (ISO instant): for a
 told reply (`告诉他们`, Whispers) offered `retryable`, the moment that stops — its whisper is a day old then
@@ -2490,7 +2496,7 @@ crosses it is refused 409 `stale_whisper`). Only ever on its owner's wire. `rese
 
 **The route a run was admitted on** (`agent_runs.route`, never on the wire; `routeOf`, `src/models/resolve.ts`): the
 upstream its call went to (a site model's id; or the provider, the interface and that interface's address), the protocol
-and the model's name, written when the run is admitted (`admitRun`). It holds no key. A run that failed `model_refused` is
+and the model's name, written when the run is admitted (`admitRun`). It holds no key. A run that failed `model_refused` or `content_refused` is
 `retryable` again once the Agent's model would now be called another way — another model, another interface, or another
 address for that interface — or once that same model answers there with the current key. Changing the key alone
 proves nothing. A run from before the provider-interfaces migration has no route and stays not retryable (Deployment).
@@ -2585,8 +2591,9 @@ current member of that of a conversation that does not exist); 409 `busy_run` wh
 `invalid_request` without `runId`, for a follow-up, when the run did not fail, or when the Agent has no model — in a group also when the Agent is
 not in the group now or the run is from an earlier stay; 409 `nothing_to_retry` when a later reply took it on since (it was
 retried, or its calls answered) or no call of it still stands (each blocked, refused by a limit, or a relay from before a halt since): the web closes that failure quietly;
-409 `model_refused` for a run its model's interface refused, while the Agent's model is still called the same way (The route
-a run was admitted on, above) — `nothing_to_retry` comes before `model_gone` and `model_refused`.
+409 `model_refused` for a run its model's interface refused, and `content_refused` for one whose message its provider refused, while the
+Agent's model is still called the same way (The route
+a run was admitted on, above) — `nothing_to_retry` comes before `model_gone` and these two.
 A reply cancelled by a halt
 (`halted`) or by the Agent's leaving (`agent_removed`) is not retried; 409 `stale_whisper` for a told reply (`告诉他们`) whose
 whisper no longer reads open — declined, expired (a day old included), told, or with no hit left (Whispers: the one rule a told
@@ -4552,10 +4559,11 @@ slots, one of its owner's `AGENT_MAX_CONCURRENT_RUNS` (4) and one of the worker'
 as long as it lasts; with no slot free a call fails `provider_unavailable` at once (tried again by itself), and with
 the owner's runs all taken or the worker full a reply waits queued.
 
-**Failures** are a `ModelError` with one of six codes and a fixed sentence: an account without money (402, or a 429, 401 or 403 whose code says so: a relay answers an
+**Failures** are a `ModelError` with one of eight codes and a fixed sentence: an account without money (402, or a 429, 401 or 403 whose code says so: a relay answers an
 empty account with a refused key's status) is `provider_unpaid`, which rests a site model ten minutes and passes its reply to the
 backup as a refused key does; any other 401 or 403 is `provider_rejected`; a
-refusal of the model on the interface it was called through is `model_refused` (below); any other error status, a
+refusal of the model on the interface it was called through is `model_refused`, and a refusal of content `content_refused` or
+`answer_refused` (both below; content is read first, whatever the status); any other error status, a
 network failure, silence, a redirect, an oversized answer, and a stream that is malformed or ends without the protocol's
 completion are `provider_unavailable`; the guard's refusal, or a request on an origin the key was not entered for, is
 `address_not_allowed`; an answer cut off at its output limit with no visible text and no tool call with an input, having
@@ -4584,6 +4592,23 @@ ends: a reply fails `model_refused` (Run; a later round refused is not followed 
 persona draft answers 502 `model_refused`; a memory call counts it as no model to call (`no_model`, Memory); an errand
 step ends as for a model gone. The fix is the owner's: choose another interface for the model (`interface`, Model
 providers), tick the one it is served on, or give the Agent another model.
+
+**`content_refused` and `answer_refused`** (`contentRefusal`, `src/models/gateway.ts`, which keeps every sign in one place): the
+vendor will not take what it was sent, or held back what the model wrote. Read from the code, the type and the message of its error
+answer, whatever the status (a relay passes a vendor's words on under its own code and status), or of an error inside the stream:
+- a code or type `data_inspection_failed` / `DataInspectionFailed` (Alibaba Model Studio) or `content_filter` (Kimi, and OpenAI-compatible ones);
+- the words `Content Exists Risk` (DeepSeek, whose code is only `invalid_request_error`), `considered high risk` (Kimi) or
+  `may contain inappropriate content` (Alibaba);
+- a number, 1301 (GLM), 1026 or 1027 (MiniMax), only beside words about sensitive or unsafe content; and a 451 (StepFun) that does not speak of a
+  region. These are from a secondary source and were never seen here.
+
+It is `answer_refused` when the refusal came after the answer had begun, or its words speak of the output and not of the input; when the
+vendor does not say which, it is `content_refused`. An answer that the vendor's filter ended (`content-filter`) with nothing in it is
+`answer_refused` too, charged what the upstream reported; one with something in it stands. Either ends the call at once: no field, replay or
+recording is left out for it, and nothing is remembered of the model. It is no failure of the model's: a site model is neither rested
+nor reported to the operators for it. A reply fails with that code (Run); a later round refused so is followed by the plain call
+(Tools in a reply); a persona draft answers 502 with it; the summary's window counts it as its own; the provider test says `provider_unavailable`.
+
 Stopping a call (its abort signal) ends it at once and closes the upstream connection.
 
 #### `GET /api/models`
@@ -7859,6 +7884,11 @@ releases a run and after a persona draft ends, and also looks every 2 s (another
   there are `assistant`, placed by what their runs covered; the call ends on the newest message of someone else's. A
   group has no new topic. Nothing of another conversation is read: the group's run reads the group, the Agent's own
   conversation reads only itself.
+  A message the model's provider refused is left out from then on (`context.ts` `REFUSED_THERE`), or it would have every later reply
+  there refused with it: the calls of each run of this Agent's here that failed `content_refused` on the route this reply is called on
+  (`agent_runs.error`, `route`, `call_seqs`: nothing else is kept for it). Only those, which were new to that run; never one this
+  reply itself answers, nor anything of the Agent's own. Another model, or the same one by another way, is shown them as ever, and so is everyone who reads the
+  conversation.
   A reply of the Agent's that proposed a persona is shown as its text followed by the proposal written out again as its
   block (Persona proposals, "What the Agent sees of it later"); it counts toward the budget like any text.
 - Attachments, read only through the download's own permission with the Agent as reader, and only after their stored
@@ -8049,8 +8079,8 @@ pays for that window meanwhile, and a process that dies mid-call gives it back t
   - *A failure of the window's own* is one failure more, and the pair is asked again only after a backoff of 5 minutes
     doubling with each such failure in a row, at most a day (5, 10, 20, 40… minutes). It is: the call failed for a reason
     that does not clear by itself — the provider refusing the input once the call has started with a 4xx other than a key
-    refused (401, 403) or a model or address it does not have (404, 405) (a moderation refusal is an HTTP 400 to the
-    request), or the model's own failure —; its answer was not in the asked shape (no JSON object of the four lists, no
+    refused (401, 403) or a model or address it does not have (404, 405), or refusing the content whatever its status
+    (`content_refused`), or the model's own failure —; its answer was not in the asked shape (no JSON object of the four lists, no
     item that can be kept, nothing), was cut at its limit, or was a content filter's end; its input did not fit the model.
     For those, from the third failure in a row each halves the next window (down to 10 messages); an input that does not
     fit, or an unusable answer for a full window, halves it at once.
@@ -8287,7 +8317,7 @@ and interface however many replies find it out at once; where the whisper cannot
 left) the model is marked all the same. An owner's own `tools: true` wins over what is learned: the model stays offered
 tools, and nobody is told. A site model's configuration is never changed: one metric line (Metrics in the log,
 `tools_refused_site`). Either way the reply goes on as described here, and from the next reply on a marked model is offered
-none. A later round the upstream refuses (400 or 422, `provider_unavailable` — something in the rounds it will not take,
+none. A later round the upstream refuses (400 or 422, `provider_unavailable`, or `content_refused` — something in the rounds it will not take,
 which nothing of ours can mend; any other failure, `model_refused` included, fails the reply as it fails one call) is
 followed, once, by the ordinary call
 — no tools, no rounds, the conversation alone, under the system text of a reply offered none, its cost held first — and its
@@ -8683,7 +8713,7 @@ In a group only the call behind a card it posted there can return.
 | In a group, another Agent's message called for it, or nobody did (Proactive replies), and a member halted Agents (Agents in a group) | queued: none, no call made, no usage record; running and not yet posted: none, what it had said is discarded, what it used is settled | `cancelled`, `halted` |
 | Paused or deleted while running, before it posted (resumed since or not) | none; what it had said is discarded, what it used is settled | `cancelled`, `agent_paused` / `agent_deleted` |
 | The Agent left the run's group (taken out by the creator or its owner, or along with its owner), or is otherwise no longer a member there when the run begins or posts | queued: none, no call made, no usage record; running and not yet posted (added back since or not): none, what it had said is discarded, what it used is settled | `cancelled`, `agent_removed`; what waited for it there is dropped |
-| The provider failed (key refused, unreachable, address refused, the model refused on its interface: `model_refused`, not retryable while the model is called the same way), or cut the stream off midway | none; what it had said is discarded | `failed` with that code (a cut-off stream: `provider_unavailable`); charged only what the upstream reported, so as a rule nothing (a reply with tools: and what its rounds before it used) |
+| The provider failed (key refused, unreachable, address refused, the model refused on its interface or the message for its content: `model_refused`, `content_refused`, not retryable while the model is called the same way; the answer held back: `answer_refused`), or cut the stream off midway | none; what it had said is discarded | `failed` with that code (a cut-off stream: `provider_unavailable`); charged only what the upstream reported, so as a rule nothing (a reply with tools: and what its rounds before it used) |
 | The model stopped at its output limit having only thought (no visible text; reasoning came, or the upstream reported reasoning tokens) | none; the reasoning streamed meanwhile is discarded | `failed`, `thinking_exhausted`, retryable; charged what the upstream reported |
 | The reply could not be stored (or the run started) for the service's own reasons | none | `failed`, `busy`, retryable; charged nothing: the usage record keeps the true cost, all of it forgiven |
 | Nothing left to pay for it | none, no call made | `failed`, `no_quota` |

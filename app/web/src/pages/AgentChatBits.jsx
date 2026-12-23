@@ -593,6 +593,7 @@ export function RunStatusLine({ conv, run, agentId = null }) {
   const now = useNow();
   const [busy, setBusy] = useState(null);
   const [note, setNote] = useState(null);
+  const [topicOpen, setTopicOpen] = useState(false);
   const go = (patch) => dispatch({ type: "nav", patch: { pane: "main", ...patch } });
   const act = async (key, work, quiet = () => false) => {
     setBusy(key);
@@ -624,10 +625,14 @@ export function RunStatusLine({ conv, run, agentId = null }) {
                 修改 Agent
               </Btn>
             )}
-            {run.error === "model_gone" && (
+            {/* (A message its model's provider refused: once another model was chosen, 重试 stands here instead.) */}
+            {(run.error === "model_gone" || (run.error === "content_refused" && !offered)) && (
               <Btn small onClick={() => openModelChoice(dispatch, agent)}>
                 {MODEL_GONE.action}
               </Btn>
+            )}
+            {run.error === "content_refused" && !offered && !agentId && (
+              <Btn small onClick={() => setTopicOpen(true)}>开始新话题</Btn>
             )}
             <IconBtn label="关闭提示" disabled={busy !== null} onClick={dismiss}>
               <X size={16} />
@@ -645,6 +650,7 @@ export function RunStatusLine({ conv, run, agentId = null }) {
         {run.greets && !quota && <span className="notice-sub">{greetingFailedNext(nameOf(state, agent), state.agents[agent]?.replyMode === "mention")}</span>}
         {note && <span className="notice-sub">{note}</span>}
       </Notice>
+      {topicOpen && <NewTopicModal conv={conv} onClose={() => setTopicOpen(false)} />}
     </li>
   );
 }

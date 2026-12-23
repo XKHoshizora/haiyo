@@ -500,6 +500,8 @@ const AGENT = {
     model_refused: MODEL_REFUSED_OWN,
     context_too_small: "所选模型的上下文太小，放不下起草所需的内容，请换一个模型。",
     thinking_exhausted: "模型把输出额度都用在了思考上，没有写出内容。可以再试一次，或把思考程度调低。",
+    content_refused: "模型服务不接受你写的内容，没有写出草稿。可以换个说法，或换一个模型。",
+    answer_refused: "模型服务拦下了写好的草稿。可以再试一次，或换一个模型。",
     rate_limited: "起草太频繁，或正在进行的回复太多，请稍后再试。",
   },
   confirm: {
@@ -694,6 +696,10 @@ const runFailed = (retry) => ({
   model_gone: MODEL_GONE.sentence,
   // The provider refuses this model on the interface it was called through: another interface, or another model.
   model_refused: MODEL_REFUSED,
+  // Its provider will not take the message, which is left out from then on: the conversation goes on as it is.
+  content_refused: "模型服务不接受这条消息的内容，这次没有回复。可以接着聊别的，或换一个模型。",
+  // It held back what the model wrote.
+  answer_refused: `模型服务拦下了这次的回答，所以没有回复。可以${retry ? "重试，或" : ""}换一个模型。`,
 });
 /** How a reply in a group ends that is not a failure of the owner's to fix: neither is retried (batch 2C). */
 const RUN_ENDED_IN_GROUP = {
