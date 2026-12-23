@@ -452,7 +452,7 @@ disable, no session read; `trustDevice`, `rememberMe` and `callbackURL` are drop
 | `GET /api/admin/operators` | `operators.manage` lists administrators by date added → `{operators: [{id, name, email, state, addedAt, me}]}`. State is `active`, `pending` (no password yet) or `disabled`. This response is `no-store`. |
 | `GET /api/admin/reconciliation` | `audit.read`: the reconciliation now (below), as a read (below) |
 | `GET /api/admin/secrets` | `site.secrets`: one row per use the configuration makes of an outside key (Outside services, below) → `{secrets: [{slot, purpose, ordinal, source, last4, updatedAt, sharedWith}]}`; never a key, no field for a variable's name |
-| `GET /api/admin/site` | `site.models`: what 模型与功能 and 供应商 show (below) → `{version, versions, spent, prices, linked, models, jobs, connections, routes, vendors}`; never a key, no field for a variable's name |
+| `GET /api/admin/site` | `site.models`: what 模型与功能 and 供应商 show (below) → `{version, versions, spent, prices, openWords, linked, models, jobs, connections, routes, vendors}`; never a key, no field for a variable's name |
 | `POST /api/admin/site/trials` | `site.secrets`: a trial (below) of `{vendor, key, address?}`, `{connection, key?}` or `{siteModel}` → `{ok: true, trial: {id, vendor, name, host, models: [{name, label, vision, replyMicro, offer}], expiresAt}}` or `{ok: false, error}`; never the key |
 | `POST /api/admin/site/trials/:id/models` | `site.secrets`: one model of a trial tried, `{model, vision?}` → `{ok: true, tried: {answered, tools, vision, latencyMs}}` or `{ok: false, error}` |
 | `GET /api/admin/site-numbers` | `site.numbers`: the free points a day, others' daily part, memory's daily amount, the search and picture prices (每日额度, below) → `{today, resetsAt, timeZone, pictureInputPoints, searchesPerReply, numbers: [{name, kind, available, on, value, deployed, source, entry, next, min, max, whole}], history}` |
@@ -760,7 +760,9 @@ never costs the vendor's higher one. This is read at each call, from the catalog
   first, each of the last 7 site days that spent anything, in US dollars as decimal strings, each with `estimated` (`todayEstimated`
   for today): some of it was worked out rather than reported; `warnUsdPerDay`, the
   deployment's `SITE_MODELS_WARN_USD_PER_DAY` (null: none); `prices` `{known, nextAt}` (whether the catalogue knows official prices yet,
-  and when it is read again, once in the first minute after start, then about hourly). `linked` indicates whether the
+  and when it is read again, once in the first minute after start, then about hourly). `openWords` `[{place, rows, lastAt}]`: the columns
+  where words were found written without their lock in the last 7 days (Words are locked where they lie), usually none; they are locked
+  already, and the statement that wrote them is to be found. `linked` indicates whether the
   operator's own account is linked for 先只给我自己试.
 - Trials (`src/site-trials.ts`; no command, no audit row, 20 a minute per operator): real calls whose address, interface, key and
   model are kept 10 minutes in this process; a command then takes the trial's id and stores exactly those. `{vendor, key}`: the
@@ -1200,6 +1202,14 @@ because nobody could judge it, and is judged later (An Agent's memory, *A note n
 that write left it, and says so only while the two are the same, so any write that does not say it again ends it: also one of the version
 before this one, which knows nothing of the column and may run beside it: it needs no stop. No note from before it has the mark: those stay
 where they are.
+
+**Migration 175 (`175_words_locked.sql`).** It makes the database ready for locked words (Words are locked where they lie): `text_keys` (one
+known word for each key of `TEXT_KEYS`, and how far the locking has come), `words_found_open`, the function `public.words_open` and, for each
+locked column of `WORDS_PLAN`, an index of the rows with open words; and it takes the lengths off thirteen text columns and the size off one JSON column, which the service
+measures before it writes them. No row changes, and the version before it may run beside it. The release that comes with it does not start
+without `TEXT_KEYS` (Configuration). On a large site the indexes take a while to make: each reads its table once, and writers of that table wait.
+Its Down refuses while anything is locked (`tests/words-migration.test.ts`):
+`node dist/cli.js migrate:down --name 175_words_locked --i-understand-this-deletes-data --in-production`.
 
 **Migration 117 (the fresh accounting day's mark: `117_accounting_fresh_days.sql`).** It adds `accounting_fresh_days` (one row a
 run of `accounting:fresh-day`, keyed by the accounting date it started afresh, with the `SITE_TIMEZONE` it ran under, how many
@@ -3097,7 +3107,7 @@ what the notes passage may take of a model's context, the output limit of a lang
 which re-exports it from `src/metering/tokens.ts`: it is the service's one measure of tokens, Metering, Token estimates; the web mirrors it in `app/web/src/data/memoryWeight.js`, and both are tested against one shared list of strings). Both of what a limit bounds, what a reply costs and how much of the context the notes take, are
 token quantities, and code points are not: one fact is about 10 code points in Chinese and 30 to 40 in English at about the same tokens. A Chinese or Japanese or Korean
 character weighs 1 and a Latin letter a third, so a room of 2000 holds about 2000 Chinese characters or about 6000 English letters, and one weight is taken as one token
-(`TOKENS_PER_WEIGHT`). The database's `char_length` checks on a note (9000) and on hearsay (600) are only coarse guards, wide enough for any text a room's limit lets in. When a real tokenizer replaces the estimate, the body of `weight` in `metering/tokens.ts` is the single place to change — and the web's mirror (`weight` and `storedWeight`, the weight of a typed text once its whitespace is collapsed and trimmed as `cleanText` does, in `memoryWeight.js`) must change with it, with the shared test rows. The reply's context budget counts the notes passage in weight too, as it counts everything (`systemTokens`: the system text without the passage, plus the passage, each in weight, the one function both the budget and `loadContext` use; it takes the parts the system text was composed of, `systemText` / `groupSystemText`, so where the passage is is never guessed from the text, and a persona holding the notes heading is measured as persona), so a passage held to `MEMORY.passageShare` is counted as that share, in Latin script as in Chinese (both the share and the budget count weight times the model's learned ratio when it is above 1: Metering, Token estimates).
+(`TOKENS_PER_WEIGHT`). The database holds no length of a text: what lies there is locked and longer than its words (migration 175). When a real tokenizer replaces the estimate, the body of `weight` in `metering/tokens.ts` is the single place to change — and the web's mirror (`weight` and `storedWeight`, the weight of a typed text once its whitespace is collapsed and trimmed as `cleanText` does, in `memoryWeight.js`) must change with it, with the shared test rows. The reply's context budget counts the notes passage in weight too, as it counts everything (`systemTokens`: the system text without the passage, plus the passage, each in weight, the one function both the budget and `loadContext` use; it takes the parts the system text was composed of, `systemText` / `groupSystemText`, so where the passage is is never guessed from the text, and a persona holding the notes heading is measured as persona), so a passage held to `MEMORY.passageShare` is counted as that share, in Latin script as in Chinese (both the share and the budget count weight times the model's learned ratio when it is above 1: Metering, Token estimates).
 
 An Agent can keep notes (`memory`, an owner's setting per Agent). There are three rooms, each with a limit in weight
 (below; `MEMORY.roomOwner` 2000, `roomSelf` 3000, `roomHearsay` 2000): notes about the owner (shared by all their Agents unless
@@ -5010,7 +5020,8 @@ before the request cannot bring it back); each live Agent is retired as
 every group they speak in (a group they made passes to the earliest person left; one with nobody left closes); then ONE transaction does
 what `ERASURE_PLAN` says for every column that names a principal — each foreign key to `principals`, to the login and to `agents`, and each
 principal id kept without one (`tests/account-deletion.test.ts` reads the schema and fails on a column the plan does not decide) — and what
-`WORDS_PLAN` says for every column that can hold somebody's words (`tests/erasure-words.test.ts`, the same guard): a row that stays as a
+`WORDS_PLAN` says for every column that can hold somebody's words (`tests/erasure-words.test.ts`, the same guard; the plan also says of each
+whether it is locked: Words are locked where they lie): a row that stays as a
 shell loses them (a run's timer, notes and errors, an errand's opening and unsent supplement, what its Agent reported to them; the other
 owner's own stay), and the stored sentences of notices others read are made again with the name 已注销用户. Of the rows: their
 settings, balance, notes and vault, Agents' memory, looks, personas and models, providers and keys, push devices, friendships, requests,
@@ -10082,6 +10093,38 @@ reply's own debt; a run that ended before it was admitted leaves a
 record with neither source nor model, costing nothing); the database holds at most one per run. Every change of a balance is one ledger entry: `grant` and `adjust`
 (the operator giving points, or taking them back with a negative `credits:grant`) and `usage` (a call, linked to its
 record). A balance always equals the sum of its ledger. `GET /api/usage` shows what you were charged, not the true cost.
+
+## Words are locked where they lie (`src/words/`)
+
+What people write, and what is written for them, is to lie locked in the database and the file store, and only the running service opens it
+(`docs/design/2026-12-23-sealed-at-rest.md`). **Built in two parts.** This is the first: the lock, the door, the function and its indexes, the job
+and the files' wrapper are here and tested; nothing of the service writes locked words yet, and the job is not run yet.
+
+- **The lock** (`lock.ts`): `seal(text)` gives a token that stands where the words stood: a mark (U+E000), its kind, the number of the key, and nonce,
+  tag and ciphertext of AES-256-GCM in base64url, with an end mark. `sealBody` locks every string in a JSON value but those under
+  `READABLE_KEYS` (ids, kinds, times): a key added next year is locked without anybody thinking of it. Three keys (`toolCalls`, `queries`,
+  `material`) are locked whole, as one piece. A locked value is for a statement's parameter and nowhere else.
+- **The door** (`door.ts`): `WordsClient`, the one database client the service makes (`tests/words-door.test.ts` reads the source for another).
+  It opens every token in every text, list and JSON value it reads, joined ones too (`string_agg`, `||`), and never what comes out of one. In a
+  parameter it lets a mark in only on a token this process made; from anywhere else the mark goes and the rest stays the letters it is, so nobody
+  can have a token opened by pasting it into their own name. Never build a mark in SQL, and never write words into a statement's own text.
+- **Words that do not open** (another key, a damaged row) are shown as （这段内容打不开了） and a one-piece value is absent; the log says how many, by the
+  key's number (`words_unopened`). They carry a second mark (U+E002), and a statement whose parameter holds it is refused (409
+  `words_unopened`): what a restored key could still open is never written over.
+- **What is locked** is decided for every column in `WORDS_PLAN` (`src/accounts/erase.ts`): `locked`, or `stays, because …`. Who, where, when, what
+  kind and how many stay readable; names, handles and what an Agent says of itself to everybody do too. A column that becomes `locked` needs a
+  migration with its index, and a key added to `READABLE_KEYS` one that replaces `public.words_readable_keys` and makes the indexes on JSON
+  columns again (`tests/words-list.test.ts` holds the lists to each other).
+- **The job** (`job.ts`): `lockOpenWords` asks each index whether its column has a row with open words and locks what it finds, 500 rows a
+  transaction, passing over rows somebody else holds. The first pass that finds nothing notes it (`text_keys.words_done_at`); from then on
+  an open row means a statement that forgot to lock: it is locked, logged as an error (`words_found_open`, the column and a count) and shown to the
+  operators on 模型与功能 (`GET /api/admin/site` `openWords`). `lockOldFiles` writes each file that is not locked again in its place, from where it
+  last stopped. A second key locks new words and all files; words locked with the first stay so, and need it.
+- **Files** (`files.ts`): a wrapper round the blob store. A locked file has a header (a sign, the key's number, a salt) and pieces of 64 KiB, each with
+  its own tag, under a key of its own that its stored name is part of; a range is read as one exact range of whole pieces. A file without the
+  sign is one from before and is read as it is. The erasure list (`erasures-list`) is never locked.
+- **The key** (`known.ts`): `TEXT_KEYS` (Configuration). Each start opens one known word for every key the database was ever locked with, and stops
+  when one does not open. Nothing prints a key or a word: errors and logs have a key's number, a column's name and counts.
 
 ## Attachments (`src/attachments/`)
 

@@ -1,0 +1,151 @@
+import { afterEach, expect, it } from "vitest";
+import { LOCKED_COLUMNS } from "../src/accounts/erase.ts";
+import { checkTextKeys } from "../src/words/known.ts";
+import { admit, bodyIsOpen, MARK, parseTextKeys, READABLE_KEYS, seal, sealBody, sealPiece, textIsOpen, useTextKeys, WHOLE_TOKEN } from "../src/words/lock.ts";
+import { useApp } from "./helpers/harness.ts";
+import { TEST_TEXT_KEYS } from "./helpers/text-keys.ts";
+
+/**
+ * What is open is said twice: in TypeScript, for the lock and the job, and in SQL (migration 175), for the indexes that find an open row.
+ * Here the two are held to each other, and the indexes to `WORDS_PLAN`. And the word by which a start knows its keys.
+ */
+const { db } = useApp({ agentWorker: false });
+afterEach(() => useTextKeys(parseTextKeys(TEST_TEXT_KEYS)));
+
+const END = "\uE001";
+/** As it lies in the database: what the client would have let in. */
+const lies = (v: string): string => admit(v);
+const liesBody = (v: unknown): unknown => JSON.parse(admit(JSON.stringify(v)));
+/** The marks of a value written as two signs, which SQL turns back: the client lets no mark through that is not on a token of its own. */
+const sent = (v: string): string => v.replaceAll(MARK, "⟦").replaceAll(END, "⟧");
+const BACK = "translate($1, '⟦⟧', chr(57344) || chr(57345))";
+
+it("the keys that stay readable and the shape of a token are the same in SQL and in TypeScript", async () => {
+  const { rows } = await db.query<{ keys: string[]; source: string }>(
+    "select public.words_readable_keys() as keys, pg_get_functiondef('public.words_open(text)'::regprocedure) as source",
+  );
+  expect(rows[0]!.keys).toEqual([...READABLE_KEYS]);
+  expect(rows[0]!.source).toContain(`'${WHOLE_TOKEN}'`);
+});
+
+it("SQL and TypeScript call the same texts open", async () => {
+  const token = lies(seal("一句话"));
+  const other = lies(seal("另一句"));
+  const piece = lies(sealPiece({ q: "找什么" }) as string);
+  const cases: Array<[string | null, boolean]> = [
+    [null, false],
+    ["", false],
+    [" \t\r\n", false],
+    ["words", true],
+    ["。", true],
+    // (Any other white space is a sign somebody wrote.)
+    ["\u00a0", true],
+    [token, false],
+    [piece, false],
+    [`${token}\n\n${other} ${piece}`, false],
+    [`${token}后来加的`, true],
+    [`称呼：${token}`, true],
+    [`${token}, ${other}`, true],
+    // What is left of a token that was cut or changed is not a token.
+    [token.slice(0, -1), true],
+    [token.slice(1), true],
+    [token.slice(0, 20), true],
+    [token.replace("t1.", "x1."), true],
+    [token.replace("t1.", "t12345."), true],
+    [token.replace("t1.", "t9999."), false],
+    [token.replace(".", ".!"), true],
+    [`${MARK}t1.short${END}`, true],
+    [MARK, true],
+  ];
+  for (const [i, [text, open]] of cases.entries()) {
+    const { rows } = await db.query<{ open: boolean }>(`select public.words_open(${BACK}) as open`, [text === null ? null : sent(text)]);
+    expect([i, text === null ? false : textIsOpen(text), rows[0]!.open]).toEqual([i, open, open]);
+  }
+});
+
+it("SQL and TypeScript call the same bodies open, a tap's and a removed one among them", async () => {
+  const body = { text: "正文", agentIds: ["a"], attachment: { id: "f", name: "名单.xlsx", size: 3 }, toolCalls: [{ q: "找" }], lines: ["一", ""] };
+  const locked = liesBody(sealBody(body)) as Record<string, unknown>;
+  const cases: Array<[unknown, boolean]> = [
+    [{ card: 7, option: 2 }, false],
+    [{ removed: true }, false],
+    [{ erased: true }, false],
+    [{}, false],
+    [[], false],
+    [null, false],
+    [3, false],
+    [body, true],
+    [locked, false],
+    ["words", true],
+    [lies(seal("words")), false],
+    [{ text: "" }, false],
+    [{ text: " \n" }, false],
+    // Under a listed key a string and a list's strings stay readable; an object under it is read by its own keys.
+    [{ id: "x", kind: "y", memberIds: ["a", "b"] }, false],
+    [{ memberIds: [["a"]] }, false],
+    [{ id: { name: "x" } }, true],
+    [{ id: { id: "x" } }, false],
+    [["a"], true],
+    [[{ id: "a" }, { id: "b", say: "c" }], true],
+    [{ ...locked, addedNextYear: "没锁" }, true],
+    [{ ...locked, deep: [{ deeper: { still: ["没锁"] } }] }, true],
+    [{ ...locked, count: 9, flag: false, nothing: null }, false],
+    // (A key is not looked at: keys are the service's own.)
+    [{ 某人: 1 }, false],
+  ];
+  for (const [i, [value, open]] of cases.entries()) {
+    const { rows } = await db.query<{ open: boolean }>(`select public.words_open(${BACK}::jsonb) as open`, [sent(JSON.stringify(value))]);
+    expect([i, bodyIsOpen(value), rows[0]!.open]).toEqual([i, open, open]);
+  }
+});
+
+it("every locked column has its index of open rows, and there is no other: a column added to WORDS_PLAN needs a migration", async () => {
+  const { rows } = await db.query<{ t: string; name: string; def: string }>(
+    "select tablename as t, indexname as name, indexdef as def from pg_indexes where schemaname = 'public' and indexname like '%\\_open\\_words'",
+  );
+  expect(rows.map((r) => r.name).sort()).toEqual(LOCKED_COLUMNS.map((c) => `${c.replace(".", "_")}_open_words`).sort());
+  for (const r of rows) {
+    const column = r.name.slice(r.t.length + 1, -"_open_words".length);
+    expect(LOCKED_COLUMNS).toContain(`${r.t}.${column}`);
+    expect(r.def).toMatch(new RegExp(`WHERE (public\\.)?words_open\\(${column}\\)$`));
+  }
+  // The question the job asks is answered from the index alone.
+  const plan = await db.tx(async (t) => {
+    await t.query("set local enable_seqscan = off");
+    return (await t.query("explain select ctid from messages where public.words_open(body) limit 500")).rows.map((r) => r["QUERY PLAN"]).join("\n");
+  });
+  expect(plan).toContain("messages_body_open_words");
+});
+
+const key = (n: number, fill: string): string => `${n}:${Buffer.alloc(32, fill).toString("base64")}`;
+const known = async () => (await db.query<{ number: number }>("select number from text_keys order by number")).rows.map((r) => r.number);
+
+it("a start with a new key keeps its known word; from then on another key under that number, or none, is refused, by its number alone", async () => {
+  await db.query("delete from text_keys");
+  await checkTextKeys(db);
+  await checkTextKeys(db);
+  expect(await known()).toEqual([1]);
+
+  useTextKeys(parseTextKeys(key(1, "another")));
+  await expect(checkTextKeys(db)).rejects.toThrow("TEXT_KEYS: this database holds words locked with key 1, and the key given under that number is another one: the service does not start");
+  useTextKeys(parseTextKeys(key(2, "second")));
+  await expect(checkTextKeys(db)).rejects.toThrow("locked with key 1, and TEXT_KEYS does not list it");
+  expect(await known()).toEqual([1]);
+
+  // A second key beside the first: the last one locks, and both must open from now on.
+  useTextKeys(parseTextKeys(`${TEST_TEXT_KEYS},${key(2, "second")}`));
+  await checkTextKeys(db);
+  expect(await known()).toEqual([1, 2]);
+  useTextKeys(parseTextKeys(TEST_TEXT_KEYS));
+  await expect(checkTextKeys(db)).rejects.toThrow("key 2, and TEXT_KEYS does not list it");
+});
+
+it("two instances that start at once with one key agree, and one with another key under the number does not start", async () => {
+  await db.query("delete from text_keys");
+  await Promise.all([checkTextKeys(db), checkTextKeys(db), checkTextKeys(db)]);
+  expect(await known()).toEqual([1]);
+  // The other instance wrote its word between this one's look and its own write.
+  const late = { query: (async (text: string, values?: unknown[]) => (text.startsWith("select") && !late.seen ? ((late.seen = true), { rows: [] }) : db.query(text, values))) as typeof db.query, seen: false };
+  useTextKeys(parseTextKeys(key(1, "another")));
+  await expect(checkTextKeys(late)).rejects.toThrow("the key given under that number is another one");
+});

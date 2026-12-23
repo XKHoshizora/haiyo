@@ -11,8 +11,8 @@ import { weight } from "./weight.ts";
  */
 
 /**
- * Longest entry a model writes, in weight (`MEMORY.modelEntryMax`, at most 200: the database guard on hearsay holds 600 characters, which is
- * 200 weight of the shortest kind; weight.ts): 200 Chinese characters, about 600 English letters. The service sets it from its configuration
+ * Longest entry a model writes, in weight (`MEMORY.modelEntryMax`, at most 200; weight.ts):
+ * 200 Chinese characters, about 600 English letters. The service sets it from its configuration
  * when it is built (`setModelEntryMax`); `modelNote` is a pure function of its text and this one number.
  */
 let modelEntryMaxNow = 200;

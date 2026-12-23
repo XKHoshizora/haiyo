@@ -1352,7 +1352,7 @@ const surely = (measured: number) => z.number().gt(0).max(1).nullable().default(
 
 const memorySchema = z.preprocess(renamedReviewWeight, z.strictObject({
   model: z.string().min(1).max(200).nullable().default(null),
-  // At most 3000: the database guards a note at 9000 characters (migration 039), 3 characters to a weight of the shortest kind; and a model's entry at 200 (hearsay: 600 characters).
+  // At most 3000 for a room, and 200 for a model's entry. (The database holds no length of a text any more: what lies there is locked, migration 175.)
   roomOwner: positive(2000, 3000),
   roomSelf: positive(3000, 3000),
   roomHearsay: positive(2000, 3000),
