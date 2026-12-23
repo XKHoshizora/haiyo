@@ -456,6 +456,23 @@ describe("showing attachments", () => {
       expect(again()).toBeNull();
     });
 
+    it("an answer about an earlier try that comes after 重试 says nothing of the later one", async () => {
+      const { asked } = await failed(200);
+      let late;
+      asked.mockImplementationOnce(() => new Promise((resolve) => (late = resolve)));
+      fireEvent.click(again());
+      fireEvent.error(picture()); // (this try's answer is slow …)
+      await flush();
+      fireEvent.click(again()); // (… 重试 is pressed meanwhile, and the service has the file)
+      fireEvent.error(picture());
+      await flush();
+      late(new Response(null, { status: 404 }));
+      await flush();
+      expect(li().textContent).not.toContain("文件不可用");
+      fireEvent.click(again());
+      expect(picture()).not.toBeNull();
+    });
+
     it("it is asked for again by itself when the connection is back", async () => {
       const { transport, timers } = await failed(null);
       expect(again()).not.toBeNull();
