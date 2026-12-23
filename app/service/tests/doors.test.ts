@@ -103,7 +103,6 @@ const now = (key: keyof World["values"]) => (w: World) => w.values[key];
 
 const NOT_THE_CREATOR = "a member knows the group; only whoever made it may change it";
 const NOT_THEIR_AGENT = "a member sees the Agent there; only its owner, or the group's creator, may do this to it";
-const NOT_YET_THE_SAME = "no design but a gap: here any Agent is a 404 and any other id a 403, so a member can tell that an id is some Agent's (not whose)";
 
 const DOORS: Record<string, readonly [Request, Options?]> = {
   // People.
@@ -140,6 +139,11 @@ const DOORS: Record<string, readonly [Request, Options?]> = {
   "GET /api/agents/:id/look/:size": [{ id: the.look, size: "card", rev: now("lookRevision") }],
   "PUT /api/agents/:id/look": [{ id: the.agent }, { raw: picture }],
   "DELETE /api/agents/:id/look": [{ id: the.agent, rev: now("lookRevision") }, { last: true }],
+
+  // One the site's operator turned off: its owner is answered, and to everybody else it is gone, who sits with it in a group too.
+  "GET /api/agents/:id/look/:size (one turned off)": [{ id: the.turnedOff, size: "card", rev: now("lookRevision") }],
+  "POST /api/agent-contacts/open (one turned off)": [{ agentId: the.turnedOff }],
+  "POST /api/conversations/:id/messages (to one turned off)": [{ id: the.turnedOffChat, text: "x", clientTxn: "door-6" }],
 
   // What it remembers.
   "GET /api/agents/:id/memory": [{ id: the.agent }],
@@ -190,8 +194,7 @@ const DOORS: Record<string, readonly [Request, Options?]> = {
   "DELETE /api/conversations/:id/avatar": [{ id: the.conversation }, { but: { member: [403, NOT_THE_CREATOR] }, last: true }],
   "GET /api/conversations/:id/members": [{ id: the.conversation }],
   "POST /api/conversations/:id/members": [{ id: the.conversation, principalId: the.yours }],
-  "POST /api/conversations/:id/members (somebody else's Agent)": [{ id: the.withPeople, principalId: the.external }],
-  "POST /api/conversations/:id/members (the same, in a group of Agents)": [{ id: the.agentGroup, principalId: the.anAgent }, { but: { member: [404, NOT_YET_THE_SAME] }, same: "an Agent comes into a group of Agents by that group's own route, for its owner too" }],
+  "POST /api/conversations/:id/members (somebody else's Agent)": [{ id: the.conversation, principalId: the.external }],
   "POST /api/conversations/:id/join": [{ id: the.conversation }],
   "POST /api/conversations/:id/members/:principalId/remove": [{ id: the.group, principalId: the.seat, keepAgents: false }, { last: true }],
   "DELETE /api/conversations/:id/members/:principalId": [{ id: the.group, principalId: the.seat }, { last: true }],
@@ -353,11 +356,13 @@ async function world(): Promise<World> {
   const y = (await agentOf(mate)).id as string;
   const openAgent = (await agentOf(owner)).id as string;
   const e = await agentOf(owner);
+  const off = await agentOf(owner);
   const external = e.id as string;
   const agent = x.id as string;
   const own = x.conversationId as string;
   await must(owner, "POST", `/api/conversations/${group}/members`, { principalId: agent });
-  for (const path of [`/api/agents/${agent}/avatar`, `/api/agents/${agent}/look`, `/api/conversations/${group}/avatar`]) await send(owner, path, await picture());
+  await must(owner, "POST", `/api/conversations/${group}/members`, { principalId: off.id });
+  for (const path of [`/api/agents/${agent}/avatar`, `/api/agents/${agent}/look`, `/api/agents/${off.id}/look`, `/api/conversations/${group}/avatar`]) await send(owner, path, await picture());
   await send(passer, "/api/me/avatar", await picture());
 
   // Who deals with whom: the friend's chat with the Agent (and the blocked person's, from before), the two Agents friends, a group of them.
@@ -488,6 +493,7 @@ async function world(): Promise<World> {
   await must(member, "POST", `/api/agents/${agent}/look/report`, { revision: 1 });
   const report = await one("select id from look_reports", []);
   await db.query("update agents set contact_policy = 'none' where principal_id = any($1)", [[agent, external]]);
+  await db.query("update agents set contact_policy = 'ask', disabled_at = now() where principal_id = $1", [off.id]);
   for (const ex of [left, removed]) await must(owner, "DELETE", `/api/friends/${ex.id}`);
   await must(owner, "PUT", `/api/blocks/${blocked.id}`);
   await must(owner, "PUT", `/api/bars/${passer.id}`);
@@ -508,7 +514,6 @@ async function world(): Promise<World> {
     yours: { ...yours, owner: openAgent, mate: y, passer: y },
     things: {
       conversation: chats,
-      withPeople: chats.filter((c) => c.id !== agentGroup),
       private: chats.map((c) => thing(c.id)),
       group: [thing(group, "member")],
       agentGroup: [thing(agentGroup, "member")],
@@ -520,6 +525,8 @@ async function world(): Promise<World> {
       face: [thing(agent, "member", "blocked")],
       look: [thing(agent, "member")],
       openAgent: [thing(openAgent, "stranger", "left", "removed", "member")],
+      turnedOff: [thing(off.id)],
+      turnedOffChat: [thing(off.conversationId)],
       seat: [thing(agent), thing(member.id, "member")],
       friend: [thing(mate.id)],
       someone: [thing(passer.id)],
@@ -551,7 +558,6 @@ async function world(): Promise<World> {
       errand: [open, held, writing, over].map((s) => thing(s.errand.id)),
       personErrand: [thing(personErrand)],
       external: [thing(external)],
-      anAgent: [thing(external, "member")],
       connection: [thing(connection)],
       testRun: [thing(testRun)],
       call: [thing(randomUUID())],
