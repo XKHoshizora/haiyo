@@ -189,6 +189,8 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
     "131's Down drops agent_runs.group_look_shown: whether an answer being written in a group was shown the look. A run in flight at that moment is prepared again by the next worker, which decides afresh; nothing said or charged changes. It must be undone before 130.",
   "132_group_seats":
     "132's Down drops memberships.seat_version and attention_after_seq. A change of seat and where counting began are forgotten. Roles, stays and read markers remain. It must be undone before 131.",
+  "173_timer_lines":
+    "173's Down forgets which of its owner's lines a timer was made from but the newest: a recall of an earlier one no longer stops it. Of two running timers one message asked for at the same time, the later one stops. Undo before 171.",
   "171_digest_item_version":
     "171's Down forgets which version of each note an Agent's mention was made from. The code before it reads none of it; applied again, the words of earlier mentions are no longer shown. Notes and messages remain. Undo before 170.",
   "170_proposal_confirmed_at":

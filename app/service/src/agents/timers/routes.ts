@@ -13,6 +13,7 @@ import { readOwnedAgent } from "../store.ts";
 import { announceTimers } from "./announce.ts";
 import { changeTimer, countFrom, lockTimer, ownerClock, resumeTimer, stopTimer, TIMER_COLUMNS, type OwnerClock, type TimerRow } from "./store.ts";
 import { calendarDate, clockTime, instantOf, ruleOf, wallOf, type Rule } from "./when.ts";
+import { couldRead } from "./words.ts";
 
 /**
  * Timers on the web (design 2026-12-16, step 2 as built; README "An Agent's timers"): the line under an answer (`GET
@@ -23,7 +24,7 @@ import { calendarDate, clockTime, instantOf, ruleOf, wallOf, type Rule } from ".
 
 /**
  * What a person is shown of a timer. Never the owner's sentence: only the Agent's note of it (`what`) — and that only to whoever could see
- * it asked for (its owner; a member whose stay began before the owner's words), else null: the line without its label. Its rule is facts
+ * it asked for (its owner; a member whose stay began before the first of the owner's lines it was made from), else null: the line without its label. Its rule is facts
  * on the owner's clock — the web says it in its own words and language. A member who is not its owner is shown a timer only while it runs,
  * and never why a moment did not run (`missed`), when it last ran or how a one-off ended: those are its owner's.
  */
@@ -82,7 +83,7 @@ type ViewRow = TimerRow & { own: boolean; title: string | null; staying: boolean
 
 /**
  * `r` as `reader` is shown it, on its owner's clock `zone`. `seesFrom`: where the reader's view of its room begins (their stay's joining
- * seq) — its note is shown only when it was asked for after that; null: from the start (its owner).
+ * seq) — its note is shown only when every line it was made from came after that; null: from the start (its owner).
  */
 function toView(r: ViewRow, zone: string, reader: string, seesFrom: number | null): TimerView {
   const rule = ruleOf(r.rule);
@@ -95,7 +96,7 @@ function toView(r: ViewRow, zone: string, reader: string, seesFrom: number | nul
         ? { repeat: "once", time: `${pad(at!.h)}:${pad(at!.mi)}`, date: `${at!.y}-${pad(at!.m)}-${pad(at!.d)}` }
         : rule;
   const mine = r.owner_id === reader;
-  const sees = mine || seesFrom === null || (r.said_seq !== null && Number(r.said_seq) > seesFrom);
+  const sees = mine || seesFrom === null || couldRead(r.said_seqs, seesFrom);
   return {
     id: r.id,
     agentId: r.agent_id,

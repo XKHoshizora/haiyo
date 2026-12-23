@@ -47,7 +47,7 @@ export const TIMER_NOTES = {
   past: "这个时间已经过了，没有定。照实告诉主人。",
   owner_only: "只有你的主人亲口说的才能定时、改或停。这次什么也没做，照实告诉对方。",
   ended: "主人这句话定的这一件已经停了或做完了，没有再定。照实告诉主人。",
-  same: "同一句话里已经有一件是这个时间（见 number），没有改。",
+  same: "同一句话里已经有同样的一件是这个时间（见 number），没有改。",
   not_found: "没有这个编号。先用 list 看看定好的。",
   full: "已经定了很多件事，这次没有定。照实告诉主人，可以先停掉用不上的。",
 } as const;
@@ -58,10 +58,10 @@ export interface Timed {
   id: string;
   /** Its number with this Agent (`定时 n`). */
   n: number;
-  /** The owner's own sentence. */
+  /** The owner's own lines it was made from, oldest first. */
   said: string;
-  /** Where the owner said it (its seq in the room): a reader who came after it is never shown it. Null: not known. */
-  saidSeq: number | null;
+  /** Where each of them stands in the room: a reader who came after any of them is never shown them. Empty: not known. */
+  saidSeqs: number[];
   /** What the Agent noted it as, when it was set. */
   what: string;
   /** When the timer was set (ISO). */
@@ -80,16 +80,20 @@ export function timedOf(v: unknown): Timed | null {
   const t = v as Record<string, unknown>;
   if (typeof t.id !== "string" || typeof t.n !== "number" || typeof t.said !== "string" || typeof t.what !== "string" || typeof t.setAt !== "string" || typeof t.at !== "string") return null;
   const firedAt = typeof t.firedAt === "string" ? t.firedAt : t.at;
-  const saidSeq = typeof t.saidSeq === "number" && Number.isSafeInteger(t.saidSeq) ? t.saidSeq : null;
-  return { id: t.id, n: t.n, said: t.said, saidSeq, what: t.what, setAt: t.setAt, at: t.at, firedAt, ...(t.stop === true ? { stop: true as const } : {}) };
+  // (`saidSeq`: a row written before every line was kept, the newest alone.)
+  const saidSeqs = (Array.isArray(t.saidSeqs) ? t.saidSeqs : [t.saidSeq]).filter((s): s is number => Number.isSafeInteger(s));
+  return { id: t.id, n: t.n, said: t.said, saidSeqs, what: t.what, setAt: t.setAt, at: t.at, firedAt, ...(t.stop === true ? { stop: true as const } : {}) };
 }
 
+/** Whether someone whose view of a room begins after `from` could read every line, standing at `seqs`, that a timer was made from. */
+export const couldRead = (seqs: readonly number[], from: number): boolean => seqs.length > 0 && Math.min(...seqs) > from;
+
 /**
- * Whether the owner's sentence may be shown to a reply whose history starts after `from` (its strictest reader's line: in a group the
- * asker's line, in the Agent's own conversation 0): the sentence is history at its own place, as every message is. A sentence of
- * unknown place is shown nowhere but the owner's own conversation.
+ * Whether the owner's lines may be shown to a reply whose history starts after `from` (its strictest reader's line: in a group the
+ * asker's line, in the Agent's own conversation 0): they are history at their own place, as every message is. Lines of unknown place are
+ * shown nowhere but the owner's own conversation.
  */
-export const saidShown = (timed: Pick<Timed, "saidSeq">, from: number, own: boolean): boolean => (timed.saidSeq === null ? own : timed.saidSeq > from);
+export const saidShown = (timed: Pick<Timed, "saidSeqs">, from: number, own: boolean): boolean => (timed.saidSeqs.length === 0 ? own : couldRead(timed.saidSeqs, from));
 
 /** A day as the facts say it: `12月16日`. */
 const dayWords = (at: Date, zone: string): string => momentWords(at, zone).split(" ")[0]!;
@@ -155,6 +159,34 @@ export const TIMER_QUESTION: Question = {
 };
 /** Above this the answer is yes. */
 export const TIMER_YES = 0.7;
+
+/** The key of the question about the owner's line `i` of an exchange (`lineQuestions`). */
+export const lineKey = (i: number): string => `timer_line_${i}`;
+/** From this on a line is part of the timer. A line kept too many is words the Agent is given again; one left out is a wish it forgets. */
+export const LINE_YES = 0.5;
+
+/**
+ * For each of the owner's lines of `said` but the newest, in their order (`before`, then `lines`): is it part of what this timer was asked
+ * for with? Put beside `TIMER_QUESTION`, in the same request and about the same state; each line is named by where it stands there.
+ */
+export function lineQuestions(said: Pick<Exchange, "before" | "lines">): Question[] {
+  const where = said.before.flatMap((line, i) => ("owner" in line ? [`\`before[${i}].owner\``] : []));
+  let row = 1;
+  for (const text of said.lines) {
+    const last = row + text.split("\n").length - 1;
+    where.push(`${row === last ? `line ${row}` : `lines ${row} to ${last}`} of \`owner_message\``);
+    row = last + 1;
+  }
+  return where.slice(0, -1).map((line, i) => ({
+    key: lineKey(i),
+    type: "noul",
+    instructions: `The person who wrote \`owner_message\` asks for this timer: \`timer.what\`, at \`timer.when\`. Is ${line}, which they wrote too, part of asking for it?`,
+    criteria: {
+      true: "it names this task or this time, says how the task is to be done (what about, for whom, in what way), or tells of the need this timer is for",
+      false: "it is about something else: another task or another timer, small talk, a greeting, thanks",
+    },
+  }));
+}
 
 const WEEKDAY_NAMES_EN = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"] as const;
 

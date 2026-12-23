@@ -91,7 +91,7 @@ it("a tap is textless, quotes its question and continues exactly M in one reply,
   expect(await ownerWroteACall(db, runId)).toBe(false);
   expect(await ownerCallOf(db, runId)).toBeNull();
   // (What a tap may complete is a reminder the typed message asked for: tests/timers-exchange.test.ts. This site has no decision model.)
-  expect(await ownerExchange(db, runId)).toMatchObject({ seq: m.seq, said: m.text, lines: ["素朴"] });
+  expect(await ownerExchange(db, runId)).toMatchObject({ own: [{ seq: m.seq, text: m.text, always: true }, { seq, text: "素朴", always: true }], lines: ["素朴"] });
   expect(gateway.calls.at(-2)?.tools?.some(t => ["timer", "my_activity", "ask_agent"].includes(t.name))).toBe(false);
   expect((await read(owner, room, seq)).card).toMatchObject({ selected: 1, closed: "answered" });
   const turns = gateway.calls.at(-2)!.messages;
@@ -357,7 +357,9 @@ it.each([true, false])("typed calls keep their ordinary tools when folded with a
   gateway.callTools([tool]).reply("好");
   await run();
   expect(await ownerCallOf(db, id)).toMatchObject({ seq: typed.seq });
-  expect(await ownerExchange(db, id)).toMatchObject({ seq: typed.seq });
+  // (A tap made after they had typed on is no answer of theirs; one made before is.)
+  expect(await ownerExchange(db, id)).toMatchObject({ lines: tapFirst ? ["典雅", "换一种"] : ["换一种"] });
+  expect((await ownerExchange(db, id))!.own.at(-1)).toEqual({ seq: typed.seq, text: "换一种", always: true });
   expect(gateway.calls.at(-2)?.tools?.some(t => t.name === "my_activity")).toBe(true);
   expect(gateway.calls.at(-2)?.tools?.some(t => t.name === "offer_choices")).toBe(true);
   const latest = await db.query("select source_seq::int as seq from message_cards where conversation_id=$1 and closed_at is null", [room]);

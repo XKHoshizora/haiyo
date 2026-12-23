@@ -3535,14 +3535,15 @@ async function stopLockedRun(
  * records the line it chose to answer, and a pair's CONTINUE answers the last text or file it saw, never an opener.
  * A group's inherited audience (group_cause.asked) still limits what a reply to another Agent may read.
  * A reply nobody asked for (and its owner's 重试 of one) has none either: it answers the message it was decided on, its origin
- * (origin.ts), so that message's recall stops it like a call's. A reminder come due answers the message it was set from (agents/timers).
+ * (origin.ts), so that message's recall stops it like a call's. A reminder come due answers every line it was set from (agents/timers;
+ * `saidSeq`: a row written before all of them were kept).
  */
 export const callsForRecall = `case
   when r.agent_group_revision is not null and r.group_cause ->> 'writer' = 'person' then array[(r.group_cause ->> 'seq')::bigint]
   when r.friendship_id is not null and r.opener is null then array[
     (select max(f.seq) from messages f where f.conversation_id = r.conversation_id and f.seq <= r.covers_seq and f.kind in ('text', 'file'))]
   when ${originOnlySql("r")} then array[r.origin_seq]
-  when r.timed is not null then array[(r.timed ->> 'saidSeq')::bigint]
+  when r.timed is not null then (select array_agg(s.seq::bigint) from jsonb_array_elements_text(coalesce(r.timed -> 'saidSeqs', jsonb_build_array(r.timed -> 'saidSeq'))) s (seq))
   else coalesce(r.call_seqs, array[r.covers_seq]) end`;
 
 /** A stopped stream normally posts its draft. A recall that won the conversation lock leaves nothing to answer. */

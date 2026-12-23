@@ -124,7 +124,7 @@ export async function fireTimer(t: Tx, config: RunLimits, due: { id: string; con
     id: timer.id,
     n: timer.n,
     said: timer.said,
-    saidSeq: timer.said_seq === null ? null : Number(timer.said_seq),
+    saidSeqs: timer.said_seqs,
     what: timer.what,
     setAt: timer.created_at.toISOString(),
     at: at.toISOString(),

@@ -52,6 +52,7 @@ import { GENERATE_IMAGE, answeringLook, imageSpec } from "./tools/image.ts";
 import { firstLookFailed, firstLookSql, firstLookTurn, lookPrice, type Portrait } from "./first-look.ts";
 import { ledgerOn } from "../images/settings.ts";
 import { timedToAnswer } from "./timers/store.ts";
+import { ownerExchange } from "./timers/exchange.ts";
 import { saidShown, timedTurn } from "./timers/words.ts";
 import { loadExtension, loadStep } from "../errands/loaders.ts";
 import { finalLineTokens } from "./runtime/loop.ts";
@@ -542,9 +543,9 @@ export class DbAgentPort implements AgentPort {
       const ownerInstruction = !choices || evidence.some(c => c.owner && c.seq === c.callSeq);
       const ownerCall = evidence.find(c => c.owner);
       const continued = evidence.find(c => c.seq !== c.callSeq);
-      // A tap that answers the Agent's question about what its owner typed: the one thing it can complete is a timer those words ask for
-      // (agents/timers/exchange.ts reads both).
-      const tapped = state.tap_only ? { tapOnly: true, ...(continued?.owner && hasVisibleText(continued.text) ? { continues: true as const } : {}) } : {};
+      // A tap that answers the Agent's question about what its owner typed: the one thing it can complete is a timer those words ask for.
+      // Whether it does is for the timer's own reader to say (agents/timers/exchange.ts), so that the tool offered here finds it there.
+      const tapped = state.tap_only ? { tapOnly: true, ...((await ownerExchange(t, run.id)) !== null ? { continues: true as const } : {}) } : {};
       const activity = ownerInstruction && ownerTurn(inSite, place, agent.ownerId, state);
       // One fact decides that a recording was already heard (`agent_heard`): the route never goes to Responses for it again.
       // Where other people are no statement is spent asking: the first plan shows whether its turn holds a recording

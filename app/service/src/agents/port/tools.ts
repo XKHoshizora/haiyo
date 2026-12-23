@@ -198,10 +198,7 @@ export const toolsMethods = {
         },
         { runId: run.id, agentId: run.agentId, ownerId: run.ownerId, conversationId: run.conversationId, place },
         call.input,
-        (id) => {
-          const set = (flags.timers ??= []);
-          if (!set.includes(id)) set.push(id);
-        },
+        (flags.timers ??= []),
       );
     }
     const { shown, ownerAsked, ownerSeq, guard } = flags.tools;
