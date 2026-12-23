@@ -1181,11 +1181,12 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
   .md-copy { top: 9px; }
 }
 .md-table { max-width: 100%; overflow-x: auto; }
-/* A table goes on past the side that fades (ui/WideTable.jsx says which), and its edge is whole again at the end. */
+/* A table goes on past the side that fades (ui/WideTable.jsx says which), and its edge is whole again at the end. (`black` in a mask is no
+   colour of the page: it is where the table is shown.) */
 .wide-table[data-cut] {
   --cut-before: 0px; --cut-after: 0px;
-  -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--cut-before), #000 calc(100% - var(--cut-after)), transparent);
-  mask-image: linear-gradient(to right, transparent, #000 var(--cut-before), #000 calc(100% - var(--cut-after)), transparent);
+  -webkit-mask-image: linear-gradient(to right, transparent, black var(--cut-before), black calc(100% - var(--cut-after)), transparent);
+  mask-image: linear-gradient(to right, transparent, black var(--cut-before), black calc(100% - var(--cut-after)), transparent);
 }
 .wide-table:is([data-cut="before"], [data-cut="both"]) { --cut-before: 28px; }
 .wide-table:is([data-cut="after"], [data-cut="both"]) { --cut-after: 28px; }

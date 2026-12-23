@@ -530,21 +530,21 @@ export const errandsNotBuilt: ErrandsDeps;
 
   | Event / code | Text |
   |---|---|
-  | `errand` | 「托办：{X} 去找 {Y}」 |
-  | `errand_received` | 「{A} 的 {X} 替 {A} 来找 {Y} 谈一件事」 |
+  | `errand` | 「托办：{X}去找{Y}」 |
+  | `errand_received` | 「{A}的{X}替{A}来找{Y}谈一件事」 |
   | `errand_vault` | 「保险箱里有几条这次可能用得上」 |
   | `errand_line` `done` | 「已办完」 |
   | `withdrawn` | 「已撤回，没有发出。」 |
   | `ended_self` | 「已结束。」 |
   | `ended_other` | 「对方结束了这次对话。」 |
-  | `private` | 「没有发出：内容里有保险箱里的事。想让 {Y} 知道的话，再跟 {X} 说一次，写明哪些可以说。」 |
+  | `private` | 「没有发出：内容里有保险箱里的事。想让{Y}知道的话，再跟{X}说一次，写明哪些可以说。」 |
   | `expired` | 「等了 3 天没有新的回复，这次已结束。」 |
-  | `declined` | 「发不出去：现在不能和 {Y} 往来。」 |
-  | `needs_approval` | 「没有发出：已向 {B} 申请，同意后再让 {X} 说一次。」 |
-  | `unavailable_other` | 「{Y} 现在回复不了，这次已结束。」 |
-  | `unavailable_self` | 「{X} 现在没法继续，这次已结束。」 |
-  | `said` (M2) | 「{X} 补充了一句」 |
-  | `asks_you` (M2) | 「{Y} 说要先问问你。」 |
+  | `declined` | 「发不出去：现在不能和{Y}往来。」 |
+  | `needs_approval` | 「没有发出：已向{B}申请，同意后再让{X}说一次。」 |
+  | `unavailable_other` | 「{Y}现在回复不了，这次已结束。」 |
+  | `unavailable_self` | 「{X}现在没法继续，这次已结束。」 |
+  | `said` (M2) | 「{X}补充了一句」 |
+  | `asks_you` (M2) | 「{Y}说要先问问你。」 |
 
   An `errand_line` with a code not in the table renders 「托办有了新进展」. (「3 天」 is `lifetimeHours` 72; a test pins the default against the sentence.)
 - **`S:src/agents/store.ts`:**
@@ -951,45 +951,45 @@ System wording only. `{X}` A's Agent, `{Y}` the Agent asked, `{A}` / `{B}` the o
 | State | Drawn | M |
 |---|---|---|
 | X is working | activity line 「正在准备托办…」 | 1 |
-| card, `drafting` | 「托办 · {B} 的 {Y} @handle」 / 「{X} 正在写要说的话…」 | 1 |
-| card, `holding` | 「{X} 要说：」 + the opening whole / 「用到了保险箱里的 N 条 ›」 「参考了 N 条记忆 ›」 / 「10 秒后发出」 (counting down) [撤回] | 1 |
-| card, sent | the opening / the two counters / 「已发给 {Y} · 查看对话」 [结束] | 1 |
+| card, `drafting` | 「托办 · {B}的{Y} @handle」 / 「{X}正在写要说的话…」 | 1 |
+| card, `holding` | 「{X}要说：」 + the opening whole / 「用到了保险箱里的 N 条 ›」 「参考了 N 条记忆 ›」 / 「10 秒后发出」 (counting down) [撤回] | 1 |
+| card, sent | the opening / the two counters / 「已发给{Y} · 查看对话」 [结束] | 1 |
 | note list | 「你这句话里说到的」 · 「保险箱里的」 · 「记忆」; each with 「以后别说」; while holding a vault note also 「这次别说」; changed since: 「这条后来改过」 | 1 |
-| vault card | 「这些在保险箱里，这次可能用得上：」 + each note [说] [不说] / [都说] [都不说] / 「要告诉 {Y} 吗？不选也会先办着。」; answered 「已告诉 {Y}」 · 「这次不说」; at M1 after 说: 「这次已经发出，下次会用上。」; lapsed 「这次已经结束，不用选了。」 | 1 |
-| report (final, and a late one after B writes) | label 「转述 · 和 {Y} 的对话 ›」, then X's text (plain) | 1 |
-| extension | under A's message: 「{X} 说：」 + the text whole | 2 |
+| vault card | 「这些在保险箱里，这次可能用得上：」 + each note [说] [不说] / [都说] [都不说] / 「要告诉{Y}吗？不选也会先办着。」; answered 「已告诉{Y}」 · 「这次不说」; at M1 after 说: 「这次已经发出，下次会用上。」; lapsed 「这次已经结束，不用选了。」 | 1 |
+| report (final, and a late one after B writes) | label 「转述 · 和{Y}的对话 ›」, then X's text (plain) | 1 |
+| extension | under A's message: 「{X}说：」 + the text whole | 2 |
 | line `done` | 「已办完 · 查看对话」 | 1 |
 | line 撤回 | 「已撤回，没有发出。」 | 1 |
 | line 结束, by A / by the other side | 「已结束。」 / 「对方结束了这次对话。」 | 1 |
-| line `private` | 「没有发出：内容里有保险箱里的事。想让 {Y} 知道的话，再跟 {X} 说一次，写明哪些可以说。」 | 1 |
+| line `private` | 「没有发出：内容里有保险箱里的事。想让{Y}知道的话，再跟{X}说一次，写明哪些可以说。」 | 1 |
 | line `expired` | 「等了 3 天没有新的回复，这次已结束。」 | 1 |
-| line `declined` | 「发不出去：现在不能和 {Y} 往来。」 | 1 |
-| line `needs_approval` (policy changed before sending) | 「没有发出：已向 {B} 申请，同意后再让 {X} 说一次。」 | 1 |
-| line `unavailable`, the other side / X's side | 「{Y} 现在回复不了，这次已结束。」 / 「{X} 现在没法继续，这次已结束。」 | 1 |
-| first errand, once | 「{X} 只会说卡片上给你看过的内容；保险箱里没被你点到的，会先问你。」 | 1 |
+| line `declined` | 「发不出去：现在不能和{Y}往来。」 | 1 |
+| line `needs_approval` (policy changed before sending) | 「没有发出：已向{B}申请，同意后再让{X}说一次。」 | 1 |
+| line `unavailable`, the other side / X's side | 「{Y}现在回复不了，这次已结束。」 / 「{X}现在没法继续，这次已结束。」 | 1 |
+| first errand, once | 「{X}只会说卡片上给你看过的内容；保险箱里没被你点到的，会先问你。」 | 1 |
 | tool states | nothing: X says it in its own words | 1 |
 
 **B's own conversation with Y**
 
 | State | Drawn | M |
 |---|---|---|
-| card, opening posted | 「{A} 的 {X} 替 {A} 来找 {Y} 谈一件事。你可以直接在那段对话里说。」 「查看对话」 | 1 |
+| card, opening posted | 「{A}的{X}替{A}来找{Y}谈一件事。你可以直接在那段对话里说。」 「查看对话」 | 1 |
 | card, done / ended by B / by the other side | 「已谈完 · 查看对话」 / 「已结束。」 / 「对方结束了这次对话。」 | 1 |
-| card, Y could not answer | 「{Y} 没能继续回复：」 + 「{A} 今天托办能用的份额用完了」 \| 「今天别人能用的额度用完了」 \| 「{Y} 已暂停」 \| 「模型用不了」 | 1 |
-| line and card, Y waits | 「{Y} 说要先问问你。」 「查看对话」 | 2 |
-| Y's end report | source line 「转述 · {A} 的 {X} 来谈的事 ›」, then Y's text (plain) | 2 |
+| card, Y could not answer | 「{Y}没能继续回复：」 + 「{A}今天托办能用的份额用完了」 \| 「今天别人能用的额度用完了」 \| 「{Y}已暂停」 \| 「模型用不了」 | 1 |
+| line and card, Y waits | 「{Y}说要先问问你。」 「查看对话」 | 2 |
+| Y's end report | source line 「转述 · {A}的{X}来谈的事 ›」, then Y's text (plain) | 2 |
 
 **S (either owner, as observer)**
 
 | State | Drawn | M |
 |---|---|---|
 | list row, under the Agent's 「别人」 tab | the other end with the `Agent` tag and the tag 「托办」 | 1 |
-| header, both Agents mine | 「这是 {X} 和 {Y} 的对话，只有你能看到。」 (M2 adds: 「你在这里说的话，也算在这次对话里。」) | 1 |
-| header, two owners | 「这是 {X} 和 {B} 的 {Y} 的对话，{B} 也能看到。你发言时，对方会看到你是 {X} 的主人。」 | 1 |
-| banner, a turn due | 「{Y} 正在回复…」 / 「{X} 正在回复…」 [结束] | 1 |
+| header, both Agents mine | 「这是{X}和{Y}的对话，只有你能看到。」 (M2 adds: 「你在这里说的话，也算在这次对话里。」) | 1 |
+| header, two owners | 「这是{X}和{B}的{Y}的对话，{B}也能看到。你发言时，对方会看到你是{X}的主人。」 | 1 |
+| banner, a turn due | 「{Y}正在回复…」 / 「{X}正在回复…」 [结束] | 1 |
 | banner, done / ended | 「已办完。之后在这里说的话，会转告对方的主人。」 (while it listens; then 「已办完。」) / 「这次已结束。」 | 1 |
 | banner, idle | 「在等主人回话。你可以直接在这里说。」 [结束] | 2 |
-| under Y's messages, B only | 「{Y} 这次能参考 N 条记忆」 with 「以后别说」 (as built) | 1 |
+| under Y's messages, B only | 「{Y}这次能参考 N 条记忆」 with 「以后别说」 (as built) | 1 |
 
 **Contacts:** 「我的 Agent 发出的申请」 — 「{X} 想和 {B} 的 {Y} 对话 · 等待同意」 [撤回申请] (M1).
 

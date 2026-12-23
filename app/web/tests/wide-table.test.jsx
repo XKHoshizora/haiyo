@@ -57,7 +57,7 @@ describe("a table that goes on past its box", () => {
   it("the stylesheet fades the side that is cut, and only that one", () => {
     const rules = stylesheet();
     const said = (selector, name) => rulesFor(rules, selector, null).map((r) => r.decl[name]).filter(Boolean);
-    expect(said(".wide-table[data-cut]", "mask-image")).toEqual(["linear-gradient(to right, transparent, #000 var(--cut-before), #000 calc(100% - var(--cut-after)), transparent)"]);
+    expect(said(".wide-table[data-cut]", "mask-image")).toEqual(["linear-gradient(to right, transparent, black var(--cut-before), black calc(100% - var(--cut-after)), transparent)"]);
     expect(said(".wide-table[data-cut]", "--cut-before")).toEqual(["0px"]);
     expect(said(".wide-table[data-cut]", "--cut-after")).toEqual(["0px"]);
     expect(said('.wide-table:is([data-cut="before"], [data-cut="both"])', "--cut-before")).toEqual(["28px"]);

@@ -108,12 +108,20 @@ describe("GET /api/models", () => {
     const [fast] = app.deps.config.siteModels;
     const siteModels = [{ ...fast!, id: "glm", baseUrl: "https://api.z.ai/api/paas/v4" }, { ...fast!, id: "relayed", model: "via/gpt-4.1-mini" },
       // A private address is nobody's name: nothing is said of who processes it, nor half of it (its maker alone).
-      { ...fast!, id: "own", baseUrl: "http://127.0.0.1:9/v1", model: "via/gpt-4.1-mini" }];
+      { ...fast!, id: "own", baseUrl: "http://127.0.0.1:9/v1", model: "via/gpt-4.1-mini" },
+      // The one that answers when it cannot, by the same rule.
+      { ...fast!, id: "backed", standIn: "glm" }, { ...fast!, id: "backed-by-own", standIn: "own" }];
     const named = await buildApp({ config: { ...app.deps.config, siteModels }, db }, { agentWorker: false, answerFloor: NO_ANSWER_FLOOR, staleRunSweep: false });
     try {
       const owner = await signUp(named, "processor");
       const res = await api(named, owner, "GET", "/api/models");
-      expect(res.json.siteModels.map((m: { id: string; vendor?: string }) => [m.id, m.vendor ?? null])).toEqual([["glm", "Z.ai（智谱国际）"], ["relayed", "example.test、OpenAI"], ["own", null]]);
+      expect(res.json.siteModels.map((m: { id: string; vendor?: string; standInVendor?: string }) => [m.id, m.vendor ?? null, m.standInVendor ?? null])).toEqual([
+        ["glm", "Z.ai（智谱国际）", null],
+        ["relayed", "example.test、OpenAI", null],
+        ["own", null, null],
+        ["backed", "example.test", "Z.ai（智谱国际）"],
+        ["backed-by-own", "example.test", null],
+      ]);
       expect(JSON.stringify(res.json)).not.toContain("api.example.test");
     } finally {
       await named.close();

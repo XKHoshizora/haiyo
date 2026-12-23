@@ -297,7 +297,7 @@ describe("B's own conversation reads `errand_received`", () => {
   it("askedBy (owner, agent), conversationId, state, cause, endedBy", async () => {
     await openOwn([wire(A1, 1, ME_ID, "早"), card(2, "errand_received", E3, RECEIVED_DONE), card(3, "errand_received", E1, RECEIVED_ENDED)]);
     // askedBy → who came; state done + conversationId → 已谈完 and 查看对话.
-    expect(li(2).querySelector(".errand-received-text").textContent).toBe("阿波的小米替阿波来找小助手谈一件事。你可以直接在那段对话里说。");
+    expect([...li(2).querySelectorAll(".errand-who > *")].map((x) => x.textContent)).toEqual(["阿波的小米", "替阿波来找小助手谈一件事"]);
     expect(li(2).querySelector(".errand-received-state").textContent).toBe("已谈完");
     expect(inLi(2).getByRole("link", { name: "查看对话" }).getAttribute("href")).toBe(`/chat/${S2}`);
     // state ended, cause null, endedBy "other" → 对方结束了这次对话。
