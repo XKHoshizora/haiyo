@@ -2,13 +2,16 @@ import { randomUUID } from "node:crypto";
 import { afterEach, expect, it } from "vitest";
 import { countFrom, createTimer, TIMER_OF_RECALLED, TIMER_OF_REMOVED } from "../src/agents/timers/store.ts";
 import type { Timed } from "../src/agents/timers/words.ts";
+import type { Tx } from "../src/db.ts";
 import { askForAgent } from "../src/errands/ask.ts";
 import { readRecord, saidSha256, storeRecord } from "../src/errands/askback.ts";
+import { recallMessage } from "../src/messages/recall.ts";
 import { forgetRemovedContext } from "../src/messages/removed.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
 import { latestRunId, mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { seedErrand } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
+import { holdLocks, waitersBehind } from "./helpers/locks.ts";
 import { scriptedGateway } from "./helpers/models.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
 import { closeAllSockets, connect } from "./helpers/ws.ts";
@@ -42,11 +45,10 @@ async function holding(word: string): Promise<string[]> {
 
 const CLOCK = { zone: "Asia/Shanghai", held: "Asia/Shanghai" };
 const RULE = { repeat: "weekly" as const, time: "08:00", weekdays: [5] };
-/** A timer of `agentId` set from the owner's message at `seq`, as the tool makes it. */
-const set = (o: { agentId: string; ownerId: string; conversationId: string; seq: number; text: string }) =>
-  db.tx((t) =>
-    createTimer(t, { agentId: o.agentId, ownerId: o.ownerId, conversationId: o.conversationId, rule: RULE, what: o.text, said: o.text, saidSeq: o.seq, count: countFrom({ rule: RULE, last_on: null }, CLOCK, new Date())! }),
-  );
+/** A timer of `agentId` set from the owner's message at `seq`, as the tool makes it: in transaction `t`, or in one of its own (`set`). */
+const making = (o: { agentId: string; ownerId: string; conversationId: string; seq: number; text: string }) => (t: Tx) =>
+  createTimer(t, { agentId: o.agentId, ownerId: o.ownerId, conversationId: o.conversationId, rule: RULE, what: o.text, said: o.text, saidSeq: o.seq, count: countFrom({ rule: RULE, last_on: null }, CLOCK, new Date())! });
+const set = (o: Parameters<typeof making>[0]) => db.tx(making(o));
 /** A run that timer made, in `status`. */
 const fired = async (timer: { id: string; n: number }, o: { agentId: string; ownerId: string; conversationId: string; seq: number; text: string }, status: "queued" | "done") => {
   const at = new Date().toISOString();
@@ -85,6 +87,36 @@ it("a reminder set from a recalled message stops with it: the line says 已停�
   expect((await db.query("select 1 from messages where conversation_id = $1 and sender_id = $2 and kind = 'text'", [agent.conversationId, agent.id])).rowCount).toBe(0);
   // The model was still being asked about it when it was recalled: nothing is set.
   expect(await set({ ...o, seq })).toBe("taken_back");
+}, 60_000);
+
+it("a reminder set and its message recalled at the same moment: the second waits for the first, and none is left whichever came first", async () => {
+  const owner = await signUp(app, "madeatonce");
+  const agent = await mustCreateAgent(app, owner, { model: { source: "site", id: "fast" } });
+  const base = { agentId: agent.id, ownerId: owner.id, conversationId: agent.conversationId };
+  const running = async () => (await db.query("select 1 from agent_timers where agent_id = $1 and state = 'on'", [agent.id])).rowCount;
+
+  // The recall is under way: what it takes back is not committed, and the reminder must not be made from what can still be read.
+  const first = { ...base, seq: await say(owner, agent.conversationId, "第一句"), text: "第一句" };
+  const recalling = holdLocks(db, (t) => recallMessage(t, owner.id, agent.conversationId, first.seq));
+  const recallPid = await recalling.pid;
+  const late = set(first);
+  const setWaited = await waitersBehind(db, recallPid);
+  recalling.release();
+  await recalling.done;
+  expect(await late).toBe("taken_back");
+  expect(setWaited).toBe(true);
+
+  // The reminder is being made: the recall must find it, and stops it.
+  const second = { ...base, seq: await say(owner, agent.conversationId, "第二句"), text: "第二句" };
+  const setting = holdLocks(db, making(second));
+  const setPid = await setting.pid;
+  const recalled = recall(owner, agent.conversationId, second.seq);
+  const recallWaited = await waitersBehind(db, setPid);
+  setting.release();
+  await setting.done;
+  await recalled;
+  expect(await running()).toBe(0);
+  expect(recallWaited).toBe(true);
 }, 60_000);
 
 it("a reminder already being written when its message is recalled is not said", async () => {
