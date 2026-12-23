@@ -75,10 +75,22 @@ const TABLE = {
   ],
 };
 
+/** Who talks with which Agent in the part under way. */
+let talk = null;
+// A site kept between runs outlives the part: a reminder still on there would come every week and take the stand-in model's next words.
+test.afterEach(async () => {
+  if (talk === null) return;
+  const { lin, agent } = talk;
+  talk = null;
+  const { timers } = await (await lin.request.get(`/api/agents/${agent.id}/timers`)).json();
+  for (const timer of timers.filter((t) => t.state === "on")) expect((await lin.request.post(`/api/timers/${timer.id}/stop`, { data: {} })).status()).toBe(200);
+});
+
 async function withAgent(people, name = "阿厨") {
   const lin = await people.member("lin", { displayName: "小林", contextOptions: screenOf() });
   await grantPoints(lin, "100");
   const agent = await agentApi(lin, { name });
+  talk = { lin, agent };
   const page = lin.page;
   await page.reload();
   const chat = await openChat(page, name);

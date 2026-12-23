@@ -35,17 +35,22 @@ export const isPhone = () => test.info().project.name === "phone";
 /** The context options of a person holding this run's screen. */
 export const screenOf = () => SCREENS[isPhone() ? "phone" : "desktop"];
 
-/** For the top of each part: the site as strangers meet it, and both stand-in models empty at the start of each part. */
+/**
+ * For the top of each part: the site as strangers meet it, and both stand-in models empty before each part and after it (an answer that a
+ * failed part left hanging would hold its Agent on a site kept between runs).
+ */
 export function onAnOpenSite() {
   test.skip(!canControlService, "needs the local service, its model stub and its database");
   test.beforeAll(async () => {
     // (A system kept between runs, playwright.config.mjs, is an open site already.)
     if (process.env.WALK_KEPT !== "1") await restartService(OPEN_SITE);
   });
-  test.beforeEach(async () => {
+  const empty = async () => {
     await modelStub.reset();
     await judgeStub.reset();
-  });
+  };
+  test.beforeEach(empty);
+  test.afterEach(empty);
 }
 
 /** The site as one that really sends mail (the suite's keeps it in its outbox): what a stranger reads after registering is about their inbox. */
