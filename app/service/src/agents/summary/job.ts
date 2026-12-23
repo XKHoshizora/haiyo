@@ -11,7 +11,6 @@ import { attachmentLabel, entryText, minimalTokens } from "../runtime/context.ts
 import { namesakesHere, sayWhich } from "../names.ts";
 import { drawMark, NO_NAMESAKES, speakerRole } from "../runtime/prompt.ts";
 import { placeOf, type Place } from "../../social/place.ts";
-import { didOpen } from "../../words/lock.ts";
 import { liveAgent, lockAgent } from "../store.ts";
 import { atLongest, callPerson, capped, hasItems, mapItems, noItems, parseSummary, shownForm, summaryInput, summarySystem, whoIn, type Sections } from "./prompt.ts";
 import {
@@ -323,7 +322,7 @@ export async function runSummary(deps: SummaryDeps, job: SummaryJob, ctx: Summar
   const base = await summaryBase(db, agent.id, job.conversationId);
   if (base === null) return;
   const stored = await readSummary(db, job.conversationId, agent.id);
-  if (!didOpen(stored?.items)) return outcomeOfJob("busy");
+  if (stored?.lost) return outcomeOfJob("busy");
   // A summary from before where the Agent may be shown the conversation from now (a new topic, a new stay) is no summary;
   // nor, to build on, is one of text only (written before migration 059: its speakers were text).
   // A foreground call reads for this asker too. The pair may have met long before them: even the old
