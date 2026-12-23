@@ -1613,6 +1613,12 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
 .field-hint { font-size: 13px; color: var(--ink-3); }
 .field-msg { font-size: 13px; color: var(--danger); font-weight: 600; }
 .field-error input, .field-error textarea { border-color: var(--danger); }
+/* On a touch screen a line one types in, and a choice among the fields, are a finger's 44px high: one rule for all, so a new field cannot slip under. */
+@media (pointer: coarse), (max-width: 480px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="button"]):not([type="submit"]),
+  select, .select-trigger, .field > .model-select .ams-trigger { min-height: 44px; }
+  .search, .chat-search { height: 46px; }
+}
 .readonly { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-2); font-size: 15px; }
 .form-actions { display: flex; align-items: center; justify-content: flex-end; gap: 10px; margin-top: 16px; max-width: var(--field-w); flex-wrap: wrap; }
 .form-actions .reason { margin-right: auto; }
