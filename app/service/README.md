@@ -8825,7 +8825,7 @@ it — its acknowledgement still there either way. (Money never stops it: a furt
 offered, and the reply makes its last call all the same: Metering, Extension.)
 Some models say their sentence, call the tool, and finish the next round with nothing (`tests/tools-closing.test.ts`). What was asked
 for is done, so that is no failure: when the last thing its tools did was to change something (`ToolOutcome.changed`, said by the tool
-itself: a timer set, changed or stopped, somebody asked), the acknowledgement IS the answer (`Reply.ahead`). The same message, at
+itself: a timer set, changed or stopped, somebody asked, what a friend may be told kept or ended), the acknowledgement IS the answer (`Reply.ahead`). The same message, at
 its seq, becomes the reply (`messages/model.ts` `acknowledgementAsReply`: the run's id as its `client_txn`, no `ack`, with the timers,
 lookups and calls a reply carries); it is pushed again to everyone who reads it, counts as unread and rings from then on, and still calls
 nobody; the run is `done`. Every other such end — the tools only looked something up (「我帮你查一下」), a call failed or could not do what

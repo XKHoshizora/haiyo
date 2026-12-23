@@ -429,6 +429,26 @@ describe("taken back, and the Agent called nothing for it", () => {
     }
   });
 
+  it("said before the call and nothing after it: the words are the answer, and what else they take back ends as well", async () => {
+    // (Not asked once more for a sentence it has said: there is no answer scripted for that. Only a call that did something is enough.)
+    const quiet = async (text: string, input: Record<string, unknown>) => {
+      gateway.callTools([{ name: MAY_TELL, input }], { text }).empty();
+      expect(await app.agentWorker.runOnce()).toBe(true);
+    };
+    const w = await allowed();
+    await say(w.owner, w.conv, "生日也可以告诉小林");
+    await quiet("好，记下了。", { do: "allow", person: "小林", matter: "生日" });
+    expect(await matters(w)).toContainEqual(["lin", "生日"]);
+    judge.answer(ofLin(["住哪", "生日"]));
+    await say(w.owner, w.conv, "我的行程、住哪、生日，都别再告诉小林了");
+    await quiet("好，都不说了。", { do: "stop", person: "小林", matter: "我的行程" });
+    await memory().idle();
+    expect(await matters(w)).toEqual([["che", "我的行程"]]);
+    const said = (await api(app, w.owner, "GET", `/api/conversations/${w.conv}/messages`)).json.messages.filter((m: { senderId: string }) => m.senderId === w.agent.id);
+    expect(said.slice(-2).map((m: { text: string; ack?: true }) => [m.text, m.ack])).toEqual([["好，记下了。", undefined], ["好，都不说了。", undefined]]);
+    expect((await db.query("select 1 from agent_runs where conversation_id = $1 and status <> 'done'", [w.conv])).rowCount).toBe(0);
+  });
+
   it("nobody is asked where nothing was allowed, where no friend is named, or about what was only just given; no answer ends nothing", async () => {
     const none = await world();
     await say(none.owner, none.conv, "别告诉小林我的行程");

@@ -169,7 +169,7 @@ export interface ToolOutcome {
    */
   carries?: true | "note";
   /**
-   * The call changed something: a timer set, changed or stopped, somebody asked. Only after such a call can what the reply said before it
+   * The call changed something: a timer set, changed or stopped, somebody asked, what a friend may be told kept or ended. Only after such a call can what the reply said before it
    * (「好的，我来定」) stand as its whole answer (worker.ts `toolReply`, `changed`): a call that only looked something up, or that could not do
    * what was asked, leaves it to be told. Said by the tool that did it, never shown to the model.
    */

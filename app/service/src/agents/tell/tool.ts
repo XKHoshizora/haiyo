@@ -154,7 +154,7 @@ export async function mayTellTool(deps: MayTellDeps, scope: MayTellScope, input:
     if (meant.length !== 1) return answer("which", { person: personFact(holders[0]!), matters: permits.map((p) => p.matter) });
     // (Gone already is as good: what the owner asked for is so.)
     await db.tx((t) => endPermit(t, ownerId, meant[0]!.id));
-    return answer("stopped", { person: personFact(holders[0]!), taken_back: meant[0]!.matter });
+    return { ...answer("stopped", { person: personFact(holders[0]!), taken_back: meant[0]!.matter }), changed: true };
   }
 
   const typed = call.own.filter((l) => !l.tapped);
@@ -183,5 +183,5 @@ export async function mayTellTool(deps: MayTellDeps, scope: MayTellScope, input:
   });
   if (done !== "kept") return answer(done);
   deps.wrote?.(ownerId);
-  return answer("kept", { person: personFact(friend), matter });
+  return { ...answer("kept", { person: personFact(friend), matter }), changed: true };
 }
