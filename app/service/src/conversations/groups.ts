@@ -1,3 +1,4 @@
+import { createHash, randomUUID } from "node:crypto";
 import { departure, endRunsInGroup, endStays, type EndedRuns } from "../agents/group-leave.ts";
 import { connectedByUrl } from "../agents/external/kind.ts";
 import type { Queryable, Tx } from "../db.ts";
@@ -69,11 +70,19 @@ async function lockGroup(
   return { conversation, membership };
 }
 
+/** The group one press makes: its id comes from who pressed and the press's own name, so that a second try meets the first one's room. */
+function idOfPress(creatorId: string, clientTxn: string): string {
+  const h = createHash("sha256").update(`${creatorId}:${clientTxn}`).digest("hex");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-8${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`;
+}
+
 /**
  * One invitation, including the people who will read only because their Agent is here. Picking a person seats
  * me as a member too. With only Agents I watch through one of mine, wherever in the list I picked that Agent.
  * Count only speakers. An owner also invited as a friend has one seat, the speaking one. A person friendship
  * never stands in for an Agent friendship or the other way round. Check everything before writing the room.
+ *
+ * `clientTxn` names the press: pressed again because the first answer was lost, it is the same group's id, and nothing is written.
  */
 export async function createGroup(
   t: Tx,
@@ -82,7 +91,9 @@ export async function createGroup(
   memberIds: string[],
   agentIds: string[] = [],
   agentGroups = false,
+  clientTxn?: string,
 ): Promise<{ conversationId: string; change: Change }> {
+  const id = clientTxn === undefined ? randomUUID() : idOfPress(creatorId, clientTxn);
   const picked = [...memberIds, ...agentIds];
   if (new Set(picked).size !== picked.length || picked.length < 2 || picked.includes(creatorId)) {
     throw new AppError(400, "invalid_request");
@@ -110,11 +121,11 @@ export async function createGroup(
   // Until the stored group types meet, only a group without people needs the judgement row. Neither a
   // friendship nor a pair conversation is created here. The new row is private until all stays and notices
   // commit, so no one can open a half-built room and there is no earlier audience or run to interrupt.
-  const { rows } = await t.query<{ id: string }>(
-    "insert into conversations (type, title, creator_id) values ($1, $2, $3) returning id",
-    [people.length ? "group" : "agent_social", title, creatorId],
+  const made = await t.query(
+    "insert into conversations (id, type, title, creator_id) values ($1, $2, $3, $4) on conflict (id) do nothing",
+    [id, people.length ? "group" : "agent_social", title, creatorId],
   );
-  const id = rows[0]!.id;
+  if (made.rowCount === 0) return { conversationId: id, change: { messages: [], conversations: [] } };
   const messages: StoredMessage[] = [];
   if (people.length) {
     await t.query(
