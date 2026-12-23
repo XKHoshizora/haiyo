@@ -4684,8 +4684,8 @@ words on under its own; or an error inside the stream), and only when it says so
 - with no code or type that names a cause, a message that begins with `Content Exists Risk` (DeepSeek, whose code is only
   `invalid_request_error`), `The request was rejected because it was considered high risk` (Kimi) or `Input` / `Output data may contain
   inappropriate content` (Alibaba) — not on a 401, 402, 403, 408 or 429, which have a meaning of their own;
-- a number, 1301 (GLM), 1026 or 1027 (MiniMax), only beside words about sensitive or unsafe content and with no other cause. These are
-  from a secondary source and were never seen here.
+- a number, 1301 (GLM), 1026 or 1027 (MiniMax), only beside words about sensitive or unsafe content and with no other cause. The two
+  vendors' own pages list them (read 2026-12-24); none was seen here.
 
 A bare status (451 too), a page, a plain text, and a code of another kind (a wrong key, the length, a quota) whose message quotes such
 words are the ordinary failure they are.

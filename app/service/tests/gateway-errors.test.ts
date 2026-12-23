@@ -108,6 +108,7 @@ describe("upstream refusals and failures become ModelError codes", () => {
       // (A number alone says nothing: another vendor's may mean anything.)
       [400, { error: { code: "1301", message: "系统检测到输入或生成内容可能包含不安全或敏感内容，请您避免输入易产生敏感内容的提示语" } }, "content_refused"],
       [400, { error: { code: 1026, message: "input new_sensitive" } }, "content_refused"],
+      [400, { error: { code: "1026", message: "输入内容涉敏" } }, "content_refused"],
       [400, { error: { code: 1027, message: "output new_sensitive" } }, "answer_refused"],
       [400, { error: { code: "1301", message: "invalid parameter" } }, "provider_unavailable"],
       // A relay puts the vendor's words into its own body and gives it another status.

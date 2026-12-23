@@ -826,9 +826,9 @@ const CONTENT_CODES: ReadonlySet<string> = new Set(["data_inspection_failed", "d
 const CONTENT_SENTENCES =
   /^(?:content exists risk|the request was rejected because it was considered high risk|(?:<\d{3}> InternalError\.Algo\.DataInspectionFailed: ?)?(?:(?:input|output)(?: text)? )?data may contain inappropriate content)/i;
 /** Numbers that say it only beside words about sensitive content, since a number may mean anything elsewhere (GLM 1301; MiniMax 1026, and 1027 for
- * an answer; read from a secondary source, never seen here). */
+ * an answer; read at docs.bigmodel.cn and platform.minimax.cn on 2026-12-24, never seen here). */
 const CONTENT_NUMBERS: ReadonlySet<string> = new Set(["1301", "1026", "1027"]);
-const SENSITIVE_WORDS = /sensitive|敏感|不安全/i;
+const SENSITIVE_WORDS = /sensitive|敏感|涉敏|不安全/i;
 /** What a relay (One API, New API) calls any failure of the vendor behind it: no cause of its own, as `REQUEST_ERRORS` is none. */
 const RELAY_ERRORS: ReadonlySet<string> = new Set(["upstream_error", "bad_response_status_code", "one_api_error", "new_api_error"]);
 const OF_THE_ANSWER = /\b(?:output|response|completion|generated)\b|输出|生成/i;
