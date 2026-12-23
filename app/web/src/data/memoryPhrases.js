@@ -37,22 +37,32 @@ export const isMergedSource = (system, i) => system.sourceLines?.[i] === true;
 
 /**
  * What I asked for and was not done, a line each: said by the site, under the notice of a review and on a confirmed persona card. `room`:
- * how the room it would have gone to is called.
+ * how the room it would have gone to is called. `text` is null where it is not to be repeated (a note that holds a password), and for a
+ * `failed` of which nobody can say what it was.
  */
 export function notKeptLine({ why, text }, room) {
+  const note = text === null ? "带密码、密钥或卡号的那条" : `「${text}」`;
   if (why === "secret") return "没有记下：密码、密钥和卡号不会记进笔记";
-  if (why === "unsure") return `没有忘掉：「${text}」（没听准是不是要忘掉这条）`;
-  if (why === "full") return `没有记下：「${text}」（${room}已经记满了）`;
-  return `没有记下：「${text}」（${why === "long" ? "太长了" : "这类内容不会自动记进笔记"}）`;
+  if (why === "unsure") return `没有忘掉：${note}（没听准是不是要忘掉这条）`;
+  if (why === "untouched") return `没有改动：${note}（这次没做成）`;
+  if (why === "failed") return text === null ? "没有做成：刚才让记、让改或让忘的事（出了点问题，可以再说一遍）" : `没有记下：${note}（这次没做成）`;
+  if (why === "full") return `没有记下：${note}（${room}已经记满了）`;
+  return `没有记下：${note}（${why === "long" ? "太长了" : "这类内容不会自动记进笔记"}）`;
 }
+/** Not something to be written down: a note to be changed or forgotten, or nobody can say what. */
+const isUndone = ({ why, text }) => why === "untouched" || (why === "failed" && text === null);
 /** What I can do about it by hand, on the page of that room; null: nothing (a secret is refused there too). */
-export const notKeptWay = ({ why }) => (why === "secret" ? null : why === "unsure" ? "自己去删掉" : why === "full" ? "去整理一下" : "自己去加上");
+export function notKeptWay(n) {
+  if (n.why === "secret") return null;
+  if (n.why === "unsure") return "自己去删掉";
+  if (n.why === "full") return "去整理一下";
+  return isUndone(n) ? "自己去改" : "自己去加上";
+}
 
 /** The same in the closed chip: how many, and whether they were to be written down or forgotten. */
 function missed(notKept) {
-  const unforgotten = notKept.filter((n) => n.why === "unsure").length;
-  if (unforgotten === 0) return `有 ${notKept.length} 件事没记下`;
-  return unforgotten === notKept.length ? `有 ${unforgotten} 条记忆没忘掉` : `有 ${notKept.length} 件事没做成`;
+  if (notKept.every((n) => n.why === "unsure")) return `有 ${notKept.length} 条记忆没忘掉`;
+  return `有 ${notKept.length} 件事${notKept.some((n) => n.why === "unsure" || isUndone(n)) ? "没做成" : "没记下"}`;
 }
 
 /**

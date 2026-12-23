@@ -291,6 +291,15 @@ describe("the chip's sentence", () => {
       await open();
       expect(missed()).toEqual(["没有忘掉：「住在北京」（没听准是不是要忘掉这条） 自己去删掉"]);
     });
+
+    it("what could not be done after every try is said even when nobody can say what it was", async () => {
+      await openChat([...BASE, changed(3, { ...only, notKept: [{ kind: "owner", why: "failed", text: null }] })]);
+      expect(li(3).textContent).toBe("小助手有 1 件事没做成");
+      await open();
+      expect(missed()).toEqual(["没有做成：刚才让记、让改或让忘的事（出了点问题，可以再说一遍） 自己去改"]);
+      await click(inLi(3).getByRole("link", { name: "自己去改" }));
+      expect(document.querySelector(".main-col h2").textContent).toContain("记忆宫殿");
+    });
   });
 
   it("a full notice with no lines says the palace is nearly full", async () => {
