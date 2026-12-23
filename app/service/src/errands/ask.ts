@@ -960,12 +960,16 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
   /**
    * Stores a terminal outcome for this instruction, with its record, under its lock (`lockInstruction`) — the copy whose insert wins keeps
    * its outcome (the unique row decides) — and answers what is stored, whole. `outcome`: what the row stores, when the answer's state is
-   * not one (`person` is stored `not_named`, its record saying `person`).
+   * not one (`person` is stored `not_named`, its record saying `person`). Recalled while it was being understood: nothing is stored, as
+   * `askForAgent` asks of nobody. A recall forgets the names typed in a message only from the records it finds (askback.ts `forgetAskedFrom`),
+   * so one stored after it would keep them.
    */
   const keep = async (answer: ToolAnswer, record: Omit<AskRecord, "v" | "saidSha256" | "turns">, matchedId: string | null = null, outcome: AskState = answer.state): Promise<ToolAnswer> => {
     if (!isStored(outcome)) return answer;
     const row = await deps.db.tx(async (t) => {
       await lockInstruction(t, run.conversationId, maxSeq);
+      await lockConversationKeys(t, [run.conversationId]);
+      if (await takenBack(t, run.conversationId, instruction)) return null;
       const inserted = await t.query<{ id: string }>(
         `insert into errand_instructions (own_conversation_id, max_seq, call_seqs, ask_run_id, outcome, matched_id)
          values ($1, $2, $3::bigint[], $4, $5, $6) on conflict (own_conversation_id, max_seq) do nothing returning id`,
@@ -974,6 +978,7 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
       if (inserted.rows[0]) await storeRecord(t, inserted.rows[0].id, { v: 2, saidSha256: saidSha256(said), turns, ...record });
       return { won: inserted.rows[0] !== undefined, row: (await t.query<StoredRow>(STORED_ROW, [run.conversationId, maxSeq])).rows[0]! };
     });
+    if (row === null) return { state: "unavailable" };
     return row.won ? answer : winner(row.row);
   };
 
@@ -1158,6 +1163,8 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
       const stored = (await t.query<StoredRow>(STORED_ROW, [run.conversationId, maxSeq])).rows[0];
       if (stored) return { stored };
       await lockConversationKeys(t, [run.conversationId]);
+      // The answer recalled while it was being understood: it goes to nobody, and the question is still out.
+      if (await takenBack(t, run.conversationId, instruction)) return null;
       const s = await lockForPost(t, head);
       await lockContacts(t, head);
       const e = await lockErrand(t, head.id);
