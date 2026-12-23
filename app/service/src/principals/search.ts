@@ -1,10 +1,9 @@
 import type { Config } from "../config.ts";
 import type { Queryable } from "../db.ts";
 import { externalCardColumn } from "../messages/principals.ts";
-import { holds } from "../messages/search.ts";
 import { principalDisabledSql } from "./active.ts";
 import { discoverableSql, lookRevisionSql } from "../social/reach.ts";
-import { remarkColumn, remarkOf, remarksBy, remarksThere } from "./remarks.ts";
+import { remarkColumn, remarkOf, remarksGiven, remarksThere } from "./remarks.ts";
 import {
   agentCardColumnsFor,
   AGENT_HANDLE_PATTERN,
@@ -122,17 +121,16 @@ export async function exactMatch(q: Queryable, viewerId: string, term: string, c
  * between any two principals, and one that names an Agent makes no friend of it (F2) —; the Agents of those friends; the Agents
  * that are current members of a GROUP the caller is a current member of (no social conversation, no past member); the Agents with
  * a row whose subject is the caller. Anyone the caller gave a 备注名 (principals/remarks.ts) is matched by it too, comes with it
- * (`remark`) and is ordered by it, the name the caller is shown. A friend an operator disabled (停用账号) is not there, nor through them their Agents (B34 review
- * B5; their Agents are undiscoverable anyway, social/reach.ts). The caller's 备注名 are read first and looked at here, for they lie locked
- * (src/words). Then one statement: the relationship rows first (each through its index), their ids deduplicated (each keeps its first
- * source), then each one's name matched and each Agent's discoverability asked (in whichever order the planner picks), and only then the
- * order — people, friends' Agents, group Agents, contacts, each by name (bytes: the same here and in the database) — and the cut at
- * `CIRCLE_MAX`: the statement gives the first so many without a 备注名 and everyone with one, and the two are put in one order
- * here. Its work is bounded by the caller's own relationships, not by the site (D8: 500 friends with 5 Agents each and 50 groups, about 30 ms).
+ * (`remark`) and is ordered by it, the name the caller is shown: these lie locked, so they are read first, opened, and given to the
+ * statement. A friend an operator disabled (停用账号) is not there, nor through them their Agents (B34 review
+ * B5; their Agents are undiscoverable anyway, social/reach.ts). Then one statement: the relationship rows first (each through its index), their ids deduplicated
+ * (each keeps its first source), then each one's name matched and each Agent's discoverability asked (in whichever order the
+ * planner picks), and only then the order — people, friends' Agents, group Agents, contacts, each by name — and the cut at
+ * `CIRCLE_MAX`. Its work is bounded by the caller's own relationships, not by the site (D8: 500 friends with 5 Agents each and 50
+ * groups, about 30 ms).
  */
 export async function circleOf(q: Queryable, viewerId: string, term: string, config: Pick<Config, "social">): Promise<CircleEntry[]> {
-  const given = await remarksBy(q, viewerId);
-  const called = holds(term);
+  const called = await remarksGiven(q, viewerId, "all");
   const { rows } = await q.query<Omit<AgentCardRow, "owner_id" | "owner_name" | "intro" | "field"> & {
     rank: number;
     owner_id: string | null;
@@ -165,28 +163,24 @@ export async function circleOf(q: Queryable, viewerId: string, term: string, con
        group by src.id
      ),
      named as (
-       select c.id, c.rank, ${handleOf("p")} as handle, p.display_name, p.avatar_version, p.owner_id, o.display_name as owner_name, a.intro, a.field${externalCardColumn("a")}
+       select c.id, c.rank, ${handleOf("p")} as handle, p.display_name, p.avatar_version, p.owner_id, o.display_name as owner_name, a.intro, a.field${externalCardColumn("a")}, r.own_name
          from candidates c
          join principals p on p.id = c.id
          left join principals o on o.id = p.owner_id
          left join agents a on a.principal_id = p.id
-     ),
-     found as (
-       select n.*, row_number() over (partition by n.id = any($4::uuid[]) order by n.rank, n.display_name collate "C", n.id) as place
-         from named n
-        where (strpos(lower(n.display_name), lower($2::text)) > 0 or strpos(lower(n.handle), lower($2::text)) > 0
-               or strpos(lower(coalesce(n.owner_name, '')), lower($2::text)) > 0 or n.id = any($3::uuid[]))
-          and (n.rank = 0 or ${discoverableSql({ agent: "n.id", viewer: "$1::uuid", socialOn: socialOn(config) })})
+         left join unnest($3::uuid[], $4::text[]) as r (id, own_name) on r.id = p.id
      )
-     select n.*, (case when n.rank = 0 then 0 else ${lookRevisionSql({ agent: "n.id", viewer: "$1::uuid", socialOn: socialOn(config) })} end) as look_revision
-       from found n
-      where n.place <= ${CIRCLE_MAX} or n.id = any($4::uuid[])`,
-    [viewerId, term, [...given].filter(([, remark]) => called(remark)).map(([id]) => id), [...given.keys()]],
+     select n.*, n.own_name as remark, (case when n.rank = 0 then 0 else ${lookRevisionSql({ agent: "n.id", viewer: "$1::uuid", socialOn: socialOn(config) })} end) as look_revision
+       from named n
+      where (strpos(lower(n.display_name), lower($2::text)) > 0 or strpos(lower(n.handle), lower($2::text)) > 0
+             or strpos(lower(coalesce(n.owner_name, '')), lower($2::text)) > 0
+             or strpos(lower(coalesce(n.own_name, '')), lower($2::text)) > 0)
+        and (n.rank = 0 or ${discoverableSql({ agent: "n.id", viewer: "$1::uuid", socialOn: socialOn(config) })})
+      order by n.rank, coalesce(n.own_name, n.display_name), n.id
+      limit ${CIRCLE_MAX}`,
+    [viewerId, term, [...called.keys()], [...called.values()]],
   );
-  const shown = rows.map((r) => ({ ...r, remark: given.get(r.id) ?? null }));
-  const byName = (a: string, b: string): number => Buffer.compare(Buffer.from(a), Buffer.from(b));
-  shown.sort((a, b) => a.rank - b.rank || byName(a.remark ?? a.display_name, b.remark ?? b.display_name) || byName(a.id, b.id));
-  return shown.slice(0, CIRCLE_MAX).map((r): CircleEntry => {
+  return rows.map((r): CircleEntry => {
     if (r.rank === 0) return { id: r.id, handle: r.handle, displayName: r.display_name, avatarVersion: r.avatar_version, ...remarkOf(r) };
     return { ...agentCardOf({ ...r, owner_id: r.owner_id!, owner_name: r.owner_name!, intro: r.intro!, field: r.field! }), via: VIA[r.rank]! };
   });
