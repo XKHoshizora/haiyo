@@ -11,6 +11,7 @@ import { MODEL_GONE, noQuotaText, runFailureText } from "../data/errorTexts.js";
 import { providerAbilities } from "../data/model.js";
 import { ENDED_IN_GROUP, externalFailureText, retryOffered } from "../data/viewmodel.js";
 import { ACTIVITY_ASK } from "../data/errandCopy.js";
+import { notKeptLine } from "../data/memoryPhrases.js";
 import { nameOf, ownerOf, publishBlock } from "../state/selectors.js";
 import { GrowingText, StreamingAgentText } from "../ui/AgentText.jsx";
 import { CitesContext } from "../ui/cites.jsx";
@@ -714,14 +715,8 @@ function foldedText(text) {
 const aboutWhere = (state, agentId) =>
   state.agents[agentId]?.sharedNotes === false ? `确认后，这几条会记进${nameOf(state, agentId)}自己的记忆。` : "确认后，这几条会记进你的「关于我」。";
 
-/**
- * What a confirmed card says of a 关于你 item that was not written (the service's `notKept`, fix round): the memory writer refuses it
- * (`rule`), or there was no room left where it would go (`full`).
- */
-const notKeptLine = (state, agentId, n) =>
-  n.why === "full"
-    ? `没有记下：「${n.text}」（${state.agents[agentId]?.sharedNotes === false ? `${nameOf(state, agentId)}自己的记忆` : "「关于我」"}已经记满了）`
-    : `没有记下：「${n.text}」（这类内容不会记进笔记）`;
+/** Where the 关于你 items of its card go, as the line of one that was not written names it (`notKept`, memoryPhrases.js `notKeptLine`). */
+const aboutRoom = (state, agentId) => (state.agents[agentId]?.sharedNotes === false ? `${nameOf(state, agentId)}自己的记忆` : "「关于我」");
 
 /**
  * The proposal opened in an editor (its 简介 / 擅长领域 / 怎么称呼你 / 关于你 only when it proposes them). Confirming sends only
@@ -906,7 +901,7 @@ export function ProposalCard({ msg, conv }) {
               {open && <span className="field-hint">{aboutWhere(state, conv.agentId)}</span>}
               {notKept.map((n, i) => (
                 <span className="field-hint proposal-not-kept" key={i}>
-                  {notKeptLine(state, conv.agentId, n)}
+                  {notKeptLine(n, aboutRoom(state, conv.agentId))}
                 </span>
               ))}
             </dd>

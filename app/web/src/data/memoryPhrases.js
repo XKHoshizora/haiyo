@@ -36,14 +36,36 @@ const isRecord = (line) => line.startsWith("记住了：") || line.startsWith("�
 export const isMergedSource = (system, i) => system.sourceLines?.[i] === true;
 
 /**
- * The sentence of an applied notice: `{name, changeId, phase, lines, sourceLines, count, full}`. `phase` "dream" has its own set; a rest
- * with only hearsay has its own; one of only tidying (forgetting, locking, taking out, merging) or of tidying mixed with records counts
- * only the records. The lines that list what a merge joined (`原来：…`) are not counted, and `count` (the number of lines) without them.
+ * What I asked for and was not done, a line each: said by the site, under the notice of a review and on a confirmed persona card. `room`:
+ * how the room it would have gone to is called.
  */
-export function memorySentence({ name, changeId, phase, lines: all, sourceLines, count, full }) {
+export function notKeptLine({ why, text }, room) {
+  if (why === "secret") return "没有记下：密码、密钥和卡号不会记进笔记";
+  if (why === "unsure") return `没有忘掉：「${text}」（没听准是不是要忘掉这条）`;
+  if (why === "full") return `没有记下：「${text}」（${room}已经记满了）`;
+  return `没有记下：「${text}」（${why === "long" ? "太长了" : "这类内容不会自动记进笔记"}）`;
+}
+/** What I can do about it by hand, on the page of that room; null: nothing (a secret is refused there too). */
+export const notKeptWay = ({ why }) => (why === "secret" ? null : why === "unsure" ? "自己去删掉" : why === "full" ? "去整理一下" : "自己去加上");
+
+/** The same in the closed chip: how many, and whether they were to be written down or forgotten. */
+function missed(notKept) {
+  const unforgotten = notKept.filter((n) => n.why === "unsure").length;
+  if (unforgotten === 0) return `有 ${notKept.length} 件事没记下`;
+  return unforgotten === notKept.length ? `有 ${unforgotten} 条记忆没忘掉` : `有 ${notKept.length} 件事没做成`;
+}
+
+/**
+ * The sentence of an applied notice: `{name, changeId, phase, lines, sourceLines, count, full, notKept}`. `phase` "dream" has its own set; a
+ * rest with only hearsay has its own; one of only tidying (forgetting, locking, taking out, merging) or of tidying mixed with records counts
+ * only the records. The lines that list what a merge joined (`原来：…`) are not counted, and `count` (the number of lines) without them.
+ * What I asked for and was not done is said in it too, by itself when nothing else was.
+ */
+export function memorySentence({ name, changeId, phase, lines: all, sourceLines, count, full, notKept = [] }) {
   const lines = all.filter((_, i) => !isMergedSource({ sourceLines }, i));
   let n = (Number.isFinite(count) ? count : all.length) - (all.length - lines.length);
   let set;
+  if (lines.length === 0 && notKept.length > 0) return `${name}${missed(notKept)}`;
   if (lines.length === 0 && full) return `${name}的记忆宫殿快满了`;
   if (phase === "dream") set = DREAM;
   else if (lines.length > 0 && lines.every(isHearsay)) set = HEARSAY;
@@ -54,5 +76,5 @@ export function memorySentence({ name, changeId, phase, lines: all, sourceLines,
     set = n > 0 ? RECORD : TIDY;
   } else set = RECORD;
   const sentence = set[pickIndex(changeId, set.length)]({ name, n });
-  return full ? `${sentence} · 快满了` : sentence;
+  return [sentence, ...(notKept.length > 0 ? [missed(notKept)] : []), ...(full ? ["快满了"] : [])].join(" · ");
 }

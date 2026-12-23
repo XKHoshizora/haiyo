@@ -1727,7 +1727,7 @@ describe("the proposal card", () => {
     await openAgentChat({
       messages: [...BASE, proposed("confirmed", { about: ["我在 example.org 发文章", ...ABOUT], notKept: [{ text: "我在 example.org 发文章", why: "rule" }, { text: ABOUT[1], why: "full" }] })],
     });
-    expect(card().textContent).toContain("没有记下：「我在 example.org 发文章」（这类内容不会记进笔记）");
+    expect(card().textContent).toContain("没有记下：「我在 example.org 发文章」（这类内容不会自动记进笔记）");
     expect(card().textContent).toContain(`没有记下：「${ABOUT[1]}」（「关于我」已经记满了）`);
     cleanup();
     await openAgentChat({ agent: { sharedNotes: false }, messages: [...BASE, proposed("confirmed", { about: ABOUT, notKept: [{ text: ABOUT[0], why: "full" }] })] });

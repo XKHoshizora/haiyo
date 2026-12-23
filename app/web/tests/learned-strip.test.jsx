@@ -17,7 +17,7 @@ afterEach(() => {
 const rail = (name) => within(screen.getByRole("navigation", { name: "主导航" })).getByRole("button", { name });
 const AGENT = agentOf(AG1, { model: { source: "site", id: "free-1" } });
 const at = (day) => new Date(2026, 10, day, 12, 0).toISOString();
-const item = (noteId, text, fields = {}) => ({ kind: "owner", noteId, text, vault: false, how: "add", at: at(12), changeId: "c1", ...fields });
+const item = (noteId, text, fields = {}) => ({ kind: "owner", noteId, text, vault: false, how: "add", at: at(12), updatedAt: at(12), changeId: "c1", ...fields });
 
 /** A fake service: the Agent's room (empty) and its learned list, which 撤销 and 删除 change as the real one would. */
 function service(items, over = {}) {
@@ -100,11 +100,30 @@ describe("最近学到的", () => {
     await click(within(rowWith("不吃香菜")).getByRole("button", { name: "删除" }));
     expect(svc.api.deleteMemoryNote).not.toHaveBeenCalled();
     await click(within(rowWith("不吃香菜")).getByRole("button", { name: "确定删除" }));
-    expect(svc.api.deleteMemoryNote).toHaveBeenCalledWith("n1");
+    expect(svc.api.deleteMemoryNote).toHaveBeenCalledWith("n1", at(12));
     await click(within(rowWith("回答要短")).getByRole("button", { name: "删除" }));
     await click(within(rowWith("回答要短")).getByRole("button", { name: "确定删除" }));
-    expect(svc.api.deleteAgentMemoryNote).toHaveBeenCalledWith(AG1, "n2");
+    expect(svc.api.deleteAgentMemoryNote).toHaveBeenCalledWith(AG1, "n2", at(12));
     expect(strip()).toBeNull();
+  });
+
+  it("删除 of a note that is another by now deletes nothing: the row says so and shows it as it is now", async () => {
+    const svc = service([item("n1", "住在北京")], {
+      deleteMemoryNote: vi.fn(async (id, updatedAt) => {
+        if (updatedAt !== svc.items[0].updatedAt) throw apiError(409, "note_changed");
+        svc.items = svc.items.filter((i) => i.noteId !== id);
+      }),
+    });
+    await openPalace(svc);
+    svc.items = [item("n1", "住在上海", { updatedAt: at(13) })];
+    const del = async (text) => {
+      await click(within(rowWith(text)).getByRole("button", { name: "删除" }));
+      await click(within(rowWith(text)).getByRole("button", { name: "确定删除" }));
+    };
+    await del("住在北京");
+    expect(within(rowWith("住在上海")).getByRole("alert").textContent).toMatch(/^这条刚刚在别处变过/);
+    await del("住在上海");
+    expect(svc.items).toEqual([]);
   });
 
   it("怎么跟你说话: what the Agent speaks by with 撤销, what it only noticed with its two answers, each with my own words; also when nothing else was learned", async () => {

@@ -521,6 +521,10 @@ describe("Agents (batch 2A)", () => {
     expect(view({ lines: ["合并了 2 条：x", "原来：a", 3, "原来：b"], sourceLines: [false, true, true, true] }).sourceLines).toEqual([false, true, true]);
     expect(view({ lines: ["合并了 2 条：x", "原来：a"], sourceLines: [true] }).sourceLines).toEqual([false, false]);
     expect(view({ lines: ["原来：a"], sourceLines: ["yes"] }).sourceLines).toEqual([false]);
+    // What was asked for and not done: absent → none; one without its words is dropped, but for a secret, which never has them.
+    expect(view({}).notKept).toEqual([]);
+    const rule = { kind: "owner", why: "rule", text: "x" };
+    expect(view({ notKept: [rule, { kind: "owner", why: "full" }, { kind: "x", why: "rule", text: "y" }, { kind: "self", why: "secret", text: "z" }, null] }).notKept).toEqual([rule, { kind: "self", why: "secret", text: null }]);
     // In a group the notice has no Agent conversation: nothing is shown.
     const inGroup = [notice(G1, 1, "记忆已更新", event)];
     const g = toView(M.applySync(M.initial(), syncOf([group(G1, { lastSeq: 1, readSeq: 1 })], inGroup)), { now: NOW });

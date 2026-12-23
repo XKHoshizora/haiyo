@@ -75,7 +75,7 @@ describe("用上了 under my Agent's reply", () => {
     await click(within(rows(2)[1]).getByRole("button", { name: "忘掉" }));
     expect(api.deleteAgentMemoryNote).not.toHaveBeenCalled();
     await click(within(rows(2)[1]).getByRole("button", { name: "确定忘掉？" }));
-    expect(api.deleteAgentMemoryNote).toHaveBeenCalledWith(AG1, N2);
+    expect(api.deleteAgentMemoryNote).toHaveBeenCalledWith(AG1, N2, undefined);
     expect(rows(2)[1].textContent).toBe("已忘掉");
   });
 

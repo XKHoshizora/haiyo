@@ -42,7 +42,7 @@ import {
   applySocial,
   applySync,
   applyWhisper,
-  applyWaiting, applyTimers,
+  applyMemoryNews, applyWaiting, applyTimers,
   clearStreams,
   markGroupRunsUnknown,
   markRunUnknown,
@@ -390,6 +390,8 @@ export function start(
       if (conv.agentId && !after.agents[conv.agentId]) agentNeed.agents = true;
     }
     if (!lanes.live) for (const id of Object.keys(after.groupRuns)) agentNeed.batch.set(id, false);
+    // A reconnect: what the notes went through meanwhile was told to nobody here.
+    if (agentNeed.cardsAll) setModel(applyMemoryNews(getModel()));
     agentNeed.cardsAll = false;
   }
 
@@ -758,6 +760,8 @@ export function start(
 
   /** Applies one push; `buffered`: the floors of the buffering it waited through (see `floors`), else null. */
   function handle(event, buffered = null) {
+    // A review wrote, or one of its changes was undone or decided: an open memory page reads its room again.
+    if (event.type === "message" && event.message?.system?.event === "memory_changed") setModel(applyMemoryNews(getModel()));
     const model = getModel();
     switch (event.type) {
       case "message": {
@@ -851,7 +855,7 @@ export function start(
         return;
       case "memory":
         // Whom I let be told of something, or of which notes, changed: 关于我 is read again where it is open (pages/MemoryRoom.jsx).
-        setModel({ ...model, memoryNews: (model.memoryNews ?? 0) + 1 });
+        setModel(applyMemoryNews(model));
         return;
       case "waiting":
         // My external Agent's 留言 inbox changed (a 留言 left, expired or handled): counted, its list read again where it is open

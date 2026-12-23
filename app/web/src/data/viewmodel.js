@@ -306,7 +306,8 @@ const MEMORY_STATUSES = new Set(["applied", "undone", "pending", "discarded", "e
 /**
  * A `memory_changed` event as the chip and the cards read it: `lines` (strings only), `vaultLines` and `sourceLines` (which lines are
  * notes a merge joined) the same length (absent or malformed: all false), the three flags as booleans, and a known `status` (else the
- * flag `pending` says it); `phase` "rest" (absent or unknown) or "dream"; `count` the number the sentence says (absent: the number of lines).
+ * flag `pending` says it); `phase` "rest" (absent or unknown) or "dream"; `count` the number the sentence says (absent: the number of lines);
+ * `notKept` what I asked for and was not done: `{kind, why, text}` each, whose text a secret never has (memoryPhrases.js `notKeptLine`).
  */
 function memoryChangeView(event) {
   const lines = Array.isArray(event.lines) ? event.lines.filter((l) => typeof l === "string") : [];
@@ -326,6 +327,9 @@ function memoryChangeView(event) {
     full: event.full === true,
     phase: event.phase === "dream" ? "dream" : "rest",
     count: Number.isInteger(event.count) && event.count >= 0 ? event.count : lines.length,
+    notKept: (Array.isArray(event.notKept) ? event.notKept : [])
+      .filter((n) => (n?.kind === "owner" || n?.kind === "self") && (n.why === "secret" || typeof n.text === "string"))
+      .map((n) => ({ kind: n.kind, why: n.why, text: n.why === "secret" ? null : n.text })),
     status: MEMORY_STATUSES.has(event.status) ? event.status : pending ? "pending" : "applied",
   };
 }

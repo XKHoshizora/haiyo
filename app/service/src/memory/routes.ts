@@ -511,6 +511,7 @@ export function registerMemoryRoutes(app: FastifyInstance, { readLimit }: { read
                 kind: z.enum(["owner", "self"]),
                 noteId: z.string(),
                 text: z.string(),
+                updatedAt: z.string(),
                 vault: z.boolean(),
                 how: z.enum(["add", "replace", "manual"]),
                 at: z.string(),
@@ -534,7 +535,7 @@ export function registerMemoryRoutes(app: FastifyInstance, { readLimit }: { read
       const { manner, mannerAt } = config.memory.learn;
       const noticed = manner === "on" && agent.memory ? await mannersShown(db, agent.id, mannerAt) : null;
       return {
-        items: learned.items.map((i) => ({ ...i, at: i.at.toISOString() })),
+        items: learned.items.map((i) => ({ ...i, at: i.at.toISOString(), updatedAt: i.updatedAt.toISOString() })),
         week: learned.week,
         keepDays: CHANGE_KEEP_DAYS,
         ...(noticed ? { manners: noticed } : {}),
