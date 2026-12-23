@@ -297,7 +297,8 @@ describe("reconnect", () => {
     const behind = (from, count, over = {}) => behindSync(box.model, syncOf([direct(D1, ANN, { lastSeq: from + count - 1, ...over })], range(D1, from, from + count - 1)));
     expect(behind(3, SYNC_WINDOW)).toEqual([]);
     expect(behind(4, SYNC_WINDOW)).toEqual([D1]);
-    expect(behind(9, SYNC_WINDOW - 1)).toEqual([]);
+    expect(behind(4, SYNC_WINDOW - 1)).toEqual([]);
+    expect(behind(5, SYNC_WINDOW - 1)).toEqual([D1]);
     box.model.conversations[D1].joinedSeq = 0;
     expect(behind(9, SYNC_WINDOW, { joinedSeq: 0 })).toEqual([D1]);
     expect(behind(9, SYNC_WINDOW, { joinedSeq: 8 })).toEqual([]);

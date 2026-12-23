@@ -1258,7 +1258,8 @@ export function closeWindow(state, conversationId) {
 
 /**
  * The held conversations of which more was said since than a sync's window shows (ids): only these are caught up before it is applied. The
- * window of any other joins the messages held, and brings what happened to the whispers after them as well.
+ * window of any other joins the messages held, and brings what happened to the whispers after them as well. A window that is not full is all
+ * there is to see: where it begins past the next message I was removed and added again, which the catch-up settles (`applyCatchup`).
  */
 export function behindSync(state, sync) {
   const windows = new Map();
@@ -1271,8 +1272,8 @@ export function behindSync(state, sync) {
     .filter((entry) => {
       const held = state.conversations[entry.id];
       const w = windows.get(entry.id);
-      // (A later stay starts anew: nothing held belongs to it. A window that is not full is all there is to see.)
-      return held && w && !(entry.joinedSeq > held.joinedSeq) && w.count >= SYNC_WINDOW && w.first > held.position;
+      // (A later stay the snapshot names starts anew: `applySync`.)
+      return held && w && !(entry.joinedSeq > held.joinedSeq) && w.first > held.position + (w.count < SYNC_WINDOW ? 1 : 0);
     })
     .map((entry) => entry.id);
 }

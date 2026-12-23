@@ -7,15 +7,15 @@ export type Tx = pg.PoolClient;
 
 export interface Db extends Queryable {
   readonly pool: pg.Pool;
-  /** Runs `fn` in one transaction (opened by `begin`); commits on return, rolls back on throw. */
-  tx<T>(fn: (client: pg.PoolClient) => Promise<T>, begin?: string): Promise<T>;
+  /** Runs `fn` in one transaction; commits on return, rolls back on throw. */
+  tx<T>(fn: (client: pg.PoolClient) => Promise<T>): Promise<T>;
   close(): Promise<void>;
 }
 
-export async function tx<T>(pool: pg.Pool, fn: (client: pg.PoolClient) => Promise<T>, begin = "begin"): Promise<T> {
+export async function tx<T>(pool: pg.Pool, fn: (client: pg.PoolClient) => Promise<T>): Promise<T> {
   const client = await pool.connect();
   try {
-    await client.query(begin);
+    await client.query("begin");
     const result = await fn(client);
     await client.query("commit");
     return result;
@@ -31,12 +31,16 @@ export async function tx<T>(pool: pg.Pool, fn: (client: pg.PoolClient) => Promis
   }
 }
 
+/** Default `statement_timeout` of a pool (`DB_STATEMENT_TIMEOUT_MS`). */
 /**
  * Runs `fn` in a read-only transaction on one snapshot, so every part of an answer describes the same moment (sync and
  * catch-up; a whisper's copy: its row, its told replies and its hits).
  */
 export function onSnapshot<T>(db: Db, fn: (t: Tx) => Promise<T>): Promise<T> {
-  return db.tx(fn, "begin transaction isolation level repeatable read, read only");
+  return db.tx(async (t) => {
+    await t.query("set transaction isolation level repeatable read, read only");
+    return fn(t);
+  });
 }
 
 /** The tables this process has found there (`tableThere`). */
@@ -55,7 +59,6 @@ export async function tableThere(q: Queryable, table: string): Promise<boolean> 
 }
 export const forgetTables = (): void => found.clear();
 
-/** Default `statement_timeout` of a pool (`DB_STATEMENT_TIMEOUT_MS`). */
 export const DEFAULT_STATEMENT_TIMEOUT_MS = 30_000;
 /** Default wait for a pool connection (`DB_ACQUIRE_TIMEOUT_MS`). */
 export const DEFAULT_ACQUIRE_TIMEOUT_MS = 10_000;
@@ -85,7 +88,7 @@ export function createDb(
   return {
     pool,
     query: ((...args: unknown[]) => (pool.query as (...a: unknown[]) => unknown)(...args)) as pg.Pool["query"],
-    tx: (fn, begin) => tx(pool, fn, begin),
+    tx: (fn) => tx(pool, fn),
     close: () => pool.end(),
   };
 }

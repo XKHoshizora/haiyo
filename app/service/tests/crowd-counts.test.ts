@@ -56,7 +56,7 @@ it("a sync, a message in a chat of two and in a group of twenty, and a read mark
   const writes = reads.filter((text) => text.includes("update memberships ms set read_seq"));
 
   expect({ sync: syncs.length, inTwo: inTwo.length, inTwenty: inTwenty.length, writesOfFourMarkers: writes.length }).toEqual({
-    sync: 11,
+    sync: 12,
     inTwo: 15,
     inTwenty: 13,
     writesOfFourMarkers: 1,
