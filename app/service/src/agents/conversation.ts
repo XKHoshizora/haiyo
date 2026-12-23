@@ -531,8 +531,8 @@ export async function postAsAgent(
     known !== undefined ? known : ((await t.query<{ errand_id: string | null }>("select errand_id from agent_runs where id = $1", [runId])).rows[0]?.errand_id ?? null);
   let parties: Parties | null = null;
   if (errandId !== null && step !== undefined) {
-    // Milestone 2, R2 (D6): X's lifted step posts under THE opening's lock order (errands/basis.ts): the pair locks → A's own conversation's
-    // key → S's row → both Agents' rows (`lockForPost`), then — in `errandRefusal` — the contacts, the errand, the asking side's memory, the
+    // Milestone 2, R2 (D6): X's lifted step posts under THE opening's lock order (errands/basis.ts): the pair locks → A's own conversation
+    // `for share` → S's row → both Agents' rows (`lockForPost`), then — in `errandRefusal` — the contacts, the errand, the asking side's memory, the
     // clock, the re-check. The five ids it needs are written once with the errand and never change: read unlocked.
     parties =
       (
