@@ -6,7 +6,7 @@
 import "./markdown-ready.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
-import { A1, AG1, ANN, BO, G1, ME_ID, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, deferred, group, syncOf } from "./fixtures.js";
+import { A1, AG1, ANN, BO, G1, ME_ID, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, deferred, group, syncOf, wire } from "./fixtures.js";
 import { DORA, NOW, PEOPLE, button, click, dialog, elapse, flush, goContacts, inMain, installBrowser, openApp, push, toastText } from "./harness.jsx";
 
 beforeEach(installBrowser);
@@ -67,9 +67,9 @@ const visiting = () => ({
 });
 const MY_AGENT = { ...agentPrincipal(AG1), ownerId: ME_ID };
 const GROUP_AGENT = { ...agentPrincipal(AGG, "bo.cook", "厨师"), ownerId: BO };
-async function open({ on = true, convs = [], principals = [...PRINCIPALS, MY_AGENT], social, api = routes(), contacts = { mine: [], waiting: [] }, handlers = {} } = {}) {
+async function open({ on = true, convs = [], messages = [], principals = [...PRINCIPALS, MY_AGENT], social, api = routes(), contacts = { mine: [], waiting: [] }, handlers = {} } = {}) {
   const app = await openApp({
-    sync: () => ({ ...syncOf(convs, [], principals), ...(on ? { social: { enabled: true } } : {}) }),
+    sync: () => ({ ...syncOf(convs, messages, principals), ...(on ? { social: { enabled: true } } : {}) }),
     social,
     api,
     handlers: { agentContacts: () => contacts, ...handlers },
@@ -661,6 +661,71 @@ describe("an Agent in a group (D1, D10)", () => {
     expect(top().getByRole("heading", { name: "阿波" })).toBeTruthy();
     expect(top().getByRole("button", { name: "发送好友申请" })).toBeTruthy();
     expect(within(top().getByRole("list", { name: "阿波的 Agent" })).getByText("厨师")).toBeTruthy();
+  });
+
+  it("a stranger of the group can be reported and blocked from their profile, and the block lifted there again", async () => {
+    const api = routes({
+      searchPrincipals: vi.fn(async () => ({ circle: [], exact: { person: person(BO, "bo", "阿波"), agents: [] } })),
+      blockPrincipal: vi.fn(async () => ({ ok: true })),
+      unblockPrincipal: vi.fn(async () => ({ ok: true })),
+      reportContent: vi.fn(async () => ({ id: "r1" })),
+    });
+    const app = await open({ api, convs: [groupWith()], principals: GROUP_PRINCIPALS });
+    await openMembers();
+    await click(within(memberRow("阿波")).getAllByRole("button")[0]);
+    // 举报, over the profile; the block it offers next is left alone.
+    await click(top().getByRole("button", { name: "举报阿波" }));
+    expect(top().getByRole("heading", { name: "举报阿波" })).toBeTruthy();
+    await click(top().getByRole("button", { name: "提交举报" }));
+    expect(api.reportContent).toHaveBeenCalledWith({ kind: "person", personId: BO, reason: "spam" });
+    await click(top().getByRole("button", { name: "不用" }));
+    // 拉黑, with what it means for two who have no private chat, from the profile still open under it.
+    await click(top().getByRole("button", { name: "拉黑阿波" }));
+    expect(top().getByRole("heading", { name: "拉黑阿波" })).toBeTruthy();
+    expect(dialogs().at(-1).textContent).not.toContain("你们的私聊里会留下");
+    app.env.social = { friends: [], incoming: [], outgoing: [], blocked: [PEOPLE[BO]], blockedBy: [] };
+    await click(top().getByRole("button", { name: "确认拉黑" }));
+    expect(api.blockPrincipal).toHaveBeenCalledWith(BO);
+    await flush();
+    // The profile says so, and lifts it.
+    expect(top().getByText("你已拉黑对方，需先解除拉黑。")).toBeTruthy();
+    expect(top().queryByRole("button", { name: "拉黑阿波" })).toBeNull();
+    await click(top().getByRole("button", { name: "解除拉黑阿波" }));
+    await click(top().getByRole("button", { name: "解除我的拉黑" }));
+    expect(api.unblockPrincipal).toHaveBeenCalledWith(BO);
+  });
+
+  it("a stranger found by their account name, with nothing between us: 拉黑 by the name the search gave, and no 举报, which the service would refuse", async () => {
+    const api = routes({
+      searchPrincipals: vi.fn(async (q, { exact } = {}) => (exact ? { circle: [], exact: STRANGER } : { circle: [] })),
+      blockPrincipal: vi.fn(async () => ({ ok: true })),
+    });
+    await open({ api });
+    await openAdd();
+    type("stranger");
+    await click(inDialog().getByRole("button", { name: "查找" }));
+    await click(within(inDialog().getByRole("list", { name: "查找结果" })).getAllByRole("button")[0]);
+    expect(top().getByRole("heading", { name: "陌生人" })).toBeTruthy();
+    expect(top().queryByRole("button", { name: "举报陌生人" })).toBeNull();
+    await click(top().getByRole("button", { name: "拉黑陌生人" }));
+    expect(top().getByRole("heading", { name: "拉黑陌生人" })).toBeTruthy();
+    await click(top().getByRole("button", { name: "确认拉黑" }));
+    expect(api.blockPrincipal).toHaveBeenCalledWith(STR);
+  });
+
+  it("a person's picture beside their message in the group opens the same profile; an Agent's and mine are pictures as before", async () => {
+    const api = routes({ searchPrincipals: vi.fn(async () => ({ circle: [], exact: { person: person(BO, "bo", "阿波"), agents: [] } })) });
+    const said = [wire(G1, 1, BO, "早"), wire(G1, 2, ME_ID, "早"), wire(G1, 3, AGG, "早")];
+    await open({ api, convs: [{ ...groupWith([AGG]), lastSeq: 3, readSeq: 3 }], messages: said, principals: GROUP_PRINCIPALS });
+    await click(screen.getByText("周末小组", { selector: ".list-col .row-name" }));
+    await flush();
+    const rows = [...document.querySelectorAll("li[data-msg]")];
+    expect(rows.map((row) => row.querySelectorAll(".msg-face").length)).toEqual([1, 0, 0]);
+    await click(within(rows[0]).getByRole("button", { name: "阿波的资料" }));
+    expect(top().getByRole("heading", { name: "阿波" })).toBeTruthy();
+    expect(top().getByRole("button", { name: "拉黑阿波" })).toBeTruthy();
+    await click(top().getByRole("button", { name: "关闭" }));
+    expect(dialogs()).toHaveLength(0);
   });
 
   it("the details panel's members are buttons too, apart from the model switch", async () => {

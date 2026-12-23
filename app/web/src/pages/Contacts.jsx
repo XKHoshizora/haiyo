@@ -26,7 +26,7 @@ import { Avatar, ListSkeleton, LoadingRow, Tag, Btn, IconBtn, Modal, Notice, Rea
 import { byShownName } from "../state/nameOrder.js";
 import { StartHere } from "./StartHere.jsx";
 import { ListHeader, SearchBox } from "./ChatList.jsx";
-import { BlockModal } from "./BlockModal.jsx";
+import { BlockAndReport, BlockModal } from "./BlockModal.jsx";
 import { AddFriendModal } from "./AddFriendModal.jsx";
 import { useAction, useNow } from "./useAction.js";
 import { openAgentChat } from "./AgentForm.jsx";
@@ -327,30 +327,7 @@ export function ContactCard() {
             </button>
           )}
           {/* (A blocked friend's 解除拉黑 is the main action above; anyone else's is here, with what it means.) */}
-          {blocked && rel !== "friend" && (
-            <>
-              {blockedNote}
-              <button type="button" className="quiet-action" aria-label={`解除拉黑${who.name}`} onClick={() => setDialog("block")}>
-                解除拉黑
-              </button>
-            </>
-          )}
-          {!blocked && (
-            <button type="button" className="quiet-action quiet-danger" aria-label={`拉黑${who.name}`} onClick={() => setDialog("block")}>
-              拉黑
-            </button>
-          )}
-          {/* 举报 (account deletion and reports): the store's report dialog (ReportModal.jsx), which offers blocking right after. */}
-          {!isAgent(state, id) && (
-            <button
-              type="button"
-              className="quiet-action"
-              aria-label={`举报${who.name}`}
-              onClick={() => dispatch({ type: "report/open", target: { kind: "person", personId: id } })}
-            >
-              举报
-            </button>
-          )}
+          <BlockAndReport id={id} name={who.name} onBlock={() => setDialog("block")} report={!isAgent(state, id)} lift={rel !== "friend"} blockedNote={blockedNote} />
         </div>
       </div>
       {dialog === "block" && <BlockModal target={id} onClose={() => setDialog(null)} />}

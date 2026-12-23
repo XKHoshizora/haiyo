@@ -1,15 +1,17 @@
-// A person's profile (find-agent A, D10): their picture, name and account name, how we stand (the friend request), and 「{name}的 Agent」 —
-// the Agents of theirs I may see, for whoever knows their account name (R2), each opening the one card (AgentCard.jsx). Also for a person
-// this page holds nothing of (a search's result): the person is what the caller hands in.
+// A person's profile (find-agent A, D10): their picture, name and account name, how we stand (the friend request), 「{name}的 Agent」 —
+// the Agents of theirs I may see, for whoever knows their account name (R2), each opening the one card (AgentCard.jsx) — and, last, 拉黑 and
+// 举报: it is the only page of a stranger met in a group. Also for a person this page holds nothing of (a search's result): the person is
+// what the caller hands in.
 import { useCloseWhenDisabled } from "../ui/lifecycle.js";
 import React, { useEffect, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { ReadFailure } from "./ReadFailure.jsx";
 import { friendErrorText } from "../data/errorTexts.js";
 import { isAgent, nameOf, shownNameOf } from "../state/selectors.js";
-import { blockedMe, iBlocked, relationOf, socialOn } from "../state/social.js";
+import { blockedMe, dealtWith, iBlocked, relationOf, socialOn } from "../state/social.js";
 import { Avatar, Btn, Modal, Reason } from "../ui/primitives.jsx";
 import { useAction } from "./useAction.js";
+import { BlockAndReport, BlockModal } from "./BlockModal.jsx";
 import { AgentRow, AgentSheet, OfferedScope, agentIdsOf, useOfferedAgents } from "./AgentCard.jsx";
 import { RealNameLine, RemarkRow, useSavedProfile } from "./RemarkRow.jsx";
 
@@ -116,10 +118,12 @@ export function PersonAgents({ person, agents: given = null, onLive }) {
 /**
  * The profile in a sheet (its title is the person's name), over the page or the dialog it was opened from. `person`: {id, handle (without
  * the @), displayName}; `agents`: their Agents when in hand. `onLive()`: an Agent of theirs let me in at once (this sheet closes first).
+ * `met`: the caller knows them from a conversation of ours, so 举报 is offered even when this page holds no trace of it (they left since).
  * The site's switch turned off closes it (G5).
  */
-export function PersonProfile({ person: given, agents = null, onClose, onLive, returnTo = null }) {
+export function PersonProfile({ person: given, agents = null, onClose, onLive, returnTo = null, met = false }) {
   const { state } = useStore();
+  const [blocking, setBlocking] = useState(false);
   // The person with the 备注名 I saved here since (one this page does not hold: what was handed in is from before).
   const [person, remarkSaved] = useSavedProfile(given);
   const on = socialOn(state);
@@ -149,12 +153,18 @@ export function PersonProfile({ person: given, agents = null, onClose, onLive, r
         <Reason>{whyNot(state, person)}</Reason>
         <RemarkRow id={person.id} profile={person} onSaved={remarkSaved} />
         <PersonAgents person={{ ...person, displayName: name }} agents={agents} onLive={live} />
+        {person.id !== state.account?.id && (
+          <div className="contact-quiet">
+            <BlockAndReport id={person.id} name={name} onBlock={() => setBlocking(true)} report={met || dealtWith(state, person.id)} />
+          </div>
+        )}
       </div>
+      {blocking && <BlockModal target={person.id} name={name} onClose={() => setBlocking(false)} />}
     </Modal>
   );
 }
 
-/** A member of a group's list, opened (Agent social): an Agent's card, asked by its id (D1), or a person's profile. */
+/** A member of a group, opened from its list (a person also from the picture beside their message): an Agent's card, asked by its id (D1), or a person's profile. */
 export function MemberSheet({ id, onClose }) {
   const { state } = useStore();
   // An erased account (accounts/erase.ts) has nothing to open: its name is all there is.
@@ -162,5 +172,5 @@ export function MemberSheet({ id, onClose }) {
   if (isAgent(state, id)) return <AgentSheet agentId={id} name={nameOf(state, id)} onClose={onClose} />;
   const who = state.people[id];
   if (!who) return null;
-  return <PersonProfile person={{ id, handle: String(who.handle ?? "").replace(/^@/, ""), displayName: who.displayName ?? who.name }} onClose={onClose} />;
+  return <PersonProfile person={{ id, handle: String(who.handle ?? "").replace(/^@/, ""), displayName: who.displayName ?? who.name }} onClose={onClose} met />;
 }
