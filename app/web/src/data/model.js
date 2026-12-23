@@ -1395,17 +1395,28 @@ export function refillComposer(state, clientTxn, { ended = false } = {}) {
  */
 function putRefill(state, conversationId, text, mentions, ended = false) {
   const was = state.refills?.[conversationId] ?? null;
-  const picked = Array.isArray(mentions) ? mentions : [];
-  const shift = was && was.text !== "" ? was.text.length + 1 : 0;
-  const entry = was
-    ? {
-        n: was.n + 1,
-        text: was.text === "" ? text : text === "" ? was.text : `${was.text}\n${text}`,
-        mentions: [...was.mentions, ...picked.map((m) => ({ ...m, start: m.start + shift }))],
-        ...(was.ended || ended ? { ended: true } : {}),
-      }
-    : { n: (state.refills?.[conversationId]?.n ?? 0) + 1, text, mentions: picked, ...(ended ? { ended: true } : {}) };
+  const words = joined(was, { text, mentions: Array.isArray(mentions) ? mentions : [] });
+  const entry = { n: (was?.n ?? 0) + 1, ...words, ...(was?.ended || ended ? { ended: true } : {}) };
   return { ...state, refills: { ...(state.refills ?? {}), [conversationId]: entry } };
+}
+
+/** `after` on a line of its own under `before` (each `{text, mentions}`; `before` may be none), the mentions where their words are now. */
+function joined(before, after) {
+  if (!before || before.text === "") return { text: after.text, mentions: after.mentions };
+  if (after.text === "") return { text: before.text, mentions: before.mentions };
+  const shift = before.text.length + 1;
+  return { text: `${before.text}\n${after.text}`, mentions: [...before.mentions, ...after.mentions.map((m) => ({ ...m, start: m.start + shift }))] };
+}
+
+/** The drafts as they are kept: with the words put back for a chat that has not been opened since (`refills`), as its composer would take them. */
+export function keptDrafts(state) {
+  let next = state;
+  for (const [id, back] of Object.entries(state.refills ?? {})) {
+    const draft = state.drafts[id] ?? "";
+    const { text, mentions } = joined(typeof draft === "string" ? { text: draft, mentions: [] } : draft, back);
+    next = setDraft(next, id, text, mentions);
+  }
+  return next.drafts;
 }
 
 /** The composer of `conversationId` took what was put back for it (`refillComposer`). */
@@ -1748,7 +1759,7 @@ export function resetKeepingDrafts(state) {
   // (The composer's question stays with its draft; what was learned of S's cards stays for the session.)
   const questions = {};
   for (const [id, q] of Object.entries(state.questions ?? {})) questions[id] = { ...q, awaiting: null, declining: null };
-  return { ...initial(), owner: state.owner, drafts: state.drafts, replyTo: state.replyTo ?? {}, questions, pending };
+  return { ...initial(), owner: state.owner, drafts: keptDrafts(state), replyTo: state.replyTo ?? {}, questions, pending };
 }
 
 // ───────── my profile

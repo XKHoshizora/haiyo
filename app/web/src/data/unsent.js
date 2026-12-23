@@ -3,7 +3,7 @@
 // reloads itself after a deploy: neither may take what was typed. Only words and ids: never a File, never a preview, never what is typed
 // in a form of the settings (data/drafts.js: an API key among it). sessionStorage, per account: this tab only, gone when the tab closes
 // or the session ends (`forget`). Nothing here is sent anywhere.
-import { interrupted, stagedOf } from "./model.js";
+import { interrupted, keptDrafts, stagedOf } from "./model.js";
 
 // (The name says albums, which were kept alone at first; it stays, so that a page loaded anew over an older one finds what that one kept.)
 const KEY = "haiyo.unsentAlbums.";
@@ -61,7 +61,7 @@ function writtenOf(model) {
   const pending = Object.values(model.pending)
     .filter((p) => held(p.conversationId))
     .map((p) => keptMessage(p, model.conversations[p.conversationId].joinedSeq));
-  const drafts = Object.entries(model.drafts).filter(([id]) => held(id));
+  const drafts = Object.entries(keptDrafts(model)).filter(([id]) => held(id));
   if (pending.length === 0 && drafts.length === 0) return null;
   return JSON.stringify({ pending, drafts: Object.fromEntries(drafts.map(([id, draft]) => [id, keptDraft(model, id, draft)])) });
 }
@@ -125,9 +125,15 @@ export function createUnsentStore(storage) {
         remove(model.owner); // (full: older words must not come back as if they were these)
       }
     },
-    forget(owner) {
+    /** Everything kept in this tab goes, whoever's it is: a page told at its first request that the session is over never learnt whose. */
+    forget() {
       last = { owner: null, written: null };
-      if (owner) remove(owner);
+      try {
+        const keys = Array.from({ length: storage?.length ?? 0 }, (_, i) => storage.key(i));
+        for (const key of keys) if (key?.startsWith(KEY)) storage.removeItem(key);
+      } catch {
+        /* refused: nothing was kept there either */
+      }
     },
   };
 }

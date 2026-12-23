@@ -115,7 +115,7 @@ export function createDataLayer({
     // (A send nobody knows the fate of is asked about whichever page is open.)
     if (engine && model.pending !== before.pending) unsure.changed();
     // (Written for a reload whenever any of it changes: words and ids only.)
-    if (keeping && model.synced && ["owner", "pending", "drafts", "staged", "replyTo"].some((k) => model[k] !== before[k])) unsent.save(model);
+    if (keeping && model.synced && ["owner", "pending", "drafts", "refills", "staged", "replyTo"].some((k) => model[k] !== before[k])) unsent.save(model);
     emit();
   };
   const setConnection = (next) => {
@@ -230,7 +230,7 @@ export function createDataLayer({
      */
     forgetUnsent() {
       keeping = false;
-      unsent.forget(model.owner);
+      unsent.forget();
     },
     /** Whether it was retired: such a layer is never started again (the sign-in gate makes a fresh one: T2 fix 4, U1). */
     isRetired: () => dead,

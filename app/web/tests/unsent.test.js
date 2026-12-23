@@ -504,6 +504,44 @@ describe("what one file left unsent offers after a reload", () => {
 describe("the words in the composer when the page is loaded again", () => {
   const mentions = [{ id: ANN, start: 0, length: 3 }];
 
+  it("words handed back to a chat that is not open (an album refused, its question over) come back as its draft, after what was there", async () => {
+    const storage = memoryStorage();
+    const first = await loaded({ storage, api: { sendAlbum: vi.fn(async () => Promise.reject(apiError(400, "bad_mentions"))) } });
+    first.actions.stage(G1, [fakeFile("a.pdf", 100), fakeFile("b.pdf", 100)]);
+    await settle();
+    first.up.finish(0);
+    first.up.finish(1);
+    await settle();
+    await first.actions.sendStaged(G1, "@小安 看", { mentions });
+    expect(first.view().refills[G1]).toMatchObject({ text: "@小安 看" });
+    expect((await loaded({ storage })).view().drafts).toEqual({ [G1]: { text: "@小安 看", mentions } });
+    // (Another one before the chat is opened, and words typed there meanwhile in what was the box.)
+    first.actions.setDraft(G1, "在写");
+    const again = await loaded({ storage });
+    expect(again.view().drafts).toEqual({ [G1]: { text: "在写\n@小安 看", mentions: [{ id: ANN, start: 3, length: 3 }] } });
+    expect(again.view().refills[G1]).toBeUndefined();
+  });
+
+  it("a stop of the page's data (a legal page opened in this tab, signed in again) keeps them just as well", async () => {
+    const env = await loaded({ api: { sendMessage: vi.fn(async () => Promise.reject(apiError(400, "bad_mentions"))) } });
+    await env.actions.sendStaged(D1, "你好");
+    env.actions.reviseFailed("tx-1");
+    env.layer.stop();
+    env.layer.start();
+    await settle();
+    expect(env.view().drafts).toEqual({ [D1]: "你好" });
+  });
+
+  it("taken by the composer, they are its draft alone", async () => {
+    const storage = memoryStorage();
+    const first = await loaded({ storage, api: { sendMessage: vi.fn(async () => Promise.reject(apiError(400, "bad_mentions"))) } });
+    await first.actions.sendStaged(D1, "你好");
+    first.actions.reviseFailed("tx-1");
+    first.actions.takeRefill(D1);
+    first.actions.setDraft(D1, "你好");
+    expect((await loaded({ storage })).view().drafts).toEqual({ [D1]: "你好" });
+  });
+
   it("come back in their conversation, with the picked mentions and what they reply to", async () => {
     const storage = memoryStorage();
     const first = await loaded({ storage });
@@ -580,6 +618,18 @@ describe("whose they are", () => {
     await settle();
     expect(env.view().drafts).toEqual({ [D1]: "在写的最后几个字" });
     expect(storage.items.size).toBe(1);
+  });
+
+  it("the page loaded again is told at its first request that the session is over: what the page before kept goes, whoever's it was, and nothing else of the tab does", async () => {
+    const storage = memoryStorage();
+    storage.setItem("haiyo.theme", "dark");
+    await write(await loaded({ storage, api: lostSend }));
+    const other = await loaded({ storage, sync: () => ({ ...loadedSync(), me: { ...ME, id: OTHER } }) });
+    other.actions.setDraft(D1, "别人写的");
+    expect(storage.items.size).toBe(3);
+    // (A layer that never synced: nobody has said yet whose it is.)
+    createDataLayer({ transport: fakeTransport(), api: {}, timers: fakeTimers(), storage }).forgetUnsent();
+    expect([...storage.items.keys()]).toEqual(["haiyo.theme"]);
   });
 });
 
