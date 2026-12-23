@@ -95,6 +95,24 @@ export function navigate(path, { replace = false } = {}) {
   notify();
 }
 
+// ───────── an invitation's link
+/** What a code may look like after the `#` (app/service/src/auth/invites.ts makes 20 of these characters; the service judges it). */
+const INVITE = /^#([A-Za-z0-9_-]{6,100})$/;
+const readInvite = () => (cleanPath(globalThis.location.pathname) === "/register" && INVITE.exec(globalThis.location.hash)?.[1]) || "";
+/**
+ * The code of the invitation's link that is open (`/register#<code>`), "" for none. It stays where it is until the registration is taken
+ * (`forgetInvitation`): what is after the `#` is sent to nobody, and a reload finds it again. (Another link pasted into this tab loads no
+ * page: the browser says it as a `popstate`.)
+ */
+export const useInvitation = () => useSyncExternalStore(subscribe, readInvite, readInvite);
+/** The registration was taken: its code leaves the address bar and the history's entry, where the next one at this browser could read it. */
+export function forgetInvitation() {
+  if (!readInvite()) return;
+  const { pathname, search } = globalThis.location;
+  globalThis.history.replaceState(globalThis.history.state, "", pathname + search);
+  notify();
+}
+
 // ───────── where a signed-out visit was going
 let returnTo = null;
 /**
@@ -161,6 +179,22 @@ export function takeReturn() {
     return path;
   }
   return takeStored();
+}
+
+// ───────── the address a verification link was for
+/**
+ * `/verify?verified=1#<e-mail>`: a link that verified in a browser nobody was signed in to. Takes the address out of the bar and returns it,
+ * for the sign-in's box (a reload finds the box empty, no more); "" when there is none.
+ */
+export function takeVerifiedEmail() {
+  const { pathname, search, hash } = globalThis.location;
+  if (cleanPath(pathname) !== "/verify" || !hash) return "";
+  globalThis.history.replaceState(globalThis.history.state, "", pathname + search);
+  try {
+    return decodeURIComponent(hash.slice(1));
+  } catch {
+    return "";
+  }
 }
 
 // ───────── the reset token

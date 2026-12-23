@@ -51,6 +51,18 @@ describe("errandCopy", () => {
     }
   });
 
+  test("no sentence has a space beside a name: people do not write one", () => {
+    const names = [NAMES.a, NAMES.b, NAMES.x, NAMES.y].join("|");
+    const spaced = new RegExp(`(?:${names}) [\\u4e00-\\u9fff]|[\\u4e00-\\u9fff] (?:${names})`);
+    const said = [
+      ...copy.LINE_CODES.map((code) => copy.lineText(code, NAMES)),
+      ...Object.values(copy).filter((f) => typeof f === "function" && f !== copy.lineText).map((f) => String(f(NAMES, 3))),
+      ...[copy.sentLine, copy.bannerTurn, copy.underReplyNotes].map((f) => f(NAMES.y, 3)),
+    ];
+    expect(said.length).toBeGreaterThan(60);
+    expect(said.filter((s) => spaced.test(s))).toEqual([]);
+  });
+
   test("lineText says the service's sentence for every LineCode (the two lists compared)", () => {
     const { lines, codes } = serviceLines();
     // (13 since integration part 2, seam 5: `too_long`; 27 since milestone 2's S0a, its 14 new lines; 28 since the errand to a person's P2,
@@ -60,22 +72,22 @@ describe("errandCopy", () => {
     for (const code of ["provisional", "provisional_b", "fuse_turns", "fuse_hours", "done_b", "ended_b", "points_self", "share_self", "privacy_spent", "peer_stopped", "stopped_b", "no_summary", "no_summary_b", "late_spent", "unreachable"]) {
       expect([code, codes.includes(code)]).toEqual([code, true]);
     }
-    const ahead = { declined_by_person: "{Y} 没有回答。", no_reply: "{Y} 还没回复，这次已结束。" };
+    const ahead = { declined_by_person: "{Y}没有回答。", no_reply: "{Y}还没回复，这次已结束。" };
     const notYet = Object.keys(ahead).filter((code) => !codes.includes(code));
     expect(Object.keys(lines).sort()).toEqual([...codes].sort());
     expect([...copy.LINE_CODES].sort()).toEqual([...codes, ...notYet].sort());
     const fill = (t) => t.replace(/\{([ABXY])\}/g, (_, k) => NAMES[k.toLowerCase()]);
     for (const code of codes) expect([code, copy.lineText(code, NAMES)]).toEqual([code, fill(lines[code])]);
     for (const code of notYet) expect([code, copy.lineText(code, NAMES)]).toEqual([code, fill(ahead[code])]);
-    expect(copy.lineText("unreachable", NAMES)).toBe("联系不上 小米，这次已结束。");
+    expect(copy.lineText("unreachable", NAMES)).toBe("联系不上小米，这次已结束。");
     // What X may use of A's points is used up — the allowance and the balance, or the balance alone for a model that is paid for: never
     // "today's points" while some of A's free amount is left.
-    expect(copy.lineText("points_self", NAMES)).toBe("小林 能用的点数用完了，这次先停在这里。");
-    expect(copy.lineText("declined_by_person", NAMES)).toBe("小米 没有回答。");
-    expect(copy.lineText("no_reply", NAMES)).toBe("小米 还没回复，这次已结束。");
+    expect(copy.lineText("points_self", NAMES)).toBe("小林能用的点数用完了，这次先停在这里。");
+    expect(copy.lineText("declined_by_person", NAMES)).toBe("小米没有回答。");
+    expect(copy.lineText("no_reply", NAMES)).toBe("小米还没回复，这次已结束。");
     expect(copy.lineText("surprise", NAMES)).toBe("托办有了新进展");
     // (One life §4: the line a close writes when it removed X's unsent supplement — the service's sentence, read above as well.)
-    expect(copy.lineText("supplement_unsent", NAMES)).toBe("小林 还没发出的补充没有发给 小米。");
+    expect(copy.lineText("supplement_unsent", NAMES)).toBe("小林还没发出的补充没有发给小米。");
     // (A thread stopped with things open whose summary will not be written: nothing is said of a summary, to A or to B.)
     expect([copy.lineText("unsettled", NAMES), copy.lineText("unsettled_b", NAMES)]).toEqual(["先谈到这里，还有没定的。", "先谈到这里，还有没定的。"]);
   });
@@ -84,9 +96,9 @@ describe("errandCopy", () => {
     const n = { x: "小助", y: "小周" };
     expect(copy.personClosedText("answered", n)).toBe("已办完");
     expect(copy.personClosedText("answered", n, true)).toBe("已办完。");
-    expect(copy.personClosedText("ended_other", n)).toBe("小周 结束了这次提问。");
-    expect(copy.personClosedText("ended_other", n, true)).toBe("小周 结束了这次提问。");
-    expect(copy.personEndedOther(n)).toBe("小周 结束了这次提问。");
+    expect(copy.personClosedText("ended_other", n)).toBe("小周结束了这次提问。");
+    expect(copy.personClosedText("ended_other", n, true)).toBe("小周结束了这次提问。");
+    expect(copy.personEndedOther(n)).toBe("小周结束了这次提问。");
     for (const code of ["ended_self", "declined_by_person", "no_reply", "unreachable", "supplement_unsent"]) {
       expect([code, copy.personClosedText(code, n)]).toEqual([code, copy.lineText(code, n)]);
     }
@@ -96,14 +108,14 @@ describe("errandCopy", () => {
 
   test("an errand to a person: the question card, the chip and A's card for a friend say the design's words (Revision 2)", () => {
     const n = { a: "阿梅", x: "小林", y: "小周", yHandle: "zhou" };
-    expect(copy.questionHead(n)).toBe("小林 替 阿梅 来问 · 阿梅 看得到这里的对话");
-    expect([copy.questionLead(n), copy.questionSees(n)]).toEqual(["小林 替 阿梅 来问", "阿梅 看得到这里的对话"]);
-    expect(copy.questionHeadOwner(n)).toBe("小林 替你问 小周");
+    expect(copy.questionHead(n)).toBe("小林替阿梅来问 · 阿梅看得到这里的对话");
+    expect([copy.questionLead(n), copy.questionSees(n)]).toEqual(["小林替阿梅来问", "阿梅看得到这里的对话"]);
+    expect(copy.questionHeadOwner(n)).toBe("小林替你问小周");
     expect(copy.DECLINE).toBe("不回答");
     expect(copy.QUESTION_ENDED).toBe("这个问题已经结束");
-    expect(copy.replyChip(n)).toBe("回复 阿梅 的问题");
-    expect(copy.replyChipRemove(n)).toBe("取消回复 阿梅 的问题");
-    expect(copy.threadTag(n)).toBe("阿梅 的问题");
+    expect(copy.replyChip(n)).toBe("回复阿梅的问题");
+    expect(copy.replyChipRemove(n)).toBe("取消回复阿梅的问题");
+    expect(copy.threadTag(n)).toBe("阿梅的问题");
     expect(copy.THREAD_TAG_MINE).toBe("你的问题");
     expect(copy.REPLY_TEXT_ONLY).toBe("回复问题时只能发文字，附件请去掉上面的回复再发");
     expect(copy.PERSON_WHOSE).toBe("好友");
@@ -128,24 +140,24 @@ describe("errandCopy", () => {
 
   test("the small functions put the names where the plan's table has them", () => {
     expect(copy.holdingLine(10)).toBe("10 秒后发出");
-    expect(copy.sentLine("小米")).toBe("已发给 小米");
-    expect(copy.cardTitle(NAMES)).toBe("托办 · 老周 的 小米 @zhou.xiaomi");
-    expect(copy.receivedText(NAMES)).toBe("阿梅 的 小林 替 阿梅 来找 小米 谈一件事。你可以直接在那段对话里说。");
+    expect(copy.sentLine("小米")).toBe("已发给小米");
+    expect(copy.cardTitle(NAMES)).toBe("托办 · 老周的小米 @zhou.xiaomi");
+    expect(copy.receivedText(NAMES)).toBe("阿梅的小林替阿梅来找小米谈一件事。你可以直接在那段对话里说。");
     // Design A splits the same sentence over the card's head and body; the parts are the sentence's own words.
-    expect(copy.receivedWho(NAMES)).toBe("阿梅 的 小林");
-    expect(copy.receivedWhy(NAMES)).toBe("替 阿梅 来找 小米 谈一件事");
+    expect(copy.receivedWho(NAMES)).toBe("阿梅的小林");
+    expect(copy.receivedWhy(NAMES)).toBe("替阿梅来找小米谈一件事");
     expect(copy.RECEIVED_SAY_THERE).toBe("你可以直接在那段对话里说。");
-    expect(copy.cardTo(NAMES)).toBe("发给 小米");
-    expect(copy.cardWhose(NAMES, false)).toBe("老周 的 Agent");
+    expect(copy.cardTo(NAMES)).toBe("发给小米");
+    expect(copy.cardWhose(NAMES, false)).toBe("老周的 Agent");
     expect(copy.cardWhose(NAMES, true)).toBe("你的 Agent");
     expect(copy.vaultChipText(1)).toBe("用到了保险箱里的 1 条");
     expect(copy.notesChipText(3)).toBe("参考了 3 条记忆");
     expect(copy.vaultCountText(1)).toBe("用到了保险箱里的 1 条 ›");
-    expect(copy.headerTwoOwners(NAMES)).toBe("这是 小林 和 老周 的 小米 的对话，老周 也能看到。你发言时，对方会看到你是 小林 的主人。");
-    expect(copy.contactRow(NAMES)).toBe("小林 想和 老周 的 小米 对话 · 等待同意");
+    expect(copy.headerTwoOwners(NAMES)).toBe("这是小林和老周的小米的对话，老周也能看到。你发言时，对方会看到你是小林的主人。");
+    expect(copy.contactRow(NAMES)).toBe("小林想和老周的小米对话 · 等待同意");
     expect(copy.receivedCause("others_limit", NAMES)).toBe("今天别人能用的额度用完了");
-    expect(copy.receivedCause("asker_share", NAMES)).toBe("阿梅 今天托办能用的份额用完了");
-    expect(copy.receivedCause("paused", NAMES)).toBe("小米 已暂停");
+    expect(copy.receivedCause("asker_share", NAMES)).toBe("阿梅今天托办能用的份额用完了");
+    expect(copy.receivedCause("paused", NAMES)).toBe("小米已暂停");
     expect(copy.receivedCause("model", NAMES)).toBe("模型用不了");
     expect(copy.receivedCause("lost", NAMES)).toBeNull();
   });

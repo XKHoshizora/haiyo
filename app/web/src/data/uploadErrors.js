@@ -30,6 +30,13 @@ export function failureText(error, otherwise = "文件未能发送，请稍后�
   }
 }
 
+/**
+ * The other person of a direct chat blocked me. The message alone says so, once, as WeChat does: never beforehand, and it is no verdict on
+ * the conversation (the service's `canSend` says nothing of it either: social/relations.ts `toldRefusal`).
+ */
+export const isTurnedAway = (error) => error?.code === "cannot_send" && error?.reason === "refused";
+export const TURNED_AWAY_TEXT = "消息已发出，但被对方拒收了";
+
 /** Why a text was not sent: as a file, but for what would speak of a file. */
 export function textFailureText(error) {
   if (error?.code === "rate_limited") return "发得太快了，过一会儿再试";

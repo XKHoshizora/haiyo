@@ -126,7 +126,7 @@ describe("the owner's notice when others' use of my Agents reached my number tod
     await openAgentChat({ messages: [...BASE, reached] });
     const line = storedLi(3);
     // (When it works again: the instant the notice carries, in this browser's clock — task TZ.)
-    expect(line.textContent).toContain(`访客已用完每天的额度 300 点，先不回复别人，${dateTimeText(resetsAt)} 恢复；已经在回复的会照常回完。`);
+    expect(line.textContent).toContain(`别人已用完你定的每天 300 点，先不回复别人，${dateTimeText(resetsAt)} 恢复；已经在回复的会照常回完。`);
     await click(within(line).getByRole("link", { name: "查看和修改" }));
     expect(window.location.pathname).toBe("/settings/others");
   });
@@ -233,7 +233,7 @@ describe("the header and the list row", () => {
     expect(pickerList()).toBeTruthy();
     expect(document.activeElement).toBe(pickerList());
     // Still the conversation: no form opened.
-    expect(screen.queryByLabelText("人格文档")).toBeNull();
+    expect(screen.queryByLabelText("人设")).toBeNull();
     expect(model.getAttribute("aria-label")).toBe("模型：gpt-x，点击更改");
     cleanup();
 
@@ -1353,13 +1353,18 @@ describe("停止生成", () => {
   });
 });
 
+it("the box of a chat of two names nobody to @", async () => {
+  await openAgentChat();
+  expect(screen.getByRole("textbox", { name: "消息内容" }).getAttribute("placeholder")).toBe("发送消息");
+});
+
 describe("the status line of a failed reply", () => {
   const tonight = new Date(2026, 10, 17, 0, 0).toISOString();
   const CASES = [
     ["provider_rejected", false, {}, "供应商拒绝了密钥，这次没有回复。请到设置里检查密钥。"],
     ["provider_unavailable", true, {}, "暂时连不上模型服务，这次没有回复。可以重试。"],
     ["address_not_allowed", false, {}, "模型的接口地址不被允许，这次没有回复。请到设置里检查地址。"],
-    ["context_too_small", false, {}, "人格文档太长或模型的上下文太小，放不下你的消息。请缩短人格文档或换一个模型。"],
+    ["context_too_small", false, {}, "人设加上你的消息太长，这个模型放不下。请缩短人设，或换一个模型。"],
     ["busy", true, {}, "服务出了点问题，这次没有回复，也没有扣费。可以重试。"],
     ["rate_limited", true, {}, "发得太快了，请稍后重试。"],
     ["no_quota", true, { resetsAt: tonight }, "今天的免费额度和余额都已用完，免费额度将在明天 00:00 重置。"],
@@ -1436,7 +1441,7 @@ describe("the status line of a failed reply", () => {
     const { transport } = await openAgentChat({ api: { getModels: vi.fn(async () => MODELS), getUsage: vi.fn(() => new Promise(() => {})) } });
     await runPush(transport, runOf(R1, "failed", { error: "context_too_small", retryable: false }));
     await click(within(statusLine()).getByRole("button", { name: "修改 Agent" }));
-    expect(screen.getByLabelText("人格文档")).toBeTruthy();
+    expect(screen.getByLabelText("人设")).toBeTruthy();
   });
 
   it("model_gone, then the model is back: the Agent's push brings 重试 to the line already shown, with no reload", async () => {
@@ -1489,6 +1494,28 @@ describe("the status line of a failed reply", () => {
     expect(within(statusLine()).getByRole("button", { name: "重试" })).toBeTruthy();
   });
 
+  it.each([
+    ["provider_rejected", false],
+    ["provider_unpaid", true],
+    ["provider_unavailable", true],
+    ["address_not_allowed", false],
+    ["model_refused", false],
+    ["answer_refused", true],
+  ])("%s: its model refuses or is away, so 换一个模型 stands beside 重试 (when there is one) and opens the model menu right here", async (error, retryable) => {
+    const { transport } = await openAgentChat({ agent: { model: PROVIDER_MODEL }, providers: [providerOf()] });
+    await runPush(transport, runOf(R1, "failed", { error, retryable }));
+    const names = within(statusLine()).getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent.trim());
+    expect(names).toEqual([...(retryable ? ["重试"] : []), "换一个模型", "关闭提示"]);
+    await click(within(statusLine()).getByRole("button", { name: "换一个模型" }));
+    expect(pickerList()).toBeTruthy();
+  });
+
+  it.each(["took_too_long", "thinking_exhausted", "picture_not_made", "busy", "rate_limited"])("%s is no refusal of the model's: no 换一个模型", async (error) => {
+    const { transport } = await openAgentChat({ agent: { model: PROVIDER_MODEL }, providers: [providerOf()] });
+    await runPush(transport, runOf(R1, "failed", { error, retryable: true }));
+    expect(within(statusLine()).queryByRole("button", { name: "换一个模型" })).toBeNull();
+  });
+
   it("model_gone offers 换一个模型 and no 重试: it opens the header's model switch, right here", async () => {
     const { transport } = await openAgentChat({ agent: { model: PROVIDER_MODEL, modelUsable: false }, providers: [providerOf()] });
     await runPush(transport, runOf(R1, "failed", { error: "model_gone", retryable: false }));
@@ -1499,7 +1526,7 @@ describe("the status line of a failed reply", () => {
     const header = document.querySelector(".chat-head .chat-title p");
     expect(within(header).getByRole("button", { name: /^模型：/ }).getAttribute("aria-expanded")).toBe("true");
     // Still the conversation: no form opened.
-    expect(screen.queryByLabelText("人格文档")).toBeNull();
+    expect(screen.queryByLabelText("人设")).toBeNull();
   });
 
   it("content_refused offers another model; once the Agent has one, 重试 in its place", async () => {
@@ -1808,7 +1835,7 @@ describe("the proposal card", () => {
     await openAgentChat({ messages: [...BASE, wire(A1, 3, AG1, "", { proposal: { id: PID, status: "open", persona: "你是一位耐心的旅行规划师。" } })] });
     expect(card().textContent).toContain("你是一位耐心的旅行规划师。");
     expect(storedLi(3).querySelector(".bubble")).toBeNull();
-    expect(card().querySelector(".card-head strong").textContent).toBe("设定提议（确认后生效）");
+    expect(card().querySelector(".card-head strong").textContent).toBe("小助手的新设定（确认后生效）");
     expect(cardButton("确认")).not.toBeNull();
   });
 
@@ -1821,11 +1848,11 @@ describe("the proposal card", () => {
     expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["回复"]);
   });
 
-  it("a quote of a proposal-only reply, and the chip while replying to one, say [设定提议] instead of nothing", async () => {
+  it("a quote of a proposal-only reply, and the chip while replying to one, say [新设定] instead of nothing", async () => {
     const only = wire(A1, 3, AG1, "", { proposal: { id: PID, status: "open", persona: "你是一位耐心的旅行规划师。" } });
     const quoting = wire(A1, 4, ME_ID, "这个好", { replyTo: { seq: 3, visible: true, senderId: AG1, text: "", kind: "text" } });
     await openAgentChat({ messages: [...BASE, only, quoting] });
-    expect(storedLi(4).querySelector("blockquote").textContent).toContain("[设定提议]");
+    expect(storedLi(4).querySelector("blockquote").textContent).toContain("[新设定]");
   });
 
   it("a deleted Agent's open proposal can no longer be decided", async () => {
@@ -1882,9 +1909,9 @@ describe("the proposal card", () => {
     const { api } = await openAgentChat({ messages: [...BASE, proposed("open")] });
     await click(cardButton("修改后确认"));
     const editor = within(dialog());
-    expect(editor.getByLabelText("人格文档").value).toBe("你是一位耐心的旅行规划师。");
+    expect(editor.getByLabelText("人设").value).toBe("你是一位耐心的旅行规划师。");
     expect(editor.getByLabelText("擅长领域").value).toBe("旅行");
-    fireEvent.change(editor.getByLabelText("人格文档"), { target: { value: "你是一位细心的旅行规划师。" } });
+    fireEvent.change(editor.getByLabelText("人设"), { target: { value: "你是一位细心的旅行规划师。" } });
     fireEvent.change(editor.getByLabelText("简介"), { target: { value: "规划你的下一次旅行" } });
     await click(editor.getByRole("button", { name: "确认" }));
     expect(api.confirmProposal).toHaveBeenCalledWith(AG1, PID, { persona: "你是一位细心的旅行规划师。", intro: "规划你的下一次旅行" });
@@ -1895,7 +1922,7 @@ describe("the proposal card", () => {
   it("an editor confirmed unchanged sends no edits (white space around the persona is no change)", async () => {
     const { api } = await openAgentChat({ messages: [...BASE, proposed("open")] });
     await click(cardButton("修改后确认"));
-    fireEvent.change(within(dialog()).getByLabelText("人格文档"), { target: { value: "  你是一位耐心的旅行规划师。\n" } });
+    fireEvent.change(within(dialog()).getByLabelText("人设"), { target: { value: "  你是一位耐心的旅行规划师。\n" } });
     await click(within(dialog()).getByRole("button", { name: "确认" }));
     expect(api.confirmProposal).toHaveBeenCalledWith(AG1, PID, {});
   });
@@ -1904,7 +1931,7 @@ describe("the proposal card", () => {
     const long = "很".repeat(41);
     const { api } = await openAgentChat({ messages: [...BASE, proposed("open", { intro: long })] });
     await click(cardButton("修改后确认"));
-    fireEvent.change(within(dialog()).getByLabelText("人格文档"), { target: { value: "新的人格" } });
+    fireEvent.change(within(dialog()).getByLabelText("人设"), { target: { value: "新的人格" } });
     await click(within(dialog()).getByRole("button", { name: "确认" }));
     expect(api.confirmProposal).toHaveBeenCalledWith(AG1, PID, { persona: "新的人格" });
     // Changed, it is checked like any value I write.
@@ -1921,7 +1948,7 @@ describe("the proposal card", () => {
     const answer = deferred();
     const { api } = await openAgentChat({ messages: [...BASE, proposed("open")], api: { confirmProposal: vi.fn(() => answer.promise) } });
     await click(cardButton("修改后确认"));
-    fireEvent.change(within(dialog()).getByLabelText("人格文档"), { target: { value: "新的人格" } });
+    fireEvent.change(within(dialog()).getByLabelText("人设"), { target: { value: "新的人格" } });
     await click(within(dialog()).getByRole("button", { name: "确认" }));
     const actionsRow = within(card().querySelector(".card-actions"));
     for (const name of ["确认", "修改后确认", "放弃"]) expect(actionsRow.getByRole("button", { name }).disabled, name).toBe(true);
@@ -1945,10 +1972,10 @@ describe("the proposal card", () => {
     const { api } = await openAgentChat({ messages: [...BASE, proposed("open", { intro: undefined, field: undefined })] });
     await click(cardButton("修改后确认"));
     expect(within(dialog()).queryByLabelText("简介")).toBeNull();
-    fireEvent.change(within(dialog()).getByLabelText("人格文档"), { target: { value: "   " } });
+    fireEvent.change(within(dialog()).getByLabelText("人设"), { target: { value: "   " } });
     await click(within(dialog()).getByRole("button", { name: "确认" }));
     expect(api.confirmProposal).not.toHaveBeenCalled();
-    expect(dialog().textContent).toContain("人格文档不能为空");
+    expect(dialog().textContent).toContain("人设不能为空");
   });
 
   it("放弃 discards it, and the card reads 已放弃", async () => {
@@ -2347,7 +2374,7 @@ describe("Agents in a group (batch 2C)", () => {
     expect(li.querySelector(".bubble .md strong").textContent).toBe("记好了");
     expect(li.querySelector(".thinking")).toBeNull();
     expect(li.querySelector(".proposal-card")).toBeNull();
-    expect(li.textContent).not.toMatch(/思考过程|不该给别人看|配置提议/);
+    expect(li.textContent).not.toMatch(/思考过程|不该给别人看|新设定/);
     expect(within(li).queryByRole("button", { name: /重试|停止生成|确认|放弃/ })).toBeNull();
     expect(timeline().querySelector("li.run-status, li.streaming")).toBeNull();
   });
@@ -2374,7 +2401,7 @@ describe("Agents in a group (batch 2C)", () => {
     expect(parts.indexOf(thinking)).toBeLessThan(parts.indexOf(li.querySelector(".bubble")));
     expect(li.querySelector(".bubble .md strong").textContent).toBe("周六");
     expect(li.querySelector(".proposal-card")).toBeNull();
-    expect(li.textContent).not.toMatch(/群里不出卡片|配置提议/);
+    expect(li.textContent).not.toMatch(/群里不出卡片|新设定/);
     fireEvent.click(thinking.querySelector("summary"));
     expect(thinking.open).toBe(true);
     // The chat list's line is the reply's text, never its thinking.

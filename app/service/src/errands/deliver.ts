@@ -277,9 +277,9 @@ async function askedSentence(t: Queryable, e: ErrandNoticeEvent): Promise<{ sent
   if (!names || names.a === null) return null;
   const template =
     e.event === "errand"
-      ? "托办：{X} 去找 {Y}"
+      ? "托办：{X}去找{Y}"
       : e.event === "errand_received"
-        ? "{A} 的 {X} 替 {A} 来找 {Y} 谈一件事"
+        ? "{A}的{X}替{A}来找{Y}谈一件事"
         : e.event === "errand_vault"
           ? "保险箱里有几条这次可能用得上"
           : Object.hasOwn(ERRAND_LINES, e.code)

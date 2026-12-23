@@ -22,7 +22,7 @@ export const PUSH_FROM_BYTES = 512;
 
 /**
  * A NAMED alert (NOTIF-AV): the alert, and who it names for the iOS app's communication notification — read at the same moment, under the
- * same checks. `prefix`: the start of the body that is never cut (「{from.name}：」 in a group, 「{owner} 想问：」 of a question card; the whole
+ * same checks. `prefix`: the start of the body that is never cut (「{from.name}：」 in a group, 「{owner}想问：」 of a question card; the whole
  * body when it is a fixed sentence). The avatars are blob keys here, of a custom picture only; the notifier makes them signed links
  * (push/avatar-link.ts) — or leaves them out.
  */
@@ -136,8 +136,8 @@ export function shownTitle(title: string): string {
  *  - `sender`: 「发来一条消息」 (in a group 「{who}：发来一条消息」);
  *  - `full`: the list's line for the message (push/preview.ts: the web's `lastPreview`), one line (in a group 「{who}：{text}」), the whole
  *    body cut at 120 characters a person sees with 「…」 (push/preview.ts `bodyText`); one with nothing to show is said in the `sender` form;
- *  - a question card (X's opening of an errand to a person, as the reader's wire draws it): title X's name, 「替 {owner} 来问你一件事」 /
- *    「{owner} 想问：{question}」, the names as the posted card says them (`questionNames`).
+ *  - a question card (X's opening of an errand to a person, as the reader's wire draws it): title X's name, 「替{owner}来问你一件事」 /
+ *    「{owner}想问：{question}」, the names as the posted card says them (`questionNames`).
  *
  * Also returns who it names (NOTIF-AV, `NamedAlert`) — given exactly when the alert names its sender, of the same reading:
  *  - `from`: the sender (a question card's: the asking Agent), its id, and its name as the alert says it, cut at 64 (`PUSH_FROM_CHARS`) —
@@ -221,7 +221,7 @@ export async function namedMessage(q: Queryable, read: ReadConfig, readerId: str
   });
   const said = (text: string, cut = false): NamedAlert => named({ title, body: bodyText(prefix, text, cut) || bodyText(prefix, SENDER_BODY) }, prefix);
   const asking = (): NamedAlert => {
-    const body = `替 ${opening} 来问你一件事`;
+    const body = `替${opening}来问你一件事`;
     return named({ title: askedBy, body }, body);
   };
 
@@ -230,7 +230,7 @@ export async function namedMessage(q: Queryable, read: ReadConfig, readerId: str
   const names = inert ? new Map<string, string>() : await mentionedNames(q, conversationId, readerId, remarks, wire.mentions?.map((m) => m.id) ?? []);
   const line = messageLine(inert ? { ...wire, mentions: [] } : wire, { fromAgent, known: (id) => names.get(id.toLowerCase()) ?? null });
   if (opening) {
-    const keep = `${opening} 想问：`;
+    const keep = `${opening}想问：`;
     const body = bodyText(keep, line.text, line.cut);
     return body ? named({ title: askedBy, body }, keep) : asking();
   }
@@ -373,7 +373,7 @@ export async function errandAlert(q: Queryable, read: ReadConfig, reader: string
   const said = (title: string, line: string): Alert | null => title ? { title, body: detail === "sender" ? SENDER_BODY : bodyText("", line) } : null;
   if (notice.event === "errand_received") {
     const { owner, agent } = (notice.card as { askedBy: { owner: string; agent: string } }).askedBy;
-    return said(cutText(agent, PUSH_NAME_CHARS, false, PUSH_NAME_BYTES), `替 ${cutText(owner, PUSH_NAME_CHARS, false, PUSH_NAME_BYTES)} 发来一件托办`);
+    return said(cutText(agent, PUSH_NAME_CHARS, false, PUSH_NAME_BYTES), `替${cutText(owner, PUSH_NAME_CHARS, false, PUSH_NAME_BYTES)}发来一件托办`);
   }
   const { rows } = await q.query<{ display_name: string; handle: string }>("select display_name, handle from principals where id = $1 and owner_id = $2", [message.senderId, reader]);
   if (!rows[0]) return null;

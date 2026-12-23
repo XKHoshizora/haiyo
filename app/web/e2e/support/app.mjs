@@ -269,7 +269,7 @@ export async function greetingSettled(request, created) {
 }
 
 /**
- * Agent → 创建 Agent → the form (名称, the model picked by its label, optionally 简介, 擅长领域, 思考程度, 人格文档) →
+ * Agent → 创建 Agent → the form (名称, the model picked by its label, optionally 简介, 擅长领域, 思考程度, 人设) →
  * 创建 Agent. `onFilled(form)` runs just before that click. Resolves with the Agent's conversation, which opens by itself, once its
  * greeting has ended (`greetingSettled`).
  */
@@ -285,7 +285,7 @@ export async function createAgentUi(page, { name, model = FREE_MODEL, intro, fie
     await openSettingsCard(form, "回复方式");
     await chooseOptionUi(page, form, "思考程度", reasoning);
   }
-  if (persona) await form.getByLabel("人格文档", { exact: true }).fill(persona);
+  if (persona) await form.getByLabel("人设", { exact: true }).fill(persona);
   if (onFilled) await onFilled(form);
   const answered = page.waitForResponse((r) => r.request().method() === "POST" && new URL(r.url()).pathname === "/api/agents");
   await form.getByRole("button", { name: "创建 Agent", exact: true }).click();

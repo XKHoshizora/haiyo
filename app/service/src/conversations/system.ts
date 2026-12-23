@@ -313,12 +313,12 @@ async function renderNoticeDetail(
     case "agent_chain_paused":
       return { text: `Agent 已连续对话 ${e.limit} 条，已暂停互相接话，有人发言后继续。` };
     case "agent_budget_reached":
-      return { text: `${n(e.agentId)} 已达到本次接话的点数上限，有人发言后继续。` };
+      return { text: `${n(e.agentId)}和别的 Agent 聊天花到了上限，有人说话后继续。` };
     // To the owner, in the Agent's own conversation: the number as it was then (decimal points), and that replies under way finish. When
     // they work again is the event's `resetsAt`, which the web says in its viewer's clock (task TZ); these words name no time and no 今天,
     // which is not the accounting day for most of the world.
     case "others_limit_reached":
-      return { text: `访客已用完每天的额度 ${e.points} 点，先不回复别人，下次重新算时恢复；已经在回复的会照常回完。` };
+      return { text: `别人已用完你定的每天 ${e.points} 点，先不回复别人，下次重新算时恢复；已经在回复的会照常回完。` };
     case "agent_quieted":
       return { text: `「${n(e.agentId)}」暂时不主动发言，需要时可以 @ 一下` };
     // The disclosure of a social conversation (system UI text, in no Agent's voice): who watches it. Two owners: their names joined by 、.
@@ -353,7 +353,7 @@ async function renderNoticeDetail(
         : `${n(e.agentId)}想对${n(e.friendId)}说的话里碰到了你没公开的事，这句没有发出去。` };
     // Only a title: the card's details travel in the event, to the owner's client alone (ring 1a).
     case "persona_fact":
-      return { text: "人格里有句话可能被说给别人" };
+      return { text: "人设里有句话可能被说给别人" };
     // Errands (托办): system wording, in no Agent's voice, with the errand's four names as they are now.
     case "errand":
     case "errand_received":
@@ -374,46 +374,46 @@ export const ERRAND_LINES: Readonly<Record<string, string>> = {
   withdrawn: "已撤回，没有发出。",
   ended_self: "已结束。",
   ended_other: "对方结束了这次对话。",
-  private: "没有发出：内容里有保险箱里的事。想让 {Y} 知道的话，再跟 {X} 说一次，写明哪些可以说。",
+  private: "没有发出：内容里有保险箱里的事。想让{Y}知道的话，再跟{X}说一次，写明哪些可以说。",
   // 3 天: `ERRANDS.lifetimeHours`' default, 72 (tests/errands-helpers.test.ts pins the two together).
   expired: "等了 3 天没有新的回复，这次已结束。",
-  declined: "发不出去：现在不能和 {Y} 往来。",
-  needs_approval: "没有发出：已向 {B} 申请，同意后再让 {X} 说一次。",
-  unavailable_other: "{Y} 现在回复不了，这次已结束。",
-  unavailable_self: "{X} 现在没法继续，这次已结束。",
+  declined: "发不出去：现在不能和{Y}往来。",
+  needs_approval: "没有发出：已向{B}申请，同意后再让{X}说一次。",
+  unavailable_other: "{Y}现在回复不了，这次已结束。",
+  unavailable_self: "{X}现在没法继续，这次已结束。",
   // An instruction too long to be given to the model whole (integration part 2, seam 5).
-  too_long: "要转达的话太长，{X} 没法完整带过去，这次已结束。",
-  said: "{X} 补充了一句",
-  asks_you: "{Y} 说要先问问你。",
+  too_long: "要转达的话太长，{X}没法完整带过去，这次已结束。",
+  said: "{X}补充了一句",
+  asks_you: "{Y}说要先问问你。",
   // Milestone 2 (plan revision 3, §4). To A, settled provisionally (D2: the grace, or two unanswered consultations); to B, the same.
-  provisional: "先谈到这里，还有没定的，{X} 在总结里写了。",
-  provisional_b: "先谈到这里，还有没定的，{Y} 在总结里写了。",
+  provisional: "先谈到这里，还有没定的，{X}在总结里写了。",
+  provisional_b: "先谈到这里，还有没定的，{Y}在总结里写了。",
   // The far fuse (D3), to both. 20: `ERRANDS.turnsPerSide`' top, its default from I3's flip; 3 天: `lifetimeHours`' default, 72
   // (tests/errands-m2-s0a.test.ts pins both).
   fuse_turns: "已经来回谈了 20 轮，先停在这里（这是防止谈个没完的上限，平时碰不到）。",
   fuse_hours: "已经谈了 3 天，先停在这里（这是防止谈个没完的上限，平时碰不到）。",
   done_b: "已谈完",
-  ended_b: "{A} 结束了这次对话。",
+  ended_b: "{A}结束了这次对话。",
   // What X may use of A's points is used up: the allowance and the balance, or the balance alone for a model that is paid for (never
   // "today's points" while some of A's free amount is left).
-  points_self: "{X} 能用的点数用完了，这次先停在这里。",
-  share_self: "你今天能用 {Y} 的额度用完了，这次先停在这里。",
-  privacy_spent: "今天的隐私核对次数用完了，{X} 先不发新内容，这次先停在这里。",
+  points_self: "{X}能用的点数用完了，这次先停在这里。",
+  share_self: "你今天能用{Y}的额度用完了，这次先停在这里。",
+  privacy_spent: "今天的隐私核对次数用完了，{X}先不发新内容，这次先停在这里。",
   peer_stopped: "对方今天没法继续，这次先停在这里。",
-  stopped_b: "{Y} 没能继续回复，这次先停在这里。",
+  stopped_b: "{Y}没能继续回复，这次先停在这里。",
   // D12: a final that could not be paid (never an Agent's text).
-  no_summary: "对话已结束，今天的额度不够 {X} 写总结了。",
-  no_summary_b: "对话已结束，今天的额度不够 {Y} 写总结了。",
-  late_spent: "{Y} 那边后来又说了几句，这次不再转述了。",
+  no_summary: "对话已结束，今天的额度不够{X}写总结了。",
+  no_summary_b: "对话已结束，今天的额度不够{Y}写总结了。",
+  late_spent: "{Y}那边后来又说了几句，这次不再转述了。",
   // An errand to a person (P2, N9; {Y} is the person): the way to them was lost — no reason given, whatever it was.
-  unreachable: "联系不上 {Y}，这次已结束。",
+  unreachable: "联系不上{Y}，这次已结束。",
   // An errand to a person (P3, N10; {Y} is the person): the person pressed 不回答 on the card.
-  declined_by_person: "{Y} 没有回答。",
+  declined_by_person: "{Y}没有回答。",
   // An errand to a person (P5, N10; {Y} is the person): no reply within the card's lifetime — nothing more is sent to the person.
-  no_reply: "{Y} 还没回复，这次已结束。",
+  no_reply: "{Y}还没回复，这次已结束。",
   // One life (design 2026-12-08 §4; {X} the Agent, {Y} the person): the card closed while X's supplement was staged or held — it is
   // removed, never posted after the close.
-  supplement_unsent: "{X} 还没发出的补充没有发给 {Y}。",
+  supplement_unsent: "{X}还没发出的补充没有发给{Y}。",
   // The back office (migration 118): an operator ended it (a person's account disabled; later `errand.end`) — to both owners alike.
   ended_operator: "这次托办已被管理员结束。",
   // `provisional` / `provisional_b` once that side's summary will not be written (its final refused): nothing said of a summary.
@@ -432,9 +432,9 @@ type ErrandEvent = Extract<SystemEvent, { event: "errand" | "errand_received" | 
 async function errandNoticeDetail(q: Queryable, e: ErrandEvent): Promise<{ text: string; external?: ExternalNoticeMeta | ExternalNoticeMeta[] }> {
   const template =
     e.event === "errand"
-      ? "托办：{X} 去找 {Y}"
+      ? "托办：{X}去找{Y}"
       : e.event === "errand_received"
-        ? "{A} 的 {X} 替 {A} 来找 {Y} 谈一件事"
+        ? "{A}的{X}替{A}来找{Y}谈一件事"
         : e.event === "errand_vault"
           ? "保险箱里有几条这次可能用得上"
           : Object.hasOwn(ERRAND_LINES, e.code)

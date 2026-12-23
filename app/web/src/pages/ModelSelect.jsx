@@ -38,10 +38,18 @@ const tabInitial = (name) => [...bareProviderName(name)][0] ?? "";
 
 /**
  * What stands under a row's name: why it cannot be chosen (its marks are icons in the row: `decorate` below); else, for a site model, who
- * processes what is said to it (`processor`: docs/design/2026-12-16-admin-models-and-services.md — the picker says who processes it);
+ * processes what is said to it (`processor`: docs/design/2026-12-16-admin-models-and-services.md — the picker says who processes it; without
+ * a name to say, nothing of it), and that the words may train a model;
  * none.
  */
-const processedLine = (row) => (row.processor ? `由 ${row.processor} 处理${row.standInVendor ? `，出故障时由 ${row.standInVendor} 处理` : ""}${row.trains ? "，内容可能用于训练" : ""}` : undefined);
+const processedLine = (row) =>
+  [
+    row.processor && `由 ${row.processor} 处理`,
+    row.processor && row.standInVendor && `出故障时由 ${row.standInVendor} 处理`,
+    row.trains && "内容可能用于训练",
+  ]
+    .filter(Boolean)
+    .join("，") || undefined;
 export const rowDescription = (row) => (row.disabled && row.reason ? row.reason : processedLine(row));
 
 /** Ids from names: each name once, a second of the same name with a zero-width space more. */

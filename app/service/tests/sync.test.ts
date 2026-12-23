@@ -219,7 +219,9 @@ describe("GET /api/sync", () => {
 
     // Notices are not unread messages; canSend follows blocks and the friendship.
     expect((await api(app, a, "PUT", `/api/blocks/${b.id}`)).status).toBe(200);
-    expect(await conv(b)).toMatchObject({ unread: 1, canSend: { ok: false, reason: "blocked" } });
+    // (Nothing says beforehand that they were blocked: the message they send is refused.)
+    expect(await conv(b)).toMatchObject({ unread: 1, canSend: { ok: true } });
+    expect(await say(b, dm, "refused")).toMatchObject({ status: 403, json: { error: "cannot_send", reason: "refused" } });
     expect(await conv(a)).toMatchObject({ canSend: { ok: false, reason: "blocked" } });
     expect((await api(app, a, "DELETE", `/api/blocks/${b.id}`)).status).toBe(200);
     expect(await conv(b)).toMatchObject({ canSend: { ok: true } });
@@ -288,9 +290,10 @@ describe("GET /api/conversations/:id", () => {
     expect(team).toMatchObject({ title: "renamed" });
     expect(team.members.map((m: any) => m.id)).toContain(d.id);
     expect(team).toEqual(await entry(c, g));
-    const blocked = (await getOne(b, dm)).json;
+    const blocked = (await getOne(a, dm)).json;
     expect(blocked.canSend).toEqual({ ok: false, reason: "blocked" });
-    expect(blocked).toEqual(await entry(b, dm));
+    expect(blocked).toEqual(await entry(a, dm));
+    expect((await getOne(b, dm)).json.canSend).toEqual({ ok: true });
     expect((await getOne(d, g)).json).toEqual(await entry(d, g));
   });
 
@@ -582,7 +585,7 @@ describe("websocket pushes", () => {
     expect((await api(app, a, "PUT", `/api/blocks/${b.id}`)).status).toBe(200);
     for (const [s, from] of [[sa, mark2[0]], [sb, mark2[1]]] as const) {
       await s.next((e) => e.type === "social", { from });
-      await s.next((e) => isMessage(dm)(e) && e.message.system?.event === "blocked", { from });
+      await s.next((e) => isMessage(dm)(e) && e.message.system?.event === (s === sa ? "blocked" : "withheld"), { from });
       await s.next((e) => e.type === "conversation" && e.id === dm, { from });
     }
   });

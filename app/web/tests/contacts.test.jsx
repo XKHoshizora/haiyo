@@ -4,7 +4,7 @@ import { PRODUCT_NAME } from "../src/brand.js";
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
-import { A1, A2, AG1, AG2, ANN, BO, D1, PRINCIPALS, agentConv, agentPrincipal, direct, emptySocial, apiError, deferred, syncOf, wire } from "./fixtures.js";
+import { A1, A2, AG1, AG2, ANN, BO, D1, PRINCIPALS, agentConv, agentPrincipal, direct, emptySocial, apiError, deferred, notice, syncOf, wire } from "./fixtures.js";
 import {
   CY,
   D2,
@@ -227,19 +227,22 @@ describe("adding a friend", () => {
     expect(dialogButton("发送好友申请").disabled).toBe(true);
   });
 
-  it("a person I already befriended, blocked, or who blocked me cannot be sent a request", async () => {
-    const social = { ...emptySocial(), friends: [PEOPLE[ANN]], blocked: [PEOPLE[DORA]], blockedBy: [PEOPLE[CY]] };
-    const { api } = await openApp({ sync: baseSync, social });
+  it("a person I already befriended or blocked cannot be sent a request; one who blocked me can, and the refusal says it was turned away", async () => {
+    const social = { ...emptySocial(), friends: [PEOPLE[ANN]], blocked: [PEOPLE[DORA]] };
+    const sendFriendRequest = vi.fn(async () => Promise.reject(apiError(403, "refused")));
+    await openApp({ sync: baseSync, social, api: { sendFriendRequest } });
     await goContacts();
     await openAdd();
     await lookup("ann");
     expect(dialog().textContent).toContain("你们已经是好友了。");
     await lookup("dora");
     expect(dialog().textContent).toContain("你已拉黑对方，需先解除拉黑。");
-    await lookup("chen");
-    expect(dialog().textContent).toContain("对方拉黑了你，无法发送申请。");
     expect(dialogButton("发送好友申请").disabled).toBe(true);
-    expect(api.sendFriendRequest).toBeUndefined();
+    await lookup("chen");
+    expect(dialog().textContent).not.toContain("拉黑");
+    await click(dialogButton("发送好友申请"));
+    expect(sendFriendRequest).toHaveBeenCalledTimes(1);
+    expect(toastText()).toBe("申请已发出，但被对方拒收了。");
   });
 
   it("the send button shows its pending state and a refusal becomes a Chinese toast", async () => {
@@ -465,7 +468,7 @@ describe("friends: message and unfriend", () => {
     const quiet = document.querySelector(".main-col .contact-quiet");
     expect([...quiet.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["解除好友", "举报"]);
     await click(lift);
-    expect(dialog().textContent).toContain("只解除你自己的拉黑");
+    expect(dialog().textContent).toContain("解除后，你不再拒收小安的消息和好友申请。");
   });
 
   it("the block button keeps the person's name for a screen reader (its face says only 拉黑)", async () => {
@@ -568,8 +571,9 @@ describe("blocks", () => {
     await goContacts();
     await openRow("小安");
     await click(button("拉黑小安"));
-    expect(dialog().textContent).toContain("你们之间的私聊不能再发送新消息");
-    expect(dialog().textContent).toContain("你们各自的 Agent 也不会再回应对方：在群里 @ 不到，也不会主动接对方的话。");
+    // The one sentence of every page, and under it what is true of these two.
+    expect(dialog().textContent).toContain("拉黑后，你们不能再私聊，也不能互相加好友。对方不会收到通知，你随时可以解除。");
+    expect(dialog().textContent).toContain("聊天记录和好友关系都还在。你们各自的 Agent 也不会再回应对方。");
     await click(dialogButton("取消"));
     expect(blockPrincipal).not.toHaveBeenCalled();
     await click(button("拉黑小安"));
@@ -581,30 +585,26 @@ describe("blocks", () => {
     expect(screen.getByText("小安", { selector: ".row-name" }).closest("button").textContent).toContain("已拉黑");
 
     await click(button("解除拉黑"));
-    expect(dialog().textContent).toContain("只解除你自己的拉黑");
-    await click(dialogButton("解除我的拉黑"));
+    expect(dialog().textContent).toContain("解除后，你不再拒收小安的消息和好友申请。");
+    await click(dialogButton("解除拉黑"));
     expect(unblockPrincipal).toHaveBeenCalledWith(ANN);
     expect(mainText()).not.toContain("你已拉黑小安");
     expect(screen.getByRole("button", { name: "拉黑小安" })).toBeTruthy();
   });
 
-  it("someone who blocked me: the card says so, there is no unblock control, the chat is on hold", async () => {
-    const sync = () => syncOf([direct(D1, ANN, { lastSeq: 1, readSeq: 1, canSend: { ok: false, reason: "blocked" } })], [wire(D1, 1, ANN, "早")]);
-    await openApp({ sync, social: socialWith({ blockedBy: [PEOPLE[ANN]] }) });
-    await goContacts();
-    expect(screen.getByText("小安", { selector: ".row-name" }).closest("button").textContent).toContain("对方拉黑了你");
-    await openRow("小安");
-    expect(screen.getByText("对方拉黑了你", { selector: ".tag" })).toBeTruthy();
-    expect(mainText()).toContain("小安拉黑了你，只能由对方解除");
-    expect(screen.queryByRole("button", { name: /解除拉黑|解除我的拉黑/ })).toBeNull();
-
-    await goChats();
-    await click(screen.getByText("小安", { selector: ".list-col .row-name" }));
+  it("the service's place of a notice that is not mine (somebody blocked me) is no line, no preview and nothing in the panel", async () => {
+    const sync = () => syncOf([direct(D1, ANN, { lastSeq: 2, readSeq: 1 })], [wire(D1, 1, ANN, "早"), notice(D1, 2, "", { event: "withheld" })]);
+    await openApp({ sync, social: socialWith() });
+    const row = screen.getByText("小安", { selector: ".list-col .row-name" }).closest("button");
+    expect(row.textContent).toContain("早");
+    await click(row);
+    expect(document.querySelector(".msg-system")).toBeNull();
+    expect(screen.getByLabelText("消息内容")).toBeTruthy();
     fireEvent.click(button("会话资料"));
     await flush();
     const side = document.querySelector(".side-col");
-    expect(side.textContent).toContain("对方拉黑了你，只能由对方解除。");
-    expect(within(side).queryByRole("button", { name: /解除我的拉黑/ })).toBeNull();
+    expect(side.textContent).not.toContain("拉黑了你");
+    expect(within(side).queryByRole("button", { name: /解除/ })).toBeNull();
   });
 
   it("from the direct chat's details panel: block with confirmation, then unblock", async () => {
@@ -621,13 +621,13 @@ describe("blocks", () => {
     fireEvent.click(button("会话资料"));
     await flush();
     const side = () => document.querySelector(".side-col");
-    await click(within(side()).getByRole("button", { name: "拉黑此用户" }));
+    await click(within(side()).getByRole("button", { name: "拉黑" }));
     await click(dialogButton("确认拉黑"));
     expect(blockPrincipal).toHaveBeenCalledWith(ANN);
-    await click(within(side()).getByRole("button", { name: "解除我的拉黑" }));
-    await click(dialogButton("解除我的拉黑"));
+    await click(within(side()).getByRole("button", { name: "解除拉黑" }));
+    await click(dialogButton("解除拉黑"));
     expect(unblockPrincipal).toHaveBeenCalledWith(ANN);
-    expect(within(side()).getByRole("button", { name: "拉黑此用户" })).toBeTruthy();
+    expect(within(side()).getByRole("button", { name: "拉黑" })).toBeTruthy();
   });
 
   it("a person I blocked who is not a friend is listed under Settings › 拉黑 and unblocked with the same dialog", async () => {
@@ -641,7 +641,7 @@ describe("blocks", () => {
     await click(screen.getByText("拉黑", { selector: ".list-col .row-name" }));
     expect(mainText()).toContain("朵拉");
     await click(button("解除拉黑"));
-    await click(dialogButton("解除我的拉黑"));
+    await click(dialogButton("解除拉黑"));
     expect(unblockPrincipal).toHaveBeenCalledWith(DORA);
     expect(mainText()).not.toContain("朵拉");
     expect(mainText()).toContain("你没有拉黑任何人或 Agent。");
@@ -651,7 +651,8 @@ describe("blocks", () => {
 describe("refusals become Chinese toasts", () => {
   const cases = [
     ["accept", "同意", "request_expired", "这条申请已过期，请让对方重新发送。"],
-    ["accept", "同意", "blocked", "你们之间存在拉黑，无法同意这条申请。"],
+    ["accept", "同意", "blocked", "你拉黑了对方，请先解除拉黑。"],
+    ["accept", "同意", "refused", "没能加为好友，被对方拒收了。"],
     ["accept", "同意", "not_found", "这条申请已经不存在了。"],
     ["accept", "同意", "rate_limited", "操作太频繁了，请稍等一分钟再试。"],
     ["accept", "同意", "weird_new_code", "操作没有成功，请稍后再试。"],

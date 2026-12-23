@@ -354,7 +354,7 @@ describe("D — only a person's or an Agent's own message, and a real question c
     return rows[0]!.id;
   }
 
-  test("a question card the receiver's wire draws as one: the Agent's name as asked; 「替 {owner} 来问你一件事」 / 「{owner} 想问：…」", async () => {
+  test("a question card the receiver's wire draws as one: the Agent's name as asked; 「替{owner}来问你一件事」 / 「{owner}想问：…」", async () => {
     const owner = await signUp(app, "Chen Jie");
     const x = (await mustCreateAgent(app, owner, { handle: "nscardbot", name: "阿助" })) as { id: string; conversationId: string };
     for (const d of ["full", "sender"] as const) {
@@ -367,7 +367,7 @@ describe("D — only a person's or an Agent's own message, and a real question c
       await choose(p, d);
       fake.apns!.reset();
       await posted(s, x.id, { text: "下周六你有空一起吃饭吗？", errand: { id } }, { clientTxn: `errand:${id}:opening`, replyOf: id });
-      const expected = d === "full" ? "Chen Jie 想问：下周六你有空一起吃饭吗？" : "替 Chen Jie 来问你一件事";
+      const expected = d === "full" ? "Chen Jie想问：下周六你有空一起吃饭吗？" : "替Chen Jie来问你一件事";
       expect(to(token).map((r) => alertOf(r.body))).toEqual([{ title: "阿助", body: expected }]);
       await db.query("update principals set display_name = '阿助' where id = $1", [x.id]);
     }

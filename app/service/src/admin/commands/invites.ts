@@ -6,12 +6,18 @@ import { CommandRefused, type Command } from "../registry.ts";
 /**
  * The invite commands of the back office (docs/design/2026-12-07-admin-foundation.md §1.2 "Invites", §2g): ordinary invites only (a funded
  * invite and the welcome gift come later, §4.4). Both run on the dispatcher's transaction. Invites are named by the first 8 characters of
- * their code's hash; a created code is answered ONCE beside the receipt — never in the receipt, the audit row or a log line. A lost code
+ * their code's hash; a created code is answered ONCE beside the receipt, with the link that carries it (`inviteLink`) — never in the receipt, the audit row or a log line. A lost code
  * shows its status (the receipt) and is revoked and made again (「作废并重新生成」).
  */
 
 /** The longest an invite lives: 90 days. */
 export const MAX_INVITE_TTL_HOURS = 90 * 24;
+
+/**
+ * What one sends: the site's registration page with the code after the `#`. A browser sends that part to nobody, so the code is in no
+ * server's log and no referrer; the page takes it from there and does not ask for it (app/web/src/auth/screens.jsx `Register`).
+ */
+export const inviteLink = (appOrigin: string, code: string) => `${appOrigin}/register#${code}`;
 
 export const inviteCreate: Command<{ uses: number; ttlHours: number }> = {
   name: "invite.create",
@@ -24,13 +30,13 @@ export const inviteCreate: Command<{ uses: number; ttlHours: number }> = {
   reasons: REASON_CATEGORIES,
   target: () => null,
   audit: { uses: "int", ttlHours: "int" },
-  async run(t, _ctx, input) {
+  async run(t, ctx, input) {
     const made = await makeInvite(t, { ttlHours: input.ttlHours, uses: input.uses });
     return {
       result: { hashPrefix: made.hashPrefix, uses: 0, maxUses: made.maxUses, expiresAt: made.expiresAt.toISOString() },
       targetIds: [`invite:${made.hashPrefix}`],
       fields: { uses: input.uses, ttlHours: input.ttlHours },
-      once: { code: made.code },
+      once: { code: made.code, link: inviteLink(ctx.config.appOrigin, made.code) },
     };
   },
 };

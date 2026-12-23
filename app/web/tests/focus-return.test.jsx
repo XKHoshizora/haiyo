@@ -84,6 +84,7 @@ describe("a dialog's action changes the page", () => {
     await press(screen.getByRole("tab", { name: "群设置" }));
     const said = listen();
     await press(screen.getByRole("button", { name: "退出群聊" }));
+    await press(inDialog("确认退出"));
     await push(transport, { type: "gone", id: G1 });
     await flush();
     said.stop();

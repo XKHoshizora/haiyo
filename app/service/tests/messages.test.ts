@@ -282,7 +282,7 @@ describe("visibility", () => {
 });
 
 describe("direct chat permissions", () => {
-  it("unfriend stops direct sends with reason not_friends; block stops both directions with reason blocked; unblock/re-friend restores; history stays readable throughout", async () => {
+  it("unfriend stops direct sends with reason not_friends; a block stops both directions, blocked for who set it and refused for the other; unblock/re-friend restores; history stays readable throughout", async () => {
     const [a, b] = await people("alice", "bob");
     const { conversationId: dm } = await befriend(app, a, b);
     expect((await say(a, dm, "before")).status).toBe(201);
@@ -303,15 +303,15 @@ describe("direct chat permissions", () => {
     expect((await say(b, dm, "yes")).status).toBe(201);
 
     expect((await api(app, b, "PUT", `/api/blocks/${a.id}`)).status).toBe(200);
-    for (const who of [a, b]) {
-      expect(await say(who, dm, "x")).toMatchObject({ status: 403, json: { error: "cannot_send", reason: "blocked" } });
-    }
-    const blocked = (await history(a, dm)).json.messages.at(-1);
+    expect(await say(b, dm, "x")).toMatchObject({ status: 403, json: { error: "cannot_send", reason: "blocked" } });
+    expect(await say(a, dm, "x")).toMatchObject({ status: 403, json: { error: "cannot_send", reason: "refused" } });
+    const blocked = (await history(b, dm)).json.messages.at(-1);
     expect(blocked.system).toMatchObject({ event: "blocked", actorId: b.id, principalId: a.id });
-    expect(blocked.text).toContain("bob拉黑了alice，只能由对方解除");
-    // A block wins over a missing friendship.
+    expect(blocked.text).toContain("bob拉黑了alice");
+    // Not friends any more: the blocker still reads their own block first, the other only what they know already.
     await api(app, a, "DELETE", `/api/friends/${b.id}`);
-    expect(await say(a, dm, "x")).toMatchObject({ status: 403, json: { error: "cannot_send", reason: "blocked" } });
+    expect(await say(b, dm, "x")).toMatchObject({ status: 403, json: { error: "cannot_send", reason: "blocked" } });
+    expect(await say(a, dm, "x")).toMatchObject({ status: 403, json: { error: "cannot_send", reason: "not_friends" } });
 
     expect((await api(app, b, "DELETE", `/api/blocks/${a.id}`)).status).toBe(200);
     expect(await say(a, dm, "x")).toMatchObject({ status: 403, json: { error: "cannot_send", reason: "not_friends" } });
@@ -320,20 +320,27 @@ describe("direct chat permissions", () => {
 
     for (const who of [a, b]) {
       expect(await texts(who, dm)).toEqual(expect.arrayContaining(["before", "again", "yes", "restored"]));
+      const mine = who === b;
       expect(await systemEvents(who, dm)).toEqual([
         "friendship_ended",
         "friendship_restored",
-        "blocked",
+        mine ? "blocked" : "withheld",
         "friendship_ended",
-        "unblocked",
+        mine ? "unblocked" : "withheld",
         "friendship_restored",
       ]);
+    }
+    // The place of a notice that is not theirs keeps their history whole (no seq is missing) and says nothing: no words, nobody named.
+    const theirs = (await history(a, dm)).json.messages;
+    expect(theirs.map((m: any) => m.seq)).toEqual(theirs.map((_: unknown, i: number) => theirs[0].seq + i));
+    for (const m of theirs.filter((x: any) => x.system?.event === "withheld")) {
+      expect(m).toEqual({ conversationId: dm, seq: m.seq, senderId: null, kind: "system", text: "", createdAt: m.createdAt, system: { event: "withheld" } });
     }
     // Repeating a block or unblock that changes nothing adds no notice.
     await api(app, b, "DELETE", `/api/blocks/${a.id}`);
     await api(app, b, "PUT", `/api/blocks/${a.id}`);
     await api(app, b, "PUT", `/api/blocks/${a.id}`);
-    expect((await systemEvents(a, dm)).filter((e) => e === "blocked")).toHaveLength(2);
+    expect((await systemEvents(b, dm)).filter((e) => e === "blocked")).toHaveLength(2);
   });
 
   it("block between two members of a group does not stop either from sending there", async () => {
@@ -498,7 +505,7 @@ describe("concurrency", () => {
         change === "unfriend"
           ? api(app, a, "DELETE", `/api/friends/${b.id}`)
           : api(app, b, "PUT", `/api/blocks/${a.id}`);
-      const reason = change === "unfriend" ? "not_friends" : "blocked";
+      const reasons = change === "unfriend" ? ["not_friends"] : ["blocked", "refused"];
 
       const sends = (from: number) => Array.from({ length: 15 }, (_, i) => say((from + i) % 2 ? a : b, dm, `r${from + i}`));
       const [first, [changed], second] = await Promise.all([
@@ -511,7 +518,7 @@ describe("concurrency", () => {
       const accepted = results.filter((r) => r.status === 201);
       const refused = results.filter((r) => r.status === 403);
       expect(accepted.length + refused.length).toBe(30);
-      expect(refused.every((r) => r.json.error === "cannot_send" && r.json.reason === reason)).toBe(true);
+      expect(refused.every((r) => r.json.error === "cannot_send" && reasons.includes(r.json.reason))).toBe(true);
       expect(await count("select count(*) n from messages where conversation_id = $1 and kind = 'text'", [dm])).toBe(accepted.length);
 
       // Every accepted message precedes the notice; nothing was stored after the change took effect.
@@ -523,7 +530,7 @@ describe("concurrency", () => {
       expect(await count("select seq n from conversations where id = $1", [dm])).toBe(notice);
 
       for (const who of [a, b]) {
-        expect(await say(who, dm, "late")).toMatchObject({ status: 403, json: { error: "cannot_send", reason } });
+        expect(await say(who, dm, "late")).toMatchObject({ status: 403, json: { error: "cannot_send", reason: who === b ? reasons[0] : reasons.at(-1) } });
       }
     });
   }

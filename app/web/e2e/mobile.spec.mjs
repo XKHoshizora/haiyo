@@ -980,12 +980,12 @@ test("ui2 A: sign-in with the keyboard up (the window cut to 402×420): the focu
   await expect(page.getByRole("heading", { name: "登录 Haiyo" })).toBeVisible();
   await polishShot(page, "ui2-signin-rest");
   await page.setViewportSize({ width: 402, height: 420 }); // (the keyboard takes the rest: the page is what is left)
-  await page.getByLabel("密码").focus();
+  await page.getByLabel("密码", { exact: true }).focus();
   const inside = async (locator) => {
     const box = await locator.boundingBox();
     return box.y >= 0 && box.y + box.height <= 420;
   };
-  expect(await inside(page.getByLabel("密码"))).toBe(true);
+  expect(await inside(page.getByLabel("密码", { exact: true }))).toBe(true);
   expect(await inside(page.getByRole("button", { name: "登录", exact: true }))).toBe(true);
   // The document itself does not scroll (nothing slides under the status bar); the page layer does.
   expect(await page.evaluate(() => window.scrollY)).toBe(0);

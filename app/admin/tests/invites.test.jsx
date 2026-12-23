@@ -6,7 +6,8 @@ import { click, renderApp, type } from "./render.jsx";
 /** 邀请码 (§3 A): 生成 through `invite.create` (the code shown once), 作废 through `invite.revoke`. */
 
 const CODE = "Abcdefghij0123456789";
-const created = (body) => receipt(body, "invite.create", { hashPrefix: "3fa9c2e1", uses: 0, maxUses: body.input.uses, expiresAt: "2026-12-12T01:00:00.000Z" }, { once: { code: CODE } });
+const LINK = `https://site.test/register#${CODE}`;
+const created = (body) => receipt(body, "invite.create", { hashPrefix: "3fa9c2e1", uses: 0, maxUses: body.input.uses, expiresAt: "2026-12-12T01:00:00.000Z" }, { once: { code: CODE, link: LINK } });
 
 describe("邀请码", () => {
   it("生成: the code is shown once beside the receipt; the invite joins the list; 作废 from its row", async () => {
@@ -22,6 +23,11 @@ describe("邀请码", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "生成邀请码" }));
     expect(await screen.findByTestId("invite-code")).toBeTruthy();
     expect(screen.getByTestId("invite-code").textContent).toContain(CODE);
+    // The link is what one sends: it stands first, and each can be copied by itself.
+    expect(screen.getByTestId("invite-link").textContent).toContain(LINK);
+    expect(screen.getByTestId("invite-link").compareDocumentPosition(screen.getByTestId("invite-code")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    for (const id of ["invite-link", "invite-code"]) expect(screen.getByTestId(id).querySelector(".ant-typography-copy")).toBeTruthy();
+    expect(screen.getByText("把链接发给对方，打开就能注册，不用再填邀请码。链接和邀请码只显示这一次，关闭后就看不到了。")).toBeTruthy();
     expect(screen.getByText(/已生成邀请码 3fa9c2e1 · 可以注册 3 次 · .* 前有效 · 操作号 /)).toBeTruthy();
     expect(server.to("POST", "/api/admin/commands/invite.create")[0].body).toMatchObject({ input: { uses: 3, ttlHours: 72 }, reasonCategory: "trial" });
 
