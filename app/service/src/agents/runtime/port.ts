@@ -1,6 +1,7 @@
 import type { RunDiagnostics } from "../diagnostics.ts";
 import type { DrawingInput } from "../tools/image-words.ts";
 import type { LookupFields } from "../../messages/lookups.ts";
+import type { Counts } from "../../metering/prices.ts";
 import type { ModelCall, ToolCall, ToolSpec } from "../../models/gateway.ts";
 
 /**
@@ -187,14 +188,18 @@ export interface FileCredit {
 /**
  * What calls are counted at when their upstream reports no usage: tokens by the weight estimate (input times the
  * model's learned ratio; metering/tokens.ts), whole numbers of 0 or more — what settlement falls back on (settle.ts
- * `fallback`); for a reply of several rounds, each round that reported its usage counts that instead (`finish`). The
- * field names are settlement's own.
+ * `fallback`); for a reply of several rounds, each round that reported its usage counts that instead (`finish`), and one
+ * cut off after its vendor began, the input the vendor said then. The field names are settlement's own. The two cache
+ * counts are parts of `inputChars`, as those rounds reported them; of a round cut off with nothing reported, at least what the round
+ * before it had left in the cache (runtime/worker.ts `Meter`).
  */
 export interface Estimated {
   inputChars: number;
   outputChars: number;
-  /** A completed repair may need an estimate even though the original answer reported its cache use. */
-  reported?: Usage;
+  cachedInputTokens?: number;
+  cacheWriteTokens?: number;
+  /** As `Usage.forgiven`. */
+  forgiven?: Counts;
 }
 
 /**
@@ -208,8 +213,8 @@ export interface Estimated {
  * retry the reply as usual; the calls did finish and are charged as usual.
  * `thinking_exhausted`: the model stopped at its output limit having only thought, no answer (charged what the
  * upstream reported). `took_too_long`: the reply's own time ran out (`AGENT_RUN_TIMEOUT_MS`, `TOOLS.runTimeoutMs`) before
- * it had anything to post — the model was reached and was still working (thinking, most often); charged only what an
- * upstream reported. `model_gone`: the Agent's model is not there to call any more — its provider model off the
+ * it had anything to post — the model was reached and was still working (thinking, most often); a round it cut before any text or
+ * thinking had come is not charged. `model_gone`: the Agent's model is not there to call any more — its provider model off the
  * provider's list or called through none of its provider's interfaces (unavailable), its provider gone, a site model no
  * longer configured (models/resolve.ts `resolveModel` null); no
  * call is made, and only choosing another model helps. `model_refused`: the provider does not serve the model on the
@@ -408,6 +413,11 @@ export interface Usage {
   outputTokens: number;
   cachedInputTokens?: number;
   cacheWriteTokens?: number;
+  /**
+   * What of these counts the rounds nobody is charged for used (runtime/worker.ts `Round.free`; README "Forgiveness"): the vendor bills
+   * the site for them, so they are in the true cost, and settlement takes them out of the charge. Absent: there was none.
+   */
+  forgiven?: Counts;
 }
 
 /** What a reply's calls have cost so far, as the worker tells `extend` (`spent`, `estimated`) and a tool call (`AgentPort.tool`). */
@@ -466,7 +476,7 @@ export interface AgentPort {
    * and the record says it was estimated. A reply of several rounds (one that offers tools) is settled once, on their
    * sums: `usage` is the rounds' summed usage, null when any round reported none; `fallback` is then, summed over the
    * rounds, each round's reported usage when it has one (its hidden reasoning included, as the upstream counts it) and
-   * its estimate only when it has none.
+   * its estimate only when it has none — what the upstreams said was read from a prompt cache keeping its price either way.
    */
   finish(run: RunTicket, end: RunEnd, usage: Usage | null, fallback: Estimated): Promise<void>;
   /**

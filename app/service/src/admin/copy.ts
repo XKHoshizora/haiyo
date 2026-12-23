@@ -40,6 +40,10 @@ export function refusalMessage(code: string, v: Readonly<Record<string, string>>
       return "点数要大于 0，最多 6 位小数";
     case "over_ceiling":
       return `这个数超过了今天还能发放的 ${v.left ?? "0"} 点`;
+    // Not "0 left today": no role has a number until it is set on the server, and the person reading this can set it nowhere here. The
+    // whole command, as the running container takes it: it is copied from the page.
+    case "no_ceiling":
+      return `还没有设置每天最多能发放多少点。请先在服务器上运行一次：node dist/cli.js ceiling:set --role ${v.role ?? "owner"} --points <点数>`;
     case "own_account":
       return permission === "operators.manage" ? "不能停用或重置你自己" : "不能给你自己的账号发放点数";
     case "operator_exists":

@@ -171,7 +171,8 @@ describe("the tool as a reply that may make tables is offered it", () => {
   it("what its description and schema cost in every reply that is offered it", () => {
     const cost = (spec: typeof sendFileSpec) => weight(JSON.stringify({ name: spec.name, description: spec.description, parameters: spec.parameters }));
     // Measured by the service's own estimate (metering/tokens.ts `weight`: a token per three UTF-8 bytes).
-    expect(cost(sendFileOfficeSpec) - cost(sendFileSpec)).toBeLessThan(600);
+    // (581 of it since tables; `chart` is the other 215: design 2026-12-23.)
+    expect(cost(sendFileOfficeSpec) - cost(sendFileSpec)).toBeLessThan(800);
   });
 });
 

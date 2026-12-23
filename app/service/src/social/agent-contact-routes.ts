@@ -10,6 +10,7 @@ import { personEndingsOn } from "../errands/person-reach.ts";
 import { AppError, notFound } from "../errors.ts";
 import { perPrincipalLimit } from "../limits.ts";
 import { answerPersonaFact } from "../memory/persona-aid.ts";
+import { remarkShape } from "../messages/principals.ts";
 import { positiveIntString, userText, uuidParam } from "../schemas.ts";
 import { requirePrincipal } from "../session.ts";
 import { reportAgent, reported, REPORT_NOTE_MAX, REPORT_REASONS } from "./reports.ts";
@@ -283,6 +284,8 @@ export function registerAgentContactRoutes(app: FastifyInstance): void {
                 since: z.string(),
                 until: z.string().nullable(),
                 ended: z.enum(["declined", "ended"]).nullable(),
+                // Who the Agent is, with the caller's own 备注名 for it; absent for one they may not see any more.
+                agent: z.object({ handle: z.string(), displayName: z.string(), ownerName: z.string(), ...remarkShape }).optional(),
               }),
             ),
             waiting: z.array(z.object({ agentId: z.string(), subject: subjectView, since: z.string(), until: z.string() })),
@@ -294,7 +297,7 @@ export function registerAgentContactRoutes(app: FastifyInstance): void {
       const me = await requirePrincipal(req);
       requireSocial(config);
       // (An owner's Agents' requests only while errands are on: errands A13b, fix round 5 item 4.)
-      return contactsOf(db, me.id, { agentSubjects: config.errands.enabled });
+      return contactsOf(db, me.id, config, { agentSubjects: config.errands.enabled });
     },
   );
 

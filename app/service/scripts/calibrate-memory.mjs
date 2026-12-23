@@ -190,10 +190,10 @@ SN(F.sort, 'dup question', 'const questions = ranked.map((_, i): Question => ({ 
 SN(F.sort, 'dup ranking', '.sort((a, b) => (a.score !== b.score ? b.score - a.score : a.at !== b.at ? (b.at > a.at ? 1 : -1) : a.order - b.order))')
 SN(F.sort, 'dup bigrams', 'chars.slice(1).map((c, i) => chars[i]! + c)')
 SN(F.sort, 'dup overlap', 'return (2 * shared) / (a.size + b.size);')
-SN(F.sort, 'sort question', '{ key: SORT, type: "noul", instructions }')
+SN(F.sort, 'sort question', '({ key: SORT, type: "noul", instructions: kind === "owner" ? OWNER_INSTRUCTIONS : SELF_INSTRUCTIONS })')
 SN(F.sort, 'split state', 'JSON.stringify({ sources: [change.source], results: change.parts })')
 SN(F.sort, 'split question', '{ key: FAITHFUL, type: "noul", instructions: FAITHFUL_INSTRUCTIONS }')
-SN(F.sort, 'share rule', 'if (answer.p >= shareAt) return { vault: false, unsure: false };')
+SN(F.sort, 'share rule', 'if (answer.p >= deps.config.memory.shareAt) return { vault: false, unsure: false };')
 SN(F.sort, 'same rule', 'if (answer?.type === "noul" && answer.p >= deps.config.memory.sameAt && (best === null || answer.p > best.p)) best = { id: n.id, p: answer.p };')
 // The bar is the caller's: a dream's merge, rewrite and split, all at faithfulAt.
 SN(F.sort, 'split rule', 'return answer?.type === "noul" && answer.p >= at;')

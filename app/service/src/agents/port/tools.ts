@@ -71,7 +71,6 @@ export const toolsMethods = {
     const flags = this.flags.get(run.id);
     // (Nor does a run that serves an errand: an opening is never streamed to its owner, B4a.)
     if (!flags || flags.silenced || flags.place !== "own" || flags.errand !== null) return;
-    if (delta.text || delta.reasoning) flags.streamed = true;
     this.deps.realtime.pushDelta(run.ownerId, run.conversationId, run.id, delta, () => !flags.silenced);
   },
 
@@ -83,7 +82,7 @@ export const toolsMethods = {
     const box = this.deps.toolbox;
     const flags = this.flags.get(run.id);
     if (!box || !flags?.tools) return Promise.reject(new Error("no tool is offered to this run"));
-    if (flags.tools.tapOnly && (call.name === TIMER || call.name === ASK_AGENT || call.name === "my_activity")) {
+    if (flags.tools.tapOnly && ((call.name === TIMER && !flags.tools.continues) || call.name === ASK_AGENT || call.name === "my_activity")) {
       return { output: { error: UNUSABLE } };
     }
     // Pictures in chat (tools/image.ts): `generate_image` for a reply offered it — the owner's message it draws for, the worker's
@@ -118,13 +117,19 @@ export const toolsMethods = {
         maxBytes: this.deps.config.attachmentMaxBytes,
         ...(office === undefined ? {} : { office }),
         held: () => flags.files?.length ?? 0,
+        mine: (id) => flags.files?.find((f) => f.id.toLowerCase() === id.toLowerCase()) ?? null,
         pictured: () => flags.picture !== undefined || (flags.drawing ?? 0) > 0,
         locked: (fn) =>
           this.deps.db.tx(async (t) => {
             const { state } = await this.lockRun(t, run);
             return fn(t, { interrupted: state.interrupted });
           }),
-        stored: (file) => {
+        stored: (file, instead) => {
+          const at = instead === null ? -1 : (flags.files ?? []).indexOf(instead);
+          if (at >= 0) {
+            (flags.spareFiles ??= []).push(...flags.files!.splice(at, 1, file));
+            return true;
+          }
           const held = flags.files?.length ?? 0;
           const fits = held + (flags.picture !== undefined ? 1 : 0) < attachmentsPerMessage;
           if (fits) (flags.files ??= []).push(file);
@@ -133,7 +138,6 @@ export const toolsMethods = {
         },
       };
       const scope: RunScope = { ...run, place: flags.place, refs: flags.tools.refs, heardTo: flags.tools.heardTo, timeZone: flags.tools.timeZone, mark: flags.mark, send };
-      flags.sendingFile = true;
       return box.run(scope, call, signal).then((out) => (flags.picture !== undefined ? { ...out, carries: true as const } : (flags.files?.length ?? 0) > 0 ? { ...out, carries: "note" as const } : out));
     }
     if (call.name === GENERATE_IMAGE) {
@@ -198,10 +202,7 @@ export const toolsMethods = {
         },
         { runId: run.id, agentId: run.agentId, ownerId: run.ownerId, conversationId: run.conversationId, place },
         call.input,
-        (id) => {
-          const set = (flags.timers ??= []);
-          if (!set.includes(id)) set.push(id);
-        },
+        (flags.timers ??= []),
       );
     }
     const { shown, ownerAsked, ownerSeq, guard } = flags.tools;

@@ -3,7 +3,7 @@ import type { Config } from "../config.ts";
 import type { Tx } from "../db.ts";
 import type { ChargeTo } from "./admit.ts";
 import { excessRule, settle as settlePool, type Charge, type PayClass } from "./pool.ts";
-import { type Price, ADMITTED_PRICE_SQL, admittedPrice, assertCount, cachedCount, costMicro, isCount } from "./prices.ts";
+import { type Counts, type Price, ADMITTED_PRICE_SQL, admittedPrice, assertCount, cachedCount, costMicro, isCount, lessForgiven } from "./prices.ts";
 import { ledgerForMoney } from "../images/settings.ts";
 import { siteNumber } from "../site-numbers.ts";
 import { learnRatio } from "./tokens.ts";
@@ -21,12 +21,16 @@ export interface SettleLog {
   warn(details: Record<string, unknown>, msg: string): void;
 }
 
-/** Token counts the upstream reported. Input read from a prompt cache and written to one are parts of `inputTokens`, when it said. */
+/**
+ * Token counts the upstream reported. Input read from a prompt cache and written to one are parts of `inputTokens`, when it said.
+ * `forgiven`: the part of them its payer is never charged (agents/runtime/port.ts `Usage`).
+ */
 export interface Usage {
   inputTokens: number;
   outputTokens: number;
   cachedInputTokens?: number;
   cacheWriteTokens?: number;
+  forgiven?: Counts;
 }
 
 const min = (a: bigint, b: bigint): bigint => (a < b ? a : b);
@@ -101,13 +105,14 @@ interface Taken {
  * - Tokens: `usage` as reported; when none was reported (or it is not two whole non-negative numbers), `fallback` (the
  *   caller's estimate: text in weight, the input's times the model's learned ratio, images and PDFs at their
  *   constants; tokens.ts) and the record says `estimated`. `fallback` is ours, so its counts must be
- *   whole numbers of 0 or more: anything else throws before anything is read or written.
+ *   whole numbers of 0 or more: anything else throws before anything is read or written. Its cache counts are what the
+ *   upstream said of the rounds that did report: priced and recorded as reported usage's are. The part of either that is
+ *   `forgiven` (the rounds nobody pays for, which the caller decided) is in the true cost and never in the charge.
  * - Cost (`cost_micro`, the true cost): the tokens at the unit prices its admission wrote on the run, input the upstream said it read
  *   from a prompt cache at the price for that when the model has one (prices.ts `costMicro`; `admittedPrice`: a
  *   reply keeps the price it started with, whatever the back office changed since), or — a run admitted before those were written —
- *   at the site model's configured price now; 0 for a provider model, for a
- *   `failed` call that produced no output, for no tokens at all (a run recovered at start-up settles so), and for a
- *   run never admitted (no model recorded; nothing is charged). Such an older call that cost something on a site model removed from
+ *   at the site model's configured price now; 0 for a provider model, for no tokens at all (a run recovered at start-up settles so),
+ *   and for a run never admitted (no model recorded; nothing is charged). Such an older call that cost something on a site model removed from
  *   the configuration since cannot be priced: its true cost is unknown, so it is recorded as 0 and `estimated`, nothing
  *   is charged, and that is logged (`log.warn`, with the run and the model). Its web searches' part is added.
  * - Charged, by the pool's rule (`money_rule` 1, `settlePooled`; design-wallet-v3.md §4): the model's cost up to what the
@@ -126,7 +131,7 @@ interface Taken {
  * - Appends the `usage_records` row (its `money_rule` the run's) and zeroes the run's `hold_micro`.
  * - Learns: a reply (purpose `reply`) whose input estimate admission recorded (`input_estimate`, `ratio_key`) and whose
  *   usage was reported teaches its model's ratio once (`learnRatio`, which never throws and never holds this up). Nothing
- *   else does: no draft, no memory call, no settlement on an estimate.
+ *   else does: no draft, no memory call, no settlement on an estimate, none with something `forgiven`.
  * - `forgiveAll`: the call's result was lost on the service's side (its reply could not be stored): nothing is charged
  *   and the whole cost, still recorded in `cost_micro`, is `forgiven_micro`.
  * Locks the run row, then (a call that holds on the pots or the memory allowance) the account. Throws, changing nothing,
@@ -138,7 +143,7 @@ export async function settle(
   config: Pick<Config, "freeDailyMicro" | "siteTimezone" | "siteModels" | "memory"> & Partial<Pick<Config, "images" | "siteNumbers">>,
   runId: string,
   usage: Usage | null,
-  fallback: { inputChars: number; outputChars: number; reported?: Usage },
+  fallback: { inputChars: number; outputChars: number; cachedInputTokens?: number; cacheWriteTokens?: number; forgiven?: Counts },
   outcome: Outcome,
   now: Date,
   { forgiveAll = false, log }: { forgiveAll?: boolean; log: SettleLog },
@@ -161,28 +166,27 @@ export async function settle(
   const reported = usage !== null && isCount(usage.inputTokens) && isCount(usage.outputTokens);
   const input = reported ? usage.inputTokens : fallback.inputChars;
   const output = reported ? usage.outputTokens : fallback.outputChars;
-  const cache = reported ? usage : fallback.reported;
+  const cache = reported ? usage : fallback;
   let modelCost = 0n;
+  /** What of it may be charged. */
+  let owed = 0n;
   let priced = true;
-  if (run.source === "site" && !(outcome === "failed" && output === 0) && input + output > 0) {
+  if (run.source === "site" && input + output > 0) {
     // The prices it was admitted at; a run admitted before they were written, at the configuration's as it is now.
     const site = admittedPrice(run) ?? config.siteModels.find((m) => m.id === run.model);
     if (site) {
-      modelCost = costMicro(site, input, output, cache ? cachedCount(cache) : 0);
+      modelCost = costMicro(site, input, output, cachedCount(cache));
+      owed = lessForgiven(site, modelCost, cache.forgiven);
     } else {
       priced = false;
       log.warn({ runId, model: run.model }, "settle: the run's site model is no longer configured, so its cost is unknown: recorded as 0 and not charged");
     }
   }
 
-  // Site spending includes the input of a failed call even when the owner owes nothing.
-  const failedInput = outcome === "failed" && output === 0;
-  const upstream = run.site_price ?? (failedInput ? admittedPrice(run) : null);
-  const siteCost = upstream && costMicro(upstream, input, output, cache ? cachedCount(cache) : 0);
-  const ordinary = failedInput ? BigInt(input) * BigInt(run.admitted_in ?? 0) : modelCost;
+  const siteCost = run.site_price && costMicro(run.site_price, input, output, cachedCount(cache));
   const drawn = run.drawn ?? null;
   const taken =
-    Number(run.money_rule) === 1 ? await settlePooled(t, config, run, modelCost, now, forgiveAll) : await settleLegacy(t, config, run, modelCost, now, forgiveAll);
+    Number(run.money_rule) === 1 ? await settlePooled(t, config, run, owed, now, forgiveAll) : await settleLegacy(t, config, run, owed, now, forgiveAll);
   const cost = modelCost + taken.webMicro;
   const forgivenMicro = cost - taken.freeMicro - taken.balanceMicro - taken.memoryMicro;
 
@@ -196,14 +200,14 @@ export async function settle(
       run.owner_id, run.agent_id, runId, run.purpose, run.source, run.model, input, output, !reported || !priced,
       cost.toString(), taken.freeMicro.toString(), taken.balanceMicro.toString(), taken.memoryMicro.toString(), forgivenMicro.toString(), outcome,
       run.web_searches, taken.webMicro.toString(), Number(run.money_rule), taken.debtMicro.toString(),
-      // What the upstream said of a prompt cache, as it said it (a part of the input): never guessed for an estimate.
-      cache ? cacheCount(cache.cachedInputTokens, cache.inputTokens) : null, cache ? cacheCount(cache.cacheWriteTokens, cache.inputTokens) : null,
-      siteCost !== null && siteCost !== ordinary ? siteCost.toString() : null,
+      // What the upstream said of a prompt cache (a part of the input), and what a round cut off before it could say is taken to have read.
+      cacheCount(cache.cachedInputTokens, input), cacheCount(cache.cacheWriteTokens, input),
+      siteCost !== null && siteCost !== modelCost ? siteCost.toString() : null,
     ],
   );
   if (taken.balanceMicro > 0n) await applyLedger(t, run.owner_id, -taken.balanceMicro, "usage", null, inserted.rows[0]!.id);
   await t.query("update agent_runs set hold_micro = 0 where id = $1", [runId]);
-  if (reported && run.purpose === "reply" && run.input_estimate !== null && run.ratio_key !== null) {
+  if (reported && usage.forgiven === undefined && run.purpose === "reply" && run.input_estimate !== null && run.ratio_key !== null) {
     await learnRatio(t, run.ratio_key, run.input_estimate, usage.inputTokens, log);
   }
   // A run whose model costs its owner nothing (their own key) held nothing here, so nothing of the pots was read: its picture was paid

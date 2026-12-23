@@ -23,6 +23,9 @@ describe("the one question and its answer", () => {
         expect(fitsSchema({ prompt: "p", as_look }, spec.parameters)).toBe(false);
       }
       expect(fitsSchema({ prompt: "p" }, spec.parameters)).toBe(true);
+      // (A key the tool reads for itself is let through whatever it holds; the others are not.)
+      expect(fitsSchema({ prompt: "p", as_look: "true" }, answer.parameters, ["as_look"])).toBe(true);
+      expect(fitsSchema({ prompt: 1, as_look: "true" }, answer.parameters, ["as_look"])).toBe(false);
     }
   });
 

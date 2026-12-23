@@ -19,7 +19,7 @@ import { isoOfSerial, shownExact, type Format } from "./table.ts";
  */
 
 /** Where a guarded text was: what the model is told (send-file.ts `fileNotHere`), never the text. */
-export type GuardWhere = "name" | "sheet" | "cell" | "formula" | "link" | "properties" | "together" | "words" | "caption";
+export type GuardWhere = "name" | "sheet" | "cell" | "formula" | "link" | "properties" | "together" | "words" | "caption" | "chart";
 export interface Seen {
   where: GuardWhere;
   text: string;
@@ -28,7 +28,7 @@ export interface Seen {
 export interface Visible {
   strings: Seen[];
   together: string[];
-  /** What is kept beside the file and shown to a later reply, though the file does not show it: held last. */
+  /** What is kept beside the file and shown with it or to a later reply, though the file does not show it: held last. */
   kept?: Seen[];
 }
 

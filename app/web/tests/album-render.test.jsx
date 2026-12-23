@@ -304,12 +304,12 @@ describe("AlbumBody", () => {
     expect(item(1).querySelector(".bubble").textContent).toBe("两份");
   });
 
-  it("a picture that cannot be fetched is the unavailable card in its cell's place", async () => {
+  it("a picture that did not load says so in its cell, which keeps its place in the grid (what comes next: attachments.test.jsx)", async () => {
     await openGroup([album(G1, 1, ANN, [png(1), png(2)])]);
     fireEvent.error(item(1).querySelectorAll(".album-grid img")[1]);
     await flush();
     expect(item(1).querySelectorAll(".album-grid img")).toHaveLength(1);
-    expect(item(1).textContent).toContain("文件不可用");
+    expect(item(1).querySelectorAll(".album-grid > .album-cell")[1].textContent).toBe("图片没加载出来，点一下重试");
   });
 
   it("a one-file message is drawn as before: no album", async () => {
@@ -445,16 +445,16 @@ describe("回复 and 下载 on files (W3)", () => {
 // in the design's own wording (§6.4): differing reasons are its groups joined by 「，」 (the simpler of the two choices: no new copy).
 describe("coverageLine", () => {
   it("only some looked at: 只看了 k/N 个附件 and the groups by reason, in the table's order", () => {
-    expect(coverageLine({ n: 10, shown: 7, truncated: 0, reasons: { read_failed: 1, pdf_size: 2 } })).toBe("只看了 7/10 个附件：2 个PDF 超过 10 MB，1 个暂时读不出来");
+    expect(coverageLine({ n: 10, shown: 7, truncated: 0, reasons: { read_failed: 1, pdf_size: 2 } })).toBe("只看了 7/10 个附件：2 个 PDF 超过 10 MB，1 个暂时读不出来");
     expect(coverageLine({ n: 10, shown: 3, truncated: 1, reasons: { budget: 3, images_max: 2, no_vision: 1 } })).toBe(
-      "只看了 4/10 个附件：3 个放不下（这次对话内容太多），2 个超出一次能看的 10 张图片，1 个图片当前模型看不了，1 个只看了前一部分",
+      "只看了 4/10 个附件：3 个放不下（这次对话内容太多），2 个超出一次能看的 10 张图片，1 张图片当前模型看不了，1 个只看了前一部分",
     );
   });
 
   it("many messages' files summed (an album and 201 single files the budget left out): one line, N past 10", () => {
-    expect(coverageLine({ n: 203, shown: 0, truncated: 0, reasons: { budget: 203 } })).toBe("只看了 0/203 个附件：203 个放不下（这次对话内容太多）");
+    expect(coverageLine({ n: 203, shown: 0, truncated: 0, reasons: { budget: 203 } })).toBe("203 个附件都没看：203 个放不下（这次对话内容太多）");
     expect(coverageLine({ n: 15, shown: 2, truncated: 1, reasons: { no_pdf: 1, budget: 10, pdf_size: 1 } })).toBe(
-      "只看了 3/15 个附件：10 个放不下（这次对话内容太多），1 个PDF 超过 10 MB，1 个PDF 当前模型读不了，1 个只看了前一部分",
+      "只看了 3/15 个附件：10 个放不下（这次对话内容太多），1 个 PDF 超过 10 MB，1 个 PDF 当前模型读不了，1 个只看了前一部分",
     );
   });
 
@@ -478,7 +478,7 @@ describe("coverageLine", () => {
       // T4 part 3, item 5: a group call's file the asker's line kept from the model.
       not_visible: "发在新成员进群之前，这次不能看",
     };
-    for (const [reason, phrase] of Object.entries(phrases)) expect(coverageLine({ n: 2, shown: 1, truncated: 0, reasons: { [reason]: 1 } })).toBe(`只看了 1/2 个附件：1 个${phrase}`);
+    for (const [reason, phrase] of Object.entries(phrases)) expect(coverageLine({ n: 2, shown: 1, truncated: 0, reasons: { [reason]: 1 } })).toBe(`只看了 1/2 个附件：1 ${/^图片/.test(phrase) ? "张" : /^音频/.test(phrase) ? "段" : /^PDF/.test(phrase) ? "个 " : "个"}${phrase}`);
   });
 
   it("all looked at, some only in part", () => {
@@ -535,7 +535,7 @@ describe("the quiet line under a reply", () => {
   it("the reply that carries coverage (the service sends it to the asker alone) has the muted line", async () => {
     await open({ coverage });
     const line = item(2).querySelector(".msg-coverage");
-    expect(line.textContent).toBe("只看了 2/3 个附件：1 个PDF 超过 10 MB");
+    expect(line.textContent).toBe("只看了 2/3 个附件：1 个 PDF 超过 10 MB");
     expect(line.classList.contains("muted")).toBe(true);
   });
 
@@ -555,7 +555,7 @@ describe("the quiet line under a reply", () => {
     fireEvent.click(screen.getByText("小助手", { selector: ".list-col .row-name" }));
     await flush();
     const lines = [...item(3).querySelectorAll(".msg-coverage")];
-    expect(lines.map((x) => [x.tagName, x.className, x.textContent])).toEqual([["P", "muted msg-coverage", "只看了 3/5 个附件：1 个PDF 超过 10 MB，1 个PDF 当前模型读不了，1 个只看了前一部分"]]);
+    expect(lines.map((x) => [x.tagName, x.className, x.textContent])).toEqual([["P", "muted msg-coverage", "只看了 3/5 个附件：1 个 PDF 超过 10 MB，1 个 PDF 当前模型读不了，1 个只看了前一部分"]]);
     expect(item(3).querySelector(".msg-coverage-lines")).toBeNull();
     expect(lines[0].closest(".msg-foot")).toBeNull();
     // The stylesheet: a line of its own, in the quiet type, wrapping inside the message's column.

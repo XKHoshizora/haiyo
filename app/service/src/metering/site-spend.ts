@@ -24,8 +24,8 @@ export interface DaySpend {
 /**
  * Everything the site itself spent, per site day that spent anything, newest first, from the records there are:
  * - `models`: every call settled on a site model (`usage_records`, source `site`) — replies, memory and rolling summaries, persona drafts —
- *   at its true cost, whoever it was charged to and whatever was forgiven; and what a call that failed with nothing written cost though
- *   nobody pays for it (settle.ts: such a call is settled at 0): what its upstream read, at the input price the run was admitted at. A call
+ *   at its true cost, whoever it was charged to and whatever was forgiven. A call that failed with nothing written was recorded at 0
+ *   until 2026-12-23: such a row counts what its upstream read, at the input price the run was admitted at. A call
  *   still running is in it once it has settled. At the models' prices in points, one point being $0.001 of the upstream's list price
  *   (config.ts `MICRO_POINTS_PER_MICRO_USD`): a price that is not the list price makes it as far off. Takeovers use the called model's
  *   separate total when it differs. What a reply was charged for searches (`web_micro`) is taken out: they are a part of their own;
@@ -45,7 +45,7 @@ export async function siteSpend(q: Queryable, config: Pick<Config, "siteTimezone
     `select day::text as day, part, sum(micro)::text as micro, bool_or(estimated and micro > 0) as estimated
        from (select (u.created_at at time zone $2)::date as day, 'models' as part, u.estimated,
                     coalesce(u.site_cost_micro_points, u.cost_micro - u.web_micro
-                    + case when u.outcome = 'failed' and u.output_tokens = 0 then u.input_tokens * coalesce(r.input_micro_per_token, 0) else 0 end) as micro
+                    + case when u.outcome = 'failed' and u.output_tokens = 0 and u.cost_micro = u.web_micro then u.input_tokens * coalesce(r.input_micro_per_token, 0) else 0 end) as micro
                from usage_records u left join agent_runs r on r.id = u.run_id
               where u.source = 'site' and u.created_at >= $1
              union all select day, 'searches', false, spent_micro_usd * $4::bigint from web_search_days where scope = $5 and day >= $3::date

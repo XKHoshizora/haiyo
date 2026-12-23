@@ -2,7 +2,7 @@
 // PHONE_QUERY (styles.css has the same number); a touch screen is one whose main pointer is coarse (a finger).
 import { useMemo, useSyncExternalStore } from "react";
 import { inShell } from "../shell/bridge.js";
-import { PHONE_MAX } from "./breakpoints.js";
+import { ONE_COLUMN_MAX, PHONE_MAX } from "./breakpoints.js";
 
 export const PHONE_QUERY = `(max-width: ${PHONE_MAX}px)`;
 export const COARSE_QUERY = "(pointer: coarse)";
@@ -24,6 +24,8 @@ export function useMediaQuery(query) {
 
 /** A phone-width window: the tab bar at the bottom instead of the rail on the left. */
 export const usePhone = () => useMediaQuery(PHONE_QUERY);
+/** One column at a time, the list or the page: a phone, and a narrow window that keeps its rail. */
+export const useOneColumn = () => useMediaQuery(`(max-width: ${ONE_COLUMN_MAX}px)`);
 /** A finger, not a mouse: the hints that name a keyboard or a wheel give way. */
 export const useCoarsePointer = () => useMediaQuery(COARSE_QUERY);
 

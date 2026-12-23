@@ -356,9 +356,10 @@ export function createToolbox(deps: ToolDeps): Toolbox {
       const activity = where.activity && where.place === "own" && sending;
       // Timers (agents/timers, design 2026-12-16 step 2): `timer`, after those, in the Agent's own conversation and in a group — never in a
       // social conversation, an errand's turn or a timer's own reply (`where.timed`) — and only where the site has a decision model, which
-      // the tool asks before it saves one. A tap alone never offers it. For an ordinary call the tool itself checks
-      // the owner's words (timers/tool.ts). Its count is the reply's round cap alone, and nothing is shown while it runs.
-      const timer = sending && !where.tapOnly && (where.place === "own" || where.place === "group") && where.timed !== true && deps.judge != null;
+      // the tool asks before it saves one. A tap alone offers it only where it answers the Agent's question about what the owner typed
+      // (`where.continues`); the tool itself checks the owner's words (timers/tool.ts). Its count is the reply's round cap alone, and
+      // nothing is shown while it runs.
+      const timer = sending && (!where.tapOnly || where.continues === true) && (where.place === "own" || where.place === "group") && where.timed !== true && deps.judge != null;
       // A reply whose model may make Office files (`where.office`) is offered the tool with `sheets` and
       // Markdown documents, and its status says 正在做表格… / 正在写文档… / 正在排 PDF… from the moment the model starts writing one
       // (`officeStatus`); every other reply exactly as before.

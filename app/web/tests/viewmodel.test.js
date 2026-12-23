@@ -773,11 +773,21 @@ describe("expiryText", () => {
   const iso = (ms) => new Date(ms).toISOString();
   it("rounds up to hours above an hour, to minutes within it", () => {
     expect(expiryText(iso(NOW + 24 * 3600_000), NOW)).toBe("24 小时内有效");
-    expect(expiryText(iso(NOW + 23 * 3600_000 + 60_000), NOW)).toBe("24 小时内有效");
+    expect(expiryText(iso(NOW + 23 * 3600_000 + 2 * 60_000), NOW)).toBe("24 小时内有效");
+    expect(expiryText(iso(NOW + 3600_000 + 2 * 60_000), NOW)).toBe("2 小时内有效");
     expect(expiryText(iso(NOW + 3600_000 + 1), NOW)).toBe("2 小时内有效");
     expect(expiryText(iso(NOW + 3600_000), NOW)).toBe("60 分钟内有效");
     expect(expiryText(iso(NOW + 61_000), NOW)).toBe("2 分钟内有效");
     expect(expiryText(iso(NOW + 1000), NOW)).toBe("1 分钟内有效");
+  });
+  it("a request of a day, just made, is good for 24 hours, whatever the clocks say: never longer than it was given", () => {
+    // The page's clock moves once a minute, and the service's may be ahead of the device's: by seconds, or by an hour.
+    for (const ahead of [1, 20_000, 65_000, 3600_000]) {
+      const made = NOW + ahead;
+      expect(expiryText(iso(made + 24 * 3600_000), NOW, iso(made)), `${ahead} ms ahead`).toBe("24 小时内有效");
+    }
+    expect(expiryText(iso(NOW + 24 * 3600_000 - 1), NOW, iso(NOW - 1))).toBe("24 小时内有效");
+    expect(expiryText(iso(NOW + 2 * 3600_000), NOW, iso(NOW - 22 * 3600_000))).toBe("2 小时内有效");
   });
   it("says expired at and after the expiry, and nothing for a missing or unreadable time", () => {
     expect(expiryText(iso(NOW), NOW)).toBe("已过期");
