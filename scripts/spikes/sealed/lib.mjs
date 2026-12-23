@@ -135,22 +135,46 @@ export function random(seed) {
   };
 }
 
-const ZH = "我们 今天 明天 晚上 一起 吃饭 可以 不行 觉得 喜欢 电影 音乐 工作 学习 问题 时间 地方 朋友 孩子 妈妈 天气 下雨 出门 回家 公司 会议 文件 图片 看看 知道 需要 帮忙 谢谢 没有 什么 怎么 为什么 真的 可能 已经 开始 结束 准备 旅行 火车 飞机 酒店 价格 便宜 好吃 餐厅 咖啡 早上 下午 周末 计划 想法 故事 游戏 手机 电脑 网站 代码 测试 数据 消息 语言 日本 中国 上海 北京 东京 春天 夏天 秋天 冬天 健康 运动 跑步 睡觉 起床 作业 考试 老师 学生 房子 搬家 买菜 做饭 猫 狗 花 书 茶 的 了 是 在 和 也 就 都 很 吧 吗 呢".split(" ");
-const JA = "今日 明日 昨日 一緒 ご飯 映画 音楽 仕事 勉強 時間 場所 友達 子供 天気 雨 会社 会議 資料 写真 ありがとう お願いします わかりました 大丈夫 すみません 本当 たぶん もう 始める 終わる 準備 旅行 電車 飛行機 ホテル 値段 安い 美味しい レストラン コーヒー 朝 午後 週末 予定 話 ゲーム スマホ パソコン サイト テスト データ メッセージ 東京 大阪 京都 春 夏 秋 冬 健康 運動 です ます でした から けど ので ね よ は が を に で も と".split(" ");
-const EN = "the a to and of in is it you that we for on with this are be have not but they can will just about time work today tomorrow maybe think need want help thanks meeting file picture weather rain train flight hotel price cheap dinner lunch coffee morning weekend plan idea story game phone computer site code test data message language spring summer autumn winter health running sleep homework teacher student house moving cooking cat dog flower book tea project schedule budget report question answer review update server database release garden kitchen market station airport library museum".split(" ");
+const ZH_TOP = "的 了 是 在 和 也 就 都 很 吧 吗 呢 我们 今天 明天 晚上 一起 吃饭 可以 不行 觉得 喜欢 电影 音乐 工作 学习 问题 时间 地方 朋友 孩子 妈妈 天气 下雨 出门 回家 公司 会议 文件 图片 看看 知道 需要 帮忙 谢谢 没有 什么 怎么 为什么 真的 可能 已经 开始 结束 准备 旅行 火车 飞机 酒店 价格 便宜 好吃 餐厅 咖啡 早上 下午 周末 计划 想法 故事 游戏 手机 电脑 网站 代码 测试 数据 消息 语言 日本 中国 上海 北京 东京 春天 夏天 秋天 冬天 健康 运动 跑步 睡觉 起床 作业 考试 老师 学生 房子 搬家 买菜 做饭 猫 狗 花 书 茶".split(" ");
+const JA_TOP = "は が を に で も と ね よ です ます 今日 明日 昨日 一緒 ご飯 映画 音楽 仕事 勉強 時間 場所 友達 子供 天気 雨 会社 会議 資料 写真 ありがとう お願いします わかりました 大丈夫 すみません 本当 たぶん もう 始める 終わる 準備 旅行 電車 飛行機 ホテル 値段 安い 美味しい レストラン コーヒー 朝 午後 週末 予定 話 ゲーム スマホ パソコン サイト テスト データ メッセージ 東京 大阪 京都 春 夏 秋 冬 健康 運動 でした から けど ので".split(" ");
+const EN_TOP = "the a to and of in is it you that we for on with this are be have not but they can will just about time work today tomorrow maybe think need want help thanks meeting file picture weather rain train flight hotel price cheap dinner lunch coffee morning weekend plan idea story game phone computer site code test data message language spring summer autumn winter health running sleep homework teacher student house moving cooking cat dog flower book tea project schedule budget report question answer review update server database release garden kitchen market station airport library museum".split(" ");
+
+const pick = (r, all) => all[Math.floor(r() * all.length)];
 
 /**
- * One message: 60% Chinese, 20% Japanese, 20% English; mostly a line, sometimes (one in ten, an Agent's answer) several hundred
- * characters. Words are drawn unevenly (the square of an even draw), as real words are.
+ * A language's words, the commonest first: the real ones above, then made-up ones up to `size`, so that the rare words a search is
+ * usually for exist, and an index has as many different entries as a real one.
+ */
+function vocabulary(top, size, make) {
+  const r = random(size);
+  const all = new Set(top);
+  while (all.size < size) all.add(make(r));
+  return [...all];
+}
+const HAN = Array.from({ length: 3000 }, (_, i) => String.fromCodePoint(0x4e00 + i * 6));
+const KATA = [..."アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワンガギグゲゴザジズデドバビブベボパピプペポ"];
+const ZH = vocabulary(ZH_TOP, 20000, (r) => pick(r, HAN) + pick(r, HAN) + (r() < 0.2 ? pick(r, HAN) : ""));
+const JA = vocabulary(JA_TOP, 10000, (r) => (r() < 0.6 ? pick(r, HAN) + pick(r, HAN) : Array.from({ length: 3 + Math.floor(r() * 3) }, () => pick(r, KATA)).join("")));
+const EN = vocabulary(EN_TOP, 10000, (r) => Array.from({ length: 2 + Math.floor(r() * 3) }, () => pick(r, [..."bcdfghlmnprstvw"]) + pick(r, [..."aeiou"])).join("") + (r() < 0.4 ? pick(r, [..."nrst"]) : ""));
+/** The word at a place of the Chinese or English list (0 is the commonest): what the search measurements look for. */
+export const wordAt = (language, rank) => (language === "zh" ? ZH : language === "ja" ? JA : EN)[rank];
+
+/**
+ * One message: 60% Chinese, 20% Japanese, 20% English; three in four a line (3 to 24 words), one in four an Agent's answer (80 to 280
+ * words). The word at place k comes about 1/k as often as the first (Zipf's law, as in real text).
  */
 export function messageText(r) {
   const kind = r();
   const [words, between, stop] = kind < 0.6 ? [ZH, "", "，"] : kind < 0.8 ? [JA, "", "、"] : [EN, " ", ", "];
-  const count = r() < 0.1 ? 80 + Math.floor(r() * 200) : 3 + Math.floor(r() * 22);
+  const count = r() < 0.25 ? 80 + Math.floor(r() * 200) : 3 + Math.floor(r() * 22);
+  const span = Math.log(words.length);
   let text = "";
   for (let i = 0; i < count; i++) {
-    const w = words[Math.floor(r() * r() * words.length)];
+    const w = words[Math.floor(Math.exp(r() * span)) - 1];
     text += i === 0 ? w : (r() < 0.12 ? stop : between) + w;
   }
   return text;
 }
+
+/** The text of row `i`: the same one each time, so a test can compare what it opened with what was sealed. */
+export const textOf = (i) => messageText(random(i * 7919 + 13));

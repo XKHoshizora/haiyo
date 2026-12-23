@@ -78,12 +78,19 @@ const COLUMNS = {
   external_desk_jobs: ["command"], image_generations: ["subject"], conversations: ["title"], mail_outbox: ["subject", "body", "html"], providers: ["name"],
   principals: ["display_name"],
 };
-const fetched = (text, column) => {
+/** The places of `table`'s own `column` in a statement: by the table's name or alias there, or bare; never a cast (`::text`) or an alias given (`as text`). */
+function occurrences(text, table, column) {
+  const names = new Set(["excluded", table, ...[...text.matchAll(new RegExp(`\\b${table}\\s+(?:as\\s+)?([a-z]\\w*)`, "g"))].map((m) => m[1])]);
+  return [...text.matchAll(new RegExp(`(?<![\\w'":.}])(?:(\\w+|\\$\\{\\w+\\})\\.)?"?${column}"?(?![\\w'"\\[])`, "g"))].filter(
+    (m) => (m[1] === undefined ? !/\bas\s+$/i.test(text.slice(Math.max(0, m.index - 6), m.index)) : m[1].startsWith("$") || names.has(m[1])),
+  );
+}
+const fetched = (text, table, column) => {
   // An occurrence is "inside" when an operator or a function touches it; a bare name in a select list, an insert's column list or
   // the left side of `set x = $n` only moves the value.
   let inside = 0;
   let moved = 0;
-  for (const m of text.matchAll(new RegExp(`(?<![\\w'"])((?:\\w+|\\$\\{\\w+\\})\\.)?"?${column}"?(?![\\w'"])`, "g"))) {
+  for (const m of occurrences(text, table, column)) {
     const before = text.slice(Math.max(0, m.index - 40), m.index);
     const after = text.slice(m.index + m[0].length, m.index + m[0].length + 40);
     if (/\b(as|insert into \w+ \([^)]*)\s*$/i.test(before)) continue;
@@ -103,7 +110,7 @@ for (const [table, columns] of Object.entries(COLUMNS)) {
     const at = [];
     for (const s of all) {
       if (!new RegExp(`\\b${table}\\b`).test(s.text) || !/\b(select|update|insert|delete|join)\b/i.test(s.text)) continue;
-      const f = fetched(s.text, column);
+      const f = fetched(s.text, table, column);
       if (f.inside + f.moved === 0) continue;
       statements++;
       inside += f.inside;
@@ -114,3 +121,28 @@ for (const [table, columns] of Object.entries(COLUMNS)) {
     if (list) for (const a of at) console.log(`            ${a}`);
   }
 }
+
+// --- 3. how much code each way changes --------------------------------------------------------------------------------------------
+// A changes every statement that carries words in or out (it must carry the sealed value and be followed by an opening, or preceded by a
+// sealing). B changes those that write words or whose index or constraint read them; its reads are hidden behind a view that opens.
+const SQL = /\b(select|update|insert into|delete from)\b/i;
+const PLAIN = new Set(["agent_runs.fetched", "agent_runs.diagnostics", "agent_first_looks.points", "principals.display_name", "errands.owner_name", "errands.target_name", "errands.initiator_name", "errands.target_owner_name", "agent_hearsay.speaker_name", "providers.name", "agent_runs.shown_notes", "agent_runs.group_cause", "agent_runs.attachment_coverage", "agent_runs.error", "agent_groups.causes"]);
+const carries = new Map(); // "file:line" -> {write, message}
+for (const x of all) {
+  const at = `${x.file}:${x.line}`;
+  const words = [...x.text.matchAll(/\bbody\s*(?:->>?|\?)\s*\(?\s*'([^']*)'/g)].some((m) => WORDS.has(m[1]));
+  const whole = SQL.test(x.text) && /\b(messages|whispers)\b/.test(x.text) && /\bbody\b(?!\s*(->|\?|@>|#|-\s*'))/.test(x.text);
+  const message = words || whole || (SQL.test(x.text) && /MESSAGE_COLUMNS|attachmentsSql/.test(x.text));
+  let other = false;
+  if (SQL.test(x.text)) for (const [table, columns] of Object.entries(COLUMNS)) {
+    if (!new RegExp(`\\b${table}\\b`).test(x.text)) continue;
+    for (const column of columns) if (!PLAIN.has(`${table}.${column}`) && occurrences(x.text, table, column).length > 0) other = true;
+  }
+  if (message || other) carries.set(at, { message, write: /\b(insert into|update)\b/i.test(x.text) });
+}
+const tell = (label, l) => console.log(`  ${label.padEnd(58)} ${String(l.length).padStart(4)} statements in ${new Set(l.map(([at]) => at.split(":")[0])).size} files`);
+console.log("\nstatements that carry words in or out of the database");
+tell("messages and whispers", [...carries].filter(([, v]) => v.message));
+tell("everything else that is to be sealed", [...carries].filter(([, v]) => !v.message));
+tell("together", [...carries]);
+tell("of them writing", [...carries].filter(([, v]) => v.write));
