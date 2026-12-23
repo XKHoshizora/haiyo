@@ -157,7 +157,7 @@ export const settlementMethods = {
     const { db, config, judge, log } = this.deps;
     const { ending, diagnostics } = flags;
     if (!ending?.card || ending.used?.length !== 0 || flags.choice || !diagnostics || !judge || !config.judge) return null;
-    const reply = turnText({ text, refs: flags.tools?.refs, stopped: false, truncated: false, namesakes: flags.namesakes }, flags.mark);
+    const reply = turnText({ text, refs: flags.tools?.refs, stopped: false, truncated: false }, flags.mark);
     if (!reply || Array.from(text).length > MESSAGE_TEXT_MAX) return null;
     // Even a timeout or refusal has used this opportunity. Never ask again after settlement.
     ending.held = {};

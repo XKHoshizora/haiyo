@@ -3,8 +3,7 @@ import { groupsOn } from "../../conversations/store.ts";
 import type { Queryable } from "../../db.ts";
 import type { Answer } from "../../judge/client.ts";
 import { handleOf } from "../../principals/store.ts";
-import { namesakesHere } from "../names.ts";
-import { callName, labelName } from "../runtime/prompt.ts";
+import { callName, type Named, type Namesakes } from "../runtime/prompt.ts";
 import { NEW_MARK, NOBODY, pickQuestion, type JudgeRequest, type Option } from "./candidates.ts";
 
 interface Seat {
@@ -19,7 +18,8 @@ export interface Invitation {
   /** The maker only at creation. With a person in a speaking seat the maker's opening waits. */
   maker: string | null;
   people: boolean;
-  statement: string;
+  /** What happened, in words, everybody called as `callName` calls them (the group's namesakes, which its reader has read). */
+  statement(namesakes: Namesakes): string;
 }
 
 /**
@@ -49,19 +49,18 @@ export async function invitationAt(
   );
   const notice = found.rows[0];
   if (!notice) return null;
-  const { rows } = await q.query<Seat & { handle: string }>(
-    `select p.display_name as name, ${handleOf("p")} as handle, p.kind = 'agent' as agent, m.joined_seq::float8 as joined
+  const { rows } = await q.query<Seat & Named>(
+    `select p.id, p.display_name as name, ${handleOf("p")} as handle, p.kind = 'agent' as agent, m.joined_seq::float8 as joined
        from memberships m join principals p on p.id = m.principal_id
       where m.conversation_id = $1 and m.left_seq is null and m.role = 'speaker' order by m.joined_seq, m.id`, [id],
   );
   if (!rows.some((m) => m.agent && m.joined >= notice.start && m.joined < seq)) return null;
-  const namesakes = await namesakesHere(q, id);
   return {
     senderId: notice.sender_id,
     social: notice.social,
     maker: notice.start === 0 ? notice.sender_id : null,
     people: rows.some((m) => !m.agent),
-    statement: statementOf(rows.map((m) => ({ ...m, name: callName(labelName(m.name, m.handle), m.handle, namesakes) })), notice.start, seq, config.proactive.transcriptChars),
+    statement: (namesakes) => statementOf(rows.map((m) => ({ ...m, name: callName(m, namesakes) })), notice.start, seq, config.proactive.transcriptChars),
   };
 }
 

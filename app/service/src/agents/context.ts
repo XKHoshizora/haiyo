@@ -49,7 +49,7 @@ import { XLSX_MIME } from "../attachments/making/table.ts";
 import { ASK_AGENT } from "./tools/ask.ts";
 import { GENERATE_IMAGE } from "./tools/image-words.ts";
 import { withoutLinksAndCalls } from "../errands/text.ts";
-import { recentPolls } from "../messages/polls.ts";
+import { ERASED, LEFT, recentPolls } from "../messages/polls.ts";
 import { isCard } from "../messages/card-label.ts";
 import { cardsFor, cardText, type CardRow } from "../messages/choices.ts";
 import { siteDateTime } from "./tools/clock.ts";
@@ -261,8 +261,6 @@ export interface LoadedContext {
    * does; null in the Agent's own conversation.
    */
   mark: string | null;
-  /** Those its labels and roster call by name and handle (`callName`): the reply's text loses the handles it copies (`AgentReply.namesakes`). */
-  namesakes?: Namesakes;
   /** Tokens the conversation may take (`contextBudget`; in a group at most its `maxTokens`), at `planRatio`. */
   budget: number;
   /** The ratio the context is planned at (`ContextRun.planRatio`): `buildContext` plans with it too. */
@@ -549,29 +547,31 @@ export type Member = GroupPerson & { id: string };
  */
 export type Speaker = Omit<Member, "appellation">;
 
-/** Someone of a card by their name, as `callName` calls them: a card knows its people by id. */
-const cardName = (name: string, id: string, namesakes: Namesakes): string => callName(name, namesakes.get(id)?.handle ?? "", namesakes);
 
 /** A card's status belongs to the dated input, even for the Agent that made it. The plan chooses
  * the short version only after it knows which calls fit. Tallies follow the original option order. */
 export function cardFactOf(choice: CardRow, stamp: (at: Date) => string, namesakes: Namesakes = NO_NAMESAKES): ContextEntry {
   const { card, poll, closed } = choice;
-  const maker = cardName(choice.maker, choice.agent, namesakes);
+  const maker = callName({ id: choice.agent, name: choice.maker, handle: choice.makerHandle }, namesakes);
   const closedAt = choice.closedAt ? stamp(choice.closedAt) : null;
   const closes = stamp(choice.closes);
   const when = stamp(choice.at);
+  // (Its people may share a name only here: one who left without a word is no longer of the conversation, and their answer stays.)
+  const people = poll?.people ?? [];
+  const shared: Namesakes = new Map([...sameNamed(people.filter(p => !p.erased)), ...namesakes]);
+  const names = (of: (options: number[] | null) => boolean) => people.filter(p => of(p.options)).map(p => (p.erased ? ERASED : callName(p, shared) + (p.left ? LEFT : "")));
   const tally = poll && card.options.map((label, i) => {
-    const by = poll.voters.filter(v => v.options.includes(i)).map(v => v.name);
+    const by = names(options => options?.includes(i) === true);
     return { label, count: by.length, by };
   });
   const render = (full: boolean) => {
     const question = full ? { question: card.question } : {};
     if (poll && tally) {
       const options = full ? tally : tally.map(({ count, by }) => ({ count, by }));
-      const result = { ...question, closed, closedAt, closes, options, not_yet: poll.pending };
+      const result = { ...question, closed, closedAt, closes, options, not_yet: names(options => options === null) };
       return `（系统记录 ${when}，${maker}发起的${card.mode === "signup" ? "认领" : "投票"}）${JSON.stringify(result)}`;
     }
-    const state = { ...question, ...(full ? { options: card.options } : {}), asked: cardName(choice.asked, choice.askedId, namesakes), closed,
+    const state = { ...question, ...(full ? { options: card.options } : {}), asked: callName({ id: choice.askedId, name: choice.asked, handle: choice.askedHandle }, namesakes), closed,
       closedAt, selected: choice.selected === null ? null : card.options[choice.selected], closes };
     return `（系统记录 ${when}，${maker}给出的选项）${JSON.stringify(state)}` +
       (closed === "time" ? "（系统记录）这些选项没人点，已过期。" : "");
@@ -1077,6 +1077,7 @@ async function loadPage(
     return date.slice(5) + " " + time;
   };
   const namesakes = run.group?.namesakes ?? NO_NAMESAKES;
+  const called = (r: (typeof rows)[number]): string => callName({ id: r.sender_id, name: r.sender_name, handle: r.sender_handle }, namesakes);
   const loaded = rows.flatMap((r): Loaded[] => {
     const role = r.sender_id === run.agentId ? "assistant" : group || r.sender_id === run.ownerId ? "user" : null;
     if (role === null) return [];
@@ -1086,8 +1087,8 @@ async function loadPage(
     const source = cards.get(run.agentId + "|" + r.choice_id);
     const choice = source && Number(source.seq) > (run.group?.after ?? 0) ? source : null;
     const tap = choice && Number(choice.answer) === seq && choice.selected !== null && choice.answered
-      ? `（系统记录 ${stamp(choice.answered)}，${callName(r.sender_name, r.sender_handle, namesakes)}点了选项：${choice.card.options[choice.selected]}` : null;
-    const picked = tap && choice ? `${tap}，回答${cardName(choice.maker, choice.agent, namesakes)}的「${choice.card.question}」）` : null;
+      ? `（系统记录 ${stamp(choice.answered)}，${called(r)}点了选项：${choice.card.options[choice.selected]}` : null;
+    const picked = tap && choice ? `${tap}，回答${callName({ id: choice.agent, name: choice.maker, handle: choice.makerHandle }, namesakes)}的「${choice.card.question}」）` : null;
     const block = role === "assistant" && r.proposal_persona !== null ? renderProposalBlock({ persona: r.proposal_persona, intro: r.proposal_intro, field: r.proposal_field, appellation: r.proposal_appellation, about: r.proposal_about }) : null;
     // An earlier reply with visible text or a picture it drew, in a run that replays: its calls (harness design §3),
     // and an acknowledgement marked as one, so that it heads its answer's turn after the results (runtime/context.ts).
@@ -1181,7 +1182,7 @@ async function loadPage(
             id: r.sender_id,
             name: r.sender_name,
             handle: r.sender_handle,
-            as: callName(labelName(r.sender_name, r.sender_handle), r.sender_handle, namesakes),
+            as: called(r),
             role: speakerRole(r.sender_id, r.sender_kind, run.ownerId, run.group?.place ?? "group"),
             present: r.sender_present,
             quoted,
@@ -1712,7 +1713,6 @@ export async function loadContext(
   }
   return {
     system: text,
-    ...(run.group?.namesakes ? { namesakes: run.group.namesakes } : {}),
     ...(run.refs ? { personSaid: ordered.findLast((l) => l.personSaid !== undefined)?.personSaid ?? "" } : {}),
     ...(history ? { history } : {}),
     ...(withoutNote !== undefined ? { systemWithoutAlbumNote: withoutNote } : {}),
@@ -1890,14 +1890,17 @@ export async function loadSocialScene(q: Queryable, agent: Pick<AgentRow, "id" |
  * one of `namesakes`, those of that conversation, has it too (`callName`): the asker's owner is not to be taken for Y's own. A plain read.
  */
 export async function askedByOf(q: Queryable, errandId: string, namesakes: Namesakes): Promise<{ agent: string; onBehalfOf: string } | null> {
-  const { rows } = await q.query<{ agent: string; agent_handle: string; owner: string; owner_handle: string }>(
-    `select px.display_name as agent, ${handleOf("px")} as agent_handle, pa.display_name as owner, ${handleOf("pa")} as owner_handle
+  const { rows } = await q.query<{ agent_id: string; agent: string; agent_handle: string; owner_id: string; owner: string; owner_handle: string }>(
+    `select px.id as agent_id, px.display_name as agent, ${handleOf("px")} as agent_handle, pa.id as owner_id, pa.display_name as owner, ${handleOf("pa")} as owner_handle
        from errands e join principals px on px.id = e.initiator_id join principals pa on pa.id = e.owner_id
       where e.id = $1`,
     [errandId],
   );
   const r = rows[0];
-  return r ? { agent: callName(labelSafe(r.agent), r.agent_handle, namesakes), onBehalfOf: callName(labelSafe(r.owner), r.owner_handle, namesakes) } : null;
+  return r ? {
+    agent: callName({ id: r.agent_id, name: r.agent, handle: r.agent_handle }, namesakes),
+    onBehalfOf: callName({ id: r.owner_id, name: r.owner, handle: r.owner_handle }, namesakes),
+  } : null;
 }
 
 /**

@@ -4,7 +4,7 @@ import type { Queryable } from "../../db.ts";
 import { count } from "../../memory/stats.ts";
 import { friendSpent } from "../../metering/others.ts";
 import { namesakesHere } from "../names.ts";
-import { callName } from "../runtime/prompt.ts";
+import { callName, type Named } from "../runtime/prompt.ts";
 import { continueLines } from "./continue.ts";
 import { candidates, GROUP_OPTIONS } from "./group-decision.ts";
 import { dayPassed, factsQuestions, factsState, openerOf, readFacts, type Facts, type Quiet } from "./group-start-facts.ts";
@@ -167,7 +167,7 @@ export async function decideGroupStart(deps: StartDeps, lease: GroupStartLease):
   let facts: Facts | null = null;
   if (line !== null && questions.length > 0) {
     // The latest line as whoever answers it is judged by (`decideGroup`): with what it quotes, and both ends of a long one.
-    const lines = await continueLines(db, id, line.seq, config.proactive);
+    const lines = await continueLines(db, id, line.seq, config.proactive, namesakes);
     if (lines === null) {
       await release(false);
       return done({ nobody: "moved" });
@@ -178,7 +178,7 @@ export async function decideGroupStart(deps: StartDeps, lease: GroupStartLease):
       await release(false);
       return done({ nobody: "refused" });
     }
-    const names = (all: ReadonlyArray<{ name: string; handle: string }>): string[] => all.map((m) => callName(m.name, m.handle, namesakes));
+    const names = (all: readonly Named[]): string[] => all.map((m) => callName(m, namesakes));
     const state = factsState(names(roster), names(await groupPeople(db, id)), [...lines.earlier, lines.latest]);
     // Optional at the client too: it never takes a place among the calls in flight that a person's line may need.
     facts = readFacts(questions, await askFriendJudge(deps, state, questions, undefined, day));

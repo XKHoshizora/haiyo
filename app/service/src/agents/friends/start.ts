@@ -7,7 +7,7 @@ import { friendSpent } from "../../metering/others.ts";
 import { pairOwnerDisabledSql } from "../../principals/active.ts";
 import { handleOf } from "../../principals/store.ts";
 import { namesakesHere } from "../names.ts";
-import { callName, labelName, labelSafe } from "../runtime/prompt.ts";
+import { callName, labelSafe, type Namesakes } from "../runtime/prompt.ts";
 import { chatTranscript, NOBODY, pickSpeaker, transcriptOf, type TranscriptLine } from "./continue.ts";
 import { askFriendJudge, reserveFriendCalls } from "./judge.ts";
 
@@ -80,6 +80,8 @@ export interface StartLease {
   lastSeq: number;
   quietHours: number;
   sides: Array<{ agentId: string; ownerId: string; name: string; intro: string; field: string; unavailable: boolean }>;
+  /** Those of the chat who share a name, read once for the whole look. */
+  namesakes: Namesakes;
 }
 
 /**
@@ -128,7 +130,7 @@ export async function leaseQuietPair(deps: StartDeps): Promise<StartLease | null
   );
   const r = rows[0];
   if (!r) return null;
-  const shared = await namesakesHere(deps.db, r.conversation_id);
+  const namesakes = await namesakesHere(deps.db, r.conversation_id);
   return {
     friendshipId: r.id,
     conversationId: r.conversation_id,
@@ -136,7 +138,8 @@ export async function leaseQuietPair(deps: StartDeps): Promise<StartLease | null
     revision: r.revision,
     lastSeq: Number(r.last_seq ?? 0),
     quietHours: r.quiet_hours,
-    sides: (r.sides ?? []).map((s) => ({ agentId: s.agentId, ownerId: s.ownerId, name: callName(labelName(s.name, s.handle), s.handle, shared), intro: labelSafe(s.intro), field: labelSafe(s.field), unavailable: s.unavailable })),
+    sides: (r.sides ?? []).map((s) => ({ agentId: s.agentId, ownerId: s.ownerId, name: callName({ id: s.agentId, name: s.name, handle: s.handle }, namesakes), intro: labelSafe(s.intro), field: labelSafe(s.field), unavailable: s.unavailable })),
+    namesakes,
   };
 }
 
@@ -189,7 +192,7 @@ export async function decideStart(deps: StartDeps, lease: StartLease): Promise<S
     return done({ nobody: "refused" });
   }
   const speakers = lease.sides.map((s, i) => ({ key: `a${i + 1}`, agentId: s.agentId, name: s.name }));
-  const request = startRequest(lease.sides, await chatTranscript(db, lease.conversationId, lease.lastSeq === 0 ? null : lease.lastSeq, config.proactive), lease.quietHours, speakers);
+  const request = startRequest(lease.sides, await chatTranscript(db, lease.conversationId, lease.lastSeq === 0 ? null : lease.lastSeq, config.proactive, lease.namesakes), lease.quietHours, speakers);
   const answers = await askFriendJudge(deps, request.state, request.questions);
   const key = answers === null ? null : pickSpeaker(answers.get(START_KEY), speakers.map((s) => s.key), F.startAt);
   if (key === null) {

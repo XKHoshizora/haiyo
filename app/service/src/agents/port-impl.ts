@@ -929,7 +929,7 @@ export class DbAgentPort implements AgentPort {
         if (state.follow_up_of) {
           finishAction(loaded.entries, loaded.places);
         }
-        if (invitation) loaded.entries.push({ role: "user", text: invitation.statement, attachments: [], created: true });
+        if (invitation) loaded.entries.push({ role: "user", text: invitation.statement(scene?.namesakes ?? NO_NAMESAKES), attachments: [], created: true });
         // A timer's moment: the fact, last, in the system's voice (never as if the owner had just written).
         // (Its present on the timers' clock — the worker's: `AgentPortDeps.timers.now`, the wall clock unless a test gives one.)
         if (timed !== null) loaded.entries.push({ role: "user", text: timedTurn(timed, zone, this.deps.timers?.now?.() ?? now, saidShown(timed, line, place === "own")), attachments: [], created: true });
@@ -1075,7 +1075,7 @@ export class DbAgentPort implements AgentPort {
     const after = asked.length > 0 ? await causeLine(t, run.conversationId, asked) : 0;
     const namesakes = await namesakesHere(t, run.conversationId);
     const lines = opening ? [] : (await chatLines(t, run.conversationId, agent.id, GROUP_CONTEXT_MESSAGES, unprompted ? undefined : cause?.seq, after))
-      .map((l) => ({ ...l, as: callName(labelName(l.name, l.handle), l.handle, namesakes), said: sayWhich(l.text, l.mentions, namesakes) }));
+      .map((l) => ({ ...l, as: callName({ id: l.senderId, name: l.name, handle: l.handle }, namesakes), said: sayWhich(l.text, l.mentions, namesakes) }));
     const roster = friend ? [] : await groupRoster(t, run.conversationId);
     const people = friend ? [] : await groupPeople(t, run.conversationId);
     // Take the writer from the very line we will show. A recorded cause confers no right to see
@@ -1121,7 +1121,7 @@ export class DbAgentPort implements AgentPort {
     });
     const material = entries.map((entry, i) => ({ entry, speaker: lines[i]! }));
     const places = lines.map((l) => l.seq);
-    const name = friend ? callName(labelName(friend.name, friend.handle), friend.handle, namesakes) : "";
+    const name = friend ? callName(friend, namesakes) : "";
     // The chat may begin with the Agent's own words (its hello): a request begins with a turn that is not its own, so what is so comes
     // first, in the system's voice (context assembly drops a leading turn of the Agent's own).
     if (entries[0]?.role === "assistant") {
@@ -1163,7 +1163,6 @@ export class DbAgentPort implements AgentPort {
         system,
         speakers: [],
         mark,
-        namesakes,
         budget,
         planRatio: planned,
         ...history(budget),

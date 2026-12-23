@@ -147,6 +147,7 @@ async function lookFor(deps: ElsewhereDeps, scope: RunScope, ask: ElsewhereAsk):
       conversationIds: places.map((p) => p.id),
       term: ask.term,
       from: ask.from,
+      fromAccount: ask.fromAccount,
       before: ask.before,
       after: ask.after,
       // (Task TZ: the day filters the model gave the group's search, in the zone that search read them in.)

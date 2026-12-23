@@ -23,7 +23,6 @@ import { errandGuardCount } from "../../errands/judge.ts";
 import { lockErrand } from "../../errands/store.ts";
 import { countedJudge } from "../../judge/day.ts";
 import { fuseAfterPost } from "../friends/continue.ts";
-import { namesakesHere } from "../names.ts";
 import { NOTHING_TO_SAY } from "../runtime/prompt.ts";
 import { groupPosted, groupWithheld, turnSpeaks, type FriendTurn, type WithheldFor } from "../friends/groups.ts";
 import { friendBasisNow, friendGuard } from "../friends/guard.ts";
@@ -195,8 +194,7 @@ export const postingMethods = {
     }
 
     const { replayed: _replayed, ...written } = said;
-    // An external run's envelope was read in another request, perhaps by another process: who shares a name is read again.
-    const reply: AgentReply = { ...written, refs: null, ...(head.external_mark === null ? {} : { namesakes: await namesakesHere(this.deps.db, run.conversationId) }) };
+    const reply: AgentReply = { ...written, refs: null };
     // Slice A, A1 (errands page D2): an errand TURN's answer is routed as an in-site one is (`posting`) — asked HERE, outside any
     // transaction, on the text the post writes (`turnText`, the run's mark out), and handed to the claim, so the thread goes on, settles or
     // consults its owner by judgement at this post, never through the sweep's lost-turn path. No `consult_owner` tool is offered to an
@@ -373,7 +371,7 @@ export const postingMethods = {
       const accepted = !flags?.ending?.held || written.toolCalls?.some(c => c.terminal && c.name === OFFER_CHOICES);
       const choice = as === "reply" && accepted && !written.stopped && !written.truncated
         ? flags?.choice ? { choice: flags.choice } : flags?.pollPoint ? { pollPoint: flags.pollPoint } : {} : {};
-      const reply: AgentReply = { ...written, ...choice, ...remembered, toolSources: flags?.toolSources, refs: flags?.tools?.refs ?? null, namesakes: flags?.namesakes, ...(material ? { material: true } : {}), ...noted, ...drewFor, ...wrote, ...timers, ...set };
+      const reply: AgentReply = { ...written, ...choice, ...remembered, toolSources: flags?.toolSources, refs: flags?.tools?.refs ?? null, ...(material ? { material: true } : {}), ...noted, ...drewFor, ...wrote, ...timers, ...set };
       if (flags?.ending?.held?.unkeptAction) reply.unkeptAction = flags.ending.held.unkeptAction;
       // The invitation is made by what is POSTED: a reply carrying the line that the judge reads as asking. One cut, stopped or
       // never posted asked nothing (the next reply may ask); one that drew for its owner was told not to ask beside the request.

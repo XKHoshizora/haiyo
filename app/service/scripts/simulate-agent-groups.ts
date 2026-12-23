@@ -153,8 +153,8 @@ export function groupTurn(room: Room, lines: readonly Line[], speaker: Member, c
   const language = answering ? detectLanguage(answering.text) ?? undefined : undefined;
   const systemFor = (tools: boolean, mark: string) => {
     const s = agentGroupSystemText(speaker, speaker.owner, room.members, now, ZONE, mark, {
-      people: room.people.map((p) => ({ name: labelSafe(p.name), handle: p.handle, watching: true })), title: room.title, look: "", language, ownerAppellation: null,
-      opening: false, answering, redraft: null, ...(tools ? { tools: { web: "unavailable" } } : {}),
+      people: room.people.map((p) => ({ id: p.id, name: labelSafe(p.name), handle: p.handle, watching: true })), title: room.title, look: "", language, ownerAppellation: null,
+      opening: false, answering: answering && { ...answering, senderId: answering.who }, redraft: null, ...(tools ? { tools: { web: "unavailable" } } : {}),
     });
     return { ...s, text: `${s.text}\n\n${DIAGRAM_LINE_GROUP}`, rest: `${s.rest}\n\n${DIAGRAM_LINE_GROUP}` };
   };

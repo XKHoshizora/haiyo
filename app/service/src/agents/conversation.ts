@@ -38,7 +38,7 @@ import { addressRanges, codeRanges, mentionsAtSend } from "./mentions.ts";
 import { mayPropose, parseProposalBlock, storeProposal } from "./persona.ts";
 import { maxCallsOf, storedToolCalls } from "./replay.ts";
 import { CardRefused, RunNotRunning, type ToolTrace } from "./runtime/port.ts";
-import { withoutMarkPlaced, type Namesakes } from "./runtime/prompt.ts";
+import { withoutMarkPlaced } from "./runtime/prompt.ts";
 import {
   askersHandedDown,
   callerOf,
@@ -61,7 +61,7 @@ import {
 import { refusedInGroup } from "./refusal.ts";
 import { forgetSummaries } from "./summary/store.ts";
 import { askedOf } from "./tools/elsewhere.ts";
-import { cutPlaced, takeCites, trimPlaced, withoutCopiedHandles, withoutMarkFrom, withoutSpanPlaced, type Placed, type RunRefs } from "./tools/refs.ts";
+import { cutPlaced, takeCites, trimPlaced, withoutMarkFrom, withoutSpanPlaced, type Placed, type RunRefs } from "./tools/refs.ts";
 import { webFields } from "./tools/web/tool.ts";
 import { whisperOfRun } from "../whispers/store.ts";
 import {
@@ -312,8 +312,6 @@ export interface AgentReply extends LookupFields {
    * (`takeCites`). Absent: none was offered, and what it says is stored as written.
    */
   refs?: RunRefs | null;
-  /** Those the reply was shown by name and handle (runtime/prompt.ts `callName`): its text loses the handles it copied (`withoutCopiedHandles`). */
-  namesakes?: Namesakes;
   /**
    * The calls of the rounds its answer was written with (runtime/port.ts `Reply.toolCalls`): kept beside it as
    * `toolCalls`, as agents/replay.ts `storedToolCalls` keeps them. Only a posted card can keep its call in a group.
@@ -664,8 +662,7 @@ export async function postAsAgent(
    * out; cut at `MESSAGE_TEXT_MAX` (which makes it `truncated`); a stopped or cut reply without its unfinished block; then,
    * in a group, the run's mark last, from no more than is kept — from the end of what was cut for length also what the
    * cut left of the mark or of a label — and, with `tokens` (a reply offered tools), every token shape in the same one
-   * pass, so that neither taking out puts the other together (N-2, N-4); then a block that it put together; and the handles it copied
-   * from the names of two who share one (`turnPlaced` does the same).
+   * pass, so that neither taking out puts the other together (N-2, N-4); then a block that it put together.
    */
   const kept = (p: Placed, tokens: boolean): { placed: Placed; truncated: boolean } => {
     let out = blockless ? withoutUnfinishedBlockPlaced(p) : p;
@@ -674,7 +671,7 @@ export async function postAsAgent(
     out = limited.placed;
     const cut = limited.truncated;
     if (!proposal && (reply.stopped || cut)) out = withoutUnfinishedBlockPlaced(out);
-    if (mark !== null) out = withoutCopiedHandles(withoutUnfinishedBlockPlaced(trimPlaced(withoutMarkFrom(out, mark, cut, tokens, refs?.webOffered === true))), reply.namesakes);
+    if (mark !== null) out = withoutUnfinishedBlockPlaced(trimPlaced(withoutMarkFrom(out, mark, cut, tokens, refs?.webOffered === true)));
     return { placed: out, truncated: cut };
   };
   let { placed, truncated } = kept(said, refs !== null);
@@ -945,10 +942,10 @@ export interface StepPost {
 /**
  * Milestone 2, R2 (D6): the text an Agent's reply in a social conversation is posted with (`postAsAgent`'s own rules for a reply that is
  * neither in its own conversation nor an acknowledgement, so never a proposal): its tokens out (`takeCites`, a run offered tools), no block,
- * cut at `MESSAGE_TEXT_MAX`, the run's mark and the handles it copied out, and — a run offered tools that wrote nothing but token shapes — what it wrote. Null when
+ * cut at `MESSAGE_TEXT_MAX`, the run's mark out, and — a run offered tools that wrote nothing but token shapes — what it wrote. Null when
  * nothing visible is left. Pure: the guard and `reveals` run on it before the post, which posts only this very text.
  */
-export function turnText(reply: Pick<AgentReply, "text" | "refs" | "truncated" | "stopped" | "namesakes">, mark: string | null): string | null {
+export function turnText(reply: Pick<AgentReply, "text" | "refs" | "truncated" | "stopped">, mark: string | null): string | null {
   return turnPlaced(reply, mark)?.text ?? null;
 }
 
@@ -978,13 +975,13 @@ function limitMessage(placed: Placed, truncated: boolean): { placed: Placed; tru
 }
 
 /** `turnText` with where its text cites (`Placed`): what the extension's post stores beside the text (`citedFields`). */
-export function turnPlaced(reply: Pick<AgentReply, "text" | "refs" | "truncated" | "stopped" | "namesakes">, mark: string | null): Placed | null {
+export function turnPlaced(reply: Pick<AgentReply, "text" | "refs" | "truncated" | "stopped">, mark: string | null): Placed | null {
   const refs = reply.refs ?? null;
   const kept = (p: Placed, tokens: boolean): Placed => {
     const { placed, truncated: cut } = limitMessage(withoutUnfinishedBlockPlaced(p), reply.truncated);
     let out = placed;
     if (reply.stopped || cut) out = withoutUnfinishedBlockPlaced(out);
-    if (mark !== null) out = withoutCopiedHandles(withoutUnfinishedBlockPlaced(trimPlaced(withoutMarkFrom(out, mark, cut, tokens, refs?.webOffered === true))), reply.namesakes);
+    if (mark !== null) out = withoutUnfinishedBlockPlaced(trimPlaced(withoutMarkFrom(out, mark, cut, tokens, refs?.webOffered === true)));
     return out;
   };
   const said: Placed = refs ? takeCites(cleanModelText(reply.text), refs, { cite: true, keep: () => true }) : { text: cleanModelText(reply.text), cites: [] };

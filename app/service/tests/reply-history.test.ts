@@ -278,8 +278,8 @@ describe("a model that cannot use tools is shown exactly what eee4a70 showed it 
     agents: [{ name: "阿杰", handle: "yi.other", intro: "擅长查资料" }],
     more: false,
     people: [
-      { name: "主人甲", handle: "jia", role: "你的主人" as const, appellation: "老板" },
-      { name: "阿哲", handle: "zhe", role: "群成员" as const, appellation: null },
+      { id: "jia", name: "主人甲", handle: "jia", role: "你的主人" as const, appellation: "老板" },
+      { id: "zhe", name: "阿哲", handle: "zhe", role: "群成员" as const, appellation: null },
     ],
     morePeople: false,
   };

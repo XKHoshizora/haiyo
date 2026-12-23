@@ -232,11 +232,11 @@ export async function judgementsDue(q: Queryable, limit: number): Promise<Array<
 /** The reply just posted belongs in earlier. Keep the original question apart as latest, even when it
  * has fallen out of the window or is longer than an earlier line may be. Read one extra line in case
  * the question itself is still in the window. Several waiting Agents can owe the very same question. */
-async function waitingLines(q: Queryable, id: string, seq: number, origins: Set<number>, limits: Config["proactive"]) {
-  const recent = await chatTranscript(q, id, seq, { ...limits, transcriptMessages: limits.transcriptMessages + 1 }, true);
+async function waitingLines(q: Queryable, id: string, seq: number, origins: Set<number>, limits: Config["proactive"], namesakes: Namesakes) {
+  const recent = await chatTranscript(q, id, seq, { ...limits, transcriptMessages: limits.transcriptMessages + 1 }, namesakes, true);
   const lines = new Map<number, { earlier: TranscriptLine[]; latest: TranscriptLine }>();
   for (const origin of origins) {
-    const question = await continueLines(q, id, origin, { ...limits, transcriptMessages: 0 });
+    const question = await continueLines(q, id, origin, { ...limits, transcriptMessages: 0 }, namesakes);
     if (question) lines.set(origin, {
       latest: question.latest, earlier: recent.filter((l) => l.seq !== origin).slice(-limits.transcriptMessages),
     });
@@ -358,7 +358,7 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
     };
   });
   if (!snapshot) return null;
-  const { message, roster, ranked } = snapshot;
+  const { message, roster, ranked, namesakes } = snapshot;
   const spent = new Map<string, boolean>();
   const options: typeof ranked = [];
   const now = new Date();
@@ -377,14 +377,13 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
   }
   // No candidates, no transcript, no room in the bucket and a failed or partial call all reach the SAME final write.
   // A possible stop costs the owner the list. An Agent's answer never does.
-  const lines = options.length ? await continueLines(db, id, seq, config.proactive) : null;
+  const lines = options.length ? await continueLines(db, id, seq, config.proactive, namesakes) : null;
   // Give the post its ordinary reservation first. The keys are disjoint. Keep the ones we got
   // even if another candidate's call failed altogether.
   const rules = rulesFor(config.friends, { picked: pickedIn(message), called: snapshot.called }, options);
   const requests = groupQuestions(options, message.human, rules);
-  const shown = (name: string, handle: string): string => callName(name, handle, snapshot.namesakes);
-  const room = roster.map((m) => ({ ...m, name: shown(m.name, m.handle), owner: shown(m.owner, m.ownerHandle) }));
-  const watchers = snapshot.people.filter((m) => m.watching).map((m) => shown(m.name, m.handle));
+  const room = roster.map((m) => ({ ...m, name: callName(m, namesakes), owner: callName({ id: m.ownerId, name: m.owner, handle: m.ownerHandle }, namesakes) }));
+  const watchers = snapshot.people.filter((m) => m.watching).map((m) => callName(m, namesakes));
   const replies = lines && await reserveGroupJudgement(deps, message.owner, id, message.lease, requests.length) === null
     ? await Promise.all(requests.map(({ x, questions }) => askFriendJudge(deps, groupState(room, watchers, lines, x), questions)))
     : null;
@@ -397,7 +396,7 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
   const checks = placesToCheck({ seq, person: message.human, picks, options, answers }, message);
   const redundant = new Set<string>();
   if (checks.length) {
-    const byLine = await waitingLines(db, id, seq, new Set(checks.map((m) => m.origin)), config.proactive);
+    const byLine = await waitingLines(db, id, seq, new Set(checks.map((m) => m.origin)), config.proactive, namesakes);
     // Only a definite no brings the next Agent to the front without an intervening reply.
     // Extend the same reservation one call at a time so a restart pays only the increase and
     // a refusal keeps this place and everyone behind it without undoing an earlier no.

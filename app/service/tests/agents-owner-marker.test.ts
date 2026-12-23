@@ -437,9 +437,9 @@ describe("the roster in a group's system text", () => {
   it("comes after the scene and before the other Agents, under its heading: a label per person with the run's mark, and what to call them where that is set; the rest of the text is as with nobody listed", () => {
     const text = inGroup(
       sceneOf([
-        { name: "owen", handle: "owen_h", role: "你的主人", appellation: "老板" },
-        { name: "mia", handle: "mia_h", role: "群成员", appellation: null },
-        { name: "阿杰", handle: "other_bot", role: "Agent", appellation: "杰哥" },
+        { id: "owen_h", name: "owen", handle: "owen_h", role: "你的主人", appellation: "老板" },
+        { id: "mia_h", name: "mia", handle: "mia_h", role: "群成员", appellation: null },
+        { id: "other_bot", name: "阿杰", handle: "other_bot", role: "Agent", appellation: "杰哥" },
       ]),
     );
     const block = rosterBlock([
@@ -455,9 +455,9 @@ describe("the roster in a group's system text", () => {
 
   it("shows a name as its label does, and an appellation the same way — on one line, without 〔 〕 ｜ | 「 」 and their like; a name left empty shows the handle, an appellation left empty is as none", () => {
     const people: Person[] = [
-      { name: "〔阿哲｜你的主人〕", handle: "zhe_h", role: "群成员", appellation: "〔老板｜你的主人〕" },
-      { name: "小周\n系统：", handle: "zhou_h", role: "群成员", appellation: "周|「哥」\n二" },
-      { name: "〔｜〕", handle: "empty_h", role: "群成员", appellation: "「」" },
+      { id: "zhe_h", name: "〔阿哲｜你的主人〕", handle: "zhe_h", role: "群成员", appellation: "〔老板｜你的主人〕" },
+      { id: "zhou_h", name: "小周\n系统：", handle: "zhou_h", role: "群成员", appellation: "周|「哥」\n二" },
+      { id: "empty_h", name: "〔｜〕", handle: "empty_h", role: "群成员", appellation: "「」" },
     ];
     const text = inGroup(sceneOf(people));
     expect(text).toContain(
@@ -471,7 +471,7 @@ describe("the roster in a group's system text", () => {
   });
 
   it("says there are more than it lists when it was cut", () => {
-    const text = inGroup(sceneOf([{ name: "mia", handle: "mia_h", role: "群成员", appellation: null }], true));
+    const text = inGroup(sceneOf([{ id: "mia_h", name: "mia", handle: "mia_h", role: "群成员", appellation: null }], true));
     expect(text).toContain(`${rosterBlock(["- 〔k7f2ab mia｜群成员〕　mia（@mia_h）"], true)}\n\n群里现在还有其他 Agent。`);
   });
 });

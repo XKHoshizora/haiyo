@@ -8,7 +8,7 @@ import { followCandidate } from "../src/agents/proactive/follow.ts";
 import { listenersFor } from "../src/agents/proactive/listeners.ts";
 import { invitationAt } from "../src/agents/proactive/occasion.ts";
 import { callName, labelName, NO_NAMESAKES, sameNamed } from "../src/agents/runtime/prompt.ts";
-import { withoutCopiedHandles, type Placed } from "../src/agents/tools/refs.ts";
+
 import { hearsayInput } from "../src/memory/hearsay.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
 import { hermetic } from "./errands-b-config.ts";
@@ -88,33 +88,21 @@ describe("the one rule", () => {
   it("gives the handle to those whose name another has too, and to nobody else", () => {
     const shared = sameNamed([zhou, lin, hong]);
     expect([...shared.keys()]).toEqual(["1", "2"]);
-    expect(callName("小明", "zhou.a", shared)).toBe("小明（@zhou.a）");
-    expect(callName("小红", "lin.c", shared)).toBe("小红");
+    expect(callName(zhou, shared)).toBe("小明（@zhou.a）");
+    expect(callName(hong, shared)).toBe("小红");
     // Somebody met twice in one list is not two.
     expect(sameNamed([zhou, { ...zhou }, hong]).size).toBe(0);
-    expect(callName("小明", "zhou.a", NO_NAMESAKES)).toBe("小明");
+    expect(callName(zhou, NO_NAMESAKES)).toBe("小明");
   });
 
   it("compares names as a model reads them: whatever a label cannot carry tells nobody apart", () => {
     expect(sameNamed([zhou, { ...lin, name: "〔小明〕" }]).size).toBe(2);
     // Nor can somebody be another by calling themselves what that one is called: a name has no brackets of its own in a label.
-    expect(labelName(callName("小明", "zhou.a", sameNamed([zhou, lin])), "mia")).toBe("小明@zhou.a");
+    expect(labelName(callName(zhou, sameNamed([zhou, lin])), "mia")).toBe("小明@zhou.a");
     // Nothing left of a name: the handle stands for it, and that is nobody else's.
     expect(sameNamed([{ ...zhou, name: "〔〕" }, { ...lin, name: "〔〕" }]).size).toBe(0);
   });
 
-  it("takes the handle a reply copied from a name out again, and leaves a call and every other text as they are", () => {
-    const shared = sameNamed([zhou, lin, hong]);
-    const kept = (text: string): string => withoutCopiedHandles({ text, cites: [] }, shared).text;
-    expect(kept("小明（@zhou.a）说得对，小明(@lin.b)也是。")).toBe("小明说得对，小明也是。");
-    // A name written as a call: only the handle says which of the two is called.
-    expect(kept("@小明（@zhou.a） 你来，小明（@lin.b）歇着。")).toBe("@小明（@zhou.a） 你来，小明歇着。");
-    for (const text of ["小红（@lin.c）", "问 @zhou.a 吧", "小明（@mia）", "（@zhou.a）", ""]) expect(kept(text)).toBe(text);
-    // What it cites stays with the words it stood at.
-    const cited: Placed = { text: "小明（@zhou.a）说过", cites: [{ at: 2, kind: "w", n: 1 }, { at: 13, kind: "w", n: 2 }] };
-    expect(withoutCopiedHandles(cited, shared)).toEqual({ text: "小明说过", cites: [{ at: 2, kind: "w", n: 1 }, { at: 4, kind: "w", n: 2 }] });
-    expect(withoutCopiedHandles(cited, NO_NAMESAKES)).toBe(cited);
-  });
 
   it("counts everybody of the conversation, one who left included while their words are there, and never an erased account", async () => {
     const owner = await person("阿远"), friend = await person("小鱼"), other = await person("小鱼");
@@ -180,11 +168,12 @@ describe.each([[false, "names of their own"], [true, "one name shared"]])("a fri
     expect(owners!.questions.filter((q) => q.key.startsWith("to_")).map((q) => q.instructions.includes(` ${as(one.agent)} `) || q.instructions.includes(` ${as(two.agent)} `))).toEqual([true, true]);
   });
 
-  it("a line that copied what the friend is called by is posted without the handle", async () => {
+  it("a line that says what the friend is called by is posted word for word", async () => {
     const p = await pair();
     judge.answer(() => ({ ask: 1, bye: 0, fresh: 0 }));
-    await turn(`${as(p.y)}，你好，${as(p.b)}在吗？`);
-    expect(await lastLine(p.conv)).toEqual({ sender: p.x.id, text: `${p.y.name}，你好，${p.b.name}在吗？` });
+    const text = `${as(p.y)}，你好，${as(p.b)}在吗？`;
+    await turn(text);
+    expect(await lastLine(p.conv)).toEqual({ sender: p.x.id, text });
   });
 
   it("who opens after a long quiet: both cards, both options and the lines", async () => {
@@ -249,7 +238,7 @@ describe.each([[false, "names of their own"], [true, "one name shared"]])("an or
     expect(made.status).toBe(201);
     const id = made.json.id as string;
     const seq = Number((await db.query<{ seq: string }>("select max(seq)::text as seq from messages where conversation_id = $1 and body ? 'agentsFrom'", [id])).rows[0]!.seq);
-    const { statement } = (await invitationAt(db, id, seq, app.deps.config))!;
+    const statement = (await invitationAt(db, id, seq, app.deps.config))!.statement(await namesakesHere(db, id));
     const members = /^（系统：这个群刚建好。群成员有(.*)。从那以后还没有人说话。）$/.exec(statement)![1]!.split("、");
     expect(members.sort()).toEqual([`阿远（真人）`, ...[friend, other].map((m) => `${as(m)}（真人）`), ...agents.map((m) => `${as(m)}（Agent）`)].sort());
   });
@@ -268,10 +257,10 @@ describe.each([[false, "names of their own"], [true, "one name shared"]])("an or
     ].sort());
   });
 
-  it("a handle the reply copied is neither posted nor read as a call; a name written as a call keeps it and calls that one", async () => {
+  it("a reply is posted word for word: a name with its account calls nobody, and calls that one when it is written as a call", async () => {
     const { friend, other, blue, green, id } = await room();
     await called(friend, id, blue, "推荐一本书", `${as(green)}更懂，${as(other)}也行。`);
-    expect(await lastLine(id)).toEqual({ sender: blue.id, text: `${green.name}更懂，${other.name}也行。` });
+    expect(await lastLine(id)).toEqual({ sender: blue.id, text: `${as(green)}更懂，${as(other)}也行。` });
     expect(await queuedFor(green)).toBe(0);
     if (!shared) return;
     await called(friend, id, blue, "那你问", `@${as(green)} 你来推荐`);
@@ -337,15 +326,15 @@ describe.each([[false, "names of their own"], [true, "one name shared"]])("a gro
     expect(labels(second)).toEqual([`${as(owner)}｜你的主人`, `${as(one)}｜Agent`]);
   });
 
-  it("a line that copied the handles is posted without them, so that the names alone say whom it means", async () => {
+  it("a line is posted word for word, and one written as a call to one of a name gives that one the next turn", async () => {
     const { owner, agents, id } = await room();
     const [one, two, three] = agents as [Someone, Someone, Someone];
     judge.answer(() => ({ hush: 0, closing: 0, each: 0, "addressed_*": 1, "adds_*": 0 }));
     await say(owner, id, "去哪儿玩？");
     judge.answer(() => ({ closing: 0, "addressed_*": 0, "adds_*": 0, adds_waiting: 1 }));
     await turn(`${as(owner)}好，${as(three)}说去爬山。`);
-    expect(await lastLine(id)).toEqual({ sender: one.id, text: `${owner.name}好，${three.name}说去爬山。` });
-    // One that calls by name and handle keeps the handle: that one answers next, before whoever was asked earlier.
+    expect(await lastLine(id)).toEqual({ sender: one.id, text: `${as(owner)}好，${as(three)}说去爬山。` });
+    // One written as a call: that one answers next, before whoever was asked earlier.
     if (!shared) return;
     await turn(`@${as(three)} 你说呢？`);
     expect(await lastLine(id)).toEqual({ sender: two.id, text: `@${as(three)} 你说呢？` });

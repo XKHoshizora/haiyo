@@ -1119,7 +1119,7 @@ ${PASSAGE}
   });
 
   it("with a roster, the passage is a paragraph of its own before the roster's heading too", () => {
-    const people = [{ name: "米娅", handle: "mia", role: "群成员" as const, appellation: null }];
+    const people = [{ id: "mia", name: "米娅", handle: "mia", role: "群成员" as const, appellation: null }];
     const unasked = groupSystemText({ name: "小帮手", handle: "helper_bot", persona: "你说话简短。" }, { displayName: "主人甲" }, { ...scene, people }, NOW, "UTC", "k7f2ab", true).text;
     expect(unasked).toContain(`${PASSAGE}
 

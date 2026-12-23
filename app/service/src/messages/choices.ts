@@ -4,6 +4,7 @@ import type { Queryable, Tx } from "../db.ts";
 import { AppError } from "../errors.ts";
 import type { ToolSpec } from "../models/gateway.ts";
 import { principalDisabledSql } from "../principals/active.ts";
+import { handleOf } from "../principals/store.ts";
 import { choiceInput, OFFER_CHOICES } from "./card-label.ts";
 import { pollStates, type PollState } from "./polls.ts";
 import { insertMessage, type StoredMessage } from "./model.ts";
@@ -95,8 +96,11 @@ export interface CardRow {
   room: string;
   seq: string;
   agent: string;
+  /** Who made it and who was asked: the names of now, and the handles (`handleOf`) a model's text may need beside them. */
   maker: string;
+  makerHandle: string;
   asked: string;
+  askedHandle: string;
   askedId: string;
   card: Choice;
   poll?: PollState;
@@ -116,7 +120,7 @@ export async function cardsFor(q: Queryable, readers: string[], ids: string[], u
   if (!ids.length) return result;
   const { rows } = await q.query<CardRow & { reader: string; id: string; aid: string | null }>(
     `select vis.principal_id as reader, m.id, m.seq, m.conversation_id as room, c.agent_id as agent,
-            maker.display_name as maker, asked.display_name as asked, c.asked_id as "askedId", m.body->'card' as card,
+            maker.display_name as maker, ${handleOf("maker")} as "makerHandle", asked.display_name as asked, ${handleOf("asked")} as "askedHandle", c.asked_id as "askedId", m.body->'card' as card,
             c.closes_at as closes, coalesce(c.closed_at, case when c.closes_at <= now() then c.closes_at end, a.deleted_at) as "closedAt",
             coalesce(c.closed_why,case when c.closes_at <= now() then 'time'
               when a.deleted_at is not null or am.id is null then 'gone' end) as closed,

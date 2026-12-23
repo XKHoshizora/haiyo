@@ -86,8 +86,8 @@ async function measure(half: number) {
         // (A line here picks one Agent at most, and begins with it.)
         const mentions = picked.map((id) => ({ id, start: 0, length: 1 + roster.find((m) => m.id === id)!.name.length }));
         const shared = sameNamed(roster);
-        const latest = { name: agent ? callName(agent.name, agent.handle, shared) : writer, text: sayWhich(text, mentions, shared), agent: Boolean(agent) };
-        const room = roster.map((m) => ({ name: callName(m.name, m.handle, shared), owner: host, persona: "" }));
+        const latest = { name: agent ? callName(agent, shared) : writer, text: sayWhich(text, mentions, shared), agent: Boolean(agent) };
+        const room = roster.map((m) => ({ name: callName(m, shared), owner: host, persona: "" }));
         const held = rulesFor(rules, { picked, called: whomItCalls(roster, writer, text, picked) }, options);
         const requests = groupQuestions(options, !agent, held);
         const questions = requests.flatMap((r) => r.questions);

@@ -178,7 +178,7 @@ describe("I1 / K4: post and finish without flags (a restart between plan and pos
     const mia = await person();
     const ned = await person();
     const g = await group(app, owner, "楼里的群", [mia, ned]);
-    // Two of the group have one name: the plan calls them with their handles, and a handle the reply copied goes the same way.
+    // Two of the group have one name: the plan calls them with their handles, in the width an external Agent is shown an @ in, and it writes them so.
     await db.query("update principals set display_name = '米娅' where id = any($1::uuid[])", [[mia.id, ned.id]]);
     const made = (await mustCreateAgent(app, owner)) as { id: string };
     expect((await api(app, owner, "POST", `/api/conversations/${g}/members`, { principalId: made.id })).status).toBe(201);
@@ -200,10 +200,15 @@ describe("I1 / K4: post and finish without flags (a restart between plan and pos
     // Accepted (the hub's), and the process restarts: a fresh port, no flags.
     await db.query("update agent_runs set status = 'running', started_at = now() where id = $1", [run.id]);
     const fresh = port();
-    expect(await fresh.postExternal(run, SAID(`${mark}\nREPLY-IN-GROUP 米娅（@${mia.handle}）看过了`), HOLDS)).toBe("posted");
-    const { rows: posted } = await db.query<{ text: string }>("select body ->> 'text' as text from messages where conversation_id = $1 and sender_id = $2", [g, made.id]);
+    const said = `REPLY-IN-GROUP 米娅（＠${mia.handle}）看过了，＠米娅（＠${ned.handle}） 你呢`;
+    expect(await fresh.postExternal(run, SAID(`${mark}\n${said}`), HOLDS)).toBe("posted");
+    const { rows: posted } = await db.query<{ text: string; mentions: Array<{ id: string }> | null }>(
+      "select body ->> 'text' as text, mentions from messages where conversation_id = $1 and sender_id = $2", [g, made.id],
+    );
     expect(posted).toHaveLength(1);
-    expect(posted[0]!.text).toContain("REPLY-IN-GROUP 米娅看过了");
+    // Its words are its own, and it calls the one it wrote as called.
+    expect(posted[0]!.text).toContain(said);
+    expect((posted[0]!.mentions ?? []).map((m) => m.id)).toEqual([ned.id]);
     expect(posted[0]!.text).not.toContain(mark);
   });
 

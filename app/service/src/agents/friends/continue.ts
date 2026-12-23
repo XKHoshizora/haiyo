@@ -11,7 +11,7 @@ import { handleOf } from "../../principals/store.ts";
 import { loadQuotes } from "../context.ts";
 import { entryText } from "../runtime/context.ts";
 import { namesakesHere, sayWhich } from "../names.ts";
-import { callName, labelName, oneLine } from "../runtime/prompt.ts";
+import { callName, oneLine, type Namesakes } from "../runtime/prompt.ts";
 import { askFriendJudge, reserveFriendCalls } from "./judge.ts";
 
 /**
@@ -205,8 +205,9 @@ export function pickSpeaker(answer: Answer | undefined, keys: readonly string[],
 const cut = (text: string, chars: number): string => Array.from(text).slice(0, chars).join("");
 
 /** The newest `limit` messages of friend chat `conversationId` up to `upTo` that still have their words (none recalled or removed), oldest
- * first, their text whole (a file: its caption or its names). Who said each, and whom it names, by `callName`. */
-async function chatLines(q: Queryable, conversationId: string, upTo: number | null, limit: number, deciding: boolean): Promise<Array<TranscriptLine & { seq: number; senderId: string }>> {
+ * first, their text whole (a file: its caption or its names). Who said each, and whom it names, by `callName`: `shared` are the
+ * conversation's (`namesakesHere`), read once by whoever decides. */
+async function chatLines(q: Queryable, conversationId: string, upTo: number | null, limit: number, shared: Namesakes, deciding: boolean): Promise<Array<TranscriptLine & { seq: number; senderId: string }>> {
   const { rows } = await q.query<{ seq: string; reply_to: number | null; sender_id: string; sender_kind: string; name: string; handle: string; kind: string; text: string | null; mentions: Mention[] | null; files: string[] }>(
     `select m.seq::text as seq, m.mentions, m.body -> 'replyToSeq' as reply_to, m.sender_id, p.kind as sender_kind, p.display_name as name, ${handleOf("p")} as handle, m.kind, m.body ->> 'text' as text,
             (select coalesce(array_agg(f ->> 'name' order by o), '{}') from jsonb_array_elements(${attachmentsSql("m")}) with ordinality as af (f, o)) as files
@@ -218,11 +219,10 @@ async function chatLines(q: Queryable, conversationId: string, upTo: number | nu
   // Only the decision about answering a line needs its quote.
   // Fold the two texts separately so the quote never runs into the words being answered.
   const quotes = deciding ? await loadQuotes(q, { conversationId, agentId: null }, rows.map(r => r.reply_to)) : null;
-  const shared = await namesakesHere(q, conversationId);
   return rows.reverse().map((r) => ({
     seq: Number(r.seq),
     senderId: r.sender_id,
-    name: callName(labelName(r.name, r.handle), r.handle, shared),
+    name: callName({ id: r.sender_id, name: r.name, handle: r.handle }, shared),
     agent: r.sender_kind === "agent",
     text: entryText(oneLine(r.kind !== "file" ? sayWhich(r.text ?? "", r.mentions, shared) : `[文件] ${r.text ? sayWhich(r.text, r.mentions, shared) : r.files.join("、")}`), quotes?.quoteFor(r.reply_to) ?? null),
   }));
@@ -232,8 +232,8 @@ async function chatLines(q: Queryable, conversationId: string, upTo: number | nu
  * The newest messages of friend chat `conversationId` up to `upTo` (the groups' transcript limits: `PROACTIVE.transcriptMessages`
  * messages, `PROACTIVE.transcriptChars` characters each), oldest first, as transcript lines. A file is its caption or its names.
  */
-export async function chatTranscript(q: Queryable, conversationId: string, upTo: number | null, P: Pick<Config["proactive"], "transcriptMessages" | "transcriptChars">, deciding = false): Promise<Array<TranscriptLine & { seq: number; senderId: string }>> {
-  return (await chatLines(q, conversationId, upTo, P.transcriptMessages, deciding)).map((l) => ({ ...l, text: cut(l.text, P.transcriptChars) }));
+export async function chatTranscript(q: Queryable, conversationId: string, upTo: number | null, P: Pick<Config["proactive"], "transcriptMessages" | "transcriptChars">, shared: Namesakes, deciding = false): Promise<Array<TranscriptLine & { seq: number; senderId: string }>> {
+  return (await chatLines(q, conversationId, upTo, P.transcriptMessages, shared, deciding)).map((l) => ({ ...l, text: cut(l.text, P.transcriptChars) }));
 }
 
 /** What a decision about the last of `lines` is shown of them: that one apart (`shortenLatest`), and before it the newest
@@ -251,8 +251,8 @@ export function decisionLines(lines: readonly TranscriptLine[], P: Pick<Config["
  * CONTINUE's view of friend chat `conversationId` at its message `seq` (`decisionLines`): that message and the newest before it. Null
  * when `seq` is not a message there.
  */
-export async function continueLines(q: Queryable, conversationId: string, seq: number, P: Pick<Config["proactive"], "transcriptMessages" | "transcriptChars">): Promise<{ earlier: TranscriptLine[]; latest: TranscriptLine } | null> {
-  const lines = await chatLines(q, conversationId, seq, P.transcriptMessages + 1, true);
+export async function continueLines(q: Queryable, conversationId: string, seq: number, P: Pick<Config["proactive"], "transcriptMessages" | "transcriptChars">, shared: Namesakes): Promise<{ earlier: TranscriptLine[]; latest: TranscriptLine } | null> {
+  const lines = await chatLines(q, conversationId, seq, P.transcriptMessages + 1, shared, true);
   return lines.at(-1)?.seq === seq ? decisionLines(lines, P) : null;
 }
 
@@ -287,6 +287,8 @@ interface ChatState {
   rests: boolean;
   sides: ChatSide[];
   latest: { seq: number; senderId: string; senderKind: "human" | "agent" } | null;
+  /** Those of the chat who share a name, read once for the whole decision. */
+  namesakes: Namesakes;
 }
 
 async function chatState(q: Queryable, friendshipId: string, conversationId: string): Promise<ChatState | null> {
@@ -319,8 +321,9 @@ async function chatState(q: Queryable, friendshipId: string, conversationId: str
   );
   const r = rows[0];
   if (!r) return null;
-  const shared = await namesakesHere(q, conversationId);
+  const namesakes = await namesakesHere(q, conversationId);
   return {
+    namesakes,
     state: r.state,
     revision: r.revision,
     fused: r.fused,
@@ -329,8 +332,8 @@ async function chatState(q: Queryable, friendshipId: string, conversationId: str
     sides: (r.sides ?? []).map((s) => ({
       agentId: s.agentId,
       ownerId: s.ownerId,
-      name: callName(labelName(s.name, s.handle), s.handle, shared),
-      ownerName: callName(labelName(s.ownerName, s.ownerHandle), s.ownerHandle, shared),
+      name: callName({ id: s.agentId, name: s.name, handle: s.handle }, namesakes),
+      ownerName: callName({ id: s.ownerId, name: s.ownerName, handle: s.ownerHandle }, namesakes),
       paused: s.paused,
       unavailable: s.unavailable,
       active: s.active,
@@ -398,7 +401,7 @@ export async function decideContinue(deps: ContinueDeps, at: { friendshipId: str
     const other = chat.sides[1 - mine]!;
     if (other.paused || (await blocked(1 - mine))) return rest("no_option");
     if ((await reserveFriendCalls(deps, chat.sides[mine]!.ownerId, 1, "continue")) !== null) return rest("refused");
-    const lines = await continueLines(db, at.conversationId, at.seq, config.proactive);
+    const lines = await continueLines(db, at.conversationId, at.seq, config.proactive, chat.namesakes);
     if (lines === null) return done({ nobody: "stale" });
     const questions = [askQuestion(other.name), byeQuestion(), freshQuestion(other.name)];
     const answers = await askFriendJudge(deps, continueState(names, lines.earlier, lines.latest), questions);
@@ -416,7 +419,7 @@ export async function decideContinue(deps: ContinueDeps, at: { friendshipId: str
   const about = askedAbout(sides);
   if (about.length === 0) return done({ nobody: "no_option" });
   if ((await reserveFriendCalls(deps, sender.senderId, 1, "continue")) !== null) return done({ nobody: "refused" });
-  const lines = await continueLines(db, at.conversationId, at.seq, config.proactive);
+  const lines = await continueLines(db, at.conversationId, at.seq, config.proactive, chat.namesakes);
   if (lines === null) return done({ nobody: "stale" });
   const questions = [hushQuestion(), ...about.map((i) => toQuestion(i, chat.sides[i]!.name))];
   const answers = await askFriendJudge(deps, continueState(names, lines.earlier, lines.latest), questions);

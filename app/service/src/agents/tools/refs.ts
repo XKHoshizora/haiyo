@@ -1,5 +1,5 @@
 import { CITES_MAX, WEB_CITES_MAX, type Cite, type CiteRef, type MessageRef, type WebSource } from "../../messages/lookups.ts";
-import { withHandle, withoutMarkPlaced, type Namesakes } from "../runtime/prompt.ts";
+import { withoutMarkPlaced } from "../runtime/prompt.ts";
 import { CLOSE, fileNumber, INSIDE_MAX, MAX_NUMBER, OPEN, pendingStart, beginsToken, tokenRef } from "./tokens.ts";
 
 export { fileNumber } from "./tokens.ts";
@@ -259,24 +259,6 @@ export const withoutSpanPlaced = (p: Placed, start: number, end: number): Placed
 export function withoutMarkFrom(p: Placed, mark: string, cut = false, tokens = false, web = false): Placed {
   const done = withoutMarkPlaced(p.text, mark, p.cites.map((c) => c.at), cut, tokens, web);
   return replaced(p, done.text, done.places);
-}
-
-/**
- * `p` without the handles its writer copied from the names it was shown: `小明（@xm）` (runtime/prompt.ts `callName`) tells a model which of
- * two is meant, and copied into a reply it would show people an account nobody asked about and be read as a call of that Agent
- * (`mentionsAtSend`; in a group of Agents a handle outweighs every name in the line). Only right after the name it was shown with, one of
- * `namesakes`; and `@小明（@xm）` stays: that name is written as a call, and only its handle says which of the two is called.
- */
-export function withoutCopiedHandles(p: Placed, namesakes: Namesakes | undefined): Placed {
-  let out = p;
-  for (const { name, handle } of namesakes?.values() ?? []) {
-    for (const copy of [withHandle(name, handle), `${name}(@${handle})`]) {
-      for (let at = out.text.indexOf(copy); at !== -1; at = out.text.indexOf(copy, at + name.length)) {
-        if (out.text[at - 1] !== "@") out = withoutSpanPlaced(out, at + name.length, at + copy.length);
-      }
-    }
-  }
-  return out;
 }
 
 /** Every token-shaped string's number in `text` (`m1`, as `TokenScanner` reads it, however they nest), in one pass. */

@@ -1,5 +1,6 @@
 import type { FriendsConfig } from "../../config.ts";
 import type { Answer, Question } from "../../judge/client.ts";
+import { labelled } from "../mentions.ts";
 import { callName, sameNamed, type Namesakes } from "../runtime/prompt.ts";
 import { HUSH, hushQuestion, type TranscriptLine } from "./continue.ts";
 
@@ -33,24 +34,38 @@ function namesIn(text: string): (name: string) => boolean {
   };
 }
 
-/** Whose full handle stands in the words, and whose name, over the whole roster. */
-function written<T extends Candidate>(all: readonly T[], text: string): { byHandle: T[]; byName: T[] } {
-  const handles = new Set(text.toLowerCase().match(/@[a-z0-9_-]+(?:\.[a-z0-9_-]+)*/g) ?? []);
-  const says = namesIn(text);
-  return { byHandle: all.filter((m) => handles.has("@" + m.handle.toLowerCase())), byName: all.filter((m) => says(m.name)) };
+/** Whose full handle stands in the words, and whose name, over the whole roster. A name with its account beside it is read first, and as one
+ * (mentions.ts `labelled`): written as a call it is that account's handle, else that account's name and no namesake's (`sure`). */
+function written<T extends Candidate>(all: readonly T[], text: string): { byHandle: T[]; byName: T[]; sure: ReadonlySet<string> } {
+  const labels = labelled(text, all);
+  let rest = "", from = 0;
+  for (const { start, end } of labels) {
+    rest += `${text.slice(from, start)} `;
+    from = end;
+  }
+  rest += text.slice(from);
+  const meant = (called: boolean): Set<string> => new Set(labels.flatMap((l) => (l.who !== null && l.called === called ? [l.who.id] : [])));
+  const at = meant(true), sure = meant(false);
+  const handles = new Set(rest.toLowerCase().match(/@[a-z0-9_-]+(?:\.[a-z0-9_-]+)*/g) ?? []);
+  const says = namesIn(rest);
+  return {
+    byHandle: all.filter((m) => at.has(m.id) || handles.has("@" + m.handle.toLowerCase())),
+    byName: all.filter((m) => sure.has(m.id) || says(m.name)), sure,
+  };
 }
 
 /**
  * Whom a line calls, by id: the picked mentions; without any, the full handles in it; without those, the names in its words. Settled over
  * the WHOLE roster, before anybody is left out as stopped, spent, closed to the writer or come in after the line: a call to somebody who
  * cannot answer is still theirs, and the next name in 「@小明 小红上次推荐的那家店怎么样？」 is only what it is about. Nobody calls
- * themselves; a name that two Agents share counts them both, so that neither is taken for the one that was meant.
+ * themselves; a name that two Agents share counts them both, so that neither is taken for the one that was meant, unless its account
+ * stands beside it (`written`).
  */
 export function whomItCalls(all: readonly Candidate[], writer: string, text: string, mentions: readonly string[]): string[] {
   if (mentions.length) return [...new Set(mentions)];
-  const { byHandle, byName } = written(all, text);
+  const { byHandle, byName, sure } = written(all, text);
   const handles = byHandle.filter((m) => m.id !== writer);
-  const called = handles.length ? handles : byName.filter((m) => m.id !== writer || byName.some((o) => o.id !== writer && o.name === m.name));
+  const called = handles.length ? handles : byName.filter((m) => m.id !== writer || !sure.has(m.id) && byName.some((o) => o.id !== writer && o.name === m.name));
   return called.map((m) => m.id);
 }
 
@@ -64,11 +79,11 @@ export function candidates<T extends Candidate>(
   const counts = new Map<string, number>();
   for (const m of all) counts.set(m.name, (counts.get(m.name) ?? 0) + 1);
   // When more than six names occur, a picked mention is the one unambiguous address even if the other names are in prose.
-  const { byHandle, byName } = written(all, text);
-  const named = new Set([...mentions, ...[...byHandle, ...byName.filter((m) => counts.get(m.name) === 1)].map((m) => m.id)]);
+  const { byHandle, byName, sure } = written(all, text);
+  const named = new Set([...mentions, ...[...byHandle, ...byName.filter((m) => sure.has(m.id) || counts.get(m.name) === 1)].map((m) => m.id)]);
   // 主动参与 is about speaking unasked. A person who writes to the room has asked: every Agent may be the one addressed.
   return all.filter((m) => !m.unavailable && m.id !== writer && (m.proactive || person || mentions.includes(m.id)))
-    .map((m) => ({ ...m, named: named.has(m.id), mentioned: mentions.includes(m.id), label: callName(m.name, m.handle, namesakes) }))
+    .map((m) => ({ ...m, named: named.has(m.id), mentioned: mentions.includes(m.id), label: callName(m, namesakes) }))
     .sort((a, b) => Number(b.mentioned) - Number(a.mentioned) || Number(b.named) - Number(a.named) || a.last - b.last);
 }
 

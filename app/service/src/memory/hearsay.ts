@@ -148,7 +148,7 @@ export async function hearsayInput(
 
   const namesakes = await namesakesHere(q, conversationId);
   const said = (r: SaidRow): string => shown(sayWhich(r.text ?? "", r.mentions, namesakes), memory.reviewMessageWeight);
-  const nameOf = (r: Pick<SaidRow, "display_name" | "handle">): string => callName(labelName(r.display_name, r.handle), r.handle, namesakes);
+  const nameOf = (r: Pick<SaidRow, "sender_id" | "display_name" | "handle">): string => callName({ id: r.sender_id, name: r.display_name, handle: r.handle }, namesakes);
   const owner = (await q.query<{ display_name: string; handle: string }>("select display_name, handle::text as handle from principals where id = $1", [agent.ownerId])).rows[0];
   const ownerName = owner ? labelName(owner.display_name, owner.handle) : "";
 
@@ -164,7 +164,7 @@ export async function hearsayInput(
   const heard = await listHearsay(q, agent.id, conversationId);
   const whoSaid = (h: (typeof heard)[number]): string => {
     const shared = h.speakerId === null ? undefined : namesakes.get(h.speakerId);
-    return shared ? callName(shared.name, shared.handle, namesakes) : cleanText(h.speakerName);
+    return shared ? shared.name + shared.beside : cleanText(h.speakerName);
   };
   const existing = heard.map((h, i) => ({ ref: `e${i + 1}`, id: h.id, speakerId: h.speakerId, who: whoSaid(h), text: cleanText(h.text) }));
   const base = { seqs, refs: new Map(existing.map((e) => [e.ref, e.id])), existing, system: hearsaySystem(await getMemoryLanguage(q, agent.ownerId)) };
@@ -218,7 +218,7 @@ export async function hearsayInput(
   const candidates = new Map<string, HearsayCandidate>();
   for (const r of read) candidates.set(ids.get(r.seq)!, { speakerId: r.sender_id, speakerName: speakerShown(labelSafe(r.display_name), ownerName), saidAt: r.created_at, text: said(r) });
   const user = JSON.stringify({
-    owner: owner ? nameOf(owner) : "",
+    owner: owner ? nameOf({ ...owner, sender_id: agent.ownerId }) : "",
     window: window.map((r) => ({ ...(ids.has(r.seq) ? { id: ids.get(r.seq) } : {}), who: nameOf(r), text: said(r), owner: r.sender_id === agent.ownerId, agent: r.sender_id === agent.id })),
     existing: existing.map(({ ref, who, text }) => ({ ref, who, text })),
   });
