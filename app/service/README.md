@@ -9101,17 +9101,23 @@ then their run rows in that group, and no `agents` row. A delete's leaving of it
 transaction (the dedicated conversation's row, then the `agents` row) has committed, one transaction per group, each
 locking that group's row only: no transaction holds two conversation rows.
 
-A write of a row that points at another conversation takes that conversation's row too, `for key share`: PostgreSQL's check
-of the foreign key. It does so when the row is inserted, and **again for every foreign key of a row when a transaction
-updates a row it has written already**, the keys unchanged. Such a writer takes those keys first, before its own
-conversation's row and any Agent's (`conversations/store.ts` `lockConversationKeys`). An errand's row points at its asker's
-own conversation with the Agent (`own_conversation_id`), and its state and its version are written one after the other. So
-a post of the asking side (the held opening by its timer, by 立即发送 or by the sweep; its Agent's step; a supplement), 撤回
-and a vault note's answer take the pair locks → that own conversation `for key share` → the social conversation's row → both
-Agents' rows → the contacts → the errand (`errands/basis.ts` `lockForPost`); 结束, the limits and the sweep's endings the same
-without the pair locks and the contacts (`errands/deferred.ts` `lockForEnding`). Until 2026-12-23 they asked for the own
-conversation last, with both Agents' rows in hand, and met the end of the run that wrote the opening — that conversation,
-then its Agent — in a deadlock.
+The rows of conversations, Agents and errands are locked **`for no key update`**, by the shared functions (`lockConversation`,
+`lockAgents`, `lockAgent`, `lockErrand`) and by hand alike, never `for update`. A write of a row that points at another takes
+that one `for key share`: PostgreSQL's check of the foreign key. It does so when the row is inserted, and **again for every
+foreign key of a row when a transaction updates a row it has written already**, the keys unchanged — so a transaction that
+had taken all its locks in the order still asked, late, for a conversation it had no business with, and met its holder in a
+deadlock (an errand's row points at its asker's own conversation, a run's at the conversation it answers in). `for no key
+update` keeps every other holder out and lets that check through; only a delete of the row, or a change of its key, needs
+more, and none of these three is ever deleted (`tests/lock-foreign-keys.test.ts`).
+
+So a lock is no longer taken only for a foreign key's sake. Who writes something that must not cross a send, a recall or a
+leaving in another conversation — what is made from a message there, a memory whose origin is there — takes that
+conversation `for share`, before its own conversation's row and any Agent's (`conversations/store.ts`
+`lockConversationKeys`): any number of them at once, never beside a holder. A post of the asking side (the held opening by
+its timer, by 立即发送 or by the sweep; its Agent's step; a supplement), 撤回 and a vault note's answer take the pair locks →
+the asker's own conversation `for share` (a recall under way there is waited for, and seen) → the social conversation's row →
+both Agents' rows → the contacts → the errand (`errands/basis.ts` `lockForPost`); 结束 and the sweep's endings the social
+conversation's row → both Agents' rows → the errand (`errands/deferred.ts` `lockForEnding`).
 
 ## Proactive replies (`src/agents/proactive/`, `src/judge/`)
 

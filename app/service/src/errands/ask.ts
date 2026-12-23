@@ -177,9 +177,9 @@ interface AgentFacts {
 type AgentDecision = AskOutcome & { stored?: StoredRow };
 
 /**
- * The ask's one transaction (the tool runs it with no other transaction open; A's own conversation's row is NOT taken for update, L1). In
- * the lock order: the pair locks of (A, B) and (X, Y) → A's own conversation `for key share` (what the inserts' foreign keys take; taken
- * first, conversations/store.ts `lockConversationKeys`) → S's row when the pair has one → both Agents' rows, in one statement → accounts.
+ * The ask's one transaction (the tool runs it with no other transaction open; A's own conversation's row is NOT locked for itself, L1). In
+ * the lock order: the pair locks of (A, B) and (X, Y) → A's own conversation `for share` (what is asked here is made from a message there;
+ * taken first, conversations/store.ts `lockConversationKeys`) → S's row when the pair has one → both Agents' rows, in one statement → accounts.
  * Before it, one statement: an unknown id, a deleted Agent and another owner's Agent hidden from A or X → `not_named`, with no lock (I-5).
  *  0. an instruction stored already for (A's own conversation, `maxSeq`) → its outcome, nothing written (two copies of one ask);
  *  1. X deleted or paused → throws; Y gone (no Agent, deleted), or another owner's Y not discoverable to A and to X → `not_named`;
@@ -264,8 +264,8 @@ export async function askForAgent(deps: AskDeps, ask: Ask): Promise<AgentDecisio
       [ask.ownerId, targetOwner],
       [ask.agentId, ask.targetId],
     ]);
-    // The rows this transaction will insert point at A's own conversation (`errands`, `errand_instructions`): the key share those inserts
-    // take is taken HERE, before any Agent's row (fix round 1, I-1). A pause or delete of X holds that conversation `for update` and then
+    // The message this is asked in is in A's own conversation: that row is held from HERE, before any Agent's row (fix round 1, I-1), so
+    // a recall is wholly before this or wholly after. A pause or delete of X holds that conversation and then
     // asks for X's row (agents/store.ts `lockAgent`); taken after X's row, the two would wait on each other.
     await lockConversationKeys(t, [ask.ownConversationId]);
     // Recalled while it was being understood: nothing is asked of anyone (a recall that comes later withdraws it: opening.ts `withdrawRecalled`).

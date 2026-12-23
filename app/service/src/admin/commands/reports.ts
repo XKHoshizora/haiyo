@@ -85,7 +85,7 @@ export const agentEnable: Command<{ agentId: string }> = {
     const { rows } = await t.query<{ id: string; handle: string; disabled: boolean }>(
       `select p.id, o.handle::text || '.' || p.handle::text as handle, a.disabled_at is not null as disabled
          from agents a join principals p on p.id = a.principal_id join principals o on o.id = p.owner_id
-        where a.principal_id = $1 and a.deleted_at is null for update of a`,
+        where a.principal_id = $1 and a.deleted_at is null for no key update of a`,
       [input.agentId],
     );
     const agent = rows[0];
@@ -183,7 +183,7 @@ export const messageHide: Command<ReportInput> = {
     // Order this with a reply's post just like a recall. Take the conversation before any of its reports.
     await t.query(
       `select c.id from conversations c join agent_reports r on r.conversation_id = c.id
-        where r.id = $1 and r.target_kind = 'message' for update of c`,
+        where r.id = $1 and r.target_kind = 'message' for no key update of c`,
       [input.reportId],
     );
     const { rows } = await t.query<{ id: string; message_id: string | null; target_kind: string; handled: boolean }>(

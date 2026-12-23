@@ -720,7 +720,7 @@ export async function interruptRuns(
                 or (e.state = 'done'
                     and ((e.initiator_id = $1 and ${owedSql("initiator")} in ('final', 'late')) or (e.target_id = $1 and ${owedSql("target")} in ('final', 'late'))
                          or exists (select 1 from agent_runs x where x.errand_id = e.id and x.agent_id = $1 and x.status in ('queued', 'running')))))${endedToo}
-            order by e.id for update of e`,
+            order by e.id for no key update of e`,
           [agent.id],
         );
   // R1S S5 (errands off, once reports go by obligation): the errands its queued tickets name locked BEFORE the run rows (`skip locked`), and
@@ -733,7 +733,7 @@ export async function interruptRuns(
           await t.query<{ id: string }>(
             `select e.id from errands e
               where e.id in (select r.errand_id from agent_runs r where r.agent_id = $1 and r.status = 'queued' and r.errand_id is not null)
-              order by e.id for update skip locked`,
+              order by e.id for no key update skip locked`,
             [agent.id],
           )
         ).rows.map((e) => e.id)
@@ -824,7 +824,7 @@ export async function endWhatPauseMissed(t: Tx, agent: AgentRow): Promise<{ canc
           `select e.id from errands e
             where e.initiator_id = $1 and exists (select 1 from agent_runs r where r.errand_id = e.id and r.agent_id = $1 and r.status = 'queued'
                                                     and r.errand_step = 'report' and r.errand_report in ('final', 'late'))
-            order by e.id for update`,
+            order by e.id for no key update`,
           [agent.id],
         )
   ).rows;
@@ -2636,7 +2636,7 @@ async function interjection(t: Tx, conversationId: string, agentIds: readonly st
   // (Errands milestone 2, R1 fix round 2, finding 3: once reports go by obligation, an `ended` errand's too — X's final runs on it.)
   const errands = config.errands.enabled
     ? await t.query<{ id: string }>(
-        `select id from errands where conversation_id = $1 and state in ('open', 'done', 'ended') order by id for update`,
+        `select id from errands where conversation_id = $1 and state in ('open', 'done', 'ended') order by id for no key update`,
         [conversationId],
       )
     : { rowCount: 0 };
@@ -2651,7 +2651,7 @@ async function interjection(t: Tx, conversationId: string, agentIds: readonly st
             `select e.id from errands e
               where e.id in (select r.errand_id from agent_runs r where r.conversation_id = $1 and r.agent_id = any($2::uuid[]) and r.purpose = 'reply'
                                                                   and r.status = 'queued' and r.errand_id is not null)
-              order by e.id for update skip locked`,
+              order by e.id for no key update skip locked`,
             [conversationId, [...agentIds]],
           )
         ).rows.map((e) => e.id)

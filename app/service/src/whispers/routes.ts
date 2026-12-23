@@ -14,7 +14,7 @@ import { wireWhispers, wireWhisperSchema, type WireOptions } from "./wire.ts";
 
 /**
  * What answering a whisper of a kind does besides its status: run in the answer's transaction, after the status is written
- * (the conversation's row, the Agent's `for update` and the whisper's are held, in that order: store.ts's lock order; the
+ * (the conversation's row, the Agent's and the whisper's are locked, in that order: store.ts's lock order; the
  * hook may lock the Agent's row again — `lockAgent` with the whisper's conversation —, then run rows and accounts); what
  * it returns runs once that transaction has committed (pushes, announcements). A throw rolls the answer back (the whisper
  * stays open). `found_elsewhere` (Task 8): `告诉他们` queues one reply of the Agent in the group that tells what was found

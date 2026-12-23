@@ -1,7 +1,7 @@
 import type { FastifyBaseLogger } from "fastify";
 import { dateWords, personZone, UNKNOWN_ZONE } from "../../accounts/zone.ts";
 import { SWEEP_EVERY_MS } from "./sweep.ts";
-import { lockConversation } from "../../conversations/store.ts";
+import { lockConversation, lockConversationKeys } from "../../conversations/store.ts";
 import { blockedEitherWay } from "../../social/relations.ts";
 import type { Db, Queryable, Tx } from "../../db.ts";
 import { AppError, notFound } from "../../errors.ts";
@@ -281,7 +281,7 @@ export interface StoredNotice {
 /**
  * The owner's notices `due` (`leaveWaiting`'s), decided and stored in a transaction OF THEIR OWN, after the send's commit (S4R fix round 2,
  * T4). THE LOCK ORDER of a notice — the service's (agents/store.ts `lockAgent`: conversation keys → agents → …), nothing held before it:
- * (1) the notices' conversations `for key share`, ascending id (what their rows point at); (2) the Agents' rows `for update`, ascending
+ * (1) the notices' conversations (`lockConversationKeys`: what their rows point at); (2) the Agents' rows, ascending
  * id — R7: the one lock two notices of one Agent meet on, so they are serialised per Agent; (3) the principals they point at (owner,
  * Agent, sender) `for key share`, ascending id; then each due decided (`noticeOf`) by the clock read after those locks. Nothing here waits
  * on an account, and no transaction holding accounts ever waits on this one's Agent row: the send that kept the calls has committed.
@@ -290,8 +290,8 @@ export interface StoredNotice {
 export async function storeNotices(t: Tx, due: readonly WaitingNotice[]): Promise<StoredNotice[]> {
   if (due.length === 0) return [];
   const sorted = <T>(xs: Iterable<T>): T[] => [...new Set(xs)].sort();
-  await t.query("select id from conversations where id = any($1::uuid[]) order by id for key share", [sorted(due.map((d) => d.conversationId))]);
-  await t.query("select principal_id from agents where principal_id = any($1::uuid[]) order by principal_id for update", [sorted(due.map((d) => d.agentId))]);
+  await lockConversationKeys(t, due.map((d) => d.conversationId));
+  await t.query("select principal_id from agents where principal_id = any($1::uuid[]) order by principal_id for no key update", [sorted(due.map((d) => d.agentId))]);
   const principals = sorted(due.flatMap((d) => [d.ownerId, d.agentId, d.senderId]).filter((x): x is string => x !== null));
   await t.query("select id from principals where id = any($1::uuid[]) order by id for key share", [principals]);
   const out: StoredNotice[] = [];

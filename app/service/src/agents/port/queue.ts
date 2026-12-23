@@ -51,7 +51,7 @@ export const queueMethods = {
             await t.query<{ id: string }>(
               `select e.id from errands e
                 where e.id in (select r.errand_id from agent_runs r join errands x on ${participant} where ${queuedSocial})
-                order by e.id for update of e`,
+                order by e.id for no key update of e`,
             )
           ).rows.map((e) => e.id);
       // The run rows first, then the calls waiting behind them (the lock order, as a disable takes them: T2 fix 3, S2).

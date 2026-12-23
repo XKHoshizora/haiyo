@@ -389,7 +389,7 @@ describe("the album route, switch on (ATTACHMENTS_PER_MESSAGE=10)", () => {
       const swept = sweepOrphans({ db, blobs }, 60);
       await someoneWaits(db, ["%pending_blobs%"]);
       const sent = h.album(a, g, { clientTxn: key(), attachmentIds: [x, y] });
-      await someoneWaits(db, ["%from conversations%for update%", "%from attachments%for update%"]);
+      await someoneWaits(db, ["%from conversations%for no key update%", "%from attachments%for update%"]);
       holder.release();
       await holder.done;
 

@@ -912,9 +912,9 @@ function pointedAt(value: unknown, out: Set<string>): Set<string> {
 }
 
 /**
- * Before the account's row: the rows of every conversation the change's notes and entries point at, `for key share`, in id order
- * (conversations/store.ts `lockConversationKeys`) — what putting back, inserting or re-pointing them takes for their foreign keys. A
- * send holds its conversation `for update` and then asks for rows after it (an Agent's, an account's): taken first, while nothing
+ * Before the account's row: the rows of every conversation the change's notes and entries point at, `for share`, in id order
+ * (conversations/store.ts `lockConversationKeys`), as whoever puts back, inserts or re-points such rows takes them. A
+ * send holds its conversation and then asks for rows after it (an Agent's, an account's): taken first, while nothing
  * else is held, an undo or a confirmation never holds the account while it waits for a group. The ops are read without a lock; the
  * change is read again under the account (`readChange`), and an op can only be dropped from it since, never added.
  */

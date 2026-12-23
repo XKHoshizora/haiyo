@@ -42,7 +42,7 @@ export type GrantsEnded = EndedRuns & { ended: number; errands?: string[]; /** A
 /**
  * The only way access stops (design §1.2; plan A5a). In the caller's transaction, after its pair locks and any direct chat's
  * notice (`endGrants` takes no conversation row):
- *   1. the Agents' rows `for update`, in id order, in one statement (`between`: every Agent of both people, deleted ones too;
+ *   1. the Agents' rows locked, in id order, in one statement (`between`: every Agent of both people, deleted ones too;
  *      `grants`: every Agent listed);
  *   2. the rows in scope that are `live` or `requested` end with `reason` (`between [A, B]`: the rows on A's Agents whose person
  *      is B and on B's Agents whose person is A, an Agent of the other's included; `agentId`, `grants`: each Agent's rows for its
@@ -104,10 +104,10 @@ async function endGrantsIn(
     "between" in scope
       ? await t.query<{ id: string }>(
           `select a.principal_id as id from agents a join principals p on p.id = a.principal_id
-            where p.owner_id = any($1::uuid[]) order by a.principal_id for update of a`,
+            where p.owner_id = any($1::uuid[]) order by a.principal_id for no key update of a`,
           [[...scope.between]],
         )
-      : await t.query<{ id: string }>("select principal_id as id from agents where principal_id = any($1::uuid[]) order by principal_id for update", [
+      : await t.query<{ id: string }>("select principal_id as id from agents where principal_id = any($1::uuid[]) order by principal_id for no key update", [
           [...new Set(pairAgents)],
         ]);
   if (agents.rows.length === 0) return { cancelled: [], running: [], ended: 0 };
@@ -186,7 +186,7 @@ async function endGrantsIn(
           and (${errandsIn}${ofPerson}
                or exists (select 1 from agent_runs r join principals ag on ag.id = r.agent_id
                            where r.errand_id = e.id and r.purpose = 'reply' and r.status = 'queued' and ${runsIn.sql}))${personHit}${o.persons === undefined ? "" : ")"}
-        order by e.id for update of e`,
+        order by e.id for no key update of e`,
       o.persons === undefined ? errandParams : [...errandParams, o.persons[0], o.persons[1]],
     )
   ).rows
@@ -370,7 +370,7 @@ async function endGroupCalls(t: Tx, agents: { sql: string; params: unknown[] }, 
  * cancelled (`idle`); the command line has none: a worker sees the interruption in the row, and the stale-run sweep takes those.
  */
 export async function interruptOthersRuns(t: Tx, agentId: string): Promise<EndedRuns> {
-  await t.query("select 1 from agents where principal_id = $1 for update", [agentId]);
+  await t.query("select 1 from agents where principal_id = $1 for no key update", [agentId]);
   // The live errands whose queued run of others' this cancels, locked before the run rows (fix round 3, ruling 10), ended below.
   const errandsHit = (
     await t.query<{ id: string }>(
@@ -378,7 +378,7 @@ export async function interruptOthersRuns(t: Tx, agentId: string): Promise<Ended
         where e.state in ('drafting', 'holding', 'open')
           and exists (select 1 from agent_runs r where r.errand_id = e.id and r.agent_id = $1 and r.purpose = 'reply' and r.status = 'queued'
                                                    and r.lane in ('others', 'proactive'))
-        order by e.id for update of e`,
+        order by e.id for no key update of e`,
       [agentId],
     )
   ).rows.map((r) => r.id);
@@ -388,7 +388,7 @@ export async function interruptOthersRuns(t: Tx, agentId: string): Promise<Ended
     await t.query<{ id: string }>(
       `select e.id from errands e
         where e.initiator_id = $1 and e.target_id = e.target_owner_id and e.state in ('drafting', 'holding', 'open') and not (e.id = any($2::uuid[]))
-        order by e.id for update of e`,
+        order by e.id for no key update of e`,
       [agentId, errandsHit],
     )
   ).rows.map((r) => r.id);
@@ -446,7 +446,7 @@ export async function personWorkCounts(q: Queryable, personId: string): Promise<
 /**
  * The back office's 停用账号 (design §3 "What 停用账号 stops", boundary Worker), in the operator's transaction, which has set
  * `principals.disabled_at` already: everything of the person's at work stops, in every lane.
- *   1. The person's Agents' rows `for update`, in id order (deleted ones have nothing at work).
+ *   1. The person's Agents' rows locked, in id order (deleted ones have nothing at work).
  *   2. Every live errand of the person's (`drafting`, `holding`, `open`) — asked by an Agent of theirs (`owner_id`), or asked of them or of
  *      an Agent of theirs (`target_owner_id`) — locked before any run row (L2) and ended `unavailable` with cause `operator` (`ended_by`
  *      null; both owners read `ended_operator`): an Agent's errand by `endOrHalt`, a card to a person by `haltPerson` — an OPEN one, once
@@ -475,7 +475,7 @@ export async function stopPersonWork(
     await t.query<{ id: string }>(
       `select a.principal_id as id from agents a join principals p on p.id = a.principal_id
         where p.owner_id = $1 and a.deleted_at is null
-        order by a.principal_id for update of a`,
+        order by a.principal_id for no key update of a`,
       [personId],
     )
   ).rows.map((r) => r.id);
@@ -498,7 +498,7 @@ export async function stopPersonWork(
            or (e.state in ('done', 'ended') and (e.initiator_id = any($2::uuid[]) or e.target_id = any($2::uuid[]))
                and (exists (select 1 from errand_owed o where o.errand_id = e.id and o.refused_at is null)
                     or exists (select 1 from agent_runs x where x.errand_id = e.id and x.status in ('queued', 'running'))))
-        order by e.id for update of e`,
+        order by e.id for no key update of e`,
       [personId, agents],
     );
     for (const e of live.rows) {
@@ -730,7 +730,7 @@ async function lockRow(t: Tx, agentId: string, subjectId: string): Promise<Locke
   const social = await t.query<{ conversation_id: string }>("select conversation_id from social_pairs where a_id = $1 and b_id = $2", [lo, hi]);
   if (social.rows[0]) await lockConversation(t, social.rows[0].conversation_id);
   const agent = await t.query<{ contact_policy: ContactPolicy; contact_picked: boolean; deleted: boolean }>(
-    "select contact_policy, contact_picked, deleted_at is not null as deleted from agents where principal_id = $1 for update",
+    "select contact_policy, contact_picked, deleted_at is not null as deleted from agents where principal_id = $1 for no key update",
     [agentId],
   );
   if (!agent.rows[0] || agent.rows[0].deleted) return null;
