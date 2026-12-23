@@ -828,7 +828,13 @@ test("an Agent that thinks: 正在思考… before anything comes, then its thin
   // On a phone's width the header is a 44px target that costs no room: it takes its one line of text, and its target
   // reaches 44px up from its lower edge, over the gap and the name line (where there is nothing to press) — never down
   // into the bubble. Nothing is wider than the page. Returns the top of the target.
+  // (Measured again until the page has settled at its new width.)
   const targetOf = async (summary) => {
+    let at;
+    await expect(async () => { at = await measured(summary); }).toPass({ timeout: 5_000 });
+    return at;
+  };
+  const measured = async (summary) => {
     await expect(summary).toBeVisible();
     const box = await summary.boundingBox();
     expect(box.height, "the header takes one line of text").toBeLessThan(30);

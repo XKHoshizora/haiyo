@@ -1,8 +1,10 @@
 import { execFile } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
+import { checkTextKeys } from "../src/words/known.ts";
 import { signUp } from "./helpers/actors.ts";
 import { testDatabaseUrl } from "./helpers/env.ts";
 import { useApp } from "./helpers/harness.ts";
@@ -20,7 +22,8 @@ const SITE_MODELS = JSON.stringify([
 const UPSTREAM_KEY = "super-secret-upstream-key";
 
 /** Runs the CLI as a process; resolves with its exit code and output instead of rejecting. */
-async function cli(...args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
+const cli = (...args: string[]) => cliWith({}, ...args);
+async function cliWith(more: Record<string, string>, ...args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
   const env = {
     ...process.env,
     DATABASE_URL: testDatabaseUrl(),
@@ -30,6 +33,7 @@ async function cli(...args: string[]): Promise<{ code: number; stdout: string; s
     AGENT_TIERS: JSON.stringify({ free: 20, plus: 50 }),
     SITE_MODELS,
     CLI_TEST_KEY: UPSTREAM_KEY,
+    ...more,
   };
   try {
     const { stdout, stderr } = await promisify(execFile)(process.execPath, [tsx, "src/cli.ts", ...args], { cwd, env });
@@ -41,6 +45,22 @@ async function cli(...args: string[]): Promise<{ code: number; stdout: string; s
 }
 
 const TIMEOUT = 60_000;
+
+it("a command that opens the database checks TEXT_KEYS as the server does: it does not run without a key, nor with another than the words here were locked with", async () => {
+  await db.query("delete from text_keys");
+  await checkTextKeys(db, true);
+  const another = `1:${Buffer.alloc(32, "another").toString("base64")}`;
+  for (const [given, said] of [["", "TEXT_KEYS: what people write is locked with it"], [another, "the key given under that number is another one"]] as const) {
+    const r = await cliWith({ TEXT_KEYS: given }, "credits:show", "--handle", "nobody_here");
+    expect([r.code, r.stdout]).toEqual([1, ""]);
+    expect(r.stderr).toContain(said);
+    expect(r.stderr).not.toContain(another.slice(2, 20));
+  }
+  expect((await cli("credits:show", "--handle", "nobody_here")).stderr).toContain("no such handle");
+  // Every command does, but the two that have to do with no word of anybody's (`migrate` has a connection of its own).
+  const source = readFileSync(new URL("../src/cli.ts", import.meta.url), "utf8");
+  expect(source.match(/createDb\(/g)).toHaveLength(2);
+}, TIMEOUT);
 
 describe("credits:grant", () => {
   it("refuses an unknown handle", async () => {

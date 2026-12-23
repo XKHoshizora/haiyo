@@ -710,16 +710,18 @@ describe("blobs nothing references (pending_blobs)", () => {
 
   it("a crash between writing a blob and its row, or in the middle of writing it, is cleaned up by the sweep", async () => {
     // What the route does before the row, then nothing (the process died).
-    const [whole, partial] = [newBlobKey("att"), newBlobKey("att")];
+    const [whole, partial, before] = [newBlobKey("att"), newBlobKey("att"), newBlobKey("att")];
     await holdBlob(db, whole);
     await blobs.put(whole, opaque(100));
-    await holdBlob(db, partial);
-    writeFileSync(path.join(blobDir, `${partial}.part`), "half a file"); // a write cut short
-    expect(blobFiles().sort()).toEqual([whole, `${partial}.part`].sort());
+    for (const key of [partial, before]) await holdBlob(db, key);
+    // Writes cut short: as this release names them, and as the one before it did.
+    const halves = [`.writing/${partial}.half`, `${before}.part`];
+    for (const half of halves) writeFileSync(path.join(blobDir, half), "half a file");
+    expect(blobFiles().sort()).toEqual([whole, ...halves].sort());
 
     expect(await sweepHeld()).toBe(0);
-    for (const key of [whole, partial]) await backdateHeld(key, abandonedAfterMs(app.deps.config) + 1000);
-    expect(await sweepHeld()).toBe(2);
+    for (const key of [whole, partial, before]) await backdateHeld(key, abandonedAfterMs(app.deps.config) + 1000);
+    expect(await sweepHeld()).toBe(3);
     expect(blobFiles()).toEqual([]);
     expect(await held()).toEqual([]);
   });

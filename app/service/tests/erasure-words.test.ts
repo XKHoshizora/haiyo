@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, expect, it } from "vitest";
-import { eraseDue, ERASED_NAME, ERASURE_PLAN, WORDS_PLAN, wordsStatements } from "../src/accounts/erase.ts";
+import { eraseDue, ERASED_NAME, ERASURE_PLAN, LOCKED_COLUMNS, WORDS_PLAN, wordsStatements } from "../src/accounts/erase.ts";
 import { DELETION_GRACE_DAYS } from "../src/accounts/withdraw.ts";
 import { fsBlobStore } from "../src/attachments/blob.ts";
 import { readRecord, saidSha256, storeRecord } from "../src/errands/askback.ts";
@@ -36,7 +36,7 @@ async function holding(word: string): Promise<string[]> {
   return found;
 }
 
-it("every column that can hold somebody's words has a decision: its rows go whole (ERASURE_PLAN), or it is in WORDS_PLAN — a new column must decide before it ships", async () => {
+it("every column that can hold somebody's words has a decision in WORDS_PLAN, for the erasure and for the lock — a new column must decide before it ships", async () => {
   const { rows } = await db.query<{ t: string; c: string; checks: string[] | null }>(
     `select c.table_name as t, c.column_name as c,
             (select array_agg(pg_get_constraintdef(k.oid)) from pg_constraint k join pg_attribute a on a.attrelid = k.conrelid and k.conkey = array[a.attnum]
@@ -53,11 +53,18 @@ it("every column that can hold somebody's words has a decision: its rows go whol
     acts.set(table, (acts.get(table) ?? new Set()).add(e.act));
   }
   const goWhole = (table: string) => [...(acts.get(table) ?? ["none"])].every((a) => a === "delete");
-  const open = rows.filter((r) => !closed(r) && !goWhole(r.t)).map((r) => `${r.t}.${r.c}`);
+  const open = rows.filter((r) => !closed(r)).map((r) => `${r.t}.${r.c}`);
   const decided = WORDS_PLAN.flatMap((e) => e.columns.map((c) => `${e.table}.${c}`));
   expect(decided.filter((c, i) => decided.indexOf(c) !== i)).toEqual([]);
   expect({ undecided: open.filter((c) => !decided.includes(c)).sort(), notInSchema: decided.filter((c) => !open.includes(c)).sort() }).toEqual({ undecided: [], notInSchema: [] });
-  for (const e of WORDS_PLAN) expect([e.table, e.columns, e.why.length > 0, e.sql !== undefined]).toEqual([e.table, e.columns, true, e.act === "clear"]);
+  for (const e of WORDS_PLAN) {
+    expect([e.table, e.columns, e.why.length > 0, e.sql !== undefined]).toEqual([e.table, e.columns, true, e.act === "clear"]);
+    // A table that goes whole says so, and no other does.
+    expect([e.table, e.columns, e.act === "whole"]).toEqual([e.table, e.columns, goWhole(e.table)]);
+    expect([e.table, e.columns, e.lock]).toEqual([e.table, e.columns, expect.stringMatching(/^(locked|stays, because .{8,})$/)]);
+  }
+  // What stays readable of words that are not somebody's name or an Agent's public line would be here by mistake: these columns are locked.
+  for (const c of ["messages.body", "owner_notes.text", "agent_notes.text", "whispers.body", "agents.persona", "conversation_summaries.text", "memory_changes.ops"]) expect(LOCKED_COLUMNS).toContain(c);
   expect(wordsStatements()).toHaveLength(WORDS_PLAN.filter((e) => e.act === "clear").length);
 });
 

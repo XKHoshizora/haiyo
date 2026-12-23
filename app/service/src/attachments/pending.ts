@@ -12,6 +12,9 @@ import { detailsLine } from "../log-errors.ts";
  *
  * Whatever is still held past the upload deadline — the delete failed, the upload was cut off, the
  * process died between `put` and the row — is deleted by `sweepPendingBlobs`.
+ *
+ * A blob a row references is written again in its place when it is locked (words/job.ts). That job holds the blob's record and keeps the
+ * record's row lock until it is done, and whoever deletes a blob takes that lock before the file: so the two never cross.
  */
 
 /** How long past the upload deadline a held blob is left alone: its request may still be committing. */
@@ -32,9 +35,20 @@ export interface BlobLog {
   error(details: { key: string; outcome: BlobOutcome }, msg: string): void;
 }
 
-/** Records `key` as possibly unreferenced. Call (outside a transaction, or inside one that commits) before writing it. */
+/** Whether any row references the blob `key` (an SQL expression): an attachment, as its file or a picture's original; an avatar; a look. */
+export const referenced = (key: string): string => `(exists (select 1 from attachments where blob_key = ${key})
+               or exists (select 1 from attachments where original_key = ${key})
+               or exists (select 1 from principals where avatar_key = ${key})
+               or exists (select 1 from conversations where avatar_key = ${key})
+               or exists (select 1 from agent_looks where full_key = ${key})
+               or exists (select 1 from agent_looks where card_key = ${key}))`;
+
+/**
+ * Records `key` as possibly unreferenced. Call (outside a transaction, or inside one that commits) before writing it. A record that is
+ * there already is taken, row lock and all: whoever has it locked may be about to delete it, and then this one is written after that.
+ */
 export async function holdBlob(q: Queryable, key: string): Promise<void> {
-  await q.query("insert into pending_blobs (key) values ($1) on conflict (key) do nothing", [key]);
+  await q.query("insert into pending_blobs (key) values ($1) on conflict (key) do update set key = excluded.key", [key]);
 }
 
 /**
@@ -52,6 +66,8 @@ export async function releaseBlob(t: Tx, key: string): Promise<void> {
  */
 export async function discardBlob(deps: { db: Queryable; blobs: BlobStore }, key: string, log: BlobLog): Promise<void> {
   try {
+    // (Waits for the job that may be writing this very file again: it looks whether a row references the file before it writes, and none does.)
+    await deps.db.query("select 1 from pending_blobs where key = $1 for update", [key]);
     await deps.blobs.delete(key);
   } catch {
     log.error({ key, outcome: "blob_delete_failed" }, "could not delete an unused blob; the sweep will retry it");
@@ -88,12 +104,7 @@ export async function sweepPendingBlobs(
     try {
       const deleted = await deps.db.tx(async (t) => {
         const found = await t.query<{ referenced: boolean }>(
-          `select exists (select 1 from attachments where blob_key = p.key)
-               or exists (select 1 from attachments where original_key = p.key)
-               or exists (select 1 from principals where avatar_key = p.key)
-               or exists (select 1 from conversations where avatar_key = p.key)
-               or exists (select 1 from agent_looks where full_key = p.key)
-               or exists (select 1 from agent_looks where card_key = p.key) as referenced
+          `select ${referenced("p.key")} as referenced
              from pending_blobs p
             where p.key = $1
               for update of p skip locked`,

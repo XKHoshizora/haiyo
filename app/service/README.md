@@ -144,6 +144,12 @@ value is never port 0),
 `PROVIDER_KEY_SECRET` (**required**, >= 32 chars: encrypts users' provider API keys at rest; the service refuses to start without it, and changing it makes stored keys unreadable:
 every call with such a key — a reply, a persona draft, a provider's test, model list, refresh and detection — is then `provider_rejected`, as a key
 the provider refused, and the log says why, until its owner saves the key again with `PATCH`; keep the secret with the database backups),
+`TEXT_KEYS` (**required**, a secret: what people write is locked with it, Words are locked where they lie; `1:<32 random bytes in base64>`, as
+`openssl rand -base64 32` prints them, more of them behind commas, each with a number of its own: the last one locks, every one listed opens. Neither the
+service nor a command that opens the database starts without it, nor when a key that has locked words here is not listed or is another one under
+the same number; what to do then stands in the error and under Words are locked where they lie),
+`TEXT_SEAL` (`read`: locked words are opened and new ones are written open; unset: new words are locked. **Without effect yet**: nothing writes
+locked words before the second part of the change),
 `SITE_MODELS` (the models the site offers: a JSON array, default none; each entry has `id`, `label`, `tier` `free`|`paid`, `protocol`
 `openai_chat`|`openai_responses`|`anthropic`|`gemini`, `baseUrl` (a provider's `baseUrl` rule, Model providers: `https`, no
 credentials, a plain host name or address, and no query or fragment, else start-up fails naming the model; used as a
@@ -153,7 +159,7 @@ no secret — a name of at most 64 characters; the key itself is read at each ca
 kept there for that use, else from the variable (Back office, Outside services), so an unset variable no longer stops the
 start: one line says a key is nowhere, and the model is not there to call until one is set; start-up fails naming the model if
 the name is one of the service's own `DATABASE_URL`, `MIGRATION_DATABASE_URL`,
-`AUTH_SECRET`, `PROVIDER_KEY_SECRET`, `S3_SECRET_ACCESS_KEY`, `S3_ACCESS_KEY_ID`, `RESEND_API_KEY`, `APNS_KEY_P8` — case ignored —, or a web
+`AUTH_SECRET`, `PROVIDER_KEY_SECRET`, `TEXT_KEYS`, `S3_SECRET_ACCESS_KEY`, `S3_ACCESS_KEY_ID`, `RESEND_API_KEY`, `APNS_KEY_P8` — case ignored —, or a web
 search engine's key toward another host than that engine's (`WEB_SEARCH_API_KEY` never, as Exa is no model vendor;
 `WEB_SEARCH_DEEPSEEK_API_KEY` only for a model on `api.deepseek.com`, so one DeepSeek account can share its key; a
 DeepSeek model reached through a proxy host needs the key in a variable of its own; the same for a judge channel); two models may share
@@ -447,7 +453,7 @@ disable, no session read; `trustDevice`, `rememberMe` and `callbackURL` are drop
 | `GET /api/admin/operators` | `operators.manage` lists administrators by date added → `{operators: [{id, name, email, state, addedAt, me}]}`. State is `active`, `pending` (no password yet) or `disabled`. This response is `no-store`. |
 | `GET /api/admin/reconciliation` | `audit.read`: the reconciliation now (below), as a read (below) |
 | `GET /api/admin/secrets` | `site.secrets`: one row per use the configuration makes of an outside key (Outside services, below) → `{secrets: [{slot, purpose, ordinal, source, last4, updatedAt, sharedWith}]}`; never a key, no field for a variable's name |
-| `GET /api/admin/site` | `site.models`: what 模型与功能 and 供应商 show (below) → `{version, versions, spent, prices, linked, models, jobs, connections, routes, vendors}`; never a key, no field for a variable's name |
+| `GET /api/admin/site` | `site.models`: what 模型与功能 and 供应商 show (below) → `{version, versions, spent, prices, openWords, linked, models, jobs, connections, routes, vendors}`; never a key, no field for a variable's name |
 | `POST /api/admin/site/trials` | `site.secrets`: a trial (below) of `{vendor, key, address?}`, `{connection, key?}` or `{siteModel}` → `{ok: true, trial: {id, vendor, name, host, models: [{name, label, vision, replyMicro, offer}], expiresAt}}` or `{ok: false, error}`; never the key |
 | `POST /api/admin/site/trials/:id/models` | `site.secrets`: one model of a trial tried, `{model, vision?}` → `{ok: true, tried: {answered, tools, vision, latencyMs}}` or `{ok: false, error}` |
 | `GET /api/admin/site-numbers` | `site.numbers`: the free points a day, others' daily part, memory's daily amount, the search and picture prices (每日额度, below) → `{today, resetsAt, timeZone, pictureInputPoints, searchesPerReply, numbers: [{name, kind, available, on, value, deployed, source, entry, next, min, max, whole}], history}` |
@@ -674,7 +680,7 @@ change is live for the next one with no restart (a reply keeps the key it starte
 search and pictures are offered only while their key is there, asked each time. A stored value that cannot be opened reads
 as no key (the variable is not used in its place) until it is set again or cleared. A slot the running configuration does
 not have is refused by the lookup and by the commands (400 `secret_slot_refused`); a variable that is one of the service's
-own secrets (`DATABASE_URL`, `MIGRATION_DATABASE_URL`, the two login secrets, `PROVIDER_KEY_SECRET`, the file store's, mail's and push's) is never
+own secrets (`DATABASE_URL`, `MIGRATION_DATABASE_URL`, the two login secrets, `PROVIDER_KEY_SECRET`, `TEXT_KEYS`, the file store's, mail's and push's) is never
 read as a key, and start-up refuses every `apiKeyEnv` that names one (the picture engines' included) — but the mail's own,
 `RESEND_API_KEY`, for the slot `mail` alone: its variable is fixed by the code, not named by the configuration, and its value
 goes only to the mail service. The mail's key is read at each delivery (`MAIL_MODE=resend` no longer asks for it at start;
@@ -755,7 +761,9 @@ never costs the vendor's higher one. This is read at each call, from the catalog
   first, each of the last 7 site days that spent anything, in US dollars as decimal strings, each with `estimated` (`todayEstimated`
   for today): some of it was worked out rather than reported; `warnUsdPerDay`, the
   deployment's `SITE_MODELS_WARN_USD_PER_DAY` (null: none); `prices` `{known, nextAt}` (whether the catalogue knows official prices yet,
-  and when it is read again, once in the first minute after start, then about hourly). `linked` indicates whether the
+  and when it is read again, once in the first minute after start, then about hourly). `openWords` `[{place, rows, lastAt}]`: the columns
+  where words were found written without their lock in the last 7 days (Words are locked where they lie), usually none; they are locked
+  already, and the statement that wrote them is to be found. `linked` indicates whether the
   operator's own account is linked for 先只给我自己试.
 - Trials (`src/site-trials.ts`; no command, no audit row, 20 a minute per operator): real calls whose address, interface, key and
   model are kept 10 minutes in this process; a command then takes the trial's id and stores exactly those. `{vendor, key}`: the
@@ -1199,6 +1207,14 @@ where they are.
 **Migration 174 (`174_refused_reply_runs.sql`).** It adds one partial index on `agent_runs`, of the replies that failed `content_refused`
 (What the model is shown). It needs no stop, and its Down drops the index alone (`tests/migration-174.test.ts`).
 
+**Migration 177 (`177_words_locked.sql`).** It makes the database ready for locked words (Words are locked where they lie): `text_keys` (one
+known word for each key of `TEXT_KEYS`, and how far the locking has come), `words_found_open`, the function `public.words_open` and, for each
+locked column of `WORDS_PLAN`, an index of the rows with open words; and it takes the lengths off thirteen text columns and the size off one JSON column, which the service
+measures before it writes them. No row changes, and the version before it may run beside it. The release that comes with it does not start
+without `TEXT_KEYS` (Configuration). On a large site the indexes take a while to make: each reads its table once, and writers of that table wait.
+Its Down refuses while anything is locked (`tests/words-migration.test.ts`):
+`node dist/cli.js migrate:down --name 177_words_locked --i-understand-this-deletes-data --in-production`.
+
 **Migration 175 (`175_tell_permits.sql`).** It adds `tell_permits` (what the owner allowed one friend to be told: the matter, and their own words),
 `permit_notes` (which of the owner's notes fall within one of them, by the version judged) and `owner_notes.kept_at` (when the owner last
 said that a note is not for others; An Agent's memory, *Who may be told what*). New tables and a nullable column that the code before it
@@ -1553,6 +1569,7 @@ Every error body is `{"error": "<snake_case_code>"}`, sometimes with details nex
 | 409 | `stale_proposal` | Confirming or discarding a persona proposal that can no longer be acted on: confirmed already, discarded (confirming), superseded by a newer one, or made against a persona that has changed since (see Persona proposals) |
 | 409 | `provider_in_use` | Deleting a provider that Agents still use; `agents: [{"id", "name"}]` names them |
 | 409 | `proactive_unavailable` | Turning an Agent's `proactive` on (`"proactive": true` on `POST /api/agents` or `PATCH /api/agents/:id`) while the site has no judgement model (`JUDGE` unset; `GET /api/models` says `proactiveAvailable: false`). Nothing is changed. Turning it off, and every other field, are never refused for this |
+| 409 | `words_unopened` | What was sent, or read to be written again, holds words that did not open (Words are locked where they lie): nothing was written, so that a restored key can still open them |
 | 413 | `too_large` | Body over its limit; for uploads also `{"error":"too_large","reason":"quota"}` |
 | 429 | `rate_limited` | Over a rate limit or a cap on work in progress (see Rate limits). Also a run's error (not an HTTP answer there): the owner's own reply over their replies a minute (`AGENT_RUNS_PER_MINUTE`), recorded failed and retryable (Replies); someone else's call over `AGENT_OTHERS_RUNS_PER_MINUTE` records no run (its sender's line, `refused` `too_often`) |
 | 500 | `internal` | A bug (also any failure inside Better Auth); logged with the request |
@@ -3140,7 +3157,7 @@ what the notes passage may take of a model's context, the output limit of a lang
 which re-exports it from `src/metering/tokens.ts`: it is the service's one measure of tokens, Metering, Token estimates; the web mirrors it in `app/web/src/data/memoryWeight.js`, and both are tested against one shared list of strings). Both of what a limit bounds, what a reply costs and how much of the context the notes take, are
 token quantities, and code points are not: one fact is about 10 code points in Chinese and 30 to 40 in English at about the same tokens. A Chinese or Japanese or Korean
 character weighs 1 and a Latin letter a third, so a room of 2000 holds about 2000 Chinese characters or about 6000 English letters, and one weight is taken as one token
-(`TOKENS_PER_WEIGHT`). The database's `char_length` checks on a note (9000) and on hearsay (600) are only coarse guards, wide enough for any text a room's limit lets in. When a real tokenizer replaces the estimate, the body of `weight` in `metering/tokens.ts` is the single place to change — and the web's mirror (`weight` and `storedWeight`, the weight of a typed text once its whitespace is collapsed and trimmed as `cleanText` does, in `memoryWeight.js`) must change with it, with the shared test rows. The reply's context budget counts the notes passage in weight too, as it counts everything (`systemTokens`: the system text without the passage, plus the passage, each in weight, the one function both the budget and `loadContext` use; it takes the parts the system text was composed of, `systemText` / `groupSystemText`, so where the passage is is never guessed from the text, and a persona holding the notes heading is measured as persona), so a passage held to `MEMORY.passageShare` is counted as that share, in Latin script as in Chinese (both the share and the budget count weight times the model's learned ratio when it is above 1: Metering, Token estimates).
+(`TOKENS_PER_WEIGHT`). The database holds no length of a text: what lies there is locked and longer than its words (migration 177). When a real tokenizer replaces the estimate, the body of `weight` in `metering/tokens.ts` is the single place to change — and the web's mirror (`weight` and `storedWeight`, the weight of a typed text once its whitespace is collapsed and trimmed as `cleanText` does, in `memoryWeight.js`) must change with it, with the shared test rows. The reply's context budget counts the notes passage in weight too, as it counts everything (`systemTokens`: the system text without the passage, plus the passage, each in weight, the one function both the budget and `loadContext` use; it takes the parts the system text was composed of, `systemText` / `groupSystemText`, so where the passage is is never guessed from the text, and a persona holding the notes heading is measured as persona), so a passage held to `MEMORY.passageShare` is counted as that share, in Latin script as in Chinese (both the share and the budget count weight times the model's learned ratio when it is above 1: Metering, Token estimates).
 
 An Agent can keep notes (`memory`, an owner's setting per Agent). There are three rooms, each with a limit in weight
 (below; `MEMORY.roomOwner` 2000, `roomSelf` 3000, `roomHearsay` 2000): notes about the owner (shared by all their Agents unless
@@ -5006,7 +5023,8 @@ accepted but not used: the mail links to the web app).
   work that takes longer is not padded further. Errors are not held back.
 - Mail (`reset_password`): `<APP_ORIGIN>/reset-password?token=…`, valid 1 hour, usable once, and only until
   the password is reset through any link of the account. The web app's page at that path posts the token to
-  `POST /api/auth/reset-password`.
+  `POST /api/auth/reset-password`. The database keeps a hash of the link (`src/auth/reset-links.ts`), for an operator's
+  setup link as well; a link asked for before that release works until its hour is over.
 - Limit: 10 per minute per client address + e-mail, and 60 per minute per client address.
 
 #### `POST /api/auth/reset-password`
@@ -5129,7 +5147,8 @@ before the request cannot bring it back); each live Agent is retired as
 every group they speak in (a group they made passes to the earliest person left; one with nobody left closes); then ONE transaction does
 what `ERASURE_PLAN` says for every column that names a principal — each foreign key to `principals`, to the login and to `agents`, and each
 principal id kept without one (`tests/account-deletion.test.ts` reads the schema and fails on a column the plan does not decide) — and what
-`WORDS_PLAN` says for every column that can hold somebody's words (`tests/erasure-words.test.ts`, the same guard): a row that stays as a
+`WORDS_PLAN` says for every column that can hold somebody's words (`tests/erasure-words.test.ts`, the same guard; the plan also says of each
+whether it is locked: Words are locked where they lie): a row that stays as a
 shell loses them (a run's timer, notes and errors, an errand's opening and unsent supplement, what its Agent reported to them; the other
 owner's own stay), and the stored sentences of notices others read are made again with the name 已注销用户. Of the rows: their
 settings, balance, notes and vault, Agents' memory, looks, personas and models, providers and keys, push devices, friendships, requests,
@@ -5168,7 +5187,7 @@ nothing to open.
   models), or a model on the list of one of your own providers whose context is larger than the default output limit — anything
   else, a paid site model and another person's provider included, 400 `invalid_request`), `dream` (a boolean: whether your notes are consolidated while you are away), `memoryLanguage` (`null` clears it; else one of the codes `GET /api/me` lists, anything else 400 `invalid_request`: the one language your notes are written in; existing notes do not change until `POST /api/memory/language/convert`), `notificationDetail` (`"full"`, `"sender"` or `"none"`, anything else 400 `invalid_request`: what a notification shows, from the next push on) and `handle` (above), each optional but at least one; `newNotes`, `memoryModel`, `dream`, `memoryLanguage` and `notificationDetail` are read back with `GET /api/me`. The fields are written together or not at all: a refused `memoryModel`, `memoryLanguage` or `handle` leaves the name and `newNotes` as they were. `displayName`: format characters (`\p{Cf}`: bidi overrides and isolates U+202A–202E, U+2066–2069,
   U+200E, U+200F, U+061C; zero-width space U+200B; word joiner U+2060; BOM U+FEFF; soft hyphen U+00AD; …)
-  are removed, except the zero-width non-joiner and joiner (U+200C, U+200D: emoji sequences like 👩‍💻,
+  are removed, and noncharacters, except the zero-width non-joiner and joiner (U+200C, U+200D: emoji sequences like 👩‍💻,
   Persian and Indic text) and the emoji tag characters (U+E0020–U+E007F: flags like 🏴󠁧󠁢󠁥󠁮󠁧󠁿), which stay.
   Then it is trimmed; the result must be 1–40 characters, one line (no control characters, no line or
   paragraph separators), contain no lone surrogates, and contain a visible character as defined for message
@@ -5561,8 +5580,8 @@ owner also removes their Agent.
 *Session: required.* Sends a text or file message as you.
 
 - Body: `clientTxn` (required, `^[A-Za-z0-9_-]{1,64}$`: your retry key), `text` (stored as sent except that
-  bidi overrides and isolates — U+202A–U+202E, U+2066–U+2069, which would reorder what others see — are
-  removed; then trimmed; 0–8000 characters counted after that; line breaks allowed; no control character other
+  bidi overrides and isolates — U+202A–U+202E, U+2066–U+2069, which would reorder what others see — and noncharacters
+  (U+FDD0–U+FDEF and the last two of each plane, which Unicode keeps for a program's own use) are removed; then trimmed; 0–8000 characters counted after that; line breaks allowed; no control character other
   than tab, line feed and carriage return — NUL included —, no lone surrogates: otherwise 400), `attachmentId`
   (optional: your own upload in this conversation that no message carries yet; makes a `file` message with
   `text` as its caption), `replyToSeq` (optional positive integer: a message of this conversation you can
@@ -8142,7 +8161,7 @@ releases a run and after a persona draft ends, and also looks every 2 s (another
   else `[文件：name]`; audio as below, any other file as `[文件：name]` followed by its text when its bytes are text — valid UTF-8, no
   NUL, at most 1 in 100 characters a control character other than tab, line breaks and form feed; decided by the bytes,
   not the name or type — at most 100 000 characters a file and 200 000 a call (newest first), cut with `…（已截断）`, a
-  byte-order mark dropped and what message text may not hold removed (bidi controls, control characters); else
+  byte-order mark dropped and what message text may not hold removed (bidi controls, noncharacters, control characters); else
   `[文件：name]` alone. In a reply offered `read_file`, a file named so that the tool has something to say of (`tools/file.ts`
   `mayBeDocument`, by its first bytes, no child started: a modern, old or encrypted Office file or text that is not UTF-8, while
   reading is on; a text the call had no room for, always) has its label followed by the way to it, alone or in an album:
@@ -9476,7 +9495,7 @@ In a group), and an Agent's message is never answered unasked (Agents do not tal
   `model`: the name this channel knows the model by, where it differs (a relay that takes only the alias); absent: the site's.
   `apiKeyEnv`: the name of another variable that holds the channel's key, so the JSON carries no secret; start-up fails
   naming it when it is one of the service's own (`DATABASE_URL`, `AUTH_SECRET`,
-  `PROVIDER_KEY_SECRET`, `S3_SECRET_ACCESS_KEY`, `S3_ACCESS_KEY_ID`, `RESEND_API_KEY`, case ignored). The key is read at each
+  `PROVIDER_KEY_SECRET`, `TEXT_KEYS`, `S3_SECRET_ACCESS_KEY`, `S3_ACCESS_KEY_ID`, `RESEND_API_KEY`, case ignored). The key is read at each
   call — the one kept in the back office's 外部服务 for that channel, else the variable (Back office, Outside services); with
   neither, the channel gives no answer (`key_unset`) and one line at start says so.
 - `timeoutMs` (500–30 000, default 4 000): how long one channel may take; a decision waits for the judgement at most this
@@ -9517,7 +9536,7 @@ milliseconds.
 | Field | Default (range) | What it does |
 |---|---|---|
 | `model` | none (a site model's `id`) | The site model memory calls use; none: the cheapest free-tier site model (Memory calls) |
-| `roomOwner`, `roomSelf`, `roomHearsay` | 2000, 3000, 2000 (1–3000: the database guards a note at 9000 characters) | What the notes about the owner, an Agent's own notes and what it heard may hold, at most, in weight |
+| `roomOwner`, `roomSelf`, `roomHearsay` | 2000, 3000, 2000 (1–3000) | What the notes about the owner, an Agent's own notes and what it heard may hold, at most, in weight |
 | `modelEntryMax` | 200 (1–200) | The longest an entry a model wrote is, in weight (every model-written note, in a review, a dream, hearsay and a conversion, and every item of a rolling summary, is held to it; the database guard of 600 characters on hearsay covers 200 weight) |
 | `quietMs`, `maxReplies` | 600 000 (1–86 400 000), 8 (1–1 000) | A review of an Agent's own conversation runs after this much quiet, or this many replies since the last |
 | `groupQuietMs`, `groupMaxWaitMs` | 120 000, 900 000 (1–86 400 000) | A pair of Agent and group is acted on (Acting on flags) after this much quiet since its latest flag, at most this long after the first flagged message |
@@ -9545,7 +9564,7 @@ milliseconds.
 | `roomNotes` | 150 (1–100 000) | A room of notes holds at most this many notes besides its size limit: an addition beyond it is dropped as a full room (a review's, the owner's own add, confirming hearsay), and an undo or a confirm that would pass it is 409 `room_full` |
 | `summaryMinFoldWeight` | half of `summaryMaxWeight` (500; 1–100 000) | A rolling-summary job makes its call only when the messages it would fold in weigh at least this as a reply would show them (labels included), or its window is full; decided before the call (Agents and runs, The rolling summary). `summaryMinMessages`, the message count it replaces, is gone (2026-11-21): a configuration still naming it is refused at start-up, as any unknown key is |
 | `summaryMinIntervalMs` | 600 000 (0–86 400 000; 0: none) | After a pair's rolling summary is written (or a window set aside), how long the pair is not asked again, however much is posted meanwhile: at most one summary a pair per interval (6 an hour at the default; on an owner's own-provider memory model this, a pair at a time, is the only cap). A call that wrote nothing waits its backoff instead: after a failure of the window's own 5 minutes, doubling, at most a day; after a transient one (the provider's 5xx, 408 or 429, a network failure, a timeout) as long as the run of them has been failing, 5 minutes to an hour; both are kept in the database (The rolling summary) |
-| `summaryMaxWeight` | 1000 (1–2000: the database guards a summary's items at 256 KiB) | The most a rolling summary weighs as a reply is shown it (its passage's JSON value, its people table included): an answer over it, with the names of now and every account counted at its longest, loses whole items from the top section downwards when it is stored, so a rename drops nothing later (a reply's passage shortens names first, down to nothing, when one made it heavier); the call is asked for about half of it in text, and for at most 40 items |
+| `summaryMaxWeight` | 1000 (1–2000) | The most a rolling summary weighs as a reply is shown it (its passage's JSON value, its people table included): an answer over it, with the names of now and every account counted at its longest, loses whole items from the top section downwards when it is stored, so a rename drops nothing later (a reply's passage shortens names first, down to nothing, when one made it heavier); the call is asked for about half of it in text, and for at most 40 items |
 | `listenShare` | 0.5 (0–1) | A group judgement with no proactive Agent to pick, only Agents with memory listening for what is said about their owner (and a catch-up), is one of the groups' judgements (`PROACTIVE.judgeShare`): it is skipped once they have reached this share of the groups' share (4 000 of their 8 000 a day): listening never uses up what unasked replies need |
 
 **Continuing a call** (`follow.ts`). With `PROACTIVE.followAt` set to a number, a person who called an Agent in an ordinary
@@ -10354,6 +10373,48 @@ record with neither source nor model, costing nothing); the database holds at mo
 (the operator giving points, or taking them back with a negative `credits:grant`) and `usage` (a call, linked to its
 record). A balance always equals the sum of its ledger. `GET /api/usage` shows what you were charged, not the true cost.
 
+## Words are locked where they lie (`src/words/`)
+
+What people write, and what is written for them, is to lie locked in the database and the file store, and only the running service opens it
+(`docs/design/2026-12-23-sealed-at-rest.md`). **Built in two parts.** This is the first: the lock, the door, the function and its indexes, the job
+and the files' wrapper are here and tested; nothing of the service writes locked words yet, and the job is not run yet.
+
+- **The lock** (`lock.ts`): `seal(text)` gives a token that stands where the words stood: a mark (U+FDD0, a noncharacter, which no text and no encoding means anything by), its kind, the number of the key, and nonce,
+  tag and ciphertext of AES-256-GCM in base64url, with an end mark. `sealBody` locks every string in a JSON value but those under
+  `READABLE_KEYS` (ids, kinds, times): a key added next year is locked without anybody thinking of it. Three keys (`toolCalls`, `queries`,
+  `material`) are locked whole, as one piece. A locked value is for a statement's parameter and nowhere else.
+- **The door** (`door.ts`): `WordsClient`, the one database client the service makes (`tests/words-door.test.ts` reads the source for another).
+  It opens every token in every text, list and JSON value it reads, joined ones too (`string_agg`, `||`), and never what comes out of one. In a
+  parameter it lets a mark in only on a token this process made; from anywhere else the mark goes and the rest stays the letters it is, so nobody
+  can have a token opened by pasting it into their own name. Never build a mark in SQL, and never write words into a statement's own text.
+- **Words that do not open** (another key, a damaged row) are shown as （这段内容打不开了） and a one-piece value is absent; the log says how many, by the
+  key's number (`words_unopened`). They carry a second mark (U+FDD2), and a statement whose parameter holds the sentence with it is refused (409
+  `words_unopened`): what a restored key could still open is never written over.
+- **What is locked** is decided for every column in `WORDS_PLAN` (`src/accounts/erase.ts`): `locked`, or `stays, because …`. Who, where, when, what
+  kind and how many stay readable; names, handles and what an Agent says of itself to everybody do too. A column that becomes `locked` needs a
+  migration with its index, and a key added to `READABLE_KEYS` one that replaces `public.words_readable_keys` and makes the indexes on JSON
+  columns again (`tests/words-list.test.ts` holds the lists to each other).
+- **The job** (`job.ts`): `lockOpenWords` asks each index whether its column has a row with open words and locks what it finds, 500 rows a
+  transaction, passing over rows somebody else holds. The first pass that finds nothing notes it (`text_keys.words_done_at`); from then on
+  an open row means a statement that forgot to lock: it is locked, logged as an error (`words_found_open`, the column and a count) and shown to the
+  operators on 模型与功能 (`GET /api/admin/site` `openWords`). `lockOldFiles` writes each file that is not locked again in its place, from where it
+  last stopped; after a whole pass (`text_keys.files_done_at`) each one looks again at what was stored since an hour before the last, so an open
+  file of the version before is found too. While it writes one it holds the file's record (Attachments, *Blobs nothing references*), which a
+  deletion waits for: a file deleted at that moment does not come back. A row or a file that cannot be locked is passed over, counted (`words_not_locked`,
+  `files_not_locked`, with the error's code) and tried again, and nothing is called done while there is one. `lockWhatIsOpen` does both, in one
+  copy of the service at a time. A second key locks new words and all files; words locked with the first stay so, and need it.
+- **Files** (`files.ts`): a wrapper round the blob store. A locked file has a header (a sign, the key's number, a salt) and pieces of 64 KiB, each with
+  its own tag, under a key of its own that its stored name is part of. A file without the sign is one from before and is read as it is. A range
+  asks the store twice, for the header and for one exact range of whole pieces, of the very file whose header it was (its ETag; on a disk its
+  number, time and size): when the job has put another in its place it begins again. Whoever writes a file writes it apart, under a name of their
+  own, and it takes its place when it is whole. The erasure list (`erasures-list`) is never locked.
+- **The key** (`known.ts`): `TEXT_KEYS` (Configuration). The first start that locks with a key keeps one known word locked with it (`text_keys`);
+  each later start, and each command, opens every such word and stops when one does not open. While nothing is locked yet nothing is kept, so a
+  mistyped key does no harm. After that a start that is refused has the wrong `TEXT_KEYS`: give it the key it had, under its number, and put a new
+  one behind it under the next. Only when that key's first start was itself the mistake, and nobody has written anything since, forget it:
+  `delete from text_keys where number = <n>`. (If somebody has, their words open with that key alone: it stays listed, and the right one goes
+  behind it.) Nothing prints a key or a word: errors and logs have a key's number, a column's name and counts.
+
 ## Attachments (`src/attachments/`)
 
 **Upload.** `POST /api/conversations/:id/attachments`, `multipart/form-data` with exactly one part: a file
@@ -10371,7 +10432,7 @@ sent, and an orientation other than upright is written back as a minimal EXIF of
 `size` is what is stored. A picture whose structure is not read (cut off, malformed — or a JPEG of more than 65 536 markers
 outside its scans, which no picture has: `JPEG_MARKERS_MAX`, so a crafted file costs no more than a moment) is kept as sent, and
 logged without detail. Every other file — HEIC, TIFF, PDF, anything — is the person's document, kept byte for byte. The name is for display only (NFC; path, control,
-bidi and zero-width characters removed; at most 120 characters; `file` when empty). Limits per
+bidi, zero-width and noncharacters removed; at most 120 characters; `file` when empty). Limits per
 principal: 3 at a time, shared by all of their tabs (a 4th: 429 `rate_limited` with `reason: "busy"`, not counted), and 200
 uploads per hour counted once an upload holds one of the three (429 `rate_limited`). The largest file one upload may carry is
 `ATTACHMENT_MAX_BYTES` (default 100 MiB, allowed 1 MiB to 5 GiB). The stream stops with 413 `too_large` above it.
@@ -10415,7 +10476,7 @@ a client that leaves stops the child. After a wait, and whenever it starts again
 reading is off. Each view logs only `file_view`, its outcome (`shown` or the refusal's code) and the format when known.
 
 **Send.** `POST /api/conversations/:id/messages {"attachmentId": "…", "text"?: "caption", "clientTxn": "…"}`
-makes a `file` message (caption 0–8000 characters, the rules of message text — bidi overrides and isolates
+makes a `file` message (caption 0–8000 characters, the rules of message text — bidi overrides and isolates and noncharacters
 removed, control characters other than tab and line breaks refused — except that it may be empty or invisible). The attachment must be your own upload in this
 conversation that no message carries yet (400 otherwise); each upload can be sent once. Two to ten uploads go in one message
 through `POST /api/conversations/:id/albums` (Messages), all or none.
@@ -10448,9 +10509,10 @@ deadline. Tombstones older than 7 days are deleted by the sweep (the id then rea
 committed, before its bytes are written; the record is deleted in the transaction that makes a row
 reference the blob, or once the blob itself is deleted. A replaced avatar's key is recorded in the swap
 transaction. The same sweep deletes blobs still recorded after the upload deadline plus a minute (refused
-uploads whose delete failed, uploads cut off or interrupted by a crash, including a partial `.part` file,
+uploads whose delete failed, uploads cut off or interrupted by a crash, including half a file in the disk store's `.writing/`,
 replaced avatars), blob first; a failed delete keeps the record for the next run, and a key some row
-references is never deleted. With S3, also give the bucket an `AbortIncompleteMultipartUpload` lifecycle
+references is never deleted. Whoever deletes a blob takes its record's row lock first: the job that writes a referenced blob again under its lock
+(Words are locked where they lie) keeps that lock until it is done. With S3, also give the bucket an `AbortIncompleteMultipartUpload` lifecycle
 rule: an upload interrupted by a crash can leave an incomplete multipart upload behind.
 
 ## Search (`src/messages/search.ts`)
@@ -10467,7 +10529,7 @@ characters) of a message's text (captions included) or of any of a file message'
 `message_file_names`, migration 081, with a trigram index of its own; 007's index on the singular name is kept for a rollback and
 unused); system notices never match, and an
 Agent's reasoning is never looked at (whoever may read it), so a word only in it finds nothing.
-Bidi overrides and isolates are removed from `q` as they are from stored text, so a term copied with them still
+Bidi overrides and isolates and noncharacters are removed from `q` as they are from stored text, so a term copied with them still
 matches (a term of nothing else is 400).
 You only get messages you could read anyway (the same visibility rule), quotes resolved for you. `limit`
 1–50, default 20.

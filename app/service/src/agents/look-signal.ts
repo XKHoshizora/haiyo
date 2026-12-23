@@ -1,4 +1,4 @@
-import pg from "pg";
+import type pg from "pg";
 import { DEFAULT_ACQUIRE_TIMEOUT_MS, type Queryable } from "../db.ts";
 import type { LookState } from "./look-store.ts";
 

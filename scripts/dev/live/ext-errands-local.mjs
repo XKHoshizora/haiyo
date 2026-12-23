@@ -151,6 +151,8 @@ function serviceEnvironment({ databaseUrl, port, standIn, open }) {
     HOST: "127.0.0.1",
     AUTH_SECRET: secret(randomBytes(36).toString("base64url")),
     PROVIDER_KEY_SECRET: secret(randomBytes(36).toString("base64url")),
+    // (Nothing real is written here: 32 bytes anybody can work out, the same at every start on this database.)
+    TEXT_KEYS: `1:${Buffer.alloc(32, "local-only-not-a-real-key").toString("base64")}`,
     BLOB_DIR: path.join(RUN, "blobs"),
     REGISTRATION_MODE: "open",
     MAIL_MODE: "outbox",

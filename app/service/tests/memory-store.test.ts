@@ -44,27 +44,21 @@ describe("tables", () => {
       expect(rows).toEqual([{ vault: true, vault_by: "auto", unsure: false, origin: "review", origin_conversation_id: null }]);
     }
     await reject(CHECK_VIOLATION, "insert into owner_notes (owner_id, text) values ($1, '')", [owner.id]);
-    // The column's check is a coarse guard of 9000 characters, not the limit: a room of 3000 weight holds 9000 one-byte characters.
-    await reject(CHECK_VIOLATION, "insert into owner_notes (owner_id, text) values ($1, $2)", [owner.id, "x".repeat(9001)]);
-    await db.query("insert into owner_notes (owner_id, text) values ($1, $2)", [owner.id, "x".repeat(9000)]);
-    await db.query("insert into agent_notes (agent_id, text) values ($1, $2)", [agent.id, "x".repeat(9000)]);
-    await reject(CHECK_VIOLATION, "insert into agent_notes (agent_id, text) values ($1, $2)", [agent.id, "x".repeat(9001)]);
-    // Whatever the language, a text within a room's weight limit is within the column's 9000 characters: a character weighs at least a third.
-    const { roomOwner, roomSelf, modelEntryMax } = app.deps.config.memory;
-    for (const limit of [roomOwner, roomSelf]) expect(3 * limit).toBeLessThanOrEqual(9000);
-    expect(3 * modelEntryMax).toBeLessThanOrEqual(600);
+    await reject(CHECK_VIOLATION, "insert into agent_notes (agent_id, text) values ($1, '')", [agent.id]);
+    // The length is the room's to say, never the column's: a locked text is longer than its words (migration 177).
+    await db.query("insert into owner_notes (owner_id, text) values ($1, $2)", [owner.id, "x".repeat(9001)]);
+    await db.query("insert into agent_notes (agent_id, text) values ($1, $2)", [agent.id, "x".repeat(9001)]);
     await reject(CHECK_VIOLATION, "insert into agent_notes (agent_id, text, vault_by) values ($1, 'x', 'code')", [agent.id]);
     await reject(CHECK_VIOLATION, "insert into agent_notes (agent_id, text, origin) values ($1, 'x', 'dream')", [agent.id]);
     await reject(FOREIGN_KEY_VIOLATION, "insert into agent_notes (agent_id, text, origin_conversation_id) values ($1, 'x', gen_random_uuid())", [agent.id]);
   });
 
-  it("hearsay is 1 to 600 characters (a model entry of 200 weight is at most that) and needs its group; flags and changes have their kinds and statuses", async () => {
+  it("hearsay is not empty and needs its group; flags and changes have their kinds and statuses", async () => {
     const { owner, agent, g1 } = await world();
     const hear = (text: string) =>
       db.query("insert into agent_hearsay (agent_id, conversation_id, speaker_name, text, said_at) values ($1, $2, 'Mia', $3, now())", [agent.id, g1, text]);
-    await hear("x".repeat(600));
+    await hear("x".repeat(601));
     await expect(hear("")).rejects.toMatchObject({ code: CHECK_VIOLATION });
-    await expect(hear("x".repeat(601))).rejects.toMatchObject({ code: CHECK_VIOLATION });
     await reject(
       FOREIGN_KEY_VIOLATION,
       "insert into agent_hearsay (agent_id, conversation_id, speaker_name, text, said_at) values ($1, gen_random_uuid(), 'Mia', 'x', now())",

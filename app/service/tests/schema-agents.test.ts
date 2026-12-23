@@ -98,7 +98,7 @@ describe("agent, provider, metering and run tables", () => {
     }
   });
 
-  test("owner_appellation is null or 1 to 20 characters; agent_appellations are one per target, never for the Agent itself, and go with either end", async () => {
+  test("owner_appellation is null or not empty (its length is the service's to say); agent_appellations are one per target, never for the Agent itself, and go with either end", async () => {
     const owner = await human("owner_ap");
     const insert = async (handle: string, value: unknown) =>
       db.query(`insert into agents (principal_id, owner_appellation) values ($1, $2)`, [await agentPrincipal(owner, handle), value]);
@@ -106,7 +106,6 @@ describe("agent, provider, metering and run tables", () => {
     await insert("ap_one", "一");
     await insert("ap_twenty", "一".repeat(20));
     await expect(insert("ap_empty", "")).rejects.toMatchObject({ code: CHECK_VIOLATION });
-    await expect(insert("ap_long", "一".repeat(21))).rejects.toMatchObject({ code: CHECK_VIOLATION });
 
     const agent = await agentPrincipal(owner, "ap_bot");
     await db.query(`insert into agents (principal_id) values ($1)`, [agent]);
@@ -116,7 +115,6 @@ describe("agent, provider, metering and run tables", () => {
     await name(target, "好友");
     await rejectedWith(UNIQUE_VIOLATION, `insert into agent_appellations (agent_id, principal_id, appellation) values ($1, $2, 'x')`, [agent, target]);
     await expect(name(owner, "")).rejects.toMatchObject({ code: CHECK_VIOLATION });
-    await expect(name(owner, "一".repeat(21))).rejects.toMatchObject({ code: CHECK_VIOLATION });
     await expect(name(agent, "自己")).rejects.toMatchObject({ code: CHECK_VIOLATION });
     await rejectedWith(FOREIGN_KEY_VIOLATION, `insert into agent_appellations (agent_id, principal_id, appellation) values ($1, $2, 'x')`, [owner, target]);
     await db.query(`delete from principals where id = $1`, [target]);

@@ -1,11 +1,13 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { betterAuth } from "better-auth";
 import { twoFactor } from "better-auth/plugins/two-factor";
-import pg from "pg";
+import type pg from "pg";
 import { PRODUCT_NAME } from "../brand.ts";
 import type { Queryable } from "../db.ts";
 import { RESET_PASSWORD_TTL_SECONDS } from "../auth/mail-copy.ts";
 import { sendMail, type MailPolicy } from "../auth/mailer.ts";
+import { RESET_LINK_STORAGE } from "../auth/reset-links.ts";
+import { wordsPool } from "../words/door.ts";
 import { SETUP_PATH, operatorSetupMail } from "./mail.ts";
 
 /**
@@ -109,6 +111,8 @@ function buildAuth(o: OperatorAuthOptions, pool: pg.Pool, outer: AsyncLocalStora
     trustedOrigins: [origin],
     database,
     telemetry: { enabled: false },
+    // A setup link is kept as a hash, as the people's reset links are (auth/reset-links.ts).
+    verification: RESET_LINK_STORAGE,
     logger: {
       level: "error",
       // A code only, never a message that could carry an address (§2e: never an e-mail, a code or a key in a log).
@@ -168,7 +172,7 @@ export interface OperatorAuth {
 }
 
 export function createOperatorAuth(o: OperatorAuthOptions): OperatorAuth {
-  const pool = new pg.Pool({
+  const pool = wordsPool({
     connectionString: o.databaseUrl,
     max: OPERATOR_POOL_MAX,
     options: `-c search_path=${OPERATOR_SCHEMA}`,
