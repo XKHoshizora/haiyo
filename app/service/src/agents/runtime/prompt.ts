@@ -162,15 +162,22 @@ export const DRAW_RULES = [
  * picture. Without it an Agent asked for a moving SVG paid for a still picture (seen 2026-12-18).
  */
 /** How a drawing is written into a reply: the part every reply that may draw this way is told. */
-export const DIAGRAM_HOW =
+const diagramHow = (numbers: string): string =>
   "聊天里能直接显示你写的图：流程图、时序图写成 ```mermaid 代码块；示意图、会动的图写成 ```svg 代码块，里面是一段完整的 <svg>，写明 viewBox，" +
   "动画用 <animate>、<animateTransform> 或 CSS，不能用脚本和外部图片。" +
-  "凭判断给几个选项评高低时写成评分（只有很高、较高、中等、较低、很低五档；比真实的数字写成 Markdown 表格）：\n```ratings\n公园 | 较高 | 近，人多\n```\n" +
+  `凭判断给几个选项评高低时写成评分（只有很高、较高、中等、较低、很低五档；${numbers}）：\n\`\`\`ratings\n公园 | 较高 | 近，人多\n\`\`\`\n` +
   "讲由哪几层组成时写成分层图，* 标主要的一层：\n```layers\n顾客 | 外卖\n* 厨房：出菜 [炒, 煮]\n```";
+export const DIAGRAM_HOW = diagramHow("比真实的数字写成 Markdown 表格");
 
-export const DIAGRAM_LINE =
-  DIAGRAM_HOW + "\n" +
-  "对方要 SVG、动画、流程图、结构图、对比、表格时都直接写在回复里，不要用画图工具代替；要照片、插画时才画图。平常聊天不用配图。";
+const DIAGRAM_WHEN = "对方要 SVG、动画、流程图、结构图、对比、表格时都直接写在回复里，不要用画图工具代替；要照片、插画时才画图。平常聊天不用配图。";
+export const DIAGRAM_LINE = DIAGRAM_HOW + "\n" + DIAGRAM_WHEN;
+
+/**
+ * The same for a reply that may draw a chart (tools/send-file.ts `offersChart`): a drawing of real numbers is made from a checked table,
+ * never typed. Only such a reply is told so; every other keeps `DIAGRAM_LINE` byte for byte.
+ */
+export const DIAGRAM_LINE_CHART =
+  diagramHow("真实的数字写成 Markdown 表格，要画成图用 send_file 的 chart，不画成 mermaid 或 svg") + "\n" + DIAGRAM_WHEN;
 
 /** In a group of Agents nothing draws pictures: what can be shown is what is written into the reply. */
 export const DIAGRAM_LINE_GROUP = DIAGRAM_HOW + "\n" + "要用图、对比、流程、结构说清一件事时直接写在回复里；别人已经画过的不重复画。平常聊天不用配图。";

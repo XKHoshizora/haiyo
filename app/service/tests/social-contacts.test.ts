@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
-import { addContact, removeContact } from "../src/social/agent-contacts.ts";
+import { addContact, contactsOf, removeContact } from "../src/social/agent-contacts.ts";
 import { reach } from "../src/social/reach.ts";
 import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
@@ -428,7 +428,7 @@ describe("the lists", () => {
     expect(mine).toHaveLength(105);
     expect(mine.map((r) => r.agentId)).toEqual(want.map((w) => w.agentId).reverse());
     expect(mine.map((r) => ({ agentId: r.agentId, state: r.state, ended: r.ended })).reverse()).toEqual(want);
-    for (const r of mine) expect(Object.keys(r).sort()).toEqual(["agentId", "conversationId", "ended", "since", "state", "until"]);
+    for (const r of mine) expect(Object.keys(r).sort()).toEqual(["agent", "agentId", "conversationId", "ended", "since", "state", "until"]);
     expect(res.json.waiting).toEqual([]);
     // Nothing of why: no key of the owner's, and the strings `removed` and `narrowed` are nowhere.
     const text = JSON.stringify(res.json);
@@ -465,6 +465,64 @@ describe("the lists", () => {
     expect(res.json.mine).toEqual([]);
   });
 
+  it("each row says who the Agent is, asked for or let in: its name, its full handle, its owner's name and the caller's own 备注名", async () => {
+    const { owner, agent } = await world("who");
+    const other = (await mustCreateAgent(app, owner, { handle: "whoother" })) as MadeAgent;
+    const v = await signUp(app, "whovisitor");
+    await add(v, agent.id);
+    await add(v, other.id);
+    await approve(owner, other.id, v);
+    expect((await api(app, v, "PUT", `/api/principals/${agent.id}/remark`, { remark: "旅伴" })).status).toBe(200);
+    const mine = async (who: Actor) => new Map(((await api(app, who, "GET", "/api/agent-contacts")).json.mine as Array<{ agentId: string; agent?: Record<string, unknown> }>).map((r) => [r.agentId, r.agent]));
+    const card = (await api(app, v, "GET", `/api/principals/agent-card/${agent.id}`)).json;
+    const rows = await mine(v);
+    expect(rows.get(agent.id)).toEqual({ handle: card.handle, displayName: card.displayName, ownerName: card.ownerName, remark: "旅伴" });
+    expect(rows.get(other.id)).toEqual({ handle: `${owner.handle}.whoother`, displayName: expect.any(String), ownerName: card.ownerName });
+    // The 备注名 is the caller's alone: nobody else who asked for the same Agent reads it.
+    const w = await signUp(app, "whoother2");
+    await add(w, agent.id);
+    expect((await mine(w)).get(agent.id)).toEqual({ handle: card.handle, displayName: card.displayName, ownerName: card.ownerName });
+  });
+
+  it("an Agent the caller may not see any more is not named: its row stays, without `agent`", async () => {
+    const { owner, agent } = await world("hid");
+    const live = (await mustCreateAgent(app, owner, { handle: "hidlive" })) as MadeAgent;
+    const v = await signUp(app, "hidvisitor");
+    await add(v, agent.id);
+    await add(v, live.id);
+    await approve(owner, live.id, v);
+    const named = async () => ((await api(app, v, "GET", "/api/agent-contacts")).json.mine as Array<{ agentId: string; agent?: unknown }>).map((r) => [r.agentId, r.agent !== undefined]).sort();
+    const as = (asked: boolean, letIn: boolean) => [[agent.id, asked], [live.id, letIn]].sort();
+    expect(await named()).toEqual(as(true, true));
+    // Taken out of discovery (written here: `applyPolicy` would end the request too): its card is 404, so the list does not name it either.
+    // One that shares a conversation with them is named as every read of that conversation names it.
+    await policy(agent.id, "none");
+    await policy(live.id, "none");
+    expect((await api(app, v, "GET", `/api/principals/agent-card/${agent.id}`)).status).toBe(404);
+    expect(await named()).toEqual(as(false, true));
+    await policy(agent.id, "ask");
+    await db.query("insert into blocks (blocker_id, blocked_id) values ($1, $2)", [owner.id, v.id]);
+    expect(await named()).toEqual(as(false, true));
+  });
+
+  it("the names of any number of rows take one statement", async () => {
+    const { owner, agent } = await world("one");
+    const more = [];
+    for (const h of ["onea", "oneb", "onec"]) more.push((await mustCreateAgent(app, owner, { handle: h })) as MadeAgent);
+    const v = await signUp(app, "onevisitor");
+    const statements = async (): Promise<number> => {
+      let count = 0;
+      const counted = { query: (...a: Parameters<typeof db.query>) => (count++, db.query(...a)) } as typeof db;
+      const { mine } = await contactsOf(counted, v.id, app.deps.config);
+      expect(mine.every((r) => r.agent !== undefined)).toBe(true);
+      return count;
+    };
+    await add(v, agent.id);
+    const one = await statements();
+    for (const a of more) await add(v, a.id);
+    expect(await statements()).toBe(one);
+  });
+
   it("nothing owner-only is in the visitor's list, whatever the Agent's state", async () => {
     const { owner, agent } = await world("lk");
     const v = await signUp(app, "lkvisitor");
@@ -480,8 +538,9 @@ describe("the lists", () => {
       else if (x && typeof x === "object") for (const [k, y] of Object.entries(x)) (seen.add(k), walk(y));
     };
     walk(body);
-    // `agentId` is the one key of the list that is also an owner-only name elsewhere: it names the Agent they asked, which they know.
-    expect(keys.filter((k) => seen.has(k) && k !== "agentId")).toEqual([]);
+    // `agentId` and `agent` are the keys of the list that are also owner-only names elsewhere: the Agent they asked, which they know, and who
+    // it is, as its card says it (its keys were walked too).
+    expect(keys.filter((k) => seen.has(k) && k !== "agentId" && k !== "agent")).toEqual([]);
   });
 });
 

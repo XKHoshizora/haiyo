@@ -19,6 +19,62 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe("a send, and the question what became of it, that never get an answer (a phone changing networks)", () => {
+  /** A request that hangs until it is cut. */
+  const hangs = (_path, { signal } = {}) => new Promise((_resolve, reject) => signal?.addEventListener("abort", () => reject(signal.reason)));
+  const outcome = (promise) => {
+    const seen = { error: null };
+    promise.catch((error) => (seen.error = error));
+    return seen;
+  };
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    setAccount(null);
+  });
+
+  it.each([
+    ["a text", () => routes.sendMessage(ID, { clientTxn: "x", text: "a" })],
+    ["an album", () => routes.sendAlbum(ID, { clientTxn: "x", attachmentIds: ["a", "b"] })],
+    ["the lookup", () => routes.sentByTxn(ID, "x")],
+  ])("%s ends within half a minute, as one that got no answer — while it is sent and while its answer is read", async (_what, call) => {
+    fetchMock.mockImplementation(hangs);
+    const sending = outcome(call());
+    fetchMock.mockImplementation(async (path, init) => ({ ok: true, status: 200, text: () => hangs(path, init) }));
+    const reading = outcome(call());
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect([sending.error, reading.error]).toEqual([null, null]);
+    await vi.advanceTimersByTimeAsync(25_000);
+    for (const { error } of [sending, reading]) {
+      expect(error).toBeInstanceOf(ApiError);
+      expect(error).toMatchObject({ status: 0, code: "network_error" });
+    }
+  });
+
+  it("one that is answered in time leaves nothing running", async () => {
+    await routes.sendMessage(ID, { clientTxn: "x", text: "a" });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("a changed time zone that cannot be told first holds a send up no longer either", async () => {
+    let zone = "Asia/Shanghai";
+    vi.spyOn(Intl, "DateTimeFormat").mockImplementation(function () {
+      return { resolvedOptions: () => ({ timeZone: zone }) };
+    });
+    setAccount(ID);
+    await routes.getMe();
+    zone = "Asia/Tokyo";
+    fetchMock.mockImplementation(hangs);
+    const { error, ...rest } = await Promise.race([
+      routes.sendMessage(ID, { clientTxn: "x", text: "a" }).catch((e) => ({ error: e })),
+      vi.advanceTimersByTimeAsync(40_000).then(() => ({ error: null })),
+    ]);
+    expect(rest).toEqual({});
+    expect(error).toMatchObject({ status: 0 });
+  });
+});
+
 // [name, call, method, path, body]  (body undefined: no body and no content type)
 const table = [
   ["register", () => routes.register({ email: "a@b.test", password: "pppppppppp", displayName: "A", handle: "alice" }), "POST", "/api/register", { email: "a@b.test", password: "pppppppppp", displayName: "A", handle: "alice" }],

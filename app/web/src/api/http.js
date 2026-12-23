@@ -119,13 +119,19 @@ const zoneHeaders = () => {
  */
 let toldZone = null;
 let telling = null;
+/**
+ * A request may be left without any answer for minutes when a phone changes networks under it. One whose end somebody waits for is given
+ * this long (`within`), then it is cut and reads as one that got no answer: a send (then what became of it is asked), and a small question.
+ */
+export const SEND_LIMIT_MS = 20_000;
+export const ASK_LIMIT_MS = 10_000;
 const START_CALL = /^\/api\/(?:me|sync)(?:\?|$)/;
 
 /** Before a write (anything but a GET): the service is told this browser's zone first when it is not the one last told — once, together. */
 async function tellChangedZone() {
   const zone = browserZone();
   if (account === null || toldZone === null || zone === null || zone === toldZone) return;
-  telling ??= request("GET", "/api/me")
+  telling ??= request("GET", "/api/me", undefined, { within: ASK_LIMIT_MS })
     .catch(() => {})
     .finally(() => {
       telling = null;
@@ -205,12 +211,24 @@ const cut = () => {
  * @param {string} method
  * @param {string} path absolute path starting with /api
  * @param {unknown} [body] sent as JSON when given; no body and no content type otherwise
- * @param {{signal?: AbortSignal, anyAccount?: boolean}} [options] `signal` ends the request early (the caller that aborts is not waiting
- *   for it any more); `anyAccount` names no account (`setAccount`): only the sign-in gate's reading of who is signed in
+ * @param {{signal?: AbortSignal, within?: number, anyAccount?: boolean}} [options] `signal` ends the request early (the caller that aborts is
+ *   not waiting for it any more); `within` cuts it after so many ms (`SEND_LIMIT_MS`); `anyAccount` names no account (`setAccount`): only
+ *   the sign-in gate's reading of who is signed in
  * @returns the parsed JSON body (null when empty)
  */
 export async function request(method, path, body, options) {
   if (method !== "GET") await tellChangedZone();
+  if (!options?.within) return exchange(method, path, body, options);
+  const limit = new AbortController();
+  const timer = setTimeout(() => limit.abort(), options.within);
+  try {
+    return await exchange(method, path, body, { ...options, signal: limit.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function exchange(method, path, body, options) {
   const init = { method, credentials: "same-origin", headers: { Accept: "application/json", ...accountHeaders(options) } };
   if (options?.signal) init.signal = options.signal;
   if (body !== undefined) {

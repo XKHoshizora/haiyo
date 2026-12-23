@@ -17,6 +17,7 @@ import { FileCard } from "../ui/FileCard.jsx";
 import { FileViewer, canOpenFile } from "../ui/FileViewer.jsx";
 import { textForm } from "../ui/fileKind.js";
 import { previewOfMarkdown } from "../ui/markdownPreview.js";
+import { ChartPreview } from "../ui/ChartPreview.jsx";
 import { DocumentPreview, TablePreview } from "../ui/TablePreview.jsx";
 import { CardMotion } from "../ui/DisplayCards.jsx";
 import { DiagramFrom, SvgFile, TextWithDiagrams } from "../ui/DiagramBlock.jsx";
@@ -27,6 +28,7 @@ import { thumbMaxWidth, thumbSize } from "../ui/thumbSize.js";
 import { PictureWaitBox, usePictureArrival } from "../ui/PictureWait.jsx";
 import { PictureLoader } from "../ui/AiImageLoader.jsx";
 import { useTapToOpen } from "../ui/tapOpen.js";
+import { usePictureLoad } from "../ui/usePictureLoad.js";
 import { useBubbleMenu } from "../ui/BubbleMenu.jsx";
 import { canReply, messageActions, quoteWords, replyTarget } from "./messageActions.js";
 import { useImageViewer } from "../ui/ImageViewer.jsx";
@@ -35,6 +37,7 @@ import { AgentModelSwitch, everywhereNote, levelLabel } from "./ModelPicker.jsx"
 import { AgentText, ProposalCard, Thinking, TopicDivider } from "./AgentChatBits.jsx";
 import { LearnedWeek, learnedWeekDraws } from "./LearnedWeek.jsx";
 import { MemoryNotice, memoryNoticeDraws } from "./MemoryChip.jsx";
+import { memberOpens } from "./PersonProfile.jsx";
 import { PersonaFactCard } from "./SocialCards.jsx";
 import { ErrandCard, errandCardDraws } from "./ErrandCard.jsx";
 import { ErrandVaultCard } from "./ErrandVaultCard.jsx";
@@ -92,6 +95,15 @@ function MessageFrom({ msg, fresh, children }) {
   return <DiagramFrom.Provider value={value}><CardMotion.Provider value={motion}>{children}</CardMotion.Provider></DiagramFrom.Provider>;
 }
 
+/** In the place of a picture that did not load (ui/usePictureLoad.js), in its box: a press asks for it again. */
+function PictureAgain({ name, onPress, className = "", style }) {
+  return (
+    <button type="button" className={`picture-again ${className}`} style={style} aria-label={`${name}：图片没加载出来，点一下重试`} onClick={onPress}>
+      图片没加载出来，点一下重试
+    </button>
+  );
+}
+
 /** A file that cannot be shown or fetched (no longer visible to me, removed): neutral, no reason given. */
 function UnavailableCard({ name }) {
   return (
@@ -116,7 +128,7 @@ function UnavailableCard({ name }) {
  * then the picture itself shows, as any other.
  */
 function ImageBody({ msg, arrives = null }) {
-  const [broken, setBroken] = useState(false);
+  const load = usePictureLoad(msg.src);
   const [box, setBox] = useState(null);
   const img = useRef(null);
   const viewer = useImageViewer();
@@ -134,7 +146,14 @@ function ImageBody({ msg, arrives = null }) {
   useGrowOnSize(frame?.width, frame?.height);
   // (A drawn picture's box eases from the waiting shape to its own while it develops: the list follows it all the way.)
   useGrowDuring(arrival.phase === "revealing", PICTURE_SETTLE_MS + 80);
-  if (broken) return <UnavailableCard name={msg.text} />;
+  if (load.fault === "gone") return <UnavailableCard name={msg.text} />;
+  if (load.fault) {
+    return (
+      <figure className="attachment-image" style={frame ? { width: frame.width } : undefined}>
+        <PictureAgain name={msg.text} onPress={load.again} style={aspect ? { aspectRatio: aspect } : undefined} />
+      </figure>
+    );
+  }
   return (
     <figure className="attachment-image" data-sized={box ? "" : undefined} data-arrival={arrival.phase ?? undefined} style={frame ? { width: frame.width } : undefined}>
       <button
@@ -151,7 +170,7 @@ function ImageBody({ msg, arrives = null }) {
           alt={msg.text}
           loading={arrival.phase ? "eager" : "lazy"}
           onLoad={(e) => measure(e.currentTarget)}
-          onError={() => setBroken(true)}
+          onError={load.onError}
         />
       </button>
       {arrival.phase && <PictureLoader drawKey={arrival.key} aspect={aspect} result={arrival.result} onDone={arrival.done} />}
@@ -191,14 +210,15 @@ function FailedPicture({ msg, conv, arrives = null, redrawing = false }) {
 
 /** One picture of an album: a square cell of the grid (cropped from the middle), a button that opens the viewer at it. */
 function AlbumCell({ msg, item, place, of }) {
-  const [broken, setBroken] = useState(false);
+  const load = usePictureLoad(item.url);
   const viewer = useImageViewer();
   const id = `${msg.id}:${item.index}`;
   const tap = useTapToOpen((node) => viewer.open(id, node));
-  if (broken) return <UnavailableCard name={item.name} />;
+  if (load.fault === "gone") return <UnavailableCard name={item.name} />;
+  if (load.fault) return <PictureAgain name={item.name} onPress={load.again} className="album-cell" />;
   return (
     <button type="button" className="album-cell" aria-haspopup="dialog" aria-label={`图片 ${place}/${of}：${item.name}`} data-image={id} {...tap}>
-      <img src={item.url} alt="" loading="lazy" onError={() => setBroken(true)} />
+      <img src={item.url} alt="" loading="lazy" onError={load.onError} />
     </button>
   );
 }
@@ -231,7 +251,9 @@ function Preview({ preview, name, onOpen }) {
     if (!onOpen || String(window.getSelection?.() ?? "") !== "") return;
     onOpen(node.previousElementSibling?.querySelector("button") ?? null);
   });
-  return preview.title !== undefined ? <DocumentPreview preview={withoutMarks(preview, name)} tap={onOpen ? tap : null} /> : <TablePreview preview={preview} tap={onOpen ? tap : null} name={name} />;
+  if (preview.title !== undefined) return <DocumentPreview preview={withoutMarks(preview, name)} tap={onOpen ? tap : null} />;
+  // A table with a chart shows that in the place of its first rows (they are one tap away, with all the others).
+  return preview.chart ? <ChartPreview chart={preview.chart} name={name} tap={onOpen ? tap : null} /> : <TablePreview preview={preview} tap={onOpen ? tap : null} name={name} />;
 }
 
 /** The opening of a Markdown file without its marks. One with code in it stays as it is written: line by line, code cannot be told from marks. */
@@ -380,8 +402,9 @@ function Body({ msg, conv, agent, onJump, arrives = null, redrawing = false }) {
   );
 }
 
-/** A text the service refused because one of its picked mentions is no longer here (`bad_mentions`): 改一下 puts it back. */
-export const STALE_MENTION_TEXT = "有一个 @ 的对象已经不在这里了，改一下再发。";
+/** A send whose answer was lost while nobody could say whether it is stored: never called unsent (it may be there for everyone else). */
+export const UNSURE_TEXT = "还不确定有没有发出";
+export const UNSURE_NOTE = "会自动确认，稍等就好";
 /** Why 编辑 on a failed album waits: what it gives back goes into an empty composer only. */
 export const REVISE_WAITS_TEXT = "输入框清空后才能编辑";
 /**
@@ -523,7 +546,23 @@ export function drawsRow(state, conv, msg) {
  */
 export const isPairChat = (conv) => conv.type === "human" || conv.type === "agent";
 
-export function MessageItem({ msg, fresh = false, conv, onReply, onJump, remote = null, flash = false, thinkingOpen = false, pictureArrives = null, pictureRedrawing = false }) {
+/**
+ * The picture beside a message. Another member's, in a group, opens what the member list opens (`memberOpens`): a person's profile — from
+ * there they can be asked to be a friend, blocked, reported or given a 备注名 —, or an Agent's card. The sheet is the chat's (`onOpen(id)`,
+ * ChatView.jsx), not this row's: the message may be recalled, or the list read again, while it is open.
+ */
+function SenderFace({ id, conv, name, onOpen }) {
+  const { state } = useStore();
+  const face = <Avatar id={id} size={40} />;
+  if (conv.type !== "group" || !onOpen || !memberOpens(state, id)) return face;
+  return (
+    <button type="button" className="msg-face" aria-label={`${name}的资料`} onClick={() => onOpen(id)}>
+      {face}
+    </button>
+  );
+}
+
+export function MessageItem({ msg, fresh = false, conv, onReply, onJump, onOpenMember = null, remote = null, flash = false, thinkingOpen = false, pictureArrives = null, pictureRedrawing = false }) {
   const { state, dispatch, actions } = useStore();
   // The menu of a bubble (long-press, right-click, the context-menu key): ui/BubbleMenu.jsx.
   // (Its menu also says when it was sent, in full: the time is no longer over each message.)
@@ -613,7 +652,7 @@ export function MessageItem({ msg, fresh = false, conv, onReply, onJump, remote 
     <li className={`msg ${mine ? "mine" : "theirs"}${agent ? " from-agent" : ""}${flash ? " flash" : ""}`} data-msg={msg.id} data-desk-seq={mine && msg.deskJob ? msg.seq : undefined}>
       {/* (Who and when, for a screen reader, on every message: the face says neither, and the time is no longer drawn on it.) */}
       <span className="sr-only">{msg.atTitle ? `${who}，${msg.atTitle}` : who}</span>
-      <Avatar id={msg.from} size={40} />
+      <SenderFace id={msg.from} conv={conv} name={who} onOpen={onOpenMember} />
       <div className="msg-main" title={msg.atTitle || undefined} {...bubbleMenu.bind}>
         {meta && (
           <div className="msg-meta">
@@ -673,15 +712,15 @@ export function MessageItem({ msg, fresh = false, conv, onReply, onJump, remote 
         <div className="msg-foot">
           {agent && msg.stopped && <Tag tone="muted">已停止</Tag>}
           {agent && msg.truncated && <Tag tone="muted">已截断</Tag>}
-          {msg.status === "failed" && Array.isArray(msg.offers) ? (
-            // A failed album, or a failed staged file (design 2026-12-01 §5): why (an album's refusal counted by state), and only what
-            // its entry offers — 重试 where sending it again can go, 编辑 (back into the composer, once it is empty) where it would be
-            // refused the same way, and 删除.
+          {msg.status === "failed" ? (
+            // A message of mine not sent, whatever it carries (design 2026-12-01 §5): why (an album's refusal counted by state), and only
+            // what its entry offers — 重试 where sending it again can go, 编辑 (back into the composer; with files, once it is empty) where
+            // it would be refused the same way, and 删除.
             <>
               <span className="failed">
-                <CircleAlert size={14} aria-hidden="true" /> 发送失败，未发布
+                <CircleAlert size={14} aria-hidden="true" /> {msg.unsure ? UNSURE_TEXT : "发送失败，未发布"}
               </span>
-              <span className="muted">{msg.failure ?? (msg.error?.code === "bad_mentions" ? STALE_MENTION_TEXT : failureText(msg.error))}</span>
+              <span className="muted">{msg.unsure ? UNSURE_NOTE : msg.failure}</span>
               {msg.offers.includes("retry") && (
                 <Btn small onClick={retry}>
                   <RotateCw size={14} aria-hidden="true" /> 重试
@@ -689,7 +728,7 @@ export function MessageItem({ msg, fresh = false, conv, onReply, onJump, remote 
               )}
               {msg.offers.includes("revise") && (
                 <Btn small disabled={!msg.reviseReady} reason={REVISE_WAITS_TEXT} onClick={revise}>
-                  编辑
+                  {msg.kind === "text" ? "改一下" : "编辑"}
                 </Btn>
               )}
               {msg.offers.includes("discard") && (
@@ -698,25 +737,6 @@ export function MessageItem({ msg, fresh = false, conv, onReply, onJump, remote 
                 </Btn>
               )}
               {!msg.reviseReady && msg.offers.includes("revise") && <span className="muted">{REVISE_WAITS_TEXT}</span>}
-            </>
-          ) : msg.status === "failed" ? (
-            <>
-              <span className="failed">
-                <CircleAlert size={14} aria-hidden="true" /> 发送失败，未发布
-              </span>
-              {msg.error?.code === "bad_mentions" && (
-                <>
-                  <span className="muted">{STALE_MENTION_TEXT}</span>
-                  <Btn small onClick={() => actions.reviseFailed(msg.clientTxn)}>
-                    改一下
-                  </Btn>
-                </>
-              )}
-              {msg.error?.code !== "bad_mentions" && (
-                <Btn small onClick={retry}>
-                  <RotateCw size={14} aria-hidden="true" /> 重试
-                </Btn>
-              )}
             </>
           ) : msg.upload ? (
             <>

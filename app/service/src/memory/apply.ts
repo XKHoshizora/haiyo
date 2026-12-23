@@ -4,7 +4,7 @@ import type { Tx } from "../db.ts";
 import { modelNote } from "./clean.ts";
 import type { Op } from "./ops.ts";
 import { keptOrigin } from "./origin.ts";
-import { hearsayCost, hearsayUsed, type Note, type NoteKind, type Rooms } from "./store.ts";
+import { hearsayCost, hearsayUsed, type Note, type NoteKind, type Rooms, type Sorted } from "./store.ts";
 import { weight, weightOf } from "./weight.ts";
 import {
   deleteHearsay,
@@ -12,6 +12,7 @@ import {
   fits,
   insertHearsay,
   insertNote,
+  keepInVault,
   listHearsayExact,
   listRoomExact,
   lockHearsay,
@@ -31,11 +32,16 @@ import {
  * can undo it, or confirm it when it was held back) and happens under the owner's account lock, then the two rooms'
  * locks (the owner's shared room, the Agent's own), always in that order.
  *
- * The vault only fills by itself. `applyOps` never takes a note out of it (an `unlock` is only handed back, for the
+ * The vault only fills here. `applyOps` never takes a note out of it (an `unlock` is only handed back, for the
  * caller to ask the owner about with `proposeUnlocks`), and `undoChange` never opens a note that was inside before the
- * change; the one code that opens a note the change did not find open is `confirmChange`, on a pending change for its
+ * change; the one code here that opens a note the change did not find open is `confirmChange`, on a pending change for its
  * owner. (An undo may put a note back outside the vault only when it was outside before the change and nothing has
  * touched it since: the stale check proves that.)
+ *
+ * Only a text as it was just written waits for a judgement nobody could give (`Note.waiting`, waiting.ts): an add's or a replace's,
+ * applied at once. What is joined, split or restated from other notes, confirmed from a card, or put back by an undo waits for none: in the
+ * vault, it stays there. That judgement, when it comes, leaves the note's version as it is, so a change it comes after is still undone or
+ * confirmed (`asRecorded`).
  *
  * `memory_changes.ops` holds a JSON array of `StoredOp`: the `AppliedOp` fields plus what undo and confirm need to
  * restore or to check that nothing changed since. A pending change's `add` has `noteId: null` until it is confirmed.
@@ -151,8 +157,8 @@ export interface ApplyOpts {
   originConversationId: string | null;
   /** `pending`: the change is only recorded, to be confirmed by the owner. */
   status: "applied" | "pending";
-  /** The sorting verdict by `vaultKey(kind, text)` of an `add` or `replace` (a replace's kind is the replaced note's); a text with none goes into the vault, unsure. */
-  vaults: Map<string, { vault: boolean; unsure: boolean }>;
+  /** The sorting verdict by `vaultKey(kind, text)` of an `add` or `replace` (a replace's kind is the replaced note's); a text with none goes into the vault, unsure, to be judged later (`UNSORTED`). */
+  vaults: Map<string, Sorted>;
   /** Texts the duplicate test found already known: an `add` of one is dropped. */
   duplicates: ReadonlySet<string>;
   /** What each room holds at most (`roomOf(config)`). */
@@ -180,6 +186,9 @@ export interface ReadNote {
 
 /** The key of a sorting verdict in `ApplyOpts.vaults`: the kind of the note and its text (the sorter's answer depends on the kind). */
 export const vaultKey = (kind: NoteKind, text: string): string => `${kind}:${text}`;
+
+/** A text that came with no verdict: that is not "harmless", so it goes into the vault, and nobody judged it, so it may wait there (`waits`). */
+const UNSORTED: Sorted = { vault: true, unsure: true, waiting: true };
 
 type State = { owner: Map<string, Note>; self: Map<string, Note>; exact: Map<string, { createdAt: string; updatedAt: string; seenAt: string }> };
 type Ids = { ownerId: string; agentId: string };
@@ -258,14 +267,23 @@ function netRule(room: { owner: number; self: number }, steps: ReadonlyArray<{ i
 }
 
 /**
- * The vault state of a note after its text changed to a new one with `verdict` (null: no verdict, which is not "harmless"): the
+ * The vault state of a note after its text changed to a new one with `verdict` (none given: `UNSORTED`): the
  * vault only fills here. A note inside stays (one the owner locked too, whatever the text). One outside, whoever put it there,
  * is new text the owner never approved for groups: it goes in unless the verdict says it is fine.
  */
-function intoVaultOnly(note: Note, verdict: { vault: boolean; unsure: boolean } | null | undefined): { vault: boolean; by: "auto" | "owner"; unsure: boolean } {
+function intoVaultOnly(note: Note, verdict: Sorted | undefined): { vault: boolean; by: "auto" | "owner"; unsure: boolean } {
   if (note.vault) return { vault: true, by: note.vaultBy, unsure: note.unsure };
-  const v = verdict ?? { vault: true, unsure: true };
+  const v = verdict ?? UNSORTED;
   return v.vault ? { vault: true, by: "auto", unsure: v.unsure } : { vault: false, by: note.vaultBy, unsure: note.unsure };
+}
+
+/**
+ * Whether a text just written over `note` waits in the vault for its judgement: nobody could judge it, or it is there only because its note
+ * still waited. Never over a note that is in the vault for any other reason: what was judged private, or locked, may be in the new text too.
+ */
+function waits(note: Note, verdict: Sorted = UNSORTED): boolean {
+  if (note.vault && !note.waiting) return false;
+  return verdict.waiting === true || (note.vault && !verdict.vault);
 }
 
 /** How many notes a room may hold (`Rooms.notes`; none given: no count limit). */
@@ -306,9 +324,9 @@ function allowed(who: Who, kind: NoteKind): boolean {
  * ops came, each dropped (and `full` set) when its room would pass its limit. A note is touched by at most one op (the
  * first). When a replace, remove or lock names a note whose `updated_at` is no longer what the review read (`refs`), or when the room
  * cannot take one of them, every replace, remove and lock is dropped (all or nothing). The result lists removes, replaces and locks first, then the adds, so the notes added
- * list in op order. Nothing is written.
+ * list in op order; `waiting` holds the adds and replaces whose text waits for its judgement once written. Nothing is written.
  */
-function plan(state: State, who: Who, ops: Op[], refs: ReadonlyMap<string, ReadNote>, opts: ApplyOpts): { stored: StoredOp[]; full: boolean; unlocks: string[] } {
+function plan(state: State, who: Who, ops: Op[], refs: ReadonlyMap<string, ReadNote>, opts: ApplyOpts): { stored: StoredOp[]; waiting: Set<StoredOp>; full: boolean; unlocks: string[] } {
   // The in-place ops of an answer stand or fall together (the room check of one counts on the space another frees): when one names a note that changed (or is
   // gone) since the review read it, none of them is applied — what the model wrote was about a note that is no longer there.
   const moved = ops.some((op) => {
@@ -392,6 +410,7 @@ function plan(state: State, who: Who, ops: Op[], refs: ReadonlyMap<string, ReadN
   const full = sized.full || tooMany.size > 0;
 
   const stored: StoredOp[] = [];
+  const waiting = new Set<StoredOp>();
   for (const { index, op, note, text } of kept) {
     if (rejected.has(index)) continue;
     const s = snapshot(base(op, note.kind, note.id), note, state);
@@ -401,14 +420,16 @@ function plan(state: State, who: Who, ops: Op[], refs: ReadonlyMap<string, ReadN
       // Applied at once nobody chose it (the model's, `auto`); confirmed on a card it is the owner's.
       stored.push({ ...s, after: note.text, vaultAfter: true, vaultByAfter: opts.status === "applied" ? "auto" : "owner", unsureAfter: note.unsure });
     } else {
-      const vault = intoVaultOnly(note, opts.vaults.get(vaultKey(note.kind, text)));
+      const verdict = opts.vaults.get(vaultKey(note.kind, text));
+      const vault = intoVaultOnly(note, verdict);
       const originAfter = keptOrigin(note.originConversationId, { from: "conversation", id: opts.originConversationId });
       stored.push({ ...s, after: text, vaultAfter: vault.vault, vaultByAfter: vault.by, unsureAfter: vault.unsure, originBefore: note.originConversationId, originAfter });
+      if (waits(note, verdict)) waiting.add(stored.at(-1)!);
     }
   }
   for (const { index, op, text } of adds) {
     if (rejected.has(index)) continue;
-    const verdict = opts.vaults.get(vaultKey(op.kind, text)) ?? opts.vaults.get(vaultKey(op.kind, op.text)) ?? { vault: true, unsure: true };
+    const verdict = opts.vaults.get(vaultKey(op.kind, text)) ?? opts.vaults.get(vaultKey(op.kind, op.text)) ?? UNSORTED;
     stored.push({
       ...base("add", op.kind, null),
       after: text,
@@ -418,16 +439,18 @@ function plan(state: State, who: Who, ops: Op[], refs: ReadonlyMap<string, ReadN
       originConversationId: opts.originConversationId,
       origin: "review",
     });
+    if (verdict.waiting) waiting.add(stored.at(-1)!);
   }
-  return { stored, full, unlocks };
+  return { stored, waiting, full, unlocks };
 }
 
 /**
  * Writes the operations, in order, with the room's own functions (the caller holds the locks), and returns those that
  * took effect (a note that vanished meanwhile is not reported as changed). Never an `unlock`; a note is only ever put
- * into the vault here (a replace moving an open note in, a lock), never out.
+ * into the vault here (a replace moving an open note in, a lock), never out. The notes the ops of `waiting` write wait for their
+ * judgement (`plan`).
  */
-async function execute(t: Tx, w: Ids, stored: StoredOp[]): Promise<StoredOp[]> {
+async function execute(t: Tx, w: Ids, stored: StoredOp[], waiting: ReadonlySet<StoredOp> = new Set()): Promise<StoredOp[]> {
   const done: StoredOp[] = [];
   for (const s of stored) {
     const room = roomFor(s.kind, w);
@@ -438,14 +461,16 @@ async function execute(t: Tx, w: Ids, stored: StoredOp[]): Promise<StoredOp[]> {
         vault: s.vaultAfter!,
         vaultBy: "auto",
         unsure: s.unsureAfter!,
+        waiting: waiting.has(s),
         origin: "review",
         originConversationId: s.originConversationId,
       });
     } else if (s.op === "replace") {
-      const movedIn = s.vaultBefore === false && s.vaultAfter === true;
+      // The vault is written also when the note was in it already: while a card waited its note may have been judged fit to share and have
+      // left (waiting.ts), which says nothing of the new text.
       // A note a review rewrote is seen now (a dream's rewrite is no mention of the owner's).
       took = await updateNote(t, room, s.noteId!, {
-        ...(movedIn ? { text: s.after!, vault: true, vaultBy: s.vaultByAfter!, unsure: s.unsureAfter! } : { text: s.after! }),
+        ...(s.vaultAfter === true ? { text: s.after!, vault: true, vaultBy: s.vaultByAfter!, unsure: s.unsureAfter!, waiting: waiting.has(s) } : { text: s.after! }),
         ...(s.keepSeen ? {} : { seenAt: "now" as const }),
         ...(s.originAfter !== undefined ? { originConversationId: s.originAfter } : {}),
       });
@@ -519,6 +544,19 @@ async function writeChange(t: Tx, w: Ids, conversationId: string, status: "appli
 }
 
 /**
+ * These notes are private whatever a judgement of their words would say, for somebody said so: an answer locks them (the owner may have
+ * asked for just that), or the owner would not take them out. One of them that waits for its judgement waits no more. It is in the vault
+ * already, so this is no change to record or tell.
+ */
+export async function endWaits(t: Tx, w: Ids, notes: ReadonlyArray<{ kind: NoteKind; id: string }>): Promise<void> {
+  if (notes.length === 0) return;
+  // The lock order of every change (`applyOps`).
+  await lockAccount(t, w.ownerId);
+  for (const kind of ["owner", "self"] as const) await lockRoom(t, roomFor(kind, w));
+  for (const n of notes) await keepInVault(t, roomFor(n.kind, w), n.id);
+}
+
+/**
  * Applies a review's operations (or, with status `pending`, only records them for the owner to confirm), in the
  * caller's transaction, under the account lock. `refs` maps the numbers the model saw to notes. The change is judged by its
  * net effect on each room: every remove and shrinking replace is counted first, then every growth (a growing replace or
@@ -541,7 +579,7 @@ export async function applyOps(
   const state = await loadState(t, who);
   const planned = plan(state, who, ops, refs, opts);
   const { full, unlocks } = planned;
-  const stored = opts.status === "applied" ? await execute(t, who, planned.stored) : planned.stored;
+  const stored = opts.status === "applied" ? await execute(t, who, planned.stored, planned.waiting) : planned.stored;
   if (opts.status === "applied") await stamp(t, who, stored);
   if (stored.length === 0 && !full && unlocks.length === 0) return null;
   const changeId = stored.length > 0 || full ? await writeChange(t, who, opts.conversationId, opts.status, stored, full) : null;
@@ -553,13 +591,13 @@ export interface DreamApplyOpts {
   /** `pending`: the whole dream is only recorded, to be confirmed by the owner as one change. */
   status: "applied" | "pending";
   /** The sorting verdict by `vaultKey(kind, text)` of a text a merge or split makes (a rewrite keeps its note's vault state); a text with none goes into the vault, unsure. */
-  vaults: Map<string, { vault: boolean; unsure: boolean }>;
+  vaults: Map<string, Sorted>;
   /** The indexes (in the `ops` given) of the merges, rewrites and splits the judgement found to add nothing and lose nothing (sort.ts `addsNothing`), and of a review's joined merges (nothing to judge: the notes' own words): any other is dropped. */
   checked: ReadonlySet<number>;
   /** Every note the dream was shown: its id and exact `updated_at` as it was read. An op naming a note that has changed (or is gone) since is dropped. */
   read: ReadonlyMap<string, string>;
   /** The sorting verdict (sort.ts `resortNote`) of each open note that is new since the last dream: one that no op touched, that is not the owner's choice and has not changed since it was read is locked when its verdict says so. A note with no entry has no verdict and stays. */
-  resorted: ReadonlyMap<string, { vault: boolean; unsure: boolean }>;
+  resorted: ReadonlyMap<string, Sorted>;
   rooms: Rooms;
   /** Whose change it is (`memory_changes.phase`): a dream's (the default), or a review's — a review's merge, its notes joined (pipeline.ts), is applied here as a dream's is, but it is the review's doing. */
   phase?: "rest" | "dream";
@@ -704,6 +742,7 @@ function planDream(state: State, who: Who, ops: DreamOp[], refs: Map<string, { k
 export async function applyDream(t: Tx, who: Who, ops: DreamOp[], refs: Map<string, { kind: NoteKind; id: string }>, opts: DreamApplyOpts): Promise<ApplyResult | null> {
   await lockAccount(t, who.ownerId);
   if (!(await ownsAgent(t, who))) return null;
+  await endWaits(t, who, ops.flatMap((op) => (op.op === "lock" ? (refs.get(op.ref) ?? []) : [])));
   const state = await loadState(t, who);
   const planned = planDream(state, who, ops, refs, opts);
   const stored = opts.status === "applied" ? await execute(t, who, planned.stored) : planned.stored;
@@ -821,21 +860,33 @@ const resolve = (t: Tx, changeId: string, status: "undone" | "discarded" | "appl
     : t.query("update memory_changes set status = $2, resolved_at = now() where id = $1", [changeId, status]);
 
 /**
- * The note a stored op names is exactly as the change left it (`side` after) or found it (before): its text, vault state,
- * `vault_by`, `unsure` and its exact `updated_at`. The last is what catches an owner's write that changed no value (their
- * own lock of a note the model locked): every write bumps it.
+ * The note is exactly as a change recorded it: its text, vault state, `vault_by`, `unsure` and its exact `updated_at`. The last is
+ * what catches an owner's write that changed no value (their own lock of a note the model locked): every write bumps it. All but one, the
+ * late judgement of a note nobody could judge (waiting.ts), which says where the note belongs and changes nothing in it. Only a note
+ * that went into the vault by itself can have had it, so whether such a one is still in there is not asked.
  */
+const asRecorded = (
+  state: State,
+  n: Note | undefined,
+  a: { text: string | null; vault: boolean | null; by: "auto" | "owner" | null; unsure: boolean | null; at: string | null },
+): boolean =>
+  n !== undefined &&
+  n.text === a.text &&
+  n.vaultBy === a.by &&
+  ((a.vault === true && a.by === "auto") || (n.vault === a.vault && n.unsure === a.unsure)) &&
+  a.at !== null &&
+  state.exact.get(n.id)?.updatedAt === a.at;
+
+/** The note a stored op names is exactly as the change left it (`side` after) or found it (before). */
 const stands = (state: State, s: StoredOp, side: "before" | "after"): boolean => {
   const n = s.noteId === null ? undefined : state[s.kind].get(s.noteId);
   const a = side === "after" ? { text: s.after, vault: s.vaultAfter, by: s.vaultByAfter, unsure: s.unsureAfter, at: s.updatedAtAfter } : { text: s.before, vault: s.vaultBefore, by: s.vaultByBefore, unsure: s.unsureBefore, at: s.updatedAtBefore };
-  return n !== undefined && n.text === a.text && n.vault === a.vault && n.vaultBy === a.by && n.unsure === a.unsure && a.at !== null && state.exact.get(n.id)?.updatedAt === a.at;
+  return asRecorded(state, n, a);
 };
 
 /** Whether a note a merge removed or a split made is exactly as the change found it (`before`: a removed note) or left it (`after`: a part). */
-const partStands = (state: State, kind: NoteKind, p: StoredNote): boolean => {
-  const n = p.noteId === null ? undefined : state[kind].get(p.noteId);
-  return n !== undefined && n.text === p.text && n.vault === p.vault && n.vaultBy === p.vaultBy && n.unsure === p.unsure && p.updatedAt !== null && state.exact.get(n.id)?.updatedAt === p.updatedAt;
-};
+const partStands = (state: State, kind: NoteKind, p: StoredNote): boolean =>
+  asRecorded(state, p.noteId === null ? undefined : state[kind].get(p.noteId), { ...p, by: p.vaultBy, at: p.updatedAt });
 
 /**
  * `stands` for any stored op, a merge and a split included. A merge before: its note and every note it removes are as found;
@@ -1132,11 +1183,13 @@ export async function discardPendingOf(t: Tx, ownerId: string, agentId: string):
   return rowCount ?? 0;
 }
 
-/** Declines a pending change of the owner's; nothing is written. Null when it is not theirs or not pending. */
+/** Declines a pending change of the owner's; no note is changed. Null when it is not theirs or not pending. */
 export async function discardChange(t: Tx, ownerId: string, changeId: string): Promise<"discarded" | null> {
   await lockAccount(t, ownerId);
   const change = await readChange(t, ownerId, changeId);
   if (!change || change.status !== "pending") return null;
+  // The owner said no to opening a note: a judgement that comes later does not open it either.
+  await endWaits(t, { ownerId, agentId: change.agentId }, change.ops.flatMap((s) => (s.op === "unlock" && s.noteId !== null ? [{ kind: s.kind, id: s.noteId }] : [])));
   await resolve(t, changeId, "discarded");
   return "discarded";
 }

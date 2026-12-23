@@ -83,6 +83,7 @@ const note = (kind: "owner" | "self", text: string, over: Partial<Note> = {}): N
   vault: false,
   vaultBy: "auto",
   unsure: false,
+  waiting: false,
   originConversationId: null,
   origin: "review",
   createdAt: new Date("2026-11-01T00:00:00Z"),

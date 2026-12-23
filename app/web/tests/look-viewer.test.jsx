@@ -338,8 +338,8 @@ describe("an Agent's look from a group's member row", () => {
   it("the switch off: the Agent's row is the button 「查看小帮手的形象」; it opens the large picture, with 举报这张形象 bound to that revision", async () => {
     const reportAgentLook = vi.fn(async () => ({ id: "r1" }));
     await openGroup({ on: false, api: { reportAgentLook } });
-    // A person's row is drawn as before.
-    expect(side().queryByRole("button", { name: /阿波/ })).toBeNull();
+    // (A person's row opens the person, whatever the switch says.)
+    expect(side().getByRole("button", { name: /阿波/ })).toBeTruthy();
     await click(side().getByRole("button", { name: "查看小帮手的形象" }));
     expect(viewerImg().getAttribute("src")).toBe(`/api/agents/${AGB}/look/full?rev=3`);
     await click(within(dialog()).getByRole("button", { name: "举报这张形象" }));

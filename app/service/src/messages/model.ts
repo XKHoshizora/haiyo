@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { PRODUCTS } from "../agents/external/kind.ts";
+import type { Chart } from "../attachments/making/chart.ts";
 import { REASONING_LEVELS } from "../config.ts";
 import { currentAlertSeatsSql } from "../conversations/attention.ts";
 import type { Tx } from "../db.ts";
@@ -154,7 +155,7 @@ export interface AttachmentRef {
   /**
    * ON THE WIRE ONLY, never stored in a body. A file's first rows or lines come from its own attachment row.
    */
-  preview?: { columns: string[]; rows: string[][]; rowCount?: number; columnCount?: number } | { title: string; lines: string[]; pages?: number };
+  preview?: { columns: string[]; rows: string[][]; rowCount?: number; columnCount?: number; chart?: Chart } | { title: string; lines: string[]; pages?: number };
 }
 
 /**
@@ -627,6 +628,17 @@ export async function acknowledgementAsReply(t: Tx, conversationId: string, send
  */
 export const PROPOSAL_STATUSES = ["open", "confirmed", "discarded", "superseded", "stale"] as const;
 
+/** The chart of a table an Agent made (attachments/making/chart.ts `Chart`): names and numbers as text, as they are shown, and the numbers to draw. */
+const wireChartSchema = z.object({
+  kind: z.enum(["bar", "line", "pie"]),
+  names: z.string(),
+  labels: z.array(z.string()),
+  at: z.array(z.string()).optional(),
+  rest: z.literal(true).optional(),
+  series: z.array(z.object({ title: z.string(), unit: z.string().optional(), values: z.array(z.string()), exact: z.array(z.number().nullable()), shares: z.array(z.string()).optional(), total: z.string().optional() })),
+  note: z.string().optional(),
+});
+
 /** An `AttachmentRef` on the wire. */
 const wireAttachmentSchema = z.object({
   id: z.string(),
@@ -643,7 +655,7 @@ const wireAttachmentSchema = z.object({
    */
   preview: z
     .union([
-      z.object({ columns: z.array(z.string()), rows: z.array(z.array(z.string())), rowCount: z.number().optional(), columnCount: z.number().optional() }),
+      z.object({ columns: z.array(z.string()), rows: z.array(z.array(z.string())), rowCount: z.number().optional(), columnCount: z.number().optional(), chart: wireChartSchema.optional() }),
       z.object({ title: z.string(), lines: z.array(z.string()), pages: z.number().optional() }),
     ])
     .optional(),

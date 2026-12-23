@@ -9,7 +9,7 @@ const MESSAGES = {
   account_disabled: "这个账号已被停用。如有疑问，请写信到 support@haiyo.org。",
   // An account whose 14 days after its person asked to delete it are over (the service's 401 `account_deleted`): the request is final.
   account_deleted: "这个账号已经删除，不能再登录了。",
-  email_not_verified: "请用最近收到的验证邮件完成验证。没收到？请 1 小时后再登录。",
+  email_not_verified: "请点最近收到的验证邮件里的链接。没收到？先看看垃圾邮件；还是没有，请 1 小时后再登录一次。",
   invalid_invite: "邀请码无效、已过期或已用完，请向邀请你的人确认。",
   handle_taken: "这个账号名已被占用，换一个试试。",
   // The page is older than the terms or the privacy policy in force (POST /api/register, POST /api/me/terms).
@@ -63,7 +63,7 @@ const FIELDS = {
 export const fieldOf = (code) => FIELDS[code] ?? null;
 
 const VERIFY_MESSAGES = {
-  TOKEN_EXPIRED: "验证链接已过期。登录不了？请在登录页重新注册。",
+  TOKEN_EXPIRED: "验证链接已过期。请先试试登录；登录不了，就重新注册一次。",
   USER_NOT_FOUND: "这次注册已失效，请重新注册。",
   INVITE_USED_UP: "邀请码已失效，请用新邀请码重新注册。",
 };

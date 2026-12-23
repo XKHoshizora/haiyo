@@ -129,10 +129,10 @@ describe("sending (Review Focus 2)", () => {
     const { actions, messages, transport } = await loaded({ api });
     await expect(actions.sendText(D1, "hi")).resolves.toMatchObject({ ok: false, clientTxn: "tx-1", error: { code: "network_error" } });
     expect(messages(D1).at(-1)).toMatchObject({ id: "tx:tx-1", status: "failed", clientTxn: "tx-1" });
-    // the message was in fact stored and pushed
-    transport.socket.emit({ type: "message", message: wire(D1, 4, ME_ID, "hi") });
+    // the message was in fact stored; its push comes only after the retry (one that comes before settles it: unsent.test.js)
     api.sendMessage.mockResolvedValueOnce({ message: wire(D1, 4, ME_ID, "hi"), duplicate: true });
     await expect(actions.retrySend("tx-1")).resolves.toMatchObject({ ok: true, clientTxn: "tx-1" });
+    transport.socket.emit({ type: "message", message: wire(D1, 4, ME_ID, "hi") });
     expect(api.sendMessage).toHaveBeenLastCalledWith(D1, { clientTxn: "tx-1", text: "hi" });
     expect(messages(D1).map((m) => m.id)).toEqual(["m1", "m2", "m3", "m4"]);
   });
@@ -312,7 +312,7 @@ describe("social and group wrappers", () => {
     expect(count(["conversation", G1])).toBe(1);
 
     await actions.createGroup("新群", [ANN, ME]);
-    expect(api.createGroup).toHaveBeenCalledWith({ title: "新群", memberIds: [ANN, ME_ID] });
+    expect(api.createGroup).toHaveBeenCalledWith({ title: "新群", memberIds: [ANN, ME_ID], clientTxn: expect.any(String) });
     await settle();
     expect(count("sync")).toBe(2);
 

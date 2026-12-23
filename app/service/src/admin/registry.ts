@@ -121,7 +121,7 @@ export type Registry = Readonly<Record<string, Command>>;
 
 /**
  * A refusal decided by the dispatcher or a command: its HTTP status and code, and the values its sentence names (`left` of
- * `over_ceiling`, `n` of `over_unreserved`: point amounts as text). The transaction rolls back; the audit row holds the code only; the
+ * `over_ceiling`, `n` of `over_unreserved`: point amounts as text; `role` of `no_ceiling`). The transaction rolls back; the audit row holds the code only; the
  * answer carries the values and the sentence (src/admin/copy.ts `refusalMessage`).
  */
 export class CommandRefused extends Error {

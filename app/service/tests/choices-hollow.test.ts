@@ -231,6 +231,17 @@ it.each(["stop", "error", "timeout"])("keeps the first report and its cache pric
     .toEqual([{ outcome: why === "stop" ? "stopped" : "done", estimated: false, i: 1000, o: 100, r: 800, w: 150, cost: 128000, charged: 128000 }]);
 });
 
+it("a repair that breaks after its vendor began costs its owner nothing; the vendor's input for it is the site's", async () => {
+  const { run, posts } = await start();
+  gateway.reply(words, { usage: cached }).fail("provider_unavailable", { begun: { inputTokens: 500, outputTokens: 1 } });
+  await work();
+  expect(await posts()).toEqual([{ original: true, card: false, terminal: null }]);
+  // The answer 200 × 100 + 800 × 10 + 100 × 1 000 = 128 000; the repair 500 × 100 = 50 000 more in the true cost alone.
+  expect((await db.query(`select estimated, input_tokens::int as i, output_tokens::int as o, cost_micro::int as cost, free_micro::int as charged,
+    forgiven_micro::int as forgiven from usage_records where run_id=$1`, [run])).rows)
+    .toEqual([{ estimated: false, i: 1500, o: 100, cost: 178000, charged: 128000, forgiven: 50000 }]);
+});
+
 it("charges a tool refusal without usage for the extra turns but no omitted definitions", async () => {
   const { run, posts } = await start();
   const begin = vi.spyOn(app.agentPort, "begin");

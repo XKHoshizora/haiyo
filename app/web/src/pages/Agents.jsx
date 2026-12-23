@@ -15,6 +15,7 @@ import { AgentForm, CHAIN_BUDGET_DEFAULT, GROUP_MENTIONS, groupMentionsQuestion,
 import { agentLevel, agentThinks, levelLabel, levelPhrase, modelLab, modelLabel, openModelChoice } from "./ModelPicker.jsx";
 import { LabLogo } from "../ui/LabLogo.jsx";
 import { convTitle, groupCounts, isMyAgent, myAgents, shownNameOf } from "../state/selectors.js";
+import { StartHere } from "./StartHere.jsx";
 import { socialOn } from "../state/social.js";
 import { refusalText, settled, useAction } from "./useAction.js";
 import { ReadFailure } from "./ReadFailure.jsx";
@@ -651,12 +652,13 @@ export function AgentsList() {
       <OthersNotice use={use} settle={settle} reload={reload} />
       {/* The number is one for all my Agents: when the day is used up it is said ONCE here, not on every card. */}
       {othersStateOf(use) === "reached" && <p className="list-note others-reached" role="status">{othersStateText(use)}</p>}
-      <p className="list-note">这里只列出你拥有的 Agent。</p>
+      {/* (Before the first one, what an Agent is: the word is new to whoever arrives.) */}
+      <p className="list-note">{agents.length === 0 && state.loaded ? "Agent 是你自己的 AI 伙伴，能陪你聊天，也能帮你做事。" : "这里只列出你拥有的 Agent。"}</p>
       <ul className="rows agent-rows">
         {state.agentListFailed && <li><ReadFailure retry={actions.loadAgents}>Agent 列表暂时无法读取。</ReadFailure></li>}
         {live.map(row)}
         {agents.length === 0 && !state.loaded && <LoadingRow />}
-        {live.length === 0 && state.loaded && !state.agentListFailed && <li className="rows-empty">还没有 Agent，点右上角的“+”创建一个</li>}
+        {live.length === 0 && state.loaded && !state.agentListFailed && <StartHere line="还没有 Agent" inList friends={false} />}
         {/* The entry stays where it is: the deleted Agents open below it (so it never moves away from the press, and keeps the focus). */}
         {gone.length > 0 && (
           <li key="gone-toggle">
@@ -691,7 +693,7 @@ function Conversations({ agent }) {
               <strong>
                 {agent.name} <Tag>Agent 私聊</Tag> {agent.deleted && <Tag tone="muted">只能查看</Tag>}
               </strong>
-              <p className="muted">{agent.deleted ? "已删除，聊天记录仍可查看" : "你是发言成员"}</p>
+              {agent.deleted && <p className="muted">已删除，聊天记录仍可查看</p>}
             </div>
             <div className="member-actions">
               <Btn small variant="primary" onClick={() => openAgentChat(state, dispatch, actions, id)}>进入查看</Btn>
@@ -969,7 +971,7 @@ export function AgentMain() {
   // the view model carries one.
   const externalOn = typeof state.externalAvailable === "boolean" ? state.externalAvailable : actions.externalOn?.() === true;
   if (nav.agentView === "create") return <AgentForm key="create" connectOffered={externalOn} />;
-  if (!agent) return <div className="empty-main">选择一个 Agent</div>;
+  if (!agent) return state.loaded && !state.agentListFailed && myAgents(state).length === 0 ? <StartHere line="还没有 Agent" friends={false} /> : <div className="empty-main">选择一个 Agent</div>;
   // A form opens only on a loaded record (never an empty form that could wipe the persona) of an Agent not deleted.
   if (nav.agentView === "edit" && agent.loaded && !agent.deleted) return <AgentForm key={agent.id} agent={agent} />;
   return <AgentDetail agent={agent} />;

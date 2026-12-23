@@ -149,9 +149,10 @@ function ofType(value: unknown, type: unknown): boolean {
 /**
  * Whether a call's `input` is one its tool takes, by a small reading of the tool's schema (the gateway checks none): an
  * object for an object schema; every `required` key there; each key it has of the primitive type its property names;
- * no other key when `additionalProperties` is false. Keys are read as the input's own.
+ * no other key when `additionalProperties` is false. Keys are read as the input's own. `asWritten`: keys whose value the tool reads
+ * for itself, of whatever type (models/gateway.ts `ToolSpec`).
  */
-export function fitsSchema(input: unknown, schema: Readonly<Record<string, unknown>>): boolean {
+export function fitsSchema(input: unknown, schema: Readonly<Record<string, unknown>>, asWritten: readonly string[] = []): boolean {
   const s = schema as Schema;
   if (!ofType(input, s.type)) return false;
   if (!isRecord(input)) return true;
@@ -164,7 +165,7 @@ export function fitsSchema(input: unknown, schema: Readonly<Record<string, unkno
       if (s.additionalProperties === false) return false;
       continue;
     }
-    if (isRecord(property) && !ofType(input[key], property.type)) return false;
+    if (isRecord(property) && !asWritten.includes(key) && !ofType(input[key], property.type)) return false;
   }
   return true;
 }

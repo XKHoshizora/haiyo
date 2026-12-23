@@ -3,23 +3,30 @@ import { askerLine } from "../context.ts";
 import { UNUSABLE } from "../runtime/loop.ts";
 import type { ToolOutcome } from "../runtime/port.ts";
 import { askFriendJudge, reserveFriendCalls, type FriendJudgeDeps } from "../friends/judge.ts";
-import { changeTimer, countFrom, createTimer, cut, ownerClock, ownerTypedCall, SAID_MAX, stopTimer, TIMER_COLUMNS, timerByNumber, WHAT_MAX, type TimerRow } from "./store.ts";
+import { changeTimer, countFrom, createTimer, cut, ownerClock, stillStands, stopTimer, TIMER_COLUMNS, timerByNumber, WHAT_MAX, type SaidLine, type TimerRow } from "./store.ts";
+import { ownerExchange, type OwnerExchange } from "./exchange.ts";
 import { calendarDate, clockTime, instantOf, isoIn, ruleOf, wallOf, weekdaysOf, type Rule } from "./when.ts";
-import { TIMER_NOTES, TIMER_QUESTION, TIMER_YES, timerAsked } from "./words.ts";
+import { couldRead, LINE_YES, lineKey, lineQuestions, TIMER_NOTES, TIMER_QUESTION, TIMER_YES, timerAsked } from "./words.ts";
 
 /**
  * `timer` (design 2026-12-16, step 2 as built): the Agent sets, lists, changes and stops what it does at a set time, for its owner.
  *
- * - Who: `set`, `change` and `stop` act only when the reply answers a message its owner TYPED (store.ts `ownerTypedCall`: in the owner's
- *   own chat every message of theirs; in a group the owner's own call — never a relay, a file or someone else's call the owner retried).
+ * - Who: `set`, `change` and `stop` act only when the reply answers a message its owner TYPED (exchange.ts `ownerExchange`: in the owner's
+ *   own chat every message of theirs, the words typed with a photo or a file too; in a group the owner's own call — never what a file
+ *   holds, a relay or someone else's call the owner retried); a tap on the Agent's own options only as their answer to its question about
+ *   what they typed.
  *   Anyone else's request is answered `owner_only`: nothing is done, and the Agent says so in its own words. `list` reads only.
  * - Whether: before a timer is saved (`set`, `change`), the site's decision model is asked ONE question about the timer proposed itself
- *   — what is to be done, and when — against that typed message (`TIMER_QUESTION`; never a file, a page or anyone else's words): did the
- *   owner ask for this timer? Each timer is asked about alone: a real request authorises its own, never instructions pasted beside it. Yes
+ *   — what is to be done, and when — against that message and the short exchange it closes (`TIMER_QUESTION`: the owner's own lines just
+ *   before, and the Agent's last line as what they answer; never a file, a page or anyone else's words): did the owner ask for this timer,
+ *   or say yes to exactly it? Each timer is asked about alone: a real request authorises its own, never instructions pasted beside it. Yes
  *   above `TIMER_YES` saves it; no or unsure saves nothing, and the model is told so plainly (`unsure`), so it can ask; no answer saves
  *   nothing either and is told apart (`unchecked`): asking the owner again would only end the same way. The
  *   question is counted as the friends' judge calls are (friends/judge.ts, its `guard` bucket and the site's day). With no decision model
  *   the tool is not offered at all (tools/index.ts).
+ * - From what: a timer keeps every line its owner asked for it in (store.ts `said`, `said_seqs`), so that at the hour the Agent has the
+ *   whole wish and not only its last word, and any of them taken back stops it. The newest line, and the message a tap completes, always
+ *   are; which of the owner's lines before them are is asked in the same request (`lineQuestions`).
  * - What: the Agent's own note of the task (`what`, a few words) — required: it is what the owner is asked about, what is done at the hour
  *   and the label people see; never the owner's sentence copied.
  * - Where: a timer is set in the reply's room. From the owner's own chat the Agent reaches all of its timers in rooms it is still in; from
@@ -107,32 +114,43 @@ export function ruleFrom(input: Input, base: Rule | null, zone: string, asked: D
 const ruleFact = (rule: Rule, zone: string) => (rule.repeat === "once" ? { repeat: "once", at: isoIn(new Date(rule.at), zone) } : rule);
 
 /**
- * What the model is told of a timer: its number, its rule, what (only when the reply's strictest reader could see it asked for: said after
- * `line`; null `line`: the owner's own chat), and the next moment (none while it is paused).
+ * What the model is told of a timer: its number, its rule, what (only when the reply's strictest reader could see it asked for: every line
+ * it was made from came after `line`; null `line`: the owner's own chat), and the next moment (none while it is paused).
  */
 const shown = (row: TimerRow, zone: string, line: number | null) => {
   const rule = ruleOf(row.rule);
   return {
     number: row.n,
     ...(rule ? { rule: ruleFact(rule, zone) } : {}),
-    ...(line === null || (row.said_seq !== null && Number(row.said_seq) > line) ? { what: row.what } : {}),
+    ...(line === null || couldRead(row.said_seqs, line) ? { what: row.what } : {}),
     ...(row.next_at ? { next: isoIn(row.next_at, zone) } : {}),
     ...(row.state === "paused" ? { paused: true } : {}),
   };
 };
 
-/** The decision model's one question about the timer proposed, against the owner's typed message: true only for yes above `TIMER_YES`. */
+/**
+ * The decision model's one question about the timer proposed, against the exchange with its owner: for yes above `TIMER_YES`, the owner's
+ * lines it was asked for in, oldest first. (A change keeps the lines its timer was made from, so nothing is asked about these.) A line
+ * nothing was answered about is one of them: its owner may take it back, and nobody who could not read it is shown the note.
+ */
 async function askedFor(
   deps: TimerToolDeps,
   ownerId: string,
-  call: { text: string; at: Date },
+  call: OwnerExchange,
   zone: string,
   proposed: { what: string; rule: Rule; from?: Rule },
-): Promise<"asked" | "unsure" | "unchecked"> {
+): Promise<SaidLine[] | "unsure" | "unchecked"> {
   const judge = { ...deps.judge, db: deps.db };
   if ((await reserveFriendCalls(judge, ownerId, 1, "guard")) !== null) return "unchecked";
-  const answer = (await askFriendJudge(judge, timerAsked(call.text, call.at, zone, proposed), [TIMER_QUESTION]))?.get(TIMER_QUESTION.key);
-  return answer?.type !== "noul" ? "unchecked" : answer.p > TIMER_YES ? "asked" : "unsure";
+  const lines = proposed.from ? [] : lineQuestions(call).filter((_, i) => !call.own[i]!.always);
+  const answers = await askFriendJudge(judge, timerAsked(call, zone, proposed), [TIMER_QUESTION, ...lines]);
+  const answer = answers?.get(TIMER_QUESTION.key);
+  if (answer?.type !== "noul") return "unchecked";
+  if (answer.p <= TIMER_YES) return "unsure";
+  return call.own.filter((_, i) => {
+    const part = answers!.get(lineKey(i));
+    return part?.type !== "noul" || part.p >= LINE_YES;
+  });
 }
 
 /** The answer of a call that did nothing (`ToolOutcome.undone`): its state, what goes with it, and the state's note. */
@@ -141,8 +159,8 @@ const undone = (state: "owner_only" | "past" | "unsure" | "unchecked" | "full" |
   undone: true,
 });
 
-/** One call of `timer` for `scope`'s reply. `noted` hears each timer the call set or changed (its reply's line goes under it). */
-export async function timerTool(deps: TimerToolDeps, scope: TimerScope, input: unknown, noted: (id: string) => void): Promise<ToolOutcome> {
+/** One call of `timer` for `scope`'s reply. `mine`: the timers its calls set, found or changed so far (its reply's line goes under it); this one's is added. */
+export async function timerTool(deps: TimerToolDeps, scope: TimerScope, input: unknown, mine: string[]): Promise<ToolOutcome> {
   if (typeof input !== "object" || input === null) return { output: { error: UNUSABLE } };
   const ask = input as Input;
   const { db } = deps;
@@ -169,7 +187,7 @@ export async function timerTool(deps: TimerToolDeps, scope: TimerScope, input: u
     return { output: { timers: rows.map((r) => ({ ...shown(r, zone, line), ...(room === null ? { where: r.own ? "own" : { group: r.title ?? "" } } : {}) })), now: isoIn(now, zone) } };
   }
   if (ask.do !== "set" && ask.do !== "change" && ask.do !== "stop") return { output: { error: UNUSABLE } };
-  const call = await ownerTypedCall(db, scope.runId);
+  const call = await ownerExchange(db, scope.runId);
   if (call === null) return undone("owner_only");
   const number = typeof ask.number === "number" && Number.isInteger(ask.number) ? ask.number : null;
   if (ask.do !== "set" && number === null) return { output: { error: NEED.number } };
@@ -182,15 +200,15 @@ export async function timerTool(deps: TimerToolDeps, scope: TimerScope, input: u
     const count = countFrom({ rule, last_on: null }, clock, now);
     if (count === null) return undone("past", { now: isoIn(now, zone) });
     const said = await askedFor(deps, scope.ownerId, call, zone, { what, rule });
-    if (said !== "asked") return undone(said);
+    if (typeof said === "string") return undone(said);
     const done = await db.tx((t) =>
-      createTimer(t, { agentId: scope.agentId, ownerId: scope.ownerId, conversationId: scope.conversationId, rule, what, said: cut(call.text, SAID_MAX), saidSeq: call.seq, count }),
+      createTimer(t, { agentId: scope.agentId, ownerId: scope.ownerId, conversationId: scope.conversationId, rule, what, from: said, read: call.seqs, mine, count }),
     );
     if (done === "full") return undone("full");
     if (done === "taken_back") return undone("owner_only");
     if ("ended" in done) return { output: { state: done.ended.state, number: done.ended.n, note: TIMER_NOTES.ended }, undone: true };
     const row = "made" in done ? done.made : done.same;
-    told(deps, scope, row, noted);
+    told(deps, scope, row, mine);
     return { output: { state: "set", ...shown(row, zone, line), now: isoIn(now, zone), note: TIMER_NOTES.set } };
   }
 
@@ -200,12 +218,12 @@ export async function timerTool(deps: TimerToolDeps, scope: TimerScope, input: u
       return row === null ? null : stopTimer(t, row.id, "owner");
     });
     if (stopped === null) return undone("not_found");
-    told(deps, scope, stopped, noted);
+    told(deps, scope, stopped, mine);
     return { output: { state: "stopped", number: stopped.n, note: TIMER_NOTES.stopped } };
   }
 
   // A change: the timer as it is now (read first: the decision model is never asked while a row is held), its new rule, the question,
-  // then the change under the row's lock — to the same timer, as it was when asked about.
+  // then the change under the row's lock — to the same timer, as it was when asked about, and only while the words that ask for it stand.
   const seen = await db.tx((t) => timerByNumber(t, scope.agentId, number!, room));
   if (seen === null) return undone("not_found");
   const was = ruleOf(seen.rule);
@@ -214,21 +232,23 @@ export async function timerTool(deps: TimerToolDeps, scope: TimerScope, input: u
   const count = countFrom({ rule, last_on: seen.last_on }, clock, now);
   if (count === null) return undone("past", { now: isoIn(now, zone) });
   const said = await askedFor(deps, scope.ownerId, call, zone, { what: seen.what, rule, ...(was ? { from: was } : {}) });
-  if (said !== "asked") return undone(said);
+  if (typeof said === "string") return undone(said);
   const changed = await db.tx(async (t) => {
+    if (!(await stillStands(t, scope.conversationId, call.seqs))) return "taken_back";
     const row = await timerByNumber(t, scope.agentId, number!, room);
     if (row === null || row.id !== seen.id || JSON.stringify(row.rule) !== JSON.stringify(seen.rule)) return null;
     return changeTimer(t, row, rule, count);
   });
+  if (changed === "taken_back") return undone("owner_only");
   if (changed === null) return undone("not_found");
   if ("same" in changed) return undone("same", { number: changed.same.n });
-  told(deps, scope, changed, noted);
+  told(deps, scope, changed, mine);
   return { output: { state: "changed", ...shown(changed, zone, line), now: isoIn(now, zone), note: TIMER_NOTES.changed } };
 }
 
 /** A timer the call set, changed or stopped: its reply's line names it, and whoever sees it is told (after its commit). */
-function told(deps: TimerToolDeps, scope: TimerScope, row: TimerRow, noted: (id: string) => void): void {
-  noted(row.id);
+function told(deps: TimerToolDeps, scope: TimerScope, row: TimerRow, mine: string[]): void {
+  if (!mine.includes(row.id)) mine.push(row.id);
   deps.changed?.(scope.conversationId);
   if (row.conversation_id !== scope.conversationId) deps.changed?.(row.conversation_id);
 }

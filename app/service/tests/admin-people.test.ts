@@ -145,16 +145,22 @@ describe("the person page", () => {
       free: { used: "0", allowance: expect.any(String) },
       ownAccount: false,
       grantLeft: "9488",
+      grantBlocked: null,
     });
+    // No number for the role is said as that, not as nothing left today.
+    await setCeiling(db, "owner", null);
+    expect((await get(o, `/api/admin/people/${mika.id}`)).json).toMatchObject({ grantLeft: "0", grantBlocked: expect.stringContaining("node dist/cli.js ceiling:set --role owner --points <点数>") });
+    await setCeiling(db, "owner", 0n);
+    expect((await get(o, `/api/admin/people/${mika.id}`)).json).toMatchObject({ grantLeft: "0", grantBlocked: null });
     const views = (await auditRows()).filter((a) => a.command === "person.view");
-    expect(views.map((v) => [v.outcome, v.target_ids, v.fields])).toEqual([["ok", [`principal:${mika.id}`], {}]]);
+    expect(views.map((v) => [v.outcome, v.target_ids, v.fields])).toEqual(Array(3).fill(["ok", [`principal:${mika.id}`], {}]));
     // The operator's own linked account says so; an Agent or nobody: 404 and no row.
     const own = (await db.query<{ id: string }>("select linked_principal_id as id from operators where id = $1", [o.operatorId])).rows[0]!.id;
     expect((await get(o, `/api/admin/people/${own}`)).json.ownAccount).toBe(true);
     const agent = (await db.query<{ id: string }>("select id from principals where handle = 'mika_a1'")).rows[0]!.id;
     expect((await get(o, `/api/admin/people/${agent}`)).status).toBe(404);
     expect((await get(o, `/api/admin/people/${randomUUID()}`)).status).toBe(404);
-    expect((await auditRows()).filter((a) => a.command === "person.view")).toHaveLength(2);
+    expect((await auditRows()).filter((a) => a.command === "person.view")).toHaveLength(4);
   });
 
   it("点数流水: newest first, the back office's entries with their reason, case and operator, what 撤销这笔 may be offered on, by pages", async () => {
