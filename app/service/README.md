@@ -2415,7 +2415,8 @@ An answer that finished with nothing in it (a content refusal, only
 thinking, a persona block cut at the limit, a group reply that was only its mark) is the provider's answer and is not
 retried; nor is anything else (no money, a model gone, a model its interface refused — `model_refused`, Calling a
 model —, a key or request refused, a context too small, a stop, a pause, a delete). Which runs (the table): an ordinary reply in the Agent's own conversation or in a
-group, whoever called it (an Agent's relayed call included) — never a reply nobody asked for (lane `proactive`), a
+group, whoever called it (an Agent's relayed call included), and a timer's reply, which answers no call: its retry keeps the
+fact it was made from (`agent_runs.timed`; An Agent's timers, At the hour) — never a reply nobody asked for (lane `proactive`), a
 told reply (`告诉他们`: its owner has just pressed it; its whisper reads open again and offers 重试; a member's call that
 waited behind it gets its own reply as it ends), a new Agent's greeting (what its owner wrote while it ran always gets an
 ordinary reply, however the greeting ends — answered, failed, stopped, lost at a restart, released at shutdown or by
@@ -2433,7 +2434,8 @@ member's, the owner's the owner's), held to the owner's replies a minute in that
 (so calls waiting behind it, there or elsewhere, never cost it its slot). It takes the Agent's place there BEFORE
 anything waiting behind the failed run: a call meanwhile waits behind it (up to the backoff) and gets its own reply after it;
 nothing is folded into a retry. It ends quietly (`cancelled`) when an attempt of its own chain posted its reply (assignments do
-not overlap: no other reply answers its calls). A chain never holds an
+not overlap: no other reply answers its calls); a timer's also when any attempt answered its moment, or its timer was stopped
+meanwhile. A chain never holds an
 acknowledgement (one posted makes the failure not passing), and it makes no second found-elsewhere whisper about the same
 asking message (a run lost between its whisper and its round's record is tried again). While it
 waits the run slot reads `queued` (there is no separate "trying again" state: everyone sees 正在回复…, up to about
@@ -2993,12 +2995,15 @@ short, before the answer — the sentence only to a reply whose readers could se
 written. The answer is an ordinary message (it rings as any message there does) marked `timed`. A service that was down fires once, late.
 With a reply of the Agent queued or running there, or the owner's replies of the minute used, it stays due and goes after. The Agent
 paused or without a model: that moment is skipped quietly (`missed`; a once ends `done` with why); deleted, or the room closed or gone:
-the timer stops. An Agent's stay in a room ending (taken out, or leaving with its owner) ends its timers there at that moment (a trigger
-on `memberships`). Its reply refused for the owner's points ends `cancelled` with nothing shown (`missed` `points`); one that failed is
-its owner's to see (`missed` `failed`) and nothing to the other members of a group. A person's message never folds into a timer's queued
-reply; it waits and is answered after. A failed timer reply is made again, from the same fact, by its owner's 重试 — once per moment: a
-moment whose reply was posted is never made again (409 `nothing_to_retry`); one that comes through clears that moment's `missed` (unless a
-later moment has made a reply since). In the owner's own conversation, when a timer's last three
+the timer stops. A reply that fails for a passing reason, or is lost with the service, is tried again by the system as any reply is
+(Automatic retry: the same waits, the same step to a site model's backup), from the same fact; the timer's next moment waits behind it. An Agent's stay in a room ending (taken out, or leaving with its owner) ends its timers there at that moment (a trigger
+on `memberships`). Its reply refused for the owner's points ends `cancelled` with nothing shown (`missed` `points`); one that failed, the
+system's own tries used up, is its owner's to see (`missed` `failed`, also when the last try was lost with the service) and nothing to the
+other members of a group. A person's message never folds into a timer's queued
+reply; it waits and is answered after. A failed timer reply is made again, from the same fact, by its owner's 重试 too — once per
+moment, whoever tries: a moment whose reply was posted is never made again (409 `nothing_to_retry`; a retry that waited ends quietly); one that
+comes through clears that moment's `missed` (unless a later moment has made a reply since). A timer stopped while its reply waits says
+nothing more (its owner's own 重试 is still answered), nor does one that was to say it stops once its owner has pressed 继续. In the owner's own conversation, when a timer's last three
 answers since its making or the owner's latest 继续 all lie past the owner's read marker, the next one is told to stop and say so in its
 own words (`timed.stop`), and the timer pauses (`why` `unread`).
 
@@ -3006,12 +3011,13 @@ own words (`timed.stop`), and the timer pauses (`why` `unread`).
 "what", "state": "on" | "paused" | "stopped" | "done", "why": "unread" | "owner" | "member" | "deleted" | "left" | "gone" | null, "next",
 "last", "missed": "paused" | "no_model" | "points" | "failed" | null, "outcome": "posted" | "pending" | null, "mine"}` — `rule` the facts on
 its owner's clock (a once's `date` and `time`; what 改 starts from; the client says them in its own words), `next` and `last` instants,
-`title` a group's as its owner may read it now, `outcome` whether a reply it made was posted or is on its way, `mine` whether you own its
+`title` a group's as its owner may read it now, `missed` why its last moment came to nothing (null while a reply that failed is being tried
+again), `outcome` whether a reply it made was posted or is on its way, `mine` whether you own its
 Agent. Never the owner's sentence; `what` (the Agent's note) only to whoever could see it asked for — its owner, a member whose stay began
 before the owner's words — else null (the line says when alone). To anyone but its owner, only while it is on or paused, with `last`,
 `missed` and `outcome` null.
-Pushes: `timers` `{conversationId}` to everyone who sees that conversation's timers when one changes (a member's leaving is the
-conversation's own push).
+Pushes: `timers` `{conversationId}` to everyone who sees that conversation's timers when one changes, or when a reply one made has ended (a
+member's leaving is the conversation's own push).
 
 #### `GET /api/conversations/:id/timers`
 

@@ -49,6 +49,7 @@ export const timerView = z.object({
   why: z.enum(["unread", "owner", "member", "deleted", "left", "gone"]).nullable(),
   next: z.string().nullable(),
   last: z.string().nullable(),
+  /** Why its last moment came to nothing; null while a reply that failed is being tried again: nobody knows yet that it will not come. */
   missed: z.enum(["paused", "no_model", "points", "failed"]).nullable(),
   /** Its owner's: whether a reply it made was posted (`posted`), one is still on its way (`pending`), or neither (null). */
   outcome: z.enum(["posted", "pending"]).nullable(),
@@ -71,13 +72,13 @@ const VIEW_SQL = `select ${TIMER_COLUMNS}, t.conversation_id = ac.conversation_i
                               then coalesce(nullif(c.title, ''), '${NO_GROUP_TITLE}') else '${LEFT_GROUP_TITLE}' end as title,
                          (t.conversation_id = ac.conversation_id
                           or exists (select 1 from memberships s where s.conversation_id = t.conversation_id and s.principal_id = t.agent_id and s.left_seq is null)) as staying,
-                         case when exists (select 1 from agent_runs x join messages pm on pm.conversation_id = x.conversation_id and pm.sender_id = x.agent_id and pm.client_txn = x.id::text
-                                            where x.agent_id = t.agent_id and x.triggered_by = 'timed' and x.timed ->> 'id' = t.id::text) then 'posted'
-                              when exists (select 1 from agent_runs x where x.agent_id = t.agent_id and x.triggered_by = 'timed' and x.timed ->> 'id' = t.id::text
-                                             and x.status in ('queued', 'running')) then 'pending' end as outcome
+                         exists (select 1 from agent_runs x join messages pm on pm.conversation_id = x.conversation_id and pm.sender_id = x.agent_id and pm.client_txn = x.id::text
+                                  where x.agent_id = t.agent_id and x.triggered_by = 'timed' and x.timed ->> 'id' = t.id::text) as posted,
+                         exists (select 1 from agent_runs x where x.agent_id = t.agent_id and x.triggered_by = 'timed' and x.timed ->> 'id' = t.id::text
+                                    and x.status in ('queued', 'running')) as pending
                     from agent_timers t join agent_conversations ac on ac.agent_id = t.agent_id join conversations c on c.id = t.conversation_id`;
 
-type ViewRow = TimerRow & { own: boolean; title: string | null; staying: boolean; outcome: "posted" | "pending" | null };
+type ViewRow = TimerRow & { own: boolean; title: string | null; staying: boolean; posted: boolean; pending: boolean };
 
 /**
  * `r` as `reader` is shown it, on its owner's clock `zone`. `seesFrom`: where the reader's view of its room begins (their stay's joining
@@ -106,8 +107,8 @@ function toView(r: ViewRow, zone: string, reader: string, seesFrom: number | nul
     why: r.why,
     next: r.next_at?.toISOString() ?? null,
     last: mine ? (r.last_at?.toISOString() ?? null) : null,
-    missed: mine ? r.missed : null,
-    outcome: mine ? r.outcome : null,
+    missed: mine && !(r.missed === "failed" && r.pending) ? r.missed : null,
+    outcome: !mine ? null : r.posted ? "posted" : r.pending ? "pending" : null,
     mine,
   };
 }

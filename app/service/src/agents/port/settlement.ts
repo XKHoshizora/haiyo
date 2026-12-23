@@ -272,6 +272,7 @@ export const settlementMethods = {
     // Errands: what its end queued or ended goes through the errands' one door (B2b), before the next reply.
     await this.afterErrand(result.errand);
     if (result.next.run) this.announce(result.next.run);
+    if (result.timed) this.deps.timers?.changed(run.conversationId);
     // A notice deciding the next reply appended (a chain budget spent), and whom a refusal of it tells (the owner's number for others'
     // use reached): after the run's end.
     this.actOnTold(result.next);
@@ -490,7 +491,7 @@ export const settlementMethods = {
       // A new Agent's hello that could not be made is no failure its owner is shown; a set-up greeting's is (`quietGreeting`).
       const kept = quietGreeting(final, state.rows[0], agent);
       // (A timer's reply that came to nothing: its timer remembers why — its owner's page says so; the members of a group are told nothing.
-      // One that came, a 重试's: that is forgotten.)
+      // One that came, a retry's: that is forgotten.)
       if (s.triggered_by === "timed" && (reply !== undefined || final.status === "failed" || quietTimed(final, s))) {
         await timedRunEnded(t, run.id, reply !== undefined ? "posted" : quietTimed(final, s) ? "points" : "failed");
       }
@@ -539,6 +540,7 @@ export const settlementMethods = {
         errand: errandNext,
         social: state.rows[0].social,
         retire,
+        ...(s.triggered_by === "timed" ? { timed: true as const } : {}),
       };
     }
   },

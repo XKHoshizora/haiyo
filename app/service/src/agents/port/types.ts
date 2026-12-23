@@ -588,6 +588,8 @@ export interface Recorded {
   social?: boolean;
   /** Pictures in chat: the unlinked attachment rows of pictures its end discarded (`closeOfRun`), to retire now (`retirePictures`). */
   retire: string[];
+  /** A timer made it (agents/timers): what became of that moment is on its owner's page, which is told to read it again. */
+  timed?: true;
 }
 
 /**
@@ -606,4 +608,6 @@ export interface Recovered {
   /** Pictures in chat: the picture posted alone as the run's reply (`postPictureAlone`), to publish; and the files of discarded ones to retire. */
   resumed?: StoredMessage;
   retire?: string[];
+  /** A timer made it, as in `Recorded`. */
+  timed?: true;
 }

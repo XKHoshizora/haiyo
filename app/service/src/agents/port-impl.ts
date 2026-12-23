@@ -51,7 +51,7 @@ import { entryText, contextBudget, holdsNewest, minimalTokens, type ContextEntry
 import { GENERATE_IMAGE, answeringLook, imageSpec } from "./tools/image.ts";
 import { firstLookFailed, firstLookSql, firstLookTurn, lookPrice, type Portrait } from "./first-look.ts";
 import { ledgerOn } from "../images/settings.ts";
-import { timedOfRun } from "./timers/store.ts";
+import { timedToAnswer } from "./timers/store.ts";
 import { saidShown, timedTurn } from "./timers/words.ts";
 import { loadExtension, loadStep } from "../errands/loaders.ts";
 import { finalLineTokens } from "./runtime/loop.ts";
@@ -480,11 +480,11 @@ export class DbAgentPort implements AgentPort {
       // In a group: the Agent must still be a member there (nothing else may have marked the run yet); the same in a social conversation.
       // (With its current stay there, which its notes keep to: `notesFor` `stay`.)
       const groupScene = group ? await loadGroupScene(t, agent, run.conversationId) : null;
-      // A reply a timer made (agents/timers): the fact it was made from, read for it alone (one statement, no other run pays it). It answers
-      // no call: none is dropped, and an empty assignment is no reason to end it.
-      const timed = state.triggered_by === "timed" ? await timedOfRun(t, run.id) : null;
+      // A reply a timer made (agents/timers): the fact it was made from, read for it alone (no other run pays it). It answers no call: none is
+      // dropped, and an empty assignment is no reason to end it.
+      const timed = state.triggered_by === "timed" ? await timedToAnswer(t, run) : null;
       if (timed !== null) flagsOf().timed = timed;
-      // (Its fact is gone: the message its timer was set from was recalled, or removed, before it began. Nothing is left to do.)
+      // (Nothing is left to do: its message was recalled or removed, its timer stopped, or its moment answered by another attempt.)
       else if (state.triggered_by === "timed") return { end: ENDED_QUIETLY };
       if (group && groupScene === null) return { end: REMOVED };
       const scene = groupScene?.scene ?? null;

@@ -247,16 +247,43 @@ export async function timerReaders(q: Queryable, conversationId: string): Promis
   return rows.map((r) => r.id);
 }
 
-/** The fact a run a timer made carries (`agent_runs.timed`); null for any other run. */
-export async function timedOfRun(q: Queryable, runId: string): Promise<Timed | null> {
-  const { rows } = await q.query<{ timed: unknown }>("select timed from agent_runs where id = $1", [runId]);
-  return timedOf(rows[0]?.timed ?? null);
+/**
+ * Whether the moment `timed` came of has its answer in `conversationId`: some attempt at it posted its reply. A moment is answered once: its
+ * owner's 重试 finds nothing to retry (runs.ts `retryRun`), and an attempt that waited ends quietly (`timedToAnswer`).
+ */
+export async function momentPosted(q: Queryable, agentId: string, conversationId: string, timed: { id?: unknown; at?: unknown }): Promise<boolean> {
+  const { rowCount } = await q.query(
+    `select 1 from agent_runs x join messages m on m.conversation_id = x.conversation_id and m.sender_id = x.agent_id and m.client_txn = x.id::text
+      where x.agent_id = $1 and x.conversation_id = $2 and x.triggered_by = 'timed' and x.timed ->> 'id' = $3 and x.timed ->> 'at' = $4 limit 1`,
+    [agentId, conversationId, String(timed.id), String(timed.at)],
+  );
+  return rowCount !== 0;
 }
 
 /**
- * A timer's reply ended (port-impl.ts `recordIn`). Without its answer — for want of its owner's points (`points`, ended quietly) or failed
- * (`failed`) — its timer remembers why that moment did not come to anything; its owner's page says so. With its answer posted (`posted`:
- * a 重试 that came through) that is forgotten again — unless a later moment of the timer has made a reply since, whose outcome it is.
+ * What a run a timer made has to answer as it begins: the fact it was made from (`agent_runs.timed`) — or null when nothing of it is left
+ * to do, and it ends quietly. It may have waited (behind a reply, or as the retry of a failed one), and meanwhile: its message was recalled
+ * or removed, and the fact with it; another attempt posted its moment's reply; its timer was stopped — but its owner's own 重试 is asked for
+ * now, and answered; or it was to say that the timer stops, unread, and its owner has pressed 继续: that would no longer be so.
+ */
+export async function timedToAnswer(q: Queryable, run: { id: string; agentId: string; conversationId: string }): Promise<Timed | null> {
+  const { rows } = await q.query<{ timed: unknown; owner_retry: boolean; state: TimerState | null }>(
+    "select r.timed, r.owner_retry, t.state from agent_runs r left join agent_timers t on t.id = (r.timed ->> 'id')::uuid where r.id = $1",
+    [run.id],
+  );
+  const row = rows[0];
+  const timed = timedOf(row?.timed ?? null);
+  if (row === undefined || timed === null) return null;
+  const stopped = row.state === null || row.state === "stopped";
+  if ((stopped && !row.owner_retry) || (timed.stop === true && row.state === "on")) return null;
+  return (await momentPosted(q, run.agentId, run.conversationId, timed)) ? null : timed;
+}
+
+/**
+ * A timer's reply ended (port/settlement.ts `recordIn`; lost with its process, port/recovery.ts `recoverRun`). Without its answer — for want of its owner's points (`points`, ended quietly) or failed
+ * (`failed`) — its timer remembers why that moment did not come to anything; its owner's page says so — but not while it is being
+ * tried again (routes.ts `toView`). It is written at each failure, not at the last alone: a retry may end with nothing written here (its
+ * Agent paused meanwhile), and the moment did not come all the same. With its answer posted (`posted`) that is forgotten again — unless a later moment of the timer has made a reply since, whose outcome it is.
  */
 export async function timedRunEnded(t: Tx, runId: string, outcome: "posted" | "points" | "failed"): Promise<void> {
   if (outcome !== "posted") {
