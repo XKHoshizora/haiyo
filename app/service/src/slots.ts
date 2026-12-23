@@ -2,8 +2,7 @@ import { AppError } from "./errors.ts";
 
 /**
  * Work in progress per principal, in this process (the service runs as a single instance), with a cap per
- * principal and optionally one for everyone together: uploads (3 at once each) and searches (2 at once each,
- * 4 in all) each have one on `Deps`.
+ * principal and optionally one for everyone together: uploads (3 at once each) have one on `Deps`.
  */
 export interface Slots {
   /**

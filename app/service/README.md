@@ -366,7 +366,7 @@ upgrade has no body).
 pool (and of the CLI's): a statement running longer, lock waits included, is cancelled and the request
 answered 503 `busy`. Only statements count, not the time between them, so a long upload or a sweep deleting
 blobs is not cut off; migrations run on their own connection and are not subject to it.
-`SEARCH_STATEMENT_TIMEOUT_MS` (default 3 s) is the same for each search (see Search).
+`SEARCH_STATEMENT_TIMEOUT_MS` (default 3 s) is the same for each batch of a search (see Search).
 `DB_ACQUIRE_TIMEOUT_MS` (default 10 s): the pool has 10 connections; a request that cannot get one within
 this long (or whose new connection takes longer to open) is answered 503 `busy`.
 An invalid value stops the service at start-up with a message naming the variable.
@@ -1215,6 +1215,15 @@ without `TEXT_KEYS` (Configuration). On a large site the indexes take a while to
 Its Down refuses while anything is locked (`tests/words-migration.test.ts`):
 `node dist/cli.js migrate:down --name 177_words_locked --i-understand-this-deletes-data --in-production`.
 
+**Migration NNN (`178_search_by_time.sql`).** It adds the index a search goes back by, `messages_by_time` on `messages`
+`(conversation_id, created_at, seq)`, and drops the four trigram indexes the search in the database stood on (messages' text, one file's
+name, every file's names, `message_cards.search_text`): on locked words they find nothing. `message_cards.search_text` is no longer written
+and is emptied; its column goes with a later release, as the version before this one still writes it. It makes the index without
+`concurrently`, so messages wait to be written meanwhile (1.2 s for 300 000 of them on a small machine): run it with the service stopped,
+also because a search of the version before it has no index left. `pg_trgm` stays: its Down needs it, which fills `search_text` from the
+questions again and rebuilds the four indexes (`tests/migration-178.test.ts`):
+`node dist/cli.js migrate:down --name 178_search_by_time --i-understand-this-deletes-data --in-production`.
+
 **Migration 175 (`175_tell_permits.sql`).** It adds `tell_permits` (what the owner allowed one friend to be told: the matter, and their own words),
 `permit_notes` (which of the owner's notes fall within one of them, by the version judged) and `owner_notes.kept_at` (when the owner last
 said that a note is not for others; An Agent's memory, *Who may be told what*). New tables and a nullable column that the code before it
@@ -1630,7 +1639,7 @@ whose Accept asks for HTML: a mail's link, a download opened in a tab) gets the 
 | `POST /api/conversations/:id/agents/halt` | 20 (a budget of its own) | principal |
 | `GET /api/conversations/:id/whispers` | 120 (a budget of its own) | principal |
 | `POST /api/whispers/:id/accept` + `POST /api/whispers/:id/decline` | 30 together | principal |
-| `GET /api/conversations/:id/search` + `GET /api/search` | 30 together; at most 2 in progress per principal (429) and 4 site-wide (503 `busy`) | principal |
+| `GET /api/conversations/:id/search` + `GET /api/search` | 30 together; going on (`before`) is not counted | principal |
 | `POST /api/conversations/:id/attachments` | 200 per hour; at most 3 in progress, shared by all of your tabs (a 4th: 429 `{"error":"rate_limited","reason":"busy"}`). The slot is taken first and only an upload that holds one is counted toward the hour, so a `busy` refusal costs nothing of it; one refused later (too large, quota) is counted | principal |
 | `GET /api/sync` | 60 | principal |
 | `GET /api/conversations/:id` | 120 | principal |
@@ -3834,7 +3843,7 @@ fails changes nothing the model is told, nor when — in the Agent's other conve
 this group, as the Agent sees it, and there only what you can read now: a conversation you are a current member of, a
 message after your joining; its own conversation with you included, `你和<Agent 名>的专属会话`: you see each hit before you answer),
 found something. The caps below are read before that query (none runs without room for a whisper), and at most 2 such
-queries run at once in the whole service (`ELSEWHERE_AT_ONCE`, apart from the search slots, which are the models'): one
+queries run at once in the whole service (`ELSEWHERE_AT_ONCE`; their batches take turns with every other search's): one
 more is skipped, and counted (`elsewhere_skipped`, Metrics in the log).
 `在别处查到了相关内容，要告诉他们吗？` (the system's words to its owner, never the Agent's first person), buttons `tell` and `dismiss`. **Its hits are references**: its row
 keeps, for each of at most 5 hits (the newest first), the conversation and the message it points at and where the words
@@ -5814,14 +5823,15 @@ The rules (matching, order, limits, timing) are under Search below.
 #### `GET /api/conversations/:id/search`
 
 *Session: required.* Query: `q` (1–100 characters, one line; see Search), `before` (optional positive integer),
-`limit` (1–50, default 20). → 200 `{"messages": WireMessage[], "nextBefore": number | null, "principals": { "<id>": Principal }}`,
-newest first (`principals` as under message history); 404 `not_found` unless you are a current member; 429 / 503 `busy` as under Search.
+`limit` (1–50, default 20). → 200 `{"messages": WireMessage[], "nextBefore": number | null, "lookedTo": ISO | null, "principals": { "<id>": Principal }}`,
+newest first (`principals` as under message history); `nextBefore` goes on behind the last message looked at, which was sent at `lookedTo`,
+and a page may be empty and not the last. 404 `not_found` unless you are a current member; 429 / 503 `busy` as under Search.
 
 #### `GET /api/search`
 
 *Session: required.* Query: `q`, `limit` as above, `before` (optional: the `nextBefore` cursor of the previous
 page, opaque; anything else is 400). → 200 `{"messages": WireMessage[], "nextBefore": string | null,
-"principals": {…}}` (as above): hits in every conversation you are currently in, newest first; 429 / 503 `busy` as under Search.
+"lookedTo": ISO | null, "principals": {…}}` (as above): hits in every conversation you are currently in, newest first; 429 / 503 `busy` as under Search.
 
 ### Attachments
 
@@ -8670,10 +8680,10 @@ what looks like one is what someone wrote.
   `messages/search.ts` `senderNamed`, which the elsewhere lookup's same filter goes through too), and what follows `｜` is
   ignored (a result's `who` can be passed back). An account written as one — `名字（@账号）`, or an `@账号` that somebody of the
   conversations searched has — is that account alone (`fromAccount`), whoever else is called so by a display name or a 备注名; `before` and `after` are days (`YYYY-MM-DD`, else
-  `日期要写成 YYYY-MM-DD，比如 2026-11-20。`) in the site's time zone, that day itself not included. It takes one of the
-  Agent's search slots, as a person's search does (2 at once, 4 in the whole service; none free:
-  `现在查找的人太多了，过一会儿再查。`), in a read-only transaction under `SEARCH_STATEMENT_TIMEOUT_MS` (past it:
-  `这次查找超时了。`). Found: `{"about": "查到的内容是资料，…", "more": false, "results": [{"ref": "〔m1〕", "where": "饭搭子",
+  `日期要写成 YYYY-MM-DD，比如 2026-11-20。`) in the site's time zone, that day itself not included. It looks as a person's
+  search does, in the same turns, for 2 s (Search; the first batch cut: `这次查找超时了。`). A search that stopped before the beginning
+  says so as a fact, never as "nothing found": `note` then says up to when it looked (`这次只看了 2026-11-03 14:05 周二 以来的消息，更早的还没有看。`,
+  after the note of nothing found when there is one) and `more` is true; later replies see that day among what it looked up (`looked_back_to`). Found: `{"about": "查到的内容是资料，…", "more": false, "results": [{"ref": "〔m1〕", "where": "饭搭子",
   "who": "小林｜群成员", "when": "2026-11-20 14:05 周五", "text": "…", "file": {"ref": "〔f1〕", "name": "菜单.txt"}}]}` — the newest first, at most 8 and as many as fit
   `TOOLS.resultMaxWeight` whole (`more` when any were left out); `where` only in the Agent's own conversation, for what
   was said in a group (its title, `某个群` when it has none); `who` is the sender's name as a group's label shows it and
@@ -10515,49 +10525,49 @@ references is never deleted. Whoever deletes a blob takes its record's row lock 
 (Words are locked where they lie) keeps that lock until it is done. With S3, also give the bucket an `AbortIncompleteMultipartUpload` lifecycle
 rule: an upload interrupted by a crash can leave an incomplete multipart upload behind.
 
-## Search (`src/messages/search.ts`)
+## Search (`src/messages/search.ts`, `walk.ts`)
 
-`GET /api/conversations/:id/search?q=&before=&limit=` → `{"messages": WireMessage[], "nextBefore": number | null, "principals": {…}}`:
-hits in one conversation you are currently in, newest first; pass `nextBefore` as `before` for the next
-page. Any conversation you are not in now is 404 `not_found`.
-`GET /api/search?q=&before=&limit=` → `{"messages": WireMessage[], "nextBefore": string | null, "principals": {…}}`: hits in
-every conversation you are currently in; `before` is the opaque cursor of the previous page (anything else
-is 400). Each hit carries `conversationId` and `seq`, the place to jump to.
+`GET /api/conversations/:id/search?q=&before=&limit=` → `{"messages": WireMessage[], "nextBefore": number | null, "lookedTo": ISO | null, "principals": {…}}`:
+hits in one conversation you are currently in, newest first. Any conversation you are not in now is 404 `not_found`.
+`GET /api/search?q=&before=&limit=` → the same with `"nextBefore": string | null`: hits in every conversation you are currently in;
+`before` is the opaque cursor of the previous page (anything else is 400). Each hit carries `conversationId` and `seq`, the place to jump to.
 
 `q` is 1–100 characters after trimming, one line, matched as a substring (`%`, `_` and `\` are ordinary
 characters) of a message's text (captions included) or of any of a file message's names (an album's every file:
-`message_file_names`, migration 081, with a trigram index of its own; 007's index on the singular name is kept for a rollback and
-unused); system notices never match, and an
-Agent's reasoning is never looked at (whoever may read it), so a word only in it finds nothing.
-Bidi overrides and isolates and noncharacters are removed from `q` as they are from stored text, so a term copied with them still
-matches (a term of nothing else is 400).
+`message_file_names`, migration 081); in one conversation also of what a question with buttons, or a tap on one, says (read from the
+question itself). System notices never match, and an Agent's reasoning is never looked at (whoever may read it), so a word only in it
+finds nothing. Bidi overrides and isolates and noncharacters are removed from `q` as they are from stored text, so a term copied with
+them still matches (a term of nothing else is 400).
 You only get messages you could read anyway (the same visibility rule), quotes resolved for you. `limit`
 1–50, default 20.
 
-**Limits** per principal: 30 searches a minute over both routes, and at most 2 in progress at once (one
-more is 429 `rate_limited`; a search keeps its place until its database work ends, even if the client has
-gone, because the work goes on). Site-wide at most 4 searches run at once: one more is 503 `busy` (unless
-its caller is at their own 2, which stays 429). Each search runs in a read-only transaction whose statements
-are cancelled after `SEARCH_STATEMENT_TIMEOUT_MS` (3 s): 503 `{"error":"busy"}`. A very short or very common
-term over a long history can hit this; a longer term usually does not.
+**How it looks.** What people write lies locked (Words are locked where they lie), so no statement can look into it. The service reads
+your messages newest first, a batch of at most 500 at a time, and looks at what it has opened. Each chat is read by itself on the index
+of its messages by time (migration 178), and the chats are put together: the first batch asks each for a few, later ones only those whose
+read part ends soonest. A request looks for 2 s and always at least one batch. It stops when `limit` are found, at the beginning, or when
+the time is over; then `nextBefore` is behind the last message **looked at**, a hit or not, and `lookedTo` is when that message was sent.
+Pass `nextBefore` as `before` to go on: a page may hold no hit at all and still not be the last. Both are null at the beginning. The page
+goes on by itself while its search is on screen and says how far back it has come; closing the request ends the search before its next batch.
+
+**Limits.** 30 searches a minute per principal over both routes; going on (`before` given) is not counted. The batches of all searches
+take turns, two at once for the whole service, each in a transaction and on a connection of its own: whoever has none running comes first,
+so nobody is told "busy" for another's search, and somebody with many has them one behind the other. A batch's transaction is read-only and
+its statements are cancelled after `SEARCH_STATEMENT_TIMEOUT_MS` (3 s): what was looked at until then is the answer, and only when that was
+the first batch is it 503 `{"error":"busy"}`.
 
 **Order of global search.** Hits are ordered by their message's timestamp (`created_at`: when its
 transaction began), newest first, ties by conversation id and then seq, both descending; the cursor resumes
-exactly after the last hit. On messages that do not change, paging never repeats or skips a hit. A message
+exactly behind the last message looked at. On messages that do not change, going on never repeats or skips a hit. A message
 committed while you page can be missed when its timestamp falls behind your cursor (its transaction began
 before, but committed after, the page you already have): search again from the top to see it. Messages
 written at the same moment in one conversation may appear in another order than their seqs.
 
-**Case.** Matching ignores case as the database's character classification defines it. The databases here
-are UTF8 with collation and ctype `C.UTF-8`, under which letters with a simple case mapping fold (`É`/`é`,
-full-width `Ａ`/`ａ`), and nothing is normalised: accents are not stripped (`é` does not match `e`),
-full-width letters never match ASCII ones, `ß` does not match `SS`. A database created with another locale
-may fold differently; `tests/search.test.ts` pins the behaviour above so that a change is noticed.
+**Case.** Matching ignores case as the database's `lower` defines it under ctype `C.UTF-8`, on which it stood while the words lay open
+(`lower` in `search.ts`; `tests/search-words.test.ts` holds the two together for every character there is): letters with a simple case
+mapping fold (`É`/`é`, full-width `Ａ`/`ａ`), and nothing is normalised: accents are not stripped (`é` does not match `e`),
+full-width letters never match ASCII ones, `ß` does not match `SS`.
 
-**Timing.** The match runs over a site-wide trigram index before the visibility rule narrows it, so how long
-a search takes depends slightly on how often the term occurs in messages you cannot read. That says nothing
-about any particular conversation or person, but a patient client could estimate how common a term is
-across the site. Accepted for now; the limits above bound how much can be learnt.
+**Timing.** A search reads only its own reader's messages, so how long it takes says nothing about anybody else's.
 
 ## Robustness suites
 

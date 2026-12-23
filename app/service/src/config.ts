@@ -1762,7 +1762,7 @@ const envSchema = z.object({
     .pipe(z.string().regex(/^[0-9]{1,4}$/, "SWEEP_INTERVAL_MINUTES must be a whole number of minutes from 0 to 1440"))
     .transform(Number)
     .pipe(z.number().max(1440, "SWEEP_INTERVAL_MINUTES must be at most 1440 (one day)")),
-  /** A search's statements are cancelled after this long (503 busy). */
+  /** The statements of one batch of a search are cancelled after this long (messages/walk.ts: 503 busy when nothing was looked at yet). */
   SEARCH_STATEMENT_TIMEOUT_MS: z.coerce.number().int().positive().default(3_000),
   // The iOS app's four (`appleSettings` checks them): none of them ever stops the start — a chat service must not fail to
   // boot because of a push key; a malformed one switches off what needs it, and a warning at start names it.

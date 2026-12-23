@@ -18,14 +18,14 @@ import { agentSeenSql, handleOf } from "./store.ts";
 export const remarksThere = (q: Queryable): Promise<boolean> => tableThere(q, "contact_remarks");
 
 /**
- * Slice 2: the 备注名 `ownerId` gave each of `ids`, by id (those with none are absent) — for what `ownerId`'s own conversation with their
+ * Slice 2: the 备注名 `ownerId` gave each of `ids` (or everybody), by id (those with none are absent) — for what `ownerId`'s own conversation with their
  * Agent reads (errands/ask.ts candidates, the reply's passage). Empty before migration 123.
  */
-export async function remarksGiven(q: Queryable, ownerId: string, ids: readonly string[]): Promise<Map<string, string>> {
+export async function remarksGiven(q: Queryable, ownerId: string, ids: readonly string[] | "all"): Promise<Map<string, string>> {
   if (ids.length === 0 || !(await remarksThere(q))) return new Map();
   const { rows } = await q.query<{ target_id: string; remark: string }>(
-    "select target_id, remark from contact_remarks where owner_id = $1 and target_id = any($2::uuid[])",
-    [ownerId, ids],
+    `select target_id, remark from contact_remarks where owner_id = $1${ids === "all" ? "" : " and target_id = any($2::uuid[])"}`,
+    ids === "all" ? [ownerId] : [ownerId, ids],
   );
   return new Map(rows.map((r) => [r.target_id, r.remark]));
 }

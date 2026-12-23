@@ -18,10 +18,6 @@ const RIGHT: ReadonlyArray<{ file: string; what: string; how: string; why: strin
   { file: "whispers/store.ts", what: "w.body->'detail'->'hits'", how: "@>", why: "asks for a conversationId, which stays readable" },
   { file: "memory/waiting.ts", what: "c.ops", how: "@>", why: "asks for an op and a noteId, which stay readable" },
   { file: "conversations/system.ts", what: "m.body::text", how: "strpos()", why: "looks for an account's id, and every id in an event stays readable" },
-  // The search over messages and over the names of people is a change of its own (the search lane), which ends these three.
-  { file: "messages/search.ts", what: "m.body->>'text'", how: "ilike", why: "the search lane's" },
-  { file: "messages/search.ts", what: "choice.words", how: "ilike", why: "the search lane's" },
-  { file: "principals/search.ts", what: "n.remark", how: "lower()", why: "the search lane's" },
   // Not a locked column.
   { file: "social/agent-contacts.ts", what: "g.subject", how: "in", why: "a list of ids the statement was given" },
   // No SQL.

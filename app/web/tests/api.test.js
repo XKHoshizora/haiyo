@@ -121,6 +121,7 @@ const table = [
   ["searchConversation", () => routes.searchConversation(ID, { q: "100% 报告" }), "GET", `/api/conversations/${ID}/search?q=100%25+%E6%8A%A5%E5%91%8A`, undefined],
   ["searchConversation (page)", () => routes.searchConversation(ID, { q: "a", before: 9, limit: 20 }), "GET", `/api/conversations/${ID}/search?q=a&before=9&limit=20`, undefined],
   ["searchAll", () => routes.searchAll({ q: "a" }), "GET", "/api/search?q=a", undefined],
+  ["searchAll (ended early)", () => routes.searchAll({ q: "a", signal: new AbortController().signal }), "GET", "/api/search?q=a", undefined],
   ["searchAll (cursor)", () => routes.searchAll({ q: "a", before: "cur+sor/=", limit: 5 }), "GET", "/api/search?q=a&before=cur%2Bsor%2F%3D&limit=5", undefined],
   // Agents, proposals, replies, providers, usage, site models (batch 2A)
   ["listAgents", () => routes.listAgents(), "GET", "/api/agents", undefined],

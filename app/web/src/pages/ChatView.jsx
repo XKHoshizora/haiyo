@@ -223,8 +223,8 @@ function useRoomForGroupName(head, title, picture) {
   }, [head, title, picture]);
 }
 
-/** `covered`: the details panel lies over the chat (AppShell.jsx `sideOver`). */
-export function ChatView({ conv, covered = false }) {
+/** `covered`: the details panel lies over the chat (AppShell.jsx `sideOver`); `shown`: on screen, not behind a phone's list. */
+export function ChatView({ conv, covered = false, shown = true }) {
   const { state, dispatch, actions } = useStore();
   const phone = usePhone();
   const up = useUp();
@@ -274,7 +274,7 @@ export function ChatView({ conv, covered = false }) {
   useLayoutEffect(() => {
     previous.current = { id: conv.id, seq: conv.lastSeq, sending: last?.seq === null };
   }, [conv.id, conv.lastSeq, last?.seq]);
-  const search = useMessageSearch(searching ? query : "", (term, before) => actions.searchConversation(conv.id, { q: term, before }), conv.id, state.recalls);
+  const search = useMessageSearch(searching ? query : "", (term, before, signal) => actions.searchConversation(conv.id, { q: term, before, signal }), { scope: conv.id, recalls: state.recalls, shown });
   const showHits = searching && q !== "";
   const hits = useMemo(() => search.hits.map((m) => searchHitView(m, { meId: state.account?.id ?? null, now: Date.now() })), [search.hits, state.account?.id]);
   const jumpTo = useJumpTo();
@@ -838,7 +838,7 @@ export function ChatView({ conv, covered = false }) {
         <div className="chat-search">
           <Search size={16} aria-hidden="true" />
           <input autoFocus value={query} maxLength={100} onChange={(e) => setQuery(e.target.value)} onKeyDown={e=>{if(isEscape(e)){setQuery("");setSearching(false);}}} placeholder="在本会话中搜索" aria-label="在本会话中搜索" />
-          <span className="muted">{showHits && search.status === "ready" ? `${hits.length}${search.more ? "+" : ""} 条结果` : ""}</span>
+          <span className="muted">{showHits && search.status === "ready" && (hits.length > 0 || !search.more) ? `${hits.length}${search.more ? "+" : ""} 条结果` : ""}</span>
           <IconBtn label="关闭会话搜索" onClick={()=>{setQuery("");setSearching(false);}}><X size={16}/></IconBtn>
         </div>
       )}

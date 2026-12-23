@@ -37,6 +37,61 @@ test("global search finds a Chinese fragment in an older message and jumps to it
   await expect(messagesWith(chat, target)).toBeInViewport();
 });
 
+test("a search goes on by itself from where the service stopped: what it finds comes below what there is, and closed it asks no more", async ({ people }) => {
+  const word = hanTag(6);
+  const ann = await people.member("Ann", { open: false });
+  const bo = await people.member("Bo", { open: false });
+  const conversationId = await befriend(ann, bo);
+  for (const n of [1, 2, 3]) {
+    await sendApi(bo, conversationId, `${word} 第${n}条`);
+    await sendApi(ann, conversationId, "填充消息");
+  }
+  ann.page = await people.openApp(ann);
+  // The service stops after one, as it does after two seconds of a long history; each answer waits to be let through.
+  const waiting = [];
+  let asked = 0;
+  await ann.page.route("**/api/search?*", async (route) => {
+    asked += 1;
+    const url = new URL(route.request().url());
+    url.searchParams.set("limit", "1");
+    await new Promise((go) => waiting.push(go));
+    await route.continue({ url: url.toString() }).catch(() => {}); // (The page may have ended the request meanwhile.)
+  });
+  const answer = async (n) => {
+    await expect.poll(() => waiting.length).toBe(1);
+    expect(asked).toBe(n);
+    waiting.shift()();
+  };
+  const hits = ann.page.getByRole("button").filter({ hasText: word });
+  const looking = ann.page.getByText("正在往前找，已找到 今天");
+  const goOn = ann.page.getByRole("button", { name: "继续向更早的记录搜索" });
+
+  await searchEverywhere(ann.page, word);
+  await answer(1);
+  await expect(hits).toHaveText([/第3条/]);
+  await expect(looking).toBeVisible();
+  await expect(goOn).toHaveCount(0);
+  const place = await hits.first().boundingBox();
+  await answer(2);
+  await expect(hits).toHaveText([/第3条/, /第2条/]);
+  expect(await hits.first().boundingBox()).toEqual(place);
+  await answer(3);
+  await expect(hits).toHaveText([/第3条/, /第2条/, /第1条/]);
+  // (Behind the first of them the service has one more look, at what is left.)
+  if (await looking.isVisible()) await answer(4);
+  await expect(looking).toHaveCount(0);
+  await expect(goOn).toHaveCount(0);
+
+  // Another search, closed while it goes on.
+  await searchEverywhere(ann.page, `${word} 第`);
+  const before = asked;
+  await expect.poll(() => asked).toBe(before + 1);
+  await searchEverywhere(ann.page, "");
+  waiting.shift()();
+  await ann.page.waitForTimeout(1500);
+  expect(asked).toBe(before + 1);
+});
+
 test("closing in-conversation search keeps the list where it was: at the newest message, or scrolled up", async ({ people }) => {
   const { ann, bo } = await chatWithHistory(people, null, 45);
   await openChat(bo.page, ann.displayName);

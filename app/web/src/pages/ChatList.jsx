@@ -52,12 +52,13 @@ function matches(state, conv, q) {
   return [convTitle(state, conv), peer?.displayName ?? "", peer?.handle ?? "", lastPreview(state, conv), TYPE_LABEL[conv.type] ?? ""].some((text) => text.toLowerCase().includes(q));
 }
 
-export function ChatList() {
+/** `shown`: on screen, not behind the page that was opened from it (a phone shows one at a time). */
+export function ChatList({ shown = true }) {
   const { state, dispatch, actions } = useStore();
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all");
   // Below the local matches: the messages that contain the text (searched at the service, in every conversation I am in).
-  const search = useMessageSearch(query, (term, before) => actions.searchAll({ q: term, before }), "all", state.recalls);
+  const search = useMessageSearch(query, (term, before, signal) => actions.searchAll({ q: term, before, signal }), { scope: "all", recalls: state.recalls, shown });
   const hits = useMemo(() => search.hits.map((m) => searchHitView(m, { meId: state.account?.id ?? null, now: Date.now() })), [search.hits, state.account?.id]);
   const jumpTo = useJumpTo();
   const [menu, setMenu] = useState(false);

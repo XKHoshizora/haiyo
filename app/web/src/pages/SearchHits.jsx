@@ -2,7 +2,7 @@ import React from "react";
 import { searchErrorText } from "../data/errorTexts.js";
 import { convTitle, drawnTextOf, senderName } from "../state/selectors.js";
 import { useStore } from "../data/store.jsx";
-import { hitText, withPictureLabel } from "../data/viewmodel.js";
+import { formatDay, hitText, withPictureLabel } from "../data/viewmodel.js";
 import { Avatar, Btn, ConvAvatar } from "../ui/primitives.jsx";
 
 const escapePattern = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -36,35 +36,25 @@ export function Highlight({ text, q }) {
   return parts.map((part, i) => (typeof part === "string" ? <React.Fragment key={`t${i}`}>{part}</React.Fragment> : part));
 }
 
-/** Loading, empty, error and "more" lines under a list of hits (as `<li>`s; `search` is `useMessageSearch`'s result). */
+/**
+ * The one line under a list of hits (a `<li>`; `search` is `useMessageSearch`'s result): searching, how far back it has looked while it
+ * goes on, the button for the next ones, why it stopped, or that there is nothing. Hits come in above it, so nothing they push away can be
+ * under a finger: there is a button only once nothing more comes by itself.
+ */
 export function SearchFooter({ search, emptyText }) {
-  const { status, hits, more, loadingMore, error, loadMore, retry } = search;
-  const note = (text, withRetry) => (
+  const { status, hits, more, looking, lookedTo, error, goOn } = search;
+  const note = (text, action = null) => (
     <li className="rows-empty" role="status">
       {text}
-      {withRetry && (
-        <>
-          {" "}
-          <Btn small onClick={retry}>重试</Btn>
-        </>
-      )}
+      {action}
     </li>
   );
   if (status === "loading") return note("正在搜索…");
-  if (status === "error") return note(searchErrorText(error), true);
-  if (status === "ready" && hits.length === 0) return note(emptyText);
-  return (
-    <>
-      {error && note(searchErrorText(error), true)}
-      {more && (
-        <li className="rows-empty">
-          <Btn small disabled={loadingMore} onClick={loadMore}>
-            {loadingMore ? "搜索中…" : "继续向更早的记录搜索"}
-          </Btn>
-        </li>
-      )}
-    </>
-  );
+  if (error) return note(searchErrorText(error), <>{" "}<Btn small onClick={goOn}>重试</Btn></>);
+  // (Not a `status`: read aloud, a line that changes every other second would talk over everything.)
+  if (looking) return <li className="rows-empty">正在往前找，已找到 {formatDay(Date.parse(lookedTo), Date.now())}</li>;
+  if (more) return <li className="rows-empty"><Btn small onClick={goOn}>继续向更早的记录搜索</Btn></li>;
+  return status === "ready" && hits.length === 0 ? note(emptyText) : null;
 }
 
 /**

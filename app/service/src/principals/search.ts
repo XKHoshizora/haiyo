@@ -3,7 +3,7 @@ import type { Queryable } from "../db.ts";
 import { externalCardColumn } from "../messages/principals.ts";
 import { principalDisabledSql } from "./active.ts";
 import { discoverableSql, lookRevisionSql } from "../social/reach.ts";
-import { remarkColumn, remarkOf, remarksThere } from "./remarks.ts";
+import { remarkColumn, remarkOf, remarksGiven, remarksThere } from "./remarks.ts";
 import {
   agentCardColumnsFor,
   AGENT_HANDLE_PATTERN,
@@ -121,15 +121,16 @@ export async function exactMatch(q: Queryable, viewerId: string, term: string, c
  * between any two principals, and one that names an Agent makes no friend of it (F2) —; the Agents of those friends; the Agents
  * that are current members of a GROUP the caller is a current member of (no social conversation, no past member); the Agents with
  * a row whose subject is the caller. Anyone the caller gave a 备注名 (principals/remarks.ts) is matched by it too, comes with it
- * (`remark`) and is ordered by it, the name the caller is shown. A friend an operator disabled (停用账号) is not there, nor through them their Agents (B34 review
- * B5; their Agents are undiscoverable anyway, social/reach.ts). One statement: the relationship rows first (each through its index), their ids deduplicated
+ * (`remark`) and is ordered by it, the name the caller is shown: these lie locked, so they are read first, opened, and given to the
+ * statement. A friend an operator disabled (停用账号) is not there, nor through them their Agents (B34 review
+ * B5; their Agents are undiscoverable anyway, social/reach.ts). Then one statement: the relationship rows first (each through its index), their ids deduplicated
  * (each keeps its first source), then each one's name matched and each Agent's discoverability asked (in whichever order the
  * planner picks), and only then the order — people, friends' Agents, group Agents, contacts, each by name — and the cut at
  * `CIRCLE_MAX`. Its work is bounded by the caller's own relationships, not by the site (D8: 500 friends with 5 Agents each and 50
  * groups, about 30 ms).
  */
 export async function circleOf(q: Queryable, viewerId: string, term: string, config: Pick<Config, "social">): Promise<CircleEntry[]> {
-  const remarks = await remarksThere(q);
+  const called = await remarksGiven(q, viewerId, "all");
   const { rows } = await q.query<Omit<AgentCardRow, "owner_id" | "owner_name" | "intro" | "field"> & {
     rank: number;
     owner_id: string | null;
@@ -162,20 +163,22 @@ export async function circleOf(q: Queryable, viewerId: string, term: string, con
        group by src.id
      ),
      named as (
-       select c.id, c.rank, ${handleOf("p")} as handle, p.display_name, p.avatar_version, p.owner_id, o.display_name as owner_name, a.intro, a.field${externalCardColumn("a")}${remarkColumn(remarks, "p", "$1::uuid")}
+       select c.id, c.rank, ${handleOf("p")} as handle, p.display_name, p.avatar_version, p.owner_id, o.display_name as owner_name, a.intro, a.field${externalCardColumn("a")}, r.own_name
          from candidates c
          join principals p on p.id = c.id
          left join principals o on o.id = p.owner_id
          left join agents a on a.principal_id = p.id
+         left join unnest($3::uuid[], $4::text[]) as r (id, own_name) on r.id = p.id
      )
-     select n.*, (case when n.rank = 0 then 0 else ${lookRevisionSql({ agent: "n.id", viewer: "$1::uuid", socialOn: socialOn(config) })} end) as look_revision
+     select n.*, n.own_name as remark, (case when n.rank = 0 then 0 else ${lookRevisionSql({ agent: "n.id", viewer: "$1::uuid", socialOn: socialOn(config) })} end) as look_revision
        from named n
       where (strpos(lower(n.display_name), lower($2::text)) > 0 or strpos(lower(n.handle), lower($2::text)) > 0
-             or strpos(lower(coalesce(n.owner_name, '')), lower($2::text)) > 0${remarks ? "\n             or strpos(lower(coalesce(n.remark, '')), lower($2::text)) > 0" : ""})
+             or strpos(lower(coalesce(n.owner_name, '')), lower($2::text)) > 0
+             or strpos(lower(coalesce(n.own_name, '')), lower($2::text)) > 0)
         and (n.rank = 0 or ${discoverableSql({ agent: "n.id", viewer: "$1::uuid", socialOn: socialOn(config) })})
-      order by n.rank, ${remarks ? "coalesce(n.remark, n.display_name)" : "n.display_name"}, n.id
+      order by n.rank, coalesce(n.own_name, n.display_name), n.id
       limit ${CIRCLE_MAX}`,
-    [viewerId, term],
+    [viewerId, term, [...called.keys()], [...called.values()]],
   );
   return rows.map((r): CircleEntry => {
     if (r.rank === 0) return { id: r.id, handle: r.handle, displayName: r.display_name, avatarVersion: r.avatar_version, ...remarkOf(r) };
