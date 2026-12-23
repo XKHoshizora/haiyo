@@ -1,6 +1,6 @@
 # Who may be told what
 
-Status: design, final, 2026-12-23. The owner approved the idea (「做这个」). Not built. Migration 174. Reviewed twice (Opus 5.6, GPT-6.3 Astra); what changed is at the end.
+Status: design, final, 2026-12-23. The owner approved the idea (「做这个」). Built, migration 174; the words the Agent reads are still to be tried on real models (`app/service/scripts/try-may-tell.ts`) and the attacks to be played (`scripts/dev/live/may-tell-attack.mjs`). Reviewed twice (Opus 5.6, GPT-6.3 Astra); what changed is at the end.
 
 **The rule.** What the owner said is kept with the person it names. A vault note that everything in it falls under is given to the Agent in a one-to-one talk with that person, and nowhere else. Of two things the owner said, the later one counts.
 
