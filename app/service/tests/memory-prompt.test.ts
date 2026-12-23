@@ -731,8 +731,9 @@ describe("a run on a small model with full rooms", () => {
     const english = (tag: string, i: number) => `${tag} ${String(i).padStart(2, "0")} ${"likes long walks by the sea ".repeat(12)}`.slice(0, 300);
     for (let i = 0; i < 20; i++) await insertOwner(owner.id, english("owner", i), false);
     for (let i = 0; i < 30; i++) await insertSelf(agent.id, english("self", i), false);
-    expect((await db.query<{ w: number }>("select sum(ceil(octet_length(text) / 3.0))::int as w from owner_notes where owner_id = $1", [owner.id])).rows[0]!.w).toBe(2000);
-    expect((await db.query<{ w: number }>("select sum(ceil(octet_length(text) / 3.0))::int as w from agent_notes where agent_id = $1", [agent.id])).rows[0]!.w).toBe(3000);
+    const weighs = (notes: { rows: Array<{ text: string }> }) => notes.rows.reduce((sum, n) => sum + Math.ceil(Buffer.byteLength(n.text) / 3), 0);
+    expect(weighs(await db.query("select text from owner_notes where owner_id = $1", [owner.id]))).toBe(2000);
+    expect(weighs(await db.query("select text from agent_notes where agent_id = $1", [agent.id]))).toBe(3000);
     const conv = agent.conversationId as string;
     // Lines of 250 letters: twenty of them (about 5000 tokens) fit what the notes leave when the passage is counted in weight (about
     // 3000 of the 12 000 for input), not when it is counted a token a letter (about 9000: room for fewer than ten).

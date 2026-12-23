@@ -2,7 +2,10 @@ import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { createDb } from "../../src/db.ts";
 import { undoMigration } from "../../src/migrate.ts";
+import { lockNewWords } from "../../src/words/lock.ts";
+import { JSON_WORDS, LOCKED_COLUMNS } from "../../src/words/plan.ts";
 
 /**
  * The chain of migrations as the runner sees it, read from the folder: so a test that takes back what was applied after a migration
@@ -67,8 +70,31 @@ export function migrationBefore(name: string, dir: string = MIGRATIONS_DIR): str
 
 /**
  * Takes back, newest first, every migration applied after `name` (each confirmed, through `undoMigration`, which refuses any but the
- * last applied): `name` is then the last one applied. `runMigrations` puts them back.
+ * last applied): `name` is then the last one applied. `runMigrations` puts them back. Where 177 goes, what is locked is opened first: its
+ * Down refuses otherwise, and what is under it was written open.
  */
 export async function undoAfter(databaseUrl: string, name: string): Promise<void> {
-  for (const later of migrationsAfter(name).reverse()) await undoMigration(databaseUrl, later, { quiet: true, confirmed: true });
+  const later = migrationsAfter(name).reverse();
+  if (later.includes("177_words_locked")) await openWords(databaseUrl);
+  for (const one of later) await undoMigration(databaseUrl, one, { quiet: true, confirmed: true });
+}
+/** As `undoAfter`, and `name` with them. */
+export async function undoFrom(databaseUrl: string, name: string): Promise<void> {
+  await undoAfter(databaseUrl, name);
+  await undoMigration(databaseUrl, name, { quiet: true, confirmed: true });
+}
+
+/** Every locked word of the database written open, and nothing locked by this process from here on, as with TEXT_SEAL=read. */
+async function openWords(databaseUrl: string): Promise<void> {
+  lockNewWords(false);
+  const db = createDb(databaseUrl);
+  try {
+    for (const place of LOCKED_COLUMNS) {
+      const [table, column] = place.split(".") as [string, string];
+      const { rows } = await db.query<{ at: string; words: unknown }>(`select ctid::text as at, ${column} as words from ${table} where strpos(${column}::text, chr(64976)) > 0`);
+      for (const { at, words } of rows) await db.query(`update ${table} set ${column} = $1 where ctid = $2::tid`, [JSON_WORDS.has(place) ? JSON.stringify(words) : words, at]);
+    }
+  } finally {
+    await db.close();
+  }
 }

@@ -56,13 +56,11 @@ async function own(tag = "one") {
 
 /** Read only the counts back into assertions. In particular a broken post must never print the message bodies. */
 async function posted(id: string, before: string, after: string) {
-  return (await db.query(
-    `select count(*)::int as messages, count(*) filter (where body->>'ack' = 'true')::int as acks,
-            count(*) filter (where body->>'text' = $2)::int as first, count(*) filter (where body->>'text' = $3)::int as last,
-            count(*) filter (where body->'attachment' is not null)::int as pictures
-       from messages where conversation_id = $1 and sender_id in (select agent_id from agent_runs where conversation_id = $1)`,
-    [id, before, after],
-  )).rows[0];
+  const { rows } = await db.query<{ body: { ack?: boolean; text?: string; attachment?: unknown } }>(
+    "select body from messages where conversation_id = $1 and sender_id in (select agent_id from agent_runs where conversation_id = $1)", [id],
+  );
+  const of = (what: (body: (typeof rows)[number]["body"]) => boolean) => rows.filter((r) => what(r.body)).length;
+  return { messages: rows.length, acks: of((b) => b.ack === true), first: of((b) => b.text === before), last: of((b) => b.text === after), pictures: of((b) => b.attachment !== undefined) };
 }
 async function record(run: string, asked: boolean, followed_up = false, acted = false) {
   await vi.waitFor(async () => {
@@ -462,9 +460,10 @@ describe("a reply that says it will act and ends without doing so", () => {
     gateway.reply(`${first}〔m12345〕`);
     await work();
     expect(promise().length).toBe(1);
-    const same = await db.query("select 1 from messages where conversation_id = $1 and body ->> 'text' = $2",
-      [id, JSON.parse(promise()[0]!.state).agent_reply]);
-    expect(same.rowCount).toBe(1);
+    const reply = JSON.parse(promise()[0]!.state).agent_reply as string;
+    const said = (await db.query<{ text: string | null }>("select body ->> 'text' as text from messages where conversation_id = $1", [id])).rows;
+    // (Whether they are the same, and never what either is.)
+    expect(said.filter((m) => m.text === reply).length).toBe(1);
   });
 
   it("honours Stop on the posted run while the judge is answering", async () => {

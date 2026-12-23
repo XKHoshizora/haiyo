@@ -15,6 +15,7 @@ import { api, signIn, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { seedErrand } from "./helpers/errands.ts";
 import { NO_ANSWER_FLOOR, useApp } from "./helpers/harness.ts";
+import { holding } from "./helpers/holding.ts";
 import { ADMIN_ENV, clearOperators, enrolledOwner, makePerson } from "./helpers/operators.ts";
 
 /**
@@ -148,7 +149,7 @@ describe("everything they owned goes", () => {
     await eraseDue(deps());
     expect(await erased(p.id)).toBe(true);
     for (const canary of ["VAULT_CANARY", "SOLO_CANARY"]) {
-      expect([canary, (await db.query("select count(*)::int as n from messages where body::text like $1", [`%${canary}%`])).rows[0].n]).toEqual([canary, 0]);
+      expect([canary, await holding(db, canary, "select body as words from messages")]).toEqual([canary, 0]);
     }
     expect((await db.query("select count(*)::int as n from attachments where conversation_id = $1", [solo])).rows[0].n).toBe(0);
     expect((await db.query("select count(*)::int as n from pending_blobs where key = $1", [key])).rows[0].n).toBe(1);

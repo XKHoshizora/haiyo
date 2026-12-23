@@ -9,6 +9,7 @@ import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { wave } from "./helpers/audio.ts";
 import { useProbeBlobs } from "./helpers/blobs.ts";
 import { useApp } from "./helpers/harness.ts";
+import { holding } from "./helpers/holding.ts";
 import { MULTIPART, multipart } from "./helpers/multipart.ts";
 import { APP_ORIGIN, closeAllSockets, issueTicket, TestSocket } from "./helpers/ws.ts";
 
@@ -235,7 +236,7 @@ describe("a sent file's preview", () => {
         expect(many.attachments[1]).not.toHaveProperty("preview");
       }
     }
-    expect((await db.query("select 1 from messages where conversation_id = $1 and body::text like '%preview%'", [conv])).rows).toEqual([]);
+    expect(await holding(db, "preview", "select body as words from messages where conversation_id = $1", [conv])).toBe(0);
     expect((await api(app, a, "POST", url + "/messages/" + seq + "/recall", {})).status).toBe(200);
     const removed = (await api(app, b, "GET", url + "/messages/" + seq)).json.message;
     expect(removed.removed).toBe(true);

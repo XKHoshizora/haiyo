@@ -8,6 +8,7 @@ import { keepFromOthers, lockRoom, updateNote } from "../src/memory/write.ts";
 import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
+import { saying } from "./helpers/holding.ts";
 
 /**
  * Who may be told what (src/memory/permits.ts; docs/design/2026-12-23-who-may-be-told.md): which of the owner's notes in the vault a friend
@@ -37,7 +38,7 @@ const now = async (): Promise<Date> => (await db.query<{ at: Date }>("select clo
 async function allow(w: World, words: string, matter = words, to: Actor = w.lin): Promise<string> {
   const saidAt = await now();
   expect(await db.tx((t) => givePermit(t, w.owner.id, to.id, { called: "小林", matter, words }, saidAt))).toBe(true);
-  return (await db.query<{ id: string }>("select id from tell_permits where owner_id = $1 and person_id = $2 and matter = $3", [w.owner.id, to.id, matter])).rows[0]!.id;
+  return (await saying(db, matter, "select id, matter as words from tell_permits where owner_id = $1 and person_id = $2", [w.owner.id, to.id]))[0]!;
 }
 const version = async (id: string) => (await db.query<{ v: string }>("select updated_at::text as v from owner_notes where id = $1", [id])).rows[0]!.v;
 /** The judgement says of these notes, as they are written now, that the permission reaches them. */

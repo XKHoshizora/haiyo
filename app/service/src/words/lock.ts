@@ -262,6 +262,7 @@ export const READABLE_KEYS = [
   "lookOffer",
 ] as const;
 const readable: ReadonlySet<string> = new Set(READABLE_KEYS);
+export const isReadableKey = (key: string): boolean => readable.has(key);
 
 /** Keys whose whole value is one piece: what a reply's tools were given and gave, which no statement looks into. */
 const ONE_PIECE: ReadonlySet<string> = new Set(["toolCalls", "queries", "material"]);

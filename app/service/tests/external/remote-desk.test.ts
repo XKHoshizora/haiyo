@@ -297,7 +297,8 @@ describe("one delivery, by request id, in order, or an honest reason under the m
     expect(done.json.seqs[0]).toBe(first.json.message.seq);
     const rows = await db.query("select seq, sender_id, body ->> 'text' as text from messages where conversation_id = $1 and seq = any($2::bigint[]) order by seq", [agent.conversationId, done.json.seqs]);
     expect(rows.rows.map((r) => r.text)).toEqual(["1", "2\n\n4", "3"]);
-    expect((await db.query("select 1 from messages where conversation_id = $1 and body ->> 'text' like '%1%' and sender_id = $2", [agent.conversationId, rows.rows[0].sender_id])).rowCount).toBe(1);
+    const theirs = await db.query("select body ->> 'text' as text from messages where conversation_id = $1 and sender_id = $2", [agent.conversationId, rows.rows[0].sender_id]);
+    expect(theirs.rows.filter((r) => r.text?.includes("1"))).toHaveLength(1);
     // The same receipt again answers the same seqs, nothing stored twice.
     expect((await receipt({ requestId: "one", turn: "s/1", last: true, end: "completed", said: "2\n\n1\n\n4", answer: "3" })).json.seqs).toEqual(done.json.seqs);
     expect((await view()).jobs).toEqual([]);

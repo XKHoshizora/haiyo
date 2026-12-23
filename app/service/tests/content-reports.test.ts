@@ -7,6 +7,7 @@ import { api, befriend, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useProbeBlobs } from "./helpers/blobs.ts";
 import { useApp } from "./helpers/harness.ts";
+import { holding } from "./helpers/holding.ts";
 import { scriptedGateway } from "./helpers/models.ts";
 import { MULTIPART, multipart } from "./helpers/multipart.ts";
 import { ADMIN_ENV, clearOperators, enrolledOwner, type Owner } from "./helpers/operators.ts";
@@ -359,7 +360,7 @@ describe("the re-review of 2026-12-16 (round 3)", () => {
     const sock = await socketOf(w.a);
     const id = (await reportContent(w.b, { kind: "message", conversationId: w.g, seq, attach: false })).json.id as string;
     expect((await proven(owner, "message.hide", { reportId: id })).status).toBe(200);
-    expect((await db.query("select count(*)::int as n from messages where body::text like '%HEARD_CANARY%'")).rows[0].n).toBe(0);
+    expect(await holding(db, "HEARD_CANARY", "select body as words from messages")).toBe(0);
     const again = await sock.next((e) => e.type === "message" && e.message?.seq === notice.seq && e.message?.conversationId === x.conversationId);
     expect(JSON.stringify(again)).not.toContain("HEARD_CANARY");
   }, 120_000);
@@ -382,7 +383,7 @@ describe("the re-review of 2026-12-16 (round 3)", () => {
     expect((await proven(owner, "message.hide", { reportId: id })).status).toBe(200);
     // The change's record (its stable link) loses the words; the unlinked notice is left as it was.
     expect(JSON.stringify((await db.query("select ops from memory_changes where id = $1", [change])).rows[0].ops)).not.toContain("OLD_CANARY");
-    expect((await db.query("select count(*)::int as n from messages where conversation_id = $1 and body::text like '%OLD_CANARY%'", [x.conversationId])).rows[0].n).toBe(1);
+    expect(await holding(db, "OLD_CANARY", "select body as words from messages where conversation_id = $1", [x.conversationId])).toBe(1);
   }, 120_000);
 
   it("a summary covering an Agent's reply by the place of the question it answered is dropped with the reply", async () => {

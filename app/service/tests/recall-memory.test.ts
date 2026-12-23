@@ -4,6 +4,7 @@ import { createWhisper, readableHits } from "../src/whispers/store.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
+import { holding } from "./helpers/holding.ts";
 import { scriptedJudge } from "./helpers/judge.ts";
 import { FAST, flagHelpers, JUDGE } from "./helpers/memory-flags.ts";
 import { scriptedGateway } from "./helpers/models.ts";
@@ -70,8 +71,8 @@ it.each(["during", "after"])("recall %s hearsay extraction leaves nothing of the
   }
   expect(await speakers()).toEqual(when === "during" ? [] : [third.id]);
   if (when === "during") expect((await db.query("select seq::int from memory_flags where agent_id = $1 and kind = 'hearsay'", [agent.id])).rows).toEqual([{ seq: next }]);
-  expect((await db.query("select 1 from memory_changes where agent_id = $1 and strpos(ops::text, $2) > 0", [agent.id, text])).rowCount).toBe(0);
-  expect((await db.query("select 1 from messages where conversation_id = $1 and strpos(body::text, $2) > 0", [agent.conversationId, text])).rowCount).toBe(0);
+  expect(await holding(db, text, "select ops as words from memory_changes where agent_id = $1", [agent.id])).toBe(0);
+  expect(await holding(db, text, "select body as words from messages where conversation_id = $1", [agent.conversationId])).toBe(0);
 });
 
 it("recall refreshes a whisper elsewhere and keeps just the remaining excerpt", async () => {

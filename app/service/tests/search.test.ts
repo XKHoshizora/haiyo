@@ -378,7 +378,8 @@ describe("global search", () => {
     for (let i = 0; i < 4; i++) await say(a, g1, `tie one ${i}`);
     for (let i = 0; i < 97; i++) await say(a, g2, `pad ${i}`);
     for (let i = 0; i < 4; i++) await say(a, g2, `tie two ${i}`);
-    await db.query("update messages set created_at = '2026-01-01T00:00:00.123456Z' where body->>'text' like 'tie %'");
+    const said = (await db.query<{ id: string; text: string | null }>("select id, body->>'text' as text from messages")).rows;
+    await db.query("update messages set created_at = '2026-01-01T00:00:00.123456Z' where id = any($1::bigint[])", [said.filter((m) => m.text?.startsWith("tie ")).map((m) => m.id)]);
     const all = keys(await global(b, "tie"));
     expect(all).toHaveLength(8);
     const seqsIn = (g: string) => all.filter((k) => k.startsWith(`${g}#`)).map((k) => Number(k.split("#")[1]));

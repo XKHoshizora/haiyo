@@ -21,6 +21,7 @@ import { clearTrials, priceOf, trialOf } from "../src/site-trials.ts";
 import { api, signUp } from "./helpers/actors.ts";
 import { mustCreateAgent } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
+import { holding } from "./helpers/holding.ts";
 import { cannedStream, protocolStub, type ProtocolStub, type StubRequest } from "./helpers/models.ts";
 import { ADMIN_ENV, clearOperators, enrolledOwner, makePerson, OWNER_EMAIL, setOperatorPassword, type Browser } from "./helpers/operators.ts";
 
@@ -418,12 +419,10 @@ describe("connecting a vendor: the key, tried, then offered", () => {
     expect(saved.status).toBe(200);
     expect(saved.json.receipt.result.recipients).toEqual([new URL(stub.baseUrl).host]);
     expect((await command(owner.b, "connection.save", input, operationId)).json.replayed).toBe(true);
-    const mails = await db.query<{ recipient: string; correct: boolean }>(
-      "select recipient, body not like '%6 小时%' and strpos(body, $1) > 0 and body like '%历史版本%' and body like '%新增%' as correct from mail_outbox where kind = 'operator_action' and body like '%也会发给%' order by recipient",
-      [saved.json.receipt.result.connection],
-    );
-    expect(mails.rows.map((m) => m.recipient)).toEqual([OWNER_EMAIL, "second@example.test"]);
-    expect(mails.rows.every((m) => m.correct)).toBe(true);
+    const mails = (await db.query<{ recipient: string; body: string }>("select recipient, body from mail_outbox where kind = 'operator_action' order by recipient")).rows
+      .filter((m) => m.body.includes("也会发给"));
+    expect(mails.map((m) => m.recipient)).toEqual([OWNER_EMAIL, "second@example.test"]);
+    expect(mails.every((m) => !m.body.includes("6 小时") && [saved.json.receipt.result.connection, "历史版本", "新增"].every((s) => m.body.includes(s)))).toBe(true);
   });
 
   it("先只给我自己试: only with the operator's own account linked; then a choice for that person alone, without a new recipient notice", async () => {
@@ -436,7 +435,7 @@ describe("connecting a vendor: the key, tried, then offered", () => {
     const saved = await command(owner.b, "connection.save", input);
     expect(saved.status).toBe(200);
     expect(saved.json.receipt.result.recipients).toEqual([]);
-    expect((await db.query("select 1 from mail_outbox where kind = 'operator_action' and body like '%新增%'")).rowCount).toBe(1);
+    expect(await holding(db, "新增", "select body as words from mail_outbox where kind = 'operator_action'")).toBe(1);
     const other = await signUp(people, "siteother");
     const ids = async (who: typeof me) => (await api(people, who, "GET", "/api/models")).json.siteModels.map((m: { id: string }) => m.id);
     const modelId = saved.json.receipt.result.models[0];
@@ -462,7 +461,7 @@ describe("a stand-in and a replacement", () => {
     const set = await publish({ takeovers: [{ id, standIn: target }] });
     expect(set.status).toBe(200);
     expect(set.json.receipt.result.recipients).toContain(new URL(stub.baseUrl).host);
-    expect((await db.query("select 1 from mail_outbox where kind = 'operator_notice' and body like '%也会发给%'")).rowCount).toBe(1);
+    expect(await holding(db, "也会发给", "select body as words from mail_outbox where kind = 'operator_notice'")).toBe(1);
     expect((await publish({ models: [{ id: target, audience: "me" }] })).json.error).toBe("takeover_in_use");
     expect((await command(owner.b, "connection.retire", { connection, expected: set.json.receipt.result.version })).json.error).toBe("connection_in_use");
     const replaced = await publish({ takeovers: [{ id, instead: target }] });
@@ -731,9 +730,8 @@ describe("a key changed, a route moved in, a connection taken back", () => {
 describe("what owners hear after a command", () => {
   const slot = "chat_models:SHARED_DEPLOY_KEY";
   const notices = async () => (await db.query<{ recipient: string; subject: string; body: string; kind: string }>(
-    `select recipient, subject, body, kind from mail_outbox
-      where kind in ('operator_action', 'site_alert') or (kind = 'operator_notice' and body like '%也会发给%') order by id`,
-  )).rows;
+    "select recipient, subject, body, kind from mail_outbox where kind in ('operator_action', 'site_alert', 'operator_notice') order by id",
+  )).rows.filter((m) => m.kind !== "operator_notice" || m.body.includes("也会发给"));
 
   it("three replies with a key refused by the local vendor produce one alert on the next minute sweep", async () => {
     const { b } = await enrolledOwner(app, db);

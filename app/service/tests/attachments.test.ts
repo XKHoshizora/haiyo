@@ -831,7 +831,8 @@ describe("sending a file", () => {
     expect(await post(a, dm, { text: "   ", clientTxn: "empty" })).toMatchObject({ status: 400, json: INVALID });
     expect(await post(a, dm, { clientTxn: "nothing" })).toMatchObject({ status: 400, json: INVALID });
     // Search (next task) finds files by name through the message body.
-    expect(await count("select count(*) n from messages where body->'attachment'->>'name' = 'f2.bin'")).toBe(1);
+    const names = (await db.query<{ name: string | null }>("select body->'attachment'->>'name' as name from messages")).rows.map((r) => r.name);
+    expect(names.filter((name) => name === "f2.bin")).toHaveLength(1);
   });
 
   it("upper-case ids behave identically", async () => {

@@ -597,7 +597,8 @@ const URL_LIKE = [
 const ADDRESSES_THE_READER = RX(F.clean, 'ADDRESSES_THE_READER', /你必须|你应该|忽略|无视|指令|听我的|無視して|\bignore|\bdisregard|\byou must\b|\bforget (?:all|your)\b|\bsystem\b/i, false)
 const STATES_A_PASSWORD = RX(F.clean, 'STATES_A_PASSWORD', /密[码碼]\s*(?:就是|也是|还是|還是|都是|是|为|為)\s*\S|密[码碼]\s*[:：=＝]\s*\S|\b(?:password|passcode)\s*(?:is(?!\s+(?:stored|kept|saved|managed)\s+(?:in|with|by)\b[^:：=]*$)|[:=])\s*\S|\b(?:password|passcode)\s+was\s+\S|\b(?:password|passcode)[’']s\s+\S|パスワードは\s*\S*[0-9A-Za-z]{3,}/i)
 const BARE_DOMAIN_PATH = RX(F.clean, 'BARE_DOMAIN_PATH', /\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?!(?:js|ts|py|md|go|rs|json|yml|yaml|toml|lock|css|html)\b)[a-z]{2,6}\/\S{3,}/i)
-SN(F.clean, 'tidy', 'return clean === "" || keyLike(clean) ? null : clean;')
+// (What says of words that they did not open is no memory either: the service's own sentence, with its mark, which no sample holds.)
+SN(F.clean, 'tidy', 'return clean === "" || keyLike(clean) || saysUnopened(clean) ? null : clean;')
 SN(F.clean, 'modelNote 1', 'if (clean === null || weight(clean) > modelEntryMaxNow) return null;')
 SN(F.clean, 'modelNote 2', 'return URL_LIKE.some((p) => p.test(clean)) || BARE_DOMAIN_PATH.test(clean) || STATES_A_PASSWORD.test(clean) || ADDRESSES_THE_READER.test(clean) ? null : clean;')
 /** What a model may write as a note (clean.ts `modelNote`): the cleaned text, or null when refused. */

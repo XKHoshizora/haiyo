@@ -4,6 +4,7 @@ import { insertMessage } from "../src/messages/model.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
+import { holding } from "./helpers/holding.ts";
 import { scriptedJudge } from "./helpers/judge.ts";
 import { flagHelpers, JUDGE, MIN, settle, textOf } from "./helpers/memory-flags.ts";
 import { scriptedGateway } from "./helpers/models.ts";
@@ -236,7 +237,7 @@ describe("the owner's own remark, flagged", () => {
     await flag(w.agent.id, w.g, seq, "own");
     await wake();
     expect((await notesOf(w.owner)).map((n) => n.text)).toEqual(["路由器在客厅", "路由器是华硕的", "养了一只猫"]);
-    expect((await db.query("select count(*)::int as n from memory_changes where owner_id = $1 and ops::text like '%\"merge\"%'", [w.owner.id])).rows[0].n).toBe(0);
+    expect(await holding(db, '"merge"', "select ops as words from memory_changes where owner_id = $1", [w.owner.id])).toBe(0);
   });
 
   it("a seen is allowed in a group: the note it names is one stronger, with no change row, no chip, no judge call; the group prompt offers add and seen only", async () => {

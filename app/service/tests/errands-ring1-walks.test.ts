@@ -104,7 +104,7 @@ async function runAll(): Promise<number> {
 /** X's newest errand (a seeded history errand is older). */
 const errandOf = async (x: string) =>
   (await db.query<{ id: string; state: string; conversation_id: string | null; opening_text: string | null }>("select id, state, conversation_id, opening_text from errands where initiator_id = $1 order by created_at desc limit 1", [x])).rows[0]!;
-const notesOf = async (id: string) => (await db.query<{ text: string; how: string }>("select o.text, en.how from errand_notes en join owner_notes o on o.id = en.note_id where en.errand_id = $1 order by o.text", [id])).rows;
+const notesOf = async (id: string) => (await db.query<{ text: string; how: string }>("select o.text, en.how from errand_notes en join owner_notes o on o.id = en.note_id where en.errand_id = $1", [id])).rows.sort((a, b) => (a.text < b.text ? -1 : 1));
 const reportsIn = async (own: string) =>
   (await db.query<{ text: string }>("select body ->> 'text' as text from messages where conversation_id = $1 and (body -> 'report') = 'true'::jsonb order by seq", [own])).rows.map((r) => r.text);
 const linesIn = async (own: string) =>

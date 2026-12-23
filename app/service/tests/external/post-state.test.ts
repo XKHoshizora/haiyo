@@ -11,6 +11,7 @@ import { api, group, signUp, type Actor } from "../helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "../helpers/agents.ts";
 import { seedErrand } from "../helpers/errands.ts";
 import { useApp } from "../helpers/harness.ts";
+import { holding } from "../helpers/holding.ts";
 import { seedSocial } from "../helpers/social.ts";
 
 /**
@@ -110,7 +111,7 @@ describe("I1 / K4: post and finish without flags (a restart between plan and pos
     const p = port({ db: counting });
     expect(flagsOf(p).has(run.id)).toBe(false);
     expect(await p.post(run, SAID("REPORT-IN-SITE 周六可以"))).toBe("posted");
-    expect((await db.query("select 1 from messages where conversation_id = $1 and body ->> 'text' like 'REPORT-IN-SITE%'", [run.s])).rowCount).toBe(0);
+    expect(await holding(db, "REPORT-IN-SITE", "select body as words from messages where conversation_id = $1", [run.s])).toBe(0);
     expect((await db.query("select 1 from errand_reports where errand_id = $1", [run.errandId])).rowCount).toBe(1);
     expect((await db.query<{ interrupted: string | null }>("select interrupted from agent_runs where id = $1", [run.id])).rows[0]!.interrupted).toBeNull();
     expect(statements.some((s) => /join agent_conversations ac on ac\.agent_id = r\.agent_id/.test(s))).toBe(false);
@@ -169,7 +170,7 @@ describe("I1 / K4: post and finish without flags (a restart between plan and pos
     const run = await reportRun(true);
     expect(flagsOf(p).has(run.id)).toBe(false);
     expect(await p.postExternal(run, SAID("REPORT-AFTER-RESTART 周六可以"), HOLDS)).toBe("posted");
-    expect((await db.query("select 1 from messages where conversation_id = $1 and body ->> 'text' like 'REPORT-AFTER-RESTART%'", [run.s])).rowCount).toBe(0);
+    expect(await holding(db, "REPORT-AFTER-RESTART", "select body as words from messages where conversation_id = $1", [run.s])).toBe(0);
     expect((await db.query("select 1 from errand_reports where errand_id = $1", [run.errandId])).rowCount).toBe(1);
   });
 

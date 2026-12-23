@@ -1,4 +1,4 @@
-import { bodyIsOpen } from "./lock.ts";
+import { bodyIsOpen, isReadableKey } from "./lock.ts";
 import { isLockedColumn, JSON_WORDS, lockedIn } from "./plan.ts";
 
 /**
@@ -106,6 +106,8 @@ const ENDS = ["from", "where", "returning", "on", "union", "except", "intersect"
 /** Calls whose result is what one of their arguments is; and those that take JSON as it is. (Any other makes something of a text.) */
 const SAME = ["coalesce", "nullif"];
 const TAKES_JSON = ["jsonb_set", "jsonb_insert"];
+/** Behind one of these stands a key or a path of JSON, never words. */
+const BEFORE_A_KEY = ["->", "->>", "#>", "#>>", "-", "#-", "?"];
 
 class Reading {
   readonly params = new Map<number, Carries>();
@@ -231,6 +233,7 @@ class Reading {
       } else if (isSign(t, ")")) taken.pop();
       else if (isWord(t, "case", "when")) while (i + 1 < to && !isWord(this.ts[i + 1], t.text === "case" ? "when" : "then")) i += 1;
       else if (t.kind === "param") {
+        if (JSON_WORDS.has(place) && (isSign(this.ts[i - 1], ...BEFORE_A_KEY) || this.staysReadable(i))) continue;
         const cast = isSign(this.ts[i + 1], "::") ? this.ts[i + 2]!.text : null;
         if (cast !== null && !["text", "jsonb", "json"].includes(cast)) throw refused(`$${t.text}::${cast} in ${place}`);
         const carries: Carries = cast === null ? taken.at(-1)! : cast === "text" ? "text" : "json";
@@ -238,8 +241,15 @@ class Reading {
         if ((this.params.get(n) ?? carries) !== carries) throw refused(`$${n} is both a text and JSON in ${place}`);
         this.params.set(n, carries);
         this.stored.add(i);
-      } else if (hasWords(t) && !isSign(this.ts[i - 1], "->", "->>", "#>", "#>>", "-", "#-", "?") && !(taken.at(-1) === "json" && /^\{[\w,]*\}$/.test(t.text))) this.own.add(place);
+      } else if (hasWords(t) && !isSign(this.ts[i - 1], ...BEFORE_A_KEY) && !(taken.at(-1) === "json" && /^\{[\w,]*\}$/.test(t.text))) this.own.add(place);
     }
+  }
+
+  /** Whether the statement itself gives the parameter at `i` under a key whose value stays readable: `'expiresAt', $1`, or `'{expiresAt}', to_jsonb($1)`. */
+  private staysReadable(i: number): boolean {
+    const before = isSign(this.ts[i - 1], "(") && isWord(this.ts[i - 2], "to_jsonb") ? i - 3 : i - 1;
+    const key = this.ts[before - 1];
+    return isSign(this.ts[before], ",") && key?.kind === "text" && isReadableKey(key.text.replace(/^\{(?:.*,)?|\}$/g, ""));
   }
 
   /** Two locked texts are never equal: a parameter that is locked can be asked nothing else but whether it is empty. */

@@ -64,6 +64,12 @@ it("finds which parameters carry words into a locked column, and whether each is
   expect(going("update messages set body = jsonb_set(body, '{lines}', $2::jsonb) || $3::jsonb where id = $1")).toEqual({ 2: "json", 3: "json" });
   expect(going("update agent_reports set note = case when $1 = 'a' then note else concat_ws(E'\\n', note, $2::text) end where id = $3")).toEqual({ 2: "text" });
   expect(going("with x as (update owner_notes set text = $1 where id = $2 returning id) insert into agent_notes (agent_id, text) select $3, $4 from x")).toEqual({ 1: "text", 4: "text" });
+  // A key, and what is given under one whose value stays readable: an id, a time.
+  expect(going("update messages set body = body - $2::text where id = $1")).toEqual({});
+  expect(going("update messages set body = jsonb_set(body, '{expiresAt}', to_jsonb($2::text)) where id = $1")).toEqual({});
+  expect(going("update messages set body = jsonb_set(body, '{card,question}', to_jsonb($2::text)) where id = $1")).toEqual({ 2: "text" });
+  expect(going("insert into messages (id, body) values ($1, jsonb_build_object('agentId', $2::text, 'text', $3::text))")).toEqual({ 3: "text" });
+  expect(going("update owner_notes set text = concat_ws('id', $1) where id = $2")).toEqual({ 1: "text" });
   // What only asks, and what writes somewhere else.
   expect(going("select body from messages where id = $1 for update")).toEqual({});
   expect(going("update messages set removed_at = $1 where id = $2")).toEqual({});

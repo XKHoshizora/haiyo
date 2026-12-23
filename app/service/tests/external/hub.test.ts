@@ -18,6 +18,7 @@ import { mustCreateAgent, SITE_ENV } from "../helpers/agents.ts";
 import { testDatabaseUrl } from "../helpers/env.ts";
 import { seedErrand } from "../helpers/errands.ts";
 import { useApp } from "../helpers/harness.ts";
+import { WordsClient } from "../../src/words/door.ts";
 
 /**
  * External Agents, task S2: THE HUB (agents/external/hub.ts) on real rows — an external Agent's queued run offered on its connection's
@@ -98,10 +99,10 @@ async function ownRun(product: Product = "claude_code"): Promise<{ owner: Actor;
 }
 
 async function fresh<T extends Record<string, unknown>>(sql: string, params: unknown[]): Promise<T[]> {
-  const c = new pg.Client({ connectionString: testDatabaseUrl() });
+  const c = new WordsClient({ connectionString: testDatabaseUrl() });
   await c.connect();
   try {
-    return (await c.query<T>(sql, params)).rows;
+    return (await c.query(sql, params) as pg.QueryResult<T>).rows;
   } finally {
     await c.end();
   }

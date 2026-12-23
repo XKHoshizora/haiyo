@@ -15,6 +15,7 @@ import { toWireForReaders } from "../src/messages/read.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
+import { saying } from "./helpers/holding.ts";
 import { runningRun } from "./helpers/metering.ts";
 import { scriptedJudge } from "./helpers/judge.ts";
 import { scriptedGateway } from "./helpers/models.ts";
@@ -1755,8 +1756,8 @@ describe("less of the Agent's own words, and destructive ops need the owner's", 
     /** The owner's second note, in the vault since nobody could judge it. */
     const waitsFor = async (w: World) => {
       const { rows } = await db.query<{ id: string }>(
-        "update owner_notes set vault = true, vault_by = 'auto', sort_waiting_at = updated_at where owner_id = $1 and text = '住在上海' returning id",
-        [w.owner.id],
+        "update owner_notes set vault = true, vault_by = 'auto', sort_waiting_at = updated_at where id = any($1::uuid[]) returning id",
+        [await saying(db, "住在上海", "select id, text as words from owner_notes where owner_id = $1", [w.owner.id])],
       );
       return async () => (await db.query("select vault, vault_by, sort_waiting_at is not null as waiting, updated_at::text as at from owner_notes where id = $1", [rows[0]!.id])).rows[0];
     };
