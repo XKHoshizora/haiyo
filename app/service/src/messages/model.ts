@@ -8,6 +8,20 @@ import type { LineCode } from "../errands/types.ts";
 
 export type MessageKind = "text" | "file" | "system" | "tap";
 
+/**
+ * What an owner asked an Agent to keep, change or forget and was not done, as their memory notice says it. `text`: what was not kept, or
+ * the note not forgotten or changed; null for a `secret` (a password, a key, a card's number), which is never repeated, for a note that holds
+ * one, and for a `failed` nobody can say more of. `kind`: whose room it would be in. `rule`: what a model may not write into a note, though
+ * its owner may; `long`: longer than an entry a model writes; `full`: no room; `unsure`: a note named beside words of forgetting that were
+ * not taken for a request to forget it; `failed`: it could not be done this time; `untouched`: a note that was to be forgotten, locked or
+ * changed and stands as it is, for the same reason.
+ */
+export interface Unkept {
+  kind: "owner" | "self";
+  why: "rule" | "secret" | "long" | "full" | "unsure" | "failed" | "untouched";
+  text: string | null;
+}
+
 /** Machine-readable system notices. `actorId` is whoever caused it; it is also stored as `sender_id`. */
 export type SystemEvent =
   | { event: "group_created"; actorId: string; title: string; memberIds: string[] }
@@ -71,6 +85,8 @@ export type SystemEvent =
       phase?: "rest" | "dream";
       /** The number of lines (`lines.length`); added when it is stored. */
       count?: number;
+      /** What the owner asked for and was not done (memory/pipeline.ts `notDone`); absent when there is none of it. Its `changeId` may be of a change that changed nothing. */
+      notKept?: Unkept[];
       /**
        * A hearsay notice (memory/hearsay.ts): per line, where, from whom and when it was heard — the link that lets an erasure or a removed
        * message change that line later (memory/heard-notices.ts). Absent on every other notice, and on hearsay notices from before.
@@ -905,10 +921,10 @@ const wireShape = {
    * 用上了 (越用越懂你 T0.3): an Agent's reply in its OWN conversation with its owner, to that owner only, and only with
    * `MEMORY.learn.used` "on" — the newly learned notes this reply was the first to use (`note_uses`: a review said so and the program
    * proved the reply's run carried the note), each in the words the reply was given: a note changed since, or of an Agent whose memory
-   * is off now, is left out. Absent for everyone else, everywhere else, and when there is none. The mark appears after a review, some
-   * minutes after the reply.
+   * is off now, is left out. `updatedAt`: that version, which a change or a deletion from there carries (memory/routes.ts `note_changed`).
+   * Absent for everyone else, everywhere else, and when there is none. The mark appears after a review, some minutes after the reply.
    */
-  usedNotes: z.array(z.object({ kind: z.enum(["owner", "self"]), id: z.string(), text: z.string() })).optional(),
+  usedNotes: z.array(z.object({ kind: z.enum(["owner", "self"]), id: z.string(), text: z.string(), updatedAt: z.string() })).optional(),
   /**
    * An Agent's reply: its citations, kept beside its text (messages/lookups.ts `Cite`; the text holds none) — where each
    * stands in `text` (UTF-16 code units, ascending), whether it cites a message or a file, and the message it points to

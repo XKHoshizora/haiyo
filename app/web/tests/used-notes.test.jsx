@@ -17,7 +17,10 @@ afterEach(() => {
 
 const N1 = "00000000-0000-4000-8000-00000000e001";
 const N2 = "00000000-0000-4000-8000-00000000e002";
-const USED = [{ kind: "owner", id: N1, text: "不吃香菜" }];
+const V1 = "2026-12-24T01:00:00.000Z";
+const V2 = "2026-12-24T02:00:00.000Z";
+const USED = [{ kind: "owner", id: N1, text: "不吃香菜", updatedAt: V1 }];
+const SHORT = { kind: "self", id: N2, text: "回答要短", updatedAt: V1 };
 
 async function openChat(messages, api = {}, convs = []) {
   const record = agentOf(AG1, { model: { source: "site", id: "free-1" } });
@@ -26,7 +29,7 @@ async function openChat(messages, api = {}, convs = []) {
     sync: () => syncOf([agentConv(A1, AG1, { lastSeq, readSeq: lastSeq, agent: { paused: false, deleted: false } }), ...convs], messages, [...PRINCIPALS, agentPrincipal()]),
     api: {
       listProviders: vi.fn(async () => ({ providers: [] })),
-      patchMemoryNote: vi.fn(async (_id, patch) => ({ text: patch.text })),
+      patchMemoryNote: vi.fn(async (_id, patch) => ({ text: patch.text, updatedAt: V2 })),
       patchAgentMemoryNote: vi.fn(async (_agent, _id, patch) => ({ text: patch.text })),
       deleteMemoryNote: vi.fn(async () => null),
       deleteAgentMemoryNote: vi.fn(async () => null),
@@ -57,26 +60,44 @@ describe("用上了 under my Agent's reply", () => {
   });
 
   it("several notes: the line says how many", async () => {
-    await openChat(CHAT([...USED, { kind: "self", id: N2, text: "回答要短" }]));
+    await openChat(CHAT([...USED, SHORT]));
     expect(toggle(2).textContent).toBe("用上了刚记下的 2 条记忆");
     await click(toggle(2));
     expect(rows(2).map((r) => r.querySelector(".shown-note-text").textContent)).toEqual(["不吃香菜", "回答要短"]);
   });
 
-  it("改一下 saves the note's new text in its own room; 忘掉 deletes it in two steps", async () => {
-    const { api } = await openChat(CHAT([...USED, { kind: "self", id: N2, text: "回答要短" }]));
+  it("改一下 saves the note's new text in its own room; 忘掉 deletes it in two steps: each held to the version that is shown", async () => {
+    const { api } = await openChat(CHAT([...USED, SHORT]));
     await click(toggle(2));
-    await click(within(rows(2)[0]).getByRole("button", { name: "改一下" }));
-    fireEvent.change(within(rows(2)[0]).getByRole("textbox", { name: "改这条记忆" }), { target: { value: "不吃香菜和葱" } });
-    await click(within(rows(2)[0]).getByRole("button", { name: "保存" }));
-    expect(api.patchMemoryNote).toHaveBeenCalledWith(N1, { text: "不吃香菜和葱" });
+    const change = async (text) => {
+      await click(within(rows(2)[0]).getByRole("button", { name: "改一下" }));
+      fireEvent.change(within(rows(2)[0]).getByRole("textbox", { name: "改这条记忆" }), { target: { value: text } });
+      await click(within(rows(2)[0]).getByRole("button", { name: "保存" }));
+    };
+    await change("不吃香菜和葱");
+    expect(api.patchMemoryNote).toHaveBeenCalledWith(N1, { text: "不吃香菜和葱", updatedAt: V1 });
     expect(rows(2)[0].querySelector(".shown-note-text").textContent).toBe("不吃香菜和葱");
+    // My own change made another version of it.
+    await change("不吃葱");
+    expect(api.patchMemoryNote).toHaveBeenLastCalledWith(N1, { text: "不吃葱", updatedAt: V2 });
 
     await click(within(rows(2)[1]).getByRole("button", { name: "忘掉" }));
     expect(api.deleteAgentMemoryNote).not.toHaveBeenCalled();
     await click(within(rows(2)[1]).getByRole("button", { name: "确定忘掉？" }));
-    expect(api.deleteAgentMemoryNote).toHaveBeenCalledWith(AG1, N2);
+    expect(api.deleteAgentMemoryNote).toHaveBeenCalledWith(AG1, N2, V1);
     expect(rows(2)[1].textContent).toBe("已忘掉");
+  });
+
+  it("a note changed since (409 note_changed): nothing is written, what I typed stays, and the row says where the note is as it is now", async () => {
+    await openChat(CHAT(), { patchMemoryNote: vi.fn(async () => { throw apiError(409, "note_changed"); }) });
+    await click(toggle(2));
+    await click(within(rows(2)[0]).getByRole("button", { name: "改一下" }));
+    fireEvent.change(within(rows(2)[0]).getByRole("textbox", { name: "改这条记忆" }), { target: { value: "不吃葱" } });
+    await click(within(rows(2)[0]).getByRole("button", { name: "保存" }));
+    expect(within(rows(2)[0]).getByRole("textbox", { name: "改这条记忆" }).value).toBe("不吃葱");
+    expect(within(rows(2)[0]).getByRole("alert").textContent).toBe("这条记忆后来改过 · 在记忆里查看");
+    await click(within(rows(2)[0]).getByRole("link", { name: "在记忆里查看" }));
+    expect(document.querySelector(".main-col h2").textContent).toContain("记忆宫殿");
   });
 
   it("a write the service refuses says why on the row and changes nothing", async () => {

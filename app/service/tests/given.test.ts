@@ -68,6 +68,17 @@ describe("the addresses of a text", () => {
   });
 });
 
+describe("a text made to be slow", () => {
+  it("is read in no time: whoever writes to an Agent, or sends it a file, never holds up the service", () => {
+    const started = performance.now();
+    for (const piece of [".", "?!.,", ")", "(", "www.", "https://", "https://a.example/，", "https://a.example/."]) {
+      const text = piece.repeat(20_000 / piece.length);
+      for (const whole of [`https://a.example/${text}`, `https://a.example/${text}x`, `www.a.example/${text}x`, text]) addressesIn(whole);
+    }
+    expect(performance.now() - started).toBeLessThan(2000);
+  });
+});
+
 describe("whether a run has read somebody else's text", () => {
   it("its owner's own lines, their notes and the Agent's earlier replies are not; the owner's addresses count as given", () => {
     const given = began([{ text: "看看 https://mine.example/a 怎么样" }, { role: "assistant", text: "我找到了 https://made.example/up" }], { system: "笔记：常看 https://note.example/" });
