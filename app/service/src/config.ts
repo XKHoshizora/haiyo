@@ -1507,7 +1507,8 @@ export const DEFAULT_ATTACHMENT_MAX_BYTES = 100 * 1024 ** 2;
 
 const envSchema = z.object({
   DATABASE_URL: z.string().min(1),
-  APP_ORIGIN: z.url(),
+  /** The site's own address, an origin alone (`originAlone`, below, as ADMIN_ORIGIN). */
+  APP_ORIGIN: z.string(),
   AUTH_SECRET: z.string().min(32, "AUTH_SECRET must be at least 32 characters"),
   /**
    * The back office's own address (docs/design/2026-12-07-admin-foundation.md §2a), e.g. `https://test-admin.haiyo.org`: an origin only
@@ -1846,6 +1847,24 @@ export function isThisMachine(hostname: string): boolean {
 }
 
 /**
+ * An address of the deployment (`APP_ORIGIN`, `ADMIN_ORIGIN`) read as an origin alone: scheme, host and port. A closing slash is
+ * harmless and dropped (`URL.origin`): links are glued onto what is kept, and a browser's `Origin` is compared with it byte for byte.
+ * Anything more — a path, a query, credentials — is another address than the one the service answers at, and stops the start.
+ */
+function originAlone(name: "APP_ORIGIN" | "ADMIN_ORIGIN", value: string, example: string): URL {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new Error(`Invalid configuration: ${name} must be an origin such as ${example}`);
+  }
+  if ((url.protocol !== "https:" && url.protocol !== "http:") || url.username !== "" || url.password !== "" || url.pathname !== "/" || url.search !== "" || url.hash !== "" || value.replace(/\/$/, "") !== url.origin) {
+    throw new Error(`Invalid configuration: ${name} must be an origin alone (scheme, host and port; no path, query or credentials), such as ${example}`);
+  }
+  return url;
+}
+
+/**
  * `ADMIN_ORIGIN` and `ADMIN_AUTH_SECRET` together, or neither (null: no back office). The origin must be an origin alone, https (http
  * only on this machine), on another host name than the site's; the secret at least 32 characters (as AUTH_SECRET) and not AUTH_SECRET itself (§2d: its own secret).
  */
@@ -1854,15 +1873,7 @@ function adminSettings(e: { ADMIN_ORIGIN?: string | undefined; ADMIN_AUTH_SECRET
     if (e.ADMIN_AUTH_SECRET !== undefined) throw new Error("Invalid configuration: ADMIN_AUTH_SECRET is set but ADMIN_ORIGIN is not (the back office needs both, or neither)");
     return null;
   }
-  let url: URL;
-  try {
-    url = new URL(e.ADMIN_ORIGIN);
-  } catch {
-    throw new Error("Invalid configuration: ADMIN_ORIGIN must be an origin such as https://admin.example.org");
-  }
-  if ((url.protocol !== "https:" && url.protocol !== "http:") || url.username !== "" || url.password !== "" || url.pathname !== "/" || url.search !== "" || url.hash !== "" || e.ADMIN_ORIGIN.replace(/\/$/, "") !== url.origin) {
-    throw new Error("Invalid configuration: ADMIN_ORIGIN must be an origin alone (scheme, host and port; no path, query or credentials), such as https://admin.example.org");
-  }
+  const url = originAlone("ADMIN_ORIGIN", e.ADMIN_ORIGIN, "https://admin.example.org");
   if (url.protocol !== "https:" && !isThisMachine(url.hostname)) throw new Error("Invalid configuration: ADMIN_ORIGIN must be https (plain http only on this machine: localhost, *.localhost, 127.0.0.1): the operators' cookies are Secure only over https");
   // The host NAME, not host and port: a browser sends a host's cookies to every port of it.
   if (url.hostname === new URL(e.APP_ORIGIN).hostname) throw new Error("Invalid configuration: ADMIN_ORIGIN must be on another host name than APP_ORIGIN, not only another port (the back office has an address of its own, and cookies ignore the port)");
@@ -2116,6 +2127,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     throw new Error(`Invalid configuration: ${issues}`);
   }
   const e = parsed.data;
+  const appOrigin = originAlone("APP_ORIGIN", e.APP_ORIGIN, "https://example.org").origin;
   const s3Fields = [e.S3_ENDPOINT, e.S3_REGION, e.S3_BUCKET, e.S3_ACCESS_KEY_ID, e.S3_SECRET_ACCESS_KEY];
   const anyS3 = s3Fields.some((v) => v !== undefined);
   if (anyS3 && s3Fields.some((v) => v === undefined)) {
@@ -2237,7 +2249,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   }
   return {
     databaseUrl: e.DATABASE_URL,
-    appOrigin: e.APP_ORIGIN,
+    appOrigin,
     authSecret: e.AUTH_SECRET,
     admin: adminSettings(e),
     providerKeySecret: e.PROVIDER_KEY_SECRET,

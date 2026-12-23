@@ -138,7 +138,8 @@ command stops and says so.
 
 ## Configuration (`src/config.ts`)
 
-`DATABASE_URL`, `APP_ORIGIN`, `AUTH_SECRET` (>= 32 chars), `BLOB_DIR`, `PORT` (default 3000, also when set empty: an empty
+`DATABASE_URL`, `APP_ORIGIN` (the site's own address, an origin alone: scheme, host and port; a closing slash is dropped, a path
+stops the start), `AUTH_SECRET` (>= 32 chars), `BLOB_DIR`, `PORT` (default 3000, also when set empty: an empty
 value is never port 0),
 `PROVIDER_KEY_SECRET` (**required**, >= 32 chars: encrypts users' provider API keys at rest; the service refuses to start without it, and changing it makes stored keys unreadable:
 every call with such a key — a reply, a persona draft, a provider's test, model list, refresh and detection — is then `provider_rejected`, as a key
