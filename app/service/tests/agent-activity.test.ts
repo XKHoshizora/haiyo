@@ -180,7 +180,8 @@ describe("what an Agent did", () => {
     const tools = replay.flatMap((m) => m.parts.flatMap((p) => p.type === "tool-result" ? [p.name] : []));
     expect(tools).toEqual(["my_activity", "current_time"]);
     const calls = replay.flatMap((m) => m.parts.flatMap((p) => p.type === "tool-call" ? [p.input] : []));
-    expect(JSON.stringify(calls) === JSON.stringify([{ from: "2020-01-01T00:00:00Z", kind: "errand" }, {}])).toBe(true);
+    // (As the model wrote them, keys in its order: the trace is stored as one locked piece, which the database does not sort.)
+    expect(JSON.stringify(calls) === JSON.stringify([{ kind: "errand", from: "2020-01-01T00:00:00Z" }, {}])).toBe(true);
     expect(JSON.stringify(replay).includes("askOwner")).toBe(false);
   });
 

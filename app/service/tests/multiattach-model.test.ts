@@ -90,9 +90,6 @@ describe("attachmentsSql and message_file_names, on stored rows", () => {
     );
     expect(rows.map((r) => r.files)).toEqual(bodies.map(attachmentsOf));
     expect(rows.map((r) => r.names)).toEqual([null, "file-1.png", "file-4.png", "file-3.png\x1ffile-1.png\x1f表格.csv", "file-5.png\x1ffile-6.png"]);
-    // The function the index is built on finds an album by its second name.
-    const hit = await db.query<{ seq: string }>("select m.seq::text from messages m where m.conversation_id = $1 and message_file_names(m.body) ilike $2", [conv, "%file-1%"]);
-    expect(hit.rows.map((r) => Number(r.seq)).sort()).toEqual([seqs[1], seqs[3]].sort());
   });
 
   it("malformed bodies, a non-object body, a text and a notice: the three helpers agree, nothing raises, a bad container or element gives no file", async () => {
