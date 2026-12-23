@@ -1203,6 +1203,9 @@ that write left it, and says so only while the two are the same, so any write th
 before this one, which knows nothing of the column and may run beside it: it needs no stop. No note from before it has the mark: those stay
 where they are.
 
+**Migration 174 (`174_refused_reply_runs.sql`).** It adds one partial index on `agent_runs`, of the replies that failed `content_refused`
+(What the model is shown). It needs no stop, and its Down drops the index alone (`tests/migration-174.test.ts`).
+
 **Migration 175 (`175_words_locked.sql`).** It makes the database ready for locked words (Words are locked where they lie): `text_keys` (one
 known word for each key of `TEXT_KEYS`, and how far the locking has come), `words_found_open`, the function `public.words_open` and, for each
 locked column of `WORDS_PLAN`, an index of the rows with open words; and it takes the lengths off thirteen text columns and the size off one JSON column, which the service
@@ -1210,9 +1213,6 @@ measures before it writes them. No row changes, and the version before it may ru
 without `TEXT_KEYS` (Configuration). On a large site the indexes take a while to make: each reads its table once, and writers of that table wait.
 Its Down refuses while anything is locked (`tests/words-migration.test.ts`):
 `node dist/cli.js migrate:down --name 175_words_locked --i-understand-this-deletes-data --in-production`.
-
-**Migration 177 (`177_refused_reply_runs.sql`).** It adds one partial index on `agent_runs`, of the replies that failed `content_refused`
-(What the model is shown). It needs no stop, and its Down drops the index alone (`tests/migration-177.test.ts`).
 
 **Migration 117 (the fresh accounting day's mark: `117_accounting_fresh_days.sql`).** It adds `accounting_fresh_days` (one row a
 run of `accounting:fresh-day`, keyed by the accounting date it started afresh, with the `SITE_TIMEZONE` it ran under, how many
@@ -8044,7 +8044,7 @@ releases a run and after a persona draft ends, and also looks every 2 s (another
   conversation reads only itself.
   What the model's provider refused is left out from then on (`context.ts` `refusedThere`), or it would have every later reply
   there refused with it. The run rows are all that remembers it (`agent_runs.error`, `route`, `call_seqs`, `covers_seq`; the index of
-  migration 177): each run of this Agent's here that failed `content_refused` on the route this reply is called on leaves out its own
+  migration 174): each run of this Agent's here that failed `content_refused` on the route this reply is called on leaves out its own
   calls; and one that failed so when another had already, with no reply answered on that route between them, leaves out everything after
   what the last answered one covered, up to what it covered itself (none answered there yet: everything up to it), the Agent's own words
   included. Its calls were not the trouble, then, but a line nobody called the Agent with, or one from before the model was changed. So one
