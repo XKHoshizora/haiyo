@@ -348,6 +348,22 @@ describe("a reply's stream across reconnects, duplicates, a follow-up run and go
     expect(M.applyMessage(read, answer).state.conversations[A1].unread).toBe(0);
   });
 
+  it("a number read while the words were becoming the answer is not added to: the service is asked, and its word stands, whichever it had counted", () => {
+    const said = M.applyMessage(loaded(), wire(A1, 3, AG1, "好的，我来定。", { ack: true })).state;
+    const before = said.conversations[A1].unread;
+    const muted = (unread) => agentConv(A1, AG1, { muted: true, seatVersion: 2, lastSeq: 3, readSeq: said.conversations[A1].readSeq, unread });
+    // The seat changed (静音) and the answer to that is read before the push that says the words are the reply.
+    for (const counted of [before + 1, before]) {
+      let s = M.applyConversation(said, muted(counted));
+      expect(s.conversations[A1].unread).toBe(counted);
+      s = M.applyMessage(s, wire(A1, 3, AG1, "好的，我来定。")).state;
+      expect(s.conversations[A1]).toMatchObject({ unread: counted, recount: true });
+      s = M.applyConversation(s, muted(before + 1));
+      expect(s.conversations[A1].unread).toBe(before + 1);
+      expect(s.conversations[A1].recount).toBeUndefined();
+    }
+  });
+
   it("a duplicate push of an earlier reply, at any point, never brings a bubble back or doubles a message", () => {
     for (let at = 5; at <= T.length; at += 1) {
       let state = loaded();
