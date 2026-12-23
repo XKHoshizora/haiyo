@@ -1695,8 +1695,8 @@ const envSchema = z.object({
   /**
    * The switch of several attachments in one message (design 2026-12-01 §3): `10` (unset or empty: the shipped value) — the album route
    * takes 2 to 10 — or `1`: only the one-file send, the album route answers 409 `albums_unavailable`. Advertised as `GET /api/site`
-   * `attachmentsPerMessage`. Any other value stops the start. `1` is for a site that updates from a release that cannot read albums, by
-   * the checklist in the README.
+   * `attachmentsPerMessage`. Any other value stops the start. `1` is for a site that updates from a release that cannot read albums, or
+   * got the one that can less than seven days ago, by the checklist in the README.
    */
   ATTACHMENTS_PER_MESSAGE: optionalString
     .transform((v) => (v === undefined ? "10" : v))

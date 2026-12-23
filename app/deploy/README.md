@@ -40,7 +40,7 @@ already runs turns it on with steps 1, 2 and 4 to 6 of the list below.
 
 ## The first day of a new site
 
-In this order: each step needs the ones before it, and until the last nobody can register, the site's owner included.
+In this order. Until the last step nobody can register, the site's owner included.
 Railway's commands name the service: `P="--project <id> --environment <id> --service <id>"`. On another host,
 `docker exec <container>` stands where `railway ssh $P --` does.
 
@@ -62,9 +62,17 @@ Railway's commands name the service: `P="--project <id> --environment <id> --ser
 5. **Open the link:** set a password, sign in at the back office, and bind an authenticator app on a phone. Keep the 10 backup codes, shown
    this once, on paper.
 6. **How many points an owner may give out in a day** (UTC): `railway ssh $P -- node dist/cli.js ceiling:set --role owner --points <n>`.
-   Until it is set, 发放点数 is refused.
+   Until it is set, 发放点数 is refused; everything else works without it.
 7. **The first invite code:** in the back office, 邀请码, 生成邀请码. The code is shown this once. The first account made with it is an
    ordinary person's: being an operator and having an account on the site are two things.
+
+People can register and write to each other now. For the Agents this is still missing, the first thing first:
+
+- **A model.** Without one an Agent answers nobody, unless its owner connects a provider of their own. In the back office, 供应商: the
+  vendor's key, then the models to offer. Or the variable `SITE_MODELS`, with each model's key in a variable of its own.
+- **`JUDGE`.** Without it an Agent answers in its own chat and where a group names it, and nowhere else: 主动参与群聊 cannot be turned
+  on. What an Agent remembers stays in its owner's vault, because nobody has judged what may be told.
+- **`SOCIAL`** `{"enabled":true}`. Without it only its owner can chat with an Agent; other people reach it in the groups they share.
 
 ## A smaller database account
 
@@ -218,7 +226,7 @@ deployment most often sets; every variable there is, with its default and its ra
 | `ATTACHMENT_MAX_BYTES` | Largest single file one upload may carry, in bytes (1 MiB to 5 GiB, no larger than either attachment quota). A reverse proxy in front must allow bodies this large and not buffer them. | `104857600` (default, 100 MiB) |
 | `ATTACHMENT_QUOTA_BYTES` | Sent and unsent attachment bytes per person or Agent. | `2147483648` (default, 2 GiB) |
 | `ATTACHMENT_SITE_QUOTA_BYTES` | Stored bytes across all attachments, including downloadable picture originals. | `53687091200` (default, 50 GiB) |
-| `ATTACHMENTS_PER_MESSAGE` | How many files one message may carry: `10` (default) or `1`. Any other value stops the start. `1` is for a site that updates from a release older than albums (`app/service/README.md`, Deployment, the switch-on checklist). | default |
+| `ATTACHMENTS_PER_MESSAGE` | How many files one message may carry: `10` (default) or `1`. Any other value stops the start. `1` is for a site that updates from a release older than albums, or got the one that reads them less than seven days ago: a tab from before it may still be open (`app/service/README.md`, Deployment, the switch-on checklist). | default |
 | `IMAGES` | Pictures in chat (an Agent draws when asked), JSON; **off by default**. `enabled` alone is not enough: the tool is offered only once `model` has its `baseUrl`, `apiKeyEnv` (the name of the variable that holds the key: set that too), `pointsMicro` (what one picture costs its owner) and `costMicroUsd` (what it costs the site), and `siteUsdPerDay` (the most the site spends on pictures a day) is set. `edit` adds drawing from pictures. All of it: `IMAGES` in `app/service/README.md`, Configuration. | on, with the service's address, its key variable and the prices |
 | `CHAT_CHOICES` | The buttons under a reply, and polls and sign-ups in a group: `off` (default) or `on`. On, a page older than web build 4 reloads itself. | `on` |
 | `EXTERNAL` | External Agents (someone's own Claude Code or another assistant joins as their Agent), JSON; **off by default**: `enabled` (nothing new can be connected while it is `false`), `download` (the site hands out the connector program) and `cloud` (which assistants in a vendor's cloud may connect by address: `claude_app`, `chatgpt`, `grok`; default none). | `enabled` on |

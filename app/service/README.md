@@ -335,7 +335,8 @@ start, unlike every other variable: a chat service must not fail to boot because
 `ATTACHMENT_SITE_QUOTA_BYTES` (all stored attachments including downloadable originals, default 50 GiB),
 `ATTACHMENTS_PER_MESSAGE` (the switch of several attachments in one message: `10`, the default — albums of 2 to 10 files — or
 `1`, one file a message, the album route answers 409 `albums_unavailable`; any other value stops the start; advertised by
-`GET /api/site`; a site that updates from a release older than albums starts with `1`, by the checklist under Deployment),
+`GET /api/site`; a site that updates from a release older than albums, or got the one that reads them less than seven days ago,
+starts with `1`, by the checklist under Deployment),
 `SITE_MODEL_OFFICE` (one deployment switch for Excel, Word and PDF creation with `send_file` on site and personal models alike.
 Unset, empty or `on` enables all three formats (the default since 2026-12-21). `off` keeps the original text-only tool offer. Any other value stops startup.
 See Agents and runs, An Agent makes a table, and `scripts/calibrate-office.mjs`),
@@ -1010,7 +1011,8 @@ taken by lanes not yet merged**, and the runner refuses a migration that sorts b
 tombstones, and uploads at 200 an hour. The fingerprint is held to at once, at either switch: from step 1 a repeated
 `clientTxn` whose request differs from the one stored is 409 `client_txn_reused` (a message stored before step 1 has none and is
 answered as before). Since 2026-12-23 albums are on where `ATTACHMENTS_PER_MESSAGE` is unset (10): a new site has no older tab and
-needs nothing of this list. A site that updates from a release older than step 0 sets `ATTACHMENTS_PER_MESSAGE=1` first — the album
+needs nothing of this list. A site that updates from a release older than step 0, or on which step 0 has run for less than seven days
+(a tab from before it may still be open), sets `ATTACHMENTS_PER_MESSAGE=1` first — the album
 route then answers 409 `albums_unavailable` and nothing can store an album — and turns albums on in this order:
 1. Step 0 has been deployed for at least **7 days** (a tab older than step 0 must have had time to be reloaded; the iOS shell's
    web view keeps a page as such a tab).
