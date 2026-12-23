@@ -182,6 +182,12 @@ export interface ModelCall {
   /** Told once a request of the call answered (`answered`): what a fallback before it may then remember (agents/port-impl.ts). */
   onAnswered?: () => void;
   /**
+   * Told what the vendor said a request used as it began (Anthropic's `message_start`: its input, with what was read from the cache
+   * and written to it). A call that is stopped, or fails, never reaches the finish that reports its usage: this is then all that is
+   * known of it. Never told of a protocol, or a relay, that says nothing until the end.
+   */
+  onBegun?: (usage: ModelUsage) => void;
+  /**
    * The sends left for this call over every fallback (`MAX_SENDS` in all): a call made again in place of a refused one — on
    * Chat after Responses refused a recording, at a smaller window — is given the same object. Absent: a fresh one.
    */
@@ -310,9 +316,10 @@ export interface ModelGateway {
  * The codes a model call fails with: those of a provider call (the address guard's, the provider's refusal, the rest),
  * `thinking_exhausted`: the model stopped at its output limit having only thought — no answer, though reasoning came or
  * reasoning tokens were reported; and `model_refused`: the provider will not serve this model on the interface it was
- * called through (`refusalOf`). A reply may retry it only on a different model before any progress.
+ * called through (`refusalOf`). A reply may retry it only on a different model before any progress. `content_refused`: the provider
+ * will not take what was sent; `answer_refused`: it held back what the model wrote (`contentRefusal`).
  */
-export type ModelErrorCode = ProviderCallCode | "thinking_exhausted" | "model_refused";
+export type ModelErrorCode = ProviderCallCode | "thinking_exhausted" | "model_refused" | "content_refused" | "answer_refused";
 
 /**
  * THE rule of a model call that failed for a reason that clears by itself (a transient failure): the provider could not
@@ -336,6 +343,8 @@ const MESSAGES: Readonly<Record<ModelErrorCode, string>> = {
   address_not_allowed: "The model provider's address is not allowed.",
   thinking_exhausted: "The model used its whole output limit thinking and gave no answer.",
   model_refused: "The model provider does not serve this model on the interface it was called through.",
+  content_refused: "The model provider does not accept the content it was sent.",
+  answer_refused: "The model provider held back the answer.",
 };
 
 /**
@@ -806,6 +815,70 @@ export function refusalOf(err: unknown, model: string): InterfaceRefusal | null 
 }
 
 /**
+ * THE signs of a vendor's content refusal (`contentRefusal`), all here. A code or type that says it by itself, in lower case: Alibaba Model
+ * Studio's two spellings, and Kimi's, which is also what the OpenAI-compatible ones say.
+ */
+const CONTENT_CODES: ReadonlySet<string> = new Set(["data_inspection_failed", "datainspectionfailed", "content_filter"]);
+/**
+ * The sentences that say it: DeepSeek's (its code is only `invalid_request_error`), Kimi's and Alibaba's, which a relay may pass on without
+ * the code. Read at the start of the message alone: further on, a validator or another refusal is quoting.
+ */
+const CONTENT_SENTENCES =
+  /^(?:content exists risk|the request was rejected because it was considered high risk|(?:<\d{3}> InternalError\.Algo\.DataInspectionFailed: ?)?(?:(?:input|output)(?: text)? )?data may contain inappropriate content)/i;
+/** Numbers that say it only beside words about sensitive content, since a number may mean anything elsewhere (GLM 1301; MiniMax 1026, and 1027 for
+ * an answer; read at docs.bigmodel.cn and platform.minimax.cn on 2026-12-24, never seen here). */
+const CONTENT_NUMBERS: ReadonlySet<string> = new Set(["1301", "1026", "1027"]);
+const SENSITIVE_WORDS = /sensitive|敏感|涉敏|不安全/i;
+/** What a relay (One API, New API) calls any failure of the vendor behind it: no cause of its own, as `REQUEST_ERRORS` is none. */
+const RELAY_ERRORS: ReadonlySet<string> = new Set(["upstream_error", "bad_response_status_code", "one_api_error", "new_api_error"]);
+const OF_THE_ANSWER = /\b(?:output|response|completion|generated)\b|输出|生成/i;
+const OF_WHAT_WAS_SENT = /\b(?:input|prompt|request)\b|输入/i;
+
+/**
+ * Whether a failure is the vendor refusing content, and whose: `content_refused`, what it was sent — also when it does not say which —;
+ * `answer_refused`, what the model wrote: the refusal came once the answer had begun (`started`), or its words speak of the answer
+ * alone.
+ *
+ * Only the vendor's own error object says it (its code, type and message; or an error inside the stream), and only outright: what it
+ * refused is kept from the Agent afterwards (agents/context.ts `refusedThere`), so an ordinary fault taken for one costs a person's
+ * words. A bare status says nothing, nor does a page or a plain text. A code goes before a type, and either before the sentence: one that
+ * names another cause (a key, the length, a quota) is that cause, whatever the message quotes. The status counts only for the sentence,
+ * where it has a meaning of its own (`OWN_MEANING`); a relay gives a code any status. Null: not such a refusal, or not surely one. Only read
+ * here; nothing of it is kept.
+ */
+export function contentRefusal(err: unknown, started: boolean): { code: "content_refused" | "answer_refused"; status?: number } | null {
+  const answer = apiFailure(err);
+  const status = answer?.statusCode;
+  let body: unknown = err;
+  if (answer !== undefined) {
+    try {
+      body = JSON.parse(answer.responseBody ?? "");
+    } catch {
+      return null;
+    }
+    if (record(body) === undefined) return null;
+  }
+  const parsed = record(body);
+  const error = record(parsed?.error);
+  const causesIn = (...said: unknown[]): string[] =>
+    said
+      .flatMap((v) => (typeof v === "string" || typeof v === "number" ? [String(v).trim().toLowerCase()] : []))
+      .filter((v) => v !== "" && v !== String(status) && !REQUEST_ERRORS.has(v) && !RELAY_ERRORS.has(v));
+  const codes = causesIn(error?.code, parsed?.code);
+  const types = causesIn(error?.type, parsed?.type);
+  const causes = [...codes, ...types];
+  // (An error inside a stream may reach us as its message alone.)
+  const message = ([error?.message, parsed?.message, body].find((m): m is string => typeof m === "string") ?? "").trim().slice(0, REFUSAL_CHARS);
+  const refused =
+    (codes.length > 0 ? codes : types).some((c) => CONTENT_CODES.has(c)) ||
+    (causes.length > 0 && causes.every((c) => CONTENT_NUMBERS.has(c)) && SENSITIVE_WORDS.test(message)) ||
+    (causes.length === 0 && (status === undefined || !OWN_MEANING.has(status)) && CONTENT_SENTENCES.test(message));
+  if (!refused) return null;
+  const ofTheAnswer = started || (OF_THE_ANSWER.test(message) && !OF_WHAT_WAS_SENT.test(message));
+  return { code: ofTheAnswer ? "answer_refused" : "content_refused", ...(status === undefined ? {} : { status }) };
+}
+
+/**
  * The call's provider options: the protocol's own, with the reasoning level's merged in, per provider namespace; a
  * Responses call whose upstream refused the summary asks for none (`reasoningSummary: null`: left out, where the SDK
  * would otherwise ask for one). An Anthropic call that sends tools asks for their input whole (`toolStreaming: false`:
@@ -1139,7 +1212,7 @@ function usageOf(usage: LanguageModelUsage, protocol: Protocol, hits?: number): 
 
 /**
  * Any failure as a `ModelError`, looking through causes: the guard's refusal is `address_not_allowed`; an upstream
- * error status is `provider_rejected` for 401/403, `provider_unpaid` for an account without money and `provider_unavailable` otherwise
+ * error status is `provider_unpaid` for an account without money, else `provider_rejected` for 401/403 and `provider_unavailable` otherwise
  * (providers/probe.ts `failureOf`); everything else (network,
  * timeout, size, a redirect, a stream that is malformed or cut short) is `provider_unavailable`.
  */
@@ -1354,13 +1427,14 @@ function responsesRefusal(err: unknown): number | null {
 }
 
 /**
- * `attempt`'s events: its finish also says how many reasoning tokens the upstream reported (0: none). `begun`, once and before any
+ * `attempt`'s events: its finish also says how many reasoning tokens the upstream reported (0: none), and whether the vendor's content
+ * filter ended the answer (`heldBack`). `begun`, once and before any
  * other: the vendor has begun to generate — it took the request and reported its usage (Anthropic's `message_start`: `usage`, the
  * input it counted) or sent the first of the answer. From there it may charge for the request whatever happens.
  */
 type AttemptEvent =
   | Exclude<ModelEvent, { type: "finish" } | { type: "replay_lowered" }>
-  | (Omit<Extract<ModelEvent, { type: "finish" }>, "toolsRefused"> & { reasoningTokens: number })
+  | (Omit<Extract<ModelEvent, { type: "finish" }>, "toolsRefused"> & { reasoningTokens: number; heldBack: boolean })
   | { type: "begun"; usage: ModelUsage | null };
 
 /** The stream's own parts, which say nothing of the vendor: its start, a step's, a failure, a keep-alive. */
@@ -1368,7 +1442,8 @@ const BEFORE_THE_VENDOR: ReadonlySet<StreamPart["type"]> = new Set(["start", "st
 
 /**
  * What Anthropic's `message_start` says the request used so far (its usage, as the adapter passes it on), in the gateway's terms:
- * the input with what was read from the cache and written to it, as `usageOf` counts it at the finish. Null: it said no input.
+ * the input with what was read from the cache and written to it, as `usageOf` counts it at the finish. Null: it said no input, or
+ * none yet — no request has 0 tokens of it: a relay that fills the count in at the end.
  */
 function startUsage(metadata: unknown): ModelUsage | null {
   const raw = record(record(record(metadata)?.anthropic)?.usage);
@@ -1377,8 +1452,10 @@ function startUsage(metadata: unknown): ModelUsage | null {
   if (input === undefined) return null;
   const read = count(raw?.cache_read_input_tokens);
   const written = count(raw?.cache_creation_input_tokens);
+  const inputTokens = input + (read ?? 0) + (written ?? 0);
+  if (inputTokens === 0) return null;
   return {
-    inputTokens: input + (read ?? 0) + (written ?? 0), outputTokens: count(raw?.output_tokens) ?? 0,
+    inputTokens, outputTokens: count(raw?.output_tokens) ?? 0,
     ...(read === undefined ? {} : { cachedInputTokens: read }), ...(written === undefined ? {} : { cacheWriteTokens: written }),
   };
 }
@@ -1411,7 +1488,11 @@ const sendsReplay = (call: ModelCall, sent: readonly OptionalField[], lowered: b
  * request's one change. Tools are never left out of a call with `steps`. A call that offered tools and did not send
  * them finishes `toolsRefused`. A model that stopped for length with no answer (no text that shows anything, no tool
  * call with an input), having reasoned — reasoning came, or the upstream reported reasoning tokens — ends
- * `thinking_exhausted`, with the usage it reported, instead of finishing.
+ * `thinking_exhausted`, with the usage it reported, instead of finishing. An answer its vendor's content filter ended with nothing in it
+ * ends `answer_refused`, likewise; with something in it, it stands as far as it goes.
+ *
+ * A vendor's refusal of the content (`contentRefusal`) is read before every rule below and ends the call at once: the same content asks
+ * for the same refusal whatever field, replay or recording is left out, and it says nothing about any of them.
  *
  * A refusal of the audio alone replaces it with the label once, before deciding about the model or fields. The
  * resulting request still gets the ordinary fallbacks below. An upstream that does not serve the model on this
@@ -1426,12 +1507,17 @@ const sendsReplay = (call: ModelCall, sent: readonly OptionalField[], lowered: b
  * Before all of this, a request that carried cache hints (`ModelCall.cachePrefix`, on Anthropic) and failed before the vendor began
  * may be made once more as the call without them would be, with the same tools and replay (`hintsAt`): a hint never costs a reply, and
  * only that plain request says anything about the model, its tools, a field or the length of the input. Once the vendor began, nothing
- * is asked again, and on a deployment that caches prompts the failure carries the usage the vendor reported for it (the worker charges
- * it): no error from inside a stream is one any rule here asks again for, so that attempt is the call's last.
+ * is asked again: no error from inside a stream is one any rule here asks again for, so that attempt is the call's last. On a
+ * deployment that caches prompts its failure carries the usage the vendor reported as it began — only when text or thinking had come:
+ * before that the vendor's own count of output is no measure (Anthropic says 1 ahead of the first word), and `onBegun` alone was told.
+ * What a vendor counted as it broke off (an OpenAI-compatible stream that ends without its finish) goes with the failure either way
+ * (`attempt`). Who pays for it is the caller's to say.
  */
 async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refusals: Refusals, caches: PromptCaches, opening?: (tools: boolean) => void): AsyncGenerator<ModelEvent> {
   /** What the vendor reported for the attempt that failed after it began, kept on a deployment that caches prompts alone (off: as before). */
   let reported: ModelUsage | null = null;
+  /** Text or thinking came. A tool call opened or half written is nothing a person got, and the reply is tried again by itself after it. */
+  let wrote = false;
   try {
     call.signal.throwIfAborted();
     const left = refusals.of(call.upstreamId);
@@ -1519,15 +1605,18 @@ async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refu
             // Only a request that differs in the hints alone can say they were at fault. A later success,
             // with a shorter replay or without the tools, cannot. A vendor that began took the request as it was.
             if (hints || unhinted) caches.learned(modelId, !unhinted);
+            if (event.usage !== null) call.onBegun?.(event.usage);
             if (call.cachePrefix !== undefined) reported = event.usage;
             continue;
           }
           if (!started && wantsEffort && !sent.includes("effort")) call.onEffortLeftOut?.();
           started = true;
+          if (event.type === "text" || event.type === "reasoning") wrote ||= event.delta !== "";
           if (event.type === "finish") {
             reported = null;
             const { usage, truncated, reasoningTokens, toolCalls, assistant } = event;
             if (truncated && !answered && (thought || reasoningTokens > 0)) throw new ModelError("thinking_exhausted", undefined, usage ?? undefined);
+            if (event.heldBack && !answered) throw new ModelError("answer_refused", undefined, usage ?? undefined);
             // An answer: finished as the model meant to, with words or a whole tool call. A finish at the length limit is none.
             if (answered && !truncated) {
               if (offSent(sent)) refusals.takeOff(effortId);
@@ -1544,6 +1633,8 @@ async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refu
         }
         return;
       } catch (err) {
+        const content = call.signal.aborted ? null : contentRefusal(err, started);
+        if (content !== null) throw new ModelError(content.code, content.status);
         /** Another request may still be sent for this call: not after it was stopped, and `MAX_SENDS` at most in all. */
         const another = !call.signal.aborted && budget.left > 0;
         /**
@@ -1632,7 +1723,7 @@ async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refu
     call.signal.throwIfAborted();
     const failed = toModelError(err);
     // Its own class says what the worker does next (`InputTooLong`, `RecordingRefused`): those come before anything began.
-    if (reported === null || failed.usage !== undefined || Object.getPrototypeOf(failed) !== ModelError.prototype) throw failed;
+    if (reported === null || !wrote || failed.usage !== undefined || Object.getPrototypeOf(failed) !== ModelError.prototype) throw failed;
     throw new ModelError(failed.code, failed.upstreamStatus, reported, failed.retryAfter);
   }
 }
@@ -1777,20 +1868,24 @@ async function* attempt(call: ModelCall, fetch: typeof globalThis.fetch, left: R
           throw part.error;
         case "abort":
           throw new ModelError("provider_unavailable");
-        case "finish":
+        case "finish": {
           for (const delta of fromTap(tap?.rest() ?? [])) yield { type: "reasoning", delta };
           if (tags) for (const split of tags.end()) yield split;
-          // "interrupted": the stream ended without the protocol's completion; "error": the upstream reported one.
-          if (part.finishReason === "interrupted" || part.finishReason === "error") throw new ModelError("provider_unavailable");
+          const usage = usageOf(part.totalUsage, call.protocol, tap?.promptCacheHits);
+          // "interrupted": the stream ended without the protocol's completion; "error": the upstream reported one. What it had counted
+          // by then, it bills.
+          if (part.finishReason === "interrupted" || part.finishReason === "error") throw new ModelError("provider_unavailable", undefined, usage ?? undefined);
           yield {
             type: "finish",
-            usage: usageOf(part.totalUsage, call.protocol, tap?.promptCacheHits),
+            usage,
             truncated: part.finishReason === "length",
+            heldBack: part.finishReason === "content-filter",
             reasoningTokens: part.totalUsage.outputTokenDetails?.reasoningTokens ?? 0,
             toolCalls,
             assistant: assistantTurn(responded, tapped.join("")),
           };
           return;
+        }
       }
     }
     throw new ModelError("provider_unavailable");

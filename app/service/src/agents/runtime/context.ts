@@ -91,6 +91,8 @@ export interface ContextEntry {
   lead?: string;
   /** The quote (`> ` lines) and the message's own text or caption; may be empty when there is an attachment. */
   text: string;
+  /** It holds words of somebody who is neither the Agent nor its owner: a line of theirs, or the owner's quoting one (agents/given.ts). */
+  others?: true;
   /**
    * The message's files in the sender's order (messages/model.ts `attachmentsOf`): two or more make an album. Absent: `attachment`
    * (`filesOf`).

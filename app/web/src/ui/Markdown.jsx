@@ -3,7 +3,8 @@
 // been checked on this thread (markdownTree.js) before it gets here; this only turns it into React elements — a walk
 // as deep as the tree, which is at most TREE_DEPTH — with the app's own parts:
 //   - every link opens a new tab, with rel="noopener noreferrer nofollow", its real address as its tooltip, and its real
-//     host after its text (always: also when the text is that address), both isolated from the text around them;
+//     host after its text (always: also when the text is that address), both isolated from the text around them; in a reply
+//     written with somebody else's text in sight, only an address its run was given opens anything (`Link`);
 //   - a code block has 复制, a table scrolls sideways inside the bubble;
 //   - a closed display fence is a picture or a card (ui/DiagramBlock.jsx).
 import React, { createElement, memo, useContext } from "react";
@@ -22,8 +23,13 @@ import "katex/dist/katex.min.css";
  * goes, always: one space and the real host in ASCII brackets, `文档 (docs.example)` — no mark of any one language (the
  * text is trimmed, so the space is the only one). The link, the space and the note are one isolated wrapper. Without a
  * safe address it is its text alone.
+ *
+ * `held` (a reply whose run had read something its owner did not write — a page, a file, another member's line: the message's
+ * `plainLinks`, cites.jsx): only an address its run was given word for word (`givenLinks`) is a link. Any other is text: what it is
+ * called and then the WHOLE address, so that a person sees what it carries, and can still copy it. A reply still being written
+ * (`writing`) shows no link at all: what its run has read is said with its stored message.
  */
-function Link({ href, text, plain = false }) {
+function Link({ href, text, held = null }) {
   const safe = safeHref(href);
   const cleaned = linkTextShown(withoutMarks(text));
   if (!safe) return cleaned;
@@ -32,11 +38,22 @@ function Link({ href, text, plain = false }) {
       ({withoutBidiControls(shownHost(safe))})
     </span>
   );
-  // A reply whose run searched the web: its text and real host as plain text, nothing to open (its sources list is).
-  if (plain) {
+  if (held?.writing) {
     return (
       <span className="md-link md-link-plain" dir="auto">
         {cleaned || safe} {host}
+      </span>
+    );
+  }
+  if (held && !held.givenLinks?.includes(safe)) {
+    // (A bare address is its own text: said once.)
+    const bare = !cleaned || safeHref(cleaned) === safe || linkTextShown(safe) === cleaned;
+    return (
+      <span className="md-link md-link-plain" dir="auto">
+        {bare ? null : `${cleaned} `}
+        <span className="md-host" dir="auto">
+          {bare ? safe : `(${safe})`}
+        </span>
       </span>
     );
   }
@@ -95,16 +112,16 @@ const texts = (text, plain, ids, cites, key) =>
  * One checked element as React's: the app's parts for links, code blocks and tables; classes joined; a cell's alignment;
  * in its text (not in code or a formula) its mentions as tags and what the message cites as links.
  */
-function toElement(node, katex, ids, code = false, cites = null, plainLinks = false) {
+function toElement(node, katex, ids, code = false, cites = null, held = null) {
   const inKatex = katex || isKatexRoot(node);
   const inCode = code || node.tag === "code" || node.tag === "pre";
   const { className, align, ...rest } = node.props ?? {};
-  if (!inKatex && node.tag === "a") return createElement(Link, { href: rest.href, text: linkText(node), plain: plainLinks });
+  if (!inKatex && node.tag === "a") return createElement(Link, { href: rest.href, text: linkText(node), held });
   // Only a closed fence has a language. The same block draws a person's and an Agent's message.
   const diagram = !inKatex && node.tag === "pre" ? diagramOf(node) : null;
   if (diagram) return createElement(DiagramBlock, diagram);
   const children = (node.children ?? []).flatMap((child, i) =>
-    typeof child === "string" ? texts(child, inKatex || inCode, ids, cites, `c${i}`) : [toElement(child, inKatex, ids, inCode, cites, plainLinks)],
+    typeof child === "string" ? texts(child, inKatex || inCode, ids, cites, `c${i}`) : [toElement(child, inKatex, ids, inCode, cites, held)],
   );
   if (!inKatex && node.tag === "pre") return createElement(CodeBlock, null, ...children);
   if (!inKatex && node.tag === "table") return createElement(Table, null, ...children);
@@ -123,11 +140,10 @@ function toElement(node, katex, ids, code = false, cites = null, plainLinks = fa
 export const RichTree = memo(function RichTree({ tree, mentionIds = [], citeList = [] }) {
   const value = useContext(CitesContext);
   const cites = citeList.length > 0 ? { list: citeList, onJump: value?.onJump ?? null } : null;
-  // A reply whose run searched the web (`CitesContext.plainLinks`): no link of its text opens anything.
-  const plainLinks = value?.plainLinks === true;
+  const held = value?.plainLinks === true ? value : null;
   return createElement(
     "div",
     { className: "md" },
-    ...tree.flatMap((node, i) => (typeof node === "string" ? texts(node, false, mentionIds, cites, `c${i}`) : [toElement(node, false, mentionIds, false, cites, plainLinks)])),
+    ...tree.flatMap((node, i) => (typeof node === "string" ? texts(node, false, mentionIds, cites, `c${i}`) : [toElement(node, false, mentionIds, false, cites, held)])),
   );
 });

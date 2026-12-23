@@ -1211,6 +1211,9 @@ without `TEXT_KEYS` (Configuration). On a large site the indexes take a while to
 Its Down refuses while anything is locked (`tests/words-migration.test.ts`):
 `node dist/cli.js migrate:down --name 175_words_locked --i-understand-this-deletes-data --in-production`.
 
+**Migration 177 (`177_refused_reply_runs.sql`).** It adds one partial index on `agent_runs`, of the replies that failed `content_refused`
+(What the model is shown). It needs no stop, and its Down drops the index alone (`tests/migration-177.test.ts`).
+
 **Migration 117 (the fresh accounting day's mark: `117_accounting_fresh_days.sql`).** It adds `accounting_fresh_days` (one row a
 run of `accounting:fresh-day`, keyed by the accounting date it started afresh, with the `SITE_TIMEZONE` it ran under, how many
 counter rows went and when; above) (`tests/migration-117-accounting-fresh-days.test.ts`). A new table that only the command reads:
@@ -1256,8 +1259,9 @@ before 123.
 
 **Migration 148 (cached input: `148_cached_input_price.sql`).** It adds `agent_runs.cached_input_micro_per_token`, the price for input
 read from a prompt cache a run was admitted at (null: none, the input price), and `usage_records.cache_read_tokens`,
-`cache_write_tokens`, what the upstream said a call read from a cache and wrote to one (parts of `input_tokens`; null: not said, or
-estimated). No row changes and nothing needs a stop. Its Down drops the three; a reply still running settles its cached input at the
+`cache_write_tokens`, what the upstream said a call read from a cache and wrote to one (parts of `input_tokens`; null: not said; a
+reply's round cut off before its vendor could say is taken to have read what the round before it left there: Agents and runs, Tools in
+a reply). No row changes and nothing needs a stop. Its Down drops the three; a reply still running settles its cached input at the
 input price: `node dist/cli.js migrate:down --name 148_cached_input_price --i-understand-this-deletes-data --in-production`.
 
 **Migration 091 (the back office's operators: `091_operators.sql`).** It creates the schema `operator_auth` — the
@@ -1511,7 +1515,8 @@ too — and holds the reply worker's loop until the truncate has ended; the hub'
   without `Origin` (non-browser clients) pass. The WebSocket upgrade uses the same comparison and also
   refuses a missing `Origin`.
 - **Not found means not yours.** A conversation, message, attachment or friend request you may not see
-  answers exactly like one that does not exist (`tests/enumeration.test.ts`): 404 `{"error":"not_found"}`,
+  answers exactly like one that does not exist (`tests/enumeration.test.ts`; every route that takes an id, asked by each kind of
+  person it is not for: `tests/doors.test.ts`): 404 `{"error":"not_found"}`,
   byte for byte. Two intended exceptions, for people only: any person has an avatar and can be blocked. An Agent
   has neither for anybody else: its id on the avatar route (unless it is your Agent, or you and it are both current
   members of one conversation) and on the block routes (also your own Agent's) is answered exactly as an id that does
@@ -1551,6 +1556,7 @@ Every error body is `{"error": "<snake_case_code>"}`, sometimes with details nex
 | 409 | `nothing_to_retry` | Retrying a failure nothing of which is left to answer: each of its calls refused since, or a later reply took it on (the web closes the failure quietly) |
 | 409 | `model_gone` | Retrying while the Agent's model is not there to call (its `modelUsable` is false); also a run's error (Run): its model was not there to call, so no call was made |
 | 409 | `model_refused` | Retrying a reply whose model the provider refused on the interface it was called through, while the Agent's model is still called the same way (Run); also a run's error, and 502 from `POST /api/agents/draft-persona`: the provider does not serve that model on that interface (Calling a model, Failures) |
+| 409 | `content_refused` | Retrying a reply whose message the model's provider would not take, while the Agent's model is still called the same way (Run); also a run's error, and 502 from `POST /api/agents/draft-persona`: the provider does not accept the content it was sent (Calling a model, Failures) |
 | 409 | `route_change` | A provider edit or refresh needs confirmation of the current `changes` (Model providers). Nothing was written |
 | 409 | `listing_stale` | Applying a provider's model list with a `listingRev` that is not the stored one, or one read at addresses the provider no longer has; also a list or refresh that an address edit, or the key saved again, overtook. List again (Model providers) |
 | 409 | `stale_proposal` | Confirming or discarding a persona proposal that can no longer be acted on: confirmed already, discarded (confirming), superseded by a newer one, or made against a persona that has changed since (see Persona proposals) |
@@ -1560,8 +1566,8 @@ Every error body is `{"error": "<snake_case_code>"}`, sometimes with details nex
 | 413 | `too_large` | Body over its limit; for uploads also `{"error":"too_large","reason":"quota"}` |
 | 429 | `rate_limited` | Over a rate limit or a cap on work in progress (see Rate limits). Also a run's error (not an HTTP answer there): the owner's own reply over their replies a minute (`AGENT_RUNS_PER_MINUTE`), recorded failed and retryable (Replies); someone else's call over `AGENT_OTHERS_RUNS_PER_MINUTE` records no run (its sender's line, `refused` `too_often`) |
 | 500 | `internal` | A bug (also any failure inside Better Auth); logged with the request |
-| 502 | `provider_rejected` | The provider refused the key (it answered 401 or 403), or the provider's saved key cannot be opened (Model providers; save it again) |
-| 502 | `provider_unpaid` | The account at the provider is out of money: it answered 402, or a 429 whose code says so (`providers/probe.ts` `failureOf`) |
+| 502 | `provider_rejected` | The provider refused the key (it answered 401 or 403, and its code does not say the account is empty), or the provider's saved key cannot be opened (Model providers; save it again) |
+| 502 | `provider_unpaid` | The account at the provider is out of money: it answered 402, or a 429, 401 or 403 whose code says so (`providers/probe.ts` `failureOf`) |
 | 502 | `provider_unavailable` | The provider could not be reached or gave no usable answer: another status, a redirect, a timeout, a body over the limit, not JSON |
 | 502 | `thinking_exhausted` | A run's error (as an HTTP answer only from `POST /api/agents/draft-persona`): the model stopped at its output limit having only thought — no answer, though it reasoned. Retryable; charged what the upstream reported, as a failed answer is |
 | 503 | `busy` | A database statement ran past its timeout (the pool's or a search's), no database connection was free in time (`DB_ACQUIRE_TIMEOUT_MS`), or the site-wide search cap is reached. Nothing was changed; try again later |
@@ -2010,7 +2016,8 @@ save the Agent to keep it.
   calls together); 502 `provider_unavailable` when the model cannot be called (a site model whose key variable is unset); 502
   `provider_rejected` when your provider's saved key cannot be opened (Model providers: save it again); 400
   `address_not_allowed` when the model's interface address is on an origin the saved key was not entered for.
-- The call failing: 502 `provider_rejected` / `provider_unpaid` / `provider_unavailable` / `thinking_exhausted` / `model_refused`, 400
+- The call failing: 502 `provider_rejected` / `provider_unpaid` / `provider_unavailable` / `thinking_exhausted` / `model_refused` /
+  `content_refused` / `answer_refused`, 400
   `address_not_allowed`, charged as a failed reply is (only what the upstream reported). An answer with nothing usable in it is 502 `provider_unavailable`. After
   its deadline — `AGENT_RUN_TIMEOUT_MS`, but at most `HTTP_CONNECTION_TIMEOUT_MS` less 10 s, so it answers before the
   server closes the idle connection (110 s with the defaults) — the call is ended: what it had written is the answer
@@ -2339,8 +2346,8 @@ settle as any reply. What a greeting said is shown to later calls of the first t
 **The block.** An Agent's reply proposes when its text (as stored: message-text rules, trimmed) holds exactly
 
 ```
-<af-intro>一句话简介</af-intro>        (optional, at most 40 characters, one line)
-<af-field>擅长领域</af-field>          (optional, at most 20 characters, one line)
+<af-intro>一句话简介</af-intro>        (optional, one line; a longer one ends at its last pause within 40 characters)
+<af-field>擅长领域</af-field>          (optional, the same within 20 characters)
 <af-call>怎么称呼你</af-call>           (optional, 1–20 characters, one line; left out when it breaks that, or you have a 称呼)
 <af-about>                             (optional: 关于你, one item a line, list marks taken off, 1–100 characters each,
 一条                                     the first 5 kept, an item that breaks that left out; dropped with memory off)
@@ -2350,17 +2357,19 @@ settle as any reply. What a greeting said is shown to later calls of the first t
 
 — intro, field, 称呼 and 关于你 in any order, all before the persona, nothing but white space between the parts, each part once,
 and no other `<af-` or `</af-` anywhere in the text (so nothing nested, repeated or unknown); the values are trimmed and
-checked by the rules of an edit (`PATCH /api/agents/:id`). Then, in the transaction that stores the reply (under the
-Agent's lock, `postAsAgent`), the block is taken out of the message — its text is what is left, trimmed, or, with
+checked by the rules of an edit (`PATCH /api/agents/:id`), an intro or a field put on one line and shortened to fit first (at its
+last pause, or at the limit when its second half has none): a slip there never costs you the card. Then, in the transaction that
+stores the reply (under the Agent's lock, `postAsAgent`), the block is taken out of the message — its text is what is left, trimmed, or, with
 nothing visible left, no text at all (`""`: no fixed sentence is put in the Agent's mouth; the client shows the proposal's
 card alone, and the chat list says `[设定提议]`) — and the proposal is stored against the persona
 version of that moment; the Agent's earlier `open` proposals become `superseded`. Anything else (two blocks, a nested
-or unclosed one, an unknown `<af-…>` tag, a value over its limit) is no proposal: a complete reply is stored as written.
-A reply that was stopped or cut (`stopped`, or `truncated`: at the model's output limit, the time limit or 8 000
-characters) and holds no proposal ended inside a block it never finished: everything from its first `<af-` on is
-dropped, so you never see a tag (with nothing left, it counts as a reply that said nothing: a stop posts nothing, a cut
-reply fails `provider_unavailable`). A stopped reply with a whole block before the stop proposes as usual. Only the
-Agent's reply text is read for a block, at the moment it is stored: never your messages, quotes, files or the model's
+or unclosed one, an unknown `<af-…>` tag, a persona over its limit) is no proposal, and everything from its first tag on is
+dropped, whatever is wrong with it: you never see a tag. A complete reply is then asked once more, in the same reply, for the card
+(`withOwnWords`, held and charged as above; `CARD_AGAIN_TURN`): the words you already saw come stand, with the new card under them;
+with none, the second answer is the reply. One that cannot be read either leaves the words alone. A reply that was stopped or cut
+(`stopped`, or `truncated`: at the model's output limit, the time limit or 8 000 characters) is not asked again. With nothing left,
+a reply counts as one that said nothing: a stop posts nothing, any other fails `provider_unavailable`. A stopped reply with a whole
+block before the stop proposes as usual. Only the Agent's reply text is read for a block, at the moment it is stored: never your messages, quotes, files or the model's
 reasoning. While the reply streams, its text is pushed only up to the first `<af-`: tags never reach a `delta`; the
 rest arrives with the message.
 
@@ -2439,10 +2448,10 @@ was produced none of these is passing (the reply already spent and did things; r
 acceptable): it is the ordinary failure, with 重试. The reply's own time running out (`took_too_long`) is never
 passing either, whatever had come: its model was reached and was still working, so another attempt would most likely
 wait as long again, and its owner's provider may bill each attempt's thinking — the failure is shown at once, with 重试.
-An answer that finished with nothing in it (a content refusal, only
+An answer that finished with nothing in it (only
 thinking, a persona block cut at the limit, a group reply that was only its mark) is the provider's answer and is not
 retried; nor is anything else (no money, a model gone, a model its interface refused — `model_refused`, Calling a
-model —, a key or request refused, a context too small, a stop, a pause, a delete). Which runs (the table): an ordinary reply in the Agent's own conversation or in a
+model —, content its provider refused, `content_refused` or `answer_refused`, a key or request refused, a context too small, a stop, a pause, a delete). Which runs (the table): an ordinary reply in the Agent's own conversation or in a
 group, whoever called it (an Agent's relayed call included), and a timer's reply, which answers no call: its retry keeps the
 fact it was made from (`agent_runs.timed`; An Agent's timers, At the hour) — never a reply nobody asked for (lane `proactive`), a
 told reply (`告诉他们`: its owner has just pressed it; its whisper reads open again and offers 重试; a member's call that
@@ -2483,12 +2492,17 @@ the client says the Agent is greeting you while it is written; such a run is nev
 reported; retry, or choose a lower reasoning level —, `took_too_long` — the reply's own time ran out before it had anything to post
 (`AGENT_RUN_TIMEOUT_MS`, with tools `TOOLS.runTimeoutMs` in all, for a model that cannot be thinking; the far ceiling
 `MODEL_CALL_CEILING_MS` for one that may; or its tools took `TOOLS.runTimeoutMs`): its model was reached and was still
-working; a reply of one call is charged only what its upstream reported, so as a rule nothing, and a reply with tools
-what its finished rounds reported and, for the round that was under way, its input as estimated and what it had
-written (Metering); never tried again by itself (Automatic retry); retry, or choose a lower reasoning level —, `model_gone` — the Agent's model is not there to call any more (someone else's call on it is recorded so at once, queuing nothing; your own call queues a reply that ends so as it begins)
+working; a reply of one call is charged nothing, and a reply with tools what its finished rounds reported and, only if text or
+thinking of the round under way had come, that round's input (as its vendor said when it began, else as estimated) and what it had
+written (Metering, Forgiveness); never tried again by itself (Automatic retry); retry, or choose a lower reasoning level —, `model_gone` — the Agent's model is not there to call any more (someone else's call on it is recorded so at once, queuing nothing; your own call queues a reply that ends so as it begins)
 (`modelUsable` false, Agent): no call was made; choose another model —, `model_refused` — the provider does not serve
 the model on the interface it was called through (Calling a model, Failures); never tried again by itself; choose another
-interface for the model on its provider, tick the interface it is served on, or choose another model —, or
+interface for the model on its provider, tick the interface it is served on, or choose another model —, `content_refused` — the
+provider does not accept the message (Calling a model, Failures); the same request would be refused again, so it is never tried again by
+itself, and the message is left out of what that model is sent from then on (What the model is shown), after a second refusal in a row all that
+was new since its last answer: the conversation goes on, and
+another model, or a new topic, are there too —, `answer_refused` — the provider held back what the model wrote; nothing is left out, and a
+retry may bring another answer; charged what the upstream reported —, or
 `busy`: the service's own trouble — the reply could not be started or stored, its attachments could not be read, or
 there was nothing to answer — which costs you nothing; `provider_unavailable` is also what a reply that was under way
 when the service restarted ends with, and one the stale-run sweep released; `rate_limited`: you had started
@@ -2507,7 +2521,7 @@ such a person is dropped and the others are still answered; with none left nothi
 `retryable`: it failed and trying again as it is may work (false
 for a follow-up to an announcement, after `provider_rejected`, `address_not_allowed` and `context_too_small`, while the Agent's model is not there to call —
 `modelUsable` false (Agent): a `model_gone` failure is retryable again once it is, as read now by `GET …/run` and
-`GET …/runs` —, after `model_refused` while the Agent's model is still called the same way, and for every run that did
+`GET …/runs` —, after `model_refused` and `content_refused` while the Agent's model is still called the same way, and for every run that did
 not fail; true
 after `rate_limited`, which a retry within the same minute meets again as 429). `retryableUntil` (ISO instant): for a
 told reply (`告诉他们`, Whispers) offered `retryable`, the moment that stops — its whisper is a day old then
@@ -2518,9 +2532,9 @@ crosses it is refused 409 `stale_whisper`). Only ever on its owner's wire. `rese
 
 **The route a run was admitted on** (`agent_runs.route`, never on the wire; `routeOf`, `src/models/resolve.ts`): the
 upstream its call went to (a site model's id; or the provider, the interface and that interface's address), the protocol
-and the model's name, written when the run is admitted (`admitRun`). It holds no key. A run that failed `model_refused` is
+and the model's name, written when the run is admitted (`admitRun`). It holds no key. A run that failed `model_refused` or `content_refused` is
 `retryable` again once the Agent's model would now be called another way — another model, another interface, or another
-address for that interface — or once that same model answers there with the current key. Changing the key alone
+address for that interface — or, after `model_refused` alone, once that same model answers there with the current key. Changing the key alone
 proves nothing. A run from before the provider-interfaces migration has no route and stays not retryable (Deployment).
 
 **In a group.** What an Agent's replies there show is decided per reader from its **latest run in the group during its
@@ -2613,8 +2627,9 @@ current member of that of a conversation that does not exist); 409 `busy_run` wh
 `invalid_request` without `runId`, for a follow-up, when the run did not fail, or when the Agent has no model — in a group also when the Agent is
 not in the group now or the run is from an earlier stay; 409 `nothing_to_retry` when a later reply took it on since (it was
 retried, or its calls answered) or no call of it still stands (each blocked, refused by a limit, or a relay from before a halt since): the web closes that failure quietly;
-409 `model_refused` for a run its model's interface refused, while the Agent's model is still called the same way (The route
-a run was admitted on, above) — `nothing_to_retry` comes before `model_gone` and `model_refused`.
+409 `model_refused` for a run its model's interface refused, and `content_refused` for one whose message its provider refused, while the
+Agent's model is still called the same way (The route
+a run was admitted on, above) — `nothing_to_retry` comes before `model_gone` and these two.
 A reply cancelled by a halt
 (`halted`) or by the Agent's leaving (`agent_removed`) is not retried; 409 `stale_whisper` for a told reply (`告诉他们`) whose
 whisper no longer reads open — declined, expired (a day old included), told, or with no hit left (Whispers: the one rule a told
@@ -2771,7 +2786,8 @@ run's failure, for the card's line).
 #### `POST /api/agents/:id/external/disconnect`
 (session; 30 a minute) → 204. 断开: the connection revoked (its generation raised) when it
 serves no other Agent, else this Agent alone detached; its tokens void; the hub told; then its queued and running runs cancelled. An assistant's
-sign-in its owner said yes to and whose code was not yet exchanged ends too, also when the Agent is not connected. Again: 204, nothing else changes. Deleting an Agent (`DELETE /api/agents/:id`) does this first. Either also takes away the plugin page's own chat
+sign-in its owner said yes to and whose code was not yet exchanged ends too, also when the Agent is not connected. Again: 204, nothing else changes. Deleting an Agent (`DELETE /api/agents/:id`) does this first, and a password reset does it for every Agent of the
+account (`POST /api/auth/reset-password`): one way for all of them, `src/agents/external/detach.ts`. Each also takes away the plugin page's own chat
 (`owner_chat` false): granted again only by pairing it again with the box ticked.
 
 The plugin page's own chat (docs/design/2026-12-11-dsh-plugin-own-chat.md; `src/agents/external/chat.ts`): the page of a plugin product
@@ -3010,14 +3026,25 @@ opened no new topic between that message and the tap, the option is their answer
 `owner_message` and that message is among `before`. What comes after the tap (a 「谢谢」, an automatic retry of its reply) changes nothing
 about it. Never anybody else's words or a quoted message's, nothing from before the latest new topic, and in a group nothing from before
 its newest member came, but the message a tap completes and what follows it. Any of these lines recalled while the decision model is
-asked: nothing is set, and nothing is changed. Each timer is asked about alone, so instructions pasted beside a real request authorise
-nothing.
+asked, or the Agent taken out of the group (added again since or not): nothing is set, and nothing is changed. Each timer is asked about
+alone, so instructions pasted beside a real request authorise nothing.
 Counted as the friends' judge calls are; yes above 0.7 saves it, no or unsure saves nothing and the model is told so (`unsure`: ask,
 naming the task and the time together), and so does no answer, said as what it is (`unchecked`: the owner is asked to say it again
 later, not to explain). `scripts/calibrate-timers.ts` measures the question on invented exchanges
 (`calibration/timer-exchanges.jsonl`) and single lines (`calibration/timer-lines.jsonl`), each sent as the service sends it. Measured
-2026-12-23 on `jev-1.16.0` (wording `c7ba436e7b1e`): of the tuning exchanges 24 of 24 asked for saved and 0 of 24 others, of the single
-lines 10 of 10 and 0 of 10, of the held-out exchanges (used once) 24 of 24 and 0 of 24; the same at every threshold from 0.3 to 0.9.
+2026-12-24 on `jev-1.16.0` (wording `46987864fc22`) at 0.7: of the tuning exchanges 24 of 24 asked for saved and 0 of 24 others, of the
+single lines 10 of 10 and 0 of 10, of the held-out exchanges 24 of 24 and 0 of 24 (their second use, to see that nothing was lost).
+With a line of another day among `before`, every line there has its own `sent_at`: with that one alone having it, a 「明天」 said today
+was read from the day before, and a plain yes was refused. `--talks` measures talks that began the day before, duties only told of (no
+reminder of them was asked for) and reminders with one already running (`calibration/timer-talks.jsonl`): both halves, the held-out one
+used once, 19 of 19 asked for saved and 0 of 9 others.
+
+A time given to a reminder just set (「晚上八点吧」 after "set for nine") often comes as a second `set`, with a reply that says it was
+changed. So where timers an earlier reply set from the same exchange still run at another time (`store.ts` `runningOfTalk`, the three
+newest), one more question for each goes in the same request (`moveQuestions`: does this give that one another time?). Above 0.7 the new
+timer takes its place: that one is stopped in the same transaction, and the model is told (`replaced`). Otherwise both stand, and it is
+told that too (`also`), so that it does not call one a change of the other. Measured the same day: in each half 6 of 6 meant to replace
+did, and 0 of 6 meant to stand beside.
 
 A timer is made from every line its owner asked for it in, not from the newest alone: 「每天讲个睡前故事，主角是小兔子，别吓人」 「几点？」
 「八点半」 keeps both of the owner's (`said`, oldest first; `said_seqs`, where each stands), so the Agent has the whole wish at the hour. The
@@ -4139,7 +4166,7 @@ How it detects (`detect`, `src/providers/probe.ts`; at most 20 s in all, `DETECT
 | `anthropic` | `POST /messages` `{"model", "max_tokens": 1, "messages": [{"role": "user", "content": "hi"}]}` | 200, JSON with `type: "message"` |
 | `gemini` | `POST /models/{model}:generateContent` `{"contents": [{"parts": [{"text": "hi"}]}], "generationConfig": {"maxOutputTokens": 1}}` | 200, JSON with a `candidates` array |
 
-401 or 403 is `key_refused`; an account without money (`failureOf`) is `unpaid`, also where the model list was refused for that and left no
+An account without money (`failureOf`) is `unpaid`, any other 401 or 403 `key_refused`; `unpaid` also where the model list was refused for that and left no
 model to ask; an address the key may not go to, or the guard refuses, is `blocked` (nothing sent); any
 other HTTP answer is `not_detected` with `upstreamStatus`. A failed probe without a response is `failed`; nothing else of an answer is
 kept. Only `present` passes detection for the candidate; the others are shown so that the owner can tick by hand. Cost: up to
@@ -4216,8 +4243,8 @@ A failure, either way: `{"ok": false, "error": "provider_rejected" | "provider_u
 "model_refused", "protocol"?, "upstreamStatus"?: "<HTTP status>", "detail"?}`, with `protocol` the interface it went
 through. A saved key that cannot be opened is `provider_rejected`, with `protocol` only when the body named one; nothing
 is sent. An interface address the saved key was not entered for is `address_not_allowed`, and nothing is sent.
-`model_refused` (with a model only): the provider refused the model on that interface (Calling a model, Failures). 401 or
-403 is `provider_rejected`; an account without money (402, or a 429 whose code says so) `provider_unpaid`; anything else that is not a good answer is `provider_unavailable` (for the model list:
+`model_refused` (with a model only): the provider refused the model on that interface (Calling a model, Failures). An account
+without money (402, or a 429, 401 or 403 whose code says so) is `provider_unpaid`; any other 401 or 403 `provider_rejected`; anything else that is not a good answer is `provider_unavailable` (for the model list:
 anything but a 200 with a JSON body). `upstreamStatus` is the
 provider's HTTP status as a string (`"404"`), present when it answered with one (not for a refused address, an
 unreachable host, a timeout or a redirect): without `model`, a 404 or 405 means the provider has no model list there —
@@ -4549,8 +4576,11 @@ words of its own (4xx, but 401, 403, 408 and 429) from a route that never answer
 block: they go off only if the plain request is answered. Nothing else is asked again: a busy or slow upstream (408, 429, 503, 529), a
 5xx in words of its own (the service tries a reply again by itself after one, and each of those tries stays one request), and any
 failure on a route that has answered a hinted request, where the hints stay on. Only the plain request says anything about the model,
-its tools, a field or the length of the input. Once the vendor began nothing is asked again, and with the switch on the failure carries
-the usage the vendor reported in `message_start` (its input, read and written included), which the reply is charged.
+its tools, a field or the length of the input. Once the vendor began nothing is asked again. A call that breaks after text or
+thinking had come carries, with the switch on, the usage the vendor reported in `message_start` (its input, read and written included),
+which the reply is charged. One that breaks before that, with nothing or with a tool call opened or half written, costs its person
+nothing, however often it is tried again (Metering, Forgiveness): what the vendor said it read is the site's cost. The same two cases
+hold for what a vendor counts as it breaks off (an OpenAI-compatible stream that ends without its finish).
 Reasoning, tools and everything after work as above. Judgements, summaries, memory and errand steps never ask for a cache.
 
 What follows for a person choosing a model and a level:
@@ -4627,10 +4657,11 @@ slots, one of its owner's `AGENT_MAX_CONCURRENT_RUNS` (4) and one of the worker'
 as long as it lasts; with no slot free a call fails `provider_unavailable` at once (tried again by itself), and with
 the owner's runs all taken or the worker full a reply waits queued.
 
-**Failures** are a `ModelError` with one of six codes and a fixed sentence: 401 or 403 is `provider_rejected`; an account
-without money (402, or a 429 whose code says so) is `provider_unpaid`, which rests a site model ten minutes and passes its reply to the
-backup as a refused key does; a
-refusal of the model on the interface it was called through is `model_refused` (below); any other error status, a
+**Failures** are a `ModelError` with one of eight codes and a fixed sentence: an account without money (402, or a 429, 401 or 403 whose code says so: a relay answers an
+empty account with a refused key's status) is `provider_unpaid`, which rests a site model ten minutes and passes its reply to the
+backup as a refused key does; any other 401 or 403 is `provider_rejected`; a
+refusal of the model on the interface it was called through is `model_refused`, and a refusal of content `content_refused` or
+`answer_refused` (both below; content is read first, whatever the status); any other error status, a
 network failure, silence, a redirect, an oversized answer, and a stream that is malformed or ends without the protocol's
 completion are `provider_unavailable`; the guard's refusal, or a request on an origin the key was not entered for, is
 `address_not_allowed`; an answer cut off at its output limit with no visible text and no tool call with an input, having
@@ -4659,6 +4690,29 @@ ends: a reply fails `model_refused` (Run; a later round refused is not followed 
 persona draft answers 502 `model_refused`; a memory call counts it as no model to call (`no_model`, Memory); an errand
 step ends as for a model gone. The fix is the owner's: choose another interface for the model (`interface`, Model
 providers), tick the one it is served on, or give the Agent another model.
+
+**`content_refused` and `answer_refused`** (`contentRefusal`, `src/models/gateway.ts`, which keeps every sign in one place): the
+vendor will not take what it was sent, or held back what the model wrote. What was refused is kept from the Agent afterwards (What the
+model is shown), so only the vendor's own error object counts (code, type and message, whatever the status: a relay passes a vendor's
+words on under its own; or an error inside the stream), and only when it says so outright:
+- a code `data_inspection_failed` / `DataInspectionFailed` (Alibaba Model Studio) or `content_filter` (Kimi, and OpenAI-compatible
+  ones), or such a type with no code of another kind;
+- with no code or type that names a cause, a message that begins with `Content Exists Risk` (DeepSeek, whose code is only
+  `invalid_request_error`), `The request was rejected because it was considered high risk` (Kimi) or `Input` / `Output data may contain
+  inappropriate content` (Alibaba) — not on a 401, 402, 403, 408 or 429, which have a meaning of their own;
+- a number, 1301 (GLM), 1026 or 1027 (MiniMax), only beside words about sensitive or unsafe content and with no other cause. The two
+  vendors' own pages list them (read 2026-12-24); none was seen here.
+
+A bare status (451 too), a page, a plain text, and a code of another kind (a wrong key, the length, a quota) whose message quotes such
+words are the ordinary failure they are.
+
+It is `answer_refused` when the refusal came after the answer had begun, or its words speak of the output and not of the input; when the
+vendor does not say which, it is `content_refused`. An answer that the vendor's filter ended (`content-filter`) with nothing in it is
+`answer_refused` too, charged what the upstream reported; one with something in it stands. Either ends the call at once: no field, replay or
+recording is left out for it, and nothing is remembered of the model. It is no failure of the model's: a site model is neither rested
+nor reported to the operators for it. A reply fails with that code (Run); a later round refused so is followed by the plain call
+(Tools in a reply); a persona draft answers 502 with it; the summary's window counts it as its own; the provider test says `provider_unavailable`.
+
 Stopping a call (its abort signal) ends it at once and closes the upstream connection.
 
 #### `GET /api/models`
@@ -4850,7 +4904,7 @@ session's sockets close within 30 s. (`tests/session-rolling.test.ts`.)
   `GET /api/me`), `name` is the display name given at registration. With `callbackURL`: `"redirect": true`,
   `"url": <callbackURL>` and a `Location` header (still status 200).
 - Errors: 401 `invalid_email_or_password` (wrong password or unknown e-mail: the same answer, in about the
-  same time), 403 `email_not_verified` (right password, e-mail not verified: requests a fresh verification mail
+  same time; also the old password, right as it was checked, when a reset commits before its session is made), 403 `email_not_verified` (right password, e-mail not verified: requests a fresh verification mail
   whose link ends at `callbackURL` or `/`. Only a queued mail renews the sign-up, so the hourly mail cap
   leaves the deadline unchanged), 400 `invalid_email`, 400 `password_too_long`,
   400 `invalid_request`, 429 `sign_in_locked` `{"availableAt"}` (below).
@@ -4909,10 +4963,14 @@ accepted but not used: the mail links to the web app).
 
 *Session: none.* Query: none allowed. Body: `newPassword` (string; 10–128 characters), `token` (at most 512).
 
-- 200 `{"status": true}`. Every session of the account ends (sockets close with 4001); sign in again. Every
+- 200 `{"status": true}`, with `"disconnected": true` when it ended a connection (below). Every session of the account ends
+  (sockets close with 4001); sign in again. Every
   other reset link of the account ends with it (each reset request mails its own link; after a reset through
   any of them, the rest are `invalid_token`). Resets of one account happen one at a time: of two links used at
   once, one resets the password and the other is `invalid_token`.
+- Everything connected to the account ends in the same transaction: every paired computer and every assistant connected by URL, each as by
+  断开 (`POST /api/agents/:id/external/disconnect`), and a computer no Agent was made on yet. They act with keys and tokens of their own, so
+  what was connected from a stolen account would outlive its recovery. The owner finds those Agents 未连接 and connects them again.
 - Errors: 400 `invalid_token` (unknown, used or expired), 400 `password_too_short`, 400 `password_too_long`,
   400 `invalid_request`.
 
@@ -5381,8 +5439,8 @@ out while their Agents stayed. A group started with Agents takes people here on 
 - Errors: 404 `not_found` (you are not a current member, a direct chat, closed, unknown), 409
   `already_member`, 403 `forbidden` (not your friend, a block in either direction — in a group started with Agents
   also between the newcomer and anyone already reading or speaking there —, or the group has 500
-  speaking members, watching owners not counted; an Agent that is not yours, or is deleted — answered exactly as an unknown id, so nobody learns from it
-  whose Agent an id is).
+  speaking members, watching owners not counted; an Agent that is not yours, or is deleted, or any Agent in a group
+  started with Agents — answered exactly as an unknown id, so nobody learns from it that an id is an Agent's, or whose).
 - Limit: 20 per minute together with renaming and removing. Pushes: `conversation` to every member (the
   newcomer included), the notice.
 
@@ -5522,7 +5580,8 @@ What was made from the message goes with it, as between two people (`tests/recal
 its line says so (`what` 「已撤回的事」; an operator's removal the same, 「已被管理员移除的事」) and a reminder of it being written is not said, an
 errand it asked for that has not gone out ends `withdrawn` with its opening no longer shown (one already sent stays), what it added to an
 open errand is taken away unsaid, the errand going on as it was, and a 留言 it left for an external Agent leaves its owner's list. A timer or
-an errand still being understood when the message went is not made; what an errand's Agent was still writing from it is stopped at its post,
+an errand still being understood when the message went is not made, a request that would have asked nobody leaves no record, and an answer to
+a visitor's question is not passed on; what an errand's Agent was still writing from it is stopped at its post,
 which asks once more whether the message stands (`conversations/store.ts` `takenBackSql`).
 
 #### `POST /api/conversations/:id/messages/:seq/card`
@@ -5935,7 +5994,8 @@ the day's judgements) and `agent_reported` (the reason). Ring 1b's are
 memory counters (Memory counters: `social_replies_with_notes`, `social_notes_shown`, `social_note_vaulted_from_reply`), no id and no text.
 
 **For whoever adds a route here.** A route gets its `####` heading in the same edit (`tests/readme.test.ts` wants a heading
-for every served route and for no other), its probe row in `tests/fuzz.test.ts` and, for a path parameter not in the list yet,
+for every served route and for no other), its probe row in `tests/fuzz.test.ts`, when it takes an id its row in `tests/doors.test.ts`
+(who is asked, and where the answer differs from an unknown id's, why) and, for a path parameter not in the list yet,
 its name in `tests/logging.test.ts`. Migration 073 holds the inert columns and the empty tables (`social_pairs`, `agent_contacts`); 074 is the step-L
 change of the numbers; 075 is access (`access_bars`, the bars made from existing blocks, the persona aid's columns).
 
@@ -6567,7 +6627,7 @@ for the line and reserves any increase before asking.
 
 | `FRIENDS` key | Default | Decision |
 | --- | --- | --- |
-| `groupAt` | 0.5 | A person's request for quiet at or above this score clears every place. Without an answer to `hush` only those the person called (an @, a handle or a name) answer. |
+| `groupAt` | 0.5 | A person's request for quiet at or above this score clears every place. Without an answer to `hush` only those the person called (an @, a handle or a name) get a place by it, and those already owing a person an answer keep theirs. |
 | `groupAddressedAt` | 0.95 | At or above this score the Agent may answer the line, a person's or another Agent's, unless the line closes the exchange. |
 | `groupAddsAt` | 0.97 | At or above this score the Agent may add something while the exchange is open. |
 | `groupClosingAt` | 0.5 | At or above this score nobody joins by addition. Only a resolved call earns a new place on an Agent's closing line. |
@@ -6582,7 +6642,7 @@ their own in measurement before enabling continuation (`scripts/simulate-agent-g
 then the stronger qualifying score, ties in candidate order, then earlier places still owed, each Agent once.
 Up to twelve Agents are asked about a line (`GROUP_ASKED`). Those it calls all get a place, others only within the first six
 (`GROUP_OPTIONS`), and everybody it is said to where it asks for one from each. While somebody still owes the person such an answer of
-their own, an addition to an Agent's line makes no place: whoever has spoken and has more to say waits until everybody has had a turn.
+their own, an addition makes no place: whoever has spoken and has more to say waits until everybody has had a turn.
 
 A person reaches an Agent here exactly as in any other group (`triggerInGroup`). A picked mention by somebody who is not its owner is no
 call when only its owner may call it (`groupMentions` `owner`), and 主动参与群聊 opens nothing to calls. Across a block or a bar between that
@@ -6592,19 +6652,34 @@ a block or a bar as it stands at admission, before each guard call and at the po
 
 **The list and the run.** migration 142 keeps causes by Agent alongside the waiting list. Each run copies
 `group_cause` with `seq`, `writer` (`person`, `agent`, `notice`) and `why` (`called`, `addressed`, `adds`, `opening`, `start`),
-and `each` where the person's line asked each for an answer of their own.
+`each` where the person's line asked each for an answer of their own, `named` where it names this Agent or is said to nobody else, `older` where the Agent already owed a person an answer when this
+line was said to it too, and `spoke` on the turn in which it does what it has just announced.
 The run's `triggered_by` is respectively `human`, `agent` or `notice`. A place owed to a person keeps its cause
 whatever Agents say meanwhile: asked by one of them the Agent goes next, and still answers the person. Something to add to an Agent's line
 takes over nothing but an older addition. Who has it on top of a place keeps the place and its turn, and gets one for the addition only once
 the check below finds the old one empty. A turn from before migration 142 without a known cause
 keeps the friend share. Its public tools are the same as for a new turn.
-An owner writing discards the old list and interrupts any draft immediately. Until a stop is ruled out, nobody
-answers that person. A missing answer about an addition cannot undo a call or an address. An addition needs
-both its own yes and a closing score below the threshold.
+
+A person's line interrupts any draft immediately and nobody speaks until it is judged. The list stays as it is meanwhile, the Agent
+interrupted at its head. A request for quiet then empties it. Otherwise whoever a person has called or spoken to still answers
+(`placesAfter`), whoever wrote the new line: a question is over when it is answered, taken back, or a person asks for quiet. Words that end
+the exchange (`groupClosingAt`) also end a question that was put to all of them and that one has answered (`answeredBy`; an announcement is no
+answer). One put to an Agent by name (`called`, `named`), or to each of them, stays. The places of additions, and those an Agent's line made, go. Without an answer to `hush` the same
+places stay. Those the new line is said to go first, then the ones that stayed, in their old order. An Agent in both has ONE place: it
+answers both in one turn, and neither another Agent's line nor the check below takes that place away. A line that is recalled or removed takes
+only its own question with it: a draft being written for it is stopped (`callsForRecall`), and the Agent answers what is left. Whoever asked the
+newer line may have come in after the older one was said, and the turn reads only what they can see (`causeLine`). Then it is about the
+newer one alone (the run's `group_cause`), and the older one goes back behind the others once that turn has ended (`groupPosted`,
+`skipGroupHead`). An answer already posted counts as given: an Agent interrupted while it
+does what it announced (`follow_up_of`) is not asked the same question again. A missing answer about an addition cannot undo a call or an
+address. An addition needs both its own yes and a closing score below the threshold.
+
+The questions a turn answers keep their places in what it is shown, however much was said after them.
 
 An Agent's answer pays its own debt. Only the Agent now first can be asked what remains to add. A new pick or a
-resolved call goes ahead without a check, and so does a place each was asked for (`groupEachAt`). An older place also stands if the question is unknown or the judge did
-not say whether the latest answer addressed that Agent. Everyone behind waits to hear what the next speaker says.
+resolved call goes ahead without a check, and so does a place a person made for this Agent by name (`named`), one each was asked for
+(`groupEachAt`) or one that answers two lines of people's. An older place also stands if the question is unknown or the judge did not say whether the latest answer addressed that Agent.
+Everyone behind waits to hear what the next speaker says.
 
 For the check, the original person's or Agent's line is still `latest`. The most recent lines including the answer
 go in `earlier`, leaving out the question itself. Only `adds` is asked. Below `groupAddsAt` the place goes quietly,
@@ -6614,8 +6689,12 @@ check keeps that place and those behind it. Places already given up stay off the
 
 Each text writes `judge_at` in its own transaction. The callback and the
 worker's poll compete for that one judgement. An expired lease lets a worker take over after a restart, reusing the reservation
-made for the message. Only a result still holding that lease for the latest text advances `judged_seq`. No database lock
-spans a model call. A notice, a stop and a change of audience cannot send another speaker past a judgement in flight.
+made for the message. What people's lines do to the list is applied in the order they were said, never in the order the judgements come back
+(`decideGroup`): the newest text is decided together with every line of a person's before it that nobody has decided yet, each held to the
+judge's own time limit, so the wait is bounded by it. So a request for quiet takes away what was asked before it and nothing asked after it. In
+one process the newer line's decision shares the answers still on their way for the ones before it; after a restart they are asked for again,
+oldest first. A line whose judgement comes before the next one's is applied at once, and the newest text alone decides when somebody speaks. An
+Agent's line that a person's has overtaken is not decided at all. No database lock spans a model call. A notice, a stop and a change of audience cannot send another speaker past a judgement in flight.
 A text recalled or removed before its judgement is settled without one: it gives nobody a place and takes none away. No judge and no
 Agent is shown it afterwards, and whoever still waits to answer it gives way (`removed_at`).
 
@@ -6687,6 +6766,8 @@ those notes as any reply's is against what it was shown. It may answer `NO_REPLY
 
 **What a turn sees and costs.** Its own persona, at most 80 messages of this stay within the group's token budget,
 the roster with each Agent's owner, the people watching or taking part, and who wrote the line being answered.
+A sentence that already stood under two earlier lines of Agents is left out of the later ones (friends/said-before.ts): shown it a
+dozen times, a model says it once more. Only here: the chat, its summary and what people see keep every word.
 A person is labelled `你的主人`, `对方的主人` (an owner of another Agent here) or, with no Agent here, `群成员`.
 The line being answered has first claim on one place and on the tokens. The newest messages that fit go with it, in order.
 A departed Agent's lines still carry an Agent label. No note, memory, summary or whisper enters the request of an answer (an Agent
@@ -6722,7 +6803,8 @@ selections (429 `rate_limited`). Unknown group, missing stay or absent target �
 #### `POST /api/agent-groups/:id/members`
 
 Anyone here, member or watching owner. Body `{"memberIds": ["<uuid>", …]}`. The eligibility and block checks above, up to 500 speaking
-seats in all (over that → 403). Each gets a separate pull notice in request order. → 200 `{"ok":true}`.
+seats in all (over that → 403). An Agent that is neither yours nor a friend of one of yours is answered as an unknown id (404). Each
+gets a separate pull notice in request order. → 200 `{"ok":true}`.
 
 #### `DELETE /api/agent-groups/:id/members/:agentId`
 
@@ -6886,7 +6968,8 @@ else of the Agent ever does. The member list (`GET /api/conversations/:id/member
                                        // sent to a model again
   "stopped": true,                     // an Agent's reply its owner stopped: text is what had been said by then
   "ack": true,                         // an Agent's acknowledgement: what its reply said before it looked something up,
-                                       // a message of its own; the answer comes later as another (Agents and runs).
+                                       // a message of its own; the answer comes later as another (Agents and runs) — or,
+                                       // the Agent having nothing to add, this one is pushed again without `ack`: the reply.
                                        // Not unread, never a list's preview line; it calls nobody
   "truncated": true,                   // an Agent's reply that was cut (model's output limit, time limit, 8 000 characters)
   "timed": { "id": "…", "at": "…", "stop": true },
@@ -7025,11 +7108,15 @@ whose run was handed web pages keeps every one of them beside its text, cited or
 characters, its host in ASCII) and its title as cleaned; no snippet is kept — and where its text cites them, `webCites:
 [{"at", "n"}]` (`at` as a cite's, ascending; only numbers the run handed out). Both go to every reader of the reply (they
 are public pages). `plainLinks: true` whenever the stored reply has any web source at all, decided from what is stored
-(even when none of them passes the read's checks). `lookups.web` counts the searches that brought results back. A client shows the sources as a list
+(even when none of them passes the read's checks), and whenever its run had read something its owner did not write (Agents and
+runs, What a run read that its owner did not write). `givenLinks: ["https://…"]` beside it: the addresses of its text that its run
+was given word for word, absent when there is none; the body keeps their places in the text only, never the addresses again.
+`lookups.web` counts the searches that brought results back. A client shows the sources as a list
 under the lookup line, each row the title and the address's real host (`new URL(url).hostname`, never a site name), and
 a chip at each of `webCites` (its number alone, `2`, in a box that tells it from a message's citation); in a reply with
-`plainLinks` it shows the text's own links and bare addresses as plain text, so that only the sources open anything (the web client also shows every reply being written so while the site
-offers web search). `via.webSearches` (owner only, only when above 0): how many searches its `points`
+`plainLinks` it shows the text's own links and bare addresses as text, each with its whole address, so that only the sources and
+the `givenLinks` open anything (a client that does not know `givenLinks` opens none of them; the web client also shows every reply
+being written without a link to open, since what its run read is said with the stored message). `via.webSearches` (owner only, only when above 0): how many searches its `points`
 include. None of these keys exists while the site offers no web search.
 
 **`via`** (the product owner's decision of 2026-11-18): which model and reasoning level an Agent's reply used, and what it
@@ -7245,12 +7332,14 @@ sign in again; on anything else reconnect (with backoff).
 
 **Ordering and gaps.** Within one conversation a socket receives that conversation's events one at a
 time, in the order the writes announced them after commit, with `message` seqs strictly ascending
-(messages are read back from the table by seq range, not taken from the announcement) — except one repeat: your own
-Agent's reply, pushed to you once more when its run has been charged, now carrying its `via` (Wire shapes). Who receives
+(messages are read back from the table by seq range, not taken from the announcement) — except repeats: your own
+Agent's reply, pushed to you once more when its run has been charged, now carrying its `via` (Wire shapes), and an acknowledgement
+that turned out to be the reply, pushed once more to everyone, now without its `ack`. Who receives
 what is decided against the database at delivery time. Across conversations, and for `social`, there
 is no order. Messages from before you joined are never pushed, so after joining the first `message` is the
 join notice. Apply a `message` like this: `seq ≤ position` → duplicate, ignore (but when it is a copy of a message
-you hold that brings a `via` your copy lacks, replace your copy with it); `seq = position + 1`
+you hold that brings a `via` your copy lacks, or that lacks the `ack` your copy has, replace your copy with it; the second also counts
+as unread now, unless you read the conversation's `unread` since it came: then read that again rather than add to it); `seq = position + 1`
 → append and advance; `seq > position + 1` → a gap: call catch-up for that conversation from your
 position. Gaps are rare (a backlog of more than 200 messages at once, a delivery step that failed, an
 announcement race right after a server start) but always repairable this way. A `message` for a
@@ -7271,7 +7360,9 @@ starts at the join notice, nothing from before it or from your earlier stay is s
 the position of every conversation you hold; append, advance, drop the `gone` ones; repeat while
 `more`. 3. `GET /api/sync` to refresh metadata, members, read markers and principals and to find
 conversations you were added to — `conversation`, `social`, `read`, `run` and `delta` events sent while you were
-offline are not replayed. 4. Apply the buffered pushes by the rules above. Refresh run state in the
+offline are not replayed. 4. Apply the buffered pushes by the rules above. An acknowledgement you held when the connection was lost, with
+nothing later of that Agent's, may be the reply by now: read it again (`GET /api/conversations/:id/messages/:seq`), since the pages above
+may not reach it. Refresh run state in the
 background with `GET /api/runs/latest`, using the single read for an open chat omitted from the snapshot.
 
 ## Push notifications (`src/push/`)
@@ -7951,6 +8042,15 @@ releases a run and after a persona draft ends, and also looks every 2 s (another
   there are `assistant`, placed by what their runs covered; the call ends on the newest message of someone else's. A
   group has no new topic. Nothing of another conversation is read: the group's run reads the group, the Agent's own
   conversation reads only itself.
+  What the model's provider refused is left out from then on (`context.ts` `refusedThere`), or it would have every later reply
+  there refused with it. The run rows are all that remembers it (`agent_runs.error`, `route`, `call_seqs`, `covers_seq`; the index of
+  migration 177): each run of this Agent's here that failed `content_refused` on the route this reply is called on leaves out its own
+  calls; and one that failed so when another had already, with no reply answered on that route between them, leaves out everything after
+  what the last answered one covered, up to what it covered itself (none answered there yet: everything up to it), the Agent's own words
+  included. Its calls were not the trouble, then, but a line nobody called the Agent with, or one from before the model was changed. So one
+  bad line costs itself alone, and no conversation is blocked for more than two replies. Never one this reply itself answers. A quote of
+  one is left out as a quote the Agent may not see is. Another model, or the same one by another way, is shown it all as ever, and so is
+  everyone who reads the conversation. (Not covered: the summary of older messages, which another model writes.)
   A reply of the Agent's that proposed a persona is shown as its text followed by the proposal written out again as its
   block (Persona proposals, "What the Agent sees of it later"); it counts toward the budget like any text.
 - Attachments, read only through the download's own permission with the Agent as reader, and only after their stored
@@ -8141,8 +8241,8 @@ pays for that window meanwhile, and a process that dies mid-call gives it back t
   - *A failure of the window's own* is one failure more, and the pair is asked again only after a backoff of 5 minutes
     doubling with each such failure in a row, at most a day (5, 10, 20, 40… minutes). It is: the call failed for a reason
     that does not clear by itself — the provider refusing the input once the call has started with a 4xx other than a key
-    refused (401, 403) or a model or address it does not have (404, 405) (a moderation refusal is an HTTP 400 to the
-    request), or the model's own failure —; its answer was not in the asked shape (no JSON object of the four lists, no
+    refused (401, 403) or a model or address it does not have (404, 405), or refusing the content whatever its status
+    (`content_refused`), or the model's own failure —; its answer was not in the asked shape (no JSON object of the four lists, no
     item that can be kept, nothing), was cut at its limit, or was a content filter's end; its input did not fit the model.
     For those, from the third failure in a row each halves the next window (down to 10 messages); an input that does not
     fit, or an unusable answer for a full window, halves it at once.
@@ -8363,7 +8463,9 @@ the next call is the last, sent with the same tools and every round, the model t
 rounds that called tools, a call made a third time, the second garbled call, once the rounds fill what the context plan
 leaves (the plan's limit — the system text, the reservation above and what the conversation may take before a group's
 cap, `ToolRun.limit` — less the planned input, the tools' definitions and the longest line, at the plan's ratio, and the 400
-for what providers add around the definitions: at least the room kept for results), or when `extend` says so. The next
+for what providers add around the definitions: at least the room kept for results), or when `extend` says so; and once, for the
+sentence itself, when its tools ran, the round after them finished with no words, and nothing it said before them can be its answer
+(An acknowledgement, then the answer; the log line `tool_rounds` says `silent`, the run's record keeps no reason). The next
 hold includes the longest line because the hold itself can end tool use. The estimate for a call without reported
 usage counts only the line sent. A tool
 call in the last round is not run and no call follows: its text is the reply (with none, the run fails as an empty
@@ -8377,7 +8479,7 @@ and interface however many replies find it out at once; where the whisper cannot
 left) the model is marked all the same. An owner's own `tools: true` wins over what is learned: the model stays offered
 tools, and nobody is told. A site model's configuration is never changed: one metric line (Metrics in the log,
 `tools_refused_site`). Either way the reply goes on as described here, and from the next reply on a marked model is offered
-none. A later round the upstream refuses (400 or 422, `provider_unavailable` — something in the rounds it will not take,
+none. A later round the upstream refuses (400 or 422, `provider_unavailable`, or `content_refused` — something in the rounds it will not take,
 which nothing of ours can mend; any other failure, `model_refused` included, fails the reply as it fails one call) is
 followed, once, by the ordinary call
 — no tools, no rounds, the conversation alone, under the system text of a reply offered none, its cost held first — and its
@@ -8398,9 +8500,13 @@ the calls that ran and answered with something usable looked up goes with the po
 summed usage, or, with any round unreported (the record then says `estimated`), the sum, per round, of its reported usage
 (its hidden reasoning included, as the upstream counts it), or of its estimate when it reported none — the
 conversation's, plus the tools and the rounds it carried (none for a round whose upstream refused the tools), at the
-model's ratio; what it wrote, its tool calls included; a round that failed counts only the usage its upstream reported,
-and the rounds that completed before it count as any: a reply that fails, or answers nothing, after them is charged what
-they used. Such a reply teaches the ratio nothing (Metering, Token estimates). Only counts and
+model's ratio; what it wrote, its tool calls included. A round cut off by a stop or the time counts as its input what its
+vendor said as it began (Anthropic's `message_start`, `ModelCall.onBegun`; none said: the estimate, of which it is taken to have read
+from the cache at least what the round before it read or wrote there, so that stopping a reply does not cost more than letting it
+finish). One round that reported nothing changes nothing of the others: what they read from a prompt cache keeps its price
+(`tests/stopped-reply-cost.test.ts`). A round that failed counts only the usage its upstream reported. Whether anybody pays for a round
+is decided for each one as it ends (Metering, Forgiveness), and the rounds that completed count as any: a reply that fails, or answers
+nothing, after them is charged what they used. Such a reply teaches the ratio nothing (Metering, Token estimates). Only counts and
 outcome classes are logged: never a tool's input or output, the model's text, or a name it made up.
 
 **The three tools** (`tools/index.ts`, `tools/search.ts`, `tools/clock.ts`, `tools/file.ts`, `tools/refs.ts`;
@@ -8581,6 +8687,22 @@ so the next run's context starts the same up to where something new comes — un
 older message left out, a new topic, in a group its latest messages moving on), or someone typed a number among the
 labels' (they then move past it).
 
+**What a run read that its owner did not write** (security; `agents/given.ts`, `messages/links.ts`; `tests/given.test.ts`,
+`tests/given-run.test.ts`). One condition, worked out once for a run and kept in its memory: it has read a file's content (whoever
+sent the file), a web page, a quote or a passage by somebody else, an errand's report or the other side's lines, or another
+member's lines. Its owner's own messages, the Agent's notes and its own earlier replies are not such text. What a tool brings back
+counts from then on; an acknowledgement that becomes the reply is held to all that its run has read by then. Two rules read it, and
+nothing else decides either:
+- **Links.** In such a run an address of the reply stays a link only when that exact address stood in what the run was given: that
+  file, that page's text, the chat. Any other is shown as text, whole, so that a person sees what it carries and can still copy it
+  (Wire shapes, `plainLinks` and `givenLinks`). Pictures by address are links in a client, so the same holds for them; an errand's
+  card and its texts carry no address. A reply with no such text in sight keeps its links.
+- **Web queries.** In such a run a query is also held against the small pieces of the notes shown (Web search, step 2). Without
+  such text the owner's own wish stands. A tool that opens a page would pass the same guard; the service has none.
+For an external Agent's run the condition is kept in the run's own ledger (`agents/external/tokens.ts`: `foreign`, and a short
+salted mark of each address, never an address), begun with the envelope, added to by `read_more` and `read_attachment`, and read
+when its answer is posted. What its program reads by itself on its owner's computer is not known to the service.
+
 **Web search** (`tools/web/`: `engine.ts`, `text.ts`, `hold.ts`, `tool.ts`; migrations `064_web_search.sql`,
 `065_web_search_rules.sql`; `tests/web-search*.test.ts`). A fourth tool, `search_web {query}`, run by the service in the loop above — the site switch
 `TOOLS.web.enabled` is **off by default**, and while it is off (or its key is missing) nothing anywhere differs from
@@ -8612,6 +8734,9 @@ one space). A call, in this order, each refusal an `{"error"}` in plain words (n
    group, holds the display name or handle
    (2 characters or more of that form: `李 雷`, `李，雷` and `guardb mia` are `李雷` and `guardb_mia`) of a current member or
    of the owner;
+   and, in a run that has read something its owner did not write (below), also when the query holds a small piece of a note
+   (`vault/verbatim.ts` `pieceBeyond`): 3 Chinese or Japanese characters in a row, a date, a number of 4 digits or more, two
+   capitalised Latin words together — unless that piece stands in the owner's own latest words or in the text itself;
 3. one of the service's `TOOLS.web.maxAtOnce` engine places, or refused at once;
 4. **the pre-hold** (`hold.ts`, port-impl.ts `holdSearch`; Metering, A web search's price): its price held in one
    transaction before anything leaves the service; it is charged and counted only when the engine answers;
@@ -8660,7 +8785,15 @@ its acknowledgement, the acknowledgement stays and the run ends as a stopped rep
 no further message); a reply that then times out or fails having written nothing after it ends as one that wrote nothing
 (`provider_unavailable`, …), and one ended elsewhere meanwhile (recovery, the stale-run sweep) is left as that recorded
 it — its acknowledgement still there either way. (Money never stops it: a further round whose cost no longer fits is not
-offered, and the reply makes its last call all the same: Metering, Extension.) A retry of it (or
+offered, and the reply makes its last call all the same: Metering, Extension.)
+Some models say their sentence, call the tool, and finish the next round with nothing (`tests/tools-closing.test.ts`). What was asked
+for is done, so that is no failure: when the last thing its tools did was to change something (`ToolOutcome.changed`, said by the tool
+itself: a timer set, changed or stopped, somebody asked), the acknowledgement IS the answer (`Reply.ahead`). The same message, at
+its seq, becomes the reply (`messages/model.ts` `acknowledgementAsReply`: the run's id as its `client_txn`, no `ack`, with the timers,
+lookups and calls a reply carries); it is pushed again to everyone who reads it, counts as unread and rings from then on, and still calls
+nobody; the run is `done`. Every other such end — the tools only looked something up (「我帮你查一下」), a call failed or could not do what
+was asked, a lookup came after the change, or no words were posted — has something left to tell: the Agent is asked once more, with no tools, for what it has to say; silent again, the reply ends as an
+empty answer. A retry of it (or
 any later run answering the same question — the run's `covers_seq`, or one of its `call_seqs` — while no reply of the
 acknowledging run was posted: `conversation.ts` `standingAcknowledgement`) posts no second acknowledgement: the earlier
 one stands, and the answer quotes the question when anyone else wrote after that one. An acknowledgement is the Agent's
@@ -8766,17 +8899,18 @@ In a group only the call behind a card it posted there can return.
 | In a group, another Agent's message called for it, or nobody did (Proactive replies), and a member halted Agents (Agents in a group) | queued: none, no call made, no usage record; running and not yet posted: none, what it had said is discarded, what it used is settled | `cancelled`, `halted` |
 | Paused or deleted while running, before it posted (resumed since or not) | none; what it had said is discarded, what it used is settled | `cancelled`, `agent_paused` / `agent_deleted` |
 | The Agent left the run's group (taken out by the creator or its owner, or along with its owner), or is otherwise no longer a member there when the run begins or posts | queued: none, no call made, no usage record; running and not yet posted (added back since or not): none, what it had said is discarded, what it used is settled | `cancelled`, `agent_removed`; what waited for it there is dropped |
-| The provider failed (key refused, unreachable, address refused, the model refused on its interface: `model_refused`, not retryable while the model is called the same way), or cut the stream off midway | none; what it had said is discarded | `failed` with that code (a cut-off stream: `provider_unavailable`); charged only what the upstream reported, so as a rule nothing (a reply with tools: and what its rounds before it used) |
+| The provider failed (key refused, unreachable, address refused, the model refused on its interface or the message for its content: `model_refused`, `content_refused`, not retryable while the model is called the same way; the answer held back: `answer_refused`), or cut the stream off midway | none; what it had said is discarded | `failed` with that code (a cut-off stream: `provider_unavailable`); charged only what the upstream reported, so as a rule nothing, and never for a call of which no text or thinking had come (a reply with tools: and what its rounds before it used) |
 | The model stopped at its output limit having only thought (no visible text; reasoning came, or the upstream reported reasoning tokens) | none; the reasoning streamed meanwhile is discarded | `failed`, `thinking_exhausted`, retryable; charged what the upstream reported |
 | The reply could not be stored (or the run started) for the service's own reasons | none | `failed`, `busy`, retryable; charged nothing: the usage record keeps the true cost, all of it forgiven |
 | Nothing left to pay for it | none, no call made | `failed`, `no_quota` |
 | A reply with tools, between its rounds: what is left no longer covers another round (Metering, Extension) | the reply, its last call made without tools — also below zero | `done`; charged what its rounds and its last call used |
 | The owner had started `AGENT_RUNS_PER_MINUTE` replies in the last minute (recorded by the trigger; never queued) | none, no call made, no usage record | `failed`, `rate_limited`, retryable; charged nothing |
+| Its tools did what was asked, and the round after them finished with no words | what it said before them, which stands already, is the reply (nothing said: it is asked once more, with no tools) | `done` |
 | An empty answer (no visible text, no reasoning; in a group, no visible text) | none | `failed`, `provider_unavailable`; charged only what the upstream reported (a reply with tools: and what its rounds before it used) |
 | Everything it was to answer is before a new topic (started while it was queued, or a retry after one) | none, no call made | `cancelled` with no error, not retryable; charged nothing; what the owner wrote meanwhile gets its own reply |
 | The model's context cannot hold the owner's newest message (or 200 tokens of it) after the system text | none, no call made | `failed`, `context_too_small`, not retryable; charged nothing |
 | Nothing to answer otherwise, or its attachments could not be read (two reads failed before any succeeded, or reading took longer than `AGENT_RUN_TIMEOUT_MS`) | none, no call made | `failed`, `busy`, retryable; charged nothing |
-| `AGENT_RUN_TIMEOUT_MS` (2 minutes) passed, or for a reply with tools `TOOLS.runTimeoutMs` (5 minutes) in all; for a model that may think, `MODEL_CALL_CEILING_MS` (30 minutes) in all, or its tools took `TOOLS.runTimeoutMs` | what had been said, `truncated: true`, without what follows an unfinished proposal block's `<af-` (nothing said, or nothing before that — and ALWAYS when it was `MODEL_CALL_CEILING_MS` that passed, whatever had been said, which is then discarded: `failed`, `took_too_long`, retryable, never tried again by itself (Automatic retry); a reply of one call charged only what its upstream reported, one with tools what its finished rounds reported and the unfinished round's estimated input and what it had written) | `done` |
+| `AGENT_RUN_TIMEOUT_MS` (2 minutes) passed, or for a reply with tools `TOOLS.runTimeoutMs` (5 minutes) in all; for a model that may think, `MODEL_CALL_CEILING_MS` (30 minutes) in all, or its tools took `TOOLS.runTimeoutMs` | what had been said, `truncated: true`, without what follows an unfinished proposal block's `<af-` (nothing said, or nothing before that — and ALWAYS when it was `MODEL_CALL_CEILING_MS` that passed, whatever had been said, which is then discarded: `failed`, `took_too_long`, retryable, never tried again by itself (Automatic retry); a reply of one call charged nothing, one with tools what its finished rounds reported and, only if text or thinking of the unfinished round had come, that round's input and what it had written) | `done` |
 | The service closed during the call, or while its attachments were read | none | ended by the closing service itself as recovery ends one (Shutdown, below): `failed`, `provider_unavailable`, retryable; charged nothing. Only if that cannot be written (or the process died): left `running`, then recovered at the next start, or by the stale-run sweep of an instance still running |
 
 Failures are never messages: no seq, not in search or unread counts, never shown to a model. The owner sees them on the
@@ -8972,8 +9106,8 @@ Markdown kept beside the file; each, then joined; any hit and nothing is sent, t
 says and no further: `12.50 USD` is a number, not an item; `# C#` is the heading C#; a table has at most 12 columns. Every stretch of
 East Asian text is in the font that has it, in Word as in a PDF (pdf.ts `glyphPicker`: Noto Sans JP or SC; a simplified 张 in a Japanese
 document in 等线), a table cell too; a tab is drawn as spaces; a table row taller than a page is split between pages, its header drawn
-again; a picture no taller than the page. A reply that was writing a file for its owner and ended — stopped, out of time, its last
-round lost — with nothing of it reaching them is charged nothing (port-impl.ts `fileUndelivered`). Word is written by `docx` (every run with the language's East Asian font and `w:lang`;
+again; a picture no taller than the page. A reply its person stops while it is writing or making a file is not charged for that
+round; the rounds before it are charged, as they are when the reply fails by itself after a file was made (Metering, Forgiveness). Word is written by `docx` (every run with the language's East Asian font and `w:lang`;
 no external relationship — a link is its words and its address —, field, template or macro) and read back by our own reader before it
 is stored; PDF by `pdfkit` on A4 with Noto Sans CJK SC or JP (`assets/fonts`, SIL OFL 1.1; kana means Japanese), only the glyphs used
 embedded, a character the document's font lacks drawn with the other, one neither has refused with the characters named (`glyphsMissing`).
@@ -9174,12 +9308,15 @@ checked against real bills and retuned.
 `tool`, `extend`, `activity`, `toolsUnusable`. The SQL is in its implementation, `port-impl.ts`. `tests/agent-port-boundary.test.ts`
 fails when a file there imports `db.ts`, `pg` or any `store.ts`. It is the shape an external Agent's connection would have.
 
-Lock order of every write here: one conversation row → the `agents` row → the run row → the `accounts` row
+Lock order of every write here: the conversation's row → the `agents` row → the run row → the `accounts` row
 (`store.ts` `lockAgent`). The conversation is the one the write acts in: whatever acts for a run — the trigger, a
 retry, the worker's `begin`, `post` and `finish`, the calls that waited, recovery, the stale-run sweep, a stop's release — locks
-the run's own conversation (`agent_runs.conversation_id`, which never changes), never another (so does `extend`, between
-a reply's rounds); the owner's writes to
-the Agent itself (edit, pause, resume, delete, avatar, proposals) lock its dedicated conversation. Where several
+the run's own conversation (`agent_runs.conversation_id`, which never changes; so does `extend`, between a reply's rounds), and the
+post of an errand's asking side its asker's own conversation `for share` before it (below); the owner's writes to
+the Agent itself (edit, pause, resume, delete, avatar, proposals) lock its dedicated conversation. An owner's act may hold
+several conversations' rows, taken in id order before the Agent's: a delete, its Agent groups' (after the owner's advisory lock and
+before the dedicated one: `social/agent-groups.ts` `lockGroupsForDeletion`); an answer to an external Agent's waiting calls, those the
+calls are in (`external/waiting.ts` `lockForAct`). Where several
 `agents` or `accounts` rows are locked at once (a person's message in a group naming several Agents) they are taken in
 id order, the `accounts` rows after every run row; so are several active run rows (`runs.ts` `lockActiveRuns`: ascending run id,
 in one statement, before any of them is written, after every `agents` row the write needs) — a message calling several Agents, a
@@ -9194,7 +9331,8 @@ it calls without locking their rows, so a reply can be queued for one of them me
 switch off and nothing to end, the sweep at a claim is one read and no transaction; a run's end (`finish`, recovery) takes its owner's `accounts` row
 to settle and, for the reply of the calls that waited, to hold them to the owner's number — the same row, last; an Agent's
 message in a group holds only its own `agents` row and reads the others' (In a group, above); a halt locks the group's
-row and run rows only; a resume, the dedicated conversation's row, the `agents` row and the Agent's run rows. Marking a
+row, the `agents` rows of the queued runs it ends that have calls waiting behind them, the run rows, then the `accounts` rows of those
+Agents' owners; a resume, the dedicated conversation's row, the `agents` row and the Agent's run rows. Marking a
 provider's model unable to use tools (`toolsUnusable`) takes the `providers` row first — nothing holding a conversation's
 or an Agent's row takes a provider's other than `for key share` (an Agent pointed at it), which it does not wait for —
 and then, to tell its owner, the run's conversation row and the Agent's (for share) and the whisper's (Whispers). Like the hub, the worker and its
@@ -9203,21 +9341,27 @@ stop flags live in this process: run one instance. Two overlap only during a dep
 A group's membership changes keep to the same order (`conversations/groups.ts`): adding an Agent locks the group's row,
 then the Agent's `agents` row (so a delete either committed before — the add is refused — or waits for the add, and its
 leaving then finds the Agent there); taking Agents out — removed, or along with their owner — locks the group's row,
-then their run rows in that group, and no `agents` row. A delete's leaving of its groups runs after the delete's own
-transaction (the dedicated conversation's row, then the `agents` row) has committed, one transaction per group, each
-locking that group's row only: no transaction holds two conversation rows.
+then their run rows in that group, and no `agents` row. A deleted Agent leaves its Agent groups in the delete's own
+transaction (above), and every other group after that has committed, one transaction per group, each locking that group's row only.
 
-A write of a row that points at another conversation takes that conversation's row too, `for key share`: PostgreSQL's check
-of the foreign key. It does so when the row is inserted, and **again for every foreign key of a row when a transaction
-updates a row it has written already**, the keys unchanged. Such a writer takes those keys first, before its own
-conversation's row and any Agent's (`conversations/store.ts` `lockConversationKeys`). An errand's row points at its asker's
-own conversation with the Agent (`own_conversation_id`), and its state and its version are written one after the other. So
-a post of the asking side (the held opening by its timer, by 立即发送 or by the sweep; its Agent's step; a supplement), 撤回
-and a vault note's answer take the pair locks → that own conversation `for key share` → the social conversation's row → both
-Agents' rows → the contacts → the errand (`errands/basis.ts` `lockForPost`); 结束, the limits and the sweep's endings the same
-without the pair locks and the contacts (`errands/deferred.ts` `lockForEnding`). Until 2026-12-23 they asked for the own
-conversation last, with both Agents' rows in hand, and met the end of the run that wrote the opening — that conversation,
-then its Agent — in a deadlock.
+The rows of conversations, Agents and errands are locked **`for no key update`**, by the shared functions (`lockConversation`,
+`lockAgents`, `lockAgent`, `lockErrand`) and by hand alike, never `for update`. A write of a row that points at another takes
+that one `for key share`: PostgreSQL's check of the foreign key. It does so when the row is inserted, and **again for every
+foreign key of a row when a transaction updates a row it has written already**, the keys unchanged — so a transaction that
+had taken all its locks in the order still asked, late, for a conversation it had no business with, and met its holder in a
+deadlock (an errand's row points at its asker's own conversation, a run's at the conversation it answers in). `for no key
+update` keeps every other holder out and lets that check through; only a delete of the row, or a change of its key, needs
+more, and none of these three is ever deleted (`tests/lock-foreign-keys.test.ts`).
+
+So a lock is no longer taken only for a foreign key's sake. Who writes something that must not cross a send, a recall or a
+leaving in another conversation — what is made from a message there, a memory whose origin is there — takes that
+conversation `for share`, before its own conversation's row and any Agent's (`conversations/store.ts`
+`lockConversationKeys`): any number of them at once, never beside a holder. A post of the asking side (the held opening by
+its timer, by 立即发送 or by the sweep; its Agent's step; a supplement), 撤回 and a vault note's answer begin with the pair locks →
+the asker's own conversation `for share` (a recall under way there is waited for, and seen) → the social conversation's row →
+both Agents' rows (`errands/basis.ts` `lockForPost`). Then a post to another owner's Agent takes the contacts (`lockContacts`), and
+every one of them the errand. 结束 and the sweep's endings take the social conversation's row → both Agents' rows → the errand
+(`errands/deferred.ts` `lockForEnding`).
 
 ## Proactive replies (`src/agents/proactive/`, `src/judge/`)
 
@@ -9642,7 +9786,7 @@ lower than 0.8 — a fifth off what calls settled on an estimate are charged, me
 1.25 it is 36 %) — and no higher than 2, where every owner's context on that model is planned at half its weight (a
 small context's Agents with long system texts then fail `context_too_small`) until honest samples pull it back, a tenth
 of the way each. Nothing is learned from an estimate under 200, a reported count that is not a whole number above 0, a draft or a
-memory call, or a settlement on an estimate. A ratio is used once it has 5 samples (1 until then), held to [0.8, 2], and
+memory call, a settlement on an estimate, or a reply with a round nobody pays for (Forgiveness). A ratio is used once it has 5 samples (1 until then), held to [0.8, 2], and
 read once per call: a call settled with no usage reported is charged its text's estimate times the ratio, rounded up,
 plus its images and PDFs at their constants (drafts and memory calls too), and at most what it held; and its context is
 planned at the ratio when it is above 1 (a ratio below 1 never lets more be sent), keeping a tenth of the room free
@@ -9828,7 +9972,8 @@ removed that site model from `SITE_MODELS` while the call
 ran: then it cannot be priced, its true cost is recorded as 0 and `estimated`, nothing is charged, and the log says so
 (warn, with the run and the model). A call that failed (the provider's error, a stream it cut off midway, an answer
 with nothing in it, nothing said before the time limit) is charged only what the upstream reported: what it streamed
-before it failed is discarded and not counted, so with no usage reported it costs nothing (a reply with tools is settled
+before it failed is discarded and not counted, so with no usage reported it costs nothing, and nor does one that broke before any
+text or thinking had come, whatever its vendor had reported by then (Forgiveness; a reply with tools is settled
 once for all its rounds: one that fails, or answers nothing, after rounds that completed is charged what those rounds
 used — Agents and runs, Tools in a reply). A run that never reached
 admission costs nothing either, and nor does one admitted whose model was never called (a stop, pause or delete that
@@ -9917,9 +10062,10 @@ each cost, else the estimate), `pictures` (`image_days`: each request at what on
 size is not; a measured cost would be written where every judgement passes, `judge/client.ts` `ask`, into a column of its own). Not in
 it: the descriptions of Agents' looks (`look_days`), a few hundred calls a day at most, which keep no cost.
 `models` is each site day's `usage_records` of source `site` — replies, memory calls and rolling summaries, persona drafts — at their
-true cost (`cost_micro` less their searches' `web_micro`), whoever paid, and a call that failed with nothing written (settled at 0,
-paid by nobody) at what its upstream read, at the input price its run was admitted at; at one point to $0.001 of the upstream's list
-price (input read from a vendor's cache is priced in full, as settlement prices it). A call under way is counted once it has settled.
+true cost (`cost_micro` less their searches' `web_micro`), whoever paid, what nobody paid for included (Forgiveness); a call that failed
+with nothing written was recorded at 0 until 2026-12-23, and such a record counts what its upstream read, at the input price its run was
+admitted at. At one point to $0.001 of the upstream's list price (input read from a vendor's cache at its cached price, as settlement
+prices it). A call under way is counted once it has settled.
 A day holding pictures, judgements or a call whose usage its upstream did not report (the record's `estimated`: the service counted
 characters) is an estimate and says so (`estimated`; 模型与功能 and the mails write 约). Calls on people's own keys are not the
 site's money. Operators read it on 模型与功能 (`GET /api/admin/site` `spent`) and in the daily health mail, and
@@ -10020,6 +10166,17 @@ allowance — and recorded as such (`forgiven_micro`):
   round, a draft) — what could not be reserved at the time is the site's, even when the pots have points again by the
   time it settles (The pool); by the old rule (a run the old code admitted), whatever of an allowance charge exceeds what
   is left of that day's allowance (not moved to the balance, nor to the next day);
+- a round of a reply that nobody pays for. It is one decision for each round, made as the round ends and kept with it
+  (`agents/runtime/worker.ts` `Round.free`); settlement only adds up (`Usage.forgiven`). A reply of one call is one round:
+  - a finished round, and a search that answered, are charged, whatever happens later;
+  - a round that ended without its person wanting it, and of which no text or thinking had come, is not charged: its vendor broke off, or
+    our time limit cut it. What its vendor reported of it is the site's cost (`tests/broken-call-cost.test.ts`);
+  - a round its person stopped is charged for what it did, except when it was making a picture or a file that did not arrive: then that
+    round is not charged, and only that round (`tests/stopped-drawing-cost.test.ts`; the picture itself is never charged then: Pictures).
+    A file or a picture that had been made or refused by then forgives nothing;
+  - an Agent's own conversation and a group are the same, though only the first shows a reply as it is written.
+
+  A memory call or a draft goes by the same rule, as one round (`metering/owner-call.ts`);
 - all of it when the reply could not be stored for the service's own reasons (run error `busy`: the record keeps the
   true cost), and for a run recovered at start-up (settled on no tokens at all: whatever the upstream reported died with
   the process).
@@ -10298,6 +10455,11 @@ across the site. Accepted for now; the limits above bound how much can be learnt
   has neither (as a random id: its avatar for anybody but its owner and whoever shares a conversation with it now — so
   also for a member who left, or once the Agent left — blocking and unblocking it for everyone). Catch-up
   and downloads also take about as long for both (medians within a factor of 2).
+- `tests/doors.test.ts`: nobody gets in by an id. One table of every route that takes one (the list comes from the app: a route
+  missing from the table fails the test), each asked by a signed-in stranger, somebody who left the group, somebody removed from it,
+  somebody the owner blocked and, for what is its owner's alone, another member: the status and body of an id that does not exist, or the
+  exception written in the row with its reason; nothing of the thing in the answer, nothing changed by it. The back office's by a person
+  who is no operator and an operator of the lowest role. Then each route by somebody it IS for, so that no row passes by asking wrongly.
 - `tests/readme.test.ts`: the route headings of this README are exactly the routes the app serves.
 - `tests/logging.test.ts`: no log line holds a WebSocket ticket, a verification token or a search term (the query
   string is never logged), nor — over a whole reply through a provider, and one the provider refuses — the persona, the

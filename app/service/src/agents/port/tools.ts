@@ -33,7 +33,9 @@ import {
   type ToolOutcome,
   type Usage,
 } from "../runtime/port.ts";
-import { cleanText } from "../runtime/prompt.ts";
+import { cleanText, type SpeakerRole } from "../runtime/prompt.ts";
+import { readResult } from "../given.ts";
+import { BY_YOU } from "../tools/search.ts";
 import { errandSearch, holdSearch as preHoldSearch, SearchRefused, type HeldSearch, type RefusedBy } from "../tools/web/hold.ts";
 import { fuseLine, WEB_NO_MONEY, WEB_QUERY_PRIVATE, WEB_UNAVAILABLE, type WebScope } from "../tools/web/tool.ts";
 import { budgetReachedWith } from "../runs.ts";
@@ -71,7 +73,6 @@ export const toolsMethods = {
     const flags = this.flags.get(run.id);
     // (Nor does a run that serves an errand: an opening is never streamed to its owner, B4a.)
     if (!flags || flags.silenced || flags.place !== "own" || flags.errand !== null) return;
-    if (delta.text || delta.reasoning) flags.streamed = true;
     this.deps.realtime.pushDelta(run.ownerId, run.conversationId, run.id, delta, () => !flags.silenced);
   },
 
@@ -139,7 +140,6 @@ export const toolsMethods = {
         },
       };
       const scope: RunScope = { ...run, place: flags.place, refs: flags.tools.refs, heardTo: flags.tools.heardTo, timeZone: flags.tools.timeZone, mark: flags.mark, send };
-      flags.sendingFile = true;
       return box.run(scope, call, signal).then((out) => (flags.picture !== undefined ? { ...out, carries: true as const } : (flags.files?.length ?? 0) > 0 ? { ...out, carries: "note" as const } : out));
     }
     if (call.name === GENERATE_IMAGE) {
@@ -210,7 +210,7 @@ export const toolsMethods = {
     const { shown, ownerAsked, ownerSeq, guard } = flags.tools;
     // A reply offered the web search: what it was shown and whose call it answers (its query guard), its pre-hold (`holdSearch`) —
     // and X's errand run, its own guard items (R6, D11: `errandGuard`, read by tools/web/tool.ts alone).
-    const web = shown === undefined ? {} : { shown, ownerAsked: ownerAsked === true, ownerSeq, holdSearch: () => this.holdSearch(run, spent), ...(guard !== undefined ? { errandGuard: guard } : {}) };
+    const web = shown === undefined ? {} : { shown, given: flags.given, ownerAsked: ownerAsked === true, ownerSeq, holdSearch: () => this.holdSearch(run, spent), ...(guard !== undefined ? { errandGuard: guard } : {}) };
     // Errands: the rounds completed before this one, whose results the model was handed (`ask_agent` is refused after any).
     const rounds = flags.roundsWithResults;
     // An ask may make an errand that owes its opening here: this reply's end takes it (`recordIn`), before what waited.
@@ -241,7 +241,11 @@ export const toolsMethods = {
         return out;
       });
     }
-    if (call.name !== CONSULT_OWNER) return box.run(scope, call, signal);
+    // What it reads from here on counts too: a file it opens, the pages of a search, somebody else's lines it finds (agents/given.ts).
+    if (call.name !== CONSULT_OWNER) return box.run(scope, call, signal).then((out) => {
+      if (flags.given) readResult(flags.given, call.name, out.output, (who) => who === BY_YOU || who.endsWith(`｜${"你的主人" satisfies SpeakerRole}`));
+      return out;
+    });
     // Milestone 2 (R4, carried K1; D4): `consult_owner` answered `noted` — the post's claim counts the consultation once (`RoutedPost`).
     return box.run(scope, call, signal).then((out) => {
       if ((out.output as { state?: unknown } | null)?.state === "noted") flags.consulted = true;

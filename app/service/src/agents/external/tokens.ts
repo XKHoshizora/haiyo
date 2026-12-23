@@ -1,8 +1,10 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import type { Queryable, Tx } from "../../db.ts";
 import { placeOfType, type Place } from "../../social/place.ts";
 import type { ConversationType } from "../../conversations/store.ts";
 import { fileNumber } from "../tools/refs.ts";
+import type { GivenLinks } from "../../messages/links.ts";
+import type { Given } from "../given.ts";
 import { PRODUCTS, type Product } from "./kind.ts";
 
 /**
@@ -69,6 +71,12 @@ export interface RunLedger extends Spent {
    * paged in); `all` otherwise. A ledger written before this field is `all` (no Agent could choose then).
    */
   projection: Projected;
+  /**
+   * What the run was given (agents/given.ts), kept from its offer to its post: whether any of it is somebody else's text, and a mark of
+   * every address in it (`linkMark`: no address can be read back from one). A ledger written before these: somebody else's, no address.
+   */
+  foreign: boolean;
+  links: string[];
   results: number;
   asked: boolean;
   refused: number;
@@ -89,7 +97,24 @@ export interface TokenOffer {
   spent: Spent;
   /** `RunLedger.projection`; absent: `all`. */
   projection?: Projected;
+  /** What the envelope holds (agents/given.ts). Absent: not known, so read as somebody else's text with no address in it. */
+  given?: Given;
 }
+
+/** At most this many addresses of a run are marked: a row stays small whatever a file holds. One past them is shown as text. */
+const LINKS_MAX = 1_000;
+/** The mark of an address in run `runId`'s ledger, that run's own: not the address, and not comparable between runs. */
+const linkMark = (runId: string, href: string): string => createHash("sha256").update(`${runId} ${href}`).digest("base64url").slice(0, 16);
+
+/** `ledger` of run `runId`, once the run has also been handed `given`. */
+export const ledgerRead = (runId: string, ledger: RunLedger, given: Pick<Given, "foreign" | "addresses">): RunLedger => ({
+  ...ledger,
+  foreign: ledger.foreign || given.foreign,
+  links: [...new Set([...ledger.links, ...[...given.addresses].map((href) => linkMark(runId, href))])].slice(0, LINKS_MAX),
+});
+
+/** What the post of run `runId` asks of its ledger. */
+export const ledgerLinks = (runId: string, ledger: RunLedger): GivenLinks => ({ foreign: ledger.foreign, has: (href) => ledger.links.includes(linkMark(runId, href)) });
 
 /** The plan's refs, each in its one form (`fileNumber`, as the in-site refs keep them), checked; two refs of one form are refused. */
 function offeredRefs(offered: Record<string, string>): Record<string, string> {
@@ -122,6 +147,8 @@ export function parseLedger(v: unknown): RunLedger {
     historyAfter: count(o.historyAfter),
     shownFrom: o.shownFrom as number | null,
     projection: (o.projection as Projected | undefined) ?? "all",
+    foreign: o.foreign !== false,
+    links: Array.isArray(o.links) ? o.links.filter((mark): mark is string => typeof mark === "string") : [],
     images: count(o.images),
     chars: count(o.chars),
     bytes: count(o.bytes),
@@ -159,7 +186,8 @@ export async function issueRunToken(t: Tx, run: { runId: string; offerId: string
   if (rows.length !== 1) throw new Error("external run token: the run is not queued under that offer on a live connection");
   const projection = offer.projection ?? "all";
   if (projection !== "all" && projection !== "owner_words") throw new Error("external run token: the projection is malformed");
-  const ledger: RunLedger = { offered, historyAfter, shownFrom: offer.shownFrom, projection, ...spent, results: 0, asked: false, refused: 0 };
+  const opened: RunLedger = { offered, historyAfter, shownFrom: offer.shownFrom, projection, foreign: false, links: [], ...spent, results: 0, asked: false, refused: 0 };
+  const ledger = ledgerRead(run.runId, opened, offer.given ?? { foreign: true, addresses: new Set() });
   await t.query("update agent_runs set fetched = $2::jsonb where id = $1", [run.runId, JSON.stringify(ledger)]);
   return `${RUN_TOKEN_PREFIX}${run.runId}.${secret}`;
 }

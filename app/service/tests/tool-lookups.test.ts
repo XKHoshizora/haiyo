@@ -219,7 +219,7 @@ describe("while a reply's tool runs, and what the reply keeps of it", () => {
 
     // Stored with the reply in a group: no words at all, and of what was found only the group's own messages — a group
     // reply can find nothing elsewhere, and a reference elsewhere is not kept even if a tool hands one over.
-    expect(await bodyOf(g, replySeq)).toEqual({ text: "蜀香在春熙路，周一休息。", lookups: { search: 1 }, found: [ref(g, early), ref(g, later), ref(g, 9999)] });
+    expect(await bodyOf(g, replySeq)).toEqual({ text: "蜀香在春熙路，周一休息。", lookups: { search: 1 }, found: [ref(g, early), ref(g, later), ref(g, 9999)], plainLinks: true });
     const seen = {
       owner: [ref(g, early), ref(g, later)],
       mia: [ref(g, early), ref(g, later)],

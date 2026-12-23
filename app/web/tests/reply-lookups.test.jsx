@@ -952,8 +952,8 @@ describe("a reply that searched the web (its webSources and webCites)", () => {
     const linkRule = /^(\.md a[^{,]*)\{[^}]*text-decoration: underline/m.exec(readFileSync("src/styles.css", "utf8"))?.[1].trim();
     expect(chip.matches(linkRule)).toBe(false);
     expect(specificity(linkRule)).toEqual([0, 1, 1]);
-    // Its own link and bare address: plain text, each with its real host after one space in ASCII brackets, in its isolated wrapper.
-    expect([...bubble.querySelectorAll(".md-link-plain")].map((w) => w.textContent)).toEqual(["详情 (evil.example)", "https://bare.example/x (bare.example)"]);
+    // Its own link and bare address: text, each with its whole address (a bare one is said once), in its isolated wrapper.
+    expect([...bubble.querySelectorAll(".md-link-plain")].map((w) => w.textContent)).toEqual(["详情 (https://evil.example/?d=1)", "https://bare.example/x"]);
   });
 
   it("a reply shown as plain text (too long to render, with the note) keeps its chip, drawn the same", async () => {
@@ -999,22 +999,34 @@ describe("a reply that searched the web (its webSources and webCites)", () => {
     expect(storedLi(5).querySelectorAll(".bubble a")).toHaveLength(0);
   });
 
-  it("while the site offers web search, every reply being written shows its links as plain text, whether or not this page saw it search", async () => {
-    const { transport } = await openChats({ models: { ...MODELS, webSearchAvailable: true } });
-    await runPush(transport);
-    await push(transport, { type: "delta", conversationId: A1, runId: R1, text: "见[详情](https://evil.example/?d=1)。" });
-    await elapse(REVEAL_MAX_LAG_MS + 2000);
-    const streaming = timeline().querySelector("li.streaming .bubble");
-    expect(streaming.textContent).toContain("详情");
-    expect(streaming.querySelectorAll("a")).toHaveLength(0);
+  it("of a reply written with somebody else's text in sight, only the address its run was given is a link; another, however like it, is text, whole", async () => {
+    const text = "订位在 https://menu.example/book ，[菜单](https://menu.example/book) 或 [这里](https://menu.example/book?d=7046)，![图](https://made.example/p.png?d=7046)";
+    await openChats({ messages: [...BASE, wire(A1, 3, AG1, text, { plainLinks: true, givenLinks: ["https://menu.example/book"] }), wire(A1, 4, AG1, text, { plainLinks: true })] });
+    await elapse(2000);
+    const anchors = (seq) => [...storedLi(seq).querySelectorAll(".bubble a")];
+    expect(anchors(3).map((a) => [a.textContent, a.getAttribute("href")])).toEqual([["https://menu.example/book", "https://menu.example/book"], ["菜单", "https://menu.example/book"]]);
+    for (const a of anchors(3)) expect([a.getAttribute("rel"), a.getAttribute("target")]).toEqual(["noopener noreferrer nofollow", "_blank"]);
+    expect([...storedLi(3).querySelectorAll(".bubble .md-link-plain")].map((w) => w.textContent)).toEqual(["这里 (https://menu.example/book?d=7046)", "图 (https://made.example/p.png?d=7046)"]);
+    expect(storedLi(3).querySelectorAll(".bubble img")).toHaveLength(0);
+    // Without the addresses (an older service, or none given): none opens.
+    expect(anchors(4)).toHaveLength(0);
   });
 
-  it("while the site offers none, a reply being written keeps its links as links (as before)", async () => {
+  it("an address longer than a link's text may be is shown whole all the same", async () => {
+    const long = `https://made.example/x?d=${"abcdefghij".repeat(30)}`;
+    await openChats({ messages: [...BASE, wire(A1, 3, AG1, `见 ${long} 。`, { plainLinks: true })] });
+    await elapse(2000);
+    expect([...storedLi(3).querySelectorAll(".bubble .md-link-plain")].map((w) => w.textContent)).toEqual([long]);
+  });
+
+  it("every reply being written shows its links as text, whether or not this page saw what it read: that is said when it is stored", async () => {
     const { transport } = await openChats();
     await runPush(transport);
     await push(transport, { type: "delta", conversationId: A1, runId: R1, text: "见[详情](https://evil.example/?d=1)。" });
     await elapse(REVEAL_MAX_LAG_MS + 2000);
     const streaming = timeline().querySelector("li.streaming .bubble");
-    expect([...streaming.querySelectorAll("a")].map((a) => a.getAttribute("href"))).toEqual(["https://evil.example/?d=1"]);
+    // (Looking as the stored one will, so that a reply with nothing to hold does not change its shape when it lands.)
+    expect(streaming.textContent).toContain("详情 (evil.example)");
+    expect(streaming.querySelectorAll("a")).toHaveLength(0);
   });
 });

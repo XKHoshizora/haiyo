@@ -14,7 +14,8 @@ import { AppError, isBusy } from "../errors.ts";
 import { PRODUCT_NAME } from "../brand.ts";
 import { addressKey, failureLock } from "../limits.ts";
 import { withdrawDeletion } from "../accounts/withdraw.ts";
-import { endConnectionsOfAccount } from "../agents/external/cloud/revoke.ts";
+import { hubControl } from "../agents/external/contracts.ts";
+import { afterConnectionsEnded, endConnections, lockConnectedAgents } from "../agents/external/detach.ts";
 import { leavingSql, operatorDisabledSql } from "../principals/active.ts";
 import { findAccountByEmail, lockAccountEmail, removeUnverifiedAccount } from "./accounts.ts";
 import { holdUntilFloor, startAnswerClock, type AnswerFloor } from "./answer-floor.ts";
@@ -54,14 +55,14 @@ interface OuterTransaction {
    * Announcements to make once the transaction has committed (dropped if it rolls back), when whoever opened it
    * runs them (`answerInTransaction`); without it they are made at once.
    */
-  afterCommit?: Array<() => void>;
+  afterCommit?: Array<() => void | Promise<void>>;
 }
 
 /** Runs `announce` once the transaction of ours it happens in has committed, or at once outside one. */
-function whenCommitted(announce: () => void): void {
+function whenCommitted(announce: () => void | Promise<void>): void {
   const queue = outerTx.getStore()?.afterCommit;
   if (queue) queue.push(announce);
-  else announce();
+  else void announce();
 }
 
 const outerTx = new AsyncLocalStorage<OuterTransaction>();
@@ -279,6 +280,8 @@ export function createAuth(config: Config, db: Db, sessions: SessionEvents, log:
       // send it over TLS only (with the __Secure- name prefix).
       useSecureCookies: isHttps,
       defaultCookieAttributes: { sameSite: "lax", httpOnly: true, secure: isHttps },
+      // A session and its login are read in one statement, not two: every signed-in request of everybody begins with this read.
+      database: { joins: true },
     },
     session: { expiresIn: SESSION_LIFETIME_SECONDS },
     emailAndPassword: {
@@ -491,6 +494,8 @@ interface Endpoint {
    * request on. An error rolls back unless the work explicitly commits a recovery.
    */
   transaction?: (req: FastifyRequest) => Promise<TransactionWork | null>;
+  /** Has Better Auth handle the request (`handle`) and answers it, with nothing of ours held meanwhile. */
+  around?: (req: FastifyRequest, handle: () => Promise<Response>) => Promise<Response>;
   /** Once the reply is sent, whatever answered it (Better Auth, a limiter, a schema, an error): its status. */
   settle?: (req: FastifyRequest, status: number) => void;
 }
@@ -523,7 +528,7 @@ function inviteRunOutAnswer(callbackURL: string | undefined, appOrigin: string):
 /** Runs `fn` in a transaction of ours that Better Auth's queries join. */
 async function answerInTransaction(db: Db, fn: (t: Tx) => Promise<TransactionAnswer>): Promise<Response> {
   // Announcements made inside (ended sessions) wait for the commit; a rollback drops them.
-  const afterCommit: Array<() => void> = [];
+  const afterCommit: Array<() => void | Promise<void>> = [];
   let response: Response;
   try {
     response = await db.tx((t) =>
@@ -542,7 +547,7 @@ async function answerInTransaction(db: Db, fn: (t: Tx) => Promise<TransactionAns
     if (err instanceof Unsuccessful) return err.response;
     throw err;
   }
-  for (const announce of afterCommit) announce();
+  for (const announce of afterCommit) await announce();
   return response;
 }
 
@@ -558,6 +563,36 @@ async function lockResetLinkOwner(t: Tx, token: string): Promise<{ userId: strin
     [resetLinkIdentifiers(token)],
   );
   return rows[0] ?? null;
+}
+
+/** The password stored for `email` (its hash), or null: no such account. */
+async function storedPassword(q: Queryable, email: string): Promise<string | null> {
+  const { rows } = await q.query<{ password: string | null }>(
+    `select a.password from "user" u join account a on a."userId" = u.id and a."providerId" = 'credential' where u.email = $1`,
+    [email],
+  );
+  return rows[0]?.password ?? null;
+}
+
+/**
+ * A sign-in of `email` (`handle`) whose session does not outlive the password it was given for. Better Auth checks the password and then
+ * makes the session, each by itself: a reset that commits in between has ended the account's sessions before this one is there. So once
+ * the session is made, the password stored must still be the one from before the check, read behind the lock a reset holds
+ * (`lockResetLinkOwner`); a reset that begins after that finds the session and ends it. If it is another one, the session goes and the
+ * answer is a wrong password's.
+ */
+async function signInUnlessReset(db: Db, email: string, handle: () => Promise<Response>): Promise<Response> {
+  const checked = await storedPassword(db, email);
+  const response = await handle();
+  if (!response.ok) return response;
+  const { token } = (await response.clone().json()) as { token: string };
+  const stands = await db.tx(async (t) => {
+    await t.query(`select 1 from "user" where email = $1 for share`, [email]);
+    if ((await storedPassword(t, email)) === checked) return true;
+    await t.query("delete from session where token = $1", [token]);
+    return false;
+  });
+  return stands ? response : new Response(JSON.stringify({ code: "INVALID_EMAIL_OR_PASSWORD" }), { status: 401, headers: { "content-type": "application/json" } });
 }
 
 /**
@@ -613,6 +648,10 @@ export function registerAuthRoutes(app: FastifyInstance, rateLimitScale: number,
       limit: signIn,
       query: noQuery,
       body: z.object({ email: storableText(254), password, callbackURL: redirect.optional(), rememberMe: z.boolean().optional() }),
+      around: (req, handle) => {
+        const email = bodyEmail(req);
+        return email === undefined ? handle() : signInUnlessReset(app.deps.db, email, handle);
+      },
       settle: settleSignIn,
     },
     "POST /sign-out": { limit: null, query: noQuery, body: noBody },
@@ -676,12 +715,19 @@ export function registerAuthRoutes(app: FastifyInstance, rateLimitScale: number,
       // once the second finds itself already gone.
       transaction: async (req) => async (t, handle) => {
         const owner = await lockResetLinkOwner(t, (req.body as { token: string }).token);
+        // (Before the sessions go: `lockConnectedAgents` says why.)
+        const agents = owner === null ? [] : await lockConnectedAgents(t, owner.userId);
         const response = await handle();
         if (response.ok && owner !== null) {
           await t.query(`delete from verification where value = $1 and ${RESET_LINKS}`, [owner.userId]);
-          // As it ends every sign-in: every assistant connected by URL (a stolen account's connections do not outlive its recovery).
-          await endConnectionsOfAccount(t, owner.userId);
+          // As it ends every sign-in: every computer paired and every assistant connected by URL (a stolen account's connections do not
+          // outlive its recovery). From the commit on they are refused; what is left then — closing the sockets, ending their replies — is
+          // never the reset's failure.
+          const ended = await endConnections(t, owner.userId, agents);
+          whenCommitted(() => afterConnectionsEnded(app, hubControl(), ended));
           resetOwners.set(req, owner.email);
+          // (The page tells the owner to connect them again, and only one who had any.)
+          if (ended.agents.length + ended.bare.length > 0) return Response.json({ status: true, disconnected: true });
         }
         return response;
       },
@@ -712,7 +758,8 @@ export function registerAuthRoutes(app: FastifyInstance, rateLimitScale: number,
     const watch: Watch = {};
     const response = await watches.run(watch, async () => {
       const work = endpoint.transaction ? await endpoint.transaction(req) : null;
-      return work ? answerInTransaction(app.deps.db, (t) => work(t, handle)) : handle();
+      if (work) return answerInTransaction(app.deps.db, (t) => work(t, handle));
+      return endpoint.around ? endpoint.around(req, handle) : handle();
     });
     if (response.status >= 400) {
       const body = await response.text();

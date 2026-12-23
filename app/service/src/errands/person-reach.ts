@@ -59,7 +59,7 @@ export async function personReach(q: Queryable, o: { ownerId: string; agentId: s
  * closing is P5's). The ids go back for the caller's `AfterCommit`.
  *
  * Locks: the caller holds its own pair lock (and the direct chat's row, for an unfriending or a block); this takes each errand's row
- * (`for update`, in id order) and then its active runs — the errands-then-runs order `endGrants` holds — and is called AFTER `endGrants`
+ * (in id order) and then its active runs — the errands-then-runs order `endGrants` holds — and is called AFTER `endGrants`
  * where there is one (its Agents' rows first: the lock order). P3 fix round 1, I (review 4): where there is one, `endGrants` (given
  * `persons`, social/agent-contacts.ts) has locked these errands' rows already, after the Agents' and BEFORE any run row it locks — so every
  * outside ending (an unfriend, a block, a bar) takes a person errand's row before its runs, and two of them never deadlock. It takes neither S's row nor an Agent's: like `endGrants`' own errands, an
@@ -75,7 +75,7 @@ export async function endUnreachable(t: Tx, a: string, b: string, on = true): Pr
     `select e.id, e.owner_id, e.initiator_id, e.target_id from errands e
       where ${personSql("e")} and e.state in ('drafting', 'holding', 'open')
         and ((e.target_id = $1 and $2::uuid in (e.owner_id, e.initiator_id)) or (e.target_id = $2 and $1::uuid in (e.owner_id, e.initiator_id)))
-      order by e.id for update of e`,
+      order by e.id for no key update of e`,
     [a, b],
   );
   for (const e of rows) {

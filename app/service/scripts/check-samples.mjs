@@ -3,7 +3,7 @@
 // spoken to" (docs/design/2026-12-08-knows-you-better.md, slice 1), quiet-group.jsonl (may an Agent bring something
 // up in a group that has gone quiet), self-words.jsonl (weeks for an Agent writing a few sentences about itself,
 // docs/design/2026-12-16-agent-in-its-own-words.md), unkept-after-tool.jsonl (a reply that used a tool and then
-// announced more), time-sentences.jsonl (an owner's line that may set something at a time), timer-exchanges.jsonl (two to
+// announced more), time-sentences.jsonl (an owner's line that may set something at a time), timer-exchanges.jsonl and timer-talks.jsonl (two to
 // four lines, and a timer the owner asked for in them or did not), office-tables/ (one JSON file per set of sources an
 // Agent turns into a spreadsheet, design 2026-12-16-office-files.md), chat-cards*.jsonl (whether
 // a reply should carry choice buttons, a group poll or a sign-up, design 2026-12-16-chat-components.md) and long-chats/ (long
@@ -248,6 +248,31 @@ const SPECS = [
       if (row.moved_from !== null && row.kind !== 'corrected') err(row.id, 'moved_from', 'only a corrected timer is moved')
       const earlier = before.filter((b) => b?.owner).length + lines.length - 1
       if (row.made_from !== undefined && (!Array.isArray(row.made_from) || row.made_from.length !== earlier || row.made_from.some((m) => ![true, false, null].includes(m)))) err(row.id, 'made_from', 'true, false or null (either will do) for each of the owner\'s lines but the newest')
+    },
+  },
+  {
+    file: 'timer-talks.jsonl',
+    prefix: 'tt',
+    total: 56,
+    fields: ['id', 'heldout', 'lang', 'kind', 'now', 'before', 'lines', 'what', 'rule', 'moved_from', 'asked'],
+    fieldsOf(row) {
+      return row.kind === 'one_running' ? [...this.fields, 'running', 'moves'] : this.fields
+    },
+    texts: ['before', 'lines'],
+    stringTexts: ['what'],
+    primaryOf: (row) => textOf(row, ['before', 'lines']).join(' '),
+    label: 'asked',
+    kinds: { overnight: [20, null], told_of: [12, false], one_running: [24, true] },
+    // (Mostly Chinese: what these answer for was seen there.)
+    langs: { zh: 0.68, ja: 0.16, en: 0.16 },
+    concept: null,
+    extra(row, err) {
+      const before = Array.isArray(row.before) ? row.before : []
+      if (before.some((b) => typeof (b?.owner ?? b?.agent) !== 'string' || Object.keys(b).some((k) => !['owner', 'agent', 'at'].includes(k)))) err(row.id, 'before', 'each is {owner: text} or {agent: text}, with `at` when said on another day')
+      const other = before.filter((b) => b?.at !== undefined)
+      if (other.some((b) => typeof b.at !== 'string' || b.at.slice(0, 10) >= String(row.now).slice(0, 10))) err(row.id, 'before', '`at` is of a day before now')
+      if (row.kind === 'overnight' && other.length === 0) err(row.id, 'before', 'an overnight talk has a line of the day before')
+      if (row.kind === 'one_running' && (typeof row.moves !== 'boolean' || typeof row.running?.what !== 'string' || !row.running?.rule)) err(row.id, 'running', 'the timer already set, and whether the new one replaces it')
     },
   },
   {
@@ -771,7 +796,8 @@ function check(spec, quiet) {
 
   // Counts per kind and language.
   const total = rows.length
-  for (const [lang, share] of Object.entries(LANGS)) {
+  const langs = spec.langs ?? LANGS
+  for (const [lang, share] of Object.entries(langs)) {
     const n = rows.filter((r) => r.lang === lang).length
     const want = spec.langCounts?.[lang] ?? Math.round(total * share)
     if (n !== want) err(null, `lang ${lang}`, `${n} rows, expected ${want}`)
@@ -781,7 +807,7 @@ function check(spec, quiet) {
     if (mine.length !== want) err(null, `kind ${kind}`, `${mine.length} rows, expected ${want}`)
     for (const lang of Object.keys(LANGS)) {
       const n = mine.filter((r) => r.lang === lang).length
-      if (Math.abs(n - want * LANGS[lang]) > 1) err(null, `kind ${kind}`, `${n} ${lang} rows, expected about ${want * LANGS[lang]}`)
+      if (Math.abs(n - want * langs[lang]) > 1) err(null, `kind ${kind}`, `${n} ${lang} rows, expected about ${want * langs[lang]}`)
     }
   }
   if (spec.minFalse != null) {

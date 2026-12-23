@@ -12,6 +12,8 @@
  * each firing is a whole reply (the design says why).
  */
 
+import { zoneFormat } from "../../accounts/zone.ts";
+
 export type Rule =
   | { repeat: "once"; at: string }
   | { repeat: "daily"; time: string }
@@ -79,7 +81,7 @@ export function weekdaysOf(v: unknown): number[] | null {
 /** The wall clock of `at` in `zone`: its fields, and weekday 1–7 (Monday 1). */
 export function wallOf(at: number, zone: string): { y: number; m: number; d: number; h: number; mi: number; weekday: number } {
   const parts = Object.fromEntries(
-    new Intl.DateTimeFormat("en-US", { timeZone: zone, year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", weekday: "short", hourCycle: "h23" })
+    zoneFormat("en-US", { timeZone: zone, year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", weekday: "short", hourCycle: "h23" })
       .formatToParts(new Date(at))
       .map((p) => [p.type, p.value]),
   );

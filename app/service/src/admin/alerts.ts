@@ -13,7 +13,7 @@ import { mailOwners } from "./owners.ts";
 /**
  * The gateway's ModelErrorCode set: the failures that are the model's side. A stop, a person's limits and the worker's own deadline are
  * not evidence against the provider. A reply that never reached a model (no key: `model_gone`, with no model recorded on the run) is not
- * counted: the page shows a missing key, and clearing one mails its own notice.
+ * counted: the page shows a missing key, and clearing one mails its own notice. Nor is content its vendor refused: the model is well.
  */
 export const MODEL_FAILURES = {
   provider_rejected: TRIAL_LINES.key_refused,
@@ -22,7 +22,7 @@ export const MODEL_FAILURES = {
   address_not_allowed: TRIAL_LINES.address_refused,
   model_refused: TRIAL_LINES.model_refused,
   thinking_exhausted: "模型把可用的篇幅都用在了思考上，没能给出回答",
-} satisfies Record<ModelErrorCode, string>;
+} satisfies Record<Exclude<ModelErrorCode, "content_refused" | "answer_refused">, string>;
 
 export async function mailModelAlerts(q: Queryable, config: Config, policy: MailPolicy, now?: Date): Promise<number> {
   // Use the clock that writes finished_at for both ends of the window and for the notice's day. A failed reply whose automatic retry

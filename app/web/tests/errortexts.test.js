@@ -84,7 +84,7 @@ const AGENT_ROUTES = {
   resume: ["agent_deleted", "not_found", "rate_limited"],
   delete: ["not_found", "rate_limited"],
   avatar: ["invalid_request", "too_large", "agent_deleted", "not_found", "rate_limited"],
-  draft: ["invalid_request", "no_quota", "context_too_small", "thinking_exhausted", "rate_limited", "provider_rejected", "provider_unpaid", "provider_unavailable", "address_not_allowed", "model_refused", "busy"],
+  draft: ["invalid_request", "no_quota", "context_too_small", "thinking_exhausted", "rate_limited", "provider_rejected", "provider_unpaid", "provider_unavailable", "address_not_allowed", "model_refused", "content_refused", "answer_refused", "busy"],
   confirm: ["not_found", "agent_deleted", "stale_proposal", "invalid_request", "rate_limited"],
   discard: ["not_found", "agent_deleted", "stale_proposal", "rate_limited"],
 };
@@ -273,7 +273,7 @@ describe("the sentences batch 2A names", () => {
 
   it("every error a failed run can carry has its own sentence (none falls back to the generic one)", () => {
     const failed = (error) => ({ id: "r", status: "failed", error, retryable: true });
-    const codes = ["no_quota", "provider_rejected", "provider_unavailable", "address_not_allowed", "context_too_small", "thinking_exhausted", "took_too_long", "picture_not_made", "busy", "rate_limited", "agent_paused", "agent_deleted", "model_gone", "model_refused"];
+    const codes = ["no_quota", "provider_rejected", "provider_unavailable", "address_not_allowed", "context_too_small", "thinking_exhausted", "took_too_long", "picture_not_made", "busy", "rate_limited", "agent_paused", "agent_deleted", "model_gone", "model_refused", "content_refused", "answer_refused"];
     const texts = codes.map((code) => runFailureText(failed(code), NOW));
     for (const [i, text] of texts.entries()) expect(text, codes[i]).not.toBe("这次没有回复成功。");
     expect(new Set(texts).size).toBe(codes.length);
@@ -297,6 +297,17 @@ describe("the sentences batch 2A names", () => {
     expect(runFailureText(run, NOW)).toBe("模型把这次的输出额度都用在了思考上，没有写出回答。可以重试，或把思考程度调低。");
     expect(runFailureText(run, NOW, "site")).toBe(runFailureText(run, NOW, "provider"));
     expect(agentErrorText("draft", { code: "thinking_exhausted", status: 502 })).toBe("模型把输出额度都用在了思考上，没有写出内容。可以再试一次，或把思考程度调低。");
+  });
+
+  it("content its provider refused: the message or the answer, told apart, whoever's model it is", () => {
+    const run = (error, retryable) => ({ id: "r", status: "failed", error, retryable });
+    expect(runFailureText(run("content_refused", false), NOW)).toBe("模型服务不接受这次的内容，所以没有回复。这些内容不会再发给这个模型，可以接着聊别的，或换一个模型。");
+    expect(runFailureText(run("answer_refused", true), NOW)).toBe("模型服务拦下了这次的回答，所以没有回复。可以重试，或换一个模型。");
+    expect(runFailureText(run("answer_refused", false), NOW, null, false)).toBe("模型服务拦下了这次的回答，所以没有回复。可以换一个模型。");
+    for (const code of ["content_refused", "answer_refused"]) {
+      expect(runFailureText(run(code, false), NOW, "site"), code).toBe(runFailureText(run(code, false), NOW, "provider"));
+      expect(draftErrorText({ code, status: 502 }, "site"), code).toBe(agentErrorText("draft", { code, status: 502 }));
+    }
   });
 
   it("took_too_long: the reply's own time ran out while the model was still working — never 连不上, whoever's model it is", () => {

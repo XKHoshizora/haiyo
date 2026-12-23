@@ -149,21 +149,24 @@ export interface ChatLine {
  * their words (none recalled or removed: as in every other conversation, it is not shown a blank line for them), oldest first: what a
  * turn is given of the chat's history, and nothing else of anything (design §3.1: this pair's history alone — no note, no summary, no
  * other conversation). Notices are not messages; an owner's file is shown as its caption and its names. Nothing at or before seq `after`
- * either (0: nothing bounds it): a group turn a person's line caused reads what that person can see (port-impl.ts `friendPlan`).
+ * either (0: nothing bounds it): a group turn a person's line caused reads what that person can see (port-impl.ts `friendPlan`). The lines it
+ * answers (`answered`) are among them however old they are.
  */
-export async function chatLines(q: Queryable, conversationId: string, agentId: string, limit: number, cause?: number, after = 0): Promise<ChatLine[]> {
+export async function chatLines(q: Queryable, conversationId: string, agentId: string, limit: number, answered: readonly number[] = [], after = 0): Promise<ChatLine[]> {
   type Row = { seq: string; sender_id: string; agent: boolean; name: string; handle: string; body: MessageBody };
   const visible = `select m.seq::text as seq, m.sender_id, p.kind = 'agent' as agent,
                           p.display_name as name, ${handleOf("p")} as handle, m.body
                      from messages m ${VISIBLE_JOIN} join principals p on p.id = m.sender_id
                     where m.conversation_id = $2 and m.kind in ('text', 'file') and m.removed_at is null and m.seq > $4::bigint`;
   const { rows } = await q.query<Row>(`${visible} order by m.seq desc limit $3`, [agentId, conversationId, limit, after]);
-  // Another speaker may have started a long exchange before this Agent's place came up. Give the
-  // question one of the limit's places, still under this stay's visibility rule. Look up that one
-  // seq only when needed so the ordinary read can still walk the newest messages and stop at the cap.
-  if (cause !== undefined && rows.length === limit && cause < Number(rows.at(-1)?.seq)) {
-    const original = await q.query<Row>(`${visible} and m.seq = $3`, [agentId, conversationId, cause, after]);
-    if (original.rows[0]) rows[limit - 1] = original.rows[0];
+  // Another speaker may have started a long exchange before this Agent's place came up. Give each line it
+  // answers one of the limit's places, still under this stay's visibility rule. Look them up
+  // only when needed so the ordinary read can still walk the newest messages and stop at the cap.
+  const missing = rows.length === limit ? answered.filter((seq) => seq < Number(rows.at(-1)?.seq)) : [];
+  if (missing.length) {
+    const { rows: found } = await q.query<Row>(`${visible} and m.seq = any($3::bigint[]) order by m.seq desc`, [agentId, conversationId, missing, after]);
+    for (const _ of found) rows.splice(rows.findLastIndex((r) => !answered.includes(Number(r.seq))), 1);
+    rows.push(...found);
   }
   const { quoteFor } = await loadQuotes(q, { conversationId, agentId }, rows.map(r => r.body.replyToSeq), after);
   return rows.reverse().map((r) => {

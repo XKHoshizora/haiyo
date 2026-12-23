@@ -1,5 +1,5 @@
 import { expect, vi } from "vitest";
-import type { Db } from "../../src/db.ts";
+import type { Db, Tx } from "../../src/db.ts";
 
 /**
  * Two-connection lock-order tests: another connection holds a row as a send (or any other path) would, while the path under test
@@ -53,6 +53,30 @@ export function holdAgentThenAccount(db: Db, agentId: string, ownerId: string): 
 }
 
 /**
+ * `holdThen` through the service's own lock functions: a transaction that runs `first`, holds what it took until `release`, then runs `then`
+ * and commits. `pid` resolves to its backend (`waitersBehind`) once `first` is through, and rejects when `first` fails.
+ */
+export function holdLocks(db: Db, first: (t: Tx) => Promise<unknown>, then: (t: Tx) => Promise<unknown> = async () => {}): { pid: Promise<number>; release: () => void; done: Promise<void> } {
+  let release!: () => void;
+  const held = new Promise<void>((r) => (release = r));
+  let locked!: (pid: number) => void;
+  let failed!: (err: unknown) => void;
+  const pid = new Promise<number>((ok, no) => {
+    locked = ok;
+    failed = no;
+  });
+  const done = db.tx(async (t) => {
+    const mine = await backendPid(t);
+    await first(t);
+    locked(mine);
+    await held;
+    await then(t);
+  });
+  done.catch(failed);
+  return { pid, release, done };
+}
+
+/**
  * At least `n` statements of this database are waiting for a lock, each one whose text matches one of `like` (`ilike` patterns): the
  * statement under test, not some other waiter (a reviewer's or a sweep's).
  */
@@ -75,10 +99,11 @@ export const backendPid = async (c: { query: (sql: string) => Promise<{ rows: Ar
 /**
  * Waits (10 s at most) until `n` backends of this database wait behind the holder `holderPid`: blocked by it, or by a backend that is
  * (Postgres queues a row's second waiter behind its first): whether they did. Only what waits for THAT transaction counts — never a
- * waiter of some other lock in the database (a sweep's, another test's).
+ * waiter of some other lock in the database (a sweep's, another test's). `over`, asked before each look, ends the wait early: what might have
+ * waited is through without it.
  */
-export async function waitersBehind(db: Db, holderPid: number, n = 1): Promise<boolean> {
-  for (let i = 0; i < 400; i++) {
+export async function waitersBehind(db: Db, holderPid: number, n = 1, over: () => boolean = () => false): Promise<boolean> {
+  for (let i = 0; i < 400 && !over(); i++) {
     const { rows } = await db.query<{ n: number }>(
       `with recursive behind (pid) as (
          select pid from pg_stat_activity where $1 = any(pg_blocking_pids(pid))

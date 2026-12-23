@@ -30,8 +30,10 @@ import { assertModelChoice, lockOwnedAgent, readOwnedAgent, updateAgent, type Ag
 export const PERSONA_MAX = 20_000;
 
 /** An Agent's intro, field and persona under the rules of creation and `PATCH /api/agents/:id`. */
-export const agentIntro = userText(0, 40, { singleLine: true });
-export const agentField = userText(0, 20, { singleLine: true });
+const INTRO_MAX = 40;
+const FIELD_MAX = 20;
+export const agentIntro = userText(0, INTRO_MAX, { singleLine: true });
+export const agentField = userText(0, FIELD_MAX, { singleLine: true });
 export const agentPersona = userText(0, PERSONA_MAX);
 /** A persona that is proposed or confirmed: the same rule, and not empty (an empty one would start onboarding again). */
 export const proposedPersona = userText(1, PERSONA_MAX);
@@ -72,6 +74,13 @@ export const proposedAppellation = userText(1, 20, { singleLine: true }).refine(
 const BLOCK_TAGS = ["intro", "field", "call", "about", "persona"] as const;
 type BlockTag = (typeof BLOCK_TAGS)[number];
 
+/**
+ * How a tag of a block starts, of any name, opening it or ending it: THE definition of what may never stand in a chat — as a reply is
+ * streamed (runtime/stream.ts), repaired (runtime/worker.ts) and stored (conversation.ts `postAsAgent`), read from `BLOCK_TAG` by all three.
+ */
+export const TAG_STARTS = ["<af-", "</af-"] as const;
+export const BLOCK_TAG = new RegExp(TAG_STARTS.join("|"));
+
 /** Where `needle` starts in `text`, every time. */
 function positions(text: string, needle: string): number[] {
   const out: number[] = [];
@@ -91,10 +100,11 @@ interface Span {
  * Reads a proposal out of an Agent's reply (its text as stored: `cleanModelText`), or null when there is none. A
  * proposal is exactly one `<af-persona>…</af-persona>`, optionally preceded by one `<af-intro>…</af-intro>`, one
  * `<af-field>…</af-field>`, one `<af-call>…</af-call>` and one `<af-about>…</af-about>` (any order), with nothing but white space
- * between them; no other `<af-…>` or `</af-…>` anywhere in the text, so nothing nested, repeated or unknown. Its values are trimmed
- * and must pass the rules of an edit: the persona 1–20 000 characters, the intro at most 40 and the field at most 20, each on one line.
- * Anything else is no proposal at all, and the reply is stored as written. The two parts the onboarding added are read leniently (a
- * model's slip there should not cost the owner the whole card): a 称呼 that breaks the form's rule is left out; 关于你 is one item a line,
+ * between them; no other `<af-…>` or `</af-…>` anywhere in the text, so nothing nested, repeated or unknown. The persona is trimmed
+ * and must pass the rule of an edit: 1–20 000 characters. Anything else is no proposal at all, and no tag of it is ever posted
+ * (conversation.ts `postAsAgent`; worker.ts `withOwnWords` asks for the card once more). The other parts are read leniently (a
+ * model's slip there should not cost the owner the whole card): the intro and the field are put on one line and end within their 40 and
+ * 20 characters (`shortLine`); a 称呼 that breaks the form's rule is left out; 关于你 is one item a line,
  * a list mark (`-`, `•`, `1.`) taken off, an empty line or one that breaks `aboutItem` left out, the first `ABOUT_MAX` kept, none left:
  * none. `about: false` (the Agent's memory is off): its 关于你 is never offered — the block is still taken out, its items dropped.
  * `call: false` (the owner has a 称呼 already, which the Agent uses and does not ask): its 称呼 is dropped so.
@@ -131,11 +141,9 @@ export function parseProposalBlock(text: string, opts: { about?: boolean; call?:
     return span ? text.slice(span.contentStart, span.contentEnd) : null;
   };
   const persona = proposedPersona.safeParse(content("persona"));
-  const intro = content("intro");
-  const field = content("field");
-  const introOk = intro === null ? null : agentIntro.safeParse(intro);
-  const fieldOk = field === null ? null : agentField.safeParse(field);
-  if (!persona.success || introOk?.success === false || fieldOk?.success === false) return null;
+  if (!persona.success) return null;
+  const intro = agentIntro.safeParse(shortLine(content("intro"), INTRO_MAX));
+  const field = agentField.safeParse(shortLine(content("field"), FIELD_MAX));
   const call = content("call");
   const callOk = call === null || opts.call === false ? null : proposedAppellation.safeParse(call);
   const about = opts.about === false ? null : aboutItems(content("about"));
@@ -143,8 +151,8 @@ export function parseProposalBlock(text: string, opts: { about?: boolean; call?:
     visible: (text.slice(0, spans[0]!.start) + text.slice(spans.at(-1)!.end)).trim(),
     proposal: {
       persona: persona.data,
-      intro: introOk?.data ?? null,
-      field: fieldOk?.data ?? null,
+      intro: intro.success ? intro.data : null,
+      field: field.success ? field.data : null,
       ...(callOk?.success ? { appellation: callOk.data } : {}),
       ...(about !== null ? { about } : {}),
     },
@@ -156,6 +164,32 @@ const LIST_MARK = /^(?:[-*•·]|\d{1,2}[.、)）])\s*/u;
 
 /** What ends an item's line: any vertical space (a CRLF is one). */
 const LINE_BREAK = new RegExp("\\r\\n|[\\n\\v\\f\\r\\x85\\u2028\\u2029]", "u");
+
+/** Where a line may end: after a sentence's own mark, or before any other pause, which goes. */
+const SENTENCE_END = /^[。！？!?…]$/u;
+const PAUSE = /^[\s，、；：,;]$/u;
+
+/**
+ * An intro or a field as a card may hold it: on one line and within `max` characters. A longer one ends at its last pause — so that it
+ * reads as something its writer meant, not as a cut —, or at `max` when its second half has none. The owner sees it on the card, and can
+ * change it there.
+ */
+function shortLine(raw: string | null, max: number): string | null {
+  if (raw === null) return null;
+  const line = raw
+    .split(LINE_BREAK)
+    .map((part) => part.trim())
+    .filter((part) => part !== "")
+    .join(" ");
+  const points = Array.from(line);
+  if (points.length <= max) return line;
+  const kept = points.slice(0, max);
+  for (let at = max - 1; at >= max / 2; at--) {
+    if (SENTENCE_END.test(kept[at]!)) return kept.slice(0, at + 1).join("");
+    if (PAUSE.test(kept[at]!)) return kept.slice(0, at).join("").replace(/[\s，、；：,;]+$/u, "");
+  }
+  return kept.join("");
+}
 
 /** The items of a 关于你 as `parseProposalBlock` reads them (null: none at all). */
 function aboutItems(raw: string | null): string[] | null {

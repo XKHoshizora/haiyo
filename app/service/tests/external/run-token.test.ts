@@ -4,7 +4,8 @@ import Fastify, { type FastifyInstance } from "fastify";
 import { describe, expect, it } from "vitest";
 import { AppError, registerErrorHandling } from "../../src/errors.ts";
 import type { ExternalProfile } from "../../src/agents/external/profile.ts";
-import { issueRunToken, parseLedger, type RunLedger } from "../../src/agents/external/tokens.ts";
+import { issueRunToken, ledgerLinks, parseLedger, type RunLedger } from "../../src/agents/external/tokens.ts";
+import { nothingGiven, type Given } from "../../src/agents/given.ts";
 import { OVER_CAP, UNUSABLE } from "../../src/agents/runtime/loop.ts";
 import { CALL_ATTACHMENT_MAX_BYTES, CALL_FILE_MAX_CHARS, FILE_MAX_CHARS, IMAGES_PER_CALL } from "../../src/agents/runtime/context.ts";
 import type { BlobStore } from "../../src/attachments/blob.ts";
@@ -83,7 +84,7 @@ interface Fixture {
  * image), then accepted (running, leased).
  */
 async function fixture(
-  o: { mayAsk?: boolean; spentChars?: number; spentImages?: number; spentBytes?: number; big?: Buffer; historyAfter?: (line: number, fileSeq: number) => number; projection?: "all" | "owner_words" } = {},
+  o: { mayAsk?: boolean; spentChars?: number; spentImages?: number; spentBytes?: number; big?: Buffer; historyAfter?: (line: number, fileSeq: number) => number; projection?: "all" | "owner_words"; given?: Given } = {},
 ): Promise<Fixture> {
   const owner = await person();
   const ned = await person();
@@ -138,6 +139,7 @@ async function fixture(
       expiresAt: new Date(Date.now() + 10 * 60_000),
       offered: { f1: file, f2: away, f3: image, f4: early, f5: late, ...(big === null ? {} : { f6: big }), ...(mine === null ? {} : { f7: mine }) },
       ...(o.projection === undefined ? {} : { projection: o.projection }),
+      ...(o.given === undefined ? {} : { given: o.given }),
       historyAfter: o.historyAfter ? o.historyAfter(line, fileSeq) : line,
       shownFrom: covers,
       spent: { images: o.spentImages ?? 0, chars: o.spentChars ?? 0, bytes: o.spentBytes ?? 0 },
@@ -327,6 +329,25 @@ describe("read_attachment (§3.2): only the plan's refs, re-checked, under the r
     expect(l).toMatchObject({ results: 1, images: 0, refused: 0 });
     expect(l.chars).toBe(Array.from(out.text as string).length);
     expect(l.bytes).toBe(Buffer.byteLength(out.text as string, "utf8"));
+  });
+
+  it("what a run reads with its tools counts from then on, for the links of its post: a file's text and an earlier page of others' lines, with their addresses", async () => {
+    const page = nothingGiven();
+    page.foreign = true;
+    page.addresses.add("https://earlier.example/");
+    const s = await server({ readMore: async () => ({ text: "[]", next: null, given: page }) });
+    const f = await fixture({ big: Buffer.from("订位 https://menu.example/book", "utf8"), given: nothingGiven() });
+    const given = async () => {
+      const l = ledgerLinks(f.runId, parseLedger(await ledger(f.runId)));
+      return [l.foreign, l.has("https://menu.example/book"), l.has("https://earlier.example/")];
+    };
+    expect(await given()).toEqual([false, false, false]);
+    expect((await tool(s, f.token, READ_ATTACHMENT, { ref: "f9" })).out).toEqual({ error: NO_SUCH_FILE });
+    expect(await given()).toEqual([false, false, false]);
+    expect((await tool(s, f.token, READ_ATTACHMENT, { ref: "f6" })).isError).toBe(false);
+    expect(await given()).toEqual([true, true, false]);
+    expect((await tool(s, f.token, READ_MORE)).isError).toBe(false);
+    expect(await given()).toEqual([true, true, true]);
   });
 
   it("a ref the plan did not offer is NO_SUCH_FILE; one the Agent cannot see now (another conversation) is FILE_NOT_SEEN; each counted", async () => {

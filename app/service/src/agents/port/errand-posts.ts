@@ -5,6 +5,8 @@ import { endWayClosed, errandReach } from "../../errands/ground.ts";
 import { hasVisibleText } from "../../schemas.ts";
 import { citedFields, openingText, turnPlaced, turnText, type AgentReply, type StepPost } from "../conversation.ts";
 import type { Reply, RunTicket } from "../runtime/port.ts";
+import { linksOf } from "../given.ts";
+import { linkFields } from "../../messages/links.ts";
 import { lockAgentsOf } from "../store.ts";
 import { basisHash, lockMemoryOf, queueClamp } from "../../errands/basis.ts";
 import { bumpCard } from "../../errands/deliver.ts";
@@ -274,7 +276,8 @@ export const errandPostsMethods = {
     if (!errands) throw new Error("errands: not built");
     // (R7x, finding 9: what its text cites goes with it — `citedFields`, the writer a step's post uses: its validated `webSources` and
     // `webCites`, so a reader gets `plainLinks` too. In S no one is mentioned: no mention ranges, as `postAsAgent` there.)
-    return (await errands.acceptExtension(run.id, placed.text, citedFields(placed.text, placed.cites, refs, []))) === "posted" ? "posted" : "refused";
+    const cited = { ...citedFields(placed.text, placed.cites, refs, []), ...linkFields(placed.text, flags.given && linksOf(flags.given)) };
+    return (await errands.acceptExtension(run.id, placed.text, cited)) === "posted" ? "posted" : "refused";
   },
 
   /** D3 (R4, carried K1): a thread finished — its counts, after commit, numbers only (`errand_thread_turns {outcome, x, y}`). */

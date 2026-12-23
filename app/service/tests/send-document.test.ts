@@ -151,7 +151,7 @@ describe("a reply that makes a document", () => {
     ).rows[0];
   const SPENT = { inputTokens: 1500, outputTokens: 4200 };
 
-  it("a reply whose last round is lost after it made a file: nothing reaches its owner — no message, no file — and nothing is charged", async () => {
+  it("a reply whose last round is lost after it made a file: nothing reaches its owner — no message, no file —; the round that finished is charged, the lost one is not", async () => {
     const w = await owned("sd_lost");
     await say(w.owner, w.conv, "写个周报");
     gateway.callTools([make({ name: "周报.docx", content: MINUTES })], { usage: SPENT }).fail("provider_unavailable");
@@ -159,9 +159,8 @@ describe("a reply that makes a document", () => {
     const wire = (await api(app, w.owner, "GET", `/api/conversations/${w.conv}/messages`)).json.messages;
     expect(wire.filter((m: { senderId: string }) => m.senderId === w.agent.id)).toEqual([]);
     const charged = await chargeOf(w.conv);
-    expect(charged!.status).toBe("failed");
-    expect(Number(charged!.cost)).toBeGreaterThan(0);
-    expect(charged!.forgiven).toBe(charged!.cost);
+    // 1 500 × 1 + 4 200 × 2 = 9 900.
+    expect(charged).toEqual({ status: "failed", cost: "9900", forgiven: "0" });
   });
 
   it("stopped while its PDF is being made: no file, no message, no charge — and the making ends with the run", async () => {

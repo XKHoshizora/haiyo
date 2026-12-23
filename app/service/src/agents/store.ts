@@ -185,12 +185,13 @@ export function modelParams(model: AgentModel): [string | null, string | null, s
 }
 
 /**
- * Locks the `agents` rows of `agentIds` `for update` in ONE statement, in id order (the lock order: Agents' rows in one statement, in id
- * order; errands plan, Lock order). An empty list does nothing. It takes no conversation row: that is the caller's to take first.
+ * Locks the `agents` rows of `agentIds` in ONE statement, in id order (the lock order: Agents' rows in one statement, in id
+ * order; errands plan, Lock order), `for no key update` as conversations/store.ts `lockConversation` says. An empty list does nothing.
+ * It takes no conversation row: that is the caller's to take first.
  */
 export async function lockAgents(t: Tx, agentIds: readonly string[]): Promise<void> {
   if (agentIds.length === 0) return;
-  await t.query("select principal_id from agents where principal_id = any($1::uuid[]) order by principal_id for update", [agentIds]);
+  await t.query("select principal_id from agents where principal_id = any($1::uuid[]) order by principal_id for no key update", [agentIds]);
 }
 
 /**
@@ -203,19 +204,19 @@ export async function lockAgentsOf(t: Tx, conversationId: string): Promise<strin
        join principals p on p.id = a.principal_id and p.kind = 'agent'
        join social_pairs sp on sp.conversation_id = $1 and a.principal_id in (sp.a_id, sp.b_id)
       order by a.principal_id
-      for update of a`,
+      for no key update of a`,
     [conversationId],
   );
   return rows.map((r) => r.principal_id);
 }
 
 /**
- * Locks one conversation row, then the Agent's `agents` row (`for update`): the order every writer uses (pair lock →
- * one conversation → agents → run rows → accounts). One conversation is taken `for update`; a writer that also writes rows
- * pointing at other conversations (groups) takes those rows `for key share` before all of it, in id order, in one statement
+ * Locks one conversation row, then the Agent's `agents` row (both `for no key update`): the order every writer uses (pair lock →
+ * one conversation → agents → run rows → accounts). One conversation is locked so; a writer that also writes rows
+ * pointing at other conversations (groups) takes those rows `for share` before all of it, in id order, in one statement
  * (conversations/store.ts `lockConversationKeys`, memory/pipeline.ts `lockSwitchGroups`: the memory switch, a group's review or
- * hearsay, a dream's split, undo and confirm of a memory change, the hearsay confirm). Key share never waits for key share, and
- * the one row taken `for update` comes after, so several conversation rows are held then without breaking the order: do not
+ * hearsay, a dream's split, undo and confirm of a memory change, the hearsay confirm). Share never waits for share, and
+ * the one row locked for itself comes after, so several conversation rows are held then without breaking the order: do not
  * "fix" them into it. The conversation is the one the caller acts in — whatever acts for
  * a run passes the run's own (`agent_runs.conversation_id`) — and by default the Agent's dedicated conversation, which
  * the owner's routes on the Agent itself (edit, pause, resume, delete, avatar, proposals) take. Pause, resume, delete
@@ -235,7 +236,7 @@ export async function lockAgent(t: Tx, agentId: string, conversationId?: string,
   }
   if (!(await lockConversation(t, target))) throw notFound();
   const extra = standingSql === undefined ? "" : `, ${standingSql("p.id")} as external`;
-  const { rows } = await t.query<AgentDbRow & { external?: unknown }>(`${COLUMNS}${extra}${FROM} where a.principal_id = $1 for update of a`, [agentId]);
+  const { rows } = await t.query<AgentDbRow & { external?: unknown }>(`${COLUMNS}${extra}${FROM} where a.principal_id = $1 for no key update of a`, [agentId]);
   if (!rows[0]) throw notFound();
   return standingSql === undefined ? toAgent(rows[0]) : { ...toAgent(rows[0]), external: parseStanding(rows[0].external ?? null) };
 }

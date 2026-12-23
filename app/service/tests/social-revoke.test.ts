@@ -363,7 +363,7 @@ describe("races", () => {
       });
       await isStarted;
       const sending = send(v, conv, "during");
-      await someoneWaits(db, ["%for update%"]);
+      await someoneWaits(db, ["%for no key update%"]);
       release();
       await acting;
       const res = await sending;

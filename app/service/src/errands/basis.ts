@@ -11,14 +11,14 @@ import type { ErrandRow } from "./types.ts";
  * Errands (托办), milestone 2, S0b (docs/design/2026-12-01-errands-m2-plan.md, the task table's row S0b; §0.1; D6; ruling 1, ruling 3): what
  * a post of an Agent's text in a thread rests on, in one place — the opening's post (opening.ts `postOpening`) and, from R2 on, X's
  * step take their locks and re-check their basis with these functions, so that both hold to ONE lock order:
- *   1. the pair advisory locks of (A, B) and (X, Y), then A's own conversation with X `for key share` → 2. S's row → 3. X's and Y's
+ *   1. the pair advisory locks of (A, B) and (X, Y), then A's own conversation with X `for share` → 2. S's row → 3. X's and Y's
  *   `agents` rows in id order (`lockForPost`) →
  *   4. cross-owner: Y's `agent_contacts` rows for X and for A (`lockContacts`) → 5. the errand's row (store.ts `lockErrand`) →
  *   6. `memory-room:owner:<A>` → `memory-room:self:<X>` → `memory-hearsay:<X>` (`lockMemoryOf`) → the clock → the re-check
  *   (guard.ts `guardState` → `basisHash`, guard.ts `guardHit`) → the writes → commit.
  * `lockForPost`, `lockMemoryOf`, `basisHash` and `acceptedPrefix` were moved here from opening.ts unchanged, and `lockContacts` is the
  * opening's contacts lock (its post's step 4) made a function: the same statements in the same order (tests/errands-m2-s0b.test.ts, the
- * oracle measured before the move; since 2026-12-23 `lockForPost` also takes A's own conversation's key, for the reason said there).
+ * oracle measured before the move; since 2026-12-23 `lockForPost` also takes A's own conversation, for the reason said there).
  * `guardState` and `guardHit` stay in guard.ts, already exported.
  */
 
@@ -46,14 +46,12 @@ export const heldBackSql = (kind: string, cap: string): string =>
   `((${kind} = 'step' and e.initiator_turns >= ${cap}) or (${kind} = 'answer' and e.target_turns >= ${cap}))`;
 
 /**
- * The locks the post and 撤回 begin with (X18, PA-I1): the pair locks of (A, B) and (X, Y) → A's own conversation with X `for key share` →
+ * The locks the post and 撤回 begin with (X18, PA-I1): the pair locks of (A, B) and (X, Y) → A's own conversation with X `for share` →
  * S's row when the pair has one → both Agents' rows in one statement (then contacts, the errand, runs). The pair's S as it stands, or null.
  *
- * Why the key (2026-12-23, a deadlock): the errand's row points at A's own conversation (`own_conversation_id`), and PostgreSQL checks
- * EVERY foreign key of a row again when a transaction updates a row it has written already, even with the keys unchanged. These callers
- * write the errand more than once (its state, then its version), so they ask for that conversation's key in the end. Asked for after the
- * Agents' rows, it closed a circle with whatever takes the conversation and then X (agents/store.ts `lockAgent`: the end of the very run
- * that wrote the opening). Here it comes before S and the Agents, as `askForAgent` takes it before it writes the errand (ask.ts).
+ * Why A's own conversation: what is posted was asked for in a message there, and the post reads again whether that was taken back
+ * (conversations/store.ts `takenBackSql`). A recall holds that conversation, so one under way is waited for and then seen: nothing goes
+ * out that its owner was already taking back. Before S and the Agents, as `askForAgent` takes it (ask.ts): the lock order.
  */
 export async function lockForPost(t: Tx, e: Pick<ErrandRow, "ownerId" | "targetOwnerId" | "initiatorId" | "targetId" | "ownConversationId">): Promise<string | null> {
   await lockPairs(t, [

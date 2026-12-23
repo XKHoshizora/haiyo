@@ -107,7 +107,7 @@ test("a Markdown file is drawn as Markdown over the chat it was sent in, and a .
   let view = await open(page, chat, notes);
   await expect(view.getByRole("heading", { name: "周末清单" })).toBeVisible();
   await expect(view.getByRole("listitem")).toHaveText(["牛奶", "鸡蛋"]);
-  await expect(view.getByText("菜谱 (example.com)")).toBeVisible();
+  await expect(view.getByText("菜谱 (https://example.com/a)")).toBeVisible();
   await expect(view.locator(".file-view-paper").locator("img, a")).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(view).toHaveCount(0);

@@ -841,7 +841,7 @@ describe("switching memory off and on again", () => {
       const sender = holdGroupThenAgent(db, g, w.agent.id);
       await sender.locked;
       const switching = patch(w, body);
-      await someoneWaits(db, ["%for key share%"]).finally(() => sender.release());
+      await someoneWaits(db, ["%for share%"]).finally(() => sender.release());
       await sender.done;
       expect([body, (await switching).status]).toEqual([body, 200]);
       expect(await stateRows(w.agent.id, g)).toBe(2);
@@ -864,7 +864,7 @@ describe("switching memory off and on again", () => {
     });
     await ownLocked;
     const both = Promise.all([patch(w, { memory: false }), patch(w, { memory: false })]);
-    await someoneWaits(db, ["%from conversations where id = $1 for update%"], 2);
+    await someoneWaits(db, ["%from conversations where id = $1 for no key update%"], 2);
     release();
     await holder;
     expect((await both).map((r) => r.status)).toEqual([200, 200]);
@@ -883,7 +883,7 @@ describe("switching memory off and on again", () => {
     const deps: PipelineDeps = { db, config: app.deps.config, models: gateway, judge, log: app.log, inFlight: new Set<string>(), conversations: app.deps.conversations, now: clock.now };
     // Its notes begin in the group, and its position there is a new row: both take the group's row.
     const reviewing = runReview(deps, { kind: "review", agentId: w.agent.id, conversationId: g }, { closing: new AbortController().signal, attempted: () => {} });
-    await someoneWaits(db, ["%for key share%"]).finally(() => sender.release());
+    await someoneWaits(db, ["%for share%"]).finally(() => sender.release());
     await sender.done;
     await reviewing;
     expect((await roomOf(w.owner)).notes.map((n: { text: string }) => n.text)).toEqual(["在学吉他"]);
@@ -910,7 +910,7 @@ describe("switching memory off and on again", () => {
     await sender.locked;
     const switching = patch(w, { memory: false });
     // The switch waits for that group's row at its first statement, holding nothing yet.
-    await someoneWaits(db, ["%for key share%"]).finally(() => sender.release());
+    await someoneWaits(db, ["%for share%"]).finally(() => sender.release());
     await sender.done;
     expect((await switching).status).toBe(200);
     expect(await reviewedSeq(w.agent.id, g)).toBe(await seqOf(g));
@@ -924,7 +924,7 @@ describe("switching memory off and on again", () => {
     await holder.locked;
     const answer = patch(w, { memory: true });
     try {
-      expect(await answersWithoutWaiting(answer, ["%for key share%"])).toBe("answered");
+      expect(await answersWithoutWaiting(answer, ["%for share%"])).toBe("answered");
       expect((await answer).status).toBe(200);
     } finally {
       holder.release();
@@ -953,7 +953,7 @@ describe("switching memory off and on again", () => {
     const on = patch(w, { memory: true });
     let sender: ReturnType<typeof holdGroupThenAgent> | undefined;
     try {
-      await someoneWaits(db, ["%from conversations where id = $1 for update%"]);
+      await someoneWaits(db, ["%from conversations where id = $1 for no key update%"]);
       // A send in the group holds it, and will ask for the Agent.
       sender = holdGroupThenAgent(db, g, w.agent.id);
       await sender.locked;
@@ -963,7 +963,7 @@ describe("switching memory off and on again", () => {
     await other;
     // Under the Agent's lock it finds memory off: a switch. The group is held: it gives up and, run again, waits for the group first,
     // holding nothing.
-    await someoneWaits(db, ["%for key share%"]).finally(() => sender?.release());
+    await someoneWaits(db, ["%for share%"]).finally(() => sender?.release());
     await sender!.done;
     expect((await on).status).toBe(200);
     expect((await readOwnedAgent(db, w.owner.id, w.agent.id))!.memory).toBe(true);
@@ -1010,7 +1010,7 @@ describe("switching memory off and on again", () => {
     const sender = holdThen(db, ["select 1 from conversations where id = $1 for update", [g]], ["select 1 from accounts where principal_id = $1 for update", [w.owner.id]]);
     await sender.locked;
     const undoing = api(app, w.owner, "POST", `/api/agents/${w.agent.id}/memory/changes/${chip.system.changeId}/undo`);
-    await someoneWaits(db, ["%for key share%", "%update owner_notes%"]).finally(() => sender.release());
+    await someoneWaits(db, ["%for share%", "%update owner_notes%"]).finally(() => sender.release());
     await sender.done;
     expect((await undoing).status).toBe(200);
     expect((await db.query("select text, origin_conversation_id as g from owner_notes where id = $1", [note.id])).rows).toEqual([{ text: "在学吉他", g }]);
@@ -1030,7 +1030,7 @@ describe("switching memory off and on again", () => {
     const sender = holdThen(db, ["select 1 from conversations where id = $1 for update", [g]], ["select 1 from accounts where principal_id = $1 for update", [w.owner.id]]);
     await sender.locked;
     const confirming = api(app, w.owner, "POST", `/api/agents/${w.agent.id}/memory/changes/${card!.id}/confirm`);
-    await someoneWaits(db, ["%for key share%", "%insert into owner_notes%"]).finally(() => sender.release());
+    await someoneWaits(db, ["%for share%", "%insert into owner_notes%"]).finally(() => sender.release());
     await sender.done;
     expect((await confirming).status).toBe(200);
     expect((await db.query("select text, origin_conversation_id as g from owner_notes where owner_id = $1", [w.owner.id])).rows).toEqual([{ text: "在学吉他", g }]);

@@ -3,6 +3,7 @@ import type { Config } from "../../config.ts";
 import type { Db, Queryable, Tx } from "../../db.ts";
 import { RUN_MCP_PATH, runTools } from "../../mcp/server.ts";
 import { askerLine } from "../context.ts";
+import { givenOf } from "../given.ts";
 import { partTokens } from "../runtime/context.ts";
 import type { RunEnd, RunTicket } from "../runtime/port.ts";
 import { ASK_RULES_AGENTS_ONLY, askRules, TOOL_MATERIAL } from "../runtime/prompt.ts";
@@ -18,7 +19,7 @@ import { expireDesk } from "./desk.ts";
 import { AGENT_ERROR, DEADLINES, endOfFailure, KEY_REFUSED, leaveAsWaiting, postSecondsOf, stampDeadlines, sweepExternal, SWEEP_EVERY_MS, type CancelRun } from "./sweep.ts";
 import { issueRunToken } from "./tokens.ts";
 import { runPartyDisabledSql } from "../../principals/active.ts";
-import { project, renderEnvelope, waitingPassage, type Rendered } from "./view.ts";
+import { project, renderEnvelope, WAITING_HEAD, waitingPassage, type Rendered } from "./view.ts";
 import { waitingForEnvelope } from "./waiting.ts";
 
 /**
@@ -189,6 +190,9 @@ export function runTokenIssuer(appOrigin: string): IssueToken {
     const run = await offeredRun(t, ref.offerId);
     if (run.id !== ref.runId) throw new Error("external run: the token is not issued for the run offered");
     const line = plan.place === "group" ? await askerLine(t, ref.runId) : 0;
+    // The 留言 put after its system text are other people's words, as a passage planning put there is.
+    const waiting = rendered.envelope.system.indexOf(WAITING_HEAD);
+    const passages = [...(plan.passages ?? []), ...(waiting < 0 ? [] : [rendered.envelope.system.slice(waiting)])];
     const token = await issueRunToken(t, ref, {
       expiresAt: run.expiresAt,
       offered: Object.fromEntries([...rendered.served].map(([key, off]) => [key, off.attachmentId])),
@@ -199,6 +203,7 @@ export function runTokenIssuer(appOrigin: string): IssueToken {
       shownFrom: plan.context.shownFrom,
       spent: { images: rendered.inline.images, chars: rendered.inline.chars, bytes: rendered.inline.bytes },
       projection: run.choice === "owner_words" ? "owner_words" : "all",
+      given: givenOf(plan.loaded, plan.context, plan.place === "own", passages),
     });
     return { url: new URL(RUN_MCP_PATH, appOrigin).href, token, tools: runTools({ mayAsk: run.mayAsk }).map((tool) => tool.name) };
   };

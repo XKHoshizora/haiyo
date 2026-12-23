@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { Db, Queryable, Tx } from "../db.ts";
+import { zoneFormat } from "./zone.ts";
 
 /** Micro-points in one point. Money is `bigint` micro-points everywhere; on the wire it is a decimal string of points. */
 export const MICRO_PER_POINT = 1_000_000n;
@@ -46,7 +47,7 @@ export const pointsBetween = (min: bigint, max: bigint) =>
 
 const parts = (now: Date, timeZone: string, options: Intl.DateTimeFormatOptions): Record<string, string> =>
   Object.fromEntries(
-    new Intl.DateTimeFormat("en-US", { timeZone, hourCycle: "h23", ...options })
+    zoneFormat("en-US", { timeZone, hourCycle: "h23", ...options })
       .formatToParts(now)
       .map((p) => [p.type, p.value]),
   );
