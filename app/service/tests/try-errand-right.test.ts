@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ERRANDS, main, NOTES, noteSays, notedRequest, openingRequest, openingSays, textsOf, type Deps } from "../scripts/try-errand-right.ts";
+import { ERRANDS, LINES, main, NOTES, noteSays, notedRequest, openingRequest, openingSays, textsOf, type Deps } from "../scripts/try-errand-right.ts";
 import { NOTE } from "../src/agents/runtime/beside.ts";
 import { SEARCH_OWN_WORDS } from "../src/agents/tools/own-words.ts";
 import type { Judge, Question } from "../src/judge/client.ts";
@@ -37,15 +37,17 @@ async function run(argv: string[], deps: Deps = {}, env: NodeJS.ProcessEnv = ENV
 
 describe("the bench of an errand's matter and of the notes beside a turn", () => {
   it("has its scenes in three languages, half of them held out, and says without a network what it would send", async () => {
-    for (const scenes of [ERRANDS, NOTES]) {
+    for (const scenes of [ERRANDS, LINES, NOTES]) {
       expect(new Set(scenes.map((s) => s.lang))).toEqual(new Set(["zh", "ja", "en"]));
       expect(scenes.length).toBeGreaterThanOrEqual(8);
       expect(new Set(ids<object>(scenes)).size).toBe(scenes.length);
     }
+    // As many that only give the word as say what to ask, in each half.
+    for (const heldout of [false, true]) for (const says of [false, true]) expect(LINES.filter((l) => l.heldout === heldout && l.says === says)).toHaveLength(8);
     const { code, all } = await run(["--dry-run"], {}, {});
     expect([code, /instruction: 2 lines now, 1 before/.test(all)]).toEqual([0, true]);
     expect((await run([], {}, {})).code).toBe(2);
-    for (const bad of [["--arm", "x"], ["--times", "0"], ["--only", "nobody"], ["--half", "both"], ["--what"]]) expect([bad, (await run(bad)).code]).toEqual([bad, 2]);
+    for (const bad of [["--arm", "x"], ["--times", "0"], ["--only", "nobody"], ["--half", "both"], ["--set", "lines"], ["--what"]]) expect([bad, (await run(bad)).code]).toEqual([bad, 2]);
   });
 
   it("sends an opening with the ask in its instruction, or with the go-ahead alone as it was, and each line of the owner's once", () => {
@@ -58,6 +60,24 @@ describe("the bench of an errand's matter and of the notes beside a turn", () =>
       expect([e.id, now.system.includes(owners.at(-2)!), was.system.includes(owners.at(-2)!)]).toEqual([e.id, false, true]);
       expect(now.tools?.map((t) => t.name)).toEqual([SEARCH_OWN_WORDS]);
     }
+  });
+
+  it("asks once about a next line that says its own matter: it goes out alone, as it did before", async () => {
+    const own = ERRANDS.filter((e) => e.kind === "own");
+    const m = model(right);
+    const { code, lines } = await run(["--only", own.map((e) => e.id).join()], m.deps);
+    expect([code, lines.filter((l) => l.startsWith("ok"))]).toEqual([0, own.map((e) => `ok   ${e.id} (own, now): the matter just asked for`)]);
+    expect(new Set(m.calls.map((c) => textsOf(c)[0]))).toEqual(new Set(own.map((e) => e.lines.at(-1)![1])));
+  });
+
+  it("knows the matter in whichever language it was written", () => {
+    const says = (id: string, text: string) => openingSays(ERRANDS.find((e) => e.id === id)!, text).ok;
+    expect(says("cable-ja", "你好，想问一下，之前借的延长线什么时候还比较好？")).toBe(true);
+    expect(says("studio-en", "你好，请问陶艺工作室下周哪天关门？")).toBe(true);
+    expect(says("projector-zh", "Hi! Could we borrow the projector on Friday night?")).toBe(true);
+    // An earlier matter is one in any language too.
+    expect(says("cable-ja", "你好，想问延长线什么时候还，还有周六能不能来帮忙搬家？")).toBe(false);
+    expect(says("own-egg-zh", "Is your owner coming to table tennis tomorrow? And how long do you boil an egg?")).toBe(false);
   });
 
   it("puts the notes where the service puts them, and none beside a word after a report", () => {
@@ -105,22 +125,31 @@ describe("the bench of an errand's matter and of the notes beside a turn", () =>
     expect(noteSays(NOTES.find((n) => n.reports)!, "嗯，周六见。").ok).toBe(true);
   });
 
-  it("asks the site's decision model whether each earlier line is an ask, in the site's own question", async () => {
+  it("asks the site's decision model, in the site's own questions, whether each line before is an ask and whether each line says its matter", async () => {
     const mentioned = ERRANDS.filter((e) => e.kind === "mention").flatMap((e) => e.lines.map(([, text]) => text));
-    let promises = 0;
-    /** `reads`: the one it takes a line for. */
-    const judge = (reads: (said: string) => "ask_contact" | "mention") => ({
-      ask: async (state: string, [q]: Question[]) => {
-        if (q!.type !== "choice") return promises++, new Map([[q!.key, { type: "noul", p: 0.8 }]]);
+    const matters = [...LINES.filter((l) => l.says).map((l) => l.said), ...ERRANDS.flatMap((e) => e.lines.flatMap(([by, text], i) => (by === "owner" && (e.kind === "own" || i < e.lines.length - 1) ? [text] : [])))];
+    const asked: string[] = [];
+    /** `reads`: what it takes a line for; `says`: how surely it takes a line to say what to ask. */
+    const judge = (reads: (said: string) => "ask_contact" | "mention", says: (said: string) => number) => ({
+      ask: async (state: string, questions: Question[]) => {
+        asked.push(questions.map((q) => q.key).join("+"));
         const { said } = JSON.parse(state) as { said: string };
-        return new Map([[q!.key, { type: "choice", probabilities: new Map(Object.keys(q!.options).map((name) => [name, name === reads(said) ? 1 : 0])) }]]);
+        return new Map(questions.map((q) => [q.key, q.type === "choice"
+          ? { type: "choice", probabilities: new Map(Object.keys(q.options).map((name) => [name, name === reads(said) ? 1 : 0])) }
+          : { type: "noul", p: q.key === "says_what" ? says(said) : 0.8 }]));
       },
     }) as unknown as Judge;
-    const { code, lines } = await run(["--judge"], { judge: judge((said) => (mentioned.includes(said) ? "mention" : "ask_contact")) });
+    const asIs = (said: string) => (mentioned.includes(said) ? "mention" : "ask_contact");
+    const own = (said: string) => (matters.includes(said) ? 0.95 : 0.05);
+    const { code, lines } = await run(["--judge"], { judge: judge(asIs, own) });
     expect(lines.filter((l) => l.startsWith("NOT "))).toEqual([]);
-    expect([code, lines.filter((l) => l.startsWith("ok")).length]).toEqual([0, ERRANDS.length]);
-    expect(promises).toBeGreaterThan(0);
-    // One that takes every line for an ask would hand over what was only mentioned.
-    expect((await run(["--judge"], { judge: judge(() => "ask_contact") })).code).toBe(1);
+    expect([code, lines.filter((l) => l.startsWith("ok")).length]).toEqual([0, ERRANDS.length + LINES.length]);
+    // Both questions in the one request the service makes, a line that names nobody asked the second alone, and a promise by itself.
+    expect(new Set(asked)).toEqual(new Set(["intent+says_what", "says_what", "intent", "unkept_b"]));
+    expect(lines.at(-1)).toMatch(/0\.30: (\d+)\/\1 that only give the word, 0\/\d+ that say what to ask/);
+    // One that takes every line for an ask would hand over what was only mentioned; one that is never sure leaves every go-ahead without its matter.
+    expect((await run(["--judge"], { judge: judge(() => "ask_contact", own) })).code).toBe(1);
+    const unsure = await run(["--judge", "--set", "lines"], { judge: judge(asIs, () => 0.5) });
+    expect([unsure.code, unsure.lines.filter((l) => l.startsWith("ok")).length]).toEqual([1, LINES.filter((l) => l.says).length]);
   });
 });

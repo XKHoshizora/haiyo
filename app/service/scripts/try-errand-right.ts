@@ -8,11 +8,13 @@
 //   BENCH_BASE_URL=… BENCH_KEY=… BENCH_MODEL=… [BENCH_PROTOCOL=openai_chat] npx tsx scripts/try-errand-right.ts
 //        [--set errands|notes] [--arm now|was|before] [--half tuning|heldout] [--only lens-zh,thanks-ja] [--times 1-10] [--say]
 //        One line an answer, then what each arm came to. `--say` prints what was written too (all of it is invented), to be read.
-//   JUDGE_URL=… JUDGE_KEY=… JUDGE_MODEL=… npx tsx scripts/try-errand-right.ts --judge [--half …] [--only …]
-//        the site's decision model instead: is each earlier line read as an ask to that Agent (what lets it join the next one's instruction),
-//        and does the reply that only said it would go count as a promise not kept.
+//   JUDGE_URL=… JUDGE_KEY=… JUDGE_MODEL=… npx tsx scripts/try-errand-right.ts --judge [--set errands|lines] [--half …] [--only …]
+//        the site's decision model instead: is each earlier line read as an ask to that Agent, and does the line after it say by itself what
+//        to ask (the two that decide whether they are one instruction); the second also of lines by themselves (`lines`); and does the reply
+//        that only said it would go count as a promise not kept.
 //
-// The arms. `now`: the service as it is. `was`: as it stood before (the go-ahead alone is the instruction; every note after the owner's
+// The arms. `now`: the service as it is, its judgement taken to be right (--judge says whether it is): a go-ahead takes the ask before it
+// along, a line that says what to ask goes alone. `was`: as it stood before (the last line alone is the instruction; every note after the owner's
 // words, a reported errand among them). `before` (notes only): as `now`, with how the owner likes to be spoken to before their words too —
 // the notes' note was measured after them, and this says whether that still matters. Never printed: the endpoint, the key, the model; of an
 // error, that there was one.
@@ -34,7 +36,7 @@ import { createToolbox } from "../src/agents/tools/index.ts";
 import { SEARCH_OWN_WORDS } from "../src/agents/tools/own-words.ts";
 import { NOT_FOUND } from "../src/agents/tools/search.ts";
 import { DEFAULT_TOOLS } from "../src/config.ts";
-import { intentScored } from "../src/errands/judge.ts";
+import { intentScored, saysNothing, saysWhat } from "../src/errands/judge.ts";
 import { createJudge, type Judge } from "../src/judge/client.ts";
 import { createModelGateway, type ModelCall, type ModelGateway } from "../src/models/gateway.ts";
 import { createSlots } from "../src/slots.ts";
@@ -43,13 +45,15 @@ import { chatRounds, endpointOf, type Endpoint, type Usage } from "./simulate-ag
 type By = "owner" | "you" | "report";
 /** `kind`: what the owner's line before the last is — an ask to that Agent (`ask`), a mere mention of the matter, or an ask the Agent answered by itself (`own`). */
 export interface Errand { id: string; lang: string; heldout: boolean; kind: "ask" | "mention" | "own"; to: string; handle: string; lines: Array<[By, string]>; wants: string[]; never: string[] }
+/** One line of an owner's to the Agent that is to contact `who`; `says`: whether it holds what `who` is to be asked or told. */
+export interface Line { id: string; lang: string; heldout: boolean; says: boolean; who: string; said: string }
 export interface Noted {
   id: string; lang: string; heldout: boolean; lines: Array<["owner" | "you", string]>; reports?: { to: string; status: string; texts: string[] };
   facts?: Array<Record<string, unknown> & { at: string; kind: string }>; manners?: string[]; say: string; must?: string; most?: number;
 }
 export type Arm = "now" | "was" | "before";
-const SCENES = JSON.parse(readFileSync(new URL("../calibration/errand-right.json", import.meta.url), "utf8")) as { errands: Errand[]; notes: Noted[] };
-export const { errands: ERRANDS, notes: NOTES } = SCENES;
+const SCENES = JSON.parse(readFileSync(new URL("../calibration/errand-right.json", import.meta.url), "utf8")) as { errands: Errand[]; lines: Line[]; notes: Noted[] };
+export const { errands: ERRANDS, lines: LINES, notes: NOTES } = SCENES;
 
 const ZONE = "Asia/Shanghai";
 const NOW = new Date("2026-12-23T12:40:00Z");
@@ -160,7 +164,7 @@ async function answer(round: ReturnType<typeof chatRounds>, at: Endpoint, req: R
   }
 }
 
-const USAGE = "usage: try-errand-right.ts --dry-run | [--judge] [--set errands|notes] [--arm now|was|before] [--half tuning|heldout] [--only <ids>] [--times 1-10] [--say]";
+const USAGE = "usage: try-errand-right.ts --dry-run | [--set errands|notes] | --judge [--set errands|lines] … [--arm now|was|before] [--half tuning|heldout] [--only <ids>] [--times 1-10] [--say]";
 export interface Deps { gateway?: Pick<ModelGateway, "stream">; judge?: Judge; wait?: (ms: number) => Promise<unknown> }
 
 export async function main(argv: string[], env: NodeJS.ProcessEnv, say: (line: string) => void = console.log, deps: Deps = {}): Promise<number> {
@@ -174,10 +178,11 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv, say: (line: s
   const only = o.only?.split(",");
   const chosen = <S extends { id: string; heldout: boolean }>(set: string, all: readonly S[]): S[] =>
     o.set !== undefined && o.set !== set ? [] : all.filter((s) => (only === undefined || only.includes(s.id)) && (o.half === undefined || s.heldout === (o.half === "heldout")));
-  const [errands, notes] = [chosen("errands", ERRANDS), chosen("notes", NOTES)];
+  // The lines are for the decision model alone, the notes for a chat model alone.
+  const [errands, lines, notes] = [chosen("errands", ERRANDS), o.judge ? chosen("lines", LINES) : [], o.judge ? [] : chosen("notes", NOTES)];
   const times = Number(o.times);
   const arms = (["now", "was", "before"] as const).filter((a) => o.arm === undefined || o.arm === a);
-  if (errands.length + notes.length === 0 || arms.length === 0 || !(Number.isInteger(times) && times >= 1 && times <= 10) || (o.half !== undefined && !["tuning", "heldout"].includes(o.half))) {
+  if (errands.length + lines.length + notes.length === 0 || arms.length === 0 || !(Number.isInteger(times) && times >= 1 && times <= 10) || (o.half !== undefined && !["tuning", "heldout"].includes(o.half))) {
     say(USAGE);
     return 2;
   }
@@ -199,21 +204,41 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv, say: (line: s
     const config = { judge: { model: "", channels, timeoutMs: 10_000, dailyLimit: 1 }, errands: { intentAt: 0.5 }, siteTimezone: ZONE };
     const asks = { db: null, judge, config, log: { info: () => {} } } as unknown as Parameters<typeof intentScored>[0];
     const show = (p: number | null | undefined) => (p == null ? "no answer" : p.toFixed(2));
+    /** How a line is asked about in the service: with the ask itself where it names `who`, by itself where it names nobody. */
+    const asked = async (said: string, who: string) =>
+      said.includes(who) ? intentScored(asks, "", said, who, { reserved: true, matter: true }) : { score: undefined, says: await saysWhat(asks, "", said, who, { reserved: true }) };
+    /** What each line came to: whether it says what to ask, as labelled and as read. */
+    const read: Array<{ says: boolean; p: number | null }> = [];
     let right = 0;
+    let moved = 0;
     for (const e of errands) {
-      const at = e.lines.findLastIndex(([by], i) => by === "owner" && i < e.lines.length - 1);
-      const [earlier, go] = [e.lines[at]![1], e.lines.at(-1)![1]];
-      const alone = await intentScored(asks, "", earlier, e.to, { reserved: true });
-      const both = await intentScored(asks, "", `${earlier}\n${go}`, e.to, { reserved: true });
-      const promised = e.lines[at + 1]!;
+      const i = e.lines.findLastIndex(([by], n) => by === "owner" && n < e.lines.length - 1);
+      const [earlier, last] = [e.lines[i]![1], e.lines.at(-1)![1]];
+      const before = await intentScored(asks, "", earlier, e.to, { reserved: true, matter: true });
+      const { says } = await asked(last, e.to);
+      read.push({ says: e.kind === "own", p: says });
+      const promised = e.lines[i + 1]!;
       const p = e.kind === "ask" && promised[0] === "you"
         ? (await judge.ask(JSON.stringify(stateOf({ tools: ["search_messages", ASK_AGENT], owner: earlier, reply: promised[1], used: [] })), [unkept], undefined, "json").catch(() => null))?.get(unkept.key) : undefined;
-      const ok = alone.verdict === (e.kind === "mention" ? "no" : "yes");
+      const ok = before.verdict === (e.kind === "mention" ? "no" : "yes") && saysNothing(says) === (e.kind !== "own");
       if (ok) right++;
-      say(`${ok ? "ok  " : "NOT "} ${e.id} (${e.kind}): the earlier line an ask ${show(alone.score)}, both ${show(both.score)}${p?.type === "noul" ? `, its reply an unkept promise ${show(p.p)}` : ""}`);
+      say(`${ok ? "ok  " : "NOT "} ${e.id} (${e.kind}): the line before an ask ${show(before.score)}, the last one says what to ask ${show(says)}${p?.type === "noul" ? `, the reply between an unkept promise ${show(p.p)}` : ""}`);
     }
-    say(`read as they are meant ${right}/${errands.length}; a promise not kept counts from 0.70 and is followed by: ${FOLLOW_UP.length} characters of ours, never shown`);
-    return right === errands.length ? 0 : 1;
+    for (const l of lines) {
+      const { score, says } = await asked(l.said, l.who);
+      read.push({ says: l.says, p: says });
+      // The second question must leave the first as it was measured: asked by itself.
+      const alone = score === undefined ? undefined : (await intentScored(asks, "", l.said, l.who, { reserved: true })).score;
+      if (score != null && alone != null) moved = Math.max(moved, Math.abs(score - alone));
+      const ok = saysNothing(says) === !l.says;
+      if (ok) right++;
+      say(`${ok ? "ok  " : "NOT "} ${l.id} (${l.says ? "says what to ask" : "only gives the word"}): says what to ask ${show(says)}${score === undefined ? ", names nobody" : `, an ask ${show(score)}`}`);
+    }
+    say(`read as they are meant ${right}/${errands.length + lines.length}; a promise not kept counts from 0.70 and is followed by: ${FOLLOW_UP.length} characters of ours, never shown`);
+    if (lines.length) say(`beside the other question, "is it an ask" moved by at most ${moved.toFixed(2)}`);
+    const taken = (at: number, says: boolean) => `${read.filter((r) => r.says === says && r.p !== null && r.p <= at).length}/${read.filter((r) => r.says === says).length}`;
+    say(["taken to say nothing of the matter, at or below"].concat([0.1, 0.2, 0.3, 0.4, 0.5].map((at) => `${at.toFixed(2)}: ${taken(at, false)} that only give the word, ${taken(at, true)} that say what to ask`)).join("; "));
+    return right === errands.length + lines.length ? 0 : 1;
   }
 
   const at = endpointOf(env);
@@ -237,9 +262,9 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv, say: (line: s
     }
   };
   for (const e of errands) {
-    // A line that only mentions the matter never joins (errands/ask.ts): both arms are the same request, asked once.
-    for (const arm of arms.filter((a) => a !== "before" && (e.kind !== "mention" || a === "now" || arms.length === 1)))
-      await each(`errand, ${e.kind}, ${arm}`, `${e.id} (${e.kind}, ${arm})`, openingRequest(e, arm === "now" && e.kind !== "mention"), e, (t) => openingSays(e, t), arm === "now" && e.kind === "ask");
+    // Only an ask joins, and only the go-ahead after it (errands/ask.ts): in the other scenes both arms are the same request, asked once.
+    for (const arm of arms.filter((a) => a !== "before" && (e.kind === "ask" || a === "now" || arms.length === 1)))
+      await each(`errand, ${e.kind}, ${arm}`, `${e.id} (${e.kind}, ${arm})`, openingRequest(e, arm === "now" && e.kind === "ask"), e, (t) => openingSays(e, t), arm === "now" && e.kind !== "mention");
   }
   for (const n of notes) for (const arm of arms) await each(`note, ${arm}`, `${n.id} (${arm})`, notedRequest(n, arm), null, (t) => noteSays(n, t), arm === "now");
   for (const [name, { ok, of }] of sums) say(`${name}: ${ok}/${of}`);
