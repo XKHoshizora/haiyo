@@ -68,6 +68,10 @@ async function answers(text: string, call?: Record<string, unknown>): Promise<Re
   if (call) gateway.callTools([{ name: TIMER, input: call }]);
   gateway.reply(text);
   expect(await app.agentWorker.runOnce()).toBe(true);
+  if (gateway.pending() > 0) {
+    const { rows } = await db.query("select purpose, lane, status, error, triggered_by, covers_seq, created_at, started_at, finished_at from agent_runs order by created_at desc limit 4");
+    throw new Error(`the reply did not call the model: ${JSON.stringify(rows)}`);
+  }
   return call ? ((gateway.calls.at(-1)!.steps ?? []).at(-1)!.results[0]!.output as Record<string, any>) : undefined;
 }
 /** The Agent answers with `text` and options under it: the card's seq. */
