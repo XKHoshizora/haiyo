@@ -148,6 +148,20 @@ describe("the switch is the computer's, counted", () => {
     expect((await turn(true, 3)).status).toBe(403);
   });
 
+  it("an Agent the site's operator turned off is its owner's here still: the switch turns on, a line is handed over and its turn is taken", async () => {
+    const { pc, agent, turn, send, take, desk, receipt } = await setup();
+    await db.query("update agents set disabled_at = now() where principal_id = $1", [agent.id]);
+    expect((await signed("/api/connector/chat/self", pc, { agentId: agent.id })).status).toBe(200);
+    expect((await turn(true)).json).toMatchObject({ enabled: true });
+    const line = await send("one");
+    expect(line.json.message.desk).toBe(true);
+    expect((await take()).json.deliver).toEqual({ requestId: "one", text: "1" });
+    await desk({ requestId: "one", report: "claimed" });
+    const done = await receipt({ requestId: "one", turn: "s/1", last: true, end: "completed", said: "1", answer: "2" });
+    expect(done.status).toBe(200);
+    expect(done.json.seqs[0]).toBe(line.json.message.seq);
+  });
+
   it("a new pairing starts the switch off and counts again from the start", async () => {
     const { owner, agent, turn, desk } = await setup();
     await turn(true, 7);

@@ -44,6 +44,7 @@ async function own(t: Tx, conversationId: string, ownerId: string, candidate = f
  * The conversation, then its Agent (lockAgent), then the exact granted binding and connection. Nothing the connector said before
  * these locks proves the owner, generation or grant under them. A job belongs after the binding and before the account. The switch
  * and polls serialize on the binding even with two requests in flight. Read the clock after waiting, not at transaction start.
+ * (An Agent the site's operator turned off answers its owner still, and nobody but its owner is ever at this desk.)
  */
 async function binding(t: Tx, x: Target) {
   const a = await lockAgent(t, x.agentId, x.conversationId);
@@ -58,7 +59,7 @@ async function binding(t: Tx, x: Target) {
     [x.agentId, x.ownerId, x.conversationId],
   );
   if (rows[0] && !(await currentMembership(t, x.conversationId, x.ownerId))) throw refused();
-  return { b: rows[0], available: !a.deleted && !a.paused && !a.operatorDisabled && a.ownerId === x.ownerId };
+  return { b: rows[0], available: !a.deleted && !a.paused && a.ownerId === x.ownerId };
 }
 
 /** The conversation's current topic: the seq of its last 「开始新话题」 notice (0 before the first). `before`: as it stood below that seq. */
