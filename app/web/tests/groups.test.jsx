@@ -197,7 +197,7 @@ describe("starting a group", () => {
     expect(within(row).getByText("Agent")).toBeTruthy();
     fireEvent.click(within(row).getByRole("checkbox"));
     await click(dialogButton("发起群聊"));
-    expect(createGroup).toHaveBeenCalledWith({ title: "小安、小助手", memberIds: [ANN], agentIds: [AG1] });
+    expect(createGroup).toHaveBeenCalledWith({ title: "小安、小助手", memberIds: [ANN], agentIds: [AG1], clientTxn: expect.any(String) });
   });
 
   it("two Agents need a friend when Agent groups are off", async () => {
@@ -236,7 +236,7 @@ describe("starting a group", () => {
     fireEvent.click(within(pickRow(other.name)).getByRole("checkbox"));
     fireEvent.click(within(pickRow(agentOf(AG1).name)).getByRole("checkbox"));
     await click(dialogButton("发起群聊"));
-    expect(createGroup).toHaveBeenCalledWith({ title: [other.name, agentOf(AG1).name].join("、"), memberIds: [], agentIds: [AG2, AG1] });
+    expect(createGroup).toHaveBeenCalledWith({ title: [other.name, agentOf(AG1).name].join("、"), memberIds: [], agentIds: [AG2, AG1], clientTxn: expect.any(String) });
   });
 
   it("a group needs a visible name of one to sixty characters", async () => {
@@ -274,7 +274,7 @@ describe("starting a group", () => {
     setName("  周日爬山  ");
     expect(dialog().textContent).toContain("已选 2 位");
     await click(dialogButton("发起群聊"));
-    expect(createGroup).toHaveBeenCalledWith({ title: "周日爬山", memberIds: [ANN, DORA] });
+    expect(createGroup).toHaveBeenCalledWith({ title: "周日爬山", memberIds: [ANN, DORA], clientTxn: expect.any(String) });
     expect(dialogButton("创建中…").disabled).toBe(true);
 
     env.sync = () =>
@@ -289,6 +289,22 @@ describe("starting a group", () => {
     expect(document.querySelector(".main-col .chat-head, .main-col header")?.textContent).toContain("周日爬山");
     expect(screen.getByLabelText("消息内容")).toBeTruthy();
     expect(mainText()).toContain("你创建了群聊「周日爬山」");
+  });
+
+  it("another try at the same group is the same press; another title is another one", async () => {
+    const createGroup = vi.fn(async () => Promise.reject(apiError(0, "network")));
+    await openApp({ sync: baseSync, social: social(), api: { createGroup } });
+    await openMenuItem("发起群聊");
+    fireEvent.click(within(pickRow("小安")).getByRole("checkbox"));
+    fireEvent.click(within(pickRow("阿波")).getByRole("checkbox"));
+    setName("断网时建的群");
+    await click(dialogButton("发起群聊"));
+    await click(dialogButton("发起群聊"));
+    setName("换个名字");
+    await click(dialogButton("发起群聊"));
+    const [first, again, other] = createGroup.mock.calls.map(([body]) => body.clientTxn);
+    expect(again).toBe(first);
+    expect(other).not.toBe(first);
   });
 
   it("if the service pushes the group before the answer, it still opens", async () => {

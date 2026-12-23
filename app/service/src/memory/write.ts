@@ -1,11 +1,12 @@
 import type { Queryable, Tx } from "../db.ts";
-import { listAgentNotes, listOwnerNotes, NOTE_COLUMNS, toNote, type Note, type NoteRow, type Rooms } from "./store.ts";
+import { listAgentNotes, listOwnerNotes, NOTE_COLUMNS, toNote, WAITING, type Note, type NoteRow, type Rooms, type Sorted } from "./store.ts";
 
 /**
  * Changing notes and hearsay: what the owner's routes need on top of the reads of store.ts. A room is the owner's
  * shared one or one Agent's own; every change to a room happens under `lockRoom`, so its limit holds when two requests
- * race. The vault only fills by itself: nothing here takes a note out of it unless the caller says so (`vault: false`
- * in a patch, which only an owner-authenticated route sends).
+ * race. A note judged private, or put in the vault by its owner, never leaves it by itself: nothing here takes one out unless the caller
+ * says so (`vault: false` in a patch, which only an owner-authenticated route sends). The one that may leave by itself was never judged:
+ * it is in the vault only until it is (`waiting`; `settleWaiting`, which only waiting.ts calls).
  */
 
 export type Room = { kind: "owner"; ownerId: string } | { kind: "self"; agentId: string };
@@ -99,6 +100,8 @@ export interface NewNote {
   vault: boolean;
   vaultBy: "auto" | "owner";
   unsure: boolean;
+  /** In the vault only because nobody could judge it: it is judged later (waiting.ts). */
+  waiting?: boolean;
   origin: "review" | "owner" | "hearsay";
   originConversationId: string | null;
   /** A part split off another note keeps its strength, last-mentioned time and (`createdAt`, a microsecond later by `createdOffsetUs` each) the creation time; else 0, now, now. */
@@ -111,10 +114,10 @@ export interface NewNote {
 /** Adds a note to `room` (under `lockRoom`); returns its id. Notes added one after another list in that order (`clock_timestamp`, not the transaction's time). */
 export async function insertNote(t: Tx, room: Room, n: NewNote): Promise<string> {
   const { rows } = await t.query<{ id: string }>(
-    `insert into ${TABLE[room.kind]} (${COLUMN[room.kind]}, text, vault, vault_by, unsure, origin, origin_conversation_id, strength, seen_at, created_at, updated_at)
-     select $1, $2, $3, $4, $5, $6, $7, coalesce($8::int, 0), coalesce($9::timestamptz, c.ts), coalesce($10::timestamptz + $11::int * interval '1 microsecond', c.ts), c.ts
+    `insert into ${TABLE[room.kind]} (${COLUMN[room.kind]}, text, vault, vault_by, unsure, origin, origin_conversation_id, strength, seen_at, created_at, updated_at, sort_waiting_at)
+     select $1, $2, $3, $4, $5, $6, $7, coalesce($8::int, 0), coalesce($9::timestamptz, c.ts), coalesce($10::timestamptz + $11::int * interval '1 microsecond', c.ts), c.ts, case when $12::boolean then c.ts end
        from (select clock_timestamp() as ts) c returning id`,
-    [keyOf(room), n.text, n.vault, n.vaultBy, n.unsure, n.origin, n.originConversationId, n.strength ?? null, n.seenAt ?? null, n.createdAt ?? null, n.createdOffsetUs ?? 0],
+    [keyOf(room), n.text, n.vault, n.vaultBy, n.unsure, n.origin, n.originConversationId, n.strength ?? null, n.seenAt ?? null, n.createdAt ?? null, n.createdOffsetUs ?? 0, n.waiting === true],
   );
   return rows[0]!.id;
 }
@@ -137,6 +140,8 @@ export interface NotePatch {
   vault?: boolean;
   vaultBy?: "auto" | "owner";
   unsure?: boolean;
+  /** This write's text is in the vault only because nobody could judge it. Not given, the note waits for no judgement any more, whatever the write was: it stays where it is. */
+  waiting?: boolean;
   /** Writes this exact `updated_at` (an undo putting a note back as it was) instead of a new clock value. */
   updatedAt?: string;
   /** Writes this exact strength / last-mentioned time (an undo, a merge), or `"now"` for the seen time (a review that wrote the note). Neither touches `updated_at`. */
@@ -157,11 +162,12 @@ export async function updateNote(t: Tx, room: Room, id: string, patch: NotePatch
   const { rowCount } = await t.query(
     `update ${TABLE[room.kind]}
         set text = coalesce($3, text), vault = coalesce($4, vault), vault_by = coalesce($5, vault_by),
-            unsure = coalesce($6, unsure), updated_at = coalesce($7::timestamptz, clock_timestamp()),
+            unsure = coalesce($6, unsure), updated_at = c.ts, sort_waiting_at = case when $16::boolean then c.ts end,
             strength = case when $8::int is not null then $8::int when $12::int is not null then greatest($12::int, $12::int + strength - $13::int) else strength end,
             seen_at = case when $9::text = 'now' then clock_timestamp() when $9::text is not null then $9::timestamptz
                            when $14::timestamptz is not null then (case when seen_at > $15::timestamptz then seen_at else $14::timestamptz end) else seen_at end,
             origin_conversation_id = case when $10::boolean then (select id from conversations where id = $11::uuid) else origin_conversation_id end
+       from (select coalesce($7::timestamptz, clock_timestamp()) as ts) c
       where id = $1 and ${COLUMN[room.kind]} = $2`,
     [
       id,
@@ -179,9 +185,38 @@ export async function updateNote(t: Tx, room: Room, id: string, patch: NotePatch
       patch.strengthBack?.after ?? null,
       patch.seenBack?.before ?? null,
       patch.seenBack?.after ?? null,
+      patch.waiting === true,
     ],
   );
   return rowCount === 1;
+}
+
+/** A note of `room` that still waits for its judgement: its text and exact version (`exactTs`). Null when there is no such note, or it waits no more. */
+export async function waitingNote(q: Queryable, room: Room, id: string): Promise<{ text: string; version: string } | null> {
+  const { rows } = await q.query<{ text: string; version: string }>(
+    `select text, ${exactTs("updated_at")} as version from ${TABLE[room.kind]} where id = $1 and ${COLUMN[room.kind]} = $2 and ${WAITING}`,
+    [id, keyOf(room)],
+  );
+  return rows[0] ?? null;
+}
+
+/**
+ * What the late judgement of a waiting note came to (under `lockRoom`): it stays in the vault or leaves it, and waits no more. False, and
+ * nothing written, when the note is not the version that was judged or waits no longer: whatever was written since has the last word.
+ * `updated_at` stays, for the note says what it said: no undo, no card and no reply that was shown it has a changed note before it.
+ */
+export async function settleWaiting(t: Tx, room: Room, id: string, version: string, verdict: Sorted): Promise<boolean> {
+  const { rowCount } = await t.query(
+    `update ${TABLE[room.kind]} set vault = $4, unsure = $5, sort_waiting_at = null
+      where id = $1 and ${COLUMN[room.kind]} = $2 and ${WAITING} and updated_at = $3::timestamptz`,
+    [id, keyOf(room), version, verdict.vault, verdict.unsure],
+  );
+  return rowCount === 1;
+}
+
+/** This note is to stay in the vault — its owner would not take it out, or an answer locked it — (under `lockRoom`): it waits for no judgement any more. */
+export async function keepInVault(t: Tx, room: Room, id: string): Promise<void> {
+  await t.query(`update ${TABLE[room.kind]} set sort_waiting_at = null where id = $1 and ${COLUMN[room.kind]} = $2`, [id, keyOf(room)]);
 }
 
 /**

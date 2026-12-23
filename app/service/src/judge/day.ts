@@ -113,6 +113,9 @@ export async function releaseJudgement(q: Queryable, day: string, kind: JudgeKin
 /** Whether a judgement's request went out: an answer, or any failure but a `JudgeError` that says nothing was sent. */
 export const wentOut = (failure: unknown): boolean => !(failure instanceof JudgeError) || failure.sent;
 
+/** How many judgements `part` of `whole` is: rounded down (a hair is added for what a product like 0.2 × 20 000 loses as it is computed). */
+export const partOf = (part: number, whole: number): number => Math.floor(part * whole + 1e-9);
+
 /**
  * One unit of memory's judgements for owner `ownerId` on site day `day`, taken before memory asks (memory/sort.ts), in one transaction
  * under the day's lock (`lockJudgementsOn`, the one errands and friend chats take): the owner's own day under `ceiling` of
@@ -132,10 +135,8 @@ export async function reserveMemoryJudgement(
   return db.tx(async (t) => {
     await lockJudgementsOn(t, day);
     const own = await t.query<{ calls: number }>("select calls from memory_judge_usage where owner_id = $1 and day = $2::date", [ownerId, day]);
-    // (An owner's own day is no share of the site's: a fraction of it, the persona aid's half of an odd allowance, is reached at the call
-    // that passes it.)
-    if ((own.rows[0]?.calls ?? 0) >= ceiling * config.memory.judgePerOwnerDay) return "owner_limit";
-    if ((await memoryJudgementsOn(t, day)) >= Math.floor(ceiling * config.memory.judgeShare * limit + 1e-9) || (await judgementsOn(t, day)) >= limit) {
+    if ((own.rows[0]?.calls ?? 0) >= partOf(ceiling, config.memory.judgePerOwnerDay)) return "owner_limit";
+    if ((await memoryJudgementsOn(t, day)) >= partOf(ceiling * config.memory.judgeShare, limit) || (await judgementsOn(t, day)) >= limit) {
       return "site_share";
     }
     await t.query(
