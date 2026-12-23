@@ -171,7 +171,8 @@ describe("messages", () => {
       "小安将群名改为「新名字」",
       "小安解除了与你的好友关系，双方不能再发送新消息，已有历史不受影响",
       "你和小安重新成为好友，可以继续发送消息",
-      "小安拉黑了你，只能由对方解除。双方不能再发送新消息，已有历史不受影响",
+      // (That she blocked me is not for me to read, whoever sent it.)
+      "",
       "你拉黑了小安。双方不能再发送新消息，已有历史不受影响",
       "你解除了对小安的拉黑",
       // an event this client does not know: nothing (batch 2C); someone nobody named here, a malformed event: the
@@ -181,7 +182,7 @@ describe("messages", () => {
       "名字缺了",
       `你创建了群聊「大群」，并邀请${["小安", ...Array(9).fill("阿波")].join("、")}等11人加入`,
     ]);
-    expect(v.convs[G1].messages.filter((m) => m.hidden).map((m) => m.seq)).toEqual([12]);
+    expect(v.convs[G1].messages.filter((m) => m.hidden).map((m) => m.seq)).toEqual([9, 12]);
   });
 
   it("the notices of Agents talking to each other in a group (batch 2C); an unknown event shows nothing and never fails", () => {
@@ -207,7 +208,7 @@ describe("messages", () => {
       ["Agent 已连续对话 30 条，已暂停互相接话，有人发言后继续。", false],
       ["小安让 Agent 停止了接话", false],
       ["你让 Agent 停止了接话", false],
-      ["安的助手已达到本次接话的点数上限，有人发言后继续。", false],
+      ["安的助手和别的 Agent 聊天花到了上限，有人说话后继续。", false],
       ["缺了上限", false],
       ["不认识的 Agent", false],
       ["", true],
@@ -233,7 +234,7 @@ describe("messages", () => {
     const v = toView(M.applySync(M.initial(), sync), { now: NOW });
     expect(v.convs[A1].messages.map((m) => [m.text, Boolean(m.hidden)])).toEqual([
       // (An event without the instant it works again — one stored before task TZ: no time, and nothing that is not true in every zone.)
-      ["访客已用完每天的额度 1,500.5 点，先不回复别人，下次重新算时恢复；已经在回复的会照常回完。", false],
+      ["别人已用完你定的每天 1,500.5 点，先不回复别人，下次重新算时恢复；已经在回复的会照常回完。", false],
       // (A number that is not one: the service's own sentence.)
       ["服务端句子", false],
     ]);
@@ -245,16 +246,16 @@ describe("messages", () => {
     const system = { event: "others_limit_reached", actorId: AG1, agentId: AG1, points: "300", resetsAt: "2026-12-08T00:00:00.000Z" };
     const now = Date.parse("2026-12-07T20:00:00Z");
     const said = (timeZone) => noticeText(system, "服务端句子", () => "x", { now, timeZone });
-    expect(said("Asia/Tokyo")).toBe("访客已用完每天的额度 300 点，先不回复别人，12月8日 09:00 恢复；已经在回复的会照常回完。");
-    expect(said("America/Los_Angeles")).toBe("访客已用完每天的额度 300 点，先不回复别人，12月7日 16:00 恢复；已经在回复的会照常回完。");
+    expect(said("Asia/Tokyo")).toBe("别人已用完你定的每天 300 点，先不回复别人，12月8日 09:00 恢复；已经在回复的会照常回完。");
+    expect(said("America/Los_Angeles")).toBe("别人已用完你定的每天 300 点，先不回复别人，12月7日 16:00 恢复；已经在回复的会照常回完。");
     // An instant that is not one: the words without a time.
     expect(noticeText({ ...system, resetsAt: "明天" }, "服务端句子", () => "x", { now, timeZone: "Asia/Tokyo" })).toBe(
-      "访客已用完每天的额度 300 点，先不回复别人，下次重新算时恢复；已经在回复的会照常回完。",
+      "别人已用完你定的每天 300 点，先不回复别人，下次重新算时恢复；已经在回复的会照常回完。",
     );
     // Through the view: this browser's own clock.
     const sync = syncOf([agentConv(A1, AG1, { lastSeq: 1 })], [notice(A1, 1, "服务端句子", system)], [...PRINCIPALS, agentPrincipal(AG1)]);
     const v = toView(M.applySync(M.initial(), sync), { now: NOW });
-    expect(v.convs[A1].messages[0].text).toBe(`访客已用完每天的额度 300 点，先不回复别人，${dateTimeText(system.resetsAt)} 恢复；已经在回复的会照常回完。`);
+    expect(v.convs[A1].messages[0].text).toBe(`别人已用完你定的每天 300 点，先不回复别人，${dateTimeText(system.resetsAt)} 恢复；已经在回复的会照常回完。`);
   });
 
   it("task TZ (8b): the used-up allowance reminder says when it comes back from the instant it carries, in the viewer's own clock (a traveller reads her clock now); one without it shows its stored words", () => {
@@ -346,17 +347,13 @@ describe("social: relations, blocks and the hold", () => {
     incoming: [{ id: "r-in", principal: pub(BO, "bo", "阿波"), createdAt: at(1), expiresAt: at(2) }],
     outgoing: [],
     blocked: [pub(BO, "bo", "阿波")],
-    blockedBy: [pub(ANN, "ann", "小安")],
   };
 
   it("relations keyed subject|target and blocks as {by, target} with the me alias", () => {
     const v = toView(model({ conversations: [], social }), { now: NOW });
     expect(v.relations[`${ME}|${ANN}`]).toEqual({ status: "established" });
     expect(v.relations[`${BO}|${ME}`]).toMatchObject({ status: "incoming", requestId: "r-in", expiresAt: at(2) });
-    expect(v.blocks).toEqual([
-      { by: ME, target: BO },
-      { by: ANN, target: ME },
-    ]);
+    expect(v.blocks).toEqual([{ by: ME, target: BO }]);
   });
 
   it("outgoing requests are pending from me", () => {
@@ -368,7 +365,7 @@ describe("social: relations, blocks and the hold", () => {
     const v = toView(
       model({
         conversations: [
-          direct(D1, ANN, { canSend: { ok: false, reason: "blocked" } }),
+          direct(D1, ANN),
           direct(D2, BO, { canSend: { ok: false, reason: "blocked" } }),
           direct("00000000-0000-4000-8000-0000000000c5", BO, { canSend: { ok: false, reason: "not_friends" } }),
           group(G1),
@@ -377,15 +374,15 @@ describe("social: relations, blocks and the hold", () => {
       }),
       { now: NOW },
     );
-    expect(v.convs[D1].hold).toMatchObject({ kind: "block", reason: "blocked", pending: ["小安拉黑了你，只能由对方解除"] });
-    expect(v.convs[D1].hold.text).toContain("小安拉黑了你，只能由对方解除");
-    expect(v.convs[D2].hold).toMatchObject({ kind: "block", pending: ["你已拉黑 阿波"] });
+    expect(v.convs[D1].hold).toBeNull();
+    expect(v.convs[D2].hold).toMatchObject({ kind: "block", reason: "blocked", pending: ["你已拉黑阿波"] });
+    expect(v.convs[D2].hold.text).toBe("你已拉黑阿波，你们不能再私聊，也不能互相加好友。");
     expect(v.convs["00000000-0000-4000-8000-0000000000c5"].hold).toMatchObject({ kind: "relation", reason: "not_friends" });
     expect(v.convs["00000000-0000-4000-8000-0000000000c5"].hold.text).toContain("对方已不是你的好友");
     // a block between members never stops a group in batch 1
     expect(v.convs[G1].hold).toBeNull();
     expect(publishBlock(v, v.convs[G1])).toBeNull();
-    expect(publishBlock(v, v.convs[D1])).toBe(v.convs[D1].hold);
+    expect(publishBlock(v, v.convs[D2])).toBe(v.convs[D2].hold);
   });
 
   it("a send refused with cannot_send shows at once", () => {
@@ -477,7 +474,7 @@ describe("Agents (batch 2A)", () => {
     expect(long).toMatchObject({ truncated: true, stopped: false, reasoning: null });
     expect(card.proposal).toEqual({ id: P1, status: "open", persona: "你是诗人。", intro: "写诗" });
     // A reply that is only a proposal has no text (no sentence is put in the Agent's mouth): the list says what it is.
-    expect(lastPreview(v, v.convs[A1])).toBe("[设定提议]");
+    expect(lastPreview(v, v.convs[A1])).toBe("[新设定]");
   });
 
   it("the list's preview of an Agent's message is without its Markdown markers; a person's message is as written", () => {

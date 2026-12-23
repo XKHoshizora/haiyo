@@ -268,14 +268,25 @@ export function LoadingRow() {
   );
 }
 
-export function Field({ label, hint, error, children }) {
+export function Field({ label, hint, error, more, children }) {
   const id = useId();
   return (
     <div className={`field ${error ? "field-error" : ""}`}>
       <label htmlFor={id}>{label}</label>
       {React.cloneElement(children, { id, "aria-invalid": error ? true : undefined, "aria-describedby": error || hint ? `${id}-help` : undefined })}
       {error ? <p id={`${id}-help`} className="field-msg" role="alert">{error}</p> : hint ? <p id={`${id}-help`} className="field-hint">{hint}</p> : null}
+      {more}
     </div>
+  );
+}
+
+/** 「怎么算的」: the exact rule of a number, folded under the one or two lines a person needs to decide (what it costs is never only in here). */
+export function HowCounted({ children }) {
+  return (
+    <details className="form-more">
+      <summary>怎么算的</summary>
+      <p className="field-hint">{children}</p>
+    </details>
   );
 }
 

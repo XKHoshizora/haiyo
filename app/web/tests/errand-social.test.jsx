@@ -161,12 +161,12 @@ describe("the row under the Agent's 「别人」 tab", () => {
 describe("the header", () => {
   it("two owners: 「这是 {X} 和 {B} 的 {Y} 的对话，{B} 也能看到。你发言时，对方会看到你是 {X} 的主人。」", async () => {
     await openS([twoOwners()], [wire(S1, 1, AG1, "你好"), wire(S1, 2, AGB, "你好呀")]);
-    expect(note()).toBe("这是 小助手 和 阿波 的 小米 的对话，阿波 也能看到。你发言时，对方会看到你是 小助手 的主人。");
+    expect(note()).toBe("这是小助手和阿波的小米的对话，阿波也能看到。你发言时，对方会看到你是小助手的主人。");
   });
 
   it("both Agents mine: 「这是 {X} 和 {Y} 的对话，只有你能看到。」", async () => {
     await openS([bothMine()], [wire(S2, 1, AG1, "你好"), wire(S2, 2, AG2, "你好呀")], { pick: "小二" });
-    expect(note()).toBe("这是 小助手 和 小二 的对话，只有你能看到。");
+    expect(note()).toBe("这是小助手和小二的对话，只有你能看到。");
   });
 
   it("a social conversation without an errand keeps its supervision line", async () => {
@@ -179,14 +179,14 @@ describe("the header", () => {
 describe("the banner", () => {
   it("a turn due: the Agent whose turn it is 正在回复…, with 结束, which ends the errand", async () => {
     const { api } = await openS([twoOwners()], [wire(S1, 1, AG1, "你好")]);
-    expect(within(banner()).getByText("小米 正在回复…")).toBeTruthy();
+    expect(within(banner()).getByText("小米正在回复…")).toBeTruthy();
     await click(within(banner()).getByRole("button", { name: "结束" }));
     expect(api.endErrand).toHaveBeenCalledWith(E1);
   });
 
   it("X's turn names X", async () => {
     await openS([twoOwners({ errand: errandOf({ nextSide: "initiator" }) })], [wire(S1, 1, AG1, "你好")]);
-    expect(within(banner()).getByText("小助手 正在回复…")).toBeTruthy();
+    expect(within(banner()).getByText("小助手正在回复…")).toBeTruthy();
   });
 
   // Integration part 2 (re-review M2, second half): an open thread with no turn due that is not idle (between a post and what follows it)
@@ -234,7 +234,7 @@ describe("the banner", () => {
 
   it("follows the conversation: a `conversation` push that brings the errand done changes the banner", async () => {
     const { env, transport } = await openS([twoOwners()], [wire(S1, 1, AG1, "你好")]);
-    expect(within(banner()).getByText("小米 正在回复…")).toBeTruthy();
+    expect(within(banner()).getByText("小米正在回复…")).toBeTruthy();
     env.convs = [twoOwners({ errand: errandOf({ state: "done", nextSide: null }) })];
     await push(transport, { type: "conversation", id: S1 });
     await flush();

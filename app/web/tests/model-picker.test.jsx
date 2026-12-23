@@ -123,6 +123,29 @@ describe("the model picker", () => {
     expect(rowNote(rowOf("小模型"))).toBe("由 DeepSeek（深度求索） 处理，内容可能用于训练");
   });
 
+  it("says it under the chosen model too: a new person has one chosen for them and never opens the menu", async () => {
+    const trains = { ...SITE_MODELS[0], vendor: "DeepSeek（深度求索）", trains: true };
+    await openForm({ models: { ...MODELS, siteModels: [trains, SITE_MODELS[1]] } });
+    expect(modelBox().textContent).toBe("小模型");
+    expect(pickerPanel()).toBeNull();
+    const line = () => modelBox().closest(".field").querySelector(".field-hint")?.textContent ?? null;
+    expect(line()).toBe("由 DeepSeek（深度求索） 处理，内容可能用于训练");
+    // It is the chosen one's: another model, another line.
+    await chooseModel("大模型");
+    expect(modelBox().closest(".field").textContent).not.toContain("内容可能用于训练");
+  });
+
+  it("says nothing of who processes it where the service gives no name, but still that the words may train a model", async () => {
+    const { vendor: _vendor, ...nameless } = SITE_MODELS[0];
+    await openForm({ models: { ...MODELS, siteModels: [nameless] } });
+    await openPicker();
+    expect(rowNote(rowOf("小模型")) ?? "").toBe("");
+    cleanup();
+    await openForm({ models: { ...MODELS, siteModels: [{ ...nameless, standInVendor: "乙公司", trains: true }] } });
+    await openPicker();
+    expect(rowNote(rowOf("小模型"))).toBe("内容可能用于训练");
+  });
+
   it("shows 不花点数 first in the picker and on the Agent form after selection", async () => {
     const local = { ...MODELS.siteModels[0], id: "local", tier: "none", label: "本地模型" };
     await openForm({ models: { ...MODELS, siteModels: [...MODELS.siteModels, local] } });
@@ -135,7 +158,7 @@ describe("the model picker", () => {
 
   it("lists Haiyo 提供 (each 免费 or 需余额) and each of my providers (a tab each); a model too small to use cannot be chosen", async () => {
     await openForm();
-    expect(modelBox().textContent).toBe("请选择模型");
+    expect(modelBox().textContent).toBe("小模型");
     await openPicker();
     expect(pickerTabs().map((t) => t.getAttribute("aria-label"))).toEqual([SITE, OWN]);
     expect(groups()).toEqual([
@@ -348,7 +371,7 @@ describe("the model picker", () => {
     // 帮我起草 on it, naming the Agent whose form asks.
     const draft = inMain().getByRole("button", { name: "帮我起草" });
     expect(draft.disabled).toBe(false);
-    fireEvent.change(inMain().getByLabelText("人格文档"), { target: { value: "" } });
+    fireEvent.change(inMain().getByLabelText("人设"), { target: { value: "" } });
     await click(inMain().getByRole("button", { name: "帮我起草" }));
     expect(draftPersona).toHaveBeenCalledWith({ name: "小深", model: { source: "site", id: "deep-1" }, agentId: AG1 });
     // Saving: the model is not sent as a new choice.
@@ -394,7 +417,7 @@ describe("opening, closing and the keyboard", () => {
     fireEvent.pointerDown(inMain().getByLabelText("名称"));
     await flush();
     expect(listbox()).toBeNull();
-    expect(modelBox().textContent).toBe("请选择模型");
+    expect(modelBox().textContent).toBe("小模型");
     await click(modelBox());
     fireEvent.pointerDown(search());
     await flush();
@@ -469,7 +492,7 @@ describe("opening, closing and the keyboard", () => {
     fireEvent.keyDown(search(), { key: "Enter", keyCode: 229 });
     await flush();
     expect(listbox()).not.toBeNull();
-    expect(modelBox().textContent).toBe("请选择模型");
+    expect(modelBox().textContent).toBe("小模型");
     await key(search(), "Escape");
     expect(listbox()).toBeNull();
   });
@@ -482,7 +505,7 @@ describe("opening, closing and the keyboard", () => {
     expect(rowNote(tiny)).toBe("上下文太小");
     await click(tiny);
     expect(listbox()).not.toBeNull();
-    expect(modelBox().textContent).toBe("请选择模型");
+    expect(modelBox().textContent).toBe("小模型");
   });
 });
 
@@ -634,7 +657,7 @@ describe("searching", () => {
     expect(within(pickerPanel()).getByRole("button", { name: "管理供应商" })).toBeTruthy();
     await key(search(), "Enter");
     expect(listbox()).not.toBeNull();
-    expect(modelBox().textContent).toBe("请选择模型");
+    expect(modelBox().textContent).toBe("小模型");
   });
 
   it("the keyboard starts on the first row found, and Enter takes it", async () => {
@@ -815,7 +838,7 @@ describe("one provider, several interfaces", () => {
     // Not by a click, and not by the keyboard either: in its tab ↓ / ↑ stay on the one model that can be chosen.
     await click(rowOf("o9-pro"));
     expect(listbox()).not.toBeNull();
-    expect(modelBox().textContent).toBe("请选择模型");
+    expect(modelBox().textContent).toBe("小模型");
     expect(nameOf(activeRow())).toBe("gpt-x");
     await key(search(), "ArrowDown");
     expect(nameOf(activeRow())).toBe("gpt-x");
@@ -1023,7 +1046,7 @@ describe("the page's decoration of the selector's menu (logos, a thin scrollbar,
     gear.focus();
     fireEvent.keyDown(gear, { key: "Enter" });
     await flush();
-    expect(modelBox().textContent).toBe("请选择模型");
+    expect(modelBox().textContent).toBe("小模型");
     await click(gear);
     expect(pickerPanel()).toBeNull();
     expect(screen.getByRole("heading", { name: "模型供应商" })).toBeTruthy();
@@ -1096,7 +1119,7 @@ describe("on a phone (at most 600 px wide): the selector's own sheet rising from
     fireEvent.click(sheet, { clientX: 10, clientY: -10 });
     await flush();
     expect(listbox()).toBeNull();
-    expect(modelBox().textContent).toBe("请选择模型");
+    expect(modelBox().textContent).toBe("小模型");
     await click(modelBox());
     await click(within(pickerPanel()).getByRole("button", { name: "关闭" }));
     expect(listbox()).toBeNull();

@@ -7,7 +7,7 @@ import { useStore } from "../data/store.jsx";
 import { OWN_AGENT, friendErrorText, socialErrorText } from "../data/errorTexts.js";
 import { searchedEntries } from "../data/model.js";
 import { isMyAgent, lookRevisionFor, nameOf, shownNameOf } from "../state/selectors.js";
-import { blockBetween, disclosureText, myOwnAgentRows, socialOn } from "../state/social.js";
+import { disclosureText, iBlocked, myOwnAgentRows, socialOn } from "../state/social.js";
 import { Avatar, Btn, Modal, Notice, Reason, Tag } from "../ui/primitives.jsx";
 import { EXTERNAL_COPY, externalOf } from "../data/viewmodel.js";
 import { ReadFailure } from "./ReadFailure.jsx";
@@ -42,8 +42,8 @@ export function whyNotAgent(state, agent) {
   return "";
 }
 
-/** A block between me and the Agent or its owner that this page knows of (fix round 1, G2): its card is no longer to be acted on. */
-export const blockedAgent = (state, agent) => blockBetween(state, agent.ownerId) || blockBetween(state, agent.id);
+/** A block of mine on the Agent or its owner (fix round 1, G2): its card is no longer to be acted on. */
+export const blockedAgent = (state, agent) => iBlocked(state, agent.ownerId) || iBlocked(state, agent.id);
 
 /** The marks a dialog keeps of the Agents that cannot be added (their add answered 404): `{gone: Set, drop(id), forget(ids)}`. */
 const OfferedContext = createContext(null);

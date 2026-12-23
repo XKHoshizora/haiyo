@@ -1,5 +1,6 @@
 import type { Queryable, Tx } from "../db.ts";
 import { sendMail } from "../auth/mailer.ts";
+import { RESET_LINKS } from "../auth/reset-links.ts";
 import { writeAudit, type AuditRow } from "./audit.ts";
 import type { OperatorAuth } from "./auth.ts";
 import { operatorNoticeMail } from "./mail.ts";
@@ -125,7 +126,7 @@ export async function recoverOwner(op: OperatorAuth, rawEmail: string): Promise<
 }
 
 export async function voidSetupLinks(t: Tx, loginId: string) {
-  await t.query(`delete from operator_auth.verification where value = $1 and identifier like 'reset-password:%'`, [loginId]);
+  await t.query(`delete from operator_auth.verification where value = $1 and ${RESET_LINKS}`, [loginId]);
 }
 
 /** A failed informational mail must not undo a password change or a recovery. */

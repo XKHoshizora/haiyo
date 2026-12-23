@@ -51,7 +51,7 @@ it("names a relay by its site, a vendor that runs the model itself without its m
   expect(hostTerms("https://us.api.openai.com").company).toBe("OpenAI");
   expect(modelRecipients("https://api.siliconflow.cn/v1", "deepseek-v4-pro")).toHaveLength(1);
   expect(modelRecipients("https://openrouter.ai/api/v1", "deepseek-v4-pro").length).toBe(2);
-  for (const host of ["litellm.internal", "llm.my-net.ts.net", "x.svc.cluster.local", "mine.workers.dev"]) expect(hostTerms(`https://${host}`).company).toBe("名称不详的中转服务商");
+  for (const host of ["litellm.internal", "llm.my-net.ts.net", "x.svc.cluster.local", "mine.workers.dev"]) expect(hostTerms(`https://${host}`).company).toBe("其他服务商");
   expect(hostTerms("https://api.z.ai.relay.co.uk").company).toBe("relay.co.uk");
   for (const input of ["127.0.0.1", "[::1]", "localhost"]) expect(hostTerms(`https://${input}/v1`).company).not.toContain(input);
 });

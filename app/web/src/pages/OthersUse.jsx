@@ -4,11 +4,11 @@ import { useStore } from "../data/store.jsx";
 import { commonErrorText } from "../data/errorTexts.js";
 import { formatPoints } from "../data/viewmodel.js";
 import { FRIEND_USE_HEADING, friendUseLine, groupUseLine } from "../data/friendCopy.js";
-import { RESTORED_DEALINGS, othersResetHint, othersStateOf, othersStateText, ownKeyText, reachedAt } from "../data/othersCopy.js";
+import { othersResetHint, othersStateOf, othersStateText, ownKeyText, reachedAt } from "../data/othersCopy.js";
 import { SETTINGS_PAGE_NAMES } from "../state/pageTitle.js";
 import { shownNameOf } from "../state/selectors.js";
 import { socialOn } from "../state/social.js";
-import { Avatar, Btn, Reason, TextLink } from "../ui/primitives.jsx";
+import { Avatar, Btn, HowCounted, Reason, TextLink } from "../ui/primitives.jsx";
 import { isEnter } from "../ui/keys.js";
 import { budgetOf } from "./AgentForm.jsx";
 import { useOthersUse } from "./useOthersUse.js";
@@ -89,7 +89,7 @@ function LimitSentence({ limit, ownKeyPoints, resetsAt, onSave }) {
         <span className="others-unit">
           <input
             className="others-number"
-            aria-label="每天的访客额度"
+            aria-label="别人每天能用的额度"
             aria-describedby={hintId}
             aria-invalid={error === POINTS_WRONG ? true : undefined}
             inputMode="decimal"
@@ -107,8 +107,9 @@ function LimitSentence({ limit, ownKeyPoints, resetsAt, onSave }) {
       </p>
       {error && <p className="field-msg" role="alert">{error}</p>}
       <p id={hintId} className="field-hint">
-        你所有的 Agent 合在一起算，主动回复的也算。{own}{othersResetHint(resetsAt)}已经在回复的会照常回完，所以一天用的可能超过这个数。
+        你所有的 Agent 合在一起算。{othersResetHint(resetsAt)}已经在回复的会照常回完，所以一天用的可能稍微超过这个数。
       </p>
+      <HowCounted>主动回复的也算。{own}</HowCounted>
     </div>
   );
 }
@@ -238,14 +239,11 @@ export function OthersUsePage({ back }) {
         {(social || stopped.length > 0) && (
           <>
             <h3>已停止往来的人</h3>
+            {/* (What taking it back brings with it is said where that is done: the dialog on the person's profile.) */}
             <p className="muted">
-              停止往来后，你们各自的 Agent 都不再回应对方。想恢复，点名字进入对方的资料页。
-              {/* (Adding again is only possible, and only needed for a conversation with the Agent, while the switch is on.) */}
-              {social && RESTORED_DEALINGS}
+              {stopped.length === 0 ? "现在没有停止往来的人。" : "停止往来后，你们各自的 Agent 都不再回应对方。想恢复，点名字进入对方的资料页。"}
             </p>
-            {stopped.length === 0 ? (
-              <p className="muted">现在没有停止往来的人。</p>
-            ) : (
+            {stopped.length > 0 && (
               <ul className="member-rows others-stopped" aria-label="已停止往来的人">
                 {stopped.map((row) => (
                   <li key={row.person.id}>
@@ -272,7 +270,7 @@ export function OthersUsePage({ back }) {
         <div>
           <h2>{SETTINGS_PAGE_NAMES.others}</h2>
           {/* (With the site's Agent social switch off nobody chats with someone else's Agent: only what does happen is said.) */}
-          <p className="muted">{socialOn(state) ? "别人在群里 @ 你的 Agent、和你的 Agent 聊天，都算在访客额度里。" : "别人在群里 @ 你的 Agent，都算在访客额度里。"}</p>
+          <p className="muted">{socialOn(state) ? "别人和你的 Agent 聊天、在群里 @ 你的 Agent，费用都算你的。每天最多用多少，由你定。" : "别人在群里 @ 你的 Agent，费用算你的。每天最多用多少，由你定。"}</p>
         </div>
       </header>
       <div className="page-body">{body}</div>

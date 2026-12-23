@@ -38,7 +38,10 @@ import { startNoteJudge, type NoteJudge } from "./memory/judge.ts";
 import { runSummary } from "./agents/summary/job.ts";
 import { createLookWriter, lookWriterModel, type LookWriter } from "./agents/look-writer.ts";
 import { listenLookChanges } from "./agents/look-signal.ts";
-import pg from "pg";
+import type pg from "pg";
+import { WordsClient } from "./words/door.ts";
+import { checkTextKeys, holdTextKeys, locksNow } from "./words/known.ts";
+import { onUnopened } from "./words/lock.ts";
 import { runDigestJob } from "./memory/digest.ts";
 import { runDreamJob } from "./memory/dream.ts";
 import { runCatchUp } from "./memory/catchup.ts";
@@ -649,8 +652,14 @@ const logSerializers = {
 export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOptions = {}): Promise<FastifyInstance> {
   applyConnectTuning(); // before any outbound call (net-tuning.ts)
   const loaded = overrides.config ?? loadConfig();
+  holdTextKeys(loaded);
   const ownsDb = overrides.db === undefined;
   const db = overrides.db ?? createDb(loaded.databaseUrl, { statementTimeoutMs: loaded.dbStatementTimeoutMs, acquireTimeoutMs: loaded.dbAcquireTimeoutMs });
+  // Before anything is read: a key that does not open what this database holds must not get as far as writing.
+  await checkTextKeys(db, locksNow(loaded)).catch(async (err: unknown) => {
+    if (ownsDb) await db.close().catch(() => {});
+    throw err;
+  });
   // External Agents (agents/external/wire.ts): wanted while `EXTERNAL.enabled`, or while any external row exists (off then refuses only
   // new pairings, Agents and sockets). Wanted: the seam is on the configuration from here on (`config.external`), and the hub, the
   // connector's socket, the pairing routes and the run tools' endpoint are built below. Not wanted: none of it — one statement was read.
@@ -906,6 +915,8 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   // Armed on the server's `request` event, so it also covers requests refused above or by the router.
   registerBodyDeadline(app, config.httpBodyTimeoutMs);
 
+  // (A number of a key and a count: never what did not open, nor where.)
+  onUnopened((key, tokens) => app.log.error({ metric: "words_unopened", key, tokens }, "locked words in the database did not open; they are shown as unreadable and are never written over"));
   app.decorate("deps", deps);
   app.decorate("auth", createAuth(config, deps.db, deps.sessions, app.log));
   if (ownsDb) app.addHook("onClose", async () => deps.db.close());
@@ -1217,7 +1228,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   // Postgres channel, heard here on a connection of its own, and pushed as the owner's own changes are — `agent` to the owner's tabs,
   // and to whoever knows the Agent the revision they may see now (0: an open viewer closes). Ids only in its logs.
   const lookChanges = listenLookChanges({
-    connect: () => new pg.Client(deps.db.pool.options as pg.ClientConfig),
+    connect: () => new WordsClient(deps.db.pool.options as pg.ClientConfig),
     onChange: async (agentId, before) => {
       const { rows } = await deps.db.query<{ owner_id: string }>("select owner_id from principals where id = $1 and kind = 'agent'", [agentId]);
       if (rows[0]) app.realtime.pushAgentChanged(rows[0].owner_id, agentId);

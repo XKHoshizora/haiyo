@@ -171,7 +171,7 @@ export function range(conversationId, from, to, senders = [ANN]) {
   return out;
 }
 
-export const emptySocial = () => ({ friends: [], incoming: [], outgoing: [], blocked: [], blockedBy: [] });
+export const emptySocial = () => ({ friends: [], incoming: [], outgoing: [], blocked: [] });
 
 export function deferred() {
   let resolve;

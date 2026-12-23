@@ -348,6 +348,9 @@ button:disabled { cursor: not-allowed; }
    ui/composerKeyboard.js. Its look is a disabled button's.) */
 html[data-kbd="3"] .btn[aria-disabled="true"] { cursor: not-allowed; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+/* The ring is for what a person can act on. A heading only takes the focus from the app, so that a screen reader says what opened (ui/focusRules.js,
+   auth/AuthRoot.jsx); opened without a press before it (a link, a reload), a browser would draw the ring round it. This is for every page. */
+:is(h1, h2, h3, h4, h5, h6):focus-visible { outline: none; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 .muted { color: var(--ink-3); }
 .lab-logo { display: inline-block; flex: none; vertical-align: -0.2em; margin-right: 6px; }
@@ -528,6 +531,7 @@ button.tag { font-family: inherit; line-height: inherit; cursor: pointer; }
   .btn:not(.btn-sm), .menu button { min-height: 40px; }
   .memory-actions .icon-btn { min-width: 44px; min-height: 44px; }
   .memory-add-vault { min-height: 44px; }
+  .form-more > summary { min-height: 44px; min-width: 44px; padding: 0; line-height: 44px; }
   /* (A box with its words; not the terms' at registration: the links in them would lie under the reach.) */
   :not(.check-field) > .check { position: relative; }
   :not(.check-field) > .check::after { content: ""; position: absolute; inset: min(0px, calc(50% - 22px)) 0; }
@@ -661,6 +665,13 @@ svg.model-brand { color: var(--ink-3); }
   display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; padding: 9px 12px; border-radius: 9px; text-align: left;
   border: 1px solid var(--line-strong); background: rgba(var(--glass-rgb), 0.8); font-size: 15px; color: var(--ink);
 }
+/* In a form the model picker is a field among fields: its button is framed, as wide and as high as the plain Select's beside it. */
+.field > .model-select { display: flex; }
+.field > .model-select .ams { display: flex; flex: 1; }
+.field > .model-select .ams-trigger {
+  width: 100%; height: auto; min-height: 41px; padding: 9px 12px; border-radius: 9px; justify-content: space-between;
+  border: 1px solid var(--line-strong); background: rgba(var(--glass-rgb), 0.8); font-size: 15px; font-weight: 400;
+}
 .select-trigger .select-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Nothing chosen: the button reads its placeholder, muted. */
 .select-trigger[value=""] .select-label { color: var(--ink-3); }
@@ -766,6 +777,8 @@ svg.model-brand { color: var(--ink-3); }
   background: rgba(var(--glass-rgb), 0.65); border: 1px solid var(--line); font-size: 14px;
 }
 .chat > .notice { margin: 0 22px 6px; }
+/* The network is gone (ui/NetLine.jsx): one thin line from side to side, under the header of the list or of a phone's chat. */
+.net-line { flex: none; margin: 0; padding: 4px 16px; background: var(--warn-bg); color: var(--warn-ink); font-size: 13px; line-height: 1.5; text-align: center; }
 .notice svg { flex: none; margin-top: 2px; }
 .notice-body { flex: 1; min-width: 0; }
 .notice-sub { display: block; color: var(--ink-2); font-size: 13px; margin-top: 2px; }
@@ -1173,6 +1186,15 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
   .md-copy { top: 9px; }
 }
 .md-table { max-width: 100%; overflow-x: auto; }
+/* A table goes on past the side that fades (ui/WideTable.jsx says which), and its edge is whole again at the end. (`black` in a mask is no
+   colour of the page: it is where the table is shown.) */
+.wide-table[data-cut] {
+  --cut-before: 0px; --cut-after: 0px;
+  -webkit-mask-image: linear-gradient(to right, transparent, black var(--cut-before), black calc(100% - var(--cut-after)), transparent);
+  mask-image: linear-gradient(to right, transparent, black var(--cut-before), black calc(100% - var(--cut-after)), transparent);
+}
+.wide-table:is([data-cut="before"], [data-cut="both"]) { --cut-before: 28px; }
+.wide-table:is([data-cut="after"], [data-cut="both"]) { --cut-after: 28px; }
 .md table { border-collapse: collapse; font-size: 14px; line-height: 1.45; }
 .md :is(th, td) { min-width: 5em; padding: 5px 10px; border: 1px solid var(--line-strong); text-align: left; vertical-align: top; }
 .md th { background: rgba(var(--purple-soft-rgb), 0.45); font-weight: 600; white-space: nowrap; }
@@ -1554,6 +1576,7 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
 .form-card-sub { font-size: 13px; color: var(--ink-3); }
 .form-later > p + p { margin-top: 2px; }
 .form-first .notice { margin-bottom: 10px; }
+.form-more > summary { width: fit-content; padding: 6px 0; cursor: pointer; font-size: 14px; color: var(--ink-3); }
 /* A setting card's heading: plain in two columns; in one column its button — the whole row, a 44px target, the title over a one-line
    summary of what is set (cut with an ellipsis), the chevron at the right pointing up while the card is open. */
 .form-card > .form-card-head { display: flex; align-items: center; min-height: 44px; margin: 2px 0 0; font-size: 17px; font-weight: 700; }
@@ -1596,6 +1619,12 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
 .field-hint { font-size: 13px; color: var(--ink-3); }
 .field-msg { font-size: 13px; color: var(--danger); font-weight: 600; }
 .field-error input, .field-error textarea { border-color: var(--danger); }
+/* On a touch screen a line one types in, and a choice among the fields, are a finger's 44px high: one rule for all, so a new field cannot slip under. */
+@media (pointer: coarse), (max-width: 480px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="button"]):not([type="submit"]),
+  select, .select-trigger, .field > .model-select .ams-trigger { min-height: 44px; }
+  .search, .chat-search { height: 46px; }
+}
 .readonly { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-2); font-size: 15px; }
 .form-actions { display: flex; align-items: center; justify-content: flex-end; gap: 10px; margin-top: 16px; max-width: var(--field-w); flex-wrap: wrap; }
 .form-actions .reason { margin-right: auto; }
@@ -1822,6 +1851,12 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
 .auth-foot { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 /* A line of the card's own under the form (注册's 「已经注册过？…」): the same 12px from the button as the links below it, not touching it. */
 .auth-card > p.muted { margin-top: 12px; }
+
+/* A password's box with its eye (auth/screens.jsx `PasswordInput`): the button stands in the box, over room kept free of the words. */
+.password-input { position: relative; display: flex; }
+.password-input input { flex: 1; min-width: 0; padding-right: 46px; }
+.password-input input::-ms-reveal { display: none; } /* (Edge draws an eye of its own.) */
+.password-input .icon-btn { position: absolute; top: 0; right: 0; width: 44px; height: 100%; color: var(--ink-3); }
 
 /* An Agent's account name in the create form: my handle and the dot, fixed, then the name part's box (family names). */
 .handle-input { display: flex; align-items: center; gap: 2px; min-width: 0; }

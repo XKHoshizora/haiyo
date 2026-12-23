@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useLayoutEffect, useState } from "react";
+import { WideTable } from "./WideTable.jsx";
 
 // One set for a newly arriving message. A tree may be replaced as the stream grows or evicted by the list's
 // rendering budget. Only its first paint starts the bars. History has no set.
@@ -24,7 +25,7 @@ function RatingBar({ percent }) {
 
 function RatingGrid({ grid: { options, rows }, motion }) {
   return (
-    <div className="md-table">
+    <WideTable className="md-table">
       <table aria-label="评分" style={{ minWidth: `${5.5 + options.length * 3.25}em` }} {...motion}>
         <thead>
           <tr>
@@ -47,7 +48,7 @@ function RatingGrid({ grid: { options, rows }, motion }) {
           ))}
         </tbody>
       </table>
-    </div>
+    </WideTable>
   );
 }
 

@@ -196,7 +196,7 @@ test("the owner copies the share link from the Agent's 「别人」 tab; signed 
   await shot(bo.page, "find-09-link-card");
 });
 
-test("a share link opened signed out survives the sign-up (its mail opens another tab) and the sign-in: the card is there", async ({ people }) => {
+test("a share link opened signed out survives the sign-up (its mail opens another tab, signed in by the link): the card is there", async ({ people }) => {
   test.skip(!canControlService, "needs the Agent social switch on, which only the local suite's service can be restarted with");
   const ann = await people.member("Ann", { open: false, contextOptions: PHONE });
   const agent = await agentApi(ann, { name: `帮手${hanTag(4)}` });
@@ -220,9 +220,7 @@ test("a share link opened signed out survives the sign-up (its mail opens anothe
   const link = await mailLink(identity.email, "verify_email");
   const second = await people.watchedPage(newcomer, "Newcomer (mail)");
   await second.goto(link);
-  await expect(second.getByText("邮箱已验证，现在可以登录了。")).toBeVisible();
-  await second.getByRole("link", { name: "去登录" }).click();
-  await signInUi(second, identity);
+  // (The browser that registered is let in by the link.)
   const card = topDialog(second);
   await expect(card.getByRole("heading", { name: agent.name, exact: true })).toBeVisible();
   await expect(card.getByRole("button", { name: `添加${agent.name}` })).toBeVisible();

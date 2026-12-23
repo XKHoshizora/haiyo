@@ -63,7 +63,7 @@ describe("a message's report", () => {
     expect(toastText()).toBe("已提交举报");
     // Blocking, offered at once; 不用 leaves it.
     expect(inDialog().getByRole("heading", { name: "要拉黑小安吗？" })).toBeTruthy();
-    await click(inDialog().getByRole("button", { name: "拉黑" }));
+    await click(inDialog().getByRole("button", { name: "确认拉黑" }));
     expect(api.blockPrincipal).toHaveBeenCalledWith(ANN);
     expect(dialog()).toBeNull();
   });
@@ -91,11 +91,11 @@ describe("a message's report", () => {
 });
 
 describe("a person's and a group's report, from the details panel", () => {
-  it("a direct chat: 举报此用户, then blocking offered", async () => {
+  it("a direct chat: 举报, then blocking offered", async () => {
     const api = routes();
     await openChat("小安", () => syncOf([direct(D1, ANN, { lastSeq: 1, readSeq: 1 })], [wire(D1, 1, ANN, "早")]), api);
     await click(screen.getByRole("button", { name: "会话资料" }));
-    await click(screen.getByRole("button", { name: "举报此用户" }));
+    await click(screen.getByRole("button", { name: "举报" }));
     expect(inDialog().getByRole("heading", { name: "举报小安" })).toBeTruthy();
     expect(inDialog().queryByRole("checkbox")).toBeNull();
     fireEvent.change(inDialog().getByRole("textbox"), { target: { value: "  一直骚扰  " } });
@@ -104,11 +104,11 @@ describe("a person's and a group's report, from the details panel", () => {
     expect(inDialog().getByRole("heading", { name: "要拉黑小安吗？" })).toBeTruthy();
   });
 
-  it("a group: 举报这个群; no blocking to offer", async () => {
+  it("a group: 举报; no blocking to offer", async () => {
     const api = routes();
     await openChat("周末小组", groupSync([wire(G1, 1, ANN, "hi")]), api);
     await click(screen.getByRole("button", { name: "会话资料" }));
-    await click(screen.getByRole("button", { name: "举报这个群" }));
+    await click(screen.getByRole("button", { name: "举报" }));
     expect(inDialog().getByRole("heading", { name: "举报群“周末小组”" })).toBeTruthy();
     await click(inDialog().getByRole("button", { name: "提交举报" }));
     expect(api.reportContent).toHaveBeenCalledWith({ kind: "group", conversationId: G1, reason: "spam" });
@@ -119,7 +119,7 @@ describe("a person's and a group's report, from the details panel", () => {
     const api = routes({ reportContent: vi.fn(async () => { throw apiError(404, "not_found"); }) });
     await openChat("周末小组", groupSync([wire(G1, 1, ANN, "hi")]), api);
     await click(screen.getByRole("button", { name: "会话资料" }));
-    await click(screen.getByRole("button", { name: "举报这个群" }));
+    await click(screen.getByRole("button", { name: "举报" }));
     await click(inDialog().getByRole("button", { name: "提交举报" }));
     expect(toastText()).toBe("举报没有提交成功，可能已经看不到了。");
     expect(inDialog().getByRole("button", { name: "提交举报" })).toBeTruthy();

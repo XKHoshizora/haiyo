@@ -430,8 +430,7 @@ describe("timeline", () => {
       "你将群名改为「新名字」",
       "小安解除了与你的好友关系，双方不能再发送新消息，已有历史不受影响",
       "你和小安重新成为好友，可以继续发送消息",
-      "小安拉黑了你，只能由对方解除。双方不能再发送新消息，已有历史不受影响",
-      "小安解除了对你的拉黑",
+      // (That 小安 blocked me, and lifted it, is hers to read.)
     ]);
   });
 
@@ -456,7 +455,7 @@ describe("timeline", () => {
     expect(lines()).toEqual([
       "Agent 已连续对话 30 条，已暂停互相接话，有人发言后继续。",
       "小安让 Agent 停止了接话",
-      "安的助手已达到本次接话的点数上限，有人发言后继续。",
+      "安的助手和别的 Agent 聊天花到了上限，有人说话后继续。",
       "你让 Agent 停止了接话",
     ]);
     expect(timeline().querySelector('[data-msg="m5"]')).toBeNull();
@@ -734,21 +733,45 @@ describe("composer", () => {
     expect(layer.getSnapshot().model.pending).toEqual({});
   });
 
+  it("a message to someone who blocked me says so itself, once: no notice, the composer stays, and 重试 goes once the block is lifted", async () => {
+    const sendMessage = vi.fn(async () => Promise.reject(apiError(403, "cannot_send", "refused")));
+    const { api, layer } = await openApp({ api: { sendMessage } });
+    await openChat("小安");
+    type("还能发吗");
+    press("Enter");
+    await flush();
+    expect(document.querySelector(".chat > .notice")).toBeNull();
+    const item = screen.getByText("还能发吗", { selector: ".bubble" }).closest("li");
+    expect(within(document.querySelector("section.chat")).getAllByText("消息已发出，但被对方拒收了")).toHaveLength(1);
+    expect(item.textContent).not.toMatch(/发送失败|拉黑/);
+    expect(within(item).getAllByRole("button").map((b) => b.textContent.trim())).toEqual(["重试", "删除"]);
+    // It is nobody's verdict on the conversation: the next one can be written.
+    expect(layer.getSnapshot().model.conversations[D1].canSend).toEqual({ ok: true });
+    type("再问一句");
+    press("Enter");
+    await flush();
+    expect(api.sendMessage).toHaveBeenCalledTimes(2);
+    sendMessage.mockImplementation(async () => ({ message: wire(D1, 4, ME_ID, "还能发吗"), duplicate: false }));
+    fireEvent.click(within(item).getByRole("button", { name: "重试" }));
+    await flush();
+    expect(screen.getByText("还能发吗", { selector: ".bubble" }).closest("li").textContent).not.toContain("拒收");
+  });
+
   it("cannot_send shows the hold notice with the real reason and disables the composer", async () => {
     const { api, transport } = await openApp({ api: { sendMessage: vi.fn(async () => Promise.reject(apiError(403, "cannot_send", "blocked"))) } });
     transport.handlers.conversation = () => direct(D1, ANN, { lastSeq: 3, readSeq: 3, canSend: { ok: false, reason: "blocked" } });
-    transport.handlers.social = () => ({ ...emptySocial(), friends: [pub(ANN, "ann", "小安")], blockedBy: [pub(ANN, "ann", "小安")] });
+    transport.handlers.social = () => ({ ...emptySocial(), friends: [pub(ANN, "ann", "小安")], blocked: [pub(ANN, "ann", "小安")] });
     await openChat("小安");
     type("还能发吗");
     press("Enter");
     await flush();
     expect(api.sendMessage).toHaveBeenCalledTimes(1);
     const notice = document.querySelector(".chat > .notice");
-    expect(notice.textContent).toContain("小安拉黑了你，只能由对方解除");
+    expect(notice.textContent).toContain("你已拉黑小安");
     // Said once (the notice); the composer offers nothing.
     expect(screen.queryByLabelText("消息内容")).toBeNull();
     expect(document.querySelector(".composer")).toBeNull();
-    expect(within(document.querySelector("section.chat")).getAllByText(/小安拉黑了你，只能由对方解除/)).toHaveLength(1);
+    expect(within(document.querySelector("section.chat")).getAllByText(/你已拉黑小安/)).toHaveLength(1);
     expect(within(screen.getByText("还能发吗", { selector: ".bubble" }).closest("li")).getByText(/发送失败，未发布/)).toBeTruthy();
   });
 

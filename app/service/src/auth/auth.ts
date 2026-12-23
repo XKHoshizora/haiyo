@@ -3,7 +3,8 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type { FastifyBaseLogger, FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { betterAuth } from "better-auth";
-import { APIError } from "better-auth/api";
+import { APIError, createAuthMiddleware } from "better-auth/api";
+import { setSessionCookie } from "better-auth/cookies";
 import { verifyJWT } from "better-auth/crypto";
 import { fromNodeHeaders } from "better-auth/node";
 import type pg from "pg";
@@ -22,6 +23,8 @@ import { holdUntilFloor, startAnswerClock, type AnswerFloor } from "./answer-flo
 import { isVerified, pendingInviteOf, takeInviteUse } from "./invites.ts";
 import { RESET_PASSWORD_TTL_SECONDS, VERIFY_EMAIL_TTL_SECONDS, resetPasswordMail, verifyEmailMail } from "./mail-copy.ts";
 import { mailPolicy, sendMail } from "./mailer.ts";
+import { RESET_LINK_STORAGE, RESET_LINKS, resetLinkIdentifiers } from "./reset-links.ts";
+import { takeSignupBrowser, usedSignupBrowser } from "./signup-browser.ts";
 
 export const AUTH_BASE_PATH = "/api/auth";
 /**
@@ -76,7 +79,7 @@ function nestedSql(text: string): string {
   return text;
 }
 
-// --- what Better Auth's database work ran into ------------------------------------------------
+// --- one request through Better Auth: what its hooks and ours tell each other -----------------
 //
 // Better Auth turns some database failures into its own answers: a statement timeout while creating the
 // user becomes 422 FAILED_TO_CREATE_USER, one while reading a session a 500 without the cause. Whether
@@ -88,6 +91,10 @@ interface Watch {
   busy?: unknown;
   /** The first error Better Auth's router answered with (`onAPIError`), for the log. */
   failure?: unknown;
+  /** The user a verification link signs in: it was opened in the browser that registered them (signup-browser.ts). */
+  signsIn?: string;
+  /** The sign-in took back a request to delete the account (`session.create.before`): its answer says so. */
+  deletionWithdrawn?: boolean;
 }
 
 const watches = new AsyncLocalStorage<Watch>();
@@ -250,6 +257,8 @@ export function createAuth(config: Config, db: Db, sessions: SessionEvents, log:
     trustedOrigins: [config.appOrigin],
     database: switchablePool(db.pool),
     telemetry: { enabled: false },
+    // A reset link is kept as a hash (auth/reset-links.ts).
+    verification: RESET_LINK_STORAGE,
     // Into the app's log (JSON lines on stdout; nothing under test) instead of the console.
     logger: {
       level: "error",
@@ -319,6 +328,22 @@ export function createAuth(config: Config, db: Db, sessions: SessionEvents, log:
         });
       },
     },
+    hooks: {
+      // A verification link opened in the browser that registered lets the person in: verifying has just succeeded (the user is read again),
+      // and the session is made as a sign-in makes one, the hook below included. An account that may have none (disabled meanwhile) is
+      // verified as ever, and hears why at the sign-in.
+      after: createAuthMiddleware(async (ctx) => {
+        const signsIn = ctx.path === "/verify-email" ? watches.getStore()?.signsIn : undefined;
+        if (signsIn === undefined) return;
+        const user = await ctx.context.internalAdapter.findUserById(signsIn);
+        if (!user?.emailVerified) return;
+        try {
+          await setSessionCookie(ctx, { session: await ctx.context.internalAdapter.createSession(user.id), user });
+        } catch (err) {
+          if (!(err instanceof APIError)) throw err;
+        }
+      }),
+    },
     databaseHooks: {
       session: {
         // A disabled person (the back office's 停用账号, src/admin/commands/people.ts) gets no session: a sign-in with the right password —
@@ -336,8 +361,10 @@ export function createAuth(config: Config, db: Db, sessions: SessionEvents, log:
             );
             if (rows[0]?.disabled) throw new APIError("UNAUTHORIZED", { code: "ACCOUNT_DISABLED", message: "account disabled" });
             // Past the 14 days (or on the erasure list) the request is final: the account no longer exists for its sign-in.
-            if (rows[0]?.leaving && !(await withdrawDeletion(currentDb(db), session.userId))) {
-              throw new APIError("UNAUTHORIZED", { code: "ACCOUNT_DELETED", message: "account deleted" });
+            if (rows[0]?.leaving) {
+              if (!(await withdrawDeletion(currentDb(db), session.userId))) throw new APIError("UNAUTHORIZED", { code: "ACCOUNT_DELETED", message: "account deleted" });
+              const watch = watches.getStore();
+              if (watch) watch.deletionWithdrawn = true;
             }
           },
         },
@@ -408,10 +435,10 @@ export const SIGN_IN_FAILURES = 10;
 export const SIGN_IN_LOCK_MS = 10 * 60_000;
 
 /**
- * A Better Auth JSON body without any `token` field, at any depth. Sign-in returns the session token
+ * A Better Auth JSON body without any `token` field, at any depth, with what we add to it (`more`), if anything. Sign-in returns the session token
  * in its body; the HttpOnly cookie already carries the session, and a script must never see it.
  */
-function withoutTokens(json: string): string {
+function withoutTokens(json: string, more?: Record<string, unknown>): string {
   const strip = (v: unknown): unknown => {
     if (Array.isArray(v)) return v.map(strip);
     if (v && typeof v === "object") {
@@ -420,7 +447,8 @@ function withoutTokens(json: string): string {
     return v;
   };
   try {
-    return JSON.stringify(strip(JSON.parse(json)));
+    const body = strip(JSON.parse(json));
+    return JSON.stringify(more ? { ...(body as object), ...more } : body);
   } catch {
     return json;
   }
@@ -549,15 +577,15 @@ async function answerInTransaction(db: Db, fn: (t: Tx) => Promise<TransactionAns
 }
 
 /**
- * The user a reset link (Better Auth's `reset-password:<token>` verification row) belongs to, with that user's row
+ * The user a reset link (its verification row: auth/reset-links.ts) belongs to, with that user's row
  * locked for the rest of the transaction; null for a link that does not exist.
  */
 async function lockResetLinkOwner(t: Tx, token: string): Promise<{ userId: string; email: string } | null> {
   const { rows } = await t.query<{ userId: string; email: string }>(
     `select u.id as "userId", u.email from verification v join "user" u on u.id = v.value
-      where v.identifier = $1
+      where v.identifier = any($1::text[])
         for no key update of u`,
-    [`reset-password:${token}`],
+    [resetLinkIdentifiers(token)],
   );
   return rows[0] ?? null;
 }
@@ -672,6 +700,16 @@ export function registerAuthRoutes(app: FastifyInstance, rateLimitScale: number,
           // The code this account signed up with takes its use now, as the account becomes real, in this
           // transaction. A code that ran out or was revoked since the sign-up refuses the verification (rolled back).
           const pending = await pendingInviteOf(t, email);
+          // The browser that registered is let in by its link (the hook of `createAuth`). Also when the account is verified already: what
+          // opened the link first may have been the mailbox's scanner. A link mailed for an account since replaced signs in nobody.
+          const linked = await findAccountByEmail(t, email);
+          const here = linked !== null && (payload?.userId === undefined || payload.userId === linked.userId) && (await takeSignupBrowser(t, req.headers.cookie, linked.userId));
+          if (here) watches.getStore()!.signsIn = linked.userId;
+          /** The answer, the browser's secret taken from it where it was used: as its record, which goes with this transaction. */
+          const answered = (response: Response) => {
+            if (here) response.headers.append("set-cookie", usedSignupBrowser(app.deps.config.appOrigin));
+            return response;
+          };
           if (pending) await t.query("savepoint before_verification");
           const response = await handle();
           if (pending && response.status < 400 && (await isVerified(t, pending.userId))) {
@@ -685,15 +723,17 @@ export function registerAuthRoutes(app: FastifyInstance, rateLimitScale: number,
                 if (affected.length) whenCommitted(() => app.deps.social.emit(affected, req.log));
               }
               // Commit the cleanup for the JSON error (400) as well as the redirect (302).
-              return { commit: inviteRunOutAnswer(callbackURL, app.deps.config.appOrigin) };
+              return { commit: answered(inviteRunOutAnswer(callbackURL, app.deps.config.appOrigin)) };
             }
           }
-          // Only a successful redirect to our verification page carries an explicit success marker.
+          // Only a successful redirect to our verification page carries an explicit success marker. A browser nobody was signed in to goes
+          // on to the sign-in there: the address it was for comes along, after the `#`, where no log and no referrer holds it.
           const location = response.headers.get("location");
           if (location === "/verify" || location === `${app.deps.config.appOrigin}/verify`) {
-            response.headers.set("location", `${location}?verified=1`);
+            response.headers.set("location", `${location}?verified=1${response.headers.has("set-cookie") ? "" : `#${encodeURIComponent(email)}`}`);
           }
-          return response;
+          // (A failed one is rolled back, the record's removal with it.)
+          return response.status < 400 ? answered(response) : response;
         };
       },
     },
@@ -716,7 +756,7 @@ export function registerAuthRoutes(app: FastifyInstance, rateLimitScale: number,
         const agents = owner === null ? [] : await lockConnectedAgents(t, owner.userId);
         const response = await handle();
         if (response.ok && owner !== null) {
-          await t.query(`delete from verification where value = $1 and identifier like 'reset-password:%'`, [owner.userId]);
+          await t.query(`delete from verification where value = $1 and ${RESET_LINKS}`, [owner.userId]);
           // As it ends every sign-in: every computer paired and every assistant connected by URL (a stolen account's connections do not
           // outlive its recovery). From the commit on they are refused; what is left then — closing the sockets, ending their replies — is
           // never the reset's failure.
@@ -776,7 +816,7 @@ export function registerAuthRoutes(app: FastifyInstance, rateLimitScale: number,
     for (const cookie of response.headers.getSetCookie()) reply.header("set-cookie", cookie);
     if (!response.body) return reply.send(null);
     const text = await response.text();
-    return reply.send(/json/i.test(response.headers.get("content-type") ?? "") ? withoutTokens(text) : text);
+    return reply.send(/json/i.test(response.headers.get("content-type") ?? "") ? withoutTokens(text, watch.deletionWithdrawn ? { deletionWithdrawn: true } : undefined) : text);
   };
   const onRequest = async (req: FastifyRequest) => {
     if (!exposed.has(endpointOf(req))) throw new AppError(404, "not_found");

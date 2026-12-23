@@ -53,7 +53,10 @@ describe("093: pictures in chat", () => {
     // (An attempt is 1 or more: 112 lets a later attempt be 2, 3… — the owner's 重新生成; never 0.)
     await bad("update image_generations set n = 0 where id = $1");
     await bad("update image_generations set trigger_seq = 0 where id = $1");
-    await bad("update image_generations set subject = $2 where id = $1", [id, "长".repeat(31)]);
+    // The subject's 30 characters are the service's to hold and no longer the column's (176: a locked text is longer than its words): the
+    // one writer, `reserve` (images/records.ts), cuts it (tests/image-ledger.test.ts). Null is still refused.
+    for (const subject of ["长".repeat(31), "长"]) await db.query("update image_generations set subject = $2 where id = $1", [id, subject]);
+    await bad("update image_generations set subject = null where id = $1");
     await bad("update image_generations set reserved_micro = -1 where id = $1");
     // The same message twice.
     await expect(db.query("insert into image_generations (owner_id, agent_id, conversation_id, trigger_seq, requester_id, state, model, price_version, reserved_micro) select owner_id, agent_id, conversation_id, trigger_seq, requester_id, 'reserved', model, price_version, 1 from image_generations where id = $1", [id])).rejects.toThrow(/image_generations_key/);

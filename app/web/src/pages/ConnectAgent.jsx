@@ -933,7 +933,7 @@ export function ConnectAgent({ routes = CONNECT_ROUTES, pollMs = 2000, onBack, o
             <Field label="擅长领域" error={shown("field")}>
               <input value={f.field} onChange={set("field")} autoComplete="off" />
             </Field>
-            <Field label="人格文档" hint="决定 Agent 是谁、怎么说话、擅长什么。只影响回复的方式，不授予任何权限。" error={shown("persona")}>
+            <Field label="人设" hint="决定 Agent 是谁、怎么说话。" error={shown("persona")}>
               <textarea rows={8} value={f.persona} onChange={set("persona")} />
             </Field>
             <div className="form-actions">

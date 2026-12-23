@@ -3,6 +3,7 @@
 // reported is told nothing, and never who reported. After a person or a message is reported, blocking that person is offered at once.
 import React, { useState } from "react";
 import { useStore } from "../data/store.jsx";
+import { BLOCK_MEANS } from "../data/blockCopy.js";
 import { friendErrorText, socialErrorText } from "../data/errorTexts.js";
 import { iBlocked } from "../state/social.js";
 import { nameOf, ownerOf } from "../state/selectors.js";
@@ -88,11 +89,11 @@ export function ReportModal({ target: given, agentId, onClose, returnTo }) {
         footer={
           <>
             <Btn data-autofocus disabled={busy !== null} onClick={onClose}>不用</Btn>
-            <Btn variant="danger" disabled={busy !== null} onClick={block}>{busy !== null ? "处理中…" : "拉黑"}</Btn>
+            <Btn variant="danger" disabled={busy !== null} onClick={block}>{busy !== null ? "处理中…" : "确认拉黑"}</Btn>
           </>
         }
       >
-        <p>{offer.notice}。拉黑后，你们不能再私聊，也不能互相申请好友；以后可以在“设置 → 拉黑”里解除。</p>
+        <p>{offer.notice}。{BLOCK_MEANS}</p>
       </Modal>
     );
   }

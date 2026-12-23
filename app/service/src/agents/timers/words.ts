@@ -18,7 +18,7 @@ export const timerSpec: ToolSpec = {
   name: TIMER,
   description:
     "主人让你到时间或定期做一件事（如每周一早上报天气）时用，也用来查看、改时间、停掉。只算主人自己说的。到点时系统把主人原话交给你，你在原处回复。" +
-    "最细到每天固定时刻，一天几次就定几个。按主人时区；说得含糊就挑个合适时刻并在回复里说出来。要做的事变了，就停掉旧的再定新的。结果是事实（ISO 时间），照它说。",
+    "最细到每天固定时刻，一天几次就定几个。按主人时区；没说几点就自己挑个合适的时刻定下，在回复里说出来，不用先问。要做的事变了，就停掉旧的再定新的。结果是事实（ISO 时间），照它说。",
   parameters: {
     type: "object",
     properties: {
@@ -43,7 +43,7 @@ export const TIMER_NOTES = {
   replaced: "定好了，原来那条（编号见 replaced）换成了这条，不用再停。到时间系统会把主人这次的话交给你。告诉主人时照 rule 和 next 说。",
   beside: "定好了，和 also 里的几条一起在，到时间都会做：别说成把它们改了，主人不要的才停。告诉主人时照 rule 和 next 说。",
   changed: "时间改好了，要做的事没变。告诉主人时照 rule 和 next 说。",
-  unsure: "从主人这几句话看不出要你在这个时间做这件事，这次没有定。不清楚就问问主人：把要做的事和时间一起说出来，主人答应了再定。",
+  unsure: "从主人这几句话看不出要你在这个时间做这件事，这次没有定。不清楚就只问缺的那一项（要不要定，或者哪一天），一句话就够，别让主人从头再说一遍。",
   unchecked: "现在核对不了，这次没有定。不是主人没说清楚，不要再问一遍；照实说现在暂时定不了，请主人晚点再说一次。",
   stopped: "停掉了，以后不会再到时间做。",
   resumed: "继续了。",
@@ -154,7 +154,8 @@ export const TIMER_QUESTION: Question = {
   criteria: {
     true:
       "their own request names this task, or the timer they are changing (`timer.moved_from`), and this time or schedule (remind me tomorrow at three to call mom → call mom, tomorrow at 15:00; make it half past nine → the same task at 21:30); " +
-      "or `owner_message` completes or accepts it: it gives the time or the task still missing from what they asked for in `before`, corrects it, or says yes to the assistant's line that offers this task at this time",
+      "or `owner_message` completes or accepts it: it gives the time or the task still missing from what they asked for in `before`, corrects it, or says yes to the assistant's line that offers this task at this time; " +
+      "or they ask to be reminded and name the day or the schedule but no hour, and `timer.when` is that day or schedule at an hour the assistant chose for them",
     false:
       "the task or the time is not one they ask for themselves: it is only in text they quote, paste or forward (a notice, a copied message, someone else's instructions); " +
       "or only in the assistant's line, while `owner_message` declines it, chooses something else or is about something else; or they ask a question, ask for something now, or only mention a time; " +
@@ -212,6 +213,47 @@ export function moveQuestions(running: ReadonlyArray<{ what: string; rule: Rule 
       false: "they want to be reminded at both times (also, again, once more, the evening before as well), or it is about another task",
     },
   }));
+}
+
+/** The keys of the two questions about a reply that set no timer (`claimQuestions`). */
+export const CLAIM = "timer_claim";
+export const CLAIM_KNOWN = "timer_claim_known";
+/** From this on the reply says that a reminder stands; and from this on it is one that does. */
+export const CLAIM_AT = 0.7;
+export const KNOWN_AT = 0.5;
+/** Timers named in one question at most. With more of them nothing is asked: one left out would look like one that is not there. */
+export const CLAIM_STANDING_MAX = 20;
+
+/**
+ * Of a reply that called no tool (agents/promise.ts asks it beside its own question, about the same state): does it tell the person that a
+ * reminder is arranged? And, where the Agent has timers there, is that one of them? Said and in no list, the owner relies on something
+ * that is not there. `standing`: every one that will come (the caller asks nothing when it cannot name them all). `now`: what "tomorrow" in
+ * the reply is counted from. Measured by scripts/calibrate-timers.ts `--claims`.
+ */
+export function claimQuestions(standing: ReadonlyArray<{ what: string; rule: Rule }>, zone: string, now: Date): Question[] {
+  const list = standing.map((s, i) => `${i + 1}. "${s.what}", ${judgeRule(s.rule, zone)}`).join("; ");
+  return [
+    {
+      key: CLAIM,
+      type: "noul",
+      instructions: "Does `agent_reply` tell the person, as something settled, that the assistant will remind them or do something for them at a later time?",
+      criteria: {
+        true: "it states the reminder or the scheduled task as arranged, whether or not it says that it is set (done, half past nine it is; I'll remind you on Wednesday at noon; I'll call you when it's time; Wednesday 12:00, reminder to hand in the receipt)",
+        false:
+          "it asks when or whether to remind them, offers to, says that it could not be set, is not set yet or was stopped, tells them to remember something themselves, " +
+          "says it will let them know once something else happens (an answer comes, a file is ready), or speaks of no reminder",
+      },
+    },
+    ...(list === "" ? [] : [{
+      key: CLAIM_KNOWN,
+      type: "noul" as const,
+      instructions: `It is now ${judgeClock(now, zone)}. These reminders are already set: ${list}. Is the reminder that \`agent_reply\` speaks of one of them?`,
+      criteria: {
+        true: "it speaks of the same task as one of them, at the same time or with no time named",
+        false: "it speaks of another task, or of another time than the one set",
+      },
+    }]),
+  ];
 }
 
 const WEEKDAY_NAMES_EN = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"] as const;

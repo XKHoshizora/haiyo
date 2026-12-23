@@ -169,6 +169,16 @@ export async function runningOfTalk(q: Queryable, on: { agentId: string; convers
   return rows;
 }
 
+/** The timers of `agentId` that will come, `limit` at most (a paused one does not come); of `conversationId` alone, when given. */
+export async function comingTimers(q: Queryable, agentId: string, conversationId: string | null, limit: number): Promise<TimerRow[]> {
+  const { rows } = await q.query<TimerRow>(
+    `select ${TIMER_COLUMNS} from agent_timers t
+      where t.agent_id = $1 and t.state = 'on' and ($2::uuid is null or t.conversation_id = $2) order by t.n desc limit $3`,
+    [agentId, conversationId, limit],
+  );
+  return rows;
+}
+
 /** One of `agentId`'s timers by its number, locked; in `conversationId` only, when given (a group sees its own alone). */
 export async function timerByNumber(t: Tx, agentId: string, n: number, conversationId: string | null): Promise<TimerRow | null> {
   const { rows } = await t.query<TimerRow>(

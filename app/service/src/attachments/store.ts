@@ -1,5 +1,5 @@
 import type { Config } from "../config.ts";
-import { groupsOn, isAgentGroup, assertCanSend, lockForWrite, VISIBLE_JOIN } from "../conversations/store.ts";
+import { groupsOn, isAgentGroup, assertCanUpload, lockForWrite, VISIBLE_JOIN } from "../conversations/store.ts";
 import type { Db, Queryable, Tx } from "../db.ts";
 import { AppError, type AttachmentState } from "../errors.ts";
 import type { AttachmentRef } from "../messages/model.ts";
@@ -55,14 +55,15 @@ async function lockSpace(t: Tx, config: AttachmentQuotas, uploaderId: string | n
 /**
  * The last step of an upload, once its bytes are in the blob store. Takes the locks a send takes (pair
  * lock for a direct chat, then the conversation row) and re-checks, as a send would, that the uploader is
- * still a current member (404 `not_found`) who may send (403 `cannot_send` with the reason). Then, under
+ * still a current member (404 `not_found`) who may send (403 `cannot_send` with the reason; not that the other blocked them, which
+ * the message says). Then, under
  * the site lock so concurrent uploads are counted one after another, both quotas (413 `too_large`
  * `{reason: "quota"}`), and inserts the row, releasing the blob's pending record in the same
  * transaction (see pending.ts). The caller discards the blob if this throws.
  */
 export async function insertAttachment(t: Tx, a: NewAttachment, config: Pick<Config, "social"> & AttachmentQuotas): Promise<AttachmentRef> {
   const lock = await lockForWrite(t, a.conversationId, a.uploaderId);
-  await assertCanSend(t, lock, config);
+  await assertCanUpload(t, lock, config);
   if (lock.conversation.type === "agent_social" && groupsOn(config) && await isAgentGroup(t, a.conversationId)) throw new AppError(403, "forbidden");
   return storeAttachment(t, a, config);
 }

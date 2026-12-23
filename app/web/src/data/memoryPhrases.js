@@ -1,18 +1,18 @@
-// The sentences of the memory chip (what the owner reads when their Agent napped or dreamed). A sentence is one of a small
+// The sentences of the memory chip (what the owner reads when their Agent noted or tidied something). A sentence is one of a small
 // closed set, picked by a stable hash of the notice's id: the same notice reads the same on every render and device, and
 // nothing is random at render time. More sentences are added by adding to a set; `{name}` is the Agent, `{n}` the count.
 
 export const RECORD = [
-  ({ name, n }) => `${name}小憩时记下了 ${n} 件事`,
-  ({ name, n }) => `${name}歇了一会儿，记住了 ${n} 件事`,
-  ({ name, n }) => `${name}趁着小憩，把 ${n} 件事记了下来`,
+  ({ name, n }) => `${name}记下了 ${n} 件事`,
+  ({ name, n }) => `${name}回想了一下，记住了 ${n} 件事`,
+  ({ name, n }) => `${name}把 ${n} 件事记了下来`,
 ];
-export const TIDY = [({ name }) => `${name}小憩时理了理记忆`];
-export const HEARSAY = [({ name, n }) => `${name}小憩时想起听来的 ${n} 件事`];
+export const TIDY = [({ name }) => `${name}理了理记忆`];
+export const HEARSAY = [({ name, n }) => `${name}记下了听来的 ${n} 件事`];
 export const DREAM = [
-  ({ name, n }) => `${name}入梦时整理了 ${n} 条记忆`,
-  ({ name, n }) => `${name}昨夜入梦，把 ${n} 条记忆理顺了`,
-  ({ name, n }) => `${name}在梦里收拾了 ${n} 条记忆`,
+  ({ name, n }) => `${name}整理了 ${n} 条记忆`,
+  ({ name, n }) => `${name}把 ${n} 条记忆理顺了`,
+  ({ name, n }) => `${name}收拾了 ${n} 条记忆`,
 ];
 
 /** A stable index below `size` for `id` (FNV-1a over its code points). */

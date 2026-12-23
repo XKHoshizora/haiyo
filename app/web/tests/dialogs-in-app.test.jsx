@@ -98,7 +98,7 @@ describe("the app's dialogs keep the contract", () => {
     await flush();
     fireEvent.click(screen.getByRole("button", { name: "会话资料" }));
     await flush();
-    const block = () => within(document.querySelector(".side-col")).getByRole("button", { name: "拉黑此用户" });
+    const block = () => within(document.querySelector(".side-col")).getByRole("button", { name: "拉黑" });
     await contract(
       "拉黑小安",
       async () => {

@@ -163,6 +163,26 @@ describe("a file read_file can open is labelled with the way to it", { timeout: 
     expect(await outcomes(tight.conv)).toEqual(["budget", "shown"]);
   });
 
+  it("an old encoding's own characters are kept: in the file's preview, in what the tool gives, in a reply that quotes them and in a line somebody pastes", async () => {
+    // Shift_JIS F040–F042, Big5 FA40–FA42 and GBK AAA1–AAA3 are the first three characters a user may define: U+E000–U+E002 once read.
+    const signs = "\uE000、\uE001\uE002";
+    const { owner, conv } = await owned("cafsigns");
+    await send(owner, conv, [
+      ["日本.txt", encode(`週末は家族と一緒に公園へ出かけました。${signs}図書館の開館時間が夜九時まで延長されます。`.repeat(4), "shift_jis")],
+      ["臺灣.txt", encode(`春節期間，很多人會回家和家人團聚。${signs}圖書館週末開放時間延長到晚上九點。`.repeat(4), "big5")],
+      ["大陆.txt", encode(`春节期间，很多人会回家和家人团聚。${signs}图书馆周末开放时间延长到晚上九点。`.repeat(4), "gb18030")],
+    ]);
+    const { rows } = await db.query<{ preview: unknown }>("select preview from attachments where conversation_id = $1", [conv]);
+    expect(rows.map((r) => JSON.stringify(r.preview).includes(signs))).toEqual([true, true, true]);
+
+    const calls = await answered(() => gateway.callTools(["f1", "f2", "f3"].map((file) => ({ name: READ_FILE, input: { file } }))).reply(`三份里都有${signs}这几个字。`));
+    const results = calls[1]!.steps!.flatMap((s) => s.results.map((r) => r.output as { text?: string }));
+    expect(results.map((r) => r.text?.includes(signs))).toEqual([true, true, true]);
+    expect((await api(app, owner, "POST", `/api/conversations/${conv}/messages`, { text: `我也抄一遍${signs}`, clientTxn: `caf${++txn}` })).status).toBe(201);
+    const texts = (await api(app, owner, "GET", `/api/conversations/${conv}/messages`)).json.messages.map((m: { text?: string }) => m.text);
+    expect(texts.slice(-2)).toEqual([`三份里都有${signs}这几个字。`, `我也抄一遍${signs}`]);
+  });
+
   it("what the tool cannot read keeps its own words: an archive; and every such file where the reader is off, or the reply is offered no tools", async () => {
     const { owner, conv } = await owned("cafarchive");
     await send(owner, conv, [ARCHIVE, PLAN, LIST]);

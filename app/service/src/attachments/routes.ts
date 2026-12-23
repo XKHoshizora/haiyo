@@ -4,7 +4,7 @@ import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import type { Socket } from "node:net";
 import { Readable } from "node:stream";
 import { z } from "zod";
-import { canSend } from "../conversations/store.ts";
+import { canSend, uploadVerdict } from "../conversations/store.ts";
 import { liftBodyDeadline } from "../body-deadline.ts";
 import { AppError, notFound } from "../errors.ts";
 import { perPrincipalLimit } from "../limits.ts";
@@ -403,8 +403,9 @@ export function registerAttachmentRoutes(app: FastifyInstance): void {
   /** After the cheap checks: hold a key, stream the file, then re-check and insert under the send locks. */
   async function acceptUpload(req: FastifyRequest, reply: FastifyReply, conversationId: string, uploaderId: string) {
     // Refuse what is obviously refused before reading a byte of the body: the answers a send gets.
-    const verdict = await canSend(db, conversationId, uploaderId, config);
-    if (!verdict) throw notFound();
+    const sending = await canSend(db, conversationId, uploaderId, config);
+    if (!sending) throw notFound();
+    const verdict = uploadVerdict(sending);
     if (!verdict.ok) throw new AppError(403, "cannot_send", { reason: verdict.reason });
     await assertAttachmentSpace(db, config, uploaderId);
 

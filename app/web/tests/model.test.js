@@ -342,7 +342,7 @@ describe("other updates", () => {
     let s = loaded();
     s = M.setDraft(s, D1, "draft");
     s = M.markSending(s, { clientTxn: "t1", conversationId: D1, text: "hi", at: 0 });
-    s = M.applySocial(s, { friends: [], incoming: [], outgoing: [], blocked: [], blockedBy: [] });
+    s = M.applySocial(s, { friends: [], incoming: [], outgoing: [], blocked: [] });
     const r = M.resetKeepingDrafts(s);
     expect(r).toMatchObject({ me: null, synced: false, conversations: {}, messages: {}, principals: {}, social: null, owner: ME_ID });
     expect(r.drafts).toEqual({ [D1]: "draft" });

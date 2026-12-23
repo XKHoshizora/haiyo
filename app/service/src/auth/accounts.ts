@@ -1,4 +1,6 @@
 import type { Queryable, Tx } from "../db.ts";
+import { RESET_LINKS } from "./reset-links.ts";
+import { forgetSignupBrowser } from "./signup-browser.ts";
 
 /**
  * Takes this transaction's lock on an e-mail address (lower-cased): everything that decides what an address's
@@ -67,7 +69,8 @@ export async function removeUnverifiedAccount(t: Tx, account: ExistingAccount): 
     for (const { id } of [...requests.rows, ...blocks.rows]) affected.add(id);
     await t.query("delete from principals where id = $1", [principalId]);
   }
-  await t.query(`delete from verification where value = $1 and identifier like 'reset-password:%'`, [account.userId]);
+  await t.query(`delete from verification where value = $1 and ${RESET_LINKS}`, [account.userId]);
+  await forgetSignupBrowser(t, account.userId);
   const deleted = await t.query(`delete from "user" where id = $1 and not "emailVerified"`, [account.userId]);
   if (deleted.rowCount !== 1) throw refuse("its auth user is gone or verified");
   return [...affected];

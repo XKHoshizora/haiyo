@@ -130,7 +130,7 @@ export function UsagePage({ back }) {
   // A row with no Agent is a call of mine of its own: reviewing what my Agents remember (purpose "memory"), else a persona draft.
   const agentName = (agentId, purpose) => {
     if (purpose === "memory") return "记忆";
-    if (agentId === null || agentId === undefined) return "起草人格文档";
+    if (agentId === null || agentId === undefined) return "起草人设";
     const agent = state.agents[agentId];
     return agent && !agent.deleted ? agent.name : "已删除的 Agent";
   };
@@ -178,7 +178,7 @@ export function UsagePage({ back }) {
             ...(usage.memory ? [["记忆今天的额度", `已用 ${usage.memory.usedText} / ${usage.memory.allowanceText} 点`]] : []),
           ]}
         />
-        <p className="muted">免费模型先用今日免费额度，用完后从余额扣点；需余额的模型只从余额扣点。</p>
+        <p className="muted">免费模型先用今日免费额度，用完再扣余额；标着「需余额」的模型直接扣余额。</p>
         {(state.siteModels.some((m) => m.tier === "none") || recent.some((r) => r.tier === "none")) && (
           <p className="muted">标着「不花点数」的模型回复不扣点数，联网搜索和画图另计。</p>
         )}

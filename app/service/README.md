@@ -34,7 +34,7 @@ npm run migrate:down -- --name <migration> [--i-understand-this-deletes-data] [-
 npm run dev          # tsx watch src/server.ts
 npm test             # vitest, against TEST_DATABASE_URL
 npm run typecheck    # tsc --noEmit (src and tests)
-npm run invite:create -- --reason <category> [--case <ref>] [--ttl-hours <n>] [--uses <n>]   # signs in to the back office (ADMIN_ORIGIN) as an operator, then prints a new invite code once (default 72 h, at most 2160; default 1 sign-up; --uses 1-1000); Back office, The dispatcher
+npm run invite:create -- --reason <category> [--case <ref>] [--ttl-hours <n>] [--uses <n>]   # signs in to the back office (ADMIN_ORIGIN) as an operator, then prints a new invite code once and, on stderr, the link that fills it in, `<APP_ORIGIN>/register#<code>` (default 72 h, at most 2160; default 1 sign-up; --uses 1-1000); Back office, The dispatcher
 npm run invite:list                                 # every code by the first 8 characters of its hash (never the code): sign-ups taken / allowed, expiry, created, state
 npm run invite:revoke -- --prefix <hash prefix> --reason <category> [--case <ref>]   # signs in likewise; closes that code to further sign-ups (accounts already made stay); refused when the prefix matches none or several
 npm run inbox:list -- [--to <email>]                # the mail outbox
@@ -144,6 +144,12 @@ value is never port 0),
 `PROVIDER_KEY_SECRET` (**required**, >= 32 chars: encrypts users' provider API keys at rest; the service refuses to start without it, and changing it makes stored keys unreadable:
 every call with such a key — a reply, a persona draft, a provider's test, model list, refresh and detection — is then `provider_rejected`, as a key
 the provider refused, and the log says why, until its owner saves the key again with `PATCH`; keep the secret with the database backups),
+`TEXT_KEYS` (**required**, a secret: what people write is locked with it, Words are locked where they lie; `1:<32 random bytes in base64>`, as
+`openssl rand -base64 32` prints them, more of them behind commas, each with a number of its own: the last one locks, every one listed opens. Neither the
+service nor a command that opens the database starts without it, nor when a key that has locked words here is not listed or is another one under
+the same number; what to do then stands in the error and under Words are locked where they lie),
+`TEXT_SEAL` (`read`: locked words are opened and new ones are written open; unset: new words are locked. **Without effect yet**: nothing writes
+locked words before the second part of the change),
 `SITE_MODELS` (the models the site offers: a JSON array, default none; each entry has `id`, `label`, `tier` `free`|`paid`, `protocol`
 `openai_chat`|`openai_responses`|`anthropic`|`gemini`, `baseUrl` (a provider's `baseUrl` rule, Model providers: `https`, no
 credentials, a plain host name or address, and no query or fragment, else start-up fails naming the model; used as a
@@ -153,7 +159,7 @@ no secret — a name of at most 64 characters; the key itself is read at each ca
 kept there for that use, else from the variable (Back office, Outside services), so an unset variable no longer stops the
 start: one line says a key is nowhere, and the model is not there to call until one is set; start-up fails naming the model if
 the name is one of the service's own `DATABASE_URL`, `MIGRATION_DATABASE_URL`,
-`AUTH_SECRET`, `PROVIDER_KEY_SECRET`, `S3_SECRET_ACCESS_KEY`, `S3_ACCESS_KEY_ID`, `RESEND_API_KEY`, `APNS_KEY_P8` — case ignored —, or a web
+`AUTH_SECRET`, `PROVIDER_KEY_SECRET`, `TEXT_KEYS`, `S3_SECRET_ACCESS_KEY`, `S3_ACCESS_KEY_ID`, `RESEND_API_KEY`, `APNS_KEY_P8` — case ignored —, or a web
 search engine's key toward another host than that engine's (`WEB_SEARCH_API_KEY` never, as Exa is no model vendor;
 `WEB_SEARCH_DEEPSEEK_API_KEY` only for a model on `api.deepseek.com`, so one DeepSeek account can share its key; a
 DeepSeek model reached through a proxy host needs the key in a variable of its own; the same for a judge channel); two models may share
@@ -246,7 +252,10 @@ default, and until the engine, its key and both amounts are set `generate_image`
 words is exactly what it was)),
 `REPLY` (how replies are made, JSON, every field optional). `unkeptPromise` is `on` by default. `observe` asks the same
 question and records that it was asked, leaving the reply as written. `off` asks nothing. `unkeptPromiseAt` is the
-probability at which the Agent gets a follow-up turn (0 to 1, default 0.7, `null` closes the question). `promptCache` is
+probability at which the Agent gets a follow-up turn (0 to 1, default 0.7, `null` closes the question). Of a reply that was
+offered `timer` and called nothing, the same request also asks whether it says that a reminder stands, and whether that is one of
+those that will come (`agents/timers/words.ts` `claimQuestions`; logged as `timer_claim`; not asked where one of them could not be named there): one that is in no list is owed as an action
+announced is, and gets the same turn. `promptCache` is
 `on` by default; `off` sends every request byte for byte as it was before there was such a thing. `on` arranges the system text
 of replies so that vendors can reuse the start of it, and tells Anthropic where to (Calling a model, Prompt caching).
 `TOOLS` (what bounds a reply's tools, JSON, every field optional; Agents and runs, Tools in a reply: `enabled` (default
@@ -447,7 +456,7 @@ disable, no session read; `trustDevice`, `rememberMe` and `callbackURL` are drop
 | `GET /api/admin/operators` | `operators.manage` lists administrators by date added → `{operators: [{id, name, email, state, addedAt, me}]}`. State is `active`, `pending` (no password yet) or `disabled`. This response is `no-store`. |
 | `GET /api/admin/reconciliation` | `audit.read`: the reconciliation now (below), as a read (below) |
 | `GET /api/admin/secrets` | `site.secrets`: one row per use the configuration makes of an outside key (Outside services, below) → `{secrets: [{slot, purpose, ordinal, source, last4, updatedAt, sharedWith}]}`; never a key, no field for a variable's name |
-| `GET /api/admin/site` | `site.models`: what 模型与功能 and 供应商 show (below) → `{version, versions, spent, prices, linked, models, jobs, connections, routes, vendors}`; never a key, no field for a variable's name |
+| `GET /api/admin/site` | `site.models`: what 模型与功能 and 供应商 show (below) → `{version, versions, spent, prices, openWords, linked, models, jobs, connections, routes, vendors}`; never a key, no field for a variable's name |
 | `POST /api/admin/site/trials` | `site.secrets`: a trial (below) of `{vendor, key, address?}`, `{connection, key?}` or `{siteModel}` → `{ok: true, trial: {id, vendor, name, host, models: [{name, label, vision, replyMicro, offer}], expiresAt}}` or `{ok: false, error}`; never the key |
 | `POST /api/admin/site/trials/:id/models` | `site.secrets`: one model of a trial tried, `{model, vision?}` → `{ok: true, tried: {answered, tools, vision, latencyMs}}` or `{ok: false, error}` |
 | `GET /api/admin/site-numbers` | `site.numbers`: the free points a day, others' daily part, memory's daily amount, the search and picture prices (每日额度, below) → `{today, resetsAt, timeZone, pictureInputPoints, searchesPerReply, numbers: [{name, kind, available, on, value, deployed, source, entry, next, min, max, whole}], history}` |
@@ -516,8 +525,8 @@ come from the session, never from the request.
   operation id (one spelling, lower case) is bound to operator + command + target + the hash of the validated input
   (`admin_operations`).
   The effect, audit row, receipt and security-log row commit together.
-- **Answers**: 200 `{receipt: {operationId, command, at, auditId, result}, replayed: false, once?}` — `once` (a new invite
-  code) is answered this one time, never stored, audited or logged. The same id and input again (a lost answer): 200
+- **Answers**: 200 `{receipt: {operationId, command, at, auditId, result}, replayed: false, once?}` — `once` (a new invite's
+  `code` and the `link` that carries it) is answered this one time, never stored, audited or logged. The same id and input again (a lost answer): 200
   `{receipt, replayed: true}`, the same receipt, no second effect, the permission checked again first. Refusals `{error}`:
   401 `unauthenticated` / `session_expired`, 403 `enrolment_required`, 404 `unknown_command`, 400 `invalid_request` (the
   envelope, or a reason the command does not take), 403 `forbidden` (the role lacks the permission), 400 `invalid_input`
@@ -674,7 +683,7 @@ change is live for the next one with no restart (a reply keeps the key it starte
 search and pictures are offered only while their key is there, asked each time. A stored value that cannot be opened reads
 as no key (the variable is not used in its place) until it is set again or cleared. A slot the running configuration does
 not have is refused by the lookup and by the commands (400 `secret_slot_refused`); a variable that is one of the service's
-own secrets (`DATABASE_URL`, `MIGRATION_DATABASE_URL`, the two login secrets, `PROVIDER_KEY_SECRET`, the file store's, mail's and push's) is never
+own secrets (`DATABASE_URL`, `MIGRATION_DATABASE_URL`, the two login secrets, `PROVIDER_KEY_SECRET`, `TEXT_KEYS`, the file store's, mail's and push's) is never
 read as a key, and start-up refuses every `apiKeyEnv` that names one (the picture engines' included) — but the mail's own,
 `RESEND_API_KEY`, for the slot `mail` alone: its variable is fixed by the code, not named by the configuration, and its value
 goes only to the mail service. The mail's key is read at each delivery (`MAIL_MODE=resend` no longer asks for it at start;
@@ -755,7 +764,9 @@ never costs the vendor's higher one. This is read at each call, from the catalog
   first, each of the last 7 site days that spent anything, in US dollars as decimal strings, each with `estimated` (`todayEstimated`
   for today): some of it was worked out rather than reported; `warnUsdPerDay`, the
   deployment's `SITE_MODELS_WARN_USD_PER_DAY` (null: none); `prices` `{known, nextAt}` (whether the catalogue knows official prices yet,
-  and when it is read again, once in the first minute after start, then about hourly). `linked` indicates whether the
+  and when it is read again, once in the first minute after start, then about hourly). `openWords` `[{place, rows, lastAt}]`: the columns
+  where words were found written without their lock in the last 7 days (Words are locked where they lie), usually none; they are locked
+  already, and the statement that wrote them is to be found. `linked` indicates whether the
   operator's own account is linked for 先只给我自己试.
 - Trials (`src/site-trials.ts`; no command, no audit row, 20 a minute per operator): real calls whose address, interface, key and
   model are kept 10 minutes in this process; a command then takes the trial's id and stores exactly those. `{vendor, key}`: the
@@ -1199,6 +1210,14 @@ where they are.
 **Migration 174 (`174_refused_reply_runs.sql`).** It adds one partial index on `agent_runs`, of the replies that failed `content_refused`
 (What the model is shown). It needs no stop, and its Down drops the index alone (`tests/migration-174.test.ts`).
 
+**Migration 177 (`177_words_locked.sql`).** It makes the database ready for locked words (Words are locked where they lie): `text_keys` (one
+known word for each key of `TEXT_KEYS`, and how far the locking has come), `words_found_open`, the function `public.words_open` and, for each
+locked column of `WORDS_PLAN`, an index of the rows with open words; and it takes the lengths off thirteen text columns and the size off one JSON column, which the service
+measures before it writes them. No row changes, and the version before it may run beside it. The release that comes with it does not start
+without `TEXT_KEYS` (Configuration). On a large site the indexes take a while to make: each reads its table once, and writers of that table wait.
+Its Down refuses while anything is locked (`tests/words-migration.test.ts`):
+`node dist/cli.js migrate:down --name 177_words_locked --i-understand-this-deletes-data --in-production`.
+
 **Migration 175 (`175_tell_permits.sql`).** It adds `tell_permits` (what the owner allowed one friend to be told: the matter, and their own words),
 `permit_notes` (which of the owner's notes fall within one of them, by the version judged) and `owner_notes.kept_at` (when the owner last
 said that a note is not for others; An Agent's memory, *Who may be told what*). New tables and a nullable column that the code before it
@@ -1537,7 +1556,7 @@ Every error body is `{"error": "<snake_case_code>"}`, sometimes with details nex
 | 402 | `no_quota` | A site-model call cannot start: nothing is left to pay for it (see Metering). `reason` `free_and_balance` (a free-tier model: today's free allowance and the balance are both used up; `resetsAt`, the next midnight in `SITE_TIMEZONE`, ISO instant) or `balance` (a paid-tier model: no balance) |
 | 403 | `forbidden` | Cross-site request, or not allowed by the route's rule (e.g. only the creator renames) |
 | 403 | `terms_required` | While the site requires the terms (`LEGAL.required`; at registration, 400 `terms_required` for an acceptance missing): every route that needs a session, while the account has not accepted the terms and the privacy policy in force (Accounts and sessions, Terms); not `GET /api/me` and `POST /api/me/terms`, which the question needs. Nothing was done |
-| 403 | `cannot_send` | With `reason`: `blocked` or `not_friends` (a direct chat whose pair cannot write to each other), `account_closed` (a direct chat whose other person deleted their account: Accounts and sessions, Deleting an account), or `agent_deleted` (an Agent's conversation after the Agent was deleted: sending, uploading, starting a new topic) |
+| 403 | `cannot_send` | With `reason`: `not_friends`, `blocked` (you blocked them) or `refused` (they blocked you; nothing said so before) in a direct chat, `account_closed` (a direct chat whose other person deleted their account: Accounts and sessions, Deleting an account), or `agent_deleted` (an Agent's conversation after the Agent was deleted: sending, uploading, starting a new topic) |
 | 403 | `agent_limit` | Creating an Agent with as many undeleted Agents as the account's tier allows |
 | 404 | `not_found` | Does not exist, or is not yours to see (identical answers) |
 | 409 | `agent_deleted` | Editing, pausing, resuming or changing the avatar of a deleted Agent, retrying its reply, or confirming or discarding its persona proposals |
@@ -1553,6 +1572,7 @@ Every error body is `{"error": "<snake_case_code>"}`, sometimes with details nex
 | 409 | `stale_proposal` | Confirming or discarding a persona proposal that can no longer be acted on: confirmed already, discarded (confirming), superseded by a newer one, or made against a persona that has changed since (see Persona proposals) |
 | 409 | `provider_in_use` | Deleting a provider that Agents still use; `agents: [{"id", "name"}]` names them |
 | 409 | `proactive_unavailable` | Turning an Agent's `proactive` on (`"proactive": true` on `POST /api/agents` or `PATCH /api/agents/:id`) while the site has no judgement model (`JUDGE` unset; `GET /api/models` says `proactiveAvailable: false`). Nothing is changed. Turning it off, and every other field, are never refused for this |
+| 409 | `words_unopened` | What was sent, or read to be written again, holds words that did not open (Words are locked where they lie): nothing was written, so that a restored key can still open them |
 | 413 | `too_large` | Body over its limit; for uploads also `{"error":"too_large","reason":"quota"}` |
 | 429 | `rate_limited` | Over a rate limit or a cap on work in progress (see Rate limits). Also a run's error (not an HTTP answer there): the owner's own reply over their replies a minute (`AGENT_RUNS_PER_MINUTE`), recorded failed and retryable (Replies); someone else's call over `AGENT_OTHERS_RUNS_PER_MINUTE` records no run (its sender's line, `refused` `too_often`) |
 | 500 | `internal` | A bug (also any failure inside Better Auth); logged with the request |
@@ -2366,7 +2386,7 @@ checked by the rules of an edit (`PATCH /api/agents/:id`), an intro or a field p
 last pause, or at the limit when its second half has none): a slip there never costs you the card. Then, in the transaction that
 stores the reply (under the Agent's lock, `postAsAgent`), the block is taken out of the message — its text is what is left, trimmed, or, with
 nothing visible left, no text at all (`""`: no fixed sentence is put in the Agent's mouth; the client shows the proposal's
-card alone, and the chat list says `[设定提议]`) — and the proposal is stored against the persona
+card alone, and the chat list says `[新设定]`) — and the proposal is stored against the persona
 version of that moment; the Agent's earlier `open` proposals become `superseded`. Anything else (two blocks, a nested
 or unclosed one, an unknown `<af-…>` tag, a persona over its limit) is no proposal, and everything from its first tag on is
 dropped, whatever is wrong with it: you never see a tag. A complete reply is then asked once more, in the same reply, for the card
@@ -3020,7 +3040,9 @@ and in a group — only where the site has a decision model (`JUDGE`), never in 
 It acts only for a message its owner TYPED (a message the reply answers, by its words: those typed with a photo or a file too, never
 what the file holds, a quote, a relay or someone else's words); anyone else's request is answered `owner_only`. Before a timer is
 saved (`set`, `change`) the decision model is asked one question about the timer proposed itself — its task (`what`) and its time —
-against the short exchange that message closes: did the owner ask for this timer, or say yes to exactly it? The exchange
+against the short exchange that message closes: did the owner ask for this timer, or say yes to exactly it? An owner who names the day
+or the schedule and no hour has asked for it at the hour the Agent chose for them, which its reply says (since 2026-12-24: until then it was
+refused, though the tool told the Agent to choose one, and the owner was asked twice). The exchange
 (`src/agents/exchange.ts`, the one place that decides which words are the owner's) is what the owner typed that this reply
 answers (two bubbles sent before one reply are one request, `owner_message`) and, when there is any, `before`: up to four of their own
 lines just before that this Agent answered, and the Agent's last line with the options it put to them — or, when the owner quotes a
@@ -3033,8 +3055,8 @@ about it. Never anybody else's words or a quoted message's, nothing from before 
 its newest member came, but the message a tap completes and what follows it. Any of these lines recalled while the decision model is
 asked, or the Agent taken out of the group (added again since or not): nothing is set, and nothing is changed. Each timer is asked about
 alone, so instructions pasted beside a real request authorise nothing.
-Counted as the friends' judge calls are; yes above 0.7 saves it, no or unsure saves nothing and the model is told so (`unsure`: ask,
-naming the task and the time together), and so does no answer, said as what it is (`unchecked`: the owner is asked to say it again
+Counted as the friends' judge calls are; yes above 0.7 saves it, no or unsure saves nothing and the model is told so (`unsure`: ask
+for the one thing that is missing), and so does no answer, said as what it is (`unchecked`: the owner is asked to say it again
 later, not to explain). `scripts/calibrate-timers.ts` measures the question on invented exchanges
 (`calibration/timer-exchanges.jsonl`) and single lines (`calibration/timer-lines.jsonl`), each sent as the service sends it. Measured
 2026-12-24 on `jev-1.16.0` (wording `46987864fc22`) at 0.7: of the tuning exchanges 24 of 24 asked for saved and 0 of 24 others, of the
@@ -3042,7 +3064,10 @@ single lines 10 of 10 and 0 of 10, of the held-out exchanges 24 of 24 and 0 of 2
 With a line of another day among `before`, every line there has its own `sent_at`: with that one alone having it, a 「明天」 said today
 was read from the day before, and a plain yes was refused. `--talks` measures talks that began the day before, duties only told of (no
 reminder of them was asked for) and reminders with one already running (`calibration/timer-talks.jsonl`): both halves, the held-out one
-used once, 19 of 19 asked for saved and 0 of 9 others.
+used once, 19 of 19 asked for saved and 0 of 9 others. `--hours` measures timers at an hour the owner never named, beside ones at another
+hour or day than the one they did (`calibration/timer-hours.jsonl`; wording `3817c50f5fc2`): both halves 15 of 15 and 0 of 15, and nothing
+above changed under that wording. `--claims` measures replies that called nothing (`calibration/timer-claims.jsonl`): of those that say a
+reminder stands which does not, both halves 15 of 15 found, and 0 of 25 others (asked beside the service's other questions).
 
 A time given to a reminder just set (「晚上八点吧」 after "set for nine") often comes as a second `set`, with a reply that says it was
 changed. So where timers an earlier reply set from the same exchange still run at another time (`store.ts` `runningOfTalk`, the three
@@ -3140,7 +3165,7 @@ what the notes passage may take of a model's context, the output limit of a lang
 which re-exports it from `src/metering/tokens.ts`: it is the service's one measure of tokens, Metering, Token estimates; the web mirrors it in `app/web/src/data/memoryWeight.js`, and both are tested against one shared list of strings). Both of what a limit bounds, what a reply costs and how much of the context the notes take, are
 token quantities, and code points are not: one fact is about 10 code points in Chinese and 30 to 40 in English at about the same tokens. A Chinese or Japanese or Korean
 character weighs 1 and a Latin letter a third, so a room of 2000 holds about 2000 Chinese characters or about 6000 English letters, and one weight is taken as one token
-(`TOKENS_PER_WEIGHT`). The database's `char_length` checks on a note (9000) and on hearsay (600) are only coarse guards, wide enough for any text a room's limit lets in. When a real tokenizer replaces the estimate, the body of `weight` in `metering/tokens.ts` is the single place to change — and the web's mirror (`weight` and `storedWeight`, the weight of a typed text once its whitespace is collapsed and trimmed as `cleanText` does, in `memoryWeight.js`) must change with it, with the shared test rows. The reply's context budget counts the notes passage in weight too, as it counts everything (`systemTokens`: the system text without the passage, plus the passage, each in weight, the one function both the budget and `loadContext` use; it takes the parts the system text was composed of, `systemText` / `groupSystemText`, so where the passage is is never guessed from the text, and a persona holding the notes heading is measured as persona), so a passage held to `MEMORY.passageShare` is counted as that share, in Latin script as in Chinese (both the share and the budget count weight times the model's learned ratio when it is above 1: Metering, Token estimates).
+(`TOKENS_PER_WEIGHT`). The database holds no length of a text: what lies there is locked and longer than its words (migration 177). When a real tokenizer replaces the estimate, the body of `weight` in `metering/tokens.ts` is the single place to change — and the web's mirror (`weight` and `storedWeight`, the weight of a typed text once its whitespace is collapsed and trimmed as `cleanText` does, in `memoryWeight.js`) must change with it, with the shared test rows. The reply's context budget counts the notes passage in weight too, as it counts everything (`systemTokens`: the system text without the passage, plus the passage, each in weight, the one function both the budget and `loadContext` use; it takes the parts the system text was composed of, `systemText` / `groupSystemText`, so where the passage is is never guessed from the text, and a persona holding the notes heading is measured as persona), so a passage held to `MEMORY.passageShare` is counted as that share, in Latin script as in Chinese (both the share and the budget count weight times the model's learned ratio when it is above 1: Metering, Token estimates).
 
 An Agent can keep notes (`memory`, an owner's setting per Agent). There are three rooms, each with a limit in weight
 (below; `MEMORY.roomOwner` 2000, `roomSelf` 3000, `roomHearsay` 2000): notes about the owner (shared by all their Agents unless
@@ -4777,7 +4802,8 @@ gets. → 200 `{"siteModels": [{"id", "label", "tier": "free" | "paid", "vision"
   ones taken off the shelf there. `id` is what an Agent's
   `{"source": "site", "id"}` names; `reasoning` the levels the model takes including `none` until the model refuses it (an
   empty list: `none` only); `tools` whether its replies may be offered tools (its configuration's `tools`, true unless
-  the operator said false); `vendor` the companies named for this model by `GET /api/site/recipients` (including its relay and known lab). `audioIn` is present only as `true` for a route that can hear, always by the upstream
+  the operator said false); `vendor` the companies named for this model by `GET /api/site/recipients` (including its relay and known lab), absent
+  when one of them has no name (a private address): the client then says nothing of who processes it. `audioIn` is present only as `true` for a route that can hear, always by the upstream
   model, never the site's display id. `videoIn`, `imageOut`, `videoOut`, `audioOut`: what the model catalogue (Model
   providers, From the catalogue) knows the model to take and answer with, each present only as `true` — looked up by the
   name the model is called by when the catalogue knows that name, else by its `id`, in both cases only when that is a
@@ -4930,6 +4956,9 @@ session's sockets close within 30 s. (`tests/session-rolling.test.ts`.)
 - Mail (`verify_email`): `<APP_ORIGIN>/api/auth/verify-email?token=…&callbackURL=<APP_ORIGIN>/verify` (the
   callback URL-encoded), valid 24 h; opening it lands on the client's `<APP_ORIGIN>/verify?verified=1` (or
   `/verify?error=CODE`). A link only ever verifies the account it was mailed for.
+- Cookie `signup_browser` (`src/auth/signup-browser.ts`; HttpOnly, SameSite=Lax, Path `/api/auth/verify-email`, 24 h): a random
+  secret, set by every 201 (also when nothing was created, so the answers are alike); the account made keeps its SHA-256, in
+  `verification`. The mail's link opened with it signs the person in (`GET /api/auth/verify-email`), once: both are gone then.
   The e-mail must be verified before sign-in works.
 - While the site requires the terms, the account made records the acceptance with it (Terms, below), in the same
   transaction; an address that already had a verified account gets nothing recorded (nothing was made).
@@ -4953,7 +4982,8 @@ session's sockets close within 30 s. (`tests/session-rolling.test.ts`.)
 - 200 `{"redirect": false, "user": {"id", "name", "email", "emailVerified", "image", "createdAt", "updatedAt"}}`
   with `Set-Cookie`. `user` is Better Auth's account record: its `id` is **not** the principal id (use
   `GET /api/me`), `name` is the display name given at registration. With `callbackURL`: `"redirect": true`,
-  `"url": <callbackURL>` and a `Location` header (still status 200).
+  `"url": <callbackURL>` and a `Location` header (still status 200). A sign-in that took back a request to delete the account
+  (within its 14 days) has `"deletionWithdrawn": true` as well, this once: the web app says so.
 - Errors: 401 `invalid_email_or_password` (wrong password or unknown e-mail: the same answer, in about the
   same time; also the old password, right as it was checked, when a reset commits before its session is made), 403 `email_not_verified` (right password, e-mail not verified: requests a fresh verification mail
   whose link ends at `callbackURL` or `/`. Only a queued mail renews the sign-up, so the hourly mail cap
@@ -4982,11 +5012,14 @@ session's sockets close within 30 s. (`tests/session-rolling.test.ts`.)
 *Session: none.* The link from the verification mail.
 
 - Query: `token` (at most 4096), `callbackURL` (optional redirect target). Nothing else.
+- Opened in the browser that registered (its `signup_browser` cookie: `POST /api/register`), it also signs the person in: the answer
+  sets the session cookie, once. In any other browser it only verifies — somebody else may have registered with this address and know
+  the password.
 - With `callbackURL`: 302 to `callbackURL` once verified (or already verified), adding `?verified=1` for the site's
-  `/verify` page. A bad token redirects to
+  `/verify` page and, where nobody was signed in, the e-mail after the `#` (the page fills it in at the sign-in). A bad token redirects to
   `callbackURL?error=INVALID_TOKEN` (or `TOKEN_EXPIRED`, `USER_NOT_FOUND`, `INVALID_USER`).
 - Without: 200 `{"status": true, "user": null}`, or 401 `invalid_token` / `token_expired` / `user_not_found` /
-  `invalid_user`. Verifying does not sign in.
+  `invalid_user`.
 - If the invitation ran out or was revoked, verification fails with `INVITE_USED_UP` on the redirect or
   400 `invite_used_up` without a callback. Either way the failed sign-up releases its handle.
 - A genuine, unexpired link is handled in a transaction holding its address's lock (see `POST /api/register`);
@@ -5006,7 +5039,8 @@ accepted but not used: the mail links to the web app).
   work that takes longer is not padded further. Errors are not held back.
 - Mail (`reset_password`): `<APP_ORIGIN>/reset-password?token=…`, valid 1 hour, usable once, and only until
   the password is reset through any link of the account. The web app's page at that path posts the token to
-  `POST /api/auth/reset-password`.
+  `POST /api/auth/reset-password`. The database keeps a hash of the link (`src/auth/reset-links.ts`), for an operator's
+  setup link as well; a link asked for before that release works until its hour is over.
 - Limit: 10 per minute per client address + e-mail, and 60 per minute per client address.
 
 #### `POST /api/auth/reset-password`
@@ -5129,7 +5163,8 @@ before the request cannot bring it back); each live Agent is retired as
 every group they speak in (a group they made passes to the earliest person left; one with nobody left closes); then ONE transaction does
 what `ERASURE_PLAN` says for every column that names a principal — each foreign key to `principals`, to the login and to `agents`, and each
 principal id kept without one (`tests/account-deletion.test.ts` reads the schema and fails on a column the plan does not decide) — and what
-`WORDS_PLAN` says for every column that can hold somebody's words (`tests/erasure-words.test.ts`, the same guard): a row that stays as a
+`WORDS_PLAN` says for every column that can hold somebody's words (`tests/erasure-words.test.ts`, the same guard; the plan also says of each
+whether it is locked: Words are locked where they lie): a row that stays as a
 shell loses them (a run's timer, notes and errors, an errand's opening and unsent supplement, what its Agent reported to them; the other
 owner's own stay), and the stored sentences of notices others read are made again with the name 已注销用户. Of the rows: their
 settings, balance, notes and vault, Agents' memory, looks, personas and models, providers and keys, push devices, friendships, requests,
@@ -5168,7 +5203,7 @@ nothing to open.
   models), or a model on the list of one of your own providers whose context is larger than the default output limit — anything
   else, a paid site model and another person's provider included, 400 `invalid_request`), `dream` (a boolean: whether your notes are consolidated while you are away), `memoryLanguage` (`null` clears it; else one of the codes `GET /api/me` lists, anything else 400 `invalid_request`: the one language your notes are written in; existing notes do not change until `POST /api/memory/language/convert`), `notificationDetail` (`"full"`, `"sender"` or `"none"`, anything else 400 `invalid_request`: what a notification shows, from the next push on) and `handle` (above), each optional but at least one; `newNotes`, `memoryModel`, `dream`, `memoryLanguage` and `notificationDetail` are read back with `GET /api/me`. The fields are written together or not at all: a refused `memoryModel`, `memoryLanguage` or `handle` leaves the name and `newNotes` as they were. `displayName`: format characters (`\p{Cf}`: bidi overrides and isolates U+202A–202E, U+2066–2069,
   U+200E, U+200F, U+061C; zero-width space U+200B; word joiner U+2060; BOM U+FEFF; soft hyphen U+00AD; …)
-  are removed, except the zero-width non-joiner and joiner (U+200C, U+200D: emoji sequences like 👩‍💻,
+  are removed, and noncharacters, except the zero-width non-joiner and joiner (U+200C, U+200D: emoji sequences like 👩‍💻,
   Persian and Indic text) and the emoji tag characters (U+E0020–U+E007F: flags like 🏴󠁧󠁢󠁥󠁮󠁧󠁿), which stay.
   Then it is trimmed; the result must be 1–40 characters, one line (no control characters, no line or
   paragraph separators), contain no lone surrogates, and contain a visible character as defined for message
@@ -5310,9 +5345,15 @@ Nobody else is ever told it — not the one it names, not anyone you share a con
 
 A friendship is mutual and made by a request the other side accepts. Accepting creates the pair's direct
 chat (or reuses it, with a `friendship_restored` notice). Ending the friendship or a block in either
-direction keeps the chat and its history but nobody can send there (`canSend.reason` `not_friends` /
-`blocked`). Social changes push `social` to both people; changes to their direct chat also push
-`conversation` and the notice as `message`.
+direction keeps the chat and its history but nobody can send there (`canSend.reason` `not_friends`, or
+`blocked` for the one who blocked). Social changes push `social` to both people; changes to their direct chat
+also push `conversation` and the notice as `message`.
+
+Being blocked is not announced, as between people in WeChat. Nothing tells the one who was blocked before they
+send: `GET /api/social` lists only their own blocks, their `canSend` stays as if there were no block, and the
+notices of the block and of its lifting reach them as `withheld` (a place in the history, no words, nobody
+named). A message or a friend request they then send is refused with `refused`; a file is taken when it is
+picked, and the message that would carry it is refused.
 
 #### `GET /api/social`
 
@@ -5324,7 +5365,7 @@ direction keeps the chat and its history but nobody can send there (`canSend.rea
   "incoming":  [{ "id": "<request id>", "principal": { "id", "handle", "displayName", "avatarVersion" }, "createdAt": "…", "expiresAt": "…" }],
   "outgoing":  [ /* the same shape; principal is the recipient */ ],             // both newest first, live pending only
   "blocked":   [{ "id", "handle", "displayName", "avatarVersion", "kind": "human" | "agent" }],     // whom you blocked, by handle (an Agent by its full handle; a deleted Agent is not listed)
-  "blockedBy": [{ "id", "handle", "displayName", "avatarVersion" }]                               // who blocked you, by handle
+  "blockedBy": []                                                                                  // always empty (pages opened before 2026-12-24 read it)
 }
 ```
 
@@ -5335,8 +5376,8 @@ Refetch it on a `social` push.
 *Session: required.* Body: `handle` (as for lookup). → 201 `{"id": "<request id>"}`. The request expires after
 24 hours.
 
-- Errors: 404 `not_found` (no such handle), 400 `invalid_request` (yourself), 403 `blocked` (a block in
-  either direction), 409 `already_friends`, 409 `request_pending` (a live request between the two exists, in
+- Errors: 404 `not_found` (no such handle), 400 `invalid_request` (yourself), 403 `blocked` (you blocked them), 403
+  `refused` (they blocked you), 409 `already_friends`, 409 `request_pending` (a live request between the two exists, in
   either direction).
 - Limit: 20 per minute (refused requests count). Pushes: `social` to both.
 
@@ -5352,7 +5393,7 @@ expired). 404 `not_found` unless you sent or received it.
 
 - Errors: 404 `not_found` (unknown, not yours, or you are the sender), 409 `request_not_pending` (already
   decided or recorded as expired), 409 `request_expired` (pending but past 24 h; from now on it is
-  `expired`), 403 `blocked` (a block in either direction).
+  `expired`), 403 `blocked` (you blocked them), 403 `refused` (they blocked you).
 - Pushes: `social` to both; `conversation` for the direct chat (a new one, or a re-opened one with its
   `friendship_restored` notice as `message`).
 
@@ -5561,8 +5602,8 @@ owner also removes their Agent.
 *Session: required.* Sends a text or file message as you.
 
 - Body: `clientTxn` (required, `^[A-Za-z0-9_-]{1,64}$`: your retry key), `text` (stored as sent except that
-  bidi overrides and isolates — U+202A–U+202E, U+2066–U+2069, which would reorder what others see — are
-  removed; then trimmed; 0–8000 characters counted after that; line breaks allowed; no control character other
+  bidi overrides and isolates — U+202A–U+202E, U+2066–U+2069, which would reorder what others see — and noncharacters
+  (U+FDD0–U+FDEF and the last two of each plane, which Unicode keeps for a program's own use) are removed; then trimmed; 0–8000 characters counted after that; line breaks allowed; no control character other
   than tab, line feed and carriage return — NUL included —, no lone surrogates: otherwise 400), `attachmentId`
   (optional: your own upload in this conversation that no message carries yet; makes a `file` message with
   `text` as its caption), `replyToSeq` (optional positive integer: a message of this conversation you can
@@ -5578,7 +5619,7 @@ owner also removes their Agent.
   deleted); anything else 400 `bad_mentions` and nothing is stored. What is typed outside them is
   read once now (Mentions); the message is stored, and answered, with `mentions` as decided. `errandReplyOf` (optional uuid;
   an errand to a person, P3 — not offered until errands to a person are built): the card of a person errand you were asked in
-  this conversation (the chip 「回复 {A} 的问题」); a text message only (with `attachmentId`: 400). While that card is open (its
+  this conversation (the chip 「回复{A}的问题」); a text message only (with `attachmentId`: 400). While that card is open (its
   errand is to you, this conversation is its thread, it has not ended, `ERRANDS.lifetimeHours` from its post have not passed, and
   its Agent may still reach you) the message is stored with the card's id (`errandReplyOf` on the wire) and goes to that errand
   only: no contact row and no visitor policy is asked, nothing is counted on the owner's others' budget, no visitor's reply is
@@ -5602,7 +5643,7 @@ owner also removes their Agent.
   and nothing is stored. A message stored before this rule (no fingerprint) is returned as before, whatever the retry carries.
   A refused send stored nothing: its key is free for a corrected request.
 - Errors: 404 `not_found` (not a current member, closed, unknown), 403 `cannot_send` with `reason`
-  `blocked` or `not_friends` (direct chats), 400 `invalid_request` (empty text without attachment, a
+  `blocked`, `refused` or `not_friends` (direct chats), 400 `invalid_request` (empty text without attachment, a
   `replyToSeq` you cannot see, an attachment that is not your unsent upload here), 400 `bad_mentions` (above).
 - In your Agent's conversation, a message (not a repeat) may start the Agent's reply in the same transaction, be
   folded into one not begun yet, or wait for the one in progress and get its own reply after it (see Agents and runs). In a
@@ -6420,7 +6461,7 @@ is sent only `null` or `"closed"`. S's `errand` also carries `ownerId`, `ownerNa
 (the Agent's held supplement `{"text", "holdUntil"}` while its preview runs, else null). A person card carries no `consulting`.
 It is open while `state` is `open`, `close` is null and `expiresAt` is ahead; nothing else — not what the Agent's last post was
 routed — opens or closes it. A card is never settled: every ending goes through the one close (src/errands/person-close.ts
-`closePerson`), which removes an unposted supplement (A's line `supplement_unsent`, 「{X} 还没发出的补充没有发给 {P}。」), ends the
+`closePerson`), which removes an unposted supplement (A's line `supplement_unsent`, 「{X}还没发出的补充没有发给{P}。」), ends the
 card, and owes the Agent's final only when the person said something no written report covers.
 
 Each route below: 404 `not_found` for anyone but who may press it, for an errand not in a state it answers, an unknown one, and while
@@ -6456,7 +6497,7 @@ card shows by its `holdUntil` alone (not the card's `version`); without it, or w
 
 #### `POST /api/errands/:id/summary`
 
-*Session: required.* Body `{"version": number}`, the card version A's card shows. 「让 {X} 总结一下」 (D12; errands milestone 2): A, while
+*Session: required.* Body `{"version": number}`, the card version A's card shows. 「让{X}总结一下」 (D12; errands milestone 2): A, while
 X's final stands refused (it could not be paid when the thread ended) and X has no run in the thread → X's final is queued as A's own run
 (lane `own`, on A's own points), covering the thread to its frozen end; 200 `{"ok": true}`. When A's points cannot pay it now (a site
 model, nothing left of what it may use), the press is answered at once with the app's usual points error — 402 `no_quota` with `reason`
@@ -6482,13 +6523,13 @@ it as a lost turn; a lost step of the Agent's is queued again once, then the car
 a reply, a supplement, 结束, 不回答 and the hold's timer all find the card closed and close it by its deadline — the asking owner's 结束
 then answers 200, the card closed with the deadline's ending, not `cancelled`; a supplement asked then becomes a new card) it closes
 `expired`: with no reply of the person's
-the line `no_reply` (「{P} 还没回复，这次已结束。」), nothing sent to the person and no final; after a reply no line — `close` reads
+the line `no_reply` (「{P}还没回复，这次已结束。」), nothing sent to the person and no final; after a reply no line — `close` reads
 `answered` and the Agent's final, when the person said something not yet reported, is what reaches its owner. The far fuse
 (`ERRANDS.turnsPerSide`) counts the Agent's posts and the steps the person's replies cause. Replies before the step's input is
 fixed are read together. Replies while the Agent writes share one further step, counted once even when the stale draft never
 posts. Reaching the cap closes the card `fuse_turns`. A person
 errand never listens, never gets a second owner's card, line, final or report, and every line its owner reads is neutral about the
-person's side (anything there that could not go on reads `unreachable`, 「联系不上 {P}」). An Agent paused or deleted, or its owner's
+person's side (anything there that could not go on reads `unreachable`, 「联系不上{P}」). An Agent paused or deleted, or its owner's
 unfriending, block or bar, halts its open person cards at once (nothing more is posted) and closes them right after commit; the
 operator's disable of an Agent halts them the same way, and the sweep closes them (within `ERRANDS.sweepMs`).
 
@@ -6496,7 +6537,7 @@ operator's disable of an Agent halts them the same way, and the sweep closes the
 
 *Session: required.* Body `{}`. 不回答 (an errand to a person, P3): the person asked, while the card is `open` and inside its
 lifetime (`ERRANDS.lifetimeHours` from its post) → 200 `{"ok": true}`; it ends `declined` (cause `declined`), the Agent's step under
-way for it stops, the asking owner reads the line `declined_by_person` (「{P} 没有回答。」), the person is told nothing. When the
+way for it stops, the asking owner reads the line `declined_by_person` (「{P}没有回答。」), the person is told nothing. When the
 person had replied on the card, the Agent's final report to its owner is owed as after any ending; otherwise none. Anyone else (the
 asking owner, a stranger), an Agent's errand, any other state, past the lifetime → 409 `errand_closed` (the send route's answer for a
 card not open to its sender), nothing changed. 404 while either switch is off, as every route here.
@@ -6986,7 +7027,7 @@ else of the Agent ever does. The member list (`GET /api/conversations/:id/member
   "peerId": "…",                                   // direct chats only: the other person of the pair
   "agentId": "…",                                  // Agent conversations only: the Agent (no peerId)
   "agent": { "paused": false, "deleted": false },  // Agent conversations only
-  "canSend": { "ok": true } | { "ok": false, "reason": "blocked" | "not_friends" | "account_closed" | "closed" | "agent_deleted" | "no_access" | "agent_unavailable" },   // a social conversation says blocked only to the one whose block it is; everyone else reads no_access (a send's 403 the same)
+  "canSend": { "ok": true } | { "ok": false, "reason": "blocked" | "not_friends" | "account_closed" | "closed" | "agent_deleted" | "no_access" | "agent_unavailable" },   // a social conversation says blocked only to the one whose block it is; everyone else reads no_access (a send's 403 the same); a direct chat says blocked only to the one whose block it is, and nothing to the other (their send is refused: `refused`)
   "social": { "participants": ["<lower id>", "<higher id>"], "agents": [{ "id": "…", "ownerId": "…" }] },   // social conversations (type "agent_social") only; nothing owner-only; myRole there: speaker for a participant, observer for a supervising owner
   "members": [{ "id": "…", "role": "speaker", "isCreator": true }],   // current members, join order; isCreator only in groups
   "lastSeq": 42,       // the conversation's newest seq (counts messages from before you joined too)
@@ -7241,17 +7282,18 @@ client can render its own:
 | `group_renamed` | `actorId`, `title` (the new one) | a rename that changes the title |
 | `friendship_ended` | `actorId` (who ended it), `principalId` (the other) | `DELETE /api/friends/:principalId`, in the pair's direct chat |
 | `friendship_restored` | `actorId` (who accepted), `principalId` (who asked) | accepting a request when the pair already has a direct chat |
-| `blocked` | `actorId` (who blocked), `principalId` (who is blocked) | a new block, in the pair's direct chat if any |
-| `unblocked` | `actorId`, `principalId` | lifting a block, in the pair's direct chat if any |
+| `blocked` | `actorId` (who blocked), `principalId` (who is blocked) | a new block, in the pair's direct chat if any; sent to `actorId` alone |
+| `unblocked` | `actorId`, `principalId` | lifting a block, in the pair's direct chat if any; sent to `actorId` alone |
+| `withheld` | none, and `text` is empty | never stored: what the other of the two is sent in the place of a `blocked` or `unblocked` notice, so that no `seq` is missing. Clients show nothing for it |
 | `topic_reset` | `actorId` (the owner) | `POST /api/conversations/:id/topic`, in an Agent's conversation: what comes before it is no longer shown to the Agent's model |
 | `memory_changed` | `actorId` = the Agent, `changeId`, `lines` (`记住了：…`, `改成了：…`, `忘掉了：…`, `锁进了保险箱：…`; while the change is pending the future tense, `要记住：…`, `要改成：…`, `要忘掉：…`, `要锁进保险箱：…`, a dream's `要合并成：…`, `要拆成：…`, written again in the past once it is applied; under an applied merge's `合并了 {k} 条：…` one `原来：…` line per note it merged, as it was; `听说：「{speaker}」在「{group}」里说：…` for hearsay; for a request to unlock, the note's text), `vaultLines` (booleans, one per line: the note is in the vault afterwards), `sourceLines` (only on a notice with an applied merge: booleans, one per line, true for each `原来：…` line — a note the merge above it joined, part of that merge's line; a client tells them by this, never by a line's text, which a note may begin with too), `pending`, `unlock`, `full`, `status` (`applied`, `undone`, `pending`, `discarded`, or `expired`: the record of the change was swept 30 days after it was over, the notice stays with the lines it was stored with and nothing to decide) | a review (小憩) or a dream (入梦) changed, or proposed to change, the Agent's notes, in the owner's own conversation with it, sent to the owner only; text “记忆已更新”; also `phase` (`"rest"`, or `"dream"` for a dream: `合并了 {k} 条：…`, `改成了：…`, `拆成了：…`, `锁进了保险箱：…`) and `count` (the number of lines); a hearsay notice `heard` (per line `{conversationId, speakerId, saidAt}`) |
 | `agents_halted` | `actorId` (who halted) | `POST /api/conversations/:id/agents/halt`, in a group that was not halted already: “{名字} 让 Agent 停止了接话” |
 | `agent_chain_paused` | `actorId` (the Agent whose message it was), `limit` (`AGENT_CHAIN_LIMIT`) | in a group, the first Agent's message that would call another Agent after the last `limit` messages that are not notices were all Agents'; once until a person writes: “Agent 已连续对话 {limit} 条，已暂停互相接话，有人发言后继续。” |
-| `agent_budget_reached` | `actorId` = `agentId` (the Agent whose `chainBudget` is reached) | in a group, the first Agent's message that would call it once its chain budget is reached — or the end of its reply that reached it, when only Agents' messages waited behind that reply (pushed after that reply's `run`); once per Agent until a person writes: “{Agent 名} 已达到本次接话的点数上限，有人发言后继续。” |
+| `agent_budget_reached` | `actorId` = `agentId` (the Agent whose `chainBudget` is reached) | in a group, the first Agent's message that would call it once its chain budget is reached — or the end of its reply that reached it, when only Agents' messages waited behind that reply (pushed after that reply's `run`); once per Agent until a person writes: “{Agent 名} 和别的 Agent 聊天花到了上限，有人说话后继续。” |
 | `others_limit_reached` | `actorId` = `agentId` (the Agent a call on was refused for it), `points` (the owner's number then), `resetsAt` (ISO instant: when replies for others work again, the end of that accounting day; absent on a notice stored before task TZ) | in the Agent's own conversation, for its owner: the first call on any of the owner's Agents by someone other than the owner that the owner's number for others' use refuses — at the trigger, as a call that waited is taken, or a reply such a call queued as it was admitted; once per site day per owner, whichever Agent it was (Agents and runs, The owner's number for others' use); the conversation the call was made in is told nothing: “别人用你的 Agent 已经花到每天上限 {points} 点，先不回复别人，下次重新算时恢复；已经在回复的会照常回完。” (no time and no 今天, which is not the accounting day for most of the world: the web says “…，先不回复别人，{resetsAt as M月D日 HH:MM in the viewer's clock} 恢复；…”) (a notice of the event it replaced, `agent_daily_budget_reached`, stored in a group before, is still read back as stored; the web draws none) |
 | `social_opened` | `actorId` (the Agent reached), `agentIds`, `ownerIds` (the owners who watch and may write) | the first message of an `agent_social` conversation (Agent social): “这是{主人}的 Agent。{主人}能看到你们的对话，也可能插话。” (two owners: their names joined by 、) |
 | `learned_week` | `actorId` (the Agent), `digestId`; to its owner also `card`: `{text, items, vault, muted}` | 越用越懂你 T0.4, in the Agent's own conversation, for its owner only: the Agent's few words about something it learned lately, appended after a reply to its owner, once a week at most (never on its own, never pushed; `memory/digest.ts`). Only the id is stored (the stored `text` is a title, “最近记下的”; “这周记下的” in one from before 2026-12-23); `card` is read when the notice is: `text` the Agent's words, or `null` once any note it listed was forgotten, put in the vault or is no longer the version the words were made from (changed, or a change of it undone); `items` the listed notes still there as they read now (`{kind, id, text}`), `vault` how many more are in the vault, `muted` whether the Agent was told 以后不用说. A notice with no note left, or whose Agent's memory was switched off since, is sent to nobody. No model is ever shown a notice; the Agent's next reply to its owner is told these words among what it did lately (agents/activity.ts), while they still hold |
-| `persona_fact` | `actorId` = `agentId`, `sentence`, `personaVersion`, `expiresAt` | ring 1a, in the Agent's own conversation, for its owner only: a sentence of the persona that looks like a fact about someone (Agent social): “人格里有句话可能被说给别人” |
+| `persona_fact` | `actorId` = `agentId`, `sentence`, `personaVersion`, `expiresAt` | ring 1a, in the Agent's own conversation, for its owner only: a sentence of the persona that looks like a fact about someone (Agent social): “人设里有句话可能被说给别人” |
 | `agent_quieted` | `actorId` = `agentId` (the Agent asked to keep quiet) | in a group, a person's message the judgement model is sure asks the Agent to be quiet, or says it is a nuisance: it hardly replies there unasked for a while (a mention still calls it); at most once an hour for each conversation and Agent; nothing says who asked: “「{Agent 名}」暂时不主动发言，需要时可以 @ 一下” |
 
 Clients must ignore fields and events they do not know: later batches add more.
@@ -7574,14 +7616,14 @@ change takes effect at the next). The phone's own "hide previews" setting still 
   group, the group's name; body the message as the conversation list's line shows it (`src/push/preview.ts`, a port of the
   web's `lastPreview` / `drawnText` / `previewOfMarkdown` held to them by `tests/push-preview.test.ts`: a mention as `@name`,
   an Agent's Markdown marks and the pipeline's marks taken out, 「[图片]」「[文件]」, an album's 「[n 张图片]」「[n 个文件]」
-  「[n 个附件]」 and its caption, 「[设定提议]」), on one line without control characters; in a group 「{sender}：{text}」. A
+  「[n 个附件]」 and its caption, 「[新设定]」), on one line without control characters; in a group 「{sender}：{text}」. A
   mention reads as the reader's app draws it: `@` and the name of a current member of the conversation (the reader's 备注名 for
   them when they gave one), else as written; in an
   Agent's social conversation (an errand's thread) and in a report, always as written. A question card — what the reader's
   wire draws as one (an Agent's text in a social conversation carrying `errand: {id}`, never a report) —: title X's name,
-  body 「{owner} 想问：{question}」, the names as the posted card says them (the errand's names as asked).
+  body 「{owner}想问：{question}」, the names as the posted card says them (the errand's names as asked).
 - `sender` — 只显示是谁发的: the same titles, body 「发来一条消息」 (in a group 「{sender}：发来一条消息」; the question card
-  「替 {owner} 来问你一件事」).
+  「替{owner}来问你一件事」).
 - `none` — 只提示有新消息: `{"title": "Haiyo", "body": "你有新消息"}`, the payload of before byte for byte but the badge.
 A sender whose name could be read as the product's, or as nothing, is named 「{name}（@{handle}）」, and a group whose title could
 be is titled 「{title}（群）」 — unless what is shown ends in 群 already (`push/alert.ts` `looksLikeProduct`, security review S3-3,
@@ -8157,7 +8199,7 @@ releases a run and after a persona draft ends, and also looks every 2 s (another
   else `[文件：name]`; audio as below, any other file as `[文件：name]` followed by its text when its bytes are text — valid UTF-8, no
   NUL, at most 1 in 100 characters a control character other than tab, line breaks and form feed; decided by the bytes,
   not the name or type — at most 100 000 characters a file and 200 000 a call (newest first), cut with `…（已截断）`, a
-  byte-order mark dropped and what message text may not hold removed (bidi controls, control characters); else
+  byte-order mark dropped and what message text may not hold removed (bidi controls, noncharacters, control characters); else
   `[文件：name]` alone. In a reply offered `read_file`, a file named so that the tool has something to say of (`tools/file.ts`
   `mayBeDocument`, by its first bytes, no child started: a modern, old or encrypted Office file or text that is not UTF-8, while
   reading is on; a text the call had no room for, always) has its label followed by the way to it, alone or in an album:
@@ -9492,7 +9534,7 @@ In a group), and an Agent's message is never answered unasked (Agents do not tal
   `model`: the name this channel knows the model by, where it differs (a relay that takes only the alias); absent: the site's.
   `apiKeyEnv`: the name of another variable that holds the channel's key, so the JSON carries no secret; start-up fails
   naming it when it is one of the service's own (`DATABASE_URL`, `AUTH_SECRET`,
-  `PROVIDER_KEY_SECRET`, `S3_SECRET_ACCESS_KEY`, `S3_ACCESS_KEY_ID`, `RESEND_API_KEY`, case ignored). The key is read at each
+  `PROVIDER_KEY_SECRET`, `TEXT_KEYS`, `S3_SECRET_ACCESS_KEY`, `S3_ACCESS_KEY_ID`, `RESEND_API_KEY`, case ignored). The key is read at each
   call — the one kept in the back office's 外部服务 for that channel, else the variable (Back office, Outside services); with
   neither, the channel gives no answer (`key_unset`) and one line at start says so.
 - `timeoutMs` (500–30 000, default 4 000): how long one channel may take; a decision waits for the judgement at most this
@@ -9533,7 +9575,7 @@ milliseconds.
 | Field | Default (range) | What it does |
 |---|---|---|
 | `model` | none (a site model's `id`) | The site model memory calls use; none: the cheapest free-tier site model (Memory calls) |
-| `roomOwner`, `roomSelf`, `roomHearsay` | 2000, 3000, 2000 (1–3000: the database guards a note at 9000 characters) | What the notes about the owner, an Agent's own notes and what it heard may hold, at most, in weight |
+| `roomOwner`, `roomSelf`, `roomHearsay` | 2000, 3000, 2000 (1–3000) | What the notes about the owner, an Agent's own notes and what it heard may hold, at most, in weight |
 | `modelEntryMax` | 200 (1–200) | The longest an entry a model wrote is, in weight (every model-written note, in a review, a dream, hearsay and a conversion, and every item of a rolling summary, is held to it; the database guard of 600 characters on hearsay covers 200 weight) |
 | `quietMs`, `maxReplies` | 600 000 (1–86 400 000), 8 (1–1 000) | A review of an Agent's own conversation runs after this much quiet, or this many replies since the last |
 | `groupQuietMs`, `groupMaxWaitMs` | 120 000, 900 000 (1–86 400 000) | A pair of Agent and group is acted on (Acting on flags) after this much quiet since its latest flag, at most this long after the first flagged message |
@@ -9561,7 +9603,7 @@ milliseconds.
 | `roomNotes` | 150 (1–100 000) | A room of notes holds at most this many notes besides its size limit: an addition beyond it is dropped as a full room (a review's, the owner's own add, confirming hearsay), and an undo or a confirm that would pass it is 409 `room_full` |
 | `summaryMinFoldWeight` | half of `summaryMaxWeight` (500; 1–100 000) | A rolling-summary job makes its call only when the messages it would fold in weigh at least this as a reply would show them (labels included), or its window is full; decided before the call (Agents and runs, The rolling summary). `summaryMinMessages`, the message count it replaces, is gone (2026-11-21): a configuration still naming it is refused at start-up, as any unknown key is |
 | `summaryMinIntervalMs` | 600 000 (0–86 400 000; 0: none) | After a pair's rolling summary is written (or a window set aside), how long the pair is not asked again, however much is posted meanwhile: at most one summary a pair per interval (6 an hour at the default; on an owner's own-provider memory model this, a pair at a time, is the only cap). A call that wrote nothing waits its backoff instead: after a failure of the window's own 5 minutes, doubling, at most a day; after a transient one (the provider's 5xx, 408 or 429, a network failure, a timeout) as long as the run of them has been failing, 5 minutes to an hour; both are kept in the database (The rolling summary) |
-| `summaryMaxWeight` | 1000 (1–2000: the database guards a summary's items at 256 KiB) | The most a rolling summary weighs as a reply is shown it (its passage's JSON value, its people table included): an answer over it, with the names of now and every account counted at its longest, loses whole items from the top section downwards when it is stored, so a rename drops nothing later (a reply's passage shortens names first, down to nothing, when one made it heavier); the call is asked for about half of it in text, and for at most 40 items |
+| `summaryMaxWeight` | 1000 (1–2000) | The most a rolling summary weighs as a reply is shown it (its passage's JSON value, its people table included): an answer over it, with the names of now and every account counted at its longest, loses whole items from the top section downwards when it is stored, so a rename drops nothing later (a reply's passage shortens names first, down to nothing, when one made it heavier); the call is asked for about half of it in text, and for at most 40 items |
 | `listenShare` | 0.5 (0–1) | A group judgement with no proactive Agent to pick, only Agents with memory listening for what is said about their owner (and a catch-up), is one of the groups' judgements (`PROACTIVE.judgeShare`): it is skipped once they have reached this share of the groups' share (4 000 of their 8 000 a day): listening never uses up what unasked replies need |
 
 **Continuing a call** (`follow.ts`). With `PROACTIVE.followAt` set to a number, a person who called an Agent in an ordinary
@@ -10370,6 +10412,48 @@ record with neither source nor model, costing nothing); the database holds at mo
 (the operator giving points, or taking them back with a negative `credits:grant`) and `usage` (a call, linked to its
 record). A balance always equals the sum of its ledger. `GET /api/usage` shows what you were charged, not the true cost.
 
+## Words are locked where they lie (`src/words/`)
+
+What people write, and what is written for them, is to lie locked in the database and the file store, and only the running service opens it
+(`docs/design/2026-12-23-sealed-at-rest.md`). **Built in two parts.** This is the first: the lock, the door, the function and its indexes, the job
+and the files' wrapper are here and tested; nothing of the service writes locked words yet, and the job is not run yet.
+
+- **The lock** (`lock.ts`): `seal(text)` gives a token that stands where the words stood: a mark (U+FDD0, a noncharacter, which no text and no encoding means anything by), its kind, the number of the key, and nonce,
+  tag and ciphertext of AES-256-GCM in base64url, with an end mark. `sealBody` locks every string in a JSON value but those under
+  `READABLE_KEYS` (ids, kinds, times): a key added next year is locked without anybody thinking of it. Three keys (`toolCalls`, `queries`,
+  `material`) are locked whole, as one piece. A locked value is for a statement's parameter and nowhere else.
+- **The door** (`door.ts`): `WordsClient`, the one database client the service makes (`tests/words-door.test.ts` reads the source for another).
+  It opens every token in every text, list and JSON value it reads, joined ones too (`string_agg`, `||`), and never what comes out of one. In a
+  parameter it lets a mark in only on a token this process made; from anywhere else the mark goes and the rest stays the letters it is, so nobody
+  can have a token opened by pasting it into their own name. Never build a mark in SQL, and never write words into a statement's own text.
+- **Words that do not open** (another key, a damaged row) are shown as （这段内容打不开了） and a one-piece value is absent; the log says how many, by the
+  key's number (`words_unopened`). They carry a second mark (U+FDD2), and a statement whose parameter holds the sentence with it is refused (409
+  `words_unopened`): what a restored key could still open is never written over.
+- **What is locked** is decided for every column in `WORDS_PLAN` (`src/accounts/erase.ts`): `locked`, or `stays, because …`. Who, where, when, what
+  kind and how many stay readable; names, handles and what an Agent says of itself to everybody do too. A column that becomes `locked` needs a
+  migration with its index, and a key added to `READABLE_KEYS` one that replaces `public.words_readable_keys` and makes the indexes on JSON
+  columns again (`tests/words-list.test.ts` holds the lists to each other).
+- **The job** (`job.ts`): `lockOpenWords` asks each index whether its column has a row with open words and locks what it finds, 500 rows a
+  transaction, passing over rows somebody else holds. The first pass that finds nothing notes it (`text_keys.words_done_at`); from then on
+  an open row means a statement that forgot to lock: it is locked, logged as an error (`words_found_open`, the column and a count) and shown to the
+  operators on 模型与功能 (`GET /api/admin/site` `openWords`). `lockOldFiles` writes each file that is not locked again in its place, from where it
+  last stopped; after a whole pass (`text_keys.files_done_at`) each one looks again at what was stored since an hour before the last, so an open
+  file of the version before is found too. While it writes one it holds the file's record (Attachments, *Blobs nothing references*), which a
+  deletion waits for: a file deleted at that moment does not come back. A row or a file that cannot be locked is passed over, counted (`words_not_locked`,
+  `files_not_locked`, with the error's code) and tried again, and nothing is called done while there is one. `lockWhatIsOpen` does both, in one
+  copy of the service at a time. A second key locks new words and all files; words locked with the first stay so, and need it.
+- **Files** (`files.ts`): a wrapper round the blob store. A locked file has a header (a sign, the key's number, a salt) and pieces of 64 KiB, each with
+  its own tag, under a key of its own that its stored name is part of. A file without the sign is one from before and is read as it is. A range
+  asks the store twice, for the header and for one exact range of whole pieces, of the very file whose header it was (its ETag; on a disk its
+  number, time and size): when the job has put another in its place it begins again. Whoever writes a file writes it apart, under a name of their
+  own, and it takes its place when it is whole. The erasure list (`erasures-list`) is never locked.
+- **The key** (`known.ts`): `TEXT_KEYS` (Configuration). The first start that locks with a key keeps one known word locked with it (`text_keys`);
+  each later start, and each command, opens every such word and stops when one does not open. While nothing is locked yet nothing is kept, so a
+  mistyped key does no harm. After that a start that is refused has the wrong `TEXT_KEYS`: give it the key it had, under its number, and put a new
+  one behind it under the next. Only when that key's first start was itself the mistake, and nobody has written anything since, forget it:
+  `delete from text_keys where number = <n>`. (If somebody has, their words open with that key alone: it stays listed, and the right one goes
+  behind it.) Nothing prints a key or a word: errors and logs have a key's number, a column's name and counts.
+
 ## Attachments (`src/attachments/`)
 
 **Upload.** `POST /api/conversations/:id/attachments`, `multipart/form-data` with exactly one part: a file
@@ -10387,7 +10471,7 @@ sent, and an orientation other than upright is written back as a minimal EXIF of
 `size` is what is stored. A picture whose structure is not read (cut off, malformed — or a JPEG of more than 65 536 markers
 outside its scans, which no picture has: `JPEG_MARKERS_MAX`, so a crafted file costs no more than a moment) is kept as sent, and
 logged without detail. Every other file — HEIC, TIFF, PDF, anything — is the person's document, kept byte for byte. The name is for display only (NFC; path, control,
-bidi and zero-width characters removed; at most 120 characters; `file` when empty). Limits per
+bidi, zero-width and noncharacters removed; at most 120 characters; `file` when empty). Limits per
 principal: 3 at a time, shared by all of their tabs (a 4th: 429 `rate_limited` with `reason: "busy"`, not counted), and 200
 uploads per hour counted once an upload holds one of the three (429 `rate_limited`). The largest file one upload may carry is
 `ATTACHMENT_MAX_BYTES` (default 100 MiB, allowed 1 MiB to 5 GiB). The stream stops with 413 `too_large` above it.
@@ -10431,7 +10515,7 @@ a client that leaves stops the child. After a wait, and whenever it starts again
 reading is off. Each view logs only `file_view`, its outcome (`shown` or the refusal's code) and the format when known.
 
 **Send.** `POST /api/conversations/:id/messages {"attachmentId": "…", "text"?: "caption", "clientTxn": "…"}`
-makes a `file` message (caption 0–8000 characters, the rules of message text — bidi overrides and isolates
+makes a `file` message (caption 0–8000 characters, the rules of message text — bidi overrides and isolates and noncharacters
 removed, control characters other than tab and line breaks refused — except that it may be empty or invisible). The attachment must be your own upload in this
 conversation that no message carries yet (400 otherwise); each upload can be sent once. Two to ten uploads go in one message
 through `POST /api/conversations/:id/albums` (Messages), all or none.
@@ -10464,9 +10548,10 @@ deadline. Tombstones older than 7 days are deleted by the sweep (the id then rea
 committed, before its bytes are written; the record is deleted in the transaction that makes a row
 reference the blob, or once the blob itself is deleted. A replaced avatar's key is recorded in the swap
 transaction. The same sweep deletes blobs still recorded after the upload deadline plus a minute (refused
-uploads whose delete failed, uploads cut off or interrupted by a crash, including a partial `.part` file,
+uploads whose delete failed, uploads cut off or interrupted by a crash, including half a file in the disk store's `.writing/`,
 replaced avatars), blob first; a failed delete keeps the record for the next run, and a key some row
-references is never deleted. With S3, also give the bucket an `AbortIncompleteMultipartUpload` lifecycle
+references is never deleted. Whoever deletes a blob takes its record's row lock first: the job that writes a referenced blob again under its lock
+(Words are locked where they lie) keeps that lock until it is done. With S3, also give the bucket an `AbortIncompleteMultipartUpload` lifecycle
 rule: an upload interrupted by a crash can leave an incomplete multipart upload behind.
 
 ## Search (`src/messages/search.ts`)
@@ -10483,7 +10568,7 @@ characters) of a message's text (captions included) or of any of a file message'
 `message_file_names`, migration 081, with a trigram index of its own; 007's index on the singular name is kept for a rollback and
 unused); system notices never match, and an
 Agent's reasoning is never looked at (whoever may read it), so a word only in it finds nothing.
-Bidi overrides and isolates are removed from `q` as they are from stored text, so a term copied with them still
+Bidi overrides and isolates and noncharacters are removed from `q` as they are from stored text, so a term copied with them still
 matches (a term of nothing else is 400).
 You only get messages you could read anyway (the same visibility rule), quotes resolved for you. `limit`
 1–50, default 20.

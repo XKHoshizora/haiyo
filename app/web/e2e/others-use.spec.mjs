@@ -44,12 +44,12 @@ for (const [size, contextOptions] of SIZES) {
     await expect(main.locator("h2")).toHaveCount(1);
 
     // The default the service gives every owner, in the sentence; what it covers under it.
-    const points = main.getByLabel("每天的访客额度");
+    const points = main.getByLabel("别人每天能用的额度");
     await expect(points).toHaveValue("300");
-    await expect(main).toContainText("你所有的 Agent 合在一起算，主动回复的也算。");
+    await expect(main).toContainText("你所有的 Agent 合在一起算。");
     await expect(main.getByText("今天已用额度 0 点").first()).toBeVisible();
     await expect(main.getByText(/正常|今天给别人的额度用完了，(今天|明天) \d\d:\d\d 恢复/).first()).toBeVisible();
-    await expect(main.getByText("别人在群里 @ 你的 Agent，都算在访客额度里。")).toBeVisible();
+    await expect(main.getByText("别人在群里 @ 你的 Agent，费用算你的。每天最多用多少，由你定。")).toBeVisible();
     // No Agent-by-Agent estimate, no count of answers.
     await expect(main).not.toContainText("大约能回");
     await expect(main.getByLabel("每天最多回复的次数")).toHaveCount(0);
@@ -73,7 +73,7 @@ for (const [size, contextOptions] of SIZES) {
     await integShot(page, "41-use-page-wrong-number");
     await page.reload();
     const again = page.getByRole("region", { name: NAME });
-    await expect(again.getByLabel("每天的访客额度")).toHaveValue("35.5");
+    await expect(again.getByLabel("别人每天能用的额度")).toHaveValue("35.5");
 
     expect(await noSideways(page)).toBe(true);
     await targetsAre44(again);

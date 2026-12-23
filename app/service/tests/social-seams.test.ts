@@ -171,7 +171,7 @@ describe("the notice sentences", () => {
       `这是${name}的 Agent。${name}能看到你们的对话，也可能插话。`,
     );
     const iso = new Date().toISOString();
-    expect(await renderNotice(db, "x", { event: "persona_fact", actorId: agent.id, agentId: agent.id, sentence: "s", personaVersion: 1, expiresAt: iso })).toBe("人格里有句话可能被说给别人");
+    expect(await renderNotice(db, "x", { event: "persona_fact", actorId: agent.id, agentId: agent.id, sentence: "s", personaVersion: 1, expiresAt: iso })).toBe("人设里有句话可能被说给别人");
   });
 
   it("two owners are joined by 、", async () => {

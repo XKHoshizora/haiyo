@@ -191,7 +191,7 @@ describe("2. no_reply: past the lifetime with no reply of P's", () => {
     expect(await linesOf(id)).toEqual([{ owner_id: a.id, code: "no_reply" }]);
     await app.deps.errands.idle();
     const line = (await db.query<{ body: { code: string; text: string } }>("select body from messages where conversation_id = $1 and body ->> 'event' = 'errand_line'", [x.own])).rows;
-    expect(line.map((l) => [l.body.code, l.body.text])).toEqual([["no_reply", "小周 还没回复，这次已结束。"]]);
+    expect(line.map((l) => [l.body.code, l.body.text])).toEqual([["no_reply", "小周还没回复，这次已结束。"]]);
     await nothingForP(id, s, inS);
     // A second sweep changes nothing; a reply now is errand_closed.
     await sweep(sweepDeps());
