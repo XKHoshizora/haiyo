@@ -273,11 +273,19 @@ export const WORDS_PLAN: readonly WordsEntry[] = [
   // ── Rows that stay as shells and lose their words
   {
     table: "agent_runs",
-    columns: ["error", "errand_basis"],
+    columns: ["errand_basis"],
     act: "clear",
     lock: "locked",
-    sql: "update agent_runs set error = null, errand_basis = null where owner_id = any($1::uuid[])",
-    why: "what a reply ended with, an errand's running summary",
+    sql: "update agent_runs set errand_basis = null where owner_id = any($1::uuid[]) and errand_basis is not null",
+    why: "an errand's running summary",
+  },
+  {
+    table: "agent_runs",
+    columns: ["error"],
+    act: "clear",
+    lock: "stays, because it is one of the service's own codes, and an index (174), a trigger (100) and later replies look for some of them",
+    sql: "update agent_runs set error = null where owner_id = any($1::uuid[]) and error is not null",
+    why: "the code a reply ended with",
   },
   {
     table: "agent_runs",

@@ -120,6 +120,26 @@ it("every locked column has its index of open rows, and there is no other: a col
   expect(plan).toContain("messages_body_open_words");
 });
 
+it("no index, check, trigger or function compares a locked column with a fixed word: a column that is looked at so holds the service's codes, and stays readable", async () => {
+  const { rows } = await db.query<{ t: string | null; said: string }>(
+    `select tablename as t, indexdef as said from pg_indexes where schemaname = 'public'
+     union all select conrelid::regclass::text, pg_get_constraintdef(oid) from pg_constraint where connamespace = 'public'::regnamespace and conrelid <> 0
+     union all select tgrelid::regclass::text, pg_get_triggerdef(oid) from pg_trigger where not tgisinternal
+     union all select null, prosrc from pg_proc where pronamespace = 'public'::regnamespace`,
+  );
+  // (`<> ''` says only that there are words, which a token says as well; and a removed message's body, `{"removed": true}`, has none.)
+  const compared = (column: string) => new RegExp(`\\b${column}(::\\w+)? *(=|<>|!=|!?~~?\\*?|(not )?i?like|(not )?in|is (not )?distinct from) *(any *)?[( ]*(array\\[)?'[^'{]`, "i");
+  expect("where ((error = 'content_refused'::text) and x)").toMatch(compared("error"));
+  expect("if new.error in ('a', 'b')").toMatch(compared("error"));
+  expect("check ((error = any (array['a'::text])))").toMatch(compared("error"));
+  expect("check ((error <> ''::text))").not.toMatch(compared("error"));
+  const found = LOCKED_COLUMNS.filter((place) => {
+    const [table, column] = place.split(".") as [string, string];
+    return rows.some((r) => (r.t === null || r.t === table) && compared(column).test(r.said));
+  });
+  expect(found).toEqual([]);
+});
+
 const key = (n: number, fill: string): string => `${n}:${Buffer.alloc(32, fill).toString("base64")}`;
 const known = async () => (await db.query<{ number: number }>("select number from text_keys order by number")).rows.map((r) => r.number);
 

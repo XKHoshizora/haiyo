@@ -45,8 +45,11 @@ undecided one. Each entry gets "locked" or "stays, because …", and the tables 
   (`errands/resolve.ts:499`), so they cannot be hashed: what is remembered moves to an ordinary, locked column, and the key keeps ids alone
   (`forgetAsked`, `errands/askback.ts:186`, must still find an erased person's).
 - Easy to miss, so named here:
-  `agent_runs.errand_basis` and `error`, `memory_changes.ops`, `errand_extensions.held_*`, `agent_looks.description`, `image_generations.subject`,
+  `agent_runs.errand_basis`, `memory_changes.ops`, `errand_extensions.held_*`, `agent_looks.description`, `image_generations.subject`,
   `attachments.name`, `preview`, `made`, `admin_operations.receipt`, the desk's commands, subject and both bodies of `mail_outbox`.
+- A column that anything compares with a fixed word (an index, a check, a trigger, a `where`) holds the service's own codes and stays readable:
+  `agent_runs.error` is one, and the only one that looked like words. `tests/words-list.test.ts` reads the schema for another. Words that share
+  a column with codes would get a column of their own.
 - `message_cards.search_text` is deleted: the card has the words.
 - Plain hashes of words can be guessed at: the fingerprint (`messages/send.ts:64`), `external_desk_turns.hash` and `saidSha256` become HMAC(old hash). The old
   form is accepted too, or a message retried across the deploy would be refused.
@@ -55,7 +58,14 @@ undecided one. Each entry gets "locked" or "stays, because …", and the tables 
 
 **What moves out of SQL** (about 20 statements): cutting; looking up a remark or an appellation (that person's few rows are read and compared here, sorted
 before they are limited); the persona comparison (`memory/persona-aid.ts:312`); the name an erasure replaces (`accounts/erase.ts:527`). Length checks on
-locked columns go: the schemas hold them.
+locked columns go: the schemas hold them. Two tokens of one sentence are never equal, so whatever compares locked words, joins them to open ones or
+sorts by them moves too. Found when part 1 was reviewed:
+- `accounts/erase.ts:759` looks for a name in a receipt with `strpos`; `agents/look-moderation.ts:42` and `social/reports.ts:32-35` append open words
+  to what may be a token;
+- a timer's `what` is compared (`agents/timers/store.ts:136-138`, `218`) and is part of the unique index `agent_timers_one_per_ask`: two of one ask would
+  both be let in. The index needs something equal for equal words, such as an HMAC of `what` in a column of its own;
+- remarks: `principals/remarks.ts:39`, `62`, `74-79` (`position`, `char_length`, `group by`) and `149-150` (`is distinct from`);
+- `agents/store.ts:541` (`appellation <> excluded.appellation`: only saves a write) and `demo.ts:235` (a chat found by its title).
 
 **Search.** No index over words: beside locked text it gives them away. The service reads the person's messages newest first, in batches, opens and looks,
 for up to 2 seconds a request. The page then says how far back it has looked and goes on by itself while the person stays on it; the next request

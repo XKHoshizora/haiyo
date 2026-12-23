@@ -93,7 +93,6 @@ alter table owner_notes drop constraint owner_notes_text_check, add constraint o
 
 -- One index a locked column (src/accounts/erase.ts `WORDS_PLAN`), of nothing but the rows that have open words: empty when all is well, so
 -- asking costs nothing at any size. (The indexed value is a constant: the job wants the rows, in any order.)
-create index agent_runs_error_open_words on agent_runs ((0)) where public.words_open(error);
 create index agent_runs_errand_basis_open_words on agent_runs ((0)) where public.words_open(errand_basis);
 create index agent_runs_timed_open_words on agent_runs ((0)) where public.words_open(timed);
 create index errands_opening_text_open_words on errands ((0)) where public.words_open(opening_text);
@@ -200,7 +199,6 @@ drop index errand_reports_text_open_words;
 drop index errands_opening_text_open_words;
 drop index agent_runs_timed_open_words;
 drop index agent_runs_errand_basis_open_words;
-drop index agent_runs_error_open_words;
 alter table owner_notes drop constraint if exists owner_notes_text_check, add constraint owner_notes_text_check check (char_length(text) between 1 and 9000);
 alter table lesson_digests drop constraint if exists lesson_digests_text_check, add constraint lesson_digests_text_check check (text is null or char_length(text) between 1 and 3000);
 alter table image_generations drop constraint if exists image_generations_subject_check, add constraint image_generations_subject_check check (char_length(subject) <= 30);
