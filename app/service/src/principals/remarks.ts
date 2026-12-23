@@ -1,5 +1,5 @@
 import type { Config } from "../config.ts";
-import type { Queryable, Tx } from "../db.ts";
+import { tableThere, type Queryable, type Tx } from "../db.ts";
 import { AppError } from "../errors.ts";
 import { agentSeenSql, handleOf } from "./store.ts";
 
@@ -11,14 +11,10 @@ import { agentSeenSql, handleOf } from "./store.ts";
 // logged.
 
 /**
- * Whether `contact_remarks` is there: asked first, in the caller's snapshot, as one cheap statement — a statement that names a missing table
- * fails and would abort the caller's transaction (images/records.ts `recentPictures` does the same). A schema before 123 (its Down taken
- * while this code runs; the older migrations' tests run this code on one) then reads every principal as before: nobody has a remark.
+ * Whether `contact_remarks` is there: the database is asked as the app starts (app.ts), and not again before every reading. On a schema
+ * before 123 (the older migrations' tests run this code on one) every principal is read as before: nobody has a remark.
  */
-export async function remarksThere(q: Queryable): Promise<boolean> {
-  const { rows } = await q.query<{ there: boolean }>("select to_regclass('contact_remarks') is not null as there");
-  return rows[0]?.there === true;
-}
+export const remarksThere = (q: Queryable): Promise<boolean> => tableThere(q, "contact_remarks");
 
 /**
  * Slice 2: the 备注名 `ownerId` gave each of `ids`, by id (those with none are absent) — for what `ownerId`'s own conversation with their
