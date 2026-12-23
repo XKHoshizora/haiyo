@@ -16,7 +16,8 @@ import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { askFriendJudge, type FriendJudgeDeps } from "../src/agents/friends/judge.ts";
 import { calendarDate, clockTime, instantOf, ruleOf, type Rule } from "../src/agents/timers/when.ts";
-import { LINE_YES, lineKey, lineQuestions, TIMER_QUESTION, TIMER_YES, timerAsked, type Exchange } from "../src/agents/timers/words.ts";
+import type { Exchange } from "../src/agents/exchange.ts";
+import { LINE_YES, lineKey, lineQuestions, TIMER_QUESTION, TIMER_YES, timerAsked } from "../src/agents/timers/words.ts";
 import { createJudge, type Judge } from "../src/judge/client.ts";
 import { estimateTokens } from "../src/metering/tokens.ts";
 

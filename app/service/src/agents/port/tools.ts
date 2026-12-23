@@ -19,6 +19,8 @@ import { GENERATE_IMAGE, type DrawScope } from "../tools/image.ts";
 import { firstLookFailed } from "../first-look.ts";
 import { ALBUM_MIN } from "../../messages/model.ts";
 import { IMAGE_AFTER_FILE, imageMessageFull, SEND_FILE, type SendScope } from "../tools/send-file.ts";
+import { mayTellTool } from "../tell/tool.ts";
+import { MAY_TELL } from "../tell/words.ts";
 import { timerTool } from "../timers/tool.ts";
 import { TIMER } from "../timers/words.ts";
 import { UNUSABLE } from "../runtime/loop.ts";
@@ -83,7 +85,7 @@ export const toolsMethods = {
     const box = this.deps.toolbox;
     const flags = this.flags.get(run.id);
     if (!box || !flags?.tools) return Promise.reject(new Error("no tool is offered to this run"));
-    if (flags.tools.tapOnly && ((call.name === TIMER && !flags.tools.continues) || call.name === ASK_AGENT || call.name === "my_activity")) {
+    if (flags.tools.tapOnly && (((call.name === TIMER || call.name === MAY_TELL) && !flags.tools.continues) || call.name === ASK_AGENT || call.name === "my_activity")) {
       return { output: { error: UNUSABLE } };
     }
     // Pictures in chat (tools/image.ts): `generate_image` for a reply offered it — the owner's message it draws for, the worker's
@@ -199,6 +201,17 @@ export const toolsMethods = {
         { runId: run.id, agentId: run.agentId, ownerId: run.ownerId, conversationId: run.conversationId, place },
         call.input,
         (flags.timers ??= []),
+      );
+    }
+    // Who may be told what (agents/tell/tool.ts): kept or taken back in its own transaction, in the owner's own conversation alone.
+    if (call.name === MAY_TELL) {
+      if (flags.place !== "own" || flags.errand !== null || flags.friend !== undefined || flags.timed !== undefined) return { output: { error: UNUSABLE } };
+      const { db, config, log, judge, memory } = this.deps;
+      return mayTellTool(
+        { db, config, log, judge: judge ?? null, wrote: (ownerId) => memory?.wrote?.(ownerId) },
+        { runId: run.id, ownerId: run.ownerId, conversationId: run.conversationId },
+        call.input,
+        signal,
       );
     }
     const { shown, ownerAsked, ownerSeq, guard } = flags.tools;

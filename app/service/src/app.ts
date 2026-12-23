@@ -45,6 +45,7 @@ import { runCatchUp } from "./memory/catchup.ts";
 import { runFlags } from "./memory/hearsay.ts";
 import { runReview } from "./memory/pipeline.ts";
 import { setModelEntryMax } from "./memory/clean.ts";
+import { runCover } from "./memory/coverage.ts";
 import { createReviewer, realTimer, type Reviewer, type SetTimer } from "./memory/reviewer.ts";
 import { createAgentPort, recoverRuns, startStaleRunSweep, sweepStaleRuns, type DbAgentPort } from "./agents/port-impl.ts";
 import { remarksThere } from "./principals/remarks.ts";
@@ -1087,6 +1088,8 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
                   return runSummary(pipeline, job, ctx);
                 case "digest":
                   return runDigestJob(pipeline, job, ctx);
+                case "cover":
+                  return runCover(pipeline, job, ctx);
                 default:
                   return runDreamJob(pipeline, job, ctx);
               }

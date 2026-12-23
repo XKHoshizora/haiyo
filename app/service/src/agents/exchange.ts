@@ -1,19 +1,39 @@
-import type { Queryable } from "../../db.ts";
-import { notReport } from "../../messages/model.ts";
-import { cut, SAID_MAX, type SaidLine } from "./store.ts";
-import type { Exchange } from "./words.ts";
+import { lockConversationKeys, takenBack } from "../conversations/store.ts";
+import type { Queryable, Tx } from "../db.ts";
+import { notReport } from "../messages/model.ts";
+
+/** The most of one line of theirs that is kept or shown (characters). */
+export const SAID_MAX = 500;
+
+/** `s` cut to `max` characters (whole characters, never half of one). */
+export const cut = (s: string, max: number): string => Array.from(s).slice(0, max).join("");
+
+/** A line of an owner's that something is made from, and where its words stand. */
+export interface SaidLine {
+  seq: number;
+  text: string;
+}
+
+/** What something the owner asks for is judged from: their newest lines, sent `at`, and what was said just before them, in order. */
+export interface Exchange {
+  lines: readonly string[];
+  at: Date;
+  /** The owner's own earlier lines, and the Agent's last one. */
+  before: ReadonlyArray<({ owner: string } | { agent: string }) & { at?: Date }>;
+}
 
 /**
- * What the owner of a timer said: the one place that decides which words are theirs (agents/timers/tool.ts acts on nothing else, and the
- * decision model is shown nothing else). People agree on a reminder over a few lines — 「提醒我明天给妈妈打电话」 「几点？」 「下午三点」 —
- * so it is the short exchange, not only its newest line.
+ * What the owner said to their Agent: the one place that decides which words are theirs. A timer (agents/timers/tool.ts) and a permission
+ * (agents/tell/tool.ts) are made from nothing else, and the decision model is shown nothing else. People agree on a thing over a few
+ * lines — 「提醒我明天给妈妈打电话」 「几点？」 「下午三点」 — so it is the short exchange, not only its newest line.
  */
 export interface OwnerExchange extends Exchange {
   /**
-   * The owner's own lines of it, oldest first: those in `before`, then `lines` (words.ts `lineQuestions` asks about them in this order).
-   * `always`: part of any timer set here, never asked about — the newest line, and the message a tap on the Agent's options completes.
+   * The owner's own lines of it, oldest first: those in `before`, then `lines` (timers/words.ts `lineQuestions` asks about them in this order).
+   * `always`: part of whatever is made here, never asked about — the newest line, and the message a tap on the Agent's options completes.
+   * `tapped`: a tap, its words the Agent's and only the choice the owner's. `fresh`: one of `lines`, said since the Agent's last reply.
    */
-  own: Array<SaidLine & { always: boolean }>;
+  own: Array<SaidLine & { at: Date; always: boolean; tapped: boolean; fresh: boolean }>;
   /** Where every line it was read from stands, the Agent's too. Any of them taken back meanwhile: nothing is set or changed. */
   seqs: number[];
 }
@@ -132,10 +152,19 @@ export async function ownerExchange(q: Queryable, runId: string): Promise<OwnerE
   before.sort((a, b) => a.seq - b.seq);
   const own = [...earlier, ...calls];
   return {
-    own: own.map((m) => ({ seq: m.stands, text: m.text, always: m === newest || completed.includes(m.seq) })),
+    own: own.map((m) => ({ seq: m.stands, text: m.text, at: m.at, always: m === newest || completed.includes(m.seq), tapped: m.completes !== null, fresh: calls.includes(m) })),
     seqs: [...own.map((m) => m.stands), ...answers.map((m) => m.seq)],
     lines: calls.map((m) => m.text),
     at: newest.at,
     before: before.map((b) => b.line),
   };
+}
+
+/**
+ * Whether all of the messages `seqs` of `conversationId` still stand, and will until this transaction ends: what is made from them was read
+ * before the decision model was asked, and any of it may have been taken back meanwhile (conversations/store.ts `takenBack`).
+ */
+export async function stillStands(t: Tx, conversationId: string, seqs: readonly number[]): Promise<boolean> {
+  await lockConversationKeys(t, [conversationId]);
+  return !(await takenBack(t, conversationId, seqs));
 }

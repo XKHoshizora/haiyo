@@ -398,7 +398,7 @@ export const postingMethods = {
         const text = turnText(reply, mark);
         if (text === null) return "empty";
         const judging = { db: this.deps.db, judge: this.deps.judge ?? null, config: this.deps.config, log: this.deps.log };
-        const checked = await friendGuard(judging, run, text, undefined, errandGuardCount(judging));
+        const checked = await friendGuard(judging, { ownerId: run.ownerId, agentId: run.agentId, to: flags.hears ?? null }, text, undefined, errandGuardCount(judging));
         if (checked.verdict !== "clean") return "refused";
         replyBasis = checked.basis;
       }
@@ -416,7 +416,7 @@ export const postingMethods = {
           await lockAgentsOf(t, run.conversationId);
           if (errandId) await lockErrand(t, errandId);
           await lockMemoryOf(t, { ownerId: run.ownerId, initiatorId: run.agentId });
-          if ((await friendBasisNow(t, run)) !== replyBasis) return null;
+          if ((await friendBasisNow(t, { ownerId: run.ownerId, agentId: run.agentId, to: flags?.hears ?? null })) !== replyBasis) return null;
         }
         // (Pictures in chat: the picture its tool call stored goes with the reply, captured in this transaction — never with an acknowledgement.)
         const carried = as === "reply" && flags?.picture ? { ...flags.picture, config: this.deps.config, now: () => this.now() } : undefined;
@@ -581,7 +581,7 @@ export const postingMethods = {
         if ((live.rowCount ?? 0) === 0) return false;
         return (await turnSpeaks(t, config, run, friend)) === null;
       });
-    const { verdict, basis, at } = await friendGuard({ db, judge: this.deps.judge ?? null, config, log }, { ownerId: run.ownerId, agentId: run.agentId }, text, stands);
+    const { verdict, basis, at } = await friendGuard({ db, judge: this.deps.judge ?? null, config, log }, { ownerId: run.ownerId, agentId: run.agentId, to: null }, text, stands);
     if (verdict === "clean") return { ...friend, text, basis };
     if (verdict === "gone") return "withheld";
     await this.friendWithheld(run, friend, true, at);

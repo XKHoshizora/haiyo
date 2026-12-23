@@ -52,7 +52,8 @@ import { GENERATE_IMAGE, answeringLook, imageSpec } from "./tools/image.ts";
 import { firstLookFailed, firstLookSql, firstLookTurn, lookPrice, type Portrait } from "./first-look.ts";
 import { ledgerOn } from "../images/settings.ts";
 import { timedToAnswer } from "./timers/store.ts";
-import { ownerExchange } from "./timers/exchange.ts";
+import { ownerExchange } from "./exchange.ts";
+import { friendNamedSql } from "./tell/tool.ts";
 import { saidShown, timedTurn } from "./timers/words.ts";
 import { loadExtension, loadStep } from "../errands/loaders.ts";
 import { finalLineTokens } from "./runtime/loop.ts";
@@ -544,7 +545,7 @@ export class DbAgentPort implements AgentPort {
       const ownerCall = evidence.find(c => c.owner);
       const continued = evidence.find(c => c.seq !== c.callSeq);
       // A tap that answers the Agent's question about what its owner typed: the one thing it can complete is a timer those words ask for.
-      // Whether it does is for the timer's own reader to say (agents/timers/exchange.ts), so that the tool offered here finds it there.
+      // Whether it does is for the timer's own reader to say (agents/exchange.ts), so that the tool offered here finds it there.
       const tapped = state.tap_only ? { tapOnly: true, ...((await ownerExchange(t, run.id)) !== null ? { continues: true as const } : {}) } : {};
       const activity = ownerInstruction && ownerTurn(inSite, place, agent.ownerId, state);
       // One fact decides that a recording was already heard (`agent_heard`): the route never goes to Responses for it again.
@@ -588,14 +589,18 @@ export class DbAgentPort implements AgentPort {
       // the ones its owner's latest messages hold (`remarksSaidSql`) — a column, never a statement more; elsewhere, and on a schema
       // without the table (`remarksOn`), the statement is what it was.
       const remarks = this.remarksOn && place === "own";
+      // And whether they name one of their friends there: only then can they be saying who may be told something (agents/tell), and only of
+      // what this Agent shares with their others. One column more, no statement.
+      const mayTell = remarks && agent.memory && agent.sharedNotes && (activity || "continues" in tapped);
       const readRecent = activity && flagsOf().recent === undefined;
       const column = readRecent ? (remarks ? recentSql("$4", "$2") : recentSql("$2", "$3")) : "";
       const owner = await t.query<{
         display_name: string;
         remarked?: Array<{ remark: string; name: string; handle: string }>;
+        named?: boolean;
         recent?: RecentActivity;
       }>(
-        `select display_name${remarks ? `, ${remarksSaidSql()} as remarked` : ""}${column} from principals where id = $1`,
+        `select display_name${remarks ? `, ${remarksSaidSql()} as remarked` : ""}${mayTell ? `, ${friendNamedSql()} as named` : ""}${column} from principals where id = $1`,
         [agent.ownerId, ...(remarks ? [run.conversationId, covers] : []), ...(readRecent ? (remarks ? [agent.id] : [agent.id, run.conversationId]) : [])],
       );
       if (readRecent) {
@@ -612,6 +617,11 @@ export class DbAgentPort implements AgentPort {
       // too): what was said at or before it is not shown in the notes either, unless the asker is not later than the Agent (`notesFor`,
       // with the Agent's stay read with the scene).
       const line = group ? await askerLine(t, run.id) : 0;
+      // Whom a social reply is for, whom its owner may have allowed to be told something (memory/permits.ts): the person in this
+      // conversation, or, when another Agent brought an errand, the person whose errand it is, in the step that answers it. By the rows
+      // alone: what anyone there calls themselves is only what they typed.
+      const hears = socialScene === null ? null : socialScene.other.kind === "human" ? socialScene.other.id : state.errand_step === "answer" && errand !== null ? errand.ownerId : null;
+      if (hears !== null) flagsOf().hears = hears;
       // How the owner likes to be spoken to goes with a reply to them alone: never with an external Agent's connection check, which
       // answers no word of theirs (`isTest`, read once and only when it matters).
       const found =
@@ -624,7 +634,7 @@ export class DbAgentPort implements AgentPort {
                 ? { place: "own", manners: config.memory.learn.manner === "on" && !(await isTest()) ? config.memory.learn.mannerAt : null }
                 : group
                   ? { place: "group", conversationId: run.conversationId, line, stay: groupScene?.stay }
-                  : { place: "social" },
+                  : { place: "social", to: hears },
             );
       const notes = found === null ? NO_NOTES : fitNotes(found, place, zone, displayName, passageBudget(resolved.contextTokens, resolved.call.maxOutputTokens, config.memory.passageShare), planned).notes;
       // How its owner likes to be spoken to stands beside the message being answered (port/begin.ts): the plan keeps its room. An external
@@ -873,6 +883,7 @@ export class DbAgentPort implements AgentPort {
               ...(target ? { choices: true, poll: !!poll } : {}),
               ...tapped,
               ...(activity ? { activity: true as const } : {}),
+              ...(owner.rows[0]!.named === true ? { tell: true as const } : {}),
               ...(drawFor !== null ? { draw: true } : {}),
               ...(mayWeb ? { web: true } : {}),
               ...(ask ? { ask: true } : {}),
@@ -1089,7 +1100,7 @@ export class DbAgentPort implements AgentPort {
     // What it has to talk about: its own notes outside the vault, as any conversation with others is shown them (never those about
     // its owner, never hearsay), recorded for its owner like a visitor's reply; and what it did in this room, never elsewhere.
     const ownName = owner.rows[0]!.display_name;
-    const own = start ? await loadNotes(t, { ...agent, sharedNotes: false }, { place: "social" }) : null;
+    const own = start ? await loadNotes(t, { ...agent, sharedNotes: false }, { place: "social", to: null }) : null;
     const notes = own && fitNotes(own, "social", zone, ownName, passageBudget(resolved.contextTokens, resolved.call.maxOutputTokens, config.memory.passageShare), planned).notes.self;
     const quiet = start ? quietLabel(await quietHours(t, run.conversationId)) : "";
     const fresh = notes && { quiet, notes: notes.map((m) => m.text), here: await activityHere(t, agent, run.conversationId, after) };
