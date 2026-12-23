@@ -74,8 +74,12 @@ export const proposedAppellation = userText(1, 20, { singleLine: true }).refine(
 const BLOCK_TAGS = ["intro", "field", "call", "about", "persona"] as const;
 type BlockTag = (typeof BLOCK_TAGS)[number];
 
-/** Where a tag of a block starts, of any name: what may never stand in a chat (conversation.ts `postAsAgent`). */
-export const BLOCK_TAG = /<\/?af-/;
+/**
+ * How a tag of a block starts, of any name, opening it or ending it: THE definition of what may never stand in a chat — as a reply is
+ * streamed (runtime/stream.ts), repaired (runtime/worker.ts) and stored (conversation.ts `postAsAgent`), read from `BLOCK_TAG` by all three.
+ */
+export const TAG_STARTS = ["<af-", "</af-"] as const;
+export const BLOCK_TAG = new RegExp(TAG_STARTS.join("|"));
 
 /** Where `needle` starts in `text`, every time. */
 function positions(text: string, needle: string): number[] {

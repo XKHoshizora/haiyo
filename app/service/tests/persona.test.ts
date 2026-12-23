@@ -355,16 +355,21 @@ describe("the stream holds the block back", () => {
       "末尾是 <a",
       "末尾是 <af",
       "😀<af-persona>😀</af-persona>",
+      // An end left without its beginning is a tag like any other: the stored message loses it, and what follows it.
+      "好。</af-intro>后文",
+      "</</af-persona>完",
+      "a </a> </af </b>",
+      "末尾是 </af",
     ];
     for (const text of texts) {
-      const cut = text.indexOf("<af-");
+      const cut = text.search(/<\/?af-/);
       const expected = cut < 0 ? text : text.slice(0, cut);
       const n = text.length;
       for (let i = 0; i <= n; i++) {
         for (let j = i; j <= n; j++) {
           const pieces = [text.slice(0, i), text.slice(i, j), text.slice(j)].filter((p) => p !== "");
           const out = pushed(pieces);
-          for (const piece of out) expect([text, i, j, piece.includes("<af-")]).toEqual([text, i, j, false]);
+          for (const piece of out) expect([text, i, j, /<\/?af-/.test(piece)]).toEqual([text, i, j, false]);
           expect([text, i, j, out.join("")]).toEqual([text, i, j, expected]);
         }
       }

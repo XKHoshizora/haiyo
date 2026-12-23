@@ -1287,7 +1287,7 @@ function withoutUnfinishedBlockPlaced(p: Placed): Placed {
  * the end of its last `</af-…>`, every one of them the block's own — taken out, with the cites in it, and trimmed.
  */
 function withoutProposalPlaced(p: Placed, visible: string): Placed {
-  const start = p.text.indexOf("<af-");
+  const start = p.text.search(BLOCK_TAG);
   const end = p.text.indexOf(">", p.text.lastIndexOf("</af-")) + 1;
   const done = trimPlaced(withoutSpanPlaced(p, start, end));
   return done.text === visible ? done : { text: visible, cites: [] };

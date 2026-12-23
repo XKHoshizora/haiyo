@@ -858,7 +858,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       out.text = words;
       return true;
     }
-    const at = words.indexOf("<af-");
+    const at = words.search(BLOCK_TAG);
     const before = (at < 0 ? words : words.slice(0, at)).trim();
     if (hasVisibleText(before)) out.text = `${before}\n\n${text}`;
     return true;
