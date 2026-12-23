@@ -208,7 +208,7 @@ describe("messages", () => {
       ["Agent 已连续对话 30 条，已暂停互相接话，有人发言后继续。", false],
       ["小安让 Agent 停止了接话", false],
       ["你让 Agent 停止了接话", false],
-      ["安的助手已达到本次接话的点数上限，有人发言后继续。", false],
+      ["安的助手和别的 Agent 聊天花到了上限，有人说话后继续。", false],
       ["缺了上限", false],
       ["不认识的 Agent", false],
       ["", true],
@@ -474,7 +474,7 @@ describe("Agents (batch 2A)", () => {
     expect(long).toMatchObject({ truncated: true, stopped: false, reasoning: null });
     expect(card.proposal).toEqual({ id: P1, status: "open", persona: "你是诗人。", intro: "写诗" });
     // A reply that is only a proposal has no text (no sentence is put in the Agent's mouth): the list says what it is.
-    expect(lastPreview(v, v.convs[A1])).toBe("[设定提议]");
+    expect(lastPreview(v, v.convs[A1])).toBe("[新设定]");
   });
 
   it("the list's preview of an Agent's message is without its Markdown markers; a person's message is as written", () => {

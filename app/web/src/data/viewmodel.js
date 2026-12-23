@@ -112,7 +112,7 @@ export function rowMessage(messages) {
 }
 
 /** What a reply that is only a persona proposal reads as wherever its text would be shown (it has none). */
-export const PROPOSAL_ONLY = "[设定提议]";
+export const PROPOSAL_ONLY = "[新设定]";
 /** What a one-line preview says of a picture, and before the words of an Agent's reply that carries one (the service's push says the same). */
 export const PICTURE_LABEL = "[图片]";
 /** `words` as a line names a reply that carries a picture: 「[图片] {words}」, the picture alone 「[图片]」. */
@@ -428,7 +428,7 @@ export function noticeText(system, fallback, nameOf, where = {}) {
       text = `${n(system.actorId)}让 Agent 停止了接话`;
       break;
     case "agent_budget_reached":
-      text = `${n(system.agentId)}已达到本次接话的点数上限，有人发言后继续。`;
+      text = `${n(system.agentId)}和别的 Agent 聊天花到了上限，有人说话后继续。`;
       break;
     case "others_limit_reached": {
       // The owner's notice, in their Agent's own conversation: others' use of their Agents reached their one number (`points`), and when
@@ -450,7 +450,7 @@ export function noticeText(system, fallback, nameOf, where = {}) {
       // The persona aid's card (pages/SocialCards.jsx draws it): for its Agent's owner alone (`card`), in that Agent's own conversation, while the
       // site's Agent social switch is on. It is activity there and previews as the service's own sentence; anywhere else it shows nothing.
       if (!where.agentId || !where.social || !system.card) return null;
-      text = "人格里有句话可能被说给别人";
+      text = "人设里有句话可能被说给别人";
       break;
     case "errand":
     case "errand_vault":
@@ -1672,7 +1672,7 @@ function agentView(a, version, loaded) {
     privateReply: PRIVATE_REPLY[a.replyMode] ?? PRIVATE_REPLY.always,
     replyMode: a.replyMode ?? "always",
     groupMentions: a.groupMentions === "owner" ? "owner" : "members",
-    /** 一次接话最多花费: decimal points as the service says them (its default when it says nothing). */
+    /** 和别的 Agent 聊天最多花: decimal points as the service says them (its default when it says nothing). */
     chainBudget: typeof a.chainBudget === "string" ? a.chainBudget : "50",
     /** 主动参与群聊 with how readily it joins in: only the owner's view has these. */
     ...(typeof a.proactive === "boolean" ? { proactive: a.proactive } : {}),

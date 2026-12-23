@@ -43,7 +43,7 @@ export const updateMe = (displayName) => request("PATCH", "/api/me", { displayNa
 /** My handle, once a year (409 handle_taken, 429 handle_change_too_soon with availableAt) → {id, handle, displayName, avatarVersion}. */
 export const updateHandle = (handle) => request("PATCH", "/api/me", { handle });
 /** How a new note is sorted for the vault: "auto" (judged), "vault" (all in) or "open" (none in). The answer does not echo it. */
-/** Whether my Agents tidy the day's notes while I rest (入梦). */
+/** Whether my Agents tidy the day's notes while I rest (每天整理一次). */
 export const updateDream = (dream) => request("PATCH", "/api/me", { dream });
 export const updateNotificationDetail = (notificationDetail) => request("PATCH", "/api/me", { notificationDetail });
 export const updateNewNotes = (newNotes) => request("PATCH", "/api/me", { newNotes });

@@ -455,7 +455,7 @@ describe("timeline", () => {
     expect(lines()).toEqual([
       "Agent 已连续对话 30 条，已暂停互相接话，有人发言后继续。",
       "小安让 Agent 停止了接话",
-      "安的助手已达到本次接话的点数上限，有人发言后继续。",
+      "安的助手和别的 Agent 聊天花到了上限，有人说话后继续。",
       "你让 Agent 停止了接话",
     ]);
     expect(timeline().querySelector('[data-msg="m5"]')).toBeNull();

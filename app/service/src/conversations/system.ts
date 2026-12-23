@@ -313,7 +313,7 @@ async function renderNoticeDetail(
     case "agent_chain_paused":
       return { text: `Agent 已连续对话 ${e.limit} 条，已暂停互相接话，有人发言后继续。` };
     case "agent_budget_reached":
-      return { text: `${n(e.agentId)} 已达到本次接话的点数上限，有人发言后继续。` };
+      return { text: `${n(e.agentId)}和别的 Agent 聊天花到了上限，有人说话后继续。` };
     // To the owner, in the Agent's own conversation: the number as it was then (decimal points), and that replies under way finish. When
     // they work again is the event's `resetsAt`, which the web says in its viewer's clock (task TZ); these words name no time and no 今天,
     // which is not the accounting day for most of the world.
@@ -353,7 +353,7 @@ async function renderNoticeDetail(
         : `${n(e.agentId)}想对${n(e.friendId)}说的话里碰到了你没公开的事，这句没有发出去。` };
     // Only a title: the card's details travel in the event, to the owner's client alone (ring 1a).
     case "persona_fact":
-      return { text: "人格里有句话可能被说给别人" };
+      return { text: "人设里有句话可能被说给别人" };
     // Errands (托办): system wording, in no Agent's voice, with the errand's four names as they are now.
     case "errand":
     case "errand_received":

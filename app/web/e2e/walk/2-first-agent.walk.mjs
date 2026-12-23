@@ -23,10 +23,10 @@ test("first Agent: by the form", async ({ people }) => {
   await page.keyboard.press("Escape");
   await chooseModelUi(page, form, FREE_MODEL);
   await look(page, "204-form-model-chosen");
-  await form.getByLabel("人格文档", { exact: true }).scrollIntoViewIfNeeded();
+  await form.getByLabel("人设", { exact: true }).scrollIntoViewIfNeeded();
   await modelStub.reply(PERSONA, SMALL);
   await form.getByRole("button", { name: "帮我起草" }).click();
-  await expect(form.getByLabel("人格文档", { exact: true })).toHaveValue(/二十年菜/);
+  await expect(form.getByLabel("人设", { exact: true })).toHaveValue(/二十年菜/);
   await look(page, "205-form-drafted");
   await form.getByLabel("怎么称呼你", { exact: true }).scrollIntoViewIfNeeded();
   await look(page, "206-form-profile");

@@ -184,7 +184,7 @@ for (const [size, contextOptions] of SIZES) {
     const stoppedList = main.getByRole("list", { name: "已停止往来的人" });
     await expect(stoppedList.getByRole("link", { name: dan.displayName })).toBeVisible();
     await expect(stoppedList).toContainText(/\d{4}年\d+月\d+日停止/);
-    await expect(main.getByText("停止往来后，你们各自的 Agent 都不再回应对方。想恢复，点名字进入对方的资料页。恢复往来后，之前的对话不会自动恢复；想再聊，需要重新添加对方的 Agent，可能需要对方同意。")).toBeVisible();
+    await expect(main.getByText("停止往来后，你们各自的 Agent 都不再回应对方。想恢复，点名字进入对方的资料页。")).toBeVisible();
     expect(await noSideways(ann.page)).toBe(true);
     await targetsAre44(main);
     await shot(ann.page, "22-use-page-stopped-list", { show: stoppedList });
@@ -254,13 +254,13 @@ for (const [size, contextOptions] of SIZES) {
     await ann.page.goto("/");
     await goTo(ann.page, "消息");
     const row = listRow(ann.page, name).first();
-    await expect(row).toContainText("人格里有句话可能被说给别人", { timeout: 40_000 });
+    await expect(row).toContainText("人设里有句话可能被说给别人", { timeout: 40_000 });
     await expect(row.locator(".badge")).toHaveText("1");
     expect(await noSideways(ann.page)).toBe(true);
     await shot(ann.page, "30-persona-card-unread-in-list");
     await row.click();
     const own = chatPane(ann.page, name);
-    await expect(own.getByText(`人格里这句话像是关于你或别人的事实：〈${FACT}〉。别人问起时可能被说出来。要移到“关于我”吗？`)).toBeVisible();
+    await expect(own.getByText(`人设里这句话像是关于你或别人的事实：〈${FACT}〉。别人问起时可能被说出来。要移到“关于我”吗？`)).toBeVisible();
     await expect(own.getByRole("button", { name: "移到“关于我”" })).toBeVisible();
     for (const b of await own.getByRole("button", { name: /移到“关于我”|不用/ }).all()) expect((await b.boundingBox()).height).toBeGreaterThanOrEqual(43.5);
     expect(await noSideways(ann.page)).toBe(true);

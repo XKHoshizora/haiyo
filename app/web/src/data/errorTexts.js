@@ -506,7 +506,7 @@ const AGENT = {
   },
   confirm: {
     ...PROPOSAL_ERRORS,
-    invalid_request: "人格文档需要 1–20000 个字，简介不超过 40 个字，擅长领域不超过 20 个字。",
+    invalid_request: "人设需要 1–20000 个字，简介不超过 40 个字，擅长领域不超过 20 个字。",
   },
   discard: PROPOSAL_ERRORS,
   // A memory change (the chip's 撤销, the cards' 记住 / 取出 / 不用): stale is worded as a proposal's.
@@ -684,7 +684,7 @@ const runFailed = (retry) => ({
   provider_unpaid: `你在模型供应商那里的余额不足，这次没有回复。充值后${retry ? "可以重试" : "再发一次"}，或换一个模型。`,
   provider_unavailable: `暂时连不上模型服务，这次没有回复。${retry ? "可以重试。" : ""}`,
   address_not_allowed: "模型的接口地址不被允许，这次没有回复。请到设置里检查地址。",
-  context_too_small: "人格文档太长或模型的上下文太小，放不下你的消息。请缩短人格文档或换一个模型。",
+  context_too_small: "人设加上你的消息太长，这个模型放不下。请缩短人设，或换一个模型。",
   thinking_exhausted: `模型把这次的输出额度都用在了思考上，没有写出回答。可以${retry ? "重试，或" : ""}把思考程度调低。`,
   // The reply's own time ran out while its model was still working (most often thinking): it was reached, so never 连不上.
   took_too_long: `这次想得太久，没有等到回复。可以${retry ? "重试，或" : ""}把思考程度调低一些。`,

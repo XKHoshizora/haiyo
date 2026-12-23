@@ -748,7 +748,7 @@ function ProposalEditor({ proposal, name, where, busy, onClose, onConfirm }) {
   // (Only what was changed is checked: the rest is the proposal's own.)
   const limits = profileProblems({ intro: edits.intro, field: edits.field, persona: edits.persona });
   const errors = {
-    persona: !("persona" in edits) ? "" : !body ? "人格文档不能为空" : limits.persona,
+    persona: !("persona" in edits) ? "" : !body ? "人设不能为空" : limits.persona,
     intro: limits.intro,
     field: limits.field,
     call: typeof edits.appellation === "string" && chars(edits.appellation) > APPELLATION_MAX ? `称呼不超过 ${APPELLATION_MAX} 个字` : "",
@@ -781,7 +781,7 @@ function ProposalEditor({ proposal, name, where, busy, onClose, onConfirm }) {
         </>
       }
     >
-      <Field label="人格文档" hint={`${chars(persona)} / ${PERSONA_MAX}`} error={shown("persona")}>
+      <Field label="人设" hint={`${chars(persona)} / ${PERSONA_MAX}`} error={shown("persona")}>
         <textarea data-autofocus rows={10} value={persona} onChange={(e) => setPersona(e.target.value)} />
       </Field>
       {hasIntro && (
@@ -819,7 +819,7 @@ function ProposalEditor({ proposal, name, where, busy, onClose, onConfirm }) {
           <Reason>{where}</Reason>
         </fieldset>
       )}
-      <Reason>{`确认后，${name}从下一次回复起按新的人格文档回复。人格文档只影响回复的方式，不授予任何权限。`}</Reason>
+      <Reason>{`确认后，${name}从下一次回复起按新的人设回复。`}</Reason>
       {refusal && (
         <p className="field-msg" role="alert">
           {refusal}
@@ -860,7 +860,7 @@ export function ProposalCard({ msg, conv }) {
     <div className="card proposal-card">
       <div className="card-head">
         <Sparkles size={18} aria-hidden="true" />
-        <strong>{decidable && !msg.text ? "设定提议（确认后生效）" : "配置提议"}</strong>
+        <strong>{`${nameOf(state, conv.agentId)}的新设定${decidable && !msg.text ? "（确认后生效）" : ""}`}</strong>
         <Tag tone={tone}>{label}</Tag>
       </div>
       <dl className="mini-kv">
@@ -886,7 +886,7 @@ export function ProposalCard({ msg, conv }) {
           </div>
         )}
         <div>
-          <dt>人格文档</dt>
+          <dt>人设</dt>
           <dd className="proposal-persona">{folded === null || expanded ? persona : folded}</dd>
         </div>
         {about.length > 0 && (

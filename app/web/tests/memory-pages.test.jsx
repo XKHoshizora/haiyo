@@ -459,22 +459,20 @@ describe("新记下的内容", () => {
   });
 });
 
-describe("作息", () => {
+describe("什么时候记", () => {
   const meWith = (extra) => vi.fn(async () => ({ ...ME, newNotes: "auto", memoryModel: null, memoryModelUsable: true, ...extra }));
-  const dreamBox = () => inMain().getByRole("switch", { name: "入梦" });
+  const dreamBox = () => inMain().getByRole("switch", { name: "每天整理一次" });
 
-  it("is a section above 新记下的内容: the line 小憩 with its helper and no control, and the switch 入梦 with its helper", async () => {
+  it("is a section above 新记下的内容: what happens after every chat, in one line with no control, and the switch 每天整理一次 with its helper", async () => {
     const svc = service({ over: { getMe: meWith({ dream: true }) } });
     await openPalace(svc);
-    const section = inMain().getByRole("region", { name: "作息" });
-    expect(within(section).getByRole("heading", { name: "作息" })).toBeTruthy();
+    const section = inMain().getByRole("region", { name: "什么时候记" });
+    expect(within(section).getByRole("heading", { name: "什么时候记" })).toBeTruthy();
     expect(section.compareDocumentPosition(inMain().getByLabelText("新记下的内容")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(within(section).getByText("小憩")).toBeTruthy();
-    // No control, and the row says why: it is always on (a gap beside 入梦's switch would read as a missing one).
-    expect(within(section).getByText("一直开着")).toBeTruthy();
+    // (Always on: a sentence, not a row, so that no switch seems to be missing beside it.)
     expect(within(section).getByText("聊完一段后，Agent 会回想刚才的对话，记下值得留的事。")).toBeTruthy();
     expect(within(section).getAllByRole("switch")).toHaveLength(1);
-    // The switch, and the language's select below it: no control for 小憩.
+    // The switch, and the language's select below it: no control for what is always on.
     expect(section.querySelectorAll("input, select, button")).toHaveLength(2);
     expect(within(section).getByText("你休息的时候，Agent 会把这一天记下的整理一遍：合并重复的，分清一时的情绪和长久的事。")).toBeTruthy();
     expect(dreamBox().checked).toBe(true);
@@ -546,12 +544,12 @@ describe("记忆用的语言", () => {
   };
   const NAMES = ["简体中文", "繁體中文", "日本語", "English", "한국어", "Français", "Deutsch", "Español", "Português", "Русский", "Italiano", "Tiếng Việt", "ไทย", "Bahasa Indonesia"];
 
-  it("is a select in 作息 under 入梦: 自动 first, then the languages by their own names, with its helper", async () => {
+  it("is a select in 什么时候记 under 每天整理一次: 自动 first, then the languages by their own names, with its helper", async () => {
     const svc = service({ over: { getMe: meWith({ dream: true }) } });
     await openPalace(svc);
-    const section = inMain().getByRole("region", { name: "作息" });
+    const section = inMain().getByRole("region", { name: "什么时候记" });
     expect(within(section).getByLabelText("记忆用的语言")).toBe(pick());
-    expect(inMain().getByRole("switch", { name: "入梦" }).compareDocumentPosition(pick()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(inMain().getByRole("switch", { name: "每天整理一次" }).compareDocumentPosition(pick()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(optionsOf(pick()).map(([, text]) => text)).toEqual(["自动", ...NAMES]);
     expect(within(section).getByText("Agent 记下的笔记统一用这种语言写；名字和原话保留原文。")).toBeTruthy();
     expect(pick().value).toBe("auto");
@@ -831,14 +829,14 @@ describe("用哪个模型整理记忆", () => {
     expect(picker().compareDocumentPosition(inMain().getByLabelText("新记下的内容")) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
     expect(picker().compareDocumentPosition(room("关于我")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(picker().getAttribute("aria-haspopup")).toBe("dialog");
-    expect(picker().textContent).toBe("站点的模型（已校准）");
+    expect(picker().textContent).toBe("站点的模型（推荐）");
     await click(picker());
     const first = list().querySelector('[role="option"]');
-    expect(rowName(first)).toBe("站点的模型（已校准）");
+    expect(rowName(first)).toBe("站点的模型（推荐）");
     expect(first.getAttribute("aria-checked")).toBe("true");
     // Memory the site pays for runs only on its free models: a paid one is shown and cannot be chosen, saying why.
     expect(pickerTabsShown(rowText)).toEqual([
-      ["Haiyo 提供", ["站点的模型（已校准）", "小模型", "(大模型)"]],
+      ["Haiyo 提供", ["站点的模型（推荐）", "小模型", "(大模型)"]],
       ["我的 OpenAI", ["gpt-x", "plain", "(tiny)"]],
     ]);
     const paid = rowNamed("大模型");
@@ -847,7 +845,7 @@ describe("用哪个模型整理记忆", () => {
     await click(rowNamed("大模型"));
     expect(list()).not.toBeNull();
     expect(svc.api.updateMemoryModel).not.toHaveBeenCalled();
-    expect(picker().textContent).toBe("站点的模型（已校准）");
+    expect(picker().textContent).toBe("站点的模型（推荐）");
     // Settings: the way to my providers, the menu's gear (no text button under the field).
     expect(within(pickerPanel()).getByRole("button", { name: "管理供应商" })).toBeTruthy();
     expect(within(picker().closest(".field")).queryAllByRole("button", { name: "管理供应商" }).filter((b) => !pickerPanel().contains(b))).toEqual([]);
@@ -872,9 +870,9 @@ describe("用哪个模型整理记忆", () => {
     expect(picker().textContent).toBe("gpt-x");
     await choose("小模型");
     expect(svc.api.updateMemoryModel).toHaveBeenLastCalledWith({ source: "site", id: "free-1" });
-    await choose("站点的模型（已校准）");
+    await choose("站点的模型（推荐）");
     expect(svc.api.updateMemoryModel).toHaveBeenLastCalledWith(null);
-    expect(picker().textContent).toBe("站点的模型（已校准）");
+    expect(picker().textContent).toBe("站点的模型（推荐）");
   });
 
   it("a refused change goes back to the stored choice and says so", async () => {
@@ -887,7 +885,7 @@ describe("用哪个模型整理记忆", () => {
     });
     await openPalace(svc);
     await choose("gpt-x");
-    expect(picker().textContent).toBe("站点的模型（已校准）");
+    expect(picker().textContent).toBe("站点的模型（推荐）");
     expect(document.querySelector(".toast")).toBeTruthy();
   });
 
@@ -895,7 +893,7 @@ describe("用哪个模型整理记忆", () => {
     const svc = keeping({ memoryModel: OWN, memoryModelUsable: false });
     await openPalace(svc);
     expect(inMain().getByText("选的模型现在用不了，记忆暂时不会更新。")).toBeTruthy();
-    await choose("站点的模型（已校准）");
+    await choose("站点的模型（推荐）");
     expect(inMain().queryByText("选的模型现在用不了，记忆暂时不会更新。")).toBeNull();
   });
 

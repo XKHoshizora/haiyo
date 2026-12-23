@@ -71,7 +71,7 @@ describe("the port agrees with the web's own list line", () => {
     expect(messageLine({ kind: "file", text: "x（共 2 个附件，刷新页面查看全部）", attachment: { inline: true }, attachments: [{ inline: true }, { inline: false }], caption: "看" }, o)).toEqual({ text: "[2 个附件]看", cut: false });
     expect(messageLine({ kind: "text", text: "**你好**" }, o)).toEqual({ text: "**你好**", cut: false });
     expect(messageLine({ kind: "text", text: "**你好**" }, { ...o, fromAgent: true })).toEqual({ text: "你好", cut: false });
-    expect(messageLine({ kind: "text", text: "", proposal: { id: "p" } }, { ...o, fromAgent: true })).toEqual({ text: "[设定提议]", cut: false });
+    expect(messageLine({ kind: "text", text: "", proposal: { id: "p" } }, { ...o, fromAgent: true })).toEqual({ text: "[新设定]", cut: false });
     // An Agent's reply that is only the files it wrote (send_file): 「[文件]」; with words, its words; with its picture too, the picture's line.
     const files = [{ id: "f", name: "周报.md", size: 9, inline: false }];
     expect(messageLine({ kind: "text", text: "", files }, { ...o, fromAgent: true })).toEqual({ text: "[文件]", cut: false });

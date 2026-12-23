@@ -359,7 +359,7 @@ describe("the model picker", () => {
     // 帮我起草 on it, naming the Agent whose form asks.
     const draft = inMain().getByRole("button", { name: "帮我起草" });
     expect(draft.disabled).toBe(false);
-    fireEvent.change(inMain().getByLabelText("人格文档"), { target: { value: "" } });
+    fireEvent.change(inMain().getByLabelText("人设"), { target: { value: "" } });
     await click(inMain().getByRole("button", { name: "帮我起草" }));
     expect(draftPersona).toHaveBeenCalledWith({ name: "小深", model: { source: "site", id: "deep-1" }, agentId: AG1 });
     // Saving: the model is not sent as a new choice.

@@ -21,7 +21,7 @@ const BASE = [wire(A1, 1, AG1, "你好，我是小助手"), wire(A1, 2, ME_ID, "
 
 /** The `persona_fact` event of the wire contract at `seq`, with the `card` the service sends to the owner alone. */
 const fact = (seq, card = { answer: null, expired: false, sentence: SENTENCE }, extra = {}) =>
-  notice(A1, seq, "人格里有句话可能被说给别人", {
+  notice(A1, seq, "人设里有句话可能被说给别人", {
     event: "persona_fact",
     actorId: AG1,
     agentId: AG1,
@@ -43,7 +43,7 @@ const MOVE = "移到“关于我”";
 describe("the persona_fact card", () => {
   it("says the plan's words with the sentence, and offers 移到“关于我” and 不用", async () => {
     await openChat([...BASE, fact(3)]);
-    expect(personaFactQuestion(SENTENCE)).toBe("人格里这句话像是关于你或别人的事实：〈主人住在杭州滨江区。〉。别人问起时可能被说出来。要移到“关于我”吗？");
+    expect(personaFactQuestion(SENTENCE)).toBe("人设里这句话像是关于你或别人的事实：〈主人住在杭州滨江区。〉。别人问起时可能被说出来。要移到“关于我”吗？");
     expect(li(3).textContent).toContain(personaFactQuestion(SENTENCE));
     expect(inLi(3).getByRole("button", { name: MOVE })).toBeTruthy();
     expect(inLi(3).getByRole("button", { name: "不用" })).toBeTruthy();
@@ -62,15 +62,15 @@ describe("the persona_fact card", () => {
     const { api } = await openChat([...BASE, fact(3), fact(4)], { api: { answerPersonaFact: vi.fn(async (_agent, seq) => ({ ok: true, moved: seq === 99 })) } });
     await click(inLi(3).getByRole("button", { name: "不用" }));
     expect(api.answerPersonaFact).toHaveBeenCalledWith(AG1, 3, false);
-    expect(inLi(3).getByText("已保留在人格里。")).toBeTruthy();
+    expect(inLi(3).getByText("已保留在人设里。")).toBeTruthy();
     await click(inLi(4).getByRole("button", { name: MOVE }));
-    expect(inLi(4).getByText("已保留在人格里。")).toBeTruthy();
+    expect(inLi(4).getByText("已保留在人设里。")).toBeTruthy();
   });
 
   it("an answered card shows its answer and no button; so does one that ran out", async () => {
     await openChat([...BASE, fact(3, { answer: "moved", expired: false, sentence: SENTENCE }), fact(4, { answer: "kept", expired: true, sentence: SENTENCE }), fact(5, { answer: null, expired: true, sentence: SENTENCE })]);
     expect(inLi(3).getByText("已移到“关于我”。")).toBeTruthy();
-    expect(inLi(4).getByText("已保留在人格里。")).toBeTruthy();
+    expect(inLi(4).getByText("已保留在人设里。")).toBeTruthy();
     expect(inLi(5).getByText("这张卡片已经过期了。")).toBeTruthy();
     for (const seq of [3, 4, 5]) expect(li(seq).querySelectorAll("button").length).toBe(0);
   });
@@ -131,7 +131,7 @@ describe("the persona_fact card as unread", () => {
     await push(transport, { type: "message", message: late(fact(3)) });
     expect(names()[0]).toBe("小助手");
     expect(row("小助手").querySelector(".badge").textContent).toBe("1");
-    expect(row("小助手").textContent).toContain("人格里有句话可能被说给别人");
+    expect(row("小助手").textContent).toContain("人设里有句话可能被说给别人");
   });
 
   it("another notice there still counts nothing; a `persona_fact` event without my `card` counts nothing", async () => {
@@ -146,6 +146,6 @@ describe("the persona_fact card as unread", () => {
     await push(transport, { type: "message", message: late(fact(3)) });
     expect(row("小助手").querySelector(".badge")).toBeNull();
     expect(names()[0]).toBe("小安");
-    expect(row("小助手").textContent).not.toContain("人格里有句话可能被说给别人");
+    expect(row("小助手").textContent).not.toContain("人设里有句话可能被说给别人");
   });
 });

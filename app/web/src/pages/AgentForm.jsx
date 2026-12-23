@@ -6,7 +6,7 @@ import { commonErrorText } from "../data/errorTexts.js";
 import { AGENT_HANDLE_HINT, agentName as agentNameProblem, appellation as appellationProblem, namePart as namePartProblem } from "../auth/validation.js";
 import { PROACTIVE_LEVELS, isProactiveLevel } from "../data/viewmodel.js";
 import { levelCeilingText, ownKeyText } from "../data/othersCopy.js";
-import { Btn, Field, Modal, Notice, Reason, Switch, focusInvalid } from "../ui/primitives.jsx";
+import { Btn, Field, HowCounted, Modal, Notice, Reason, Switch, focusInvalid } from "../ui/primitives.jsx";
 import { isEnter, isEscape } from "../ui/keys.js";
 import { Select } from "../ui/Select.jsx";
 import { ONE_COLUMN_MAX } from "../ui/breakpoints.js";
@@ -33,7 +33,7 @@ export const GROUP_MENTIONS = [
   ["owner", "仅我"],
 ];
 
-/** 一次接话最多花费 when nothing else is said, in points (the service's default). */
+/** 和别的 Agent 聊天最多花 when nothing else is said, in points (the service's default). */
 export const CHAIN_BUDGET_DEFAULT = "50";
 /** The 记忆 switches: the form key, its label and what it says; the last two only matter while the first is on. */
 export const MEMORY_HELPER = "记住关于你的事和自己学到的事。记忆每天有自己的额度，不占用你聊天的额度。";
@@ -64,14 +64,16 @@ const WEB_WORDS = "搜索词会发给外部的搜索服务。";
 const webHelper = (points) =>
   typeof points === "string" && /^\d{1,9}(\.\d)?$/.test(points) && points !== "0" ? `联网搜索由站点提供，每次约 ${points} 点，先用每日免费额度。${WEB_WORDS}` : WEB_WORDS;
 
+/** What this Agent may spend while Agents talk among themselves (`chainBudget`): the line one needs to decide. */
+const CHAIN_LABEL = "和别的 Agent 聊天最多花（点）";
+const CHAIN_HINT = "花到这个数就先停下，有人说话后重新算。";
 /**
- * The money hint of the chain budget (fix round 1, I2): while the site offers web search, an Agent on its owner's own provider's
- * model still costs nothing for its model, but its web searches are charged — and the budget bounds them; while it offers none,
- * the words as before.
+ * How it is counted, folded: while the site offers web search, an Agent on its owner's own provider's model still costs nothing for its
+ * model, but its web searches are charged, and the budget bounds them (fix round 1, I2).
  */
-const CHAIN_HINTS = {
-  off: "在没有人发言的这段时间里，被其他 Agent 叫动所花的点数到了这个数就不再接话；有人发言后重新计算。有人直接 @ 时不受限制。用你自己供应商模型的 Agent 不扣点，这个上限不起作用。",
-  web: "在没有人发言的这段时间里，被其他 Agent 叫动所花的点数到了这个数就不再接话；有人发言后重新计算。有人直接 @ 时不受限制。用你自己供应商模型的 Agent，模型本身不扣点，但联网搜索扣点，这个上限也管联网搜索。",
+const CHAIN_RULES = {
+  off: "只算被别的 Agent 叫到时花的点数，有人直接 @ 时不受这个数限制。用你自己供应商模型的 Agent 不扣点，这个数不起作用。",
+  web: "只算被别的 Agent 叫到时花的点数，有人直接 @ 时不受这个数限制。用你自己供应商模型的 Agent，模型本身不扣点，但联网搜索扣点，也算在这个数里。",
 };
 // The chain budget's amount, as the service takes it.
 const BUDGET_MIN = 1;
@@ -81,7 +83,7 @@ const POINTS = /^\d+(?:\.\d{1,6})?$/;
 const BUDGET_WRONG = `请填写 ${BUDGET_MIN} 到 ${BUDGET_MAX} 之间的点数（最多 6 位小数）`;
 
 /**
- * A number of points as typed (一次接话最多花费, or the owner's one number for others' use), as the decimal string sent (" 012.50 " →
+ * A number of points as typed (和别的 Agent 聊天最多花, or the owner's one number for others' use), as the decimal string sent (" 012.50 " →
  * "12.5"); null when it is not 1–100000 points with at most six decimals.
  */
 export function budgetOf(text) {
@@ -95,7 +97,7 @@ export function budgetOf(text) {
   return kept ? `${points}.${kept}` : points;
 }
 
-/** 一次接话最多花费 left empty: not said at all (the service's default on create, the stored amount kept on edit). */
+/** 和别的 Agent 聊天最多花 left empty: not said at all (the service's default on create, the stored amount kept on edit). */
 const blankBudget = (text) => typeof text !== "string" || text.trim() === "";
 
 /** What is wrong with a budget's amount as typed (`budgetOf`): the sentence shown under it, or "" (also when left empty). */
@@ -190,18 +192,15 @@ function ceilingOf(state, choice, level) {
 export const missingText = (missing) => (missing.length === 1 ? `还差一样：${missing[0]}` : `还差：${missing.join("、")}`);
 
 /**
- * Under 下面的可以先空着 (in the card Agent 档案, while the persona is empty): what happens when one of them is left empty — only an empty 人格文档 starts the conversation in which the
+ * Under 下面的可以先空着 (in the card Agent 档案, while the persona is empty): what happens when one of them is left empty — only an empty 人设 starts the conversation in which the
  * Agent (by its name as typed, 「Agent」 before it has one) works it out with me (the service's onboarding).
  */
-export const laterLine = (name) => `人格文档留空的话，${name ? name : "Agent "}会在聊天里和你一起定。`;
+export const laterLine = (name) => `人设留空的话，${name ? name : "Agent "}会在聊天里和你一起定。`;
 
 /**
- * The quiet note at the foot of the create form's left column: where it replies, and what it can do — what a reply is offered, and only on a model
- * that takes tools (the service's tools/index.ts `toolSpecs`: its conversations' messages, the text files sent there; the
- * web search only while the site offers it and 联网搜索 is on).
+ * The quiet note at the foot of the create form's left column: where one talks with it, and what no Agent of the site's can do.
  */
-export const createdNote = (webOffered) =>
-  `创建后会生成一个你和 Agent 的专属会话，Agent 会在那里回复你；你也可以把 Agent 拉进你所在的群。Agent 能查找聊天记录、读会话里收到的文本文件${webOffered ? "，打开联网搜索时还能上网搜索" : ""}（所选模型需支持工具），但不能运行程序，也不能操作你的电脑。`;
+export const CREATED_NOTE = "创建后，你和 Agent 会有一个专属会话；你也可以把 Agent 拉进你的群。Agent 不能运行程序，也不能操作你的电脑。";
 
 /** The fields a draft is written from (`POST /api/agents/draft-persona`): each is checked as creating would check it. */
 const DRAFT_FIELDS = ["name", "intro", "field", "ownerAppellation"];
@@ -709,7 +708,7 @@ export function AgentForm({ agent = null, connectOffered = false, connectRoutes 
     const mine = (setting) => edited.current.has(setting) && storedValue(setting, f) !== storedValue(setting, record);
     const patch = {};
     for (const key of ["name", "intro", "field", "persona", "replyMode", "groupMentions"]) if (mine(key)) patch[key] = storedValue(key, f);
-    // 一次接话最多花费 emptied: not said, so the stored amount stays.
+    // 和别的 Agent 聊天最多花 emptied: not said, so the stored amount stays.
     if (mine("chainBudget") && !blankBudget(f.chainBudget)) patch.chainBudget = storedValue("chainBudget", f);
     // 主动参与群聊: while the site can judge, or (only off, then) while it is on without a judgement model; how readily only
     // while it is on and can be.
@@ -962,7 +961,7 @@ export function AgentForm({ agent = null, connectOffered = false, connectRoutes 
                 <input value={f.field} onChange={set("field")} autoComplete="off" placeholder="例如：旅行规划" />
               </Field>
               <div className={`field ${personaError ? "field-error" : ""}`}>
-                <label htmlFor={personaId}>人格文档</label>
+                <label htmlFor={personaId}>人设</label>
                 <textarea
                   id={personaId}
                   rows={10}
@@ -984,12 +983,12 @@ export function AgentForm({ agent = null, connectOffered = false, connectRoutes 
                 {draftNote?.error && <p id={`${personaId}-draft`} className="field-msg" role="alert">{draftNote.error}</p>}
                 {draftNote?.done && <p className="field-hint" role="status">{agent ? "已填入起草的内容，保存后才会生效。" : "已填入起草的内容，创建后才会生效。"}</p>}
                 <p id={`${personaId}-hint`} className="field-hint">
-                  决定 Agent 是谁、怎么说话、擅长什么。只影响回复的方式，不授予任何权限。{!external && !draftReady && "填写名称并选择模型后，可以帮你起草。"}留空时，会先在会话里问你几个问题。
+                  决定 Agent 是谁、怎么说话。{!external && !draftReady && "填写名称并选择模型后，可以帮你起草。"}
                 </p>
               </div>
             </FormCard>
             {/* What happens once it is made (or saved): quiet text at the foot of the left column. */}
-            <p className="form-note">{agent ? "修改从下一次回复起生效。" : createdNote(webOffered)}</p>
+            <p className="form-note">{agent ? "修改从下一次回复起生效。" : CREATED_NOTE}</p>
           </div>
           <div className="form-col">
             <SettingsCard title={CARD_TITLES.reply} summary={summaries.reply} collapsible={phone} startOpen={cardsOpen}>
@@ -1012,14 +1011,15 @@ export function AgentForm({ agent = null, connectOffered = false, connectRoutes 
                 <Select value={f.replyMode} onChange={setValue("replyMode")} listLabel="私聊回复方式" options={REPLY_MODES.map(([id, label]) => ({ value: id, label }))} />
               </Field>
             </SettingsCard>
-            {/* Its one field that can be wrong (一次接话最多花费): shown in error, the card opens by itself. */}
+            {/* Its one field that can be wrong (和别的 Agent 聊天最多花): shown in error, the card opens by itself. */}
             <SettingsCard title={CARD_TITLES.group} summary={summaries.group} collapsible={phone} startOpen={cardsOpen} opening={shown("chainBudget") ? attempts : 0}>
               <Field label={groupMentionsQuestion(agent?.name ?? null)} hint="被叫到时会在群里回复，费用算你的。">
                 <Select value={f.groupMentions} onChange={setValue("groupMentions")} listLabel={groupMentionsQuestion(agent?.name ?? null)} options={GROUP_MENTIONS.map(([id, label]) => ({ value: id, label }))} />
               </Field>
               <Field
-                label="一次接话最多花费（点）"
-                hint={CHAIN_HINTS[webOffered ? "web" : "off"]}
+                label={CHAIN_LABEL}
+                hint={CHAIN_HINT}
+                more={<HowCounted>{CHAIN_RULES[webOffered ? "web" : "off"]}</HowCounted>}
                 error={shown("chainBudget")}
               >
                 {budgetBox("chainBudget")}
@@ -1138,7 +1138,7 @@ export function AgentForm({ agent = null, connectOffered = false, connectRoutes 
       )}
       {confirmDraft && (
         <Modal
-          title="替换已写的人格文档？"
+          title="替换已写的人设？"
           onClose={() => setConfirmDraft(false)}
           footer={
             <>
@@ -1147,7 +1147,7 @@ export function AgentForm({ agent = null, connectOffered = false, connectRoutes 
             </>
           }
         >
-          <p>起草的内容会替换人格文档里现有的文字。</p>
+          <p>起草的内容会替换现在的人设。</p>
         </Modal>
       )}
     </section>

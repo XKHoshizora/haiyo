@@ -930,7 +930,7 @@ describe("an Agent's reply that mentions another Agent", () => {
     expect(await runsOf(other.id, w.g)).toEqual([{ status: "done", error: null, owner: w.ned.id, by: "agent" }]);
     expect(await app.agentWorker.runOnce()).toBe(false);
     const last = (await messagesOf(w.mia, w.g)).at(-1);
-    expect([last.kind, last.text]).toEqual(["system", "阿杰 已达到本次接话的点数上限，有人发言后继续。"]);
+    expect([last.kind, last.text]).toEqual(["system", "阿杰和别的 Agent 聊天花到了上限，有人说话后继续。"]);
   });
 });
 
