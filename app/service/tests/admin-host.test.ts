@@ -61,6 +61,8 @@ describe("configuration: APP_ORIGIN", () => {
     for (const given of ["https://haiyo.example", "https://haiyo.example/", "https://haiyo.example:8443/", "http://localhost:5173"]) {
       expect(loadConfig({ ...base, APP_ORIGIN: given }).appOrigin).toBe(given.replace(/\/$/, ""));
     }
+    // Capitals and the scheme's own port are the same address, kept as a browser writes it in `Origin`.
+    expect(loadConfig({ ...base, APP_ORIGIN: "https://Haiyo.Example:443" }).appOrigin).toBe("https://haiyo.example");
     for (const bad of ["https://haiyo.example/app", "https://haiyo.example?x=1", "https://user:pw@haiyo.example", "ftp://haiyo.example", "not a url", ""]) {
       expect(() => loadConfig({ ...base, APP_ORIGIN: bad }), bad).toThrow(/APP_ORIGIN must be an origin/);
     }
@@ -74,6 +76,7 @@ describe("configuration: ADMIN_ORIGIN and ADMIN_AUTH_SECRET", () => {
     expect(loadConfig({ ...base, ADMIN_ORIGIN: "", ADMIN_AUTH_SECRET: "" }).admin).toBeNull();
     expect(loadConfig({ ...base, ...ADMIN_ENV }).admin).toEqual({ origin: ADMIN, authSecret: ADMIN_ENV.ADMIN_AUTH_SECRET });
     expect(loadConfig({ ...base, ...ADMIN_ENV, ADMIN_ORIGIN: `${ADMIN}/` }).admin?.origin).toBe(ADMIN);
+    expect(loadConfig({ ...base, ...ADMIN_ENV, ADMIN_ORIGIN: "https://Admin.Example.org:443" }).admin?.origin).toBe("https://admin.example.org");
     expect(() => loadConfig({ ...base, ADMIN_AUTH_SECRET: ADMIN_ENV.ADMIN_AUTH_SECRET })).toThrow(/ADMIN_ORIGIN is not/);
     expect(() => loadConfig({ ...base, ADMIN_ORIGIN: ADMIN })).toThrow(/ADMIN_AUTH_SECRET must be set/);
     expect(() => loadConfig({ ...base, ADMIN_ORIGIN: ADMIN, ADMIN_AUTH_SECRET: "short" })).toThrow(/at least 32/);

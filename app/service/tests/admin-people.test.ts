@@ -149,7 +149,7 @@ describe("the person page", () => {
     });
     // No number for the role is said as that, not as nothing left today.
     await setCeiling(db, "owner", null);
-    expect((await get(o, `/api/admin/people/${mika.id}`)).json).toMatchObject({ grantLeft: "0", grantBlocked: expect.stringContaining("ceiling:set --role owner --points") });
+    expect((await get(o, `/api/admin/people/${mika.id}`)).json).toMatchObject({ grantLeft: "0", grantBlocked: expect.stringContaining("node dist/cli.js ceiling:set --role owner --points <点数>") });
     await setCeiling(db, "owner", 0n);
     expect((await get(o, `/api/admin/people/${mika.id}`)).json).toMatchObject({ grantLeft: "0", grantBlocked: null });
     const views = (await auditRows()).filter((a) => a.command === "person.view");

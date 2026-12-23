@@ -136,7 +136,7 @@ describe("account.grant (发放点数)", () => {
     // The owner role has no number yet: it cannot grant, today or any day, and the refusal names what sets the number.
     expect(await grant({ principalId: mika.id, points: "1" })).toMatchObject({
       status: 409,
-      json: { error: "no_ceiling", message: "还没有设置每天最多能发放多少点。请先在服务器上运行一次：ceiling:set --role owner --points <点数>" },
+      json: { error: "no_ceiling", message: "还没有设置每天最多能发放多少点。请先在服务器上运行一次：node dist/cli.js ceiling:set --role owner --points <点数>" },
     });
 
     expect(await ledger(mika.id)).toEqual([]);

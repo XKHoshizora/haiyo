@@ -1848,8 +1848,9 @@ export function isThisMachine(hostname: string): boolean {
 }
 
 /**
- * An address of the deployment (`APP_ORIGIN`, `ADMIN_ORIGIN`) read as an origin alone: scheme, host and port. A closing slash is
- * harmless and dropped (`URL.origin`): links are glued onto what is kept, and a browser's `Origin` is compared with it byte for byte.
+ * An address of the deployment (`APP_ORIGIN`, `ADMIN_ORIGIN`) read as an origin alone: scheme, host and port. What is kept is
+ * `URL.origin`, which writes it as a browser does (no closing slash, no capitals, no default port): links are glued onto it, and a
+ * browser's `Origin` is compared with it byte for byte.
  * Anything more — a path, a query, credentials — is another address than the one the service answers at, and stops the start.
  */
 function originAlone(name: "APP_ORIGIN" | "ADMIN_ORIGIN", value: string, example: string): URL {
@@ -1859,7 +1860,7 @@ function originAlone(name: "APP_ORIGIN" | "ADMIN_ORIGIN", value: string, example
   } catch {
     throw new Error(`Invalid configuration: ${name} must be an origin such as ${example}`);
   }
-  if ((url.protocol !== "https:" && url.protocol !== "http:") || url.username !== "" || url.password !== "" || url.pathname !== "/" || url.search !== "" || url.hash !== "" || value.replace(/\/$/, "") !== url.origin) {
+  if ((url.protocol !== "https:" && url.protocol !== "http:") || url.username !== "" || url.password !== "" || url.pathname !== "/" || url.search !== "" || url.hash !== "") {
     throw new Error(`Invalid configuration: ${name} must be an origin alone (scheme, host and port; no path, query or credentials), such as ${example}`);
   }
   return url;

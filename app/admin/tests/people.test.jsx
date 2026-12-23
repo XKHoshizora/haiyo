@@ -100,7 +100,7 @@ describe("找人", () => {
   });
 
   it("no daily number set for the role: what sets it is said in place of 发放点数, which would be refused every day", async () => {
-    const said = "还没有设置每天最多能发放多少点。请先在服务器上运行一次：ceiling:set --role owner --points <点数>";
+    const said = "还没有设置每天最多能发放多少点。请先在服务器上运行一次：node dist/cli.js ceiling:set --role owner --points <点数>";
     const server = peopleServer({ [`GET /api/admin/people/${MIKA}`]: () => ({ json: { ...SUMMARY, grantLeft: "0", grantBlocked: said } }) });
     renderApp(server, `/people/${MIKA}`);
     expect(await screen.findByText(said)).toBeTruthy();
