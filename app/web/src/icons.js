@@ -30,6 +30,7 @@ export {
   ImagePlus,
   Info,
   Lightbulb,
+  Link,
   Lock,
   Menu,
   MessageCircle,

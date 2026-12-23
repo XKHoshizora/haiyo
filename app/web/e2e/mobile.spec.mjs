@@ -399,7 +399,7 @@ test("the chat header is one row at 375 and at 320: back, picture, title, then s
   }
 });
 
-test("desktop: the 回复 button shows on hover and the right-click menu opens (a link keeps the browser's own menu: unit-tested)", async ({ people }) => {
+test("desktop: the 回复 button shows on hover and the right-click menu opens (on a link too: unit-tested)", async ({ people }) => {
   const ann = await people.member("Ann");
   const bo = await people.member("Bo");
   const dm = await befriend(ann, bo);

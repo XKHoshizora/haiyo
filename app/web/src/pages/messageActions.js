@@ -3,7 +3,7 @@ import { agentDeleted, copiedTextOf, drawnTextOf, isMyAgent } from "../state/sel
 import { PROPOSAL_ONLY, albumWords, withPictureLabel } from "../data/viewmodel.js";
 import { ME } from "../data/identities.js";
 import { serverNow } from "../api/serverClock.js";
-import { CircleAlert, Copy, Download, ImageDown, Reply, Undo2, User } from "../icons.js";
+import { CircleAlert, Copy, Download, ImageDown, Link, Reply, Undo2, User } from "../icons.js";
 import { shellOffers } from "../shell/bridge.js";
 import { savePicture } from "../ui/photoSave.js";
 
@@ -98,12 +98,12 @@ export function lookFromMessageAgent(state, conv, msg) {
 }
 
 /**
- * The actions of `msg`: 回复 (a stored text, picture, file or album), 复制 (a text), 保存图片 (a picture), 设为形象 (my own Agent's
+ * The actions of `msg`: 回复 (a stored text, picture, file or album), 复制 (a text), 复制链接 (`link`: the menu was opened on one), 保存图片 (a picture), 设为形象 (my own Agent's
  * drawing in its own conversation `conv`: `lookFromMessageAgent`), 下载原图 (an Agent's picture whose original the vendor made is kept:
  * `picture.original`), 下载 (a file that can be fetched; an album's each file, under its own name). `onReply(msg)` quotes it; `dispatch`
  * shows the toast; `actions` is the store's (设为形象 is one).
  */
-export function messageActions({ state, dispatch, actions, msg, conv, onReply }) {
+export function messageActions({ state, dispatch, actions, msg, conv, onReply, link = null }) {
   const out = [];
   // Asked at the tap, too: a menu may have been open while hello answered. Only the picture and its original can go to Photos;
   // a file's 下载 (and an album's list of files) stays the browser's own download.
@@ -114,6 +114,7 @@ export function messageActions({ state, dispatch, actions, msg, conv, onReply })
   if (canReply(msg)) out.push({ id: "reply", label: "回复", icon: Reply, run: () => onReply(replyTarget(msg)) });
   // (A message an operator removed has nothing left to quote or copy.)
   if (msg.kind === "text" && !msg.removed && plainText(state, msg).trim() !== "") out.push(copyAction(dispatch, copiedText(state, msg)));
+  if (link) out.push({ ...copyAction(dispatch, link), id: "copy-link", label: "复制链接", icon: Link });
   if (msg.kind === "image" && msg.src) out.push(picture("save", "保存图片", Download, msg.src, msg.text, msg.attachment?.mime));
   // An Agent's reply that carries a picture keeps both: 复制 its words (above) and 保存图片 its picture.
   if (msg.kind === "text" && msg.picture?.url) out.push(picture("save", "保存图片", Download, msg.picture.url, msg.picture.name, msg.picture.mime));

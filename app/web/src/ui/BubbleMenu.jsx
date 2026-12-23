@@ -1,6 +1,6 @@
 // The menu of a message bubble: a long-press on touch, a right-click or the context-menu key on desktop, as the mainstream
 // chat apps have it. `BubbleMenu` is the menu itself (an actions list: more can be added later), `useBubbleMenu` the
-// gestures that open it and what they must not do (select text, open the viewer or a mention card, hijack a link's own menu).
+// gestures that open it and what they must not do (select text, open the viewer or a mention card, follow a link).
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { serverNow } from "../api/serverClock.js";
@@ -33,6 +33,12 @@ function selectedIn(target) {
     return true;
   }
 }
+
+/** The address of the web link at `el`, if it stands in one: what the menu offers to copy. */
+const linkAt = (el) => {
+  const link = el?.closest?.("a[href]:not([download])");
+  return link && /^https?:/i.test(link.getAttribute("href")) ? link.href : null;
+};
 
 const clamp = (n, low, high) => Math.min(Math.max(n, low), Math.max(low, high));
 
@@ -175,8 +181,8 @@ const rectOf = (el) => {
 };
 
 /**
- * The gestures of one message. `getActions()` is asked when the menu is about to open (none: nothing opens and the browser's
- * own menu stays). Spread `bind` on the message's container and draw `element` anywhere.
+ * The gestures of one message. `getActions(link)` is asked when the menu is about to open (none: nothing opens and the browser's
+ * own menu stays); `link`: the address of the link it was opened on, else null. Spread `bind` on the message's container and draw `element` anywhere.
  */
 export function useBubbleMenu(getActions, getNote = () => null) {
   const [shown, setShown] = useState(null);
@@ -212,7 +218,7 @@ export function useBubbleMenu(getActions, getNote = () => null) {
     const until = shown?.actions.find((a) => a.expiresAt)?.expiresAt;
     if (!until) return;
     const expiry = setTimeout(() => {
-      const actions = get.current();
+      const actions = get.current(shown.link);
       if (actions.length) setShown({ ...shown, actions });
       else close();
     }, Math.max(0, until - serverNow()));
@@ -226,14 +232,15 @@ export function useBubbleMenu(getActions, getNote = () => null) {
     [close],
   );
 
-  const open = (target, anchor, returnTo) => {
-    const actions = get.current();
+  const open = (target, anchor, returnTo, at = returnTo) => {
+    const link = linkAt(at);
+    const actions = get.current(link);
     if (!actions || actions.length === 0) return false;
     if (closeOpen && closeOpen !== close) closeOpen({ restore: false });
     closeOpen = close;
     const list = target.closest("[data-testid=message-list]");
     const bounds = list ? rectOf(list) : { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight };
-    const state = { actions, note: noteOf.current(), anchor: anchor ?? rectOf(target), bounds, returnTo };
+    const state = { link, actions, note: noteOf.current(), anchor: anchor ?? rectOf(target), bounds, returnTo };
     openRef.current = state;
     setShown(state);
     return true;
@@ -255,11 +262,12 @@ export function useBubbleMenu(getActions, getNote = () => null) {
       pressed.current = at ? { selected: selectedIn(at) } : null;
       if (e.pointerType === "mouse" || !at) return;
       const target = hit(e);
+      const pressedOn = e.target;
       press.current = { x: e.clientX, y: e.clientY };
       clearTimeout(timer.current);
       timer.current = setTimeout(() => {
         press.current = null;
-        if (open(target, null, target)) {
+        if (open(target, null, target, pressedOn)) {
           heldAt.current = Date.now();
           swallow.current = true;
         }
@@ -286,17 +294,17 @@ export function useBubbleMenu(getActions, getNote = () => null) {
     onContextMenu(e) {
       const target = hit(e);
       if (!target) return;
-      // A link in a text keeps its own menu (open, copy address) — a file's own link does not: 下载 is in our menu, and 撤回 is nowhere else —
-      // and so does text the person had selected before this press (copy) — judged at the
+      // Text the person had selected before this press keeps the browser's menu (copy) — judged at the
       // press (`pressed`), as WebKit selects the word under the pointer before it fires this event. With no press lately (a key), the live selection.
+      // A link does not: 复制链接 is in our menu, and 撤回 is nowhere else (a message may be nothing but a link).
       const before = pressed.current;
       pressed.current = null;
-      if (e.target.closest("a[href]:not([download])") || (before ? before.selected : selectedIn(target))) return;
+      if (before ? before.selected : selectedIn(target)) return;
       if (openRef.current || Date.now() - heldAt.current < 1000) {
         e.preventDefault();
         return;
       }
-      if (open(target, { left: e.clientX, top: e.clientY, right: e.clientX, bottom: e.clientY }, target)) e.preventDefault();
+      if (open(target, { left: e.clientX, top: e.clientY, right: e.clientX, bottom: e.clientY }, target, e.target)) e.preventDefault();
     },
     onKeyDown(e) {
       if (e.key !== "ContextMenu" && !(e.key === "F10" && e.shiftKey)) return;
