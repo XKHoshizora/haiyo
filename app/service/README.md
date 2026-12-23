@@ -8858,7 +8858,8 @@ the lowest, the total) in `made.chart` — what the model is told, and what a la
 every string of both, by itself and joined (`chartSeen`): a hit there is a hit of the file (`fileNotHere("chart")`). A chart that cannot
 be drawn never fails its table: `said.chart.why` says why in one sentence. `from` and `chart` without `sheets` draws an earlier table's
 stored rows: a new file, or the chart of a table of the same reply that went without (`SendScope.mine`). Only a reply offered `chart` is
-told to put real numbers into one (`DIAGRAM_LINE_CHART`, `offersChart`). A change is a new structure with
+told to put real numbers into one (`DIAGRAM_LINE_CHART`, `offersChart`). `node scripts/try-charts.mjs` asks a real model twelve invented
+requests, three of which must not become a chart (`BENCH_BASE_URL`, `BENCH_KEY`, `BENCH_MODEL`; `--dry-run` without a network). A change is a new structure with
 `from`: a new file beside the earlier one (the same name gets the next number), and the answer says what changed, counted by us per
 sheet (`changesSince`: every row added, removed and changed, by name), so that a row dropped without being asked is the model's to see. While the
 model writes the call the status says 正在做表格… (`activity` `table`, from the gateway's `tool_input`: `ToolRun.statusOf`). Counted,

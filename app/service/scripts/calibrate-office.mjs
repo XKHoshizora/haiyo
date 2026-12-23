@@ -100,7 +100,7 @@ function check() {
 
 // ───────── the service's own code, loaded through its TypeScript loader
 
-async function loadService() {
+export async function loadService() {
   const require = createRequire(join(ROOT, "package.json"));
   (await import(pathToFileURL(require.resolve("tsx/esm/api")).href)).register();
   const load = (path) => import(pathToFileURL(join(ROOT, path)).href);
@@ -150,7 +150,8 @@ function conversationOf(set, turns) {
     files.set(ref.id, { kind: "source", name: source.name, text: source.text, office: source.kind !== "text" });
     rows.push({ role: "user", text: "", files: [ref] });
   }
-  rows.push({ role: "user", text: `${set.ask}${FILE_ASKED[set.lang] ?? FILE_ASKED.en}`, files: [] });
+  // (`asIs`: a request of another script's, asked in its own words: scripts/try-charts.mjs.)
+  rows.push({ role: "user", text: set.asIs === true ? set.ask : `${set.ask}${FILE_ASKED[set.lang] ?? FILE_ASKED.en}`, files: [] });
   turns.forEach((turn, i) => {
     let wrote = null;
     if (turn.made) {
@@ -220,7 +221,7 @@ async function runCall(S, req, run, turn, call) {
     const id = req.refs.fileOf(String(input?.file ?? ""));
     const f = id === null ? undefined : req.files.get(id);
     if (!f) return { error: S.file.NO_SUCH_FILE };
-    if (f.kind === "made") return { about: S.prompt.TOOL_MATERIAL, name: f.name, from: 0, next: null, note: S.file.MADE_NOTE, text: JSON.stringify(S.table.modelView(f.table)) };
+    if (f.kind === "made") return { about: S.prompt.TOOL_MATERIAL, name: f.name, from: 0, next: null, note: f.table.chart ? S.file.MADE_CHART_NOTE : S.file.MADE_NOTE, text: JSON.stringify(S.table.modelView(f.table)) };
     req.refs.noteRead(id, f.text);
     return { about: S.prompt.TOOL_MATERIAL, name: f.name, from: 0, next: null, ...(f.office ? { note: S.file.VISIBLE_ONLY } : {}), text: f.text };
   }
@@ -230,11 +231,20 @@ async function runCall(S, req, run, turn, call) {
     run.otherFiles++;
     return { error: UNUSABLE_CALL };
   }
-  if (input.sheets === undefined || input.sheets === null) return { error: S.send.TABLE_NEEDS_SHEETS };
+  const chart = input.chart ?? undefined;
+  const from = typeof input.from === "string" ? input.from.trim() : "";
+  // A table made before, asked for as a chart without its rows (send-file.ts `redrawn`): one of this turn gets its chart, an earlier one
+  // is drawn as a new file.
+  const redrawn = chart !== undefined && from !== "" && (input.sheets === undefined || input.sheets === null || (Array.isArray(input.sheets) && input.sheets.length === 0));
+  if (!redrawn && (input.sheets === undefined || input.sheets === null)) return { error: S.send.TABLE_NEEDS_SHEETS };
   // The file it replaces, as the service finds it: a table this conversation made.
   let earlier = null;
   let fromSaid = null;
-  if (typeof input.from === "string" && input.from.trim() !== "") {
+  let again = null;
+  if (redrawn) {
+    again = req.files.get(req.refs.fileOf(from) ?? "") ?? null;
+    if (again?.kind !== "made") return { error: S.send.chartNoTable(from) };
+  } else if (from !== "") {
     const f = req.files.get(req.refs.fileOf(input.from.trim()) ?? "");
     if (f?.kind === "made") earlier = { ref: input.from.trim(), table: f.table };
     else fromSaid = f ? S.send.fromNotMade(input.from.trim()) : S.send.fromUnknown(input.from.trim());
@@ -254,7 +264,15 @@ async function runCall(S, req, run, turn, call) {
     return { kind: "table", names, read };
   };
   // (With the arguments' own text, as the service reads a provider that streams it: every number as written.)
-  const job = { kind: "xlsx", sheets: input.sheets, earlier: earlier?.table ?? null, name: input.name, maxBytes: 50_000_000, mark: null, notes: [], ...(typeof call.raw === "string" ? { written: call.raw } : {}) };
+  const job = {
+    kind: "xlsx",
+    ...(again !== null ? { sheets: null, again: again.table, earlier: null } : { sheets: input.sheets, earlier: earlier?.table ?? null, ...(typeof call.raw === "string" ? { written: call.raw } : {}) }),
+    ...(chart === undefined ? {} : { chart }),
+    name: input.name,
+    maxBytes: 50_000_000,
+    mark: null,
+    notes: [],
+  };
   const built = await S.run.makeFile(job, new AbortController().signal, ask);
   if (!built.ok) {
     if (built.why !== "problems") return { error: S.send.FILE_NOT_STORED };
@@ -269,13 +287,26 @@ async function runCall(S, req, run, turn, call) {
     opens = false;
   }
   run.sourceMisses += built.counts.source_misses ?? 0;
-  turn.made = { name: input.name, table: built.made, bytes: built.bytes.length, opens };
+  if (again !== null && built.made.chart === undefined) return { error: S.send.chartNotSent(built.said.chart?.why ?? "") };
+  // (`chart`: what the card draws, for whoever asks what a person was shown.)
+  turn.made = { name: input.name, table: built.made, bytes: built.bytes.length, opens, chart: built.preview?.chart ?? null };
+  if (again?.thisTurn === true && again.table.chart === undefined) {
+    again.table = built.made;
+    return { file: from, name: again.name, ...built.said, note: S.send.CHART_ATTACHED };
+  }
   // Its number in this turn, as a reply's file gets one.
   const id = attachmentId(900 + run.made++);
-  req.files.set(id, { kind: "made", name: input.name, table: built.made });
+  req.files.set(id, { kind: "made", name: input.name, table: built.made, thisTurn: true });
   const file = req.refs.file(id, { conversationId: CONVERSATION, seq: 0 });
   const changes = fromSaid ?? (earlier !== null && built.changes !== null ? `比 ${earlier.ref}：${built.changes.join("；")}。` : null);
-  return { file, name: input.name, ...built.said, ...(changes === null ? {} : { changes }), note: S.send.TABLE_ATTACHED };
+  return {
+    file,
+    name: input.name,
+    ...built.said,
+    ...(changes === null ? {} : { changes }),
+    ...(chart === undefined && earlier?.table.chart !== undefined ? { chart: S.send.CHART_LEFT_OUT } : {}),
+    note: chart === undefined ? S.send.TABLE_ATTACHED : built.said.chart?.drawn ? S.send.CHART_ATTACHED : S.send.CHART_NOT_DRAWN,
+  };
 }
 
 async function askOnce(endpoint, body) {
@@ -289,14 +320,17 @@ async function askOnce(endpoint, body) {
   return res.json();
 }
 
-/** One set: the ask, then each `then`, each a turn of rounds. Never rejects: a failed call is said by its status or class. */
-async function runSet(S, endpoint, set, maxRounds) {
-  const started = Date.now();
-  const run = { rounds: 0, tokensIn: 0, tokensOut: 0, checksFailed: 0, failedChecks: {}, sourceMisses: 0, otherFiles: 0, made: 0, failure: null };
-  const turns = [];
+/** What a run counts. */
+export const newRun = () => ({ rounds: 0, tokensIn: 0, tokensOut: 0, checksFailed: 0, failedChecks: {}, sourceMisses: 0, otherFiles: 0, made: 0, failure: null });
+
+/**
+ * One set's conversation: the ask, then each `then`, each a turn of rounds, put into `turns` as it ends. Never rejects: a failed call is
+ * said by its status or class (`run.failure`). `prepare`: the request before it is asked; `heard`: each call and its answer.
+ */
+export async function converse(S, endpoint, set, run, turns, maxRounds, { prepare = (req) => req, heard = () => {} } = {}) {
   try {
     for (let t = 0; t <= set.then.length; t++) {
-      const req = buildRequest(S, set, turns, new Date());
+      const req = prepare(buildRequest(S, set, turns, new Date()));
       const turn = { text: "", made: null };
       const rounds = [];
       for (let round = 0; round <= maxRounds; round++) {
@@ -321,6 +355,7 @@ async function runSet(S, endpoint, set, maxRounds) {
             parsed = null;
           }
           const output = parsed === null ? { error: UNUSABLE_CALL } : await runCall(S, req, run, turn, { name: c.function.name, input: parsed, raw: c.function.arguments });
+          heard(t, { name: c.function.name, input: parsed, output });
           done.push({ id: c.id, name: c.function.name, raw: c.function.arguments ?? "{}", output });
         }
         rounds.push({ text: typeof message.content === "string" ? message.content : "", calls: done });
@@ -330,6 +365,14 @@ async function runSet(S, endpoint, set, maxRounds) {
   } catch (err) {
     run.failure = err instanceof Error && /^HTTP \d+$/.test(err.message) ? err.message : (err?.name ?? "error");
   }
+}
+
+/** One set, run and scored. */
+async function runSet(S, endpoint, set, maxRounds) {
+  const started = Date.now();
+  const run = newRun();
+  const turns = [];
+  await converse(S, endpoint, set, run, turns, maxRounds);
   run.seconds = Math.round((Date.now() - started) / 100) / 10;
   return { run, score: scoreSet(S, set, turns, run) };
 }
