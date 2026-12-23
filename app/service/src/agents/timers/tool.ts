@@ -153,12 +153,6 @@ async function askedFor(
   });
 }
 
-/** The answer of a call that did nothing (`ToolOutcome.undone`): its state, what goes with it, and the state's note. */
-const undone = (state: "owner_only" | "past" | "unsure" | "unchecked" | "full" | "not_found" | "same", more: Record<string, unknown> = {}): ToolOutcome => ({
-  output: { state, ...more, note: TIMER_NOTES[state] },
-  undone: true,
-});
-
 /** One call of `timer` for `scope`'s reply. `mine`: the timers its calls set, found or changed so far (its reply's line goes under it); this one's is added. */
 export async function timerTool(deps: TimerToolDeps, scope: TimerScope, input: unknown, mine: string[]): Promise<ToolOutcome> {
   if (typeof input !== "object" || input === null) return { output: { error: UNUSABLE } };
@@ -188,7 +182,7 @@ export async function timerTool(deps: TimerToolDeps, scope: TimerScope, input: u
   }
   if (ask.do !== "set" && ask.do !== "change" && ask.do !== "stop") return { output: { error: UNUSABLE } };
   const call = await ownerExchange(db, scope.runId);
-  if (call === null) return undone("owner_only");
+  if (call === null) return { output: { state: "owner_only", note: TIMER_NOTES.owner_only } };
   const number = typeof ask.number === "number" && Number.isInteger(ask.number) ? ask.number : null;
   if (ask.do !== "set" && number === null) return { output: { error: NEED.number } };
 
@@ -198,18 +192,18 @@ export async function timerTool(deps: TimerToolDeps, scope: TimerScope, input: u
     const what = typeof ask.what === "string" ? cut(ask.what.trim(), WHAT_MAX) : "";
     if (what === "") return { output: { error: NEED.what } };
     const count = countFrom({ rule, last_on: null }, clock, now);
-    if (count === null) return undone("past", { now: isoIn(now, zone) });
+    if (count === null) return { output: { state: "past", now: isoIn(now, zone), note: TIMER_NOTES.past } };
     const said = await askedFor(deps, scope.ownerId, call, zone, { what, rule });
-    if (typeof said === "string") return undone(said);
+    if (typeof said === "string") return { output: { state: said, note: TIMER_NOTES[said] } };
     const done = await db.tx((t) =>
       createTimer(t, { agentId: scope.agentId, ownerId: scope.ownerId, conversationId: scope.conversationId, rule, what, from: said, read: call.seqs, mine, count }),
     );
-    if (done === "full") return undone("full");
-    if (done === "taken_back") return undone("owner_only");
-    if ("ended" in done) return { output: { state: done.ended.state, number: done.ended.n, note: TIMER_NOTES.ended }, undone: true };
+    if (done === "full") return { output: { state: "full", note: TIMER_NOTES.full } };
+    if (done === "taken_back") return { output: { state: "owner_only", note: TIMER_NOTES.owner_only } };
+    if ("ended" in done) return { output: { state: done.ended.state, number: done.ended.n, note: TIMER_NOTES.ended } };
     const row = "made" in done ? done.made : done.same;
     told(deps, scope, row, mine);
-    return { output: { state: "set", ...shown(row, zone, line), now: isoIn(now, zone), note: TIMER_NOTES.set } };
+    return { output: { state: "set", ...shown(row, zone, line), now: isoIn(now, zone), note: TIMER_NOTES.set }, changed: true };
   }
 
   if (ask.do === "stop") {
@@ -217,33 +211,33 @@ export async function timerTool(deps: TimerToolDeps, scope: TimerScope, input: u
       const row = await timerByNumber(t, scope.agentId, number!, room);
       return row === null ? null : stopTimer(t, row.id, "owner");
     });
-    if (stopped === null) return undone("not_found");
+    if (stopped === null) return { output: { state: "not_found", note: TIMER_NOTES.not_found } };
     told(deps, scope, stopped, mine);
-    return { output: { state: "stopped", number: stopped.n, note: TIMER_NOTES.stopped } };
+    return { output: { state: "stopped", number: stopped.n, note: TIMER_NOTES.stopped }, changed: true };
   }
 
   // A change: the timer as it is now (read first: the decision model is never asked while a row is held), its new rule, the question,
   // then the change under the row's lock — to the same timer, as it was when asked about, and only while the words that ask for it stand.
   const seen = await db.tx((t) => timerByNumber(t, scope.agentId, number!, room));
-  if (seen === null) return undone("not_found");
+  if (seen === null) return { output: { state: "not_found", note: TIMER_NOTES.not_found } };
   const was = ruleOf(seen.rule);
   const rule = ruleFrom(ask, was, zone, call.at);
   if (typeof rule === "string") return { output: { error: rule } };
   const count = countFrom({ rule, last_on: seen.last_on }, clock, now);
-  if (count === null) return undone("past", { now: isoIn(now, zone) });
+  if (count === null) return { output: { state: "past", now: isoIn(now, zone), note: TIMER_NOTES.past } };
   const said = await askedFor(deps, scope.ownerId, call, zone, { what: seen.what, rule, ...(was ? { from: was } : {}) });
-  if (typeof said === "string") return undone(said);
+  if (typeof said === "string") return { output: { state: said, note: TIMER_NOTES[said] } };
   const changed = await db.tx(async (t) => {
     if (!(await stillStands(t, scope.conversationId, call.seqs))) return "taken_back";
     const row = await timerByNumber(t, scope.agentId, number!, room);
     if (row === null || row.id !== seen.id || JSON.stringify(row.rule) !== JSON.stringify(seen.rule)) return null;
     return changeTimer(t, row, rule, count);
   });
-  if (changed === "taken_back") return undone("owner_only");
-  if (changed === null) return undone("not_found");
-  if ("same" in changed) return undone("same", { number: changed.same.n });
+  if (changed === "taken_back") return { output: { state: "owner_only", note: TIMER_NOTES.owner_only } };
+  if (changed === null) return { output: { state: "not_found", note: TIMER_NOTES.not_found } };
+  if ("same" in changed) return { output: { state: "same", number: changed.same.n, note: TIMER_NOTES.same } };
   told(deps, scope, changed, mine);
-  return { output: { state: "changed", ...shown(changed, zone, line), now: isoIn(now, zone), note: TIMER_NOTES.changed } };
+  return { output: { state: "changed", ...shown(changed, zone, line), now: isoIn(now, zone), note: TIMER_NOTES.changed }, changed: true };
 }
 
 /** A timer the call set, changed or stopped: its reply's line names it, and whoever sees it is told (after its commit). */

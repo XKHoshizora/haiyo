@@ -134,6 +134,51 @@ describe("the tools ran, and the last round came back finished with no words", (
     expect((await fromAgent(w.owner, w.conv, w.agent.id)).map((m) => [m.text, m.ack])).toEqual([["好的，我来取消。", true], ["没有找到这个提醒。", undefined]]);
   });
 
+  it("words that only announced a lookup are no answer: the Agent is asked once more for what it found", async () => {
+    const w = await owned("tc_lookup");
+    await say(w.owner, w.conv, "我上次说的书叫什么");
+    gateway.callTools([{ name: "search_messages", input: { query: "上次的书" } }], { text: "我帮你查一下。" }).empty().reply("没有找到，你记得大概什么时候说的吗？");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    expect(gateway.calls).toHaveLength(3);
+    expect(gateway.calls[2]!.system.endsWith(FINAL_LINES.silent)).toBe(true);
+    expect(await runs(w.conv)).toEqual([{ status: "done", error: null }]);
+    expect((await fromAgent(w.owner, w.conv, w.agent.id)).map((m) => [m.text, m.ack])).toEqual([["我帮你查一下。", true], ["没有找到，你记得大概什么时候说的吗？", undefined]]);
+  });
+
+  it("a list that worked and then a stop that did not: nothing was changed, so the words before them are no answer", async () => {
+    const w = await owned("tc_list");
+    await say(w.owner, w.conv, "取消那个提醒");
+    gateway.callTools([{ name: TIMER, input: { do: "list" } }], { text: "好的，我来取消。" }).callTools([{ name: TIMER, input: { do: "stop", number: 9 } }]).empty().reply("没有找到这个提醒。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    expect(gateway.calls).toHaveLength(4);
+    expect(await runs(w.conv)).toEqual([{ status: "done", error: null }]);
+    expect((await fromAgent(w.owner, w.conv, w.agent.id)).map((m) => [m.text, m.ack])).toEqual([["好的，我来取消。", true], ["没有找到这个提醒。", undefined]]);
+  });
+
+  it("a lookup and then the change it was for: the words before both are the answer", async () => {
+    const w = await owned("tc_list_stop");
+    await say(w.owner, w.conv, "每周一早上八点告诉我这周的天气");
+    gateway.callTools([{ name: TIMER, input: WEEKLY }]).reply("定好了。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    await say(w.owner, w.conv, "取消那个提醒");
+    gateway.callTools([{ name: TIMER, input: { do: "list" } }], { text: "好的，我来取消。" }).callTools([{ name: TIMER, input: { do: "stop", number: 1 } }]).empty();
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    expect((await fromAgent(w.owner, w.conv, w.agent.id)).map((m) => [m.text, m.ack])).toEqual([["定好了。", undefined], ["好的，我来取消。", undefined]]);
+  });
+
+  it("one timer set and the next refused: the words promised both, so the Agent is asked once more", async () => {
+    const w = await owned("tc_second");
+    await say(w.owner, w.conv, "每周一早上八点告诉我这周的天气，再定一个昨天的");
+    gateway
+      .callTools([{ name: TIMER, input: WEEKLY }, { name: TIMER, input: { do: "set", repeat: "once", date: "2026-12-01", time: "08:00", what: "昨天的事" } }], { text: "好的，两个都定上。" })
+      .empty()
+      .reply("每周一的定好了，另一个时间已经过了。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    expect(await timers(w.agent.id)).toBe(1);
+    expect(gateway.calls).toHaveLength(3);
+    expect((await fromAgent(w.owner, w.conv, w.agent.id)).map((m) => m.text)).toEqual(["好的，两个都定上。", "每周一的定好了，另一个时间已经过了。"]);
+  });
+
   it("a last call that failed is still told as the failure it was", async () => {
     const w = await owned("tc_failed");
     await say(w.owner, w.conv, "每周一早上八点告诉我这周的天气");

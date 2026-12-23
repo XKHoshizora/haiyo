@@ -8687,11 +8687,12 @@ no further message); a reply that then times out or fails having written nothing
 it — its acknowledgement still there either way. (Money never stops it: a further round whose cost no longer fits is not
 offered, and the reply makes its last call all the same: Metering, Extension.)
 Some models say their sentence, call the tool, and finish the next round with nothing (`tests/tools-closing.test.ts`). What was asked
-for is done, so that is no failure: when a tool did something, the acknowledgement IS the answer (`Reply.ahead`). The same message, at
+for is done, so that is no failure: when the last thing its tools did was to change something (`ToolOutcome.changed`, said by the tool
+itself: a timer set, changed or stopped, somebody asked), the acknowledgement IS the answer (`Reply.ahead`). The same message, at
 its seq, becomes the reply (`messages/model.ts` `acknowledgementAsReply`: the run's id as its `client_txn`, no `ack`, with the timers,
 lookups and calls a reply carries); it is pushed again to everyone who reads it, counts as unread and rings from then on, and still calls
-nobody; the run is `done`. When every tool answered that it did nothing (a refusal, or `ToolOutcome.undone`: a timer not set, nobody
-asked), or no words were posted, the Agent is asked once more, with no tools, for what it has to say; silent again, the reply ends as an
+nobody; the run is `done`. Every other such end — the tools only looked something up (「我帮你查一下」), a call failed or could not do what
+was asked, a lookup came after the change, or no words were posted — has something left to tell: the Agent is asked once more, with no tools, for what it has to say; silent again, the reply ends as an
 empty answer. A retry of it (or
 any later run answering the same question — the run's `covers_seq`, or one of its `call_seqs` — while no reply of the
 acknowledging run was posted: `conversation.ts` `standingAcknowledgement`) posts no second acknowledgement: the earlier

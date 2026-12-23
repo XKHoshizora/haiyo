@@ -169,10 +169,11 @@ export interface ToolOutcome {
    */
   carries?: true | "note";
   /**
-   * The call was answered and did nothing: a timer that was not set, somebody the Agent did not go and ask. What the reply said before
-   * it (「好的，我来定」) can then not stand as its answer (worker.ts `conclude`). Never shown to the model, whose output says why.
+   * The call changed something: a timer set, changed or stopped, somebody asked. Only after such a call can what the reply said before it
+   * (「好的，我来定」) stand as its whole answer (worker.ts `toolReply`, `changed`): a call that only looked something up, or that could not do
+   * what was asked, leaves it to be told. Said by the tool that did it, never shown to the model.
    */
-  undone?: true;
+  changed?: true;
   /** The drawing tool asked for another description in this very reply. Only the tool knows which
    * checks do that. The worker keeps the drawing live without reading the words given to the model. */
   retryDrawing?: true;

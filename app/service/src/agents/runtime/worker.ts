@@ -689,8 +689,8 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
      */
     carrying: boolean | "note" = false,
     /**
-     * What the reply said before its tools, which then did something: the answer of a reply whose last round finished with no words —
-     * some models end so, having said their sentence already. What was asked for is done, and its reader has the words.
+     * What the reply said before its tools, the last of which changed something: the answer of a reply whose last round finished with no
+     * words — some models end so, having said their sentence already. What was asked for is done, and its reader has the words.
      */
     ahead: Ahead | null = null,
   ): Promise<void> {
@@ -983,8 +983,8 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
    * its tools run — as the reply's acknowledgement (`acknowledge`; one per reply, the first; none when an earlier
    * attempt's stands, `ToolRun.acknowledged`), and the answer is what the
    * reply says after it; a later round's text before its calls is part of the answer. A last round that finishes with no words adds
-   * nothing to a preface whose tools then did something: the preface is the answer (`conclude`, `ahead`). Without one it is asked once
-   * more, by the last call above (`FINAL_LINES.silent`), for what it has to say. One settlement: the rounds' summed usage, or with any round unreported the sum, per round, of its
+   * nothing to a preface after which the last thing done was a change: the preface is the answer (`conclude`, `ahead`). Any other is
+   * asked once more, by the last call above (`FINAL_LINES.silent`), for what it has to say. One settlement: the rounds' summed usage, or with any round unreported the sum, per round, of its
    * reported usage, or of its estimate when it reported none (the conversation's, plus the tools and the steps it carried,
    * at the model's ratio — no tools for a round whose upstream refused them; what it wrote, its calls included); a round
    * that failed counts only the usage its upstream reported. Who pays for a round is decided as it ends (`Round.free`), and once more
@@ -1056,9 +1056,12 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     let worked = false;
     /** The reply's acknowledgement was posted, or an earlier attempt's stands (`ToolRun.acknowledged`): no later round's text is. */
     let acknowledged = bounds.acknowledged === true;
-    /** The words of the one this attempt posted, and whether a tool then did something (`ToolOutcome.undone`): both, and they can be the answer. */
+    /**
+     * The words of the one this attempt posted, and whether the last thing its tools did was to change something (`ToolOutcome.changed`):
+     * both, and they can be the answer. A lookup or a failure after the change has something to tell that they do not say.
+     */
     let ahead: Ahead | null = null;
-    let did = false;
+    let changed = false;
     /**
      * A tool call stored something the reply's post delivers by itself (`ToolOutcome.carries`): it is posted however it ends — or, only
      * the owner's note of a picture not made (`"note"`), when it ends with no words.
@@ -1314,9 +1317,9 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
         }
       }
       // The tools ran, and the round that should have told what came of it finished with no words. Nothing was said that could stand as
-      // the answer: it is asked once more, with no tools, its cost held first as every call's is. (A picture speaks for itself; a
+      // the answer (words before a lookup, or before something that failed, only announce it): it is asked once more, with no tools, its cost held first as every call's is. (A picture speaks for itself; a
       // follow-up owes its reader no second message.)
-      if (forced === null && !plain && !finished.truncated && finished.toolCalls.length === 0 && tally.ran > 0 && !(ahead !== null && did) && !bounds.following &&
+      if (forced === null && !plain && !finished.truncated && finished.toolCalls.length === 0 && tally.ran > 0 && !(ahead !== null && changed) && !bounds.following &&
         carrying === false && !invoked.has(GENERATE_IMAGE) && !hasVisibleText(withoutDeliveryLabels(cleanModelText(out.text)))) {
         const next = await extend(lastCallTokens());
         if (next === "stop" || next === "busy") {
@@ -1380,6 +1383,8 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
         let output: unknown;
         /** The call as its trace keeps it when it ran and answered with something usable; else it was refused. */
         let traced: ToolTrace | null = null;
+        /** It changed something. Null: a call already answered, asked again, which leaves things as they were. */
+        let changes: boolean | null = false;
         if (finished.truncated || spec === undefined || !fitsSchema(toolCall.input, spec.parameters, spec.asWritten)) {
           tally.garbled++;
           output = { error: UNUSABLE };
@@ -1389,6 +1394,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
           const admitted = counted === "repeat" && bounds.repeatsToTool?.includes(toolCall.name) === true ? "run" : counted;
           if (admitted === "repeat") {
             tally.repeats++;
+            changes = null;
             output = { note: REPEATED };
           } else if (admitted === "over") {
             tally.over++;
@@ -1437,7 +1443,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
                 if (given !== null) roundPages.push(given);
                 // It ran and answered with something usable: what it looked up is the reply's. Its own refusal is not.
                 if (!isRefusal(ran.outcome.output)) {
-                  if (ran.outcome.undone !== true) did = true;
+                  changes = ran.outcome.changed === true;
                   looked.ran(kind, ran.outcome);
                   traced = {
                     name: toolCall.name,
@@ -1462,6 +1468,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
             }
           }
         }
+        if (changes !== null) changed = changes;
         // Count the same usable result as the trace. An error, something the loop answered
         // itself, or a call that threw never got one. This is independent of whether the model
         // will finish another round or the conversation keeps traces at all.
@@ -1563,7 +1570,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     log.info({ metric: "tool_rounds", runId: run.id, ...tally, final: forced !== null, silent: forced === "silent" }, "agent run: its tool rounds");
     const settle = () => {
       const estimate = meter.estimated();
-      return conclude(run, out, { ...ending.last, progress }, meter.usage(), estimate, estimate, ending.noAnswer, looked.fields(), trace, replayed ? {} : { replayed }, carrying, did ? ahead : null);
+      return conclude(run, out, { ...ending.last, progress }, meter.usage(), estimate, estimate, ending.noAnswer, looked.fields(), trace, replayed ? {} : { replayed }, carrying, changed ? ahead : null);
     };
     if (!cardRefused) {
       if (ending.noAnswer === undefined && (await withOwnWords(run, prepared, ordinary, out, ending.last, meter, shutdown))) progress = true;
