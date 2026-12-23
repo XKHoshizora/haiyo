@@ -23,7 +23,7 @@ test("spec §7.5: offline, the peer's five messages arrive once; the failed send
   await composer(annChat).fill(mine);
   await composer(annChat).press("Enter");
   const failed = messagesWith(annChat, mine);
-  await expect(failed.getByText("没有发出去")).toBeVisible();
+  await expect(failed.getByText("发送失败，未发布")).toBeVisible();
   await expect(messagesWith(annChat, "离线期间")).toHaveCount(0);
 
   await ann.context.setOffline(false);
@@ -61,7 +61,7 @@ test("spec §7.5: a send whose answer was lost is stored once after the retry", 
   );
   await composer(annChat).fill(text);
   await composer(annChat).press("Enter");
-  await expect(messagesWith(annChat, text).getByText("没有发出去")).toBeVisible();
+  await expect(messagesWith(annChat, text).getByText("发送失败，未发布")).toBeVisible();
   await expectStored(boChat, text);
 
   await messagesWith(annChat, text).getByRole("button", { name: "重试" }).click();

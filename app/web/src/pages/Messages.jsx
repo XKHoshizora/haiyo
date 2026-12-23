@@ -679,7 +679,7 @@ export function MessageItem({ msg, fresh = false, conv, onReply, onJump, remote 
             // refused the same way, and 删除.
             <>
               <span className="failed">
-                <CircleAlert size={14} aria-hidden="true" /> 没有发出去
+                <CircleAlert size={14} aria-hidden="true" /> 发送失败，未发布
               </span>
               <span className="muted">{msg.failure ?? (msg.error?.code === "bad_mentions" ? STALE_MENTION_TEXT : failureText(msg.error))}</span>
               {msg.offers.includes("retry") && (
@@ -702,7 +702,7 @@ export function MessageItem({ msg, fresh = false, conv, onReply, onJump, remote 
           ) : msg.status === "failed" ? (
             <>
               <span className="failed">
-                <CircleAlert size={14} aria-hidden="true" /> 没有发出去
+                <CircleAlert size={14} aria-hidden="true" /> 发送失败，未发布
               </span>
               {msg.error?.code === "bad_mentions" && (
                 <>

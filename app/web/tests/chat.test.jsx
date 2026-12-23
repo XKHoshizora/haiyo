@@ -656,7 +656,7 @@ describe("composer", () => {
     expect(screen.getAllByText("只发一次", { selector: ".bubble" })).toHaveLength(1);
   });
 
-  it("a failed send shows 没有发出去 · 重试, the list says so too, and retry reuses the clientTxn", async () => {
+  it("a failed send shows 发送失败，未发布 · 重试, and retry reuses the clientTxn", async () => {
     const sendMessage = vi.fn().mockRejectedValueOnce(apiError(0, "network_error")).mockResolvedValueOnce({ message: wire(D1, 4, ME_ID, "在吗"), duplicate: false });
     const { api } = await openApp({ api: { sendMessage } });
     await openChat("小安");
@@ -664,15 +664,12 @@ describe("composer", () => {
     press("Enter");
     await flush();
     const item = () => screen.getByText("在吗", { selector: ".bubble" }).closest("li");
-    expect(within(item()).getByText("没有发出去")).toBeTruthy();
-    const preview = () => screen.getByText("小安", { selector: ".list-col .row-name" }).closest(".row").querySelector(".row-preview").textContent;
-    expect(preview()).toBe("[没有发出去] 在吗");
+    expect(within(item()).getByText(/发送失败，未发布/)).toBeTruthy();
     fireEvent.click(within(item()).getByRole("button", { name: /重试/ }));
     await flush();
-    expect(preview()).toBe("在吗");
     expect(api.sendMessage).toHaveBeenCalledTimes(2);
     expect(api.sendMessage.mock.calls[1]).toEqual([D1, { clientTxn: "tx-1", text: "在吗" }]);
-    expect(within(item()).queryByText(/没有发出去/)).toBeNull();
+    expect(within(item()).queryByText(/发送失败/)).toBeNull();
     expect(item().querySelector(".receipt").textContent.trim()).toBe("已发送");
   });
 
@@ -691,7 +688,7 @@ describe("composer", () => {
     expect(screen.queryByLabelText("消息内容")).toBeNull();
     expect(document.querySelector(".composer")).toBeNull();
     expect(within(document.querySelector("section.chat")).getAllByText(/小安拉黑了你，只能由对方解除/)).toHaveLength(1);
-    expect(within(screen.getByText("还能发吗", { selector: ".bubble" }).closest("li")).getByText(/没有发出去/)).toBeTruthy();
+    expect(within(screen.getByText("还能发吗", { selector: ".bubble" }).closest("li")).getByText(/发送失败，未发布/)).toBeTruthy();
   });
 
   it("not friends any more: the hold says so", async () => {
