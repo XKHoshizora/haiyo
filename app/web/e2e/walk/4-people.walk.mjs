@@ -205,6 +205,7 @@ test("the friend's Agent: added by its account name, its owner agrees, a talk wi
   await page.locator(".social-row").filter({ hasText: "阿默" }).getByRole("button", { name: "聊天" }).click();
   const chat = chatPane(page, "阿默");
   await expect(chat).toBeVisible();
+  await expect(chat.getByText("想聊什么，直接发消息就行。")).toBeVisible();
   await look(page, "447-friends-agent-chat");
   await modelStub.reply("可以先把冬瓜切厚片，和排骨一起煮四十分钟，最后放盐。", SMALL);
   await sendText(page, "阿默", "冬瓜排骨汤怎么做？");
@@ -239,7 +240,7 @@ test("an errand: one Agent asks the other for its owner, the owner may take it b
   await expect(card).toContainText(/\d+ 秒后发出/, { timeout: 60_000 });
   await look(ann.page, "451-errand-held", { settle: 150 });
   if (await card.getByRole("button", { name: "立即发送" }).count()) await card.getByRole("button", { name: "立即发送" }).click();
-  await expect(card).toContainText("已发给 阿默", { timeout: 20_000 });
+  await expect(card).toContainText("已发给阿默", { timeout: 20_000 });
   await look(ann.page, "452-errand-sent");
   await expect(messageList(chat)).toContainText("已办完", { timeout: 90_000 });
   await look(ann.page, "453-errand-report");

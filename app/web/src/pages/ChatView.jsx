@@ -922,8 +922,9 @@ export function ChatView({ conv, covered = false }) {
             {agentChat && !detached && !hasOlder && messages.length === 0 && !replying && !failedRun && !externalLine && (
               <EmptyAgentHint conv={conv} title={convTitle(state, conv)} />
             )}
-            {/* The same for a friend's Agent: whose it is, and that nothing needs to be done first. */}
-            {isSocialConv(conv) && !isObserved(conv) && !block && !detached && !hasOlder && messages.length === 0 && groupRows.length === 0 && (
+            {/* The same for a friend's Agent, until somebody writes (it begins with a notice of its own): whose it is, and that nothing
+                needs to be done first. */}
+            {isSocialConv(conv) && !isObserved(conv) && !block && !detached && !hasOlder && messages.every((m) => m.kind === "system") && groupRows.length === 0 && (
               <li className="msg-system">
                 <span>{visitHint(state, conv)}</span>
               </li>

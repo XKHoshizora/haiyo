@@ -5,7 +5,7 @@
 import "./markdown-ready.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
-import { A1, AG1, ANN, BO, MODELS, ME_ID, PRINCIPALS, agentConv, agentOf, agentPrincipal, syncOf, usageOf, wire } from "./fixtures.js";
+import { A1, AG1, ANN, BO, MODELS, ME_ID, PRINCIPALS, agentConv, agentOf, agentPrincipal, notice, syncOf, usageOf, wire } from "./fixtures.js";
 import { click, flush, inMain, installBrowser, openApp, push } from "./harness.jsx";
 
 beforeEach(installBrowser);
@@ -97,11 +97,13 @@ describe("the header", () => {
 });
 
 describe("a chat with a friend's Agent that has nothing in it yet", () => {
-  const empty = (fields = {}) => visiting({ lastSeq: 0, readSeq: 0, ...fields });
+  // (As the service makes it: the chat begins with its opening notice, which the bar at the top says and the list does not draw.)
+  const empty = (fields = {}) => visiting({ lastSeq: 1, readSeq: 1, ...fields });
+  const OPENED = notice(SV, 1, "这是阿波的 Agent。阿波能看到你们的对话，也可能插话。", { event: "social_opened", actorId: AGB, agentIds: [AGB], ownerIds: [BO] });
   const HINT = "小帮手是阿波的 Agent。想聊什么，直接发消息就行。";
 
   it("says whose Agent it is and that one can simply write: the page's line, no message and nothing in the Agent's name", async () => {
-    await openVisitor(empty(), []);
+    await openVisitor(empty(), [OPENED]);
     expect(messageList().textContent).toBe(HINT);
     const line = within(messageList()).getByText(HINT);
     expect(line.closest(".msg-system")).not.toBeNull();
@@ -112,7 +114,7 @@ describe("a chat with a friend's Agent that has nothing in it yet", () => {
     await openVisitor();
     expect(messageList().textContent).not.toContain(HINT);
     cleanup();
-    await openVisitor(empty({ canSend: { ok: false, reason: "no_access" } }), []);
+    await openVisitor(empty({ canSend: { ok: false, reason: "no_access" } }), [OPENED]);
     expect(messageList().textContent).not.toContain("直接发消息");
   });
 });

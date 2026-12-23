@@ -97,8 +97,9 @@ test("arriving: sign-in, register, the mail, the first screen", async ({ people 
 
 test("arriving: the forgotten password, a used link, a page that is not there, no line", async ({ people }) => {
   const me = newIdentity("forgot");
-  const { page, request, context } = await arrive(people, "forgetful");
-  await registerVerified(request, me);
+  const { page, context } = await arrive(people, "forgetful");
+  // (Registered in another browser: in this one the link of the mail would have signed the person in.)
+  await registerVerified((await arrive(people, "where they registered")).request, me);
   await page.goto("/signin");
   await page.getByRole("link", { name: "忘记密码" }).click();
   await look(page, "121-forgot");
