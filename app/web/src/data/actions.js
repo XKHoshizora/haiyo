@@ -1134,6 +1134,9 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
   /** A route of Agent friends, or — on a layer whose routes do not know it — one that fails as a route not found. */
   const friendRoute = (name) => (typeof api[name] === "function" ? api[name] : () => Promise.reject(Object.assign(new Error("not_found"), { status: 404, code: "not_found" })));
 
+  /** The group last asked for that has not been answered with an id: `{ wish, clientTxn }`. */
+  let unmadeGroup = null;
+
   async function call(run, after, onFail) {
     const token = epoch();
     try {
@@ -2170,8 +2173,15 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     /** 立即重试: the connection is tried again now instead of after its back-off. */
     retryNow: () => request({ retryNow: true, sync: true }),
     // groups
-    createGroup: (title, memberIds, agentIds = []) =>
-      call(() => api.createGroup({ title, memberIds: memberIds.map(realId), ...(agentIds.length ? { agentIds } : {}) }), () => request({ sync: true })),
+    /** The same title and members again after a failure are the same press: its answer may be all that was lost, and the group already made. */
+    createGroup: (title, memberIds, agentIds = []) => {
+      const wish = { title, memberIds: memberIds.map(realId), ...(agentIds.length ? { agentIds } : {}) };
+      if (JSON.stringify(unmadeGroup?.wish) !== JSON.stringify(wish)) unmadeGroup = { wish, clientTxn: uuid() };
+      return call(() => api.createGroup({ ...wish, clientTxn: unmadeGroup.clientTxn }), () => {
+        unmadeGroup = null;
+        request({ sync: true });
+      });
+    },
     setMute: (conversationId, muted) =>
       call(() => api.setMute(conversationId, muted), () => request({ conversation: conversationId }), staleConversation(conversationId)),
     renameGroup: (conversationId, title) =>
