@@ -3147,6 +3147,29 @@ describe("what the scheduler keeps and how it fails", () => {
     mine.close();
   });
 
+  it("a new topic's words have tries of their own, whatever became of the review they follow", async () => {
+    const w = await owned("tries");
+    await say(w.owner, w.conv, "我喜欢茶");
+    const tries: Array<number | undefined> = [];
+    const mine = createReviewer({
+      ...reviewerDeps(),
+      run: async (job, ctx) => {
+        if (job.kind !== "review") return;
+        tries.push(job.tries);
+        if (tries.length <= 2) ctx.again(1);
+        else if (tries.length === 3) ctx.more?.();
+      },
+    });
+    mine.topicReset(w.agent.id, w.conv);
+    await mine.idle();
+    for (let i = 0; i < 2; i++) {
+      clock.advance(1);
+      await mine.idle();
+    }
+    expect(tries).toEqual([undefined, 1, 2, undefined]);
+    mine.close();
+  });
+
   it("the replies counted since the last review leave out a fixed greeting", async () => {
     const w = await owned("greta");
     for (let i = 1; i <= 7; i++) await exchange(w, `第${i}句`);

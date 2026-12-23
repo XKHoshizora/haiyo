@@ -210,7 +210,8 @@ export function createReviewer(deps: ReviewerDeps): Reviewer {
           else if (job.kind === "review") armAgain({ ...job, tries: (job.tries ?? 0) + 1 }, afterMs);
         },
         // Queued now, it runs once this job is done (one job per Agent at a time).
-        more: () => void (job.kind === "review" && enqueueIfNew(job)),
+        // With tries of its own: those this one used up were for other words.
+        more: () => void (job.kind === "review" && enqueueIfNew({ kind: "review", agentId: job.agentId, conversationId: job.conversationId })),
         retry: () => void (job.kind === "review" && !job.retried && armRetry(job)),
         hearsayCalls: hearsayCalls.get(key) ?? [],
         changed: (agentId) => api.changed(agentId),
