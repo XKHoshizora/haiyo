@@ -16,6 +16,7 @@ import { activitySpec, MY_ACTIVITY, myActivity } from "./activity.ts";
 import { clockSpec, CURRENT_TIME, currentTime, zoneOf } from "./clock.ts";
 import { albumFileSpec, fileSpec, READ_FILE, readFile } from "./file.ts";
 import type { RunRefs } from "./refs.ts";
+import type { Given } from "../given.ts";
 import { albumSearchWording, FILE_POINTER, SEARCH_MESSAGES, searchMessages, searchSpec } from "./search.ts";
 import type { WebEngine } from "./web/engine.ts";
 import type { HeldSearch } from "./web/hold.ts";
@@ -77,6 +78,8 @@ export interface RunScope extends RunTicket {
    * (review 5, item 7).
    */
   readonly ownerAsked?: boolean;
+  /** What the run has read so far (agents/given.ts): with somebody else's text in sight its queries are held to the notes more strictly. */
+  readonly given?: Given;
   /** When present, only this admitted message can exempt the owner's query. */
   readonly ownerSeq?: number;
   /**

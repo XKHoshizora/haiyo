@@ -1,4 +1,5 @@
 import type { FastifyInstance } from "fastify";
+import pg from "pg";
 import { describe, expect, onTestFinished, test, vi } from "vitest";
 import { buildApp } from "../src/app.ts";
 import { onSessionEnded, runInTransaction, switchablePool } from "../src/auth/auth.ts";
@@ -681,6 +682,41 @@ describe("accounts", () => {
     }
     const ratio = Math.max(median(known), median(unknown)) / Math.min(median(known), median(unknown));
     expect(ratio).toBeLessThan(3);
+  });
+});
+
+describe("who is acting", () => {
+  const { app } = useApp();
+
+  /** `GET /api/me` of `who`, and the statements it asked. */
+  async function openedBy(who: { cookie: string }) {
+    const spy = vi.spyOn(pg.Client.prototype, "query");
+    try {
+      const me = await api(app, who, "GET", "/api/me");
+      expect(me.status).toBe(200);
+      return { me: me.json, asked: spy.mock.calls.map(([q]) => (typeof q === "string" ? q : ((q as { text?: string } | undefined)?.text ?? ""))) };
+    } finally {
+      spy.mockRestore();
+    }
+  }
+
+  test("a signed-in request reads its session and its login in one statement: every request of everybody asks this", async () => {
+    const ann = await signUp(app, "once_ann");
+    const { me, asked } = await openedBy(ann);
+    expect(me).toMatchObject({ id: ann.id, handle: "once_ann", email: ann.email });
+    expect(asked.filter((text) => /"(session|user)"/.test(text))).toHaveLength(1);
+  });
+
+  test("the memory settings of the account are read in one statement, before and after the person chose any", async () => {
+    const ann = await signUp(app, "once_bea");
+    const settings = (asked: string[]) => asked.filter((text) => /new_notes|memory_model|memory_language|dream/.test(text));
+    const first = await openedBy(ann);
+    expect(first.me).toMatchObject({ newNotes: "auto", dream: true, memoryLanguage: null, memoryModel: null });
+    expect(settings(first.asked)).toHaveLength(1);
+    expect((await api(app, ann, "PATCH", "/api/me", { newNotes: "vault", dream: false, memoryLanguage: "ja" })).status).toBe(200);
+    const then = await openedBy(ann);
+    expect(then.me).toMatchObject({ newNotes: "vault", dream: false, memoryLanguage: "ja", memoryModel: null });
+    expect(settings(then.asked)).toHaveLength(1);
   });
 });
 

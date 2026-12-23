@@ -3001,8 +3001,19 @@ Counted as the friends' judge calls are; yes above 0.7 saves it, no or unsure sa
 naming the task and the time together), and so does no answer, said as what it is (`unchecked`: the owner is asked to say it again
 later, not to explain). `scripts/calibrate-timers.ts` measures the question on invented exchanges
 (`calibration/timer-exchanges.jsonl`) and single lines (`calibration/timer-lines.jsonl`), each sent as the service sends it. Measured
-2026-12-23 on `jev-1.16.0` (wording `c7ba436e7b1e`): of the tuning exchanges 24 of 24 asked for saved and 0 of 24 others, of the single
-lines 10 of 10 and 0 of 10, of the held-out exchanges (used once) 24 of 24 and 0 of 24; the same at every threshold from 0.3 to 0.9.
+2026-12-24 on `jev-1.16.0` (wording `46987864fc22`) at 0.7: of the tuning exchanges 24 of 24 asked for saved and 0 of 24 others, of the
+single lines 10 of 10 and 0 of 10, of the held-out exchanges 24 of 24 and 0 of 24 (their second use, to see that nothing was lost).
+With a line of another day among `before`, every line there has its own `sent_at`: with that one alone having it, a 「明天」 said today
+was read from the day before, and a plain yes was refused. `--talks` measures talks that began the day before, duties only told of (no
+reminder of them was asked for) and reminders with one already running (`calibration/timer-talks.jsonl`): both halves, the held-out one
+used once, 19 of 19 asked for saved and 0 of 9 others.
+
+A time given to a reminder just set (「晚上八点吧」 after "set for nine") often comes as a second `set`, with a reply that says it was
+changed. So where timers an earlier reply set from the same exchange still run at another time (`store.ts` `runningOfTalk`, the three
+newest), one more question for each goes in the same request (`moveQuestions`: does this give that one another time?). Above 0.7 the new
+timer takes its place: that one is stopped in the same transaction, and the model is told (`replaced`). Otherwise both stand, and it is
+told that too (`also`), so that it does not call one a change of the other. Measured the same day: in each half 6 of 6 meant to replace
+did, and 0 of 6 meant to stand beside.
 
 A timer is made from every line its owner asked for it in, not from the newest alone: 「每天讲个睡前故事，主角是小兔子，别吓人」 「几点？」
 「八点半」 keeps both of the owner's (`said`, oldest first; `said_seqs`, where each stands), so the Agent has the whole wish at the hour. The
@@ -6554,7 +6565,7 @@ for the line and reserves any increase before asking.
 
 | `FRIENDS` key | Default | Decision |
 | --- | --- | --- |
-| `groupAt` | 0.5 | A person's request for quiet at or above this score clears every place. Without an answer to `hush` only those the person called (an @, a handle or a name) answer. |
+| `groupAt` | 0.5 | A person's request for quiet at or above this score clears every place. Without an answer to `hush` only those the person called (an @, a handle or a name) get a place by it, and those already owing a person an answer keep theirs. |
 | `groupAddressedAt` | 0.95 | At or above this score the Agent may answer the line, a person's or another Agent's, unless the line closes the exchange. |
 | `groupAddsAt` | 0.97 | At or above this score the Agent may add something while the exchange is open. |
 | `groupClosingAt` | 0.5 | At or above this score nobody joins by addition. Only a resolved call earns a new place on an Agent's closing line. |
@@ -6569,7 +6580,7 @@ their own in measurement before enabling continuation (`scripts/simulate-agent-g
 then the stronger qualifying score, ties in candidate order, then earlier places still owed, each Agent once.
 Up to twelve Agents are asked about a line (`GROUP_ASKED`). Those it calls all get a place, others only within the first six
 (`GROUP_OPTIONS`), and everybody it is said to where it asks for one from each. While somebody still owes the person such an answer of
-their own, an addition to an Agent's line makes no place: whoever has spoken and has more to say waits until everybody has had a turn.
+their own, an addition makes no place: whoever has spoken and has more to say waits until everybody has had a turn.
 
 A person reaches an Agent here exactly as in any other group (`triggerInGroup`). A picked mention by somebody who is not its owner is no
 call when only its owner may call it (`groupMentions` `owner`), and 主动参与群聊 opens nothing to calls. Across a block or a bar between that
@@ -6579,19 +6590,34 @@ a block or a bar as it stands at admission, before each guard call and at the po
 
 **The list and the run.** migration 142 keeps causes by Agent alongside the waiting list. Each run copies
 `group_cause` with `seq`, `writer` (`person`, `agent`, `notice`) and `why` (`called`, `addressed`, `adds`, `opening`, `start`),
-and `each` where the person's line asked each for an answer of their own.
+`each` where the person's line asked each for an answer of their own, `named` where it names this Agent or is said to nobody else, `older` where the Agent already owed a person an answer when this
+line was said to it too, and `spoke` on the turn in which it does what it has just announced.
 The run's `triggered_by` is respectively `human`, `agent` or `notice`. A place owed to a person keeps its cause
 whatever Agents say meanwhile: asked by one of them the Agent goes next, and still answers the person. Something to add to an Agent's line
 takes over nothing but an older addition. Who has it on top of a place keeps the place and its turn, and gets one for the addition only once
 the check below finds the old one empty. A turn from before migration 142 without a known cause
 keeps the friend share. Its public tools are the same as for a new turn.
-An owner writing discards the old list and interrupts any draft immediately. Until a stop is ruled out, nobody
-answers that person. A missing answer about an addition cannot undo a call or an address. An addition needs
-both its own yes and a closing score below the threshold.
+
+A person's line interrupts any draft immediately and nobody speaks until it is judged. The list stays as it is meanwhile, the Agent
+interrupted at its head. A request for quiet then empties it. Otherwise whoever a person has called or spoken to still answers
+(`placesAfter`), whoever wrote the new line: a question is over when it is answered, taken back, or a person asks for quiet. Words that end
+the exchange (`groupClosingAt`) also end a question that was put to all of them and that one has answered (`answeredBy`; an announcement is no
+answer). One put to an Agent by name (`called`, `named`), or to each of them, stays. The places of additions, and those an Agent's line made, go. Without an answer to `hush` the same
+places stay. Those the new line is said to go first, then the ones that stayed, in their old order. An Agent in both has ONE place: it
+answers both in one turn, and neither another Agent's line nor the check below takes that place away. A line that is recalled or removed takes
+only its own question with it: a draft being written for it is stopped (`callsForRecall`), and the Agent answers what is left. Whoever asked the
+newer line may have come in after the older one was said, and the turn reads only what they can see (`causeLine`). Then it is about the
+newer one alone (the run's `group_cause`), and the older one goes back behind the others once that turn has ended (`groupPosted`,
+`skipGroupHead`). An answer already posted counts as given: an Agent interrupted while it
+does what it announced (`follow_up_of`) is not asked the same question again. A missing answer about an addition cannot undo a call or an
+address. An addition needs both its own yes and a closing score below the threshold.
+
+The questions a turn answers keep their places in what it is shown, however much was said after them.
 
 An Agent's answer pays its own debt. Only the Agent now first can be asked what remains to add. A new pick or a
-resolved call goes ahead without a check, and so does a place each was asked for (`groupEachAt`). An older place also stands if the question is unknown or the judge did
-not say whether the latest answer addressed that Agent. Everyone behind waits to hear what the next speaker says.
+resolved call goes ahead without a check, and so does a place a person made for this Agent by name (`named`), one each was asked for
+(`groupEachAt`) or one that answers two lines of people's. An older place also stands if the question is unknown or the judge did not say whether the latest answer addressed that Agent.
+Everyone behind waits to hear what the next speaker says.
 
 For the check, the original person's or Agent's line is still `latest`. The most recent lines including the answer
 go in `earlier`, leaving out the question itself. Only `adds` is asked. Below `groupAddsAt` the place goes quietly,
@@ -6601,8 +6627,12 @@ check keeps that place and those behind it. Places already given up stay off the
 
 Each text writes `judge_at` in its own transaction. The callback and the
 worker's poll compete for that one judgement. An expired lease lets a worker take over after a restart, reusing the reservation
-made for the message. Only a result still holding that lease for the latest text advances `judged_seq`. No database lock
-spans a model call. A notice, a stop and a change of audience cannot send another speaker past a judgement in flight.
+made for the message. What people's lines do to the list is applied in the order they were said, never in the order the judgements come back
+(`decideGroup`): the newest text is decided together with every line of a person's before it that nobody has decided yet, each held to the
+judge's own time limit, so the wait is bounded by it. So a request for quiet takes away what was asked before it and nothing asked after it. In
+one process the newer line's decision shares the answers still on their way for the ones before it; after a restart they are asked for again,
+oldest first. A line whose judgement comes before the next one's is applied at once, and the newest text alone decides when somebody speaks. An
+Agent's line that a person's has overtaken is not decided at all. No database lock spans a model call. A notice, a stop and a change of audience cannot send another speaker past a judgement in flight.
 A text recalled or removed before its judgement is settled without one: it gives nobody a place and takes none away. No judge and no
 Agent is shown it afterwards, and whoever still waits to answer it gives way (`removed_at`).
 
@@ -7012,11 +7042,15 @@ whose run was handed web pages keeps every one of them beside its text, cited or
 characters, its host in ASCII) and its title as cleaned; no snippet is kept — and where its text cites them, `webCites:
 [{"at", "n"}]` (`at` as a cite's, ascending; only numbers the run handed out). Both go to every reader of the reply (they
 are public pages). `plainLinks: true` whenever the stored reply has any web source at all, decided from what is stored
-(even when none of them passes the read's checks). `lookups.web` counts the searches that brought results back. A client shows the sources as a list
+(even when none of them passes the read's checks), and whenever its run had read something its owner did not write (Agents and
+runs, What a run read that its owner did not write). `givenLinks: ["https://…"]` beside it: the addresses of its text that its run
+was given word for word, absent when there is none; the body keeps their places in the text only, never the addresses again.
+`lookups.web` counts the searches that brought results back. A client shows the sources as a list
 under the lookup line, each row the title and the address's real host (`new URL(url).hostname`, never a site name), and
 a chip at each of `webCites` (its number alone, `2`, in a box that tells it from a message's citation); in a reply with
-`plainLinks` it shows the text's own links and bare addresses as plain text, so that only the sources open anything (the web client also shows every reply being written so while the site
-offers web search). `via.webSearches` (owner only, only when above 0): how many searches its `points`
+`plainLinks` it shows the text's own links and bare addresses as text, each with its whole address, so that only the sources and
+the `givenLinks` open anything (a client that does not know `givenLinks` opens none of them; the web client also shows every reply
+being written without a link to open, since what its run read is said with the stored message). `via.webSearches` (owner only, only when above 0): how many searches its `points`
 include. None of these keys exists while the site offers no web search.
 
 **`via`** (the product owner's decision of 2026-11-18): which model and reasoning level an Agent's reply used, and what it
@@ -8572,6 +8606,21 @@ so the next run's context starts the same up to where something new comes — un
 older message left out, a new topic, in a group its latest messages moving on), or someone typed a number among the
 labels' (they then move past it).
 
+**What a run read that its owner did not write** (security; `agents/given.ts`, `messages/links.ts`; `tests/given.test.ts`,
+`tests/given-run.test.ts`). One condition, worked out once for a run and kept in its memory: it has read a file's content (whoever
+sent the file), a web page, a quote or a passage by somebody else, an errand's report or the other side's lines, or another
+member's lines. Its owner's own messages, the Agent's notes and its own earlier replies are not such text. What a tool brings back
+counts from then on. Two rules read it, and nothing else decides either:
+- **Links.** In such a run an address of the reply stays a link only when that exact address stood in what the run was given: that
+  file, that page's text, the chat. Any other is shown as text, whole, so that a person sees what it carries and can still copy it
+  (Wire shapes, `plainLinks` and `givenLinks`). Pictures by address are links in a client, so the same holds for them; an errand's
+  card and its texts carry no address. A reply with no such text in sight keeps its links.
+- **Web queries.** In such a run a query is also held against the small pieces of the notes shown (Web search, step 2). Without
+  such text the owner's own wish stands. A tool that opens a page would pass the same guard; the service has none.
+For an external Agent's run the condition is kept in the run's own ledger (`agents/external/tokens.ts`: `foreign`, and a short
+salted mark of each address, never an address), begun with the envelope, added to by `read_more` and `read_attachment`, and read
+when its answer is posted. What its program reads by itself on its owner's computer is not known to the service.
+
 **Web search** (`tools/web/`: `engine.ts`, `text.ts`, `hold.ts`, `tool.ts`; migrations `064_web_search.sql`,
 `065_web_search_rules.sql`; `tests/web-search*.test.ts`). A fourth tool, `search_web {query}`, run by the service in the loop above — the site switch
 `TOOLS.web.enabled` is **off by default**, and while it is off (or its key is missing) nothing anywhere differs from
@@ -8603,6 +8652,9 @@ one space). A call, in this order, each refusal an `{"error"}` in plain words (n
    group, holds the display name or handle
    (2 characters or more of that form: `李 雷`, `李，雷` and `guardb mia` are `李雷` and `guardb_mia`) of a current member or
    of the owner;
+   and, in a run that has read something its owner did not write (below), also when the query holds a small piece of a note
+   (`vault/verbatim.ts` `pieceBeyond`): 3 Chinese or Japanese characters in a row, a date, a number of 4 digits or more, two
+   capitalised Latin words together — unless that piece stands in the owner's own latest words or in the text itself;
 3. one of the service's `TOOLS.web.maxAtOnce` engine places, or refused at once;
 4. **the pre-hold** (`hold.ts`, port-impl.ts `holdSearch`; Metering, A web search's price): its price held in one
    transaction before anything leaves the service; it is charged and counted only when the engine answers;

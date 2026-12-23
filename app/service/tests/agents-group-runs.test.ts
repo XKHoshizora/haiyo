@@ -1,4 +1,5 @@
 import type { InjectOptions } from "fastify";
+import pg from "pg";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { RUN_COLUMNS, toWireRun, type RunRow, type RunStatus } from "../src/agents/runs.ts";
 import { api, befriend, group, signUp, type Actor } from "./helpers/actors.ts";
@@ -460,6 +461,54 @@ describe("GET /api/runs/latest", () => {
       expect(await api(app, reader, "GET", "/api/runs/latest")).toEqual({ status: 200, json: { conversations: {} } });
     }
     expect((await app.inject({ method: "GET", url: "/api/runs/latest" })).statusCode).toBe(401);
+  });
+
+  it("asks the database as often for many chats as for a few while no reply failed: every client asks this as it connects", async () => {
+    const { owner, member, third, g, anna, bob } = await world();
+    const run = { status: "running" } as const;
+    await seedRun(anna, owner, anna.conversationId, run);
+    await seedRun(anna, owner, g, run);
+    await seedRun(bob, member, g, run);
+    const read = async () => {
+      const spy = vi.spyOn(pg.Client.prototype, "query");
+      try {
+        const { status, json } = await api(app, owner, "GET", "/api/runs/latest");
+        expect(status).toBe(200);
+        return { conversations: json.conversations as Record<string, unknown>, statements: spy.mock.calls.length };
+      } finally {
+        spy.mockRestore();
+      }
+    };
+    const few = await read();
+    expect(Object.keys(few.conversations).sort()).toEqual([g, anna.conversationId].sort());
+
+    const own = await agentOf(owner, "carlbot", null);
+    await seedRun(own, owner, own.conversationId, run);
+    const groups: string[] = [];
+    for (const title of ["one", "two", "three"]) {
+      const id = await group(app, owner, title, [member, third]);
+      expect((await api(app, owner, "POST", `/api/conversations/${id}/members`, { principalId: anna.id })).status).toBe(201);
+      expect((await api(app, member, "POST", `/api/conversations/${id}/members`, { principalId: bob.id })).status).toBe(201);
+      await seedRun(anna, owner, id, run);
+      await seedRun(bob, member, id, run);
+      groups.push(id);
+    }
+    const many = await read();
+    expect(Object.keys(many.conversations).sort()).toEqual([g, anna.conversationId, own.conversationId, ...groups].sort());
+    expect(many.statements).toBe(few.statements);
+    // One Agent in several groups: each group's entry is that group's own reply.
+    for (const id of [g, ...groups]) expect(many.conversations[id]).toEqual((await api(app, owner, "GET", `/api/conversations/${id}/runs`)).json);
+  });
+
+  it("gives them the most recently active first, one's own chats and shared ones together", async () => {
+    const { owner, member, third, g, anna } = await world();
+    const quiet = await group(app, owner, "quiet", [member, third]);
+    expect((await api(app, owner, "POST", `/api/conversations/${quiet}/members`, { principalId: anna.id })).status).toBe(201);
+    for (const id of [quiet, anna.conversationId, g]) {
+      expect((await api(app, owner, "POST", `/api/conversations/${id}/messages`, { text: "hello", clientTxn: `order-${id}` })).status).toBe(201);
+    }
+    const { json } = await api(app, owner, "GET", "/api/runs/latest");
+    expect(Object.keys(json.conversations)).toEqual([g, anna.conversationId, quiet]);
   });
 
   it("keeps the 128 most recently active conversations and leaves older ones readable on their own", async () => {

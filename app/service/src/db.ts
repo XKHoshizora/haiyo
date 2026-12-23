@@ -43,6 +43,22 @@ export function onSnapshot<T>(db: Db, fn: (t: Tx) => Promise<T>): Promise<T> {
   });
 }
 
+/** The tables this process has found there (`tableThere`). */
+const found = new Set<string>();
+
+/**
+ * Whether `table` is there, for code that also runs on a schema from before it: a statement that names a missing table fails and aborts
+ * its caller's transaction, so this is asked first. Once found, a table is not asked for again in this process — so a service must be
+ * started again after a Down took one. (A Down this very process runs, as the tests do, forgets what was found: migrate.ts.)
+ */
+export async function tableThere(q: Queryable, table: string): Promise<boolean> {
+  if (found.has(table)) return true;
+  const { rows } = await q.query<{ there: boolean }>("select to_regclass($1) is not null as there", [table]);
+  if (rows[0]?.there === true) found.add(table);
+  return found.has(table);
+}
+export const forgetTables = (): void => found.clear();
+
 export const DEFAULT_STATEMENT_TIMEOUT_MS = 30_000;
 /** Default wait for a pool connection (`DB_ACQUIRE_TIMEOUT_MS`). */
 export const DEFAULT_ACQUIRE_TIMEOUT_MS = 10_000;

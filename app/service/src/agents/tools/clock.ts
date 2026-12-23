@@ -1,4 +1,4 @@
-import { UNKNOWN_ZONE } from "../../accounts/zone.ts";
+import { UNKNOWN_ZONE, zoneFormat } from "../../accounts/zone.ts";
 import type { ToolSpec } from "../../models/gateway.ts";
 
 /**
@@ -27,17 +27,17 @@ export function currentTime(now: Date, timeZone: string): { date: string; weekda
 
 /** `timeZone`'s offset from UTC at `at`: `UTC`, `UTC+09:00`, `UTC-08:00`, `UTC+05:30`. */
 export function offsetName(at: Date, timeZone: string): string {
-  const name = new Intl.DateTimeFormat("en-US", { timeZone, timeZoneName: "longOffset" }).formatToParts(at).find((p) => p.type === "timeZoneName")?.value ?? "GMT";
+  const name = zoneFormat("en-US", { timeZone, timeZoneName: "longOffset" }).formatToParts(at).find((p) => p.type === "timeZoneName")?.value ?? "GMT";
   // `GMT`, `GMT+00:00`, `GMT+09:00`, `GMT-08:00` (Intl's spellings).
   return name === "GMT" || name === "GMT+00:00" ? "UTC" : name.replace(/^GMT/, "UTC");
 }
 
 /** `at` in `timeZone`: its date (`YYYY-MM-DD`) and its time of day (`HH:mm`, 24 hours). */
 export function siteDateTime(at: Date, timeZone: string): { date: string; time: string } {
-  const parts = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(at);
+  const parts = zoneFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(at);
   const part = (type: Intl.DateTimeFormatPartTypes): string => parts.find((p) => p.type === type)?.value ?? "";
   return { date: `${part("year")}-${part("month")}-${part("day")}`, time: `${part("hour")}:${part("minute")}` };
 }
 
 /** `at`'s weekday in `timeZone`, as Chinese writes it short: 周一 … 周日. */
-export const siteWeekday = (at: Date, timeZone: string): string => new Intl.DateTimeFormat("zh-CN", { timeZone, weekday: "short" }).format(at);
+export const siteWeekday = (at: Date, timeZone: string): string => zoneFormat("zh-CN", { timeZone, weekday: "short" }).format(at);
