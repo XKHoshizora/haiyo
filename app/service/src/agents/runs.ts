@@ -2499,9 +2499,11 @@ export async function triggerInSocial(t: Tx, lock: WriteLock, message: StoredMes
   if (parts.length === 0) {
     const pair = await ownerInFriendChat(t, lock, message);
     if (pair.friendChat || !config.friends?.groups) return pair;
-    // A person speaking supersedes even a decision that has not come back yet. The group owns one draft, whoever was writing it.
+    // A person speaking supersedes even a decision that has not come back yet. The group owns one draft, whoever was writing it. Whoever
+    // was waiting stays on the list, and nobody speaks, until this line is judged: that decides who still owes an answer (groups.ts
+    // `placesAfter`), the Agent interrupted here among them.
     const reset = await t.query(
-      `update agent_groups set revision = revision + 1, waiting = '{}', causes = '{}', fused = false, turn_at = null, redraft = false,
+      `update agent_groups set revision = revision + 1, fused = false, turn_at = null, redraft = false,
               judge_at = now(), judge_reserved = 0,
               start_due_at = now(), start_backoff = 0, start_lease_until = null, start_lease_token = null where conversation_id = $1`, [conversationId],
     );
@@ -3560,14 +3562,15 @@ async function stopLockedRun(
 
 /**
  * Most replies name their calls directly. The two kinds of social turn have empty call_seqs: an Agent group
- * records the line it chose to answer, and a pair's CONTINUE answers the last text or file it saw, never an opener.
+ * records the lines it chose to answer (friends/groups.ts `GroupCause`, a person's line and those kept under it), and a pair's CONTINUE answers the last text or file it saw, never an opener.
  * A group's inherited audience (group_cause.asked) still limits what a reply to another Agent may read.
  * A reply nobody asked for (and its owner's 重试 of one) has none either: it answers the message it was decided on, its origin
  * (origin.ts), so that message's recall stops it like a call's. A reminder come due answers every line it was set from (agents/timers;
  * `saidSeq`: a row written before all of them were kept).
  */
 export const callsForRecall = `case
-  when r.agent_group_revision is not null and r.group_cause ->> 'writer' = 'person' then array[(r.group_cause ->> 'seq')::bigint]
+  when r.agent_group_revision is not null and r.group_cause ->> 'writer' = 'person' then array(
+    select (line #>> '{}')::bigint from jsonb_path_query(r.group_cause, 'strict $.**.seq') line)
   when r.friendship_id is not null and r.opener is null then array[
     (select max(f.seq) from messages f where f.conversation_id = r.conversation_id and f.seq <= r.covers_seq and f.kind in ('text', 'file'))]
   when ${originOnlySql("r")} then array[r.origin_seq]

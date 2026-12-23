@@ -31,9 +31,23 @@ const answersTo: Record<string, { closing: number } & Partial<Record<(typeof NAM
   "三点前回来就好。": { closing: 0.1, 甲一: [0, 0.9], 乙木: [0.2, 0.5] },
   "说定了。": { closing: 0.9, 乙木: [0.9, 0.9], 丙火: [0.9, 0.9] },
   "好，就这样。": { closing: 1, 甲一: [0.9, 0.9], 乙木: [0.9, 0.9], 丙火: [0.9, 0.9] },
+  // Said while two still owe the first question its answer.
+  "哈哈，我最近也想出门。": { closing: 0 },
 };
-const LINES = Object.keys(answersTo);
-const spoken = LINES.slice(1, -1);
+/** `lines`: the first is the person's, and so is the one at `later`. `asked`: the requests to the judge they come to. */
+const talks = [
+  {
+    name: "until nobody has more to say, and then the person ends it", kind: "closing", later: 5, ends: [["opening", 4, "nobody"], ["closing", 0, "nobody"]],
+    lines: ["周末去哪儿玩好？", "去河边走走，乙木你说呢？", "河边风大，带件外套。", "三点前回来就好。", "说定了。", "好，就这样。"],
+    // One request for each Agent who may speak next, and the one place asked about again.
+    asked: 3 + 4 * 2 + 1 + 3,
+  },
+  {
+    name: "with a remark of the person's while two still owe an answer", kind: "subject", later: 2, ends: [["opening", 1, "interrupted"], ["subject", 2, "nobody"]],
+    lines: ["周末去哪儿玩好？", "去河边走走，乙木你说呢？", "哈哈，我最近也想出门。", "河边风大，带件外套。", "说定了。"],
+    asked: 3 + 2 + 3 + 2 + 1 + 2,
+  },
+] as const;
 function answer(state: string, keys: readonly string[]): ScriptedAnswers {
   if (!state.startsWith('{"room"')) return {};
   const { latest, x } = JSON.parse(state) as { latest: { text: string }; x: (typeof NAMES)[number] };
@@ -42,15 +56,17 @@ function answer(state: string, keys: readonly string[]): ScriptedAnswers {
   return Object.fromEntries(keys.map((k) => [k, ["hush", "room", "each"].includes(k) ? 0 : k === "closing" ? row.closing : k === "adds_waiting" ? mine[2] ?? 0 : mine[k.startsWith("addressed_") ? 0 : 1]]));
 }
 
-it("the bench asks the judge and the speakers exactly what the service asks them, line after line", async () => {
-  const a = await signUp(app, "Bench One"), b = await signUp(app, "Bench Two");
+it.each(talks)("the bench asks the judge and the speakers exactly what the service asks them, line after line, $name", async ({ lines, later, kind, ends, asked: requests }) => {
+  const spoken = lines.filter((_, i) => i !== 0 && i !== later);
+  const [one, two] = [`Bench One ${later}`, `Bench Two ${later}`];
+  const a = await signUp(app, one), b = await signUp(app, two);
   await befriend(app, a, b);
   const made: Member[] = [];
   for (const [i, name] of NAMES.entries()) {
     const owner: Actor = i === 1 ? b : a;
     const card = { intro: `简介${i}`, field: `擅长${i}`, persona: `人设${i}：说话简短。` };
-    const agent = await mustCreateAgent(app, owner, { name, handle: `bench${i}`, proactive: true, model: { source: "site", id: "fast" }, ...card });
-    made.push({ id: agent.id as string, handle: agent.handle as string, name, owner: i === 1 ? "Bench Two" : "Bench One", ownerId: owner.id, ...card });
+    const agent = await mustCreateAgent(app, owner, { name, handle: `bench${later}${i}`, proactive: true, model: { source: "site", id: "fast" }, ...card });
+    made.push({ id: agent.id as string, handle: agent.handle as string, name, owner: i === 1 ? two : one, ownerId: owner.id, ...card });
   }
   expect((await api(app, a, "POST", "/api/agent-friends", { agentId: made[0]!.id, with: made[1]!.id })).status).toBe(201);
   // Two new friends say hello in a chat of their own first. That is none of this group's.
@@ -69,15 +85,16 @@ it("the bench asks the judge and the speakers exactly what the service asks them
     expect((await api(app, a, "POST", `/api/conversations/${group.json.id}/messages`, { text, clientTxn: `bench${++n}` })).status).toBe(201);
     await app.friends.idle();
   };
-  await says(LINES[0]!);
-  for (const text of spoken) {
+  for (const [i, text] of lines.entries()) {
+    if (i === 0 || i === later) {
+      await says(text);
+      continue;
+    }
     expect(await app.friends.tick()).toBe(1);
     gateway.reply(text);
     expect(await app.agentWorker.runOnce()).toBe(true);
     await app.friends.idle();
   }
-  expect(await app.friends.tick()).toBe(0);
-  await says(LINES.at(-1)!);
   expect(await app.friends.tick()).toBe(0);
 
   const asked: string[] = [], given: Turn[] = [];
@@ -95,15 +112,14 @@ it("the bench asks the judge and the speakers exactly what the service asks them
   };
   const room: Room = {
     id: "zh-test", kind: "test", lang: "zh", heldout: false, title: "周末", members: made,
-    people: [{ id: a.id, name: "Bench One" }, { id: b.id, name: "Bench Two" }],
-    opening: { text: LINES[0]!, asks: "any" }, later: { kind: "closing", text: LINES.at(-1)!, asks: [] },
+    people: [{ id: a.id, name: one }, { id: b.id, name: two }],
+    opening: { text: lines[0], asks: "any" }, later: { kind, text: lines[later]!, asks: [] },
   };
-  const played = await playRoom({ room, later: true, at: 100 }, models, app.deps.config.friends);
-  expect(played.talks.map((t) => [t.after, t.lines, t.end])).toEqual([["opening", 4, "nobody"], ["closing", 0, "nobody"]]);
+  const played = await playRoom({ room, later: true, at: later - 1 }, models, app.deps.config.friends);
+  expect(played.talks.map((t) => [t.after, t.lines, t.end])).toEqual(ends);
 
   const service = judge.calls.slice(calls).filter((c) => c.state.startsWith('{"room"')).map((c) => JSON.stringify([c.state, c.questions]));
-  // Seven lines, one request for each Agent who may speak next, and the one place asked about again.
-  expect(service).toHaveLength(3 + 4 * 2 + 1 + 3);
+  expect(service).toHaveLength(requests);
   expect([...asked].sort()).toEqual([...service].sort());
 
   // A run's mark is drawn at random and the zone of the date is the site's: nothing else may differ.
