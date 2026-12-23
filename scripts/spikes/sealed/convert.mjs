@@ -73,8 +73,21 @@ console.log(`opened again and compared: ${sample.filter((r) => open(r.sealed, ke
 console.log(`after: ${await size()}`);
 let from = performance.now();
 await worker.query("drop index messages_trgm");
-await worker.query("vacuum full messages");
+// (What the server itself says of it: a row changed too lately for somebody's open snapshot is carried over, with its old words.)
+const said = [];
+worker.on("notice", (n) => said.push(`${n.message} ${n.detail ?? ""}`));
+await worker.query("vacuum (full, verbose) messages");
+console.log(said.filter((l) => /row versions/.test(l)).map((l) => `  the server: ${l.replace(/\s+/g, " ").slice(0, 260)}`).join("\n"));
+const { rows: holders } = await worker.query("select state, backend_type, backend_xmin is not null as holds, count(*)::int as n from pg_stat_activity where datname = current_database() group by 1, 2, 3");
+console.log(`  who is in this database: ${JSON.stringify(holders)}`);
 console.log(`index dropped and the table written anew in ${round((performance.now() - from) / 1000)} s (locked for that long): table ${round((await worker.query("select pg_table_size('messages') as t")).rows[0].t / 1048576)} MB`);
+
+// `vacuum full` carries over every row whose change is younger than the oldest transaction still open anywhere on the server, another
+// database's included: the plain words then outlive the rewriting, and nothing fails. The live rows copied into a new table leave them.
+said.length = 0;
+await worker.query("create table messages_new as select * from messages");
+await worker.query("vacuum (verbose) messages_new");
+console.log(`copied into a new table instead: ${round((await worker.query("select pg_table_size('messages_new') as t")).rows[0].t / 1048576)} MB; the server: ${said.join(" ").match(/\d+ are dead but not yet removable/)?.[0]}`);
 
 // The master key changed: only the wrapped data keys are written again.
 const old = randomBytes(32), next = randomBytes(32), many = 100_000;

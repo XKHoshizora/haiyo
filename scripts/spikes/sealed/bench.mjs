@@ -1,7 +1,8 @@
 // The daily work of a chat, on four ways of keeping a message: as today (plain, with the trigram index), A (the service seals), and B (the
 // database opens with a key lent to the session) with raw AES and with PGP. `ain` is A in place: the sealed text stands inside the body where
 // the text stood, and one place opens every row (lib.mjs `openAll`). From app/service:
-//   node ../../scripts/spikes/sealed/bench.mjs <rows> [plain,a,ain,braw,bpgp]
+//   node ../../scripts/spikes/sealed/bench.mjs <rows> [plain,a,ain,braw,bpgp] [--no-trigram]
+// (--no-trigram: for the million rows on a disk with little room. No page reads that index; only the insert into `plain` looks cheaper.)
 // Every conversation has 250 messages, their rows scattered over the table as they are when many talk at once. One connection, one
 // statement at a time. The ways take turns inside each measurement (plain, A, B, plain, A, B, …), so that whatever else the machine does
 // falls on all of them alike; `quiet` is the 10th of a hundred, the time when nothing else was in the way.
@@ -10,6 +11,7 @@ import { aadOf, connect, dropDatabase, makeDatabase, open, openAll, random, roun
 
 const ROWS = Number(process.argv[2] ?? 100_000);
 const WAYS = (process.argv[3] ?? "plain,a,ain,braw,bpgp").split(",");
+const TRIGRAM = !process.argv.includes("--no-trigram");
 const PER = 250;
 const CONVERSATIONS = Math.ceil(ROWS / PER);
 const NAME = "mai_sealed_bench";
@@ -63,7 +65,7 @@ async function make(way) {
   }
   await c.query(`create unique index messages_${way}_place on messages_${way} (conversation_id, seq)`);
   await c.query(`create index messages_${way}_created on messages_${way} (created_at desc, conversation_id desc, seq desc)`);
-  if (way === "plain") await c.query("create index messages_plain_trgm on messages_plain using gin ((body ->> 'text') gin_trgm_ops)");
+  if (way === "plain" && TRIGRAM) await c.query("create index messages_plain_trgm on messages_plain using gin ((body ->> 'text') gin_trgm_ops)");
   await c.query(`vacuum analyze messages_${way}`);
   console.error(`(${way}: made in ${Math.round((Date.now() - from) / 1000)} s)`);
 }
@@ -101,7 +103,7 @@ const size = { table: {}, index: {}, trigram: {} };
 for (const way of WAYS) {
   const { rows } = await c.query(`select m.id, m.conversation_id, m.seq, m.created_at, ${words[way]} from messages_${way} m where m.id % $1 = 0 limit 1000`, [Math.max(1, Math.floor(ROWS / 1000))]);
   right[way] = `${opened(way, rows).filter((r) => r.text === textOf((r.created_at.getTime() - 1.75e12) / 1000)).length}/${rows.length}`;
-  const s = (await c.query(`select pg_table_size('messages_${way}') as heap, pg_indexes_size('messages_${way}') as indexes, ${way === "plain" ? "pg_relation_size('messages_plain_trgm')" : "0"} as trgm`)).rows[0];
+  const s = (await c.query(`select pg_table_size('messages_${way}') as heap, pg_indexes_size('messages_${way}') as indexes, ${way === "plain" && TRIGRAM ? "pg_relation_size('messages_plain_trgm')" : "0"} as trgm`)).rows[0];
   size.table[way] = round(s.heap / 1048576);
   size.trigram[way] = round(s.trgm / 1048576);
   size.index[way] = round((s.indexes - s.trgm) / 1048576);
