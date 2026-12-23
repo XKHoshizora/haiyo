@@ -208,25 +208,33 @@ export interface RecentActivity {
   rows: Array<{ at: string }> | null;
 }
 
+/**
+ * Whether a fact is news beside a request that shows what the errands came to. One whose report its owner has is there already, with the
+ * report's words, where the Agent asked for it or passed it on: told again beside a 「好」 it was the one thing left to answer, and was
+ * answered (seen on acceptance on 2026-12-23). One that waits for its owner's word is told: nothing else says so.
+ */
+export const untold = (fact: Record<string, unknown>): boolean => fact.kind !== "errand" || fact.reported !== true || fact.state === "waiting";
+
 /** Only a marked home with errands enabled needs the visit projection. A queued consultation has no notice
- * yet. The marker must therefore cover the outbox insert too, not just the later arrival of a message. */
-export async function recentActivity(q: Queryable, agent: AgentRow, recent: RecentActivity, enabled: boolean, budget: number): Promise<string> {
+ * yet. The marker must therefore cover the outbox insert too, not just the later arrival of a message.
+ * `shown`: the request shows what the Agent's errands came to (`untold`). */
+export async function recentActivity(q: Queryable, agent: AgentRow, recent: RecentActivity, enabled: boolean, budget: number, shown: boolean): Promise<string> {
   const rows = recent.rows ?? [];
   if (enabled && recent.visitsSince) {
     const visits = await readActivity(q, agent, { kind: "errand", from: recent.visitsSince, limit: 5 });
-    rows.push(...visits.items);
+    rows.push(...(shown ? visits.items.filter(untold) : visits.items));
     rows.sort((a, b) => b.at.localeCompare(a.at));
   }
   return recentLines(rows.slice(0, 5), budget);
 }
 
 /**
- * What stands before these facts. They reach the model as the last part of the owner's own message (port/begin.ts), so the heading has to say
- * that the owner did not write them: under 「最近做了什么」 a 「谢谢」 was answered with an account of what the Agent had just done, and the
- * facts were called something the owner had pasted (seen on acceptance on 2026-12-23; on the site's Haiku 5 of 6 such answers, none of 6 since).
+ * What stands before these facts, within the form that says whose words they are not (runtime/beside.ts: they stand in the owner's own
+ * message, port/begin.ts). It says what they are and when they are of use: under 「最近做了什么」 a 「谢谢」 was answered with an account of
+ * what the Agent had just done.
  */
 export const RECENT_HEADING =
-  "系统附注，不是主人说的话：你上次回复主人之后自己做过的事，好让你接得上话。主人没提到就不用说起，也不要复述。mentioned 是你主动对主人说过的话。" +
+  "你上次回复主人之后自己做过的事。主人问起时用得上，没问就不用说起。mentioned 是你主动对主人说过的话。" +
   "时间为 UTC；askOwner 表示想请示主人，queued 待送达，delivered 已送达。";
 
 /** Whole records only. JSON quoting keeps even a multiline name within its line and separate from the instructions. */

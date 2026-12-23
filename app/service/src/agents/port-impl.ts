@@ -591,6 +591,11 @@ export class DbAgentPort implements AgentPort {
       // the ones its owner's latest messages hold (`remarksSaidSql`) — a column, never a statement more; elsewhere, and on a schema
       // without the table (`remarksOn`), the statement is what it was.
       const remarks = this.remarksOn && place === "own";
+      // Errands: whether the reply may be offered `ask_agent` (`mayAsk`), and whether the toolbox then offered it (its rules in the
+      // system text). Never anything but its owner's own reply to their own words in its own conversation.
+      const ask = ownerInstruction && mayAsk(config, agent, place, state);
+      /** Whether this reply can be given tools at all, and with them the calls of its earlier ones. */
+      const capable = this.toolsOn() && source.tools(resolved);
       const readRecent = activity && flagsOf().recent === undefined;
       const column = readRecent ? (remarks ? recentSql("$4", "$2") : recentSql("$2", "$3")) : "";
       const owner = await t.query<{
@@ -603,7 +608,8 @@ export class DbAgentPort implements AgentPort {
       );
       if (readRecent) {
         const budget = Math.min(900, Math.floor(resolved.contextTokens / (12 * planned)));
-        flagsOf().recent = await recentActivity(t, agent, owner.rows[0]!.recent!, config.errands.enabled, budget);
+        // A reply that may ask is shown what its errands came to: its own by its calls (replay.ts), those that came to it below (`received`).
+        flagsOf().recent = await recentActivity(t, agent, owner.rows[0]!.recent!, config.errands.enabled, budget, ask && capable);
       }
       const recent = activity ? flagsOf().recent ?? "" : "";
       const displayName = owner.rows[0]!.display_name;
@@ -657,9 +663,6 @@ export class DbAgentPort implements AgentPort {
       /** Pictures in chat: what the reply's system text says of drawing (prompt.ts `DrawPrompt`), set with the offer below. */
       let drawing: DrawPrompt | undefined;
       let removed: RemovedTools | undefined;
-      // Errands: whether the reply may be offered `ask_agent` (`mayAsk`), and whether the toolbox then offered it (its rules in the
-      // system text). Never anything but its owner's own reply to their own words in its own conversation.
-      const ask = ownerInstruction && mayAsk(config, agent, place, state);
       const reports = (side: "target" | "initiator") =>
         receivedReports(t, run, Math.min(...(state.call_seqs ?? []).map(Number)), siteDateTime(now, zone).date, side);
       const received = ask ? await reports("target") : "";
@@ -834,7 +837,6 @@ export class DbAgentPort implements AgentPort {
       // the owner's own reply to their own message, in their own conversation or addressing the Agent in a group; never a relay, a
       // member's call the owner retried, a reply nobody asked for, a greeting, a told reply, a confirmation, an errand's run or a social
       // conversation). Read only while the site can draw and the reply may be offered tools at all: one statement, none otherwise.
-      const capable = this.toolsOn() && source.tools(resolved);
       const mayOffer = invitation === null && told === null && !state.greets && !state.confirms && capable;
       let drawFor = mayOffer && this.deps.pictures != null && !social && errand === null && state.lane === "own" && !unasked
         ? (choices ? ownerCall ?? null : await ownerCallOf(t, run.id)) : null;

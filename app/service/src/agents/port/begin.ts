@@ -29,6 +29,7 @@ import {
 // An errand's answer refused at admission by its asker's numbers (`askerAdmissible`; plan B6a): ONE class, thrown by `askerHook` (in-site)
 // and by `admitExternal` (external) alike.
 import { AskerRefused } from "../../errands/limits.ts";
+import { besideNote, putBeside } from "../runtime/beside.ts";
 import { ContextPlan, filesOf, contextBudget, partText, partTokens } from "../runtime/context.ts";
 import { firstLookFailed } from "../first-look.ts";
 import { albumCoverageSchema, type AttachmentCoverage } from "../../messages/model.ts";
@@ -461,8 +462,9 @@ export const beginMethods = {
       diagnostics.system_tokens = systemEstimate = systemTokens(context.system, planned);
     }
     // Keep the owner's question and its attachments together. A second user turn can break role alternation
-    // at the gateway. This last part is held and metered with the rest of the request on every protocol and
-    // through every tool round, but no reusable system text, history stamp or stored message acquires it.
+    // at the gateway. What is put beside it (runtime/beside.ts) is held and metered with the rest of the request
+    // on every protocol and through every tool round, but no reusable system text, history stamp or stored message
+    // acquires it.
     const last = context.messages.at(-1);
     let recent = first.recent ?? "";
     if (recent && last?.role === "user") {
@@ -471,19 +473,17 @@ export const beginMethods = {
       // plan's ratio, dropping oldest whole facts first. A heading on its own tells the model nothing.
       let room = loaded.budget;
       for (const message of context.messages) for (const part of message.parts) room -= partTokens(part, planned);
-      while (recent && estimateTokens(recent, planned) > room) {
+      while (recent && estimateTokens(besideNote(recent), planned) > room) {
         const end = recent.lastIndexOf("\n");
         recent = end > recent.indexOf("\n") ? recent.slice(0, end) : "";
       }
-      if (recent) {
-        last.parts.push({ type: "text", text: recent });
-        context.inputTokensEstimate += estimateTokens(recent);
-      }
     }
-    // Last of all, so that no earlier reply that speaks the old way stands nearer to the one being written (runtime/prompt.ts `mannersNote`).
-    if (first.speaking && last?.role === "user") {
-      last.parts.push({ type: "text", text: first.speaking });
-      context.inputTokensEstimate += estimateTokens(first.speaking);
+    // What it did since its last answer happened before these words, and stands before them. How its owner likes to be spoken to stands last
+    // of all, so that no earlier reply that speaks the old way is nearer to the one being written (runtime/prompt.ts `mannersNote`).
+    if (last?.role === "user") {
+      const beside = { before: besideNote(recent), after: first.speaking ?? "" };
+      putBeside(last.parts, beside);
+      context.inputTokensEstimate += estimateTokens(beside.before) + estimateTokens(beside.after);
     }
     const { covers, key, ratio, reserved } = first;
     // The tools the reply is offered (step 1): `read_file` and the search in their album wording when what the call renders holds an album

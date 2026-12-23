@@ -2,6 +2,7 @@ import pg from "pg";
 import { afterEach, describe, expect, it } from "vitest";
 import { TIME_ZONE_HEADER } from "../src/accounts/zone.ts";
 import { createAgentPort } from "../src/agents/port-impl.ts";
+import { NOTE, NOTE_END } from "../src/agents/runtime/beside.ts";
 import { TOOL_MATERIAL } from "../src/agents/runtime/prompt.ts";
 import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worker.ts";
 import { siteDateTime } from "../src/agents/tools/clock.ts";
@@ -148,6 +149,40 @@ describe("B11: ask_agent in the replay", () => {
     // The request carried reports as material: its reply is stored with the key (B3).
     const answered = (await db.query<{ material: string | null }>("select body ->> 'material' as material from messages where conversation_id = $1 and sender_id = $2 order by seq desc limit 1", [own, agent.id])).rows[0]!;
     expect(answered.material).toBe("true");
+  });
+
+  // Seen on acceptance on 2026-12-23: 「好」 after a report came with a note that told of the same errand again and asked not to be repeated,
+  // and the note was what the answer spoke of. What the request holds already is not told a second time.
+  it("one word after a report is given the report where the ask left it, and no note beside the word", async () => {
+    /** The owner's 「好」 right after a report, answered under `config`: the request it was. */
+    const answered = async (name: string, config: Config): Promise<ModelCall> => {
+      const { owner, own } = await owned(name);
+      planned = [{ kind: "new", b: await signUp(app, `${name}2`) }];
+      await say(owner, own, "去跟小林说周六的事");
+      const asking = rig();
+      asking.gateway.callTools([{ name: ASK_AGENT, input: {} }]).reply("好的，我去问问。");
+      expect(await asking.worker.runOnce()).toBe(true);
+      const e = made.at(-1)!;
+      await settleWith(e, ["对方说周六可以。"]);
+      await deliver({ db, config: configWith(), log: app.log }, e.errand.id);
+      expect((await db.query("select 1 from messages where conversation_id = $1 and body -> 'report' = 'true'::jsonb", [own])).rowCount).toBe(1);
+      await say(owner, own, "好");
+      const { worker, gateway } = rig(config);
+      gateway.reply("嗯。");
+      expect(await worker.runOnce()).toBe(true);
+      return gateway.calls.at(-1)!;
+    };
+    const config = configWith();
+    const thanked = await answered("rpn", config);
+    expect(askResults(thanked)).toMatchObject([{ status: "done", reports: [{ kind: "final", text: "对方说周六可以。" }] }]);
+    expect(thanked.messages.at(-1)).toMatchObject({ role: "user", parts: [{ type: "text", text: "好" }] });
+    expect(JSON.stringify(thanked.messages)).not.toContain("系统附注");
+
+    // A reply without tools is shown no ask and no report: there the note is the one thing that says what the word is about.
+    const bare = await answered("rpm", { ...config, tools: { ...config.tools, enabled: false } });
+    expect(askResults(bare)).toEqual([]);
+    const parts = bare.messages.at(-1)!.parts.flatMap((p) => (p.type === "text" ? [p.text] : []));
+    expect([parts.length, parts[0]!.startsWith(NOTE), parts[0]!.endsWith(NOTE_END), parts[0]!.includes('"reported":true'), parts[1]]).toEqual([2, true, true, true, "好"]);
   });
 
   // Fix round 3, ruling 4: the replay finds the instruction by what it was — the own conversation and the highest seq of the calls the reply

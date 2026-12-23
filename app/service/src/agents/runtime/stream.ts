@@ -1,6 +1,7 @@
 import { estimateTokens } from "../../metering/tokens.ts";
 import { stripUnsafeText } from "../../schemas.ts";
 import { TokenHold } from "../tools/refs.ts";
+import { NOTE_STARTS } from "./beside.ts";
 import { deliveryStart, withoutDeliveryLabels } from "./deliveries.ts";
 import type { Delta } from "./port.ts";
 
@@ -14,7 +15,8 @@ export const DELTA_INTERVAL_MS = 50;
  */
 // A typed delivery label can be split even between the bracket and the first character. Its opening
 // words alone only ask us to wait for the next piece (`deliveryStart`); a real label can cost the draft.
-const HELD_STARTS = ["<af-", "[图片", "[你发的文件"];
+// The marks of the service's own notes, copied into an answer, are no part of it either.
+const HELD_STARTS = ["<af-", "[图片", "[你发的文件", ...NOTE_STARTS];
 const LONGEST_START = Math.max(...HELD_STARTS.map((s) => s.length));
 
 /** How many characters at the end of `s` could still begin something the stream must hold. */

@@ -5,6 +5,7 @@ import { PRODUCT_NAME } from "../../brand.ts";
 import { estimateTokens } from "../../metering/tokens.ts";
 import type { Place } from "../../social/place.ts";
 import { INSIDE_MAX, pendingStart, tokenRef } from "../tools/tokens.ts";
+import { besideNote } from "./beside.ts";
 import type { ReplyLanguage } from "./language.ts";
 
 /**
@@ -1385,8 +1386,8 @@ export function notesPassage(notes: PromptNotes, place: Place, timeZone: string,
   return [NOTES_HEADING, how.join("\n"), JSON.stringify(kept), ...(speaking === "" ? [] : [speaking])].join("\n\n");
 }
 
-/** What the note begins with: the owner did not write it. */
-export const MANNERS_HEADING = "系统附注，不是主人这次说的话：主人以前嫌过你的说法，要你这样跟他说话：";
+/** What the note begins with, within the form that says nobody wrote it just now (beside.ts). */
+export const MANNERS_HEADING = "主人以前嫌过你的说法，要你这样跟他说话：";
 
 /**
  * How the owner likes to be spoken to (memory/manners.ts), as something to DO, and as near to the reply as it can stand: in the owner's own
@@ -1398,11 +1399,11 @@ export const MANNERS_HEADING = "系统附注，不是主人这次说的话：主
 export function mannersNote(notes: Pick<PromptNotes, "manners">): string {
   const manners = (notes.manners ?? []).map(cleanText).filter((text) => text !== "");
   if (manners.length === 0) return "";
-  return [
+  return besideNote([
     MANNERS_HEADING,
     ...manners.map((text) => `- ${JSON.stringify(text)}`),
     "这一条回复从第一句起就照做：你前面的回复没照做的，这一条就要看得出和它们不一样；已经照做了的，保持那样就好，不用一次比一次更甚。不要提起这件事。只管怎么说：人格和判断不变，该指出的错、该提醒的事照样说。人格设定、笔记里主人明说过的、主人这次的话另有要求时，以那些为准。",
-  ].join("\n");
+  ].join("\n"));
 }
 
 /**

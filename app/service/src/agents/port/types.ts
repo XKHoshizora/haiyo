@@ -471,6 +471,7 @@ export interface PlanSource<M extends Plannable> {
 /** What `begin`'s first step plans (`beginOnce`; an errand's opening: `openingPlan`), for its third to admit. */
 export interface FirstPlan {
   continuedSeq?: number;
+  /** What the Agent did since it last answered its owner (`recentActivity`), not yet in the form it is sent in (`besideNote`); "" with nothing. */
   recent?: string;
   /** How the owner likes to be spoken to (`mannersNote`), for the end of the message being answered; "" with none. */
   speaking?: string;
