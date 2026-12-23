@@ -333,9 +333,9 @@ start, unlike every other variable: a chat service must not fail to boot because
 `ATTACHMENT_MAX_BYTES` (the largest file one upload may carry, default 100 MiB, range 1 MiB to 5 GiB, no larger than either quota),
 `ATTACHMENT_QUOTA_BYTES` (stored attachments per person or Agent, default 2 GiB),
 `ATTACHMENT_SITE_QUOTA_BYTES` (all stored attachments including downloadable originals, default 50 GiB),
-`ATTACHMENTS_PER_MESSAGE` (the switch of several attachments in one message: `1`, the default — one file a message, the album
-route answers 409 `albums_unavailable` — or `10`, albums of 2 to 10 files; any other value stops the start; advertised by
-`GET /api/site`; set `10` only by the switch-on checklist under Deployment),
+`ATTACHMENTS_PER_MESSAGE` (the switch of several attachments in one message: `10`, the default — albums of 2 to 10 files — or
+`1`, one file a message, the album route answers 409 `albums_unavailable`; any other value stops the start; advertised by
+`GET /api/site`; a site that updates from a release older than albums starts with `1`, by the checklist under Deployment),
 `SITE_MODEL_OFFICE` (one deployment switch for Excel, Word and PDF creation with `send_file` on site and personal models alike.
 Unset, empty or `on` enables all three formats (the default since 2026-12-21). `off` keeps the original text-only tool offer. Any other value stops startup.
 See Agents and runs, An Agent makes a table, and `scripts/calibrate-office.mjs`),
@@ -1009,13 +1009,14 @@ taken by lanes not yet merged**, and the runner refuses a migration that sorts b
 (`POST /api/conversations/:id/albums`), the send fingerprint on both send routes, the crash-safe upload sweep with its expiry
 tombstones, and uploads at 200 an hour. The fingerprint is held to at once, at either switch: from step 1 a repeated
 `clientTxn` whose request differs from the one stored is 409 `client_txn_reused` (a message stored before step 1 has none and is
-answered as before). It ships with `ATTACHMENTS_PER_MESSAGE` unset (1), where the album route answers 409
-`albums_unavailable` and nothing can store an album. Turning albums on, in this order:
+answered as before). Since 2026-12-23 albums are on where `ATTACHMENTS_PER_MESSAGE` is unset (10): a new site has no older tab and
+needs nothing of this list. A site that updates from a release older than step 0 sets `ATTACHMENTS_PER_MESSAGE=1` first — the album
+route then answers 409 `albums_unavailable` and nothing can store an album — and turns albums on in this order:
 1. Step 0 has been deployed for at least **7 days** (a tab older than step 0 must have had time to be reloaded; the iOS shell's
    web view keeps a page as such a tab).
-2. Step 1 is deployed (switch unset) and is the only code running.
-3. Set `ATTACHMENTS_PER_MESSAGE=10` and restart. The restart closes every socket; every signed-in tab reconnects and re-reads
-   `/api/site` (it assumes 1 until it has the answer).
+2. Step 1 is deployed (the switch at 1) and is the only code running.
+3. Remove `ATTACHMENTS_PER_MESSAGE` (or set `10`) and restart. The restart closes every socket; every signed-in tab reconnects and
+   re-reads `/api/site` (it assumes 1 until it has the answer).
 4. **From now on the rollback floor holds** (above): never run code older than step 0, even with the switch set back to 1 —
    the stored albums stay. Rolling back to step 0, or setting the switch back to 1, is safe: the album route then 404s or
    answers 409, and a step-1 tab gives its draft back after asking the sender's lookup whether its send was stored.
@@ -4655,8 +4656,8 @@ providers never are. The page says each row in its reader's language (`app/share
 `minWebBuild` is 4 with `CHAT_CHOICES=on`, otherwise 2 with pictures in chat on (`IMAGES.enabled`), otherwise absent.
 A signed-in tab reads `/api/site` on every connection. An older build (`app/web/src/build.js`) reloads at most once in 30 s.
 `attachmentMaxBytes` tells the file picker the maximum in bytes. Until the answer arrives, the server alone checks file size.
-`attachmentsPerMessage`: how many files one message may carry on this server — the switch `ATTACHMENTS_PER_MESSAGE`, `1` (the
-default: one file, sent by `POST …/messages`) or `10` (albums of 2 to 10 by `POST …/albums`; design 2026-12-01 §3). A signed-in web
+`attachmentsPerMessage`: how many files one message may carry on this server — the switch `ATTACHMENTS_PER_MESSAGE`, `10` (the
+default: albums of 2 to 10 by `POST …/albums`; design 2026-12-01 §3) or `1` (one file, sent by `POST …/messages`). A signed-in web
 reads it on every (re)connect of its sync layer and on any refusal of the album route, and assumes 1 until it has an answer. `termsRequired`: whether registration asks
 for the terms, the privacy policy and the 18+ declaration (`LEGAL.required`; Accounts and sessions, Terms): the registration
 page shows its two boxes only when it is true; when this answer has not come or could not be read it shows none and lets

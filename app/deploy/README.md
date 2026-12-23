@@ -170,7 +170,8 @@ docker exec <container> node dist/cli.js memory:stats --days 7  # the memory fea
 ## Environment
 
 Required: `DATABASE_URL`, `APP_ORIGIN`, `AUTH_SECRET`, `PROVIDER_KEY_SECRET`. An invalid value stops the service at
-start-up with a message naming the variable. Values in the right column are for the acceptance environment.
+start-up with a message naming the variable. Values in the right column are for the acceptance environment. The table holds what a
+deployment most often sets; every variable there is, with its default and its range, is in `app/service/README.md`, Configuration.
 
 | Variable | Meaning | Acceptance value |
 | --- | --- | --- |
@@ -217,6 +218,10 @@ start-up with a message naming the variable. Values in the right column are for 
 | `ATTACHMENT_MAX_BYTES` | Largest single file one upload may carry, in bytes (1 MiB to 5 GiB, no larger than either attachment quota). A reverse proxy in front must allow bodies this large and not buffer them. | `104857600` (default, 100 MiB) |
 | `ATTACHMENT_QUOTA_BYTES` | Sent and unsent attachment bytes per person or Agent. | `2147483648` (default, 2 GiB) |
 | `ATTACHMENT_SITE_QUOTA_BYTES` | Stored bytes across all attachments, including downloadable picture originals. | `53687091200` (default, 50 GiB) |
+| `ATTACHMENTS_PER_MESSAGE` | How many files one message may carry: `10` (default) or `1`. Any other value stops the start. `1` is for a site that updates from a release older than albums (`app/service/README.md`, Deployment, the switch-on checklist). | default |
+| `IMAGES` | Pictures in chat (an Agent draws when asked), JSON; **off by default**. `enabled` alone is not enough: the tool is offered only once `model` has its `baseUrl`, `apiKeyEnv` (the name of the variable that holds the key: set that too), `pointsMicro` (what one picture costs its owner) and `costMicroUsd` (what it costs the site), and `siteUsdPerDay` (the most the site spends on pictures a day) is set. `edit` adds drawing from pictures. All of it: `IMAGES` in `app/service/README.md`, Configuration. | on, with the service's address, its key variable and the prices |
+| `CHAT_CHOICES` | The buttons under a reply, and polls and sign-ups in a group: `off` (default) or `on`. On, a page older than web build 4 reloads itself. | `on` |
+| `EXTERNAL` | External Agents (someone's own Claude Code or another assistant joins as their Agent), JSON; **off by default**: `enabled` (nothing new can be connected while it is `false`), `download` (the site hands out the connector program) and `cloud` (which assistants in a vendor's cloud may connect by address: `claude_app`, `chatgpt`, `grok`; default none). | `enabled` on |
 | `UPLOAD_IDLE_TIMEOUT_MS`, `UPLOAD_TOTAL_TIMEOUT_MS` | An upload is cut off after this long without body bytes (default 45000) / in all (default 3600000, 60 minutes). | defaults |
 | `HTTP_BODY_TIMEOUT_MS` | A request with a body must have arrived whole within this long (default 30000); an upload is released from it once it is admitted and then follows the upload deadlines. | default |
 | `HTTP_CONNECTION_TIMEOUT_MS`, `HTTP_REQUEST_TIMEOUT_MS`, `HTTP_KEEP_ALIVE_TIMEOUT_MS` | Server-wide socket idle (120000), whole request (upload total + 60000), keep-alive idle (72000). Must exceed the upload deadlines; the socket idle must also be at least 20000 (a persona draft answers 10 s before it: its deadline is `AGENT_RUN_TIMEOUT_MS`, at most the socket idle less 10 s). Keep the proxy's idle timeout above the keep-alive value. | defaults |

@@ -1693,12 +1693,13 @@ const envSchema = z.object({
   /** The largest allowed file must fit both quotas. */
   ATTACHMENT_MAX_BYTES: wholeNumber(DEFAULT_ATTACHMENT_MAX_BYTES, 1024 ** 2, 5 * 1024 ** 3),
   /**
-   * The switch of several attachments in one message (design 2026-12-01 §3): `1` (unset or empty: the shipped value) — only today's
-   * one-file send, the album route answers 409 `albums_unavailable` — or `10`: the album route takes 2 to 10. Advertised as
-   * `GET /api/site` `attachmentsPerMessage`. Any other value stops the start. Set 10 only by the switch-on checklist (README).
+   * The switch of several attachments in one message (design 2026-12-01 §3): `10` (unset or empty: the shipped value) — the album route
+   * takes 2 to 10 — or `1`: only the one-file send, the album route answers 409 `albums_unavailable`. Advertised as `GET /api/site`
+   * `attachmentsPerMessage`. Any other value stops the start. `1` is for a site that updates from a release that cannot read albums, by
+   * the checklist in the README.
    */
   ATTACHMENTS_PER_MESSAGE: optionalString
-    .transform((v) => (v === undefined ? "1" : v))
+    .transform((v) => (v === undefined ? "10" : v))
     .pipe(z.enum(["1", "10"], "ATTACHMENTS_PER_MESSAGE must be 1 or 10"))
     .transform((v): 1 | 10 => (v === "10" ? 10 : 1)),
   CHAT_CHOICES: optionalString.transform(v => v ?? "off").pipe(z.enum(["off", "on"])),
