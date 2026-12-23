@@ -4898,7 +4898,8 @@ accepted but not used: the mail links to the web app).
 
 *Session: none.* Query: none allowed. Body: `newPassword` (string; 10–128 characters), `token` (at most 512).
 
-- 200 `{"status": true}`. Every session of the account ends (sockets close with 4001); sign in again. Every
+- 200 `{"status": true}`, with `"disconnected": true` when it ended a connection (below). Every session of the account ends
+  (sockets close with 4001); sign in again. Every
   other reset link of the account ends with it (each reset request mails its own link; after a reset through
   any of them, the rest are `invalid_token`). Resets of one account happen one at a time: of two links used at
   once, one resets the password and the other is `invalid_token`.

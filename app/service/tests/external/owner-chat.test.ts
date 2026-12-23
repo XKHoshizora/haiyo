@@ -3,7 +3,9 @@ import { describe, expect, it, vi } from "vitest";
 import { makeKey } from "../../../connector-stub/pair.mjs";
 import { authorizeOwnerChat, holdOwnerChat } from "../../src/agents/external/chat.ts";
 import { hubControl } from "../../src/agents/external/contracts.ts";
-import { api, cookieHeaderFrom, mailLink, signIn } from "../helpers/actors.ts";
+import { raiseSocket } from "../../src/agents/external/socket.ts";
+import { sweepExternal } from "../../src/agents/external/sweep.ts";
+import { api, cookieHeaderFrom, mailLink, signIn, type Actor } from "../helpers/actors.ts";
 import { SITE_ENV } from "../helpers/agents.ts";
 import { useApp } from "../helpers/harness.ts";
 import { ownerChatKit } from "../helpers/owner-chat.ts";
@@ -25,6 +27,12 @@ const NOT_ALLOWED = { status: 403, json: { refused: "not_allowed" } };
 
 const { call, person, pair, agentOn, grantOf, body, raw, put, messageCount } = ownerChatKit(app, db);
 type Paired = Parameters<typeof agentOn>[1];
+/** `a`'s password reset through the link mailed for it. */
+async function resetPassword(a: Actor): Promise<{ status: number; json: any }> {
+  await api(app, null, "POST", "/api/auth/request-password-reset", { email: a.email });
+  const token = new URLSearchParams((await mailLink(app, a.email, "reset_password")).split("?")[1]).get("token")!;
+  return api(app, null, "POST", "/api/auth/reset-password", { newPassword: "a brand new password", token });
+}
 const read = (p: Paired, fields: Record<string, unknown> = {}, o: Parameters<typeof body>[3] = {}) => raw(READ, body(READ, p, fields, o));
 const send = (p: Paired, fields: Record<string, unknown>, o: Parameters<typeof body>[3] = {}) => raw(SEND, body(SEND, p, fields, o));
 
@@ -164,9 +172,8 @@ describe("the one check: every failure the same 403, nothing more said", () => {
     const before = await messageCount(x.conversationId);
     const told = vi.spyOn(hubControl()!, "revoke");
 
-    await api(app, null, "POST", "/api/auth/request-password-reset", { email: a.email });
-    const token = new URLSearchParams((await mailLink(app, a.email, "reset_password")).split("?")[1]).get("token")!;
-    expect((await api(app, null, "POST", "/api/auth/reset-password", { newPassword: "a brand new password", token })).status).toBe(200);
+    // (The answer says that something was connected: the page tells the owner to connect it again.)
+    expect(await resetPassword(a)).toEqual({ status: 200, json: { status: true, disconnected: true } });
     const calls = told.mock.calls.map(([id, o]) => [id, o?.agentId ?? null, o?.offers ?? null]);
     told.mockRestore();
 
@@ -191,6 +198,62 @@ describe("the one check: every failure the same 403, nothing more said", () => {
     expect((await call(back, "GET", `/api/agents/${x.id}`)).json.external).toMatchObject({ bound: false, ownerChat: false });
     const again = await pair(back, { agentId: x.id, confirm: { ownerChat: true } });
     expect((await read(again, { agentId: x.id })).status).toBe(200);
+  });
+
+  it("a password reset while the computer is connecting again: neither waits for the other for ever, whatever its Agents are billed as", async () => {
+    const a = await person();
+    const p = await pair(a);
+    const [first, second] = [(await agentOn(a, p)).id, (await agentOn(a, p)).id].sort();
+    // The computer takes the rows of its key-billed Agents only: here the second, while the reset comes to the first before it.
+    await db.query("update external_agents set billing = case when agent_id = $1 then 'subscription' else 'key' end where agent_id = any($2::uuid[])", [first, [first, second]]);
+    let [held, go] = [() => {}, () => {}];
+    const holding = new Promise<void>((r) => (held = r));
+    const released = new Promise<void>((r) => (go = r));
+    let pid = 0;
+    const slowly = {
+      tx: (work: (t: any) => Promise<unknown>) =>
+        db.tx(async (t) => {
+          pid = (await t.query<{ pid: number }>("select pg_backend_pid() as pid")).rows[0]!.pid;
+          return work({
+            query: async (sql: string, params: unknown[]) => {
+              const answer = await t.query(sql, params);
+              held();
+              await released;
+              return answer;
+            },
+          });
+        }),
+    } as unknown as Parameters<typeof raiseSocket>[0];
+    const connecting = raiseSocket(slowly, { connectionId: p.connectionId, generation: p.generation, version: "1.3.0", capabilities: { key: true } });
+    await holding;
+    const reset = resetPassword(a);
+    await vi.waitFor(async () => expect((await db.query("select 1 from pg_stat_activity where $1 = any(pg_blocking_pids(pid))", [pid])).rowCount).toBe(1), { timeout: 10_000 });
+    go();
+    expect(await connecting).toMatchObject({ ownerId: a.id });
+    expect((await reset).status).toBe(200);
+    expect((await db.query("select 1 from external_connections where owner_id = $1 and revoked_at is null", [a.id])).rowCount).toBe(0);
+  });
+
+  it("after a password reset, one step that fails keeps no other from being done, and the next sweep ends the reply left over", async () => {
+    const a = await person();
+    const p = await pair(a);
+    const made = [await agentOn(a, p, { ownerChat: true }), await agentOn(a, p, { ownerChat: true })];
+    const bare = await pair(a);
+    for (const at of made) expect((await send(p, { agentId: at.id, clientTxn: "before", text: "你好" })).status).toBe(200);
+    const [first, second] = made.map((at) => at.id).sort();
+    const told = vi.spyOn(hubControl()!, "revoke").mockRejectedValueOnce(new Error("the hub is busy"));
+    const end = vi.spyOn(app.agentPort, "endExternalRun").mockRejectedValueOnce(new Error("the database is busy"));
+    try {
+      expect((await resetPassword(a)).status).toBe(200);
+      expect(told.mock.calls.map(([id]) => id)).toEqual([p.connectionId, p.connectionId, bare.connectionId]);
+    } finally {
+      told.mockRestore();
+      end.mockRestore();
+    }
+    const run = async (agentId: string) => (await db.query<{ status: string; error: string | null }>("select status, error from agent_runs where agent_id = $1", [agentId])).rows;
+    expect([await run(first!), await run(second!)]).toEqual([[{ status: "queued", error: null }], [{ status: "cancelled", error: null }]]);
+    await sweepExternal(db, app.agentPort, undefined, { log: app.log });
+    expect(await run(first!)).toEqual([{ status: "failed", error: "agent_offline" }]);
   });
 
   it("a paused Agent is listed and readable (the grant stands); an account that may not act is `{refused: account}` — after the check", async () => {

@@ -811,6 +811,15 @@ describe("forgot and reset password", () => {
     expect(place()).toBe("/reset-password");
   });
 
+  it("reset: an owner whose computer or assistant was connected is told to connect it again", async () => {
+    at("/reset-password?token=tok-123");
+    mount(outApi({ resetPassword: vi.fn(async () => ({ status: true, disconnected: true })) }));
+    await screen.findByRole("button", { name: "重置密码" });
+    typeInto("新密码", "a-long-new-password");
+    submit("重置密码");
+    await screen.findByText("密码已重置，请用新密码登录。之前连接的电脑和助手也已断开，登录后需要重新连接。");
+  });
+
   it.each([outApi, fakeApi])("an invalid reset link leads to a new request even if already signed in", async (createApi) => {
     at("/reset-password?token=spent");
     const api = createApi({ resetPassword: vi.fn(async () => Promise.reject(new ApiError(400, "invalid_token"))) });

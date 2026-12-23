@@ -681,10 +681,12 @@ export function registerAuthRoutes(app: FastifyInstance, rateLimitScale: number,
           await t.query(`delete from verification where value = $1 and identifier like 'reset-password:%'`, [owner.userId]);
           // As it ends every sign-in: every computer paired and every assistant connected by URL (a stolen account's connections do not
           // outlive its recovery). From the commit on they are refused; what is left then — closing the sockets, ending their replies — is
-          // never the reset's failure: the hub's sweep ends what this could not.
+          // never the reset's failure.
           const ended = await endConnections(t, owner.userId, agents);
-          whenCommitted(() => afterConnectionsEnded(app, hubControl(), ended).catch((err) => req.log.error({ err }, "could not end the replies of a reset account's connections")));
+          whenCommitted(() => afterConnectionsEnded(app, hubControl(), ended));
           resetOwners.set(req, owner.email);
+          // (The page tells the owner to connect them again, and only one who had any.)
+          if (ended.agents.length + ended.bare.length > 0) return Response.json({ status: true, disconnected: true });
         }
         return response;
       },

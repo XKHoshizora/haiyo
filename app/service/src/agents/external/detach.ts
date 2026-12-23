@@ -51,6 +51,9 @@ export async function detach(t: Tx, agentId: string, connectionId: string, to: s
     [agentId, [...from]],
   );
   const runs = taken.rows.map((r) => ({ id: r.id, ownerId: r.owner_id, conversationId: r.conversation_id, status: r.status, offerId: r.offer_id }));
+  // Their end is due from here on. `endDetached` ends them right after the commit; one it could not (the process stopped, the database busy)
+  // is overdue for the hub's sweep (sweep.ts, every 30 s and first at boot), not left to the deadline it had, half a day or a week off.
+  if (runs.length > 0) await t.query("update agent_runs set deadline_at = now(), outcome_at_deadline = 'agent_offline' where id = any($1::uuid[])", [runs.map((r) => r.id)]);
   const shared =
     ((await t.query("select 1 from external_agents where connection_id = $1 and agent_id <> $2 limit 1", [connectionId, agentId])).rowCount ?? 0) > 0;
   let target = to;
@@ -118,16 +121,26 @@ export async function disconnect(t: Tx, agentId: string, x: Binding): Promise<De
 /**
  * After a 断开, a re-pair or a delete committed: the hub told FIRST — exactly the offers that ran on the old connection, as the detaching
  * transaction read them (review #6) — then those runs ended `cancelled` through the port's one external end, each only while it is
- * still as it was read (its status and offer, under its lock): never a run accepted, re-offered or ended since.
+ * still as it was read (its status and offer, under its lock): never a run accepted, re-offered or ended since. Never throws: the
+ * connection is ended whatever becomes of this, so each step is done by itself (`byItself`), and the sweep ends a run left over (`detach`).
  */
 export async function endDetached(app: FastifyInstance, hub: HubControl | null, d: Detached): Promise<void> {
   const offers = d.runs.filter((r) => r.status === "running" && r.offerId !== null).map((r) => r.offerId!);
-  if (hub !== null) await hub.revoke(d.connectionId, d.shared ? { agentId: d.agentId, offers } : { offers });
+  if (hub !== null) await byItself(app, () => hub.revoke(d.connectionId, d.shared ? { agentId: d.agentId, offers } : { offers }));
   for (const r of d.runs) {
     const run: RunTicket = { id: r.id, agentId: d.agentId, ownerId: r.ownerId, conversationId: r.conversationId };
     const still = async (t: Tx): Promise<boolean> =>
       ((await t.query("select 1 from agent_runs where id = $1 and status = $2 and offer_id is not distinct from $3::uuid", [r.id, r.status, r.offerId])).rowCount ?? 0) > 0;
-    await app.agentPort.endExternalRun(run, { status: "cancelled" }, r.status, still);
+    await byItself(app, () => app.agentPort.endExternalRun(run, { status: "cancelled" }, r.status, still));
+  }
+}
+
+/** One thing to do after a commit that stands: its failure is logged, and the next thing is done all the same. */
+async function byItself(app: FastifyInstance, step: () => Promise<unknown>): Promise<void> {
+  try {
+    await step();
+  } catch (err) {
+    app.log.error({ err }, "external: one step after a connection's end failed; the others are done, and the sweep ends a reply left over");
   }
 }
 
@@ -158,8 +171,14 @@ export interface EndedConnections {
   bare: string[];
 }
 
-/** The second step: each of `agentIds` (locked by the first) disconnected, then every connection of the account still live. */
+/**
+ * The second step: each of `agentIds` (locked by the first) disconnected, then every connection of the account still live. All their bindings
+ * are locked first and then all the connections, each in id order: a computer signing in again holds bindings of its own while it waits for
+ * its connection (socket.ts `raiseSocket`), so an Agent at a time — binding, connection, the next binding — the two could wait for each other.
+ */
 export async function endConnections(t: Tx, authUserId: string, agentIds: readonly string[]): Promise<EndedConnections> {
+  await t.query("select 1 from external_agents where agent_id = any($1::uuid[]) order by agent_id for update", [agentIds]);
+  await t.query("select 1 from external_connections xc join principals p on p.id = xc.owner_id where p.auth_user_id = $1 order by xc.id for update of xc", [authUserId]);
   const agents: Detached[] = [];
   for (const id of agentIds) {
     const x = await lockBinding(t, id);
@@ -174,8 +193,8 @@ export async function endConnections(t: Tx, authUserId: string, agentIds: readon
   return { agents, bare: rows.map((r) => r.id) };
 }
 
-/** After that commit: `endDetached` for each Agent, and the hub told of the connections no Agent was on. */
+/** After that commit: `endDetached` for each Agent, and the hub told of the connections no Agent was on. Never throws, as it. */
 export async function afterConnectionsEnded(app: FastifyInstance, hub: HubControl | null, e: EndedConnections): Promise<void> {
   for (const d of e.agents) await endDetached(app, hub, d);
-  for (const id of e.bare) await hub?.revoke(id, { offers: [] });
+  if (hub !== null) for (const id of e.bare) await byItself(app, () => hub.revoke(id, { offers: [] }));
 }
