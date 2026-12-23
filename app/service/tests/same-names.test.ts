@@ -1,15 +1,19 @@
-import { describe, expect, it } from "vitest";
+import pg from "pg";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { cardFactOf } from "../src/agents/context.ts";
 import { decideStart, leaseQuietPair } from "../src/agents/friends/start.ts";
 import { decideGroupStart, leaseQuietGroup } from "../src/agents/friends/group-start.ts";
 import { QUIET_ASKED } from "../src/agents/friends/group-start-facts.ts";
-import { namesakesHere } from "../src/agents/names.ts";
+import { namesakesHere, namesakesIn } from "../src/agents/names.ts";
 import { optionsFor, requestFor } from "../src/agents/proactive/candidates.ts";
 import { followCandidate } from "../src/agents/proactive/follow.ts";
 import { listenersFor } from "../src/agents/proactive/listeners.ts";
+import { decideProactive } from "../src/agents/proactive/decide.ts";
 import { invitationAt } from "../src/agents/proactive/occasion.ts";
-import { callName, labelName, NO_NAMESAKES, sameNamed } from "../src/agents/runtime/prompt.ts";
-
+import { agentGroupSystemText, callName, friendSystemText, groupSystemText, labelName, NO_NAMESAKES, sameNamed, socialSystemText, type Namesakes } from "../src/agents/runtime/prompt.ts";
+import { runSummary } from "../src/agents/summary/job.ts";
 import { hearsayInput } from "../src/memory/hearsay.ts";
+import type { CardRow } from "../src/messages/choices.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
 import { hermetic } from "./errands-b-config.ts";
 import { api, befriend, group, signUp, type Actor } from "./helpers/actors.ts";
@@ -82,6 +86,14 @@ const labels = (call: ModelCall): string[] => {
 };
 const asking = (from: number, key: string) => judge.calls.slice(from).filter((c) => c.questions.some((q) => q.key === key));
 
+/** Counts, from now on, the statements that read who is in a conversation to tell names apart (`everybodyHereSql`). */
+function countReads(): () => number {
+  const query = vi.spyOn(pg.Client.prototype, "query");
+  onTestFinished(() => query.mockRestore());
+  const text = (a: unknown): string => (typeof a === "string" ? a : ((a as { text?: string } | undefined)?.text ?? ""));
+  return () => query.mock.calls.filter(([a]) => text(a).includes("jsonb_build_object('id', p.id, 'name', p.display_name")).length;
+}
+
 describe("the one rule", () => {
   const zhou = { id: "1", name: "小明", handle: "zhou.a" }, lin = { id: "2", name: "小明", handle: "lin.b" }, hong = { id: "3", name: "小红", handle: "lin.c" };
 
@@ -103,6 +115,58 @@ describe("the one rule", () => {
     expect(sameNamed([{ ...zhou, name: "〔〕" }, { ...lin, name: "〔〕" }]).size).toBe(0);
   });
 
+  it("a name chosen to look like a finished label never does, wherever a model is told who somebody is", () => {
+    const sly = { id: "4", name: "小明（@zhou.a）", handle: "lin.d" }, label = "小明（@zhou.a）", shown = "小明@zhou.a";
+    expect(callName(sly, NO_NAMESAKES)).toBe(shown);
+    expect(callName(sly, sameNamed([zhou, lin, sly]))).toBe(shown);
+    expect(callName(sly, sameNamed([sly, { ...sly, id: "5", handle: "lin.e" }]))).toBe(`${shown}（@lin.d）`);
+    const now = new Date("2026-12-23T04:00:00Z"), owner = { displayName: sly.name }, me = { ...sly, persona: "简短。", ownerAppellation: null };
+    const texts = [
+      groupSystemText(me, owner, { title: null, agents: [{ name: sly.name, handle: "lin.f", intro: "爱下棋" }], more: false, people: [{ ...sly, role: "Agent", appellation: null }], morePeople: false }, now, "UTC", "aaaaaa").text,
+      agentGroupSystemText(me, sly.name, [{ ...sly, ownerId: "6", owner: sly.name, ownerHandle: "yuan", intro: "", field: "" }], now, "UTC", "aaaaaa",
+        { people: [{ ...sly, watching: true }], opening: false, answering: { ...sly, senderId: "4", agent: true }, redraft: null }).text,
+      friendSystemText(me, owner, { ...sly, intro: "", field: "", ownerId: "6", ownerName: sly.name, ownerHandle: "yuan" }, now, "UTC", "aaaaaa").text,
+      socialSystemText(me, [owner], { name: sly.name, handle: "yuan", kind: "human" }, now, "UTC", "aaaaaa").text,
+    ];
+    for (const text of texts) {
+      expect(text).toContain(shown);
+      expect(text).not.toContain(label);
+    }
+    expect(texts[0]).toContain(`你是「${shown}」（@lin.d），${shown} 在`);
+    expect(texts[0]).toContain(`- ${shown}（@lin.f）：爱下棋`);
+  });
+
+  it("a card's lines: who made it, who was asked, and who chose what in a poll", () => {
+    const at = new Date("2026-12-23T04:00:00Z"), stamp = () => "12-23 12:00";
+    const base = { room: "r", seq: "3", at, closes: at, closedAt: null, closed: null, selected: null, answered: null, answer: null, agent: zhou.id, maker: zhou.name, makerHandle: zhou.handle };
+    const card = { question: "几点？", options: ["八点", "九点"] };
+    const asked = (who: Someone, shared: Namesakes) => cardFactOf({ ...base, asked: who.name, askedHandle: who.handle, askedId: who.id, card } as CardRow, stamp, shared).text;
+    expect(asked(hong, NO_NAMESAKES)).toContain("，小明给出的选项）");
+    expect(asked(hong, NO_NAMESAKES)).toContain('"asked":"小红"');
+    expect(asked(lin, sameNamed([zhou, lin]))).toContain("，小明（@zhou.a）给出的选项）");
+    expect(asked(lin, sameNamed([zhou, lin]))).toContain('"asked":"小明（@lin.b）"');
+    expect(asked({ ...hong, name: "小明（@zhou.a）" }, NO_NAMESAKES)).toContain('"asked":"小明@zhou.a"');
+
+    const voter = (who: Someone, options: number[] | null, over = {}) => ({ ...who, options, erased: false, left: false, ...over });
+    const poll = (people: unknown[], shared: Namesakes) => {
+      const { text } = cardFactOf({ ...base, asked: "", askedHandle: "", askedId: "", card: { ...card, mode: "poll" }, poll: { people } } as unknown as CardRow, stamp, shared);
+      const said = JSON.parse(text.slice(text.indexOf("{"))) as { options: Array<{ count: number; by: string[] }>; not_yet: string[] };
+      return [...said.options.map((o) => [o.count, o.by]), said.not_yet];
+    };
+    expect(poll([voter(hong, [0]), voter({ ...lin, name: "小林" }, [0, 1]), voter(zhou, null)], NO_NAMESAKES)).toEqual([[2, ["小红", "小林"]], [1, ["小林"]], ["小明"]]);
+    // Two of one name among the poll's own people, one of them gone from the group; and one whose name somebody else of the group has.
+    expect(poll([voter(zhou, [0]), voter(lin, [1], { left: true }), voter(hong, null)], NO_NAMESAKES)).toEqual([[1, ["小明（@zhou.a）"]], [1, ["小明（@lin.b）（已退群）"]], ["小红"]]);
+    expect(poll([voter(zhou, [0]), voter(hong, null)], sameNamed([zhou, lin, hong]))).toEqual([[1, ["小明（@zhou.a）"]], [0, []], ["小红"]]);
+    expect(poll([voter({ ...hong, name: "小明（@zhou.a）" }, [0]), voter({ ...lin, name: "已注销用户" }, [1], { erased: true })], NO_NAMESAKES)).toEqual([[1, ["小明@zhou.a"]], [1, ["已注销用户"]], []]);
+  });
+
+  it("goes by who they are, not by the account's name: a deleted Agent and the new one that took its handle and its name are two", () => {
+    const old = { id: "7", name: "小蓝", handle: "lin.blue", deleted: true }, anew = { id: "8", name: "小蓝", handle: "lin.blue" };
+    const shared = sameNamed([old, anew, hong]);
+    expect([callName(old, shared), callName(anew, shared), callName(hong, shared)]).toEqual(["小蓝（已删除的 Agent）", "小蓝（@lin.blue）", "小红"]);
+    // One that is deleted and still the only one of its account is told apart by it, as anybody.
+    expect(callName(old, sameNamed([old, { ...anew, handle: "mei.blue" }]))).toBe("小蓝（@lin.blue）");
+  });
 
   it("counts everybody of the conversation, one who left included while their words are there, and never an erased account", async () => {
     const owner = await person("阿远"), friend = await person("小鱼"), other = await person("小鱼");
@@ -117,9 +181,17 @@ describe("the one rule", () => {
     expect((await api(app, owner, "DELETE", `/api/conversations/${id}/members/${other.id}`)).status).toBeLessThan(300);
     expect(await ids()).toEqual([]);
     expect((await api(app, owner, "POST", `/api/conversations/${id}/members`, { principalId: other.id })).status).toBe(201);
-    await say(other, id, "我来了。");
+    const only = await say(other, id, "我来了。");
     expect((await api(app, owner, "DELETE", `/api/conversations/${id}/members/${other.id}`)).status).toBeLessThan(300);
     expect(await ids()).toEqual([friend.id, other.id].sort());
+    // What they said was taken back or taken down: nothing of theirs is there to be told apart.
+    await db.query("update messages set removed_at = now() where conversation_id = $1 and seq = $2", [id, only]);
+    expect(await ids()).toEqual([]);
+    await db.query("update messages set removed_at = null where conversation_id = $1 and seq = $2", [id, only]);
+    // Several conversations are read at once, each by its own people.
+    const two = await group(app, owner, "h", [friend, await person("小雨")]);
+    const all = await namesakesIn(db, [id, two]);
+    expect([[...all.get(id)!.keys()].sort(), [...all.get(two)!.keys()]]).toEqual([[friend.id, other.id].sort(), []]);
     await db.query("update principals set erased_at = now() where id = $1", [other.id]);
     expect(await ids()).toEqual([]);
   });
@@ -183,9 +255,11 @@ describe.each([[false, "names of their own"], [true, "one name shared"]])("a fri
     await db.query("update agent_friendships set start_due_at = now() - interval '7 hours' where id = $1", [p.id]);
     const from = judge.calls.length;
     judge.answer(() => ({ start: { a1: 0, a2: 0, nobody: 1 } }));
+    const reads = countReads();
     const lease = await leaseQuietPair(deps());
     expect(lease?.friendshipId).toBe(p.id);
     expect(await decideStart(deps(), lease!)).toEqual({ nobody: "judged" });
+    expect(reads()).toBe(1);
     const [asked] = asking(from, "start");
     const card = (who: Someone): string => `${as(who)}：${who === p.x ? "爱种花｜擅长：园艺" : "会烤面包｜擅长：烘焙"}`;
     expect(asked!.state).toContain(`\n${p.sides.map((s) => card(s.agent)).join("\n")}\n`);
@@ -228,6 +302,28 @@ describe.each([[false, "names of their own"], [true, "one name shared"]])("an or
     const about = (who: Someone): string => questions.get(listeners.find((l) => l.ownerId === who.id)!.key)!.instructions;
     expect(about(other)).toContain(`群里有一位成员叫「${as(other)}」。`);
     if (!shared) expect(JSON.stringify(request)).not.toContain("（@");
+
+    // The whole decision reads once who shares a name.
+    judge.answer(() => ({ pick: { [first]: 0, [second]: 0, nobody: 1 }, "*": 0 }));
+    const reads = countReads(), from = judge.calls.length;
+    await decideProactive({ ...deps(), notice: false }, id, asked);
+    expect([judge.calls.length - from, reads()]).toEqual([1, 1]);
+    expect(judge.calls.at(-1)!.state).toBe(request.state);
+  });
+
+  it("the summary's lines: whom a line calls is said there too, and the roster tells the speakers apart by account", async () => {
+    const { friend, blue, id } = await room();
+    await called(friend, id, blue, "推荐一本书，要写海的，长一点的也行，我路上看", "《山茶》，写的是岛上的一家人，路上看正好。");
+    const upTo = await say(friend, id, "好，就它了。");
+    const from = gateway.calls.length;
+    gateway.reply(JSON.stringify({ 人物与称呼: [], 说过的事: [{ said_by: "p1", text: "想找一本写海的书" }], 定下的事: [], 还没解决的: [] }));
+    await runSummary({ db, config: { ...app.deps.config, memory: { ...app.deps.config.memory, summaryMinFoldWeight: 1 } }, models: gateway, log: app.log, inFlight: new Set() },
+      { kind: "summary", agentId: blue.id, conversationId: id, upTo }, { closing: new AbortController().signal });
+    expect(gateway.calls.length).toBe(from + 1);
+    const input = JSON.stringify(gateway.calls.at(-1)!.messages);
+    expect(input).toContain(`@${as(blue)} 推荐一本书`);
+    expect(input).toContain(`@${friend.handle}`);
+    if (!shared) expect(input).not.toContain("（@");
   });
 
   it("the invitation's fact, when nobody has said a word", async () => {
@@ -300,7 +396,10 @@ describe.each([[false, "names of their own"], [true, "one name shared"]])("a gro
     await say(owner, id, "去哪儿玩？");
     judge.answer(() => ({ closing: 0, "addressed_*": 0, "adds_*": 0, adds_waiting: 1 }));
     const from = judge.calls.length;
+    const reads = countReads();
     const first = await turn("去爬山。");
+    // Once for the turn, once for the judgement of its line, the question about whoever still waits included.
+    expect(reads()).toBe(2);
     expect(labels(first)).toEqual([`${as(owner)}｜你的主人`]);
     expect(first.system).toContain(JSON.stringify({
       agents: agents.map((m, i) => ({ agent: as(m), handle: m.handle, owner: as(owner), ...(i === 0 ? {} : { intro: ["", "爱读书", "爱下棋"][i], field: "" }) })), 真人: [], 旁观: [as(owner)],
@@ -352,7 +451,9 @@ describe.each([[false, "names of their own"], [true, "one name shared"]])("a gro
     judge.answer(() => ({ [QUIET_ASKED.key]: 1 }));
     const lease = await leaseQuietGroup(deps());
     expect(lease?.conversationId).toBe(id);
+    const reads = countReads();
     await decideGroupStart(deps(), lease!);
+    expect(reads()).toBe(1);
     expect(JSON.parse(asking(from, QUIET_ASKED.key)[0]!.state)).toEqual({
       room: [...agents.map((m) => ({ name: as(m), kind: "Agent" })), { name: as(owner), kind: "person" }],
       earlier: [], latest: { who: as(owner), kind: "person", text: "今天就到这儿。" },

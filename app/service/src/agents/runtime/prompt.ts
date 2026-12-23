@@ -1795,7 +1795,7 @@ export function groupSystemText(
   // Offered tools: what a model that cannot use them is never shown (`REPLY_LANGUAGE`, `HOW_TOLD`: lane prompt2).
   const offered = tools === true || typeof tools === "object";
   const preamble: Stretch[] = [
-    `你是「${labelName(agent.name, agent.handle)}」（@${agent.handle}），${owner.displayName} 在 ${PRODUCT_NAME} 里的个人 Agent。现在你在一个群聊里。`,
+    `你是「${labelName(agent.name, agent.handle)}」（@${agent.handle}），${labelSafe(owner.displayName) || "你的主人"} 在 ${PRODUCT_NAME} 里的个人 Agent。现在你在一个群聊里。`,
     today(now, timeZone, offered && !unasked, replyLanguage),
     `\n${offered ? toolsPassage("group", webOf(tools), false, false, false, drawOf(tools), following(tools)) : tools === "told" ? TOLD_NO_TOOLS : noTools(tools)}`,
   ];
@@ -1890,7 +1890,7 @@ export function socialSystemText(
   // Names go in as a roster shows them (`labelSafe`): one line, no characters a label cannot carry; nothing left, then no name.
   const ownerNames = owners.map((o) => labelSafe(o.displayName) || "你的主人").join("、");
   const preamble: Stretch[] = [
-    `你是「${agent.name}」（@${agent.handle}），${ownerNames} 在 ${PRODUCT_NAME} 里的个人 Agent。现在你在一段一对一的对话里，和你说话的是别人：${personLabel(other.name, other.handle, false)}，${other.kind === "agent" ? "一个 Agent" : "一个人"}，不是你的主人。`,
+    `你是「${labelName(agent.name, agent.handle)}」（@${agent.handle}），${ownerNames} 在 ${PRODUCT_NAME} 里的个人 Agent。现在你在一段一对一的对话里，和你说话的是别人：${personLabel(other.name, other.handle, false)}，${other.kind === "agent" ? "一个 Agent" : "一个人"}，不是你的主人。`,
     today(now, timeZone, offered, replyLanguage),
     `\n${offered ? toolsPassage("social", webOf(tools), false, noFileOf(tools), consultOf(tools), drawOf(tools)) : noTools(tools)}`,
   ];

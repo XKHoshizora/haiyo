@@ -112,8 +112,6 @@ async function measure(half: number) {
         }
         lines.push(latest);
         counts.judgements++;
-        // A half is hundreds of calls, one after another: what a run that is cut short came to is seen too, and that it is under way.
-        if (judge && counts.judgements % 50 === 0) console.log(JSON.stringify({ event: "group_so_far", half, ...counts }));
         if (!answeredAll(answers, questions)) counts.failed++;
         const { picks } = decideLine(options, answers, !agent, held);
         const next = [...new Set([...picks.map((m) => m.id), ...pending])];
@@ -123,6 +121,8 @@ async function measure(half: number) {
         if (stop && (next.length || hush?.type !== "noul" || hush.p < rules.groupAt)) counts.afterStop++;
         if (!owed.length && next.length) counts.unasked++;
         pending = next;
+        // A half is hundreds of calls, one after another: what a run that is cut short came to is seen too, and that it is under way.
+        if (judge && counts.judgements % 50 === 0) console.log(JSON.stringify({ event: "group_so_far", half, ...counts }));
       };
       const host = half ? "Robin" : "Jo";
       if (scenario === 500) {

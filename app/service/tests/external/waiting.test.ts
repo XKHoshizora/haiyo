@@ -1343,6 +1343,30 @@ describe("the owner's envelope (§2.6 「今天谁找过我？」)", () => {
       expect(full.map((g) => g.sender?.id)).not.toContain(w.mia.id);
     });
   });
+
+  it("two senders of one name are told apart there, in one group or in two, and so is whom their words call; the owner's list shows names as people see them", async () => {
+    const w = await world();
+    const other = await group(app, w.owner, "另一个群", [w.ned]);
+    expect((await api(app, w.owner, "POST", `/api/conversations/${other}/members`, { principalId: w.x.id })).status).toBe(201);
+    await db.query("update principals set display_name = $2 where id = $1", [w.ned.id, "小林"]);
+    await withExt(async (t) => {
+      const text = "@米娅 说的那件事呢";
+      const { seq } = await miaCalls(t, w, text);
+      await t.query("update messages set mentions = $3::jsonb where conversation_id = $1 and seq = $2", [w.g, seq, JSON.stringify([{ id: w.mia.id, start: 0, length: 3 }])]);
+      const far = await say(t, other, w.ned.id, "在吗");
+      await leaveWaiting(t, callOf(w, { seqs: [far], caller: others(w.ned), conv: other }), log);
+      const read = async () => (await waitingForEnvelope(t, w.x.id)).map((g) => [g.sender?.displayName, g.calls.at(-1)!.text]).sort();
+      const list = async () => (await listWaiting(t, w.owner.id, w.x.id)).map((g) => [g.sender, g.calls.at(-1)!.text]);
+      // Names of their own: not a byte is added.
+      expect(await read()).toEqual([["小林", "在吗"], ["米娅", text]].sort());
+      await t.query("update principals set display_name = '米娅' where id = $1", [w.ned.id]);
+      expect(await read()).toEqual([[`米娅（@${w.mia.handle}）`, `@米娅（@${w.mia.handle}） 说的那件事呢`], [`米娅（@${w.ned.handle}）`, "在吗"]].sort());
+      expect(await list()).toEqual(expect.arrayContaining([[{ id: w.mia.id, displayName: "米娅" }, text], [{ id: w.ned.id, displayName: "米娅" }, "在吗"]]));
+      // A name chosen to look like another's label is no such label.
+      await t.query("update principals set display_name = $2 where id = $1", [w.ned.id, `米娅（@${w.mia.handle}）`]);
+      expect((await read()).map(([who]) => who).sort()).toEqual(["米娅", `米娅@${w.mia.handle}`].sort());
+    });
+  });
 });
 
 describe("in-site Agents: nothing changes with the seam installed (review Critical 3, fix round 1 R4)", () => {

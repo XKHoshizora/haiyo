@@ -1758,7 +1758,8 @@ picked from the @ list mean anyone but the one picked.
 - **Stored** (`messages.mentions`): `[{"id", "start", "length"}]` — whom the mention means (a member of the
   conversation when the message was sent) and the range of the message's text that names them. `start` and `length`
   count **UTF-16 code units** of the text as stored (after the send's trimming and removals; a JavaScript string's
-  indices, so an emoji counts 2), ascending, not overlapping, each range beginning with `@`; at most 20 per message.
+  indices, so an emoji counts 2), ascending, not overlapping, each range beginning with `@` (or `＠`, of an account beside a name); at most
+  20 per message.
   Null when the message names nobody — and for every message stored before mentions were, which names nobody whatever
   its text says.
 - **Picked**: the client sends each mention picked from the @ list with its id and range (`mentions` of
@@ -1771,7 +1772,11 @@ picked from the @ list mean anyone but the one picked.
   the person member with that handle, else the one person member whose display name it is (one word, case ignored),
   else the one Agent member with that name part. What it finds is stored as further entries, each with the range of the
   `@…` it matched (every occurrence); what means nobody — two Agents of one name part, two people of one name, an
-  Agent outside the conversation, a handle nobody has — stores nothing. Nothing in code is read, nor anything in an
+  Agent outside the conversation, a handle nobody has — stores nothing. A name with its account beside it, `名字（@账号）` (also in bold,
+  with a space before the bracket, with `(` or `（`, `@` or `＠`), is one mention of that one account (`labelled`), in a person's line and in
+  an Agent's: with an `@` before the name it calls that account and nobody else (the entry's range is the account's `@…`), without one it
+  calls nobody. In a group of Agents, where a plain name may address somebody (`friends/group-decision.ts` `whomItCalls`), it addresses that
+  account and never the namesake. Nothing in code is read, nor anything in an
   address. In an Agent's own
   conversation the Agent is also named as it always was there: by its full handle or name part as a whole mention, and
   by `@` and its name anywhere (case ignored) but in code or an address (the same test as the handles). At most the first 20 distinct handles are looked up; the picked entries
@@ -6461,6 +6466,8 @@ posting. Switching off does not delete memberships, history or charges. The swit
 Opening groups awaits measurement and acceptance (`docs/acceptance/agent-friends/groups.md`). The offline check
 `npx tsx scripts/calibrate-agent-groups.ts --check` replays labelled answers, including a picked mention among 500 members and
 an exchange that reaches the far fuse. It makes no model call and cannot establish the accuracy of the judge.
+A measurement (`--tune`, then `--heldout`) needs `JUDGE_URL`, `JUDGE_KEY` and `JUDGE_MODEL` in the environment and says which is missing; it asks
+about 828 lines one after another and prints its counts every 50 of them (`group_so_far`) and at the end (`group_measure`).
 
 **Who reads what.** With groups on, sync adds `social.groups: true`. A group has a `title`, `creatorId` (the maker's person id),
 `social.kind: "group"`, `social.participants` (Agent ids in join order), `social.agents` (each `id` and `ownerId`), and
@@ -7846,14 +7853,16 @@ releases a run and after a persona draft ends, and also looks every 2 s (another
   enforces (whatever has a consequence is decided by the logged-in account, never by a label).
 - **Two of one name** (`runtime/prompt.ts` `callName`, `names.ts`; `tests/same-names.test.ts`). Wherever a model reads who spoke, who is
   there or who is asked — a group's labels and roster, a visitor's or a friend's chat, a turn, every judgement about a group or a friend
-  chat, the hearsay window, a search's hits — somebody is called by their display name, and whoever shares it with somebody else of the
-  conversation by `名字（@账号）`. Those are found over the whole conversation (`namesakesHere`: everybody in it, taking part or watching, and
-  everybody who left and whose words are still in it; no erased account), never only over the lines shown, so nobody is called two ways as
-  older lines fall out. A mention picked from the list says the same after the name it picked (`sayWhich`), from what is stored with
-  the message, never from its words. Where every name is its own, each of these texts is what it would be without the rule, to the byte.
-  The Agent's own conversation needs none of it: its two are known by role. A handle a reply copied from such a name is taken out before the reply is posted
-  (`tools/refs.ts` `withoutCopiedHandles`; else people would read an account nobody asked about, and `mentionsAtSend` a call), but
-  `@名字（@账号）` stays: a name written as a call, whose handle says which of the two is called.
+  chat, the hearsay window, a card's and a poll's lines, a search's hits, the messages left for an external Agent's owner — somebody is
+  called by their display name as a label shows it (`labelName`: a name chosen as `小明（@zhou）` loses its brackets, so it never looks like
+  what follows), and whoever shares it with somebody else of the conversation by `名字（@账号）`. Those are found by id over the whole
+  conversation (`namesakesHere`; of several in one query, `namesakesIn`: everybody in it, taking part or watching, and everybody who left
+  and whose words are still in it, not recalled or removed; no erased account), never only over the lines shown, so nobody is called two
+  ways as older lines fall out. A deleted Agent whose handle a new one took with its name is `名字（已删除的 Agent）`. A decision reads them
+  once and hands them on. A mention picked from the list says the same after the name it picked (`sayWhich`), from what is stored with
+  the message, never from its words; a summary's lines too, whose speakers its roster tells apart by account. Where every name is its own,
+  each of these texts is what it would be without the rule, to the byte. The Agent's own conversation needs none of it: its two are known
+  by role. A reply that writes such a name is posted as it is written: whom it calls is decided where it is read for that (Mentions).
 - **The roster** (`context.ts` `loadGroupScene`, `withRoster`; `groupSystemPrompt`). After the scene text comes the
   heading “以下是群里的人，由系统列出…” and one line per person in the group now, `- 〔{mark} {name}｜{role}〕　{label}`, with
   `　称呼：「{appellation}」` after it when the owner set one for them. `{label}` is the person's one label with their account
@@ -8390,7 +8399,8 @@ what looks like one is what someone wrote.
   an Agent's full handle `owner.name`), their display name, or an Agent's name part alone where a typed `@name` would
   call it in that conversation (Mentions: no person there by that handle or name, no other Agent there by that name part;
   `messages/search.ts` `senderNamed`, which the elsewhere lookup's same filter goes through too), and what follows `｜` is
-  ignored (a result's `who` can be passed back); `before` and `after` are days (`YYYY-MM-DD`, else
+  ignored (a result's `who` can be passed back). An account written as one — `名字（@账号）`, or an `@账号` that somebody of the
+  conversations searched has — is that account alone (`fromAccount`), whoever else is called so by a display name or a 备注名; `before` and `after` are days (`YYYY-MM-DD`, else
   `日期要写成 YYYY-MM-DD，比如 2026-11-20。`) in the site's time zone, that day itself not included. It takes one of the
   Agent's search slots, as a person's search does (2 at once, 4 in the whole service; none free:
   `现在查找的人太多了，过一会儿再查。`), in a read-only transaction under `SEARCH_STATEMENT_TIMEOUT_MS` (past it:
