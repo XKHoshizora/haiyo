@@ -138,7 +138,8 @@ command stops and says so.
 
 ## Configuration (`src/config.ts`)
 
-`DATABASE_URL`, `APP_ORIGIN`, `AUTH_SECRET` (>= 32 chars), `BLOB_DIR`, `PORT` (default 3000, also when set empty: an empty
+`DATABASE_URL`, `APP_ORIGIN` (the site's own address, an origin alone: scheme, host and port; a closing slash is dropped, a path
+stops the start), `AUTH_SECRET` (>= 32 chars), `BLOB_DIR`, `PORT` (default 3000, also when set empty: an empty
 value is never port 0),
 `PROVIDER_KEY_SECRET` (**required**, >= 32 chars: encrypts users' provider API keys at rest; the service refuses to start without it, and changing it makes stored keys unreadable:
 every call with such a key — a reply, a persona draft, a provider's test, model list, refresh and detection — is then `provider_rejected`, as a key
@@ -332,9 +333,10 @@ start, unlike every other variable: a chat service must not fail to boot because
 `ATTACHMENT_MAX_BYTES` (the largest file one upload may carry, default 100 MiB, range 1 MiB to 5 GiB, no larger than either quota),
 `ATTACHMENT_QUOTA_BYTES` (stored attachments per person or Agent, default 2 GiB),
 `ATTACHMENT_SITE_QUOTA_BYTES` (all stored attachments including downloadable originals, default 50 GiB),
-`ATTACHMENTS_PER_MESSAGE` (the switch of several attachments in one message: `1`, the default — one file a message, the album
-route answers 409 `albums_unavailable` — or `10`, albums of 2 to 10 files; any other value stops the start; advertised by
-`GET /api/site`; set `10` only by the switch-on checklist under Deployment),
+`ATTACHMENTS_PER_MESSAGE` (the switch of several attachments in one message: `10`, the default — albums of 2 to 10 files — or
+`1`, one file a message, the album route answers 409 `albums_unavailable`; any other value stops the start; advertised by
+`GET /api/site`; a site that updates from a release older than albums, or got the one that reads them less than seven days ago,
+starts with `1`, by the checklist under Deployment),
 `SITE_MODEL_OFFICE` (one deployment switch for Excel, Word and PDF creation with `send_file` on site and personal models alike.
 Unset, empty or `on` enables all three formats (the default since 2026-12-21). `off` keeps the original text-only tool offer. Any other value stops startup.
 See Agents and runs, An Agent makes a table, and `scripts/calibrate-office.mjs`),
@@ -628,7 +630,8 @@ operator's confirmed personal-account link, and takes `{principalId, …}` of a 
 - `account.grant` `{principalId, points}` (`points.grant`): `points` a decimal above 0 with at most 6 decimals (else 400
   `invalid_points`); never to the operator's own linked account (403 `own_account`) nor to a person an operator disabled
   (409 `account_disabled`, 停用账号); charged to the role's ceiling of the
-  UTC day (409 `over_ceiling` `{left}`). The receipt's `result`: `{principalId, handle, points, balance, ledgerId, day,
+  UTC day (409 `over_ceiling` `{left}`; while the role has no number at all, 409 `no_ceiling` `{role}`, whose sentence names
+  the command that sets one). The receipt's `result`: `{principalId, handle, points, balance, ledgerId, day,
   message}` — `message` is §3's 「已发放 500 点 · @mika 现在有 1012 点 · 操作号 7f3a…」. Audit fields `{ledgerId,
   amountMicro, balanceBeforeMicro, balanceAfterMicro, day}`.
 - `account.takeBack` `{principalId, points}` (`points.takeBack`): under the account's lock, refused beyond the
@@ -642,7 +645,7 @@ operator's confirmed personal-account link, and takes `{principalId, …}` of a 
 - **The ceiling** (`role_day_ceilings`): one row per role and UTC day; every points-adding manual entry is charged to it in
   the command's transaction; a reversal of a grant or a role change never refills it. Its number is set by maintenance
   (`ceiling:set --role <role> --points <n> | --none` with the database owner credential, calling `setCeiling`, one audit row
-  `ceiling.set` printed as its witness: no role sets its own, §2d) and holds from that day on; none means the role cannot grant.
+  `ceiling.set` printed as its witness: no role sets its own, §2d) and holds from that day on; none — as on a new site — means the role cannot grant.
 - **The personal-account link**: `operator.linkAccount` `{principalId}` mails a one-time link (one hour, kind
   `operator_setup`) to that person's verified address (`no_verified_address`, `already_linked`, `link_mail_not_queued`);
   `operator.confirmLink` `{token}` — sent by the admin app's page at `/link-account?token=` in the operator's signed-in
@@ -823,8 +826,9 @@ a read-only transaction under `SEARCH_STATEMENT_TIMEOUT_MS` (past it: 503 `busy`
 slots (a third at once: 429 `rate_limited`): the pool keeps 8 connections for people. A lookup writes one audit row
 (`person.lookup`) with its count only; opening a person page one (`person.view`) with the person's id; a refusal of
 either a row with its code. The summary: `{id, handle, disabled, disableMail, displayName, email, emailVerified, joinedAt, invite (hash prefix),
-tier, agents, balance, unreserved, held, free: {used, allowance}, ownAccount, grantLeft}` — the e-mail and the display
-name appear here alone. `disableMail` is the current disable's notice (`queued`, `sent`, `failed`, `expired`, `capped`,
+tier, agents, balance, unreserved, held, free: {used, allowance}, ownAccount, grantLeft, grantBlocked}` — the e-mail and the display
+name appear here alone. `grantLeft` is what the operator's role may still grant today (null: it may not grant); `grantBlocked` is null, or,
+when no daily number was ever set for the role, `no_ceiling`'s sentence, which the page shows in place of 发放点数. `disableMail` is the current disable's notice (`queued`, `sent`, `failed`, `expired`, `capped`,
 `outbox` for a local copy only, null for no matching row). 点数流水's rows: `{id, at, points, reason, reasonCategory, caseRef, operator, reverses,
 reversedBy, reversible}`. 用量's days: `{day, runs, failed, free, balance, forgiven, memory}`. 操作记录's rows: `{id,
 at, command, outcome, operator, reasonCategory, caseRef, fields}`.
@@ -1006,13 +1010,15 @@ taken by lanes not yet merged**, and the runner refuses a migration that sorts b
 (`POST /api/conversations/:id/albums`), the send fingerprint on both send routes, the crash-safe upload sweep with its expiry
 tombstones, and uploads at 200 an hour. The fingerprint is held to at once, at either switch: from step 1 a repeated
 `clientTxn` whose request differs from the one stored is 409 `client_txn_reused` (a message stored before step 1 has none and is
-answered as before). It ships with `ATTACHMENTS_PER_MESSAGE` unset (1), where the album route answers 409
-`albums_unavailable` and nothing can store an album. Turning albums on, in this order:
+answered as before). Since 2026-12-23 albums are on where `ATTACHMENTS_PER_MESSAGE` is unset (10): a new site has no older tab and
+needs nothing of this list. A site that updates from a release older than step 0, or on which step 0 has run for less than seven days
+(a tab from before it may still be open), sets `ATTACHMENTS_PER_MESSAGE=1` first — the album
+route then answers 409 `albums_unavailable` and nothing can store an album — and turns albums on in this order:
 1. Step 0 has been deployed for at least **7 days** (a tab older than step 0 must have had time to be reloaded; the iOS shell's
    web view keeps a page as such a tab).
-2. Step 1 is deployed (switch unset) and is the only code running.
-3. Set `ATTACHMENTS_PER_MESSAGE=10` and restart. The restart closes every socket; every signed-in tab reconnects and re-reads
-   `/api/site` (it assumes 1 until it has the answer).
+2. Step 1 is deployed (the switch at 1) and is the only code running.
+3. Remove `ATTACHMENTS_PER_MESSAGE` (or set `10`) and restart. The restart closes every socket; every signed-in tab reconnects and
+   re-reads `/api/site` (it assumes 1 until it has the answer).
 4. **From now on the rollback floor holds** (above): never run code older than step 0, even with the switch set back to 1 —
    the stored albums stay. Rolling back to step 0, or setting the switch back to 1, is safe: the album route then 404s or
    answers 409, and a step-1 tab gives its draft back after asking the sender's lookup whether its send was stored.
@@ -4707,13 +4713,13 @@ providers never are. The page says each row in its reader's language (`app/share
 `minWebBuild` is 4 with `CHAT_CHOICES=on`, otherwise 2 with pictures in chat on (`IMAGES.enabled`), otherwise absent.
 A signed-in tab reads `/api/site` on every connection. An older build (`app/web/src/build.js`) reloads at most once in 30 s.
 `attachmentMaxBytes` tells the file picker the maximum in bytes. Until the answer arrives, the server alone checks file size.
-`attachmentsPerMessage`: how many files one message may carry on this server — the switch `ATTACHMENTS_PER_MESSAGE`, `1` (the
-default: one file, sent by `POST …/messages`) or `10` (albums of 2 to 10 by `POST …/albums`; design 2026-12-01 §3). A signed-in web
+`attachmentsPerMessage`: how many files one message may carry on this server — the switch `ATTACHMENTS_PER_MESSAGE`, `10` (the
+default: albums of 2 to 10 by `POST …/albums`; design 2026-12-01 §3) or `1` (one file, sent by `POST …/messages`). A signed-in web
 reads it on every (re)connect of its sync layer and on any refusal of the album route, and assumes 1 until it has an answer. `termsRequired`: whether registration asks
 for the terms, the privacy policy and the 18+ declaration (`LEGAL.required`; Accounts and sessions, Terms): the registration
 page shows its two boxes only when it is true; when this answer has not come or could not be read it shows none and lets
-the service decide (`POST /api/register` answers 400 `terms_required` when they were needed, and the page then shows them). `mailDelivered`: whether this site really delivers mail (`MAIL_MODE=resend`;
-false in `outbox` mode, where mail is only written to `mail_outbox`). The page after registering and the
+the service decide (`POST /api/register` answers 400 `terms_required` when they were needed, and the page then shows them). `mailDelivered`: whether this site really delivers mail: `MAIL_MODE=resend` and a key to send with now, in the back office's 外部服务
+or in `RESEND_API_KEY` (false in `outbox` mode, where mail is only written to `mail_outbox`, and while no key is there, where it waits). The page after registering and the
 forgot-password page read it, so that a site that sends no mail says so (这个站点不发送邮件。请向管理员索取验证链接。)
 instead of saying a mail was sent. The same answer for every caller, signed in or not; nothing else about the mail
 or terms setup. Not rate limited (it reads no database).
@@ -4768,7 +4774,9 @@ session's sockets close within 30 s. (`tests/session-rolling.test.ts`.)
   and the invite afterwards are the same for every address, an abandoned or replaced sign-up costs the code nothing,
   and a code made with `--uses n` admits n
   verified accounts. At most 2 x (uses left) + 5 sign-ups per code may wait for their link at once (a sign-up waits
-  for 24 h from the last verification mail queued); over that the answer is the usual `invalid_invite`. The periodic sweep removes
+  for 24 h from the last verification mail queued; one replaced by the code's next try at another address, below, still counts for
+  the rest of its 24 h, so a code for one account sends verification mails to at most 7 addresses a day); over that the answer is the usual
+  `invalid_invite`. The periodic sweep removes
   unverified accounts whose link has expired, with their invite note (100 a run; never a verified account, one without
   an invite note, or one that holds anything a signed-in person makes). What an invite holder can still learn, accepted: after a 201 for an address, whether the chosen
   handle now exists (a handle lookup, a second registration with that handle — 409 —, or signing in with the chosen
@@ -4791,6 +4799,11 @@ session's sockets close within 30 s. (`tests/session-rolling.test.ts`.)
     made, attachments, friend requests it sent — is never replaced or deleted: the registration fails with 500
     `internal` and changes nothing (this cannot happen unless something else is wrong).
 
+  A person who mistyped their address starts again with the same code, and finds their name held by their own first try.
+  So with a code that makes one account, an unverified account that holds the `handle` asked for and signed up with that
+  same code is replaced in the same way, whatever its address (only one of such a code's sign-ups can ever become real).
+  With any other code — another one, or one for several people, whose holder may be somebody else — the name stays taken.
+
   Registrations of one address are decided one at a time, and a verification link for that address waits
   until they are done (so a link mailed for a replaced account can never verify its replacement).
 - Mail (`verify_email`): `<APP_ORIGIN>/api/auth/verify-email?token=…&callbackURL=<APP_ORIGIN>/verify` (the
@@ -4803,7 +4816,8 @@ session's sockets close within 30 s. (`tests/session-rolling.test.ts`.)
   before anything else, nothing is used up), 409 `terms_outdated` (`termsVersion` or `privacyVersion` is not the version in force: the page is older than
   the documents; checked before anything else, nothing is used up), 400 `invalid_invite` (missing, unknown, expired, revoked or used-up invite — a code made with `--uses n` admits n sign-ups, then it is used up; checked first, so without a usable
   invite nothing else — not even whether the handle is taken — is revealed), 409 `handle_taken` (a person holds
-  the handle, also an unverified account this registration would otherwise replace, or gave it up — Handles; an
+  the handle, also an unverified account this registration would otherwise replace, unless it is the same code's own
+  earlier try, above, or gave it up — Handles; an
   Agent's name part is no person's handle; the invite is untouched), 400 `invalid_request` (shape, or a value
   Better Auth refuses).
 - Limit: 10 per minute per client address.

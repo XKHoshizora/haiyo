@@ -216,8 +216,8 @@ async function freshDatabase() {
  * social switch: social.spec.mjs runs with it on, every other spec with the default, off), `FRIENDS` (groups of Agents: the last part
  * of agents-group.spec.mjs runs with them on, every other spec with the default, off), `ERRANDS` (errands, on by default with
  * the measured thresholds: a spec sets it only to try a value other than the shipped one), and `ATTACHMENTS_PER_MESSAGE` (albums'
- * step-1 switch: albums.spec.mjs runs with `"10"` and restores `{}` in afterAll, every other spec runs with the shipped default,
- * `1`), and `EXTERNAL` (external Agents: connect.spec.mjs runs with it on and restores `{}`, every other spec with the default, off),
+ * switch: albums.spec.mjs and albums-tabs.spec.mjs try `"1"` and restore `{}`, every other spec runs with the shipped default,
+ * `10`), and `EXTERNAL` (external Agents: connect.spec.mjs runs with it on and restores `{}`, every other spec with the default, off),
  * and `SITE_MODEL_OFFICE` (agents-table.spec.mjs opts in and restores the default after its tests).
  */
 const ADJUSTABLE = new Set(["AGENT_CHAIN_LIMIT", "MEMORY", "TOOLS", "LEGAL", "SOCIAL", "FRIENDS", "ERRANDS", "ATTACHMENTS_PER_MESSAGE", "SITE_MODEL_OFFICE", "CHAT_CHOICES", "EXTERNAL"]);
