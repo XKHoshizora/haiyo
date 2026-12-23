@@ -9108,7 +9108,8 @@ conversation's row and any Agent's (`conversations/store.ts` `lockConversationKe
 own conversation with the Agent (`own_conversation_id`), and its state and its version are written one after the other. So
 a post of the asking side (the held opening by its timer, by 立即发送 or by the sweep; its Agent's step; a supplement), 撤回
 and a vault note's answer take the pair locks → that own conversation `for key share` → the social conversation's row → both
-Agents' rows → the contacts → the errand (`errands/basis.ts` `lockForPost`). Until 2026-12-23 they asked for the own
+Agents' rows → the contacts → the errand (`errands/basis.ts` `lockForPost`); 结束, the limits and the sweep's endings the same
+without the pair locks and the contacts (`errands/deferred.ts` `lockForEnding`). Until 2026-12-23 they asked for the own
 conversation last, with both Agents' rows in hand, and met the end of the run that wrote the opening — that conversation,
 then its Agent — in a deadlock.
 

@@ -8,7 +8,7 @@ import { ensureSocial, lockConversation } from "../src/conversations/store.ts";
 import type { Db, Tx } from "../src/db.ts";
 import { basisHash, type QueueClamp } from "../src/errands/basis.ts";
 import { guardState } from "../src/errands/guard.ts";
-import { postOpening, recordAccepted, withdraw, type PostDeps } from "../src/errands/opening.ts";
+import { endThread, postOpening, recordAccepted, withdraw, type PostDeps } from "../src/errands/opening.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
 import { queueTurn, readErrand, takeOwed } from "../src/errands/store.ts";
 import { sweep } from "../src/errands/sweep.ts";
@@ -247,8 +247,11 @@ describe("the opening's post: its lock order is the oracle (§0.1, ruling 3)", (
   test.each([
     ["the post", "posted", (s: SeededErrand, _a: Actor, at: number) => postOpening(postDeps([], at), s.errand.id)],
     ["撤回", "withdrawn", (s: SeededErrand, a: Actor, at: number) => withdraw(postDeps([], at), s.errand.id, a.id)],
+    ["结束", "ended", (s: SeededErrand, a: Actor, at: number) => endThread(postDeps([], at), s.errand.id, a.id)],
   ] as const)("%s while a run of X's ends in A's own conversation: it waits for that conversation without X's row, and both commit", async (_name, outcome, act) => {
     const { s, a, at } = await heldDue(outcome);
+    // (An errand is ended once it has a thread.)
+    if (outcome === "ended") expect(await postOpening(postDeps([], at), s.errand.id)).toBe("posted");
     // The run's end takes its locks as agents/store.ts `lockAgent` does (port/settlement.ts `recordIn`): the conversation, then X.
     const ending = holdThen(db, ["select 1 from conversations where id = $1 for update", [s.own]], ["select 1 from agents where principal_id = $1 for update", [s.x]]);
     await ending.locked;

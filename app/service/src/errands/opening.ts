@@ -13,6 +13,7 @@ import type { SocialEvents } from "../social/events.ts";
 import { closedBySubject, reach } from "../social/reach.ts";
 import { errandReach } from "./ground.ts";
 import { acceptedPrefix, basisHash, lockContacts, lockForPost, lockMemoryOf, queueClamp } from "./basis.ts";
+import { lockForEnding } from "./deferred.ts";
 import { bumpCard, deliverCardIn, publishDelivered, republishCards, VAULT_OFFER, vaultOfferKey, vaultOfferPrefix, type DeliverDeps } from "./deliver.ts";
 import { takeFinals } from "./engine.ts";
 import { endLostExtension, latestReportOf, postHeldSupplement, recoverExtension, stageExtension, withdrawSupplement } from "./extension.ts";
@@ -438,9 +439,7 @@ export async function endThread(deps: PostDeps, errandId: string, byId: string):
     ended = null;
     queued = null;
     changed = false;
-    await lockConversation(t, s);
-    await lockAgents(t, [head.initiatorId, head.targetId]);
-    const e = await lockErrand(t, errandId);
+    const e = await lockForEnding(t, head);
     if (!e || e.conversationId !== s) return "not_found";
     // One life (§1): A's 结束 on a person card asks R-open under these locks — open → THE close (cancelled by A; one final iff P said
     // something unreported; a supplement not yet posted told); due to close otherwise (its deadline, …) → closed as R-open says (its
