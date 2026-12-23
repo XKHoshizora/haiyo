@@ -39,6 +39,10 @@ test("first Agent: by the form", async ({ people }) => {
       await look(page, `${n}-form-card-open`);
     }
   }
+  const rule = form.getByText("怎么算的", { exact: true });
+  await rule.click();
+  await rule.scrollIntoViewIfNeeded();
+  await look(page, "209b-how-it-is-counted");
   await form.getByRole("button", { name: "创建 Agent", exact: true }).click();
   const chat = chatPane(page, "阿厨");
   await expect(chat).toBeVisible();

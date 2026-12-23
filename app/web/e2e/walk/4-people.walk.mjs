@@ -281,7 +281,10 @@ test("someone unpleasant: reported, then blocked; what blocking looks like from 
   await bo.page.goto("/");
   await openChat(bo.page, "阿夏");
   await look(bo.page, "466-the-blocked-one-sees");
-  await composer(chatPane(bo.page, "阿夏")).fill("在吗").catch(() => {});
+  // (Nothing says so until they send; then the message itself does.)
+  await composer(chatPane(bo.page, "阿夏")).fill("在吗");
+  await chatPane(bo.page, "阿夏").getByRole("button", { name: "发送", exact: true }).click();
+  await expect(chatPane(bo.page, "阿夏").getByText("消息已发出，但被对方拒收了")).toBeVisible();
   await look(bo.page, "467-the-blocked-one-writes");
   expect(judgeStub).toBeTruthy();
 });
