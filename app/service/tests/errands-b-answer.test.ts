@@ -15,6 +15,7 @@ import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { seedErrand, type SeededErrand } from "./helpers/errands.ts";
 import { hermetic } from "./errands-b-config.ts";
 import { useApp } from "./helpers/harness.ts";
+import { plantedSelf } from "./helpers/planted-self.ts";
 import { scriptedGateway, type ScriptedGateway } from "./helpers/models.ts";
 import { seedSocial } from "./helpers/social.ts";
 
@@ -26,6 +27,7 @@ import { seedSocial } from "./helpers/social.ts";
  * output bound is the social reply's own.
  */
 const { app, db } = useApp({ ...hermetic(SITE_ENV, { social: { enabled: true } }), agentWorker: false });
+plantedSelf({ app, db });
 
 const config = (web = false): Config => ({
   ...app.deps.config,

@@ -22,6 +22,7 @@ import { ReadFailure } from "./ReadFailure.jsx";
 import { MemoryRoom, useMemoryRoom } from "./MemoryRoom.jsx";
 import { MemoryHearsay } from "./MemoryHearsay.jsx";
 import { LearnedStrip } from "./LearnedStrip.jsx";
+import { SelfText } from "./SelfText.jsx";
 import { AgentActivity } from "./AgentActivity.jsx";
 import { AgentTimers } from "./Timers.jsx";
 import { AgentOthersTab } from "./AgentOthers.jsx";
@@ -912,6 +913,7 @@ function AgentDetail({ agent }) {
             )}
             {tab === "profile" && (
               <>
+                {live && <SelfText key={agent.id} agent={agent} />}
                 <ProfileWithLook agent={agent}>
                   <p className="lead">{agent.intro || "还没有简介。"}</p>
                   <KV

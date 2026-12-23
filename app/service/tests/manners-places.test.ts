@@ -1,6 +1,3 @@
-import { readdirSync, readFileSync } from "node:fs";
-import { join, relative, sep } from "node:path";
-import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { afterEach, describe, expect, it } from "vitest";
 import { NOTE } from "../src/agents/runtime/beside.ts";
@@ -10,6 +7,7 @@ import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedGateway } from "./helpers/models.ts";
 import { SOCIAL_ON, seedSocial } from "./helpers/social.ts";
+import { codeOf, naming } from "./helpers/sources.ts";
 import { closeAllSockets } from "./helpers/ws.ts";
 
 /**
@@ -17,17 +15,6 @@ import { closeAllSockets } from "./helpers/ws.ts";
  * shape of the code, not a condition somebody has to remember: the two tables have one file that names them, that file gives a model one
  * thing, and one place asks for it. These tests hold the code to that shape, and then look at what each room's reply was really sent.
  */
-const SRC = fileURLToPath(new URL("../src/", import.meta.url));
-/** Every source file's code, without its comments (what a comment tells of a table reads nothing). */
-const sources = readdirSync(SRC, { recursive: true, withFileTypes: true })
-  .filter((d) => d.isFile() && d.name.endsWith(".ts"))
-  .map((d) => {
-    const path = join(d.parentPath, d.name);
-    const code = readFileSync(path, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "").replace(/\s\/\/ .*$/gm, "").replace(/^\s*--.*$/gm, "");
-    return { file: relative(SRC, path).split(sep).join("/"), code };
-  });
-const naming = (what: RegExp): string[] => sources.filter((s) => what.test(s.code)).map((s) => s.file).sort();
-
 /**
  * EVERY file that reads the notes themselves (the two tables, or a function that hands their rows out), and for whom. A file that is new
  * here reads notes for somebody: say for whom, and it still cannot meet a manner, since none of these but the last three knows of them.
@@ -51,6 +38,8 @@ const READS_NOTES: Readonly<Record<string, string>> = {
   "memory/permits.ts": "which of the owner's notes a friend may be told, by their ids: no text",
   "memory/persona-aid.ts": "the persona's cards",
   "memory/pipeline.ts": "a review's changes",
+  "memory/self.ts": "自述, for the owner alone: whether the note a sentence rests on is still as it was, and its text on their page",
+  "memory/self-writer.ts": "自述: how the owner wants things done, outside the vault",
   "memory/store.ts": "the reads themselves",
   "memory/used.ts": "用上了",
   "memory/waiting.ts": "nobody but the judgement model: a note that waits for its judgement, by itself",
@@ -75,12 +64,12 @@ describe("the shape of the code", () => {
     expect(naming(/agent_manner/)).toEqual(["accounts/erase.ts", "memory/manners.ts", "migrate.ts"]);
     // (Two lists that every such table must be in name one of them once each, and read nothing of it: the erasure plan, by which its rows
     // are deleted, and the plan of what people write, by which its text is locked where it lies.)
-    expect(sources.find((s) => s.file === "accounts/erase.ts")!.code.match(/.*agent_manner.*/g)).toEqual([
+    expect(codeOf("accounts/erase.ts").match(/.*agent_manner.*/g)).toEqual([
       expect.stringMatching(/^\s*\{ column: "agent_manners\.agent_id", act: "delete", /),
       expect.stringMatching(/^\s*\{ table: "agent_manners", columns: \["text"\], act: "whole", lock: "locked", /),
     ]);
     expect(naming(/\bmannersSql\b/)).toEqual(["memory/manners.ts", "memory/passage.ts"]);
-    expect(sources.find((s) => s.file === "memory/passage.ts")!.code.match(/mannersSql\(/g)).toHaveLength(1);
+    expect(codeOf("memory/passage.ts").match(/mannersSql\(/g)).toHaveLength(1);
     // The rows with the owner's lines: the review that counts them, and the owner's own page (both through manners.ts itself).
     expect(naming(/\breadManners\b/)).toEqual(["memory/manners.ts", "memory/review.ts"]);
   });

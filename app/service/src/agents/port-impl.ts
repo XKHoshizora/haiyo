@@ -8,6 +8,7 @@ import { socialOnSql } from "../social/reach.ts";
 import { activityHere, recentActivity, recentSql, type RecentActivity } from "./activity.ts";
 import { estimateTokens, planRatio, ratioKey, readRatio, TOOL_PREAMBLE_TOKENS, TOOL_TEXT_FACTOR, weight as textWeight } from "../metering/tokens.ts";
 import { freshRefs, loadNotes, type ShownNote } from "../memory/passage.ts";
+import { selfFor } from "../memory/self.ts";
 import { isCard } from "../messages/card-label.ts";
 import { groupCanPoll, START_POLL } from "../messages/polls.ts";
 import { choiceCalls, OFFER_CHOICES } from "../messages/choices.ts";
@@ -650,6 +651,9 @@ export class DbAgentPort implements AgentPort {
                   : { place: "social", to: hears },
             );
       const notes = found === null ? NO_NOTES : fitNotes(found, place, zone, displayName, passageBudget(resolved.contextTokens, resolved.call.maxOutputTokens, config.memory.passageShare), planned).notes;
+      // What it wrote about itself (memory/self.ts) is for its owner alone: read for a reply to their own words in their own conversation,
+      // and nowhere else. Every other request is as if there were none.
+      const self = activity ? await selfFor(t, config, agent) : [];
       // How its owner likes to be spoken to stands beside the message being answered (port/begin.ts): the plan keeps its room. An external
       // Agent's request names every part of its messages by the message it came from (external/view.ts): there it ends the system text.
       const spokenTo = place === "own" ? mannersNote(notes) : "";
@@ -777,7 +781,7 @@ export class DbAgentPort implements AgentPort {
 
             : socialScene
               ? socialSystemText(agent, socialScene.owners, socialScene.other, now, zone, mark, notes, tools, replyLanguage, askedBy ?? undefined, look, forCache)
-              : systemText(agent, { displayName }, now, agent.persona === "" ? "onboarding" : hello ? "hello" : "normal", zone, notes, tools, replyLanguage, proposes, look, forCache);
+              : systemText(agent, { displayName }, now, agent.persona === "" ? "onboarding" : hello ? "hello" : "normal", zone, notes, tools, replyLanguage, proposes, look, forCache, self);
           // A new Agent's first reply greets its owner in its own words (`greets`): the fixed instruction last — with no persona yet
           // the set-up's start (`GREETING_LINE`), with one a hello in its persona's voice (`helloLine`; owner, 2026-12-04).
           if (state.greets && place === "own") {
@@ -1008,7 +1012,7 @@ export class DbAgentPort implements AgentPort {
         : place === "own" ? state.lane === "own" && state.triggered_by === "human" : await ownerWroteACall(t, run.id));
       // A search can leave before the guard ever sees Y's reply. Protect the words Y actually read, after
       // the same substitutions as in its prompt, just as we protect a note (without the prompt's wording).
-      const shown = offer?.web === "offered" ? { shown: [...shownTexts(notes), ...instructions], ownerAsked: ownerWrote, ownerSeq: ownerCall?.seq } : {};
+      const shown = offer?.web === "offered" ? { shown: [...shownTexts(notes), ...self, ...instructions], ownerAsked: ownerWrote, ownerSeq: ownerCall?.seq } : {};
       // (Pictures in chat: a reply offered `generate_image` keeps the owner's message it may draw for.)
       // (A redraw — the owner's 重新生成 for this very message, `redraw_seq` — may make the next attempt: tools/image.ts.)
       const draw = offer?.draw === true && drawFor !== null ? { draw: { triggerSeq: drawFor.seq, ownerText: drawFor.text, ...(drawFor.redraw ? { redraw: true } : {}), ...(portrait ? { portrait } : {}) } } : {};

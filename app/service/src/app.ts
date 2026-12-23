@@ -43,6 +43,7 @@ import { WordsClient } from "./words/door.ts";
 import { checkTextKeys, holdTextKeys, locksNow } from "./words/known.ts";
 import { onUnopened } from "./words/lock.ts";
 import { runDigestJob } from "./memory/digest.ts";
+import { runSelfJob } from "./memory/self-writer.ts";
 import { runDreamJob } from "./memory/dream.ts";
 import { runCatchUp } from "./memory/catchup.ts";
 import { runFlags } from "./memory/hearsay.ts";
@@ -1104,6 +1105,8 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
                   return runCover(pipeline, job, ctx);
                 case "untell":
                   return runUntell(pipeline, job, ctx);
+                case "self":
+                  return runSelfJob(pipeline, job, ctx);
                 default:
                   return runDreamJob(pipeline, job, ctx);
               }

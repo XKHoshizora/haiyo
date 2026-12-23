@@ -13,6 +13,7 @@ import { renameInNotices } from "../conversations/system.ts";
 import type { Db, Tx } from "../db.ts";
 import { forgetAsked } from "../errands/askback.ts";
 import { discardPendingOf } from "../memory/apply.ts";
+import { forgetSelf } from "../memory/self.ts";
 import { leaveAgentGroups, lockGroupsForDeletion } from "../social/agent-groups.ts";
 import { endFriendshipsOfAgent } from "../social/friendships.ts";
 import { forgetSpeakers, type NoticeChanged } from "../memory/heard-notices.ts";
@@ -95,6 +96,7 @@ export const ERASURE_PLAN: readonly ErasureEntry[] = [
   { column: "agent_reports.agent_id", act: "keep", why: "a report against their Agent stays, for safety" },
   { column: "agent_reports.reporter_id", act: "keep", why: "a report they made stays: the reported Agent is someone else's" },
   { column: "agent_reports.person_id", act: "keep", why: "a report against them (as a person, or of a message they wrote) stays, for safety" },
+  { column: "agent_self_lines.agent_id", act: "delete", why: "what their Agents say of themselves, to them alone" },
   { column: "agent_runs.agent_id", act: "keep", why: "the reply records usage rows hang on; what they carried of notes and words is cleared (`WORDS_PLAN`)" },
   { column: "agent_runs.caller_id", act: "keep", why: "a reply of someone else's Agent they asked for: the other owner's record" },
   { column: "agent_runs.owner_id", act: "keep", why: "as agent_runs.agent_id" },
@@ -372,6 +374,7 @@ export const WORDS_PLAN: readonly WordsEntry[] = [
   { table: "owner_notes", columns: ["text"], act: "whole", lock: "locked", why: "what their Agents remember of them, the vault included" },
   { table: "agent_notes", columns: ["text"], act: "whole", lock: "locked", why: "what an Agent remembers for itself" },
   { table: "agent_manners", columns: ["text"], act: "whole", lock: "locked", why: "how they want to be spoken to" },
+  { table: "agent_self_lines", columns: ["text"], act: "whole", lock: "locked", why: "what an Agent says of itself, to its owner alone" },
   { table: "lesson_digests", columns: ["text"], act: "whole", lock: "locked", why: "what an Agent learned in a week" },
   { table: "memory_changes", columns: ["ops"], act: "whole", lock: "locked", why: "each change of a note, its words before and after" },
   { table: "conversation_summaries", columns: ["text", "items"], act: "whole", lock: "locked", why: "what an Agent keeps of a long conversation" },
@@ -430,6 +433,7 @@ export const WORDS_PLAN: readonly WordsEntry[] = [
   { table: "card_answer_retries", columns: ["request_hash"], act: "none", lock: HASH, why: "a hash" },
   { table: "errand_deliveries", columns: ["code", "owed_key"], act: "none", lock: CODES, why: "codes and ids" },
   { table: "errand_notes", columns: ["note_version"], act: "none", lock: CODES, why: "a time" },
+  { table: "agent_self_lines", columns: ["note_version"], act: "none", lock: CODES, why: "a time (and the row goes with its Agent)" },
   { table: "lesson_digest_items", columns: ["version"], act: "none", lock: CODES, why: "a time (and the row goes with its digest)" },
   { table: "errand_obligations", columns: ["delivery_key"], act: "none", lock: CODES, why: "codes and ids" },
   { table: "invites", columns: ["code_hash"], act: "none", lock: HASH, why: "a hash" },
@@ -505,6 +509,7 @@ async function retireAgent(deps: EraseDeps, ownerId: string, agentId: string): P
     const interrupted = await interruptRuns(t, agent, "agent_deleted", deps.config);
     await discardPendingOf(t, ownerId, agentId);
     await t.query("delete from agent_appellations where agent_id = $1", [agentId]);
+    await forgetSelf(t, agentId);
     await expireOfAgent(t, agentId);
     return { friends, groups, interrupted };
   });

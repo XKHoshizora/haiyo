@@ -15,6 +15,7 @@ import { SITE_ENV } from "./helpers/agents.ts";
 import { seedDone, seedErrand, type SeededErrand } from "./helpers/errands.ts";
 import { hermetic } from "./errands-b-config.ts";
 import { useApp } from "./helpers/harness.ts";
+import { plantedSelf } from "./helpers/planted-self.ts";
 import { scriptedGateway, type ScriptedGateway } from "./helpers/models.ts";
 import { closeAllSockets, connect } from "./helpers/ws.ts";
 
@@ -26,6 +27,7 @@ import { closeAllSockets, connect } from "./helpers/ws.ts";
  * (lane A's `AfterCommit`, a double here) delivers it.
  */
 const { app, db } = useApp({ ...hermetic({ ...SITE_ENV, ERRANDS: JSON.stringify({ enabled: true }) }, { social: { enabled: true } }), agentWorker: false });
+plantedSelf({ app, db });
 
 const configWith = (): Config => ({
   ...app.deps.config,

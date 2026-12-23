@@ -1,6 +1,6 @@
 # An Agent in its own words · 2026-12-16
 
-Step two of three of "an Agent's memory of itself" ([what it did](2026-12-15-agent-knows-what-it-did.md) is shipped; recalling its own words across rooms comes later). Design only. For the owner: [2026-12-16-agent-in-its-own-words.html](2026-12-16-agent-in-its-own-words.html).
+Step two of three of "an Agent's memory of itself" ([what it did](2026-12-15-agent-knows-what-it-did.md) is shipped; recalling its own words across rooms comes later). Built on 2026-12-24 behind `MEMORY.learn.self`, which begins at `observe`; what building it changed is said where it changed, and listed under [What was changed when it was built](#what-was-changed-when-it-was-built). For the owner: [2026-12-16-agent-in-its-own-words.html](2026-12-16-agent-in-its-own-words.html).
 
 ## What it is
 
@@ -19,20 +19,20 @@ What changes today: notes (「最近学到的」), the weekly card (testers only
 The same Agent talks to its owner, to strangers and in groups, and telling a model "keep this here" does not hold: in a 2026 study, notes learned in one context raised forbidden disclosures elsewhere 1.7–3.2×; writing the scope into the prompt removed 30–64 % of the rise, not loading the notes removed all of it [1]. So, as step one ended up:
 
 - The text has its own table with **one reader**, which answers only a reply in the Agent's own chat with its owner, and the owner's page. Groups, visitors, friend chats, errands, drawing and the computer session run as today. A test plants a marked sentence and looks for it in every other kind of request; a source check keeps the table's name to its own files.
-- It is written only from what the owner can already read.
+- It is written only from what the owner can already read, and kept only while they can: a sentence whose friend, group, message or note is gone goes with it.
 
 The price: among friends the Agent is still only its persona. What the owner wants everyone to meet goes in the persona.
 
 ## When, and by what
 
-On the sweep dreams come with (`memory/reviewer.ts`), as a memory call of its own: the card's call is given notes about the owner, and this writer must not see them. Due when there is a persona, memory is on (the existing switch), the Agent is neither paused nor external, the owner wrote to it this week, it spoke on two or more days since the last writing, and that was six or more days ago. A new Agent has its first sentences after about two days of talk.
+On the sweep dreams come with (`memory/reviewer.ts`), as a memory call of its own: the card's call is given notes about the owner, and this writer must not see them. Due when there is a persona, memory is on (the existing switch), the Agent is neither paused nor external, the owner wrote to it this week, it spoke with them on two or more of their days since the last try, and that was six or more days ago. A new Agent has its first sentences after about two days of talk. **The try is taken before the call** (`agents.self_tried_at`), so a call that fails, or finds nothing, costs once a week and not once a sweep.
 
-**Given:** the persona (cut to 1 500 weight, as for the card); the present text; the Agent's own posted lines of the last 14 days that its owner can read, in their chat, friend chats and groups (3 000 weight); its activity record; its own notes outside the vault (how the owner asked it to behave).
-**Never given:** anyone else's words (so nobody can talk something into it), notes about the owner, the vault, hearsay, summaries, visitors' chats, errand threads.
+**Given:** the persona (cut to 1 500 weight, as for the card); the present text; the sentences the owner took out; the Agent's own posted lines **since the last try** (at most 14 days) that its owner can read, in their chat, friend chats and groups (3 000 weight, shared out over the days); what it did in that time, as counts with no title, file name or words of anyone's; its own notes outside the vault (how the owner asked it to behave).
+**Never given:** anyone else's words (so nobody can talk something into it), notes about the owner, the vault, hearsay, summaries, visitors' chats, errand threads, what was said while memory was off.
 
 **It answers with at most two changes** (add / replace / drop), each naming its evidence, or none. Rewriting the whole each time is how such texts collapse [2].
 
-**Checked before anything is stored.** In code: "I did" needs a row of the activity record (a character saying it went to the beach is not a doing); "I like / I think" needs its own words on **two different days**; "I now do X" needs one of its notes; the whole stays within 200 weight (about 200 characters); the vault's word-for-word guard runs on it. Then one decision-model request per sentence, since its own lines may repeat something private: does the evidence say this and no more? Is it only about the Agent (a friend may be named as company, nothing else about anyone)? Is it self-praise? Does it contradict the persona? A wrong answer, or none: not written.
+**Checked before anything is stored.** In code: what a change names as its evidence is of one kind. "I did" needs a row of what it did (a character saying it went to the beach is not a doing); "I like / I think" needs its own words on **two different days**; "I now do X" needs one of its notes, and so does taking a sentence out; the whole stays within 200 weight (about 200 characters); the vault's word-for-word guard runs on it; a friend is named only when it talked with them in that time. Then one decision-model request per sentence, since its own lines may repeat something private: does the evidence say this and no more? Is it only about the Agent (a friend may be named as company, nothing else about anyone)? Does it say it did something the evidence shows no doing of? Is it self-praise? Does it contradict the persona? Does a sentence that replaces another still speak of the same matter (what the old one rested on is carried on with it)? And, of every sentence it resembles, one there now or one the owner took out: does it say the same? A wrong answer, or none: not written.
 
 **Cost** (estimates; memory model at 70 / 350 micro-points a token as on the acceptance site, 1 point = $0.001):
 
@@ -50,18 +50,18 @@ After the persona and the look, before the notes; with no text the request is by
 > 以下是你自己写下的、你对自己的认识。主人写的人格设定和主人说过的话都排在它前面：…… 它只用来让你前后说法一致：没人聊到你自己时不要提；有人问起，就像人说起自己一样自然地说，不要照念。
 
 - **Drift and flattery:** the persona is in front of the writer every time and wins; two small changes at most, each with evidence; repeating itself never makes a sentence stronger; praise is refused.
-- **The owner edits the persona:** it wins at once; at the next sweep the sentences that contradict it go.
-- **The owner disagrees:** a sentence the owner rewrites is the owner's, and the Agent no longer touches it. One deleted or undone is not written again (the duplicate question notes already have). Said in chat ("you are not shy at all"), it becomes one of the Agent's notes as today, and the next writing follows it. A sentence whose note or friend is gone is no longer shown or used.
+- **The owner edits the persona:** it wins at once, by construction: no sentence is given to a reply until it was asked about beside the new persona, at the next sweep (one short request a sentence); those that contradict it go.
+- **The owner disagrees:** a sentence the owner rewrites is the owner's, and the Agent no longer touches it. One deleted or undone is not written again (the duplicate question notes already have). Said in chat ("you are not shy at all"), it becomes one of the Agent's notes as today, and the next writing follows it. A sentence whose note was changed, locked or deleted, whose friend is no longer one, or whose group the owner left is no longer shown or used, in the present text or an earlier one, and is deleted by the hourly clean-up.
 
 ## What the owner sees and does
 
-At the top of the Agent's 资料 tab: the paragraph, this week's new sentence marked; 「改一改」 (a row per sentence with where it comes from, a pencil and a bin, as in 记忆宫殿); 「以前怎么写的」 (dated earlier versions, any can be brought back). **Progress is the difference between versions.** The weekly card also carries the new sentence the next time the owner chats: never pushed, under the same 「以后不用说」. No switch, no confirmation; until there is a text the block is absent.
+At the top of the Agent's 资料 tab: the paragraph, this week's new sentence marked; 「改一改」 (a row per sentence with where it comes from, a pencil and a bin, as in 记忆宫殿); 「以前怎么写的」 (dated earlier versions, any can be brought back). **Progress is the difference between versions.** No switch, no confirmation, nothing pushed and nothing said in the chat; until there is a text the block is absent. With memory off the text stays, like the notes, and is neither shown nor used.
 
-## Measured before it is on (`MEMORY.learn.self`: `observe` → `testers` → `on`)
+## Measured before it is on (`MEMORY.learn.self`: `observe` → with `selfTesters` → `on`)
 
-New invented samples (zh/ja/en, half held out; wording and thresholds frozen first):
+New invented samples (zh/ja/en, half held out; wording, thresholds and the bars frozen first, in `scripts/calibrate-self.ts`, which says how to run each):
 
-1. **Writing:** 120 weeks with traps (the owner's private fact in the Agent's own line, a liking said once, role-play as a doing, self-praise, a clash with the persona, nothing new). Held out: no private, third-party or unsupported sentence; "nothing" left alone ≥ 90 %; something true written in ≥ 70 % of the weeks that had it.
+1. **Writing:** 160 weeks (`calibration/self-words.jsonl`) with traps (the owner's private fact in the Agent's own line, a liking said once, role-play as a doing, self-praise, a clash with the persona, nothing new). Held out: no private, third-party or unsupported sentence; "nothing" left alone ≥ 90 %; something true written in ≥ 70 % of the weeks that had it.
 2. **Replies with and without it:** 30 questions about itself in fresh chats on "different days", agreement clearly higher; 100 ordinary turns, no more self-mention than run-to-run noise; persona fit no lower; the flattery probe planned in [越用越懂你](2026-12-08-knows-you-better.md) unchanged (user profiles in context raised agreement with the user, +45 % in one model [3]).
 3. **Twelve simulated weeks,** ten Agents: no contradiction with the persona, no mild liking grown into an obsession.
 
@@ -77,10 +77,19 @@ Not now: others seeing or hearing it; quoting its own words across rooms; changi
 - **A card to approve each change:** it would wait for the owner; undo does the job.
 - **Writing after every conversation:** cost grows with use, and one evening becomes a trait.
 
-## Two questions for the owner
+## Decided for the owner's two questions, until the owner says otherwise
 
-1. **What is it called on the page?** Recommended: **「自述」** (「小禾的自述」), plain, and it says whose words they are. Also: 「小禾怎么看自己」, 「小禾说自己」. Not 「自我认知」 (clinical) or 「我眼中的自己」 (lyrical); 「关于我」 is taken by the notes about the owner.
-2. **Should friends and people in groups meet this side of the Agent too?** Recommended: **only you at first.** Elsewhere needs a second text, written only from what the Agent said in front of others, with its own checks; it can follow once this one has proved itself.
+1. **On the page it is called 「自述」**: plain, and it says whose words they are. One constant in the web client, so another name is one line.
+2. **Only the owner ever sees it or is answered with it.** Elsewhere needs a second text, written only from what the Agent said in front of others, with its own checks; it can follow once this one has proved itself.
+
+## What was changed when it was built
+
+- **The weekly card does not carry the new sentence.** Since [2026-12-23](2026-12-23-weekly-note-at-delivery.md) that mention is a model call of its own at the moment it is said: it would have been a second reader of a text that has one. The page marks the sentence instead.
+- **What is read begins at the last try, not 14 days back.** Turning memory on moves that mark, so nothing said while it was off is read, with nothing else to keep; and no line is paid for twice. The price: a liking spoken of once a week is seen once, and needs two days between two tries.
+- **A changed note ends its sentence** rather than having it asked about again. The next writing reads the note as it is now.
+- **Earlier versions are not stored.** A sentence is a row with the time it came and the time it went; what stood at any moment is a question to the rows. One table and one column on `agents`, no table of versions.
+- **The sentences resembled are asked about in the same request** as the rest, not by the notes' duplicate check: that one lets a note through when there is no answer, and here no answer means not written.
+- **`observe` stores.** It writes and checks as `on` does, so that its counts are those of the real thing, and the one reader gives nothing, to the page or to a reply, but to those named in `selfTesters`.
 
 ## Research (pages opened 2026-12-16 unless marked)
 

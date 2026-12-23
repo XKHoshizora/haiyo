@@ -22,6 +22,7 @@ import { SITE_ENV } from "./helpers/agents.ts";
 import { seedErrand, type SeededErrand } from "./helpers/errands.ts";
 import { hermetic } from "./errands-b-config.ts";
 import { useApp } from "./helpers/harness.ts";
+import { plantedSelf } from "./helpers/planted-self.ts";
 import { scriptedJudge, type ScriptedJudge } from "./helpers/judge.ts";
 import { scriptedGateway, type ScriptedGateway } from "./helpers/models.ts";
 
@@ -30,6 +31,7 @@ const { app, db } = useApp({
   ...hermetic({ ...SITE_ENV, ERRANDS: JSON.stringify({ enabled: true, crossOwner: true }) }, { social: { enabled: true } }),
   agentWorker: false,
 });
+plantedSelf({ app, db });
 
 const LIFT20: QueueClamp = { turnsPerSide: 20 };
 const JUDGE = { model: "jev-1", channels: [{ url: "https://judge-a.example.test/v1/systemone", apiKeyEnv: "UPSTREAM_TEST_KEY" }], timeoutMs: 500, dailyLimit: 100_000 };

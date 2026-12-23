@@ -1,5 +1,6 @@
 import type { Queryable } from "../db.ts";
 import { staleSql } from "./digest-read.ts";
+import { clearSelf } from "./self.ts";
 import { count } from "./stats.ts";
 
 /**
@@ -22,7 +23,8 @@ export const CHANGE_SWEEP_BATCHES = 20;
  *
  * With them, what is over of the mentions of what an Agent learned (memory/digest.ts), whether or not that is switched on now: the words
  * of one that no longer hold are cleared (they were already sent to nobody), and a try that said nothing goes once its day is past in
- * every time zone. At most one row a day an Agent is ever written: one statement each is bounded work.
+ * every time zone. At most one row a day an Agent is ever written: one statement each is bounded work. And the sentences an Agent wrote
+ * about itself whose line, room or note is gone (self.ts `clearSelf`): two a week an Agent at most.
  */
 export async function sweepMemoryChanges(
   q: Queryable,
@@ -60,6 +62,7 @@ export async function sweepMemoryChanges(
     if ((gone.rowCount ?? 0) < batch) break;
   }
   await q.query(`update lesson_digests d set text = null where d.text is not null and ${staleSql("d")}`);
+  await clearSelf(q);
   await q.query("delete from lesson_digests where delivered_at is null and created_at < $1::timestamptz - interval '2 days'", [now]);
   return total;
 }

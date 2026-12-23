@@ -262,6 +262,15 @@ export const getAgentMemory = (agentId) => request("GET", `/api/agents/${seg(age
  * `manners` (怎么跟你说话; absent while the service only observes it): {active, watching}, each [{id, text, said: [my own words]}].
  */
 export const getAgentLearned = (agentId) => request("GET", `/api/agents/${seg(agentId)}/learned`);
+/**
+ * 自述 → {lines: [{id, text, isNew, from: {kind: "words", rooms: [{room: "own" | "group" | "friend", name: string | null}]} | {kind: "did"} |
+ * {kind: "note", text} | {kind: "owner"}}], earlier: [{at, lines: [text]}]}, newest earlier text first; the three writes answer the same.
+ */
+export const getAgentSelf = (agentId) => request("GET", `/api/agents/${seg(agentId)}/self`);
+export const patchSelfLine = (agentId, lineId, text) => request("PATCH", `/api/agents/${seg(agentId)}/self/${seg(lineId)}`, { text });
+export const deleteSelfLine = (agentId, lineId) => request("DELETE", `/api/agents/${seg(agentId)}/self/${seg(lineId)}`);
+/** `at`: an earlier text's, as it was given. */
+export const restoreSelf = (agentId, at) => request("POST", `/api/agents/${seg(agentId)}/self/restore`, { at });
 /** 对，就这样 → {ok}; 404 once it is gone. */
 export const confirmManner = (agentId, mannerId) => request("POST", `/api/agents/${seg(agentId)}/manners/${seg(mannerId)}/confirm`);
 /** 不是, or 撤销 of one the Agent speaks by → {ok}; 404 once it is gone. */

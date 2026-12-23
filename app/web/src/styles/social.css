@@ -58,6 +58,11 @@
 .memory-room > .learned-scope { margin-top: 8px; }
 .found-nothing { margin-top: 12px; }
 .learned-strip h4 { margin: 14px 0 8px; font-size: 14px; color: var(--ink-2); }
+/* 自述 (pages/SelfText.jsx): its paragraph at the top of the 资料 tab, and what is done with it. */
+.self-strip .memory-head h3 { margin-top: 4px; }
+.memory-room > .self-text { margin: 4px 0 10px; font-size: 16px; line-height: 1.7; overflow-wrap: anywhere; }
+.self-new { display: inline-flex; margin: 0 4px 0 2px; vertical-align: 2px; }
+.self-actions { display: flex; gap: 8px 12px; flex-wrap: wrap; align-items: center; margin: 10px 0; }
 /* What an Agent learned, mentioned in passing (pages/LearnedWeek.jsx): its words are a bubble like any it says; under it the notes they rest on, quiet and folded. */
 .learned-week-words { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .learned-week-items { margin: 0; padding: 0; list-style: none; font-size: 14px; line-height: 1.5; color: var(--ink-2); }
