@@ -176,6 +176,9 @@ describe("invite.create", () => {
     expect(r.json.replayed).toBe(false);
     expect(r.json.receipt).toMatchObject({ operationId: body.operationId, command: "invite.create", result: { hashPrefix: prefix, uses: 0, maxUses: 3 } });
     expect(Date.parse(r.json.receipt.result.expiresAt) - Date.now()).toBeGreaterThan(47 * 3600_000);
+    // Beside the code its link (item 1 of the walk's list): the site's own registration page, the code after the `#`, where no request,
+    // no log and no referrer holds it.
+    expect(r.json.once.link).toBe(`${app.deps.config.appOrigin}/register#${code}`);
     expect(JSON.stringify(r.json.receipt)).not.toContain(code);
     expect(JSON.stringify(r.json.receipt)).not.toContain(hash);
     expect(await invites()).toHaveLength(1);

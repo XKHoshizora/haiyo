@@ -241,6 +241,63 @@
      "peerReadSeq": 0
     },
     {
+     "id": "mia and hal",
+     "type": "direct",
+     "title": null,
+     "myRole": "speaker",
+     "closed": false,
+     "createdAt": "<time>",
+     "peerId": "hal",
+     "canSend": {
+      "ok": true
+     },
+     "members": [
+      {
+       "id": "hal",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "mia",
+       "role": "speaker",
+       "isCreator": false
+      }
+     ],
+     "lastSeq": 1,
+     "readSeq": 0,
+     "unread": 0,
+     "peerReadSeq": 0
+    },
+    {
+     "id": "mia and ivy",
+     "type": "direct",
+     "title": null,
+     "myRole": "speaker",
+     "closed": false,
+     "createdAt": "<time>",
+     "peerId": "ivy",
+     "canSend": {
+      "ok": false,
+      "reason": "blocked"
+     },
+     "members": [
+      {
+       "id": "ivy",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "mia",
+       "role": "speaker",
+       "isCreator": false
+      }
+     ],
+     "lastSeq": 2,
+     "readSeq": 0,
+     "unread": 0,
+     "peerReadSeq": 0
+    },
+    {
      "id": "<id>",
      "type": "direct",
      "title": null,
@@ -736,6 +793,13 @@
      "kind": "human"
     },
     {
+     "id": "hal",
+     "handle": "hal",
+     "displayName": "hal",
+     "avatarVersion": 0,
+     "kind": "human"
+    },
+    {
      "id": "helper",
      "handle": "mia.helper",
      "displayName": "helper",
@@ -744,6 +808,13 @@
      "ownerId": "mia",
      "intro": "",
      "field": ""
+    },
+    {
+     "id": "ivy",
+     "handle": "ivy",
+     "displayName": "ivy",
+     "avatarVersion": 0,
+     "kind": "human"
     },
     {
      "id": "mia",
@@ -855,6 +926,41 @@
      "senderId": "gil",
      "kind": "text",
      "text": "leaving soon",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "mia and hal",
+     "seq": 1,
+     "senderId": null,
+     "kind": "system",
+     "text": "",
+     "system": {
+      "event": "withheld"
+     },
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "mia and ivy",
+     "seq": 1,
+     "senderId": null,
+     "kind": "system",
+     "text": "",
+     "system": {
+      "event": "withheld"
+     },
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "mia and ivy",
+     "seq": 2,
+     "senderId": null,
+     "kind": "system",
+     "text": "mia拉黑了ivy，只能由对方解除。双方不能再发送新消息，已有历史不受影响",
+     "system": {
+      "event": "blocked",
+      "actorId": "mia",
+      "principalId": "ivy"
+     },
      "createdAt": "<time>"
     },
     {
@@ -1337,6 +1443,41 @@
      "senderId": "gil",
      "kind": "text",
      "text": "leaving soon",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "mia and hal",
+     "seq": 1,
+     "senderId": null,
+     "kind": "system",
+     "text": "",
+     "system": {
+      "event": "withheld"
+     },
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "mia and ivy",
+     "seq": 1,
+     "senderId": null,
+     "kind": "system",
+     "text": "",
+     "system": {
+      "event": "withheld"
+     },
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "mia and ivy",
+     "seq": 2,
+     "senderId": null,
+     "kind": "system",
+     "text": "mia拉黑了ivy，只能由对方解除。双方不能再发送新消息，已有历史不受影响",
+     "system": {
+      "event": "blocked",
+      "actorId": "mia",
+      "principalId": "ivy"
+     },
      "createdAt": "<time>"
     },
     {
@@ -1925,6 +2066,41 @@
      "createdAt": "<time>"
     },
     {
+     "conversationId": "mia and hal",
+     "seq": 1,
+     "senderId": null,
+     "kind": "system",
+     "text": "",
+     "system": {
+      "event": "withheld"
+     },
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "mia and ivy",
+     "seq": 1,
+     "senderId": null,
+     "kind": "system",
+     "text": "",
+     "system": {
+      "event": "withheld"
+     },
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "mia and ivy",
+     "seq": 2,
+     "senderId": null,
+     "kind": "system",
+     "text": "mia拉黑了ivy，只能由对方解除。双方不能再发送新消息，已有历史不受影响",
+     "system": {
+      "event": "blocked",
+      "actorId": "mia",
+      "principalId": "ivy"
+     },
+     "createdAt": "<time>"
+    },
+    {
      "conversationId": "team",
      "seq": 38,
      "senderId": "bob",
@@ -2323,6 +2499,63 @@
     "lastSeq": 1,
     "readSeq": 0,
     "unread": 1,
+    "peerReadSeq": 0
+   },
+   "mia and hal": {
+    "id": "mia and hal",
+    "type": "direct",
+    "title": null,
+    "myRole": "speaker",
+    "closed": false,
+    "createdAt": "<time>",
+    "peerId": "hal",
+    "canSend": {
+     "ok": true
+    },
+    "members": [
+     {
+      "id": "hal",
+      "role": "speaker",
+      "isCreator": false
+     },
+     {
+      "id": "mia",
+      "role": "speaker",
+      "isCreator": false
+     }
+    ],
+    "lastSeq": 1,
+    "readSeq": 0,
+    "unread": 0,
+    "peerReadSeq": 0
+   },
+   "mia and ivy": {
+    "id": "mia and ivy",
+    "type": "direct",
+    "title": null,
+    "myRole": "speaker",
+    "closed": false,
+    "createdAt": "<time>",
+    "peerId": "ivy",
+    "canSend": {
+     "ok": false,
+     "reason": "blocked"
+    },
+    "members": [
+     {
+      "id": "ivy",
+      "role": "speaker",
+      "isCreator": false
+     },
+     {
+      "id": "mia",
+      "role": "speaker",
+      "isCreator": false
+     }
+    ],
+    "lastSeq": 2,
+    "readSeq": 0,
+    "unread": 0,
     "peerReadSeq": 0
    },
    "team": {
@@ -4041,6 +4274,8 @@
     "mia and ann",
     "mia and cid",
     "mia and gil",
+    "mia and hal",
+    "mia and ivy",
     "own chat with eager",
     "own chat with helper",
     "own chat with retired",
@@ -4192,6 +4427,8 @@
     "mia and ann",
     "mia and cid",
     "mia and gil",
+    "mia and hal",
+    "mia and ivy",
     "own chat with eager",
     "own chat with helper",
     "own chat with retired",
@@ -4279,6 +4516,12 @@
     "status": 404
    },
    "mia and gil": {
+    "status": 404
+   },
+   "mia and hal": {
+    "status": 404
+   },
+   "mia and ivy": {
     "status": 404
    },
    "team": {
@@ -4648,8 +4891,7 @@
      "createdAt": "<time>",
      "peerId": "mia",
      "canSend": {
-      "ok": false,
-      "reason": "blocked"
+      "ok": true
      },
      "members": [
       {
@@ -4819,11 +5061,9 @@
      "seq": 2,
      "senderId": null,
      "kind": "system",
-     "text": "mia拉黑了cid，只能由对方解除。双方不能再发送新消息，已有历史不受影响",
+     "text": "",
      "system": {
-      "event": "blocked",
-      "actorId": "mia",
-      "principalId": "cid"
+      "event": "withheld"
      },
      "createdAt": "<time>"
     },
@@ -5119,11 +5359,9 @@
      "seq": 2,
      "senderId": null,
      "kind": "system",
-     "text": "mia拉黑了cid，只能由对方解除。双方不能再发送新消息，已有历史不受影响",
+     "text": "",
      "system": {
-      "event": "blocked",
-      "actorId": "mia",
-      "principalId": "cid"
+      "event": "withheld"
      },
      "createdAt": "<time>"
     },
@@ -5492,6 +5730,8 @@
     "mia and ann",
     "mia and bob",
     "mia and gil",
+    "mia and hal",
+    "mia and ivy",
     "own chat with buddy",
     "own chat with eager",
     "own chat with helper",
@@ -5519,11 +5759,9 @@
      "seq": 2,
      "senderId": null,
      "kind": "system",
-     "text": "mia拉黑了cid，只能由对方解除。双方不能再发送新消息，已有历史不受影响",
+     "text": "",
      "system": {
-      "event": "blocked",
-      "actorId": "mia",
-      "principalId": "cid"
+      "event": "withheld"
      },
      "createdAt": "<time>"
     },
@@ -5585,6 +5823,8 @@
     "mia and ann",
     "mia and bob",
     "mia and gil",
+    "mia and hal",
+    "mia and ivy",
     "own chat with buddy",
     "own chat with eager",
     "own chat with helper",
@@ -5624,8 +5864,7 @@
     "createdAt": "<time>",
     "peerId": "mia",
     "canSend": {
-     "ok": false,
-     "reason": "blocked"
+     "ok": true
     },
     "members": [
      {
@@ -5648,6 +5887,12 @@
     "status": 404
    },
    "mia and gil": {
+    "status": 404
+   },
+   "mia and hal": {
+    "status": 404
+   },
+   "mia and ivy": {
     "status": 404
    },
    "team": {
@@ -6025,6 +6270,8 @@
     "mia and bob",
     "mia and cid",
     "mia and gil",
+    "mia and hal",
+    "mia and ivy",
     "own chat with buddy",
     "own chat with eager",
     "own chat with helper",
@@ -6090,6 +6337,8 @@
     "mia and bob",
     "mia and cid",
     "mia and gil",
+    "mia and hal",
+    "mia and ivy",
     "own chat with buddy",
     "own chat with eager",
     "own chat with helper",
@@ -6127,6 +6376,12 @@
     "status": 404
    },
    "mia and gil": {
+    "status": 404
+   },
+   "mia and hal": {
+    "status": 404
+   },
+   "mia and ivy": {
     "status": 404
    },
    "team": {
@@ -7012,6 +7267,8 @@
     "mia and bob",
     "mia and cid",
     "mia and gil",
+    "mia and hal",
+    "mia and ivy",
     "own chat with buddy",
     "own chat with helper",
     "own chat with retired",
@@ -7067,6 +7324,8 @@
     "mia and bob",
     "mia and cid",
     "mia and gil",
+    "mia and hal",
+    "mia and ivy",
     "own chat with buddy",
     "own chat with helper",
     "own chat with retired",
@@ -7132,6 +7391,12 @@
     "status": 404
    },
    "mia and gil": {
+    "status": 404
+   },
+   "mia and hal": {
+    "status": 404
+   },
+   "mia and ivy": {
     "status": 404
    },
    "team": {
@@ -7297,6 +7562,8 @@
     "mia and bob",
     "mia and cid",
     "mia and gil",
+    "mia and hal",
+    "mia and ivy",
     "own chat with buddy",
     "own chat with eager",
     "own chat with helper",
@@ -7329,6 +7596,8 @@
     "mia and bob",
     "mia and cid",
     "mia and gil",
+    "mia and hal",
+    "mia and ivy",
     "own chat with buddy",
     "own chat with eager",
     "own chat with helper",
@@ -7393,6 +7662,12 @@
     "peerReadSeq": 0
    },
    "mia and gil": {
+    "status": 404
+   },
+   "mia and hal": {
+    "status": 404
+   },
+   "mia and ivy": {
     "status": 404
    },
    "team": {
@@ -7460,6 +7735,8 @@
     "mia and bob",
     "mia and cid",
     "mia and gil",
+    "mia and hal",
+    "mia and ivy",
     "own chat with buddy",
     "own chat with eager",
     "own chat with helper",
@@ -7484,6 +7761,8 @@
     "mia and bob",
     "mia and cid",
     "mia and gil",
+    "mia and hal",
+    "mia and ivy",
     "own chat with buddy",
     "own chat with eager",
     "own chat with helper",
@@ -7522,6 +7801,254 @@
     "status": 404
    },
    "mia and gil": {
+    "status": 404
+   },
+   "mia and hal": {
+    "status": 404
+   },
+   "mia and ivy": {
+    "status": 404
+   },
+   "team": {
+    "status": 404
+   },
+   "small": {
+    "status": 404
+   },
+   "closed": {
+    "status": 404
+   },
+   "helper and buddy": {
+    "status": 404
+   },
+   "bob at helper": {
+    "status": 404
+   },
+   "cid at helper": {
+    "status": 404
+   },
+   "scout and buddy, friends": {
+    "status": 404
+   },
+   "the Agents' group": {
+    "status": 404
+   }
+  }
+ },
+ "hal": {
+  "sync": {
+   "status": 200,
+   "unreadTotal": 0,
+   "me": {
+    "id": "hal",
+    "handle": "hal",
+    "displayName": "hal",
+    "avatarVersion": 0,
+    "email": "hal@example.test"
+   },
+   "social": {
+    "enabled": true,
+    "groups": true
+   },
+   "conversations": [
+    {
+     "id": "mia and hal",
+     "type": "direct",
+     "title": null,
+     "myRole": "speaker",
+     "closed": false,
+     "createdAt": "<time>",
+     "peerId": "mia",
+     "canSend": {
+      "ok": false,
+      "reason": "blocked"
+     },
+     "members": [
+      {
+       "id": "hal",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "mia",
+       "role": "speaker",
+       "isCreator": false
+      }
+     ],
+     "lastSeq": 1,
+     "readSeq": 0,
+     "unread": 0,
+     "peerReadSeq": 0
+    }
+   ],
+   "principals": [
+    {
+     "id": "hal",
+     "handle": "hal",
+     "displayName": "hal",
+     "avatarVersion": 0,
+     "kind": "human"
+    },
+    {
+     "id": "mia",
+     "handle": "mia",
+     "displayName": "mia",
+     "avatarVersion": 0,
+     "kind": "human"
+    }
+   ],
+   "messages": [
+    {
+     "conversationId": "mia and hal",
+     "seq": 1,
+     "senderId": null,
+     "kind": "system",
+     "text": "hal拉黑了mia，只能由对方解除。双方不能再发送新消息，已有历史不受影响",
+     "system": {
+      "event": "blocked",
+      "actorId": "hal",
+      "principalId": "mia"
+     },
+     "createdAt": "<time>"
+    }
+   ]
+  },
+  "catch-up from the start": {
+   "status": 200,
+   "messages": [
+    {
+     "conversationId": "mia and hal",
+     "seq": 1,
+     "senderId": null,
+     "kind": "system",
+     "text": "hal拉黑了mia，只能由对方解除。双方不能再发送新消息，已有历史不受影响",
+     "system": {
+      "event": "blocked",
+      "actorId": "hal",
+      "principalId": "mia"
+     },
+     "createdAt": "<time>"
+    }
+   ],
+   "gone": [
+    "bob at helper",
+    "cid at helper",
+    "closed",
+    "helper and buddy",
+    "mia and ann",
+    "mia and bob",
+    "mia and cid",
+    "mia and gil",
+    "mia and ivy",
+    "own chat with buddy",
+    "own chat with eager",
+    "own chat with helper",
+    "own chat with retired",
+    "own chat with scout",
+    "scout and buddy, friends",
+    "small",
+    "team",
+    "the Agents' group"
+   ],
+   "more": false
+  },
+  "catch-up of the last two": {
+   "status": 200,
+   "messages": [
+    {
+     "conversationId": "mia and hal",
+     "seq": 1,
+     "senderId": null,
+     "kind": "system",
+     "text": "hal拉黑了mia，只能由对方解除。双方不能再发送新消息，已有历史不受影响",
+     "system": {
+      "event": "blocked",
+      "actorId": "hal",
+      "principalId": "mia"
+     },
+     "createdAt": "<time>"
+    }
+   ],
+   "gone": [
+    "bob at helper",
+    "cid at helper",
+    "closed",
+    "helper and buddy",
+    "mia and ann",
+    "mia and bob",
+    "mia and cid",
+    "mia and gil",
+    "mia and ivy",
+    "own chat with buddy",
+    "own chat with eager",
+    "own chat with helper",
+    "own chat with retired",
+    "own chat with scout",
+    "scout and buddy, friends",
+    "small",
+    "team",
+    "the Agents' group"
+   ],
+   "more": false
+  },
+  "each conversation": {
+   "own chat with helper": {
+    "status": 404
+   },
+   "own chat with scout": {
+    "status": 404
+   },
+   "own chat with retired": {
+    "status": 404
+   },
+   "own chat with buddy": {
+    "status": 404
+   },
+   "own chat with eager": {
+    "status": 404
+   },
+   "mia and bob": {
+    "status": 404
+   },
+   "mia and cid": {
+    "status": 404
+   },
+   "mia and ann": {
+    "status": 404
+   },
+   "mia and gil": {
+    "status": 404
+   },
+   "mia and hal": {
+    "id": "mia and hal",
+    "type": "direct",
+    "title": null,
+    "myRole": "speaker",
+    "closed": false,
+    "createdAt": "<time>",
+    "peerId": "mia",
+    "canSend": {
+     "ok": false,
+     "reason": "blocked"
+    },
+    "members": [
+     {
+      "id": "hal",
+      "role": "speaker",
+      "isCreator": false
+     },
+     {
+      "id": "mia",
+      "role": "speaker",
+      "isCreator": false
+     }
+    ],
+    "lastSeq": 1,
+    "readSeq": 0,
+    "unread": 0,
+    "peerReadSeq": 0
+   },
+   "mia and ivy": {
     "status": 404
    },
    "team": {

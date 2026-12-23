@@ -9,11 +9,11 @@ import { Btn } from "../ui/primitives.jsx";
 import { useDecision } from "./AgentChatBits.jsx";
 
 /** What the owner is asked, word for word (plan "Exact copy"). */
-export const personaFactQuestion = (sentence) => `人格里这句话像是关于你或别人的事实：〈${sentence}〉。别人问起时可能被说出来。要移到“关于我”吗？`;
+export const personaFactQuestion = (sentence) => `人设里这句话像是关于你或别人的事实：〈${sentence}〉。别人问起时可能被说出来。要移到“关于我”吗？`;
 
 /** The card's end: answered (what the answer did), or over. */
 const MOVED = "已移到“关于我”。";
-const KEPT = "已保留在人格里。";
+const KEPT = "已保留在人设里。";
 
 /** Refusals of this card that the screen can say better than the shared sentences. */
 const refusalText = (err) => (err?.code === "room_full" ? "“关于我”装不下了，先删掉或合并几条再试。" : socialErrorText(err));

@@ -1,4 +1,4 @@
-// What the parts of the walk share: the two screens a stranger has (a phone in the hand, a window on a desk), the site as it is open to
+// What the parts of the walk share: the screens a stranger has (a phone in the hand, a window on a desk, the narrowest phone), the site as it is open to
 // strangers, and `look` — one screen of the way in the light theme and in the dark one, with what a person would trip over measured on
 // the spot (measure.mjs). What is measured is only a help: every picture is there to be looked at.
 import { appendFileSync, mkdirSync } from "node:fs";
@@ -14,7 +14,9 @@ const SHOTS = (process.env.WALK_SHOTS ?? "").trim();
 const SCREENS = {
   phone: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 },
   desktop: { viewport: { width: 1280, height: 800 } },
+  narrow: { viewport: { width: 320, height: 640 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 },
 };
+const screen = () => test.info().project.name;
 
 /** The switches as a site open to strangers has them: the suite's service starts with most of them off. */
 const OPEN_SITE = {
@@ -31,9 +33,9 @@ const OPEN_SITE = {
 /** A scripted step's usage: one output token, so that a whole evening's talk fits in the suite's one-point day. */
 export const SMALL = { usage: { input: 20, output: 1 } };
 
-export const isPhone = () => test.info().project.name === "phone";
+export const isPhone = () => screen() !== "desktop";
 /** The context options of a person holding this run's screen. */
-export const screenOf = () => SCREENS[isPhone() ? "phone" : "desktop"];
+export const screenOf = () => SCREENS[screen()];
 
 /**
  * For the top of each part: the site as strangers meet it, and both stand-in models empty before each part and after it (an answer that a
@@ -62,13 +64,13 @@ export const sendsMail = (page) =>
   });
 
 /**
- * This screen as it is now, light and dark: `<name>-<phone|desktop>-<light|dark>.png` in WALK_SHOTS, and what `measure` met there as lines
- * of `found-<phone|desktop>.txt`. `settle`: how long what moves may finish.
+ * This screen as it is now, light and dark: `<name>-<phone|desktop|narrow>-<light|dark>.png` in WALK_SHOTS, and what `measure` met there as lines
+ * of `found-<phone|desktop|narrow>.txt`. `settle`: how long what moves may finish.
  */
 export async function look(page, name, { settle = 350, themes = ["light", "dark"] } = {}) {
   if (SHOTS === "") return;
   mkdirSync(SHOTS, { recursive: true });
-  const size = isPhone() ? "phone" : "desktop";
+  const size = screen();
   for (const scheme of themes) {
     await page.emulateMedia({ colorScheme: scheme });
     await expect.poll(() => page.evaluate(() => document.documentElement.classList.contains("dark"))).toBe(scheme === "dark");

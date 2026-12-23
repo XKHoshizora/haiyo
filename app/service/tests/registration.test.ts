@@ -2,12 +2,121 @@ import { describe, expect, test } from "vitest";
 import { signJWT } from "better-auth/crypto";
 import { lockAccountEmail } from "../src/auth/accounts.ts";
 import { makeInvite, hashInviteCode } from "../src/auth/invites.ts";
-import { api, mailLink, signIn, signUp, TERMS } from "./helpers/actors.ts";
+import { api, cookieHeaderFrom, mailLink, signIn, signUp, TERMS } from "./helpers/actors.ts";
 import { useApp } from "./helpers/harness.ts";
 
 const PASSWORD = "correct horse battery";
 const CREATED = { status: 201, json: { ok: true } };
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+describe("the verification mail's link in the browser that registered", () => {
+  const { app, db } = useApp();
+  let made = 0;
+  /** Registers as a browser does; its answer's `set-cookie`, as the browser would hold it and as it was sent. */
+  async function register(body: Record<string, unknown> = {}) {
+    const handle = `first_${++made}`;
+    const email = `${handle}@example.test`;
+    const inviteCode = (await makeInvite(db, { ttlHours: 1 })).code;
+    const res = await app.inject({ method: "POST", url: "/api/register", payload: { inviteCode, email, handle, password: PASSWORD, displayName: "First", ...TERMS, ...body } });
+    expect(res.statusCode).toBe(201);
+    return { handle, email, inviteCode, cookie: cookieHeaderFrom(res.headers["set-cookie"]), sent: String(res.headers["set-cookie"]) };
+  }
+  const open = async (email: string, cookie?: string) => app.inject({ method: "GET", url: await mailLink(app, email, "verify_email"), ...(cookie ? { headers: { cookie } } : {}) });
+  const origin = () => app.deps.config.appOrigin;
+  /** Who the answer's cookies are signed in as, or null. */
+  const whoIsIn = async (res: { headers: Record<string, unknown> }) => {
+    if (!res.headers["set-cookie"]) return null;
+    const me = await api<{ handle: string }>(app, { cookie: cookieHeaderFrom(res.headers["set-cookie"] as string[]) }, "GET", "/api/me");
+    return me.status === 200 ? me.json.handle : null;
+  };
+
+  test("signs them in at once: no password asked; the secret counts once and is stored as a hash", async () => {
+    const p = await register();
+    const secret = p.cookie.split("=")[1]!;
+    expect(secret).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    const notes = await db.query<{ row: string }>("select v::text as row from verification v");
+    expect(notes.rows.length).toBeGreaterThan(0);
+    for (const { row } of notes.rows) expect(row).not.toContain(secret);
+
+    const res = await open(p.email, p.cookie);
+    expect(res.statusCode).toBe(302);
+    expect(res.headers.location).toBe(`${origin()}/verify?verified=1`);
+    expect(await whoIsIn(res)).toBe(p.handle);
+    // An ordinary session, as a sign-in makes one: ninety days, not a browser session.
+    expect(String(res.headers["set-cookie"])).toMatch(/Max-Age=7776000/);
+
+    // The link again, the secret again: verified already, nobody signed in by it.
+    const again = await open(p.email, p.cookie);
+    expect([again.statusCode, await whoIsIn(again)]).toEqual([302, null]);
+  });
+
+  test("any other browser only verifies, and is sent to the sign-in with the address after the #", async () => {
+    const p = await register();
+    const res = await open(p.email);
+    expect(res.statusCode).toBe(302);
+    expect(res.headers["set-cookie"]).toBeUndefined();
+    expect(res.headers.location).toBe(`${origin()}/verify?verified=1#${encodeURIComponent(p.email)}`);
+    expect((await signIn(app, p.email, PASSWORD)).statusCode).toBe(200);
+  });
+
+  test("used, the secret leaves the browser as its record leaves the site; a link that does not use it leaves both", async () => {
+    const taken = (res: { headers: Record<string, unknown> }) => [res.headers["set-cookie"] ?? []].flat().map(String).filter((c) => c.startsWith("signup_browser="));
+    const p = await register();
+    const theirs = await register();
+    expect(taken(await open(p.email))).toEqual([]);
+    expect(taken(await open(theirs.email, p.cookie))).toEqual([]);
+    const res = await open(p.email, p.cookie);
+    expect(taken(res)).toEqual(["signup_browser=; Path=/api/auth/verify-email; Max-Age=0; HttpOnly; SameSite=Lax"]);
+    expect([res.headers.location, await whoIsIn(res)]).toEqual([`${origin()}/verify?verified=1`, p.handle]);
+    // Also where the link fails for its invitation: the account is gone, and its record with it.
+    const late = await register();
+    await db.query("update invites set revoked_at = now() where code_hash = $1", [hashInviteCode(late.inviteCode)]);
+    const refused = await open(late.email, late.cookie);
+    expect([refused.headers.location, taken(refused).length]).toEqual([`${origin()}/verify?error=INVITE_USED_UP`, 1]);
+  });
+
+  test("somebody else's registration of an address never opens a session for whoever owns the mailbox, nor for them without the link", async () => {
+    const theirs = await register();
+    const mine = await register();
+    // My browser holds the secret of my own sign-up, and opens the link of the account they made with my other address.
+    const res = await open(theirs.email, mine.cookie);
+    expect([res.statusCode, await whoIsIn(res)]).toEqual([302, null]);
+    // My own secret is not used up by it.
+    expect(await whoIsIn(await open(mine.email, mine.cookie))).toBe(mine.handle);
+  });
+
+  test("a mail scanner that opened the link first takes nothing from the browser that registered", async () => {
+    const p = await register();
+    expect(await whoIsIn(await open(p.email))).toBeNull();
+    expect(await whoIsIn(await open(p.email, p.cookie))).toBe(p.handle);
+  });
+
+  test("a link that fails opens no session: the invitation used up meanwhile; the note of a removed sign-up is gone with it", async () => {
+    const p = await register();
+    await db.query("update invites set revoked_at = now() where code_hash = $1", [hashInviteCode(p.inviteCode)]);
+    const res = await open(p.email, p.cookie);
+    expect(res.headers.location).toBe(`${origin()}/verify?error=INVITE_USED_UP`);
+    expect(await whoIsIn(res)).toBeNull();
+    expect((await db.query("select 1 from session s join \"user\" u on u.id = s.\"userId\" where u.email = $1", [p.email])).rowCount).toBe(0);
+    expect((await db.query("select 1 from verification v where v.identifier like 'signup-browser:%' and not exists (select 1 from \"user\" u where u.id = v.value)")).rowCount).toBe(0);
+  });
+
+  test("a day later the secret is worth nothing", async () => {
+    const p = await register();
+    await db.query(`update verification set "expiresAt" = now() - interval '1 second' where identifier like 'signup-browser:%'`);
+    const res = await open(p.email, p.cookie);
+    expect([res.statusCode, await whoIsIn(res)]).toEqual([302, null]);
+  });
+
+  test("the cookie is the same for every address, for no script, for the link's path alone, and lives as long as the link", async () => {
+    const owner = await signUp(app, "cookie_owner");
+    const fresh = await register();
+    const taken = await register({ email: owner.email });
+    const shape = (sent: string) => sent.replace(/=[A-Za-z0-9_-]{43};/, "=…;");
+    expect(shape(fresh.sent)).toBe("signup_browser=…; Path=/api/auth/verify-email; Max-Age=86400; HttpOnly; SameSite=Lax");
+    expect(shape(taken.sent)).toBe(shape(fresh.sent));
+  });
+});
 
 describe("registering an e-mail that already has an account", () => {
   const { app, db } = useApp();
@@ -138,7 +247,7 @@ describe("registering an e-mail that already has an account", () => {
     // The fresh mail's link verifies the new account, which signs in with the new password only.
     const freshLink = await mailLink(app, "claim@example.test", "verify_email");
     expect(freshLink).not.toBe(staleLink);
-    expect((await app.inject({ method: "GET", url: freshLink })).headers.location).toBe("http://localhost:5173/verify?verified=1");
+    expect((await app.inject({ method: "GET", url: freshLink })).headers.location).toBe("http://localhost:5173/verify?verified=1#claim%40example.test");
     expect((await signIn(app, "claim@example.test", "the squatter's password")).statusCode).toBe(401);
     expect((await signIn(app, "claim@example.test", "the owner's own password")).statusCode).toBe(200);
 
@@ -167,7 +276,7 @@ describe("registering an e-mail that already has an account", () => {
     expect(await count("select count(*) n from pending_invites where code_hash = $1", [hashInviteCode(code)])).toBe(1);
     // Whoever reads the mail at the mistyped address gets nothing by it; the right one's link makes the account and takes the code's use.
     expect((await app.inject({ method: "GET", url: deadLink })).headers.location).toMatch(/\/verify\?error=/);
-    expect((await app.inject({ method: "GET", url: await mailLink(app, "right@example.test", "verify_email") })).headers.location).toBe("http://localhost:5173/verify?verified=1");
+    expect((await app.inject({ method: "GET", url: await mailLink(app, "right@example.test", "verify_email") })).headers.location).toBe("http://localhost:5173/verify?verified=1#right%40example.test");
     expect((await inviteState(code))!.used).toBe(true);
     expect((await signIn(app, "right@example.test", PASSWORD)).statusCode).toBe(200);
   });
@@ -187,7 +296,7 @@ describe("registering an e-mail that already has an account", () => {
     // The replaced tries count as long as a waiting one does: a day, from when each was made.
     await db.query(`update verification set "expiresAt" = "expiresAt" - interval '24 hours' where identifier = $1`, [`invite-replaced:${hashInviteCode(code)}`]);
     expect(await tryAt(8)).toEqual(CREATED);
-    expect((await app.inject({ method: "GET", url: await mailLink(app, "spread8@example.test", "verify_email") })).headers.location).toBe("http://localhost:5173/verify?verified=1");
+    expect((await app.inject({ method: "GET", url: await mailLink(app, "spread8@example.test", "verify_email") })).headers.location).toBe("http://localhost:5173/verify?verified=1#spread8%40example.test");
   });
 
   test("trying again takes and tells nobody else's name: another code, a code for several people, and an account that is verified all answer 409, and the holder stays", async () => {
@@ -338,7 +447,7 @@ describe("registering an e-mail that already has an account", () => {
       await sleep(300);
       expect(answered).toBe(false);
       await holder.query("commit");
-      expect((await verifying).headers.location).toBe("http://localhost:5173/verify?verified=1");
+      expect((await verifying).headers.location).toBe("http://localhost:5173/verify?verified=1#wait%40example.test");
     } finally {
       holder.release();
     }

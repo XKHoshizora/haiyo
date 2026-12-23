@@ -459,7 +459,7 @@ class Run {
     const listed = await openConv(page, title, 2500);
     if (listed) return listed;
     const chat = await this.ownerChat(agentIndex);
-    const card = messageList(chat).locator(".errand-card").filter({ has: page.locator(".errand-who-1", { hasText: `发给 ${friendName}` }) }).last();
+    const card = messageList(chat).locator(".errand-card").filter({ has: page.locator(".errand-who-1", { hasText: `发给${friendName}` }) }).last();
     const link = card.getByRole("link", { name: "查看对话" });
     if (!(await visible(link))) throw new Error(`no 查看对话 for ${friendName} in ${this.ownerName}'s conversation with ${agentName}`);
     await link.click();

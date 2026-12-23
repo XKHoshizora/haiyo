@@ -34,6 +34,11 @@ test("设置: every page, a new name, notifications, the theme", async ({ people
     await settingsRow(page, name).click();
     await page.waitForTimeout(900);
     await look(page, shot);
+    const rule = page.locator(".main-col").getByText("怎么算的", { exact: true });
+    if ((await rule.count()) > 0) {
+      await rule.click();
+      await look(page, `${shot}-rule`);
+    }
     await toTheEnd(page, ".main-col");
     await look(page, `${shot}-foot`, { themes: ["light"] });
   }

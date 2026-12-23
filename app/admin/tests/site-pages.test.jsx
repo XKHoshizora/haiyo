@@ -20,6 +20,7 @@ const PAGE = {
   ],
   prices: { known: true, nextAt: new Date(Date.now() + 42 * 60_000).toISOString() },
   spent: { today: "1.25", todayEstimated: true, parts: { models: "0.9", searches: "0.021", pictures: "0.32", judgements: "0.009" }, days: [{ day: "2026-12-16", usd: "1.25", estimated: false }, { day: "2026-12-15", usd: "2", estimated: false }], warnUsdPerDay: null },
+  openWords: [],
   linked: false,
   models: [model("chat-small", { label: "小快模型", agents: 12 }), model("chat-eye", { label: "看图模型", vendor: "second.example.test", vision: true, tier: "paid", replyMicro: "3500000", audience: "no_new" })],
   jobs: { memory: { id: "chat-small", pinned: true }, look: { id: "chat-eye", pinned: true } },
@@ -107,6 +108,17 @@ describe("模型与功能", () => {
     click("换回来");
     await waitFor(() => expect(commands(server, "site.publish")).toHaveLength(1));
     expect(commands(server, "site.publish")[0].body.input.takeovers).toEqual([{ id: a.id, instead: null }]);
+  });
+
+  it("says when words were stored without their lock, in which column and when last; nothing of it otherwise", async () => {
+    const openWords = [{ place: "messages.body", rows: 3, lastAt: "2026-12-24T02:05:00.000Z" }];
+    const { unmount } = renderApp(siteServer({ "GET /api/admin/site": () => ({ json: { ...PAGE, openWords } }) }), "/models");
+    expect(await screen.findByText(/存进数据库时没有加锁，已经补上了/)).toBeTruthy();
+    expect(screen.getByText(/messages\.body 3 条，最近一次/)).toBeTruthy();
+    unmount();
+    renderApp(siteServer({ "GET /api/admin/site": () => ({ json: { ...PAGE, openWords: [] } }) }), "/models");
+    expect(await screen.findByRole("heading", { name: "模型与功能" })).toBeTruthy();
+    expect(screen.queryByText(/没有加锁/)).toBeNull();
   });
 
   it("lists every model with its vendor, 免费/付费, what one ordinary reply costs, its Agents and whom it is offered to; the jobs; 历史版本", async () => {

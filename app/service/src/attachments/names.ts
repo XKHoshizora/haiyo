@@ -7,8 +7,8 @@ export const FILE_NAME_MAX_CHARS = 120;
 /** The longest ending, its dot included, taken for an extension (as `EXTENSION_MAX` of the web's ui/fileKind.js). */
 const EXTENSION_MAX_CHARS = 16;
 
-/** Control, format (bidi overrides, zero-width...), lone surrogate and line/paragraph separator characters. */
-const UNSAFE_CHARS = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/gu;
+/** Control, format (bidi overrides, zero-width...), lone surrogate and line/paragraph separator characters, and noncharacters. */
+const UNSAFE_CHARS = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Noncharacter_Code_Point}]/gu;
 
 /**
  * A client-supplied file name made fit for display (it is never used as a path): unsafe characters

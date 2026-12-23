@@ -55,12 +55,14 @@ describe("089: the Agent's look", () => {
     await bad("update agent_looks set full_key = 'x' where agent_id = $1", [a.id]);
     await db.query("update agent_looks set state = 'private', full_key = 'f2', card_key = 'c2' where agent_id = $1", [a.id]);
     await bad("update agent_looks set state = 'public' where agent_id = $1", [a.id]);
-    // A source exactly when there is text; the far limit is the persona's (no 200-character cap).
+    // A source exactly when there is text. The far limit, the persona's, is the service's to hold and no longer the column's (176: a
+    // locked text is longer than its words): the owner's words at the route (`agentPersona`) and the writer's in `draftText`, both in
+    // tests/look-writer.test.ts.
     await bad("update agent_looks set description = 'x' where agent_id = $1", [a.id]);
     await bad("update agent_looks set description_source = 'owner' where agent_id = $1", [a.id]);
     await bad("update agent_looks set description = 'x', description_source = 'someone' where agent_id = $1", [a.id]);
+    await db.query("update agent_looks set description = $2, description_source = 'owner' where agent_id = $1", [a.id, "长".repeat(PERSONA_MAX + 1)]);
     await db.query("update agent_looks set description = $2, description_source = 'writer' where agent_id = $1", [a.id, "长".repeat(PERSONA_MAX)]);
-    await bad("update agent_looks set description = $2, description_source = 'owner' where agent_id = $1", [a.id, "长".repeat(PERSONA_MAX + 1)]);
     await bad("update agent_looks set job = 'busy' where agent_id = $1", [a.id]);
     for (const job of ["queued", "running", "failed", "no_model", "no_budget", "idle"]) await db.query("update agent_looks set job = $2 where agent_id = $1", [a.id, job]);
     await bad("update agent_looks set revision = 0 where agent_id = $1", [a.id]);

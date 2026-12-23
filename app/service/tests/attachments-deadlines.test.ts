@@ -60,11 +60,11 @@ async function nothingLeft(): Promise<void> {
 }
 
 describe("upload deadlines", () => {
-  it("a stalled mid-file upload is cut off after the idle deadline and leaves no blob or .part", async () => {
+  it("a stalled mid-file upload is cut off after the idle deadline and leaves no blob and no half of one", async () => {
     const { a, dm } = await pair();
     const open = await startUpload(a, dm, 64 * 1024);
     const stalledAt = Date.now(); // every byte written so far is flushed; the server sees them later still
-    await vi.waitFor(() => expect(blobFiles()).toEqual([`${probe.puts[0]!.key}.part`]), { timeout: IDLE_MS / 2, interval: 5 });
+    await vi.waitFor(() => expect(blobFiles()).toEqual([expect.stringContaining(`.writing/${probe.puts[0]!.key}.`)]), { timeout: IDLE_MS / 2, interval: 5 });
     // The client sends nothing more; the server drops the connection.
     await expect(open.response).rejects.toThrow();
     expect(Date.now() - stalledAt).toBeGreaterThanOrEqual(IDLE_MS - 50);

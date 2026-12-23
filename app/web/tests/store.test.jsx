@@ -80,7 +80,7 @@ describe("StoreProvider", () => {
           [direct(D1, ANN, { lastSeq: 2, unread: 1, canSend: { ok: false, reason: "blocked" } }), group(G1, { lastSeq: 2 })],
           [wire(D1, 1, ANN, "早上好"), wire(D1, 2, ME_ID, "早", { replyTo: { seq: 1, visible: true, senderId: ANN, text: "早上好", kind: "text" } }), notice(G1, 1, "Mei创建了群聊「周末小组」", { event: "group_created", actorId: ME_ID, title: "周末小组", memberIds: [ANN, BO] }), wire(G1, 2, BO, "周六可以吗")],
         ),
-      social: () => ({ ...emptySocial(), friends: [{ id: ANN, handle: "ann", displayName: "小安" }], blockedBy: [{ id: ANN, handle: "ann", displayName: "小安" }] }),
+      social: () => ({ ...emptySocial(), friends: [{ id: ANN, handle: "ann", displayName: "小安" }], blocked: [{ id: ANN, handle: "ann", displayName: "小安" }] }),
     });
     const layer = createDataLayer({ transport: t, api: {}, timers: fakeTimers(), random: () => 0.5 });
     function Pages() {
@@ -107,7 +107,7 @@ describe("StoreProvider", () => {
       await settle();
     });
     expect(screen.getByText("早上好", { selector: "blockquote > button > span" })).toBeTruthy();
-    expect(screen.getAllByText(/小安拉黑了你，只能由对方解除/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/你已拉黑小安/).length).toBeGreaterThan(0);
     expect(screen.getByText("你创建了群聊「周末小组」，并邀请小安、阿波加入")).toBeTruthy();
     expect(screen.getAllByLabelText("3 人").length).toBeGreaterThan(0);
     expect(screen.queryByText(/真人/)).toBeNull();

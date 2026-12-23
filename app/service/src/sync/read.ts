@@ -7,7 +7,7 @@ import { MESSAGE_COLUMNS, toStored, type MessageRow, type StoredMessage, type Wi
 import { mentionedIn, readPrincipals, type SyncPrincipal } from "../messages/principals.ts";
 import { toWireFor, type ReadConfig } from "../messages/read.ts";
 import { friendChatShapes, type FriendChatShape } from "../social/friend-chat.ts";
-import { directRefusal, directStandingSql, type DirectStanding } from "../social/relations.ts";
+import { directRefusal, directStandingSql, toldRefusal, type DirectStanding } from "../social/relations.ts";
 import { waitingSql, whispersFrom } from "../whispers/store.ts";
 import { attentionAfterSql, mutedSql, removedSql } from "../conversations/attention.ts";
 import { readingSql, unreadTotalSql, type Reading } from "./unread.ts";
@@ -329,8 +329,8 @@ async function readMine(t: Tx, me: string, config: Pick<Config, "whispers" | "so
   const entries = conversations.map((c): SyncConversation => {
     const thread = threads.get(c.id);
     const own = c.own_errands;
-    // (A direct chat with no pair, which cannot happen, shows as refused, never as allowed.)
-    const verdict = c.type === "direct" ? (c.standing ? directRefusal(c.standing) : "not_friends") : c.agent_deleted ? "agent_deleted" : null;
+    // (A direct chat with no pair, which cannot happen, shows as refused, never as allowed. A block by the other is not told: `toldRefusal`.)
+    const verdict = c.type === "direct" ? (c.standing ? toldRefusal(directRefusal(c.standing)) : "not_friends") : c.agent_deleted ? "agent_deleted" : null;
     const social = c.type === "agent_social" ? socialOf.get(c.id) : undefined;
     const group = c.type === "group" || social?.kind === "group";
     const reading = c.reading;

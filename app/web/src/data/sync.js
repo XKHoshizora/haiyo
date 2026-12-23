@@ -7,7 +7,7 @@
 //
 // A service that stops says goodbye (CLOSE_RESTARTING) and how wide the pages are to spread their return, so that not everybody
 // is back in the same second. That wait is no failure and is not shown as one, and it is over as soon as the person does
-// something in the page (`wake`).
+// something in the page (`wake`); so is the wait of a page whose place a newer one took (CLOSE_REPLACED).
 //
 // Agents (README "Agents and runs", "Replies"). Nothing about Agents delays or breaks the connection: its critical
 // path (above) and the moment it goes live are batch 1's. Every connection drops what was streamed before it (deltas
@@ -156,7 +156,7 @@ function safeClose(socket) {
  * `stop()` (closes the socket, cancels timers; late answers are ignored), `pause()` / `resume()` (the iOS shell's
  * `haiyo:pause` / `haiyo:resume`: let the socket go quietly, and come back through the ordinary reconnect procedure below;
  * `paused: true` in the options starts without connecting, for a page that loads in the background), `wake()` (the person did something in
- * the page: a wait after the service's goodbye is over) and `request({sync, social,
+ * the page: a wait for its turn is over), `drop()` (the browser says the network is gone) and `request({sync, social,
  * conversation, agents, agent, openRun, run, groupRuns})` (ask for fresh state after an action). `order`: the order of answers about records, shared
  * with the actions (data/order.js): the Agents' records it reads are held only when no later answer is, and a look push is the latest word.
  *
@@ -192,7 +192,7 @@ export function start(
   let conn = 0;
   let socket = null;
   let retryTimer = null;
-  /** The attempt planned is this page's turn after a goodbye (`returnDelay`), not a try after a failure. */
+  /** The attempt planned is this page's turn (`fail`), not a try after a failure. */
   let returning = false;
   let attempt = 0;
   let liveSince = null;
@@ -246,7 +246,7 @@ export function start(
     onStatus(s);
   };
 
-  /** `back`: a return from the background (the shell's resume) or after a goodbye, which is no failed connection and is not shown as one. */
+  /** `back`: a return that is no failed connection and is not shown as one: from the background (the shell's resume), or one that waited its turn (`fail`). */
   async function connect(back = false) {
     retryTimer = null;
     returning = false;
@@ -888,32 +888,36 @@ export function start(
   function onSocketClose(code, reason) {
     socket = null;
     if (code === CLOSE_SESSION_ENDED) return signedOut();
-    if (code === CLOSE_REPLACED) return fail(REPLACED_DELAY_MS + Math.round(random() * REPLACED_JITTER_MS));
+    if (code === CLOSE_REPLACED) return fail(REPLACED_DELAY_MS + Math.round(random() * REPLACED_JITTER_MS), true);
     // (A page that has nothing to show yet does not wait for its turn.)
     const turn = code === CLOSE_RESTARTING && getModel().synced ? returnDelay(reason, random) : null;
     fail(turn, turn !== null);
   }
 
-  /** Gives up this connection and schedules the next one (after `delay` ms, else the backoff). `goodbye`: the service said to come back then. */
-  function fail(delay = null, goodbye = false) {
+  /**
+   * Gives up this connection and schedules the next one (after `delay` ms, else the backoff). `turn`: the service said to come back then
+   * (its goodbye), or another page of mine took this one's place: no failed connection, and not shown as one, the wait and the attempt
+   * after it included.
+   */
+  function fail(delay = null, turn = false) {
     conn += 1;
     safeClose(socket);
     socket = null;
-    retry(delay, goodbye);
+    retry(delay, turn);
   }
 
-  function retry(delay = null, goodbye = false) {
+  function retry(delay = null, turn = false) {
     if (!alive || paused) return;
     if (liveSince !== null && now() - liveSince >= STABLE_MS) attempt = 0;
     liveSince = null;
-    setStatus(goodbye ? "connecting" : "reconnecting");
-    returning = goodbye;
+    setStatus(turn ? "connecting" : "reconnecting");
+    returning = turn;
     let wait = delay;
     if (wait === null) {
       wait = backoffDelay(attempt, random);
       attempt += 1;
     }
-    retryTimer = timers.setTimeout(() => connect(goodbye), wait);
+    retryTimer = timers.setTimeout(() => connect(turn), wait);
   }
 
   function clearConnection() {
@@ -968,7 +972,7 @@ export function start(
 
   connect();
 
-  /** The person did something in the page: a turn waited for after a goodbye is now. Nothing at any other time. */
+  /** The person did something in the page: a turn waited for is now. Nothing at any other time. */
   function wake() {
     if (!returning) return;
     timers.clearTimeout(retryTimer);
@@ -979,6 +983,10 @@ export function start(
     pause,
     resume,
     wake,
+    /** The browser says the network is gone: the socket is given up now, as if it had closed. */
+    drop() {
+      if (alive && !paused && socket !== null) fail();
+    },
     stop() {
       if (!alive) return;
       halt();
@@ -995,7 +1003,7 @@ export function start(
       if (retryNow && socket === null && retryTimer !== null) {
         timers.clearTimeout(retryTimer);
         retryTimer = null;
-        connect();
+        connect(returning);
       }
       if (sync) need.sync = true;
       if (social) need.social = true;

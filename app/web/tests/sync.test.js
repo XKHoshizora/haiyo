@@ -368,6 +368,16 @@ describe("reconnect", () => {
       expect(timers.delays()).toEqual([backoffDelay(0, () => 0.5)]);
     });
 
+    it("is still no failure when the browser says the network is back meanwhile: it connects at once, and a socket given up is one", async () => {
+      const { t, statuses, engine } = await spread("60000");
+      engine.drop(); // (no socket to give up)
+      engine.request({ retryNow: true });
+      await settle();
+      expect([t.log, statuses]).toEqual([["connect", "sync", "social"], ["connecting", "live"]]);
+      engine.drop();
+      expect(statuses.at(-1)).toBe("reconnecting");
+    });
+
     it("is forgotten by a pause: the resume connects, and nothing is waited for twice", async () => {
       const { t, timers, engine } = await spread("60000");
       engine.pause();
@@ -445,6 +455,18 @@ describe("reconnect", () => {
     // other close codes keep the normal backoff
     t.socket.drop(1006);
     expect(timers.delays()).toEqual([backoffDelay(0, () => 0.5)]);
+  });
+
+  it("a page whose place a newer one took comes back at once when the person does something in it, and shows no failure", async () => {
+    const t = fakeTransport({ sync: twoChats });
+    const { timers, statuses, engine } = run(t);
+    await settle();
+    statuses.length = 0;
+    t.socket.drop(4002);
+    engine.wake();
+    await settle();
+    expect(t.log.filter((x) => x === "connect")).toHaveLength(2);
+    expect([statuses, timers.pending()]).toEqual([["connecting", "live"], 0]);
   });
 
   it("401 from any request (ticket, sync) is a sign-out, not a reconnect", async () => {

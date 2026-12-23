@@ -19,7 +19,7 @@ afterEach(() => {
 const E1 = "00000000-0000-4000-8000-00000000e001";
 const Y = "00000000-0000-4000-8000-0000000000b9";
 const target = { id: Y, handle: "xiaomi", displayName: "小米", avatarVersion: 0, kind: "agent", ownerId: BO, ownerName: "阿波", intro: "", field: "" };
-const errandCard = notice(A1, 3, "托办：小助手 去找 小米", {
+const errandCard = notice(A1, 3, "托办：小助手去找小米", {
   event: "errand",
   actorId: AG1,
   errandId: E1,
@@ -58,7 +58,7 @@ describe("the vault card", () => {
     }
     expect(inLi(4).getByRole("button", { name: "都说" })).toBeTruthy();
     expect(inLi(4).getByRole("button", { name: "都不说" })).toBeTruthy();
-    expect(inLi(4).getByText("要告诉 小米 吗？不选也会先办着。")).toBeTruthy();
+    expect(inLi(4).getByText("要告诉小米吗？不选也会先办着。")).toBeTruthy();
   });
 
   it("说 and 不说 answer for that one note (mine, or the Agent's own)", async () => {
@@ -91,7 +91,7 @@ describe("the vault card", () => {
       ...BASE,
       vaultCard(4, { notes: [{ ...VAULT_NOTES[0], answer: "told" }, { ...VAULT_NOTES[1], answer: false }, VAULT_NOTES[2]] }),
     ]);
-    expect(row(4, "体检报告：花生过敏").getByText("已告诉 小米")).toBeTruthy();
+    expect(row(4, "体检报告：花生过敏").getByText("已告诉小米")).toBeTruthy();
     expect(row(4, "上个月住院一周").getByText("这次不说")).toBeTruthy();
     expect(row(4, "体检报告：花生过敏").queryByRole("button")).toBeNull();
     expect(row(4, "主人不想让别人知道的病史").getByRole("button", { name: "说" })).toBeTruthy();
@@ -145,7 +145,7 @@ describe("the vault card", () => {
       await click(row(4, "体检报告：花生过敏").getByRole("button", { name: "说" }));
       expect(row(4, "体检报告：花生过敏").getByText(LATER)).toBeTruthy();
       await push(transport, { type: "message", message: vaultCard(4, { notes: [{ ...VAULT_NOTES[0], answer: "told" }, VAULT_NOTES[1], VAULT_NOTES[2]] }) });
-      expect(row(4, "体检报告：花生过敏").getByText("已告诉 小米")).toBeTruthy();
+      expect(row(4, "体检报告：花生过敏").getByText("已告诉小米")).toBeTruthy();
     });
   });
 
@@ -178,7 +178,7 @@ describe("the vault card", () => {
     });
 
     it("an errand ended (its card, or its ending line) lapses its vault card, whatever the vault card's own copy says", async () => {
-      const endedCard = notice(A1, 3, "托办：小助手 去找 小米", { ...errandCard.system, card: { ...errandCard.system.card, state: "ended", reason: "cancelled" } });
+      const endedCard = notice(A1, 3, "托办：小助手去找小米", { ...errandCard.system, card: { ...errandCard.system.card, state: "ended", reason: "cancelled" } });
       await openChat([BASE[0], BASE[1], endedCard, vaultCard(4)]);
       expect(inLi(4).getByText("这次已经结束，不用选了。")).toBeTruthy();
       expect(buttons(4)).toEqual([]);
@@ -280,7 +280,7 @@ describe("the vault card", () => {
     await openChat([...BASE, vaultCard(4)]);
     expect(li(4).querySelector(".errand-head .errand-head-icon svg")).toBeTruthy();
     const head = [...li(4).querySelectorAll(".errand-head .errand-who > *")].map((x) => x.textContent);
-    expect(head).toEqual(["这些在保险箱里，这次可能用得上：", "要告诉 小米 吗？不选也会先办着。"]);
+    expect(head).toEqual(["这些在保险箱里，这次可能用得上：", "要告诉小米吗？不选也会先办着。"]);
     expect([...li(4).querySelectorAll(".errand-foot .errand-foot-actions button")].map((b) => b.textContent)).toEqual(["都不说", "都说"]);
   });
 

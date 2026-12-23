@@ -53,9 +53,9 @@ describe("P's question card (R2-10)", () => {
     await openAsP();
     const card = questionCard();
     expect(card).toBeTruthy();
-    expect(card.getAttribute("aria-label")).toBe("小帮手 替 阿波 来问 · 阿波 看得到这里的对话");
-    expect(card.textContent).toContain("小帮手 替 阿波 来问");
-    expect(card.textContent).toContain("阿波 看得到这里的对话");
+    expect(card.getAttribute("aria-label")).toBe("小帮手替阿波来问 · 阿波看得到这里的对话");
+    expect(card.textContent).toContain("小帮手替阿波来问");
+    expect(card.textContent).toContain("阿波看得到这里的对话");
     expect(within(card).getByText(QUESTION)).toBeTruthy();
     expect(within(card).getByText("3 天内可以回答")).toBeTruthy();
     expect(within(card).getByRole("button", { name: "不回答" })).toBeTruthy();
@@ -105,7 +105,7 @@ describe("P's question card (R2-10)", () => {
     expect(within(questionCard(1)).getByText("这个问题已经结束")).toBeTruthy();
     expect(within(questionCard(1)).queryByRole("button")).toBeNull();
     expect(within(questionCard(3)).getByRole("button", { name: "不回答" })).toBeTruthy();
-    expect(chip().textContent).toContain("回复 阿波 的问题");
+    expect(chip().textContent).toContain("回复阿波的问题");
     // (Fix round 1, item 15: the request itself carries the second card's id, never the first's.)
     type("这次可以");
     await click(sendButton());
@@ -117,8 +117,8 @@ describe("P's question card (R2-10)", () => {
 describe("the chip 「回复 {A} 的问题」 (R2-1)", () => {
   it("is on by default while the card is open, labelled, and removable by keyboard and screen reader", async () => {
     await openAsP();
-    expect(chip().textContent).toContain("回复 阿波 的问题");
-    const remove = within(chip()).getByRole("button", { name: "取消回复 阿波 的问题" });
+    expect(chip().textContent).toContain("回复阿波的问题");
+    const remove = within(chip()).getByRole("button", { name: "取消回复阿波的问题" });
     expect(remove.tagName).toBe("BUTTON");
     await click(remove);
     expect(chip()).toBeNull();
@@ -136,7 +136,7 @@ describe("the chip 「回复 {A} 的问题」 (R2-1)", () => {
 
   it("without the chip, an ordinary message: no `errandReplyOf` key at all", async () => {
     const { api } = await openAsP();
-    await click(within(chip()).getByRole("button", { name: "取消回复 阿波 的问题" }));
+    await click(within(chip()).getByRole("button", { name: "取消回复阿波的问题" }));
     type("顺便问下你最近好吗");
     await click(sendButton());
     const [, body] = api.sendMessage.mock.calls[0];
@@ -201,7 +201,7 @@ describe("the chip 「回复 {A} 的问题」 (R2-1)", () => {
     await act(async () => transport.socket.emit({ type: "conversation", id: S }));
     await flush();
     type("另外");
-    expect(chip()?.textContent).toContain("回复 阿波 的问题");
+    expect(chip()?.textContent).toContain("回复阿波的问题");
     await click(within(document.querySelector("ol.messages")).getByRole("button", { name: /重试/ }));
     await flush();
     expect(sendMessage).toHaveBeenCalledTimes(2);
@@ -209,7 +209,7 @@ describe("the chip 「回复 {A} 的问题」 (R2-1)", () => {
     expect(box().value).toBe("另外\n周六可以");
     expect(notices()).toEqual(["这个问题已经结束"]);
     // (The new question's chip stays the new question's.)
-    expect(chip()?.textContent).toContain("回复 阿波 的问题");
+    expect(chip()?.textContent).toContain("回复阿波的问题");
   });
 
   it("12 after the refusal, a successful ordinary send takes 「这个问题已经结束」 away; the next question's chip comes without it", async () => {
@@ -236,7 +236,7 @@ describe("the chip 「回复 {A} 的问题」 (R2-1)", () => {
     await act(async () => transport.socket.emit({ type: "message", message: wire(S, 3, AGB, "还有一个问题", { errand: { id: E2 }, errandReplyOf: E2 }) }));
     await flush();
     type("好");
-    expect(chip()?.textContent).toContain("回复 阿波 的问题");
+    expect(chip()?.textContent).toContain("回复阿波的问题");
     expect(notices()).toEqual([]);
   });
 
@@ -254,7 +254,7 @@ describe("the chip 「回复 {A} 的问题」 (R2-1)", () => {
     expect(hints()).toContain("回复问题时只能发文字，附件请去掉上面的回复再发");
     await click(sendButton());
     expect(api.sendMessage).not.toHaveBeenCalled();
-    await click(within(chip()).getByRole("button", { name: "取消回复 阿波 的问题" }));
+    await click(within(chip()).getByRole("button", { name: "取消回复阿波的问题" }));
     expect(hints()).not.toContain("回复问题时只能发文字，附件请去掉上面的回复再发");
     await click(sendButton());
     expect(uploadAttachment).toHaveBeenCalledTimes(1);
@@ -316,8 +316,8 @@ describe("the thread's messages belong to the card (both viewers)", () => {
     const msgs = [opening(), wire(S, 2, ME_ID, "周六可以", { errandReplyOf: E1 }), wire(S, 3, AGB, "好的，我转告阿波", { errandReplyOf: E1 }), wire(S, 4, ME_ID, "你好呀")];
     await openAsP(sOf({ lastSeq: 4, readSeq: 4 }), msgs);
     const tags = (seq) => [...li(seq).querySelectorAll(".msg-meta .tag")].map((t) => t.textContent);
-    expect(tags(2)).toEqual(["阿波 的问题"]);
-    expect(tags(3)).toEqual(["Agent", "阿波 的问题"]);
+    expect(tags(2)).toEqual(["阿波的问题"]);
+    expect(tags(3)).toEqual(["Agent", "阿波的问题"]);
     expect(tags(4)).toEqual([]);
   });
 });
@@ -366,7 +366,7 @@ describe("A in S (an observer)", () => {
     await openAsA(watchedS());
     expect(screen.getByTestId("social-note").textContent).toBe("你在旁观小助手和小安的对话。你发言时，对方会看到你是主人。");
     const card = questionCard();
-    expect(card.getAttribute("aria-label")).toBe("小助手 替你问 小安");
+    expect(card.getAttribute("aria-label")).toBe("小助手替你问小安");
     expect(within(card).getByText("3 天内可以回答")).toBeTruthy();
     expect(within(card).queryByRole("button", { name: "不回答" })).toBeNull();
     expect([...li(2).querySelectorAll(".msg-meta .tag")].map((t) => t.textContent)).toEqual(["你的问题"]);
@@ -378,9 +378,9 @@ describe("A in S (an observer)", () => {
     ["X writing", { nextSide: "initiator" }],
     ["P replied and X answered (P's turn)", { nextSide: "target" }],
   ]) {
-    it(`the banner, ${label}: 「小安 还可以回复，3 天内有效。」 with 结束 — no 正在回复, no 在等主人回话, no 已办完`, async () => {
+    it(`the banner, ${label}: 「小安还可以回复，3 天内有效。」 with 结束 — no 正在回复, no 在等主人回话, no 已办完`, async () => {
       const { api } = await openAsA(watchedS(fields));
-      expect(banner().textContent).toContain("小安 还可以回复，3 天内有效。");
+      expect(banner().textContent).toContain("小安还可以回复，3 天内有效。");
       expect(banner().textContent).not.toMatch(/正在回复|在等主人回话|已办完|对话进行中/);
       await click(within(banner()).getByRole("button", { name: "结束" }));
       expect(api.endErrand).toHaveBeenCalledWith(E1);
@@ -389,7 +389,7 @@ describe("A in S (an observer)", () => {
 
   it("the banner's time left counts down in the web's own wording (5 小时内有效)", async () => {
     await openAsA(watchedS({ expiresAt: new Date(NOW + 5 * H + 60_000).toISOString() }));
-    expect(banner().textContent).toContain("小安 还可以回复，5 小时内有效。");
+    expect(banner().textContent).toContain("小安还可以回复，5 小时内有效。");
   });
 
   // One life §6: a closed card's banner is the sentence of the wire's `close` — never a guess from the state or the lines — and offers nothing.
@@ -397,11 +397,11 @@ describe("A in S (an observer)", () => {
     ["the deadline after P replied (answered)", { state: "ended", close: "answered" }, "已办完。"],
     ["a legacy settled card (done, answered)", { state: "done", close: "answered" }, "已办完。"],
     ["A's 结束 (ended_self)", { state: "ended", close: "ended_self" }, "已结束。"],
-    ["P's 不回答 after replying (ended_other)", { state: "ended", close: "ended_other" }, "小安 结束了这次提问。"],
-    ["P's 不回答 before any reply (declined_by_person)", { state: "ended", close: "declined_by_person" }, "小安 没有回答。"],
-    ["no reply in time (no_reply)", { state: "ended", close: "no_reply" }, "小安 还没回复，这次已结束。"],
-    ["P out of reach (unreachable)", { state: "ended", close: "unreachable" }, "联系不上 小安，这次已结束。"],
-    ["X's side (unavailable_self)", { state: "ended", close: "unavailable_self" }, "小助手 现在没法继续，这次已结束。"],
+    ["P's 不回答 after replying (ended_other)", { state: "ended", close: "ended_other" }, "小安结束了这次提问。"],
+    ["P's 不回答 before any reply (declined_by_person)", { state: "ended", close: "declined_by_person" }, "小安没有回答。"],
+    ["no reply in time (no_reply)", { state: "ended", close: "no_reply" }, "小安还没回复，这次已结束。"],
+    ["P out of reach (unreachable)", { state: "ended", close: "unreachable" }, "联系不上小安，这次已结束。"],
+    ["X's side (unavailable_self)", { state: "ended", close: "unavailable_self" }, "小助手现在没法继续，这次已结束。"],
     ["the deadline passed before the service closed it (close still null)", { expiresAt: new Date(NOW - 60_000).toISOString() }, "这次已结束。"],
   ]) {
     it(`closed — ${label}: 「${text}」, no 结束`, async () => {
@@ -444,7 +444,7 @@ const personCard = (fields = {}) => ({
   close: null,
   ...fields,
 });
-const cardMsg = (seq, card) => notice(A1, seq, "托办：小助手 去问 小安", { event: "errand", actorId: AG1, errandId: E1, card });
+const cardMsg = (seq, card) => notice(A1, seq, "托办：小助手去问小安", { event: "errand", actorId: AG1, errandId: E1, card });
 const lineMsg = (seq, code) => notice(A1, seq, "line", { event: "errand_line", actorId: AG1, errandId: E1, card: { code } });
 
 async function openAX(messages, { api = {} } = {}) {
@@ -467,7 +467,7 @@ describe("A's preview card for a friend", () => {
     const card = li(2).querySelector(".errand-card");
     expect(card.getAttribute("aria-label")).toBe("托办 · 小安 @ann");
     // (The handle in visible text: fix round 1, item 9.)
-    expect(head(2)).toEqual(["发给 小安", "@ann · 好友"]);
+    expect(head(2)).toEqual(["发给小安", "@ann · 好友"]);
     expect(within(li(2)).getByText("小安你好，Mei 想问你周末去不去爬山？")).toBeTruthy();
     const foot = li(2).querySelector(".errand-foot");
     expect(foot.querySelector(".errand-countdown").textContent).toBe("10 秒后发出");
@@ -479,7 +479,7 @@ describe("A's preview card for a friend", () => {
   it("posted: (task R2 B) 「{P} 还可以回复…」 and 查看对话, which opens S (A is an observer there)", async () => {
     await openAX([ASK, cardMsg(2, personCard({ state: "open", holdUntil: null, conversationId: SA, expiresAt: new Date(NOW + 72 * H).toISOString() }))]);
     const foot = li(2).querySelector(".errand-foot");
-    expect(foot.textContent).toContain("小安 还可以回复，3 天内有效。");
+    expect(foot.textContent).toContain("小安还可以回复，3 天内有效。");
     const link = within(foot).getByRole("link", { name: /查看对话/ });
     expect(link.getAttribute("href")).toBe(`/chat/${SA}`);
     await click(link);
@@ -493,10 +493,10 @@ describe("A's preview card for a friend", () => {
     ["X writing", { state: "open", nextSide: "initiator" }],
     ["P's turn after X answered", { state: "open", nextSide: "target" }],
   ]) {
-    it(`sent, ${label}: 「小安 还可以回复，3 天内有效。」, 查看对话 and 结束`, async () => {
+    it(`sent, ${label}: 「小安还可以回复，3 天内有效。」, 查看对话 and 结束`, async () => {
       const { api } = await openAX([ASK, cardMsg(2, personCard({ holdUntil: null, conversationId: SA, expiresAt: LATER, ...fields }))]);
       const foot = li(2).querySelector(".errand-foot");
-      expect(foot.textContent).toContain("小安 还可以回复，3 天内有效。");
+      expect(foot.textContent).toContain("小安还可以回复，3 天内有效。");
       expect(foot.textContent).not.toMatch(/已办完|已发给/);
       await click(within(foot).getByRole("button", { name: "结束" }));
       expect(api.endErrand).toHaveBeenCalledWith(E1);
@@ -509,10 +509,10 @@ describe("A's preview card for a friend", () => {
     ["the deadline after P replied (answered)", { state: "ended", reason: "expired", close: "answered", expiresAt: PAST }, "已办完"],
     ["a legacy settled card (done)", { state: "done", close: "answered", expiresAt: PAST }, "已办完"],
     ["A's 结束 (ended_self)", { state: "ended", reason: "cancelled", close: "ended_self", expiresAt: LATER }, "已结束。"],
-    ["P's 不回答 after replying (ended_other)", { state: "ended", reason: "declined", close: "ended_other", expiresAt: LATER }, "小安 结束了这次提问。"],
-    ["P's 不回答 before any reply", { state: "ended", reason: "declined", close: "declined_by_person", expiresAt: LATER }, "小安 没有回答。"],
-    ["no reply in time", { state: "ended", reason: "expired", close: "no_reply", expiresAt: PAST }, "小安 还没回复，这次已结束。"],
-    ["P out of reach", { state: "ended", reason: "unavailable", close: "unreachable", expiresAt: LATER }, "联系不上 小安，这次已结束。"],
+    ["P's 不回答 after replying (ended_other)", { state: "ended", reason: "declined", close: "ended_other", expiresAt: LATER }, "小安结束了这次提问。"],
+    ["P's 不回答 before any reply", { state: "ended", reason: "declined", close: "declined_by_person", expiresAt: LATER }, "小安没有回答。"],
+    ["no reply in time", { state: "ended", reason: "expired", close: "no_reply", expiresAt: PAST }, "小安还没回复，这次已结束。"],
+    ["P out of reach", { state: "ended", reason: "unavailable", close: "unreachable", expiresAt: LATER }, "联系不上小安，这次已结束。"],
     ["the turns' fuse", { state: "ended", reason: "expired", close: "fuse_turns", expiresAt: LATER }, "已经来回谈了 20 轮，先停在这里（这是防止谈个没完的上限，平时碰不到）。"],
     ["the deadline passed before the service closed it (close still null)", { state: "open", expiresAt: PAST }, "这次已结束。"],
   ]) {
@@ -529,15 +529,15 @@ describe("A's preview card for a friend", () => {
     await openAX([ASK, cardMsg(2, personCard({ state: "ended", reason: "cancelled", close: "ended_self", holdUntil: null, conversationId: SA, expiresAt: LATER })), lineMsg(3, "no_reply")]);
     expect(li(2).querySelector(".errand-foot").textContent).toContain("已结束。");
     expect(li(2).querySelector(".errand-foot").textContent).not.toContain("还没回复");
-    expect(li(3).textContent).toBe("小安 还没回复，这次已结束。");
+    expect(li(3).textContent).toBe("小安还没回复，这次已结束。");
   });
 
   for (const [code, text] of [
-    ["unreachable", "联系不上 小安，这次已结束。"],
-    ["declined_by_person", "小安 没有回答。"],
-    ["no_reply", "小安 还没回复，这次已结束。"],
+    ["unreachable", "联系不上小安，这次已结束。"],
+    ["declined_by_person", "小安没有回答。"],
+    ["no_reply", "小安还没回复，这次已结束。"],
     // (One life §1, §4: a supplement not yet posted when the card closed — a plain sentence, never the code.)
-    ["supplement_unsent", "小助手 还没发出的补充没有发给 小安。"],
+    ["supplement_unsent", "小助手还没发出的补充没有发给小安。"],
   ]) {
     it(`the line ${code}: 「${text}」`, async () => {
       await openAX([ASK, cardMsg(2, personCard({ state: "ended", holdUntil: null, conversationId: SA, reason: "unavailable", close: code === "supplement_unsent" ? "unreachable" : code })), lineMsg(3, code)]);
@@ -589,7 +589,7 @@ describe("a conversation with no person errand is drawn as before", () => {
     await click(within(inMain().getByRole("list", { name: "小助手和别人的对话" })).getAllByRole("button")[0]);
     expect(document.querySelector(".errand-question")).toBeNull();
     expect(li(1).querySelector(".bubble").textContent).toContain("你好");
-    expect(banner().textContent).toContain("小米 正在回复…");
+    expect(banner().textContent).toContain("小米正在回复…");
   });
 });
 

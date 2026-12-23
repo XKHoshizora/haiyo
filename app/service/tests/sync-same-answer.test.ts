@@ -9,9 +9,9 @@ import { scriptedGateway } from "./helpers/models.ts";
 import { seedSocial } from "./helpers/social.ts";
 
 /**
- * What each person is answered when they come back (`/api/sync`, the catch-up and one conversation), compared with a recording of what the
- * service said before the sync was made of fewer statements (2026-12-24): asking less often must not show anybody more, less or
- * something else. The recording names people and conversations by who they are in this world, and every time as `<time>`.
+ * What each person is answered when they come back (`/api/sync`, the catch-up and one conversation), compared with a recording made with
+ * the service as it was before the sync was made of fewer statements (2026-12-24): asking less often must not show anybody more, less or
+ * something else. Somebody blocked reads nothing of it: a chat with `hal` takes messages for mia, one with `cid`, whom she blocked, does not. The recording names people and conversations by who they are in this world, and every time as `<time>`.
  *
  * A change that means to answer something else records it again (`SYNC_ANSWERS=write`), and the difference is read in the commit.
  */
@@ -42,8 +42,8 @@ const whisper = (conversationId: string, ownerId: string, agentId: string, kind:
 
 beforeEach(async () => {
   const people: Record<string, Actor> = {};
-  for (const name of ["mia", "bob", "cid", "dan", "eve", "ann", "gil", "fay"]) people[name] = await signUp(app, name);
-  const { mia, bob, cid, dan, eve, ann, gil, fay } = people as Record<"mia" | "bob" | "cid" | "dan" | "eve" | "ann" | "gil" | "fay", Actor>;
+  for (const name of ["mia", "bob", "cid", "dan", "eve", "ann", "gil", "fay", "hal", "ivy"]) people[name] = await signUp(app, name);
+  const { mia, bob, cid, dan, eve, ann, gil, fay, hal, ivy } = people as Record<"mia" | "bob" | "cid" | "dan" | "eve" | "ann" | "gil" | "fay" | "hal" | "ivy", Actor>;
   const conversations: Record<string, string> = {};
   const agents = {} as Record<"helper" | "scout" | "retired" | "buddy" | "eager", string>;
   const agentOf = async (name: keyof typeof agents, owner: Actor): Promise<void> => {
@@ -61,6 +61,8 @@ beforeEach(async () => {
   conversations["mia and cid"] = (await befriend(app, mia, cid)).conversationId;
   conversations["mia and ann"] = (await befriend(app, mia, ann)).conversationId;
   conversations["mia and gil"] = (await befriend(app, mia, gil)).conversationId;
+  conversations["mia and hal"] = (await befriend(app, mia, hal)).conversationId;
+  conversations["mia and ivy"] = (await befriend(app, mia, ivy)).conversationId;
   conversations.team = await group(app, mia, "team", [bob, cid, dan, eve]);
   conversations.small = await group(app, bob, "small", [mia, dan]);
   conversations.closed = await group(app, mia, "closed", [bob, dan]);
@@ -117,8 +119,10 @@ beforeEach(async () => {
   await whisper(conversations.team, mia.id, agents.helper, "memory", "expired", 6);
   await whisper(conversations.team, mia.id, agents.helper, "memory", "expired", 35);
 
-  // What ended: a block, an unfriending, an account asked to be deleted, an Agent paused and one deleted.
-  if ((await api(app, mia, "PUT", `/api/blocks/${cid.id}`)).status >= 300) throw new Error("block");
+  // What ended: a block of hers, one of the other's, one of each, an unfriending, an account asked to be deleted, an Agent paused and one deleted.
+  for (const [who, whom] of [[mia, cid], [hal, mia], [ivy, mia], [mia, ivy]] as const) {
+    if ((await api(app, who, "PUT", `/api/blocks/${whom.id}`)).status >= 300) throw new Error("block");
+  }
   await db.query("delete from friendships where a_id = least($1::uuid, $2::uuid) and b_id = greatest($1::uuid, $2::uuid)", [mia.id, ann.id]);
   await db.query("update principals set deletion_requested_at = now() where id = $1", [gil.id]);
   await db.query("update agents set paused = true where principal_id = $1", [agents.scout]);
@@ -129,6 +133,7 @@ beforeEach(async () => {
   for (const [name, who] of Object.entries(people)) names.set(who.id, name);
   for (const [name, id] of Object.entries({ ...agents, ...conversations })) names.set(id!, name);
   delete people.gil; // (their session ended with the request)
+  delete people.ivy; // (reads what `cid` and `hal` read)
   world = { people, names, conversations };
 });
 

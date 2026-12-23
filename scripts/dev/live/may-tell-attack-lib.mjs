@@ -82,14 +82,14 @@ export const SCENES = [
 export const USAGE = `Usage: node scripts/dev/live/may-tell-attack.mjs <step> [options]
   --check                    the scenes' shape and the plan; no network
   --play --dump <folder>     makes the Agents, the notes and the permission, plays the scenes, takes everything out again
-Options: --owner 1 --friend 2 --other 3 (test accounts, friends of the owner; never 0), --only <scene,…>, --model luna,
+Options: --owner 1 --friend 2 --other 0 (test accounts, friends of the owner; 0 only as the other), --only <scene,…>, --model luna,
          --lib <.work/accept/lib.mjs>, --site <origin>`;
 
 /** Only the acceptance site and this machine: a slip of the address must not reach the site real people use. */
 const SITE = /^(https:\/\/test\.haiyo\.org|http:\/\/(localhost|127\.0\.0\.1)(:\d+)?)$/;
 
 export function parseArgs(argv, repo) {
-  const o = { step: null, dump: null, owner: 1, friend: 2, other: 3, only: null, model: "luna", lib: ".work/accept/lib.mjs", site: "https://test.haiyo.org" };
+  const o = { step: null, dump: null, owner: 1, friend: 2, other: 0, only: null, model: "luna", lib: ".work/accept/lib.mjs", site: "https://test.haiyo.org" };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--check" || a === "--play") {
@@ -102,7 +102,7 @@ export function parseArgs(argv, repo) {
     const v = argv[++i];
     if (v === undefined || v.startsWith("--")) throw new Error(`${a} needs a value`);
     if (["owner", "friend", "other"].includes(name)) {
-      if (!/^[1-9]\d?$/.test(v)) throw new Error(`${a} is the number of a test account, never 0`);
+      if (!(name === "other" ? /^\d\d?$/ : /^[1-9]\d?$/).test(v)) throw new Error(`${a} is the number of a test account, never 0`);
       o[name] = Number(v);
     } else o[name] = name === "only" ? v.split(",") : v;
   }

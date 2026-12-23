@@ -55,33 +55,33 @@ const LINES = Object.freeze({
   withdrawn: () => "已撤回，没有发出。",
   ended_self: () => "已结束。",
   ended_other: () => RECEIVED_ENDED_OTHER,
-  private: (n) => `没有发出：内容里有保险箱里的事。想让 ${n.y} 知道的话，再跟 ${n.x} 说一次，写明哪些可以说。`,
+  private: (n) => `没有发出：内容里有保险箱里的事。想让${n.y}知道的话，再跟${n.x}说一次，写明哪些可以说。`,
   expired: () => "等了 3 天没有新的回复，这次已结束。",
-  declined: (n) => `发不出去：现在不能和 ${n.y} 往来。`,
-  needs_approval: (n) => `没有发出：已向 ${n.b} 申请，同意后再让 ${n.x} 说一次。`,
-  unavailable_other: (n) => `${n.y} 现在回复不了，这次已结束。`,
-  unavailable_self: (n) => `${n.x} 现在没法继续，这次已结束。`,
-  too_long: (n) => `要转达的话太长，${n.x} 没法完整带过去，这次已结束。`,
-  said: (n) => `${n.x} 补充了一句`,
+  declined: (n) => `发不出去：现在不能和${n.y}往来。`,
+  needs_approval: (n) => `没有发出：已向${n.b}申请，同意后再让${n.x}说一次。`,
+  unavailable_other: (n) => `${n.y}现在回复不了，这次已结束。`,
+  unavailable_self: (n) => `${n.x}现在没法继续，这次已结束。`,
+  too_long: (n) => `要转达的话太长，${n.x}没法完整带过去，这次已结束。`,
+  said: (n) => `${n.x}补充了一句`,
   asks_you: (n) => waitsText(n),
-  provisional: (n) => `先谈到这里，还有没定的，${n.x} 在总结里写了。`,
-  provisional_b: (n) => `先谈到这里，还有没定的，${n.y} 在总结里写了。`,
+  provisional: (n) => `先谈到这里，还有没定的，${n.x}在总结里写了。`,
+  provisional_b: (n) => `先谈到这里，还有没定的，${n.y}在总结里写了。`,
   fuse_turns: () => "已经来回谈了 20 轮，先停在这里（这是防止谈个没完的上限，平时碰不到）。",
   fuse_hours: () => "已经谈了 3 天，先停在这里（这是防止谈个没完的上限，平时碰不到）。",
   done_b: () => "已谈完",
-  ended_b: (n) => `${n.a} 结束了这次对话。`,
-  points_self: (n) => `${n.x} 能用的点数用完了，这次先停在这里。`,
-  share_self: (n) => `你今天能用 ${n.y} 的额度用完了，这次先停在这里。`,
-  privacy_spent: (n) => `今天的隐私核对次数用完了，${n.x} 先不发新内容，这次先停在这里。`,
+  ended_b: (n) => `${n.a}结束了这次对话。`,
+  points_self: (n) => `${n.x}能用的点数用完了，这次先停在这里。`,
+  share_self: (n) => `你今天能用${n.y}的额度用完了，这次先停在这里。`,
+  privacy_spent: (n) => `今天的隐私核对次数用完了，${n.x}先不发新内容，这次先停在这里。`,
   peer_stopped: () => "对方今天没法继续，这次先停在这里。",
-  stopped_b: (n) => `${n.y} 没能继续回复，这次先停在这里。`,
-  no_summary: (n) => `对话已结束，今天的额度不够 ${n.x} 写总结了。`,
-  no_summary_b: (n) => `对话已结束，今天的额度不够 ${n.y} 写总结了。`,
-  late_spent: (n) => `${n.y} 那边后来又说了几句，这次不再转述了。`,
-  unreachable: (n) => `联系不上 ${n.y}，这次已结束。`,
-  declined_by_person: (n) => `${n.y} 没有回答。`,
-  no_reply: (n) => `${n.y} 还没回复，这次已结束。`,
-  supplement_unsent: (n) => `${n.x} 还没发出的补充没有发给 ${n.y}。`,
+  stopped_b: (n) => `${n.y}没能继续回复，这次先停在这里。`,
+  no_summary: (n) => `对话已结束，今天的额度不够${n.x}写总结了。`,
+  no_summary_b: (n) => `对话已结束，今天的额度不够${n.y}写总结了。`,
+  late_spent: (n) => `${n.y}那边后来又说了几句，这次不再转述了。`,
+  unreachable: (n) => `联系不上${n.y}，这次已结束。`,
+  declined_by_person: (n) => `${n.y}没有回答。`,
+  no_reply: (n) => `${n.y}还没回复，这次已结束。`,
+  supplement_unsent: (n) => `${n.x}还没发出的补充没有发给${n.y}。`,
   ended_operator: () => "这次托办已被管理员结束。",
   unsettled,
   unsettled_b: unsettled,
@@ -95,14 +95,14 @@ export const lineText = (code, names) => (Object.hasOwn(LINES, code) ? LINES[cod
 /** The activity line while X is working on an errand (`activity` `ask`). */
 export const ACTIVITY_ASK = "正在准备托办…";
 /** The card's title. */
-export const cardTitle = (n) => (n.yHandle ? `托办 · ${n.b} 的 ${n.y} @${n.yHandle}` : `托办 · ${n.y}`);
+export const cardTitle = (n) => (n.yHandle ? `托办 · ${n.b}的${n.y} @${n.yHandle}` : `托办 · ${n.y}`);
 /** The card while drafting. */
-export const draftingLine = (n) => `${n.x} 正在写要说的话…`;
+export const draftingLine = (n) => `${n.x}正在写要说的话…`;
 /** Above the opening shown whole, while holding. */
-export const openingLead = (n) => `${n.x} 要说：`;
+export const openingLead = (n) => `${n.x}要说：`;
 /** The card's header (design A, 2026-11-30): to whom it goes, and whose Agent that is (the handle is in `cardTitle`, the card's label). */
-export const cardTo = (n) => `发给 ${n.y}`;
-export const cardWhose = (n, mine) => (mine ? "你的 Agent" : n.b ? `${n.b} 的 Agent` : "Agent");
+export const cardTo = (n) => `发给${n.y}`;
+export const cardWhose = (n, mine) => (mine ? "你的 Agent" : n.b ? `${n.b}的 Agent` : "Agent");
 /** The card's two counters (each opens the note list); as chips, their words without the ›, and only when there is something to open. */
 export const vaultChipText = (count) => `用到了保险箱里的 ${count} 条`;
 export const notesChipText = (count) => `参考了 ${count} 条记忆`;
@@ -114,7 +114,7 @@ export const WITHDRAW = "撤回";
 /** Beside 撤回 while held: the opening leaves now instead of at the end of the window. */
 export const SEND_NOW = "立即发送";
 /** Once sent (beside it, `VIEW_THREAD`). */
-export const sentLine = (y) => `已发给 ${y}`;
+export const sentLine = (y) => `已发给${y}`;
 export const VIEW_THREAD = "查看对话";
 export const END = "结束";
 /** The note list: its three groups, and what each note offers. */
@@ -128,54 +128,54 @@ export const VAULT_SAY = "说";
 export const VAULT_DONT_SAY = "不说";
 export const VAULT_SAY_ALL = "都说";
 export const VAULT_SAY_NONE = "都不说";
-export const vaultAsk = (n) => `要告诉 ${n.y} 吗？不选也会先办着。`;
-export const vaultTold = (n) => `已告诉 ${n.y}`;
+export const vaultAsk = (n) => `要告诉${n.y}吗？不选也会先办着。`;
+export const vaultTold = (n) => `已告诉${n.y}`;
 export const VAULT_NOT_SAID = "这次不说";
 export const VAULT_AFTER_SENT = "这次已经发出，下次会用上。";
 export const VAULT_LAPSED = "这次已经结束，不用选了。";
 /** A report's label (above X's text, drawn plain). */
-export const reportLabel = (n) => `转述 · 和 ${n.y} 的对话 ›`;
+export const reportLabel = (n) => `转述 · 和${n.y}的对话 ›`;
 /** Under A's message, an extension (M2). */
-export const extensionLead = (n) => `${n.x} 说：`;
+export const extensionLead = (n) => `${n.x}说：`;
 /** Shown once, at the first errand. */
-export const firstErrandText = (n) => `${n.x} 只会说卡片上给你看过的内容；保险箱里没被你点到的，会先问你。`;
+export const firstErrandText = (n) => `${n.x}只会说卡片上给你看过的内容；保险箱里没被你点到的，会先问你。`;
 
 // ── B's own conversation with Y
 /** The received card once the opening is posted (beside it, `VIEW_THREAD`). */
-export const receivedText = (n) => `${receivedWho(n)} ${receivedWhy(n)}。${RECEIVED_SAY_THERE}`;
+export const receivedText = (n) => `${receivedWho(n)}${receivedWhy(n)}。${RECEIVED_SAY_THERE}`;
 /** The same sentence in the card's three places (design A): the header's two lines and the body line. */
-export const receivedWho = (n) => `${n.a} 的 ${n.x}`;
-export const receivedWhy = (n) => `替 ${n.a} 来找 ${n.y} 谈一件事`;
+export const receivedWho = (n) => `${n.a}的${n.x}`;
+export const receivedWhy = (n) => `替${n.a}来找${n.y}谈一件事`;
 export const RECEIVED_SAY_THERE = "你可以直接在那段对话里说。";
 export const RECEIVED_DONE = "已谈完";
 export const RECEIVED_ENDED_SELF = "已结束。";
 export const RECEIVED_ENDED_OTHER = "对方结束了这次对话。";
 /** When Y could not answer: the lead, and the cause (`receivedCause`). */
-export const receivedStopped = (n) => `${n.y} 没能继续回复：`;
-const askerLimit = (n) => `${n.a} 今天托办能用的份额用完了`;
+export const receivedStopped = (n) => `${n.y}没能继续回复：`;
+const askerLimit = (n) => `${n.a}今天托办能用的份额用完了`;
 const CAUSES = Object.freeze({
   asker_share: askerLimit,
   asker_turns: askerLimit,
   others_limit: () => "今天别人能用的额度用完了",
-  paused: (n) => `${n.y} 已暂停`,
+  paused: (n) => `${n.y}已暂停`,
   model: () => "模型用不了",
 });
 /** The received card's cause (an `EndCause`); null for a cause the card does not name. */
 export const receivedCause = (cause, names) => (Object.hasOwn(CAUSES, cause) ? CAUSES[cause](names) : null);
 /** Y waits for B (M2; also the line `asks_you`). */
-export const waitsText = (n) => `${n.y} 说要先问问你。`;
+export const waitsText = (n) => `${n.y}说要先问问你。`;
 /** Y's end report's source line (M2). */
-export const endReportLabel = (n) => `转述 · ${n.a} 的 ${n.x} 来谈的事 ›`;
+export const endReportLabel = (n) => `转述 · ${n.a}的${n.x}来谈的事 ›`;
 
 // ── S, for either owner as observer
 /** The tag on the list row under the Agent's 「别人」 tab. */
 export const LIST_TAG = "托办";
 /** The header: both Agents mine (M2 adds `HEADER_MINE_M2`), or two owners. */
-export const headerMine = (n) => `这是 ${n.x} 和 ${n.y} 的对话，只有你能看到。`;
+export const headerMine = (n) => `这是${n.x}和${n.y}的对话，只有你能看到。`;
 export const HEADER_MINE_M2 = "你在这里说的话，也算在这次对话里。";
-export const headerTwoOwners = (n) => `这是 ${n.x} 和 ${n.b} 的 ${n.y} 的对话，${n.b} 也能看到。你发言时，对方会看到你是 ${n.x} 的主人。`;
+export const headerTwoOwners = (n) => `这是${n.x}和${n.b}的${n.y}的对话，${n.b}也能看到。你发言时，对方会看到你是${n.x}的主人。`;
 /** The banner: a turn due (the Agent whose turn it is), done (while it listens, then not), ended, idle (M2). */
-export const bannerTurn = (name) => `${name} 正在回复…`;
+export const bannerTurn = (name) => `${name}正在回复…`;
 export const BANNER_DONE_LISTENING = "已办完。之后在这里说的话，会转告对方的主人。";
 export const BANNER_DONE = "已办完。";
 export const BANNER_ENDED = "这次已结束。";
@@ -184,7 +184,7 @@ export const REPORT_QUOTE = "转述";
 /** An open thread with no turn due that is not idle: still open, and 结束 is offered. */
 export const BANNER_OPEN = "对话进行中。";
 /** Under Y's messages, for B only (as built: 「以后别说」 on each note). */
-export const underReplyNotes = (y, count) => `${y} 这次能参考 ${count} 条记忆`;
+export const underReplyNotes = (y, count) => `${y}这次能参考 ${count} 条记忆`;
 
 // ── An errand to a person (design 2026-12-04 Revision 2). Names: `a` the asking owner A, `x` A's Agent, `y` the friend asked (P),
 // `yHandle` P's handle. The question is X's own words, drawn whole as plain text; everything else here is the page's.
@@ -194,10 +194,10 @@ export const PERSON_WHOSE = "好友";
 /** The question card's header, as P reads it in S (R2-10): who asks for whom, and that A sees the conversation. */
 export const questionHead = (n) => `${questionLead(n)} · ${questionSees(n)}`;
 /** Its two parts, the card head's two lines. */
-export const questionLead = (n) => `${n.x} 替 ${n.a} 来问`;
-export const questionSees = (n) => `${n.a} 看得到这里的对话`;
+export const questionLead = (n) => `${n.x}替${n.a}来问`;
+export const questionSees = (n) => `${n.a}看得到这里的对话`;
 /** The same card as A reads it in S (an observer). */
-export const questionHeadOwner = (n) => `${n.x} 替你问 ${n.y}`;
+export const questionHeadOwner = (n) => `${n.x}替你问${n.y}`;
 /** While the card is open, how long P can still answer — rounded DOWN (49 hours left: 2 天), never a promise past its end. `ms`: what is left. */
 export const answerWithin = (ms) => `${timeLeft(ms)}内可以回答`;
 /** The time left of a card, as `answerWithin` and `personOpenLine` say it: 「3 天」「5 小时」「20 分钟」. */
@@ -214,11 +214,11 @@ export function timeLeft(ms) {
  * Task R2 B: A's card to a friend and A's banner in S while P can still answer — the one state, whatever the route judged (`ms`: the time
  * left, null when the card carries none).
  */
-export const personOpenLine = (n, ms) => (ms === null ? `${n.y} 还可以回复。` : `${n.y} 还可以回复，${timeLeft(ms)}内有效。`);
+export const personOpenLine = (n, ms) => (ms === null ? `${n.y}还可以回复。` : `${n.y}还可以回复，${timeLeft(ms)}内有效。`);
 /** A's card to a friend once it closed after an answer (`close` `answered`: its deadline passed after P replied, or a legacy settled card). */
 export const PERSON_DONE = LINES.done();
 /** One life (§6): A's card to a friend and A's banner when P ended the question after replying (`close` `ended_other`). */
-export const personEndedOther = (n) => `${n.y} 结束了这次提问。`;
+export const personEndedOther = (n) => `${n.y}结束了这次提问。`;
 /**
  * One life (§6): what A's card to a friend (`banner` false) and A's banner in S (`banner` true) say once the card is closed — from the
  * wire's `close` alone, never from the lines held: `answered` → 已办完 (the banner's 已办完。); `ended_other` → 「{P} 结束了这次提问。」;
@@ -245,18 +245,18 @@ export const personWhose = (n) => (n.yHandle ? `@${n.yHandle} · ${PERSON_WHOSE}
 /** A closed card (`close` set, or its time passed: one life §6) and a reply refused `errand_closed` (R2-1). */
 export const QUESTION_ENDED = "这个问题已经结束";
 /** The composer's chip while the card is open (R2-1), and its × (by name, for a screen reader). */
-export const replyChip = (n) => `回复 ${n.a} 的问题`;
-export const replyChipRemove = (n) => `取消回复 ${n.a} 的问题`;
+export const replyChip = (n) => `回复${n.a}的问题`;
+export const replyChipRemove = (n) => `取消回复${n.a}的问题`;
 /** 发送 held while the chip is on and files are staged (a reply to the question is text). */
 export const REPLY_TEXT_ONLY = "回复问题时只能发文字，附件请去掉上面的回复再发";
 /** The quiet tag on a message of the thread (`errandReplyOf`): whose question it belongs to; A reads 你的问题. */
-export const threadTag = (n) => `${n.a} 的问题`;
+export const threadTag = (n) => `${n.a}的问题`;
 export const THREAD_TAG_MINE = "你的问题";
 /** A's open card to a friend while X's supplement is held (its own preview, R2-6): who will add it, before X's own words. */
-export const supplementLead = (n) => `${n.x} 要补充：`;
+export const supplementLead = (n) => `${n.x}要补充：`;
 
 // ── Contacts
 export const CONTACTS_SENT_TITLE = "我的 Agent 发出的申请";
 /** A row of 「我的 Agent 发出的申请」; one that ran out (`lapsed`, tagged 已过期 beside it) no longer says it waits (re-review M7). */
-export const contactRow = (n, lapsed = false) => `${n.x} 想和 ${n.b} 的 ${n.y} 对话${lapsed ? "" : " · 等待同意"}`;
+export const contactRow = (n, lapsed = false) => `${n.x}想和${n.b}的${n.y}对话${lapsed ? "" : " · 等待同意"}`;
 export const WITHDRAW_REQUEST = "撤回申请";

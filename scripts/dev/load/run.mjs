@@ -107,6 +107,8 @@ async function startService({ db, stubs, folder, secret, port }) {
         PORT: String(port),
         AUTH_SECRET: secret,
         PROVIDER_KEY_SECRET: randomBytes(32).toString("hex"),
+        // (The same in every run: a database that is used again must open.)
+        TEXT_KEYS: `1:${Buffer.alloc(32, "local-only-not-a-real-key").toString("base64")}`,
         BLOB_DIR: path.join(folder, "blobs"),
         MAIL_MODE: "outbox",
         // Everybody comes from an address of their own, as behind the real proxy: the limits stay as they are.

@@ -321,7 +321,7 @@ describe("who reads the search words", () => {
     }
   });
 
-  it("only their shapes and checks (messages/lookups.ts), the post that keeps them, the wire that sends them to whom they are for and its schema name them", () => {
+  it("only their shapes and checks (messages/lookups.ts), the post that keeps them, the wire that sends them to whom they are for, its schema, and what locks them where they lie name them", () => {
     const src = fileURLToPath(new URL("../src/", import.meta.url));
     const filesUnder = (dir: string): string[] =>
       readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? filesUnder(path.join(dir, e.name)) : /\.[cm]?[jt]s$/.test(e.name) ? [path.join(dir, e.name)] : []));
@@ -329,7 +329,11 @@ describe("who reads the search words", () => {
       .filter((f) => wordRefs(readFileSync(f, "utf8")).length > 0)
       .map((f) => path.relative(src, f).replaceAll("\\", "/"))
       .sort();
-    expect(naming).toEqual(["agents/conversation.ts", "errands/loaders.ts", "messages/lookups.ts", "messages/model.ts", "messages/read.ts"]);
+    expect(naming).toEqual(["agents/conversation.ts", "errands/loaders.ts", "messages/lookups.ts", "messages/model.ts", "messages/read.ts", "words/lock.ts"]);
+    // The lock knows the key's name alone, in its list of what is locked as one piece: it takes no word out of it.
+    const lock = readFileSync(path.join(src, "words/lock.ts"), "utf8");
+    expect(wordRefs(lock)).toEqual(['"queries"']);
+    expect(lock).toMatch(/const ONE_PIECE: ReadonlySet<string> = new Set\(\[[^\]]*"queries"[^\]]*\]\);/);
   });
 
   it("the errands' opening loader names the key only to keep out a reply that HAS it: it never reads, logs or stores the words", () => {

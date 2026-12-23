@@ -16,7 +16,7 @@ import { A1, AG1, ANN, BO, D1, G1, ME_ID, PRINCIPALS, agentConv, agentOf, agentP
  * each was produced by the function as de3c6525 had it, copied here (with omissions marked) and run in this file, and the current code
  * must return the same — but where the design changed it on purpose, which is pinned as such. The helpers the copies call
  * (data/mentions.js, data/identities.js, `formatAt`, `drawnTextOf`, `isAgent`, `senderName`, ui/markdownPreview.js, icons.js,
- * `PROPOSAL_ONLY`) are unchanged since de3c6525.
+ * `PROPOSAL_ONLY`) are unchanged since de3c6525 (but its words: [新设定] since 2026-12-24).
  */
 
 // From de3c6525:app/web/src/pages/messageActions.js. Only reply is invoked, so omit the clipboard and download callbacks.
@@ -190,7 +190,7 @@ describe("the chat list's line (state/selectors.js lastPreview), every old last 
       ["a group: a text quoting a file", "小安：这份？"],
       ["a group: a file with a hidden quote", "阿波：[文件]"],
       ["a direct chat: my captioned file", "[文件]"],
-      ["an Agent's conversation: a proposal card alone", "[设定提议]"],
+      ["an Agent's conversation: a proposal card alone", "[新设定]"],
       ["empty", "暂无消息"],
     ];
     expect(cases.map(([what, c]) => [what, lastPreviewAtBase(view, c)])).toEqual(want);

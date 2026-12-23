@@ -169,7 +169,7 @@ export const settlementMethods = {
     const signal = AbortSignal.any([shutdown, ending.held.checking.signal, AbortSignal.timeout(ms)]);
     try {
       const check = unkeptPromise({ db, config, judge, log }, { tools: ending.tools, owner: ending.owner, card: ending.card, reply, used: [] },
-        signal, () => flags.stop, () => { diagnostics.promise.asked = true; });
+        signal, () => flags.stop, () => { diagnostics.promise.asked = true; }, () => ending.claims());
       const result = await untilAborted(check, signal);
       if (!result || signal.aborted || flags.stop) return null;
       if (result.repair) {
@@ -201,7 +201,7 @@ export const settlementMethods = {
       if (ending.held) return ending.held.followUp === posted.text;
       const result = await unkeptPromise({ db, config, judge, log }, {
         tools: ending.tools, owner: ending.owner, card: ending.card, reply: posted.text, used,
-      }, signal, () => signal.aborted, () => { record.promise.asked = true; });
+      }, signal, () => signal.aborted, () => { record.promise.asked = true; }, () => ending.claims());
       return result?.action;
     };
     const yes = await untilAborted(open(), signal).catch(() => false);

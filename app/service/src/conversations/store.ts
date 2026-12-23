@@ -256,7 +256,10 @@ export async function lockForWrite(t: Tx, conversationId: string, principalId: s
   return { conversation, membership, peerId };
 }
 
-export type CanSend = { ok: true } | { ok: false; reason: "blocked" | "not_friends" | "account_closed" | "agent_deleted" | "no_access" | "agent_unavailable" };
+/** Whether somebody may send, as they are told before they try. */
+export type ToldCanSend = { ok: true } | { ok: false; reason: "blocked" | "not_friends" | "account_closed" | "agent_deleted" | "no_access" | "agent_unavailable" };
+/** And as a send finds it: also `refused`, the other person's block, which only the refused message tells (social/relations.ts `toldRefusal`). */
+export type CanSend = ToldCanSend | { ok: false; reason: "refused" };
 
 /**
  * `lock`: inside a write that holds the conversation row (`assertCanSend`): a social conversation's participating Agents' rows are
@@ -323,8 +326,8 @@ async function socialPermission(q: Queryable, conversationId: string, principalI
  * `no_access` are `no_access`. A conversation that is no social conversation has no entry. `reader` null (a check that reads only
  * whether it is open): nobody's.
  */
-export async function socialCanSendMany(q: Queryable, conversationIds: readonly string[], config: Pick<Config, "social">, reader: string | null): Promise<Map<string, CanSend>> {
-  const out = new Map<string, CanSend>();
+export async function socialCanSendMany(q: Queryable, conversationIds: readonly string[], config: Pick<Config, "social">, reader: string | null): Promise<Map<string, ToldCanSend>> {
+  const out = new Map<string, ToldCanSend>();
   if (conversationIds.length === 0) return out;
   const socialOn = config.social.enabled ? "true" : "false";
   // (Between two Agents the rule is the group's, but this is a conversation with the Agent: a row that ended still shuts it.)
@@ -386,8 +389,8 @@ export async function socialCanSendMany(q: Queryable, conversationIds: readonly 
  * Whether `principalId` may send in the conversation right now: direct chats follow the pair's
  * friendship and blocks, groups let every current member send, an Agent's conversation lets its owner send
  * until the Agent is deleted, a social conversation follows `reach` (above). Null when not a current member of an
- * open conversation. Advisory outside a transaction: the upload route's pre-check uses it, and sends and
- * uploads re-check under the locks. `GET /api/sync` gives the same verdict for all its direct chats at
+ * open conversation. Advisory outside a transaction: the upload route's pre-check uses it (with `uploadVerdict`), and sends
+ * and uploads re-check under the locks. `GET /api/sync` gives the same verdict for all its direct chats at
  * once (canDirectSendMany); every one of these takes the other party from `direct_pairs`.
  */
 export async function canSend(q: Queryable, conversationId: string, principalId: string, config: Pick<Config, "social">): Promise<CanSend | null> {
@@ -407,7 +410,20 @@ export async function canSend(q: Queryable, conversationId: string, principalId:
 
 /** Inside a write holding `lockForWrite`: 403 `cannot_send` with the reason, the same refusal a send gets. */
 export async function assertCanSend(t: Tx, lock: WriteLock, config: Pick<Config, "social">): Promise<void> {
-  const verdict = await permission(t, lock.conversation.type, lock.conversation.id, lock.membership.principalId, lock.peerId, { lock: true, config });
+  assertVerdict(await permission(t, lock.conversation.type, lock.conversation.id, lock.membership.principalId, lock.peerId, { lock: true, config }));
+}
+
+/**
+ * The same for a file, which is uploaded when it is picked, before anything is sent: a block by the other person is told by the refused
+ * message alone (social/relations.ts `toldRefusal`), so the file is let in, and swept like any other that no message carries.
+ */
+export async function assertCanUpload(t: Tx, lock: WriteLock, config: Pick<Config, "social">): Promise<void> {
+  assertVerdict(uploadVerdict(await permission(t, lock.conversation.type, lock.conversation.id, lock.membership.principalId, lock.peerId, { lock: true, config })));
+}
+
+export const uploadVerdict = (verdict: CanSend): ToldCanSend => (!verdict.ok && verdict.reason === "refused" ? { ok: true } : verdict);
+
+function assertVerdict(verdict: CanSend): void {
   if (!verdict.ok) throw new AppError(403, "cannot_send", { reason: verdict.reason });
 }
 

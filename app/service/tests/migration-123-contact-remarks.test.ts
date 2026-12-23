@@ -9,8 +9,8 @@ import { lastMigration, migrationBefore, undoAfter } from "./helpers/migrations.
 
 /**
  * Migration 123 (备注名, docs/design/2026-12-09-remark-names.md): ONE table, `contact_remarks (owner_id, target_id, remark, updated_at)` —
- * a person's private name for someone else, 1 to 30 characters, one per owner and target, never for themselves, gone with either
- * principal. Its Down drops it. Through the real runner on this database; whatever happens the last step puts every migration back. The
+ * a person's private name for someone else, never empty, one per owner and target, never for themselves, gone with either
+ * principal. (Its 30 characters are held by the route: 176 took them from the column.) Its Down drops it. Through the real runner on this database; whatever happens the last step puts every migration back. The
  * running app meanwhile reads every principal as before 123 — sync, a conversation's messages, the members, the contacts, the search, a
  * push's words: nobody has a remark, nothing fails (principals/remarks.ts `remarksThere`).
  */
@@ -42,7 +42,7 @@ async function person(name: string): Promise<string> {
 }
 
 describe("123: 备注名", () => {
-  it("is applied (the last migration or under later ones): one row per owner and target, 1 to 30 characters, never one's own, the time; its Down is declared", async () => {
+  it("is applied (the last migration or under later ones): one row per owner and target, never empty, never one's own, the time; its Down is declared", async () => {
     expect(await last()).toBe(lastMigration());
     const [a, b, c] = [await person("甲"), await person("乙"), await person("丙")];
     await put(a, b, "老乙");
@@ -55,8 +55,11 @@ describe("123: 备注名", () => {
     ]);
     await expect(put(a, b, "又一个")).rejects.toThrow(/contact_remarks_pkey/);
     await expect(put(c, a, "")).rejects.toThrow(/remark/);
-    await expect(put(c, a, "y".repeat(31))).rejects.toThrow(/remark/);
     await expect(put(c, a, null)).rejects.toThrow(/remark/);
+    // The 30 characters are the service's to hold and no longer the column's (176: a locked text is longer than its words): the one route
+    // that writes a remark asks `remarkName` (schemas.ts), and answers 31 with a 400 (tests/remarks.test.ts).
+    await put(c, a, "y".repeat(31));
+    await db.query("delete from contact_remarks where owner_id = $1", [c]);
     await expect(put(c, c, "自己")).rejects.toThrow(/check/);
     await expect(put(c, "00000000-0000-4000-8000-00000000dead", "无人")).rejects.toThrow(/foreign key/);
     expect(DOWN_REMOVES[NAME] ?? "").toMatch(/contact_remarks/);

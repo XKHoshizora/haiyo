@@ -8,7 +8,7 @@ import { ReadFailure } from "./ReadFailure.jsx";
 import { friendErrorText } from "../data/errorTexts.js";
 import { ME } from "../data/identities.js";
 import { isAgent, nameOf, shownNameOf } from "../state/selectors.js";
-import { blockedMe, dealtWith, iBlocked, relationOf, socialOn } from "../state/social.js";
+import { dealtWith, iBlocked, relationOf, socialOn } from "../state/social.js";
 import { Avatar, Btn, Modal, Reason } from "../ui/primitives.jsx";
 import { useAction } from "./useAction.js";
 import { BlockAndReport, BlockModal } from "./BlockModal.jsx";
@@ -19,7 +19,6 @@ import { RealNameLine, RemarkRow, useSavedProfile } from "./RemarkRow.jsx";
 export function whyNot(state, person) {
   if (person.id === state.account?.id) return "这是你自己的账号。";
   if (iBlocked(state, person.id)) return "你已拉黑对方，需先解除拉黑。";
-  if (blockedMe(state, person.id)) return "对方拉黑了你，无法发送申请。";
   const rel = relationOf(state, person.id);
   if (rel === "friend") return "你们已经是好友了。";
   if (rel === "outgoing") return "申请已发送，等待对方确认。";

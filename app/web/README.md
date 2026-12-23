@@ -50,7 +50,7 @@ speaking OpenAI Chat Completions and Anthropic Messages, streamed, scripted by t
 message judged — 川菜 picks the first Agent, 别插话 asks it to be quiet, anything else picks nobody — and recording what it
 was asked), then starts one service on
 `http://127.0.0.1:8911` (`E2E_PORT`, bound with `HOST=127.0.0.1`, so it is not reachable from the network) that serves
-`dist/` with a random `AUTH_SECRET`, a fixed fake `PROVIDER_KEY_SECRET`, a temporary `BLOB_DIR`, `RATE_LIMIT_SCALE=1000`,
+`dist/` with a random `AUTH_SECRET`, a fixed fake `PROVIDER_KEY_SECRET` and `TEXT_KEYS`, a temporary `BLOB_DIR`, `RATE_LIMIT_SCALE=1000`,
 `SWEEP_INTERVAL_MINUTES=0`, `FREE_DAILY_POINTS=1`, two site models (one free, one paid) that are the model stub, and the
 judgement stub as its judgement model (`E2E_JUDGE`, so `proactiveAvailable` is true; `PROACTIVE={"debounceMs":300}`). That service
 is the test-only entry `app/service/tests/helpers/e2e-server.ts`, run with `tsx` (`NODE_ENV=test`, and only on a
