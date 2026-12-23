@@ -216,16 +216,22 @@ function openingRange(name: string, h: Header, stored: number, range: ByteRange)
 }
 
 export interface WordsFiles extends BlobStore {
-  /** Locks the stored file `key` with the key that locks now, unless it is; whether it did. False also when there is no such file. */
-  relock(key: string): Promise<boolean>;
+  /**
+   * Locks the stored file `key` with the key that locks now, unless it is; whether it did. False also when there is no such file.
+   * `first` is waited for before anything is written.
+   */
+  relock(key: string, first?: () => Promise<void>): Promise<boolean>;
 }
+
+/** How often a ranged read begins again because another file took the place of the one it had begun with. (The job does that once.) */
+const TRIES = 3;
 
 /**
  * `store` with its files locked. `lock`: whether new ones are (`TEXT_SEAL`); locked ones are opened either way. `readable`: names that are
  * never locked.
  */
 export function lockedFiles(store: RawBlobStore, o: { lock: boolean; readable: readonly string[] }): WordsFiles {
-  const files: WordsFiles = {
+  return {
     async put(key, body, call) {
       if (!o.lock || o.readable.includes(key)) return store.put(key, body, call);
       let size = 0;
@@ -235,30 +241,25 @@ export function lockedFiles(store: RawBlobStore, o: { lock: boolean; readable: r
     },
     async get(key, range) {
       if (!range) return via(await store.get(key), openingWhole(key));
-      const start = await store.start(key, HEADER_BYTES);
-      const header = headerOf(start.bytes);
-      if (header) {
-        const { stored, through } = openingRange(key, header, start.size, range);
-        return via(await store.get(key, stored), through);
+      // How the file lies, then the bytes of that very file: the job may put a locked one in its place between the two.
+      for (let i = 0; i < TRIES; i++) {
+        const start = await store.start(key, HEADER_BYTES);
+        const header = headerOf(start.bytes);
+        const opening = header && openingRange(key, header, start.size, range);
+        const bytes = await store.part(key, opening ? opening.stored : range, start.version);
+        if (bytes) return opening ? via(bytes, opening.through) : bytes;
       }
-      // An old file, which the job may be locking at this moment: what was opened before it is found open still is the old one's bytes.
-      const plain = await store.get(key, range);
-      const still = await store.start(key, HEADER_BYTES).catch((err: unknown) => {
-        plain.destroy();
-        throw err;
-      });
-      if (headerOf(still.bytes) === null) return plain;
-      plain.destroy();
-      return files.get(key, range);
+      throw new Error("a stored file was replaced each time it was read");
     },
     delete: (key, call) => store.delete(key, call),
-    async relock(key) {
+    async relock(key, first) {
       if (o.readable.includes(key)) return false;
       let start: { bytes: Buffer; size: number };
       let raw: Readable;
       try {
         start = await store.start(key, HEADER_BYTES);
         if (headerOf(start.bytes)?.key === textKeys().locking) return false;
+        await first?.();
         raw = await store.get(key);
       } catch (err) {
         if (isMissingBlob(err)) return false;
@@ -280,5 +281,4 @@ export function lockedFiles(store: RawBlobStore, o: { lock: boolean; readable: r
       return true;
     },
   };
-  return files;
 }

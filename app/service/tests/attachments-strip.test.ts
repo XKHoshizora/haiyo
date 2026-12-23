@@ -1,10 +1,9 @@
-import { readdirSync } from "node:fs";
 import { Readable } from "node:stream";
 import sharp from "sharp";
 import { describe, expect, it } from "vitest";
 import { applyPlan, orientationOf, planStrip, Unreadable } from "../src/attachments/strip.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
-import { useProbeBlobs } from "./helpers/blobs.ts";
+import { storedIn, useProbeBlobs } from "./helpers/blobs.ts";
 import { useApp } from "./helpers/harness.ts";
 import { MULTIPART, multipart } from "./helpers/multipart.ts";
 
@@ -261,7 +260,7 @@ describe("the upload", () => {
     expect(got.length).toBe(stored.size);
     await expectClean(photo, got);
     // One blob: the stripped one (the one received is gone), none held.
-    expect(readdirSync(blobDir).filter((f) => !f.endsWith(".part"))).toHaveLength(1);
+    expect(storedIn(blobDir)).toHaveLength(1);
     expect((await db.query("select key from pending_blobs")).rowCount).toBe(0);
     expect((await db.query<{ size: string }>("select size::text from attachments where id = $1", [stored.id])).rows[0]!.size).toBe(String(got.length));
   });

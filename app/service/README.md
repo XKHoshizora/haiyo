@@ -10279,8 +10279,10 @@ and the files' wrapper are here and tested; nothing of the service writes locked
   operators on 模型与功能 (`GET /api/admin/site` `openWords`). `lockOldFiles` writes each file that is not locked again in its place, from where it
   last stopped. A second key locks new words and all files; words locked with the first stay so, and need it.
 - **Files** (`files.ts`): a wrapper round the blob store. A locked file has a header (a sign, the key's number, a salt) and pieces of 64 KiB, each with
-  its own tag, under a key of its own that its stored name is part of; a range is read as one exact range of whole pieces. A file without the
-  sign is one from before and is read as it is. The erasure list (`erasures-list`) is never locked.
+  its own tag, under a key of its own that its stored name is part of. A file without the sign is one from before and is read as it is. A range
+  asks the store twice, for the header and for one exact range of whole pieces, of the very file whose header it was (its ETag; on a disk its
+  number, time and size): when the job has put another in its place it begins again. Whoever writes a file writes it apart, under a name of their
+  own, and it takes its place when it is whole. The erasure list (`erasures-list`) is never locked.
 - **The key** (`known.ts`): `TEXT_KEYS` (Configuration). Each start opens one known word for every key the database was ever locked with, and stops
   when one does not open. Nothing prints a key or a word: errors and logs have a key's number, a column's name and counts.
 
@@ -10378,7 +10380,7 @@ deadline. Tombstones older than 7 days are deleted by the sweep (the id then rea
 committed, before its bytes are written; the record is deleted in the transaction that makes a row
 reference the blob, or once the blob itself is deleted. A replaced avatar's key is recorded in the swap
 transaction. The same sweep deletes blobs still recorded after the upload deadline plus a minute (refused
-uploads whose delete failed, uploads cut off or interrupted by a crash, including a partial `.part` file,
+uploads whose delete failed, uploads cut off or interrupted by a crash, including half a file in the disk store's `.writing/`,
 replaced avatars), blob first; a failed delete keeps the record for the next run, and a key some row
 references is never deleted. With S3, also give the bucket an `AbortIncompleteMultipartUpload` lifecycle
 rule: an upload interrupted by a crash can leave an incomplete multipart upload behind.

@@ -2,13 +2,14 @@ import { randomBytes } from "node:crypto";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { Readable } from "node:stream";
+import { PassThrough, Readable } from "node:stream";
 import { S3Client } from "@aws-sdk/client-s3";
-import { afterAll, afterEach, beforeEach, expect, it } from "vitest";
+import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createBlobStore, ERASURE_LIST_KEY, fsBlobStore, isMissingBlob, s3BlobStore, type RawBlobStore } from "../src/attachments/blob.ts";
 import { loadConfig } from "../src/config.ts";
 import { FILE_UNOPENED, lockedFiles } from "../src/words/files.ts";
 import { onUnopened, parseTextKeys, useTextKeys } from "../src/words/lock.ts";
+import { emptyStore, storedIn } from "./helpers/blobs.ts";
 import { TEST_TEXT_KEYS } from "./helpers/text-keys.ts";
 
 /** Files as they lie and as they are read (src/words/files.ts), on a disk of the test's own. */
@@ -23,13 +24,13 @@ const disk = fsBlobStore(dir);
 const asked: Array<string> = [];
 const strict: RawBlobStore = {
   ...disk,
-  async get(key, range) {
-    if (range) {
-      const { size } = await disk.start(key, 1);
-      if (range.end >= size || range.start > range.end) throw new Error(`the range ${range.start}-${range.end} is not within ${size}`);
-    }
-    asked.push(range ? `${range.start}-${range.end}` : "whole");
-    return disk.get(key, range);
+  start: (key, bytes) => (asked.push("start"), disk.start(key, bytes)),
+  get: (key) => (asked.push("whole"), disk.get(key)),
+  async part(key, range, version) {
+    const { size } = await disk.start(key, 1);
+    if (range.end >= size || range.start > range.end) throw new Error(`the range ${range.start}-${range.end} is not within ${size}`);
+    asked.push(`${range.start}-${range.end}`);
+    return disk.part(key, range, version);
   },
 };
 const files = lockedFiles(strict, { lock: true, readable: [ERASURE_LIST_KEY] });
@@ -46,7 +47,7 @@ const SIZES = [0, 1, HEADER, PIECE - 1, PIECE, PIECE + 1, 2 * PIECE, 3 * PIECE +
 
 beforeEach(() => void (asked.length = 0));
 afterEach(() => {
-  for (const f of readdirSync(dir)) rmSync(path.join(dir, f), { force: true });
+  emptyStore(dir);
   useTextKeys(parseTextKeys(TEST_TEXT_KEYS));
   onUnopened(null);
 });
@@ -79,8 +80,9 @@ it("a range is one exact range of what is stored, within it, and gives exactly t
   };
   const files = lockedFiles({
     put: async (_, body) => ({ size: (stored = await read(body as Readable)).length }),
-    get: async (_, range) => Readable.from([within(range ?? { start: 0, end: stored.length - 1 })]),
-    start: async (_, n) => ({ bytes: stored.subarray(0, n), size: stored.length }),
+    get: async () => Readable.from([stored]),
+    start: async (_, n) => ({ bytes: stored.subarray(0, n), size: stored.length, version: "1" }),
+    part: async (_, range) => Readable.from([within(range)]),
     delete: async () => {},
   }, { lock: true, readable: [] });
   for (const size of SIZES.filter((s) => s > 0)) {
@@ -158,14 +160,35 @@ it("an upload that breaks off, or is cut by its signal, leaves nothing and ends 
   setTimeout(() => cut.abort(), 20);
   await expect(put).rejects.toThrow(/abort/i);
   expect(slow.destroyed).toBe(true);
-  expect(readdirSync(dir)).toEqual([]);
+  expect([storedIn(dir), readdirSync(path.join(dir, ".writing"))]).toEqual([[], []]);
+});
+
+it("two writers of one name have a half each: one that fails, or a deletion, leaves the other's alone, and what takes the place is whole", async () => {
+  const [one, two] = [new PassThrough(), new PassThrough()];
+  const first = disk.put("att-w", one);
+  const second = disk.put("att-w", two);
+  const failed = expect(second).rejects.toThrow("gone");
+  one.write("one half, ");
+  two.write("another");
+  await vi.waitFor(() => expect(readdirSync(path.join(dir, ".writing"))).toHaveLength(2));
+  two.destroy(new Error("gone"));
+  await failed;
+  one.end("the other half");
+  await first;
+  expect(lies("att-w").toString()).toBe("one half, the other half");
+  expect(readdirSync(path.join(dir, ".writing"))).toEqual([]);
+
+  // What a crash left goes with its file, and nobody else's.
+  for (const half of ["att-w.left", "att-w2.left"]) lay(path.join(".writing", half), Buffer.from("half"));
+  await disk.delete("att-w");
+  expect([storedIn(dir), readdirSync(path.join(dir, ".writing"))]).toEqual([[], ["att-w2.left"]]);
 });
 
 it("a reader who goes away ends the reading of the disk", async () => {
   await files.put("att-g", randomBytes(5 * PIECE));
   for (const range of [undefined, { start: 10, end: 4 * PIECE }]) {
     let source: Readable | null = null;
-    const watched = lockedFiles({ ...disk, get: async (k, r) => (source = await disk.get(k, r)) }, { lock: true, readable: [] });
+    const watched = lockedFiles({ ...disk, get: async (k) => (source = await disk.get(k)), part: async (k, r, v) => (source = await disk.part(k, r, v)) }, { lock: true, readable: [] });
     const out = await watched.get("att-g", range);
     await new Promise((resolve) => out.once("data", resolve));
     out.destroy();
@@ -194,7 +217,7 @@ it("relocking locks an old file in its place, once, and again under a new key; t
   expect(await files.relock(ERASURE_LIST_KEY)).toBe(false);
   expect(lies(ERASURE_LIST_KEY).toString()).toBe("an-id\n");
   expect(await files.relock("att-none")).toBe(false);
-  expect(readdirSync(dir).filter((f) => f.endsWith(".part"))).toEqual([]);
+  expect(readdirSync(path.join(dir, ".writing"))).toEqual([]);
 });
 
 it("an old file that cannot be read to its end stays as it is: it is somebody's only copy", async () => {
@@ -213,38 +236,79 @@ it("an old file that cannot be read to its end stays as it is: it is somebody's 
   expect(lies("att-l").equals(locked)).toBe(true);
 });
 
-it("an old file that is locked between the two looks of a ranged read is still read right", async () => {
-  const bytes = randomBytes(PIECE + 50);
-  lay("att-m", bytes);
-  let once = true;
-  const raced = lockedFiles({
-    ...strict,
-    async get(key, range) {
-      if (range && once) {
-        once = false;
-        await files.relock(key);
-      }
-      return strict.get(key, range);
-    },
-  }, { lock: true, readable: [] });
-  expect((await read(await raced.get("att-m", { start: 5, end: PIECE + 9 }))).equals(bytes.subarray(5, PIECE + 10))).toBe(true);
+it("a range asks the store twice, for an old file and for a locked one: how it lies, then the bytes; never for the whole file", async () => {
+  const bytes = randomBytes(2 * PIECE);
+  lay("att-old", bytes);
+  await files.put("att-new", bytes);
+  for (const [key, lying] of [["att-old", `7-${PIECE + 6}`], ["att-new", `${HEADER}-${HEADER + 2 * LOCKED_PIECE - 1}`]]) {
+    asked.length = 0;
+    expect((await read(await files.get(key!, { start: 7, end: PIECE + 6 }))).equals(bytes.subarray(7, PIECE + 7))).toBe(true);
+    expect(asked).toEqual(["start", lying]);
+  }
 });
 
-it("S3: a small first look tells the size, by a 206, by a service that sends the whole object, and for an empty object", async () => {
-  const object = randomBytes(5000);
-  const store = (answer: (range: string | undefined) => Record<string, unknown>) => {
-    const client = new S3Client({ region: "r", endpoint: "http://s3.test", credentials: { accessKeyId: "k", secretAccessKey: "s" } });
-    client.middlewareStack.add(() => async (args) => ({ output: answer((args.input as { Range?: string }).Range) }) as any, { step: "initialize", name: "answered" });
-    return s3BlobStore({ endpoint: "http://s3.test", region: "r", bucket: "bkt", accessKeyId: "k", secretAccessKey: "s" }, client);
+it("a file that another takes the place of between the two is asked for again from the top: an old one just locked, a locked one under a new key", async () => {
+  const bytes = randomBytes(PIECE + 50);
+  lay("att-m", bytes);
+  const range = { start: 5, end: PIECE + 9 };
+  let replacing: (() => Promise<unknown>) | null = null;
+  const raced = lockedFiles({
+    ...strict,
+    async part(key, range, version) {
+      const [replace, _] = [replacing, (replacing = null)];
+      await replace?.();
+      return strict.part(key, range, version);
+    },
+  }, { lock: true, readable: [] });
+  replacing = () => files.relock("att-m");
+  asked.length = 0;
+  expect((await read(await raced.get("att-m", range))).equals(bytes.subarray(5, PIECE + 10))).toBe(true);
+  expect(asked.filter((a) => a === "start")).toHaveLength(3); // (one of them the relocking's)
+  useTextKeys(parseTextKeys(`${TEST_TEXT_KEYS},2:${Buffer.alloc(32, "n").toString("base64")}`));
+  replacing = () => files.relock("att-m");
+  expect((await read(await raced.get("att-m", range))).equals(bytes.subarray(5, PIECE + 10))).toBe(true);
+  // One that is another each time ends in an error, not in a reader who waits for ever.
+  const restless = lockedFiles({ ...strict, part: async () => null }, { lock: true, readable: [] });
+  await expect(restless.get("att-m", range)).rejects.toThrow("replaced each time");
+});
+
+const s3 = (answer: (range: string | undefined, ifMatch: string | undefined) => Record<string, unknown>) => {
+  const client = new S3Client({ region: "r", endpoint: "http://s3.test", credentials: { accessKeyId: "k", secretAccessKey: "s" } });
+  client.middlewareStack.add(() => async (args) => {
+    const { Range, IfMatch } = args.input as { Range?: string; IfMatch?: string };
+    return { output: answer(Range, IfMatch) } as any;
+  }, { step: "initialize", name: "answered" });
+  return s3BlobStore({ endpoint: "http://s3.test", region: "r", bucket: "bkt", accessKeyId: "k", secretAccessKey: "s" }, client);
+};
+const refusing = (name: string, status?: number) => () => { throw Object.assign(new Error("refused"), { name, $metadata: { httpStatusCode: status } }); };
+
+it("S3: a range is asked of the very object the first look saw; when another stands there the store says so, or the object's own tag does", async () => {
+  const object = randomBytes(100);
+  const asked: unknown[] = [];
+  const answer = (etag: string) => (range: string | undefined, ifMatch: string | undefined) => {
+    asked.push([range, ifMatch]);
+    return { Body: Readable.from([object.subarray(10, 20)]), ContentRange: "bytes 10-19/100", ETag: etag };
   };
-  const part = await store((r) => ({ Body: Readable.from([object.subarray(0, 28)]), ContentLength: 28, ContentRange: `${r!.replace("=", " ")}/5000` })).start("att-1", 28);
-  expect([part.bytes.equals(object.subarray(0, 28)), part.size]).toEqual([true, 5000]);
+  const given = await s3(answer('"one"')).part("att-1", { start: 10, end: 19 }, '"one"');
+  expect((await read(given!)).equals(object.subarray(10, 20))).toBe(true);
+  expect(asked).toEqual([["bytes=10-19", '"one"']]);
+  expect(await s3(refusing("PreconditionFailed", 412)).part("att-1", { start: 10, end: 19 }, '"one"')).toBeNull();
+  // (A service that passes over `If-Match` sends the new object.)
+  expect(await s3(answer('"two"')).part("att-1", { start: 10, end: 19 }, '"one"')).toBeNull();
+  await expect(s3(refusing("NoSuchKey")).part("att-1", { start: 10, end: 19 }, '"one"')).rejects.toSatisfy(isMissingBlob);
+});
+
+it("S3: a small first look tells the size and which object it is, by a 206, by a service that sends the whole object, and for an empty object", async () => {
+  const object = randomBytes(5000);
+  const store = s3;
+  const part = await store((r) => ({ Body: Readable.from([object.subarray(0, 28)]), ContentLength: 28, ContentRange: `${r!.replace("=", " ")}/5000`, ETag: '"e"' })).start("att-1", 28);
+  expect([part.bytes.equals(object.subarray(0, 28)), part.size, part.version]).toEqual([true, 5000, '"e"']);
   const whole = Readable.from([object.subarray(0, 20), object.subarray(20)]);
-  const all = await store(() => ({ Body: whole, ContentLength: 5000 })).start("att-1", 28);
+  const all = await store(() => ({ Body: whole, ContentLength: 5000, ETag: '"e"' })).start("att-1", 28);
   expect([all.bytes.equals(object.subarray(0, 28)), all.size, whole.destroyed]).toEqual([true, 5000, true]);
-  const none = await store(() => { throw Object.assign(new Error("no such range"), { name: "InvalidRange" }); }).start("att-1", 28);
-  expect(none).toEqual({ bytes: Buffer.alloc(0), size: 0 });
-  await expect(store(() => { throw Object.assign(new Error("gone"), { name: "NoSuchKey" }); }).start("att-1", 28)).rejects.toSatisfy(isMissingBlob);
+  const none = await store(refusing("InvalidRange")).start("att-1", 28);
+  expect(none).toEqual({ bytes: Buffer.alloc(0), size: 0, version: "" });
+  await expect(store(refusing("NoSuchKey")).start("att-1", 28)).rejects.toSatisfy(isMissingBlob);
 });
 
 it("the service's own store opens locked files and, until the words are locked too, writes new ones as they come", async () => {
