@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ownerExchange } from "../src/agents/exchange.ts";
 import { countFrom, createTimer } from "../src/agents/timers/store.ts";
-import { TIMER, TIMER_NOTES, TIMER_QUESTION } from "../src/agents/timers/words.ts";
+import { moveKey, TIMER, TIMER_NOTES, TIMER_QUESTION } from "../src/agents/timers/words.ts";
 import { forgetRemovedContext } from "../src/messages/removed.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
 import { api, befriend, group, signUp, type Actor } from "./helpers/actors.ts";
@@ -104,6 +104,55 @@ const states = () => judge.calls.filter((c) => c.questions.some((q) => q.key ===
 const timersOf = async (agentId: string) =>
   (await db.query<{ what: string; said: string; said_seqs: number[]; state: string }>("select what, said, said_seqs::int[] as said_seqs, state from agent_timers where agent_id = $1 order by n", [agentId])).rows;
 
+describe("a time given to a reminder just set", () => {
+  const AT_NINE = { ...MOM, time: "09:00" };
+  /** What the decision model says of the one running: `p`, that the new one takes its place; undefined: nothing. */
+  const says = (p: number | undefined) => judge.answer((_s, questions) => Object.fromEntries(questions.flatMap((q) => (q.key === TIMER_QUESTION.key ? [[q.key, 0.95]] : q.key === moveKey(0) && p !== undefined ? [[q.key, p]] : []))));
+  const setTwice = async (name: string, p: number | undefined, line: string) => {
+    const w = await owned(name);
+    await say(w.owner, w.conv, "明天得给妈妈打电话，提醒我一下");
+    expect(await answers("定好了，明天上午九点。", AT_NINE)).toMatchObject({ state: "set", number: 1 });
+    says(p);
+    await say(w.owner, w.conv, line);
+    return { w, out: (await answers("好。", MOM))! };
+  };
+
+  it("takes its place, though the model sets it as a new one: one is left, with every line it was asked for in", async () => {
+    const { w, out } = await setTwice("te_move", 0.95, "下午三点吧");
+    expect(out).toMatchObject({ state: "set", number: 2, replaced: 1, note: TIMER_NOTES.replaced });
+    expect(out).not.toHaveProperty("also");
+    expect((await timersOf(w.agent.id)).map((t) => [t.state, t.said])).toEqual([
+      ["stopped", "明天得给妈妈打电话，提醒我一下"],
+      ["on", "明天得给妈妈打电话，提醒我一下\n下午三点吧"],
+    ]);
+    // It was asked about with its task and its time, in the one request.
+    const asked = judge.calls.at(-1)!.questions.find((q) => q.key === moveKey(0))!;
+    expect(asked.instructions).toContain('"给妈妈打电话", once, Thursday 2026-12-17 09:00');
+  });
+
+  it("one more beside it is one more, and so is one nothing was answered about: the model is told that both stand", async () => {
+    for (const [name, p, line] of [["te_beside", 0.1, "下午三点也说一声"], ["te_silent", undefined, "下午三点"]] as const) {
+      const { w, out } = await setTwice(name, p, line);
+      expect(out).toMatchObject({ state: "set", number: 2, also: [{ number: 1, what: "给妈妈打电话", next: "2026-12-17T09:00+08:00" }], note: TIMER_NOTES.beside });
+      expect((await timersOf(w.agent.id)).map((t) => t.state)).toEqual(["on", "on"]);
+    }
+  });
+
+  it("two set by one reply stand side by side, and one of another talk is not asked about", async () => {
+    const w = await owned("te_two");
+    says(0.95);
+    await say(w.owner, w.conv, "明天九点和下午三点都提醒我给妈妈打电话");
+    gateway.callTools([{ name: TIMER, input: AT_NINE }]);
+    gateway.callTools([{ name: TIMER, input: MOM }]);
+    await answers("都定好了。");
+    expect((await timersOf(w.agent.id)).map((t) => t.state)).toEqual(["on", "on"]);
+    await newTopic(w);
+    await say(w.owner, w.conv, "每天早上八点提醒我吃药");
+    expect(await answers("好。", PILLS)).toMatchObject({ state: "set", note: TIMER_NOTES.set });
+    expect(judge.calls.flatMap((c) => c.questions).some((q) => q.key === moveKey(0))).toBe(false);
+  });
+});
+
 describe("a reminder agreed over two messages", () => {
   it("the time comes in the second one: the decision model reads both, and the Agent's question between them", async () => {
     const w = await owned("te_time");
@@ -131,14 +180,16 @@ describe("a reminder agreed over two messages", () => {
     expect(states()[0]).not.toHaveProperty("before");
   });
 
-  it("a line of the day before carries its own time: its \"tomorrow\" is today", async () => {
+  it("with a line of the day before, every line carries its own time: whose \"tomorrow\" is which is plain", async () => {
     const w = await owned("te_day");
     const first = await say(w.owner, w.conv, "提醒我明天给妈妈打电话");
     await answers("好呀，几点提醒你？");
     await db.query("update messages set created_at = created_at - interval '1 day' where conversation_id = $1 and seq = $2", [w.conv, first]);
     await say(w.owner, w.conv, "下午三点");
     await answers("好。", MOM);
-    expect(states()[0]!.before).toEqual([{ owner: "提醒我明天给妈妈打电话", sent_at: expect.stringMatching(/^\w+day \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/) }, { agent: "好呀，几点提醒你？" }]);
+    const clock = expect.stringMatching(/^\w+day \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
+    expect(states()[0]!.before).toEqual([{ owner: "提醒我明天给妈妈打电话", sent_at: clock }, { agent: "好呀，几点提醒你？", sent_at: clock }]);
+    expect(states()[0]!.before[0].sent_at).not.toBe(states()[0]!.before[1].sent_at);
   });
 
   it("the Agent names the task and the time and the owner says yes: what they said yes to is there, as the Agent's words", async () => {

@@ -461,7 +461,7 @@ SN(F.review, 'review note entry', 'notes.push({ ref, room: kind, text });')
 SN(F.review, 'review room left', 'roomLeft[kind] = Math.max(0, rooms[kind] - weightOf(all[kind]));')
 SN(F.review, 'review shown', 'export const shown = (text: string, max: number): string => cutToWeight(cleanText(text), max);')
 SN(F.review, 'review today', '`${get("year")} 年 ${get("month")} 月 ${get("day")} 日`')
-SN(F.review, 'review today parts', 'new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "numeric", day: "numeric" }).formatToParts(now);')
+SN(F.review, 'review today parts', 'zoneFormat("en-CA", { timeZone, year: "numeric", month: "numeric", day: "numeric" }).formatToParts(now);')
 SN(F.review, 'review who', 'who: m.sender_id === agent.ownerId ? ("owner" as const) : ("agent" as const)')
 SN(F.review, 'said', 'const said = owner.map((m) => m.text);')
 // The words that once decided whether the judgement was asked at all (review.ts FORGET_WORDS / LOCK_WORDS until 2026-11-20; no longer in
@@ -521,7 +521,7 @@ SN(F.prompt, 'passage rooms', 'const rooms = { about_owner: entries(notes.owner.
 SN(F.prompt, 'passage kept', 'const kept = Object.fromEntries(Object.entries(rooms).filter(([, list]) => list.length > 0));')
 SN(F.prompt, 'passage entry', 'return text === "" ? [] : [text];')
 SN(F.prompt, 'passage join', 'return [NOTES_HEADING, how.join("\\n"), JSON.stringify(kept), ...(speaking === "" ? [] : [speaking])].join("\\n\\n");')
-SN(F.prompt, 'passage dateOf', 'new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);')
+SN(F.prompt, 'passage dateOf', 'zoneFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);')
 
 /** The notes passage of the Agent's own conversation (`notesPassage(notes, false, …)`) for owner notes alone: `[{text, updatedAt: Date}]`. */
 function ownerNotesPassage(notes, timeZone) {

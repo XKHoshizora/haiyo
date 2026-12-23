@@ -9,7 +9,8 @@ import { errandsNotBuilt, type AskTool } from "../errands/seams.ts";
 import { askerLine, readPrefix } from "../agents/context.ts";
 import { profileOf, type ExternalProfile } from "../agents/external/profile.ts";
 import type { Product } from "../agents/external/kind.ts";
-import { fenceRun, writeLedger, type FencedRun, type RunLedger } from "../agents/external/tokens.ts";
+import { fenceRun, ledgerRead, writeLedger, type FencedRun, type RunLedger } from "../agents/external/tokens.ts";
+import { nothingGiven, readLine, type Given } from "../agents/given.ts";
 import {
   CALL_ATTACHMENT_MAX_BYTES,
   CALL_FILE_MAX_CHARS,
@@ -72,6 +73,8 @@ export const ALLOWANCE_SPENT = "这次回复能读的附件已经读满了，请
 export interface EarlierPage {
   text: string;
   next: number | null;
+  /** What a page that holds something put before the run (agents/given.ts); absent: not known, so read as somebody else's text. */
+  given?: Given;
 }
 /**
  * The renderer of the plan's earlier part (`DbAgentPort.readMore`, agents/external/earlier.ts): the messages of `run` placed after
@@ -302,7 +305,8 @@ class RunTools {
     // A window that holds nothing the Agent may be shown (the renderer's empty page) is said as the end is: nothing earlier.
     if (page.text === "") return this.answered(raw, { output: { about: TOOL_MATERIAL, text: "", next: null, note: NOTHING_EARLIER } });
     const next = page.next !== null && page.next > after + 1 && page.next < before ? page.next : null;
-    return this.answered(raw, { output: { about: TOOL_MATERIAL, text: page.text, next } });
+    const given = page.given ?? { ...nothingGiven(), foreign: true };
+    return this.settle(raw, (_run, l) => ({ ledger: ledgerRead(run.runId, l, given), out: { output: { about: TOOL_MATERIAL, text: page.text, next } } }));
   }
 
   /** Whether attachment `attachmentId` is a file of a message the run's owner sent in the run's conversation. */
@@ -387,10 +391,14 @@ class RunTools {
 
   /** Charges what `serve` says it served against the ledger as it is now (locked); null: it no longer fits — refused and recorded. */
   private charged(raw: string, serve: (l: RunLedger) => { spent: { images: number; chars: number; bytes: number }; out: Answer } | null): Promise<Answer | Stale> {
-    return this.settle(raw, (_run, l) => {
+    return this.settle(raw, (run, l) => {
       const served = serve(l);
       if (served === null) return { ledger: { ...l, refused: l.refused + 1 }, out: refused(ALLOWANCE_SPENT) };
-      return { ledger: { ...l, images: l.images + served.spent.images, chars: l.chars + served.spent.chars, bytes: l.bytes + served.spent.bytes }, out: served.out };
+      // A file is somebody else's text to the run from here on, with the addresses it holds (a picture's or a PDF's are not read here).
+      const given = nothingGiven();
+      readLine(given, String((served.out.output as { text?: unknown }).text ?? ""), true);
+      const charged = { ...l, images: l.images + served.spent.images, chars: l.chars + served.spent.chars, bytes: l.bytes + served.spent.bytes };
+      return { ledger: ledgerRead(run.runId, charged, given), out: served.out };
     });
   }
 

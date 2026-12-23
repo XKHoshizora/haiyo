@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
-import { LINE_YES, lineKey, TIMER_QUESTION, TIMER_YES } from "../src/agents/timers/words.ts";
-import { linesOf, load, main, stateOf, type Sample } from "../scripts/calibrate-timers.ts";
+import { LINE_YES, lineKey, moveKey, TIMER_QUESTION, TIMER_YES } from "../src/agents/timers/words.ts";
+import { linesOf, load, main, movesOf, stateOf, type Sample } from "../scripts/calibrate-timers.ts";
 import { scriptedJudge } from "./helpers/judge.ts";
 
 // The bench of the question put before a timer is saved (scripts/calibrate-timers.ts), whose real answers are taken by hand: what can go
@@ -39,6 +39,25 @@ it("asks each sample as the service would, in one request each, the halves apart
   const asked = (r: typeof held) => new Set(r.judge.calls.map((c) => byState.get(c.state)!.id));
   expect([...asked(held)].filter((id) => asked(tuning).has(id))).toEqual([]);
   expect(asked(held).size + asked(tuning).size).toBe(exchanges.length + lines.length);
+});
+
+it("asks about the talks apart, and beside a reminder already running whether the one proposed replaces it", async () => {
+  const talks = load("timer-talks.jsonl");
+  const byTalk = new Map(talks.map((s) => [JSON.stringify(stateOf(s)), s]));
+  for (const [half, held] of [["tuning", false], ["heldout", true]] as const) {
+    const mine = talks.filter((s) => s.heldout === held);
+    const judge = scriptedJudge().answer((state, questions) => {
+      const s = byTalk.get(state)!;
+      return Object.fromEntries(questions.map((q) => [q.key, q.key === TIMER_QUESTION.key ? (s.asked ? 0.9 : 0.1) : q.key === moveKey(0) ? (s.moves ? 0.9 : 0.1) : 0.5]));
+    });
+    const out: string[] = [];
+    expect(await main(["--talks", "--half", half], {}, (l) => out.push(l), judge)).toBe(0);
+    expect(judge.calls.map((c) => byTalk.get(c.state)!.id).sort()).toEqual(mine.map((s) => s.id).sort());
+    for (const c of judge.calls) expect(c.questions.filter((q) => q.key === moveKey(0))).toHaveLength(movesOf(byTalk.get(c.state)!).length);
+    const rows = out.map((l) => JSON.parse(l) as Record<string, any>);
+    expect(rows[1]).toMatchObject({ asked_for: 19, not_asked_for: 9, unanswered: [], refused_though_asked_for: [], saved_though_not: [] });
+    expect(rows[2]).toMatchObject({ event: "timer_moves", replaces: 6, beside: 6, unanswered: [], kept_though_replaced: [], replaced_though_beside: [] });
+  }
 });
 
 it("counts the lines a timer is made from apart from those it is not, on the tuning half alone", async () => {

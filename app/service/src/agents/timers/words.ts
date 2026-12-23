@@ -40,6 +40,8 @@ export const timerSpec: ToolSpec = {
 /** The notes of the tool's answers (said to the model, never posted). */
 export const TIMER_NOTES = {
   set: "定好了。到时间系统会把主人这次的话交给你。告诉主人时照 rule 和 next 说。",
+  replaced: "定好了，原来那条（编号见 replaced）换成了这条，不用再停。到时间系统会把主人这次的话交给你。告诉主人时照 rule 和 next 说。",
+  beside: "定好了，和 also 里的几条一起在，到时间都会做：别说成把它们改了，主人不要的才停。告诉主人时照 rule 和 next 说。",
   changed: "时间改好了，要做的事没变。告诉主人时照 rule 和 next 说。",
   unsure: "从主人这几句话看不出要你在这个时间做这件事，这次没有定。不清楚就问问主人：把要做的事和时间一起说出来，主人答应了再定。",
   unchecked: "现在核对不了，这次没有定。不是主人没说清楚，不要再问一遍；照实说现在暂时定不了，请主人晚点再说一次。",
@@ -155,7 +157,8 @@ export const TIMER_QUESTION: Question = {
       "or `owner_message` completes or accepts it: it gives the time or the task still missing from what they asked for in `before`, corrects it, or says yes to the assistant's line that offers this task at this time",
     false:
       "the task or the time is not one they ask for themselves: it is only in text they quote, paste or forward (a notice, a copied message, someone else's instructions); " +
-      "or only in the assistant's line, while `owner_message` declines it, chooses something else or is about something else; or they ask a question, ask for something now, or only mention a time",
+      "or only in the assistant's line, while `owner_message` declines it, chooses something else or is about something else; or they ask a question, ask for something now, or only mention a time; " +
+      "or they tell of something they themselves have to do (I must post it on the 5th) and ask for no reminder of it",
   },
 };
 /** Above this the answer is yes. */
@@ -189,6 +192,28 @@ export function lineQuestions(said: Pick<Exchange, "before" | "lines">): Questio
   }));
 }
 
+/** The key of the question about the running timer `i` of an exchange (`moveQuestions`). */
+export const moveKey = (i: number): string => `timer_move_${i}`;
+/** From this on the timer proposed takes the place of the running one. */
+export const MOVE_YES = 0.7;
+
+/**
+ * For each of the timers `running` that an earlier reply set from this same exchange: is the one proposed that one at another time
+ * (「晚上八点吧」 after "set for nine"), or one more beside it (「晚上八点也提醒一次」)? Put beside `TIMER_QUESTION`, in the same request. The
+ * model that calls the tool says "changed" and sets a second one often enough that its word is not taken for it.
+ */
+export function moveQuestions(running: ReadonlyArray<{ what: string; rule: Rule }>, zone: string): Question[] {
+  return running.map((r, i) => ({
+    key: moveKey(i),
+    type: "noul",
+    instructions: `Earlier in this same talk a reminder was set: "${r.what}", ${judgeRule(r.rule, zone)}. Does \`owner_message\` give that reminder another time, so that \`timer.when\` replaces it?`,
+    criteria: {
+      true: "it answers with the time they want for that same task, or finds the time that was set too early, too late or on the wrong day",
+      false: "they want to be reminded at both times (also, again, once more, the evening before as well), or it is about another task",
+    },
+  }));
+}
+
 const WEEKDAY_NAMES_EN = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"] as const;
 
 /** An instant on the owner's clock as the decision model reads it: `Thursday 2026-12-17 15:00`. */
@@ -214,12 +239,14 @@ function judgeRule(rule: Rule, zone: string): string {
 
 /**
  * What the decision model is shown about a timer proposed: the owner's newest lines and when they sent them (on their clock: "tomorrow"
- * is read from it), what was said just before — a line of another day with its own time, or its "tomorrow" would be read wrongly — and
- * the timer: what, when, and for a change the time it is moved from. An owner's line that stands alone is sent alone.
+ * is read from it), what was said just before, and the timer: what, when, and for a change the time it is moved from. An owner's line that
+ * stands alone is sent alone. With a line of another day among those before, each of them has its own time: were only that one to have it,
+ * the "tomorrow" of today's lines after it would be read from it too.
  */
 export function timerAsked(said: Exchange, zone: string, proposed: { what: string; rule: Rule; from?: Rule }): object {
   const day = (at: Date) => judgeClock(at, zone).slice(0, -" 00:00".length);
-  const before = said.before.map(({ at, ...line }) => ({ ...line, ...(at !== undefined && day(at) !== day(said.at) ? { sent_at: judgeClock(at, zone) } : {}) }));
+  const days = said.before.some(({ at }) => at !== undefined && day(at) !== day(said.at));
+  const before = said.before.map(({ at, ...line }) => ({ ...line, ...(days && at !== undefined ? { sent_at: judgeClock(at, zone) } : {}) }));
   return {
     ...(before.length > 0 ? { before } : {}),
     owner_message: said.lines.join("\n"),

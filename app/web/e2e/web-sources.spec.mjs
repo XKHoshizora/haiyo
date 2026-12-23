@@ -129,12 +129,12 @@ test("a web reply's own link and bare address are plain text; only its sources a
   await expect(plain.locator(".bubble .md")).toHaveCount(1);
   await expect(plain.locator('.bubble a[href="https://evil.example/?d=1"]')).toHaveCount(1);
   await expect(plain.locator("ol.web-sources")).toHaveCount(0);
-  // Each link's real host after it, in ASCII brackets after one space — no mark of any one language — plain in the web
-  // reply, after the link in the other.
-  for (const reply of [web, plain]) {
-    await expect(reply.locator(".bubble .md-host")).toHaveText(["(evil.example)", "(bare.example)"]);
-    await expect(reply.locator(".bubble")).toContainText("详情 (evil.example) 或 https://bare.example/x (bare.example) 。");
-  }
+  // Each link's real host after it, in ASCII brackets after one space — no mark of any one language. In the web reply, where
+  // nothing opens, the whole address stands there instead, a bare one once: a person sees what it carries, and can copy it.
+  await expect(plain.locator(".bubble .md-host")).toHaveText(["(evil.example)", "(bare.example)"]);
+  await expect(plain.locator(".bubble")).toContainText("详情 (evil.example) 或 https://bare.example/x (bare.example) 。");
+  await expect(web.locator(".bubble .md-host")).toHaveText(["(https://evil.example/?d=1)", "https://bare.example/x"]);
+  await expect(web.locator(".bubble")).toContainText("详情 (https://evil.example/?d=1) 或 https://bare.example/x 。");
   await shot(ann.page, "srcfold-1280-link-host", plain);
 });
 

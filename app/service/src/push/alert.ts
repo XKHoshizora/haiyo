@@ -1,5 +1,5 @@
 import { PRODUCT_NAME } from "../brand.ts";
-import type { Queryable } from "../db.ts";
+import { tableThere, type Queryable } from "../db.ts";
 import { MESSAGE_COLUMNS, toStored, type MessageRow } from "../messages/model.ts";
 import { remarkColumn, remarkSql, remarksThere } from "../principals/remarks.ts";
 import { toWireForReaders, type ReadConfig } from "../messages/read.ts";
@@ -160,15 +160,11 @@ export async function namedMessage(q: Queryable, read: ReadConfig, readerId: str
   // A block either way between the reader and the sender — an Agent's own, or its owner's (as agents/runs.ts and the push's targets
   // read an Agent's) — read now: nothing of the sender then, as before this setting existed (today's payload). The reader's own 备注名
   // for the sender (`remark`) beside it, when the table is there.
-  // Check both optional tables in one cheap statement (a pre-123 rollback schema has neither
-  // `contact_remarks` nor `agent_groups`, and querying a missing table would abort a caller's tx).
+  // (A schema from before 123 has neither `contact_remarks` nor `agent_groups`.)
   // A group may be stored as `type = 'group'` or as `agent_social` with an `agent_groups` row; its
   // member count is speaking seats only (watching owners hold observer seats and are not members).
-  const { rows: schema } = await q.query<{ remarks: boolean; groups: boolean }>(
-    "select to_regclass('contact_remarks') is not null as remarks, to_regclass('agent_groups') is not null as groups",
-  );
-  const remarks = schema[0]?.remarks === true;
-  const isGroupSql = schema[0]?.groups === true
+  const remarks = await remarksThere(q);
+  const isGroupSql = (await tableThere(q, "agent_groups"))
     ? "(c.type = 'group' or exists (select 1 from agent_groups ag where ag.conversation_id = c.id))"
     : "(c.type = 'group')";
   const facts = await q.query<SenderRow & { type: string; is_group: boolean; title: string | null; blocked: boolean; sender_avatar: string | null; group_avatar: string | null; members: number | null }>(

@@ -4,9 +4,9 @@ import { UNUSABLE } from "../runtime/loop.ts";
 import type { ToolOutcome } from "../runtime/port.ts";
 import { askFriendJudge, reserveFriendCalls, type FriendJudgeDeps } from "../friends/judge.ts";
 import { cut, ownerExchange, stillStands, type OwnerExchange, type SaidLine } from "../exchange.ts";
-import { changeTimer, countFrom, createTimer, ownerClock, stopTimer, TIMER_COLUMNS, timerByNumber, WHAT_MAX, type TimerRow } from "./store.ts";
+import { changeTimer, countFrom, createTimer, lockTimer, ownerClock, runningOfTalk, stopTimer, TIMER_COLUMNS, timerByNumber, WHAT_MAX, type TimerRow } from "./store.ts";
 import { calendarDate, clockTime, instantOf, isoIn, ruleOf, wallOf, weekdaysOf, type Rule } from "./when.ts";
-import { couldRead, LINE_YES, lineKey, lineQuestions, TIMER_NOTES, TIMER_QUESTION, TIMER_YES, timerAsked } from "./words.ts";
+import { couldRead, LINE_YES, lineKey, lineQuestions, MOVE_YES, moveKey, moveQuestions, TIMER_NOTES, TIMER_QUESTION, TIMER_YES, timerAsked } from "./words.ts";
 
 /**
  * `timer` (design 2026-12-16, step 2 as built): the Agent sets, lists, changes and stops what it does at a set time, for its owner.
@@ -27,6 +27,9 @@ import { couldRead, LINE_YES, lineKey, lineQuestions, TIMER_NOTES, TIMER_QUESTIO
  * - From what: a timer keeps every line its owner asked for it in (store.ts `said`, `said_seqs`), so that at the hour the Agent has the
  *   whole wish and not only its last word, and any of them taken back stops it. The newest line, and the message a tap completes, always
  *   are; which of the owner's lines before them are is asked in the same request (`lineQuestions`).
+ * - Instead of what: a time given to a reminder just set (「晚上八点吧」 after "set for nine") is often sent here as a second `set`. Whether the
+ *   one proposed replaces a timer an earlier reply set from the same exchange is asked in the same request (`moveQuestions`): yes, and that
+ *   one is stopped as this one is saved, never both left; otherwise both stand, and the model is told so (`also`).
  * - What: the Agent's own note of the task (`what`, a few words) — required: it is what the owner is asked about, what is done at the hour
  *   and the label people see; never the owner's sentence copied.
  * - Where: a timer is set in the reply's room. From the owner's own chat the Agent reaches all of its timers in rooms it is still in; from
@@ -139,19 +142,32 @@ async function askedFor(
   call: OwnerExchange,
   zone: string,
   proposed: { what: string; rule: Rule; from?: Rule },
-): Promise<SaidLine[] | "unsure" | "unchecked"> {
+  running: readonly TimerRow[] = [],
+): Promise<{ said: SaidLine[]; replaces: TimerRow | null } | "unsure" | "unchecked"> {
   const judge = { ...deps.judge, db: deps.db };
   if ((await reserveFriendCalls(judge, ownerId, 1, "guard")) !== null) return "unchecked";
   const lines = proposed.from ? [] : lineQuestions(call).filter((_, i) => !call.own[i]!.always);
-  const answers = await askFriendJudge(judge, timerAsked(call, zone, proposed), [TIMER_QUESTION, ...lines]);
+  const known = running.flatMap((row) => { const rule = ruleOf(row.rule); return rule ? [{ row, what: row.what, rule }] : []; });
+  const answers = await askFriendJudge(judge, timerAsked(call, zone, proposed), [TIMER_QUESTION, ...lines, ...moveQuestions(known, zone)]);
   const answer = answers?.get(TIMER_QUESTION.key);
   if (answer?.type !== "noul") return "unchecked";
   if (answer.p <= TIMER_YES) return "unsure";
-  return call.own.filter((_, i) => {
+  const said = call.own.filter((_, i) => {
     const part = answers!.get(lineKey(i));
     return part?.type !== "noul" || part.p >= LINE_YES;
   });
+  // (The surest of them; not answered about, one stays as it is.)
+  let replaces: TimerRow | null = null;
+  let best = MOVE_YES;
+  for (const [i, { row }] of known.entries()) {
+    const move = answers!.get(moveKey(i));
+    if (move?.type === "noul" && move.p > best) [replaces, best] = [row, move.p];
+  }
+  return { said, replaces };
 }
+
+/** What saving a timer came to: the timer, and the one of the same talk it replaced; or why there is none. */
+type SetOutcome = ({ made: TimerRow } | { same: TimerRow } | { ended: TimerRow } | { why: "full" | "taken_back" }) & { replaced?: TimerRow };
 
 /** One call of `timer` for `scope`'s reply. `mine`: the timers its calls set, found or changed so far (its reply's line goes under it); this one's is added. */
 export async function timerTool(deps: TimerToolDeps, scope: TimerScope, input: unknown, mine: string[]): Promise<ToolOutcome> {
@@ -193,17 +209,31 @@ export async function timerTool(deps: TimerToolDeps, scope: TimerScope, input: u
     if (what === "") return { output: { error: NEED.what } };
     const count = countFrom({ rule, last_on: null }, clock, now);
     if (count === null) return { output: { state: "past", now: isoIn(now, zone), note: TIMER_NOTES.past } };
-    const said = await askedFor(deps, scope.ownerId, call, zone, { what, rule });
-    if (typeof said === "string") return { output: { state: said, note: TIMER_NOTES[said] } };
-    const done = await db.tx((t) =>
-      createTimer(t, { agentId: scope.agentId, ownerId: scope.ownerId, conversationId: scope.conversationId, rule, what, from: said, read: call.seqs, mine, count }),
-    );
-    if (done === "full") return { output: { state: "full", note: TIMER_NOTES.full } };
-    if (done === "taken_back") return { output: { state: "owner_only", note: TIMER_NOTES.owner_only } };
+    const running = await runningOfTalk(db, { agentId: scope.agentId, conversationId: scope.conversationId, read: call.seqs, mine, rule });
+    const asked = await askedFor(deps, scope.ownerId, call, zone, { what, rule }, running);
+    if (typeof asked === "string") return { output: { state: asked, note: TIMER_NOTES[asked] } };
+    const { replaced, ...done } = await db.tx(async (t): Promise<SetOutcome> => {
+      const made = await createTimer(t, { agentId: scope.agentId, ownerId: scope.ownerId, conversationId: scope.conversationId, rule, what, from: asked.said, read: call.seqs, mine, count });
+      if (typeof made === "string") return { why: made };
+      if ("ended" in made || asked.replaces === null) return made;
+      // (As it was when it was asked about: changed or stopped meanwhile, it is somebody's newer word.)
+      const old = await lockTimer(t, asked.replaces.id);
+      const same = old !== null && old.state === asked.replaces.state && JSON.stringify(old.rule) === JSON.stringify(asked.replaces.rule);
+      return { ...made, ...(same ? { replaced: await stopTimer(t, old.id, "owner") } : {}) };
+    });
+    if ("why" in done) return { output: done.why === "full" ? { state: "full", note: TIMER_NOTES.full } : { state: "owner_only", note: TIMER_NOTES.owner_only } };
     if ("ended" in done) return { output: { state: done.ended.state, number: done.ended.n, note: TIMER_NOTES.ended } };
     const row = "made" in done ? done.made : done.same;
     told(deps, scope, row, mine);
-    return { output: { state: "set", ...shown(row, zone, line), now: isoIn(now, zone), note: TIMER_NOTES.set } };
+    if (replaced) deps.changed?.(replaced.conversation_id);
+    const also = running.filter((r) => r.id !== replaced?.id && r.id !== row.id).map((r) => shown(r, zone, line));
+    return {
+      output: {
+        state: "set", ...shown(row, zone, line), now: isoIn(now, zone),
+        ...(replaced ? { replaced: replaced.n } : {}), ...(also.length > 0 ? { also } : {}),
+        note: replaced ? TIMER_NOTES.replaced : also.length > 0 ? TIMER_NOTES.beside : TIMER_NOTES.set,
+      },
+    };
   }
 
   if (ask.do === "stop") {
@@ -225,8 +255,8 @@ export async function timerTool(deps: TimerToolDeps, scope: TimerScope, input: u
   if (typeof rule === "string") return { output: { error: rule } };
   const count = countFrom({ rule, last_on: seen.last_on }, clock, now);
   if (count === null) return { output: { state: "past", now: isoIn(now, zone), note: TIMER_NOTES.past } };
-  const said = await askedFor(deps, scope.ownerId, call, zone, { what: seen.what, rule, ...(was ? { from: was } : {}) });
-  if (typeof said === "string") return { output: { state: said, note: TIMER_NOTES[said] } };
+  const asked = await askedFor(deps, scope.ownerId, call, zone, { what: seen.what, rule, ...(was ? { from: was } : {}) });
+  if (typeof asked === "string") return { output: { state: asked, note: TIMER_NOTES[asked] } };
   const changed = await db.tx(async (t) => {
     if (!(await stillStands(t, scope.conversationId, call.seqs))) return "taken_back";
     const row = await timerByNumber(t, scope.agentId, number!, room);

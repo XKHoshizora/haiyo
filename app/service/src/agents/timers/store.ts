@@ -143,6 +143,24 @@ export async function createTimer(
   return { made: rows[0]! };
 }
 
+/** Timers of one talk asked about at most: the newest. */
+const OF_TALK_MAX = 3;
+
+/**
+ * The timers of `agentId` in `conversationId` that an earlier reply (none of `mine`) set from one of the lines `read`, still running, at
+ * another rule than `rule`, the newest first: those one proposed from the same talk may be meant to replace.
+ */
+export async function runningOfTalk(q: Queryable, on: { agentId: string; conversationId: string; read: readonly number[]; mine: readonly string[]; rule: Rule }): Promise<TimerRow[]> {
+  const { rows } = await q.query<TimerRow>(
+    `select ${TIMER_COLUMNS} from agent_timers t
+      where t.agent_id = $1 and t.conversation_id = $2 and t.state in ('on', 'paused') and t.rule <> $5::jsonb
+        and (t.said_seq = any($3::bigint[]) or t.said_seqs && $3::bigint[]) and not t.id = any($4::uuid[])
+      order by t.n desc limit ${OF_TALK_MAX}`,
+    [on.agentId, on.conversationId, on.read, on.mine, JSON.stringify(on.rule)],
+  );
+  return rows;
+}
+
 /** One of `agentId`'s timers by its number, locked; in `conversationId` only, when given (a group sees its own alone). */
 export async function timerByNumber(t: Tx, agentId: string, n: number, conversationId: string | null): Promise<TimerRow | null> {
   const { rows } = await t.query<TimerRow>(
