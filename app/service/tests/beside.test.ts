@@ -92,5 +92,9 @@ describe("an answer that copies a note", () => {
     const plan = new ContextPlan([{ role: "user", text: "画一张" }, { role: "assistant", text: "画好了", ...afterClaim("picture") }, { role: "user", text: "图呢" }], 10_000, 1);
     plan.keepOlder();
     expect(notesIn([{ parts }, ...plan.build().messages])).toEqual([note, notes[0], afterClaim("picture").after]);
+    // One that is there only once the earlier calls are not (models/gateway.ts) is one of them as well; nothing at all is none.
+    const either: Part[] = [{ type: "text", text: "好" }];
+    putBeside(either, { before: "", beforeLowered: note });
+    expect(notesIn([{ parts: either }])).toEqual([note]);
   });
 });

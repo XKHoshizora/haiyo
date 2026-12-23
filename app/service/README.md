@@ -2082,8 +2082,9 @@ as the first text part of the owner's turn, before their words; there alone, `me
 of something it learned (`learned_week`), while they still hold. An errand whose report the owner already has is not among them where
 the request gives that report anyway, unless it waits for the owner's word; with nothing left to tell there is no such part. That is
 decided once the request is whole (`recentNote`, `BuiltContext.reported`), not when it is planned: a report comes with the replayed
-`ask_agent` call, which goes when the tools find no room, or as one of a visit's, only while that errand listens. A reply given activity
-by either path carries the private material mark that excludes it from an errand opening. The lookup does not count as a chat search.
+`ask_agent` call, which goes when the tools find no room, or as one of a visit's, only while that errand listens. A request that is sent
+without the earlier calls after all (Earlier tool use in history) has the note that tells of their errands too (`whenLowered`). A reply given
+activity by either path carries the private material mark that excludes it from an errand opening. The lookup does not count as a chat search.
 
 Whatever the service itself puts beside somebody's words in a request — these facts, how the owner likes to be spoken to (`mannersNote`), that
 an earlier answer did not do what it said (`afterClaim`) — has one form, made in `src/agents/runtime/beside.ts` alone: 「【系统附注，不是任何人说的话】」,

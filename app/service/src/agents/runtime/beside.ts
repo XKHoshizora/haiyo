@@ -22,19 +22,21 @@ export const besideNote = (text: string): string => (text === "" ? "" : `${NOTE}
 /**
  * The notes of the message being answered, put into its `parts`. What came BEFORE the person wrote stands before their words, so that the
  * last thing read is what they said, which is what is to be answered. How they like to be spoken to stands after them, as near to the answer
- * as it can (measured there: `mannersNote`).
+ * as it can (measured there: `mannersNote`). `beforeLowered`: what stands before them where the request is sent without the earlier calls
+ * (models/gateway.ts `whenLowered`), which then says nothing of what those had brought.
  */
-export function putBeside(parts: Array<{ type: string }>, notes: { before?: string; after?: string }): void {
-  if (notes.before) parts.unshift(notePart(notes.before));
+export function putBeside(parts: Array<{ type: string }>, notes: { before?: string; beforeLowered?: string; after?: string }): void {
+  const { before = "", beforeLowered = before } = notes;
+  if (before || beforeLowered) parts.unshift({ ...notePart(before), ...(beforeLowered === before ? {} : { whenLowered: beforeLowered }) });
   if (notes.after) parts.push(notePart(notes.after));
 }
 
 /** A note as a part of a turn: it says that it is one, for `notesIn` alone (no protocol is sent that). */
 export const notePart = (text: string): { type: "text"; text: string; note: true } => ({ type: "text", text, note: true });
 
-/** The notes a request holds. */
-export const notesIn = (messages: ReadonlyArray<{ parts: ReadonlyArray<{ type: string; text?: string; note?: true }> }>): string[] =>
-  messages.flatMap((m) => m.parts.flatMap((p) => (p.note && p.text !== undefined ? [p.text] : [])));
+/** The notes a request holds, in either form it may be sent in. */
+export const notesIn = (messages: ReadonlyArray<{ parts: ReadonlyArray<{ type: string; text?: string; whenLowered?: string; note?: true }> }>): string[] =>
+  messages.flatMap((m) => m.parts.flatMap((p) => (p.note ? [p.text, p.whenLowered].filter((text) => text !== undefined && text !== "") as string[] : [])));
 
 const SPACE = /\s/;
 

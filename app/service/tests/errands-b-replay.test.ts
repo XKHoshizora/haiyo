@@ -178,8 +178,9 @@ describe("B11: ask_agent in the replay", () => {
     const config = configWith();
     const thanked = await answered("rpn", config);
     expect(askResults(thanked)).toMatchObject([{ status: "done", reports: [{ kind: "final", text: "对方说周六可以。" }] }]);
-    expect(thanked.messages.at(-1)).toMatchObject({ role: "user", parts: [{ type: "text", text: "好" }] });
-    expect(JSON.stringify(thanked.messages)).not.toContain("系统附注");
+    expect(noted(thanked).filter((text) => text !== "")).toEqual(["好"]);
+    // Sent without the earlier calls (an upstream that refuses them, a last call without tools) it would give no report: then the note tells of it.
+    expect(thanked.messages.at(-1)!.parts[0]).toEqual({ type: "text", text: "", note: true, whenLowered: expect.stringMatching(new RegExp(`^${NOTE}[^]*"reported":true[^]*${NOTE_END}$`)) });
 
     // A reply without tools is shown no ask and no report: there the note is the one thing that says what the word is about.
     const bare = await answered("rpm", { ...config, tools: { ...config.tools, enabled: false } });

@@ -467,7 +467,9 @@ export const beginMethods = {
     // on every protocol and through every tool round, but no reusable system text, history stamp or stored message
     // acquires it.
     const last = context.messages.at(-1);
-    let recent = first.recent === undefined ? "" : recentNote(first.recent, [...context.reported, ...(first.reported ?? [])]);
+    const news = (reported: readonly string[]): string => (first.recent === undefined ? "" : recentNote(first.recent, reported));
+    const { reported = [] } = first;
+    let recent = news([...context.reported, ...reported]);
     if (recent && last?.role === "user") {
       // Give the conversation its full plan first, even on the attempt without tools. Only the built parts
       // tell us what really fitted (including the album's labels and contents). Spend the remainder at the
@@ -482,7 +484,8 @@ export const beginMethods = {
     // What it did since its last answer happened before these words, and stands before them. How its owner likes to be spoken to stands last
     // of all, so that no earlier reply that speaks the old way is nearer to the one being written (runtime/prompt.ts `mannersNote`).
     if (last?.role === "user") {
-      const beside = { before: besideNote(recent), after: first.speaking ?? "" };
+      // The reports the replayed calls give are gone where the request is sent without them; their room is free then for the facts.
+      const beside = { before: besideNote(recent), ...(context.reported.length > 0 ? { beforeLowered: besideNote(news(reported)) } : {}), after: first.speaking ?? "" };
       putBeside(last.parts, beside);
       context.inputTokensEstimate += estimateTokens(beside.before) + estimateTokens(beside.after);
     }
