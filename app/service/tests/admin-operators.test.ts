@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { beforeEach, expect, it } from "vitest";
 import { changeOperator } from "../src/admin/operators.ts";
+import { keptResetLink, RESET_LINKS } from "../src/auth/reset-links.ts";
 import { useApp } from "./helpers/harness.ts";
 import { someoneWaits } from "./helpers/locks.ts";
 import { ADMIN_ENV, ADMIN_ORIGIN, Browser, OWNER_EMAIL, OWNER_PASSWORD, clearOperators, enrolOperator, enrolledOwner, setupToken } from "./helpers/operators.ts";
@@ -67,7 +68,7 @@ it("an outbox rejection refuses the setup and leaves the old credentials intact"
     }
     expect((await second.b.call("GET", url)).status).toBe(200);
     expect((await db.query("select 1 from operators")).rowCount).toBe(2);
-    expect((await db.query("select 1 from operator_auth.verification where identifier like 'reset-password:%'")).rowCount).toBe(0);
+    expect((await db.query(`select 1 from operator_auth.verification where ${RESET_LINKS}`)).rowCount).toBe(0);
     expect(await countMail()).toBe(before);
   } finally {
     await db.query("alter table mail_outbox drop constraint reject_setup");
@@ -150,6 +151,16 @@ it("voids unused links, refuses setup while disabled, restores without mail to t
   expect(await state(b)).toBe("pending");
   expect((await post(b, "reset", { operatorId })).status).toBe(200);
   expect((await setPassword(await setupToken(db, email))).status).toBe(200);
+});
+
+it("a setup link is kept as a hash, and what stands in the table is no link", async () => {
+  const { b } = await enrolledOwner(app, db);
+  expect((await post(b, "add", invite)).status).toBe(200);
+  const token = await setupToken(db, email);
+  const { rows } = await db.query<{ identifier: string }>(`select identifier from operator_auth.verification where ${RESET_LINKS}`);
+  expect(rows).toEqual([{ identifier: keptResetLink(token) }]);
+  for (const tried of [rows[0]!.identifier, rows[0]!.identifier.split(":")[1]!]) expect((await setPassword(tried)).status).toBe(400);
+  expect((await setPassword(token)).status).toBe(200);
 });
 
 it("a resend replaces the pending link without sending any other mail to an unconfirmed address", async () => {
@@ -265,7 +276,7 @@ it("rolls back the login and setup mail with a failed receipt, then accepts the 
   }
   expect(await countMail()).toBe(count);
   expect((await db.query('select 1 from operator_auth."user" where email = $1', [email])).rowCount).toBe(0);
-  expect((await db.query("select 1 from operator_auth.verification where identifier like 'reset-password:%'")).rowCount).toBe(0);
+  expect((await db.query(`select 1 from operator_auth.verification where ${RESET_LINKS}`)).rowCount).toBe(0);
   expect((await db.query("select 1 from admin_operations where id = $1", [op])).rowCount).toBe(0);
   expect((await post(b, "add", invite, op)).status).toBe(200);
 });

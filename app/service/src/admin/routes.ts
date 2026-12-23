@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import type pg from "pg";
 import { z } from "zod";
+import { resetLinkIdentifiers } from "../auth/reset-links.ts";
 import { AppError } from "../errors.ts";
 import { addressKey, clientIp } from "../limits.ts";
 import { logSecurity } from "./audit.ts";
@@ -210,7 +211,7 @@ export function registerAdminRoutes(app: FastifyInstance, op: OperatorAuth, opts
       }
       case "POST /reset-password": {
         const token = typeof body?.token === "string" ? body.token : "";
-        const { rows } = await db.query<{ value: string }>("select value from operator_auth.verification where identifier = $1", [`reset-password:${token}`]);
+        const { rows } = await db.query<{ value: string }>("select value from operator_auth.verification where identifier = any($1::text[])", [resetLinkIdentifiers(token)]);
         return rows[0] ? `login:${rows[0].value}` : null;
       }
       default:
@@ -278,8 +279,8 @@ export function registerAdminRoutes(app: FastifyInstance, op: OperatorAuth, opts
         const { rows } = await t.query<{ id: string }>(
           // Hold the same row as disable and reset through consumption of the link.
           `select o.login_id as id from operator_auth.verification v join public.operators o on o.login_id = v.value
-            where v.identifier = $1 and o.disabled_at is null for update of o`,
-          [`reset-password:${(req.body as { token: string }).token}`],
+            where v.identifier = any($1::text[]) and o.disabled_at is null for update of o`,
+          [resetLinkIdentifiers((req.body as { token: string }).token)],
         );
         if (!rows[0]) return new Refusal(400, "invalid_token");
         resetOwner = rows[0].id;

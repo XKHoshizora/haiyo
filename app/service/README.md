@@ -4885,7 +4885,8 @@ accepted but not used: the mail links to the web app).
   work that takes longer is not padded further. Errors are not held back.
 - Mail (`reset_password`): `<APP_ORIGIN>/reset-password?token=…`, valid 1 hour, usable once, and only until
   the password is reset through any link of the account. The web app's page at that path posts the token to
-  `POST /api/auth/reset-password`.
+  `POST /api/auth/reset-password`. The database keeps a hash of the link (`src/auth/reset-links.ts`), for an operator's
+  setup link as well; a link asked for before that release works until its hour is over.
 - Limit: 10 per minute per client address + e-mail, and 60 per minute per client address.
 
 #### `POST /api/auth/reset-password`

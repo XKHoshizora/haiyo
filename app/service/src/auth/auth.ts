@@ -21,6 +21,7 @@ import { holdUntilFloor, startAnswerClock, type AnswerFloor } from "./answer-flo
 import { isVerified, pendingInviteOf, takeInviteUse } from "./invites.ts";
 import { RESET_PASSWORD_TTL_SECONDS, VERIFY_EMAIL_TTL_SECONDS, resetPasswordMail, verifyEmailMail } from "./mail-copy.ts";
 import { mailPolicy, sendMail } from "./mailer.ts";
+import { RESET_LINK_STORAGE, RESET_LINKS, resetLinkIdentifiers } from "./reset-links.ts";
 
 export const AUTH_BASE_PATH = "/api/auth";
 /**
@@ -249,6 +250,8 @@ export function createAuth(config: Config, db: Db, sessions: SessionEvents, log:
     trustedOrigins: [config.appOrigin],
     database: switchablePool(db.pool),
     telemetry: { enabled: false },
+    // A reset link is kept as a hash (auth/reset-links.ts).
+    verification: RESET_LINK_STORAGE,
     // Into the app's log (JSON lines on stdout; nothing under test) instead of the console.
     logger: {
       level: "error",
@@ -544,15 +547,15 @@ async function answerInTransaction(db: Db, fn: (t: Tx) => Promise<TransactionAns
 }
 
 /**
- * The user a reset link (Better Auth's `reset-password:<token>` verification row) belongs to, with that user's row
+ * The user a reset link (its verification row: auth/reset-links.ts) belongs to, with that user's row
  * locked for the rest of the transaction; null for a link that does not exist.
  */
 async function lockResetLinkOwner(t: Tx, token: string): Promise<{ userId: string; email: string } | null> {
   const { rows } = await t.query<{ userId: string; email: string }>(
     `select u.id as "userId", u.email from verification v join "user" u on u.id = v.value
-      where v.identifier = $1
+      where v.identifier = any($1::text[])
         for no key update of u`,
-    [`reset-password:${token}`],
+    [resetLinkIdentifiers(token)],
   );
   return rows[0] ?? null;
 }
@@ -675,7 +678,7 @@ export function registerAuthRoutes(app: FastifyInstance, rateLimitScale: number,
         const owner = await lockResetLinkOwner(t, (req.body as { token: string }).token);
         const response = await handle();
         if (response.ok && owner !== null) {
-          await t.query(`delete from verification where value = $1 and identifier like 'reset-password:%'`, [owner.userId]);
+          await t.query(`delete from verification where value = $1 and ${RESET_LINKS}`, [owner.userId]);
           // As it ends every sign-in: every assistant connected by URL (a stolen account's connections do not outlive its recovery).
           await endConnectionsOfAccount(t, owner.userId);
           resetOwners.set(req, owner.email);

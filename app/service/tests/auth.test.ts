@@ -3,6 +3,7 @@ import { describe, expect, onTestFinished, test, vi } from "vitest";
 import { buildApp } from "../src/app.ts";
 import { onSessionEnded, runInTransaction, switchablePool } from "../src/auth/auth.ts";
 import { makeInvite, hashInviteCode } from "../src/auth/invites.ts";
+import { RESET_LINKS } from "../src/auth/reset-links.ts";
 import { api, cookieHeaderFrom, mailLink, signIn, signUp, TERMS } from "./helpers/actors.ts";
 import { NO_ANSWER_FLOOR, useApp } from "./helpers/harness.ts";
 import { atRealPasswordCost } from "./helpers/password-cost.mjs";
@@ -255,7 +256,7 @@ describe("accounts", () => {
       json: { error: "invalid_token" },
     });
     expect((await signIn(app, a.email, "the first new password")).statusCode).toBe(200);
-    expect(await count(`select count(*) n from verification where identifier like 'reset-password:%'`)).toBe(1);
+    expect(await count(`select count(*) n from verification where ${RESET_LINKS}`)).toBe(1);
     expect((await api(app, null, "POST", "/api/auth/reset-password", { newPassword: "bystander's new one", token: others })).status).toBe(200);
   });
 
