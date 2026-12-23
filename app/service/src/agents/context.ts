@@ -7,19 +7,24 @@ import { currentMembership, VISIBLE_JOIN } from "../conversations/store.ts";
 import type { Queryable } from "../db.ts";
 import { audioSeconds } from "../attachments/audio.ts";
 import { AUDIO, IMAGE_TOKENS, pdfTokens } from "../metering/prices.ts";
-import { attachmentCoverageSchema, attachmentsSql, notAcknowledgement, notReport, type AttachmentCoverage, type AttachmentRef, type CoverageReason } from "../messages/model.ts";
+import { attachmentCoverageSchema, attachmentsSql, notAcknowledgement, notReport, type AttachmentCoverage, type AttachmentRef, type CoverageReason, type Mention } from "../messages/model.ts";
 import { postingRun } from "../messages/read.ts";
 import type { ModelCall } from "../models/gateway.ts";
 import type { Resolved } from "../models/resolve.ts";
 import { handleOf } from "../principals/store.ts";
 import { afterClaim, withoutDeliveryLabels } from "./runtime/deliveries.ts";
 import { renderProposalBlock } from "./persona.ts";
+import { everybodyHereSql, sayWhich, type Everybody } from "./names.ts";
 import {
+  callName,
   GREETING_TURN,
   GROUP_AGENTS_NAMED,
   GROUP_PEOPLE_NAMED,
   labelName,
+  labelSafe,
   newMark,
+  NO_NAMESAKES,
+  sameNamed,
   shownAppellation,
   speakerLabel,
   speakerRole,
@@ -29,6 +34,7 @@ import {
   withHistory,
   type GroupPerson,
   type GroupScene,
+  type Namesakes,
   type ShownSummary,
   type SystemText,
 } from "./runtime/prompt.ts";
@@ -43,7 +49,7 @@ import { XLSX_MIME } from "../attachments/making/table.ts";
 import { ASK_AGENT } from "./tools/ask.ts";
 import { GENERATE_IMAGE } from "./tools/image-words.ts";
 import { withoutLinksAndCalls } from "../errands/text.ts";
-import { recentPolls } from "../messages/polls.ts";
+import { ERASED, LEFT, recentPolls } from "../messages/polls.ts";
 import { isCard } from "../messages/card-label.ts";
 import { cardsFor, cardText, type CardRow } from "../messages/choices.ts";
 import { siteDateTime } from "./tools/clock.ts";
@@ -146,7 +152,15 @@ export interface ContextRun {
    * limited by the model's context alone. `place` `social` (a social conversation, B7a): the same, with the label's role words of a
    * social conversation (`speakerRole`: 对方, 你的主人); absent, a group's.
    */
-  group: { maxTokens: number; maxMessages: number; after: number; calls: readonly number[]; place?: "group" | "social" } | null;
+  group: {
+    maxTokens: number;
+    maxMessages: number;
+    after: number;
+    calls: readonly number[];
+    place?: "group" | "social";
+    /** Those of the conversation who share a name (agents/names.ts `namesakesHere`): how everybody in it is called (`callName`). */
+    namesakes?: Namesakes;
+  } | null;
   /**
    * The ratio the context is planned at (metering/tokens.ts `planRatio` of the model's learned ratio, read once by the
    * run): every text of the plan — the system text, the messages, the cut of the newest — counts its weight times this.
@@ -538,27 +552,33 @@ export type Member = GroupPerson & { id: string };
  */
 export type Speaker = Omit<Member, "appellation">;
 
+
 /** A card's status belongs to the dated input, even for the Agent that made it. The plan chooses
  * the short version only after it knows which calls fit. Tallies follow the original option order. */
-export function cardFactOf(choice: CardRow, stamp: (at: Date) => string): ContextEntry {
+export function cardFactOf(choice: CardRow, stamp: (at: Date) => string, namesakes: Namesakes = NO_NAMESAKES): ContextEntry {
   const { card, poll, closed } = choice;
+  const maker = callName({ id: choice.agent, name: choice.maker, handle: choice.makerHandle }, namesakes);
   const closedAt = choice.closedAt ? stamp(choice.closedAt) : null;
   const closes = stamp(choice.closes);
   const when = stamp(choice.at);
+  // (Its people may share a name only here: one who left without a word is no longer of the conversation, and their answer stays.)
+  const people = poll?.people ?? [];
+  const shared: Namesakes = new Map([...sameNamed(people.filter(p => !p.erased)), ...namesakes]);
+  const names = (of: (options: number[] | null) => boolean) => people.filter(p => of(p.options)).map(p => (p.erased ? ERASED : callName(p, shared) + (p.left ? LEFT : "")));
   const tally = poll && card.options.map((label, i) => {
-    const by = poll.voters.filter(v => v.options.includes(i)).map(v => v.name);
+    const by = names(options => options?.includes(i) === true);
     return { label, count: by.length, by };
   });
   const render = (full: boolean) => {
     const question = full ? { question: card.question } : {};
     if (poll && tally) {
       const options = full ? tally : tally.map(({ count, by }) => ({ count, by }));
-      const result = { ...question, closed, closedAt, closes, options, not_yet: poll.pending };
-      return `（系统记录 ${when}，${choice.maker}发起的${card.mode === "signup" ? "认领" : "投票"}）${JSON.stringify(result)}`;
+      const result = { ...question, closed, closedAt, closes, options, not_yet: names(options => options === null) };
+      return `（系统记录 ${when}，${maker}发起的${card.mode === "signup" ? "认领" : "投票"}）${JSON.stringify(result)}`;
     }
-    const state = { ...question, ...(full ? { options: card.options } : {}), asked: choice.asked, closed,
+    const state = { ...question, ...(full ? { options: card.options } : {}), asked: callName({ id: choice.askedId, name: choice.asked, handle: choice.askedHandle }, namesakes), closed,
       closedAt, selected: choice.selected === null ? null : card.options[choice.selected], closes };
-    return `（系统记录 ${when}，${choice.maker}给出的选项）${JSON.stringify(state)}` +
+    return `（系统记录 ${when}，${maker}给出的选项）${JSON.stringify(state)}` +
       (closed === "time" ? "（系统记录）这些选项没人点，已过期。" : "");
   };
   return { role: "user", text: render(true), cardFact: { seq: Number(choice.seq), brief: render(false) }, attachments: [], created: true };
@@ -607,7 +627,7 @@ interface Loaded {
    * lists only those), and whether its text starts with a quote. `entry` is without the label, which goes before it once
    * the run's mark is drawn (`shown`).
    */
-  speaker: (Speaker & { present: boolean; quoted: boolean; called: boolean }) | null;
+  speaker: (Speaker & { as: string; present: boolean; quoted: boolean; called: boolean }) | null;
   /**
    * A call of the run from where what is shown begins or before (`callsSeen`), shown as its text only: its files, which the model is
    * never given or named, its sender, and why (T4 part 3, item 5; part 4, item C) — `not_visible` only when it is at or before the
@@ -637,6 +657,8 @@ interface MessageRow {
   sender_kind: "human" | "agent";
   sender_present: boolean;
   text: string | null;
+  /** Whom its text means (`messages.mentions`): among people or Agents of one name, the text says which (names.ts `sayWhich`). */
+  mentions: Mention[] | null;
   /**
    * Its files (messages/model.ts `attachmentsSql`: an album's, or its one), in the sender's order. Of a call at or before `from` (the
    * asker's line) they are never shown: only recorded (`Loaded.hidden`).
@@ -994,7 +1016,7 @@ async function loadPage(
        from (select ${run.choices ? "case when m.body ? 'card' then m.id end as choice_id, " : ""}m.seq::text as seq, m.sender_id, sp.display_name as sender_name, ${handleOf("sp")} as sender_handle, sp.kind as sender_kind,
             $8::boolean and exists (select 1 from memberships sm
                                      where sm.conversation_id = m.conversation_id and sm.principal_id = m.sender_id and ${inGroupNow("sm")}) as sender_present,
-            m.body ->> 'text' as text, ${attachmentsSql("m")} as attachments,
+            m.body ->> 'text' as text, m.mentions, ${attachmentsSql("m")} as attachments,
             case when $14::boolean and m.seq > $3 and (m.kind = 'file' or
               (m.sender_id = $1 and (m.body ? 'attachment' or m.body ? 'attachments')))
               then ${ownFilesSql("m")} end as own_files,
@@ -1092,6 +1114,8 @@ async function loadPage(
     const { date, time } = siteDateTime(at, run.timeZone ?? "UTC");
     return date.slice(5) + " " + time;
   };
+  const namesakes = run.group?.namesakes ?? NO_NAMESAKES;
+  const called = (r: (typeof rows)[number]): string => callName({ id: r.sender_id, name: r.sender_name, handle: r.sender_handle }, namesakes);
   const loaded = rows.flatMap((r): Loaded[] => {
     const role = r.sender_id === run.agentId ? "assistant" : group || r.sender_id === run.ownerId ? "user" : null;
     if (role === null) return [];
@@ -1101,8 +1125,8 @@ async function loadPage(
     const source = cards.get(run.agentId + "|" + r.choice_id);
     const choice = source && Number(source.seq) > (run.group?.after ?? 0) ? source : null;
     const tap = choice && Number(choice.answer) === seq && choice.selected !== null && choice.answered
-      ? `（系统记录 ${stamp(choice.answered)}，${r.sender_name}点了选项：${choice.card.options[choice.selected]}` : null;
-    const picked = tap && choice ? `${tap}，回答${choice.maker}的「${choice.card.question}」）` : null;
+      ? `（系统记录 ${stamp(choice.answered)}，${called(r)}点了选项：${choice.card.options[choice.selected]}` : null;
+    const picked = tap && choice ? `${tap}，回答${callName({ id: choice.agent, name: choice.maker, handle: choice.makerHandle }, namesakes)}的「${choice.card.question}」）` : null;
     const block = role === "assistant" && r.proposal_persona !== null ? renderProposalBlock({ persona: r.proposal_persona, intro: r.proposal_intro, field: r.proposal_field, appellation: r.proposal_appellation, about: r.proposal_about }) : null;
     // An earlier reply with visible text or a picture it drew, in a run that replays: its calls (harness design §3),
     // and an acknowledgement marked as one, so that it heads its answer's turn after the results (runtime/context.ts).
@@ -1146,7 +1170,7 @@ async function loadPage(
       const quote = quoteFor(replyTo, numbered, quotedLabels[0]);
       // Old replies may already contain copies. Leave the person's transcript and the words of every other
       // speaker untouched, but do not put the very same examples back in the assistant's voice on the next turn.
-      const words = role === "assistant" ? withoutDeliveryLabels(r.text ?? "") : picked ?? r.text ?? "";
+      const words = role === "assistant" ? withoutDeliveryLabels(r.text ?? "") : picked ?? sayWhich(r.text ?? "", r.mentions, namesakes);
       const said = entryText(words, quote, numbered ? quotedLabels.map(attachmentLabel) : []);
       const plain: ContextEntry = {
         role,
@@ -1196,6 +1220,7 @@ async function loadPage(
             id: r.sender_id,
             name: r.sender_name,
             handle: r.sender_handle,
+            as: called(r),
             role: speakerRole(r.sender_id, r.sender_kind, run.ownerId, run.group?.place ?? "group"),
             present: r.sender_present,
             quoted,
@@ -1206,7 +1231,7 @@ async function loadPage(
     const loadedOne: Loaded = { quote: visible && quoted ? replyTo : null, calls: r.answers === null ? [] : r.calls.map(Number), entry: build(null), build, excerpt, real: false, ask, asked: false, drawing, drawn: false, seq, answers: r.answers === null ? seq : Number(r.answers), reply: r.answers !== null, placed: r.placed, speaker, hidden, ...(quotedNames.length > 0 ? { quotedNames } : {}) };
     if (role === "user" && !picked) loadedOne.personSaid = r.text ?? "";
     if (choice && Number(choice.seq) === seq) {
-      const fact = cardFactOf(choice, stamp);
+      const fact = cardFactOf(choice, stamp, namesakes);
       // Keep the state immediately after a possible replay. File references can match only on the numbered pass.
       const paired = facts !== null && trace?.some(c => isCard(c.name) && c.outcome === "ok" && c.input && scope?.tools.has(c.name)) === true;
       return [loadedOne, { ...loadedOne, pollFact: !!choice.poll, entry: fact, build: () => fact, excerpt: false, ask: false, drawing: false, reply: paired, speaker: null, placed: false, hidden: null, quote: null, calls: [] }];
@@ -1262,16 +1287,16 @@ const unreadCoverage = (run: ContextRun, found: ReadonlyArray<{ seq: number; att
  * the run's `mark` (`speakerLabel`; a quote goes on the next line) — an album's label is its `lead` instead, shown before its
  * files (design 2026-12-01 §6.2); with no speaker or no mark, `entry` as it is. The one
  * rule of it: what a reply is shown (`shown`) and what the rolling summary weighs a message it replaces as
- * (agents/summary/job.ts) are both this.
+ * (agents/summary/job.ts) are both this. `as`: what `callName` calls them (absent: by name alone).
  */
 export function labelledEntry(
   entry: ContextEntry,
-  speaker: (Pick<Speaker, "name" | "handle" | "role"> & { quoted: boolean; called?: boolean }) | null,
+  speaker: (Pick<Speaker, "name" | "handle" | "role"> & { quoted: boolean; called?: boolean; as?: string }) | null,
   mark: string | null,
 ): ContextEntry {
   if (speaker === null || mark === null) return entry;
-  const { name, handle, role, quoted, called } = speaker;
-  const label = speakerLabel(mark, labelName(name, handle), role, called === true);
+  const { name, handle, as = labelName(name, handle), role, quoted, called } = speaker;
+  const label = speakerLabel(mark, as, role, called === true);
   // (A quote's own writer is not looked up: any quote here counts as somebody else's.)
   const others = role !== "你的主人" || quoted ? { others: true as const } : {};
   if (isAlbumEntry(entry)) return { ...entry, ...others, lead: label };
@@ -1285,7 +1310,7 @@ const shown = (l: Loaded, mark: string | null): ContextEntry => labelledEntry(l.
 
 /** Whether `mark` occurs in anything of a loaded message the model is shown: its text, its files' names, who said it. */
 const shows = (l: Loaded, mark: string): boolean =>
-  [l.entry.text, l.entry.receipt ?? "", ...filesOf(l.entry).map((a) => a.name), ...(l.quotedNames ?? []), l.speaker === null ? "" : labelName(l.speaker.name, l.speaker.handle)].some((s) => s.includes(mark));
+  [l.entry.text, l.entry.receipt ?? "", ...filesOf(l.entry).map((a) => a.name), ...(l.quotedNames ?? []), l.speaker?.as ?? ""].some((s) => s.includes(mark));
 
 // Reserve every number that is already in the material, before numbering a single result.
 export function reserveCitations(
@@ -1788,6 +1813,7 @@ export interface LoadedScene extends Omit<GroupScene, "people" | "morePeople"> {
   members: Member[];
   /** How many are in the group now besides the Agent (more than `members` when not all were read). */
   inGroup: number;
+  namesakes: Namesakes;
 }
 
 export async function loadGroupTitle(q: Queryable, conversationId: string): Promise<string | null> {
@@ -1816,7 +1842,7 @@ export async function loadGroupScene(
   );
   const mine = membership.rows[0];
   if (!mine) return null;
-  const title = await loadGroupTitle(q, conversationId);
+  const group = await q.query<{ title: string | null; here: Everybody }>(`select title, ${everybodyHereSql("$1")} as here from conversations where id = $1`, [conversationId]);
   const { rows } = await q.query<{ name: string; handle: string; intro: string }>(
     `select p.display_name as name, ${handleOf("p")} as handle, a.intro
        from memberships m
@@ -1845,7 +1871,7 @@ export async function loadGroupScene(
   );
   return {
     scene: {
-      title,
+      title: group.rows[0]?.title ?? null,
       agents: rows.slice(0, GROUP_AGENTS_NAMED),
       more: rows.length > GROUP_AGENTS_NAMED,
       members: people.rows.map((r) => ({
@@ -1856,6 +1882,7 @@ export async function loadGroupScene(
         appellation: r.id === agent.ownerId ? agent.ownerAppellation : r.appellation,
       })),
       inGroup: people.rows[0]?.in_group ?? 0,
+      namesakes: sameNamed(group.rows[0]?.here ?? []),
     },
     stay: { joinedSeq: Number(mine.joined_seq), joinedAt: mine.joined_at },
   };
@@ -1867,6 +1894,8 @@ export interface SocialScene {
   other: { id: string; name: string; handle: string; kind: "human" | "agent" };
   /** Whose Agent this is: the Agent's OWN owner alone (never the owner of the other party's Agent, who is a stranger to it), as the owner's own text shows the name. */
   owners: Array<{ id: string; displayName: string }>;
+  /** Those of the conversation who share a name (`namesakesHere`). */
+  namesakes: Namesakes;
 }
 
 /**
@@ -1877,8 +1906,8 @@ export interface SocialScene {
  */
 export async function loadSocialScene(q: Queryable, agent: Pick<AgentRow, "id" | "ownerId">, conversationId: string): Promise<SocialScene | null> {
   if (!(await currentMembership(q, conversationId, agent.id))) return null;
-  const { rows } = await q.query<{ id: string; name: string; handle: string; kind: "human" | "agent"; owner_id: string | null }>(
-    `select p.id, p.display_name as name, ${handleOf("p")} as handle, p.kind, p.owner_id
+  const { rows } = await q.query<{ id: string; name: string; handle: string; kind: "human" | "agent"; owner_id: string | null; here: Everybody }>(
+    `select p.id, p.display_name as name, ${handleOf("p")} as handle, p.kind, p.owner_id, ${everybodyHereSql("$1")} as here
        from social_pairs sp join principals p on p.id in (sp.a_id, sp.b_id)
       where sp.conversation_id = $1
       order by p.id`,
@@ -1891,21 +1920,27 @@ export async function loadSocialScene(q: Queryable, agent: Pick<AgentRow, "id" |
   return {
     other: { id: other.id, name: other.name, handle: other.handle, kind: other.kind },
     owners: owners.rows.map((o) => ({ id: o.id, displayName: o.display_name })),
+    namesakes: sameNamed(other.here ?? []),
   };
 }
 
 /**
  * Errands (B6b; plan D28): whose Agent asks for whom in errand `errandId`'s conversation, for Y's answer (`socialSystemText`'s
- * `askedBy`): the initiating Agent's display name and its owner's, as they are now. A plain read.
+ * `askedBy`): the initiating Agent's display name and its owner's, as they are now, as labels (`labelSafe`) and with the handle where
+ * one of `namesakes`, those of that conversation, has it too (`callName`): the asker's owner is not to be taken for Y's own. A plain read.
  */
-export async function askedByOf(q: Queryable, errandId: string): Promise<{ agent: string; onBehalfOf: string } | null> {
-  const { rows } = await q.query<{ agent: string; owner: string }>(
-    `select px.display_name as agent, pa.display_name as owner
+export async function askedByOf(q: Queryable, errandId: string, namesakes: Namesakes): Promise<{ agent: string; onBehalfOf: string } | null> {
+  const { rows } = await q.query<{ agent_id: string; agent: string; agent_handle: string; owner_id: string; owner: string; owner_handle: string }>(
+    `select px.id as agent_id, px.display_name as agent, ${handleOf("px")} as agent_handle, pa.id as owner_id, pa.display_name as owner, ${handleOf("pa")} as owner_handle
        from errands e join principals px on px.id = e.initiator_id join principals pa on pa.id = e.owner_id
       where e.id = $1`,
     [errandId],
   );
-  return rows[0] ? { agent: rows[0].agent, onBehalfOf: rows[0].owner } : null;
+  const r = rows[0];
+  return r ? {
+    agent: callName({ id: r.agent_id, name: r.agent, handle: r.agent_handle }, namesakes),
+    onBehalfOf: callName({ id: r.owner_id, name: r.owner, handle: r.owner_handle }, namesakes),
+  } : null;
 }
 
 /**

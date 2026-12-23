@@ -52,8 +52,8 @@ const asWritten = (lines: readonly Line[]): string[] => lines.map((l) => l.text)
 
 export function turnOf(s: Scene, kind: Kind, now = new Date(), whole = false): Turn {
   const once = whole ? asWritten : undefined;
-  const members = s.agents.map((name, i) => ({ id: `a${i}`, name, handle: `agent_${s.id.replace(/\W/g, "")}_${i}`, owner: s.person, ownerId: "p0", intro: "", field: "", persona: PERSONAS[i % PERSONAS.length]! }));
-  const room = { id: s.id, kind: "old-matter", lang: s.lang, heldout: s.heldout, title: null, people: [{ id: "p0", name: s.person }, { id: "p1", name: s.second }], members } as unknown as Room;
+  const members = s.agents.map((name, i) => ({ id: `a${i}`, name, handle: `agent_${s.id.replace(/\W/g, "")}_${i}`, owner: s.person, ownerId: "p0", ownerHandle: "owner", intro: "", field: "", persona: PERSONAS[i % PERSONAS.length]! }));
+  const room = { id: s.id, kind: "old-matter", lang: s.lang, heldout: s.heldout, title: null, people: [{ id: "p0", name: s.person, handle: "owner" }, { id: "p1", name: s.second, handle: "friend" }], members } as unknown as Room;
   const lines: Line[] = [];
   const person = (text: string) => lines.push({ seq: lines.length + 1, who: "p0", agent: false, name: s.person, handle: "owner", text });
   const second = (text: string) => lines.push({ seq: lines.length + 1, who: "p1", agent: false, name: s.second, handle: "friend", text });

@@ -182,14 +182,21 @@ export interface PollState {
   counts: number[];
   faces: PollState["voters"];
   picks: Map<string, number[]>;
+  /** The same people as their accounts are, `options` null for one still to answer: what a model's text calls them by (agents/context.ts
+   * `cardFactOf`). `voters`, `faces` and `pending` hold the names the screen shows. */
+  people: Array<{ id: string; name: string; handle: string; erased: boolean; left: boolean; options: number[] | null }>;
 }
+/** What stands for an account that was erased, and after the name of somebody who has left, on the screen and in a model's text. */
+export const ERASED = "已注销用户", LEFT = "（已退群）";
 
 export async function pollStates(q: Queryable, ids: string[]) {
   const states = new Map<string, PollState>();
   if (!ids.length) return states;
   // Read each roster once for the batch, even when hundreds of sockets see the same
   // question. Only retained answers survive departure. No name is copied into storage.
-  const { rows } = await q.query<Pick<PollState, "version" | "closed" | "closedAt"> & { id: string; person: string | null; name: string; options: number[] | null; size: number }>(
+  const { rows } = await q.query<Pick<PollState, "version" | "closed" | "closedAt"> & {
+    id: string; person: string | null; name: string; own: string; handle: string; erased: boolean; left: boolean; options: number[] | null; size: number;
+  }>(
     `with people as (
        select m.id, v.principal_id as person from messages m join memberships v
          on v.conversation_id=m.conversation_id and v.joined_seq<m.seq and v.left_seq is null
@@ -200,9 +207,10 @@ export async function pollStates(q: Queryable, ids: string[]) {
      select c.message_id as id, c.version, v.person, a.options, jsonb_array_length(m.body->'card'->'options') as size,
        coalesce(c.closed_why, case when c.closes_at <= statement_timestamp() then 'time' end) as closed,
        coalesce(c.closed_at, case when c.closes_at <= statement_timestamp() then c.closes_at end) as "closedAt",
-       case when p.erased_at is not null then '已注销用户' else p.display_name ||
+       p.display_name as own, p.handle::text as handle, p.erased_at is not null as erased, ms.id is null as "left",
+       case when p.erased_at is not null then '${ERASED}' else p.display_name ||
          case when count(*) over (partition by v.id,p.display_name)>1 then ' @'||p.handle::text else '' end ||
-         case when ms.id is null then '（已退群）' else '' end end as name
+         case when ms.id is null then '${LEFT}' else '' end end as name
        from message_cards c join messages m on m.id=c.message_id
        left join people v on v.id=m.id left join principals p on p.id=v.person
        left join memberships ms on ms.conversation_id=m.conversation_id and ms.principal_id=v.person
@@ -214,10 +222,11 @@ export async function pollStates(q: Queryable, ids: string[]) {
     let state = states.get(r.id);
     if (!state) {
       state = { version: r.version, closed: r.closed, closedAt: r.closedAt, voters: [], pending: [],
-        counts: Array(r.size).fill(0), faces: [], picks: new Map() };
+        counts: Array(r.size).fill(0), faces: [], picks: new Map(), people: [] };
       states.set(r.id, state);
     }
     if (!r.person) continue;
+    state.people.push({ id: r.person, name: r.own, handle: r.handle, erased: r.erased, left: r.left, options: r.options });
     if (!r.options) {
       state.pending.push(r.name);
       continue;

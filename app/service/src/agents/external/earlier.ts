@@ -1,4 +1,5 @@
 import { GROUP_CONTEXT_MESSAGES, loadContext, type ContextRun } from "../context.ts";
+import { namesakesHere } from "../names.ts";
 import { partTokens, type ContextEntry } from "../runtime/context.ts";
 import type { Resolved } from "../../models/resolve.ts";
 import type { Queryable } from "../../db.ts";
@@ -60,7 +61,10 @@ export async function earlierPage(
     ownerId: run.ownerId,
     conversationId: run.conversationId,
     coversSeq: upTo,
-    group: away ? { maxTokens: o.groupTokens, maxMessages: GROUP_CONTEXT_MESSAGES, after: window.after, calls: [], ...(run.place === "social" ? { place: "social" as const } : {}) } : null,
+    group: away ? {
+      maxTokens: o.groupTokens, maxMessages: GROUP_CONTEXT_MESSAGES, after: window.after, calls: [],
+      ...(run.place === "social" ? { place: "social" as const } : {}), namesakes: await namesakesHere(q, run.conversationId),
+    } : null,
     planRatio: 1,
     summary: { stored: null, shown: null },
     upTo,

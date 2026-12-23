@@ -187,6 +187,11 @@ describe("what a search gives", () => {
     // A bare name part: where @second_bot alone would call it, it names it; where two Agents share one, it names nobody.
     expect(await found("second_bot")).toEqual(["二号说：火锅要辣"]);
     expect(await found("jarvis")).toEqual([]);
+    // The two have one display name too: a hit says which of them it was, and what it says finds that one again.
+    const everybody = await searchOnce(owner, g, "@owen_bot 火锅怎么说的", { query: "火锅要" });
+    expect(everybody.results.map((r: any) => r.who)).toEqual([`贾维斯（@${nedJ.handle}）｜Agent`, `贾维斯（@${miaJ.handle}）｜Agent`, "二号｜Agent"]);
+    const again = await searchOnce(owner, g, "@owen_bot 第二位怎么说的", { query: "火锅", from: everybody.results[1].who });
+    expect(again.results.map((r: any) => r.text)).toEqual(["mia 的贾维斯：火锅要麻"]);
     // And never past a person: in a group where a person's handle is jarvis, a bare jarvis is that person.
     const jarvis = await signUp(app, "jarvis");
     const h = await group(app, owner, "乙群", [jarvis, mia]);

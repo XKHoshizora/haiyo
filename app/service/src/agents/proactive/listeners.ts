@@ -19,8 +19,9 @@ export interface Listener {
   /** `h1`, `h2`, … in owner id order; the hearsay question's key (the owner's own question is `{key}o`). */
   key: string;
   ownerId: string;
-  /** The owner's name as a label shows it (`labelName`). */
+  /** The owner's name as a label shows it (`labelName`), and the handle their questions add where another in the group has that name. */
   ownerName: string;
+  ownerHandle: string;
   /** The owner's Agents in the group that listen (memory on), in id order. */
   agentIds: string[];
   /** The latest seq any of them joined at: nothing from before it may be shown. */
@@ -85,6 +86,7 @@ export async function listenersFor(q: Queryable, conversationId: string, seq: nu
     key: `h${i + 1}`,
     ownerId: r.owner_id,
     ownerName: labelName(r.name, r.handle),
+    ownerHandle: r.handle,
     agentIds: r.agent_ids,
     joinedSeq: Number(r.joined_seq),
     reviewerId: r.reviewer_id,

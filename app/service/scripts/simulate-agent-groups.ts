@@ -55,11 +55,11 @@ export const JUDGE_PRICE = 0.042;
 type Asks = "any" | "each" | string[];
 type LaterKind = "closing" | "quiet" | "subject";
 interface Said { text: string; asks: Asks; called?: boolean }
-export interface Member { id: string; name: string; handle: string; owner: string; ownerId: string; intro: string; field: string; persona: string }
+export interface Member { id: string; name: string; handle: string; owner: string; ownerId: string; ownerHandle: string; intro: string; field: string; persona: string }
 export interface Room {
   id: string; kind: string; lang: string; heldout: boolean; title: string | null;
   /** Everybody who watches; the first is who writes. */
-  people: Array<{ id: string; name: string }>;
+  people: Array<{ id: string; name: string; handle: string }>;
   members: Member[];
   opening: Said;
   later: Said & { kind: LaterKind };
@@ -85,10 +85,10 @@ export function loadRooms(file: string | URL = new URL("../calibration/group-end
       const i = cast.agents.findIndex((a) => a.name === name);
       if (i < 0) say("an Agent who is not in its cast");
       const a = cast.agents[Math.max(0, i)]!;
-      return { id: `a${c}${i}`, name: a.name, handle: `owner${c}${a.owner}.a${i}`, owner: cast.owners[a.owner]!, ownerId: `p${c}${a.owner}`, intro: a.intro, field: a.field, persona: a.persona };
+      return { id: `a${c}${i}`, name: a.name, handle: `owner${c}${a.owner}.a${i}`, owner: cast.owners[a.owner]!, ownerId: `p${c}${a.owner}`, ownerHandle: `owner${c}${a.owner}`, intro: a.intro, field: a.field, persona: a.persona };
     });
     // The maker of a group brings an Agent, and an owner watches from their first Agent on.
-    const people = cast.owners.map((name, i) => ({ id: `p${c}${i}`, name })).filter((p) => members.some((m) => m.ownerId === p.id));
+    const people = cast.owners.map((name, i) => ({ id: `p${c}${i}`, name, handle: `owner${c}${i}` })).filter((p) => members.some((m) => m.ownerId === p.id));
     if (people[0]?.id !== `p${c}0`) say("the one who writes has no Agent there");
     if (members.length < 3 || members.length > 6 || new Set(r.agents).size !== members.length) say("3 to 6 different Agents");
     const opening: Said = { text: r.opening, asks: r.asks, ...(r.called ? { called: true } : {}) };
@@ -157,8 +157,8 @@ export function groupTurn(room: Room, lines: readonly Line[], speaker: Member, c
   const language = answering ? detectLanguage(answering.text) ?? undefined : undefined;
   const systemFor = (tools: boolean, mark: string) => {
     const s = agentGroupSystemText(speaker, speaker.owner, room.members, now, ZONE, mark, {
-      people: room.people.map((p) => ({ name: labelSafe(p.name), watching: true })), title: room.title, look: "", language, ownerAppellation: null,
-      opening: false, answering, redraft: null, ...(tools ? { tools: { web: "unavailable" } } : {}),
+      people: room.people.map((p) => ({ id: p.id, name: labelSafe(p.name), handle: p.handle, watching: true })), title: room.title, look: "", language, ownerAppellation: null,
+      opening: false, answering: answering && { ...answering, senderId: answering.who }, redraft: null, ...(tools ? { tools: { web: "unavailable" } } : {}),
     });
     return { ...s, text: `${s.text}\n\n${DIAGRAM_LINE_GROUP}`, rest: `${s.rest}\n\n${DIAGRAM_LINE_GROUP}` };
   };

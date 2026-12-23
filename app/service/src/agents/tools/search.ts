@@ -1,12 +1,13 @@
 import { cleanToolText } from "./clean.ts";
 import type { Tx } from "../../db.ts";
 import type { MessageRef } from "../../messages/lookups.ts";
-import { inSearchBudget, searchRows, type MatchedSearchRow } from "../../messages/search.ts";
+import { inSearchBudget, isAccountIn, searchRows, type MatchedSearchRow } from "../../messages/search.ts";
 import { cutToWeight, lastToWeight, weight } from "../../metering/tokens.ts";
 import type { ToolSpec } from "../../models/gateway.ts";
 import { askerLine } from "../context.ts";
 import type { ToolOutcome } from "../runtime/port.ts";
-import { cleanText, labelName, NO_GROUP_TITLE, oneLine, speakerRole, TOOL_MATERIAL } from "../runtime/prompt.ts";
+import { namesakesIn } from "../names.ts";
+import { callName, cleanText, labelName, NO_GROUP_TITLE, NO_NAMESAKES, oneLine, speakerRole, TOOL_MATERIAL, type Namesakes } from "../runtime/prompt.ts";
 import { groupPlaceSql, type Place } from "../../social/place.ts";
 import { handleByRemark } from "../../principals/remarks.ts";
 import { siteDateTime, siteWeekday, zoneOf } from "./clock.ts";
@@ -119,12 +120,23 @@ function day(text: string): string | null {
 
 /**
  * Whom `from` names, as the model may write it: cleaned, without a leading `@`, and without what follows a `｜` (a
- * result's `who` is `name｜role`); null when nothing is left.
+ * result's `who` is `name｜role`); null when nothing is left. Of `name（@handle）`, as one of two of a name is called (`callName`), the
+ * handle, and that account alone (`account`). An `@…` by itself may be an account or a name: `look` finds out (`maybe`).
  */
-function sender(from: string | undefined): string | null {
+function sender(from: string | undefined): Asked["from"] {
   if (from === undefined) return null;
-  const name = cleanText(from).replace(/^@+/, "").split(/[｜|]/)[0]!.trim();
-  return name === "" ? null : name;
+  const cleaned = cleanText(from), written = cleaned.replace(/^[@＠]+/, "").split(/[｜|]/)[0]!.trim();
+  const handle = /[（(][@＠]([A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)?)[）)]$/.exec(written)?.[1];
+  if (handle !== undefined) return { name: handle, account: true };
+  return written === "" ? null : { name: written, account: written === cleaned ? false : "maybe" };
+}
+
+/** What a search was asked for, as `look` takes it. */
+interface Asked {
+  term: string;
+  from: { name: string; account: boolean | "maybe" } | null;
+  before: string | null;
+  after: string | null;
 }
 
 /** Where `term` first is in `text`, case ignored (on `text` itself: a lower-cased copy may differ in length); -1 when nowhere. */
@@ -205,8 +217,12 @@ export function listedFiles<F extends { id: string }>(files: readonly F[], match
 interface Found {
   /** With what the statement matched of each (`matched_files`), so an album's matched files lead (`listedFiles`). */
   rows: MatchedSearchRow[];
+  /** Whose words it looked for (`from`, `fromAccount`: messages/search.ts), as it came to understand `Asked.from`: what is looked for elsewhere too. */
+  whose: { from: string | null; fromAccount: boolean };
   /** In a group: whether everyone the reply answers is the Agent's owner (rule 3's hint). */
   ownerAsked: boolean;
+  /** Who shares a name in each conversation something was found in (agents/names.ts); none kept for the Agent's own (its two are known by role). */
+  namesakes: Map<string, Namesakes>;
 }
 
 /** Whether `err` is Postgres cancelling a statement past its time (`statement_timeout`). */
@@ -249,7 +265,7 @@ export async function searchMessages(deps: ToolDeps, scope: RunScope, input: Sea
 
   if (found.rows.length === 0) {
     // Only a group's nothing starts the elsewhere hook (a social conversation never looks anywhere else).
-    if (scope.place === "group") lookElsewhere(deps, scope, { term, from, before, after });
+    if (scope.place === "group") lookElsewhere(deps, scope, { term, ...found.whose, before, after });
     const note = scope.place === "social" ? NOT_FOUND_HERE : scope.place === "group" ? NOT_FOUND_IN_GROUP + (found.ownerAsked ? ASK_ME_AT_HOME : "") : NOT_FOUND;
     return { output: { results: [], note }, query: term };
   }
@@ -271,7 +287,7 @@ function lookElsewhere(deps: ToolDeps, scope: RunScope, ask: ElsewhereAsk): void
 }
 
 /** The search's one transaction: where it may look, then the rows; in a group with nothing found, who asked. */
-async function look(t: Tx, deps: ToolDeps, scope: RunScope, o: { term: string; from: string | null; before: string | null; after: string | null }): Promise<Found> {
+async function look(t: Tx, deps: ToolDeps, scope: RunScope, o: Asked): Promise<Found> {
   let conversationIds: string[];
   let window = null;
   let line = 0;
@@ -295,9 +311,15 @@ async function look(t: Tx, deps: ToolDeps, scope: RunScope, o: { term: string; f
     // In its own conversation, nothing after what the reply covers either (`heardTo`: what it is shown ends there; a message written
     // since waits for a reply of its own — T2 fix 1, F2b); its groups are other conversations, searched as before.
     window = { conversationId: scope.conversationId, after: 0, upTo: scope.heardTo };
-    // 备注名, slice 2: here — the owner's own conversation, and nowhere else — a `from` that is the name the owner gave someone means
-    // that one (their handle is what the statement matches).
-    if (o.from !== null) o = { ...o, from: (await handleByRemark(t, scope.ownerId, o.from)) ?? o.from };
+  }
+  let from = o.from?.name ?? null, fromAccount = o.from?.account === true;
+  // An `@…` that is somebody's account in these conversations is that account, whatever anybody is called; else it is a name after an `@`.
+  if (o.from?.account === "maybe") fromAccount = await isAccountIn(t, conversationIds, o.from.name);
+  // 备注名, slice 2: here — the owner's own conversation, and nowhere else — a `from` that is the name the owner gave someone means
+  // that one (their handle is what the statement matches, and nobody else's name).
+  if (scope.place === "own" && from !== null && !fromAccount) {
+    const called = await handleByRemark(t, scope.ownerId, from);
+    if (called !== null) [from, fromAccount] = [called, true];
   }
   // Never what this run answers and is shown (in a group its calls and the latest message it covers; in its own
   // conversation the owner's messages its call shows, from `shownFrom`): its model has them already, and a question would
@@ -312,6 +334,8 @@ async function look(t: Tx, deps: ToolDeps, scope: RunScope, o: { term: string; f
   const rows = await searchRows(t, scope.agentId, {
     conversationIds,
     ...o,
+    from,
+    fromAccount,
     // (Task TZ: `before` / `after` are days of the person the reply answers — the day its "now" is told in.)
     timeZone: zoneOf(scope),
     window,
@@ -327,7 +351,8 @@ async function look(t: Tx, deps: ToolDeps, scope: RunScope, o: { term: string; f
     const asked = await t.query<{ only: boolean | null }>("select coalesce(asker_ids, '{}') = array[$2::uuid] as only from agent_runs where id = $1", [scope.id, scope.ownerId]);
     ownerAsked = asked.rows[0]?.only === true;
   }
-  return { rows, ownerAsked };
+  const elsewhere = [...new Set(rows.map((r) => r.conversation_id))].filter((id) => scope.place !== "own" || id !== scope.conversationId);
+  return { rows, whose: { from, fromAccount }, ownerAsked, namesakes: await namesakesIn(t, elsewhere) };
 }
 
 /** The longest numbers a reply's search can mint (`refs.ts`: six digits), whose tokens results are measured with. */
@@ -337,7 +362,7 @@ const WIDEST_FILE = "f999999";
 /**
  * The results handed over: the newest first, at most `SEARCH_RESULTS_MAX`, then as many as fit `TOOLS.resultMaxWeight`
  * whole (measured with the widest numbers, then numbered); `more` when any found were left out. Who wrote each (`name｜
- * role`, as a group's labels name people: by account, never by what anyone wrote; `你自己` for the Agent), when (the
+ * role`, as a group's labels name people, `callName`: by account, never by what anyone wrote; `你自己` for the Agent), when (the
  * site's time, `YYYY-MM-DD HH:mm 周X`), what (`excerpt`), where (in the Agent's own conversation, a group's title for
  * what was said there), and a file's number and name (a call the run answers, which its model is shown as its text only
  * when it is at or before a group reply's line, is never among them: item E). In a group the run's mark is taken out of whatever someone else wrote; the rest is shown as it is
@@ -350,6 +375,7 @@ function fit(found: Found, deps: ToolDeps, scope: RunScope, term: string): { res
     const seq = Number(row.seq);
     // Who they are to the Agent by account, as a group's labels say it (`speakerRole`); the Agent itself is `你自己`.
     const role = row.sender_id === scope.agentId ? null : speakerRole(row.sender_id, row.sender_kind, scope.ownerId, scope.place === "social" ? "social" : "group");
+    const name = callName({ id: row.sender_id, name: row.sender_name, handle: row.sender_handle }, found.namesakes.get(row.conversation_id) ?? NO_NAMESAKES);
     const { date, time } = siteDateTime(row.created_at, zoneOf(scope));
     const elsewhere = scope.place === "own" && row.conversation_id !== scope.conversationId;
     // A one-file message's file (`file`, as before albums); an album's (`files`, matched first, at most RESULT_FILES_MAX, `moreFiles`).
@@ -359,7 +385,7 @@ function fit(found: Found, deps: ToolDeps, scope: RunScope, term: string): { res
     const result: Result = {
       ref: scope.refs.token(WIDEST_MESSAGE),
       ...(elsewhere ? { where: oneLine(clean(cleanText(row.title ?? ""))) || NO_GROUP_TITLE } : {}),
-      who: role === null ? BY_YOU : `${clean(labelName(row.sender_name, row.sender_handle))}｜${role}`,
+      who: role === null ? BY_YOU : `${clean(name)}｜${role}`,
       when: `${date} ${time} ${siteWeekday(row.created_at, zoneOf(scope))}`,
       text: excerpt(clean(row.text ?? ""), term),
       ...(file ? { file: { ref: scope.refs.token(WIDEST_FILE), name: file.name } } : {}),

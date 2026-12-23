@@ -2,7 +2,9 @@
 // are authored here. The offline check sends nothing. A measurement prints only counts, never a state, an answer or an error body.
 import { friendsSchema } from "../src/config.ts";
 import { createJudge, type Answer } from "../src/judge/client.ts";
-import { answeredAll, HUSH, sameNamed, sayWhich, type TranscriptLine } from "../src/agents/friends/continue.ts";
+import { answeredAll, HUSH, type TranscriptLine } from "../src/agents/friends/continue.ts";
+import { sayWhich } from "../src/agents/names.ts";
+import { callName, sameNamed } from "../src/agents/runtime/prompt.ts";
 import { candidates, GROUP_OPTIONS, groupQuestions, groupState, decideLine, rulesFor, whomItCalls } from "../src/agents/friends/group-decision.ts";
 
 const halves = [
@@ -22,8 +24,13 @@ function settings() {
   try {
     return friendsSchema.parse(JSON.parse(process.env.FRIENDS || "{}"));
   } catch {
-    process.exit(2);
+    return stop("FRIENDS is not valid settings");
   }
+}
+/** Says why nothing is measured (names of settings only, never what they hold) and ends. */
+function stop(why: string): never {
+  console.error(`calibrate-agent-groups: ${why}`);
+  process.exit(2);
 }
 const rules = settings();
 const followUp = [
@@ -32,8 +39,9 @@ const followUp = [
 ];
 const mode = process.argv[2];
 const check = mode === "--check";
-if (!check && mode !== "--tune" && mode !== "--heldout") process.exit(2);
-if (!check && (!process.env.JUDGE_URL || !process.env.JUDGE_KEY || !process.env.JUDGE_MODEL)) process.exit(2);
+if (!check && mode !== "--tune" && mode !== "--heldout") stop("say --check (offline), --tune or --heldout");
+const missing = ["JUDGE_URL", "JUDGE_KEY", "JUDGE_MODEL"].filter((name) => !process.env[name]);
+if (!check && missing.length) stop(`${missing.join(", ")} not set: the judgement model a measurement asks`);
 const judge = check ? null : createJudge({
   model: process.env.JUDGE_MODEL!, channels: [{ url: process.env.JUDGE_URL!, apiKeyEnv: "JUDGE_KEY" }], timeoutMs: 10000, dailyLimit: 1000,
 });
@@ -83,8 +91,9 @@ async function measure(half: number) {
         owed = [...new Set([...wanted, ...owed])];
         // (A line here picks one Agent at most, and begins with it.)
         const mentions = picked.map((id) => ({ id, start: 0, length: 1 + roster.find((m) => m.id === id)!.name.length }));
-        const latest = { name: agent?.name ?? writer, text: sayWhich(text, mentions, sameNamed(roster)), agent: Boolean(agent) };
-        const room = roster.map((m) => ({ name: options.find((o) => o.id === m.id)?.label ?? m.name, owner: host, persona: "" }));
+        const shared = sameNamed(roster);
+        const latest = { name: agent ? callName(agent, shared) : writer, text: sayWhich(text, mentions, shared), agent: Boolean(agent) };
+        const room = roster.map((m) => ({ name: callName(m, shared), owner: host, persona: "" }));
         const held = rulesFor(rules, { picked, called: whomItCalls(roster, writer, text, picked) }, options);
         const requests = groupQuestions(options, !agent, held);
         const questions = requests.flatMap((r) => r.questions);
@@ -112,6 +121,8 @@ async function measure(half: number) {
         if (stop && (next.length || hush?.type !== "noul" || hush.p < rules.groupAt)) counts.afterStop++;
         if (!owed.length && next.length) counts.unasked++;
         pending = next;
+        // A half is hundreds of calls, one after another: what a run that is cut short came to is seen too, and that it is under way.
+        if (judge && counts.judgements % 50 === 0) console.log(JSON.stringify({ event: "group_so_far", half, ...counts }));
       };
       const host = half ? "Robin" : "Jo";
       if (scenario === 500) {
