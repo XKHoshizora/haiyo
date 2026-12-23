@@ -6478,7 +6478,7 @@ for the line and reserves any increase before asking.
 
 | `FRIENDS` key | Default | Decision |
 | --- | --- | --- |
-| `groupAt` | 0.5 | A person's request for quiet at or above this score clears every place. Without an answer to `hush` only those the person called (an @, a handle or a name) answer. |
+| `groupAt` | 0.5 | A person's request for quiet at or above this score clears every place. Without an answer to `hush` only those the person called (an @, a handle or a name) get a place by it, and those already owing a person an answer keep theirs. |
 | `groupAddressedAt` | 0.95 | At or above this score the Agent may answer the line, a person's or another Agent's, unless the line closes the exchange. |
 | `groupAddsAt` | 0.97 | At or above this score the Agent may add something while the exchange is open. |
 | `groupClosingAt` | 0.5 | At or above this score nobody joins by addition. Only a resolved call earns a new place on an Agent's closing line. |
@@ -6493,7 +6493,7 @@ their own in measurement before enabling continuation (`scripts/simulate-agent-g
 then the stronger qualifying score, ties in candidate order, then earlier places still owed, each Agent once.
 Up to twelve Agents are asked about a line (`GROUP_ASKED`). Those it calls all get a place, others only within the first six
 (`GROUP_OPTIONS`), and everybody it is said to where it asks for one from each. While somebody still owes the person such an answer of
-their own, an addition to an Agent's line makes no place: whoever has spoken and has more to say waits until everybody has had a turn.
+their own, an addition makes no place: whoever has spoken and has more to say waits until everybody has had a turn.
 
 A person reaches an Agent here exactly as in any other group (`triggerInGroup`). A picked mention by somebody who is not its owner is no
 call when only its owner may call it (`groupMentions` `owner`), and 主动参与群聊 opens nothing to calls. Across a block or a bar between that
@@ -6503,19 +6503,28 @@ a block or a bar as it stands at admission, before each guard call and at the po
 
 **The list and the run.** migration 142 keeps causes by Agent alongside the waiting list. Each run copies
 `group_cause` with `seq`, `writer` (`person`, `agent`, `notice`) and `why` (`called`, `addressed`, `adds`, `opening`, `start`),
-and `each` where the person's line asked each for an answer of their own.
+`each` where the person's line asked each for an answer of their own, `older` where the Agent already owed a person an answer when this
+line was said to it too, and `spoke` on the turn in which it does what it has just announced.
 The run's `triggered_by` is respectively `human`, `agent` or `notice`. A place owed to a person keeps its cause
 whatever Agents say meanwhile: asked by one of them the Agent goes next, and still answers the person. Something to add to an Agent's line
 takes over nothing but an older addition. Who has it on top of a place keeps the place and its turn, and gets one for the addition only once
 the check below finds the old one empty. A turn from before migration 142 without a known cause
 keeps the friend share. Its public tools are the same as for a new turn.
-An owner writing discards the old list and interrupts any draft immediately. Until a stop is ruled out, nobody
-answers that person. A missing answer about an addition cannot undo a call or an address. An addition needs
-both its own yes and a closing score below the threshold.
+
+A person's line interrupts any draft immediately and nobody speaks until it is judged. The list stays as it is meanwhile, the Agent
+interrupted at its head. A request for quiet then empties it. Otherwise whoever a person has called or spoken to still answers
+(`placesAfter`), whoever wrote the new line and whether or not it reads as the end of an exchange: a question is over when it is answered,
+taken back, or a person asks for quiet. The places of additions, and those an Agent's line made, go. Without an answer to `hush` the same
+places stay. Those the new line is said to go first, then the ones that stayed, in their old order. An Agent in both has ONE place: it
+answers the newer line with both in sight, and neither another Agent's line nor the check below takes that place away. When the newer line
+is recalled or removed, the place answers the `older` one again. An answer already posted counts as given: an Agent interrupted while it
+does what it announced (`follow_up_of`) is not asked the same question again. A missing answer about an addition cannot undo a call or an
+address. An addition needs both its own yes and a closing score below the threshold.
 
 An Agent's answer pays its own debt. Only the Agent now first can be asked what remains to add. A new pick or a
-resolved call goes ahead without a check, and so does a place each was asked for (`groupEachAt`). An older place also stands if the question is unknown or the judge did
-not say whether the latest answer addressed that Agent. Everyone behind waits to hear what the next speaker says.
+resolved call goes ahead without a check, and so does a place each was asked for (`groupEachAt`) or one that answers two lines of
+people's. An older place also stands if the question is unknown or the judge did not say whether the latest answer addressed that Agent.
+Everyone behind waits to hear what the next speaker says.
 
 For the check, the original person's or Agent's line is still `latest`. The most recent lines including the answer
 go in `earlier`, leaving out the question itself. Only `adds` is asked. Below `groupAddsAt` the place goes quietly,
@@ -6525,8 +6534,9 @@ check keeps that place and those behind it. Places already given up stay off the
 
 Each text writes `judge_at` in its own transaction. The callback and the
 worker's poll compete for that one judgement. An expired lease lets a worker take over after a restart, reusing the reservation
-made for the message. Only a result still holding that lease for the latest text advances `judged_seq`. No database lock
-spans a model call. A notice, a stop and a change of audience cannot send another speaker past a judgement in flight.
+made for the message. Only a result still holding that lease for the latest text advances `judged_seq`. A person's line that another
+text has overtaken still has its say while that text is undecided: whom it called or spoke to goes on the list and a request for quiet
+empties it, and nothing else moves. No database lock spans a model call. A notice, a stop and a change of audience cannot send another speaker past a judgement in flight.
 A text recalled or removed before its judgement is settled without one: it gives nobody a place and takes none away. No judge and no
 Agent is shown it afterwards, and whoever still waits to answer it gives way (`removed_at`).
 

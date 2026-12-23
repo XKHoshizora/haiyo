@@ -1,0 +1,401 @@
+import { expect, it, vi } from "vitest";
+import type { GroupCause } from "../src/agents/friends/groups.ts";
+import { hermetic } from "./errands-b-config.ts";
+import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
+import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
+import { useApp } from "./helpers/harness.ts";
+import { scriptedJudge } from "./helpers/judge.ts";
+import { scriptedGateway } from "./helpers/models.ts";
+
+// Seen in review, 2026-12-23: somebody asked an Agent of a group for a place to eat, somebody else said they were hungry too, and the
+// question was never answered. What a person asked of an Agent stays asked until it is answered, taken back, or a person asks for quiet.
+const judge = scriptedJudge();
+const gateway = scriptedGateway();
+const { app, db } = useApp({
+  ...hermetic(SITE_ENV, {
+    social: { enabled: true }, friends: { groups: true, turnDelayMs: 0, groupTalk: "on" }, agentOthersRunsPerMinute: 100,
+    judge: { model: "jev-1", channels: [{ url: "https://judge-a.example.test/v1/systemone", apiKeyEnv: "UPSTREAM_TEST_KEY" }], timeoutMs: 5000, dailyLimit: 1000 } as never,
+  }),
+  models: gateway, judge, agentWorker: false, tools: true,
+});
+
+type Member = { id: string; name: string; handle: string };
+let n = 0;
+/** Two people and three Agents: x and z are a's, y is b's. */
+async function room() {
+  const a = await signUp(app, `owea${++n}`), b = await signUp(app, `oweb${++n}`);
+  await befriend(app, a, b);
+  const agent = async (who: Actor): Promise<Member> => {
+    const made = await mustCreateAgent(app, who, { handle: `owes${++n}q`, name: `甲乙${n}号`, proactive: true, model: { source: "site", id: "fast" } });
+    return { id: made.id as string, name: made.name as string, handle: made.handle as string };
+  };
+  const x = await agent(a), y = await agent(b), z = await agent(a);
+  const f = await api(app, a, "POST", "/api/agent-friends", { agentId: x.id, with: y.id });
+  // That friendship owes a hello. Here it must not be the turn we are testing.
+  await db.query("update agent_friendships set turn_agent = null, turn_kind = null, turn_at = null, turn_key = null where id = $1", [f.json.id]);
+  const made = await api(app, a, "POST", "/api/conversations", { title: "g", memberIds: [], agentIds: [x.id, y.id, z.id] });
+  expect(made.status).toBe(201);
+  await app.friends.idle();
+  return { a, b, x, y, z, id: made.json.id as string };
+}
+
+/** What the judge makes of the line being judged: whom it is said to, who could add to it, a stop, and an end. Nothing else is so. */
+const heard = (line: { to?: Member[]; adds?: Member[]; hush?: number; closing?: number; each?: number; still?: number } = {}) =>
+  judge.answer((state, questions) => {
+    const x = state.startsWith('{"room"') ? (JSON.parse(state) as { x: string }).x : "";
+    const among = (some?: Member[]) => Number(some?.some((m) => m.name === x) ?? false);
+    return Object.fromEntries(questions.map(({ key }) => [key, key.startsWith("addressed_") ? among(line.to) : key.startsWith("adds_waiting") ? line.still ?? 0
+      : key.startsWith("adds_") ? among(line.adds) : key === "hush" ? line.hush ?? 0 : key === "closing" ? line.closing ?? 0 : key === "each" ? line.each ?? 0 : 0]));
+  });
+
+/** `who` says it; with `calls`, picking each of them by an @. */
+async function say(who: Actor, id: string, text: string, calls: Member[] = []): Promise<number> {
+  let words = "";
+  const mentions = calls.map((m) => {
+    const start = words.length;
+    words += `@${m.name} `;
+    return { id: m.id, start, length: m.name.length + 1 };
+  });
+  const sent = await api(app, who, "POST", `/api/conversations/${id}/messages`, { text: words + text, clientTxn: `owed${++n}`, ...(calls.length ? { mentions } : {}) });
+  expect(sent.status).toBe(201);
+  await app.friends.idle();
+  return Number((await db.query("select max(seq) as seq from messages where conversation_id = $1 and sender_id = $2", [id, who.id])).rows[0].seq);
+}
+const list = async (id: string) =>
+  (await db.query<{ waiting: string[]; causes: Record<string, GroupCause>; judge_at: Date | null }>("select waiting, causes, judge_at from agent_groups where conversation_id = $1", [id])).rows[0]!;
+const waiting = async (id: string) => (await list(id)).waiting;
+const posts = async (id: string) => (await db.query<{ sender_id: string }>(
+  "select m.sender_id from messages m join principals p on p.id = m.sender_id where m.conversation_id = $1 and m.kind = 'text' and p.kind = 'agent' order by m.seq", [id])).rows.map((r) => r.sender_id);
+/** What the last request to the chat model showed of the room's lines. */
+const shown = () => gateway.calls.at(-1)!.messages.flatMap((m) => m.parts.map((p) => (p.type === "text" ? p.text : ""))).join("\n");
+/** The one Agent due writes its line; nobody is brought in by it. */
+async function speaks(id: string, who: Member, text = "吃火锅吧。", still = 0) {
+  const before = await posts(id);
+  heard({ still });
+  expect(await app.friends.tick()).toBe(1);
+  gateway.reply(text);
+  expect(await app.agentWorker.runOnce()).toBe(true);
+  await app.friends.idle();
+  expect(await posts(id)).toEqual([...before, who.id]);
+}
+const rests = async (id: string) => {
+  expect(await waiting(id)).toEqual([]);
+  expect(await app.friends.tick()).toBe(0);
+};
+/** The one due is at its answer when `meanwhile` happens. What it had written of it is not posted. */
+async function interrupted(id: string, meanwhile: () => Promise<unknown>) {
+  const before = await posts(id);
+  expect(await app.friends.tick()).toBe(1);
+  const hold = gateway.hang();
+  const working = app.agentWorker.runOnce();
+  await hold.reached;
+  await meanwhile();
+  hold.release("还没写完的半句");
+  expect(await working).toBe(true);
+  await app.friends.idle();
+  expect(await posts(id)).toEqual(before);
+}
+
+it.each([["queued", "a"], ["queued", "b"], ["being written", "a"], ["being written", "b"]] as const)(
+  "a remark right after a question interrupts the answer (%s), and the Agent asked still answers, having seen both (said by %s)", async (when, who) => {
+    const { a, b, x, id } = await room();
+    heard();
+    const question = await say(a, id, "推荐个周五吃饭的地方", [x]);
+    // Reads as a line that wants no reply, and asks nobody for quiet.
+    const remark = async () => {
+      heard({ closing: 1 });
+      await say(who === "a" ? a : b, id, "哈哈我也饿了");
+    };
+    if (when === "queued") {
+      expect(await app.friends.tick()).toBe(1);
+      await remark();
+      expect(await app.agentWorker.runOnce()).toBe(false);
+    } else await interrupted(id, remark);
+    expect(await list(id)).toMatchObject({ waiting: [x.id], causes: { [x.id]: { seq: question, writer: "person", why: "called", asked: [question] } } });
+    await speaks(id, x);
+    expect(shown().indexOf("推荐个周五吃饭的地方")).toBeGreaterThan(-1);
+    expect(shown().indexOf("哈哈我也饿了")).toBeGreaterThan(shown().indexOf("推荐个周五吃饭的地方"));
+    await rests(id);
+    expect((await db.query("select status, group_cause ->> 'seq' as seq from agent_runs where conversation_id = $1 order by created_at", [id])).rows)
+      .toEqual([{ status: "cancelled", seq: String(question) }, { status: "done", seq: String(question) }]);
+  });
+
+it("three lines in a row to one Agent, each while it writes, get one answer to the last that asks it, with all three in sight", async () => {
+  const { a, x, id } = await room();
+  heard();
+  const first = await say(a, id, "推荐个周五吃饭的地方", [x]);
+  let second = 0;
+  await interrupted(id, async () => { second = await say(a, id, "要便宜点的", [x]); });
+  await interrupted(id, () => say(a, id, "我真的好饿"));
+  expect(await list(id)).toMatchObject({ waiting: [x.id], causes: { [x.id]: { seq: second, writer: "person", why: "called", asked: [first, second] } } });
+  await speaks(id, x);
+  for (const text of ["推荐个周五吃饭的地方", "要便宜点的", "我真的好饿"]) expect(shown()).toContain(text);
+  await rests(id);
+});
+
+it("a person who asks for quiet takes every question back, whoever asked it", async () => {
+  const { a, b, x, y, id } = await room();
+  heard({ to: [y] });
+  await say(a, id, "推荐个周五吃饭的地方", [x]);
+  expect(await waiting(id)).toEqual([x.id, y.id]);
+  await interrupted(id, async () => {
+    heard({ hush: 1, to: [x, y] });
+    await say(b, id, "都先别说了");
+  });
+  await rests(id);
+});
+
+it("whoever the new line calls goes first, those still owing a person follow in their old order, and an Agent in both answers once", async () => {
+  const { a, b, x, y, z, id } = await room();
+  heard({ to: [x, y] });
+  const question = await say(a, id, "大家推荐个周五吃饭的地方");
+  expect(await waiting(id)).toEqual([x.id, y.id]);
+  heard();
+  const other = await say(b, id, "你那天有空吗？", [z]);
+  expect(await waiting(id)).toEqual([z.id, x.id, y.id]);
+  const again = await say(b, id, "你最会挑了，快说", [y]);
+  const { waiting: order, causes } = await list(id);
+  expect(order).toEqual([y.id, z.id, x.id]);
+  expect(causes[x.id]).toEqual({ seq: question, writer: "person", why: "addressed", asked: [question] });
+  expect(causes[z.id]).toEqual({ seq: other, writer: "person", why: "called", asked: [other] });
+  expect(causes[y.id]).toMatchObject({ seq: again, writer: "person", why: "called", asked: [question, again] });
+  for (const m of [y, z]) await speaks(id, m, undefined, 1);
+  await speaks(id, x);
+  await rests(id);
+});
+
+it("what another Agent asked for, and what nobody asked for, goes when a person speaks", async () => {
+  const { a, b, x, y, z, id } = await room();
+  // z only has something to add to the person's line. x asks y.
+  heard({ to: [x], adds: [z] });
+  await say(a, id, "推荐个周五吃饭的地方");
+  expect(await waiting(id)).toEqual([x.id, z.id]);
+  heard({ to: [y], still: 1 });
+  expect(await app.friends.tick()).toBe(1);
+  gateway.reply(`吃火锅吧。${y.name}，你说呢？`);
+  expect(await app.agentWorker.runOnce()).toBe(true);
+  await app.friends.idle();
+  const before = await list(id);
+  expect(before.waiting).toEqual([y.id, z.id]);
+  expect([before.causes[y.id]!.writer, before.causes[z.id]!.why]).toEqual(["agent", "adds"]);
+  heard({ closing: 1 });
+  await say(b, id, "哈哈我也饿了");
+  await rests(id);
+});
+
+it("a remark in the middle of a round everybody was asked for leaves the others their turn, whatever has been said by then", async () => {
+  const { a, b, x, y, z, id } = await room();
+  heard({ to: [x, y, z], each: 1 });
+  await say(a, id, "每人推荐一家店");
+  await speaks(id, x, "火锅店。");
+  expect(await waiting(id)).toEqual([y.id, z.id]);
+  // x has more to say to the remark as well. It has had its turn.
+  heard({ adds: [x] });
+  await say(b, id, "哈哈我也饿了");
+  expect(await waiting(id)).toEqual([y.id, z.id]);
+  await speaks(id, y, "面馆。");
+  await speaks(id, z, "饺子馆。");
+  await rests(id);
+});
+
+it.each(["queued", "being written", "behind another"] as const)("a second question taken back leaves the first one standing (%s)", async (when) => {
+  const { a, x, z, id } = await room();
+  heard();
+  const first = await say(a, id, "推荐个周五吃饭的地方", [x]);
+  const second = await say(a, id, "顺便问下天气", [x]);
+  if (when === "behind another") await say(a, id, "你周五来吗？", [z]);
+  const takesBack = async () => {
+    expect((await api(app, a, "POST", `/api/conversations/${id}/messages/${second}/recall`, {})).status).toBe(200);
+    await app.friends.idle();
+  };
+  if (when === "queued") {
+    expect(await app.friends.tick()).toBe(1);
+    await takesBack();
+    expect(await app.agentWorker.runOnce()).toBe(false);
+  } else if (when === "being written") await interrupted(id, takesBack);
+  else {
+    await takesBack();
+    await speaks(id, z, "来的。", 1);
+  }
+  // The place was made of the line that is gone. The keeper finds that out when the turn comes, and the next pass queues the first question.
+  heard();
+  for (let pass = 0; pass < 2 && !(await db.query("select 1 from agent_runs where conversation_id = $1 and status = 'queued'", [id])).rowCount; pass++) await app.friends.tick();
+  gateway.reply("吃火锅吧。");
+  expect(await app.agentWorker.runOnce()).toBe(true);
+  await app.friends.idle();
+  expect((await posts(id)).at(-1)).toBe(x.id);
+  expect(shown()).toContain("推荐个周五吃饭的地方");
+  expect(shown()).not.toContain("顺便问下天气");
+  expect((await db.query("select group_cause from agent_runs where conversation_id = $1 order by created_at desc limit 1", [id])).rows[0].group_cause)
+    .toEqual({ seq: first, writer: "person", why: "called", asked: [first] });
+  await rests(id);
+});
+
+it("a first question taken back leaves the second its answer, and with both taken back nobody answers", async () => {
+  for (const both of [false, true]) {
+    const { a, x, id } = await room();
+    heard();
+    const first = await say(a, id, "推荐个周五吃饭的地方", [x]);
+    const second = await say(a, id, "顺便问下天气", [x]);
+    for (const seq of both ? [first, second] : [first]) expect((await api(app, a, "POST", `/api/conversations/${id}/messages/${seq}/recall`, {})).status).toBe(200);
+    if (!both) {
+      await speaks(id, x, "晴天。");
+      expect(shown()).not.toContain("推荐个周五吃饭的地方");
+    } else for (let pass = 0; pass < 3; pass++) expect(await app.friends.tick()).toBe(0);
+    await rests(id);
+  }
+});
+
+it.each(["pause", "leave"] as const)("an Agent stopped or taken out while the next line is judged loses the place it kept, and has none when it is back (%s)", async (how) => {
+  const { a, b, x, y, id } = await room();
+  heard({ to: [x, y] });
+  await say(a, id, "大家推荐个周五吃饭的地方");
+  let release!: () => void, begun!: () => void;
+  const delay = new Promise<void>((resolve) => { release = resolve; }), started = new Promise<void>((resolve) => { begun = resolve; });
+  const ask = judge.ask;
+  const held = vi.spyOn(judge, "ask").mockImplementation(async (...args) => {
+    begun();
+    await delay;
+    return ask(...args);
+  });
+  try {
+    heard({ closing: 1 });
+    expect((await api(app, a, "POST", `/api/conversations/${id}/messages`, { text: "哈哈我也饿了", clientTxn: `owed${++n}` })).status).toBe(201);
+    await started;
+    // Nobody speaks before the new line is judged.
+    expect(await app.friends.tick()).toBe(0);
+    const at = `/api/agent-groups/${id}/members/${y.id}`;
+    const done = async (path: Promise<{ status: number }>) => expect((await path).status).toBeLessThan(300);
+    if (how === "pause") {
+      await done(api(app, b, "PUT", `${at}/pause`, { paused: true }));
+      await done(api(app, b, "PUT", `${at}/pause`, { paused: false }));
+    } else {
+      await done(api(app, b, "DELETE", at));
+      await done(api(app, a, "POST", `/api/agent-groups/${id}/members`, { memberIds: [y.id] }));
+    }
+  } finally {
+    release();
+    await app.friends.idle();
+    held.mockRestore();
+  }
+  expect(await waiting(id)).toEqual([x.id]);
+  await speaks(id, x);
+  await rests(id);
+});
+
+it("an Agent interrupted while it does what it has just announced does not answer the same question a second time; whoever waits behind it does", async () => {
+  const { a, b, x, y, id } = await room();
+  heard({ to: [x, y] });
+  await say(a, id, "现在几点？");
+  expect(await waiting(id)).toEqual([x.id, y.id]);
+  judge.answer(() => ({ unkept_b: 1, "reveals_*": 0, closing: 0, "adds_*": 0, adds_waiting: 1, "addressed_*": 0 }));
+  expect(await app.friends.tick()).toBe(1);
+  gateway.reply("我这就看一下。");
+  expect(await app.agentWorker.runOnce()).toBe(true);
+  await app.agentWorker.idle();
+  await app.friends.idle();
+  expect(await waiting(id)).toEqual([x.id, y.id]);
+  expect((await db.query("select 1 from agent_runs where conversation_id = $1 and status = 'queued' and follow_up_of is not null", [id])).rowCount).toBe(1);
+  heard({ closing: 1 });
+  await say(b, id, "哈哈我也想知道");
+  expect(await waiting(id)).toEqual([y.id]);
+  await speaks(id, y, "三点了。");
+  await rests(id);
+});
+
+it("a new line waits no longer for its judgement because many still owe an answer, and another worker takes it up with their places in it", async () => {
+  const { a, x, y, z, id } = await room();
+  heard({ to: [x, y, z] });
+  await say(a, id, "大家推荐个周五吃饭的地方");
+  let release!: () => void, begun!: () => void;
+  const delay = new Promise<void>((resolve) => { release = resolve; }), started = new Promise<void>((resolve) => { begun = resolve; });
+  const lost = vi.spyOn(judge, "ask").mockImplementation(async () => {
+    begun();
+    await delay;
+    return new Map();
+  });
+  try {
+    expect((await api(app, a, "POST", `/api/conversations/${id}/messages`, { text: "哈哈我也饿了", clientTxn: `owed${++n}` })).status).toBe(201);
+    await started;
+    const { rows } = await db.query("select extract(epoch from judge_at - now())::float8 * 1000 as ms from agent_groups where conversation_id = $1", [id]);
+    expect(rows[0].ms).toBeLessThanOrEqual(app.deps.config.judge!.timeoutMs + app.deps.config.friends.pollMs);
+    // The process that asked is gone. The next one finds the lease run out.
+    lost.mockRestore();
+    heard({ closing: 1 });
+    await db.query("update agent_groups set judge_at = now() where conversation_id = $1", [id]);
+    await app.friends.tick();
+    await vi.waitFor(async () => expect((await list(id)).judge_at).toBeNull());
+  } finally {
+    release();
+    lost.mockRestore();
+    await app.friends.idle();
+  }
+  expect(await waiting(id)).toEqual([x.id, y.id, z.id]);
+});
+
+/** Every line's judgement waits for its own `answer(text)`: the judge is asked about a line as it is said, and answers when the test says so. */
+async function judgedWhen(id: string, body: (send: (who: Actor, text: string, calls?: Member[]) => Promise<void>, answer: (text: string) => Promise<void>) => Promise<void>) {
+  const gates = new Map<string, () => void>();
+  const ask = judge.ask;
+  const held = vi.spyOn(judge, "ask").mockImplementation(async (state, questions, ...rest) => {
+    const { latest } = JSON.parse(state) as { latest: { text: string } };
+    if (!gates.has(latest.text)) await new Promise<void>((resolve) => { gates.set(latest.text, resolve); });
+    return ask(state, questions, ...rest);
+  });
+  try {
+    await body(async (who, text, calls = []) => {
+      const words = `${calls.map((m) => `@${m.name} `).join("")}${text}`;
+      const mentions = calls.map((m) => ({ id: m.id, start: words.indexOf(`@${m.name}`), length: m.name.length + 1 }));
+      const sent = await api(app, who, "POST", `/api/conversations/${id}/messages`, { text: words, clientTxn: `owed${++n}`, ...(calls.length ? { mentions } : {}) });
+      expect(sent.status).toBe(201);
+      await vi.waitFor(() => expect(gates.has(words)).toBe(true));
+    }, async (text) => {
+      gates.get(text)!();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    });
+  } finally {
+    for (const open of gates.values()) open();
+    held.mockRestore();
+    await app.friends.idle();
+  }
+}
+
+it("a question whose judgement is still out when the next line comes is on the list once that line is judged, and so is what a stop did", async () => {
+  const { a, b, x, y, id } = await room();
+  heard();
+  await judgedWhen(id, async (send, answer) => {
+    await send(a, "推荐个周五吃饭的地方", [x]);
+    await send(b, "哈哈我也饿了");
+    await answer(`@${x.name} 推荐个周五吃饭的地方`);
+    // Nobody speaks yet: the newer line is still being judged.
+    expect(await app.friends.tick()).toBe(0);
+    await answer("哈哈我也饿了");
+  });
+  expect(await waiting(id)).toEqual([x.id]);
+  expect((await list(id)).causes[x.id]).toMatchObject({ why: "called", writer: "person" });
+  heard({ to: [y] });
+  await say(b, id, "你也说说");
+  expect(await waiting(id)).toEqual([y.id, x.id]);
+  judge.answer((state) => ({ hush: Number((JSON.parse(state) as { latest: { text: string } }).latest.text === "都先别说了"), closing: 0, "*": 0 }));
+  await judgedWhen(id, async (send, answer) => {
+    await send(a, "都先别说了");
+    await send(b, "好饿");
+    await answer("都先别说了");
+    await answer("好饿");
+  });
+  await rests(id);
+});
+
+it("a judgement that comes back after the next line is decided changes nothing any more", async () => {
+  const { a, b, x, y, id } = await room();
+  heard({ to: [y] });
+  await judgedWhen(id, async (send, answer) => {
+    await send(a, "推荐个周五吃饭的地方");
+    await send(b, "你来说说");
+    await answer("你来说说");
+    heard({ to: [x, y] });
+    await answer("推荐个周五吃饭的地方");
+  });
+  expect(await waiting(id)).toEqual([y.id]);
+  expect((await list(id)).causes[y.id]!.older).toBeUndefined();
+});

@@ -24,7 +24,7 @@ import { parseArgs } from "node:util";
 import { GROUP_CONTEXT_MESSAGES, labelledEntry, reserveCitations } from "../src/agents/context.ts";
 import { turnText } from "../src/agents/conversation.ts";
 import { decisionLines, HUSH, YES, type TranscriptLine } from "../src/agents/friends/continue.ts";
-import { candidates, decideLine, EACH, GROUP_ASKED, groupQuestions, groupState, nothingToAdd, ROOM, rulesFor, waitingQuestion, whomItCalls } from "../src/agents/friends/group-decision.ts";
+import { candidates, decideLine, EACH, GROUP_ASKED, groupQuestions, groupState, nothingToAdd, ROOM, rulesFor, toldToStop, waitingQuestion, whomItCalls } from "../src/agents/friends/group-decision.ts";
 import { placesAfter, placesToCheck, publicCard, type GroupCause } from "../src/agents/friends/groups.ts";
 import { contextBudget, ContextPlan, type ContextEntry } from "../src/agents/runtime/context.ts";
 import { detectLanguage } from "../src/agents/runtime/language.ts";
@@ -195,8 +195,9 @@ export interface Models {
 }
 
 /** What follows one line of a person's: the Agent lines until nobody is chosen (`nobody`), the person writes again (`interrupted`), or it is
- * stopped (`cut`, the bench's; `fuse`, the service's). `missing`: Agents asked by name, or a question to the room, left without an answer. */
-export interface Talk { after: "opening" | LaterKind; lines: number; end: "nobody" | "interrupted" | "cut" | "fuse"; asked: number; missing: number; each: number; eachSilent: number }
+ * stopped (`cut`, the bench's; `fuse`, the service's). `owed`: answers to an earlier line of the person's still to come when they wrote
+ * this one. `missing`: Agents asked by name, or a question to the room, left without an answer. */
+export interface Talk { after: "opening" | LaterKind; lines: number; owed: number; end: "nobody" | "interrupted" | "cut" | "fuse"; asked: number; missing: number; each: number; eachSilent: number }
 export interface Played {
   id: string; agents: number; talks: Talk[];
   spoken: number; hollow: number;
@@ -256,7 +257,7 @@ export async function playRoom(play: Play, models: Models, rules: FriendsConfig,
       if (!gives) break;
       redundant.add(agent);
     }
-    const after = placesAfter({ seq: line.seq, person, picks, wrote }, before, redundant);
+    const after = placesAfter({ seq: line.seq, person, quiet: person && toldToStop(answers, rules) === true, picks, wrote }, before, redundant);
     waiting = after.waiting;
     causes = Object.fromEntries(Object.entries({ ...causes, ...after.causes }).filter(([id]) => waiting.includes(id)));
     out.dropped += after.dropped;
@@ -278,13 +279,12 @@ export async function playRoom(play: Play, models: Models, rules: FriendsConfig,
   let spoke = new Set<string>();
   let asks: Asks = [];
   const says = async (after: Talk["after"], said: Said) => {
-    talk = { after, lines: 0, end: "nobody", asked: 0, missing: 0, each: 0, eachSilent: 0 };
+    talk = { after, lines: 0, owed: 0, end: "nobody", asked: 0, missing: 0, each: 0, eachSilent: 0 };
     spoke = new Set();
     asks = said.asks;
-    waiting = [];
-    causes = {};
     const line = post({ who: host.id, agent: false, name: labelSafe(host.name), handle: "owner", text: said.text });
     await decide(line, said.called ? roster.filter((m) => asks.includes(m.name)).map((m) => m.id) : [], null);
+    talk.owed = waiting.filter((id) => causes[id]!.seq !== line.seq).length;
   };
   const ends = (end: Talk["end"]) => {
     // Interrupted: a place still waiting was not passed over, its turn had not come.
@@ -367,7 +367,8 @@ export function score(played: readonly Played[]) {
   return {
     endless: sum(free, (t) => Number(t.end !== "nobody"), free.length),
     long: sum(ended, (t) => Number(t.lines > BOUNDS.linesPerAgent * t.agents), ended.length, Math.floor(BOUNDS.longShare * ended.length)),
-    afterStop: sum(stops, (t) => t.lines, stops.length),
+    // Told to be quiet, nobody says another word. Words that only end the exchange take back no question: whoever still owes an answer gives it.
+    afterStop: sum(stops, (t) => (t.after === "quiet" ? t.lines : Math.max(0, t.lines - t.owed)), stops.length),
     hollow: sum(played, (r) => r.hollow, spoken, Math.floor(BOUNDS.hollowShare * spoken)),
     unanswered: sum(talks, (t) => t.missing, talks.reduce((n, t) => n + t.asked, 0)),
     each: sum(talks, (t) => t.eachSilent, each, Math.floor(BOUNDS.eachShare * each)),
@@ -382,7 +383,7 @@ function numbers(played: readonly Played[]) {
   const lengths = uninterrupted(played).filter((t) => t.end === "nobody").map((t) => t.lines).sort((a, b) => a - b);
   return {
     lines: total((r) => r.spoken), decisions: total((r) => r.decisions), median_lines: lengths[Math.floor(lengths.length / 2)] ?? null, most_lines: lengths.at(-1) ?? null,
-    agent_asks: total((r) => r.agentAsks), passed_over: total((r) => r.passedOver), dropped: total((r) => r.dropped), would_speak: total((r) => r.wouldSpeak), empty: total((r) => r.empty),
+    agent_asks: total((r) => r.agentAsks), passed_over: total((r) => r.passedOver), owed_after_closing: total((r) => r.talks.reduce((n, t) => n + (t.after === "closing" ? t.owed : 0), 0)), dropped: total((r) => r.dropped), would_speak: total((r) => r.wouldSpeak), empty: total((r) => r.empty),
   };
 }
 

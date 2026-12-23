@@ -55,9 +55,15 @@ it("a talk ends when nobody is chosen, at the bench's cut, or at the service's f
   expect(fused.decisions).toBe(on.fuse);
 });
 
-it("the person's later line takes everybody's place away: a stop is followed by nothing, a new subject by a new talk", async () => {
-  const stopped = await played("zh-task", "endless", true);
-  expect(ends(stopped)).toEqual([["opening", 2, "interrupted"], ["closing", 0, "nobody"]]);
+it("a stop is followed by nothing, words that only end the exchange by an answer still owed, a new subject by a new talk", async () => {
+  // Four still have their turn to come. Told to be quiet they say nothing.
+  const stopped = await played("zh-each", undefined, true);
+  expect(ends(stopped)).toEqual([["opening", 2, "interrupted"], ["quiet", 0, "nobody"]]);
+  // Five of six still owe the person's question an answer: the next one gives it, and nobody has anything left to add to that.
+  const closed = await playRoom({ room: room("zh-task"), later: true, at: 1 }, stubModels(room("zh-task")), on);
+  expect(ends(closed)).toEqual([["opening", 1, "interrupted"], ["closing", 1, "nobody"]]);
+  expect(closed.talks[1]!.owed).toBe(5);
+  expect(score([closed]).afterStop).toMatchObject({ n: 0, of: 1, met: true });
   // A talk the person was going to interrupt is no measure of how long one lasts, not even when it had ended before that.
   expect(score([stopped]).endless.of).toBe(0);
   expect(score([await played("zh-task", undefined, true)]).long.of).toBe(0);

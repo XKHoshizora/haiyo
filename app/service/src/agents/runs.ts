@@ -2469,9 +2469,11 @@ export async function triggerInSocial(t: Tx, lock: WriteLock, message: StoredMes
   if (parts.length === 0) {
     const pair = await ownerInFriendChat(t, lock, message);
     if (pair.friendChat || !config.friends?.groups) return pair;
-    // A person speaking supersedes even a decision that has not come back yet. The group owns one draft, whoever was writing it.
+    // A person speaking supersedes even a decision that has not come back yet. The group owns one draft, whoever was writing it. Whoever
+    // was waiting stays on the list, and nobody speaks, until this line is judged: that decides who still owes an answer (groups.ts
+    // `placesAfter`), the Agent interrupted here among them.
     const reset = await t.query(
-      `update agent_groups set revision = revision + 1, waiting = '{}', causes = '{}', fused = false, turn_at = null, redraft = false,
+      `update agent_groups set revision = revision + 1, fused = false, turn_at = null, redraft = false,
               judge_at = now(), judge_reserved = 0,
               start_due_at = now(), start_backoff = 0, start_lease_until = null, start_lease_token = null where conversation_id = $1`, [conversationId],
     );

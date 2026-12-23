@@ -299,8 +299,35 @@ it("an Agent whose owed place may fall away and who has something to add goes ne
   expect(placesToCheck(line, { waiting: ["b", "c"], causes: { b: cause, c: cause } }).map((c) => c.agent)).toEqual(["b"]);
 });
 
-it("a person's line leaves nothing of the list before it, whoever that list answered", () => {
-  const cause: GroupCause = { seq: 5, writer: "person", why: "called", asked: [5] };
-  const after = placesAfter({ seq: 9, person: true, picks: [{ id: "b", why: "adds" }], wrote: null }, { waiting: ["b", "c"], causes: { b: cause, c: cause } }, new Set());
-  expect(after).toMatchObject({ waiting: ["b"], causes: { b: { seq: 9, writer: "person", why: "adds", asked: [9] } } });
+// B was called, C spoken to, D only had something to add to line 5 of a person's. E was asked by an Agent, F has done what it announced and
+// G's place is older than causes are. Line 9 is a person's.
+it("a person's line leaves their place to whoever a person asked and nobody else, unless it asks for quiet", () => {
+  const person = (why: GroupCause["why"], more: Partial<GroupCause> = {}): GroupCause => ({ seq: 5, writer: "person", why, asked: [5], ...more });
+  const before = {
+    waiting: ["b", "c", "d", "e", "f", "g"],
+    causes: { b: person("called"), c: person("addressed", { each: true }), d: person("adds"), e: { seq: 7, writer: "agent", why: "addressed", asked: [5] } as GroupCause, f: person("addressed", { spoke: true }) },
+  };
+  const at = (picks: Array<{ id: string; why: "called" | "addressed" | "adds"; each?: true }>, quiet = false) => placesAfter({ seq: 9, person: true, quiet, picks, wrote: null }, before, new Set());
+  expect(at([])).toEqual({ waiting: ["b", "c"], causes: {}, dropped: 0 });
+  expect(at([], true)).toEqual({ waiting: [], causes: {}, dropped: 0 });
+  // Whoever the new line is said to goes first, and those who only had something to add before begin afresh.
+  expect(at([{ id: "z", why: "called" }, { id: "d", why: "addressed" }])).toEqual({
+    waiting: ["z", "d", "b", "c"], causes: { z: { seq: 9, writer: "person", why: "called", asked: [9] }, d: { seq: 9, writer: "person", why: "addressed", asked: [9] } }, dropped: 0,
+  });
+  // In both: one place, answering the newer line, with the older one kept under it.
+  expect(at([{ id: "c", why: "addressed" }])).toEqual({ waiting: ["c", "b"], causes: { c: { seq: 9, writer: "person", why: "addressed", asked: [5, 9], older: before.causes.c } }, dropped: 0 });
+  // Something to add to the newer line takes nothing from the place it has.
+  expect(at([{ id: "b", why: "adds" }])).toEqual({ waiting: ["b", "c"], causes: {}, dropped: 0 });
+});
+
+it("a place that answers two lines of people's is never given up for having nothing left to say to one of them", () => {
+  const older: GroupCause = { seq: 5, writer: "person", why: "called", asked: [5] };
+  const both: GroupCause = { seq: 9, writer: "person", why: "addressed", asked: [5, 9], older };
+  const options = [{ id: "b", label: "B" }, { id: "c", label: "C" }];
+  const line = { seq: 11, person: false, options, answers: votes({ addressed_0: 0, addressed_1: 0 }), wrote: { ...older, seq: 9, asked: [9] } };
+  const before = { waiting: ["b", "c"], causes: { b: both, c: { ...older, why: "addressed" } as GroupCause } };
+  expect(placesToCheck({ ...line, picks: [] }, before)).toEqual([]);
+  // Asked by the Agent that has just spoken it goes next, and still answers both.
+  const after = placesAfter({ ...line, picks: [{ id: "b", why: "addressed" }] }, { ...before, waiting: ["c", "b"] }, new Set());
+  expect(after).toMatchObject({ waiting: ["b", "c"], causes: { b: both } });
 });

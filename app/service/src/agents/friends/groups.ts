@@ -5,8 +5,11 @@
 // by the debts still outstanding in their old order. Only a clear no about adding to the ORIGINAL line, now that the
 // reply is in the room, can take an uncalled place away. A missing answer leaves that place alone. A place owed to a person
 // answers that person whatever Agents say meanwhile: asked by one of them it goes first, and something to add changes nothing.
-// Only an owner can ask for quiet. An owner's message discards the whole old list at once and starts a new one
-// only once a stop is ruled out. The far fuse empties the list until an owner writes.
+//
+// A person's message interrupts the draft of the moment, so that the answer can take it into account, and nobody speaks until it is
+// judged. Only a person can ask for quiet: that empties the list. Otherwise whoever a person called or spoke to still answers (`owesPerson`),
+// behind those the new line is said to, and the rest of the old list goes. Not knowing whether it asked for quiet takes nobody's place.
+// The far fuse empties the list until a person writes.
 //
 // The first time the guard withholds a line, the same Agent keeps first place for one redraft and everyone else waits.
 // The second time, only that Agent loses its place and its owner alone is told. An unpaid turn loses just its own place.
@@ -61,6 +64,11 @@ export interface GroupCause {
   asked?: number[];
   /** The person's line asked each for an answer of their own (group-decision.ts `EACH`): nothing another Agent says takes this place away. */
   each?: true;
+  /** The place this Agent already had from a person when a newer line of a person's was said to it too: it answers once, the newer line, with
+   * both in sight. Taken back, the newer line leaves this one standing (`skipGroupHead`). */
+  older?: GroupCause;
+  /** It has answered and is back for what it announced (`finishSpeaking`). To the person that was its answer: their next line ends the turn. */
+  spoke?: true;
 }
 
 /** The people's lines a place answers (`GroupCause.asked`; for an older cause, its own line when a person wrote it). */
@@ -249,9 +257,10 @@ export interface Places {
 }
 
 /**
- * Whether `pick`, made of another Agent's line, only comes on top of a place that Agent already has. Something to add to that line takes
+ * Whether `pick` only comes on top of a place that Agent already has. Something to add to another Agent's line takes
  * over nothing but an older addition: who owes a person an answer, or was asked by another Agent, goes on owing it, keeps its turn and is
- * asked again about the line it owes. (The line is before it when it speaks, so it can still take it up.)
+ * asked again about the line it owes. (The line is before it when it speaks, so it can still take it up.) What it only has to add to a
+ * person's next line leaves the place it owes a person alone as well.
  */
 function holds(pick: Picked, before: Places): boolean {
   const cause = before.waiting.includes(pick.id) ? before.causes?.[pick.id] : undefined;
@@ -269,10 +278,11 @@ export function placesToCheck(
   // one could add. The same holds for a call or any other place we have to keep. In particular
   // a failed call about this Agent can leave a perfectly good answer about another one. Look
   // for the address on THIS line before a no about the older question can cost anyone a turn.
+  // A place that answers two lines of people's (`older`) stays as well: a no would be about one of them.
   if (line.person || line.picks.some((m) => !holds(m, before))) return checks;
   for (const agent of before.waiting) {
     const cause = before.causes?.[agent];
-    if (!cause || cause.seq >= line.seq || cause.why === "called" || cause.each || cause.writer === "notice") break;
+    if (!cause || cause.seq >= line.seq || cause.why === "called" || cause.each || cause.older || cause.writer === "notice") break;
     const i = line.options.findIndex((m) => m.id === agent);
     if (i < 0 || line.answers?.get(`addressed_${i}`)?.type !== "noul") break;
     checks.push({ agent, x: line.options[i]!.label, origin: cause.seq });
@@ -282,14 +292,19 @@ export function placesToCheck(
   return checks;
 }
 
-/** The list once a line is decided: its fresh places first, then those still owed (a person's line keeps nothing older), without the
- * `redundant` ones. `causes`: those this line makes. `wrote`: the cause of the turn that wrote the line, when an Agent did. `dropped`: how
- * many Agents have no place any more. */
+/** Whether a place outlasts a person's next line: a person called this Agent or spoke to it, and has had no answer. What another Agent asked
+ * it, and what it only had to add, belonged to the exchange that line has broken into. */
+const owesPerson = (cause: GroupCause | undefined): boolean =>
+  cause?.writer === "person" && (cause.why === "called" || cause.why === "addressed") && !cause.spoke;
+
+/** The list once a line is decided: its fresh places first, then those still owed (after a person's line, what a person is owed:
+ * `owesPerson`; nothing once it asked for quiet, `quiet`), without the `redundant` ones. `causes`: those this line makes. `wrote`: the cause
+ * of the turn that wrote the line, when an Agent did. `dropped`: how many Agents have lost a place still owed. */
 export function placesAfter(
-  line: { seq: number; person: boolean; picks: readonly Picked[]; wrote: GroupCause | null },
+  line: { seq: number; person: boolean; quiet?: boolean; picks: readonly Picked[]; wrote: GroupCause | null },
   before: Places, redundant: ReadonlySet<string>,
 ): { waiting: string[]; causes: Record<string, GroupCause>; dropped: number } {
-  const owed = line.person ? [] : before.waiting;
+  const owed = line.quiet ? [] : line.person ? before.waiting.filter((agent) => owesPerson(before.causes?.[agent])) : before.waiting;
   const kept = owed.filter((agent) => !redundant.has(agent));
   const standing = { waiting: kept, causes: before.causes };
   // They are taking turns for the person: whoever has spoken and has more to say waits until everybody has had theirs.
@@ -300,12 +315,15 @@ export function placesAfter(
   // place answers the line that made it. Either way keep the people it answers (`GroupCause.asked`), the ONE place a cause is made from
   // a line: a person's line answers that person alone; an Agent's line carries the people the turn that wrote it answered (its own
   // cause, `wrote`), so an Agent brought in by an answer to a newcomer reads only what the newcomer can see, however long the chain;
-  // and a place still owed keeps the people it owed.
+  // and a place still owed keeps the people it owed. A newer line of a person's is what the Agent answers from now on (`older`).
   const chain = standsFor(line.seq, line.person, line.wrote);
   const causes = Object.fromEntries(fresh.map(({ id, why, each }) => {
     const older = owed.includes(id) ? before.causes?.[id] : undefined;
+    const stands = older?.writer === "person" && kept.includes(id);
     const asked = [...new Set([...chain, ...askedOf(older)])].sort((p, q) => p - q);
-    return [id, older?.writer === "person" && kept.includes(id) ? { ...older, asked } : { seq: line.seq, writer: line.person ? "person" : "agent", why, asked, ...(each ? { each } : {}) } satisfies GroupCause];
+    return [id, stands && !line.person ? { ...older, asked } : {
+      seq: line.seq, writer: line.person ? "person" : "agent", why, asked, ...(each ? { each } : {}), ...(stands ? { older } : {}),
+    } satisfies GroupCause];
   }));
   const waiting = [...new Set([...fresh.map((m) => m.id), ...kept])];
   return { waiting, causes, dropped: owed.filter((agent) => !waiting.includes(agent)).length };
@@ -313,16 +331,18 @@ export function placesAfter(
 
 /**
  * Two short transactions, each taking the conversation then the group. Never hold either over a model call. The post has
- * already taken its speaker off the list, or the owner has emptied it. Leave the rest there, with no turn due, until this
+ * already taken its speaker off the list; a person's line has taken nobody off it. Leave them there, with no turn due, until this
  * line is decided. A crash leaves both the debts and a time at which another worker can take over. Keep the exact database
  * time as text: a JavaScript Date would drop the microseconds that distinguish two leases. Allow one timeout for the
- * concurrent calls about this line, then one per possible head. Only candidates judged on this line can lose a place,
- * so even a long list cannot keep another worker waiting past the candidate limit after a crash.
+ * concurrent calls about this line, then, after an Agent's line, one per possible head. Only candidates judged on this line can lose a
+ * place, so even a long list cannot keep another worker waiting past the candidate limit after a crash.
  *
  * A line that has lost its words meanwhile (recalled, or removed by an operator) says nothing to answer: no judgement is spent on it and it
  * makes no place, but it is settled like any other line, so whoever still owes an earlier one goes on.
  *
- * Only a newer TEXT supersedes the question. A changed audience invalidates a draft but does not unask the question.
+ * Only a newer TEXT supersedes the question. A changed audience invalidates a draft but does not unask the question. A person's line is worth
+ * its answer even then, for as long as the newer one is undecided: whom it called or spoke to goes on the list the newer line is decided
+ * over, and a stop empties that list. Without this a question or a stop would be lost to whoever writes within the second it takes to judge.
  * Re-read the surviving debts, stays and stops at the end, including a stop already followed by a resume. A new stay cannot
  * owe an answer to a line before the Agent joined, even if the old stay had the same principal id.
  */
@@ -337,7 +357,7 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
       lease: string; owner: string; removed: boolean; waiting: string[]; causes: Record<string, GroupCause>;
     }>(
       `update agent_groups g set judge_at = clock_timestamp() + make_interval(secs =>
-           ($3::double precision * (1 + least(cardinality(g.waiting), $5)) + $4::double precision) / 1000)
+           ($3::double precision * (1 + case when p.kind = 'human' then 0 else least(cardinality(g.waiting), $5) end) + $4::double precision) / 1000)
          from messages m join principals p on p.id = m.sender_id
         where g.conversation_id = $1 and m.conversation_id = $1 and m.seq = $2 and m.kind = 'text'
           and not g.fused and g.judge_at <= now() and g.judged_seq < $2 and not exists (
@@ -372,7 +392,7 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
     }
   }
   // No candidates, no transcript, no room in the bucket and a failed or partial call all reach the SAME final write.
-  // A possible stop costs the owner the list. An Agent's answer never does.
+  // Without an answer nobody who owes a person one loses their place, after a person's line or an Agent's.
   const lines = options.length ? await continueLines(db, id, seq, config.proactive) : null;
   // Give the post its ordinary reservation first. The keys are disjoint. Keep the ones we got
   // even if another candidate's call failed altogether.
@@ -409,12 +429,16 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
   }
   const decision = await db.tx(async (t) => {
     if (!(await lockConversation(t, id))) return null;
-    const current = await t.query<{ waiting: string[]; causes: Record<string, GroupCause> }>(
-      `select waiting, causes from agent_groups where conversation_id = $1 and judge_at = $2 and not fused and not exists (
-         select 1 from messages where conversation_id = $1 and kind = 'text' and seq > $3) for update`, [id, message.lease, seq],
+    const current = await t.query<{ waiting: string[]; causes: Record<string, GroupCause>; overtaken: boolean }>(
+      `select g.waiting, g.causes, newer.text as overtaken
+         from agent_groups g, (select exists (select 1 from messages where conversation_id = $1 and kind = 'text' and seq > $3) as text) newer
+        where g.conversation_id = $1 and not g.fused and case when newer.text then $4 and g.judged_seq < $3 else g.judge_at = $2 end for update of g`,
+      [id, message.lease, seq, message.human],
     );
     if (!current.rows[0]) return null;
-    const { waiting, causes, dropped } = placesAfter({ seq, person: message.human, picks, wrote: message.wrote }, current.rows[0], redundant);
+    // The newer line has its own lease, and decides when somebody speaks.
+    const { overtaken } = current.rows[0];
+    const { waiting, causes, dropped } = placesAfter({ seq, person: message.human, quiet, picks, wrote: message.wrote }, current.rows[0], redundant);
     const written = await t.query<{ turn_at: Date | null }>(
       `with eligible as (
          select array(
@@ -430,10 +454,11 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
        update agent_groups set waiting = eligible.ids,
               causes = coalesce((select jsonb_object_agg(key, value) from jsonb_each(causes || $5::jsonb)
                                   where key::uuid = any(eligible.ids)), '{}'::jsonb),
-              redraft = false, judged_seq = $2, judge_at = null, judge_reserved = 0,
-              turn_at = case when cardinality(eligible.ids) > 0 then now() + make_interval(secs => $4::double precision / 1000) end,
-              start_due_at = case when $6 then null else start_due_at end
-         from eligible where conversation_id = $1 returning turn_at`, [id, seq, waiting, config.friends.turnDelayMs, JSON.stringify(causes), quiet],
+              redraft = false, judged_seq = case when $7 then judged_seq else $2 end, judge_at = case when $7 then judge_at end,
+              judge_reserved = case when $7 then judge_reserved else 0 end,
+              turn_at = case when not $7 and cardinality(eligible.ids) > 0 then now() + make_interval(secs => $4::double precision / 1000) end,
+              start_due_at = case when $6 and not $7 then null else start_due_at end
+         from eligible where conversation_id = $1 returning turn_at`, [id, seq, waiting, config.friends.turnDelayMs, JSON.stringify(causes), quiet, overtaken],
     );
     return { due: written.rows[0]?.turn_at ?? null, dropped };
   });
@@ -533,13 +558,19 @@ export async function queueGroup(t: Tx, config: Config, id: string, now: Date | 
 
 /**
  * Conversation already locked, then the group. Only a turn in this revision can pay the first debt, and never while the last
- * text is still being judged. A redraft belongs to the old head alone and never passes to the next speaker.
+ * text is still being judged. A redraft belongs to the old head alone and never passes to the next speaker. A line taken back takes only its
+ * own question with it: a head that owed an older one too (`GroupCause.older`) keeps its place and answers that one.
  */
 async function skipGroupHead(t: Tx, run: { conversationId: string; agentId: string }, revision: number): Promise<void> {
   await t.query(
-    `update agent_groups set waiting = waiting[2:], causes = causes - waiting[1]::text, redraft = false,
-            turn_at = case when cardinality(waiting) > 1 then now() end
-      where conversation_id = $1 and waiting[1] = $2 and revision = $3 and not fused and judge_at is null`,
+    `update agent_groups g set redraft = false,
+            waiting = case when owed.older is null then g.waiting[2:] else g.waiting end,
+            causes = case when owed.older is null then g.causes - g.waiting[1]::text else g.causes || jsonb_build_object(g.waiting[1]::text, owed.older) end,
+            turn_at = case when owed.older is not null or cardinality(g.waiting) > 1 then now() end
+       from (select (select h.causes -> h.waiting[1]::text -> 'older' from agent_groups h
+                       join messages m on m.conversation_id = h.conversation_id and m.seq = (h.causes -> h.waiting[1]::text ->> 'seq')::bigint
+                      where h.conversation_id = $1 and m.removed_at is not null) as older) owed
+      where g.conversation_id = $1 and g.waiting[1] = $2 and g.revision = $3 and not g.fused and g.judge_at is null`,
     [run.conversationId, run.agentId, revision],
   );
 }
@@ -600,14 +631,14 @@ export async function groupPosted(t: Tx, config: Config, run: { conversationId: 
 }
 
 /** A yes spends no waiting place. Put back only the speaker and the reason for that
- * turn, without revisiting a single other member's debt. The regular keeper then makes
+ * turn (`spoke`: it has answered), without revisiting a single other member's debt. The regular keeper then makes
  * the run, including its checks for membership, pace and the appropriate owner's share.
  * On refusal roll back the attempted handoff so the keeper's decision stands. */
 export async function finishSpeaking(t: Tx, config: Config, run: { id: string; conversationId: string; agentId: string }, revision: number, seq: number) {
   await t.query("savepoint speaker");
   const restored = await t.query(
     `update agent_groups g set waiting = array_prepend(r.agent_id, g.waiting), turn_at = now(), judge_at = null,
-            causes = case when r.group_cause is null then g.causes else g.causes || jsonb_build_object(r.agent_id::text, r.group_cause) end
+            causes = case when r.group_cause is null then g.causes else g.causes || jsonb_build_object(r.agent_id::text, (r.group_cause - 'older') || '{"spoke": true}') end
        from agent_runs r where r.id = $1 and g.conversation_id = r.conversation_id and g.revision = $2
         and not g.fused and g.judge_at is null and g.judged_seq = $3 and not r.agent_id = any(g.waiting)`,
     [run.id, revision, seq],
