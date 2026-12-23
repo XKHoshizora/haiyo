@@ -5,8 +5,9 @@
 // It makes a throwaway database of its own beside the test database (database.mjs: runs side by side do not touch each other's), writes a
 // world into it (world.mjs, seed.mjs), starts the service as the browser suite does (one process, its default 10 connections and 16 replies
 // at once) with a model and a judgement model of its own (stubs.mjs), lets people in one after another, plays the evening (evening.mjs,
-// client.mjs: the web client's own engine), closes every socket at the same moment as a deploy does, and writes what it measured: one JSON
-// (--out) and a short table. The same seed plays the same people. The service is measured from inside by measure.mjs. No message text, name
+// client.mjs: the web client's own engine), has the service say goodbye to every page at the same moment as a deploy does, and writes what it
+// measured: one JSON (--out) and a short table — times, and how many statements a sync, a message and a read marker ask (counts.mjs), which
+// do not depend on how busy the machine is. The same seed plays the same people. The service is measured from inside by measure.mjs. No message text, name
 // or address of anybody is in the output.
 //
 // `--world <name>` keeps the written world as a database of its own and plays on a copy of it, so that a run before a change and one after
@@ -306,7 +307,7 @@ async function main() {
   }
   if (going) {
     const connected = evening.connected();
-    say(`everybody is cut off at the same moment (${connected.length} connected)`);
+    say(`the service says goodbye to everybody at the same moment (${connected.length} connected)`);
     ledger.cutOff(connected, performance.now());
     await service.ask("drop");
     going = await wait(BACK_MOST_MS, () => ledger.cameBack().notBack === 0);

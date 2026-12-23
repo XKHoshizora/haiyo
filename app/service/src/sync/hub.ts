@@ -37,8 +37,8 @@ export const HEARTBEAT_MS = 30_000;
 /** Conversations whose highest announced read marker the hub remembers (`Hub.announcedReads`). */
 const READ_GUARD_CONVERSATIONS = 5_000;
 /**
- * How many pages a second may come back after the service was started again without a queue for its ten database connections. A page that
- * comes back asks about a hundred statements; on a busy machine sixty at once took a little over three seconds (docs/status/2026-12-23-load.md).
+ * How many pages a second may come back after the service was started again without a queue for its ten database connections: on a busy
+ * machine sixty at once took a little over three seconds (docs/status/2026-12-23-load.md).
  */
 export const RETURNS_PER_SECOND = 20;
 /** However many there are, no page is asked to wait longer than this for its turn. */

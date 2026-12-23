@@ -1,9 +1,11 @@
 // The load tool's own arithmetic (node --test scripts/dev/load/load.test.mjs): the world it makes, what it notes, how it sums up.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import http from "node:http";
 import test from "node:test";
+import { ASKED, Counts } from "./counts.mjs";
 import { Evening, Ledger } from "./evening.mjs";
-import { cameBackLine, percentiles, summary } from "./stats.mjs";
+import { asksOf, cameBackLine, percentiles, summary } from "./stats.mjs";
 import { GROUP_MAX, GROUP_MIN, sizeOf, worldOf } from "./world.mjs";
 
 const print = (world) => createHash("sha256").update(JSON.stringify(world)).digest("hex");
@@ -117,4 +119,57 @@ test("somebody who goes and comes again goes on with their own numbers: no messa
   assert.equal(keys.length, 2);
   assert.notEqual(keys[0], keys[1]);
   assert.match(keys[1], /^load-2-/);
+});
+
+test("a statement counts for the request it is asked for, its body read and its deliveries made, and not for what goes on after the answer", async () => {
+  const counts = new Counts();
+  const deliveries = [];
+  let after;
+  const server = http.createServer((req, res) =>
+    counts.request(req, res, () => {
+      counts.statement("select 1 from session");
+      req.resume();
+      req.once("end", () => {
+        counts.statement(req.url === "/read" ? "with moved as (update memberships set read_seq = 1) select 1" : "select 1 from messages for update of m skip locked");
+        deliveries.push(counts.now());
+        res.once("close", () => (after = new Promise((done) => setImmediate(() => done(counts.statement("select 'a reply begins'"))))));
+        res.end();
+      });
+    }),
+  );
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+  const ask = (path, asked) =>
+    new Promise((done, failed) => {
+      const req = http.request({ host: "127.0.0.1", port: server.address().port, path, method: "POST", agent, headers: asked ? { [ASKED]: asked } : {} }, (res) => res.resume().once("end", done));
+      req.once("error", failed);
+      req.end("{}");
+    });
+  await ask("/send", "a message");
+  await ask("/read", "mark read");
+  await ask("/send", "a message");
+  await ask("/send"); // somebody the tool did not send
+  await after;
+  assert.deepEqual(deliveries, ["a message", "mark read", "a message", undefined]);
+  await counts.delivery(deliveries[0], async () => {
+    await null;
+    counts.statement("select 1 from memberships");
+  });
+  await counts.delivery(undefined, async () => counts.statement("select 1 from memberships"));
+  agent.destroy();
+  server.close();
+  const asks = counts.take();
+  assert.deepEqual(asks, { "a message": { times: 2, statements: 2.5, writes: 0 }, "mark read": { times: 1, statements: 2, writes: 1 } });
+  assert.equal(asksOf(asks)[2], "| a message | 2 | 2.5 | 0.00 |");
+  assert.deepEqual(counts.take(), {});
+});
+
+test("somebody who wants to do something while the page waits for its turn to come back ends the wait", async () => {
+  const evening = new Evening({ world: worldOf({ people: 1, seed: 1 }), origin: "http://127.0.0.1", secret: "x", seed: 1, online: 1, ledger: new Ledger([]) });
+  const [person] = evening.waiting;
+  person.random = () => 0; // (no pause between two things they do)
+  person.status = "connecting";
+  person.engine = { wake: () => (evening.over = true) };
+  await evening.stay(person);
+  assert.equal(evening.over, true);
 });
