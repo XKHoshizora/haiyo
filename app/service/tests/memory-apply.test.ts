@@ -1085,21 +1085,25 @@ describe("a note that waits for its judgement (memory/waiting.ts)", () => {
   };
   const seen = async (w: World) => (await ownerNotes(w)).map((n) => [n.text, n.vault, n.waiting]);
 
-  it("a replace nobody could judge waits, and so does one of a note that waits; a text that is in the vault by a rule waits for nothing", async () => {
+  it("a replace waits when nobody could judge its text, or its note still waited; never over a note that is in the vault for good, nor with a text that is in there by a rule", async () => {
     const w = await world();
-    const a = await seed(w, "owner", "喜欢喝茶", { vault: false });
-    const b = await waitingSeed(w, "owner", "住在城东");
-    const c = await waitingSeed(w, "owner", "养了一只猫");
+    const open = await seed(w, "owner", "喜欢喝茶", { vault: false });
+    const waited = await waitingSeed(w, "owner", "住在城东");
+    const shared = await waitingSeed(w, "owner", "早上八点起床");
+    const ruled = await waitingSeed(w, "owner", "养了一只猫");
+    const secret = await seed(w, "owner", "在戒酒");
+    const texts = { a: "喜欢喝绿茶", b: "住在城西", c: "早上七点起床", d: "养了两只猫", e: "酒已经戒了" };
+    const verdicts: Record<string, Sorted> = { a: WAITS, c: OPEN, d: PRIVATE, e: WAITS };
     await run(
       w,
-      [{ op: "replace", ref: "a", text: "喜欢喝绿茶" }, { op: "replace", ref: "b", text: "住在城西" }, { op: "replace", ref: "c", text: "养了两只猫" }],
-      new Map([["a", ref("owner", a)], ["b", ref("owner", b)], ["c", ref("owner", c)]]),
-      { vaults: new Map([[vaultKey("owner", "喜欢喝绿茶"), WAITS], [vaultKey("owner", "养了两只猫"), PRIVATE]]) },
+      Object.entries(texts).map(([ref, text]) => ({ op: "replace" as const, ref, text })),
+      new Map(Object.entries({ a: open, b: waited, c: shared, d: ruled, e: secret }).map(([r, id]) => [r, ref("owner", id)])),
+      { vaults: new Map(Object.entries(verdicts).map(([r, v]) => [vaultKey("owner", texts[r as keyof typeof texts]), v])) },
     );
-    expect(await seen(w)).toEqual([["喜欢喝绿茶", true, true], ["住在城西", true, true], ["养了两只猫", true, false]]);
+    expect(await seen(w)).toEqual([[texts.a, true, true], [texts.b, true, true], [texts.c, true, true], [texts.d, true, false], [texts.e, true, false]]);
   });
 
-  it("a change is undone after what it wrote was judged: the note is as it was before the change, in the vault and waiting", async () => {
+  it("a change is undone also after what it wrote was judged; what comes back stays in the vault it was in, and waits for nothing", async () => {
     const w = await world();
     const a = await waitingSeed(w, "owner", "喜欢喝茶");
     const gone = await waitingSeed(w, "owner", "养了一只猫");
@@ -1107,66 +1111,43 @@ describe("a note that waits for its judgement (memory/waiting.ts)", () => {
     await judged(w, a, OPEN);
     expect(await seen(w)).toEqual([["喜欢喝绿茶", false, false]]);
     expect(await undo(w, r!.changeId!)).toBe("undone");
-    expect(await seen(w)).toEqual([["喜欢喝茶", true, true], ["养了一只猫", true, true]]);
+    expect(await seen(w)).toEqual([["喜欢喝茶", true, false], ["养了一只猫", true, false]]);
   });
 
-  it("a held replace confirmed after its note left the vault brings a text nobody judged: it goes in, and waits", async () => {
+  it("what a card writes waits for nothing: confirmed, it is in the vault for good, though its note was judged fit to share while the card waited", async () => {
     const w = await world();
     const a = await waitingSeed(w, "owner", "喜欢喝茶");
-    const r = await run(w, [{ op: "replace", ref: "a", text: "在看心理医生" }], new Map([["a", ref("owner", a)]]), { status: "pending" });
+    const r = await run(w, [{ op: "replace", ref: "a", text: "在看心理医生" }, { op: "add", kind: "owner", text: "对花生过敏" }], new Map([["a", ref("owner", a)]]), { status: "pending" });
     await judged(w, a, OPEN);
     expect(Array.isArray(await confirm(w, r!.changeId!))).toBe(true);
-    expect(await seen(w)).toEqual([["在看心理医生", true, true]]);
-    // Undone, the note is where its own judgement had put it.
+    expect(await seen(w)).toEqual([["在看心理医生", true, false], ["对花生过敏", true, false]]);
     expect(await undo(w, r!.changeId!)).toBe("undone");
-    expect(await seen(w)).toEqual([["喜欢喝茶", false, false]]);
+    expect(await seen(w)).toEqual([["喜欢喝茶", true, false]]);
   });
 
-  it("a held replace confirmed after its note was found private stays with it for good", async () => {
-    const w = await world();
-    const a = await waitingSeed(w, "owner", "在看心理医生");
-    const r = await run(w, [{ op: "replace", ref: "a", text: "每周看心理医生" }], new Map([["a", ref("owner", a)]]), { status: "pending" });
-    await judged(w, a, PRIVATE);
-    expect(Array.isArray(await confirm(w, r!.changeId!))).toBe(true);
-    expect(await seen(w)).toEqual([["每周看心理医生", true, false]]);
-  });
-
-  it("notes joined wait only when nothing in them was found private; one rewritten or split waits on", async () => {
+  it("notes joined, split or restated wait for nothing: they stay in the vault, and so do the notes an undo of it brings back", async () => {
     const w = await world();
     const a = await waitingSeed(w, "owner", "喜欢喝茶");
-    const b = await seed(w, "owner", "爱喝绿茶", { vault: false });
-    await dream(w, [{ op: "merge", into: "n1", from: ["n2"], text: "喜欢喝茶，爱喝绿茶" }], { n1: a, n2: b }, new Map([[vaultKey("owner", "喜欢喝茶，爱喝绿茶"), OPEN]]));
-    expect(await seen(w)).toEqual([["喜欢喝茶，爱喝绿茶", true, true]]);
-    const secret = await seed(w, "owner", "在戒酒");
-    await dream(w, [{ op: "merge", into: "n1", from: ["n2"], text: "喜欢喝茶，在戒酒" }], { n1: a, n2: secret });
-    expect(await seen(w)).toEqual([["喜欢喝茶，在戒酒", true, false]]);
+    const b = await waitingSeed(w, "owner", "爱喝绿茶");
+    const joined = await dream(w, [{ op: "merge", into: "n1", from: ["n2"], text: "喜欢喝茶，爱喝绿茶" }], { n1: a, n2: b }, new Map([[vaultKey("owner", "喜欢喝茶，爱喝绿茶"), OPEN]]));
+    expect(await seen(w)).toEqual([["喜欢喝茶，爱喝绿茶", true, false]]);
+    expect(await undo(w, joined!.changeId!)).toBe("undone");
+    expect(await seen(w)).toEqual([["喜欢喝茶", true, false], ["爱喝绿茶", true, false]]);
 
     const w2 = await world();
     const c = await waitingSeed(w2, "owner", "住在城东，养了一只猫");
     const d = await waitingSeed(w2, "owner", "喜欢 喝茶");
     const made = await dream(w2, [{ op: "split", ref: "n1", texts: ["住在城东", "养了一只猫"] }, { op: "rewrite", ref: "n2", text: "喜欢喝茶" }], { n1: c, n2: d });
-    expect((await seen(w2)).sort()).toEqual([["住在城东", true, true], ["养了一只猫", true, true], ["喜欢喝茶", true, true]].sort());
+    expect((await seen(w2)).sort()).toEqual([["住在城东", true, false], ["养了一只猫", true, false], ["喜欢喝茶", true, false]].sort());
     expect(await undo(w2, made!.changeId!)).toBe("undone");
-    expect((await seen(w2)).sort()).toEqual([["住在城东，养了一只猫", true, true], ["喜欢 喝茶", true, true]].sort());
+    expect((await seen(w2)).sort()).toEqual([["住在城东，养了一只猫", true, false], ["喜欢 喝茶", true, false]].sort());
   });
 
-  it("one an answer locks waits no more, though it was in the vault already and nothing is recorded; whatever else the answer does with it", async () => {
+  it("one a dream locks waits no more, though it was in the vault already and nothing is recorded", async () => {
     const w = await world();
     const a = await waitingSeed(w, "owner", "在看心理医生");
-    expect(await run(w, [{ op: "lock", ref: "a" }], new Map([["a", ref("owner", a)]]))).toBeNull();
+    expect(await dream(w, [{ op: "lock", ref: "n1" }], { n1: a })).toBeNull();
     expect(await seen(w)).toEqual([["在看心理医生", true, false]]);
-
-    const w2 = await world();
-    const b = await waitingSeed(w2, "owner", "在看心理医生");
-    const r = await run(w2, [{ op: "replace", ref: "b", text: "每周看心理医生" }, { op: "lock", ref: "b" }], new Map([["b", ref("owner", b)]]));
-    expect(await seen(w2)).toEqual([["每周看心理医生", true, false]]);
-    expect(await undo(w2, r!.changeId!)).toBe("undone");
-    expect(await seen(w2)).toEqual([["在看心理医生", true, false]]);
-
-    const w3 = await world();
-    const c = await waitingSeed(w3, "owner", "在看心理医生");
-    expect(await dream(w3, [{ op: "lock", ref: "n1" }], { n1: c })).toBeNull();
-    expect(await seen(w3)).toEqual([["在看心理医生", true, false]]);
   });
 
   it("the owner's edit of a note in the vault leaves it there, though it was judged fit to share while the edit was on its way", async () => {

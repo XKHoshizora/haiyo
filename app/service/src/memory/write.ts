@@ -126,12 +126,12 @@ export async function insertNote(t: Tx, room: Room, n: NewNote): Promise<string>
 export async function restoreNote(
   t: Tx,
   room: Room,
-  n: Pick<Note, "id" | "text" | "vault" | "vaultBy" | "unsure" | "origin" | "originConversationId"> & { createdAt: Date | string; updatedAt: Date | string; strength?: number; seenAt?: Date | string; waiting?: boolean },
+  n: Pick<Note, "id" | "text" | "vault" | "vaultBy" | "unsure" | "origin" | "originConversationId"> & { createdAt: Date | string; updatedAt: Date | string; strength?: number; seenAt?: Date | string },
 ): Promise<void> {
   await t.query(
-    `insert into ${TABLE[room.kind]} (${COLUMN[room.kind]}, id, text, vault, vault_by, unsure, origin, origin_conversation_id, created_at, updated_at, strength, seen_at, sort_waiting_at)
-     values ($1, $2, $3, $4, $5, $6, $7, (select id from conversations where id = $8), $9::timestamptz, $10::timestamptz, coalesce($11::int, 0), coalesce($12::timestamptz, now()), case when $13::boolean then $10::timestamptz end)`,
-    [keyOf(room), n.id, n.text, n.vault, n.vaultBy, n.unsure, n.origin, n.originConversationId, n.createdAt, n.updatedAt, n.strength ?? null, n.seenAt ?? null, n.waiting === true],
+    `insert into ${TABLE[room.kind]} (${COLUMN[room.kind]}, id, text, vault, vault_by, unsure, origin, origin_conversation_id, created_at, updated_at, strength, seen_at)
+     values ($1, $2, $3, $4, $5, $6, $7, (select id from conversations where id = $8), $9::timestamptz, $10::timestamptz, coalesce($11::int, 0), coalesce($12::timestamptz, now()))`,
+    [keyOf(room), n.id, n.text, n.vault, n.vaultBy, n.unsure, n.origin, n.originConversationId, n.createdAt, n.updatedAt, n.strength ?? null, n.seenAt ?? null],
   );
 }
 
@@ -140,7 +140,7 @@ export interface NotePatch {
   vault?: boolean;
   vaultBy?: "auto" | "owner";
   unsure?: boolean;
-  /** Left in the vault only because nobody could judge it (or put back so by an undo). Not given, the note waits for no judgement any more, whatever the write was: it stays where it is. */
+  /** This write's text is in the vault only because nobody could judge it. Not given, the note waits for no judgement any more, whatever the write was: it stays where it is. */
   waiting?: boolean;
   /** Writes this exact `updated_at` (an undo putting a note back as it was) instead of a new clock value. */
   updatedAt?: string;

@@ -12,7 +12,7 @@ import { personZone } from "../accounts/zone.ts";
 import type { Judge } from "../judge/client.ts";
 import type { StoredMessage } from "../messages/model.ts";
 import type { ModelGateway } from "../models/gateway.ts";
-import { applyDream, applyOps, discardPendingOf, proposeUnlocks, vaultKey, type AppliedOp, type DreamOp, type StoredOp } from "./apply.ts";
+import { applyDream, applyOps, discardPendingOf, endWaits, proposeUnlocks, vaultKey, type AppliedOp, type DreamOp, type StoredOp } from "./apply.ts";
 import { reviewCall, type MemoryCallReport } from "./call.ts";
 import { joinedNote, joinNotes, modelNote } from "./clean.ts";
 import { judgeComplaints, recordManners, type Tally } from "./manners.ts";
@@ -399,7 +399,7 @@ export async function runReview(deps: PipelineDeps, job: ReviewJob, ctx: ReviewC
   // before anything else: when any of them names a note a pending change of this owner already touches (the waiting card already asks
   // about it), or the cleaning refused the text or the shape of one of them (it is gone from `answered`: the others would be half of it), ALL of them
   // are dropped (adds and `seen` still go on). One whose note changed since it was read drops them all too, decided where they are
-  // applied (apply.ts `plan`).
+  // applied (apply.ts `plan`). A lock dropped with the others still says that its note is private (`endWaits`, below).
   const waits =
     refusedInPlace(answer, new Set(input.refs.keys()), input.manners.lines.size > 0) ||
     answered.some((op) => {
@@ -462,6 +462,8 @@ export async function runReview(deps: PipelineDeps, job: ReviewJob, ctx: ReviewC
     // The answer can combine any of the lines. Leave the surviving ones for a fresh review.
     if ((await standingSources(t, conversationId, [...input.sources])).size !== input.sources.size) return null;
     const ids = { ownerId: locked.ownerId, agentId };
+    // Every note the answer locks, whatever becomes of its ops: one that waits in the vault for its judgement is to stay there.
+    await endWaits(t, ids, answered.flatMap((op) => (op.op === "lock" ? (input.refs.get(op.ref) ?? []) : [])));
     // Why each change, if it is a card (pending), waits for the owner (`card_shown_<reason>`); null: never a card.
     const written: Array<{ changeId: string; unlock: boolean; reason: CardReason | null }> = [];
     // Strength is no change anybody is told of: no change row, no notice, `updated_at` untouched (so no undo goes stale).
