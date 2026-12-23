@@ -191,6 +191,8 @@ export const ERASURE_PLAN: readonly ErasureEntry[] = [
   { column: "reserved_handles.principal_id", act: "delete", why: "the handles they gave up are never free again: kept only as hashes (step: handles), as their own is" },
   { column: "social_pairs.a_id", act: "keep", why: "a chat between a person and an Agent stays readable for the other side" },
   { column: "social_pairs.b_id", act: "keep", why: "as above" },
+  { column: "tell_permits.owner_id", act: "delete", why: "what they said about whom their Agents may tell what, in their words" },
+  { column: "tell_permits.person_id", act: "delete", why: "what others allowed them to be told: there is nobody left to tell" },
   { column: "terms_acceptances.principal_id", act: "delete", why: "what they agreed to: no account, no contract" },
   { column: "usage_records.agent_id", act: "keep", why: "the site's record of what it paid for: model, tokens, cost, naming the tombstone" },
   { column: "usage_records.owner_id", act: "keep", why: "as above" },

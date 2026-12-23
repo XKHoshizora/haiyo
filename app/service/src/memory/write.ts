@@ -36,16 +36,19 @@ export interface ExactNote {
   createdAt: string;
   updatedAt: string;
   seenAt: string;
+  /** `kept_at` the same way: when the owner last said that this note is not for others (permits.ts); null: never, and always of the Agent's own notes. */
+  keptAt: string | null;
 }
 
 /** The notes of `room`, oldest first, with their exact timestamps from the same read. */
 export async function listRoomExact(q: Queryable, room: Room): Promise<ExactNote[]> {
-  const { rows } = await q.query<NoteRow & { created_x: string; updated_x: string; seen_x: string }>(
-    `select ${NOTE_COLUMNS}, ${exactTs("created_at")} as created_x, ${exactTs("updated_at")} as updated_x, ${exactTs("seen_at")} as seen_x
+  const { rows } = await q.query<NoteRow & { created_x: string; updated_x: string; seen_x: string; kept_x: string | null }>(
+    `select ${NOTE_COLUMNS}, ${exactTs("created_at")} as created_x, ${exactTs("updated_at")} as updated_x, ${exactTs("seen_at")} as seen_x,
+            ${room.kind === "owner" ? exactTs("kept_at") : "null::text"} as kept_x
        from ${TABLE[room.kind]} where ${COLUMN[room.kind]} = $1 order by created_at, id`,
     [keyOf(room)],
   );
-  return rows.map((r) => ({ note: toNote(room.kind, r), createdAt: r.created_x, updatedAt: r.updated_x, seenAt: r.seen_x }));
+  return rows.map((r) => ({ note: toNote(room.kind, r), createdAt: r.created_x, updatedAt: r.updated_x, seenAt: r.seen_x, keptAt: r.kept_x }));
 }
 
 /**
@@ -61,15 +64,15 @@ export async function listRoomVersioned(q: Queryable, room: Room): Promise<Array
 }
 
 /**
- * `listRoomVersioned`, and in the same statement `value`: one more thing about whose room it is (`$1`), as SQL. It is there also when the
- * room is empty.
+ * `listRoomVersioned`, and in the same statement `value`: one more thing about whose room it is (`$1`), as SQL, with `params` from `$2` on.
+ * It is there also when the room is empty.
  */
-export async function listRoomWith(q: Queryable, room: Room, value: string): Promise<{ notes: Array<{ note: Note; version: string }>; value: unknown }> {
+export async function listRoomWith(q: Queryable, room: Room, value: string, params: readonly unknown[] = []): Promise<{ notes: Array<{ note: Note; version: string }>; value: unknown }> {
   const { rows } = await q.query<{ value: unknown } & ((NoteRow & { version: string }) | { id: null })>(
     `select asked.value, n.* from (select ${value} as value) asked
        left join (select ${NOTE_COLUMNS}, ${exactTs("updated_at")} as version from ${TABLE[room.kind]} where ${COLUMN[room.kind]} = $1) n on true
       order by n.created_at, n.id`,
-    [keyOf(room)],
+    [keyOf(room), ...params],
   );
   return { notes: rows.flatMap((r) => (r.id === null ? [] : [{ note: toNote(room.kind, r), version: r.version }])), value: rows[0]!.value };
 }
@@ -217,6 +220,21 @@ export async function settleWaiting(t: Tx, room: Room, id: string, version: stri
 /** This note is to stay in the vault — its owner would not take it out, or an answer locked it — (under `lockRoom`): it waits for no judgement any more. */
 export async function keepInVault(t: Tx, room: Room, id: string): Promise<void> {
   await t.query(`update ${TABLE[room.kind]} set sort_waiting_at = null where id = $1 and ${COLUMN[room.kind]} = $2`, [id, keyOf(room)]);
+}
+
+/**
+ * The owner said at `at` that these notes of `room` are not for others (under `lockRoom`): no permission given before that reaches them
+ * (permits.ts). Never earlier than what is there. `updated_at` is not touched: a note in the vault already says what it said. The Agent's
+ * own notes are told to nobody by a permission, so there is nothing to write of them.
+ */
+export async function keepFromOthers(t: Tx, room: Room, ids: ReadonlyArray<string>, at: Date | "now"): Promise<void> {
+  if (room.kind !== "owner" || ids.length === 0) return;
+  await t.query("update owner_notes set kept_at = greatest(kept_at, coalesce($3::timestamptz, clock_timestamp())) where owner_id = $1 and id = any($2::uuid[])", [room.ownerId, ids, at === "now" ? null : at]);
+}
+
+/** Writes exactly this `kept_at` (as `exactTs` prints it): what a note made of others takes from them, and what an undo puts back. */
+export async function putKept(t: Tx, room: Room, id: string, at: string | null): Promise<void> {
+  if (room.kind === "owner") await t.query("update owner_notes set kept_at = $3::timestamptz where owner_id = $1 and id = $2", [room.ownerId, id, at]);
 }
 
 /**

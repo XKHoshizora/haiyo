@@ -30,6 +30,19 @@ export const REMEMBER = /记住|记一下|记下来|别忘了|remember|覚えて
 const ASKS_TO_FORGET =
   /(?<!(?:别|不|勿|甭|莫|未|没|无需|禁止|用不着)[^，。！？,.!?\n\r]*)(?:忘掉|忘了它|删掉)|(?<=^|[^\p{Script=Han}]|你|就|先|也|可|还|千万|这个|那个)别记(?!错)|不用记|(?<!(?:\b(?:can|won|didn|doesn|don|couldn|shouldn|wouldn|mustn|needn|isn|aren|wasn|weren|haven|hasn|hadn)['’`]?t|\bnot|\bdonot|\bcannot|\bnever|\balways|\bno need to)[^，。！？,.!?\n\r]*)\bforget\b|忘れて|消して/iu;
 const ASKS_TO_LOCK = /锁起来|锁进保险箱|放进保险箱|别告诉别人|不要告诉别人|(?<![a-z])lock (?:it|this|that)\b|秘密にして/i;
+/**
+ * What the owner tells in these words is not for others, whoever they allowed to be told before (permits.ts): 「下周三去面试，谁都别说」 is a new
+ * note with no lock to it, for there was nothing yet to lock. A word too many here only keeps to the owner what a permission given earlier
+ * would have reached, until they give it again.
+ */
+const NOT_FOR_OTHERS = new RegExp(
+  `${ASKS_TO_LOCK.source}|(?:别|不要|不能|不许)(?:跟|和|对|让|给)?(?:别人|旁人|其他人|任何人|谁)(?:说|讲|知道|提)|谁[都也](?:别|不要|不能)(?:说|讲|告诉|知道)|(?:别|不要)(?:说|讲|传)出去|保密|\\b(?:don['’]?t|do not|never) tell (?:any|other|people)|\\bkeep (?:it|this|that) (?:secret|private|quiet|between us|to yourself)|\\bbetween (?:you and me|us)\\b|誰にも(?:言わ|話さ|教え)|内緒|内密`,
+  "iu",
+);
+/** When the owner last said so in the lines of a review (`said`, sent `at`), or null: the time of that very line, for a permission in it or after it stands. */
+export function notForOthersAt({ said, ownerAt }: { said: readonly string[]; ownerAt: readonly Date[] }): Date | null {
+  return ownerAt[said.findLastIndex((line) => NOT_FOR_OTHERS.test(line))] ?? null;
+}
 export const EXPLICIT = new RegExp([REMEMBER, ASKS_TO_FORGET, ASKS_TO_LOCK].map((r) => r.source).join("|"), "iu");
 
 /**
