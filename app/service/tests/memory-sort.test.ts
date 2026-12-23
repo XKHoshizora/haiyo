@@ -34,6 +34,9 @@ const MERGED_HEAD = "state 是一个 JSON：notes 是关于同一个人的几条
 const FAITH_TEXT =
   "下面是原来的一条或几条笔记，和由它们改写、合并或拆分成的一条或几条新笔记。新的这些说的全都是原来的笔记里已经有的事，没有多出任何原来没有的内容、推测或细节；原来的笔记里的事也都还在（只是删掉了括号里“以前……”那样的旧经过不算漏）。都可能是任何语言。";
 
+/** What a note nobody could judge is sorted to: kept as safe as one judged private, and not taken for one. */
+const UNANSWERED = { vault: true, unsure: false, waiting: true };
+
 const log = { info: () => {}, debug: () => {}, warn: () => {}, error: () => {} } as unknown as FastifyBaseLogger;
 // The owner the checks are made for: a real account (the allowance table points at it).
 let ownerId = "";
@@ -128,8 +131,8 @@ describe("sortNote", () => {
     expect(await used()).toBe(0);
   });
 
-  it("an error, a missing answer, a hang, no judge, no judge config, the daily limit: into the vault", async () => {
-    const vault = { vault: true, unsure: false };
+  it("an error, a missing answer, a hang, no judge, no judge config, the daily limit: into the vault, where it waits to be judged", async () => {
+    const vault = UNANSWERED;
     judge.answer(() => new JudgeError("auth"));
     expect(await sortNote(deps(), "x", "owner", "auto")).toEqual(vault);
     judge.answer(() => ({}));
@@ -151,14 +154,14 @@ describe("failures of the database around the call", () => {
 
   it("a failing limit check: vault / null, nothing thrown, no call made", async () => {
     judge.answer(() => ({ sort: 0.99, d0: 0.99 }));
-    expect(await sortNote(deps({ db: failing(/^\s*select calls from judge_usage/) }), "x", "owner", "auto")).toEqual({ vault: true, unsure: false });
+    expect(await sortNote(deps({ db: failing(/^\s*select calls from judge_usage/) }), "x", "owner", "auto")).toEqual(UNANSWERED);
     expect(await duplicateOf(deps({ db: failing(/^\s*select calls from judge_usage/) }), "新", notes)).toBeNull();
     expect(judge.calls).toHaveLength(0);
   });
 
   it("a unit that cannot be taken before asking: vault / null, nothing thrown, no call made", async () => {
     judge.answer(() => ({ sort: 0.9, d0: 0.9 }));
-    expect(await sortNote(deps({ db: failing(/insert into judge_usage/) }), "x", "owner", "auto")).toEqual({ vault: true, unsure: false });
+    expect(await sortNote(deps({ db: failing(/insert into judge_usage/) }), "x", "owner", "auto")).toEqual(UNANSWERED);
     expect(await duplicateOf(deps({ db: failing(/insert into judge_usage/) }), "新", notes)).toBeNull();
     expect(judge.calls).toHaveLength(0);
   });
@@ -289,7 +292,7 @@ describe("the owner's allowance", () => {
     expect(await ownerUsed()).toBe(2);
     const before = judge.calls.length;
     // Each caller's own no-answer behaviour: the vault, null, false.
-    expect(await sortNote(deps({}, lim()), "x", "owner", "auto")).toEqual({ vault: true, unsure: false });
+    expect(await sortNote(deps({}, lim()), "x", "owner", "auto")).toEqual(UNANSWERED);
     expect(await resortNote(deps({}, lim()), "x", "owner")).toBeNull();
     expect(await duplicateOf(deps({}, lim()), "新", [{ id: "a", text: "a" }])).toBeNull();
     expect(await addsNothing(deps({}, lim()), { kind: "rewrite", sources: ["a"], result: "b" }, 0.6)).toBe(false);
@@ -316,7 +319,7 @@ describe("the owner's allowance", () => {
     await sortNote(deps(), "x", "owner", "auto");
     expect(await used()).toBe(1);
     await db.query("insert into judge_usage (day, calls) values ($1::date, 5) on conflict (day) do update set calls = 5", [today()]);
-    expect(await sortNote(deps({}, { judge: { ...JUDGE, dailyLimit: 5 } }), "x", "owner", "auto")).toEqual({ vault: true, unsure: false });
+    expect(await sortNote(deps({}, { judge: { ...JUDGE, dailyLimit: 5 } }), "x", "owner", "auto")).toEqual(UNANSWERED);
     expect(await ownerUsed()).toBe(1);
   });
 
@@ -328,7 +331,7 @@ describe("the owner's allowance", () => {
     expect(await sortNote(deps({}, site), "x", "owner", "auto")).toEqual({ vault: false, unsure: false });
     // 4 of 20, all memory's own: a fifth of the site's day, memory asks no more.
     const before = judge.calls.length;
-    expect(await sortNote(deps({}, site), "x", "owner", "auto")).toEqual({ vault: true, unsure: false });
+    expect(await sortNote(deps({}, site), "x", "owner", "auto")).toEqual(UNANSWERED);
     expect(await resortNote(deps({}, site), "x", "owner")).toBeNull();
     expect(await duplicateOf(deps({}, site), "新", [{ id: "a", text: "a" }])).toBeNull();
     expect(await addsNothing(deps({}, site), { kind: "rewrite", sources: ["a"], result: "b" }, 0.6)).toBe(false);
@@ -346,7 +349,7 @@ describe("the owner's allowance", () => {
     expect(await sortNote(deps({}, site), "x", "owner", "auto")).toEqual({ vault: false, unsure: false });
     expect(await sortNote(deps({}, site), "x", "owner", "auto")).toEqual({ vault: false, unsure: false });
     expect([await used(), await ownerUsed()]).toEqual([20, 2]);
-    expect(await sortNote(deps({}, site), "x", "owner", "auto")).toEqual({ vault: true, unsure: false });
+    expect(await sortNote(deps({}, site), "x", "owner", "auto")).toEqual(UNANSWERED);
     expect([await used(), await ownerUsed()]).toEqual([20, 2]);
   });
 
@@ -360,9 +363,9 @@ describe("the owner's allowance", () => {
 
   it("a failing allowance check, or a unit that cannot be taken before asking, means no answer: nothing is asked", async () => {
     judge.answer(() => ({ sort: 0.9, d0: 0.9 }));
-    expect(await sortNote(deps({ db: failing(/select calls from memory_judge_usage/) }), "x", "owner", "auto")).toEqual({ vault: true, unsure: false });
+    expect(await sortNote(deps({ db: failing(/select calls from memory_judge_usage/) }), "x", "owner", "auto")).toEqual(UNANSWERED);
     expect(await duplicateOf(deps({ db: failing(/select calls from memory_judge_usage/) }), "新", [{ id: "a", text: "a" }])).toBeNull();
-    expect(await sortNote(deps({ db: failing(/insert into memory_judge_usage/) }), "x", "owner", "auto")).toEqual({ vault: true, unsure: false });
+    expect(await sortNote(deps({ db: failing(/insert into memory_judge_usage/) }), "x", "owner", "auto")).toEqual(UNANSWERED);
     expect(await duplicateOf(deps({ db: failing(/insert into memory_judge_usage/) }), "新", [{ id: "a", text: "a" }])).toBeNull();
     expect(judge.calls).toHaveLength(0);
   });
@@ -674,8 +677,8 @@ describe("askAllOutcome: the answers, or why there are none", () => {
     await db.query("insert into memory_judge_usage (owner_id, day, calls) values ($1, $2::date, 150)", [ownerId, today()]);
     expect(await ask(deps(), undefined, { ceiling: 0.5 })).toEqual({ answers: null, why: "owner_limit", started: false });
     expect((await ask(deps())).answers).not.toBeNull();
-    // Half of an odd allowance is a fraction: 2 of 5 is under 2.5, 3 is not.
-    await db.query("update memory_judge_usage set calls = 2 where owner_id = $1", [ownerId]);
+    // Half of an odd allowance is rounded down: of 5 it is 2.
+    await db.query("update memory_judge_usage set calls = 1 where owner_id = $1", [ownerId]);
     expect((await ask(deps({}, withMemory({ judgePerOwnerDay: 5 })), undefined, { ceiling: 0.5 })).answers).not.toBeNull();
     expect(await ask(deps({}, withMemory({ judgePerOwnerDay: 5 })), undefined, { ceiling: 0.5 })).toEqual({ answers: null, why: "owner_limit", started: false });
     // The site: memory's share (0.2 since pictures have one of their own) of 20 is 4, half of it 2.
