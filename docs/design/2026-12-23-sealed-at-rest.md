@@ -14,7 +14,8 @@ nothing here is in their way.)
 ## How
 
 **One key.** `TEXT_KEYS`, a service variable of its own, `1:<32 random bytes>`; the last listed locks, all listed open. Without it, or when a known
-token kept in the database does not open with it, the service does not start: a wrong key must not get as far as writing. No key per chat: kept
+token kept in the database does not open with it, neither the service nor a command starts: a wrong key must not get as far as writing. (The token
+is kept by the first start that locks, one instance at a time, not before: until then a mistyped key has done no harm.) No key per chat: kept
 beside what it locks, or derived from the same master, it opens for the same people, and a backup holds it too. The price: a new key means
 rewriting rows and files, a pass of its own, and what was erased stays openable in a backup until that backup expires, as today.
 
@@ -67,6 +68,9 @@ sorts by them moves too. Found when part 1 was reviewed:
 - remarks: `principals/remarks.ts:39`, `62`, `74-79` (`position`, `char_length`, `group by`) and `149-150` (`is distinct from`);
 - `agents/store.ts:541` (`appellation <> excluded.appellation`: only saves a write) and `demo.ts:235` (a chat found by its title).
 
+And what reads words, lets a model rewrite them and saves the result (a memory's upkeep) must leave a row alone whose words did not open: the door
+knows the sentence by the mark behind it, and a model's text no longer has the mark.
+
 **Search.** No index over words: beside locked text it gives them away. The service reads the person's messages newest first, in batches, opens and looks,
 for up to 2 seconds a request. The page then says how far back it has looked and goes on by itself while the person stays on it; the next request
 starts after the last row looked at, hit or not. A batch takes a connection and gives it back; batches of all searches take turns; nobody is told
@@ -74,7 +78,9 @@ starts after the last row looked at, hit or not. A batch takes a connection and 
 newest first, and the chats are merged, on an index on `(conversation_id, created_at)`; **measure first** a person with 1,000 messages in a site of a million, and one with 200,000 of them.
 
 **Files.** A wrapper round `createBlobStore`: a header with version and nonce, pieces of 64 KiB, each with its own tag and its number, so a range is still
-one exact range and a piece cannot be moved. Old files are read as they are and rewritten by the job.
+one exact range and a piece cannot be moved. Old files are read as they are and rewritten by the job. A range is read of the very file whose
+header was read (the store's own name for that version), or begins again. While the job writes a file it holds the row lock of the file's record
+(`pending_blobs`), which every deletion takes first: a file deleted at that moment stays deleted, and a job cut off leaves the record for the sweep.
 
 **A job that never retires.** For each locked column a partial index holds only the rows with words that are not locked. What that means is one immutable
 SQL function (named with its schema, or a dump does not restore): any string, but under a listed key, that is not made of whole tokens. It looks
@@ -82,7 +88,9 @@ at the strings themselves, not at a sign that somebody locked them: a tap's body
 `jsonb_set` or `note || …` would leave the sign standing over open words. The list of keys is written once and a test holds both sides to it. The index
 is empty when all is well, so looking costs nothing at any size. The job locks what it finds, a batch at a time, under a row lock. That converts an
 old site; later, a row there means a writer was forgotten: the job locks it and the operators' page names the column. The browser tests end by asking
-that all these indexes are empty. (A new key is another pass, by the number in the token.)
+that all these indexes are empty. (A new key is another pass, by the number in the token.) One copy of the service does it at a time. What cannot
+be locked is passed over, counted and tried again, and nothing is called done while there is any. Files have no such index: after a whole
+pass each one looks again at what was stored since an hour before the last, for the version before may have been put back for a while.
 
 ## Moving over
 

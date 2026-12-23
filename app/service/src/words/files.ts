@@ -216,11 +216,10 @@ function openingRange(name: string, h: Header, stored: number, range: ByteRange)
 }
 
 export interface WordsFiles extends BlobStore {
-  /**
-   * Locks the stored file `key` with the key that locks now, unless it is; whether it did. False also when there is no such file.
-   * `first` is waited for before anything is written.
-   */
-  relock(key: string, first?: () => Promise<void>): Promise<boolean>;
+  /** Whether the stored file `key` is still to be locked with the key that locks now. False also when there is no such file. */
+  unlocked(key: string): Promise<boolean>;
+  /** Locks the stored file `key` with the key that locks now, unless it is; whether it did. False also when there is no such file. */
+  relock(key: string): Promise<boolean>;
 }
 
 /** How often a ranged read begins again because another file took the place of the one it had begun with. (The job does that once.) */
@@ -252,14 +251,22 @@ export function lockedFiles(store: RawBlobStore, o: { lock: boolean; readable: r
       throw new Error("a stored file was replaced each time it was read");
     },
     delete: (key, call) => store.delete(key, call),
-    async relock(key, first) {
+    async unlocked(key) {
+      if (o.readable.includes(key)) return false;
+      try {
+        return headerOf((await store.start(key, HEADER_BYTES)).bytes)?.key !== textKeys().locking;
+      } catch (err) {
+        if (isMissingBlob(err)) return false;
+        throw err;
+      }
+    },
+    async relock(key) {
       if (o.readable.includes(key)) return false;
       let start: { bytes: Buffer; size: number };
       let raw: Readable;
       try {
         start = await store.start(key, HEADER_BYTES);
         if (headerOf(start.bytes)?.key === textKeys().locking) return false;
-        await first?.();
         raw = await store.get(key);
       } catch (err) {
         if (isMissingBlob(err)) return false;

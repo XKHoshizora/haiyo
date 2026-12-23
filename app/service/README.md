@@ -10277,7 +10277,11 @@ and the files' wrapper are here and tested; nothing of the service writes locked
   transaction, passing over rows somebody else holds. The first pass that finds nothing notes it (`text_keys.words_done_at`); from then on
   an open row means a statement that forgot to lock: it is locked, logged as an error (`words_found_open`, the column and a count) and shown to the
   operators on 模型与功能 (`GET /api/admin/site` `openWords`). `lockOldFiles` writes each file that is not locked again in its place, from where it
-  last stopped. A second key locks new words and all files; words locked with the first stay so, and need it.
+  last stopped; after a whole pass (`text_keys.files_done_at`) each one looks again at what was stored since an hour before the last, so an open
+  file of the version before is found too. While it writes one it holds the file's record (Attachments, *Blobs nothing references*), which a
+  deletion waits for: a file deleted at that moment does not come back. A row or a file that cannot be locked is passed over, counted (`words_not_locked`,
+  `files_not_locked`, with the error's code) and tried again, and nothing is called done while there is one. `lockWhatIsOpen` does both, in one
+  copy of the service at a time. A second key locks new words and all files; words locked with the first stay so, and need it.
 - **Files** (`files.ts`): a wrapper round the blob store. A locked file has a header (a sign, the key's number, a salt) and pieces of 64 KiB, each with
   its own tag, under a key of its own that its stored name is part of. A file without the sign is one from before and is read as it is. A range
   asks the store twice, for the header and for one exact range of whole pieces, of the very file whose header it was (its ETag; on a disk its
@@ -10382,7 +10386,8 @@ reference the blob, or once the blob itself is deleted. A replaced avatar's key 
 transaction. The same sweep deletes blobs still recorded after the upload deadline plus a minute (refused
 uploads whose delete failed, uploads cut off or interrupted by a crash, including half a file in the disk store's `.writing/`,
 replaced avatars), blob first; a failed delete keeps the record for the next run, and a key some row
-references is never deleted. With S3, also give the bucket an `AbortIncompleteMultipartUpload` lifecycle
+references is never deleted. Whoever deletes a blob takes its record's row lock first: the job that writes a referenced blob again under its lock
+(Words are locked where they lie) keeps that lock until it is done. With S3, also give the bucket an `AbortIncompleteMultipartUpload` lifecycle
 rule: an upload interrupted by a crash can leave an incomplete multipart upload behind.
 
 ## Search (`src/messages/search.ts`)

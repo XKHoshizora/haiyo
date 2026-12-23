@@ -11,7 +11,8 @@ create table text_keys (
   made_at timestamptz not null default now(),
   -- When a pass first found no open word in any column: from then on one means that a statement forgot to lock.
   words_done_at timestamptz,
-  -- The files: the last one looked at, by its key, and when the last of them was.
+  -- The files: the last one looked at, by its key, in a pass over all of them that is under way; and when the last pass began that left none
+  -- unlocked. A later one looks again at what was stored since shortly before that.
   files_after text not null default '',
   files_done_at timestamptz
 );

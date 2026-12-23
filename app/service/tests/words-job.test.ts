@@ -1,15 +1,17 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeEach, expect, it } from "vitest";
-import { ERASURE_LIST_KEY, fsBlobStore } from "../src/attachments/blob.ts";
+import { ERASURE_LIST_KEY, fsBlobStore, newBlobKey } from "../src/attachments/blob.ts";
+import { discardBlob, holdBlob, sweepPendingBlobs } from "../src/attachments/pending.ts";
 import { lockedFiles, type WordsFiles } from "../src/words/files.ts";
-import { foundOpen, forgetLocked, lockOldFiles, lockOpenWords, openPlaces } from "../src/words/job.ts";
+import { foundOpen, forgetLocked, lockOldFiles, lockOpenWords, lockWhatIsOpen, openPlaces } from "../src/words/job.ts";
 import { checkTextKeys } from "../src/words/known.ts";
 import { parseTextKeys, seal, useTextKeys } from "../src/words/lock.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
+import { holdLocks, someoneWaits } from "./helpers/locks.ts";
 import { MULTIPART, multipart } from "./helpers/multipart.ts";
 import { TEST_TEXT_KEYS } from "./helpers/text-keys.ts";
 
@@ -128,7 +130,31 @@ it("goes through a column in batches, leaves a row somebody holds to the next pa
   expect((await notes()).sort()).toEqual(["note 0", "note 1", "note 2", "note 3", "note 4", "locked and more", "xyz", " "].sort());
 });
 
-it("every file is written again under its lock, from where the last pass stopped; people download the same bytes, and a new key does it once more", async () => {
+it("a row that cannot be locked is passed over and counted: the rest are locked, the next column too, and it is not called done", async () => {
+  const a = await signUp(app, "jobl");
+  for (const text of ["one", "canarystuck", "two", "three"]) await note(a, text);
+  const conv = await group(app, a, "canaryafter", [await signUp(app, "jobm"), await signUp(app, "jobn")]);
+  await db.query("create function stuck() returns trigger language plpgsql as $$ begin raise exception 'refused' using errcode = 'P0042'; end $$");
+  await db.query("create trigger stuck before update on owner_notes for each row when (old.text = 'canarystuck') execute function stuck()");
+  try {
+    said.length = 0;
+    expect((await lockOpenWords({ db, log }, 2))["owner_notes.text"]).toBe(3);
+    expect(await openPlaces(db)).toEqual(["owner_notes.text"]);
+    expect((await db.query("select public.words_open(title) as open from conversations where id = $1", [conv])).rows).toEqual([{ open: false }]);
+    expect(said.filter((l) => l.level === "error")).toEqual([{ level: "error", metric: "words_not_locked", column: "owner_notes.text", rows: 1, code: "P0042" }]);
+    expect(await words()).toEqual({});
+    expect(await keys()).toMatchObject([{ words: false }]);
+    expect(JSON.stringify(said)).not.toContain("canary");
+  } finally {
+    await db.query("drop trigger stuck on owner_notes");
+    await db.query("drop function stuck()");
+  }
+  expect(await words()).toEqual({ "owner_notes.text": 1 });
+  await words();
+  expect(await keys()).toMatchObject([{ words: true }]);
+});
+
+it("every file is written again under its lock; people download the same bytes, and a new key does it once more", async () => {
   const [a, b, c] = [await signUp(app, "jobf"), await signUp(app, "jobg"), await signUp(app, "jobh")];
   const conv = await group(app, a, "files", [b, c]);
   const bytes = [Buffer.from("canarybytes of the first"), Buffer.alloc(200_000, "canarybytes")];
@@ -137,33 +163,21 @@ it("every file is written again under its lock, from where the last pass stopped
   const lies = () => stored.map((k) => readFileSync(path.join(dir, k)));
   for (const l of lies()) expect(l.includes("canarybytes")).toBe(true);
 
-  // The store fails at the second file: the first is locked, and the next pass goes on behind it.
-  const asked: string[] = [];
-  let failing = true;
-  const blobs: WordsFiles = {
-    ...files,
-    relock: async (key) => {
-      asked.push(key);
-      if (failing && key === stored[1]) throw new Error("the store is away");
-      return files.relock(key);
-    },
-  };
-  await expect(lockOldFiles({ db, blobs, log }, 1)).rejects.toThrow("the store is away");
-  expect(await keys()).toMatchObject([{ after: stored[0], files: false }]);
-  failing = false;
-  asked.length = 0;
+  // The store fails at the first file: the second is locked all the same, the first is counted, and nothing is called done.
+  const { blobs, asked, failing } = watched();
+  failing.add(stored[0]!);
   expect(await lockOldFiles({ db, blobs, log }, 1)).toBe(1);
-  expect(asked).toEqual([stored[1]]);
+  expect(asked).toEqual(stored);
+  expect(said.filter((l) => l.level === "error")).toEqual([{ level: "error", metric: "files_not_locked", files: 1, code: "Error" }]);
+  expect(await keys()).toMatchObject([{ after: "", files: false }]);
+  expect(lies().map((l) => l.includes("canarybytes"))).toEqual([true, false]);
+
+  failing.clear();
+  expect(await lockOldFiles({ db, blobs, log }, 1)).toBe(1);
   for (const l of lies()) expect(l.includes("canarybytes")).toBe(false);
   for (const [i, id] of ids.entries()) expect((await download(b, id)).equals(bytes[i]!)).toBe(true);
-
-  // Done is said only of a whole pass that had none to lock; after it no file is asked for.
-  expect(await keys()).toMatchObject([{ after: "", files: false }]);
-  expect(await lockOldFiles({ db, blobs, log })).toBe(0);
+  expect((await db.query("select 1 from pending_blobs")).rowCount).toBe(0);
   expect(await keys()).toMatchObject([{ after: "", files: true }]);
-  asked.length = 0;
-  expect(await lockOldFiles({ db, blobs, log })).toBe(0);
-  expect(asked).toEqual([]);
 
   useTextKeys(parseTextKeys(`${TEST_TEXT_KEYS},2:${Buffer.alloc(32, "second").toString("base64")}`));
   await checkTextKeys(db);
@@ -172,19 +186,144 @@ it("every file is written again under its lock, from where the last pass stopped
   for (const [i, id] of ids.entries()) expect((await download(b, id)).equals(bytes[i]!)).toBe(true);
 }, 60_000);
 
-it("a file deleted for good while it was being written again does not come back", async () => {
-  const [a, b, c] = [await signUp(app, "jobi"), await signUp(app, "jobj"), await signUp(app, "jobk")];
-  const conv = await group(app, a, "gone", [b, c]);
-  await upload(a, conv, "gone.bin", Buffer.from("bytes"));
-  const { k } = (await db.query<{ k: string }>("select blob_key as k from attachments")).rows[0]!;
+/** The files as the job has them: which it asked for, in order, and those the store fails at. */
+function watched() {
+  const asked: string[] = [];
+  const failing = new Set<string>();
   const blobs: WordsFiles = {
     ...files,
-    relock: async (key) => {
-      const did = await files.relock(key);
-      await db.query("update attachments set blob_key = 'att-another' where blob_key = $1", [key]);
-      return did;
+    unlocked: async (key) => {
+      asked.push(key);
+      if (failing.has(key)) throw new Error("the store is away");
+      return files.unlocked(key);
     },
   };
-  await lockOldFiles({ db, blobs, log });
-  expect(() => readFileSync(path.join(dir, k))).toThrow(/ENOENT/);
+  return { blobs, asked, failing };
+}
+const storedKeys = async () => (await db.query<{ k: string }>("select blob_key as k from attachments order by blob_key")).rows.map((r) => r.k);
+
+it("a pass that was cut off is gone on with from where it stopped, and only a whole one after it says done", async () => {
+  const [a, b, c] = [await signUp(app, "jobo"), await signUp(app, "jobp"), await signUp(app, "jobq")];
+  const conv = await group(app, a, "files", [b, c]);
+  for (const name of ["one.bin", "two.bin"]) await upload(a, conv, name, Buffer.from(name));
+  const stored = await storedKeys();
+  await db.query("update text_keys set files_after = $1", [stored[0]]);
+  const { blobs, asked } = watched();
+  expect(await lockOldFiles({ db, blobs, log }, 1)).toBe(1);
+  expect(asked).toEqual([stored[1]]);
+  expect(await keys()).toMatchObject([{ after: "", files: false }]);
+  expect(await lockOldFiles({ db, blobs, log }, 1)).toBe(1);
+  expect(await keys()).toMatchObject([{ after: "", files: true }]);
+});
+
+it("after the last whole pass each one looks again at what was stored since shortly before it: a version from before may have stored an open file", async () => {
+  const [a, b, c] = [await signUp(app, "jobr"), await signUp(app, "jobs"), await signUp(app, "jobt")];
+  const conv = await group(app, a, "files", [b, c]);
+  await upload(a, conv, "long ago.bin", Buffer.from("long ago"));
+  const [old] = await storedKeys();
+  const avatar = newBlobKey("avatar");
+  await files.put(avatar, Buffer.from("canarypicture"));
+  await db.query("update principals set avatar_key = $2 where id = $1", [a.id, avatar]);
+  await lockOldFiles({ db, blobs: files, log });
+  expect(await keys()).toMatchObject([{ files: true }]);
+
+  await db.query("update attachments set created_at = now() - interval '2 hours'");
+  await upload(a, conv, "since.bin", Buffer.from("canarysince"));
+  const since = (await storedKeys()).find((k) => k !== old)!;
+  const another = newBlobKey("avatar");
+  await files.put(another, Buffer.from("canarypicture"));
+  await db.query("update principals set avatar_key = $2 where id = $1", [b.id, another]);
+  const { blobs, asked, failing } = watched();
+  failing.add(since);
+  // (A person's row does not say when their picture was stored: each is looked at, once in a process.)
+  expect(await lockOldFiles({ db, blobs, log })).toBe(1);
+  expect(asked.sort()).toEqual([since, another].sort());
+  const doneAt = async () => (await db.query<{ at: Date }>("select files_done_at as at from text_keys")).rows[0]!.at.getTime();
+  const before = await doneAt();
+  failing.clear();
+  asked.length = 0;
+  expect(await lockOldFiles({ db, blobs, log })).toBe(1);
+  expect(asked).toEqual([since]);
+  // (While one failed, the time that everything is known to be locked until stood still.)
+  expect(await doneAt()).toBeGreaterThan(before);
+  for (const k of [old!, since, avatar, another]) expect(await files.unlocked(k)).toBe(false);
+});
+
+/** What the service does when a file goes for good: the row that names it, its record in the same transaction, then the file. */
+const remove = async (key: string): Promise<void> => {
+  await db.tx(async (t) => {
+    await t.query("update attachments set blob_key = $2 where blob_key = $1", [key, newBlobKey("att")]);
+    await holdBlob(t, key);
+  });
+  await discardBlob({ db, blobs: files }, key, { error: () => {} });
+};
+const there = (key: string): boolean => existsSync(path.join(dir, key));
+const held = async () => (await db.query<{ key: string }>("select key from pending_blobs")).rows.map((r) => r.key);
+
+it("a file deleted for good while it is being locked does not come back: the deletion waits for the job, and the job writes nothing that is gone", async () => {
+  const [a, b, c] = [await signUp(app, "jobi"), await signUp(app, "jobj"), await signUp(app, "jobk")];
+  const conv = await group(app, a, "gone", [b, c]);
+  await upload(a, conv, "during.bin", Buffer.from("bytes"));
+  const [during] = await storedKeys();
+  let deletion: Promise<void> = Promise.resolve();
+  let over = false;
+  await lockOldFiles({
+    db,
+    blobs: {
+      ...files,
+      relock: async (key) => {
+        deletion = remove(key).then(() => void (over = true));
+        await someoneWaits(db, ["%pending_blobs%"]);
+        const did = await files.relock(key);
+        expect([did, over, there(key)]).toEqual([true, false, true]);
+        return did;
+      },
+    },
+    log,
+  });
+  await deletion;
+  expect([there(during!), await held()]).toEqual([false, []]);
+
+  // Gone between the job's look at the file and its write.
+  await upload(a, conv, "before.bin", Buffer.from("bytes"));
+  const before = (await storedKeys()).filter((k) => there(k));
+  const written: string[] = [];
+  await lockOldFiles({
+    db,
+    blobs: { ...files, unlocked: async (key) => (before.includes(key) ? (await remove(key), true) : files.unlocked(key)), relock: async (key) => (written.push(key), files.relock(key)) },
+    log,
+  });
+  expect([before.length, written, before.map(there)]).toEqual([1, [], [false]]);
+  // (The record the job made for it is the sweep's to take, as any other that nothing came of.)
+  expect(await held()).toEqual(before);
+  await sweepPendingBlobs({ db, blobs: files }, -1000);
+  expect(await held()).toEqual([]);
+}, 60_000);
+
+it("a job cut off after it wrote leaves the file's record, so a copy that nobody names any more is found by the sweep", async () => {
+  const [a, b, c] = [await signUp(app, "jobu"), await signUp(app, "jobv"), await signUp(app, "jobw")];
+  const conv = await group(app, a, "cut", [b, c]);
+  await upload(a, conv, "cut.bin", Buffer.from("bytes"));
+  const [key] = await storedKeys();
+  const cut: WordsFiles = { ...files, relock: async (k) => { await files.relock(k); throw new Error("cut off"); } };
+  await lockOldFiles({ db, blobs: cut, log });
+  expect([there(key!), await held()]).toEqual([true, [key]]);
+  await db.query("update attachments set blob_key = $1", [newBlobKey("att")]);
+  await sweepPendingBlobs({ db, blobs: files }, -1000);
+  expect([there(key!), await held()]).toEqual([false, []]);
+});
+
+it("one copy of the service at a time does both; another that finds it at work goes away", async () => {
+  const a = await signUp(app, "jobx");
+  await note(a, "open");
+  const other = holdLocks(db, (t) => t.query("select pg_advisory_xact_lock(hashtextextended('words_job', 0))"));
+  await other.pid;
+  expect(await lockWhatIsOpen({ db, blobs: files, log })).toBeNull();
+  expect(await openPlaces(db)).toContain("owner_notes.text");
+  other.release();
+  await other.done;
+  expect(await lockWhatIsOpen({ db, blobs: files, log })).toMatchObject({ words: { "owner_notes.text": 1 }, files: 0 });
+  // (The lock is let go of with the pass, also with one that fails.)
+  await expect(lockWhatIsOpen({ db, blobs: files, log: { ...log, info: () => { throw new Error("no log"); } } })).rejects.toThrow("no log");
+  expect(await lockWhatIsOpen({ db, blobs: files, log })).toEqual({ words: {}, files: 0 });
 });
