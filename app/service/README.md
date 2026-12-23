@@ -3474,8 +3474,8 @@ friend's Agent, and nowhere else: not to another person, not in a group with tha
 - *Saying it*: the tool `may_tell` (`allow`, `stop`) of the Agent's own conversation, offered only with memory and shared notes on and when
   one of the owner's friends is named, by name, 备注名 or handle, in the last five lines the owner wrote there (a column of a statement that
   is made anyway, no request). It acts on what the owner typed since the Agent's last reply (`src/agents/exchange.ts`, as `timer`), never on
-  a quote, a file, an option's words or the Agent's own; two things are asked of the decision model in one request: did they agree
-  (`said`, yes from 0.6), and only for this one time (`once`, which must be below 0.5). The person is one of the owner's current friends (`errands/resolve.ts`); two who go by the name are asked about, never chosen between. A permission is
+  a quote, a file, an option's words or the Agent's own; two things are asked of the decision model in one request: are they willing
+  (`said`, yes from 0.75), and only for this one time (`once`, which must be below 0.5). The person is one of the owner's current friends (`errands/resolve.ts`); two who go by the name are asked about, never chosen between. A permission is
   that friend (their id: who takes the name later has nothing), the matter, a piece of what the owner typed, and the lines the question was
   asked about, whole, at most 400 characters; it dates from the last of them. 「行程可以告诉小林，工资可以告诉阿澈」 is two, and each ends alone;
   the same matter said again in other words takes the earlier one's place. The tool answers `kept`, `ambiguous`, `not_named`, `unsure`,

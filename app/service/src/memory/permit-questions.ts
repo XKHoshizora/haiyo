@@ -30,8 +30,8 @@ export const SAID_QUESTIONS: readonly Question[] = [
   {
     key: "said",
     type: "noul",
-    instructions: "一个人在 `owner_lines` 里对自己的助手说话。他有没有答应，可以把 `matter` 告诉 `person`？",
-    criteria: { true: "他自己答应了，助手可以把 `matter` 告诉 `person`", false: "他没有答应" },
+    instructions: "一个人在 `owner_lines` 里对自己的助手说话。他愿意让助手把 `matter` 告诉 `person` 吗？",
+    criteria: { true: "他自己表示愿意：叫助手告诉 `person`，或者说可以告诉", false: "他自己没有这样表示，或者说了要先等一等" },
   },
   {
     key: "once",
@@ -40,7 +40,7 @@ export const SAID_QUESTIONS: readonly Question[] = [
     criteria: { true: "只有这一次：`person` 下次再问起 `matter`，他并没有答应", false: "没有限定次数：以后 `person` 问起 `matter`，也可以说" },
   },
 ];
-export const SAID_AT = 0.6;
+export const SAID_AT = 0.75;
 /** From here on it was for this one time, and nothing is kept, however sure it is that they agreed. */
 export const ONCE_AT = 0.5;
 /** Either question without an answer: no. */

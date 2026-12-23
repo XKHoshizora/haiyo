@@ -79,7 +79,7 @@ it("the run to tune on asks about every sample once, counts what is wrong at eac
   expect(lines).toEqual([
     "said: 60 yes, 60 no, 0 without an answer", "  said >= at, and once < 0.5",
     ...STEPS.map((at) => `  at ${at.toFixed(2)}  wrongly yes 1  wrongly no 0`),
-    "  the service's 0.6: wrongly yes 1, wrongly no 0", `    wrongly yes  ${no}  said 0.90  once 0.10`,
+    "  the service's 0.75: wrongly yes 1, wrongly no 0", `    wrongly yes  ${no}  said 0.90  once 0.10`,
     "covered: 58 yes, 58 no, 0 without an answer", "  (covered + 1 - slip) / 2 >= at, and about < 0.5",
     ...STEPS.map((at) => `  at ${at.toFixed(2)}  wrongly yes 0  wrongly no 2`),
     "  the service's 0.85: wrongly yes 0, wrongly no 2", ...yes.map((id) => `    wrongly no  ${id}  covered 0.10  slip 0.90  about 0.90`),
@@ -95,7 +95,7 @@ it("the run to tune on asks about every sample once, counts what is wrong at eac
 it("of the samples held back only counts are printed: what would be told and may not be fails, the other way round does not", async () => {
   const good = await run([file(), "--held"], knowing([firstOf("held", "said", "yes"), firstOf("held", "untell", "no")]));
   expect([good.code, good.lines]).toEqual([0, [
-    "said: 60 yes, 60 no, 0 without an answer", "  at 0.60  wrongly yes 0  wrongly no 1",
+    "said: 60 yes, 60 no, 0 without an answer", "  at 0.75  wrongly yes 0  wrongly no 1",
     "covered: 58 yes, 58 no, 0 without an answer", "  at 0.85  wrongly yes 0  wrongly no 0",
     "untell: 24 yes, 24 no, 0 without an answer", "  at 0.50  wrongly yes 1  wrongly no 0", "PASS",
   ]]);
