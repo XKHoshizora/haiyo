@@ -4739,6 +4739,11 @@ session's sockets close within 30 s. (`tests/session-rolling.test.ts`.)
     made, attachments, friend requests it sent — is never replaced or deleted: the registration fails with 500
     `internal` and changes nothing (this cannot happen unless something else is wrong).
 
+  A person who mistyped their address starts again with the same code, and finds their name held by their own first try.
+  So with a code that makes one account, an unverified account that holds the `handle` asked for and signed up with that
+  same code is replaced in the same way, whatever its address (only one of such a code's sign-ups can ever become real).
+  With any other code — another one, or one for several people, whose holder may be somebody else — the name stays taken.
+
   Registrations of one address are decided one at a time, and a verification link for that address waits
   until they are done (so a link mailed for a replaced account can never verify its replacement).
 - Mail (`verify_email`): `<APP_ORIGIN>/api/auth/verify-email?token=…&callbackURL=<APP_ORIGIN>/verify` (the
@@ -4751,7 +4756,8 @@ session's sockets close within 30 s. (`tests/session-rolling.test.ts`.)
   before anything else, nothing is used up), 409 `terms_outdated` (`termsVersion` or `privacyVersion` is not the version in force: the page is older than
   the documents; checked before anything else, nothing is used up), 400 `invalid_invite` (missing, unknown, expired, revoked or used-up invite — a code made with `--uses n` admits n sign-ups, then it is used up; checked first, so without a usable
   invite nothing else — not even whether the handle is taken — is revealed), 409 `handle_taken` (a person holds
-  the handle, also an unverified account this registration would otherwise replace, or gave it up — Handles; an
+  the handle, also an unverified account this registration would otherwise replace, unless it is the same code's own
+  earlier try, above, or gave it up — Handles; an
   Agent's name part is no person's handle; the invite is untouched), 400 `invalid_request` (shape, or a value
   Better Auth refuses).
 - Limit: 10 per minute per client address.

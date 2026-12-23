@@ -74,6 +74,21 @@ export async function rememberInvite(q: Queryable, code: string, principalId: st
   await q.query("insert into pending_invites (principal_id, code_hash) values ($1, $2)", [principalId, hashInviteCode(code)]);
 }
 
+/**
+ * The e-mail of the unverified account that holds `handle` and signed up with this same code, when the code makes ONE account; else
+ * null. Only one of such a code's sign-ups can ever become real, so whoever holds the code may start again under the name their first
+ * try took (a mistyped address, most often). A code for several people says nothing of whose the name is, so for one it is always null.
+ */
+export async function earlierTryHolding(q: Queryable, code: string, handle: string): Promise<string | null> {
+  const { rows } = await q.query<{ email: string }>(
+    `select u.email from pending_invites pi join invites i on i.code_hash = pi.code_hash
+       join principals p on p.id = pi.principal_id join public."user" u on u.id = p.auth_user_id
+      where pi.code_hash = $1 and i.max_uses = 1 and p.kind = 'human' and p.handle = $2 and not u."emailVerified"`,
+    [hashInviteCode(code), handle],
+  );
+  return rows[0]?.email ?? null;
+}
+
 export interface PendingInvite {
   userId: string;
   principalId: string;

@@ -10,7 +10,7 @@ import { displayName } from "../schemas.ts";
 import { findAccountByEmail, lockAccountEmail, removeUnverifiedAccount, type ExistingAccount } from "./accounts.ts";
 import { holdUntilFloor, startAnswerClock, type AnswerFloor } from "./answer-floor.ts";
 import { runInTransaction } from "./auth.ts";
-import { inviteUsable, rememberInvite } from "./invites.ts";
+import { earlierTryHolding, inviteUsable, rememberInvite } from "./invites.ts";
 import { registrationAttemptMail } from "./mail-copy.ts";
 import { mailPolicy, sendMail, type MailPolicy } from "./mailer.ts";
 
@@ -99,18 +99,31 @@ export function registerRegistrationRoutes(
 
           // Whoever holds the handle — also an unverified account this registration would replace — or gave it up
           // (`reserved_handles`: theirs for good), it is taken: the answer must not depend on whose e-mail is being registered.
-          if (!(await handleFree(client, handle, null))) throw new AppError(409, "handle_taken");
+          // One holder gives way: this code's own earlier try (`earlierTryHolding`), so a mistyped address does not keep the name.
+          const earlier = needsInvite ? await earlierTryHolding(client, inviteCode!, handle) : null;
+          if (earlier === null && !(await handleFree(client, handle, null))) throw new AppError(409, "handle_taken");
+
+          // Both addresses' locks, always in one order: two tries whose addresses cross cannot wait for each other.
+          for (const address of [...new Set([email, earlier ?? email].map((e) => e.toLowerCase()))].sort()) await lockAccountEmail(client, address);
+          const affected: string[] = [];
+          if (earlier !== null) {
+            // Asked again now that nothing can change it: its link may have been opened, or another try taken its place, meanwhile.
+            if ((await earlierTryHolding(client, inviteCode!, handle)) === earlier) {
+              const old = await findAccountByEmail(client, earlier);
+              if (old) affected.push(...(await removeUnverifiedAccount(client, old)));
+            }
+            if (!(await handleFree(client, handle, null))) throw new AppError(409, "handle_taken");
+          }
 
           // From here on the answer is 201, account or not; the invite is untouched either way (its use is taken at verification).
-          await lockAccountEmail(client, email);
           const existing = await findAccountByEmail(client, email);
           if (existing?.verified) {
             // Never touched: its owner is told that someone tried, and nothing is created.
             await noticeRegistrationAttempt(client, existing, config.appOrigin, mailPolicy(config, app.log));
-            return [];
+            return affected;
           }
           // An unverified account proves nobody owns the address yet: the newest registration replaces it.
-          const affected = existing ? await removeUnverifiedAccount(client, existing) : [];
+          if (existing) affected.push(...(await removeUnverifiedAccount(client, existing)));
 
           const created = await runInTransaction(client, () =>
             app.auth.api.signUpEmail({

@@ -154,6 +154,55 @@ describe("registering an e-mail that already has an account", () => {
     expect(await accountOf("again@example.test")).toHaveLength(1);
   });
 
+  test("a mistyped address does not cost the name: the same code for one account again, with the right address, takes the first try's place", async () => {
+    const code = await invite();
+    expect(await register({ inviteCode: code, email: "mistyped@example.test", handle: "own_name" })).toEqual(CREATED);
+    const deadLink = await mailLink(app, "mistyped@example.test", "verify_email");
+    expect(await register({ inviteCode: code, email: "right@example.test", handle: "own_name" })).toEqual(CREATED);
+    expect(await accountOf("mistyped@example.test")).toEqual([]);
+    expect(await accountOf("right@example.test")).toMatchObject([{ verified: false, handle: "own_name" }]);
+    // Again with the same address (another password, say): the newest try is the one that counts.
+    expect(await register({ inviteCode: code, email: "right@example.test", handle: "own_name", displayName: "Newest" })).toEqual(CREATED);
+    expect(await accountOf("right@example.test")).toMatchObject([{ handle: "own_name", displayName: "Newest" }]);
+    expect(await count("select count(*) n from pending_invites where code_hash = $1", [hashInviteCode(code)])).toBe(1);
+    // Whoever reads the mail at the mistyped address gets nothing by it; the right one's link makes the account and takes the code's use.
+    expect((await app.inject({ method: "GET", url: deadLink })).headers.location).toMatch(/\/verify\?error=/);
+    expect((await app.inject({ method: "GET", url: await mailLink(app, "right@example.test", "verify_email") })).headers.location).toBe("http://localhost:5173/verify?verified=1");
+    expect((await inviteState(code))!.used).toBe(true);
+    expect((await signIn(app, "right@example.test", PASSWORD)).statusCode).toBe(200);
+  });
+
+  test("trying again takes and tells nobody else's name: another code, a code for several people, and an account that is verified all answer 409, and the holder stays", async () => {
+    const TAKEN = { status: 409, json: { error: "handle_taken" } };
+    const held = await pending("holder@example.test", "held_name");
+    expect(await register({ inviteCode: await invite(), email: "other@example.test", handle: "held_name" })).toEqual(TAKEN);
+    // A code for several people: whoever holds the name may be another of them.
+    const { code: shared } = await makeInvite(db, { ttlHours: 1, uses: 2 });
+    expect(await register({ inviteCode: shared, email: "first@example.test", handle: "shared_name" })).toEqual(CREATED);
+    const first = (await accountOf("first@example.test"))[0]!;
+    expect(await register({ inviteCode: shared, email: "second@example.test", handle: "shared_name" })).toEqual(TAKEN);
+    const person = await signUp(app, "real_person");
+    expect(await register({ inviteCode: await invite(), email: "third@example.test", handle: person.handle })).toEqual(TAKEN);
+    expect(await accountOf("holder@example.test")).toEqual([held]);
+    expect(await accountOf("first@example.test")).toEqual([first]);
+    expect(await accountOf(person.email)).toMatchObject([{ verified: true, handle: person.handle }]);
+    for (const email of ["other@example.test", "second@example.test", "third@example.test"]) expect(await accountOf(email)).toEqual([]);
+  });
+
+  test("tries with one code racing for one name, their addresses crossed: every one is answered, and one account holds the name", async () => {
+    for (let round = 0; round < 4; round++) {
+      const code = await invite();
+      const [a, b] = [`cross_a${round}@example.test`, `cross_b${round}@example.test`];
+      const handle = `cross_${round}`;
+      expect(await register({ inviteCode: code, email: a, handle })).toEqual(CREATED);
+      const answers = await Promise.all([b, a, b, a].map((email) => register({ inviteCode: code, email, handle })));
+      for (const r of answers) expect([201, 409]).toContain(r.status);
+      expect(answers.some((r) => r.status === 201)).toBe(true);
+      expect(await count("select count(*) n from principals where handle = $1", [handle])).toBe(1);
+      expect(await count("select count(*) n from pending_invites where code_hash = $1", [hashInviteCode(code)])).toBe(1);
+    }
+  });
+
   test("friend requests to and blocks of a replaced account go with it, and the people who made them are told", async () => {
     const old = await pending("wanted@example.test", "wanted_one");
     const asker = await signUp(app, "asker");
