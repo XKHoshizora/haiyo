@@ -47,6 +47,18 @@ const lookup = async (value) => {
 const dialogButton = (name) => within(dialog()).getByRole("button", { name });
 
 describe("contacts list", () => {
+  it("a request made a moment ago by a service whose clock is ahead reads 24 小时, in the list and on its card", async () => {
+    const made = NOW + 90_000;
+    const ahead = { createdAt: new Date(made).toISOString(), expiresAt: new Date(made + 24 * 3600_000).toISOString() };
+    await openApp({ sync: baseSync, social: socialWith({ incoming: [request("r9", PEOPLE[CY], ahead)] }) });
+    await goContacts();
+    const row = screen.getByText("小陈", { selector: ".list-col .row-name" }).closest("button");
+    expect(row.textContent).toContain("24 小时内有效");
+    await click(row);
+    expect(inMain().getByText(/24 小时内有效/)).toBeTruthy();
+    expect(document.body.textContent).not.toContain("25 小时");
+  });
+
   it("shows pending requests first (with their expiry), then friends; the search box filters locally", async () => {
     const social = socialWith({
       incoming: [request("r1", PEOPLE[CY])],

@@ -2166,14 +2166,14 @@ const HOUR_MS = 60 * MINUTE_MS;
 
 /**
  * How long a friend request stays valid, rounded up: "24 小时内有效", "35 分钟内有效", "已过期" (deadline.js `isPast`, the one rule).
- * `expiresAt` is the service's ISO time; empty when it is missing or unreadable. (Less than a minute above a whole hour is that hour:
- * the service's clock may be some seconds ahead of this one, and a day's request read 25 小时内有效 the moment it was made.)
+ * `expiresAt` is the service's ISO time; empty when it is missing or unreadable. `since`: when it was made, by the same clock: it never has
+ * longer left than it was given, whatever this clock says (a day's request read 25 小时内有效 the moment it was made).
  */
-export function expiryText(expiresAt, now) {
+export function expiryText(expiresAt, now, since) {
   const ms = timeOf(expiresAt);
   if (ms === null) return "";
   if (isPast(expiresAt, now)) return "已过期";
-  const left = ms - now;
+  const left = ms - Math.max(now, timeOf(since) ?? now);
   if (left <= HOUR_MS) return `${Math.max(1, Math.ceil(left / MINUTE_MS))} 分钟内有效`;
-  return `${Math.ceil((left - MINUTE_MS) / HOUR_MS) || 1} 小时内有效`;
+  return `${Math.ceil(left / HOUR_MS)} 小时内有效`;
 }

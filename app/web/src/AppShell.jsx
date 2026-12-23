@@ -5,8 +5,8 @@ import { lapsedRequests } from "./state/social.js";
 import { readOthersUse, storeOf } from "./data/othersUseCache.js";
 import { ME } from "./data/identities.js";
 import { Avatar, BrandMark, IconBtn, LoadingRow } from "./ui/primitives.jsx";
-import { useMediaQuery, usePhone } from "./ui/pointer.js";
-import { ONE_COLUMN_MAX, SIDE_OVER_MAX } from "./ui/breakpoints.js";
+import { useMediaQuery, useOneColumn, usePhone } from "./ui/pointer.js";
+import { SIDE_OVER_MAX } from "./ui/breakpoints.js";
 import { useRouteFocus } from "./ui/routeFocus.js";
 import { useShellFrame } from "./ui/composerKeyboard.js";
 import { screenFrameFor, useVisibleLayer } from "./ui/visualViewport.js";
@@ -325,7 +325,7 @@ export default function Shell() {
     else if (nav.section === "agents" && nav.agentView !== "create" && nav.agentId && !isMyAgent(state, nav.agentId)) fall({ agentId: null, agentView: "detail", pane: "list" }, was ? null : "找不到这个 Agent");
   }, [state.loaded, state.convs, state.agents, state.people, conv, nav.section, nav.pane, nav.convId, nav.view, nav.contactId, nav.agentId, nav.agentView, nav.opening, dispatch, actions, peopleRead]);
   const noteScroll = useKeepListScroll(pane, nav.section);
-  const oneColumn = useMediaQuery(`(max-width: ${ONE_COLUMN_MAX}px)`);
+  const oneColumn = useOneColumn();
   // The details panel lies over the conversation instead of beside it: what is under it cannot be used, nor counts as seen.
   const sideOver = useMediaQuery(`(max-width: ${SIDE_OVER_MAX}px)`);
   let list = null;

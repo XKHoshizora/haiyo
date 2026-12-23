@@ -343,15 +343,22 @@ export function Forgot({ api, signedIn, email: mine = "" }) {
   const footer = signedIn ? <Link to="/">进入应用</Link> : <Link to="/signin">回到登录</Link>;
   if (sent) {
     return (
-      <AuthCard title={mailDelivered === false ? "重置密码" : "请查收邮箱"} footer={footer}>
-        <Notice>{mailDelivered === false ? NO_MAIL.reset : "如已注册，请查看最近的重置邮件。链接 1 小时内有效。没收到？先看看垃圾邮件；还是没有，请 1 小时后再申请。"}</Notice>
+      <AuthCard title={mailDelivered ? "请查收邮箱" : "重置密码"} footer={footer}>
+        <Notice>
+          {mailDelivered === false
+            ? NO_MAIL.reset
+            : mailDelivered
+              ? "如已注册，请查看最近的重置邮件。链接 1 小时内有效。没收到？先看看垃圾邮件；还是没有，请 1 小时后再申请。"
+              : // (The site could not be asked whether it sends mail: neither way is promised, both are named.)
+                "如已注册，请到邮箱里找重置邮件，链接 1 小时内有效。没有收到，请向管理员索取重置链接。"}
+        </Notice>
       </AuthCard>
     );
   }
   return (
     <AuthCard
       title={signedIn ? "修改密码" : "忘记密码"}
-      lead={mailDelivered === false ? "输入注册时用的邮箱。这个站点不发送邮件，提交后请向管理员索取重置链接。" : signedIn ? "设置新密码的链接会发到你的邮箱。" : "输入注册时用的邮箱。"}
+      lead={mailDelivered === false ? "输入注册时用的邮箱。这个站点不发送邮件，提交后请向管理员索取重置链接。" : signedIn && mailDelivered ? "设置新密码的链接会发到你的邮箱。" : "输入注册时用的邮箱。"}
       footer={footer}
     >
       <FormBody form={form} submitLabel="发送重置邮件">

@@ -10,7 +10,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { ANN, BO, D1, G1, ME, ME_ID, apiError, deferred, direct, emptySocial, fakeFile, group, syncOf, wire } from "./fixtures.js";
 import { decodeAvatar, fake, resetFake } from "./avatar-fake.js";
-import { PHONE_QUERY } from "../src/ui/pointer.js";
 import { DORA, PEOPLE, button, click, dialog, elapse, flush, goContacts, inMain, installBrowser, mainText, openApp, toastText } from "./harness.jsx";
 
 beforeEach(() => {
@@ -67,8 +66,8 @@ describe("settings list: which page is open", () => {
     expect(marked()).toEqual([["拉黑", "page"]]);
   });
 
-  it("marks nothing on a phone, where the list stands alone", async () => {
-    vi.stubGlobal("matchMedia", (query) => ({ matches: query === PHONE_QUERY, media: query, addEventListener() {}, removeEventListener() {} }));
+  it.each([390, 641, 860])("marks nothing in one column (%i px), where the list stands alone", async (width) => {
+    vi.stubGlobal("matchMedia", (query) => ({ matches: width <= Number(/^\(max-width: (\d+)px\)$/.exec(query)?.[1] ?? 0), media: query, addEventListener() {}, removeEventListener() {} }));
     try {
       await openApp({ sync: baseSync });
       await goSettings();

@@ -19,7 +19,7 @@ import { UsagePage } from "./Usage.jsx";
 import { OthersUsePage } from "./OthersUse.jsx";
 import { AppearanceSetting } from "./AppearanceSetting.jsx";
 import { ChevronLeft, ChevronRight } from "../icons.js";
-import { usePhone } from "../ui/pointer.js";
+import { useOneColumn } from "../ui/pointer.js";
 import { undoDeletionText } from "../auth/deletion.js";
 import { useSession } from "../auth/AuthRoot.jsx";
 import { navigate } from "../auth/router.js";
@@ -38,7 +38,7 @@ const LEGAL_ROWS = [
   ["contact", "support@haiyo.org、举报"],
 ];
 
-/** What signs the account out (the profile page's button, and the 设置 list on a phone): null outside the sign-in gate. */
+/** What signs the account out (the profile page's button, and the 设置 list where it stands alone): null outside the sign-in gate. */
 function useSignOut() {
   const { dispatch } = useStore();
   const session = useSession();
@@ -149,13 +149,13 @@ function NotificationSetting() {
 
 export function SettingsList() {
   const { state, dispatch } = useStore();
-  const phone = usePhone();
+  const oneColumn = useOneColumn();
   const signOut = useSignOut();
   const self = entity(state, ME) || { name: "", handle: "" };
   const open = (patch) => dispatch({ type: "nav", patch: { pane: "main", ...patch } });
-  // (On a phone the list stands alone: no page is open beside it, so none is marked.)
+  // (In one column the list stands alone: no page is open beside it, so none is marked.)
   const page = (key, note) => (
-    <SettingsRow name={SETTINGS_PAGE_NAMES[key]} note={note} current={!phone && state.nav.settingsPage === key} onOpen={() => open({ settingsPage: key })} />
+    <SettingsRow name={SETTINGS_PAGE_NAMES[key]} note={note} current={!oneColumn && state.nav.settingsPage === key} onOpen={() => open({ settingsPage: key })} />
   );
   // In the iOS app, when the system's notifications are off for it: one quiet line, no banner, no question.
   const notificationsOff = usePushPermission() === "denied";
@@ -185,8 +185,8 @@ export function SettingsList() {
         )}
         <NotificationSetting />
         <AppearanceSetting />
-        {/* (A phone has no profile page open beside this list: the way out of the account is here.) */}
-        {phone && signOut && (
+        {/* (In one column no profile page is open beside this list: the way out of the account is here.) */}
+        {oneColumn && signOut && (
           <li>
             <button type="button" className="row slim danger-row" onClick={signOut}>
               <span className="row-body">

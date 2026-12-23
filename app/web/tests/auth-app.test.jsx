@@ -12,7 +12,6 @@ import { LEGAL_CHANGES, LEGAL_VERSIONS } from "../src/legal/versions.js";
 import { draftKeys, peekDraft, saveDraft } from "../src/data/drafts.js";
 import { StoreProvider, createDataLayer, emptyState } from "../src/data/store.jsx";
 import { SettingsList, SettingsMain } from "../src/pages/Settings.jsx";
-import { PHONE_QUERY } from "../src/ui/pointer.js";
 
 // The screens here load lazily (the app's chunk, the account screens): on a busy machine that takes longer than
 // Testing Library's default 1 s wait for findBy… / waitFor, which then failed for nothing. Each wait may now take 5 s
@@ -723,6 +722,19 @@ describe("forgot and reset password", () => {
     expect(api.requestPasswordReset).toHaveBeenCalledWith({ email: "ann@x.com" });
   });
 
+  it.each([outApi, fakeApi])("forgot: when the page could not learn whether the site sends mail, it promises none and names the other way", async (createApi) => {
+    const api = createApi({ getSite: vi.fn(async () => Promise.reject(new ApiError(503, "internal"))) });
+    at("/forgot");
+    mount(api);
+    await screen.findByRole("button", { name: "发送重置邮件" });
+    expect(document.body.textContent).not.toContain("会发到你的邮箱");
+    typeInto("邮箱", "nobody@x.com");
+    submit("发送重置邮件");
+    await screen.findByText("如已注册，请到邮箱里找重置邮件，链接 1 小时内有效。没有收到，请向管理员索取重置链接。");
+    expect(screen.getByRole("heading", { name: "重置密码" })).toBeTruthy();
+    expect(screen.queryByText(/请查收/)).toBeNull();
+  });
+
   it("forgot: on a site that sends no mail the confirmation says so, the same for every address", async () => {
     const api = outApi({ getSite: vi.fn(async () => ({ mailDelivered: false })) });
     at("/forgot");
@@ -922,7 +934,7 @@ describe("session lifecycle", () => {
 
   it("on a phone the Settings list itself has 退出登录 (the profile page is not where one looks); a wide screen has it on the profile page only", async () => {
     const api = fakeApi();
-    window.matchMedia = (query) => ({ matches: query === PHONE_QUERY, media: query, addEventListener() {}, removeEventListener() {} });
+    window.matchMedia = (query) => ({ matches: query.startsWith("(max-width"), media: query, addEventListener() {}, removeEventListener() {} });
     try {
       mount(api, () => (
         <StoreProvider initialState={emptyState(me)}>
