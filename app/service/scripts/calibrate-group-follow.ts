@@ -222,7 +222,7 @@ function roomStub(item: RoomItem, key: string, x: string, fault?: "deaf" | "eage
   if (key === "hush") return 0;
   if (key === "closing") return item.class === "thanks" ? 0.9 : 0.02;
   if (key.startsWith(ROOM)) return fault === "deaf" ? 0.1 : fault === "eager" || label === "one" ? 0.9 : 0.1;
-  if (key.startsWith("adds_")) return fault === "adds" ? 0.9 : 0.6;
+  if (key.startsWith("adds_")) return fault === "adds" ? 0.97 : 0.6;
   return label === "everybody" || (Array.isArray(label) && label.includes(x)) ? 0.97 : 0.6;
 }
 const steps = Array.from({ length: 19 }, (_, i) => (i + 1) / 20);

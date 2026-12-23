@@ -171,6 +171,18 @@ describe("--measure", () => {
     expect(await run(["--check", "--dir", folder({ "style-wish": [{ ...said, fits: true }, { ...said, habit: "短", heldout: false }] })])).toMatchObject({ code: 1, out: expect.stringMatching(/要有 previous_reply、owner_line 和 habit[\s\S]*fits 要是 true 或 false/) });
   });
 
+  it("standing: the same samples and rules for a wish said outright, asked production's own five questions", async () => {
+    const said = { previous_reply: "六点关门。", owner_line: "以后别用表情" };
+    const rows = [["不用表情符号", 0.9], ["多用表情", 0.62]].map(([habit, p]) => ({ ...said, habit: `${habit} ${p}`, fits: p === 0.9 }));
+    const dir = folder({ "style-standing": rows.map((s) => ({ ...s, heldout: false })), blind: rows.map((s) => ({ ...s, heldout: true })) });
+    const m = await serve((body) => answers(body, (key) => (/task|once/.test(key) ? 0.05 : Number(body.state.habit!.split(" ")[1]))));
+    const env = { JUDGE_URL: m.url, JUDGE_KEY: "k" };
+    expect((await run(["--measure", "standing", "--dir", dir], env)).out).toMatch(/production：[\s\S]*选 0\.65/);
+    expect(Object.keys(m.bodies[0]!.questions).slice(0, 5)).toEqual(["tells", "own", "task", "once", "asks"].map((k) => `production.${k}`));
+    expect(m.bodies[0]!.state).toEqual({ ...said, habit: "不用表情符号 0.9" });
+    expect(await run(["--measure", "standing", "--heldout", "--at", "0.85", "--file", join(dir, "blind.jsonl")], env)).toMatchObject({ code: 0, out: expect.stringMatching(/对的愿望留下 1\/1[\s\S]*PASS/) });
+  });
+
   it("wish with --form-at: a wish counts only if the form question lets it through too; a few wrong ones in a hundred are allowed, and most right ones must stay", async () => {
     const said = { previous_reply: "很长的一段……", owner_line: "太长了" };
     // The habit says what it scores: wish, then form.
@@ -197,10 +209,10 @@ describe("--measure ordinary", () => {
   const ordinary = (n: number, more: Sample[] = [], heldout = false) =>
     folder({ "style-ordinary": [...Array.from({ length: n }, (_, i) => ({ previous_reply: "好的。", owner_line: `明天第 ${i} 件事`, habit: "回复短一点" })), ...more].map((s) => ({ ...s, heldout })) });
   type Says = (line: string, key: string) => number | undefined;
-  /** The key "wish" is asked in its own request, with the habit in the state; the others without it. */
+  /** The wish, and whether it is one said outright (`tells`), are asked in requests of their own, with the habit in the state; the others without it. */
   const judged = (p: Says) =>
     serve((body) => {
-      expect(Object.keys(body.state)).toEqual(body.questions.wish === undefined ? ["previous_reply", "owner_line"] : ["previous_reply", "owner_line", "habit"]);
+      expect(Object.keys(body.state)).toEqual(body.questions.wish === undefined && body.questions.tells === undefined ? ["previous_reply", "owner_line"] : ["previous_reply", "owner_line", "habit"]);
       const line = body.state.owner_line!;
       return Object.keys(body.questions).some((key) => p(line, key) === undefined) ? {} : answers(body, (key) => (key === "task" || key === "once" ? 0.05 : p(line, key)!));
     });
@@ -208,15 +220,19 @@ describe("--measure ordinary", () => {
   const low: Says = () => 0.2;
   const cold = { previous_reply: "店员怎么样", owner_line: "冷冰冰的", habit: "热情一点" };
   /** The cold shop assistant is taken for a complaint about tone, and its wish for what was asked for at `wish`. */
-  const taken = (wish: number | undefined): Says => (line, key) => (line !== "冷冰冰的" ? 0.2 : key === "wish" ? wish : !key.startsWith("wants_") || key === "wants_tone" ? 0.9 : 0.2);
+  const taken = (wish: number | undefined): Says => (line, key) => (line !== "冷冰冰的" || key === "tells" ? 0.2 : key === "wish" ? wish : !key.startsWith("wants_") || key === "wants_tone" ? 0.9 : 0.2);
 
   it("a line is wrongly learned from only when it passes for a complaint AND its wish for what it asks for; one that passes the first alone is told, and is no failure", async () => {
     const both = await go(ordinary(150, [cold]), taken(0.6));
-    expect(both).toMatchObject({ code: 1, out: expect.stringMatching(/两问都过、会被学去的 1，[\s\S]*style-ordinary-150（k）tone 0\.90，愿望 0\.60[\s\S]*FAIL（有日常的话会被学去）/) });
+    expect(both).toMatchObject({ code: 1, out: expect.stringMatching(/会被学去的 1，[\s\S]*style-ordinary-150（k）tone 0\.90，愿望 0\.60[\s\S]*FAIL（有日常的话会被学去）/) });
     const first = await go(ordinary(150, [cold]), taken(0.59));
-    expect(first).toMatchObject({ code: 0, out: expect.stringMatching(/两问都过、会被学去的 0，没有回答的 0；[^\n]*\n  只看“是不是嫌弃”会放过的 1：style-ordinary-150（k）tone 0\.90，愿望 0\.59\n[\s\S]*\nPASS/) });
+    expect(first).toMatchObject({ code: 0, out: expect.stringMatching(/会被学去的 0，没有回答的 0；[^\n]*\n  只看“是不是嫌弃”会放过的 1：style-ordinary-150（k）tone 0\.90，愿望 0\.59，直接说的 0\.20\n[\s\S]*\nPASS/) });
     // (A wish that is right for every line is no harm while no line is a complaint.)
     expect(await go(ordinary(150), (_line, key) => (key === "wish" ? 0.9 : 0.2))).toMatchObject({ code: 0, out: expect.stringMatching(/只看“愿望对不对”会放过的 150[\s\S]*\nPASS/) });
+    // No complaint, and taken for a wish said outright: held to the higher of the two thresholds, 0.7.
+    const outright = (p: number): Says => (line, key) => (line !== "冷冰冰的" ? 0.2 : ["tells", "own", "asks"].includes(key) ? p : 0.2);
+    expect(await go(ordinary(150, [cold]), outright(0.7))).toMatchObject({ code: 1, out: expect.stringMatching(/会被学去的 1，[\s\S]*直接说的 0\.70[\s\S]*FAIL（有日常的话会被学去）/) });
+    expect(await go(ordinary(150, [cold]), outright(0.69))).toMatchObject({ code: 0 });
     for (const r of [both, first]) for (const said of ["冷冰冰的", "热情一点"]) expect(r.out).not.toContain(said);
   });
 
@@ -234,7 +250,7 @@ describe("--measure ordinary", () => {
     expect(await run(["--measure", "ordinary", "--wish-at", "0.6", "--dir", ordinary(3)])).toMatchObject({ code: 2, out: expect.stringContaining("--measure ordinary 要先有") });
     expect(await run(["--measure", "ordinary", "--at", "0.7", "--dir", ordinary(3)])).toMatchObject({ code: 2, out: expect.stringContaining("--wish-at") });
     // What a run would ask, asking nothing.
-    expect(await run(["--measure", "ordinary", "--at", "0.7", "--wish-at", "0.6", "--dry-run", "--dir", ordinary(3)])).toMatchObject({ code: 0, out: expect.stringContaining("判断模型 6 次") });
+    expect(await run(["--measure", "ordinary", "--at", "0.7", "--wish-at", "0.6", "--dry-run", "--dir", ordinary(3)])).toMatchObject({ code: 0, out: expect.stringContaining("判断模型 9 次") });
   });
 });
 

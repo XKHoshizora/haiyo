@@ -19,7 +19,7 @@ import { dueTurns, queueTurn } from "./turns.ts";
  *    while a visitor's reply of that owner waits).
  *  - After a message in a friend chat — an Agent's post (`posted`), an owner's message (`said`) — who speaks next is asked (CONTINUE,
  *    continue.ts; open as shipped, `FRIENDS.continues` false closes it: nobody).
- *  - One quiet pair a pass is looked at for a new exchange (START, start.ts; open as shipped at `FRIENDS.startAt` 0.6, null closes it:
+ *  - One quiet pair a pass is looked at for a new exchange (START, start.ts; open as shipped at `FRIENDS.startAt`, null closes it:
  *    nobody). And one quiet group (group-start.ts; as shipped it only counts what it would have done).
  * `wake()` after a commit that made a turn wait, or freed an owner; in the background it also looks every `FRIENDS.pollMs`, which is
  * what picks up a turn whose delay has passed and whatever a restart interrupted. With no timer (tests) nothing happens by itself:

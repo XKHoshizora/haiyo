@@ -2,7 +2,7 @@
 // are authored here. The offline check sends nothing. A measurement prints only counts, never a state, an answer or an error body.
 import { friendsSchema } from "../src/config.ts";
 import { createJudge, type Answer } from "../src/judge/client.ts";
-import { answeredAll, HUSH, type TranscriptLine } from "../src/agents/friends/continue.ts";
+import { answeredAll, HUSH, sameNamed, sayWhich, type TranscriptLine } from "../src/agents/friends/continue.ts";
 import { candidates, GROUP_OPTIONS, groupQuestions, groupState, decideLine, rulesFor, whomItCalls } from "../src/agents/friends/group-decision.ts";
 
 const halves = [
@@ -81,7 +81,9 @@ async function measure(half: number) {
         if (picked.some((id) => !options.some((m) => m.id === id && m.mentioned))) throw new Error("missed a picked mention");
         const wanted = asked === "all" ? options.map((m) => m.id) : asked;
         owed = [...new Set([...wanted, ...owed])];
-        const latest = { name: agent?.name ?? writer, text, agent: Boolean(agent) };
+        // (A line here picks one Agent at most, and begins with it.)
+        const mentions = picked.map((id) => ({ id, start: 0, length: 1 + roster.find((m) => m.id === id)!.name.length }));
+        const latest = { name: agent?.name ?? writer, text: sayWhich(text, mentions, sameNamed(roster)), agent: Boolean(agent) };
         const room = roster.map((m) => ({ name: options.find((o) => o.id === m.id)?.label ?? m.name, owner: host, persona: "" }));
         const held = rulesFor(rules, { picked, called: whomItCalls(roster, writer, text, picked) }, options);
         const requests = groupQuestions(options, !agent, held);
@@ -113,7 +115,7 @@ async function measure(half: number) {
       };
       const host = half ? "Robin" : "Jo";
       if (scenario === 500) {
-        // The last of three equal names, far outside the first six. No handle in the prose could give the answer away.
+        // The last of three equal names, far outside the first six. The prose has no handle: that one was picked is what says who is meant (`sayWhich`).
         counts.large++;
         await say(host, `@${c.name} ${words[1]}`, [c.id], false, [c.id]);
         await say(c.id, words[2]!);

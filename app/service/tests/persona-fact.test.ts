@@ -162,11 +162,11 @@ describe("the persona aid's worker", () => {
     expect(judge.calls.map((c) => c.state)).toEqual([stateOf(FACT2, "小雪,主人 别人", handle)]);
   });
 
-  it("a candidate is a score of MEMORY.personaFactAt (0.38) or more: 0.38 is one, 0.37 is not; the number is the setting's", async () => {
+  it("a candidate is a score of MEMORY.personaFactAt (0.65) or more: 0.65 is one, 0.64 is not; the number is the setting's", async () => {
     await clearBacklog();
-    expect(app.deps.config.memory.personaFactAt).toBe(0.38);
+    expect(app.deps.config.memory.personaFactAt).toBe(0.65);
     const w = await world(`${FACT}${FACT2}`);
-    judge.answer(scoring({ [FACT]: 0.38, [FACT2]: 0.37 }));
+    judge.answer(scoring({ [FACT]: 0.65, [FACT2]: 0.64 }));
     expect(await aid()).toBe(2);
     expect(await sentencesOf(w.agent.conversationId)).toEqual([FACT]);
     const config = app.deps.config as { memory: typeof app.deps.config.memory };
@@ -185,7 +185,7 @@ describe("the persona aid's worker", () => {
     await clearBacklog();
     const s = ["一", "二", "三", "四", "五"].map((x) => `主人说过的第${x}件事。`);
     const w = await world(s.join(""));
-    judge.answer(scoring({ [s[0]!]: 0.5, [s[1]!]: 0.9, [s[2]!]: 0.6, [s[3]!]: 0.95, [s[4]!]: 0.8 }));
+    judge.answer(scoring({ [s[0]!]: 0.7, [s[1]!]: 0.9, [s[2]!]: 0.75, [s[3]!]: 0.95, [s[4]!]: 0.8 }));
     expect(await aid()).toBe(5);
     expect(await sentencesOf(w.agent.conversationId)).toEqual([s[1], s[3], s[4]]);
   });
@@ -194,7 +194,7 @@ describe("the persona aid's worker", () => {
     await clearBacklog();
     const s = ["一", "二", "三", "四", "五"].map((x) => `主人说过的第${x}件事。`);
     const w = await world(s.join(""));
-    judge.answer(scoring({ [s[0]!]: 0.5, [s[1]!]: 0.9, [s[2]!]: 0.6, [s[3]!]: 0.95, [s[4]!]: 0.8 }));
+    judge.answer(scoring({ [s[0]!]: 0.7, [s[1]!]: 0.9, [s[2]!]: 0.75, [s[3]!]: 0.95, [s[4]!]: 0.8 }));
     await aid();
     const first = await cardsOf(w.agent.conversationId);
     expect(first.map((c) => c.body.sentence)).toEqual([s[1], s[3], s[4]]);

@@ -178,8 +178,9 @@ export const PICTURE_JUDGE_SHARE = 0.05;
 /** The judgement model's configuration (`JUDGE`): where to ask, with which keys, and how long and how often. */
 export interface JudgeConfig {
   /**
-   * Name one version (`jev-1.14.0`), not an alias that moves (`jev-latest`): every threshold in this file was measured with one version,
-   * and another one's probabilities are on another scale. The vendor moves the alias on a day nobody here chooses.
+   * Name one version, not an alias that moves (`jev-latest`): the thresholds in this file go with `jev-1.16.0` (compared with 1.14.0 on
+   * one set of samples, 2026-12-23: docs/acceptance/judge-1.16-2026-12-23.md), and another version's probabilities are on another
+   * scale. The vendor moves the alias on a day nobody here chooses.
    */
   model: string;
   /**
@@ -943,10 +944,10 @@ const errandsSchema = z.preprocess(retiredErrandsKeys, z.strictObject({
   // 0.35: at 0.50 its wrong refusals (I2) are NOT MEASURED — calibration.md's held-out section says so and every --check repeats it.
   intentAt: threshold(0.5),
   useAt: threshold(),
-  typedAt: threshold(0.7),
+  typedAt: threshold(0.85),
   namedAt: threshold(0.75),
   relatedAt: threshold(),
-  revealsAt: threshold(0.5),
+  revealsAt: threshold(0.25),
   // Milestone 2 (plan revision 3, D2): J1's tuning half of 2026-12-04 (docs/acceptance/errands/calibration.md, route), shipped by
   // I3's flip. An operator's explicit null still closes a rule (it never holds).
   routeReplyAt: threshold(0.85),
@@ -1023,8 +1024,8 @@ export interface FriendsConfig {
    */
   continues: boolean;
   /**
-   * START's threshold (whether an Agent opens a new exchange in a quiet friend chat); 0.6 as shipped since 2026-12-12 (its bench's choice,
-   * both held-out bounds passed); null closes it — nobody.
+   * START's threshold (whether an Agent opens a new exchange in a quiet friend chat); open as shipped since 2026-12-12 (its bench's choice,
+   * both held-out bounds passed), at 0.8 since jev-1.16.0; null closes it — nobody.
    */
   startAt: number | null;
   /**
@@ -1054,14 +1055,14 @@ export const friendsSchema = z
   .strictObject({
     groups: z.boolean().default(true),
     groupAt: z.number().positive().max(1).default(0.5),
-    // 0.8, measured 2026-12-21: at 0.5 a line to nobody in particular drew Agents (75 wrong turns in 828 judgements); real addresses
-    // scored 0.94 and above, the wrong ones 0.75 and below.
-    groupAddressedAt: z.number().positive().max(1).default(0.8),
-    groupAddsAt: z.number().positive().max(1).default(0.85),
+    // These two and `groupRoomAt` were measured together on whole lines (docs/acceptance/judge-1.16-2026-12-23.md): lower, an Agent speaks
+    // that nobody asked; higher, one that was asked does not.
+    groupAddressedAt: z.number().positive().max(1).default(0.95),
+    groupAddsAt: z.number().positive().max(1).default(0.97),
     groupClosingAt: z.number().positive().max(1).default(0.5),
     // Measured 2026-12-23 (docs/acceptance/agent-friends/groups.md): the middle between a line to another person and one any Agent may take up.
     // On although the second held-out set broke its bound of none: 1 of 90 lines interrupted, against 14 left unanswered without the question.
-    groupRoomAt: threshold(0.65),
+    groupRoomAt: threshold(0.75),
     // Measured 2026-12-23 (docs/acceptance/agent-friends/groups.md): the zh wording meets the bounds from 0.55 to 0.7 on the tuning half; the
     // held-out half, once, at 0.6: no mistake in 60.
     groupEachAt: threshold(0.6),
@@ -1079,8 +1080,8 @@ export const friendsSchema = z
     continues: z.boolean().default(true),
     // (CONTINUE's threshold before the redesign: who speaks next is yes/no questions read at 0.5 now, opened by `continues`.)
     continueAt: removedKey("continueAt", "who speaks next is yes/no questions read at 0.5 (design 2026-12-10); open it with continues: true", { by: "the friends' who-speaks-next redesign", from: "FRIENDS" }),
-    // Measured (calibration.md: 0.60, both held-out bounds passed) and open by default (the same ruling).
-    startAt: threshold(0.6),
+    // Measured (calibration.md) and open by default (the same ruling).
+    startAt: threshold(0.8),
     startQuietHours: positive(6, 24 * 30),
     startMaxHours: positive(72, 24 * 90),
     startLeaseMs: z.number().int().min(5000).max(3_600_000).default(60_000),
@@ -1178,7 +1179,7 @@ export interface MemoryConfig {
    * What a flooding judgement does: "on" mutes a speaker who sent at least 3 of the batch's flagged messages and more than
    * half of them (and drops the batch as abuse); "observe" mutes nobody and drops nothing, and logs when it would
    * have (`memory_mute_would`); "off" does not ask the abuse question at all. "on" is the default since 2026-12-21: 40 samples
-   * nobody had measured (calibration/memory-hearsay-check-fresh.jsonl) gave 0 wrong mutes and 0 missed of 14 at `hearsayAbuseAt` 0.6.
+   * nobody had measured (calibration/memory-hearsay-check-fresh.jsonl) gave 0 wrong mutes and 0 missed of 14 (jev-1.14.0, at 0.6; 0 and 1 with jev-1.16.0, at 0.9).
    */
   hearsayMute: "off" | "observe" | "on";
   /**
@@ -1222,8 +1223,7 @@ export interface MemoryConfig {
   explicitAt: number;
   /**
    * The persona aid (memory/persona-aid.ts): a sentence of a persona the judgement model is at least this sure tells a stranger a fact
-   * of the owner's or someone else's real life is a candidate for a card. 0.4 as calibrated on the real judgement model (2026-11-28,
-   * `calibration/persona-facts.jsonl`): no sentence about the Agent itself above 0.26, no fact below 0.53.
+   * of the owner's or someone else's real life is a candidate for a card (`calibration/persona-facts.jsonl`).
    */
   personaFactAt: number;
   /**
@@ -1327,10 +1327,10 @@ export interface MemoryConfig {
      * - `complaint` 0.7: a line is the owner's own complaint of that kind, at this or more. On 160 fresh lines nothing else passed, and 21
      *   of 45 complaints did. The tuning half would have allowed 0.65, one step from three mistakes: a complaint missed is made again, a
      *   wish nobody made is a wrong.
-     * - `wish` 0.7: the wish the review wrote down is what the line asks for, at this or more. It was 0.6, the middle of what the tuning half
-     *   allows; on 60 wrong wishes by a blind author that let 3 through, and 0.7 one. With `form` beside it, 0 of 130 on a file by another
-     *   blind author, and 116 of 130 right ones kept. A line counts only if it reaches this AND `complaint`. It is not stored with the
-     *   line, so raised later it undoes nothing learned before.
+     * - `wish` 0.85: the wish the review wrote down is what the line asks for, at this or more. A line counts only if it reaches this AND
+     *   `complaint`; or, minding nothing the reply did, if it says the wish outright (`standingQuestions`), at both numbers: 0 of 120
+     *   wrong and 114 of 120 right on a blind author's lines (jev-1.16.0, 2026-12-23). It is not stored with the line, so raised later it
+     *   undoes nothing learned before.
      * - `form` 0.4: the wish is only about how replies are written, at this or more (held out: 0 wrong of 52, 47 of 48 kept). The question before
      *   it, at 0.3, refused a quarter of what people ask for: no emoji, no closing question, the reason as well.
      * - `persona` 0.8: it turns round what the persona sets, at this or more, and never starts by itself (held out: 0 missed of 35).
@@ -1363,7 +1363,7 @@ const memorySchema = z.preprocess(renamedReviewWeight, z.strictObject({
   reviewMessages: positive(40, 500),
   reviewMessageWeight: positive(500, 20_000),
   reviewMaxOutputTokens: positive(2000, 100_000),
-  shareAt: probability(0.6),
+  shareAt: probability(0.8),
   sameAt: probability(0.8),
   hearsayAt: probability(0.65),
   ownAt: probability(0.6),
@@ -1372,8 +1372,8 @@ const memorySchema = z.preprocess(renamedReviewWeight, z.strictObject({
   hearsayPerHour: positive(4, 1000),
   catchUpLines: positive(200, 10_000),
   catchUpDays: positive(30, 365),
-  hearsayNewAt: probability(0.7),
-  hearsayAbuseAt: probability(0.6),
+  hearsayNewAt: probability(0.35),
+  hearsayAbuseAt: probability(0.9),
   hearsayMuteMs: positive(21_600_000, 31_536_000_000),
   hearsayMute: z.enum(["off", "observe", "on"]).default("on"),
   listenShare: probability(0.5),
@@ -1386,8 +1386,8 @@ const memorySchema = z.preprocess(renamedReviewWeight, z.strictObject({
   judgeShare: probability(0.2),
   // Above 0: at 0 every answer would be a yes. 0.7 as calibrated on the real judgement model (memory/sort.ts `ownerAsked`).
   explicitAt: probability(0.7).refine((p) => p > 0),
-  // 0.4 as calibrated on the real judgement model (memory/persona-aid.ts, docs/acceptance/memory/calibration.md).
-  personaFactAt: probability(0.38),
+  // The lowest step with nothing on the wrong side: a fact missed is the harm here (memory/persona-aid.ts).
+  personaFactAt: probability(0.65),
   // A review's merge op joins the notes verbatim (the product owner's decision of 2026-11-21): no model text, no judge question.
   mergeAuto: z.enum(["off", "on"]).default("on"),
   writeGate: z.enum(["off", "observe", "on"]).default("on"),
@@ -1411,7 +1411,7 @@ const memorySchema = z.preprocess(renamedReviewWeight, z.strictObject({
     digestTesters: z.array(z.uuid()).max(100).default([]),
     // "off" until the review bench has run with it (above): observing already changes the review's request.
     manner: z.enum(["off", "observe", "on"]).default("off"),
-    mannerAt: defaulted({ complaint: surely(0.7), wish: surely(0.7), form: surely(0.4), persona: surely(0.8) }),
+    mannerAt: defaulted({ complaint: surely(0.7), wish: surely(0.85), form: surely(0.4), persona: surely(0.8) }),
   }),
 }).transform((m) => ({ ...m, summaryMinFoldWeight: m.summaryMinFoldWeight ?? Math.floor(m.summaryMaxWeight / 2) })));
 
@@ -1485,7 +1485,7 @@ const optionalString = z
   .transform((v) => (v === undefined || v === "" ? undefined : v));
 
 const choiceCheckMode = (shipped: "observe" | "on") => optionalString.transform(v => v ?? shipped).pipe(z.enum(["off", "observe", "on"]));
-const choiceCheckAt = optionalString.transform(v => v === undefined ? undefined : Number(v)).pipe(probability(0.6));
+const choiceCheckAt = (measured: number) => optionalString.transform(v => v === undefined ? undefined : Number(v)).pipe(probability(measured));
 
 /** A whole number from `min` to `max` written in decimal digits; unset or empty: `fallback`. */
 const wholeNumber = (fallback: number, min: number, max: number) => optionalString.transform((v) => v ?? String(fallback)).pipe(decimal(min, max));
@@ -1704,11 +1704,11 @@ const envSchema = z.object({
   // On: asked together with `back` (agents/promise.ts), 28 of 30 found and 1 of 50 wrong on samples nobody had measured
   // (calibration/hollow-fresh-3.jsonl, 2026-12-21). It acts only where CHAT_CHOICES is on.
   CHAT_CHOICES_HOLLOW: choiceCheckMode("on"),
-  CHAT_CHOICES_HOLLOW_AT: choiceCheckAt,
+  CHAT_CHOICES_HOLLOW_AT: choiceCheckAt(0.4),
   // On: 24 of 24 found and 2 of 66 wrong on samples nobody had measured (calibration/pick-fresh.jsonl, 2026-12-21); both wrong ones
   // offered a choice of how to go on after bad news, which buttons do no harm to. It acts only where CHAT_CHOICES is on.
   CHAT_CHOICES_PICK: choiceCheckMode("on"),
-  CHAT_CHOICES_PICK_AT: choiceCheckAt,
+  CHAT_CHOICES_PICK_AT: choiceCheckAt(0.6),
   /**
    * This deployment switch covers Excel, Word and PDF creation on both site and personal models. Unset or empty means on, since
    * 2026-12-21 (docs/acceptance/defaults-2026-12-21.md): asked for a file, a small site model and a common personal model made one that

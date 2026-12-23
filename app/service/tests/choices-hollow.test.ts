@@ -65,7 +65,7 @@ async function work() {
 
 it("both checks act as shipped, each with its own probability threshold", () => {
   expect(hermetic({}).config).toMatchObject({
-    chatChoicesHollow: "on", chatChoicesHollowAt: 0.6, chatChoicesPick: "on", chatChoicesPickAt: 0.6,
+    chatChoicesHollow: "on", chatChoicesHollowAt: 0.4, chatChoicesPick: "on", chatChoicesPickAt: 0.6,
   });
   expect(hermetic({ CHAT_CHOICES_HOLLOW_AT: "0.93", CHAT_CHOICES_PICK: "on", CHAT_CHOICES_PICK_AT: "0.42" }).config)
     .toMatchObject({ chatChoicesHollowAt: 0.93, chatChoicesPick: "on", chatChoicesPickAt: 0.42 });
@@ -138,7 +138,7 @@ it("uses a single reservation and repair when both card questions pass and logs 
   expect(gateway.calls).toHaveLength(2);
   expect(await posts()).toEqual([{ original: true, card: true, terminal: true }]);
   expect(cardMetrics(info.mock.calls)).toEqual([
-    [{ metric: "chat_choices_hollow", p: 0.7, threshold: 0.6, yes: 1, enabled: 1, back: 0 }],
+    [{ metric: "chat_choices_hollow", p: 0.7, threshold: 0.4, yes: 1, enabled: 1, back: 0 }],
     [{ metric: "chat_choices_pick", p: 0.9, threshold: 0.6, yes: 1, enabled: 1 }],
   ]);
 });
@@ -293,7 +293,7 @@ it.each(["on", "observe"] as const)("asks as optional and returns an unsent judg
 it.each(["observe", "off", "low", "earlier", "unsaid", "failed", "spent", "accepted", "acted", "truncated"])("does not repair when %s", async why => {
   const { posts } = await start();
   if (why === "observe" || why === "off") app.deps.config.chatChoicesHollow = why;
-  if (why === "low") judge.answer(() => ({ hollow: 0.599, back: 0 }));
+  if (why === "low") judge.answer(() => ({ hollow: 0.399, back: 0 }));
   // The reply points back at an earlier card (BACK_AT 0.7), or the judge said nothing about that: the tap it names may exist.
   if (why === "earlier") judge.answer(() => ({ hollow: 1, back: 0.7 }));
   if (why === "unsaid") judge.answer(() => ({ hollow: 1 }));
@@ -346,7 +346,7 @@ it("observes both card questions after posting and reports only numbers", async 
   expect(gateway.calls).toHaveLength(1);
   expect(await posts()).toEqual([{ original: true, card: false, terminal: null }]);
   expect(cardMetrics(info.mock.calls)).toEqual([
-    [{ metric: "chat_choices_hollow", p: 0.6, threshold: 0.6, yes: 1, enabled: 0, back: 0 }],
+    [{ metric: "chat_choices_hollow", p: 0.6, threshold: 0.4, yes: 1, enabled: 0, back: 0 }],
     [{ metric: "chat_choices_pick", p: 1, threshold: 0.6, yes: 1, enabled: 0 }],
   ]);
 });

@@ -106,7 +106,8 @@ export async function firstLookAnswer(q: Queryable, scope: { agentId: string; co
   return rows[0] ?? null;
 }
 
-/** Above this the judge's yes counts (not yet calibrated: a miss costs the owner a chat request, a false yes their points). */
+/** Above this the judge's yes counts (33 lines written by hand, 2026-12-23, docs/acceptance/judge-1.16-2026-12-23.md: a miss costs the owner a
+ * chat request, a false yes their points). */
 const AGREES_FROM = 0.8;
 
 /** Whether a posted reply asked the owner whether the Agent should draw itself as its look. A failed judgement: it did not. */

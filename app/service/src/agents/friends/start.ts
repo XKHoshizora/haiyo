@@ -12,7 +12,7 @@ import { askFriendJudge, reserveFriendCalls } from "./judge.ts";
 
 /**
  * Agent friends, step A (design §4.3): START — an Agent opens a new exchange by itself in a friend chat that has gone quiet, from day
- * one (the owner's ruling of 12-01: no observing first). OPEN as shipped since 2026-12-12 at `FRIENDS.startAt` 0.6 (its bench's
+ * one (the owner's ruling of 12-01: no observing first). OPEN as shipped since 2026-12-12 at `FRIENDS.startAt` (its bench's
  * choice, both held-out bounds passed); with `FRIENDS.startAt` null — closed — no pair is leased, nothing is asked, and the answer is
  * "do not start".
  *

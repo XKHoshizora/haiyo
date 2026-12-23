@@ -1929,6 +1929,10 @@ describe("calibrate-errands --measure", () => {
     const hashes = (bench: string): Record<string, string> => (JSON.parse(run(join(SERVICE, "..", ".."), "--doc").out) as DocRead).benches[bench]!.hashes;
     // The shipped file, read from a checkout of its own, is valid: each case below damages it in one way.
     expect(violationsOf(shipped)).toEqual([]);
+    // A threshold recorded looser than the step its rule chose (0.80); the stricter 0.85 it ships with stands.
+    expect(violationsOf(shipped.replace("| `typedAt` | 0.85 |", "| `typedAt` | 0.75 |")).join("\n")).toContain("recorded typedAt 0.75");
+    // … and one whose rule has no safe side: any other step than the chosen one.
+    expect(violationsOf(shipped.replace("| `revealsAt` | 0.25 |", "| `revealsAt` | 0.3 |")).join("\n")).toContain("recorded revealsAt 0.3");
     // A held-out section with no tuning section of the same wording.
     const intentHash = hashes("intent").INTENT!;
     const noTuning = `# x\n\n## 上限\n\n| 上限 | 门槛 | 管什么 | 值 |\n|---|---|---|---|\n| I1 | intentAt | a | 2 |\n| I2 | intentAt | b | 6 |\n\n<!-- errands:intent:heldout -->\n## intent：留出部分（只跑一次）\n\n### 上限：全部 PASS\n\n| I1 | intentAt | a | 0 / 10 | 2 | PASS（0 ≤ 2） |\n| I2 | intentAt | b | 1 / 10 | 6 | PASS（1 ≤ 6） |\n\n<!-- data {"hashes":{"INTENT":"${intentHash}"},"at":{"intentAt":0.4},"rules":{"intentAt":"lowest"},"bounds":{"I1":2,"I2":6},"verdicts":{"I1":"PASS","I2":"PASS"},"model":"m"} -->\n<!-- /errands:intent:heldout -->\n`;
@@ -2012,7 +2016,7 @@ type DocRead = {
  * current hashes; a superseded section sits under that heading; a held-out section exists only beside a tuning section of
  * the same hashes, at its chosen steps and rules (or, read at other steps, carrying `retuned` with them — J3c), with every bound of its bench filled and equal to those it recorded; each
  * of its bound rows says PASS exactly when count ≤ bound, agreeing with its data and its "### 上限：…" line; a recorded
- * threshold is one a section of that wording's hash chose (thresholds this script does not measure: a known hash only); and nothing
+ * threshold is one a section of that wording's hash chose, or stricter than a `lowest` one (thresholds this script does not measure: a known hash only); and nothing
  * the script itself finds against the sections' own tables (`problems`: a chosen step its rule does not give on them, …).
  */
 function docViolations(d: DocRead): string[] {
@@ -2075,7 +2079,12 @@ function docViolations(d: DocRead): string[] {
       if (row.hash !== t.hash) bad.push(`recorded ${row.key}: hash ${row.hash} is not the current ${t.hash}`);
       continue;
     }
-    const chosenBy = d.sections.filter((s) => s.part === "tuning" && s.data?.hashes?.[t.wording] === row.hash && s.data?.chosen?.[row.key] === row.value);
+    // Above the step the rule `lowest` chose is as good: with p ≥ t passing, a higher step can only pass fewer that it should not.
+    const by = (s: SectionRead) => {
+      const chosen = s.data?.chosen?.[row.key];
+      return typeof chosen === "number" && (chosen === row.value || (s.data?.rules?.[row.key] === "lowest" && row.value > chosen));
+    };
+    const chosenBy = d.sections.filter((s) => s.part === "tuning" && s.data?.hashes?.[t.wording] === row.hash && by(s));
     if (!chosenBy.length) bad.push(`recorded ${row.key} ${row.value} (hash ${row.hash}): no tuning section of that hash chose it`);
   }
   return bad;

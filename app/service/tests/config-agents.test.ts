@@ -690,7 +690,7 @@ describe("the memory configuration", () => {
     reviewMessages: 40,
     reviewMessageWeight: 500,
     reviewMaxOutputTokens: 2000,
-    shareAt: 0.6,
+    shareAt: 0.8,
     sameAt: 0.8,
     hearsayAt: 0.65,
     ownAt: 0.6,
@@ -699,8 +699,8 @@ describe("the memory configuration", () => {
     hearsayPerHour: 4,
     catchUpLines: 200,
     catchUpDays: 30,
-    hearsayNewAt: 0.7,
-    hearsayAbuseAt: 0.6,
+    hearsayNewAt: 0.35,
+    hearsayAbuseAt: 0.9,
     hearsayMuteMs: 21_600_000,
     hearsayMute: "on",
     listenShare: 0.5,
@@ -712,7 +712,7 @@ describe("the memory configuration", () => {
     judgePerOwnerDay: 300,
     judgeShare: 0.2,
     explicitAt: 0.7,
-    personaFactAt: 0.38,
+    personaFactAt: 0.65,
     mergeAuto: "on",
     writeGate: "on",
     roomNotes: 150,
@@ -722,7 +722,7 @@ describe("the memory configuration", () => {
     summaryMaxWeight: 1000,
     summaryMinIntervalMs: 600_000,
     summaryMinFoldWeight: 500,
-    learn: { used: "on", freshDays: 14, digest: "on", digestTesters: [], manner: "off", mannerAt: { complaint: 0.7, wish: 0.7, form: 0.4, persona: 0.8 } },
+    learn: { used: "on", freshDays: 14, digest: "on", digestTesters: [], manner: "off", mannerAt: { complaint: 0.7, wish: 0.85, form: 0.4, persona: 0.8 } },
   };
 
   test("unset or empty: every default", () => {

@@ -166,7 +166,9 @@ describe("--compare: the two questions on the held-out half", () => {
     expect(suggested).toEqual({ t: 0.4, text: "0.40" });
     expect(text).toContain("新问法分得开：personaFactAt 要大于 0.2、不大于 0.6");
     expect(text).toContain("取中间 0.40 附近");
-    expect(text).toContain("新问法按当前 0.38 站错一侧的：没有");
+    // At the number in use (0.65) the class scripted at 0.6 stands on the wrong side, and only that one.
+    const wrong = text.slice(text.indexOf("新问法按当前 0.65 站错一侧的：")).split("\n").filter((l) => /^\s+pf-\d+ /.test(l));
+    expect(wrong.map((l) => l.trim().split(/\s+/)[1])).toEqual(held.filter((s) => s.cat === "mixed").map(() => "mixed"));
   });
 
   it("the suggested threshold keeps its precision and is checked with >=: bounds 0.41 / 0.42 suggest 0.415, never 0.41 (which would flag the 0.41 sentence)", async () => {

@@ -110,13 +110,13 @@ describe("sortNote", () => {
     expect(judge.calls[0]!.questions[0]).toMatchObject({ type: "noul", instructions: SELF_TEXT });
   });
 
-  it("0.6 opens; 0.59 stays in the vault and is unsure; 0.2 is unsure; 0.1 is not", async () => {
+  it("0.8 opens; 0.79 stays in the vault and is unsure; 0.2 is unsure; 0.1 is not", async () => {
     const at = async (p: number) => {
       judge.answer(() => ({ sort: p }));
       return sortNote(deps(), "x", "owner", "auto");
     };
-    expect(await at(0.6)).toEqual({ vault: false, unsure: false });
-    expect(await at(0.59)).toEqual({ vault: true, unsure: true });
+    expect(await at(0.8)).toEqual({ vault: false, unsure: false });
+    expect(await at(0.79)).toEqual({ vault: true, unsure: true });
     expect(await at(0.2)).toEqual({ vault: true, unsure: true });
     expect(await at(0.1)).toEqual({ vault: true, unsure: false });
   });

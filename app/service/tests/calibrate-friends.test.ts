@@ -116,9 +116,9 @@ describe("calibrate-friends --check", () => {
     // 150 short conversations and 45 long ones (fcl-*); 96 short tails and 30 cut from the long chats (fsl-*).
     expect(r.out).toContain("friend-continue.jsonl: 275 条，留出 80");
     expect(r.out).toContain("friend-start.jsonl: 126 条，留出 63");
-    // Open by default since 2026-12-12 (the owner's ruling): CONTINUE's held-out half passed; START at the 0.6 its bench chose.
+    // Open by default since 2026-12-12 (the owner's ruling): CONTINUE's held-out half passed; START at the number its bench chose.
     expect(r.out).toMatch(/continues: true {2}问法 hash/);
-    expect(r.out).toMatch(/startAt: 0\.6 {2}问法 hash/);
+    expect(r.out).toMatch(/startAt: 0\.8 {2}问法 hash/);
     // (A checkout of its own with the record passes as it is; the cases below change one thing of it.)
     expect(check(shipped()).code).toBe(0);
     // The file of wordings is what --wordings prints.
@@ -262,29 +262,29 @@ describe("calibrate-friends --check", () => {
 
   it("START's threshold set in config.ts needs the measurement of this very wording recorded, with the same value; closed (null) needs none", () => {
     const root = shipped();
-    // As shipped: 0.6, the value recorded for this very wording.
+    // As shipped: 0.8, the value recorded for this very wording.
     const ok = check(root);
     expect([ok.code, ok.err]).toEqual([0, ""]);
-    const hash = /startAt: 0\.6 {2}问法 hash ([0-9a-f]{16})/.exec(ok.out)![1]!;
+    const hash = /startAt: 0\.8 {2}问法 hash ([0-9a-f]{16})/.exec(ok.out)![1]!;
     const recorded = readFileSync(docOf(root), "utf8");
-    const row = `| startAt | 0.60 | ${hash} |`;
+    const row = `| startAt | 0.80 | ${hash} |`;
     expect(recorded).toContain(row);
     const record = (line: string) => writeFileSync(docOf(root), recorded.replace(row, () => line));
     // The row gone: a threshold set with no measurement of it.
     record("");
     const none = check(root);
     expect(none.code).toBe(1);
-    expect(none.err).toContain("startAt 设成了 0.6，但 calibration.md 没有记录它的测量");
+    expect(none.err).toContain("startAt 设成了 0.8，但 calibration.md 没有记录它的测量");
 
-    edit(root, "src/config.ts", "startAt: threshold(0.6)", "startAt: threshold(0.8)");
-    record(`| startAt | 0.80 | ${hash} |`);
+    edit(root, "src/config.ts", "startAt: threshold(0.8)", "startAt: threshold(0.6)");
+    record(`| startAt | 0.60 | ${hash} |`);
     expect(check(root).code).toBe(0);
     record(`| startAt | 0.70 | ${hash} |`);
-    expect(check(root).err).toContain("config.ts 是 0.8，calibration.md 记录的是 0.7");
-    record("| startAt | 0.80 | 0123456789abcdef |");
+    expect(check(root).err).toContain("config.ts 是 0.6，calibration.md 记录的是 0.7");
+    record("| startAt | 0.60 | 0123456789abcdef |");
     expect(check(root).err).toContain("问法改了，要重新测");
     // Closed (`threshold()`: null): nothing to hold it to, with no row at all.
-    edit(root, "src/config.ts", "startAt: threshold(0.8)", "startAt: threshold()");
+    edit(root, "src/config.ts", "startAt: threshold(0.6)", "startAt: threshold()");
     record("");
     const closed = check(root);
     expect([closed.code, closed.err]).toEqual([0, ""]);

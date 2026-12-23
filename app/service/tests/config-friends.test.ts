@@ -4,7 +4,7 @@ import { loadConfig } from "../src/config.ts";
 /**
  * Agent friends' configuration (`FRIENDS`; design 2026-12-07, step A; who speaks next, design 2026-12-10): every number has its stated
  * reason in config.ts; both judgements are open as shipped since 2026-12-12 (the owner's ruling) — CONTINUE (`continues` true: its held-out
- * half passed its bounds), START (`startAt` 0.6: the threshold its bench chose, both held-out bounds passed;
+ * half passed its bounds), START (`startAt` 0.8: the threshold its bench chose, both held-out bounds passed;
  * docs/acceptance/agent-friends/calibration.md). `continues: false` and `startAt: null` still close them.
  */
 const base = {
@@ -19,10 +19,10 @@ describe("FRIENDS", () => {
     expect(loadConfig({ ...base }).friends).toEqual({
       groups: true,
       groupAt: 0.5,
-      groupAddressedAt: 0.8,
-      groupAddsAt: 0.85,
+      groupAddressedAt: 0.95,
+      groupAddsAt: 0.97,
       groupClosingAt: 0.5,
-      groupRoomAt: 0.65,
+      groupRoomAt: 0.75,
       groupEachAt: 0.6,
       groupTalk: "on",
       groupStart: "on",
@@ -31,7 +31,7 @@ describe("FRIENDS", () => {
       fuse: 200,
       turnDelayMs: 8000,
       continues: true,
-      startAt: 0.6,
+      startAt: 0.8,
       startQuietHours: 6,
       startMaxHours: 72,
       startLeaseMs: 60_000,
@@ -40,11 +40,11 @@ describe("FRIENDS", () => {
       startShare: 0.05,
       pollMs: 5000,
     });
-    expect(loadConfig({ ...base, FRIENDS: '{"groups":true,"groupAt":0.8}' }).friends).toMatchObject({ groups: true, groupAt: 0.8, continues: true, startAt: 0.6 });
-    expect(loadConfig({ ...base, FRIENDS: "" }).friends).toMatchObject({ continues: true, startAt: 0.6 });
+    expect(loadConfig({ ...base, FRIENDS: '{"groups":true,"groupAt":0.8}' }).friends).toMatchObject({ groups: true, groupAt: 0.8, continues: true, startAt: 0.8 });
+    expect(loadConfig({ ...base, FRIENDS: "" }).friends).toMatchObject({ continues: true, startAt: 0.8 });
     // An operator still closes either, or both: `continues: false` (nobody speaks after the hello), `startAt: null` (nobody opens).
     expect(loadConfig({ ...base, FRIENDS: '{"continues":false,"startAt":null}' }).friends).toMatchObject({ continues: false, startAt: null, share: 0.5 });
-    expect(loadConfig({ ...base, FRIENDS: '{"continues":false}' }).friends).toMatchObject({ continues: false, startAt: 0.6 });
+    expect(loadConfig({ ...base, FRIENDS: '{"continues":false}' }).friends).toMatchObject({ continues: false, startAt: 0.8 });
     expect(loadConfig({ ...base, FRIENDS: '{"startAt":null}' }).friends).toMatchObject({ continues: true, startAt: null });
     expect(loadConfig({ ...base, FRIENDS: '{"startAt":0.9}' }).friends).toMatchObject({ continues: true, startAt: 0.9, share: 0.5 });
   });

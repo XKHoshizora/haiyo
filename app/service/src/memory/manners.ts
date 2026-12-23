@@ -15,6 +15,7 @@ import {
   type Direction,
   LASTING_AT,
   lastingQuestions,
+  standingQuestions,
   wishQuestions,
   wishState,
 } from "./manner-questions.ts";
@@ -157,7 +158,8 @@ const contrary = (a: Manner, b: Manner): boolean => a.direction === b.direction 
 /**
  * Asks about each `manner` op of an answer, outside any transaction and after every check a note needs. One request says whether the line
  * is such a complaint; when it is, a second whether the wish is what the line asks for — a request of its own, for the first was measured
- * with no wish beside the line, and the second with one. Only when both say so, and the wish is not in force yet: of a new wish, whether it is only about wording (once — a wish
+ * with no wish beside the line, and the second with one; when it is not, a second whether the line says outright how to speak to them, and
+ * this. Only when both say so, and the wish is not in force yet: of a new wish, whether it is only about wording (once — a wish
  * kept passed it), and of one that is (or was found so before), whether it turns the persona round. With a threshold not set a question is
  * not asked at all, for nothing could follow from an answer.
  */
@@ -183,7 +185,19 @@ export async function judgeComplaints(
     if (line === undefined || ("ref" in op && known === undefined)) continue;
     const { direction, text } = known ?? (op as { direction: Direction; text: string });
     // (With no threshold to measure it by, nothing could follow from an answer: it is not asked.)
-    const score = at.complaint === null ? null : await ask(complaintState(line.reply, line.text), complaintQuestions([direction]));
+    let score = at.complaint === null ? null : await ask(complaintState(line.reply, line.text), complaintQuestions([direction]));
+    // (Of a wish noticed before, its own words: they are what this line would confirm, whatever the review would have written for it.)
+    let wish: number | null | undefined;
+    if (at.wish !== null && score !== null) {
+      if (reaches(score, at.complaint)) wish = await ask(wishState(line.reply, line.text, text), wishQuestions());
+      else {
+        // No complaint of that reply, then: do they say outright how to speak to them (「以后别用表情」, after a reply without one)?
+        // It has to reach both bars, for it stands in for both; no answer is no answer about the line, not a no.
+        const told = await ask(wishState(line.reply, line.text, text), standingQuestions());
+        if (told === null) score = null;
+        else if (reaches(told, at.complaint) && reaches(told, at.wish)) score = wish = told;
+      }
+    }
     const complaint: Complaint = {
       seq: line.seq,
       mannerId: known?.id ?? null,
@@ -191,10 +205,9 @@ export async function judgeComplaints(
       text,
       againstId: "against" in op && op.against !== undefined ? (shown.refs.get(op.against)?.id ?? null) : null,
       score,
+      ...(wish === undefined ? {} : { wish }),
       opposite: null,
     };
-    // (Of a wish noticed before, its own words: they are what this line would confirm, whatever the review would have written for it.)
-    if (reaches(score, at.complaint) && at.wish !== null) complaint.wish = await ask(wishState(line.reply, line.text, text), wishQuestions());
     if (reaches(complaint.wish ?? null, at.wish) && (known?.activeSince ?? null) === null) {
       if (known === undefined && at.form !== null) complaint.form = await ask(formState(text), formQuestions());
       if (known !== undefined || reaches(complaint.form ?? null, at.form)) {

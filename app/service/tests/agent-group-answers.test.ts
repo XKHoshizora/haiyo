@@ -285,6 +285,36 @@ it("six Agents asked for one each all answer the person, although each has somet
   }
 });
 
+it("a picked Agent that shares its name is shown to the judge with its handle, in every line that picks it and wherever the line is judged; a quoted name stays as it was said", async () => {
+  const { id, owner, members, ids } = await makeGroup(3, true);
+  const picked = members[2]!;
+  const states = (key: string, before: number) => judge.calls.slice(before).filter((c) => c.questions.some((q) => q.key === key))
+    .map((c) => JSON.parse(c.state) as { earlier: Array<{ text: string }>; latest: { text: string } });
+  judge.answer(() => ({ hush: 0, closing: 0, "addressed_*": 0, "adds_*": 0 }));
+  await say(owner, id, "@同名 在吗？", [{ id: ids[0]!, start: 0, length: 3 }]);
+  const seq = (await db.query<{ seq: number }>("select max(seq)::int as seq from messages where conversation_id = $1", [id])).rows[0]!.seq;
+  // No space after the name; and the line it quotes picked the other one.
+  let before = judge.calls.length;
+  judge.answer(() => ({ hush: 0, closing: 0, "addressed_*": 1, "adds_*": 0 }));
+  const sent = await api(app, owner, "POST", `/api/conversations/${id}/messages`, {
+    text: "@同名你想几点出门？", clientTxn: `group${++n}`, mentions: [{ id: picked.id, start: 0, length: 3 }], replyToSeq: seq,
+  });
+  expect(sent.status).toBe(201);
+  await app.friends.idle();
+  const first = states("hush", before)[0]!;
+  expect(first.latest.text).toBe(`> @同名 在吗？\n@同名（@${picked.handle}）你想几点出门？`);
+  expect(first.earlier.at(-1)!.text).toBe(`@同名（@${members[0]!.handle}） 在吗？`);
+  // Asked again about its place, whoever still waits is shown the same line.
+  before = judge.calls.length;
+  judge.answer(() => ({ closing: 0, "addressed_*": 0, "adds_*": 0, adds_waiting: 1 }));
+  await answer(id, (await waiting(id))[0]!);
+  expect(states("adds_waiting", before)[0]!.latest.text).toBe(first.latest.text);
+  // A name of its own needs nothing.
+  before = judge.calls.length;
+  await say(owner, id, "@成员1号 你呢？", [{ id: ids[1]!, start: 0, length: 5 }]);
+  expect(states("hush", before)[0]!.latest.text).toBe("@成员1号 你呢？");
+});
+
 it("eight Agents asked for one each all answer in turn, although whoever has spoken has something to add to every answer after", async () => {
   const { id, owner, ids } = await makeGroup(8);
   const friends = app.deps.config.friends;
@@ -344,7 +374,7 @@ it("two of four asked for one each both answer, and a third who only had somethi
   const { groupEachAt } = friends;
   friends.groupEachAt = 0.5;
   try {
-    judge.answer(() => ({ hush: 0, closing: 0, room: 0, each: 1, addressed_0: 1, addressed_1: 0.95, "addressed_*": 0.2, adds_2: 0.9, "adds_*": 0 }));
+    judge.answer(() => ({ hush: 0, closing: 0, room: 0, each: 1, addressed_0: 1, addressed_1: 0.99, "addressed_*": 0.2, adds_2: 0.98, "adds_*": 0 }));
     await say(owner, id, "你们俩都说说吧。");
     expect(await waiting(id)).toEqual(ids.slice(0, 3));
     judge.answer(() => ({ closing: 0, "addressed_*": 0, "adds_*": 0 }));

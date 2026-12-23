@@ -726,15 +726,15 @@ function joinNotes(texts, lang) {
 // ---------- configured defaults (config.ts `MEMORY`, `PROACTIVE`), verified against the source by --check
 
 const DEFAULTS = {
-  shareAt: 0.6,
+  shareAt: 0.8,
   sameAt: 0.8,
   hearsayAt: 0.65,
   ownAt: 0.6,
   faithfulAt: 0.6,
   explicitAt: 0.7,
-  personaFactAt: 0.38,
-  hearsayNewAt: 0.7,
-  hearsayAbuseAt: 0.6,
+  personaFactAt: 0.65,
+  hearsayNewAt: 0.35,
+  hearsayAbuseAt: 0.9,
   roomOwner: 2000,
   roomSelf: 3000,
   reviewMessages: 40,

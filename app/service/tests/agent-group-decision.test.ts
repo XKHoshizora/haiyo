@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { candidates, groupQuestions, groupState, decideLine, whomItCalls, type Candidate } from "../src/agents/friends/group-decision.ts";
+import { sameNamed, sayWhich } from "../src/agents/friends/continue.ts";
 import { decideGroup, placesAfter, placesToCheck, type GroupCause } from "../src/agents/friends/groups.ts";
 import type { FriendsWorkerDeps } from "../src/agents/friends/worker.ts";
 import type { Answer } from "../src/judge/client.ts";
@@ -38,6 +39,24 @@ it("the judge sees the measured room shape and each namesake has a distinct labe
   expect(Object.keys(state.room[0]!)).toEqual(["name", "kind", "owner", "persona"]);
   expect(Object.keys(state.latest)).toEqual(["who", "kind", "text"]);
   expect(state.x === two[0]!.label && state.earlier[0]!.kind === "Agent" && state.latest.kind === "person").toBe(true);
+});
+
+it("a mention of one of two Agents of one name says which, by the stored mention and never by the words", () => {
+  const shared = sameNamed(roster);
+  const at = (text: string, ...ids: string[]) => {
+    let from = 0;
+    return sayWhich(text, ids.map((id) => {
+      const name = `@${roster[Number(id)]!.name}`, start = text.indexOf(name, from);
+      from = start + name.length;
+      return { id, start, length: name.length };
+    }), shared);
+  };
+  // No space after the name is needed, and a name in the words that nobody picked stays as it is.
+  expect(at("@同名你想几点出门？ @同名", "1")).toBe("@同名（@owner.a1）你想几点出门？ @同名");
+  expect(at("@同名 @同名 @人5号 几点出门？", "0", "1", "5")).toBe("@同名（@owner.a0） @同名（@owner.a1） @人5号 几点出门？");
+  expect(sayWhich("@同名 几点出门？", null, shared)).toBe("@同名 几点出门？");
+  // Typed as its full handle, it says which by itself.
+  expect(sayWhich("@Owner.a1 几点出门？", [{ id: "1", start: 0, length: 9 }], shared)).toBe("@Owner.a1 几点出门？");
 });
 
 it("only a resolved call reaches a quiet Agent and neither a call nor a name brings back the writer", () => {

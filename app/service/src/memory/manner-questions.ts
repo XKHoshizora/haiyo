@@ -188,8 +188,38 @@ const WISH: Record<Wording, Asked> = {
   },
 };
 
+/**
+ * The two asked of a line that is no complaint: 「以后别用表情」 after a reply without one minds nothing `previous_reply` did, and is as plain
+ * a wish as there is (2026-12-23: 6 such lines of 16 were turned away by the complaint questions, and the Agent had just said 记住了). A line
+ * that says outright how to speak to them needs no fault in the reply before it.
+ */
+const TELLS: Record<Wording, Asked> = {
+  en: {
+    instructions: "In `owner_line`, does the person tell the assistant how it should speak to them?",
+    true: "how its replies to them should be: their length, tone, layout, emoji, plainness, language, what comes first, what it calls them or itself",
+    false: "they speak of something else: what they will do themselves, a thing the assistant is to do for them, how somebody else speaks, or how a text made for others should read",
+  },
+  zh: {
+    instructions: "这个人在 `owner_line` 里，是不是在告诉助手该怎么跟他说话？",
+    true: "说的是助手给他的回复要什么样：长短、口气、排版、表情、直不直白、用什么语言、先说什么、怎么称呼他或自称",
+    false: "说的是别的：他自己以后要做的事、要助手去办的一件事、别人怎么说话，或者一份给别人看的东西该怎么写",
+  },
+};
+const ASKS: Record<Wording, Asked> = {
+  en: {
+    instructions: "Is `habit` what the person in `owner_line` asks for?",
+    true: "an assistant that follows `habit` does just what they asked, and nothing beyond it",
+    false: "`habit` is the contrary of what they want, is about something they did not speak of, or goes further than they did",
+  },
+  zh: {
+    instructions: "`habit` 是不是这个人在 `owner_line` 里要的？",
+    true: "助手照着 `habit` 做，正是他说的那样，没有多要别的",
+    false: "`habit` 和他要的相反，说的是他没提到的事，或者比他说的更过头",
+  },
+};
+
 /** The wording the service asks each question in. Picked from the bench's table, question by question; English until it has run. */
-export const PICKED = { manner: "zh", own: "zh", task: "zh", once: "zh", lasting: "en", direction: "zh", form: "zh", stance: "zh", opposite: "en", wish: "en" } as const satisfies Record<string, Wording>;
+export const PICKED = { manner: "zh", own: "zh", task: "zh", once: "zh", lasting: "en", direction: "zh", form: "zh", stance: "zh", opposite: "en", wish: "en", tells: "zh", asks: "zh" } as const satisfies Record<string, Wording>;
 
 const noul = (key: string, asked: Asked): Question => ({ key, type: "noul", instructions: asked.instructions, criteria: { true: asked.true, false: asked.false } });
 /** Where a question's answer goes into `least` as 1 − p: a yes to it speaks against. */
@@ -221,6 +251,18 @@ export const personaState = (persona: string, habit: string) => ({ persona, habi
 /** Is the wish the review wrote down what the owner's line asks for? State: `wishState`. */
 export const wishQuestions = (wording?: Wording): Question[] => [noul("wish", WISH[wording ?? PICKED.wish])];
 export const wishState = (previousReply: string, ownerLine: string, habit: string) => ({ ...complaintState(previousReply, ownerLine), habit });
+
+/**
+ * Does the person tell the assistant how to speak to them, and is it this? State: `wishState`: one request says both, for it was measured
+ * with the wish beside the line. Whether it is for good is asked apart, as of a complaint (`lastingQuestions`): 「别叫我主人了」 says no 以后.
+ */
+export const standingQuestions = (wording?: Wording): Question[] => [
+  noul("tells", TELLS[wording ?? PICKED.tells]),
+  noul("own", OWN[wording ?? PICKED.own]),
+  noul("task", TASK[wording ?? PICKED.task]),
+  noul("once", ONCE[wording ?? PICKED.once]),
+  noul("asks", ASKS[wording ?? PICKED.asks]),
+];
 
 /**
  * The one number of a judgement: the least of its answers (a question whose yes speaks against counts as 1 − p), null when any of

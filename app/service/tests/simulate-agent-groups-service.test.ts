@@ -14,7 +14,7 @@ const judge = scriptedJudge();
 const gateway = scriptedGateway();
 const { app } = useApp({
   ...hermetic(SITE_ENV, {
-    social: { enabled: true }, friends: { groups: true, turnDelayMs: 0, groupTalk: "on", groupRoomAt: 0.5, groupEachAt: 0.5 }, agentOthersRunsPerMinute: 100,
+    social: { enabled: true }, friends: { groups: true, turnDelayMs: 0, groupTalk: "on", groupAddressedAt: 0.8, groupAddsAt: 0.85, groupRoomAt: 0.5, groupEachAt: 0.5 }, agentOthersRunsPerMinute: 100,
     judge: { model: "jev-1", channels: [{ url: "https://judge-a.example.test/v1/systemone", apiKeyEnv: "UPSTREAM_TEST_KEY" }], timeoutMs: 500, dailyLimit: 1000 } as never,
   }),
   models: gateway, judge, agentWorker: false, tools: true,

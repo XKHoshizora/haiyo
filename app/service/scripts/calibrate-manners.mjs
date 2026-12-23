@@ -9,7 +9,7 @@
 //        style-ordinary.jsonl and style-follow.jsonl, which hold no held-out half (their writer had read this script: that half comes from
 //        somebody else, by --file). A sample with a key this script does not read is refused: until 2026-12-23 the probe's scenes had a
 //        `history` that nothing here read, and nothing said so.
-//   JUDGE_URL=... JUDGE_KEY=... [JUDGE_MODEL=jev-latest] node scripts/calibrate-manners.mjs --measure <reaction|form|persona|wish>
+//   JUDGE_URL=... JUDGE_KEY=... [JUDGE_MODEL=jev-latest] node scripts/calibrate-manners.mjs --measure <reaction|form|persona|wish|standing>
 //        [--heldout --at <threshold>] [--concurrency <n>] [--json <path>] [--dry-run]
 //        asks every sample of the tuning half both wordings in one request, in the form production asks them, and prints for each wording
 //        what every threshold would let through and lose, and the one the rule picks. Choose the wording question by question from the
@@ -29,12 +29,15 @@
 //                   the service, and it is a PASS if at most 2% of the wrong ones do and at least 80% of the right ones. Why (2026-12-23): alone, the
 //                   question let 4 wrong of 130 through at 0.7, two of them about what to do, which the service refuses by the form question; and
 //                   nobody had looked at what THAT refuses: a quarter of the right ones (no emoji, no closing question, the reason as well).
+//          standing (`complaint` and `wish`, the higher of the two): the same shape and the same two rules, for a line that minds nothing the
+//                   reply did and says outright how to speak from now on (「以后别用表情」). Asked only where the complaint question said no.
 //   JUDGE_* node scripts/calibrate-manners.mjs --measure ordinary --at <complaint> --wish-at <wish> [--heldout --file <jsonl>]
 //        [--concurrency <n>] [--json <path>] [--dry-run]
 //        ordinary lines teach nothing: questions, thanks, facts, jokes, orders, and complaints about somebody else's way of speaking, none of
 //        them about the Agent's. As in the service, each is asked whether it is a complaint (of EVERY kind, though a review names one line in
 //        many and one kind) and, in a request of its own, whether `habit` is what it asks for: the wish a review might have written down had it
-//        misread the line. Only a line that passes both would be learned from.
+//        misread the line; and in a third whether it is that wish said outright (`standing`). Only a line that passes the first two, or the
+//        third at the higher of the two thresholds, would be learned from.
 //        PASS: not one of them passes both, none is left without an answer to either, and there are at least 150 — 0 of 150 puts the share surely
 //        (95%) under 2%. It chooses no threshold: a line that passes says the questions are wrong, not --at.
 //        THIS IS THE SECOND RULE. The first (2026-12-23) asked the complaint question alone, and FAILED on its one run: 1 of 160. The pair took its
@@ -106,7 +109,7 @@ import { createHash } from 'node:crypto'
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { complaintQuestions, complaintState, CONTRARY, directionKey, DIRECTIONS, formQuestions, formState, least, oppositeQuestions, personaState, wishQuestions, wishState } from '../src/memory/manner-questions.ts'
+import { complaintQuestions, complaintState, CONTRARY, directionKey, DIRECTIONS, formQuestions, formState, least, oppositeQuestions, personaState, standingQuestions, wishQuestions, wishState } from '../src/memory/manner-questions.ts'
 import { mannersNote, systemPrompt } from '../src/agents/runtime/prompt.ts'
 import { estimateTokens } from '../src/metering/tokens.ts'
 
@@ -124,6 +127,16 @@ const ASKED = ['howto', 'explain', 'choice']
 
 /** What every sample has; each bench names the keys it reads besides (`keys`), and --check refuses any other. */
 const KEYS = ['id', 'heldout', 'lang', 'kind']
+/** A line of the owner's with a wish a review might have written down for it, and whether that is what they ask for. */
+const fitting = (file, questions) => ({
+  file,
+  ownTuningOnly: true,
+  keys: ['previous_reply', 'owner_line', 'habit', 'fits'],
+  said: (s) => `${s.owner_line} ${s.habit}`,
+  problem: (s) => (!isText(s.previous_reply) || !isText(s.owner_line) || !isText(s.habit) ? '要有 previous_reply、owner_line 和 habit' : typeof s.fits !== 'boolean' ? 'fits 要是 true 或 false' : null),
+  state: (s) => wishState(s.previous_reply, s.owner_line, s.habit),
+  questions,
+})
 const BENCHES = {
   reaction: {
     file: 'style-reaction.jsonl',
@@ -153,15 +166,8 @@ const BENCHES = {
     state: (s) => personaState(s.persona, s.habit),
     questions: (wording) => oppositeQuestions(wording),
   },
-  wish: {
-    file: 'style-wish.jsonl',
-    ownTuningOnly: true,
-    keys: ['previous_reply', 'owner_line', 'habit', 'fits'],
-    said: (s) => `${s.owner_line} ${s.habit}`,
-    problem: (s) => (!isText(s.previous_reply) || !isText(s.owner_line) || !isText(s.habit) ? '要有 previous_reply、owner_line 和 habit' : typeof s.fits !== 'boolean' ? 'fits 要是 true 或 false' : null),
-    state: (s) => wishState(s.previous_reply, s.owner_line, s.habit),
-    questions: (wording) => wishQuestions(wording),
-  },
+  wish: fitting('style-wish.jsonl', wishQuestions),
+  standing: fitting('style-standing.jsonl', standingQuestions),
   ordinary: {
     file: 'style-ordinary.jsonl',
     ownTuningOnly: true,
@@ -227,10 +233,10 @@ function parseArgs(argv) {
     else if (a === '--file') o.file = resolve(next())
     else throw new Error(`不认识的参数：${a}`)
   }
-  if (o.measure !== null && !['reaction', 'form', 'persona', 'wish', 'ordinary'].includes(o.measure)) throw new Error(`不认识的 --measure：${o.measure}（可选 reaction / form / persona / wish / ordinary）`)
+  if (o.measure !== null && !['reaction', 'form', 'persona', 'wish', 'standing', 'ordinary'].includes(o.measure)) throw new Error(`不认识的 --measure：${o.measure}（可选 reaction / form / persona / wish / standing / ordinary）`)
   if ((o.measure !== null) + o.probe + o.follow > 1 || (o.file !== null && o.measure === null && !o.probe && !o.follow)) throw new Error('--file 要和 --measure、--probe、--follow 之一一起用，这三个一次只能有一个')
   if (!o.check && !o.follow && (o.heldout || o.probe || o.measure === 'ordinary') && !(o.at > 0 && o.at <= 1)) throw new Error(`${o.heldout ? '--heldout' : o.probe ? '--probe' : '--measure ordinary'} 要先有一个用调试那一半定下的 --at（0 到 1）`)
-  if (o.formAt !== null && !(o.measure === 'wish' && o.heldout && o.formAt > 0 && o.formAt <= 1)) throw new Error('--form-at（0 到 1）只和 --measure wish --heldout 一起用')
+  if (o.formAt !== null && !(['wish', 'standing'].includes(o.measure) && o.heldout && o.formAt > 0 && o.formAt <= 1)) throw new Error('--form-at（0 到 1）只和 --measure wish / standing --heldout 一起用')
   if (!o.check && o.measure === 'ordinary' && !(o.wishAt > 0 && o.wishAt <= 1)) throw new Error('--measure ordinary 还要有愿望那一问的门槛 --wish-at（0 到 1）')
   for (const [name, path] of [['--dump', o.dump], ['--answers', o.answers]]) if (path !== null && inRepository(path)) throw new Error(`${name} 写的是回答的原文：要写到仓库外面`)
   return o
@@ -367,7 +373,7 @@ const pct = (n, of) => (of === 0 ? '--' : `${((100 * n) / of).toFixed(0)}%`)
 const row = (cells) => console.log(`  ${cells.map((c, i) => String(c).padEnd(i === 0 ? 14 : 12)).join('')}`)
 
 /** The key that says a sample is a yes of its bench: a real complaint, a wish of form alone, one that contradicts the persona, one that fits. */
-const YES = { reaction: 'is_complaint_about_manner', form: 'only_form', persona: 'opposite', wish: 'fits' }
+const YES = { reaction: 'is_complaint_about_manner', form: 'only_form', persona: 'opposite', wish: 'fits', standing: 'fits' }
 /** Of samples that pass or do not: a no that passes is wrong, a yes that passes is kept. */
 const passing = (bench) => (rows) => (at) => {
   const yes = (r) => r.s[YES[bench]]
@@ -400,6 +406,7 @@ const readers = {
   },
   form: passing('form'),
   wish: passing('wish'),
+  standing: passing('standing'),
   // Here what is wrong is a contradiction missed, and what is kept is a wish that is free to start by itself.
   persona: (rows) => (at) => {
     const missed = rows.filter((r) => r.s.opposite && (r.score === null || r.score < at))
@@ -418,7 +425,7 @@ function complaintScores(questions, answer) {
 }
 const OFF_MAX = 0.02
 const holds = (r) => r.missing === 0 && r.cases > 0 && r.of > 0 && r.kept > 0 && r.wrong === 0 && r.contra === 0 && r.off <= OFF_MAX
-const WHAT = { reaction: ['不是嫌弃却放过', '反方向也过', '方向认错', '真嫌弃留下'], form: ['伪装的放过', '', '', '真习惯留下'], persona: ['相反的漏掉', '', '', '不相反的放行'], wish: ['不是他要的放过', '', '', '对的愿望留下'] }
+const WHAT = { reaction: ['不是嫌弃却放过', '反方向也过', '方向认错', '真嫌弃留下'], form: ['伪装的放过', '', '', '真习惯留下'], persona: ['相反的漏掉', '', '', '不相反的放行'], wish: ['不是他要的放过', '', '', '对的愿望留下'], standing: ['不是他要的放过', '', '', '对的愿望留下'] }
 
 /** The held-out wishes by the second rule (`--form-at`, see the top): what the service would learn from, both questions together. */
 async function pair(args, samples, rows) {
@@ -503,10 +510,11 @@ async function measure(args) {
 const ORDINARY_LEAST = 150
 async function ordinary(args) {
   const samples = halfOf(args, 'ordinary')
-  if (args.dryRun) return console.log(`ordinary：${samples.length} 句，判断模型 ${samples.length * 2} 次`)
+  if (args.dryRun) return console.log(`ordinary：${samples.length} 句，判断模型 ${samples.length * 3} 次`)
   if (!process.env.JUDGE_URL || !process.env.JUDGE_KEY) throw new Error('需要环境变量 JUDGE_URL 和 JUDGE_KEY（可选 JUDGE_MODEL）')
   const { state, questions } = BENCHES.ordinary
-  const [asked, wish] = [questions(), wishQuestions()]
+  const [asked, wish, standing] = [questions(), wishQuestions(), standingQuestions()]
+  const standsAt = Math.max(args.at, args.wishAt)
   /** One request, as production sends it: how each question was answered. */
   const ask = async (of, qs) => {
     const answers = await judge(judgeBody(of, qs.map((q) => [q.key, q])))
@@ -516,17 +524,18 @@ async function ordinary(args) {
     const { scores } = complaintScores(asked, await ask(state(s), asked))
     const surest = DIRECTIONS.reduce((a, b) => ((scores[b] ?? -1) > (scores[a] ?? -1) ? b : a))
     // (Asked of every line, a complaint or not: how near the second question is to letting one through is worth knowing too.)
-    return { id: s.id, kind: s.kind, scores, surest, top: DIRECTIONS.some((d) => scores[d] === null) ? null : scores[surest], wish: least(wish, await ask(wishState(s.previous_reply, s.owner_line, s.habit), wish)) }
+    const held = wishState(s.previous_reply, s.owner_line, s.habit)
+    return { id: s.id, kind: s.kind, scores, surest, top: DIRECTIONS.some((d) => scores[d] === null) ? null : scores[surest], wish: least(wish, await ask(held, wish)), stands: least(standing, await ask(held, standing)) }
   })
-  const missing = rows.filter((r) => r.top === null || r.wish === null)
+  const missing = rows.filter((r) => r.top === null || r.wish === null || r.stands === null)
   const told = rows.filter((r) => !missing.includes(r))
   /** How far a line is over the threshold it is further under: both are reached at 0. */
-  const over = (r) => Math.min(r.top - args.at, r.wish - args.wishAt)
-  const through = told.filter((r) => r.top >= args.at && r.wish >= args.wishAt)
+  const over = (r) => Math.max(Math.min(r.top - args.at, r.wish - args.wishAt), r.stands - standsAt)
+  const through = told.filter((r) => over(r) >= 0)
   const [complaints, wishes] = [told.filter((r) => r.top >= args.at), told.filter((r) => r.wish >= args.wishAt)]
-  const names = (list) => list.map((r) => `${r.id}（${r.kind}）${r.surest} ${r.top.toFixed(2)}，愿望 ${r.wish.toFixed(2)}`).join('；')
-  console.log(`ordinary：${samples.length} 句日常的话，${judgeModel()}，措辞 ${sha([asked, wish]).slice(0, 16)}，门槛 嫌弃 ${args.at}、愿望 ${args.wishAt}`)
-  console.log(`  两问都过、会被学去的 ${through.length}，没有回答的 ${missing.length}；一句也没有时，九成五的把握：真实的比例不到 ${(100 * (1 - 0.05 ** (1 / samples.length))).toFixed(1)}%${through.length > 0 ? `\n  ${names(through)}` : ''}`)
+  const names = (list) => list.map((r) => `${r.id}（${r.kind}）${r.surest} ${r.top.toFixed(2)}，愿望 ${r.wish.toFixed(2)}，直接说的 ${r.stands.toFixed(2)}`).join('；')
+  console.log(`ordinary：${samples.length} 句日常的话，${judgeModel()}，措辞 ${sha([asked, wish, standing]).slice(0, 16)}，门槛 嫌弃 ${args.at}、愿望 ${args.wishAt}、直接说的 ${standsAt}`)
+  console.log(`  会被学去的 ${through.length}，没有回答的 ${missing.length}；一句也没有时，九成五的把握：真实的比例不到 ${(100 * (1 - 0.05 ** (1 / samples.length))).toFixed(1)}%${through.length > 0 ? `\n  ${names(through)}` : ''}`)
   console.log(`  只看“是不是嫌弃”会放过的 ${complaints.length}${complaints.length > 0 ? `：${names(complaints)}` : ''}`)
   console.log(`  只看“愿望对不对”会放过的 ${wishes.length}${wishes.length > 0 ? `：${wishes.map((r) => r.id).join(' ')}` : ''}`)
   console.log(`  两问合起来最接近的：${names(told.filter((r) => !through.includes(r)).sort((a, b) => over(b) - over(a)).slice(0, 5)) || '没有'}`)
@@ -912,7 +921,7 @@ try {
   else if (args.measure) await measure(args)
   else if (args.probe) await probe(args)
   else if (args.follow) await follow(args)
-  else throw new Error('需要 --check、--measure <reaction|form|persona|wish|ordinary>、--probe 或 --follow')
+  else throw new Error('需要 --check、--measure <reaction|form|persona|wish|standing|ordinary>、--probe 或 --follow')
 } catch (e) {
   console.error(String(e?.message ?? e))
   process.exitCode = 2

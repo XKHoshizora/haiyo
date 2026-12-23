@@ -12,7 +12,7 @@
 //        asked (after an Agent's message the label is the other Agent or nobody; after an owner's, either Agent or nobody); the
 //        wordings below (and CONTINUE's keys, its 0.5 and its cut of the latest message) equal src/agents/friends/continue.ts and
 //        start.ts (read as text, never imported) and calibration/friend-wordings.json; the transcript limits equal config.ts's
-//        PROACTIVE defaults; START's threshold, when config.ts's FRIENDS sets one (`startAt`; 0.6 as shipped since 2026-12-12, null
+//        PROACTIVE defaults; START's threshold, when config.ts's FRIENDS sets one (`startAt`; open as shipped since 2026-12-12, null
 //        closes it), equals the value calibration.md records for the wording's hash; and CONTINUE, when config.ts's FRIENDS opens it by
 //        default (`continues`; true as shipped since 2026-12-12, false closes it), has its held-out half PASSED for the wording's hash in
 //        calibration.md. A bench file not written yet is "missing (pending)": a pass, unless --require-all.

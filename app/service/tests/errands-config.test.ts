@@ -62,10 +62,10 @@ const DEFAULTS = {
   unjudgedVault: "send",
   intentAt: 0.5,
   useAt: null,
-  typedAt: 0.7,
+  typedAt: 0.85,
   namedAt: 0.75,
   relatedAt: null,
-  revealsAt: 0.5,
+  revealsAt: 0.25,
   // Milestone 2: the six routing thresholds as J1's tuning half measured them (I3's flip), and the grace.
   routeReplyAt: 0.85,
   routeReplyNoAt: 0.7,
@@ -132,9 +132,9 @@ describe("ERRANDS", () => {
     const MEASURED = {
       // J3c: measured for J3b's INTENT (with `others`), chosen by the controller's rule (zero wrong pass, false recipients ≤ 5%).
       intentAt: 0.5,
-      typedAt: 0.7,
+      typedAt: 0.85,
       namedAt: 0.75,
-      revealsAt: 0.5,
+      revealsAt: 0.25,
       // I3's flip: J1's tuning half (docs/acceptance/errands/calibration.md, route).
       routeReplyAt: 0.85,
       routeReplyNoAt: 0.7,

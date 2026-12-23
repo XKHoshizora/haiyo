@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { MANNERS_HEADING } from "../src/agents/runtime/prompt.ts";
 import type { Question } from "../src/judge/client.ts";
-import { complaintQuestions, DIRECTIONS, formQuestions, least, oppositeQuestions, lastingQuestions, reaches, wishQuestions } from "../src/memory/manner-questions.ts";
+import { complaintQuestions, DIRECTIONS, formQuestions, least, oppositeQuestions, lastingQuestions, reaches, standingQuestions, wishQuestions } from "../src/memory/manner-questions.ts";
 import { parseOps } from "../src/memory/ops.ts";
 import { settled } from "../src/memory/stats.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
@@ -24,7 +24,7 @@ const { memory, say } = flagHelpers({ app, db, clock, gateway });
 const learn = () => app.deps.config.memory.learn;
 
 /** What the decision model says of everything, unless a test says otherwise: a plain complaint of the kind asked about, only about form. */
-const YES: ScriptedAnswers = { manner: 0.95, own: 0.95, task: 0.02, once: 0.03, "wants_*": 0.9, wish: 0.9, form: 0.95, stance: 0.05, opposite: 0.05 };
+const YES: ScriptedAnswers = { manner: 0.95, own: 0.95, task: 0.02, once: 0.03, "wants_*": 0.9, wish: 0.9, form: 0.95, stance: 0.05, opposite: 0.05, tells: 0.05, asks: 0.9 };
 const answering = (over: ScriptedAnswers = {}, down?: string) =>
   judge.answer((_s, qs): ScriptedAnswers | Error =>
     qs[0]!.key === down ? new Error("down") : qs[0]!.key === "d0" ? { d0: 0.1 } : { sort: 0.05, general: 0.9, fact: 0, taste: 0, save_asked: 0, ...YES, ...over },
@@ -226,6 +226,44 @@ describe("what the decision model is asked, and what each answer does", () => {
     answering({ wish: 0.6 });
     await cold();
     expect((await manners(w)).map((m) => [m.text, m.active, m.lines])).toEqual([["口气再正式一点", false, 1]]);
+  });
+
+  it("a line that minds nothing the reply did, and says outright how to speak to them, teaches the wish all the same; for good, at once", async () => {
+    const w = await owned("mn_standing");
+    // 「以后别用表情」 after a reply without one: no complaint of that reply.
+    const said = async (line: string) => {
+      await exchange(w, "几点关门", "六点关门。");
+      await exchange(w, "以后别用表情了");
+      await review(ops(complaint(line, "format", "不用表情符号")));
+    };
+    const told: ScriptedAnswers = { manner: 0.3, tells: 0.95, asks: 0.95, lasting: 0.95 };
+    let line = "o1";
+    for (const no of [{ tells: 0.2 }, { own: 0.1 }, { task: 0.9 }, { once: 0.9 }, { asks: 0.2 }] as ScriptedAnswers[]) {
+      answering({ ...told, ...no });
+      await said(line);
+      line = "o2";
+    }
+    expect(await manners(w)).toEqual([]);
+    expect(await stats()).toEqual({ manner_line: 5 });
+    // At the numbers in use the wish asks for more than the complaint: what falls between them is no complaint that stood, only a no.
+    learn().mannerAt = { ...learn().mannerAt, wish: 0.85 };
+    answering({ ...told, tells: 0.75 });
+    await said("o2");
+    expect(await stats()).toEqual({ manner_line: 6 });
+    // No answer is not a no.
+    answering(told, "tells");
+    await said("o2");
+    expect(await stats()).toEqual({ manner_line: 7, manner_unjudged: 1 });
+    expect(await manners(w)).toEqual([]);
+    judge.calls.splice(0);
+    answering(told);
+    await said("o2");
+    expect(await manners(w)).toEqual([{ direction: "format", text: "不用表情符号", active: true, lines: 1 }]);
+    const asked = judge.calls.find((c) => c.questions[0]!.key === "tells")!;
+    expect(asked.questions.map((q) => q.key)).toEqual(["tells", "own", "task", "once", "asks"]);
+    expect(JSON.parse(asked.state)).toEqual({ previous_reply: "六点关门。", owner_line: "以后别用表情了", habit: "不用表情符号" });
+    expect(judge.calls.some((c) => c.questions[0]!.key === "wish")).toBe(false);
+    expect(await exchange(w, "明天呢")).toContain(`${MANNERS_HEADING}\n- "不用表情符号"\n`);
   });
 
   it("every later complaint is held against the wish it would confirm: one that does not ask for it starts nothing, and is not one more for a wish in force", async () => {
@@ -603,8 +641,8 @@ describe("the questions", () => {
 
   it("every question is there in both wordings, says what makes it a yes and a no, and names the part of the state it is about", () => {
     for (const wording of ["en", "zh"] as const) {
-      const all = [...complaintQuestions(DIRECTIONS, wording), ...formQuestions(wording), ...oppositeQuestions(wording), ...lastingQuestions(wording), ...wishQuestions(wording)];
-      expect(new Set(all.map((q) => q.key)).size).toBe(4 + 8 + 2 + 1 + 1 + 1);
+      const all = [...complaintQuestions(DIRECTIONS, wording), ...formQuestions(wording), ...oppositeQuestions(wording), ...lastingQuestions(wording), ...wishQuestions(wording), ...standingQuestions(wording).filter((q) => q.key === "tells" || q.key === "asks")];
+      expect(new Set(all.map((q) => q.key)).size).toBe(4 + 8 + 2 + 1 + 1 + 1 + 2);
       for (const q of all) {
         expect(q.type === "noul" && q.criteria !== undefined && q.criteria.true !== "" && q.criteria.false !== "").toBe(true);
         expect(q.instructions).toMatch(/`(previous_reply|owner_line|habit|persona)`/);
