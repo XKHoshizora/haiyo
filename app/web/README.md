@@ -108,10 +108,10 @@ files have one each and `image-viewer.spec.mjs` has two. Registration defaults t
   is `$$…$$` only. A link's content is one plain text, always followed by one space and its real host in ASCII brackets
   (`文档 (docs.example)`); bidirectional controls are removed from everything shown. Which addresses written in a text are links is
   the one rule of `../shared/addresses.mjs`, which the service reads as well: with `https://` or without (`example.org/books`,
-  `www.example.org`: a real ending, never a file's name, a version or a name in code), ending before the Chinese, Japanese or Korean that
-  touches it (`https://example.org/books，很好`), as nobody there puts a space. In a person's message, which is no Markdown, the same rule
-  makes its addresses links (`src/ui/MentionText.jsx`), but not one whose host is spelled with letters of another script: no host stands
-  beside it. A reply being written keeps and
+  `www.example.org`: a real ending, never a file's name, a version, a name in code or an e-mail address). Nobody puts a space between
+  Chinese or Japanese and an address, so a full-width mark ends it, and a letter that is not ASCII belongs to it only where a word begins in
+  its path or query (`…/wiki/北京`, `?q=北京&x=1`; not `https://example.com看看`); a host written with such letters is no link. In a person's
+  message, which is no Markdown, the same rule makes its addresses links (`src/ui/MentionText.jsx`). A reply being written keeps and
   shows its first 20 000 characters
   (`src/data/model.js` `STREAM_CHARS`). The chat list's preview of an Agent's message has its Markdown markers taken
   out by `src/ui/markdownPreview.js` (no library).

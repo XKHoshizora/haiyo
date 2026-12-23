@@ -39,16 +39,17 @@ describe("what is an address", () => {
 
   it.each([
     "report.md", "index.ts", "src/index.ts", "main.cc", "build.sh", "index.com.ts", "1.2.3", "v1.2.3", "3.14", "Node.js", "logger.info", "java.io", "window.top",
-    "Safari.app", "com.example.app", "`example.org`", "me@example.org", "first.last@example.org", "@example.org", "docs/example.org", "C:\\example.com",
+    "Safari.app", "com.example.app", "ASP.NET", "Co.Ltd", "Thanks.De", "EXAMPLE.COM", "alice.co+notes@example.org", "`example.org`", "me@example.org", "first.last@example.org", "@example.org", "docs/example.org", "C:\\example.com",
     "example.org-x", "example.com:99999", "a.example/menu", "https://me:secret@example.org/", "ftp://example.org/x", "https://", "e.g.", "www.", "",
   ])("not %s", (text) => expect(read(text)).toEqual([]));
 
-  it.each(TABLE.written)("it ends before the Chinese, Japanese or Korean that touches it: $text", ({ text, links: wanted }) => expect(read(text)).toEqual(wanted));
+  it.each(TABLE.written)("where it ends when Chinese, Japanese or Korean touches it: $text", ({ text, links: wanted }) => expect(read(text)).toEqual(wanted));
 
   it("a text made to be slow is read in no time", () => {
     const started = performance.now();
-    for (const piece of ["a.", "a-", "example.org/", "www.", "https://", "example.com(", "https://a，", "www.a，", "例", "https://a.example/?"]) writtenAddresses(piece.repeat(50000));
-    expect(performance.now() - started).toBeLessThan(2000);
+    for (const piece of ["a.", "a-", "example.org/", "www.", "https://", "example.com(", "https://a，", "www.a，", "例", "https://a.example/?", "https://a/)", "https://a例", "https://a.com例", ".", "?!.,", ")", "("])
+      for (const whole of ["", "https://a.example/", "www.a.example/", "https://"]) writtenAddresses(`${whole}${piece.repeat(10000)}x`);
+    expect(performance.now() - started).toBeLessThan(5000);
   });
 });
 
@@ -65,14 +66,6 @@ describe("a person's message", () => {
     const { container } = render(<TextWithDiagrams text={text} mentions={[]} />);
     expect(container.textContent).toBe(text);
     expect(links(container)).toEqual(wanted);
-  });
-
-  it("an address whose host is spelled with look-alikes is not a link: no host stands beside it to tell, as in a reply", () => {
-    for (const text of ["https://ехаmple.org/login", "https://ехаmple.org/xn--mple-43d3a6i.org"]) {
-      const { container } = render(<TextWithDiagrams text={text} mentions={[]} />);
-      expect([container.textContent, links(container)]).toEqual([text, []]);
-      cleanup();
-    }
   });
 
   it("beside a mention too, which stays a tag", () => {

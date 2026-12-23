@@ -34,15 +34,12 @@ export function MentionTag({ text, id }) {
   return <MentionChip id={id} spoken={`提到 ${known.name}`} shown={`@${shownName(known)}`} copied={`@${known.displayName || known.name}`} agent={isAgent(state, id)} />;
 }
 
-/** Whether an address shows the very host it opens: not one spelled with the look-alikes of another script. */
-const showsItsHost = (shown, href) => shown.replace(/^https?:\/\//i, "").split(/[/?#:]/, 1)[0].toLowerCase() === new URL(href).hostname;
-
 /**
  * A person's words with every web address in them, `https://` before it or not, as a link in a new tab. The words stay as they were
- * typed and no host is written beside them as in an Agent's reply, so an address is a link only where what is read is where it goes.
+ * typed and no host is written beside them as in an Agent's reply: a host is ASCII (app/shared/addresses.mjs), what is read is where it goes.
  */
 function linked(text) {
-  const found = writtenAddresses(text).filter(({ at, length, href }) => showsItsHost(text.slice(at, at + length), href));
+  const found = writtenAddresses(text);
   if (found.length === 0) return text;
   return [
     ...found.flatMap(({ at, length, href }, i) => {

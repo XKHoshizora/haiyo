@@ -174,15 +174,12 @@ const isWrittenOut = (node) =>
   node?.type === "link" && node.children.length === 1 && [node.url, node.url.replace("http://", "")].includes(node.children[0].value) &&
   (node.position === undefined || !/[[<]/.test(current.source[node.position.start.offset]));
 
-/**
- * A text with the addresses written in it as links (app/shared/addresses.mjs) — but not one that runs on into the next
- * (`example.org/?to=` before `https://…`), which is only the beginning of an address.
- */
+/** A text with the addresses written in it as links (app/shared/addresses.mjs), read on into an address GFM has found right after it. */
 function withAddresses({ value }, next) {
   const out = [];
   let from = 0;
-  for (const { at, length, href } of writtenAddresses(value)) {
-    if (at + length === value.length && isWrittenOut(next)) continue;
+  for (const { at, length, href } of writtenAddresses(isWrittenOut(next) ? value + next.children[0].value : value)) {
+    if (at + length > value.length) break;
     if (at > from) out.push({ type: "text", value: value.slice(from, at) });
     out.push({ type: "link", url: href, children: [{ type: "text", value: value.slice(at, at + length) }] });
     from = at + length;

@@ -8843,10 +8843,10 @@ counts from then on; an acknowledgement that becomes the reply is held to all th
 nothing else decides either:
 - **Links.** In such a run an address of the reply stays a link only when that exact address stood in what the run was given: that
   file, that page's text, the chat. Any other is shown as text, whole, so that a person sees what it carries and can still copy it
-  (Wire shapes, `plainLinks` and `givenLinks`). What an address written in a text is and where it ends — before the Chinese, Japanese or
-  Korean that touches it, with its scheme or without (`example.org/books`, `www.example.org`) — the web client and the service read by one
-  rule (`app/shared/addresses.mjs`; both suites assert `app/shared/written-address-cases.json`), so the service holds the very address the
-  page would open; the target of a Markdown link is taken whole. Pictures by address are links in a client, so the same holds for them;
+  (Wire shapes, `plainLinks` and `givenLinks`). What an address written in a text is, with its scheme or without (`example.org/books`, `www.example.org`), and
+  where it ends when Chinese, Japanese or Korean touches it, the web client and the service read by one rule (`app/shared/addresses.mjs`;
+  both suites assert `app/shared/written-address-cases.json`), so the service holds the very address the page would open; the target of a
+  Markdown link is taken whole. Pictures by address are links in a client, so the same holds for them;
   an errand's card and its texts carry no address. A reply with no such text in sight keeps its links.
 - **Web queries.** In such a run a query is also held against the small pieces of the notes shown (Web search, step 2). Without
   such text the owner's own wish stands. A tool that opens a page would pass the same guard; the service has none.
