@@ -207,13 +207,10 @@ export async function setNewNotes(q: Queryable, ownerId: string, value: NewNotes
   );
 }
 
-/** Whether the owner's notes are consolidated while they are away (`accounts.dream`); on before they chose. */
-export async function getDream(q: Queryable, ownerId: string): Promise<boolean> {
-  const { rows } = await q.query<{ dream: boolean }>("select dream from accounts where principal_id = $1", [ownerId]);
-  return rows[0]?.dream ?? true;
-}
-
-/** Sets it, creating the owner's account as `setNewNotes` does. */
+/**
+ * Sets whether the owner's notes are consolidated while they are away (`accounts.dream`; on before they chose), creating the owner's
+ * account as `setNewNotes` does.
+ */
 export async function setDream(q: Queryable, ownerId: string, value: boolean): Promise<void> {
   await q.query(
     `insert into accounts (principal_id, dream) values ($1, $2)
@@ -245,6 +242,28 @@ export async function getMemoryLanguage(q: Queryable, ownerId: string): Promise<
   const { rows } = await q.query<{ memory_language: string | null }>("select memory_language from accounts where principal_id = $1", [ownerId]);
   const stored = rows[0]?.memory_language;
   return isMemoryLanguage(stored) ? stored : null;
+}
+
+export interface MemorySettings {
+  newNotes: NewNotes;
+  dream: boolean;
+  memoryModel: MemoryModelChoice | null;
+  memoryLanguage: MemoryLanguage | null;
+}
+
+/** All four of them, as `GET /api/me` tells them, in one statement: every client asks as it opens. */
+export async function memorySettings(q: Queryable, ownerId: string): Promise<MemorySettings> {
+  const { rows } = await q.query<{ new_notes: NewNotes; dream: boolean; memory_model: MemoryModelChoice | null; memory_language: string | null }>(
+    "select new_notes, dream, memory_model, memory_language from accounts where principal_id = $1",
+    [ownerId],
+  );
+  const r = rows[0];
+  return {
+    newNotes: r?.new_notes ?? "auto",
+    dream: r?.dream ?? true,
+    memoryModel: r?.memory_model ?? null,
+    memoryLanguage: isMemoryLanguage(r?.memory_language) ? r.memory_language : null,
+  };
 }
 
 /** Sets it (null clears it), creating the owner's account as `setNewNotes` does. The caller has checked the code. */
