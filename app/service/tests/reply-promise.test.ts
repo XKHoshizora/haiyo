@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { siteDay } from "../src/accounts/store.ts";
 import { recoverRuns } from "../src/agents/port-impl.ts";
 import { canCheck } from "../src/agents/promise.ts";
+import { CLAIM, CLAIM_KNOWN } from "../src/agents/timers/words.ts";
 import { besideNote } from "../src/agents/runtime/beside.ts";
 import { afterClaim } from "../src/agents/runtime/deliveries.ts";
 import { GENERATE_IMAGE } from "../src/agents/tools/image.ts";
@@ -158,7 +159,7 @@ describe("a reply that says it will act and ends without doing so", () => {
     await work();
     expect(promise().length).toBe(1);
     const question = promise()[0]!;
-    expect(question.questions.length).toBe(1);
+    expect(question.questions.map((q) => q.key)).toEqual(["unkept_b", CLAIM]);
     const tools = gateway.calls[0]!.tools!;
     const state = JSON.parse(question.state);
     expect(state.person_said === asked && state.agent_reply === first).toBe(true);
@@ -593,5 +594,61 @@ describe("a reply that says it will act and ends without doing so", () => {
     expect(JSON.parse(promise()[0]!.state).person_said === text).toBe(true);
     expect(await posted(id, first, last)).toEqual({ messages: 2, acks: 0, first: 1, last: 1, pictures: 0 });
     await record(await latestRunId(db, id), true, true, true);
+  });
+
+  // Seen on the test site (2026-12-24): after two refused tries the Agent said "12:00 on the 30th, a reminder to hand in the receipt" and had
+  // called nothing. The owner relied on a reminder that was in no list.
+  describe("a reply that says a reminder stands", () => {
+    const said = "12 月 30 日中午 12 点提醒你把押金条交给房东。";
+    const asks = () => promise().at(-1)!.questions;
+    const stand = (id: string, what: string) => db.query(
+      `insert into agent_timers (agent_id, owner_id, conversation_id, n, rule, what, said, next_at)
+       select agent_id, owner_id, conversation_id, 1, '{"repeat":"daily","time":"21:00"}', $2, '话', now() + interval '1 day' from agent_runs where conversation_id = $1 limit 1`,
+      [id, what],
+    );
+
+    it("which was never set gets the turn that sets it", async () => {
+      const { id, run } = await own("claim");
+      judge.answer((_, questions) => Object.fromEntries(questions.map((q) => [q.key, q.key === CLAIM ? 0.9 : 0.1])));
+      gateway.reply(said).callTools([{ name: "timer", input: { do: "list" } }]).reply(last);
+      await work();
+      expect(asks().map((q) => q.key)).toEqual(["unkept_b", CLAIM]);
+      expect(await marked(run)).toBe(1);
+      await work();
+      expect(JSON.stringify(gateway.calls[1]!.messages.at(-1))).toContain("已经安排好了");
+      expect(await posted(id, said, last)).toMatchObject({ messages: 2, first: 1, last: 1 });
+      await record(run, true, true, true);
+    });
+
+    it("and is one of those that do is left alone, as is one nobody could tell from them", async () => {
+      const { id, run, owner } = await own("known");
+      await stand(id, "提醒背单词");
+      judge.answer((_, questions) => Object.fromEntries(questions.map((q) => [q.key, q.key === "unkept_b" ? 0.1 : 0.9])));
+      gateway.reply(said);
+      await work();
+      expect(asks().map((q) => q.key)).toEqual(["unkept_b", CLAIM, CLAIM_KNOWN]);
+      expect(JSON.stringify(asks()[2])).toContain('1. \\"提醒背单词\\", every day at 21:00');
+      await record(run, true);
+      // Another than the one standing.
+      judge.answer((_, questions) => Object.fromEntries(questions.map((q) => [q.key, q.key === CLAIM ? 0.9 : 0.1])));
+      await say(owner, id, asked);
+      gateway.reply(said);
+      await work();
+      await record(await firstOf(id), true, true);
+    });
+
+    it("is not asked about where no reminder can be set", async () => {
+      const { run } = await own("none");
+      const { unkeptPromise } = await import("../src/agents/promise.ts");
+      let claims = 0;
+      await unkeptPromise({ db, judge, config: hermetic(ENV).config as never, log: app.log }, { tools: ["current_time"], owner: "o", reply: said, used: [], card: false },
+        new AbortController().signal, () => false, () => {}, async () => { claims++; return []; });
+      expect(claims).toBe(0);
+      expect(run).toBeTruthy();
+    });
+
+    /** The newest reply to a message: the one a follow-up was made from. */
+    const firstOf = async (id: string) =>
+      (await db.query<{ id: string }>("select id from agent_runs where conversation_id = $1 and follow_up_of is null order by created_at desc limit 1", [id])).rows[0]!.id;
   });
 });

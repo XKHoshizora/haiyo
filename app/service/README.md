@@ -246,7 +246,10 @@ default, and until the engine, its key and both amounts are set `generate_image`
 words is exactly what it was)),
 `REPLY` (how replies are made, JSON, every field optional). `unkeptPromise` is `on` by default. `observe` asks the same
 question and records that it was asked, leaving the reply as written. `off` asks nothing. `unkeptPromiseAt` is the
-probability at which the Agent gets a follow-up turn (0 to 1, default 0.7, `null` closes the question). `promptCache` is
+probability at which the Agent gets a follow-up turn (0 to 1, default 0.7, `null` closes the question). Of a reply that was
+offered `timer` and called nothing, the same request also asks whether it says that a reminder stands, and whether that is one of
+those that do (`agents/timers/words.ts` `claimQuestions`; logged as `timer_claim`): one that is in no list is owed as an action
+announced is, and gets the same turn. `promptCache` is
 `on` by default; `off` sends every request byte for byte as it was before there was such a thing. `on` arranges the system text
 of replies so that vendors can reuse the start of it, and tells Anthropic where to (Calling a model, Prompt caching).
 `TOOLS` (what bounds a reply's tools, JSON, every field optional; Agents and runs, Tools in a reply: `enabled` (default
@@ -3020,7 +3023,9 @@ and in a group — only where the site has a decision model (`JUDGE`), never in 
 It acts only for a message its owner TYPED (a message the reply answers, by its words: those typed with a photo or a file too, never
 what the file holds, a quote, a relay or someone else's words); anyone else's request is answered `owner_only`. Before a timer is
 saved (`set`, `change`) the decision model is asked one question about the timer proposed itself — its task (`what`) and its time —
-against the short exchange that message closes: did the owner ask for this timer, or say yes to exactly it? The exchange
+against the short exchange that message closes: did the owner ask for this timer, or say yes to exactly it? An owner who names the day
+or the schedule and no hour has asked for it at the hour the Agent chose for them, which its reply says (since 2026-12-24: until then it was
+refused, though the tool told the Agent to choose one, and the owner was asked twice). The exchange
 (`src/agents/exchange.ts`, the one place that decides which words are the owner's) is what the owner typed that this reply
 answers (two bubbles sent before one reply are one request, `owner_message`) and, when there is any, `before`: up to four of their own
 lines just before that this Agent answered, and the Agent's last line with the options it put to them — or, when the owner quotes a
@@ -3033,8 +3038,8 @@ about it. Never anybody else's words or a quoted message's, nothing from before 
 its newest member came, but the message a tap completes and what follows it. Any of these lines recalled while the decision model is
 asked, or the Agent taken out of the group (added again since or not): nothing is set, and nothing is changed. Each timer is asked about
 alone, so instructions pasted beside a real request authorise nothing.
-Counted as the friends' judge calls are; yes above 0.7 saves it, no or unsure saves nothing and the model is told so (`unsure`: ask,
-naming the task and the time together), and so does no answer, said as what it is (`unchecked`: the owner is asked to say it again
+Counted as the friends' judge calls are; yes above 0.7 saves it, no or unsure saves nothing and the model is told so (`unsure`: ask
+for the one thing that is missing), and so does no answer, said as what it is (`unchecked`: the owner is asked to say it again
 later, not to explain). `scripts/calibrate-timers.ts` measures the question on invented exchanges
 (`calibration/timer-exchanges.jsonl`) and single lines (`calibration/timer-lines.jsonl`), each sent as the service sends it. Measured
 2026-12-24 on `jev-1.16.0` (wording `46987864fc22`) at 0.7: of the tuning exchanges 24 of 24 asked for saved and 0 of 24 others, of the
@@ -3042,7 +3047,10 @@ single lines 10 of 10 and 0 of 10, of the held-out exchanges 24 of 24 and 0 of 2
 With a line of another day among `before`, every line there has its own `sent_at`: with that one alone having it, a 「明天」 said today
 was read from the day before, and a plain yes was refused. `--talks` measures talks that began the day before, duties only told of (no
 reminder of them was asked for) and reminders with one already running (`calibration/timer-talks.jsonl`): both halves, the held-out one
-used once, 19 of 19 asked for saved and 0 of 9 others.
+used once, 19 of 19 asked for saved and 0 of 9 others. `--hours` measures timers at an hour the owner never named, beside ones at another
+hour or day than the one they did (`calibration/timer-hours.jsonl`; wording `3817c50f5fc2`): both halves 15 of 15 and 0 of 15, and nothing
+above changed under that wording. `--claims` measures replies that called nothing (`calibration/timer-claims.jsonl`): of those that say a
+reminder stands which does not, both halves 11 of 11 found, and 0 of 21 others.
 
 A time given to a reminder just set (「晚上八点吧」 after "set for nine") often comes as a second `set`, with a reply that says it was
 changed. So where timers an earlier reply set from the same exchange still run at another time (`store.ts` `runningOfTalk`, the three

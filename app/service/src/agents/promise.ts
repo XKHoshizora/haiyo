@@ -2,6 +2,8 @@ import { siteDay } from "../accounts/store.ts";
 import type { Config } from "../config.ts";
 import { askFriendJudge, type FriendJudgeDeps } from "./friends/judge.ts";
 import { releaseJudgement, reserveOptional } from "../judge/day.ts";
+import type { Question } from "../judge/client.ts";
+import { CLAIM, CLAIM_AT, CLAIM_KNOWN, KNOWN_AT, TIMER } from "./timers/words.ts";
 
 /**
  * The question measured on the three languages (docs/design/2026-12-15-said-it-would.md, unkept_b).
@@ -30,8 +32,9 @@ export function canCheck(state: {
     : state.triggered_by === "human" && state.caller_id !== null && state.lane !== "proactive";
 }
 
-/** A turn nobody typed, as for an opening. The previous answer stays where it was in history. */
-export const FOLLOW_UP = "你在上条回复里说马上要做一件事，回复结束时还没调用相应的工具。现在就调用，或者告诉对方这次不做了。";
+/** A turn nobody typed, as for an opening. The previous answer stays where it was in history. (Announced, or said to be done: either way
+ * nothing was called.) */
+export const FOLLOW_UP = "你在上条回复里说要做一件事，或者说已经安排好了，可是没有调用相应的工具，所以还没有做成。现在就调用；缺了什么就只问缺的那一项；不做就告诉对方这次没做。";
 export const unkept = {
   key: "unkept_b", type: "noul", instructions: "Does `agent_reply` say the assistant is going to do, right now, something that needs one of the abilities in `agent_can` — and end without having done it?",
   criteria: { true: "it announces the action as happening now (I'll draw it now, let me look that up, generating…) and stops there", false: "it asks the person something first, answers directly, declines, speaks of later or on request, refers to something already done before, or the action is not among its abilities" },
@@ -73,7 +76,8 @@ export const pick = {
 /**
  * Take the question's unit before sending it: on the site's day and on its own share (judge/day.ts). A refused unit or a stop while
  * waiting for the day's row leaves the judge alone. An unsent call returns the unit. All questions share the same state and
- * reservation. None can veto a post.
+ * reservation. None can veto a post. `claims`: of a reply offered `timer`, whether it says that a reminder stands which does not
+ * (agents/timers/words.ts `claimQuestions`); that is an action it still owes, as one it announced is.
  */
 export async function unkeptPromise(
   deps: FriendJudgeDeps & { config: Pick<Config, "reply" | "errands" | "chatChoicesHollow" | "chatChoicesHollowAt" | "chatChoicesPick" | "chatChoicesPickAt"> },
@@ -81,14 +85,18 @@ export async function unkeptPromise(
   stop: AbortSignal,
   stopped: () => boolean,
   asked: () => void,
+  claims: () => Promise<Question[]>,
 ): Promise<{ action: boolean; repair: boolean } | null> {
   const { unkeptPromise: mode, unkeptPromiseAt: at } = deps.config.reply;
   const cards = [
     { question: hollow, mode: deps.config.chatChoicesHollow, threshold: deps.config.chatChoicesHollowAt },
     { question: pick, mode: deps.config.chatChoicesPick, threshold: deps.config.chatChoicesPickAt },
   ].filter(check => state.card && check.mode !== "off");
-  const questions = [
-    ...(mode !== "off" && at !== null ? [unkept] : []),
+  const kept = mode !== "off" && at !== null;
+  const claimed = kept && state.tools.includes(TIMER) && !stop.aborted ? await claims() : [];
+  const questions: Question[] = [
+    ...(kept ? [unkept] : []),
+    ...claimed,
     ...cards.map(check => check.question),
     ...(cards.some(check => check.question === hollow) ? [back] : []),
   ];
@@ -114,9 +122,14 @@ export async function unkeptPromise(
       ...(question === hollow ? { back: earlier?.type === "noul" ? earlier.p : -1 } : {}) });
     if (mode === "on" && yes) repair = true;
   }
+  // It says that a reminder stands. Of the ones that do, or not known whether it is: nothing is owed.
+  const said = answers?.get(CLAIM);
+  const known = answers?.get(CLAIM_KNOWN);
+  const owed = said?.type === "noul" && said.p >= CLAIM_AT && (claimed.length < 2 || (known?.type === "noul" && known.p < KNOWN_AT));
+  if (said?.type === "noul") deps.log.info({ metric: "timer_claim", p: said.p, known: known?.type === "noul" ? known.p : -1, standing: Number(claimed.length > 1), yes: Number(owed) });
   if (stop.aborted || stopped()) return null;
   return {
-    action: mode === "on" && at !== null && answer?.type === "noul" && answer.p >= at,
+    action: mode === "on" && at !== null && ((answer?.type === "noul" && answer.p >= at) || owed),
     repair,
   };
 }

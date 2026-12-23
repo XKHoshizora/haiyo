@@ -14,6 +14,9 @@ import { withoutAudio } from "../../models/gateway.ts";
 import { currentSitePlan, halfWindow, routeOf } from "../../models/resolve.ts";
 import { diagnosticsOf, type RunDiagnostics } from "../diagnostics.ts";
 import { canCheck } from "../promise.ts";
+import { ownerClock, standingTimers } from "../timers/store.ts";
+import { ruleOf } from "../timers/when.ts";
+import { CLAIM_STANDING_MAX, claimQuestions } from "../timers/words.ts";
 import { withAlbumWording } from "../tools/index.ts";
 import { markRouteResult } from "../../providers/store.ts";
 import {
@@ -806,6 +809,10 @@ export const beginMethods = {
         const lane = ownerGroup ? "own" : state.lane;
         mine.ending = {
           owner: loaded.personSaid ?? "", tools: tools.map((tool) => tool.name), card, ...(room === undefined ? {} : { room }),
+          claims: async () => claimQuestions(
+            (await standingTimers(db, run.agentId, mine.place === "own" ? null : run.conversationId, CLAIM_STANDING_MAX))
+              .flatMap(({ what, rule }) => { const read = ruleOf(rule); return read ? [{ what, rule: read }] : []; }),
+            (await ownerClock(db, run.ownerId)).zone),
           affordable: () => db.tx(async (u) => {
             const now = new Date();
             await admit(u, config, run.ownerId, resolved, held, now, "reply", lastCall, null, lane === "own" ? null : lane);
