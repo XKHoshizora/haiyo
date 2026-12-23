@@ -233,21 +233,25 @@ async function runCall(S, req, run, turn, call) {
   }
   const chart = input.chart ?? undefined;
   const from = typeof input.from === "string" ? input.from.trim() : "";
-  // A table made before, asked for as a chart without its rows (send-file.ts `redrawn`): one of this turn gets its chart, an earlier one
-  // is drawn as a new file.
+  // A table made before, asked for as a chart without its rows (send-file.ts `redrawn`).
   const redrawn = chart !== undefined && from !== "" && (input.sheets === undefined || input.sheets === null || (Array.isArray(input.sheets) && input.sheets.length === 0));
   if (!redrawn && (input.sheets === undefined || input.sheets === null)) return { error: S.send.TABLE_NEEDS_SHEETS };
   // The file it replaces, as the service finds it: a table this conversation made.
   let earlier = null;
   let fromSaid = null;
   let again = null;
+  // One of this same turn, whose place the new one takes (send-file.ts `instead`).
+  let instead = null;
+  const named = from === "" ? null : (req.files.get(req.refs.fileOf(from) ?? "") ?? null);
+  const hadChart = named?.table?.chart !== undefined;
   if (redrawn) {
-    again = req.files.get(req.refs.fileOf(from) ?? "") ?? null;
+    again = named;
     if (again?.kind !== "made") return { error: S.send.chartNoTable(from) };
-  } else if (from !== "") {
-    const f = req.files.get(req.refs.fileOf(input.from.trim()) ?? "");
-    if (f?.kind === "made") earlier = { ref: input.from.trim(), table: f.table };
-    else fromSaid = f ? S.send.fromNotMade(input.from.trim()) : S.send.fromUnknown(input.from.trim());
+    if (again.thisTurn === true && !hadChart) instead = again;
+  } else if (named?.thisTurn === true) instead = named;
+  else if (from !== "") {
+    if (named?.kind === "made") earlier = { ref: from, table: named.table };
+    else fromSaid = named ? S.send.fromNotMade(from) : S.send.fromUnknown(from);
   }
   // The worker's one question, answered as in the owner's own conversation: the cited files' names and what was read.
   const ask = async (q) => {
@@ -290,21 +294,17 @@ async function runCall(S, req, run, turn, call) {
   if (again !== null && built.made.chart === undefined) return { error: S.send.chartNotSent(built.said.chart?.why ?? "") };
   // (`chart`: what the card draws, for whoever asks what a person was shown.)
   turn.made = { name: input.name, table: built.made, bytes: built.bytes.length, opens, chart: built.preview?.chart ?? null };
-  if (again?.thisTurn === true && again.table.chart === undefined) {
-    again.table = built.made;
-    return { file: from, name: again.name, ...built.said, note: S.send.CHART_ATTACHED };
-  }
-  // Its number in this turn, as a reply's file gets one.
-  const id = attachmentId(900 + run.made++);
+  // Its number in this turn, as a reply's file gets one: its own, or that of the file it takes the place of.
+  const id = instead === null ? attachmentId(900 + run.made++) : req.refs.fileOf(from);
   req.files.set(id, { kind: "made", name: input.name, table: built.made, thisTurn: true });
   const file = req.refs.file(id, { conversationId: CONVERSATION, seq: 0 });
-  const changes = fromSaid ?? (earlier !== null && built.changes !== null ? `比 ${earlier.ref}：${built.changes.join("；")}。` : null);
+  const changes = fromSaid ?? (instead !== null ? S.send.fileReplaced(from) : null) ?? (earlier !== null && built.changes !== null ? `比 ${earlier.ref}：${built.changes.join("；")}。` : null);
   return {
     file,
     name: input.name,
     ...built.said,
     ...(changes === null ? {} : { changes }),
-    ...(chart === undefined && earlier?.table.chart !== undefined ? { chart: S.send.CHART_LEFT_OUT } : {}),
+    ...(chart === undefined && hadChart ? { chart: S.send.CHART_LEFT_OUT } : {}),
     note: chart === undefined ? S.send.TABLE_ATTACHED : built.said.chart?.drawn ? S.send.CHART_ATTACHED : S.send.CHART_NOT_DRAWN,
   };
 }

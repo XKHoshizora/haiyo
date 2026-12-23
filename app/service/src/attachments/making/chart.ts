@@ -1,6 +1,6 @@
 import { isRecord } from "../../record.ts";
-import { add, div, exactScale, fixed, HUNDRED, mul, rat, roundHalfEven, shortestDecimal, ZERO, type Rat } from "./decimal.ts";
-import { DECIMALS_DEFAULT, formatsOf, key, languageOf, shortenCell, shownExact, shownValue, titleShown, wordsOf, type Column, type Format, type Sheet, type Table } from "./table.ts";
+import { add, div, exactScale, fixed, HUNDRED, mul, rat, roundHalfEven, shortestDecimal, toNumber, ZERO, type Rat } from "./decimal.ts";
+import { DECIMALS_DEFAULT, formatsOf, key, languageOf, PREVIEW_CELL_MAX, shortenCell, shownExact, shownValue, titleShown, wordsOf, type Column, type Format, type Sheet, type Table } from "./table.ts";
 
 /**
  * A chart of a table an Agent makes (design 2026-12-23, docs/design/2026-12-23-charts.md). The model says a kind and names columns;
@@ -8,25 +8,23 @@ import { DECIMALS_DEFAULT, formatsOf, key, languageOf, shortenCell, shownExact, 
  * title that matches no column, or two, means no chart, and what is not drawn as asked is said in one sentence to the model, never to
  * the person. The chart never fails the file.
  *
- * What comes out is only what is shown: the names and the numbers as text, the way the file shows them (`preview.chart`; the web reads
- * the lengths from those same texts), and the short summary the model is told now and reads again later (`made.chart`). Both are held
- * to the place's guard before anything is stored (`chartSeen`), for a sum can say what no cell says.
+ * What comes out is only what is shown: the names and the numbers as text, the way the file shows them, with the numbers themselves
+ * beside them, which every length is drawn from (`preview.chart`), and the short summary the model is told now and reads again later
+ * (`made.chart`). Both are held to the place's guard before anything is stored (`chartSeen`), for a sum can say what no cell says.
  *
  * Pure: no database, no clock, no I/O. Runs in the making worker. Erasable TypeScript only.
  */
 
 export const CHART_KINDS = ["bar", "line", "pie"] as const;
 export type ChartKind = (typeof CHART_KINDS)[number];
-/** The most names bars and shares draw by themselves; the others are put together in one last row. */
+/** The most names bars and shares draw by themselves; the others are put together in one last row (never one alone: it has its name). */
 export const CHART_NAMES = 12;
-/** The most points a line has: a year of days, about 16 KB in the message for one column. */
+/** The most points a line has: a year of days, about 11 KB in the message for one column. */
 export const CHART_POINTS = 366;
 /** The most number columns one chart draws, one under the other: more is a table to read, not a picture. */
 export const CHART_COLUMNS = 4;
-/** The most values of one column the model is told. */
+/** The most values of one column the model is told (one more is no reason to leave one out). */
 export const CHART_SAID = 12;
-/** The longest a name or a title is, in characters (as a preview's cell). */
-const TEXT_MAX = 40;
 
 /** One number column as it is drawn: its title as the file shows it, and each name's number as text ("" where there is none). */
 export interface ChartSeries {
@@ -34,6 +32,11 @@ export interface ChartSeries {
   /** Columns with the same unit are drawn to one scale. */
   unit?: string;
   values: string[];
+  /**
+   * The same numbers before they are rounded for the eye: what a length and a piece of the ring are drawn from. Null where there is none,
+   * or none to draw (the rest of a column that is not added).
+   */
+  exact: Array<number | null>;
   /** Each name's percent of the whole, over all rows (a share only; a percent column's values are their own shares). */
   shares?: string[];
   /** The sum of all rows, drawn or put together, where the column may be added. */
@@ -45,7 +48,7 @@ export interface Chart {
   /** The title of the names' column. */
   names: string;
   labels: string[];
-  /** The day each name stands for (`YYYY-MM-DD`), where names are times: a line is drawn at their true distance. */
+  /** The day each month of a line begins (`YYYY-MM-DD`): it is drawn at their true distance. (A line over days has them as its names.) */
   at?: string[];
   /** The last name stands for all those not drawn by themselves. */
   rest?: true;
@@ -69,11 +72,9 @@ export interface ChartOutcome {
   said: ChartSaid;
 }
 
-const WORDS = {
-  zh: { rest: (n: number) => `其余 ${n} 项`, elsewhere: "在表格里", blank: "（空）", month: "月", per: (t: string) => `「${t}」`, sum: (by: string, rows: number) => `按${by}合计，共 ${rows} 行`, avg: (by: string, rows: number) => `按${by}平均，共 ${rows} 行`, both: (by: string, parts: string, rows: number) => `按${by}：${parts}，共 ${rows} 行`, part: (t: string, sum: boolean) => `${t}${sum ? "合计" : "平均"}`, comma: "，" },
-  ja: { rest: (n: number) => `その他 ${n} 件`, elsewhere: "表にあります", blank: "（空欄）", month: "月", per: (t: string) => `「${t}」`, sum: (by: string, rows: number) => `${by}ごとの合計（全 ${rows} 行）`, avg: (by: string, rows: number) => `${by}ごとの平均（全 ${rows} 行）`, both: (by: string, parts: string, rows: number) => `${by}ごと：${parts}（全 ${rows} 行）`, part: (t: string, sum: boolean) => `${t}は${sum ? "合計" : "平均"}`, comma: "、" },
-  en: { rest: (n: number) => `${n} others`, elsewhere: "in the table", blank: "(blank)", month: "month", per: (t: string) => t, sum: (by: string, rows: number) => `Added up by ${by}, ${rows} rows`, avg: (by: string, rows: number) => `Averaged by ${by}, ${rows} rows`, both: (by: string, parts: string, rows: number) => `By ${by}: ${parts}, ${rows} rows`, part: (t: string, sum: boolean) => `${t} ${sum ? "added up" : "averaged"}`, comma: ", " },
-} as const;
+// The words a chart puts beside the table's own are the page's, which is Chinese; the names of months alone follow the table.
+const BLANK = "（空）";
+const ELSEWHERE = "在表格里";
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 /** A name that is a time as people write one: a year, a month, a day, a quarter, a week, a weekday (zh, ja, en). */
@@ -107,7 +108,7 @@ function columnNamed(sheet: Sheet, title: string): number {
   return shown.length === 1 ? shown[0]! : -1;
 }
 
-/** One name of the chart: how it is written, the day it stands for, and each value column's number over its rows. */
+/** One name of the chart: how it is written, the day it stands for, and each value column's number over its rows, exactly. */
 interface Name {
   label: string;
   at: string | null;
@@ -142,14 +143,13 @@ export function chartOf(asked: unknown, table: Table, clean: (text: string) => s
   if (whole.length !== 1) return none(unmatched(table, wanted, found.map((f) => f.at), whole.map((f) => f.sheet.name)));
   const { sheet, at } = whole[0]!;
   const language = languageOf(wordsOf(table));
-  const words = WORDS[language];
-  const titleOf = (c: number): string => shortenCell(titleShown(sheet.columns[c]!, language).replace(/\n/g, " "), TEXT_MAX);
+  const titleOf = (c: number): string => shortenCell(titleShown(sheet.columns[c]!, language).replace(/\n/g, " "), PREVIEW_CELL_MAX);
   const names = at[0]!;
   let drawn = [...new Set(at.slice(1))];
   const wrong = drawn.filter((c) => !numeric(sheet.columns[c]!));
   if (wrong.length > 0) {
     const others = sheet.columns.filter(numeric);
-    return none(`${quoted(wrong.map(titleOf))}不是数字列，图没有画。${others.length === 0 ? "这张表没有数字列。" : `数字列有：${listed(others)}。`}`);
+    return none(`${quoted(wrong.map(titleOf))}不是数字列，图没有画。${others.length === 0 ? `这张表没有数字列：要画的数，那一列的 type 写成 number 或 money，${WITH_SHEETS}` : `数字列有：${listed(others)}。`}`);
   }
   const dated = sheet.columns[names]!.type === "date";
   if (byMonth && !dated) return none(`by 写 "month" 时 labels 要是日期列（type 是 date），「${titleOf(names)}」不是，图没有画。`);
@@ -163,13 +163,14 @@ export function chartOf(asked: unknown, table: Table, clean: (text: string) => s
     drawn = drawn.slice(0, CHART_COLUMNS);
     why.push(`一张图最多画 ${CHART_COLUMNS} 列数，只画了${quoted(drawn.map(titleOf))}。`);
   }
-  const nameFormat = formatsOf(sheet)[names]!;
+  const formats = formatsOf(sheet);
+  const nameFormat = formats[names]!;
   const groups = new Map<string, Name>();
   const nameOf = (r: number): Name => {
     const cell = sheet.rows[r]![names] ?? null;
-    if (cell === null) return { label: words.blank, at: null, blank: true, rows: [], values: [] };
+    if (cell === null) return { label: BLANK, at: null, blank: true, rows: [], values: [] };
     if (dated) return { label: String(cell), at: byMonth ? `${String(cell).slice(0, 7)}-01` : String(cell), blank: false, rows: [], values: [] };
-    return { label: shortenCell(shownValue(nameFormat, cell).replace(/\n/g, " "), TEXT_MAX), at: null, blank: false, rows: [], values: [] };
+    return { label: shortenCell(shownValue(nameFormat, cell).replace(/\n/g, " "), PREVIEW_CELL_MAX), at: null, blank: false, rows: [], values: [] };
   };
   const idOf = (r: number, name: Name): string => (name.blank ? "" : name.at ?? key(shownValue(nameFormat, sheet.rows[r]![names] ?? null)));
   for (const r of sheet.rows.keys()) {
@@ -187,7 +188,7 @@ export function chartOf(asked: unknown, table: Table, clean: (text: string) => s
       // Rows of one month cannot stand apart, and a column nobody said may be added is not added.
       drawn = drawn.filter((c) => !alone.includes(c));
       const which = `${quoted(alone.map(titleOf))}没有写 total，同一个月的几行不能合在一起，`;
-      if (drawn.length === 0) return none(`${which}图没有画。`);
+      if (drawn.length === 0) return none(`${which}图没有画。这些数能合在一起，就在这一列写 total（数字和金额写 "sum"，百分比写 "avg"），${WITH_SHEETS}不能合在一起，就去掉 by，一行一行画。`);
       why.push(`${which}没有画${alone.length > 1 ? "这几列" : "这一列"}。`);
     } else {
       list = [...groups.values()].flatMap((g) => g.rows.map((r) => ({ ...g, rows: [r] }))).sort((a, b) => a.rows[0]! - b.rows[0]!);
@@ -195,14 +196,11 @@ export function chartOf(asked: unknown, table: Table, clean: (text: string) => s
     }
   }
   const combined = repeated && list.length === groups.size;
-  const places = (c: number): number => sheet.columns[c]!.decimals ?? Math.max(DECIMALS_DEFAULT, ...sheet.rows.map((_, r) => exactScale(numberAt(r, c) ?? ZERO)!));
   for (const name of list) {
     name.values = drawn.map((c) => {
       const own = name.rows.flatMap((r) => numberAt(r, c) ?? []);
       if (own.length === 0) return null;
-      const sum = sumOf(own);
-      // (An average is rounded as the table's own total is: table.ts `calculate`.)
-      return own.length > 1 && sheet.columns[c]!.total === "avg" ? roundHalfEven(div(sum, rat(BigInt(own.length))), places(c)) : sum;
+      return sheet.columns[c]!.total === "avg" ? div(sumOf(own), rat(BigInt(own.length))) : sumOf(own);
     });
   }
 
@@ -221,11 +219,13 @@ export function chartOf(asked: unknown, table: Table, clean: (text: string) => s
       undated = list.reduce((n, x) => n + (x.blank ? x.rows.length : 0), 0);
       list = list.filter((n) => !n.blank);
       if (list.length === 0) return none(`「${titleOf(names)}」里一个日期都没有，线画不了，图没有画。`);
+      const pointless = drawn.filter((_, i) => list.every((n) => n.values[i] === null));
+      if (pointless.length > 0) return none(`${quoted(pointless.map(titleOf))}在有日期的行里一个数都没有，图没有画。`);
       why.push(`有 ${undated} 行没有日期，没有画在线上。`);
     }
     if (list.length > CHART_POINTS) {
       const monthly = dated && !byMonth && drawn.some((c) => sheet.columns[c]!.total !== undefined);
-      return none(`一共 ${list.length} 个点，一条线最多画 ${CHART_POINTS} 个，图没有画。${monthly ? '写 by: "month" 就按月合在一起画。' : "只留要画的那一段再画。"}`);
+      return none(`一共 ${list.length} 个点，一条线最多画 ${CHART_POINTS} 个，图没有画。${monthly ? '写 by: "month" 就按月合在一起画。' : `要画其中一段，就在 sheets 里只写那一段，${WITH_SHEETS}`}`);
     }
     if (list.length === 1) {
       as = "bar";
@@ -247,45 +247,59 @@ export function chartOf(asked: unknown, table: Table, clean: (text: string) => s
   }
 
   // More names than a chat shows: the largest by the first column (its sign aside), the rest in one row.
+  const everyone = list;
   let rest: Name[] = [];
   const bySize = (a: Name, b: Name): number => (a.values[0] === null || b.values[0] === null ? Number(a.values[0] === null) - Number(b.values[0] === null) : larger(a.values[0]!, b.values[0]!));
   if (as !== "line") {
     const sorted = list.map((n, i) => ({ n, i })).sort((a, b) => bySize(a.n, b.n) || a.i - b.i).map(({ n }) => n);
-    if (list.length > CHART_NAMES) {
+    if (list.length > CHART_NAMES + 1) {
       const kept = new Set(sorted.slice(0, CHART_NAMES));
       rest = list.filter((n) => !kept.has(n));
       list = timed ? list.filter((n) => kept.has(n)) : sorted.slice(0, CHART_NAMES);
     } else if (as === "pie" && !timed) list = sorted;
   }
 
-  const labels = [...list.map((n) => n.label), ...(rest.length > 0 ? [words.rest(rest.length)] : [])];
+  const labels = [...list.map((n) => n.label), ...(rest.length > 0 ? [`其余 ${rest.length} 项`] : [])];
   const said: NonNullable<ChartSaid["numbers"]> = [];
   const series = drawn.map((c, i): ChartSeries => {
     const col = sheet.columns[c]!;
-    const own = list.map((n) => n.values[i]!);
-    const others = rest.map((n) => n.values[i]!);
-    const all = [...own, ...others];
     const adds = summed(i) || (as === "pie" && hundred(i));
-    const total = summed(i) && undated === 0 && all.length > 1 ? sumOf(all) : null;
-    const format = shownAs(formatsOf(sheet)[c]!, col, [...all, total]);
+    const whole = adds ? sumOf(everyone.map((n) => n.values[i]!)) : null;
+    const total = summed(i) && undated === 0 && everyone.length > 1 ? whole : null;
+    // (An average is printed rounded as the table's own total is: table.ts `calculate`.)
+    const places = col.decimals ?? Math.max(DECIMALS_DEFAULT, formats[c]!.decimals);
+    const printed = ({ rows, values }: Name): Rat | null => (values[i] !== null && col.total === "avg" && rows.length > 1 ? roundHalfEven(values[i]!, places) : values[i]!);
+    const format = shownAs(formats[c]!, col, [...everyone.map(printed), total]);
     const text = (v: Rat | null): string => (v === null ? "" : shownExact(format, v));
-    const shown = [...own.map(text), ...(rest.length === 0 ? [] : [adds ? text(sumOf(others)) : words.elsewhere])];
-    const of = sumOf(all);
-    const shares = as === "pie" && col.type !== "percent" ? [...own, ...(rest.length === 0 ? [] : [sumOf(others)])].map((v) => (v === null ? "" : shareOf(v, of))) : null;
+    const shareOf = (v: Rat | null): string | undefined => (as !== "pie" || col.type === "percent" ? undefined : v === null ? "" : percentOf(v, whole!));
+    const rowOf = (n: Name): Row => ({ label: n.label, value: text(printed(n)), exact: n.values[i]!, share: shareOf(n.values[i]!) });
+    const rows = list.map(rowOf);
+    if (rest.length > 0) {
+      const others = adds ? sumOf(rest.map((n) => n.values[i]!)) : null;
+      rows.push({ label: labels.at(-1)!, value: others === null ? ELSEWHERE : text(others), exact: others, share: shareOf(others) });
+    }
     const title = titleOf(c);
     const unit = col.type === "percent" ? "%" : col.unit;
-    said.push(saidOf(title, labels, shown, shares, own, total === null ? undefined : text(total), rest.length > 0));
-    return { title, ...(unit === undefined ? {} : { unit }), values: shown, ...(shares === null ? {} : { shares }), ...(total === null ? {} : { total: text(total) }) };
+    const ends = extremes(everyone.filter((n) => n.values[i] !== null), i).map(rowOf);
+    said.push(saidOf(title, rows, ends, total === null ? undefined : text(total)));
+    return {
+      title,
+      ...(unit === undefined ? {} : { unit }),
+      values: rows.map((r) => r.value),
+      // (An average without an exact decimal: two places more than are printed, which no eye can tell from it.)
+      exact: rows.map(({ exact: v }) => (v === null ? null : toNumber(exactScale(v) === null ? roundHalfEven(v, places + 2) : v))),
+      ...(rows[0]!.share === undefined ? {} : { shares: rows.map((r) => r.share!) }),
+      ...(total === null ? {} : { total: text(total) }),
+    };
   });
-  const adding = drawn.map((c) => sheet.columns[c]!.total === "sum");
-  const by = byMonth ? words.month : words.per(titleOf(names));
-  const rows = sheet.rows.length - undated;
-  const note = !combined && !(byMonth && alone.length === 0) ? undefined : adding.every(Boolean) ? words.sum(by, rows) : adding.some(Boolean) ? words.both(by, drawn.map((c, i) => words.part(titleOf(c), adding[i]!)).join(words.comma), rows) : words.avg(by, rows);
+  const put = drawn.map((c) => (sheet.columns[c]!.total === "sum" ? "合计" : "平均"));
+  const how = new Set(put).size === 1 ? put[0]! : `：${drawn.map((c, i) => `${titleOf(c)}${put[i]}`).join("，")}`;
+  const note = !combined && !(byMonth && alone.length === 0) ? undefined : `按${byMonth ? "月" : `「${titleOf(names)}」`}${how}，共 ${sheet.rows.length - undated} 行`;
   const chart: Chart = {
     kind: as,
     names: titleOf(names),
     labels,
-    ...(dated && as === "line" ? { at: list.map((n) => n.at!) } : {}),
+    ...(byMonth && as === "line" ? { at: list.map((n) => n.at!) } : {}),
     ...(rest.length > 0 ? { rest: true as const } : {}),
     series,
     ...(note === undefined ? {} : { note }),
@@ -310,32 +324,42 @@ function shownAs(format: Format, col: Column, values: ReadonlyArray<Rat | null>)
 }
 
 /** `v` as a percent of `whole` to one decimal; what is there but rounds to nothing says so. */
-function shareOf(v: Rat, whole: Rat): string {
+function percentOf(v: Rat, whole: Rat): string {
   const exact = mul(div(v, whole), HUNDRED);
   const rounded = roundHalfEven(exact, 1);
   return rounded.p === 0n && exact.p !== 0n ? "<0.1%" : `${fixed(rounded, 1, false)}%`;
 }
 
+/** One row of a column as it is drawn and told: a name, its number as text and as it is, and its percent where there is one. */
+interface Row {
+  label: string;
+  value: string;
+  exact: Rat | null;
+  share: string | undefined;
+}
+/** The highest and the lowest of all `names` in value column `i`, drawn by themselves or not; nothing of one alone. */
+function extremes(names: readonly Name[], i: number): Name[] {
+  if (names.length < 2) return [];
+  const less = (a: Name, b: Name): boolean => a.values[i]!.p * b.values[i]!.q < b.values[i]!.p * a.values[i]!.q;
+  return [names.reduce((x, y) => (less(x, y) ? y : x)), names.reduce((x, y) => (less(y, x) ? y : x))];
+}
 /** One column's numbers as the model is told them: at most `CHART_SAID` (a longer line: its first and its latest), then what stands out. */
-function saidOf(title: string, labels: readonly string[], shown: readonly string[], shares: readonly string[] | null, own: ReadonlyArray<Rat | null>, total: string | undefined, rest: boolean): NonNullable<ChartSaid["numbers"]>[number] {
-  const line = (i: number): string => `${labels[i]} ${shown[i] === "" ? "—" : shown[i]}${shares === null || shares[i] === "" ? "" : `（${shares[i]}）`}`;
-  const all = labels.map((_, i) => line(i));
-  // (The row that puts the rest together is one more line, not one of the twelve values.)
-  const long = all.length > CHART_SAID + (rest ? 1 : 0);
-  const at = own.flatMap((v, i) => (v === null ? [] : [{ v, i }]));
-  const less = (a: Rat, b: Rat): boolean => a.p * b.q < b.p * a.q;
-  const high = at.reduce((x, y) => (less(x.v, y.v) ? y : x), at[0]!);
-  const low = at.reduce((x, y) => (less(y.v, x.v) ? y : x), at[0]!);
+function saidOf(title: string, rows: readonly Row[], ends: readonly Row[], total: string | undefined): NonNullable<ChartSaid["numbers"]>[number] {
+  const line = ({ label, value, share }: Row): string => `${label} ${value === "" ? "—" : value}${share ? `（${share}）` : ""}`;
+  const [highest, lowest] = ends.map(line);
+  const all = rows.map(line);
+  const long = all.length > CHART_SAID + 1;
   return {
     title,
     values: long ? [all[0]!, ...all.slice(-(CHART_SAID - 1))] : all,
     ...(long ? { points: all.length } : {}),
-    // (The lowest of all may be among those put together: then nothing is said of it.)
-    ...(at.length > 1 ? { highest: line(high.i), ...(rest ? {} : { lowest: line(low.i) }) } : {}),
+    ...(highest === undefined ? {} : { highest, lowest: lowest! }),
     ...(total === undefined ? {} : { total }),
   };
 }
 
+/** How a chart is asked for again where it is the table that has to change: its rows are written once more, in the place of the file before. */
+const WITH_SHEETS = "把改好的 sheets 和 chart 一起再发一次，from 写这个文件的编号。";
 export const CHART_SHAPE = "chart 没有写全，图没有画：kind 写 bar、line 或 pie，labels 写一个列名，values 写列名的列表。";
 export const CHART_BY = 'chart 的 by 只能写 "month"，图没有画。';
 /** `chart` with a file that is not a workbook: the file goes out as it is. */
@@ -344,10 +368,11 @@ export const CHART_ONLY_TABLES = "chart 只能配 .xlsx，这个文件没有图�
 /** Why the titles asked for name no one sheet's columns, and which titles there are. */
 function unmatched(table: Table, wanted: readonly string[], found: ReadonlyArray<readonly number[]>, whole: readonly string[]): string {
   const names = [...new Set(wanted)].map((t) => shortenCell(t, 20));
-  if (whole.length > 1) return `${quoted(names)}在${quoted(whole.slice(0, 5))}几张表里都有，不知道画哪一张，图没有画。`;
+  if (whole.length > 1) return `${quoted(names)}在${quoted(whole.slice(0, 5))}几张表里都有，不知道画哪一张，图没有画。要画的那张，列名改得和别的表不一样，${WITH_SHEETS}`;
   const missing = [...new Set(wanted.filter((_, i) => found.every((at) => at[i]! < 0)))].map((t) => shortenCell(t, 20));
   const there = table.sheets.slice(0, 5).map((s) => `${table.sheets.length > 1 ? `「${s.name}」表 ` : ""}${listed(s.columns)}`).join("；");
-  return `${missing.length > 0 ? `没有对上${quoted(missing)}这${missing.length > 1 ? "几" : "一"}列` : `${quoted(names)}不在同一张表里`}，图没有画。有的列：${there}。`;
+  if (missing.length > 0) return `没有对上${quoted(missing)}这${missing.length > 1 ? "几" : "一"}列，图没有画。有的列：${there}。`;
+  return `${quoted(names)}不在同一张表里，图没有画。有的列：${there}。要画在一起，就把它们放进同一张表，${WITH_SHEETS}`;
 }
 
 /** Every string a chart shows or the model is told of it: each by itself, then joined as they are read (rows, columns, the whole). */
@@ -358,7 +383,7 @@ export function chartSeen({ chart, said }: ChartOutcome): string[] {
   if (chart !== null) {
     const drawings = chart.series.map((s) => {
       const rows = chart.labels.map((label, i) => joined([label, s.values[i], s.shares?.[i]]));
-      out.push(s.title, s.unit, ...s.values, ...(s.shares ?? []), s.total, ...rows, joined(s.values), joined(s.shares ?? []));
+      out.push(s.title, s.unit, ...s.values, ...s.exact.map((n) => (n === null ? "" : String(n))), ...(s.shares ?? []), s.total, ...rows, joined(s.values), joined(s.shares ?? []));
       return joined([chart.names, s.title, ...rows, s.total]);
     });
     out.push(chart.names, ...chart.labels, joined(chart.labels), ...drawings, joined([...drawings, chart.note]));
@@ -369,6 +394,7 @@ export function chartSeen({ chart, said }: ChartOutcome): string[] {
 }
 
 const strings = (v: unknown): v is string[] => Array.isArray(v) && v.every((s) => typeof s === "string");
+const numbers = (v: unknown, count: number): boolean => Array.isArray(v) && v.length === count && v.every((n) => n === null || typeof n === "number");
 /** Whether `v` is a chart this module makes. */
 export function isChart(v: unknown): v is Chart {
   if (!isRecord(v) || !(CHART_KINDS as readonly unknown[]).includes(v.kind) || typeof v.names !== "string" || !strings(v.labels)) return false;
@@ -381,6 +407,6 @@ export function isChart(v: unknown): v is Chart {
     (v.note === undefined || typeof v.note === "string") &&
     Array.isArray(v.series) &&
     v.series.length > 0 &&
-    v.series.every((s) => isRecord(s) && typeof s.title === "string" && column(s.values) && (s.shares === undefined || column(s.shares)) && (s.unit === undefined || typeof s.unit === "string") && (s.total === undefined || typeof s.total === "string"))
+    v.series.every((s) => isRecord(s) && typeof s.title === "string" && column(s.values) && numbers(s.exact, count) && (s.shares === undefined || column(s.shares)) && (s.unit === undefined || typeof s.unit === "string") && (s.total === undefined || typeof s.total === "string"))
   );
 }

@@ -27,7 +27,7 @@ export const COLUMN_TYPES = ["text", "number", "money", "percent", "date", "link
 export type ColumnType = (typeof COLUMN_TYPES)[number];
 export const TOTAL_KINDS = ["sum", "avg"] as const;
 export type TotalKind = (typeof TOTAL_KINDS)[number];
-/** The most decimals a column may state. */
+/** The most decimals the model may state for a column. */
 export const DECIMALS_MAX = 6;
 /** The decimals a division is rounded to when its column states none. */
 export const DECIMALS_DEFAULT = 2;
@@ -435,9 +435,10 @@ const UNIT = /^[^\d"'\\[\]()（）\n\t]{1,8}$/u;
 
 /**
  * Checks what the model wrote as `sheets` and calculates it, exactly. Every problem is one plain fact, in the order met; nothing is
- * made when there is one.
+ * made when there is one. `stored`: a table made here, read back to be written again. Its decimals may be ours (`calculate` gives a
+ * division as many as it needs), so the bound set for what a model writes is not asked of them.
  */
-export function checkTable(input: unknown, clean: (text: string) => string = (text) => text): CheckOutcome {
+export function checkTable(input: unknown, clean: (text: string) => string = (text) => text, stored = false): CheckOutcome {
   const problems: Problem[] = [];
   const problem = (check: Check, text: string) => void problems.push({ check, text });
   if (!Array.isArray(input) || input.length === 0) return { ok: false, problems: [{ check: "empty", text: "sheets 是空的：至少要有一张表，每张表写 columns 和 rows。" }] };
@@ -479,7 +480,7 @@ export function checkTable(input: unknown, clean: (text: string) => string = (te
       if (col.decimals !== undefined && col.decimals !== null) {
         const decimals = wholeOf(col.decimals);
         if (!numeric) problem("shape", `${sheetLabel}「${title}」不是数字列，不写 decimals。`);
-        else if (!Number.isSafeInteger(decimals) || decimals < 0 || decimals > DECIMALS_MAX) problem("shape", `${sheetLabel}「${title}」的 decimals 是 0 到 ${DECIMALS_MAX} 的整数。`);
+        else if (!Number.isSafeInteger(decimals) || decimals < 0 || decimals > (stored ? DIGITS_MAX : DECIMALS_MAX)) problem("shape", `${sheetLabel}「${title}」的 decimals 是 0 到 ${DECIMALS_MAX} 的整数。`);
         else column.decimals = decimals;
       }
       if (col.calc !== undefined && col.calc !== null && col.calc !== "") {

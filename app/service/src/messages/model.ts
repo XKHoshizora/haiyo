@@ -612,14 +612,14 @@ export async function insertMessage(
  */
 export const PROPOSAL_STATUSES = ["open", "confirmed", "discarded", "superseded", "stale"] as const;
 
-/** The chart of a table an Agent made (attachments/making/chart.ts `Chart`): names and numbers as text, as they are shown. */
+/** The chart of a table an Agent made (attachments/making/chart.ts `Chart`): names and numbers as text, as they are shown, and the numbers to draw. */
 const wireChartSchema = z.object({
   kind: z.enum(["bar", "line", "pie"]),
   names: z.string(),
   labels: z.array(z.string()),
   at: z.array(z.string()).optional(),
   rest: z.literal(true).optional(),
-  series: z.array(z.object({ title: z.string(), unit: z.string().optional(), values: z.array(z.string()), shares: z.array(z.string()).optional(), total: z.string().optional() })),
+  series: z.array(z.object({ title: z.string(), unit: z.string().optional(), values: z.array(z.string()), exact: z.array(z.number().nullable()), shares: z.array(z.string()).optional(), total: z.string().optional() })),
   note: z.string().optional(),
 });
 

@@ -9,10 +9,11 @@ import {
   chartNotSent,
   FILE_ATTACHED,
   fileNotHere,
+  fileReplaced,
   SEND_FILE,
   TABLE_NEEDS_SHEETS,
 } from "../src/agents/tools/send-file.ts";
-import { CHART_ONLY_TABLES } from "../src/attachments/making/chart.ts";
+import { CHART_ONLY_TABLES, CHART_SHAPE } from "../src/attachments/making/chart.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
@@ -87,7 +88,7 @@ const DRAWN = {
   kind: "bar",
   names: "日期",
   labels: ["9月", "10月", "11月"],
-  series: [{ title: "支出（元）", unit: "元", values: ["70.00", "399.00", "2,100.00"], total: "2,569.00" }],
+  series: [{ title: "支出（元）", unit: "元", values: ["70.00", "399.00", "2,100.00"], exact: [70, 399, 2100], total: "2,569.00" }],
   note: "按月合计，共 4 行",
 };
 
@@ -130,10 +131,45 @@ describe("a chart of the table a reply makes", () => {
     expect(await app.agentWorker.runOnce()).toBe(true);
     const first = resultsOf(gateway.calls[1]!)[0]!;
     expect(first).toMatchObject({ chart: { drawn: null, why: "没有对上「金额」这一列，图没有画。有的列：日期、项目、支出。" }, note: CHART_NOT_DRAWN });
-    expect(resultsOf(gateway.calls[2]!)[0]).toMatchObject({ file: first.file, name: "开销.xlsx", chart: SAID, note: CHART_ATTACHED });
+    expect(resultsOf(gateway.calls[2]!)[0]).toMatchObject({ file: first.file, name: "开销.xlsx", chart: SAID, changes: fileReplaced("f1"), note: CHART_ATTACHED });
     const files = await filesOf(w.agent.id, w.conv);
     expect(files.map((f) => [f.name, f.linked, f.preview.chart, f.made.chart])).toEqual([["开销.xlsx", true, DRAWN, SAID]]);
     expect((await lastWire(w.owner, w.conv)).attachment?.preview?.chart ?? (await lastWire(w.owner, w.conv)).files[0].preview.chart).toEqual(DRAWN);
+  });
+
+  it("no `total` on the column: the model is told to write it and send the table again, which ends in one card and a chart", async () => {
+    config().attachmentsPerMessage = 1;
+    const w = await owned("sc_total");
+    await say(w.owner, w.conv, "把这几个月的开销画成图");
+    const plain = [{ ...SHEETS[0]!, columns: SHEETS[0]!.columns.map(({ total: _, ...column }) => column) }];
+    gateway
+      .callTools([make({ ...EXPENSES, sheets: plain })])
+      .callTools([make({ ...EXPENSES, from: "f1" })])
+      .reply("十一月最多。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    const first = resultsOf(gateway.calls[1]!)[0]!;
+    expect(first).toMatchObject({ chart: { drawn: null, why: expect.stringContaining('就在这一列写 total（数字和金额写 "sum"') }, note: CHART_NOT_DRAWN });
+    expect(resultsOf(gateway.calls[2]!)[0]).toMatchObject({ file: first.file, name: "开销.xlsx", chart: SAID, changes: fileReplaced("f1"), note: CHART_ATTACHED });
+    // The one it took the place of went with the run's end.
+    expect((await filesOf(w.agent.id, w.conv)).map((f) => [f.name, f.linked, f.preview.chart])).toEqual([["开销.xlsx", true, DRAWN]]);
+  });
+
+  it("two drawings of one table asked for in one reply are two cards", async () => {
+    const w = await owned("sc_two");
+    await say(w.owner, w.conv, "把这几个月的开销画成柱状图和折线图");
+    gateway.callTools([make(EXPENSES)]).callTools([make({ name: "开销.xlsx", from: "f1", chart: { ...MONTHLY, kind: "line" } })]).reply("画好了。");
+    await app.agentWorker.runOnce();
+    expect((await filesOf(w.agent.id, w.conv)).map((f) => [f.name, f.linked, f.preview.chart.kind])).toEqual([["开销.xlsx", true, "bar"], ["开销 2.xlsx", true, "line"]]);
+  });
+
+  it("a `chart` that is not an object is one that cannot be drawn: the table goes out all the same", async () => {
+    const w = await owned("sc_shape");
+    await say(w.owner, w.conv, "把这几个月的开销画成图");
+    gateway.callTools([make({ ...EXPENSES, chart: "bar" })]).reply("表做好了。");
+    await app.agentWorker.runOnce();
+    expect(resultsOf(gateway.calls.at(-1)!)[0]).toMatchObject({ name: "开销.xlsx", chart: { drawn: null, why: CHART_SHAPE }, note: CHART_NOT_DRAWN });
+    const [file] = await filesOf(w.agent.id, w.conv);
+    expect([file!.linked, file!.preview.rowCount, file!.preview.chart]).toEqual([true, 4, undefined]);
   });
 
   it("with a file that is not a workbook: the file, and one sentence", async () => {

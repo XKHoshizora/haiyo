@@ -201,6 +201,8 @@ export const sendFileOfficeSpec: ToolSpec = {
     required: ["name"],
     additionalProperties: false,
   },
+  // (A chart is an extra: one written in any other shape is a chart that is not drawn, and the table goes out all the same.)
+  asWritten: ["chart"],
 };
 
 /** Whether a reply with `tools` may draw a chart: then real numbers go into one, and its prompt says so (runtime/prompt.ts). */
@@ -255,15 +257,17 @@ export const TABLE_ATTACHED =
 /** The same with a chart of it: what it shows is in `chart`, and those numbers may be said too. */
 export const CHART_ATTACHED =
   "表格已经附在你这条回复上，会和这条回复一起显示成一张可以下载的文件卡片，卡片下面就是画好的图。回复里说一两句从图里看出什么就行，不要把数再列一遍；提到数，只用这里 chart、totals 和 calculated 的数，它们就是图和文件里显示的。";
-/** No chart came of what was asked, though the table is right: its reason is `chart.why`, and how to ask again without the rows. */
+/** What to write to be drawn a table that is there already: all of it only where the table itself has to change. */
+const CHART_AGAIN = "写 name、from（这个文件的编号）和改好的 chart，不用再写 sheets；why 里说要改表的，才连改好的 sheets 一起写。";
+/** No chart came of what was asked, though the table is right: its reason is `chart.why`, and how to ask again. */
 export const CHART_NOT_DRAWN =
-  "表格已经附在你这条回复上，但是图没有画，原因在 chart 的 why 里。要补上图，就再用 send_file 发一次，只写 name、from（这个文件的编号）和改好的 chart，不用再写 sheets。没有补上就不要说有图；提到表里算出来的数，只用这里 totals 和 calculated 的数。";
+  `表格已经附在你这条回复上，但是图没有画，原因在 chart 的 why 里。要补上图，就再用 send_file 发一次：${CHART_AGAIN}补上的会放进同一张卡片。没有补上就不要说有图；提到表里算出来的数，只用这里 totals 和 calculated 的数。`;
 /** A table with a chart was replaced by one without: a fact, for the person may miss it. */
 export const CHART_LEFT_OUT = "原来那个文件有图，这个没有写 chart，所以没有图。还要图，就再用 send_file 发一次，只写 name、from（这个新文件的编号）和 chart。";
 /** `from` and `chart` alone, naming no table made here that the reply can see. */
 export const chartNoTable = (ref: string): string => `from 写的 ${ref} 不是这里看得到的、你做过的表格，没有画图，也没有发。把表写在 sheets 里，和 chart 一起发。`;
 /** An earlier table whose chart could not be drawn: the same table is not sent a second time. */
-export const chartNotSent = (why: string): string => `${why}没有发新的文件。改好 chart 再发一次。`;
+export const chartNotSent = (why: string): string => `${why}没有发新的文件。再发一次：${CHART_AGAIN}`;
 /** A Word file or a PDF stored: its number, its pages, what changed. */
 export const DOCUMENT_ATTACHED = "文档已经附在你这条回复上，会和这条回复一起显示成一张可以下载的文件卡片，卡片下面有开头几行的预览。回复里简单说一句它是什么就行，不要把内容再贴一遍。";
 /** `.xlsx` with `content` and no `sheets`. */
@@ -279,6 +283,8 @@ export const MAKING_BUSY = "现在要做的文件太多，这个文件没有做�
 export const madeTooBig = (bytes: number): string => `文件做出来有 ${Math.ceil(bytes / (1024 * 1024))} MB，超过了一个文件的上限，没有发。分成几个小一点的文件再发。`;
 /** `from` named no file the reply can see, or one that is not a file of this kind made here: said beside the file made. */
 export const fromUnknown = (ref: string): string => `from 写的 ${ref} 不是这里看得到的、你做过的同类文件，没有和它比较。`;
+/** `from` named a file of this same reply: the new one stands in its place, under its number. */
+export const fileReplaced = (ref: string): string => `换掉了这条回复里原来的 ${ref}：还是一张卡片，编号也没变。`;
 /** `from` named a file somebody sent: there is no structure to compare with. */
 export const fromNotMade = (ref: string): string => `${ref} 不是你做的文件，新文件是重新做的，原来的格式没有保留。`;
 /** A row the model wrote as its own total matched the rows above it: made a real total, said so. */
@@ -306,7 +312,7 @@ export interface SendScope {
   /** How many files this reply holds already (`RunFlags.files`). */
   held(): number;
   /** The file `id` of this reply (`RunFlags.files`), which no message carries yet, or null for any other. */
-  mine(id: string): { name: string } | null;
+  mine(id: string): AttachmentRef | null;
   /** Whether this reply holds a picture, or a call of it is still drawing one (`RunFlags.picture`, `drawing`): it takes one place. */
   pictured(): boolean;
   /** One transaction under the run's locks (as `DrawScope.locked`): the run `running`, else it rejects with `RunNotRunning`. */
@@ -314,8 +320,9 @@ export interface SendScope {
   /**
    * The file was stored: the run's post carries it (`RunFlags.files`). False when the reply had no room for it after all (another call
    * of the same round took the last place while this one was written): the post does not carry it, and the run's end retires it.
+   * `instead`: the file of this reply it takes the place of, which is then the one the run's end retires.
    */
-  stored(file: AttachmentRef): boolean;
+  stored(file: AttachmentRef, instead: AttachmentRef | null): boolean;
 }
 
 /** The run a call is for, as the tool reads it (index.ts `RunScope`, with `send`). */
@@ -420,19 +427,27 @@ export async function sendFileTool(deps: Deps, scope: Scope, input: SendInput, s
   let earlier: { ref: string; made: Made } | null = null;
   let fromSaid: string | null = null;
   let again: Table | null = null;
-  /** The file of this same reply that gets its chart now: one that went without (no message holds it, so nobody has seen it). */
-  let here: { id: string; name: string } | null = null;
+  /**
+   * The file of this same reply whose place the new one takes: no message holds it, so nobody has seen it, and a second card would only
+   * show the mistake. (Not a drawing asked of a table that has one: 「柱状图和饼图各一张」 is two cards.)
+   */
+  let instead: AttachmentRef | null = null;
+  /** Whether a drawing was there before, which a table sent without `chart` leaves behind. */
+  let hadChart = false;
+  const id = from === "" ? null : scope.refs.fileOf(from);
+  const mine = id === null ? null : send.mine(id);
   if (redrawn) {
-    const id = scope.refs.fileOf(from);
-    const mine = id === null ? null : send.mine(id);
     const found = id === null ? null : mine ?? (await visibleFile(deps, scope, id));
     const made = found === null ? null : await madeOf(deps.db, id!);
     if (found === null || made === null || !isTable(made)) return refused("chart_from", chartNoTable(from));
     again = made;
-    if (mine !== null && made.chart === undefined) here = { id: id!, name: mine.name };
+    if (mine !== null && made.chart === undefined) instead = mine;
     else if (name.toLowerCase() === sanitizeFileName(found.name).toLowerCase()) name = nextName(name);
+  } else if (mine !== null && mine.mime === mime) {
+    instead = mine;
+    const made = await madeOf(deps.db, mine.id);
+    hadChart = made !== null && isTable(made) && made.chart !== undefined;
   } else if (from !== "") {
-    const id = scope.refs.fileOf(from);
     const found = id === null ? null : await visibleFile(deps, scope, id);
     const family = (m: string) => (m === XLSX_MIME ? "table" : m === DOCX_MIME || m === PDF_MIME ? "document" : null);
     const made = found === null || family(found.mime) !== family(mime) ? null : await madeOf(deps.db, id!);
@@ -440,12 +455,13 @@ export async function sendFileTool(deps: Deps, scope: Scope, input: SendInput, s
     else if (made === null) fromSaid = fromNotMade(from);
     else {
       earlier = { ref: from, made };
+      hadChart = isTable(made) && made.chart !== undefined;
       // The same name as the file it replaces: the next number, so that both stay apart in the chat.
       if (name.toLowerCase() === sanitizeFileName(found.name).toLowerCase()) name = nextName(name);
     }
   }
 
-  const noRoom = here === null ? full() : null;
+  const noRoom = instead === null ? full() : null;
   if (noRoom !== null) return refused("count", noRoom);
   // The place's notes, for the guard the worker runs over the file it writes (none in the Agent's own conversation).
   const notes = scope.place === "own" ? [] : await vaultItems(deps.db, scope.ownerId, scope.agentId);
@@ -489,26 +505,10 @@ export async function sendFileTool(deps: Deps, scope: Scope, input: SendInput, s
   const made: Made = isMadeDocument(built.made) ? { ...built.made, pictures: pictureIds } : built.made;
   const said = isRecord(built.said.chart) ? built.said.chart : null;
   if (again !== null && (!isTable(made) || made.chart === undefined)) return refused("chart", chartNotSent(typeof said?.why === "string" ? said.why : ""));
-  if (here !== null) {
-    // (Under the run's locks and while it runs no message holds the file: what is beside it is still this reply's to write.)
-    const { id } = here;
-    try {
-      await send.locked(async (t, state) => {
-        if (state.interrupted !== null) throw new NotStorable();
-        await nameMade(t, id, made, built.preview);
-      });
-    } catch (err) {
-      if (!(err instanceof RunNotRunning) && !(err instanceof NotStorable)) throw err;
-      return error(UNUSABLE);
-    }
-    counted("made", { ...built.counts, drawn: "same_reply" });
-    const ref = scope.refs.file(id, { conversationId: scope.conversationId, seq: 0 });
-    return { output: { ...(ref === null ? {} : { file: ref }), name: here.name, ...built.said, note: CHART_ATTACHED } };
-  }
-  const out = await store(deps, scope, send, { name, bytes: built.bytes, mime }, signal, fullText, refused, (t, id) => nameMade(t, id, made, built.preview));
+  const out = await store(deps, scope, send, { name, bytes: built.bytes, mime }, signal, fullText, refused, { beside: (t, stored) => nameMade(t, stored, made, built.preview), instead });
   if ("output" in out) return out;
-  counted("made", { ...built.counts, ...(again === null ? {} : { drawn: "earlier" }), ...(built.pages === undefined ? {} : { pages: built.pages }) });
-  const changes = fromSaid ?? (earlier !== null && built.changes !== null ? `比 ${earlier.ref}：${built.changes.join("；")}。` : null);
+  counted("made", { ...built.counts, ...(again === null ? {} : { drawn: instead === null ? "earlier" : "same_reply" }), ...(built.pages === undefined ? {} : { pages: built.pages }) });
+  const changes = fromSaid ?? (instead !== null ? fileReplaced(from) : null) ?? (earlier !== null && built.changes !== null ? `比 ${earlier.ref}：${built.changes.join("；")}。` : null);
   return {
     output: {
       ...(out.ref === null ? {} : { file: out.ref }),
@@ -517,7 +517,7 @@ export async function sendFileTool(deps: Deps, scope: Scope, input: SendInput, s
       ...(built.pages === undefined ? {} : { pages: built.pages }),
       ...(changes === null ? {} : { changes }),
       ...(chart !== undefined && office !== "xlsx" ? { chart: CHART_ONLY_TABLES } : {}),
-      ...(chart === undefined && earlier !== null && isTable(earlier.made) && earlier.made.chart !== undefined ? { chart: CHART_LEFT_OUT } : {}),
+      ...(chart === undefined && hadChart ? { chart: CHART_LEFT_OUT } : {}),
       note: office !== "xlsx" ? DOCUMENT_ATTACHED : said === null ? TABLE_ATTACHED : said.drawn === null ? CHART_NOT_DRAWN : CHART_ATTACHED,
     },
   };
@@ -588,6 +588,7 @@ export function nextName(name: string): string {
 /**
  * Stores a file's bytes for the reply (held in the pending-blob journal first, then the unlinked row under the run's locks, with
  * `beside` — a table's structure and preview — in the same transaction): its number in the run, or the outcome the call ends with.
+ * `instead`: the file of this reply it takes the place and the number of.
  */
 async function store(
   deps: Deps,
@@ -597,7 +598,7 @@ async function store(
   signal: AbortSignal,
   fullText: string,
   refused: (by: string, text: string) => ToolOutcome,
-  beside?: (t: Tx, attachmentId: string) => Promise<void>,
+  { beside, instead = null }: { beside?: (t: Tx, attachmentId: string) => Promise<void>; instead?: AttachmentRef | null } = {},
 ): Promise<{ ref: string | null } | ToolOutcome> {
   const blobKey = newBlobKey("att");
   const blobLog = { error: ({ outcome }: { outcome: string }, msg: string) => deps.log.error({ outcome }, msg) };
@@ -628,7 +629,8 @@ async function store(
     return quota ? refused("quota", FILE_NO_ROOM) : error(UNUSABLE);
   }
   // (Another call of the same round may have taken the reply's last place meanwhile: this file is then not carried, and said so.)
-  if (!send.stored(stored)) return refused("count", fullText);
+  if (!send.stored(stored, instead)) return refused("count", fullText);
+  if (instead !== null) scope.refs.refile(instead.id, stored.id);
   deps.log.info({ metric: "file_sent", bytes: file.bytes.length }, "send_file: a file was stored for its reply");
   // Its number in the run (no message holds it yet, so the number cites nothing), as a picture's.
   return { ref: scope.refs.file(stored.id, { conversationId: scope.conversationId, seq: 0 }) };

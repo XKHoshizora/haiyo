@@ -90,7 +90,7 @@ async function makeTable(job: Extract<MakeJob, { kind: "xlsx" }>, ask: (q: MakeQ
   // (A stored table is read back the same way, each number from its own digits: checked, calculated and guarded like a new one.)
   const written = job.again !== undefined ? readWritten(JSON.stringify({ sheets: job.again.sheets })) : job.written === undefined ? null : readWritten(job.written);
   const sheets = written !== null && typeof written === "object" && "sheets" in written ? (written as { sheets: unknown }).sheets : job.sheets;
-  const checked = checkTable(sheets, cleanerOf(job.mark));
+  const checked = checkTable(sheets, cleanerOf(job.mark), job.again !== undefined);
   if (!checked.ok) return { ok: false, why: "problems", problems: checked.problems };
   // (A stored table's source cells hold the files' names already: nothing in them is a number of this run.)
   const reply = await ask({ kind: "table", cited: job.again !== undefined ? [] : citedFiles(checked.checked.table) });

@@ -125,7 +125,12 @@ export const toolsMethods = {
             const { state } = await this.lockRun(t, run);
             return fn(t, { interrupted: state.interrupted });
           }),
-        stored: (file) => {
+        stored: (file, instead) => {
+          const at = instead === null ? -1 : (flags.files ?? []).indexOf(instead);
+          if (at >= 0) {
+            (flags.spareFiles ??= []).push(...flags.files!.splice(at, 1, file));
+            return true;
+          }
           const held = flags.files?.length ?? 0;
           const fits = held + (flags.picture !== undefined ? 1 : 0) < attachmentsPerMessage;
           if (fits) (flags.files ??= []).push(file);

@@ -1266,7 +1266,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
         let output: unknown;
         /** The call as its trace keeps it when it ran and answered with something usable; else it was refused. */
         let traced: ToolTrace | null = null;
-        if (finished.truncated || spec === undefined || !fitsSchema(toolCall.input, spec.parameters)) {
+        if (finished.truncated || spec === undefined || !fitsSchema(toolCall.input, spec.parameters, spec.asWritten)) {
           tally.garbled++;
           output = { error: UNUSABLE };
         } else {

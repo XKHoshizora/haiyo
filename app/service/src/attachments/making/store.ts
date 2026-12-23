@@ -9,9 +9,8 @@ export type Made = Table | MadeDocument;
 
 /**
  * Where a made file's structure and preview are kept (migration 160: `attachments.made`, `attachments.preview`), beside the file's own
- * row. Written in the transaction that stores the file, and once more where the same reply adds the chart its table went without; read
- * back only through a check of its shape, so a row written by another version of the service is either understood or not shown — never
- * half-read.
+ * row. Written in the transaction that stores the file, never again; read back only through a check of its shape, so a row written by
+ * another version of the service is either understood or not shown — never half-read.
  */
 
 /** Names the structure and the preview of the file stored as `attachmentId`, in the caller's transaction, while no message holds it yet. */
