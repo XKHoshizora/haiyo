@@ -790,7 +790,8 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 }
 .bubble > blockquote > button > strong { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bubble > blockquote > button > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
-.msg-foot { display: flex; align-items: center; gap: 10px; min-height: 18px; font-size: 12.5px; color: var(--ink-3); }
+/* (It wraps: why a message was not sent, with 重试 and 删除 beside it, is longer than a narrow phone's line.) */
+.msg-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 18px; font-size: 12.5px; color: var(--ink-3); }
 .receipt, .failed { display: inline-flex; align-items: center; gap: 3px; }
 .failed { color: var(--danger); font-weight: 600; }
 .desk-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; font-size: 12px; }
@@ -801,7 +802,7 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
   border: 1px solid var(--line); background: rgba(var(--glass-rgb), 0.7); opacity: 0;
 }
 /* Mine: the control sits left of the receipt and takes no room, so 已读 stays under the bubble's right edge. */
-.msg.mine .msg-foot { position: relative; }
+.msg.mine .msg-foot { position: relative; justify-content: flex-end; }
 .msg.mine .msg-action { position: absolute; right: 100%; margin-right: 10px; white-space: nowrap; }
 .msg:focus-within .msg-action { opacity: 1; }
 @media (hover: hover) { .msg:hover .msg-action { opacity: 1; } }
@@ -1203,6 +1204,9 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 /* A phone: at most 70% of the bubble column (82% of the list, which is padded 12px a side). */
 @media (max-width: 860px) { .attachment-image { max-width: min(280px, calc(0.574 * (100vw - 24px))); } }
 .attachment-image .image-open:focus-visible { outline-offset: -2px; }
+/* A picture that did not load, in the box it has: the words that ask for it again. */
+.picture-again { display: block; width: 100%; aspect-ratio: 3 / 2; padding: 8px; border: 0; background: var(--surface-solid); color: var(--ink-2); font: inherit; font-size: 13px; line-height: 1.5; text-align: center; cursor: pointer; }
+.picture-again:focus-visible { outline-offset: -2px; }
 /* Pictures in chat (ui/PictureWait.jsx, ui/AiImageLoader.jsx): the box a picture being drawn waits in — a picture's frame, the drawing's
    loader filling it (the owner's AiImageLoader: its own black frame, with the box's corners) — and its stage line under it (the reply's
    status line, below). The picture that lands in the box's place develops in the same loader, laid over it: the picture itself is

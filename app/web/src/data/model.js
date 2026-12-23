@@ -207,7 +207,8 @@ const bumpStays = (stays, ids) => {
 /**
  * A new stay in a conversation that is kept (re-added while away). Answers to requests of the earlier stay
  * are dropped (see `stayOf`), so nothing may wait for them: read requests stop counting and the marker
- * falls back to the confirmed one; unsent messages still sending become failed, keeping their clientTxn.
+ * falls back to the confirmed one; unsent messages still sending (or being asked about) become failed, keeping their clientTxn — whether
+ * one was stored is not known, unless its file was still going up: its answer, dropped now, may say it is in the new stay.
  * (Where the conversation itself is dropped — gone, sync, 404 — its counters and unsent messages go with it.)
  */
 function startNewStay(state, conversationId) {
@@ -221,10 +222,10 @@ function startNewStay(state, conversationId) {
   };
   const conv = next.conversations[conversationId];
   if (conv) next = putConversation(next, backToConfirmedRead({ ...conv, readsInFlight: 0 }, next));
-  const sending = Object.values(next.pending).filter((p) => p.conversationId === conversationId && p.status === "sending");
+  const sending = Object.values(next.pending).filter((p) => p.conversationId === conversationId && p.status !== "failed");
   if (sending.length === 0) return next;
   const pending = { ...next.pending };
-  for (const p of sending) pending[p.clientTxn] = failedEntry(p, { code: "stale" });
+  for (const p of sending) pending[p.clientTxn] = failedEntry(p, { code: "stale" }, p.upload ? p.lost : "unknown");
   return { ...next, pending };
 }
 
@@ -235,11 +236,16 @@ function startNewStay(state, conversationId) {
  * the refusal's `ids` (`attachment_unavailable`: which of its files, and why); no other error has the key. An album's also keeps the
  * refusal's HTTP `status` (a 404 whose body names no code is still the route missing: what it offers and says depend on it, finishing
  * T7); a text's or a file's entry keeps its shape as before.
+ *
+ * `lost`: the answer of an attempt never came, so failing says nothing of whether the message is stored. "unknown" until the sender's
+ * lookup can say; "absent" once it found nothing (the attempt may still land after that: `settleUnsent`). It stays through every later
+ * attempt, whatever that one is told; an entry whose every attempt was answered has no such key.
  */
-const failedEntry = (p, error) => ({
+const failedEntry = (p, error, lost = p.lost) => ({
   ...p,
   status: "failed",
   upload: null,
+  ...(lost ? { lost } : {}),
   error: {
     code: error?.code ?? "unknown",
     reason: error?.reason ?? null,
@@ -247,6 +253,9 @@ const failedEntry = (p, error) => ({
     ...(Array.isArray(error?.ids) ? { ids: error.ids.map(({ id, state }) => ({ id, state })) } : {}),
   },
 });
+
+/** Whether nobody knows what became of the unsent entry `p`, and no attempt or lookup of its own is under way: data/unsure.js asks. */
+export const isUnsure = (p) => p.status === "checking" || (p.status === "failed" && p.lost === "unknown");
 
 const without = (obj, key) => {
   if (!(key in obj)) return obj;
@@ -930,8 +939,8 @@ export function applySync(state, sync) {
   for (const id of Object.keys(next.groupRuns)) next = pruneGroupSlots(next, id);
   // The Agent's reply may have come with this snapshot (its push then reads as a duplicate).
   for (const id of new Set([...Object.keys(runs), ...Object.keys(next.groupRuns)])) next = notePosted(next, id, windows.get(id) ?? [], false);
-  // (A failed album of mine the snapshot shows stored is that message: `settleFailedAlbums`.)
-  for (const id of new Set(Object.values(next.pending).map((p) => p.conversationId))) next = settleFailedAlbums(next, id);
+  // (An unsent message of mine the snapshot shows stored is that message: `settleUnsent`.)
+  for (const id of new Set(Object.values(next.pending).map((p) => p.conversationId))) next = settleUnsent(next, id);
   return next;
 }
 
@@ -957,31 +966,42 @@ export function applyMessage(state, wire, { pushed = true } = {}) {
   countArrivals(updated, list, state, conv.position);
   const next = notePosted(putConversation(state, updated, list), id, [wire], pushed);
   // (Only a push is in order with the run pushes: a catch-up page may hold a leave from before the Agent came back.)
-  return { state: awaitOpening(settleFailedAlbums(pushed ? dropLeaver(next, id, wire) : next, id), conv, wire) };
+  return { state: awaitOpening(settleUnsent(pushed ? dropLeaver(next, id, wire) : next, id), conv, wire) };
 }
 
 /**
- * A failed album of mine whose message is held after all (its push, a sync or a catch-up brought it after its answer and the lookup were
- * both lost): the entry goes — it is that message, never a failed card beside it (finishing T7). The same files in the same order, my
- * message, no clientTxn of this page, after the entry was made: only that album can carry those ids.
+ * Whether the held message `m` can be what the unsent entry `p` became before its answer said so: mine, not of this page (no clientTxn),
+ * after the entry was made, with the same content. Files decide it (their ids are carried by one message only, an album's in the same
+ * order); the same words do not — they may have been said twice.
  */
-function settleFailedAlbums(state, conversationId) {
-  const failedHere = Object.values(state.pending).filter((p) => p.conversationId === conversationId && p.status === "failed" && Array.isArray(p.attachments));
-  if (failedHere.length === 0) return state;
-  const meId = state.me?.id;
-  const held = state.messages[conversationId] ?? [];
+export function isTwin(state, m, p) {
+  if (m.senderId !== state.me?.id || m.clientTxn || !(m.seq > p.afterSeq)) return false;
+  if (p.attachments) return Array.isArray(m.attachments) && m.attachments.length === p.attachments.length && m.attachments.every((f, i) => f?.id === p.attachments[i].id);
+  if (p.attachment) return m.attachment?.id === p.attachment.id;
+  if (p.file) return false;
+  return m.kind === "text" && m.text === p.text && (m.replyTo?.seq ?? null) === (p.replyToSeq ?? null);
+}
+
+const twinOf = (state, p) => (state.messages[p.conversationId] ?? []).find((m) => isTwin(state, m, p)) ?? null;
+
+/** The held message the unsent files of `clientTxn` became (their push came, their answer did not), or null (fix round 1, F4). */
+export function heldFilesTwin(state, clientTxn) {
+  const p = state.pending[clientTxn];
+  return p?.attachments || p?.attachment ? twinOf(state, p) : null;
+}
+
+/**
+ * An unsent message of mine that no attempt is sending now, while a message held can be it (a push, a sync or a catch-up brought it after
+ * its answer and the lookup were both lost). Files are that message: the entry goes, never a failed card beside it (finishing T7). A text
+ * whose answer was lost is asked about again, by its key (`checking`: no message says which send it came of, only the lookup does); one
+ * refused outright stays.
+ */
+function settleUnsent(state, conversationId) {
   let pending = state.pending;
-  for (const p of failedHere) {
-    const twin = held.some(
-      (m) =>
-        m.senderId === meId &&
-        !m.clientTxn &&
-        m.seq > p.afterSeq &&
-        Array.isArray(m.attachments) &&
-        m.attachments.length === p.attachments.length &&
-        m.attachments.every((f, i) => f?.id === p.attachments[i].id),
-    );
-    if (twin) pending = without(pending, p.clientTxn);
+  for (const p of Object.values(state.pending)) {
+    if (p.conversationId !== conversationId || p.status === "sending" || !twinOf(state, p)) continue;
+    if (p.attachments || p.attachment) pending = without(pending, p.clientTxn);
+    else if (p.lost && p.status === "failed") pending = { ...pending, [p.clientTxn]: { ...p, status: "checking", lost: "unknown" } };
   }
   return pending === state.pending ? state : { ...state, pending };
 }
@@ -1263,7 +1283,7 @@ export function markSent(state, clientTxn, wire) {
 }
 
 /**
- * An unsent album the sender's lookup found stored (§4.3): it becomes that message — unless it is older than the messages held while
+ * An unsent message found stored (its answer, or the sender's lookup, §4.3): it becomes that message — unless it is older than the messages held while
  * older ones are not loaded yet (the lookup after a sign-in, 30 newer since). Then the entry only goes: put above them it would make
  * 加载更早 ask before it and skip those between (fix round 1, F3); paging back reaches it.
  */
@@ -1288,10 +1308,16 @@ export function applyPosted(state, wire) {
   return putConversation(state, updated, list);
 }
 
-export function markFailed(state, clientTxn, error) {
+/**
+ * The entry failed. `lost` as `failedEntry` keeps it. `askedAt`: the lookup found nothing when the conversation stood at this seq, so no
+ * message up to there is this one: only a later one can be, which may have come while the lookup was asked.
+ */
+export function markFailed(state, clientTxn, error, { lost, askedAt } = {}) {
   const p = state.pending[clientTxn];
   if (!p) return state;
-  return { ...state, pending: { ...state.pending, [clientTxn]: failedEntry(p, error) } };
+  const entry = failedEntry(p, error, lost);
+  if (askedAt === undefined) return { ...state, pending: { ...state.pending, [clientTxn]: entry } };
+  return settleUnsent({ ...state, pending: { ...state.pending, [clientTxn]: { ...entry, afterSeq: Math.max(p.afterSeq, askedAt) } } }, p.conversationId);
 }
 
 /**
@@ -1369,17 +1395,28 @@ export function refillComposer(state, clientTxn, { ended = false } = {}) {
  */
 function putRefill(state, conversationId, text, mentions, ended = false) {
   const was = state.refills?.[conversationId] ?? null;
-  const picked = Array.isArray(mentions) ? mentions : [];
-  const shift = was && was.text !== "" ? was.text.length + 1 : 0;
-  const entry = was
-    ? {
-        n: was.n + 1,
-        text: was.text === "" ? text : text === "" ? was.text : `${was.text}\n${text}`,
-        mentions: [...was.mentions, ...picked.map((m) => ({ ...m, start: m.start + shift }))],
-        ...(was.ended || ended ? { ended: true } : {}),
-      }
-    : { n: (state.refills?.[conversationId]?.n ?? 0) + 1, text, mentions: picked, ...(ended ? { ended: true } : {}) };
+  const words = joined(was, { text, mentions: Array.isArray(mentions) ? mentions : [] });
+  const entry = { n: (was?.n ?? 0) + 1, ...words, ...(was?.ended || ended ? { ended: true } : {}) };
   return { ...state, refills: { ...(state.refills ?? {}), [conversationId]: entry } };
+}
+
+/** `after` on a line of its own under `before` (each `{text, mentions}`; `before` may be none), the mentions where their words are now. */
+function joined(before, after) {
+  if (!before || before.text === "") return { text: after.text, mentions: after.mentions };
+  if (after.text === "") return { text: before.text, mentions: before.mentions };
+  const shift = before.text.length + 1;
+  return { text: `${before.text}\n${after.text}`, mentions: [...before.mentions, ...after.mentions.map((m) => ({ ...m, start: m.start + shift }))] };
+}
+
+/** The drafts as they are kept: with the words put back for a chat that has not been opened since (`refills`), as its composer would take them. */
+export function keptDrafts(state) {
+  let next = state;
+  for (const [id, back] of Object.entries(state.refills ?? {})) {
+    const draft = state.drafts[id] ?? "";
+    const { text, mentions } = joined(typeof draft === "string" ? { text: draft, mentions: [] } : draft, back);
+    next = setDraft(next, id, text, mentions);
+  }
+  return next.drafts;
 }
 
 /** The composer of `conversationId` took what was put back for it (`refillComposer`). */
@@ -1466,30 +1503,47 @@ export function markSendingAlbum(state, { clientTxn, conversationId, text = "", 
 }
 
 /**
- * Unsent albums kept across a reload (data/unsentAlbums.js) are held again, failed — one being sent when the page went may have been
- * stored: the lookup that follows says (§4.3). Only into a conversation held now, never over an entry held already. Their files are not
- * here (no File survives a reload): each gets a key of its own, so it never meets a chip of this page.
+ * What was unsent before a reload (data/unsent.js) is held again: the words in the composers, and my messages not stored — one nobody
+ * knows the fate of is asked about before anything is said of it (`checking`; §4.3), any other is as it was, unless its message is here now
+ * (`settleUnsent`). Only into a conversation held now and of the stay it was written in, never over what is held already. No File survives a
+ * reload: an album's files get keys of their own, so none meets a chip of this page, and one file that would have to go up again is said to
+ * be gone.
  */
-export function restoreUnsentAlbums(state, albums) {
+export function restoreUnsent(state, { pending: messages, drafts }) {
+  const here = (id, joinedSeq) => id in state.conversations && !(state.conversations[id].joinedSeq > joinedSeq);
   let pending = state.pending;
-  for (const a of albums) {
-    if (!state.conversations[a.conversationId] || a.clientTxn in pending) continue;
-    const entry = {
-      clientTxn: a.clientTxn,
-      conversationId: a.conversationId,
-      text: a.text,
-      replyToSeq: a.replyToSeq ?? null,
-      mentions: a.mentions,
-      attachment: null,
-      attachments: a.attachments.map((f, i) => ({ key: `kept:${a.clientTxn}:${i}`, id: f.id, name: f.name, size: f.size, inline: Boolean(f.inline), mime: f.mime ?? null, thumb: null })),
-      at: a.at,
-      afterSeq: Number.isSafeInteger(a.afterSeq) ? a.afterSeq : 0,
-      status: "sending",
-      error: null,
+  for (const a of messages) {
+    if (!here(a.conversationId, a.joinedSeq) || a.clientTxn in pending) continue;
+    const fileGone = a.file && (!a.attachment || a.error?.code === "stale");
+    pending = {
+      ...pending,
+      [a.clientTxn]: {
+        clientTxn: a.clientTxn,
+        conversationId: a.conversationId,
+        text: a.text,
+        replyToSeq: a.replyToSeq ?? null,
+        mentions: a.mentions,
+        attachment: a.attachment ?? null,
+        ...(a.attachments ? { attachments: a.attachments.map((f, i) => ({ key: `kept:${a.clientTxn}:${i}`, id: f.id, name: f.name, size: f.size, inline: Boolean(f.inline), mime: f.mime ?? null, thumb: null })) } : {}),
+        ...(a.file ? { file: a.file } : {}),
+        ...(typeof a.errandReplyOf === "string" ? { errandReplyOf: a.errandReplyOf } : {}),
+        ...(a.lost === "unknown" || a.lost === "absent" ? { lost: a.lost } : {}),
+        at: a.at,
+        afterSeq: Number.isSafeInteger(a.afterSeq) ? a.afterSeq : 0,
+        status: a.lost === "unknown" ? "checking" : "failed",
+        error: fileGone ? { code: "expired", reason: null } : a.error ?? { code: "network_error", reason: null },
+      },
     };
-    pending = { ...pending, [a.clientTxn]: a.status === "failed" && a.error ? failedEntry(entry, a.error) : failedEntry(entry, { code: "network_error" }) };
   }
-  return pending === state.pending ? state : { ...state, pending };
+  let next = pending === state.pending ? state : { ...state, pending };
+  for (const id of new Set(messages.map((a) => a.conversationId))) next = settleUnsent(next, id);
+  for (const [id, d] of Object.entries(drafts)) {
+    if (!here(id, d.joinedSeq) || id in next.drafts) continue;
+    next = setDraft(next, id, d.text, d.mentions);
+    if (d.quote !== undefined) next = setStagedQuote(next, id, d.quote);
+    if (d.question !== undefined) next = setReplyTo(next, id, d.question);
+  }
+  return next;
 }
 
 /** The album's expired files uploaded again: `replaced` maps an old id to the new upload `{id, name, size, inline}`. */
@@ -1532,24 +1586,29 @@ function refillWith(state, p, items) {
 }
 
 /**
- * What a failed staged file offers, besides 删除: 编辑 when sending it again would be refused the same way — a stale mention, or a
- * 400 (its upload was swept: the service says only `invalid_request`) —, else 重试 (fix round 1, F5-F6).
+ * What a failed text or staged file offers, besides 删除: 编辑 when sending it again would be refused the same way — a stale mention, its
+ * upload is gone (`uploadGone`), a text the service does not take as it is (`invalid_request` too) —, else 重试 (fix round 1, F5-F6).
  */
-export function stagedFileOffers(error) {
-  return retryHopeless(error) || error?.code === "bad_mentions" || error?.code === "invalid_request" ? ["revise", "discard"] : ["retry", "discard"];
+export function messageOffers(error) {
+  return retryHopeless(error) || error?.code === "bad_mentions" || uploadGone(error) ? ["revise", "discard"] : ["retry", "discard"];
 }
+
+/** The upload of a failed file message cannot be sent any more: swept (the service says only `invalid_request`), or never finished before a reload. */
+const uploadGone = (error) => error?.code === "invalid_request" || error?.code === "expired";
 
 /**
  * A refused staged file goes back to its (empty) composer as the chip `key` (`mime`, `thumb`): uploaded with its id after a stale
- * mention; failed after a 400, its 重试 uploading the kept file again. Its quote, caption and mentions as an album's (`refillAlbum`).
+ * mention; failed after a 400, its 重试 uploading the kept file again. Its quote, caption and mentions as an album's (`refillAlbum`) —
+ * alone, with the line that says so, when its upload is gone and the file is not `kept` here either (a reload lets every File go).
  */
-export function refillFile(state, clientTxn, { key, mime = null, thumb = null }) {
+export function refillFile(state, clientTxn, { key, mime = null, thumb = null, kept = true }) {
   const p = state.pending[clientTxn];
   if (!p?.file || p.status !== "failed") return state;
+  if (!kept && (!p.attachment || uploadGone(p.error))) return setStagedNotice(refillWith(state, p, []), p.conversationId, lostFilesText(1));
   const { name, size } = p.attachment ?? p.file;
   if (!p.attachment) return refillWith(state, p, [{ key, name, size, mime, thumb, status: "failed", progress: 0, id: null, inline: false, error: p.error }]);
   const item =
-    p.error?.code === "invalid_request"
+    uploadGone(p.error)
       ? { key, name, size, mime, thumb, status: "failed", progress: 0, id: null, inline: false, error: { code: "expired", reason: null, status: 0 } }
       : { key, name, size, mime, thumb, status: "done", progress: 1, id: p.attachment.id, inline: Boolean(p.attachment.inline), error: null };
   return refillWith(state, p, [item]);
@@ -1684,20 +1743,23 @@ export function setDraft(state, conversationId, text, mentions = []) {
 }
 
 /**
- * Forgets everything the service said (on stop / sign-out) but keeps this account's drafts and unsent
- * messages; one still in flight becomes failed (a retry reuses its clientTxn, so it cannot double).
+ * An unsent entry as it stands when nobody waits for its answer any more (a sign-out, the page goes): failed (a retry reuses its
+ * clientTxn, so it cannot double) — and whether it is stored is not known, unless its file was still going up: nothing had been posted then.
  */
+export const interrupted = (p) => (p.status === "failed" ? p : failedEntry(p, p.error ?? { code: "network_error" }, p.upload ? p.lost : "unknown"));
+
+/** Forgets everything the service said (on stop / sign-out) but keeps this account's drafts and unsent messages (`interrupted`). */
 export function resetKeepingDrafts(state) {
   const pending = {};
   for (const [k, p] of Object.entries(state.pending)) {
-    const kept = p.status === "sending" ? failedEntry(p, { code: "network_error" }) : p;
+    const kept = interrupted(p);
     // An album's previews were object URLs, revoked at sign-out (actions.js `reset`): none is kept (fix round 1, F1).
     pending[k] = kept.attachments ? { ...kept, attachments: kept.attachments.map((a) => (a.thumb ? { ...a, thumb: null } : a)) } : kept;
   }
   // (The composer's question stays with its draft; what was learned of S's cards stays for the session.)
   const questions = {};
   for (const [id, q] of Object.entries(state.questions ?? {})) questions[id] = { ...q, awaiting: null, declining: null };
-  return { ...initial(), owner: state.owner, drafts: state.drafts, replyTo: state.replyTo ?? {}, questions, pending };
+  return { ...initial(), owner: state.owner, drafts: keptDrafts(state), replyTo: state.replyTo ?? {}, questions, pending };
 }
 
 // ───────── my profile

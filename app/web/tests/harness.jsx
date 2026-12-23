@@ -80,6 +80,7 @@ export async function openApp({ sync, social = emptySocial(), api = {}, handlers
     markRead: vi.fn(async (_id, seq) => ({ readSeq: seq })),
     listMessages: vi.fn(async () => ({ messages: [], nextBefore: null })),
     sendMessage: vi.fn(() => new Promise(() => {})),
+    sentByTxn: vi.fn(async () => Promise.reject(apiError(404, "not_found"))),
     lookupPrincipal: vi.fn(async (handle) => {
       const found = Object.values(PEOPLE).find((p) => p.handle === handle);
       if (!found) throw apiError(404, "not_found");

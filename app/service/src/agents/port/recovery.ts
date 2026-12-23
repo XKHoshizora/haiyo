@@ -27,6 +27,7 @@ import {
   type RunRow,
 } from "../runs.ts";
 import { lockAgent } from "../store.ts";
+import { timedRunEnded } from "../timers/store.ts";
 import { clampForbids, clampForbidsSql, clampParams, queueClamp } from "../../errands/basis.ts";
 import { reportWritten } from "../../errands/store.ts";
 import { finishGroupTurn } from "../friends/groups.ts";
@@ -286,6 +287,9 @@ export async function recoverRun(t: Tx, config: Config, runId: string, log: Pick
   ]);
   if (reply === null) return { runs: [], told: noneTold(), charged: null, retried: null, errand: null };
   const { agent, conversationId } = reply;
+  // (A timer's reply: its timer learns what became of that moment, as at any other end — settlement.ts `recordIn`.)
+  const timed = state.triggered_by === "timed";
+  if (timed && (posted || kept.status === "failed")) await timedRunEnded(t, runId, posted ? "posted" : "failed");
   await withTellable(t, updated.rows, config.whispers.elsewhereTtlHours);
   const ended: Announced = { ownerId: agent.ownerId, conversationId, run: toWireRun(updated.rows[0]!, undefined, { social: state.social }) };
   // A run the service lost mid-call failed for a passing reason: the system tries it again by itself (runs.ts
@@ -305,6 +309,7 @@ export async function recoverRun(t: Tx, config: Config, runId: string, log: Pick
     errand: errandNext,
     ...(resumed !== null ? { resumed } : {}),
     ...(retire.length > 0 ? { retire } : {}),
+    ...(timed ? { timed } : {}),
   };
 }
 

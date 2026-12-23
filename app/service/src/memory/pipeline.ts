@@ -12,7 +12,7 @@ import { personZone } from "../accounts/zone.ts";
 import type { Judge } from "../judge/client.ts";
 import type { StoredMessage } from "../messages/model.ts";
 import type { ModelGateway } from "../models/gateway.ts";
-import { applyDream, applyOps, discardPendingOf, proposeUnlocks, vaultKey, type AppliedOp, type DreamOp, type StoredOp } from "./apply.ts";
+import { applyDream, applyOps, discardPendingOf, endWaits, proposeUnlocks, vaultKey, type AppliedOp, type DreamOp, type StoredOp } from "./apply.ts";
 import { reviewCall, type MemoryCallReport } from "./call.ts";
 import { joinedNote, joinNotes, modelNote } from "./clean.ts";
 import { judgeComplaints, recordManners, type Tally } from "./manners.ts";
@@ -20,7 +20,7 @@ import { lookedAt, parseAnswer, parseOps, refusedInPlace, sameKey, type Op } fro
 import { linesOf, readReview, type RefNote, type ReviewInput } from "./review.ts";
 import { duplicateOf, ownerAsked, sortNote, worthKeeping, type KnownNote, type SortDeps } from "./sort.ts";
 import { count, countNoteOps } from "./stats.ts";
-import { getMemoryLanguage, getNewNotes, listAgentNotes, listOwnerNotes, roomOf, type NoteKind } from "./store.ts";
+import { getMemoryLanguage, getNewNotes, listAgentNotes, listOwnerNotes, roomOf, type NoteKind, type Sorted } from "./store.ts";
 import { markUsed, type UseClaim } from "./used.ts";
 import { bumpNotes, stampsOf } from "./write.ts";
 
@@ -399,7 +399,7 @@ export async function runReview(deps: PipelineDeps, job: ReviewJob, ctx: ReviewC
   // before anything else: when any of them names a note a pending change of this owner already touches (the waiting card already asks
   // about it), or the cleaning refused the text or the shape of one of them (it is gone from `answered`: the others would be half of it), ALL of them
   // are dropped (adds and `seen` still go on). One whose note changed since it was read drops them all too, decided where they are
-  // applied (apply.ts `plan`).
+  // applied (apply.ts `plan`). A lock dropped with the others still says that its note is private (`endWaits`, below).
   const waits =
     refusedInPlace(answer, new Set(input.refs.keys()), input.manners.lines.size > 0) ||
     answered.some((op) => {
@@ -462,6 +462,8 @@ export async function runReview(deps: PipelineDeps, job: ReviewJob, ctx: ReviewC
     // The answer can combine any of the lines. Leave the surviving ones for a fresh review.
     if ((await standingSources(t, conversationId, [...input.sources])).size !== input.sources.size) return null;
     const ids = { ownerId: locked.ownerId, agentId };
+    // Every note the answer locks, whatever becomes of its ops: one that waits in the vault for its judgement is to stay there.
+    await endWaits(t, ids, answered.flatMap((op) => (op.op === "lock" ? (input.refs.get(op.ref) ?? []) : [])));
     // Why each change, if it is a card (pending), waits for the owner (`card_shown_<reason>`); null: never a card.
     const written: Array<{ changeId: string; unlock: boolean; reason: CardReason | null }> = [];
     // Strength is no change anybody is told of: no change row, no notice, `updated_at` untouched (so no undo goes stale).
@@ -689,9 +691,10 @@ function allowed(op: Op, kinds: ReadonlySet<NoteKind>, group: boolean, refs: Map
 /**
  * When `ops` remove a note in the vault, each `replace`'s new text and each `add`'s text among them, of either room, is put in the vault
  * (`vaults`, by `vaultKey`, `unsure` false), whatever its sorting said. A text that carries a vault note's content while the answer does
- * not remove that note cannot be told: the sorting alone decides it.
+ * not remove that note cannot be told: the sorting alone decides it. It is a rule and no judgement that failed to come, so such a text
+ * waits for none: it stays in the vault.
  */
-function vaultBesideVaultRemoves(ops: readonly Op[], refs: ReadonlyMap<string, RefNote>, vaults: Map<string, { vault: boolean; unsure: boolean }>): void {
+function vaultBesideVaultRemoves(ops: readonly Op[], refs: ReadonlyMap<string, RefNote>, vaults: Map<string, Sorted>): void {
   if (!ops.some((op) => op.op === "remove" && refs.get(op.ref)?.vault === true)) return;
   for (const op of ops) {
     const kind = op.op === "replace" ? refs.get(op.ref)?.kind : op.op === "add" ? op.kind : undefined;
@@ -738,8 +741,8 @@ async function sortOps(
   refs: Map<string, RefNote>,
   pending: ReadonlyArray<{ kind: NoteKind; text: string }>,
   closing: AbortSignal,
-): Promise<{ vaults: Map<string, { vault: boolean; unsure: boolean }>; duplicates: Set<string>; repeats: Array<{ kind: NoteKind; id: string }> }> {
-  const vaults = new Map<string, { vault: boolean; unsure: boolean }>();
+): Promise<{ vaults: Map<string, Sorted>; duplicates: Set<string>; repeats: Array<{ kind: NoteKind; id: string }> }> {
+  const vaults = new Map<string, Sorted>();
   const duplicates = new Set<string>();
   const repeats: Array<{ kind: NoteKind; id: string }> = [];
   if (ops.every((o) => o.op !== "add" && o.op !== "replace")) return { vaults, duplicates, repeats };

@@ -428,6 +428,10 @@ describe("upload, send, download", () => {
     expect(sanitizeFileName("报告.pdf")).toBe("报告.pdf");
     expect(sanitizeFileName("x".repeat(200))).toBe("x".repeat(120));
     expect(sanitizeFileName("😀".repeat(130))).toBe("😀".repeat(120)); // characters, not UTF-16 units
+    // Cut before the extension, without which nothing opens it.
+    expect(sanitizeFileName("题".repeat(130) + ".docx")).toBe("题".repeat(115) + ".docx");
+    expect(sanitizeFileName("a ".repeat(100) + "b.tar.gz")).toBe("a ".repeat(58) + "a.gz");
+    expect(sanitizeFileName("x".repeat(110) + "." + "y".repeat(30))).toBe("x".repeat(110) + "." + "y".repeat(9)); // too long for one
     for (const empty of [undefined, "", "   ", "\u202E\u200B", ".", "..", "/", "a/", "dir\\"]) {
       expect([empty, sanitizeFileName(empty)]).toEqual([empty, "file"]);
     }

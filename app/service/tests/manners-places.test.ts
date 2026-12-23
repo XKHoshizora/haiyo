@@ -50,9 +50,11 @@ const READS_NOTES: Readonly<Record<string, string>> = {
   "memory/pipeline.ts": "a review's changes",
   "memory/store.ts": "the reads themselves",
   "memory/used.ts": "用上了",
+  "memory/waiting.ts": "nobody but the judgement model: a note that waits for its judgement, by itself",
   "memory/write.ts": "the reads and writes themselves",
   "messages/read.ts": "what a social reply could refer to, for its owner",
   "agents/external/chat.ts": "the owner's own desk session",
+  "migrate.ts": "nobody: it only names the two tables, in what 172's Down drops",
   "accounts/erase.ts": "nobody: an erased account's notes are deleted by the erasure plan, which names their tables and reads no row",
   // These three know of manners:
   "memory/passage.ts": "the passage of every reply: manners in the owner's own place alone",

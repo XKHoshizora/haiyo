@@ -85,6 +85,31 @@ describe("typedNames: a member's name typed in full is that member", () => {
   });
 });
 
+describe("the @ list opens where the service would read an @ as a mention", () => {
+  const list = () => screen.queryByRole("listbox");
+
+  it.each(["", "你好 ", "你好", "你好，", "（", "コーヒー", "안녕", "👋", "第一行\n"])("after 「%s」", async (before) => {
+    const { api } = await openApp();
+    await openChat("周末小组");
+    edit(`${before}@阿`);
+    expect(list()).not.toBeNull();
+    fireEvent.click(screen.getByRole("option"));
+    expect(input().value).toBe(`${before}@阿波 `);
+    press("Enter");
+    const { text, mentions } = sentBody(api);
+    expect(mentions.map((m) => [m.id, text.slice(m.start, m.start + m.length)])).toEqual([[BO, "@阿波"]]);
+  });
+
+  it.each(["ann", "请发到 ann", "发邮件给我ann_1", "https://x.org/", "看 https://x.org/?to=", "[他](x.org/?"])("never in an address: after 「%s」", async (before) => {
+    await openApp();
+    await openChat("周末小组");
+    edit(`${before}@`);
+    expect(list()).toBeNull();
+    edit(`${before}@e`);
+    expect(list()).toBeNull();
+  });
+});
+
 describe("the composer: a mention picked from the @ list is a tag meaning the one picked", () => {
   it("Enter sends a typed mention followed by Chinese punctuation when the picker has no match", async () => {
     const { api } = await openApp();
