@@ -412,6 +412,11 @@ describe("N: the chat header gives the title the room (the three controls stay 4
     expect(merged(rulesFor(withSocial, ".social-row .row-preview"))).toMatchObject({ "white-space": "normal", "overflow-wrap": "anywhere" });
   });
 
+  it("the × of what I am replying to takes a finger, an errand's chip and a quote's alike", () => {
+    expect(merged(rulesFor(withSocial, ".reply-chip .icon-btn", null)).position).toBe("relative");
+    expect(merged(rulesFor(withSocial, ".reply-chip .icon-btn::after", "(pointer: coarse), (max-width: 480px)")).inset).toBe("-9px");
+  });
+
   it("会话资料 laid over a chat hides it: nothing of the messages shows through", () => {
     const over = merged(rulesFor(rules, ".side-col", "(max-width: 1280px)"));
     expect(over.position).toBe("absolute");

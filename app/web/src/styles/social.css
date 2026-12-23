@@ -237,7 +237,7 @@
 /* An errand to a person: the composer's chip 「回复 {A} 的问题」 (a quote's chip, styles.css `.reply-chip`), its words ending in an ellipsis
    inside a 360px column; its × drawn at 26px, a 44px target on touch (below). The question card is A's card's face (`.errand-face`). */
 .errand-reply-chip { min-width: 0; }
-.errand-reply-chip .icon-btn { position: relative; flex: none; }
+.reply-chip .icon-btn { position: relative; flex: none; }
 /* S's banner (W4): whose turn it is, done or ended, with 结束 while open; above the composer. */
 .errand-banner { overflow-wrap: anywhere; min-width: 0; }
 .errand-banner .field-msg { margin: 4px 16px 0; }
@@ -250,8 +250,8 @@
   }
   /* The hint's ×: 24px drawn, 44 × 44 to the finger. */
   .errand-hint-close::after { content: ""; position: absolute; inset: -10px; }
-  /* The question chip's ×: 26px drawn, 44 × 44 to the finger. */
-  .errand-reply-chip .icon-btn::after { content: ""; position: absolute; inset: -9px; }
+  /* The × of what I am replying to (a question or a quote): 26px drawn, 44 × 44 to the finger. */
+  .reply-chip .icon-btn::after { content: ""; position: absolute; inset: -9px; }
 }
 
 /* Agent friends (pages/AgentFriends.jsx): the offer under an Agent's card, the friends of my Agent, and the bar of a friend chat. */
