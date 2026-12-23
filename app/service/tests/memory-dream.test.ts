@@ -668,7 +668,7 @@ describe("splitting", () => {
     await sender.locked;
     const dreaming = night();
     // The dream waits for the group's row: at its first statement (the order), or — out of order — at a part's insert, holding the Agent.
-    await someoneWaits(db, ["%for key share%", "%insert into owner_notes%"]).finally(() => sender.release());
+    await someoneWaits(db, ["%for share%", "%insert into owner_notes%"]).finally(() => sender.release());
     await sender.done;
     await dreaming;
     expect((await ownerNotes(w.owner.id)).map((r) => r.text)).toEqual(["喜欢茶", "对花生过敏"]);

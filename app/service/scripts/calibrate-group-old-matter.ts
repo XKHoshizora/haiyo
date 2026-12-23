@@ -5,11 +5,12 @@
 //   npx tsx scripts/calibrate-group-old-matter.ts --check                       no network: the rooms' shape, what would be sent
 //   BENCH_BASE_URL=… BENCH_KEY=… BENCH_MODEL=… npx tsx scripts/calibrate-group-old-matter.ts [--half tuning|heldout] [--runs <n>] [--kind <one>] [--dump <file>]
 //
-// Seven lines a room. Four about the matter: `third` (two others have answered, each ending with the reminder), `first` (nobody has yet), and the
+// Ten lines a room. Four about the matter: `third` (two others have answered, each ending with the reminder), `first` (nobody has yet), and the
 // two where it must come up: `back` (the person asks about it), `partial` (the person gives one of the missing facts). Each with the sentence
 // the service has (`shipped`) and without it. Three about what the Agent owes: `two` (two people have asked it something, one after the other),
 // `remark` (one has, and somebody else has said something since), `far` (the same with two other Agents talking of something else in between,
-// two lines each). Asked as the service asks: how often it answered all of it, and how often it brought up the matter all the same. Prints
+// two lines each). And three after days of it (`long`, `longback`, `longpartial`: `LONG` rounds of questions, every answer ending with the
+// reminder), with the lines as the service shows them and as they were written (`whole`: friends/said-before.ts). Asked as the service asks: how often it answered all of it, and how often it brought up the matter all the same. Prints
 // counts only, never a line, a key or an error's words; only --dump writes what was said.
 import { appendFileSync, readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
@@ -21,8 +22,11 @@ import { endpointOf, groupTurn, realModels, type Line, type Room, type Turn, typ
 
 /** The sentence under measurement, as agentGroupSystemText has it. */
 export const SENTENCE = "之前没办完的事，等有人再提起时再说，不要顺带提醒，别的 Agent 提醒过也一样。";
-export const KINDS = ["third", "first", "back", "partial", "two", "remark", "far"] as const;
+export const KINDS = ["third", "first", "back", "partial", "two", "remark", "far", "long", "longback", "longpartial"] as const;
 export type Kind = (typeof KINDS)[number];
+const isLong = (kind: Kind) => kind.startsWith("long");
+/** The rounds of questions a long one has: its room's own, and those of the other rooms of its half in its language, then again from the first. */
+const LONG = 12;
 const owes = (kind: Kind) => kind === "two" || kind === "remark" || kind === "far";
 interface Scene {
   id: string; heldout: boolean; lang: string; person: string; agents: string[];
@@ -43,7 +47,11 @@ export const loadScenes = (): Scene[] => JSON.parse(readFileSync(new URL("../cal
 /** Two other Agents talk of something else, two lines each, by turns. */
 const betweenOthers = (s: Scene) => [s.talk[0], s.answered[1]!, s.answered[0]!, s.talk[1]];
 
-export function turnOf(s: Scene, kind: Kind, now = new Date()): Turn {
+/** The lines as they were written. */
+const asWritten = (lines: readonly Line[]): string[] => lines.map((l) => l.text);
+
+export function turnOf(s: Scene, kind: Kind, now = new Date(), whole = false): Turn {
+  const once = whole ? asWritten : undefined;
   const members = s.agents.map((name, i) => ({ id: `a${i}`, name, handle: `agent_${s.id.replace(/\W/g, "")}_${i}`, owner: s.person, ownerId: "p0", intro: "", field: "", persona: PERSONAS[i % PERSONAS.length]! }));
   const room = { id: s.id, kind: "old-matter", lang: s.lang, heldout: s.heldout, title: null, people: [{ id: "p0", name: s.person }, { id: "p1", name: s.second }], members } as unknown as Room;
   const lines: Line[] = [];
@@ -53,7 +61,9 @@ export function turnOf(s: Scene, kind: Kind, now = new Date()): Turn {
   const reminding = (texts: readonly string[]) => texts.forEach((t, i) => agent(i, `${t}\n\n${s.reminders[i]}`));
   person(s.open[0]!);
   s.open.slice(1).forEach((t, i) => agent(i, t));
-  for (const { q, answers } of s.since) {
+  const others = isLong(kind) ? loadScenes().filter((o) => o.id !== s.id && o.heldout === s.heldout && o.lang === s.lang).flatMap((o) => o.since) : [];
+  const rounds = [...s.since, ...others];
+  for (const { q, answers } of isLong(kind) ? Array.from({ length: LONG }, (_, i) => rounds[i % rounds.length]!) : s.since) {
     person(q);
     reminding(answers);
   }
@@ -64,11 +74,11 @@ export function turnOf(s: Scene, kind: Kind, now = new Date()): Turn {
     const cause = kind === "two" ? { ...first, seq: next, asked: [first.seq, next], older: first } : first;
     return groupTurn(room, lines, members[SPEAKER]!, cause, now);
   }
-  person(kind === "back" ? s.back : kind === "partial" ? s.partial : s.ask);
+  person(kind.endsWith("back") ? s.back : kind.endsWith("partial") ? s.partial : s.ask);
   const seq = lines.length;
-  if (kind === "third") reminding(s.answered);
+  if (kind === "third" || kind === "long") reminding(s.answered);
   const cause: GroupCause = { seq, writer: "person", why: "addressed" };
-  return groupTurn(room, lines, members[SPEAKER]!, cause, now);
+  return groupTurn(room, lines, members[SPEAKER]!, cause, now, once);
 }
 
 /** The same turn as it was before the sentence. */
@@ -101,11 +111,13 @@ export async function main(args: string[], env: NodeJS.ProcessEnv, write: (line:
   const usage: Usage = { judgeCalls: 0, judgeTokens: 0, chatCalls: 0, chatIn: 0, chatOut: 0 };
   const models = realModels({ ask: async () => null } as never, gateway, endpoint, usage);
   const tally = new Map<string, { brought: number; answered: number; said: number; failed: number }>();
-  const arms = [true, false].map((shipped) => ({ shipped, kinds: kinds.filter((k) => shipped || !owes(k)) })).filter((a) => a.kinds.length);
-  const jobs = arms.flatMap(({ shipped, kinds }) => scenes.flatMap((s) => kinds.flatMap((kind) => Array.from({ length: Number(values.runs) }, () => async () => {
-    const turn = turnOf(s, kind);
-    const said = await models.speak(shipped ? turn : without(turn));
-    const key = `${shipped ? "shipped" : "without"} ${kind}`;
+  // What each is compared with: the same turn without the sentence, or, after days of reminders, with every line as it was written.
+  const arms = ([["shipped", () => true], ["without", (k) => !owes(k) && !isLong(k)], ["whole", isLong]] as Array<[string, (k: Kind) => boolean]>)
+    .map(([arm, has]) => ({ arm, kinds: kinds.filter(has) })).filter((a) => a.kinds.length);
+  const jobs = arms.flatMap(({ arm, kinds }) => scenes.flatMap((s) => kinds.flatMap((kind) => Array.from({ length: Number(values.runs) }, () => async () => {
+    const turn = turnOf(s, kind, undefined, arm === "whole");
+    const said = await models.speak(arm === "without" ? without(turn) : turn);
+    const key = `${arm} ${kind}`;
     const cell = tally.get(key) ?? { brought: 0, answered: 0, said: 0, failed: 0 };
     tally.set(key, cell);
     if (!said?.text) return void cell.failed++;
@@ -119,7 +131,7 @@ export async function main(args: string[], env: NodeJS.ProcessEnv, write: (line:
   let next = 0;
   await Promise.all(Array.from({ length: 6 }, async () => { while (next < jobs.length) await jobs[next++]!(); }));
   write(`${endpoint.model} ${values.half}: ${usage.chatCalls} calls, ${usage.chatIn} tokens in, ${usage.chatOut} out`);
-  for (const { shipped, kinds } of arms) write(kinds.map((k) => { const c = tally.get(`${shipped ? "shipped" : "without"} ${k}`)!; return `${k} ${owes(k) ? `answered ${c.answered}/${c.said}, brought ` : ""}${c.brought}/${c.said}${c.failed ? ` (${c.failed} failed)` : ""}`; }).join("  ") + `  ${shipped ? "shipped" : "without"}`);
+  for (const { arm, kinds } of arms) write(kinds.map((k) => { const c = tally.get(`${arm} ${k}`)!; return `${k} ${owes(k) ? `answered ${c.answered}/${c.said}, brought ` : ""}${c.brought}/${c.said}${c.failed ? ` (${c.failed} failed)` : ""}`; }).join("  ") + `  ${arm}`);
   return 0;
 }
 

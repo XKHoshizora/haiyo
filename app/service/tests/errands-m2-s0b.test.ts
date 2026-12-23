@@ -93,11 +93,11 @@ function recording(into: Sent[][]): Db {
 const flat = (text: string): string => text.replace(/\s+/g, " ").trim();
 
 /** conversations/store.ts `lockConversationKeys`, flattened. */
-const OWN_KEY = /^select id from conversations where id = any\(\$1::uuid\[\]\) .*order by id for key share$/;
+const OWN_SHARED = /^select id from conversations where id = any\(\$1::uuid\[\]\) .*order by id for share$/;
 
 /**
  * The locks a recorded transaction took, in the order it took them, named by role (`names`: id → A, B, X, Y, S, E): advisory locks (the
- * pair locks by their key, the memory locks by their name) and row locks (`for update`), each statement once.
+ * pair locks by their key, the memory locks by their name) and row locks, each statement once.
  */
 function locksOf(sent: readonly Sent[], names: ReadonlyMap<string, string>, pairs: ReadonlyMap<number, string>): string[] {
   const name = (v: unknown): string => (Array.isArray(v) ? v.map(name).join(",") : typeof v === "string" ? (names.get(v) ?? v).toString() : String(v));
@@ -107,11 +107,11 @@ function locksOf(sent: readonly Sent[], names: ReadonlyMap<string, string>, pair
     const t = flat(text);
     if (/pg_advisory_xact_lock\(\$1::int\)/.test(t)) out.push(`advisory ${pairs.get(Number(values[0])) ?? "?"}`);
     else if (/pg_advisory_xact_lock\(hashtextextended/.test(t)) out.push(`advisory ${roles(String(values[0]))}`);
-    else if (/^select id, type, title, creator_id, seq, closed_at from conversations where id = \$1 for update$/.test(t)) out.push(`row conversations ${name(values[0])}`);
-    else if (OWN_KEY.test(t)) out.push(`key conversations ${name(values[0])}`);
-    else if (/^select principal_id from agents where principal_id = any\(\$1::uuid\[\]\) order by principal_id for update$/.test(t)) out.push(`row agents ${name(values[0])}`);
+    else if (/^select id, type, title, creator_id, seq, closed_at from conversations where id = \$1 for no key update$/.test(t)) out.push(`row conversations ${name(values[0])}`);
+    else if (OWN_SHARED.test(t)) out.push(`shared conversations ${name(values[0])}`);
+    else if (/^select principal_id from agents where principal_id = any\(\$1::uuid\[\]\) order by principal_id for no key update$/.test(t)) out.push(`row agents ${name(values[0])}`);
     else if (/from agent_contacts where agent_id = \$1 and subject_id = any\(\$2::uuid\[\]\) order by subject_id for update$/.test(t)) out.push(`row agent_contacts ${name(values[0])} of ${name(values[1])}`);
-    else if (/from errands e where e\.id = \$1 for update$/.test(t)) out.push(`row errands ${name(values[0])}`);
+    else if (/from errands e where e\.id = \$1 for no key update$/.test(t)) out.push(`row errands ${name(values[0])}`);
     else if (/\bfor (update|no key update|share|key share)\b/.test(t)) out.push(`other ${t.slice(0, 60)}`);
   }
   return out;
@@ -176,8 +176,9 @@ const POST_PREFIX_SHA = "e4d1e38a3af1c804";
 /**
  * The lookup of the acceptance's record. Since 2026-12-23 the same one statement also answers whether a message the ask came from was
  * recalled (opening.ts `postOpening`): its text is held here, and put back to the measured one before the hash, so every statement before it
- * is still held to that commit's. And since 2026-12-23 `lockForPost` takes A's own conversation's key after the pair locks (the deadlock
- * below): that one statement is left out of the hash, its place in the order held by the first test.
+ * is still held to that commit's. And since 2026-12-23 `lockForPost` takes A's own conversation after the pair locks (below): that one
+ * statement is left out of the hash, its place in the order held by the first test. And since the same day the rows of conversations,
+ * Agents and errands are locked `for no key update` (conversations/store.ts `lockConversation`): put back to the measured words too.
  */
 const RECHECK =
   "select exists (select 1 from errand_marks where key = $1) as accepted, exists (select 1 from errand_instructions i where i.errand_id = $2 and " +
@@ -185,7 +186,7 @@ const RECHECK =
 const RECHECK_MEASURED = "select 1 from errand_marks where key = $1";
 
 describe("the opening's post: its lock order is the oracle (§0.1, ruling 3)", () => {
-  test("pair locks → A's own conversation's key → S → both Agents → Y's contacts → the errand → A's room → X's room → X's hearsay, then the re-check, before any write", async () => {
+  test("pair locks → A's own conversation, shared, → S → both Agents → Y's contacts → the errand → A's room → X's room → X's hearsay, then the re-check, before any write", async () => {
     const { s, a, b, S, at } = await heldDue("post");
     const into: Sent[][] = [];
     expect(await postOpening(postDeps(into, at), s.errand.id)).toBe("posted");
@@ -196,7 +197,7 @@ describe("the opening's post: its lock order is the oracle (§0.1, ruling 3)", (
     const agents = [s.x, s.y].map((id) => names.get(id)).join(",");
     expect(locks.slice(0, 10)).toEqual([
       ...pairOrder,
-      "key conversations own",
+      "shared conversations own",
       "row conversations S",
       `row agents ${agents}`,
       "row agent_contacts Y of X,A",
@@ -220,14 +221,14 @@ describe("the opening's post: its lock order is the oracle (§0.1, ruling 3)", (
     expect(post.findIndex((x) => x.text === COMMIT)).toBe(post.length - 1);
     const prefix = post
       .slice(0, recheck + 1)
-      .filter((x) => x.text !== CLOCK && !OWN_KEY.test(flat(x.text)))
-      .map((x) => (flat(x.text) === RECHECK ? RECHECK_MEASURED : flat(x.text)));
+      .filter((x) => x.text !== CLOCK && !OWN_SHARED.test(flat(x.text)))
+      .map((x) => (flat(x.text) === RECHECK ? RECHECK_MEASURED : flat(x.text).replace(/ for no key update$/, " for update")));
     const sha = createHash("sha256").update(prefix.join("\n")).digest("hex").slice(0, 16);
     if (sha !== POST_PREFIX_SHA) console.log(`S0B post prefix ${sha}:\n${prefix.join("\n")}`);
     expect(sha).toBe(POST_PREFIX_SHA);
   });
 
-  test("撤回 takes the post's first locks: pair locks → A's own conversation's key → S → both Agents → the errand", async () => {
+  test("撤回 takes the post's first locks: pair locks → A's own conversation, shared, → S → both Agents → the errand", async () => {
     const { s, a, b, S } = await heldDue("withdraw");
     const into: Sent[][] = [];
     expect(await withdraw(postDeps(into), s.errand.id, a.id)).toBe("withdrawn");
@@ -235,35 +236,52 @@ describe("the opening's post: its lock order is the oracle (§0.1, ruling 3)", (
     const pairOrder = [...pairs].sort((p, q) => p[0] - q[0]).map(([, n]) => `advisory ${n}`);
     expect(locksOf(into[0]!, names, pairs).slice(0, 6)).toEqual([
       ...pairOrder,
-      "key conversations own",
+      "shared conversations own",
       "row conversations S",
       `row agents ${[s.x, s.y].map((id) => names.get(id)).join(",")}`,
       "row errands E",
     ]);
   });
 
-  // The errand's second write in one transaction checks its foreign keys again: A's own conversation's key, which the post used to ask for
-  // with X's row in hand. X's own run ending meanwhile (the very run that wrote the opening) holds that conversation and asks for X.
+  /** X's own run ending (the very run that wrote the opening), its locks as agents/store.ts `lockAgent` takes them: A's own conversation, then X. */
+  const runEnding = (s: SeededErrand) =>
+    holdThen(
+      db,
+      ["select 1 from conversations where id = $1 for no key update", [s.own]],
+      ["select 1 from agents where principal_id = $1 for no key update", [s.x]],
+    );
+
+  // What is posted was asked in A's own conversation: whoever holds it (a recall there, a run's end) is waited for, before X's row is taken.
   test.each([
     ["the post", "posted", (s: SeededErrand, _a: Actor, at: number) => postOpening(postDeps([], at), s.errand.id)],
     ["撤回", "withdrawn", (s: SeededErrand, a: Actor, at: number) => withdraw(postDeps([], at), s.errand.id, a.id)],
-    ["结束", "ended", (s: SeededErrand, a: Actor, at: number) => endThread(postDeps([], at), s.errand.id, a.id)],
   ] as const)("%s while a run of X's ends in A's own conversation: it waits for that conversation without X's row, and both commit", async (_name, outcome, act) => {
     const { s, a, at } = await heldDue(outcome);
-    // (An errand is ended once it has a thread.)
-    if (outcome === "ended") expect(await postOpening(postDeps([], at), s.errand.id)).toBe("posted");
-    // The run's end takes its locks as agents/store.ts `lockAgent` does (port/settlement.ts `recordIn`): the conversation, then X.
-    const ending = holdThen(db, ["select 1 from conversations where id = $1 for update", [s.own]], ["select 1 from agents where principal_id = $1 for update", [s.x]]);
+    const ending = runEnding(s);
     await ending.locked;
     const acting = act(s, a, at);
     const both = Promise.allSettled([ending.done, acting]);
-    // Whichever statement of its asks for that conversation: the key taken first, or a write of the errand that checks it.
-    await someoneWaits(db, ["%from conversations%for key share%", "%update errands%"]);
+    await someoneWaits(db, ["%from conversations%for share%"]);
     ending.release();
     expect(await both).toEqual([
       { status: "fulfilled", value: undefined },
       { status: "fulfilled", value: outcome },
     ]);
+  });
+
+  // An ending makes nothing from what was said there. It writes the errand twice, and the second write checks the errand's keys again, that
+  // conversation's among them: a check nobody's lock holds back.
+  test("结束 while a run of X's ends in A's own conversation: it waits for nothing there, and both commit", async () => {
+    const { s, a, at } = await heldDue("ended");
+    expect(await postOpening(postDeps([], at), s.errand.id)).toBe("posted");
+    const ending = runEnding(s);
+    await ending.locked;
+    try {
+      expect(await endThread(postDeps([], at), s.errand.id, a.id)).toBe("ended");
+    } finally {
+      ending.release();
+    }
+    await ending.done;
   });
 });
 

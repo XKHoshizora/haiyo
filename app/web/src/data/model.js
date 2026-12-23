@@ -433,13 +433,19 @@ function countArrivals(conv, list, state, after) {
   for (let i = list.length - 1; i >= 0 && list[i].seq > floor; i--) {
     const m = list[i];
     if (m.seq > conv.position || !asksForAttention(conv, m, state, read)) continue;
-    if (watching) {
-      conv.watchSeq = Math.max(conv.watchSeq ?? 0, m.seq);
-      return;
-    }
-    conv.unread++;
-    if (conv.muted && callsMe(m, state)) conv.unreadMentions++;
+    countOne(conv, m, state);
+    if (watching) return;
   }
+}
+
+/** One message that asks for attention, put into a fresh conversation object's count (a watcher's: into its one mark). */
+function countOne(conv, m, state) {
+  if (watchesGroup(conv)) {
+    conv.watchSeq = Math.max(conv.watchSeq ?? 0, m.seq);
+    return;
+  }
+  conv.unread++;
+  if (conv.muted && callsMe(m, state)) conv.unreadMentions++;
 }
 
 /** Fill a fresh conversation from the snapshot, allowing for a read or live messages already ahead
@@ -453,6 +459,7 @@ function takeReading(conv, entry, list, state) {
   conv.watchSeq = watching ? entry.watchSeq ?? (entry.unread > 0 ? entry.lastSeq : 0) : 0;
   conv.countedThrough = entry.lastSeq;
   conv.hiddenUnread = null;
+  delete conv.recount;
   if (conv.readSeq > entry.readSeq) moveReading(conv, list, state, entry.readSeq, conv.readSeq);
   countArrivals(conv, list, state, entry.lastSeq);
 }
@@ -1071,7 +1078,8 @@ export function applyGone(state, conversationId) {
 
 /**
  * Refreshes one held conversation's metadata (from `GET /api/conversations/:id`). Within a seat, pushes
- * own the count. A different seat replaces it, even when no message accompanied the change. The answer
+ * own the count. A different seat replaces it, even when no message accompanied the change, and so does one asked for the
+ * number itself (`recount`). The answer
  * can be ahead of the pushes (countedThrough prevents counting those twice), or behind (include the
  * messages already here beyond that answer). Neither is a reason to move the history position.
  */
@@ -1091,7 +1099,7 @@ export function applyConversation(state, entry) {
     serverReadSeq: Math.max(prev.serverReadSeq, entry.readSeq ?? 0),
     peerReadSeq,
   };
-  if (conv.muted !== prev.muted || conv.seatVersion !== prev.seatVersion || conv.myRole !== prev.myRole || conv.attentionAfterSeq !== prev.attentionAfterSeq) {
+  if (prev.recount || conv.muted !== prev.muted || conv.seatVersion !== prev.seatVersion || conv.myRole !== prev.myRole || conv.attentionAfterSeq !== prev.attentionAfterSeq) {
     takeReading(conv, entry, list, state);
   } else if (readSeq > prev.readSeq) {
     moveReading(conv, list, state, prev.readSeq, readSeq);
@@ -1968,9 +1976,36 @@ function chargedCopy(state, conv, wire) {
   // (My message whose 留言 receipts changed — a waiting line turned into its expiry, or gone once answered — is pushed again to me, the one
   // reader they are for, carrying the whole current `receipts`, `[]` included: external Agents, W1 carried K2.)
   // (A message an operator removed is pushed again to everyone who reads it, `removed`: the copy held loses its words at once.)
+  // (What an Agent said before its tools, held as an acknowledgement, is pushed again to everyone once it is the answer: it had nothing to
+  // add, `countAnswered`.)
+  const held = (state.messages[conv.id] ?? []).find((m) => m.seq === wire.seq);
   const again =
-    kept?.card !== undefined || kept?.via !== undefined || REPUBLISHED.has(kept?.system?.event) || Array.isArray(kept?.refused) || Array.isArray(kept?.receipts) || kept?.removed === true;
+    (held?.ack === true && kept !== undefined && kept.ack !== true) || kept?.card !== undefined || kept?.via !== undefined || REPUBLISHED.has(kept?.system?.event) || Array.isArray(kept?.refused) || Array.isArray(kept?.receipts) || kept?.removed === true;
   return again ? applyMessageUpdate(state, kept) : state;
+}
+
+/**
+ * `kept` took the place of `was`. An acknowledgement that turned out to be the answer was not counted when it came, and is now. But a
+ * number read since it came (`countedThrough`) may have it already or be from just before, and nothing here says which: then it is left
+ * as it is and the service is asked for it (`recount`: sync.js fetches the conversation, `applyConversation` takes its number).
+ */
+function countAnswered(state, was, kept) {
+  if (was?.ack !== true || kept.ack === true) return state;
+  const conv = { ...state.conversations[kept.conversationId] };
+  if (!asksForAttention(conv, kept, state, watchesGroup(conv) ? conv.serverReadSeq : conv.readSeq)) return state;
+  if (kept.seq <= (conv.countedThrough ?? 0)) conv.recount = true;
+  else countOne(conv, kept, state);
+  return putConversation(state, conv);
+}
+
+/**
+ * The acknowledgements in `list` that nothing else of the same Agent follows (seqs): each can still become that Agent's answer. That is
+ * pushed once, so a client that was away asks for them again (sync.js `connect`).
+ */
+export function openAcks(list) {
+  const last = new Map();
+  for (const m of list) if (m.kind !== "system") last.set(m.senderId, m);
+  return [...last.values()].filter((m) => m.ack === true).map((m) => m.seq);
 }
 
 /**
@@ -1989,7 +2024,7 @@ export function applyMessageUpdate(state, wire) {
   let next = state;
   if (list !== held) next = { ...next, messages: { ...next.messages, [id]: list } };
   if (win && shown !== win.messages) next = { ...next, windows: { ...next.windows, [id]: { ...win, messages: shown } } };
-  return next;
+  return countAnswered(next, held.find((m) => m.seq === kept.seq), kept);
 }
 
 function removedMessage(m, recalled) {

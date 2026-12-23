@@ -11,7 +11,7 @@ import { freshRefs, loadNotes, type ShownNote } from "../memory/passage.ts";
 import { isCard } from "../messages/card-label.ts";
 import { groupCanPoll, START_POLL } from "../messages/polls.ts";
 import { choiceCalls, OFFER_CHOICES } from "../messages/choices.ts";
-import { KeyOriginError, ReplyWindows, resolveForRun, type ResolvedRun } from "../models/resolve.ts";
+import { KeyOriginError, ReplyWindows, resolveForRun, routeOf, type ResolvedRun } from "../models/resolve.ts";
 import type { RunDiagnostics } from "./diagnostics.ts";
 import { afterClaim } from "./runtime/deliveries.ts";
 import { hasVisibleText } from "../schemas.ts";
@@ -115,6 +115,7 @@ import { exactTs } from "../memory/write.ts";
 import { guardState } from "../errands/guard.ts";
 import { friendChatOf } from "../social/friend-chat.ts";
 import { askedOf, groupPeople, groupRoster, quietHours, seqsOf, turnSpeaks, type FriendTurn, type GroupCause } from "./friends/groups.ts";
+import { saidOnce } from "./friends/said-before.ts";
 import { siteDateTime } from "./tools/clock.ts";
 import { quietLabel } from "./friends/start.ts";
 import { chatLines, friendFacts } from "./friends/turns.ts";
@@ -298,6 +299,7 @@ export class DbAgentPort implements AgentPort {
         return { key, ratio: await readRatio(t, key) };
       },
       tools: (m) => m.tools,
+      route: (m) => routeOf(m.call),
     };
   }
   private readonly siteModel = this.siteSource(this.windows);
@@ -817,6 +819,7 @@ export class DbAgentPort implements AgentPort {
         group: cap,
         ...(activity ? { ownerTurn: true as const } : {}),
         ...(inSite && state.errand_id === null ? { hears: true as const } : {}),
+        ...(source.route ? { route: source.route(resolved) } : {}),
         skipSummary,
         planRatio: planned,
         summary,
@@ -1123,8 +1126,10 @@ export class DbAgentPort implements AgentPort {
     const mark = newMark((m) => unmarked.includes(m) || lines.some(l => l.text.includes(m) || l.quote?.includes(m) || l.name.includes(m)), this.deps.drawMark);
     // A person may sit in a group without an Agent of theirs in it. The two ends of a friendship are always owned here.
     const owns = (id: string) => friend !== null || roster.some((m) => m.ownerId === id);
-    const entries: ContextEntry[] = lines.map((l) => {
-      const text = entryText(l.text, l.quote);
+    // What several Agents have said already is not put before this one again and again, or it says it too (friends/said-before.ts).
+    const words = friend ? lines.map((l) => l.text) : saidOnce(lines);
+    const entries: ContextEntry[] = lines.map((l, i) => {
+      const text = entryText(words[i]!, l.quote);
       if (l.senderId === agent.id) return { role: "assistant", text, attachments: [], ...afterClaim(l.unkept) };
       const role = speakerRole(l.senderId, l.agent ? "agent" : "human", agent.ownerId);
       return labelledEntry({ role: "user", text, attachments: [] }, {

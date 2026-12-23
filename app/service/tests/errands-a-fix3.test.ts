@@ -302,7 +302,7 @@ describe("finding I3 (ruling 3): acceptance is conditioned on the whole tuple", 
     ]);
     await h.locked;
     const accepting = acceptOpening(acceptDeps(config({ judgePerOwnerDay: 1 })), s.runId, OPENING);
-    await someoneWaits(db, ["%errands%for update%"]);
+    await someoneWaits(db, ["%errands%for no key update%"]);
     h.release();
     await h.done;
     expect(await accepting).toBe("ended");

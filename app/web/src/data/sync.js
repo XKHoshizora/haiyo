@@ -46,6 +46,7 @@ import {
   clearStreams,
   markGroupRunsUnknown,
   markRunUnknown,
+  openAcks,
   openProposals,
   positionsOf,
   setAvatarVersion,
@@ -198,7 +199,8 @@ export function start(
   }
   function freshAgentNeeds() {
     return {
-      // My Agents: the whole list, single Agents (by id), and the open proposal cards of an Agent (by Agent id).
+      // My Agents: the whole list, single Agents (by id), and the open proposal cards of an Agent (by Agent id). `polls`: the messages of a
+      // conversation to read again, its polls and the acknowledgements still open.
       agents: false,
       agentIds: new Set(),
       cards: new Set(),
@@ -245,6 +247,11 @@ export function start(
     agentNeed = freshAgentNeeds();
     agentNeed.agents = true;
     agentNeed.cardsAll = !fresh;
+    // (Asked before anything is caught up: a later answer of the same Agent's would hide that these were still open.)
+    for (const [id, list] of Object.entries(getModel().messages)) {
+      const acks = openAcks(list);
+      if (acks.length > 0) agentNeed.polls.set(id, new Set(acks));
+    }
     agentNeed.models = !modelsLoaded;
     lanes = { conn: my, live: false, agents: false, runs: 0, models: false };
     // (A new connection: how many files a message may carry is 1 until this connection's own answer — "the site's limits" above.)
@@ -373,7 +380,7 @@ export function start(
       // card outside the sync window can have changed when a voter left.
       if (agentNeed.cardsAll) {
         const held = [...(after.messages[conv.id] ?? []), ...(after.windows[conv.id]?.messages ?? [])];
-        const polls = new Set(held.filter(m => m.card?.mode).map(m => m.seq));
+        const polls = new Set([...(agentNeed.polls.get(conv.id) ?? []), ...held.filter(m => m.card?.mode).map(m => m.seq)]);
         if (polls.size) agentNeed.polls.set(conv.id, polls);
       }
       if (conv.type !== "agent") continue;
@@ -624,6 +631,13 @@ export function start(
     await refreshMessages(my, conversationId, seqs);
   }
 
+  /** Whether the service is to be asked how much is unread there (model.js `countAnswered`); noted among the needs. */
+  function needsCount(id) {
+    const asked = getModel().conversations[id]?.recount === true;
+    if (asked) need.convs.add(id);
+    return asked;
+  }
+
   async function refreshMessages(my, conversationId, seqs, polls = false) {
     for (const seq of seqs) {
       if (!getModel().conversations[conversationId]) return;
@@ -644,6 +658,7 @@ export function start(
       if (my !== conn) return;
       if (polls) seqs.delete(seq);
       if (res?.message?.conversationId === conversationId) setModel(applyMessageUpdate(applyPrincipals(getModel(), res.principals), res.message));
+      if (needsCount(conversationId)) work();
     }
   }
 
@@ -756,6 +771,7 @@ export function start(
         }
         const r = applyMessage(model, message);
         if (r.state !== model) setModel(r.state);
+        needsCount(message.conversationId);
         if (r.unknown) need.sync = true; // I was just added
         else if (r.gap) need.catchup.add(r.gap.conversationId);
         else if (message.senderId && !(message.senderId in r.state.principals)) need.convs.add(message.conversationId);

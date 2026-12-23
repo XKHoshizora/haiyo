@@ -27,9 +27,8 @@ export async function decidedAlready(q: Queryable, conversationId: string, seq: 
 /**
  * After a judgement, whatever came of it: each of `agentIds` stamped as judged in the group now (`judged_at`), and, when
  * the judgement was answered, as judged up to the message at `answeredSeq` (`judged_seq`, never lowered; null: it was
- * not answered, and what it was shown is new to the next one still). The rows not there yet are inserted first, on their
- * own: a new row waits for the group's row (its foreign key) while holding no other. Then every one is locked in id order
- * and stamped.
+ * not answered, and what it was shown is new to the next one still). The rows not there yet are inserted first, by a
+ * statement of their own, so that every one is there to be locked in id order, then stamped.
  */
 export async function stampJudged(db: Db, conversationId: string, agentIds: readonly string[], answeredSeq: number | null): Promise<void> {
   await db.query(

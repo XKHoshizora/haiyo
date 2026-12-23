@@ -314,7 +314,7 @@ describe("lock order", () => {
     );
     await send.locked;
     const upload = put(a, g, PNG);
-    await someoneWaits(db, ["%conversations%for update%"]);
+    await someoneWaits(db, ["%conversations%for no key update%"]);
     send.release();
     await send.done;
     expect((await upload).statusCode).toBe(200);

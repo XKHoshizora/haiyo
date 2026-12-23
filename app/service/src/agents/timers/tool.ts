@@ -233,6 +233,7 @@ export async function timerTool(deps: TimerToolDeps, scope: TimerScope, input: u
         ...(replaced ? { replaced: replaced.n } : {}), ...(also.length > 0 ? { also } : {}),
         note: replaced ? TIMER_NOTES.replaced : also.length > 0 ? TIMER_NOTES.beside : TIMER_NOTES.set,
       },
+      changed: true,
     };
   }
 
@@ -243,7 +244,7 @@ export async function timerTool(deps: TimerToolDeps, scope: TimerScope, input: u
     });
     if (stopped === null) return { output: { state: "not_found", note: TIMER_NOTES.not_found } };
     told(deps, scope, stopped, mine);
-    return { output: { state: "stopped", number: stopped.n, note: TIMER_NOTES.stopped } };
+    return { output: { state: "stopped", number: stopped.n, note: TIMER_NOTES.stopped }, changed: true };
   }
 
   // A change: the timer as it is now (read first: the decision model is never asked while a row is held), its new rule, the question,
@@ -267,7 +268,7 @@ export async function timerTool(deps: TimerToolDeps, scope: TimerScope, input: u
   if (changed === null) return { output: { state: "not_found", note: TIMER_NOTES.not_found } };
   if ("same" in changed) return { output: { state: "same", number: changed.same.n, note: TIMER_NOTES.same } };
   told(deps, scope, changed, mine);
-  return { output: { state: "changed", ...shown(changed, zone, line), now: isoIn(now, zone), note: TIMER_NOTES.changed } };
+  return { output: { state: "changed", ...shown(changed, zone, line), now: isoIn(now, zone), note: TIMER_NOTES.changed }, changed: true };
 }
 
 /** A timer the call set, changed or stopped: its reply's line names it, and whoever sees it is told (after its commit). */

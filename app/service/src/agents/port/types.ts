@@ -470,6 +470,8 @@ export interface PlanSource<M extends Plannable> {
   resolve(t: Tx, agent: AgentRow & WithStanding, level: AgentRow["reasoning"], hasAudio?: () => Promise<boolean>, viaChat?: boolean): Promise<M | null>;
   ratio(t: Tx, m: M): Promise<{ key: string; ratio: number }>;
   tools(m: M): boolean;
+  /** In-site only: the route it is called on (`routeOf`). An external Agent's own program calls its model, and what a vendor refused there is not known here. */
+  route?(m: M): string;
 }
 
 /** What `begin`'s first step plans (`beginOnce`; an errand's opening: `openingPlan`), for its third to admit. */

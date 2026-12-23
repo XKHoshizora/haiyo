@@ -607,6 +607,22 @@ export async function insertMessage(
 }
 
 /**
+ * The acknowledgement run `runId` of Agent `senderId` posted, turned into its reply (agents/conversation.ts `postAsAgent`, `ahead`):
+ * the same message at the same seq, named by the run now (`postingRun`) and with a reply's `body` — so from here on it counts as unread
+ * and rings (`alertSeats`, as `insertMessage` keeps them), which an acknowledgement does not. The caller holds the conversation's lock.
+ * Null when there is none, or it was taken down.
+ */
+export async function acknowledgementAsReply(t: Tx, conversationId: string, senderId: string, runId: string, body: MessageBody): Promise<StoredMessage | null> {
+  const { rows } = await t.query<MessageRow & { alert_seats: string[] }>(
+    `update messages m set client_txn = $3, body = $5::jsonb
+      where m.conversation_id = $1 and m.sender_id = $2 and m.client_txn = $4 and m.removed_at is null
+     returning ${MESSAGE_COLUMNS}, ${currentAlertSeatsSql} as alert_seats`,
+    [conversationId, senderId, runId, acknowledgementTxn(runId), JSON.stringify(body)],
+  );
+  return rows[0] ? { ...toStored(rows[0]), alertSeats: rows[0].alert_seats } : null;
+}
+
+/**
  * A persona proposal's status as its owner sees it. `stale`: stored so once a confirmation ran into it, and shown so
  * already while it is `open` but the Agent's persona has moved past the version it was made against.
  */

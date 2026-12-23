@@ -217,7 +217,7 @@ describe("the claim at begin", () => {
     const begin = port().begin(ticket);
     let free: number | null = null;
     try {
-      await someoneWaits(db, ["%from errands%for update%"]);
+      await someoneWaits(db, ["%from errands%for no key update%"]);
       // Begin waits on the errand and holds no run row yet: the run's row is free.
       free = await db.tx(async (t) => (await t.query("select 1 from agent_runs where id = $1 for update nowait", [due.run])).rowCount);
     } finally {

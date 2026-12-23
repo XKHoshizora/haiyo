@@ -1387,7 +1387,7 @@ describe("in-site Agents: nothing changes with the seam installed (review Critic
     expect((without.answers[0] as { runs: unknown[] }).runs).toEqual(["queued"]);
     expect(withSeam.texts).toEqual(without.texts);
     expect(withSeam.raw.length).toBe(without.raw.length);
-    expect(withSeam.raw.filter((s) => s.includes("as external")).every((s) => /for update of a/.test(s))).toBe(true);
+    expect(withSeam.raw.filter((s) => s.includes("as external")).every((s) => /for no key update of a/.test(s))).toBe(true);
     expect(withSeam.raw.flat().some((s) => s.includes("external_waiting"))).toBe(false);
   });
 });

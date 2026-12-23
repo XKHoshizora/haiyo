@@ -1367,6 +1367,8 @@ describe("the status line of a failed reply", () => {
     ["agent_paused", false, {}, "已暂停，这次没有回复。"],
     ["agent_deleted", false, {}, "已删除，这次没有回复。"],
     ["model_gone", false, {}, "这个模型不可用，换一个模型。"],
+    ["content_refused", false, {}, "模型服务不接受这次的内容，所以没有回复。这些内容不会再发给这个模型，可以接着聊别的，或换一个模型。"],
+    ["answer_refused", true, {}, "模型服务拦下了这次的回答，所以没有回复。可以重试，或换一个模型。"],
   ];
   for (const [code, retryable, extra, sentence] of CASES) {
     it(`${code}${extra.resetsAt ? " (free model)" : ""}: its sentence, 重试 ${retryable ? "shown" : "hidden"}, a dismiss control`, async () => {
@@ -1498,6 +1500,25 @@ describe("the status line of a failed reply", () => {
     expect(within(header).getByRole("button", { name: /^模型：/ }).getAttribute("aria-expanded")).toBe("true");
     // Still the conversation: no form opened.
     expect(screen.queryByLabelText("人格文档")).toBeNull();
+  });
+
+  it("content_refused offers another model; once the Agent has one, 重试 in its place", async () => {
+    const { transport } = await openAgentChat({ agent: { model: PROVIDER_MODEL }, providers: [providerOf()] });
+    await runPush(transport, runOf(R1, "failed", { error: "content_refused", retryable: false }));
+    await click(within(statusLine()).getByRole("button", { name: "换一个模型" }));
+    expect(pickerList()).toBeTruthy();
+    await runPush(transport, runOf(R1, "failed", { error: "content_refused", retryable: true }));
+    expect(within(statusLine()).getByRole("button", { name: "重试" })).toBeTruthy();
+    for (const name of ["开始新话题", "换一个模型"]) expect(within(statusLine()).queryByRole("button", { name }), name).toBeNull();
+  });
+
+  it("content_refused offers a new topic, asked about first as everywhere", async () => {
+    const { transport, api } = await openAgentChat();
+    await runPush(transport, runOf(R1, "failed", { error: "content_refused", retryable: false }));
+    await click(within(statusLine()).getByRole("button", { name: "开始新话题" }));
+    expect(api.resetTopic).not.toHaveBeenCalled();
+    await click(within(screen.getByRole("dialog")).getByRole("button", { name: "开始新话题" }));
+    expect(api.resetTopic).toHaveBeenCalledWith(A1);
   });
 
   it("a cancelled reply shows nothing", async () => {

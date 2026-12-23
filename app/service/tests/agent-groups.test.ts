@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { expect, it } from "vitest";
 import { MAX_GROUP_MEMBERS } from "../src/conversations/store.ts";
 import { MESSAGE_COLUMNS, toStored, type MessageRow } from "../src/messages/model.ts";
@@ -393,6 +394,20 @@ it("the five hundredth Agent fits even with watchers and the next one is refused
   expect((await pull(a, id, await agent(a))).status).toBe(200);
   expect((await pull(a, id, await agent(a))).status).toBe(403);
   expect((await db.query("select 1 from memberships where conversation_id = $1 and left_seq is null and role = 'speaker'", [id])).rowCount).toBe(500);
+});
+
+it("an Agent that is no friend of one's own is refused as an unknown id is, in a full group too", async () => {
+  const { a, y, id } = await pair();
+  const theirs = await agent(await person());
+  const unknown = await pull(a, id, randomUUID());
+  expect(unknown.status).toBe(404);
+  expect(await pull(a, id, theirs)).toEqual(unknown);
+  // Beside one who is here already, too.
+  expect(await pull(a, id, y, theirs)).toEqual(await pull(a, id, y, randomUUID()));
+  await db.query(`with fill as (insert into principals (kind, handle, display_name, owner_id)
+                   select 'agent', 'seat_' || n, 'Seat ' || n, $1 from generate_series(1, $3::int) n returning id)
+                  insert into memberships (conversation_id, principal_id, role, joined_seq) select $2, id, 'speaker', 0 from fill`, [a.id, id, MAX_GROUP_MEMBERS - 2]);
+  expect(await pull(a, id, theirs)).toEqual(unknown);
 });
 
 it("only the owner can pick an external Agent at creation even with a live Agent friendship", async () => {

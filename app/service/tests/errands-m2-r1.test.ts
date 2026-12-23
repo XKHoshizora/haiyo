@@ -716,8 +716,8 @@ function recording(into: Seen[][]): Db {
 const flat = (text: string): string => text.replace(/\s+/g, " ").trim();
 const RUN_ROW_LOCK = /^select .* from agent_runs where id = \$1 for update$/;
 const ACCOUNT_LOCK = /^select tier, balance_micro::text from accounts where principal_id = \$1 for update$/;
-const ERRAND_LOCK = /from errands e where e\.id = \$1 for update$/;
-const THREAD_LOCK = /^select e\.id from errands e where e\.id = \$2 or \(e\.conversation_id = \$1 and .* order by e\.id for update$/;
+const ERRAND_LOCK = /from errands e where e\.id = \$1 for no key update$/;
+const THREAD_LOCK = /^select e\.id from errands e where e\.id = \$2 or \(e\.conversation_id = \$1 and .* order by e\.id for no key update$/;
 
 /**
  * The oracle (basis.ts's order: … → the errands → the run → the account), over one recorded transaction: the thread's errands are locked
@@ -737,7 +737,7 @@ function holdsLockOrder(sent: readonly Seen[]): string[] {
   for (const s of sent.slice(account)) {
     const t = flat(s.text);
     if (ERRAND_LOCK.test(t)) expect(held).toContain(String(s.values[0]));
-    if (/ from errands e .* for update of e skip locked$/.test(t)) for (const r of s.rows) expect(held).toContain(String(r.id));
+    if (/ from errands e .* for no key update of e skip locked$/.test(t)) for (const r of s.rows) expect(held).toContain(String(r.id));
   }
   return held;
 }
@@ -1301,7 +1301,7 @@ describe("R1S S3: a refusal tells the person, and the floor never refuses what s
 });
 
 describe("R1S S5: the lock-order oracle, extended — switch-off cancellation and opening recovery take every errand lock before the run row and the account", () => {
-  const PRELOCK = /^select e\.id from errands e where e\.id in \(select r\.errand_id from agent_runs r .* for update skip locked$/;
+  const PRELOCK = /^select e\.id from errands e where e\.id in \(select r\.errand_id from agent_runs r .* for no key update skip locked$/;
   const RUNS_LOCK = /^select r\.id from agent_runs r where r\.status in \('queued', 'running'\) and .* for update of r$/;
 
   test("the owner's words with the errands switch off: the cancelled ticket's errand locked before any run row; the ticket refused told", async () => {
@@ -1326,7 +1326,7 @@ describe("R1S S5: the lock-order oracle, extended — switch-off cancellation an
     for (const s of sent.slice(runs)) {
       const t = flat(s.text);
       if (ERRAND_LOCK.test(t)) expect(held).toContain(String(s.values[0]));
-      if (/from errands where id = any\(\$1::uuid\[\]\) order by id for update skip locked$/.test(t)) for (const r of s.rows) expect(held).toContain(String(r.id));
+      if (/from errands where id = any\(\$1::uuid\[\]\) order by id for no key update skip locked$/.test(t)) for (const r of s.rows) expect(held).toContain(String(r.id));
     }
     expect((await runsOf(t0.errand.id)).map((x) => [x.status, x.error])).toEqual([["cancelled", "owner_spoke"]]);
     expect((await oweds(db, t0.errand.id)).map((o) => [o.kind, o.refusedAt !== null])).toEqual([["final", true]]);
@@ -1362,7 +1362,7 @@ describe("R1S S5: the lock-order oracle, extended — switch-off cancellation an
     for (const s of recovery.slice(runRow)) {
       const t = flat(s.text);
       if (ERRAND_LOCK.test(t)) expect(held).toContain(String(s.values[0]));
-      if (/ from errands e .* for update of e skip locked$/.test(t)) for (const r of s.rows) (expect(held).toContain(String(r.id)), taken++);
+      if (/ from errands e .* for no key update of e skip locked$/.test(t)) for (const r of s.rows) (expect(held).toContain(String(r.id)), taken++);
     }
     expect(taken).toBeGreaterThan(0);
     // And it did take the second one's opening.
