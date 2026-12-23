@@ -17,6 +17,7 @@ import { FileCard } from "../ui/FileCard.jsx";
 import { FileViewer, canOpenFile } from "../ui/FileViewer.jsx";
 import { textForm } from "../ui/fileKind.js";
 import { previewOfMarkdown } from "../ui/markdownPreview.js";
+import { ChartPreview } from "../ui/ChartPreview.jsx";
 import { DocumentPreview, TablePreview } from "../ui/TablePreview.jsx";
 import { CardMotion } from "../ui/DisplayCards.jsx";
 import { DiagramFrom, SvgFile, TextWithDiagrams } from "../ui/DiagramBlock.jsx";
@@ -36,6 +37,7 @@ import { AgentModelSwitch, everywhereNote, levelLabel } from "./ModelPicker.jsx"
 import { AgentText, ProposalCard, Thinking, TopicDivider } from "./AgentChatBits.jsx";
 import { LearnedWeek, learnedWeekDraws } from "./LearnedWeek.jsx";
 import { MemoryNotice, memoryNoticeDraws } from "./MemoryChip.jsx";
+import { memberOpens } from "./PersonProfile.jsx";
 import { PersonaFactCard } from "./SocialCards.jsx";
 import { ErrandCard, errandCardDraws } from "./ErrandCard.jsx";
 import { ErrandVaultCard } from "./ErrandVaultCard.jsx";
@@ -249,7 +251,9 @@ function Preview({ preview, name, onOpen }) {
     if (!onOpen || String(window.getSelection?.() ?? "") !== "") return;
     onOpen(node.previousElementSibling?.querySelector("button") ?? null);
   });
-  return preview.title !== undefined ? <DocumentPreview preview={withoutMarks(preview, name)} tap={onOpen ? tap : null} /> : <TablePreview preview={preview} tap={onOpen ? tap : null} name={name} />;
+  if (preview.title !== undefined) return <DocumentPreview preview={withoutMarks(preview, name)} tap={onOpen ? tap : null} />;
+  // A table with a chart shows that in the place of its first rows (they are one tap away, with all the others).
+  return preview.chart ? <ChartPreview chart={preview.chart} name={name} tap={onOpen ? tap : null} /> : <TablePreview preview={preview} tap={onOpen ? tap : null} name={name} />;
 }
 
 /** The opening of a Markdown file without its marks. One with code in it stays as it is written: line by line, code cannot be told from marks. */
@@ -542,7 +546,23 @@ export function drawsRow(state, conv, msg) {
  */
 export const isPairChat = (conv) => conv.type === "human" || conv.type === "agent";
 
-export function MessageItem({ msg, fresh = false, conv, onReply, onJump, remote = null, flash = false, thinkingOpen = false, pictureArrives = null, pictureRedrawing = false }) {
+/**
+ * The picture beside a message. Another member's, in a group, opens what the member list opens (`memberOpens`): a person's profile — from
+ * there they can be asked to be a friend, blocked, reported or given a 备注名 —, or an Agent's card. The sheet is the chat's (`onOpen(id)`,
+ * ChatView.jsx), not this row's: the message may be recalled, or the list read again, while it is open.
+ */
+function SenderFace({ id, conv, name, onOpen }) {
+  const { state } = useStore();
+  const face = <Avatar id={id} size={40} />;
+  if (conv.type !== "group" || !onOpen || !memberOpens(state, id)) return face;
+  return (
+    <button type="button" className="msg-face" aria-label={`${name}的资料`} onClick={() => onOpen(id)}>
+      {face}
+    </button>
+  );
+}
+
+export function MessageItem({ msg, fresh = false, conv, onReply, onJump, onOpenMember = null, remote = null, flash = false, thinkingOpen = false, pictureArrives = null, pictureRedrawing = false }) {
   const { state, dispatch, actions } = useStore();
   // The menu of a bubble (long-press, right-click, the context-menu key): ui/BubbleMenu.jsx.
   // (Its menu also says when it was sent, in full: the time is no longer over each message.)
@@ -632,7 +652,7 @@ export function MessageItem({ msg, fresh = false, conv, onReply, onJump, remote 
     <li className={`msg ${mine ? "mine" : "theirs"}${agent ? " from-agent" : ""}${flash ? " flash" : ""}`} data-msg={msg.id} data-desk-seq={mine && msg.deskJob ? msg.seq : undefined}>
       {/* (Who and when, for a screen reader, on every message: the face says neither, and the time is no longer drawn on it.) */}
       <span className="sr-only">{msg.atTitle ? `${who}，${msg.atTitle}` : who}</span>
-      <Avatar id={msg.from} size={40} />
+      <SenderFace id={msg.from} conv={conv} name={who} onOpen={onOpenMember} />
       <div className="msg-main" title={msg.atTitle || undefined} {...bubbleMenu.bind}>
         {meta && (
           <div className="msg-meta">

@@ -61,6 +61,8 @@ export const VISIBLE_ONLY = "只读了看得见的文字，批注、删掉的修
  * file shows. A change is a new structure (send-file.ts, `from`).
  */
 export const MADE_NOTE = "这是这个表格的结构，calc 列和 totals 的数是系统算的。要在它的基础上改，就把整个结构改好，用 send_file 发一个新的 .xlsx，from 写这个文件的编号。";
+/** The same for a workbook with a chart (`chart` in its structure): a drawing changed is not a table written again. */
+export const MADE_CHART_NOTE = `${MADE_NOTE}只换图的画法，就不用写表：send_file 只写 name、from 和 chart。`;
 /** The first page of a Word file or a PDF an Agent made here: the Markdown it was made from. */
 export const MADE_DOCUMENT_NOTE = "这是这个文档的内容（Markdown）。要在它的基础上改，就把整篇改好，用 send_file 发一个新的 .docx 或 .pdf，from 写这个文件的编号；图片照样写成 ![说明](编号)。";
 /** The types of a file an Agent may have made here (send-file.ts). */
@@ -167,7 +169,7 @@ export async function readFile(deps: ToolDeps, scope: RunScope, input: FileInput
   const made = !found.inline && MADE_MIMES.has(found.mime) ? await madeOf(deps.db, attachmentId) : null;
   if (made !== null) {
     // (`paged` is given the characters from `from` on, as for every other file: a later page never repeats an earlier one.)
-    if (made.kind === "xlsx") return paged(deps, scope, { attachmentId, found, from }, Array.from(JSON.stringify(modelView(made))).slice(from), false, MADE_NOTE);
+    if (made.kind === "xlsx") return paged(deps, scope, { attachmentId, found, from }, Array.from(JSON.stringify(modelView(made))).slice(from), false, made.chart === undefined ? MADE_NOTE : MADE_CHART_NOTE);
     const numbers = new Map<string, string>();
     for (const id of new Set(made.pictures)) {
       const seen = await visibleFile(deps, scope, id);

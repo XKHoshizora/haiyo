@@ -85,18 +85,33 @@ export function costMicro(price: Price, input: number, output: number, cached = 
   return (BigInt(input) - read) * BigInt(price.inputMicroPerToken) + read * readPrice + BigInt(output) * BigInt(price.outputMicroPerToken);
 }
 
+/** Token counts, what was read from a prompt cache a part of the input. */
+export interface Counts {
+  inputTokens: number;
+  outputTokens: number;
+  cachedInputTokens?: number;
+}
+
+/** What is left of `cost` at `price` once the calls counted in `forgiven` (a part of what it is the cost of) are taken out. */
+export function lessForgiven(price: Price, cost: bigint, forgiven: Counts | undefined): bigint {
+  if (forgiven === undefined) return cost;
+  const theirs = costMicro(price, forgiven.inputTokens, forgiven.outputTokens, cachedCount(forgiven));
+  return cost > theirs ? cost - theirs : 0n;
+}
+
 /**
  * What a reply's calls have cost so far at `price`, before any cap: `spent` when it is two counts (the rounds' reported usage), else
  * `estimated` — what settlement would charge now.
  */
 export function costSoFarMicro(
   price: Price,
-  spent: { inputTokens: number; outputTokens: number; cachedInputTokens?: number } | null,
-  estimated: { inputChars: number; outputChars: number },
+  spent: (Counts & { forgiven?: Counts }) | null,
+  estimated: { inputChars: number; outputChars: number; cachedInputTokens?: number; forgiven?: Counts },
 ): bigint {
   const reported = spent !== null && isCount(spent.inputTokens) && isCount(spent.outputTokens);
-  if (!reported) return costMicro(price, estimated.inputChars, estimated.outputChars);
-  return costMicro(price, spent.inputTokens, spent.outputTokens, cachedCount(spent));
+  return reported
+    ? lessForgiven(price, costMicro(price, spent.inputTokens, spent.outputTokens, cachedCount(spent)), spent.forgiven)
+    : lessForgiven(price, costMicro(price, estimated.inputChars, estimated.outputChars, cachedCount(estimated)), estimated.forgiven);
 }
 
 /** What `usage` says was read from a prompt cache, when that is a count; else none. */

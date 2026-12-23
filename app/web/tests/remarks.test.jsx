@@ -70,6 +70,11 @@ describe("the one helper", () => {
     expect(applyRemark(model, ANN, "阿安")).toBe(model);
     expect(applyRemark(model, "00000000-0000-4000-8000-0000000000ff", "谁")).toBe(model);
     model = applyRemark(model, ANN, null);
+    // An Agent I only asked for is held by its row of the contacts list alone: my name for it changes there too.
+    const asked = { ...model, agentContacts: { mine: [{ agentId: "00000000-0000-4000-8000-0000000000fe", agent: { handle: "x.y", displayName: "旅伴", ownerName: "阿波" } }], waiting: [] } };
+    const named = applyRemark(asked, "00000000-0000-4000-8000-0000000000fe", "小旅");
+    expect(named.agentContacts.mine[0].agent.remark).toBe("小旅");
+    expect("remark" in applyRemark(named, "00000000-0000-4000-8000-0000000000fe", null).agentContacts.mine[0].agent).toBe(false);
     expect("remark" in model.principals[ANN]).toBe(false);
     expect("remark" in model.social.friends[0]).toBe(false);
     expect(toView(model).people[ANN]).toMatchObject({ name: "小安", displayName: "小安" });

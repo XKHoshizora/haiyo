@@ -133,8 +133,11 @@ describe("account.grant (发放点数)", () => {
     for (const points of ["0", "0.000000", "-5", "+5", "1.0000001", "abc", "1e3", "", " 5", "1234567890123"]) {
       expect([points, await grant({ principalId: mika.id, points })]).toMatchObject([points, { status: 400, json: { error: "invalid_points", message: "点数要大于 0，最多 6 位小数" } }]);
     }
-    // The owner role has no number yet: it cannot grant.
-    expect(await grant({ principalId: mika.id, points: "1" })).toMatchObject({ status: 409, json: { error: "over_ceiling", left: "0", message: "这个数超过了今天还能发放的 0 点" } });
+    // The owner role has no number yet: it cannot grant, today or any day, and the refusal names what sets the number.
+    expect(await grant({ principalId: mika.id, points: "1" })).toMatchObject({
+      status: 409,
+      json: { error: "no_ceiling", message: "还没有设置每天最多能发放多少点。请先在服务器上运行一次：node dist/cli.js ceiling:set --role owner --points <点数>" },
+    });
 
     expect(await ledger(mika.id)).toEqual([]);
     expect(await ledger(me.id)).toEqual([]);
@@ -448,9 +451,9 @@ describe("the ceiling per role and UTC day", () => {
     await db.query("update role_day_ceilings set day = day - 1");
     expect((await send(o, "account.grant", body({ principalId: mika.id, points: "1" }))).status).toBe(200);
     expect(await ceilingToday(db, "owner")).toMatchObject({ issuedMicro: 1n * P, ceilingMicro: 100n * P, leftMicro: 99n * P });
-    // None: the role cannot grant, whatever it issued.
+    // None: the role cannot grant, whatever it issued — and that is said as no number, not as nothing left today.
     const set = await setCeiling(db, "owner", null);
-    expect((await send(o, "account.grant", body({ principalId: mika.id, points: "1" }))).json).toMatchObject({ error: "over_ceiling", left: "0" });
+    expect((await send(o, "account.grant", body({ principalId: mika.id, points: "1" }))).json).toMatchObject({ error: "no_ceiling", role: "owner" });
     const rows = (await db.query("select actor, command, target_ids, fields from admin_audit where command = 'ceiling.set' order by id")).rows;
     expect(rows.at(-1)).toEqual({ actor: "maintenance", command: "ceiling.set", target_ids: ["role:owner"], fields: { ceilingMicro: null, day: set.day } });
     expect(rows[0]).toMatchObject({ fields: { ceilingMicro: micro(100) } });

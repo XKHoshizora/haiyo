@@ -110,7 +110,7 @@ export function httpTransport({ timers, WebSocketImpl } = {}) {
 
 // ───────── the site's limits (several attachments in one message, design 2026-12-01 §3)
 //
-// `GET /api/site` says how many files one message may carry (`attachmentsPerMessage`: 1, or 10 once the operator turned albums on). It
+// `GET /api/site` says how many files one message may carry (`attachmentsPerMessage`: 10, or 1 where the operator turned albums off). It
 // is asked on every connection, the first and each reconnect, beside the connection's own work and never holding it up: turning the
 // switch on (or off, or a rollback) restarts the service, which closes every socket, so every tab reads it again. Held in
 // `model.site`. It is 1 from the moment a connection STARTS (a 10 of the connection before never outlives it: after a rollback that

@@ -604,12 +604,15 @@ export function withDeliveries(
  * read with `read_file` when it is changed.
  */
 export const TABLE_FACT_MAX_WEIGHT = 800;
-/** A made table as its reply's record states it (design 2026-12-16 §1): the structure, calc cells and totals filled in; or its outline. */
-export function tableFact(table: Table): { sheets: unknown } | { outline: unknown; note: string } {
-  const view = modelView(table);
-  if (weight(JSON.stringify(view.sheets)) <= TABLE_FACT_MAX_WEIGHT) return { sheets: view.sheets };
+/**
+ * A made table as its reply's record states it (design 2026-12-16 §1): the structure, calc cells and totals filled in; or its outline.
+ * What was drawn of it stays with either, as the reply was told it: 「十月怎么这么多」 needs no round to read the file again.
+ */
+export function tableFact(table: Table): { sheets: unknown; chart?: unknown } | { outline: unknown; chart?: unknown; note: string } {
+  const { sheets, ...drawn } = modelView(table);
+  if (weight(JSON.stringify(sheets)) <= TABLE_FACT_MAX_WEIGHT) return { sheets, ...drawn };
   const outline = table.sheets.map((s) => ({ name: keptText(s.name, null, 40), columns: s.columns.slice(0, 20).map((c) => keptText(c.title, null, 20)), rows: s.rows.length }));
-  return { outline, note: "表的内容在文件里，要改先用 read_file 读它" };
+  return { outline, ...drawn, note: table.chart === undefined ? "表的内容在文件里，要改先用 read_file 读它" : "表的内容在文件里，要改先用 read_file 读它；只换图的画法不用读，send_file 只写 name、from 和 chart" };
 }
 
 /**

@@ -34,19 +34,20 @@ async function settled(ownerId: string, points: number, o: { source?: "site" | "
 }
 
 /**
- * One call on a site model that failed with nothing written (settled at 0: nobody pays for it) after its upstream read `input` tokens, at
- * `inPrice` micro-points a token, as its run was admitted; `reported`: the upstream said how many (else the count is the service's own).
+ * One call on a site model that failed with nothing written (nobody pays for it) after its upstream read `input` tokens, at `inPrice`
+ * micro-points a token, as its run was admitted; `reported`: the upstream said how many (else the count is the service's own).
+ * `forgiven`: recorded at that cost, all of it forgiven, as settlement does since 2026-12-23; before, at 0.
  */
-async function failed(ownerId: string, input: number, inPrice: number, reported = true) {
+async function failed(ownerId: string, input: number, inPrice: number, reported = true, forgiven = false) {
   const run = await db.query<{ id: string }>(
     `insert into agent_runs (purpose, owner_id, status, source, model, charge_to, input_micro_per_token, output_micro_per_token, finished_at)
      values ('draft', $1, 'done', 'site', 'fast', 'balance', $2, 99, now()) returning id`,
     [ownerId, inPrice],
   );
   await db.query(
-    `insert into usage_records (owner_id, run_id, purpose, source, model, input_tokens, output_tokens, estimated, cost_micro, outcome, created_at)
-     values ($1, $2, 'draft', 'site', 'fast', $3, 0, $4, 0, 'failed', $5)`,
-    [ownerId, run.rows[0]!.id, input, !reported, NOON],
+    `insert into usage_records (owner_id, run_id, purpose, source, model, input_tokens, output_tokens, estimated, cost_micro, forgiven_micro, outcome, created_at)
+     values ($1, $2, 'draft', 'site', 'fast', $3, 0, $4, $6, $6, 'failed', $5)`,
+    [ownerId, run.rows[0]!.id, input, !reported, NOON, forgiven ? input * inPrice : 0],
   );
 }
 
@@ -91,12 +92,15 @@ describe("what the site spent on its models", () => {
     // The upstream said nothing of what it read: the service's own count is an estimate, and so is the day's figure.
     await failed(a.id, 2_000_000, 3, false);
     expect(await totals(NOON)).toEqual([{ day: "2026-12-16", microUsd: 9_000n, estimated: true }]);
+    // One recorded at its true cost, forgiven, is counted once: 500 000 × 3 micro-points, $0.0015.
+    await failed(a.id, 500_000, 3, true, true);
+    expect(await totals(NOON)).toEqual([{ day: "2026-12-16", microUsd: 10_500n, estimated: true }]);
     // A call whose usage was not reported and that cost something: estimated too. One that cost nothing changes nothing.
     await settled(a.id, 1, { estimated: true, at: new Date("2026-12-15T04:00:00Z") });
     await settled(a.id, 0, { estimated: true, at: new Date("2026-12-14T04:00:00Z") });
     await settled(a.id, 2, { at: new Date("2026-12-14T04:00:00Z") });
     expect(await totals(NOON, 7)).toEqual([
-      { day: "2026-12-16", microUsd: 9_000n, estimated: true },
+      { day: "2026-12-16", microUsd: 10_500n, estimated: true },
       { day: "2026-12-15", microUsd: 1_000n, estimated: true },
       { day: "2026-12-14", microUsd: 2_000n, estimated: false },
     ]);
