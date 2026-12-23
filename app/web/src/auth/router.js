@@ -100,10 +100,18 @@ export function navigate(path, { replace = false } = {}) {
 const INVITE = /^#([A-Za-z0-9_-]{6,100})$/;
 const readInvite = () => (cleanPath(globalThis.location.pathname) === "/register" && INVITE.exec(globalThis.location.hash)?.[1]) || "";
 /**
- * The code of the invitation's link that is open (`/register#<code>`), "" for none. It stays where it is: what is after the `#` is sent to
- * nobody, and a reload finds it again. (Another link pasted into this tab loads no page: the browser says it as a `popstate`.)
+ * The code of the invitation's link that is open (`/register#<code>`), "" for none. It stays where it is until the registration is taken
+ * (`forgetInvitation`): what is after the `#` is sent to nobody, and a reload finds it again. (Another link pasted into this tab loads no
+ * page: the browser says it as a `popstate`.)
  */
 export const useInvitation = () => useSyncExternalStore(subscribe, readInvite, readInvite);
+/** The registration was taken: its code leaves the address bar and the history's entry, where the next one at this browser could read it. */
+export function forgetInvitation() {
+  if (!readInvite()) return;
+  const { pathname, search } = globalThis.location;
+  globalThis.history.replaceState(globalThis.history.state, "", pathname + search);
+  notify();
+}
 
 // ───────── where a signed-out visit was going
 let returnTo = null;

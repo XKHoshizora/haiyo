@@ -3,7 +3,7 @@ import React, { useEffect, useId, useRef, useState } from "react";
 import { PRODUCT_NAME, titled } from "../brand.js";
 import { BrandMark, Btn, Field, Notice, TextLink, focusInvalid } from "../ui/primitives.jsx";
 import { fieldOf, messageFor, needsRegistration, verifyMessage } from "./errors.js";
-import { clearResetToken, navigate, takeResetToken, takeReturn, useInvitation } from "./router.js";
+import { clearResetToken, forgetInvitation, navigate, takeResetToken, takeReturn, useInvitation } from "./router.js";
 import * as rules from "./validation.js";
 import { DELETION_WITHDRAWN, undoDeletionText } from "./deletion.js";
 import { AuthPage } from "../ui/AuthPage.jsx";
@@ -299,6 +299,10 @@ export function Register({ api, signedIn }) {
   useEffect(() => {
     if (invitation) setField("inviteCode", invitation);
   }, [invitation]);
+  // (Once the page says so, not before: the form must not ask for a code in between.)
+  useEffect(() => {
+    if (sentTo) forgetInvitation();
+  }, [sentTo]);
 
   if (sentTo) {
     // Registration answers alike for new and existing accounts, including when no mail was queued.

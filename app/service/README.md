@@ -4866,7 +4866,7 @@ session's sockets close within 30 s. (`tests/session-rolling.test.ts`.)
   `/verify?error=CODE`). A link only ever verifies the account it was mailed for.
 - Cookie `signup_browser` (`src/auth/signup-browser.ts`; HttpOnly, SameSite=Lax, Path `/api/auth/verify-email`, 24 h): a random
   secret, set by every 201 (also when nothing was created, so the answers are alike); the account made keeps its SHA-256, in
-  `verification`. The mail's link opened with it signs the person in (`GET /api/auth/verify-email`).
+  `verification`. The mail's link opened with it signs the person in (`GET /api/auth/verify-email`), once: both are gone then.
   The e-mail must be verified before sign-in works.
 - While the site requires the terms, the account made records the acceptance with it (Terms, below), in the same
   transaction; an address that already had a verified account gets nothing recorded (nothing was made).

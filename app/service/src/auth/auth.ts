@@ -23,7 +23,7 @@ import { holdUntilFloor, startAnswerClock, type AnswerFloor } from "./answer-flo
 import { isVerified, pendingInviteOf, takeInviteUse } from "./invites.ts";
 import { RESET_PASSWORD_TTL_SECONDS, VERIFY_EMAIL_TTL_SECONDS, resetPasswordMail, verifyEmailMail } from "./mail-copy.ts";
 import { mailPolicy, sendMail } from "./mailer.ts";
-import { takeSignupBrowser } from "./signup-browser.ts";
+import { takeSignupBrowser, usedSignupBrowser } from "./signup-browser.ts";
 
 export const AUTH_BASE_PATH = "/api/auth";
 /**
@@ -700,9 +700,13 @@ export function registerAuthRoutes(app: FastifyInstance, rateLimitScale: number,
           // The browser that registered is let in by its link (the hook of `createAuth`). Also when the account is verified already: what
           // opened the link first may have been the mailbox's scanner. A link mailed for an account since replaced signs in nobody.
           const linked = await findAccountByEmail(t, email);
-          if (linked && (payload?.userId === undefined || payload.userId === linked.userId) && (await takeSignupBrowser(t, req.headers.cookie, linked.userId))) {
-            watches.getStore()!.signsIn = linked.userId;
-          }
+          const here = linked !== null && (payload?.userId === undefined || payload.userId === linked.userId) && (await takeSignupBrowser(t, req.headers.cookie, linked.userId));
+          if (here) watches.getStore()!.signsIn = linked.userId;
+          /** The answer, the browser's secret taken from it where it was used: as its record, which goes with this transaction. */
+          const answered = (response: Response) => {
+            if (here) response.headers.append("set-cookie", usedSignupBrowser(app.deps.config.appOrigin));
+            return response;
+          };
           if (pending) await t.query("savepoint before_verification");
           const response = await handle();
           if (pending && response.status < 400 && (await isVerified(t, pending.userId))) {
@@ -716,7 +720,7 @@ export function registerAuthRoutes(app: FastifyInstance, rateLimitScale: number,
                 if (affected.length) whenCommitted(() => app.deps.social.emit(affected, req.log));
               }
               // Commit the cleanup for the JSON error (400) as well as the redirect (302).
-              return { commit: inviteRunOutAnswer(callbackURL, app.deps.config.appOrigin) };
+              return { commit: answered(inviteRunOutAnswer(callbackURL, app.deps.config.appOrigin)) };
             }
           }
           // Only a successful redirect to our verification page carries an explicit success marker. A browser nobody was signed in to goes
@@ -725,7 +729,8 @@ export function registerAuthRoutes(app: FastifyInstance, rateLimitScale: number,
           if (location === "/verify" || location === `${app.deps.config.appOrigin}/verify`) {
             response.headers.set("location", `${location}?verified=1${response.headers.has("set-cookie") ? "" : `#${encodeURIComponent(email)}`}`);
           }
-          return response;
+          // (A failed one is rolled back, the record's removal with it.)
+          return response.status < 400 ? answered(response) : response;
         };
       },
     },

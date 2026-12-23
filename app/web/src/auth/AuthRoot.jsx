@@ -37,12 +37,16 @@ export function AuthRoot({ api = routes, createLayer = createDataLayer, children
   const [session, setSession] = useState({ status: "loading", expired: false });
   const accountId = useRef(null);
   const requested = useRef(false);
+  // What the sign-in has to say in the app it opens, with the account it is about: kept until the app takes it, once (AppShell.jsx; the
+  // terms may be asked in between, and somebody else may sign in in another tab meanwhile).
+  const news = useRef(null);
 
   const signingOut = useRef(false);
 
   const end = useCallback((expired) => {
     // The service closes our socket with 4001 on a deliberate sign-out too; that is not an expiry.
     const wasExpired = expired && !signingOut.current;
+    news.current = null;
     bumpSessionEpoch();
     setAccount(null);
     pushSessionEnded(); // (In the iOS shell: the badge goes; a no-op in a browser.)
@@ -57,6 +61,7 @@ export function AuthRoot({ api = routes, createLayer = createDataLayer, children
       // The cookie already belongs to the next account. A DELETE would unbind their phone.
       // Drop the old registration locally so the new layer registers and moves the token.
       if (another) pushSessionEnded();
+      if (news.current?.id !== me.id) news.current = null;
       // A retired layer (the account changed under it) is never started again, whoever is confirmed now (T2 fix 4, U1).
       const retired = boxRef.current.layer.isRetired?.() === true;
       // A new session epoch first: an answer of the session before that lands from now on (a 401 included) is about that session.
@@ -83,17 +88,15 @@ export function AuthRoot({ api = routes, createLayer = createDataLayer, children
     },
     [createLayer],
   );
-  // What the sign-in has to say in the app it opens: kept until the app takes it, once (AppShell.jsx; the terms may be asked in between).
-  const news = useRef(null);
   const signedInWith = useCallback(
     (me, said = null) => {
-      news.current = said;
+      news.current = said && { id: me.id, said };
       confirm(me);
     },
     [confirm],
   );
   const takeNews = useCallback(() => {
-    const said = news.current;
+    const said = news.current?.said ?? null;
     news.current = null;
     return said;
   }, []);

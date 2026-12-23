@@ -59,6 +59,22 @@ describe("the verification mail's link in the browser that registered", () => {
     expect((await signIn(app, p.email, PASSWORD)).statusCode).toBe(200);
   });
 
+  test("used, the secret leaves the browser as its record leaves the site; a link that does not use it leaves both", async () => {
+    const taken = (res: { headers: Record<string, unknown> }) => [res.headers["set-cookie"] ?? []].flat().map(String).filter((c) => c.startsWith("signup_browser="));
+    const p = await register();
+    const theirs = await register();
+    expect(taken(await open(p.email))).toEqual([]);
+    expect(taken(await open(theirs.email, p.cookie))).toEqual([]);
+    const res = await open(p.email, p.cookie);
+    expect(taken(res)).toEqual(["signup_browser=; Path=/api/auth/verify-email; Max-Age=0; HttpOnly; SameSite=Lax"]);
+    expect([res.headers.location, await whoIsIn(res)]).toEqual([`${origin()}/verify?verified=1`, p.handle]);
+    // Also where the link fails for its invitation: the account is gone, and its record with it.
+    const late = await register();
+    await db.query("update invites set revoked_at = now() where code_hash = $1", [hashInviteCode(late.inviteCode)]);
+    const refused = await open(late.email, late.cookie);
+    expect([refused.headers.location, taken(refused).length]).toEqual([`${origin()}/verify?error=INVITE_USED_UP`, 1]);
+  });
+
   test("somebody else's registration of an address never opens a session for whoever owns the mailbox, nor for them without the link", async () => {
     const theirs = await register();
     const mine = await register();

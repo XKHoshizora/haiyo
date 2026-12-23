@@ -245,6 +245,36 @@ describe("sign-in", () => {
     expect(said).toEqual(["注销已取消，账号照常使用。", null]);
   });
 
+  it("that news is the account's that signed in: somebody else signed in in another tab, while the terms still stood here, is not given it", async () => {
+    at("/signin");
+    const said = [];
+    const App = () => {
+      const session = useSession();
+      return <button type="button" onClick={() => said.push(session.takeNews())}>news</button>;
+    };
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: "account_changed" }), { status: 409, headers: { "content-type": "application/json" } })));
+    try {
+      const api = outApi({
+        signIn: vi.fn(async () => ({ redirect: false, deletionWithdrawn: true })),
+        acceptTerms: (body) => request("POST", "/api/me/terms", body),
+      });
+      mount(api, () => <App />);
+      await screen.findByRole("button", { name: "登录" });
+      api.getMe = vi.fn().mockResolvedValueOnce({ ...ANN, termsAccepted: false, termsRequired: true }).mockResolvedValueOnce(BO);
+      typeInto("邮箱", "ann@x.com");
+      typeInto("密码", "0123456789");
+      submit("登录");
+      expect(await screen.findByRole("heading", { name: "请确认条款" })).toBeTruthy();
+      tickAcceptance();
+      submit("同意并继续");
+      fireEvent.click(await screen.findByText("news"));
+      expect(api.getMe).toHaveBeenCalledTimes(2);
+      expect(said).toEqual([null]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("a link to a page of the app, opened signed out, is that page after signing in (not the list)", async () => {
     const api = signInApi();
     at("/chat/00000000-0000-4000-8000-0000000000c1");
@@ -347,16 +377,21 @@ describe("register", () => {
       tickAcceptance();
     };
 
-    it("asks for no code: it is sent with the rest, and stays after the # (in no request, no log)", async () => {
+    it("asks for no code: it is sent with the rest, stays after the # until then (in no request, no log), and is gone from there once taken", async () => {
       const api = await openLink();
       expect(screen.queryByLabelText("邀请码")).toBeNull();
       expect(screen.getByText("你收到了邀请，填好下面几项就能注册。")).toBeTruthy();
       fillRest();
+      expect(location.hash).toBe(`#${CODE}`);
+      const entries = history.length;
       submit("注册");
       await screen.findByText(/新账号请到 ann@x.com 查收验证邮件/);
       expect(api.register.mock.calls[0][0]).toMatchObject({ inviteCode: CODE, email: "ann@x.com" });
+      // Until the registration is taken a reload has to find the code again. From then on it is of no use to this person, but still good for
+      // whoever reads it off the address bar or the browser's history: it leaves both, in the same entry.
       expect(place()).toBe("/register");
-      expect(location.hash).toBe(`#${CODE}`);
+      await waitFor(() => expect(location.hash).toBe(""));
+      expect(history.length).toBe(entries);
     });
 
     it("a code that is refused is shown with what is wrong, everything typed kept; another invitation's link opened there is taken", async () => {
@@ -366,6 +401,7 @@ describe("register", () => {
       submit("注册");
       await screen.findByText("邀请码无效、已过期或已用完，请向邀请你的人确认。");
       expect(screen.getByLabelText("邀请码").value).toBe(CODE);
+      expect(location.hash).toBe(`#${CODE}`);
       await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText("邀请码")));
       act(() => {
         at("/register#Zyxwvutsrq9876543210");

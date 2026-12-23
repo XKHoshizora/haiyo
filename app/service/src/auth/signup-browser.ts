@@ -19,15 +19,21 @@ const COOKIE = "signup_browser";
 const NOTE = "signup-browser:";
 const noteOf = (secret: string) => NOTE + createHash("sha256").update(secret).digest("hex");
 
+/** The browser's cookie: `secret` for `seconds`. */
+const cookieOf = (appOrigin: string, secret: string, seconds: number): string =>
+  `${COOKIE}=${secret}; Path=/api/auth/verify-email; Max-Age=${seconds}; HttpOnly; SameSite=Lax${new URL(appOrigin).protocol === "https:" ? "; Secure" : ""}`;
+
 /**
  * A new secret and the `set-cookie` that leaves it in the browser. EVERY accepted registration sets one, also for an address that has an
  * account already, whose secret is noted nowhere: the answer must not tell the two apart.
  */
 export function newSignupBrowser(appOrigin: string): { secret: string; cookie: string } {
   const secret = randomBytes(32).toString("base64url");
-  const secure = new URL(appOrigin).protocol === "https:" ? "; Secure" : "";
-  return { secret, cookie: `${COOKIE}=${secret}; Path=/api/auth/verify-email; Max-Age=${VERIFY_EMAIL_TTL_SECONDS}; HttpOnly; SameSite=Lax${secure}` };
+  return { secret, cookie: cookieOf(appOrigin, secret, VERIFY_EMAIL_TTL_SECONDS) };
 }
+
+/** The `set-cookie` that takes the secret out of the browser again: it was used (`takeSignupBrowser`), and opens nothing any more. */
+export const usedSignupBrowser = (appOrigin: string): string => cookieOf(appOrigin, "", 0);
 
 /** Notes, in the registration's transaction, that the new account `userId` was made in the browser holding `secret`. */
 export async function rememberSignupBrowser(q: Queryable, secret: string, userId: string): Promise<void> {
