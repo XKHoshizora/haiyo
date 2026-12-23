@@ -8303,7 +8303,10 @@ the calls that ran and answered with something usable looked up goes with the po
 summed usage, or, with any round unreported (the record then says `estimated`), the sum, per round, of its reported usage
 (its hidden reasoning included, as the upstream counts it), or of its estimate when it reported none — the
 conversation's, plus the tools and the rounds it carried (none for a round whose upstream refused the tools), at the
-model's ratio; what it wrote, its tool calls included; a round that failed counts only the usage its upstream reported,
+model's ratio; what it wrote, its tool calls included. A round cut off by a stop or the time counts as its input what its
+vendor said as it began (Anthropic's `message_start`, `ModelCall.onBegun`; none said: the estimate). One round that reported nothing
+changes nothing of the others: what they read from a prompt cache keeps its price (`tests/stopped-reply-cost.test.ts`).
+A round that failed counts only the usage its upstream reported,
 and the rounds that completed before it count as any: a reply that fails, or answers nothing, after them is charged what
 they used. Such a reply teaches the ratio nothing (Metering, Token estimates). Only counts and
 outcome classes are logged: never a tool's input or output, the model's text, or a name it made up.

@@ -255,6 +255,26 @@ describe("a hint can never cost a reply, a model or a tool", () => {
     expect(await send({ cachePrefix: undefined }).catch((err: unknown) => err)).toMatchObject({ code: "provider_unavailable", usage: undefined });
   });
 
+  it("tells what the vendor said as it began, so that a call stopped before its finish is not unreported; a relay's 0 is no report", async () => {
+    const told: unknown[] = [];
+    const stoppedAfter = async (input: number) => {
+      const stop = new AbortController();
+      stub.answer((_req, res) => {
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        const start = cannedStream("anthropic", "text").split("\n\n")[0]!;
+        res.write(start.replace('"input_tokens":11,', `"input_tokens":${input},"cache_creation_input_tokens":${input * 2},"cache_read_input_tokens":${input * 3},`) + "\n\n");
+      });
+      // Told, or (nothing to tell) after a moment: the stream stays open either way until it is stopped.
+      setTimeout(() => stop.abort(new Error("stopped")), 300);
+      await expect(send({ upstreamId: "stopped", signal: stop.signal, onBegun: (usage) => told.push(usage) })).rejects.toThrow("stopped");
+    };
+    await stoppedAfter(10);
+    // 10 of its own, 20 written to the cache and 30 read from it.
+    expect(told).toEqual([{ inputTokens: 60, outputTokens: 1, cachedInputTokens: 30, cacheWriteTokens: 20 }]);
+    await stoppedAfter(0);
+    expect(told).toHaveLength(1);
+  });
+
   it("keeps the hints on while another refused field is left out or a replay is lowered", async () => {
     const upstreamId = "other-field";
     await send({ upstreamId });

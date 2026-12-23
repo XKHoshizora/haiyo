@@ -177,6 +177,12 @@ export interface ModelCall {
   /** Told once a request of the call answered (`answered`): what a fallback before it may then remember (agents/port-impl.ts). */
   onAnswered?: () => void;
   /**
+   * Told what the vendor said a request used as it began (Anthropic's `message_start`: its input, with what was read from the cache
+   * and written to it). A call that is stopped, or fails, never reaches the finish that reports its usage: this is then all that is
+   * known of it. Never told of a protocol, or a relay, that says nothing until the end.
+   */
+  onBegun?: (usage: ModelUsage) => void;
+  /**
    * The sends left for this call over every fallback (`MAX_SENDS` in all): a call made again in place of a refused one — on
    * Chat after Responses refused a recording, at a smaller window — is given the same object. Absent: a fresh one.
    */
@@ -1363,7 +1369,8 @@ const BEFORE_THE_VENDOR: ReadonlySet<StreamPart["type"]> = new Set(["start", "st
 
 /**
  * What Anthropic's `message_start` says the request used so far (its usage, as the adapter passes it on), in the gateway's terms:
- * the input with what was read from the cache and written to it, as `usageOf` counts it at the finish. Null: it said no input.
+ * the input with what was read from the cache and written to it, as `usageOf` counts it at the finish. Null: it said no input, or
+ * none yet — no request has 0 tokens of it: a relay that fills the count in at the end.
  */
 function startUsage(metadata: unknown): ModelUsage | null {
   const raw = record(record(record(metadata)?.anthropic)?.usage);
@@ -1372,8 +1379,10 @@ function startUsage(metadata: unknown): ModelUsage | null {
   if (input === undefined) return null;
   const read = count(raw?.cache_read_input_tokens);
   const written = count(raw?.cache_creation_input_tokens);
+  const inputTokens = input + (read ?? 0) + (written ?? 0);
+  if (inputTokens === 0) return null;
   return {
-    inputTokens: input + (read ?? 0) + (written ?? 0), outputTokens: count(raw?.output_tokens) ?? 0,
+    inputTokens, outputTokens: count(raw?.output_tokens) ?? 0,
     ...(read === undefined ? {} : { cachedInputTokens: read }), ...(written === undefined ? {} : { cacheWriteTokens: written }),
   };
 }
@@ -1514,6 +1523,7 @@ async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refu
             // Only a request that differs in the hints alone can say they were at fault. A later success,
             // with a shorter replay or without the tools, cannot. A vendor that began took the request as it was.
             if (hints || unhinted) caches.learned(modelId, !unhinted);
+            if (event.usage !== null) call.onBegun?.(event.usage);
             if (call.cachePrefix !== undefined) reported = event.usage;
             continue;
           }

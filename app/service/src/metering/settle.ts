@@ -101,7 +101,8 @@ interface Taken {
  * - Tokens: `usage` as reported; when none was reported (or it is not two whole non-negative numbers), `fallback` (the
  *   caller's estimate: text in weight, the input's times the model's learned ratio, images and PDFs at their
  *   constants; tokens.ts) and the record says `estimated`. `fallback` is ours, so its counts must be
- *   whole numbers of 0 or more: anything else throws before anything is read or written.
+ *   whole numbers of 0 or more: anything else throws before anything is read or written. Its cache counts are what the
+ *   upstream said of the rounds that did report: priced and recorded as reported usage's are.
  * - Cost (`cost_micro`, the true cost): the tokens at the unit prices its admission wrote on the run, input the upstream said it read
  *   from a prompt cache at the price for that when the model has one (prices.ts `costMicro`; `admittedPrice`: a
  *   reply keeps the price it started with, whatever the back office changed since), or — a run admitted before those were written —
@@ -138,7 +139,7 @@ export async function settle(
   config: Pick<Config, "freeDailyMicro" | "siteTimezone" | "siteModels" | "memory"> & Partial<Pick<Config, "images" | "siteNumbers">>,
   runId: string,
   usage: Usage | null,
-  fallback: { inputChars: number; outputChars: number; reported?: Usage },
+  fallback: { inputChars: number; outputChars: number; cachedInputTokens?: number; cacheWriteTokens?: number },
   outcome: Outcome,
   now: Date,
   { forgiveAll = false, log }: { forgiveAll?: boolean; log: SettleLog },
@@ -161,14 +162,14 @@ export async function settle(
   const reported = usage !== null && isCount(usage.inputTokens) && isCount(usage.outputTokens);
   const input = reported ? usage.inputTokens : fallback.inputChars;
   const output = reported ? usage.outputTokens : fallback.outputChars;
-  const cache = reported ? usage : fallback.reported;
+  const cache = reported ? usage : fallback;
   let modelCost = 0n;
   let priced = true;
   if (run.source === "site" && !(outcome === "failed" && output === 0) && input + output > 0) {
     // The prices it was admitted at; a run admitted before they were written, at the configuration's as it is now.
     const site = admittedPrice(run) ?? config.siteModels.find((m) => m.id === run.model);
     if (site) {
-      modelCost = costMicro(site, input, output, cache ? cachedCount(cache) : 0);
+      modelCost = costMicro(site, input, output, cachedCount(cache));
     } else {
       priced = false;
       log.warn({ runId, model: run.model }, "settle: the run's site model is no longer configured, so its cost is unknown: recorded as 0 and not charged");
@@ -178,7 +179,7 @@ export async function settle(
   // Site spending includes the input of a failed call even when the owner owes nothing.
   const failedInput = outcome === "failed" && output === 0;
   const upstream = run.site_price ?? (failedInput ? admittedPrice(run) : null);
-  const siteCost = upstream && costMicro(upstream, input, output, cache ? cachedCount(cache) : 0);
+  const siteCost = upstream && costMicro(upstream, input, output, cachedCount(cache));
   const ordinary = failedInput ? BigInt(input) * BigInt(run.admitted_in ?? 0) : modelCost;
   const drawn = run.drawn ?? null;
   const taken =
@@ -197,7 +198,7 @@ export async function settle(
       cost.toString(), taken.freeMicro.toString(), taken.balanceMicro.toString(), taken.memoryMicro.toString(), forgivenMicro.toString(), outcome,
       run.web_searches, taken.webMicro.toString(), Number(run.money_rule), taken.debtMicro.toString(),
       // What the upstream said of a prompt cache, as it said it (a part of the input): never guessed for an estimate.
-      cache ? cacheCount(cache.cachedInputTokens, cache.inputTokens) : null, cache ? cacheCount(cache.cacheWriteTokens, cache.inputTokens) : null,
+      cacheCount(cache.cachedInputTokens, input), cacheCount(cache.cacheWriteTokens, input),
       siteCost !== null && siteCost !== ordinary ? siteCost.toString() : null,
     ],
   );

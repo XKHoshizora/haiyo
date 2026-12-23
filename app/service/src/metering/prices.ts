@@ -92,10 +92,10 @@ export function costMicro(price: Price, input: number, output: number, cached = 
 export function costSoFarMicro(
   price: Price,
   spent: { inputTokens: number; outputTokens: number; cachedInputTokens?: number } | null,
-  estimated: { inputChars: number; outputChars: number },
+  estimated: { inputChars: number; outputChars: number; cachedInputTokens?: number },
 ): bigint {
   const reported = spent !== null && isCount(spent.inputTokens) && isCount(spent.outputTokens);
-  if (!reported) return costMicro(price, estimated.inputChars, estimated.outputChars);
+  if (!reported) return costMicro(price, estimated.inputChars, estimated.outputChars, cachedCount(estimated));
   return costMicro(price, spent.inputTokens, spent.outputTokens, cachedCount(spent));
 }
 

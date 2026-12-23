@@ -46,9 +46,9 @@ export interface CallToolsOptions {
 type Step =
   | Answer
   | { kind: "tools"; calls: Array<{ name: string; input: unknown; id?: string; text?: string }>; options: CallToolsOptions }
-  | { kind: "fail"; code: ModelErrorCode; afterText: string; afterReasoning: string; status?: number; usage?: ModelUsage }
+  | { kind: "fail"; code: ModelErrorCode; afterText: string; afterReasoning: string; status?: number; usage?: ModelUsage; begun?: ModelUsage }
   | { kind: "cut"; text: string; reasoning: string }
-  | { kind: "hang"; before: string; thought: string; gate: Promise<Answer>; reached: (call: ModelCall) => void };
+  | { kind: "hang"; before: string; thought: string; begun?: ModelUsage; gate: Promise<Answer>; reached: (call: ModelCall) => void };
 
 export interface ScriptedGateway extends ModelGateway {
   /**
@@ -76,19 +76,19 @@ export interface ScriptedGateway extends ModelGateway {
   refuseTools(text?: string, options?: ReplyOptions): ScriptedGateway;
   /**
    * The next call throws `ModelError(code)` (with `usage`, as `thinking_exhausted` has it, and the upstream's HTTP `status`
-   * when given), after streaming `afterText` if given.
+   * when given), after streaming `afterText` if given. `begun`: what the vendor reported as it began (`ModelCall.onBegun`), told first.
    */
-  fail(code: ModelErrorCode, options?: { afterText?: string; afterReasoning?: string; status?: number; usage?: ModelUsage }): ScriptedGateway;
+  fail(code: ModelErrorCode, options?: { afterText?: string; afterReasoning?: string; status?: number; usage?: ModelUsage; begun?: ModelUsage }): ScriptedGateway;
   /** The next call streams `text`, then simply ends: no `finish`, no error (an upstream that cut the stream short). */
   cut(text: string, reasoning?: string): ScriptedGateway;
-  /** The next call hangs until released (or until its signal aborts). */
-  hang(): Hold;
+  /** The next call hangs until released (or until its signal aborts). `begun`: as for `fail`. */
+  hang(begun?: ModelUsage): Hold;
   /**
    * The next call streams `reasoning` (none by default), then `text`, then hangs until released (or until its signal
    * aborts). `reached` resolves once the caller has taken all of it and asked for more; `release(rest, options)` then
-   * streams `rest` and finishes.
+   * streams `rest` and finishes. `begun`: as for `fail`.
    */
-  hangAfter(text: string, reasoning?: string): Hold;
+  hangAfter(text: string, reasoning?: string, begun?: ModelUsage): Hold;
   /** The next call finishes at once with no text and no usage. */
   empty(): ScriptedGateway;
   /** Steps queued and not yet taken by a call. */
@@ -225,6 +225,7 @@ export function scriptedGateway(): ScriptedGateway {
     if (problem !== null) throw new Error(`scriptedGateway: call #${n} ${problem}`);
     if (!scripted) throw new Error(`scriptedGateway: call #${n} was not scripted`);
     signal.throwIfAborted();
+    if ("begun" in scripted && scripted.begun) call.onBegun?.(scripted.begun);
     let delay = 0;
     let size = 8;
     const emit = async function* (type: "text" | "reasoning", text: string): AsyncGenerator<ModelEvent> {
@@ -319,22 +320,22 @@ export function scriptedGateway(): ScriptedGateway {
       return gateway;
     },
     fail(code, options = {}) {
-      queue.push({ kind: "fail", code, afterText: options.afterText ?? "", afterReasoning: options.afterReasoning ?? "", ...(options.status ? { status: options.status } : {}), ...(options.usage ? { usage: options.usage } : {}) });
+      queue.push({ kind: "fail", code, afterText: options.afterText ?? "", afterReasoning: options.afterReasoning ?? "", ...(options.status ? { status: options.status } : {}), ...(options.usage ? { usage: options.usage } : {}), ...(options.begun ? { begun: options.begun } : {}) });
       return gateway;
     },
     cut(text, reasoning = "") {
       queue.push({ kind: "cut", text, reasoning });
       return gateway;
     },
-    hang() {
-      return gateway.hangAfter("");
+    hang(begun) {
+      return gateway.hangAfter("", "", begun);
     },
-    hangAfter(before, thought = "") {
+    hangAfter(before, thought = "", begun) {
       let open!: (answer: Answer) => void;
       let reached!: (call: ModelCall) => void;
       const gate = new Promise<Answer>((resolve) => (open = resolve));
       const reachedPromise = new Promise<ModelCall>((resolve) => (reached = resolve));
-      queue.push({ kind: "hang", before, thought, gate, reached });
+      queue.push({ kind: "hang", before, thought, ...(begun ? { begun } : {}), gate, reached });
       return {
         reached: reachedPromise,
         release(text, options = {}) {

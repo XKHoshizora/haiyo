@@ -187,14 +187,15 @@ export interface FileCredit {
 /**
  * What calls are counted at when their upstream reports no usage: tokens by the weight estimate (input times the
  * model's learned ratio; metering/tokens.ts), whole numbers of 0 or more — what settlement falls back on (settle.ts
- * `fallback`); for a reply of several rounds, each round that reported its usage counts that instead (`finish`). The
- * field names are settlement's own.
+ * `fallback`); for a reply of several rounds, each round that reported its usage counts that instead (`finish`), and one
+ * cut off after its vendor began, the input the vendor said then. The field names are settlement's own. The two cache
+ * counts are parts of `inputChars`, as those rounds reported them: never estimated.
  */
 export interface Estimated {
   inputChars: number;
   outputChars: number;
-  /** A completed repair may need an estimate even though the original answer reported its cache use. */
-  reported?: Usage;
+  cachedInputTokens?: number;
+  cacheWriteTokens?: number;
 }
 
 /**
@@ -466,7 +467,7 @@ export interface AgentPort {
    * and the record says it was estimated. A reply of several rounds (one that offers tools) is settled once, on their
    * sums: `usage` is the rounds' summed usage, null when any round reported none; `fallback` is then, summed over the
    * rounds, each round's reported usage when it has one (its hidden reasoning included, as the upstream counts it) and
-   * its estimate only when it has none.
+   * its estimate only when it has none — what the upstreams said was read from a prompt cache keeping its price either way.
    */
   finish(run: RunTicket, end: RunEnd, usage: Usage | null, fallback: Estimated): Promise<void>;
   /**
