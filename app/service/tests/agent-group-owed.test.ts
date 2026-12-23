@@ -314,7 +314,13 @@ it("a first question taken back leaves the second its answer, and with both take
     const second = await say(a, id, "顺便问下天气", [x]);
     for (const seq of both ? [first, second] : [first]) expect((await api(app, a, "POST", `/api/conversations/${id}/messages/${seq}/recall`, {})).status).toBe(200);
     if (!both) {
-      await speaks(id, x, "晴天。");
+      heard();
+      await queued(id);
+      gateway.reply("晴天。");
+      expect(await app.agentWorker.runOnce()).toBe(true);
+      await app.friends.idle();
+      expect(await posts(id)).toEqual([x.id]);
+      expect(shown()).toContain("顺便问下天气");
       expect(shown()).not.toContain("推荐个周五吃饭的地方");
     } else for (let pass = 0; pass < 3; pass++) expect(await app.friends.tick()).toBe(0);
     await rests(id);

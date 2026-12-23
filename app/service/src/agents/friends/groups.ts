@@ -667,7 +667,7 @@ export async function queueGroup(t: Tx, config: Config, id: string, now: Date | 
   // The turn reads what everybody it answers can see (port-impl.ts `friendPlan`). A question from before the one who asked the newer line came
   // in is out of its sight: it stays on the list, and this turn is about the rest.
   let about = cause;
-  if (cause?.writer === "person" && askedOf(cause).length > 1) {
+  if (cause?.writer === "person" && (cause.older || askedOf(cause).length > 1)) {
     let from = await causeLine(t, id, askedOf(cause));
     // Asked again by an Agent that was answering somebody who came in later: they cannot see the question it owes, which is another
     // person's. It is answered by what that person sees, as if it had not been asked again.
