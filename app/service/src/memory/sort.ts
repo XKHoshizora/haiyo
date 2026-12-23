@@ -17,7 +17,8 @@ export interface SortDeps {
   ownerId: string;
   judge: Judge | null;
   config: Pick<Config, "judge" | "memory" | "siteTimezone">;
-  log: Pick<FastifyBaseLogger, "info" | "debug">;
+  /** (`debug` only where the caller's log has it: an agent's port hands on the three levels it is given.) */
+  log: Pick<FastifyBaseLogger, "info"> & Partial<Pick<FastifyBaseLogger, "debug">>;
 }
 
 // The sort question: whether a note may live outside the vault, where an Agent uses it in groups and in one-to-one chats with people
@@ -91,9 +92,10 @@ const UNSURE_FROM = 0.2;
 /**
  * What a memory judgement is for (`judge_memory_call_<purpose>` counts them): sorting a note, the duplicate test, the faithful check, the
  * hearsay pre-check, whether the owner asked, the write gate (live or observed), a sentence of a persona (the persona aid, persona-aid.ts),
- * a complaint about the way of speaking (manners.ts).
+ * a complaint about the way of speaking (manners.ts), whether the owner said that somebody may be told something (`told`, agents/tell/tool.ts),
+ * which notes that reaches (`covers`, coverage.ts).
  */
-export type JudgePurpose = "sort" | "same" | "faithful" | "precheck" | "explicit" | "gate" | "gate_observe" | "persona" | "manner";
+export type JudgePurpose = "sort" | "same" | "faithful" | "precheck" | "explicit" | "gate" | "gate_observe" | "persona" | "manner" | "told" | "covers";
 
 /**
  * The owner's memory judgements of site day `day` so far (`memory_judge_usage`), counted as `askAllOutcome` counts them. A read that
@@ -165,11 +167,11 @@ export async function askAllOutcome(deps: SortDeps, state: string, questions: re
           : null
       : await reserveMemoryJudgement(db, config, deps.ownerId, day, ceiling);
     if (refused === "owner_limit") {
-      log.debug({ metric: "judge_owner_limit" }, "an owner's memory checks of the day are used up: not judged");
+      log.debug?.({ metric: "judge_owner_limit" }, "an owner's memory checks of the day are used up: not judged");
       return { answers: null, why: "owner_limit", started: false };
     }
     if (refused === "site_share") {
-      log.debug({ metric: "judge_memory_share" }, "memory's share of the site's judgements of the day is used up: not judged");
+      log.debug?.({ metric: "judge_memory_share" }, "memory's share of the site's judgements of the day is used up: not judged");
       return { answers: null, why: "site_share", started: false };
     }
   } catch (err) {
@@ -251,7 +253,7 @@ export async function resortNote(deps: SortDeps, text: string, kind: NoteKind): 
 }
 
 /** The part of the owner's judgements of the day, and of memory's of the site's, that notes waiting since may take: what is written today is sorted first. */
-const LATE_PART = 0.5;
+export const LATE_PART = 0.5;
 
 /**
  * The same judgement for a note that has waited for it since nobody could give it (waiting.ts), within `LATE_PART` of the day. With no

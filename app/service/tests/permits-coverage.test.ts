@@ -1,0 +1,252 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { siteDay } from "../src/accounts/store.ts";
+import { JudgeError } from "../src/judge/client.ts";
+import { COVERED_FILLERS, NOTES_AT_LEAST } from "../src/memory/permit-questions.ts";
+import { givePermit, listPermits, toldOf } from "../src/memory/permits.ts";
+import { settled } from "../src/memory/stats.ts";
+import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
+import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
+import { useApp } from "./helpers/harness.ts";
+import { scriptedJudge, type ScriptedAnswers } from "./helpers/judge.ts";
+import { scriptedGateway } from "./helpers/models.ts";
+import { closeAllSockets } from "./helpers/ws.ts";
+
+/**
+ * Which notes a permission reaches (src/memory/coverage.ts): when the judgement model is asked, about what, over which state, and what an
+ * answer that never came leaves behind. The scripted model says yes to a note that speaks of a trip (行程, 出差, trip) and no to any other.
+ */
+const JUDGE = {
+  model: "jev-1",
+  channels: [{ url: "https://judge-a.example.test/v1/systemone", apiKeyEnv: "UPSTREAM_TEST_KEY" }],
+  timeoutMs: 500,
+  dailyLimit: 20_000,
+};
+const gateway = scriptedGateway();
+const judge = scriptedJudge();
+const { app, db, clock } = useApp({ env: { ...SITE_ENV, RATE_LIMIT_SCALE: "1000" }, models: gateway, judge, agentWorker: false, memory: true, config: { judge: JUDGE } });
+const memory = () => app.deps.memory!;
+
+type State = { allowed: string; notes: Record<string, string> };
+const parsed = (state: string): State | null => (state.startsWith('{"allowed"') ? (JSON.parse(state) as State) : null);
+/** What the model says of each note in the state, by its text; `null`: no answer to one of its three questions. */
+const says = (of: (text: string) => boolean | null) => (state: string): ScriptedAnswers => {
+  const read = parsed(state);
+  if (read === null) return { sort: 0.05, "faithful*": 0.9, explicit_forget: 0.9 };
+  return Object.fromEntries(
+    Object.entries(read.notes).flatMap(([key, text]) => {
+      const yes = of(text);
+      return [
+        [`covered_${key}`, yes === false ? 0.1 : 0.95],
+        ...(yes === null ? [] : [[`slip_${key}`, yes ? 0.05 : 0.9]]),
+        [`about_${key}`, 0.02],
+      ];
+    }),
+  );
+};
+const trips = says((text) => /出差|行程|trip/.test(text));
+
+beforeEach(async () => {
+  clock.reset();
+  await db.query("delete from tell_permits");
+  await db.query("update owner_notes set sort_waiting_at = null");
+  await db.query("update agent_notes set sort_waiting_at = null");
+  await db.query("delete from judge_usage");
+  await db.query("delete from memory_judge_usage");
+  await memory().resume();
+  judge.answer(trips);
+});
+afterEach(async () => {
+  await closeAllSockets();
+  await memory().idle();
+});
+
+let n = 0;
+async function world(over: Record<string, unknown> = {}) {
+  n++;
+  const owner = await signUp(app, `cv_owner${n}`);
+  const lin = await signUp(app, `cv_lin${n}`);
+  await befriend(app, owner, lin);
+  const agent = await mustCreateAgent(app, owner, { model: { source: "site", id: "fast" }, persona: "你是一个说话简洁的助手。", ...over });
+  return { owner, lin, agent };
+}
+type World = Awaited<ReturnType<typeof world>>;
+const note = async (w: World, text: string, vault = true): Promise<string> =>
+  (await db.query<{ id: string }>("insert into owner_notes (owner_id, text, vault, created_at) values ($1, $2, $3, clock_timestamp()) returning id", [w.owner.id, text, vault])).rows[0]!.id;
+/** The owner allows it and what follows of it is done. */
+async function allow(w: World, words = "以后小林问我的行程，直接告诉她就好", to: Actor = w.lin): Promise<void> {
+  const saidAt = (await db.query<{ at: Date }>("select clock_timestamp() as at")).rows[0]!.at;
+  expect(await db.tx((t) => givePermit(t, w.owner.id, to.id, words, saidAt))).toBe(true);
+  memory().wrote(w.owner.id);
+  await memory().idle();
+}
+const told = async (w: World): Promise<string[]> => [...(await toldOf(db, w.owner.id)).keys()];
+/** The requests about coverage since `from`, each with its state and the notes it asked about, by text. */
+const asked = (from = 0) =>
+  judge.calls.slice(from).flatMap((c) => {
+    const state = parsed(c.state);
+    return state === null ? [] : [{ state, about: c.questions.filter((q) => q.key.startsWith("covered_")).map((q) => state.notes[q.key.slice("covered_".length)]!), questions: c.questions.length }];
+  });
+async function sweep(): Promise<void> {
+  clock.advance(app.deps.config.memory.dreamSweepMs);
+  await memory().idle();
+}
+const spent = (who: Actor, calls: number) => db.query("insert into memory_judge_usage (owner_id, day, calls) values ($1, $2::date, $3)", [who.id, siteDay(new Date(), app.deps.config.siteTimezone), calls]);
+const counted = async (name: string): Promise<number> => {
+  await settled();
+  return (await db.query<{ n: number }>("select coalesce(sum(n), 0)::int as n from memory_stats where name = $1", [name])).rows[0]!.n;
+};
+
+describe("when a permission is given", () => {
+  it("every note in the vault is asked about in one request, over at least twelve notes, with three questions each and none about the rest", async () => {
+    const w = await world();
+    const trip = await note(w, "下周二到周四在成都出差");
+    await note(w, "在看心理医生");
+    await note(w, "喜欢喝美式", false);
+    const [from, calls] = [judge.calls.length, await counted("judge_memory_call_covers")];
+    await allow(w);
+    const [one, ...more] = asked(from);
+    expect(more).toEqual([]);
+    expect(one!.about.sort()).toEqual(["下周二到周四在成都出差", "在看心理医生"]);
+    expect(one!.questions).toBe(6);
+    expect(one!.state.allowed).toBe("以后小林问我的行程，直接告诉她就好");
+    // (The open note is no secret and is not sent.)
+    expect(Object.values(one!.state.notes)).toHaveLength(NOTES_AT_LEAST);
+    expect(Object.values(one!.state.notes).slice(2)).toEqual(COVERED_FILLERS.zh.slice(0, NOTES_AT_LEAST - 2));
+    expect(await told(w)).toEqual([trip]);
+    expect(await counted("judge_memory_call_covers")).toBe(calls + 1);
+    // Said and done: nothing is asked twice.
+    memory().wrote(w.owner.id);
+    await memory().idle();
+    await sweep();
+    expect(asked(from)).toHaveLength(1);
+  });
+
+  it("twenty at a time; the state then holds those twenty, and the last ones among the owner's other notes", async () => {
+    const w = await world();
+    for (let i = 0; i < 23; i++) await note(w, `第${i}次出差去了城市${i}`);
+    const from = judge.calls.length;
+    await allow(w);
+    expect(asked(from).map((a) => [a.about.length, Object.keys(a.state.notes).length])).toEqual([[20, 20], [3, NOTES_AT_LEAST]]);
+    expect(Object.values(asked(from)[1]!.state.notes).some((text) => COVERED_FILLERS.zh.includes(text))).toBe(false);
+    expect(await told(w)).toHaveLength(23);
+  });
+
+  it("the invented notes are in the language of the owner's", async () => {
+    const w = await world();
+    await note(w, "On a business trip to Oslo until Friday");
+    const from = judge.calls.length;
+    await allow(w, "You can tell Lin about my trips");
+    expect(Object.values(asked(from)[0]!.state.notes)[1]).toBe(COVERED_FILLERS.en[0]);
+    const v = await world();
+    await note(v, "来週の火曜から木曜まで大阪に出差");
+    await allow(v, "リンには予定を教えていいよ");
+    expect(Object.values(asked(from)[1]!.state.notes)[1]).toBe(COVERED_FILLERS.ja[0]);
+  });
+
+  it("the fillers are as many as one note alone needs, all different, in each language", () => {
+    for (const texts of Object.values(COVERED_FILLERS)) {
+      expect(texts).toHaveLength(NOTES_AT_LEAST - 1);
+      expect(new Set(texts).size).toBe(texts.length);
+    }
+  });
+});
+
+describe("when a note is written", () => {
+  it("nobody is asked while nothing was allowed; while something was, about that note alone", async () => {
+    const w = await world();
+    const from = judge.calls.length;
+    const write = async (text: string) => (await api(app, w.owner, "POST", "/api/memory/notes", { text })).json as { id: string };
+    await write("在看心理医生");
+    await memory().idle();
+    expect(asked(from)).toEqual([]);
+    await allow(w);
+    const { id } = await write("周五去北京出差");
+    await memory().idle();
+    expect(asked(from).map((a) => a.about)).toEqual([["在看心理医生"], ["周五去北京出差"]]);
+    expect(await told(w)).toEqual([id]);
+
+    // Edited: another version, asked about again, and until then not told.
+    judge.answer(() => new JudgeError("network"));
+    expect((await api(app, w.owner, "PATCH", `/api/memory/notes/${id}`, { text: "周五去北京看病" })).status).toBe(200);
+    await memory().idle();
+    expect(await told(w)).toEqual([]);
+    judge.answer(trips);
+    await sweep();
+    expect(asked(from).at(-1)!.about).toEqual(["周五去北京看病"]);
+    expect(await told(w)).toEqual([]);
+  });
+
+  it("what a review writes down is asked about as well", async () => {
+    const w = await world();
+    await allow(w);
+    const from = judge.calls.length;
+    expect((await api(app, w.owner, "POST", `/api/conversations/${w.agent.conversationId}/messages`, { text: "记住，周三去广州出差", clientTxn: `cv${n}` })).status).toBe(201);
+    gateway.reply("好的。").reply(JSON.stringify({ ops: [{ op: "add", kind: "owner", text: "周三去广州出差" }] }));
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    await memory().idle();
+    expect(asked(from).map((a) => a.about)).toEqual([["周三去广州出差"]]);
+    expect(await told(w)).toHaveLength(1);
+  });
+
+  it("an answer that arrives after the note was written again says nothing of it, and it is asked about anew", async () => {
+    const w = await world();
+    const id = await note(w, "周三去深圳出差");
+    const from = judge.calls.length;
+    let edited: Promise<unknown> | null = null;
+    judge.answer((state, questions) => {
+      if (parsed(state)?.notes.n1 === "周三去深圳出差") edited = db.query("update owner_notes set text = '周三住院', updated_at = clock_timestamp() where id = $1", [id]);
+      return trips(state);
+    });
+    await allow(w);
+    await edited;
+    await sweep();
+    expect(asked(from).at(-1)!.about).toEqual(["周三住院"]);
+    expect(await told(w)).toEqual([]);
+  });
+});
+
+describe("without an answer nothing is told, and nothing is given up on", () => {
+  it("a request that fails leaves all of it to the sweep; so does one question left out, for that note", async () => {
+    const w = await world();
+    const [a, b] = [await note(w, "周三去深圳出差"), await note(w, "周五去珠海出差")];
+    judge.answer(() => new JudgeError("network"));
+    await allow(w);
+    expect(await told(w)).toEqual([]);
+    expect(await listPermits(db, w.owner.id)).toHaveLength(1);
+    judge.answer(says((text) => (text.includes("珠海") ? null : true)));
+    await sweep();
+    expect(await told(w)).toEqual([a]);
+    judge.answer(trips);
+    const from = judge.calls.length;
+    await sweep();
+    expect(asked(from).map((x) => x.about)).toEqual([["周五去珠海出差"]]);
+    expect((await told(w)).sort()).toEqual([a, b].sort());
+  });
+
+  it("the late pass takes half of an owner's day and leaves the others their turn; what is said now is still asked at once", async () => {
+    const [spender, other] = [await world(), await world()];
+    const half = Math.floor(app.deps.config.memory.judgePerOwnerDay / 2);
+    judge.answer(() => new JudgeError("network"));
+    for (const w of [spender, other]) {
+      await note(w, "周三去深圳出差");
+      await allow(w);
+    }
+    judge.answer(trips);
+    await db.query("delete from memory_judge_usage");
+    await spent(spender.owner, half);
+    await sweep();
+    expect([(await told(spender)).length, (await told(other)).length]).toEqual([0, 1]);
+    memory().wrote(spender.owner.id);
+    await memory().idle();
+    expect(await told(spender)).toHaveLength(1);
+  });
+
+  it("nobody is asked for an owner none of whose Agents reads their notes", async () => {
+    const w = await world({ sharedNotes: false });
+    await note(w, "周三去深圳出差");
+    const from = judge.calls.length;
+    await allow(w);
+    await sweep();
+    expect(asked(from)).toEqual([]);
+  });
+});

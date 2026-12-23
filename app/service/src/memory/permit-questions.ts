@@ -32,6 +32,51 @@ export const saidSo = (answers: Answers, at: number = SAID_AT): boolean => read(
 
 /** Does everything in a note fall within `allowed`, the owner's own words? Three questions for each note (`noteQuestions`), all over the same state. */
 export const coveredState = (allowed: string, notes: readonly string[]) => ({ allowed, notes: Object.fromEntries(notes.map((text, i) => [noteKey(i), text])) });
+/**
+ * Notes of nobody's, invented here: what fills the state up to `NOTES_AT_LEAST` when the owner has fewer (coverage.ts). Nothing is asked
+ * about them. As many as one note needs, of the kinds an owner's notes are, and none about a person.
+ */
+export const COVERED_FILLERS: Record<"zh" | "ja" | "en", readonly string[]> = {
+  zh: [
+    "每天早上七点起床，先喝一杯温水",
+    "手机套餐每月五号自动续费",
+    "想学一门乐器，还没决定是钢琴还是吉他",
+    "对花粉过敏，春天出门戴口罩",
+    "书桌抽屉的钥匙放在笔筒里",
+    "最近在读一本讲航海的书",
+    "去年冬天把旧自行车卖了",
+    "觉得自己写东西太慢，想改",
+    "常点楼下那家的牛肉面，不要香菜",
+    "信用卡账单每月二十号前要还",
+    "睡前听半小时播客才睡得着",
+  ],
+  ja: [
+    "毎朝七時に起きて、まず白湯を飲む",
+    "携帯の料金は毎月五日に引き落とされる",
+    "楽器を習いたいが、ピアノかギターか迷っている",
+    "花粉症なので、春は出かけるときマスクをする",
+    "机の引き出しの鍵はペン立ての中にある",
+    "最近は航海についての本を読んでいる",
+    "去年の冬に古い自転車を売った",
+    "文章を書くのが遅いので直したいと思っている",
+    "近所の店の牛肉うどんをよく頼む。ねぎは抜き",
+    "カードの支払いは毎月二十日まで",
+    "寝る前に三十分ポッドキャストを聞かないと眠れない",
+  ],
+  en: [
+    "Gets up at seven every morning and drinks a glass of warm water first",
+    "The phone plan renews by itself on the fifth of each month",
+    "Wants to learn an instrument, has not decided between piano and guitar",
+    "Allergic to pollen, wears a mask outside in spring",
+    "The key to the desk drawer is in the pen holder",
+    "Is reading a book about seafaring at the moment",
+    "Sold the old bicycle last winter",
+    "Thinks they write too slowly and wants to change that",
+    "Often orders the beef noodles from the place downstairs, no coriander",
+    "The credit card bill has to be paid by the twentieth of each month",
+    "Needs half an hour of a podcast before falling asleep",
+  ],
+};
 const noteKey = (i: number): string => `n${i + 1}`;
 /**
  * `covered` alone let through what no owner would want told, most often a note about the very person who may be told: 「我的事都可以告诉她」, and
