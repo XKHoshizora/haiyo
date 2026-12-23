@@ -41,8 +41,9 @@ export type { ReasoningLevel } from "../config.ts";
 export type Part =
   | { type: "audio"; mime: string; data: Uint8Array; label: string; windowTokens: number; billableTokens: number }
   // Dated card facts regain their question and labels if the matching call is lowered. `whenNoTools`: what it is in a request that sends
-  // no tools (a file's label then names no tool to open it with: agents/runtime/context.ts `namePart`).
-  | { type: "text"; text: string; whenLowered?: string; whenNoTools?: string }
+  // no tools (a file's label then names no tool to open it with: agents/runtime/context.ts `namePart`). `note`: the service put it beside
+  // somebody's words (agents/runtime/beside.ts); never sent, only read by the guard on the answer.
+  | { type: "text"; text: string; whenLowered?: string; whenNoTools?: string; note?: true }
   | { type: "image"; mime: string; data: Uint8Array }
   | { type: "file"; mime: "application/pdf"; name: string; data: Uint8Array };
 

@@ -4,6 +4,7 @@ import { CONTEXT_HEADROOM, estimateTokens, lastToWeight, TOOL_TEXT_FACTOR, weigh
 import type { AttachmentCoverage, CoverageItem, CoverageReason } from "../../messages/model.ts";
 import type { ModelCall, Part, ReplayCall, ReplayResult, TurnPart } from "../../models/gateway.ts";
 import { characters as countCharacters, stripUnsafeText } from "../../schemas.ts";
+import { notePart } from "./beside.ts";
 import { systemTokens, type SystemText } from "./prompt.ts";
 
 /**
@@ -1043,7 +1044,7 @@ export class ContextPlan {
       }
       if (words.length && !entry.replay?.at(-1)?.terminal) add(entry.role, words);
       if (entry.after) {
-        const fact: Part[] = [{ type: "text", text: entry.after }];
+        const fact: Part[] = [notePart(entry.after)];
         add("user", fact);
         stamps.push({ at: entryAt, role: "user", parts: fact, cut: false, files: [] });
       }

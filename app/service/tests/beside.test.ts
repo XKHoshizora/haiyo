@@ -1,16 +1,18 @@
 import { describe, expect, it } from "vitest";
 import { recentLines, recentNote } from "../src/agents/activity.ts";
-import { besideNote, NOTE, NOTE_END, putBeside } from "../src/agents/runtime/beside.ts";
-import { afterClaim, deliveryStart, withoutDeliveryLabels } from "../src/agents/runtime/deliveries.ts";
+import { besideNote, NOTE, NOTE_END, notesIn, putBeside } from "../src/agents/runtime/beside.ts";
+import { ContextPlan } from "../src/agents/runtime/context.ts";
+import { afterClaim, withoutDeliveryLabels } from "../src/agents/runtime/deliveries.ts";
 import { mannersNote } from "../src/agents/runtime/prompt.ts";
 import { ReplyStream } from "../src/agents/runtime/stream.ts";
+import type { Part } from "../src/models/gateway.ts";
 
 // What the service puts beside somebody's words in a request has one form (runtime/beside.ts), and an answer that copies it posts none of it.
 
-/** What a stream pushed of `text`, which came in pieces of `size` characters. */
-function streamed(text: string, size: number): string {
+/** What a stream pushed of `text`, which came in pieces of `size` characters, for a request that held `notes`. */
+function streamed(text: string, size: number, notes: readonly string[]): string {
   let shown = "";
-  const out = new ReplyStream((d) => { shown += d.text ?? ""; }, 0);
+  const out = new ReplyStream((d) => { shown += d.text ?? ""; }, 0, false, notes);
   for (let i = 0; i < text.length; i += size) out.add("text", text.slice(i, i + size));
   out.end();
   return shown;
@@ -55,26 +57,40 @@ describe("a note of the service's beside somebody's words", () => {
 
 describe("an answer that copies a note", () => {
   const note = besideNote('主人问起时用得上。\n{"kind":"talk","where":"读书会"}');
+  const notes = [besideNote("回答短一点"), note];
 
-  it("is posted without the note, and without a mark left alone", () => {
-    expect(withoutDeliveryLabels(`好的。\n${note}\n那我先忙。`).split(/\n+/)).toEqual(["好的。", "那我先忙。"]);
-    expect(withoutDeliveryLabels(note)).toBe("");
-    expect(withoutDeliveryLabels(`${NOTE}好的。`)).toBe("好的。");
-    expect(withoutDeliveryLabels(`好的。${NOTE_END}`)).toBe("好的。");
-    // Words about such a thing, and brackets of another kind, are the Agent's own.
-    for (const own of ["系统附注是什么？", "【重要】周六十点", "【系统】和【附注】"]) expect(withoutDeliveryLabels(own)).toBe(own);
+  it("is posted without it, however its lines were broken, and without one that the end of the answer cut off", () => {
+    expect(withoutDeliveryLabels(`好的。\n${note}\n那我先忙。`, notes)).toBe("好的。\n那我先忙。");
+    expect(withoutDeliveryLabels(`好的。${note.replace(/\n/g, "\n\n ")}${notes[0]}那我先忙。`, notes)).toBe("好的。那我先忙。");
+    expect(withoutDeliveryLabels(note, notes)).toBe("");
+    expect(withoutDeliveryLabels(`好的。\n${note.slice(0, -8)}`, notes)).toBe("好的。");
   });
 
-  it("is never streamed with it either, however its words are cut", () => {
+  it("keeps its marks where they stand for anything else: they are anybody's to write", () => {
+    const quoted = `小林发来的是「${NOTE}\n周六有雨\n${NOTE_END}」，你看看。`;
+    for (const own of [quoted, `你说的是${NOTE}`, `${NOTE_END}是什么？`, "系统附注是什么？", "【系统】和【附注】"]) {
+      expect(withoutDeliveryLabels(own, notes)).toBe(own);
+      for (const size of [1, 5, 200]) expect([size, streamed(own, size, notes)]).toEqual([size, own]);
+    }
+    // … nor is a note taken out of an answer whose request did not hold it.
+    expect(withoutDeliveryLabels(`好的。${note}`)).toBe(`好的。${note}`);
+  });
+
+  it("is never streamed with it either, however its words are cut, and what it says after it is", () => {
     for (const size of [1, 2, 5, 13, 200]) {
-      expect([size, streamed(`好的。${note}`, size)]).toEqual([size, "好的。"]);
-      expect([size, streamed(`好的。${NOTE_END}`, size)]).toEqual([size, "好的。"]);
-      expect([size, streamed("【系统升级】今晚十点。", size)]).toEqual([size, "【系统升级】今晚十点。"]);
+      const said = (text: string) => streamed(text, size, notes).split(/\n+/);
+      expect([size, said(`好的。\n${note}\n那我先忙。`)]).toEqual([size, ["好的。", "那我先忙。"]]);
+      expect([size, said(`好的。${note}`)]).toEqual([size, ["好的。"]]);
+      expect([size, said(`好的。${note.slice(0, -8)}`)]).toEqual([size, ["好的。"]]);
+      expect([size, said("【系统升级】今晚十点。")]).toEqual([size, ["【系统升级】今晚十点。"]]);
     }
   });
 
-  it("waits only while the mark can still become one", () => {
-    expect([NOTE.slice(0, 5), NOTE, NOTE_END.slice(0, 4), NOTE_END, "【系统升级"].map(deliveryStart)).toEqual(["pending", "label", "pending", "label", "ordinary"]);
-    expect(streamed("他写的是【系统附注", 3)).toBe("他写的是【系统附注");
+  it("is told by the request itself which notes it holds: never by what a person's words look like", () => {
+    const parts: Part[] = [{ type: "text", text: besideNote("我自己写的") }];
+    putBeside(parts, { before: note, after: notes[0]! });
+    const plan = new ContextPlan([{ role: "user", text: "画一张" }, { role: "assistant", text: "画好了", ...afterClaim("picture") }, { role: "user", text: "图呢" }], 10_000, 1);
+    plan.keepOlder();
+    expect(notesIn([{ parts }, ...plan.build().messages])).toEqual([note, notes[0], afterClaim("picture").after]);
   });
 });

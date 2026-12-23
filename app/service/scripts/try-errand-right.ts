@@ -24,7 +24,7 @@ import { parseArgs } from "node:util";
 import { recentNote } from "../src/agents/activity.ts";
 import { askResultOf } from "../src/agents/replay.ts";
 import { FOLLOW_UP, stateOf, unkept } from "../src/agents/promise.ts";
-import { besideNote, putBeside } from "../src/agents/runtime/beside.ts";
+import { besideNote, notesIn, putBeside } from "../src/agents/runtime/beside.ts";
 import { ContextPlan, type ContextEntry } from "../src/agents/runtime/context.ts";
 import { withoutDeliveryLabels } from "../src/agents/runtime/deliveries.ts";
 import { detectLanguage } from "../src/agents/runtime/language.ts";
@@ -158,7 +158,7 @@ async function answer(round: ReturnType<typeof chatRounds>, at: Endpoint, req: R
   for (let i = 0; ; i++) {
     const done = await round({ ...at, ...req, ...(steps.length ? { steps: [...steps] } : {}), ...(i === DEFAULT_TOOLS.maxRounds ? { toolChoice: "none" as const } : {}), reasoning: "none", maxOutputTokens: e ? 800 : 2048, signal: AbortSignal.timeout(180_000) });
     if (done === null) return null;
-    if (done.finish.toolCalls.length === 0 || i === DEFAULT_TOOLS.maxRounds) return withoutDeliveryLabels(done.text);
+    if (done.finish.toolCalls.length === 0 || i === DEFAULT_TOOLS.maxRounds) return withoutDeliveryLabels(done.text, notesIn(req.messages));
     steps.push({ assistant: done.finish.assistant, results: done.finish.toolCalls.map((c) => ({ id: c.id, name: c.name, output: answerTool(e, c) })) });
   }
 }

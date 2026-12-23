@@ -1,8 +1,8 @@
 import { estimateTokens } from "../../metering/tokens.ts";
-import { stripUnsafeText } from "../../schemas.ts";
+import { cleanModelText, stripUnsafeText } from "../../schemas.ts";
 import { BLOCK_TAG, TAG_STARTS } from "../persona.ts";
 import { TokenHold } from "../tools/refs.ts";
-import { NOTE_STARTS } from "./beside.ts";
+import { NOTE, noteAt } from "./beside.ts";
 import { deliveryStart, withoutDeliveryLabels } from "./deliveries.ts";
 import type { Delta } from "./port.ts";
 
@@ -16,8 +16,8 @@ export const DELTA_INTERVAL_MS = 50;
  */
 // A typed delivery label can be split even between the bracket and the first character. Its opening
 // words alone only ask us to wait for the next piece (`deliveryStart`); a real label can cost the draft.
-// The marks of the service's own notes, copied into an answer, are no part of it either.
-const HELD_STARTS = [...TAG_STARTS, "[图片", "[你发的文件", ...NOTE_STARTS];
+// A note of the service's copied into an answer is no part of it either: held while it can still be one, and left out.
+const HELD_STARTS = [...TAG_STARTS, "[图片", "[你发的文件", NOTE];
 const LONGEST_START = Math.max(...HELD_STARTS.map((s) => s.length));
 
 /** How many characters at the end of `s` could still begin something the stream must hold. */
@@ -61,11 +61,15 @@ export class ReplyStream {
   /** What of the text, and of the reasoning, may still become a token: held back (none without `holdTokens`). */
   private holds: { text: TokenHold; reasoning: TokenHold } | null;
 
-  /** `holdTokens` `"web"`: a reply offered the web tool too, whose `〔w1〕` is held and taken out as well. */
+  /**
+   * `holdTokens` `"web"`: a reply offered the web tool too, whose `〔w1〕` is held and taken out as well. `notes`: what its request holds
+   * of the service's own (beside.ts `notesIn`), a copy of which is never the Agent's words.
+   */
   constructor(
     private readonly send: (delta: Delta) => void,
     private readonly intervalMs: number = DELTA_INTERVAL_MS,
     private readonly holdTokens: boolean | "web" = false,
+    private readonly notes: readonly string[] = [],
   ) {
     this.holds = this.freshHolds();
   }
@@ -73,6 +77,11 @@ export class ReplyStream {
   private freshHolds(): { text: TokenHold; reasoning: TokenHold } | null {
     const web = this.holdTokens === "web";
     return this.holdTokens ? { text: new TokenHold(web), reasoning: new TokenHold(web) } : null;
+  }
+
+  /** `text` (what it has written so far) as a message keeps it, without what only the service writes (`withoutDeliveryLabels`). */
+  words(text = this.text): string {
+    return withoutDeliveryLabels(cleanModelText(text), this.notes);
   }
 
   add(kind: "text" | "reasoning", piece: string): void {
@@ -117,7 +126,14 @@ export class ReplyStream {
         if (found >= 0 && (at < 0 || found < at)) at = found;
       }
       if (at < 0) return this.release(this.shown.length - pendingStart(this.shown));
-      const kind = TAG_STARTS.some((start) => this.shown.startsWith(start, at)) ? "label" : deliveryStart(this.shown.slice(at));
+      const note = this.shown.startsWith(NOTE, at) ? noteAt(this.shown, at, this.notes) : null;
+      if (typeof note === "number") {
+        // Left out whole, and the words after it go on being shown.
+        this.release(at);
+        this.released = from = note;
+        continue;
+      }
+      const kind = note === "open" ? "pending" : TAG_STARTS.some((start) => this.shown.startsWith(start, at)) ? "label" : deliveryStart(this.shown.slice(at));
       if (kind !== "ordinary") {
         this.held = kind === "label";
         return this.release(at);
@@ -136,7 +152,7 @@ export class ReplyStream {
     // An unfinished quote may itself contain a complete label or the start of a proposal.
     if (!this.held && this.released < this.shown.length) {
       const tail = this.shown.slice(this.released);
-      this.held = BLOCK_TAG.test(tail) || withoutDeliveryLabels(tail) !== tail;
+      this.held = BLOCK_TAG.test(tail) || withoutDeliveryLabels(tail, this.notes) !== tail;
     }
   }
 

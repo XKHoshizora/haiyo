@@ -1,6 +1,6 @@
 import { GENERATE_IMAGE } from "../tools/image-words.ts";
 import { SEND_FILE } from "../tools/send-file-words.ts";
-import { besideNote, noteStart, withoutNotes } from "./beside.ts";
+import { besideNote, withoutNotes } from "./beside.ts";
 
 /**
  * Only the two labels once put in the Agent's own voice by loadPage. The file number was optional and taking a
@@ -17,12 +17,9 @@ const AT_START = new RegExp(`^(?:${LABELS.source})`);
  * The stream has seen the opening words of a possible label. A complete one belongs to the post; until
  * then keep only a prefix the next piece could still finish. In particular the colon does not decide it:
  * an upload has the same beginning as a drawing. The optional file number may arrive one digit at a
- * time, and even a closing bracket in a quoted drawing request need not be the end of the label. A mark
- * of the service's own notes (beside.ts) is held in the same way.
+ * time, and even a closing bracket in a quoted drawing request need not be the end of the label.
  */
 export function deliveryStart(tail: string): "label" | "pending" | "ordinary" {
-  const note = noteStart(tail);
-  if (note !== "ordinary") return note;
   if (AT_START.test(tail)) return "label";
   const head = /^\[(图片|你发的文件)(?:[ \t]*〔f\d+〕)?[ \t]*[：:]/.exec(tail);
   if (!head) return /^\[(?:图片|你发的文件)[ \t]*(?:〔|〔f\d*|〔f\d+〕[ \t]*)?$/.test(tail) ? "pending" : "ordinary";
@@ -36,9 +33,9 @@ export function deliveryStart(tail: string): "label" | "pending" | "ordinary" {
 /** A finished reply may have had nothing but this label. Its failure then belongs to the picture. */
 export const hasPictureLabel = (text: string): boolean => DRAWN.test(text);
 
-/** What an Agent wrote, without what is never its own words: the labels of a delivery, and a note of the service's that it copied. */
-export function withoutDeliveryLabels(written: string): string {
-  const text = withoutNotes(written);
+/** What an Agent wrote, without what is never its own words: the labels of a delivery, and a copy of one of its request's `notes` (beside.ts). */
+export function withoutDeliveryLabels(written: string, notes: readonly string[] = []): string {
+  const text = withoutNotes(written, notes);
   if (!DRAWN.test(text) && !SENT.test(text)) return text;
   return text.split(/\r?\n/).flatMap((line) => {
     const words = line.replace(LABELS, "");

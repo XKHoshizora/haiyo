@@ -5,13 +5,13 @@
  * turn as one text, and answered a bare one as if the person had written it (seen on acceptance on 2026-12-23: a 「好」 after a report was
  * answered 「这条是系统附注……」).
  *
- * The form is also what the guard on an answer looks for (deliveries.ts, stream.ts): an Agent that copies a note does not post it.
+ * An Agent that copies a note into its answer does not post it (deliveries.ts, stream.ts). The guard knows a note by what this very
+ * request held (`notesIn`), never by its form: the marks are anybody's to write, and to quote.
  */
 export const NOTE = "【系统附注，不是任何人说的话】";
 export const NOTE_END = "【附注完】";
 
 const MARKS = new RegExp(`${NOTE}|${NOTE_END}`, "g");
-const WHOLE = new RegExp(`${NOTE}[\\s\\S]*?${NOTE_END}`, "g");
 
 /**
  * `text` as a note; "" with nothing to say. A mark within it (a room may be called anything) does not end it early: a space takes its
@@ -25,20 +25,52 @@ export const besideNote = (text: string): string => (text === "" ? "" : `${NOTE}
  * as it can (measured there: `mannersNote`).
  */
 export function putBeside(parts: Array<{ type: string }>, notes: { before?: string; after?: string }): void {
-  const part = (text: string) => ({ type: "text", text });
-  if (notes.before) parts.unshift(part(notes.before));
-  if (notes.after) parts.push(part(notes.after));
+  if (notes.before) parts.unshift(notePart(notes.before));
+  if (notes.after) parts.push(notePart(notes.after));
 }
 
-/** `text` without any note it copied, nor a mark of one left alone. */
-export const withoutNotes = (text: string): string =>
-  text.includes(NOTE) || text.includes(NOTE_END) ? text.replace(WHOLE, "").replace(MARKS, "").trim() : text;
+/** A note as a part of a turn: it says that it is one, for `notesIn` alone (no protocol is sent that). */
+export const notePart = (text: string): { type: "text"; text: string; note: true } => ({ type: "text", text, note: true });
 
-/** Where every mark begins, for a stream that has to wait before it can tell. */
-export const NOTE_STARTS = [NOTE.slice(0, 5), NOTE_END.slice(0, 4)] as const;
+/** The notes a request holds. */
+export const notesIn = (messages: ReadonlyArray<{ parts: ReadonlyArray<{ type: string; text?: string; note?: true }> }>): string[] =>
+  messages.flatMap((m) => m.parts.flatMap((p) => (p.note && p.text !== undefined ? [p.text] : [])));
 
-/** Whether `tail` begins with a mark, may still become one, or is ordinary text. */
-export function noteStart(tail: string): "label" | "pending" | "ordinary" {
-  const marks = [NOTE, NOTE_END];
-  return marks.some((m) => tail.startsWith(m)) ? "label" : marks.some((m) => m.startsWith(tail)) ? "pending" : "ordinary";
+const SPACE = /\s/;
+
+/**
+ * Where a copy of one of `notes` that begins at `at` in `text` ends, with the line it stood on; "open" when `text` ends before the copy
+ * does; null when there is none. Compared by its words: a copy may break its lines differently.
+ */
+export function noteAt(text: string, at: number, notes: readonly string[]): number | "open" | null {
+  let open = false;
+  next: for (const note of notes) {
+    let i = at;
+    const past = (): void => { while (i < text.length && SPACE.test(text[i]!)) i++; };
+    for (const c of note.replace(/\s+/g, "")) {
+      past();
+      if (i >= text.length) {
+        open = true;
+        continue next;
+      }
+      if (!text.startsWith(c, i)) continue next;
+      i += c.length;
+    }
+    past();
+    return i;
+  }
+  return open ? "open" : null;
+}
+
+/** `text`, an answer that is finished, without the copies in it of `notes`: also one its end cut off, past the mark. */
+export function withoutNotes(text: string, notes: readonly string[]): string {
+  let out = "";
+  let from = 0;
+  for (let at = text.indexOf(NOTE); at >= 0; at = text.indexOf(NOTE, Math.max(from, at + 1))) {
+    const end = noteAt(text, at, notes);
+    if (end === null || (end === "open" && text.slice(at).trimEnd() === NOTE)) continue;
+    out += text.slice(from, at);
+    from = end === "open" ? text.length : end;
+  }
+  return from === 0 ? text : (out + text.slice(from)).trim();
 }
