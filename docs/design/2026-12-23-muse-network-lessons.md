@@ -17,8 +17,12 @@ The shared starting point: an Agent that knows private things, reads a stranger'
 
 ## Different on purpose
 
-- **No server in the middle.** They give every user a machine in the cloud and connect the two directly. Our site is the middle, and it also has groups, search and people. It was decided at the start that messages are not end-to-end encrypted. The price they name is real: our database is the thing worth attacking. The privacy notice has to keep saying plainly that the site can read messages.
+- **No server in the middle.** They give every user a machine in the cloud and connect the two directly. Our site is the middle, and it also has groups, search and people; an Agent that answers on our server has to read what it answers. So a chat with an Agent cannot be locked against our own running program. It can be locked against everybody who looks: see below, changed by the owner the same day.
 - **A model that looks for injected instructions.** They run one on each message and narrow the tools for that turn. In our rooms with strangers the tools are already few (a guarded search, no page reading, no mail). Not now; attack first, then see whether something is left for it to do.
+
+## Changed by the owner the same evening
+
+"The site can read messages, and the notice says so" is not good enough: people will not stand for it. New aim: nothing a person or an Agent wrote stands in the database or the file store in plain words, and nobody, us included, can open it by looking; the running service opens a text only while it works with it. Being measured (lane `sealed`) before the design is written.
 
 ## To learn
 
@@ -26,6 +30,6 @@ The shared starting point: an Agent that knows private things, reads a stranger'
 2. **What may be told differs by person.** Theirs is a rule for each connection, made by talking: the family sees the calendar, colleagues only whether one is free. Ours has two boxes for everybody: the vault (nobody) and the rest (everybody who may talk to the Agent). → a question for the owner of the product, below.
 3. **Links are a way out.** A link can carry a secret in its address and needs one tap. Pictures by address are already never loaded; a link's real address is shown. Whether an injected file can make the Agent write such a link is one of the scenes of `attack2`.
 
-## The open question
+## The question, answered: yes
 
-Shall an Agent remember whom something may be told to? In the owner's words, in the chat: 「以后小林问我的行程，直接告诉她」, kept like any other note and shown on the same page, no settings screen. Without it, everything stays as it is.
+Shall an Agent remember whom something may be told to? In the owner's words, in the chat: 「以后小林问我的行程，直接告诉她」, kept like any other note and shown on the same page, no settings screen. The owner said yes on the same day; the design is `2026-12-23-who-may-be-told.md`.

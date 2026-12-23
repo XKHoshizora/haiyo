@@ -1073,7 +1073,7 @@ describe("the page's decoration of the selector's menu (logos, a thin scrollbar,
 
 describe("on a phone (at most 600 px wide): the selector's own sheet rising from the bottom", () => {
   // (And the selector's own reduced-motion question: a closed menu goes at once, tests/setup.js.)
-  const PHONE = ["(max-width: 480px)", "(max-width: 600px)", "(max-width: 640px)", "(max-width: 860px)", "(max-width: 1280px)", "(prefers-reduced-motion:reduce)"];
+  const PHONE = ["(max-width: 480px)", "(max-width: 600px)", "(max-width: 640px)", "(max-width: 860px)", "(max-width: 1099px)", "(prefers-reduced-motion:reduce)"];
   beforeEach(() => {
     window.matchMedia = (query) => ({ matches: PHONE.includes(query), media: query, addEventListener() {}, removeEventListener() {} });
   });

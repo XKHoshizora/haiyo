@@ -12,9 +12,9 @@ import { mentionsIn } from "./mentions.js";
 import { isPersonThread, openingOf, replyOfMessage } from "./personErrand.js";
 import { remarkOf, shownName } from "./remarks.js";
 import { LINE_CODES } from "./errandCopy.js";
-import { ERRAND_UNREAD, albumOffers, applyRemoved, composerEmpty, ownsAgent, stagedFileOffers } from "./model.js";
+import { ERRAND_UNREAD, albumOffers, applyRemoved, composerEmpty, isTwin, messageOffers, ownsAgent } from "./model.js";
 import { attachmentsPerMessage } from "./sync.js";
-import { ONE_FILE_ONLY_TEXT, albumRefusalText, chipFailureText, failedChipsText, uploadingText } from "./uploadErrors.js";
+import { ONE_FILE_ONLY_TEXT, albumRefusalText, chipFailureText, failedChipsText, failureText, textFailureText, uploadingText } from "./uploadErrors.js";
 
 const dateAt = (ms) => Number.isFinite(ms) ? new Date(ms) : null;
 
@@ -240,12 +240,30 @@ function tablePreviewOf(p) {
   if ([p.rowCount, p.columnCount].some((n) => n !== undefined && (!Number.isSafeInteger(n) || n < 0))) return null;
   if (p.columns.length === 0) return null;
   const width = Math.min(p.columns.length, PREVIEW_COLUMNS);
+  const chart = chartOf(p.chart);
   return {
     columns: p.columns.slice(0, width),
     rows: p.rows.slice(0, PREVIEW_ROWS).map((row) => Array.from({ length: width }, (_, i) => row[i] ?? "")),
     ...(p.rowCount === undefined ? {} : { rowCount: p.rowCount }),
     ...(p.columnCount === undefined ? {} : { columnCount: p.columnCount }),
+    ...(chart ? { chart } : {}),
   };
+}
+
+const CHART_KINDS = ["bar", "line", "pie"];
+/**
+ * The chart of a table made here (the service's attachments/making/chart.ts `Chart`): a name for each row, and each number column's values
+ * as the file shows them, with the numbers they are drawn from. Anything else than one whole chart is null, and the first rows are shown as if there were none.
+ */
+function chartOf(c) {
+  if (!c || typeof c !== "object" || !CHART_KINDS.includes(c.kind) || typeof c.names !== "string" || !strings(c.labels) || c.labels.length === 0) return null;
+  const column = (v) => strings(v) && v.length === c.labels.length;
+  const numbers = (v) => Array.isArray(v) && v.length === c.labels.length && v.every((n) => n === null || Number.isFinite(n));
+  const text = (v) => v === undefined || typeof v === "string";
+  if ((c.at !== undefined && !column(c.at)) || !text(c.note) || !Array.isArray(c.series) || c.series.length === 0) return null;
+  if (!c.series.every((s) => s && typeof s === "object" && typeof s.title === "string" && column(s.values) && numbers(s.exact) && (s.shares === undefined || column(s.shares)) && text(s.unit) && text(s.total))) return null;
+  const { kind, names, labels, at, note, series } = c;
+  return { kind, names, labels, at, note, rest: c.rest === true, series: series.map(({ title, unit, values, exact, shares, total }) => ({ title, unit, values, exact, shares, total })) };
 }
 
 /**
@@ -270,9 +288,6 @@ function originalOf(a) {
   if (!o || typeof o !== "object" || !Number.isSafeInteger(o.size) || o.size <= 0 || !Object.hasOwn(ORIGINAL_NAMES, o.type)) return null;
   return { size: o.size, type: o.type, url: pictureOriginalUrl(a.id), name: ORIGINAL_NAMES[o.type] };
 }
-
-/** An album's files (`readFiles`), else null. */
-const albumFiles = (m) => readFiles(m).files;
 
 /** What an album reads as where its words are shown outside its bubble (the reply chip): its caption, or how many files it has. */
 export const albumWords = (caption, n) => caption || `${n} 个附件`;
@@ -843,6 +858,8 @@ const COVERAGE_PHRASES = {
 };
 const TRUNCATED_PHRASE = "只看了前一部分";
 const count = (n, min = 0) => Number.isInteger(n) && n >= min;
+/** 「{n} …」 with the word one counts such a thing by: 3 张图片, 1 段音频, 2 个 PDF, 3 个放不下. */
+const counted = (n, phrase) => `${n} ${phrase.startsWith("图片") ? "张" : phrase.startsWith("音频") ? "段" : phrase.startsWith("PDF") ? "个 " : "个"}${phrase}`;
 
 /** `coverage` as `{n, looked, truncated, omitted, groups}`, or null when it is not one summary (its counts must add up to `n`). */
 function coverageEntry(c) {
@@ -852,14 +869,15 @@ function coverageEntry(c) {
   if (!counts.every((k) => count(k, 1))) return null;
   const omitted = counts.reduce((a, b) => a + b, 0);
   if (c.shown + c.truncated + omitted !== c.n) return null;
-  const groups = Object.entries(COVERAGE_PHRASES).flatMap(([reason, phrase]) => (count(c.reasons[reason], 1) ? [`${c.reasons[reason]} 个${phrase}`] : []));
+  const groups = Object.entries(COVERAGE_PHRASES).flatMap(([reason, phrase]) => (count(c.reasons[reason], 1) ? [counted(c.reasons[reason], phrase)] : []));
   return { n: c.n, looked: c.shown + c.truncated, truncated: c.truncated, omitted, groups, reasons: c.reasons };
 }
 
 /**
  * The asker's ONE quiet line under a reply (`coverage`: the service's one summary of what its model looked at of all the files of their
  * messages it covers, sent to their sender alone, design §6.4; one line per reply, never one per file — the owner's rule, T4 part 2):
- * 「只看了 k/N 个附件：2 个PDF 超过 10 MB，1 个暂时读不出来」 (differing reasons: the design's groups, joined by 「，」), or
+ * 「只看了 k/N 个附件：2 个 PDF 超过 10 MB，1 个暂时读不出来」 (differing reasons: the design's groups, joined by 「，」; none looked at:
+ * 「N 个附件都没看：…」), or
  * 「N 个附件都看了，其中 t 个只看了前一部分」; for a single file in all 「这个附件没看：…」 / 「这个附件只看了前一部分」. Null — no line — when
  * every file was looked at, when the counts do not add up, or for anything that is not one summary; a reason this client does not know
  * is counted, not named.
@@ -874,7 +892,7 @@ export function coverageLine(coverage) {
   }
   if (c.omitted === 0) return `${c.n} 个附件都看了，其中 ${c.truncated} 个${TRUNCATED_PHRASE}`;
   const groups = c.truncated > 0 ? [...c.groups, `${c.truncated} 个${TRUNCATED_PHRASE}`] : c.groups;
-  return `只看了 ${c.looked}/${c.n} 个附件${groups.length > 0 ? `：${groups.join("，")}` : ""}`;
+  return `${c.looked === 0 ? `${c.n} 个附件都没看` : `只看了 ${c.looked}/${c.n} 个附件`}${groups.length > 0 ? `：${groups.join("，")}` : ""}`;
 }
 
 /**
@@ -1235,10 +1253,13 @@ function pendingAlbumView(p, { held, alias, now, model }) {
 
 function pendingView(p, { held, alias, now, model }) {
   const view = pendingBaseView(p, { held, alias, now });
-  // A failed staged file (fix round 1, F5-F6): 编辑 or 重试, and 删除, as a failed album offers them; any other entry as before.
-  if (p.file && p.status === "failed") {
-    view.offers = stagedFileOffers(p.error);
-    view.reviseReady = composerEmpty(model, p.conversationId);
+  // A failed text or staged file (fix round 1, F5-F6): why, 编辑 or 重试, and 删除, as a failed album offers them. (Words go back into a
+  // composer that holds others, after them; a file only into an empty one.)
+  if (p.status === "failed") {
+    const file = Boolean(p.file || p.attachment);
+    view.offers = messageOffers(p.error);
+    view.reviseReady = !file || composerEmpty(model, p.conversationId);
+    view.failure = file ? failureText(p.error) : textFailureText(p.error);
   }
   return view;
 }
@@ -1261,7 +1282,10 @@ function pendingBaseView(p, { held, alias, now }) {
     atTitle: formatMessageTitle(p.at),
     atLine: formatTimeLine(p.at, now),
     createdAt: Number.isFinite(p.at) ? new Date(p.at).toISOString() : null,
-    status: p.status,
+    // (Being asked about — a reload, its words arrived — it reads as still being sent: nothing is said of it until it is known.)
+    status: p.status === "checking" ? "sending" : p.status,
+    // Failed, and whether it is stored could not be asked yet: never called unsent (the key only then).
+    ...(p.status === "failed" && p.lost === "unknown" ? { unsure: true } : {}),
     clientTxn: p.clientTxn,
     error: p.error,
     /** While the file is queued or uploading: {phase: "queued" | "uploading", progress: 0..1}; else null. */
@@ -1287,29 +1311,6 @@ function pendingBaseView(p, { held, alias, now }) {
     // The mentions picked when it was written (ranges of its text as sent), shown while it is sent.
     mentions: mentionsIn(p.text ?? "", p.mentions).map((x) => ({ ...x, id: alias(x.id) })),
   };
-}
-
-/**
- * The held message of mine an unsent album became (its push came, its answer did not): the same files in the same order, after the
- * entry was made. Null when none is held. (Fix round 1, F4: a failure is not shown beside the message it already is.)
- */
-export function heldAlbumTwin(model, clientTxn) {
-  const p = model.pending[clientTxn];
-  if (!p?.attachments) return null;
-  const meId = model.me?.id;
-  return (model.messages[p.conversationId] ?? []).find((m) => m.senderId === meId && !m.clientTxn && m.seq > p.afterSeq && sameContent(m, p)) ?? null;
-}
-
-/** The held server message an unsent one turned into, before the HTTP answer said so. */
-function sameContent(m, p) {
-  // An album: the same files, in the same order (only my own message can claim them).
-  if (p.attachments) {
-    const files = albumFiles(m);
-    return files !== null && files.length === p.attachments.length && files.every((f, i) => f.id === p.attachments[i].id);
-  }
-  if (p.attachment) return m.attachment?.id === p.attachment.id;
-  if (p.file) return false;
-  return m.kind === "text" && m.text === p.text && (m.replyTo?.seq ?? null) === (p.replyToSeq ?? null);
 }
 
 /** "Cannot send here" with the service's reason, in the shape `publishBlock` returns. */
@@ -1874,8 +1875,9 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
     const win = model.windows?.[conv.id] ?? null;
     const claimed = new Set();
     for (const p of pendingByConv.get(conv.id) ?? []) {
-      if (p.status === "sending") {
-        const twin = held.find((m) => !claimed.has(m.seq) && m.senderId === meId && !m.clientTxn && m.seq > p.afterSeq && sameContent(m, p));
+      // (Its message came before its answer said so: shown once. So too while nobody could say whether the two are one.)
+      if (p.status !== "failed" || p.lost === "unknown") {
+        const twin = held.find((m) => !claimed.has(m.seq) && isTwin(model, m, p));
         if (twin) {
           claimed.add(twin.seq);
           continue;
@@ -2163,13 +2165,14 @@ const HOUR_MS = 60 * MINUTE_MS;
 
 /**
  * How long a friend request stays valid, rounded up: "24 小时内有效", "35 分钟内有效", "已过期" (deadline.js `isPast`, the one rule).
- * `expiresAt` is the service's ISO time; empty when it is missing or unreadable.
+ * `expiresAt` is the service's ISO time; empty when it is missing or unreadable. `since`: when it was made, by the same clock: it never has
+ * longer left than it was given, whatever this clock says (a day's request read 25 小时内有效 the moment it was made).
  */
-export function expiryText(expiresAt, now) {
+export function expiryText(expiresAt, now, since) {
   const ms = timeOf(expiresAt);
   if (ms === null) return "";
   if (isPast(expiresAt, now)) return "已过期";
-  const left = ms - now;
+  const left = ms - Math.max(now, timeOf(since) ?? now);
   if (left <= HOUR_MS) return `${Math.max(1, Math.ceil(left / MINUTE_MS))} 分钟内有效`;
   return `${Math.ceil(left / HOUR_MS)} 小时内有效`;
 }

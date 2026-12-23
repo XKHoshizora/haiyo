@@ -16,7 +16,7 @@ const backgrounds = ({ bg, colour, ground }) => ({
   "the page (its worst gradient stop)": ground,
   "the list column": over(bg(".list-col"), ground),
   "the details column": over(bg(".side-col"), ground),
-  "the details panel as an overlay": over(bg(".side-col", "(max-width: 1280px)"), ground),
+  "the details panel as an overlay": over(bg(".side-col", "(max-width: 1099px)"), ground),
   "the selected row": over(bg(".row.active"), over(bg(".list-col"), ground)),
   "a whisper": over(bg(".whisper"), ground),
   "a whisper's hit": over(bg(".whisper-hit"), over(bg(".whisper"), ground)),

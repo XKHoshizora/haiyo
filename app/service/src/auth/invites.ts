@@ -46,10 +46,19 @@ export async function makeInvite(q: Queryable, opts: { ttlHours: number; uses?: 
  * PENDING_SLACK. Every one costs a mail and a held handle, so this bounds them by what the code can still admit (a
  * single-use code: 2 x 1 + 5 = 7 waiting, the 8th is refused). A sign-up waits only as long as its verification link
  * works (VERIFY_EMAIL_TTL_SECONDS, auth.ts `emailVerification.expiresIn`); after that it holds no slot, and the sweep
- * removes it. Not locked: sign-ups racing each other may overshoot the cap by a few, which still bounds them.
+ * removes it. A try replaced by the next one under the same name (`earlierTryHolding`) keeps its slot for the rest of that
+ * time (`countReplacedTry`): its mail went out all the same, and one code must not mail address after address.
+ * Not locked: sign-ups racing each other may overshoot the cap by a few, which still bounds them.
  */
 export const PENDING_PER_USE_LEFT = 2;
 export const PENDING_SLACK = 5;
+
+/**
+ * What a replaced try is noted under, with its code's hash after it, in Better Auth's `verification`: rows that live until their
+ * `expiresAt` and that the mail's sweep then deletes (mailer.ts `sweepMail`), which is all such a note needs. Better Auth reads that
+ * table by identifiers of its own making only. The note names no person and no address.
+ */
+const REPLACED_TRY = "invite-replaced:";
 
 /**
  * Whether a sign-up may start with this code: it exists, is not revoked, has not expired, has a use left, and not too
@@ -63,8 +72,9 @@ export async function inviteUsable(q: Queryable, code: string): Promise<boolean>
       where i.code_hash = $1 and i.uses < i.max_uses and i.revoked_at is null and i.expires_at > now()
         and (select count(*) from pending_invites pi
               where pi.code_hash = i.code_hash and pi.created_at > now() - make_interval(secs => $2))
+          + (select count(*) from verification v where v.identifier = $5 || i.code_hash and v."expiresAt" > now())
             < $3 * (i.max_uses - i.uses) + $4`,
-    [hashInviteCode(code), VERIFY_EMAIL_TTL_SECONDS, PENDING_PER_USE_LEFT, PENDING_SLACK],
+    [hashInviteCode(code), VERIFY_EMAIL_TTL_SECONDS, PENDING_PER_USE_LEFT, PENDING_SLACK, REPLACED_TRY],
   );
   return rowCount === 1;
 }
@@ -72,6 +82,30 @@ export async function inviteUsable(q: Queryable, code: string): Promise<boolean>
 /** Remembers which code a new, unverified account signed up with (gone with the account if it is replaced or removed). */
 export async function rememberInvite(q: Queryable, code: string, principalId: string): Promise<void> {
   await q.query("insert into pending_invites (principal_id, code_hash) values ($1, $2)", [principalId, hashInviteCode(code)]);
+}
+
+/**
+ * The e-mail of the unverified account that holds `handle` and signed up with this same code, when the code makes ONE account; else
+ * null. Only one of such a code's sign-ups can ever become real, so whoever holds the code may start again under the name their first
+ * try took (a mistyped address, most often). A code for several people says nothing of whose the name is, so for one it is always null.
+ */
+export async function earlierTryHolding(q: Queryable, code: string, handle: string): Promise<string | null> {
+  const { rows } = await q.query<{ email: string }>(
+    `select u.email from pending_invites pi join invites i on i.code_hash = pi.code_hash
+       join principals p on p.id = pi.principal_id join public."user" u on u.id = p.auth_user_id
+      where pi.code_hash = $1 and i.max_uses = 1 and p.kind = 'human' and p.handle = $2 and not u."emailVerified"`,
+    [hashInviteCode(code), handle],
+  );
+  return rows[0]?.email ?? null;
+}
+
+/** Counts the unverified account's sign-up on against its code, until its link would have expired: call it before the account is removed for the code's next try. */
+export async function countReplacedTry(q: Queryable, principalId: string): Promise<void> {
+  await q.query(
+    `insert into verification (id, identifier, value, "expiresAt")
+     select gen_random_uuid()::text, $2 || code_hash, '', created_at + make_interval(secs => $3) from pending_invites where principal_id = $1`,
+    [principalId, REPLACED_TRY, VERIFY_EMAIL_TTL_SECONDS],
+  );
 }
 
 export interface PendingInvite {

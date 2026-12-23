@@ -5,8 +5,8 @@ import { lapsedRequests } from "./state/social.js";
 import { readOthersUse, storeOf } from "./data/othersUseCache.js";
 import { ME } from "./data/identities.js";
 import { Avatar, BrandMark, IconBtn, LoadingRow } from "./ui/primitives.jsx";
-import { useMediaQuery, usePhone } from "./ui/pointer.js";
-import { ONE_COLUMN_MAX } from "./ui/breakpoints.js";
+import { useMediaQuery, useOneColumn, usePhone } from "./ui/pointer.js";
+import { SIDE_OVER_MAX } from "./ui/breakpoints.js";
 import { useRouteFocus } from "./ui/routeFocus.js";
 import { useShellFrame } from "./ui/composerKeyboard.js";
 import { screenFrameFor, useVisibleLayer } from "./ui/visualViewport.js";
@@ -325,7 +325,9 @@ export default function Shell() {
     else if (nav.section === "agents" && nav.agentView !== "create" && nav.agentId && !isMyAgent(state, nav.agentId)) fall({ agentId: null, agentView: "detail", pane: "list" }, was ? null : "找不到这个 Agent");
   }, [state.loaded, state.convs, state.agents, state.people, conv, nav.section, nav.pane, nav.convId, nav.view, nav.contactId, nav.agentId, nav.agentView, nav.opening, dispatch, actions, peopleRead]);
   const noteScroll = useKeepListScroll(pane, nav.section);
-  const oneColumn = useMediaQuery(`(max-width: ${ONE_COLUMN_MAX}px)`);
+  const oneColumn = useOneColumn();
+  // The details panel lies over the conversation instead of beside it: what is under it cannot be used, nor counts as seen.
+  const sideOver = useMediaQuery(`(max-width: ${SIDE_OVER_MAX}px)`);
   let list = null;
   let main = null;
   let side = null;
@@ -340,7 +342,7 @@ export default function Shell() {
     // what was open or under way in them — a message's menu, whose 撤回 then took back a message of the chat before.)
     else if (nav.view === "profile") main = <GroupProfile key={conv.id} conv={conv} />;
     else {
-      main = <ChatView key={conv.id} conv={conv} covered={oneColumn && nav.detailsOpen} />;
+      main = <ChatView key={conv.id} conv={conv} covered={sideOver && nav.detailsOpen} />;
       if (nav.detailsOpen) side = <DetailsPanel conv={conv} />;
     }
   } else if (nav.section === "contacts") {
@@ -361,8 +363,7 @@ export default function Shell() {
   // (What is drawn decides, not the address: an address of a page that is not here draws the list, and that is no change.)
   const drawn = pane === "main" ? keyOf({ path: address.path, overlay }) : `${nav.section}:list`;
   const announcer = useRouteFocus({ where: { key: drawn, path: address.path, pane, overlay }, label, title });
-  // In one column the details panel covers the whole conversation: the conversation under it is inert.
-  const covered = Boolean(overlay) && oneColumn;
+  const covered = Boolean(overlay) && sideOver;
   // With the on-screen keyboard up a chat's header stays on screen and its list is what gets shorter. By the keyboard mode (ui/kbdFlags.js): "old" the
   // shell is the visible part (ui/visualViewport.js `screenFrameFor`) for every field; "design3" (iOS Safari; ui/composerKeyboard.js `useShellFrame`) while
   // the composer has the focus the shell keeps its top at 0 and only its height follows the visible part, and for any other field it is the visible part;

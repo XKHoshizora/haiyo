@@ -1477,12 +1477,14 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
         response: { 200: z.object({ mailDelivered: z.boolean(), termsRequired: z.boolean(), attachmentsPerMessage: z.number().int(), attachmentMaxBytes: z.number().int(), minWebBuild: z.number().int().optional() }) },
       },
     },
+    // `mailDelivered`: whether a mail queued now goes out. Asked for its key at each reading, as the sender does: with none anywhere
+    // every mail waits (`site_key_missing`, above), and a page saying one was sent would leave a person looking for it.
     // `termsRequired`: whether registration asks for the terms, the privacy policy and the 18+ declaration (`LEGAL.required`).
     // `attachmentsPerMessage`: the switch `ATTACHMENTS_PER_MESSAGE` (1 or 10; design 2026-12-01 §3, step 1) — what the album route
     // (messages/routes.ts) takes. A web tab reads it on every sync connect and on any refusal of the album route.
     // A tab older than the first build that understands taps (3) or pictures (2) reloads at load and reconnect.
     async () => ({
-      mailDelivered: config.mailMode === "resend",
+      mailDelivered: config.mailMode === "resend" && siteKeys.siteKey("mail") !== null,
       termsRequired: config.legal.required,
       attachmentsPerMessage: config.attachmentsPerMessage,
       attachmentMaxBytes: config.attachmentMaxBytes,

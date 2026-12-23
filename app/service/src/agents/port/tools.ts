@@ -83,7 +83,7 @@ export const toolsMethods = {
     const box = this.deps.toolbox;
     const flags = this.flags.get(run.id);
     if (!box || !flags?.tools) return Promise.reject(new Error("no tool is offered to this run"));
-    if (flags.tools.tapOnly && (call.name === TIMER || call.name === ASK_AGENT || call.name === "my_activity")) {
+    if (flags.tools.tapOnly && ((call.name === TIMER && !flags.tools.continues) || call.name === ASK_AGENT || call.name === "my_activity")) {
       return { output: { error: UNUSABLE } };
     }
     // Pictures in chat (tools/image.ts): `generate_image` for a reply offered it — the owner's message it draws for, the worker's
@@ -118,13 +118,19 @@ export const toolsMethods = {
         maxBytes: this.deps.config.attachmentMaxBytes,
         ...(office === undefined ? {} : { office }),
         held: () => flags.files?.length ?? 0,
+        mine: (id) => flags.files?.find((f) => f.id.toLowerCase() === id.toLowerCase()) ?? null,
         pictured: () => flags.picture !== undefined || (flags.drawing ?? 0) > 0,
         locked: (fn) =>
           this.deps.db.tx(async (t) => {
             const { state } = await this.lockRun(t, run);
             return fn(t, { interrupted: state.interrupted });
           }),
-        stored: (file) => {
+        stored: (file, instead) => {
+          const at = instead === null ? -1 : (flags.files ?? []).indexOf(instead);
+          if (at >= 0) {
+            (flags.spareFiles ??= []).push(...flags.files!.splice(at, 1, file));
+            return true;
+          }
           const held = flags.files?.length ?? 0;
           const fits = held + (flags.picture !== undefined ? 1 : 0) < attachmentsPerMessage;
           if (fits) (flags.files ??= []).push(file);
@@ -198,10 +204,7 @@ export const toolsMethods = {
         },
         { runId: run.id, agentId: run.agentId, ownerId: run.ownerId, conversationId: run.conversationId, place },
         call.input,
-        (id) => {
-          const set = (flags.timers ??= []);
-          if (!set.includes(id)) set.push(id);
-        },
+        (flags.timers ??= []),
       );
     }
     const { shown, ownerAsked, ownerSeq, guard } = flags.tools;

@@ -62,7 +62,8 @@ export async function ceilingToday(q: Queryable, role: Role): Promise<CeilingTod
 
 /**
  * Charges `micro` (> 0) of gross issuance to `role`'s ceiling of today on `t`, under the row's lock: refused `over_ceiling` (409, with
- * `left`, what may still be issued) when it would pass the number or the role has none. Returns the day charged.
+ * `left`, what may still be issued) when it would pass the number, and `no_ceiling` (409, with `role`) when the role has none — that is
+ * no day's doing, and waiting for tomorrow would not help. Returns the day charged.
  */
 export async function chargeCeiling(t: Tx, role: Role, micro: bigint, formatLeft: (micro: bigint) => string): Promise<string> {
   if (micro <= 0n) throw new Error("only issuance is charged to a ceiling");
@@ -74,7 +75,8 @@ export async function chargeCeiling(t: Tx, role: Role, micro: bigint, formatLeft
   const r = rows[0]!;
   const issued = BigInt(r.issued);
   const ceiling = r.ceiling === null ? null : BigInt(r.ceiling);
-  if (ceiling === null || issued + micro > ceiling) throw new CommandRefused(409, "over_ceiling", { left: formatLeft(leftOf(issued, ceiling)) });
+  if (ceiling === null) throw new CommandRefused(409, "no_ceiling", { role });
+  if (issued + micro > ceiling) throw new CommandRefused(409, "over_ceiling", { left: formatLeft(leftOf(issued, ceiling)) });
   await t.query(`update role_day_ceilings set issued_micro = issued_micro + $2 where role = $1 and day = $3::date`, [role, micro.toString(), r.day]);
   return r.day;
 }

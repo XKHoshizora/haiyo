@@ -1,6 +1,6 @@
 // Several attachments in one message, STEP-1 ACCEPTANCE in a real browser (design 2026-12-01 §3, §4.2, §5, §6.2, §6.4, §7.1, §10; T9).
 // Covers:
-// - switch-off guard at the shipped default (ATTACHMENTS_PER_MESSAGE=1);
+// - the guard with albums switched off (ATTACHMENTS_PER_MESSAGE=1);
 // - picking an image, a PDF and a CSV, typing, removing one, sending at 360×780, 402×874 (touch) and desktop (no horizontal overflow,
 //   44 px targets, 56 px / 64 px chip thumbnails across the 400 px breakpoint);
 // - sending an album to an Agent: the model stub records binary parts (image + PDF) in order followed by the caption, and one reply;
@@ -195,11 +195,18 @@ async function holdUploadSlots(person, conversationId, count = 3) {
   return { release };
 }
 
-// --- 0. Shipped default (ATTACHMENTS_PER_MESSAGE=1): switch-off guard -------------------------------------------------------
+// --- 0. Albums switched off (ATTACHMENTS_PER_MESSAGE=1): the guard ----------------------------------------------------------
 
-test.describe("with the switch at its shipped default (ATTACHMENTS_PER_MESSAGE=1)", () => {
+test.describe("with albums switched off (ATTACHMENTS_PER_MESSAGE=1)", () => {
+  test.beforeAll(async () => {
+    if (canControlService) await restartService({ ATTACHMENTS_PER_MESSAGE: "1" });
+  });
+  test.afterAll(async () => {
+    if (canControlService) await restartService({});
+  });
+
   test("staging 2 files disables 发送 with the site-limit reason; removing one sends through the single-file route", async ({ people }) => {
-    test.skip(!canControlService, "checks the local service's shipped default before switching albums on");
+    test.skip(!canControlService, "restarts the local service with albums off");
     const ann = await people.member("Ann");
     const bo = await people.member("Bo");
     await befriend(ann, bo);
@@ -233,15 +240,9 @@ test.describe("with the switch at its shipped default (ATTACHMENTS_PER_MESSAGE=1
   });
 });
 
-// --- 1. Step 1 with albums switched on (ATTACHMENTS_PER_MESSAGE=10) ---------------------------------------------------------
+// --- 1. Albums as shipped (ATTACHMENTS_PER_MESSAGE unset: 10) ---------------------------------------------------------------
 
-test.describe("step-1 multi-attachment messages (ATTACHMENTS_PER_MESSAGE=10)", () => {
-  test.beforeAll(async () => {
-    if (canControlService) await restartService({ ATTACHMENTS_PER_MESSAGE: "10" });
-  });
-  test.afterAll(async () => {
-    if (canControlService) await restartService({});
-  });
+test.describe("step-1 multi-attachment messages, as shipped", () => {
   test.beforeEach(async () => {
     if (canControlService) await modelStub.reset();
   });
@@ -416,7 +417,7 @@ test.describe("step-1 multi-attachment messages (ATTACHMENTS_PER_MESSAGE=10)", (
     // Bo (the asker) sees one reply and ONE quiet line naming the omitted PDF; Ann (the Agent's owner, not the asker) sees no line.
     const boReply = agentMessagesWith(boChat, answer);
     await expect(boReply).toHaveCount(1);
-    await expect(boReply.locator(".msg-coverage")).toHaveText(["只看了 2/3 个附件：1 个PDF 当前模型读不了"]);
+    await expect(boReply.locator(".msg-coverage")).toHaveText(["只看了 2/3 个附件：1 个 PDF 当前模型读不了"]);
     await expect(messageList(boChat).locator("li.msg.mine .msg-coverage")).toHaveCount(0);
 
     const annReply = agentMessagesWith(annChat, answer);

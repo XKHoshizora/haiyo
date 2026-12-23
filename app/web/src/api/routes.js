@@ -1,6 +1,6 @@
 // One function per service endpoint (see app/service/README.md and the route files under app/service/src).
 // Paths are built here and nowhere else.
-import { headExists, request, requestBytes, requestBytesWithProgress, upload } from "./http.js";
+import { ASK_LIMIT_MS, SEND_LIMIT_MS, headExists, request, requestBytes, requestBytesWithProgress, upload } from "./http.js";
 
 const seg = (value) => encodeURIComponent(String(value));
 /** The Content-Type a picture's bytes are sent with: its own when it says it is a picture, else plain bytes (the service decides by the bytes). */
@@ -114,7 +114,7 @@ export const leaveGroup = (conversationId, keepAgents) =>
  */
 export const readDesk = (id, seqs) => request("GET", withQuery(`/api/conversations/${seg(id)}/desk`, { seqs: seqs.join(",") }));
 export const controlDesk = (id, action, requestId) => request("POST", `/api/conversations/${seg(id)}/desk/${seg(action)}`, { requestId });
-export const sendMessage = (conversationId, body) => request("POST", `/api/conversations/${seg(conversationId)}/messages`, body);
+export const sendMessage = (conversationId, body) => request("POST", `/api/conversations/${seg(conversationId)}/messages`, body, { within: SEND_LIMIT_MS });
 export const recallMessage = (conversationId, seq) => request("POST", `/api/conversations/${seg(conversationId)}/messages/${seg(seq)}/recall`, {});
 /**
  * Two to ten files in one message (design 2026-12-01 §4.2). body: {clientTxn, text?, attachmentIds (2-10, the picker's order),
@@ -122,10 +122,10 @@ export const recallMessage = (conversationId, seq) => request("POST", `/api/conv
  * route; 409 albums_unavailable while the site allows one file a message; 400 attachment_unavailable {ids: [{id, state}]}; 409
  * client_txn_reused for the key with another body.
  */
-export const sendAlbum = (conversationId, body) => request("POST", `/api/conversations/${seg(conversationId)}/albums`, body);
+export const sendAlbum = (conversationId, body) => request("POST", `/api/conversations/${seg(conversationId)}/albums`, body, { within: SEND_LIMIT_MS });
 export const tapChoice = (conversationId, seq, body) => request("POST", `/api/conversations/${seg(conversationId)}/messages/${seg(seq)}/card`, body);
 /** The sender's lookup (§4.3): what my send with this clientTxn stored, if I can read it now → {message}; 404 not_found otherwise. */
-export const sentByTxn = (conversationId, clientTxn) => request("GET", `/api/conversations/${seg(conversationId)}/sent/${seg(clientTxn)}`);
+export const sentByTxn = (conversationId, clientTxn) => request("GET", `/api/conversations/${seg(conversationId)}/sent/${seg(clientTxn)}`, undefined, { within: ASK_LIMIT_MS });
 export const listMessages = (conversationId, { before, limit } = {}) =>
   request("GET", withQuery(`/api/conversations/${seg(conversationId)}/messages`, { before, limit }));
 export const getMessage = (conversationId, seq, { voters } = {}) => request("GET", `/api/conversations/${seg(conversationId)}/messages/${seg(seq)}${voters === "all" ? "?voters=all" : ""}`);
