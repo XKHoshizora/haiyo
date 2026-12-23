@@ -1,7 +1,7 @@
 // Several attachments in one message, STEP-1 ACCEPTANCE: open tabs and the switch (design 2026-12-01 §3 "Switch on" and the table's
 // step-1 tab rows, §4.4, §5; §10; T9). albums.spec.mjs covers two tabs uploading at the same time; this one covers what tabs that stay open
 // do when the operator turns albums on or off (the restart closes every socket; each tab reads `/api/site` again on its reconnect):
-// - two tabs of one account, each holding two staged files at the shipped default (发送 disabled with the site-limit reason), follow the
+// - two tabs of one account, each holding two staged files with albums off (发送 disabled with the site-limit reason), follow the
 //   switch turned on without a reload: both send their albums, which both tabs and the friend see;
 // - the switch turned off again: a tab holding two staged files disables 发送 with the reason by itself; one file still goes;
 // - a stale tab (its `/api/site` said 10 while the service says 1): its album is refused 409 `albums_unavailable`, nothing is stored, and the
@@ -33,7 +33,7 @@ test.describe("open tabs and the album switch (local service only)", () => {
     // (Skipped inside the test: `canControlService` is known only once the run's global setup started the service.)
     test.skip(!canControlService, "restarts the local service with the switch on and off");
     test.setTimeout(240_000);
-    await restartService({});
+    await restartService({ ATTACHMENTS_PER_MESSAGE: "1" });
     const ann = await people.member("Ann");
     const bo = await people.member("Bo");
     await befriend(ann, bo);
@@ -48,7 +48,7 @@ test.describe("open tabs and the album switch (local service only)", () => {
     const files1 = [picture(`一页图-${tag}.png`), pdf(`一页文-${tag}.pdf`)];
     const files2 = [picture(`二页图-${tag}.png`), pdf(`二页文-${tag}.pdf`)];
 
-    // At the shipped default each tab stages its own two files, and neither may send them together.
+    // With albums off each tab stages its own two files, and neither may send them together.
     await stageFiles(tab1, bo.displayName, files1);
     await stageFiles(tab2, bo.displayName, files2);
     for (const chat of [chat1, chat2]) {
@@ -60,7 +60,7 @@ test.describe("open tabs and the album switch (local service only)", () => {
     await expect(chat2.locator(".staging-name")).toHaveText(files2.map((f) => f.name));
 
     // The operator turns albums on: the restart closes both tabs' sockets; neither is reloaded.
-    await restartService({ ATTACHMENTS_PER_MESSAGE: "10" });
+    await restartService({});
     expect(await siteSays(ann)).toBe(10);
     for (const chat of [chat1, chat2]) {
       await expect(sendButton(chat)).toBeEnabled(RECONNECT);
@@ -95,7 +95,7 @@ test.describe("open tabs and the album switch (local service only)", () => {
     await stageFiles(tab1, bo.displayName, more);
     await waitStagedDone(chat1, 2);
     await expect(sendButton(chat1)).toBeEnabled();
-    await restartService({});
+    await restartService({ ATTACHMENTS_PER_MESSAGE: "1" });
     expect(await siteSays(ann)).toBe(1);
     await expect(chat1.locator(".composer")).toContainText(ONE_FILE_ONLY, RECONNECT);
     await expect(sendButton(chat1)).toBeDisabled();
@@ -111,7 +111,7 @@ test.describe("open tabs and the album switch (local service only)", () => {
     // (Skipped inside the test: `canControlService` is known only once the run's global setup started the service.)
     test.skip(!canControlService, "restarts the local service with the switch on and off");
     test.setTimeout(180_000);
-    await restartService({});
+    await restartService({ ATTACHMENTS_PER_MESSAGE: "1" });
     const bo = await people.member("Bo");
     const ann = await people.member("Ann", { open: false });
     await befriend(ann, bo);

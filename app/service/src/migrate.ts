@@ -191,6 +191,8 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
     "132's Down drops memberships.seat_version and attention_after_seq. A change of seat and where counting began are forgotten. Roles, stays and read markers remain. It must be undone before 131.",
   "172_note_sort_waiting":
     "172's Down forgets which notes are in the vault only because the judgement model gave no answer when they were written (sort_waiting_at on owner_notes and agent_notes). They stay in the vault until their owners take them out. No note is changed or deleted. Undo before 171.",
+  "173_timer_lines":
+    "173's Down forgets which of its owner's lines a timer was made from but the newest: a recall of an earlier one no longer stops it. Of two running timers one message asked for at the same time, the later one stops. Undo before 171.",
   "171_digest_item_version":
     "171's Down forgets which version of each note an Agent's mention was made from. The code before it reads none of it; applied again, the words of earlier mentions are no longer shown. Notes and messages remain. Undo before 170.",
   "170_proposal_confirmed_at":

@@ -8,8 +8,8 @@ import { parseEnv } from "node:util";
 export const E2E_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const WEB_DIR = path.resolve(E2E_DIR, "..");
 export const SERVICE_DIR = path.resolve(WEB_DIR, "..", "service");
-/** Playwright's output directory (git-ignored); the local service writes its log here. */
-export const OUTPUT_DIR = path.join(E2E_DIR, "test-results");
+/** Playwright's output directory (git-ignored), emptied when a run starts; the local service writes its log here. The walk names its own (walk/folder.mjs). */
+export const OUTPUT_DIR = path.resolve(E2E_DIR, process.env.E2E_OUTPUT_DIR ?? "test-results");
 
 const remoteBase = (process.env.E2E_BASE_URL ?? "").trim().replace(/\/+$/, "");
 

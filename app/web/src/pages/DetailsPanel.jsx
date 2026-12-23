@@ -10,7 +10,7 @@ import { LeaveAgentModal } from "./LeaveAgentModal.jsx";
 import { ReportModal } from "./ReportModal.jsx";
 import { NewTopicModal } from "./AgentChatBits.jsx";
 import { AgentModelSwitch, everywhereNote } from "./ModelPicker.jsx";
-import { MemberSheet } from "./PersonProfile.jsx";
+import { MemberSheet, memberOpens } from "./PersonProfile.jsx";
 import { AgentLook, LookAvatarButton, lookAgentOf } from "./LookPicture.jsx";
 import { RealNameLine, RemarkRow } from "./RemarkRow.jsx";
 import { ME } from "../data/identities.js";
@@ -51,7 +51,7 @@ export function DetailsPanel({ conv }) {
   const [topicOpen, setTopicOpen] = useState(false);
   // A social conversation I speak in (the Agent's card): 举报, 拉黑, 移除; its owner (who only watches) gets none of them. Only while the switch is on.
   const [socialDialog, setSocialDialog] = useState(null);
-  /** The group member whose profile or card is open (Agent social). */
+  /** The group member whose profile or card is open. */
   const [memberOpen, setMemberOpen] = useState(null);
   // A group of Agents is a group: it has no "the Agent I talk to" and no "the Agent I watch" (those are the two ends of a
   // one-to-one social conversation), so none of that Agent's rows, look or actions belong on its panel.
@@ -114,9 +114,9 @@ export function DetailsPanel({ conv }) {
             );
             return (
               <li key={id}>
-                {/* Agent social, in a group: every member but me is a button of its own (a profile, an Agent's card), apart from the model switch.
-                    Without it, an Agent whose look I may see is the button that opens it (with 举报这张形象: review finding 5); the rest as before. */}
-                {group && socialOn(state) && id !== ME ? (
+                {/* In a group a member that opens (a profile, an Agent's card) is a button of its own, apart from the model switch. An Agent
+                    whose card the site's switch keeps shut: with a look I may see, the button that opens it (with 举报这张形象: review finding 5). */}
+                {group && memberOpens(state, id) ? (
                   <button type="button" className="member-open" onClick={() => setMemberOpen(id)}>
                     {face}
                   </button>

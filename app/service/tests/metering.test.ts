@@ -8,6 +8,7 @@ import { admit, admitRun, HeldBack } from "../src/metering/admit.ts";
 import { IMAGE_TOKENS, maxCostMicro, PDF_TOKENS_PER_KB, pdfTokens } from "../src/metering/prices.ts";
 import { estimateTokens } from "../src/metering/tokens.ts";
 import { settle, type Outcome, type SettleLog } from "../src/metering/settle.ts";
+import type { Estimated, Usage } from "../src/agents/runtime/port.ts";
 import { readOwnedAgent } from "../src/agents/store.ts";
 import { resolveModel, type Resolved } from "../src/models/resolve.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
@@ -43,9 +44,9 @@ const admitAt = (runId: string, owner: Actor, resolved: Resolved, now = NOON) =>
 
 function settleAt(
   runId: string,
-  usage: { inputTokens: number; outputTokens: number; cachedInputTokens?: number; cacheWriteTokens?: number } | null,
+  usage: Usage | null,
   {
-    fallback = NO_TEXT,
+    fallback = NO_TEXT as Estimated,
     outcome = "done" as Outcome,
     now = NOON,
     cfg = config() as Config,
@@ -64,9 +65,10 @@ it("a takeover keeps both admitted tariffs, including cached input on a failed c
   for (const failed of [false, true]) {
     const run = await runningRun(db, owner.id);
     await admitAt(run, owner, resolved!);
-    await settleAt(run, { inputTokens: 1000, cachedInputTokens: 200, outputTokens: failed ? 0 : 10 }, { outcome: failed ? "failed" : "done" });
+    const usage = { inputTokens: 1000, cachedInputTokens: 200, outputTokens: failed ? 0 : 10 };
+    await settleAt(run, { ...usage, ...(failed ? { forgiven: usage } : {}) }, { outcome: failed ? "failed" : "done" });
     const result = await db.query("select model, free_micro, cost_micro, site_cost_micro_points from usage_records where run_id = $1", [run]);
-    expect(result.rows[0]).toEqual({ model: PAID.id, free_micro: failed ? "0" : "110000", cost_micro: failed ? "0" : "110000", site_cost_micro_points: failed ? "330000" : "340000" });
+    expect(result.rows[0]).toEqual({ model: PAID.id, free_micro: failed ? "0" : "110000", cost_micro: failed ? "100000" : "110000", site_cost_micro_points: failed ? "330000" : "340000" });
   }
   expect(await siteSpend(db, cfg, new Date())).toMatchObject([{ microUsd: 670n }]);
 });
@@ -482,16 +484,22 @@ describe("settlement", () => {
     }
   });
 
-  it("a failed call with no output costs nothing but is recorded; one that produced output is charged", async () => {
+  it("what is forgiven of a call is its true cost and nobody's charge; the rest is charged, however the reply ended and whatever its output", async () => {
+    const forgiven = { inputTokens: 5_000, outputTokens: 0 };
     const a = await admitted("failednone");
-    await settleAt(a.run, { inputTokens: 5_000, outputTokens: 0 }, { outcome: "failed" });
-    expect(await record(a.run)).toMatchObject({ outcome: "failed", input_tokens: "5000", output_tokens: "0", cost_micro: "0", free_micro: "0" });
+    await settleAt(a.run, { ...forgiven, forgiven }, { outcome: "failed" });
+    expect(await record(a.run)).toMatchObject({ outcome: "failed", input_tokens: "5000", output_tokens: "0", cost_micro: "500000", free_micro: "0", forgiven_micro: "500000" });
     expect(await runRow(a.run)).toMatchObject({ charge_to: "free", hold: "0" });
     expect(await freeUsage(a.owner.id)).toEqual([]);
 
     const b = await admitted("failedestimate");
-    await settleAt(b.run, null, { outcome: "failed", fallback: { inputChars: 5_000, outputChars: 0 } });
-    expect(await record(b.run)).toMatchObject({ outcome: "failed", estimated: true, cost_micro: "0" });
+    await settleAt(b.run, null, { outcome: "failed", fallback: { inputChars: 5_000, outputChars: 0, forgiven } });
+    expect(await record(b.run)).toMatchObject({ outcome: "failed", estimated: true, cost_micro: "500000", free_micro: "0", forgiven_micro: "500000" });
+
+    // Nothing forgiven: a round that finished, its output counted as 0, before the reply failed.
+    const e = await admitted("failedround");
+    await settleAt(e.run, { inputTokens: 5_000, outputTokens: 0 }, { outcome: "failed" });
+    expect(await record(e.run)).toMatchObject({ outcome: "failed", cost_micro: "500000", free_micro: "500000", forgiven_micro: "0" });
 
     const c = await admitted("failedsome");
     await settleAt(c.run, { inputTokens: 5_000, outputTokens: 100 }, { outcome: "failed" });

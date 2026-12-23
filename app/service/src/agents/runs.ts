@@ -21,6 +21,8 @@ import { groupPlaceSql, placeOf, placeOfType, socialPlaceSql, type Place } from 
 import { modelRouteOf, modelRoutes, modelUsable } from "../models/resolve.ts";
 import { agentModelOf, lockAgent, type AgentRow } from "./store.ts";
 import { mayTell, tellableRuns } from "../whispers/store.ts";
+import { momentPosted } from "./timers/store.ts";
+import { timedOf } from "./timers/words.ts";
 import { endCancelled, errandAsks, keepOwed, retryLostTurn, lateMessage, owedOf, ownerInThread, refuseReport, refuseReports, requeueReport, type CancelledRun } from "../errands/engine.ts";
 import { endOrHalt, lockErrand, owedSql, requeueOnce } from "../errands/store.ts";
 import { queueClamp } from "../errands/basis.ts";
@@ -2956,11 +2958,13 @@ export const transientFailure = (end: { status: string; transient?: true }): boo
 export type AutoRetry = { retry: Announced; attempt: number } | { gaveUp: "attempts" | "window" | "rate_limited" } | null;
 
 /** The same gates for two ways of answering a call again without a new message. The Agent
- * lock is held. A real call already waiting or a caller who lost access always wins. */
-async function anotherTurn(t: Tx, runId: string, agent: AgentRow, conversationId: string, lane: Lane, config: RunLimits) {
+ * lock is held. A real call already waiting or a caller who lost access always wins.
+ * `timed`: a timer's reply. It answers no call; it is made again from the fact it was made from. */
+async function anotherTurn(t: Tx, runId: string, agent: AgentRow, conversationId: string, lane: Lane, config: RunLimits, timed = false) {
   const active = await t.query("select 1 from agent_runs where agent_id = $1 and conversation_id = $2 and status in ('queued', 'running') limit 1", [agent.id, conversationId]);
   if (active.rowCount !== 0) return null;
   if (await overLaneLimit(t, agent.ownerId, lane, config, { waiting: false })) return "rate_limited" as const;
+  if (timed) return { calls: [] };
   // The calls it answered that still stand (`standingSeqs`, THE rule: T2 fix 3, S3): with none left there is nothing to answer again,
   // and nothing is queued — what waited behind it is taken instead (T2 fix 2, R1: a reply with no call is never made of a call reply).
   // It covers the last left.
@@ -3001,7 +3005,9 @@ export async function followUp(t: Tx, runId: string, agent: AgentRow, conversati
  * retry is an ordinary queued reply that is not claimed before its `not_before` (port-impl.ts `claimNext`) and is admitted as any
  * (`begin`: pause, membership, blocks, budgets, money) — and it keeps the failed run's ASSIGNMENT: what it covered, its calls (those
  * that still stand: `standingSeqs`), askers and whose message called, and its identity — its lane and caller, never decided again
- * (limits redesign, Part 2). Being queued, it holds the Agent's one active run there: whatever calls it meanwhile waits behind it,
+ * (limits redesign, Part 2). A timer's reply answers no call: its retry keeps the fact it was made from (`timed`), as its owner's 重试 of
+ * it does, and as it begins that moment and its timer are looked at again (agents/timers/store.ts `timedToAnswer`: one post for a moment,
+ * and none for a timer stopped meanwhile). Being queued, it holds the Agent's one active run there: whatever calls it meanwhile waits behind it,
  * and the owner's 重试 is `busy_run`.
  */
 export async function scheduleAutoRetry(
@@ -3032,9 +3038,10 @@ export async function scheduleAutoRetry(
     original: string;
     original_at: Date;
     errand: boolean;
+    timed: unknown;
   }>(
     `select r.purpose, r.lane, r.caller_id, r.triggered_by, r.asker_ids, r.covers_seq::text as covers, r.whisper_id, r.greets, r.confirms, r.owner_retry, r.auto_attempt,
-            coalesce(r.retry_of, r.id) as original, coalesce(o.created_at, r.created_at) as original_at, r.errand_id is not null as errand
+            coalesce(r.retry_of, r.id) as original, coalesce(o.created_at, r.created_at) as original_at, r.errand_id is not null as errand, r.timed
        from agent_runs r left join agent_runs o on o.id = r.retry_of
       where r.id = $1 and r.agent_id = $2 and r.conversation_id = $3`,
     [runId, agent.id, conversationId],
@@ -3042,21 +3049,27 @@ export async function scheduleAutoRetry(
   const run = rows[0];
   // (A run that serves an errand is never retried so: its turn is queued again by the errands' own rule, once — errands/engine.ts.)
   if (!run || run.purpose !== "reply" || run.lane === "proactive" || run.whisper_id !== null || run.greets || run.confirms || run.owner_retry || run.errand) return null;
+  // (A timer's reply whose message was recalled while it was made: nothing is left to make it from.)
+  const timed = run.timed !== null;
+  if (timed && timedOf(run.timed) === null) return null;
   const attempt = run.auto_attempt + 1;
   if (attempt > delays.length) return { gaveUp: "attempts" };
   const notBefore = changedModel ? now : new Date(now.getTime() + delays[attempt - 1]!);
   if (notBefore.getTime() - run.original_at.getTime() > AUTO_RETRY_WINDOW_MS) return { gaveUp: "window" };
   // Something else holds the Agent's one active run there already: nothing is queued beside it.
-  const ready = await anotherTurn(t, runId, agent, conversationId, run.lane, config);
+  const ready = await anotherTurn(t, runId, agent, conversationId, run.lane, config, timed);
   if (ready === "rate_limited") return { gaveUp: ready };
   if (!ready) return null;
   const { calls } = ready;
-  const covers = calls === null ? Number(run.covers ?? 0) : calls.at(-1)!;
+  const covers = calls?.at(-1) ?? Number(run.covers ?? 0);
   const queued = await t.query<RunRow>(
     `insert into agent_runs as r (purpose, conversation_id, agent_id, owner_id, status, covers_seq, triggered_by, caller_id, lane,
-                                  asker_ids, call_seqs, whisper_id, greets, retry_of, auto_attempt, not_before)
-     values ('reply', $1, $2, $3, 'queued', $4, $5, $6, $7, $8, $9::bigint[], null, false, $10, $11, $12) returning ${RUN_COLUMNS}`,
-    [conversationId, agent.id, agent.ownerId, covers, run.triggered_by, run.caller_id, run.lane, run.asker_ids, calls, run.original, attempt, notBefore],
+                                  asker_ids, call_seqs, whisper_id, greets, retry_of, auto_attempt, not_before, timed)
+     values ('reply', $1, $2, $3, 'queued', $4, $5, $6, $7, $8, $9::bigint[], null, false, $10, $11, $12, $13::jsonb) returning ${RUN_COLUMNS}`,
+    [
+      conversationId, agent.id, agent.ownerId, covers, run.triggered_by, run.caller_id, run.lane, run.asker_ids, calls, run.original, attempt, notBefore,
+      timed ? JSON.stringify(run.timed) : null,
+    ],
   );
   return { retry: { ownerId: agent.ownerId, conversationId, run: toWireRun(queued.rows[0]!) }, attempt };
 }
@@ -3220,14 +3233,8 @@ export async function retryRun(
   // (So does a timer's reply, agents/timers: it is made again from the fact it was made from, `timed`, below — once per moment: a moment
   // whose reply some attempt already posted is answered, and never made again.)
   const zeroCall = failed.whisper_id !== null || failed.origin_seq !== null || failed.timed !== null;
-  if (failed.timed !== null) {
-    const moment = failed.timed as { id?: unknown; at?: unknown };
-    const posted = await t.query(
-      `select 1 from agent_runs x join messages m on m.conversation_id = x.conversation_id and m.sender_id = x.agent_id and m.client_txn = x.id::text
-        where x.agent_id = $1 and x.conversation_id = $2 and x.triggered_by = 'timed' and x.timed ->> 'id' = $3 and x.timed ->> 'at' = $4 limit 1`,
-      [agent.id, conversationId, String(moment.id), String(moment.at)],
-    );
-    if (posted.rowCount !== 0) throw new AppError(409, "nothing_to_retry");
+  if (failed.timed !== null && (await momentPosted(t, agent.id, conversationId, failed.timed as { id?: unknown; at?: unknown }))) {
+    throw new AppError(409, "nothing_to_retry");
   }
   const calls = zeroCall ? [] : ((await standingSeqs(t, failed.id)) ?? [covers]);
   if ((!zeroCall && calls.length === 0) || failed.origin_gone) throw new AppError(409, "nothing_to_retry");
@@ -3530,7 +3537,8 @@ async function stopLockedRun(
  * records the lines it chose to answer (friends/groups.ts `GroupCause`, a person's line and those kept under it), and a pair's CONTINUE answers the last text or file it saw, never an opener.
  * A group's inherited audience (group_cause.asked) still limits what a reply to another Agent may read.
  * A reply nobody asked for (and its owner's 重试 of one) has none either: it answers the message it was decided on, its origin
- * (origin.ts), so that message's recall stops it like a call's. A reminder come due answers the message it was set from (agents/timers).
+ * (origin.ts), so that message's recall stops it like a call's. A reminder come due answers every line it was set from (agents/timers;
+ * `saidSeq`: a row written before all of them were kept).
  */
 export const callsForRecall = `case
   when r.agent_group_revision is not null and r.group_cause ->> 'writer' = 'person' then array(
@@ -3538,7 +3546,7 @@ export const callsForRecall = `case
   when r.friendship_id is not null and r.opener is null then array[
     (select max(f.seq) from messages f where f.conversation_id = r.conversation_id and f.seq <= r.covers_seq and f.kind in ('text', 'file'))]
   when ${originOnlySql("r")} then array[r.origin_seq]
-  when r.timed is not null then array[(r.timed ->> 'saidSeq')::bigint]
+  when r.timed is not null then (select array_agg(s.seq::bigint) from jsonb_array_elements_text(coalesce(r.timed -> 'saidSeqs', jsonb_build_array(r.timed -> 'saidSeq'))) s (seq))
   else coalesce(r.call_seqs, array[r.covers_seq]) end`;
 
 /** A stopped stream normally posts its draft. A recall that won the conversation lock leaves nothing to answer. */

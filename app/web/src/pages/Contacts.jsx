@@ -26,7 +26,7 @@ import { Avatar, ListSkeleton, LoadingRow, Tag, Btn, IconBtn, Modal, Notice, Rea
 import { byShownName } from "../state/nameOrder.js";
 import { StartHere } from "./StartHere.jsx";
 import { ListHeader, SearchBox } from "./ChatList.jsx";
-import { BlockModal } from "./BlockModal.jsx";
+import { BlockAndReport, BlockModal } from "./BlockModal.jsx";
 import { AddFriendModal } from "./AddFriendModal.jsx";
 import { useAction, useNow } from "./useAction.js";
 import { openAgentChat } from "./AgentForm.jsx";
@@ -125,7 +125,7 @@ export function ContactsList() {
                 </span>
                 <span className="row-sub">
                   <span className="row-preview">
-                    {r.kind === "incoming" ? "申请添加你为好友" : "你发起的申请"} · {expiryText(r.expiresAt, now)}
+                    {r.kind === "incoming" ? "申请添加你为好友" : "你发起的申请"} · {expiryText(r.expiresAt, now, r.createdAt)}
                   </span>
                 </span>
               </span>
@@ -265,14 +265,8 @@ export function ContactCard() {
             <li>
               <Avatar id={id} size={36} />
               <div className="member-body">
-                <strong>{rel === "incoming" ? `${who.name} → 你` : `你 → ${who.name}`}</strong>
-                <p className="muted">
-                  {lapsed
-                    ? `${rel === "incoming" ? "对方发起" : "你发起"} · ${request.at} · ${LAPSED}`
-                    : rel === "incoming"
-                      ? `对方发起 · ${request.at} · 需要你确认 · ${expiryText(request.expiresAt, now)}`
-                      : `你发起 · ${request.at} · 等待${who.name}确认 · ${expiryText(request.expiresAt, now)}`}
-                </p>
+                <strong>{rel === "incoming" ? "申请添加你为好友" : `你申请加${who.name}为好友`}</strong>
+                <p className="muted">{`${request.at} · ${lapsed ? LAPSED : expiryText(request.expiresAt, now, request.createdAt)}`}</p>
               </div>
               {lapsed ? <Tag tone="muted">{LAPSED}</Tag> : <Tag tone={REL[rel][1]}>{REL[rel][0]}</Tag>}
               <div className="member-actions">
@@ -327,30 +321,7 @@ export function ContactCard() {
             </button>
           )}
           {/* (A blocked friend's 解除拉黑 is the main action above; anyone else's is here, with what it means.) */}
-          {blocked && rel !== "friend" && (
-            <>
-              {blockedNote}
-              <button type="button" className="quiet-action" aria-label={`解除拉黑${who.name}`} onClick={() => setDialog("block")}>
-                解除拉黑
-              </button>
-            </>
-          )}
-          {!blocked && (
-            <button type="button" className="quiet-action quiet-danger" aria-label={`拉黑${who.name}`} onClick={() => setDialog("block")}>
-              拉黑
-            </button>
-          )}
-          {/* 举报 (account deletion and reports): the store's report dialog (ReportModal.jsx), which offers blocking right after. */}
-          {!isAgent(state, id) && (
-            <button
-              type="button"
-              className="quiet-action"
-              aria-label={`举报${who.name}`}
-              onClick={() => dispatch({ type: "report/open", target: { kind: "person", personId: id } })}
-            >
-              举报
-            </button>
-          )}
+          <BlockAndReport id={id} name={who.name} onBlock={() => setDialog("block")} report={!isAgent(state, id)} lift={rel !== "friend"} blockedNote={blockedNote} />
         </div>
       </div>
       {dialog === "block" && <BlockModal target={id} onClose={() => setDialog(null)} />}

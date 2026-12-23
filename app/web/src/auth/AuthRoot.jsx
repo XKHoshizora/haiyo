@@ -23,7 +23,7 @@ export const useSession = () => useContext(SessionContext);
  * Decides signed in or out (one `GET /api/me` at start), shows the account screens or, for a signed-in user,
  * `children(dataLayer, key)`. While a session is confirmed the data layer runs; it is stopped when the session
  * ends (sign-out, a 401 on a non-auth request, socket close 4001). Unsent drafts stay in the layer for this tab
- * and the same account; another account gets a fresh layer.
+ * and the same account (nothing of them in the browser's storage); another account gets a fresh layer.
  */
 export function AuthRoot({ api = routes, createLayer = createDataLayer, children }) {
   useState(captureResetToken); // first: the reset token leaves the address bar before any request is made
@@ -46,6 +46,7 @@ export function AuthRoot({ api = routes, createLayer = createDataLayer, children
     setAccount(null);
     pushSessionEnded(); // (In the iOS shell: the badge goes; a no-op in a browser.)
     forgetDrafts(); // (What was typed in a form, an API key among it, does not outlive the session: gone at sign-out, not at the next shell.)
+    boxRef.current.layer.forgetUnsent?.(); // (Nor do my unsent words outlive it in the browser's storage.)
     setSession((s) => (s.status === "out" ? s : { status: "out", expired: wasExpired && s.status === "in", deletion: s.deletion }));
   }, []);
 
@@ -66,18 +67,22 @@ export function AuthRoot({ api = routes, createLayer = createDataLayer, children
         // Nothing of the account before is kept: its layer (retired at once: nothing more of it is applied, it signs nobody out; stopped
         // as the new one starts), what was typed in its forms.
         boxRef.current.layer.retire?.();
-        if (another) forgetDrafts();
+        if (another) {
+          forgetDrafts();
+          boxRef.current.layer.forgetUnsent?.();
+        }
         const layer = createLayer();
         setBox((b) => ({ layer, id: b.id + 1 }));
       }
       // An account that has not accepted the documents in force (GET /api/me `termsAccepted`) is asked first; until then the
       // app is not shown and its data layer does not run.
       // Only while the site requires them (`termsRequired`; false while the texts are drafts: nobody is asked).
-      setSession({ status: me?.termsAccepted === false && me?.termsRequired !== false ? "terms" : "in", expired: false });
+      // (`email`: what 修改密码 has in its box, so that nobody types their own address again.)
+      setSession({ status: me?.termsAccepted === false && me?.termsRequired !== false ? "terms" : "in", expired: false, email: me?.email ?? "" });
     },
     [createLayer],
   );
-  const accepted = useCallback(() => setSession((s) => (s.status === "terms" ? { status: "in", expired: false } : s)), []);
+  const accepted = useCallback(() => setSession((s) => (s.status === "terms" ? { ...s, status: "in", expired: false } : s)), []);
 
   const loadMe = useCallback(() => {
     api.getMe().then(confirm, (err) => (err?.status === 401 ? end(false) : setSession({ status: "failed", expired: false })));
@@ -125,7 +130,7 @@ export function AuthRoot({ api = routes, createLayer = createDataLayer, children
   // The service refuses every signed-in request until the documents in force are accepted (403 terms_required): a tab that
   // was open when a new version came in asks too. Its data layer stops until the question is answered.
   useEffect(() => {
-    setTermsRequiredHandler(() => setSession((s) => (s.status === "in" ? { status: "terms", expired: false } : s)));
+    setTermsRequiredHandler(() => setSession((s) => (s.status === "in" ? { ...s, status: "terms", expired: false } : s)));
     return () => setTermsRequiredHandler(null);
   }, []);
 
@@ -260,7 +265,7 @@ export function AuthRoot({ api = routes, createLayer = createDataLayer, children
     case "verify":
       return <Verify api={api} error={route.error} verified={route.verified} signedIn={signedIn} />;
     case "forgot":
-      return <Forgot api={api} signedIn={signedIn} />;
+      return <Forgot key={session.email ?? ""} api={api} signedIn={signedIn} email={session.email} />;
     case "reset":
       return <ResetPassword api={api} />;
     case "failed":

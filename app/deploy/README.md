@@ -33,16 +33,46 @@ One container answers two domains, decided by each request's `Host` (`app/servic
 | any other (Railway's `*.up.railway.app` alias, an IP) | — | `GET /api/health` only; everything else is 404 |
 
 Nothing of one answers on the other: the people's pages, API and socket are 404 on the back office's domain, and the
-admin app and `/api/admin/*` are 404 on the site's. Without `ADMIN_ORIGIN` none of the back office exists and the site is
-exactly as before (the admin files stay in the image, unserved).
+admin app and `/api/admin/*` are 404 on the site's. Without `ADMIN_ORIGIN` none of the back office exists and the people's
+pages answer as they do with it (the admin files stay in the image, unserved). **With `REGISTRATION_MODE=invite`, the default,
+the back office is required:** invite codes are made there and nowhere else, so without it nobody can register. A site that
+already runs turns it on with steps 1, 2 and 4 to 6 of the list below.
 
-To turn the back office on:
-1. Add the second domain to the same Railway service (a custom domain; Hobby allows 2 per service) and point its DNS at it.
-   Behind Cloudflare's proxy, SSL must be Full, and use a one-level name (`admin.haiyo.org`, `test-admin.haiyo.org`): deeper
-   names need a paid certificate.
-2. Set `ADMIN_ORIGIN` to that address and `ADMIN_AUTH_SECRET` to a new secret, then redeploy.
-3. Create the first operator: `docker exec <container> node dist/cli.js operator:bootstrap --email <owner's address>`
-   (`app/service/README.md`, Back office).
+## The first day of a new site
+
+In this order. Until the last step nobody can register, the site's owner included.
+Railway's commands name the service: `P="--project <id> --environment <id> --service <id>"`. On another host,
+`docker exec <container>` stands where `railway ssh $P --` does.
+
+1. **The two domains.** Add both to the one service (Railway: custom domains; Hobby allows 2 per service) and point their DNS at it.
+   - The site's is **DNS only** at Cloudflare (the grey cloud). Behind Cloudflare's proxy every request comes from one of
+     Cloudflare's addresses, so the people who share one also share one person's limits on registering, signing in and
+     everything else, and are refused for each other's requests. To check, once the site answers:
+     `curl -sI https://<site>/api/health` shows no `cf-ray` line.
+   - The back office's, which few people use, may stay behind the proxy. SSL must then be Full, and the name one level deep
+     (`admin.haiyo.org`, `test-admin.haiyo.org`): deeper names need a paid certificate. The security log then holds Cloudflare's
+     address for each sign-in, not the operator's.
+2. **The variables** (Environment, below): the four required ones, `CLIENT_IP_HEADER`, the attachment store, `ADMIN_ORIGIN` with the
+   back office's address and `ADMIN_AUTH_SECRET` with a new secret. Give the platform its draining time as well (Must hold, One replica).
+3. **Mail, before anybody needs it:** `MAIL_MODE=resend`, `MAIL_FROM` on a domain verified at the provider, and `RESEND_API_KEY`. Deploy.
+   `curl -s https://<site>/api/site` then says `"mailDelivered":true`. `false` means that no mail goes out: the mode or the key is missing.
+4. **The first operator:** `railway ssh $P -- node dist/cli.js operator:bootstrap --email <the owner's address>`. It works once, and mails a
+   link that opens once, within an hour. No mail: `railway ssh $P -- node dist/cli.js inbox:list --to <the owner's address>` prints it,
+   link included. Too late: `railway ssh $P -- node dist/cli.js operator:recover --email <the owner's address>` mails a new one.
+5. **Open the link:** set a password, sign in at the back office, and bind an authenticator app on a phone. Keep the 10 backup codes, shown
+   this once, on paper.
+6. **How many points an owner may give out in a day** (UTC): `railway ssh $P -- node dist/cli.js ceiling:set --role owner --points <n>`.
+   Until it is set, 发放点数 is refused; everything else works without it.
+7. **The first invite code:** in the back office, 邀请码, 生成邀请码. The code is shown this once. The first account made with it is an
+   ordinary person's: being an operator and having an account on the site are two things.
+
+People can register and write to each other now. For the Agents this is still missing, the first thing first:
+
+- **A model.** Without one an Agent answers nobody, unless its owner connects a provider of their own. In the back office, 供应商: the
+  vendor's key, then the models to offer. Or the variable `SITE_MODELS`, with each model's key in a variable of its own.
+- **`JUDGE`.** Without it an Agent answers in its own chat and where a group names it, and nowhere else: 主动参与群聊 cannot be turned
+  on. What an Agent remembers stays in its owner's vault, because nobody has judged what may be told.
+- **`SOCIAL`** `{"enabled":true}`. Without it only its owner can chat with an Agent; other people reach it in the groups they share.
 
 ## A smaller database account
 
@@ -134,10 +164,11 @@ On start the container runs the migrations (`node dist/cli.js migrate`, safe to 
 3000) is honoured; the server listens on all interfaces. `HEALTHCHECK` calls `GET /api/health` (it also
 touches the database) on the `PORT` the container runs with.
 
-Other commands run in the same image, e.g. the first invitation, the mail outbox, the attachment sweep:
+Other commands run in the same image, e.g. an invitation, the mail outbox, the attachment sweep (on Railway,
+`railway ssh $P -- node dist/cli.js …`):
 
 ```
-docker exec <container> node dist/cli.js invite:create --ttl-hours 72
+docker exec -it <container> node dist/cli.js invite:create --reason trial --ttl-hours 72   # signs in to the back office: asks for an operator's e-mail, password and code. --reason: trial, compensation, test or other
 docker exec <container> node dist/cli.js inbox:list --to someone@example.com
 docker exec <container> node dist/cli.js mail:status            # mails per day: queued / sent / failed / expired / retries (counts only)
 docker exec <container> node dist/cli.js attachments:sweep      # by hand only; the server sweeps by itself
@@ -147,13 +178,14 @@ docker exec <container> node dist/cli.js memory:stats --days 7  # the memory fea
 ## Environment
 
 Required: `DATABASE_URL`, `APP_ORIGIN`, `AUTH_SECRET`, `PROVIDER_KEY_SECRET`. An invalid value stops the service at
-start-up with a message naming the variable. Values in the right column are for the acceptance environment.
+start-up with a message naming the variable. Values in the right column are for the acceptance environment. The table holds what a
+deployment most often sets; every variable there is, with its default and its range, is in `app/service/README.md`, Configuration.
 
 | Variable | Meaning | Acceptance value |
 | --- | --- | --- |
 | `DATABASE_URL` | Postgres connection string. Needs the extensions `citext`, `pgcrypto`, `pg_trgm`. | the acceptance database |
 | `MIGRATION_DATABASE_URL` | Optional, a **secret**: the account that owns the database, read by `migrate` and `migrate:down` only. Set, the server runs as the small account `DATABASE_URL` names (A smaller database account, above). Unset or empty: one account, as before. (`DATABASE_ACCOUNT` is set by the start command, never by hand.) | unset |
-| `APP_ORIGIN` | The public origin users type, no path (`https://…`). Used for the Origin check, cookies (`Secure` when https), mail links, HSTS (https only). | the public https URL |
+| `APP_ORIGIN` | The public origin users type (`https://…`): scheme, host and port alone. A closing slash is dropped; a path stops the start. Used for the Origin check, cookies (`Secure` when https), mail links, HSTS (https only). | the public https URL |
 | `AUTH_SECRET` | Signs sessions and tokens; at least 32 characters; keep it stable (changing it signs everyone out). | a long random string |
 | `PROVIDER_KEY_SECRET` | Encrypts the API keys people save for their own model providers; at least 32 characters. **Back it up with the database**: a database restored without it (or with another value) cannot open those keys — each provider then fails until its owner saves the key again. Keep it stable. | a long random string, other than `AUTH_SECRET` |
 | `SITE_MODELS` | The models the site offers (JSON array; see `app/service/README.md`, Configuration). Each names in `apiKeyEnv` another variable that holds its upstream key — set that variable too; it may not be `DATABASE_URL`, `AUTH_SECRET`, `PROVIDER_KEY_SECRET`, `S3_ACCESS_KEY_ID` or `S3_SECRET_ACCESS_KEY` (start-up fails naming the model). Two models may share one. Default: none. | the acceptance models, each with its key variable |
@@ -179,11 +211,11 @@ start-up with a message naming the variable. Values in the right column are for 
 | `ADMIN_DIST` | Directory of the admin app's build, served on `ADMIN_ORIGIN`'s host only. Image default `/app/admin`; leave it. Read only with `ADMIN_ORIGIN`. Unset, or a directory without `index.html` (one start-up warning `admin_app_missing`): the back office's address answers the API alone, its pages are 404. | `/app/admin` |
 | `APPLE_TEAM_ID`, `APPLE_BUNDLE_ID` | The iOS app at Apple: the Team ID (10 capitals and digits) and the bundle id (e.g. `org.haiyo.app`). Both set: `/.well-known/apple-app-site-association` is served (universal links), and they are the push token's issuer and topic. Unset or malformed: that path is a JSON 404 (malformed: also a start-up WARN line naming it; the service starts anyway). See `app/service/README.md`, Deployment, Universal links. | the owner's Team ID and the app's bundle id, once the app exists |
 | `APNS_KEY_ID`, `APNS_KEY_P8` | Pushes to the iOS app (APNs): the key's Key ID, and a **secret**, the `.p8` key file's text. Create the key in the developer site's Keys as an APNs key for **Sandbox & Production** (team-scoped): a key limited to one environment is refused by the other host's APNs (`BadEnvironmentKeyIdInToken`), and pushes to that host pause with a warning saying so (paste it with its line breaks, or on one line with `\n`); never logged, never named as a site model key. Optional: the key and its id can instead be entered — and changed, with no restart — on the back office's 外部服务 (push's row), which comes before these two. With the two above, pushes are sent while there is a pair; half a pair or a malformed one (a bad paste) is not used, everything else works, and one start-up WARN line names the variables (never a value) — the service always starts. The owner sets these; nobody else sees the key. See `app/service/README.md`, Push notifications. | the owner's APNs key |
-| `CLIENT_IP_HEADER` | Header your proxy sets to the real client address, replacing any client value. Rate limits count per address; without it every request looks like the proxy. | `x-real-ip` |
+| `CLIENT_IP_HEADER` | Header your proxy sets to the real client address, replacing any client value. Rate limits count per address; without it every request looks like the proxy. On Railway `x-real-ip`, which is the person's own address only while no other proxy stands in front: the site's domain is DNS only at Cloudflare (The first day of a new site, step 1). | `x-real-ip` |
 | `TRUST_PROXY` | Alternative to the above: the proxies' addresses/CIDRs whose `X-Forwarded-For` is read. Never `true` or a number (refused). | unset |
-| `REGISTRATION_MODE` | `invite` (an invite code is required) or `open`. | `invite` |
-| `MAIL_MODE` | `outbox` (default): mail is only written to the `mail_outbox` table and read with `inbox:list`; nothing is sent. `resend`: every mail is still written to `mail_outbox` first, then delivered through Resend (https://resend.com, HTTP API) by a sender inside the service: retried with growing waits (1, 4, 10, then every 15 minutes) on network errors, 429, 5xx and a refused key, until the mail's own expiry (the time its link stops working: 1 hour for a password reset, 24 hours for a verification and for the notice that someone tried to register an address); failed at once on any other answer that cannot succeed. A row remembers at queue time whether it is to be delivered: rows written in `outbox` mode are never sent, whatever mode runs later. Survives restarts. `resend` needs the next variables; start-up fails naming the one that is missing. Delivery never holds up a request. See "Changing the sending domain" below. | `resend` once the sending domain is verified at the provider |
-| `RESEND_API_KEY` | A **secret**: the provider API key (sending access is enough). Required when `MAIL_MODE` is `resend`; never logged, never stored in the database, never named as a site model key. | the key of the acceptance account |
+| `REGISTRATION_MODE` | `invite` (default: an invite code is required, and only the back office makes one: `ADMIN_ORIGIN`) or `open`. | `invite` |
+| `MAIL_MODE` | `outbox` (default): mail is only written to the `mail_outbox` table and read with `inbox:list`; nothing is sent. `resend`: every mail is still written to `mail_outbox` first, then delivered through Resend (https://resend.com, HTTP API) by a sender inside the service: retried with growing waits (1, 4, 10, then every 15 minutes) on network errors, 429, 5xx and a refused key, until the mail's own expiry (the time its link stops working: 1 hour for a password reset, 24 hours for a verification and for the notice that someone tried to register an address); failed at once on any other answer that cannot succeed. A row remembers at queue time whether it is to be delivered: rows written in `outbox` mode are never sent, whatever mode runs later. Survives restarts. `resend` needs `MAIL_FROM` (without it start-up fails naming it) and a key (the next row): without a key the service starts, one WARN line says so (`site_key_missing`, `purpose` `mail`), every mail waits in `mail_outbox` until there is one or it expires, and the pages say this site sends no mail. A waiting mail is read with `inbox:list --to <address>`. Delivery never holds up a request. See "Changing the sending domain" below. | `resend` once the sending domain is verified at the provider |
+| `RESEND_API_KEY` | A **secret**: the provider API key (sending access is enough), for `MAIL_MODE` `resend`. Set it for the first start: the first operator's own link comes by mail. Later the key may instead be entered and changed on the back office's 外部服务, with no restart (that one comes first). Never logged, never copied into the database, never named as a site model key. | the key of the acceptance account |
 | `MAIL_FROM` | The sender of every mail, e.g. `Haiyo <no-reply@notify.example.org>` (an example: use an address on your own verified sending domain). Required when `MAIL_MODE` is `resend`; no address is built into the service. | an address on the verified sending domain |
 | `MAIL_REPLY_TO` | Optional: where a reader's reply goes. Unset: no reply-to is asked for. | unset |
 | `MAIL_PER_ADDRESS_HOUR` | At most this many mails of one kind (verification, reset, registration notice) are delivered to one address in an hour, whichever IPs ask (1 to 1000, default 5). Over it the mail is not written at all (one `mail_capped` log line, without the address); the person who asked gets the same answer as always. Mail rows are deleted 30 days after they were queued. Only in `resend` mode has it an effect. | default |
@@ -194,6 +226,10 @@ start-up with a message naming the variable. Values in the right column are for 
 | `ATTACHMENT_MAX_BYTES` | Largest single file one upload may carry, in bytes (1 MiB to 5 GiB, no larger than either attachment quota). A reverse proxy in front must allow bodies this large and not buffer them. | `104857600` (default, 100 MiB) |
 | `ATTACHMENT_QUOTA_BYTES` | Sent and unsent attachment bytes per person or Agent. | `2147483648` (default, 2 GiB) |
 | `ATTACHMENT_SITE_QUOTA_BYTES` | Stored bytes across all attachments, including downloadable picture originals. | `53687091200` (default, 50 GiB) |
+| `ATTACHMENTS_PER_MESSAGE` | How many files one message may carry: `10` (default) or `1`. Any other value stops the start. `1` is for a site that updates from a release older than albums, or got the one that reads them less than seven days ago: a tab from before it may still be open (`app/service/README.md`, Deployment, the switch-on checklist). | default |
+| `IMAGES` | Pictures in chat (an Agent draws when asked), JSON; **off by default**. `enabled` alone is not enough: the tool is offered only once `model` has its `baseUrl`, `apiKeyEnv` (the name of the variable that holds the key: set that too), `pointsMicro` (what one picture costs its owner) and `costMicroUsd` (what it costs the site), and `siteUsdPerDay` (the most the site spends on pictures a day) is set. `edit` adds drawing from pictures. All of it: `IMAGES` in `app/service/README.md`, Configuration. | on, with the service's address, its key variable and the prices |
+| `CHAT_CHOICES` | The buttons under a reply, and polls and sign-ups in a group: `off` (default) or `on`. On, a page older than web build 4 reloads itself. | `on` |
+| `EXTERNAL` | External Agents (someone's own Claude Code or another assistant joins as their Agent), JSON; **off by default**: `enabled` (nothing new can be connected while it is `false`), `download` (the site hands out the connector program) and `cloud` (which assistants in a vendor's cloud may connect by address: `claude_app`, `chatgpt`, `grok`; default none). | `enabled` on |
 | `UPLOAD_IDLE_TIMEOUT_MS`, `UPLOAD_TOTAL_TIMEOUT_MS` | An upload is cut off after this long without body bytes (default 45000) / in all (default 3600000, 60 minutes). | defaults |
 | `HTTP_BODY_TIMEOUT_MS` | A request with a body must have arrived whole within this long (default 30000); an upload is released from it once it is admitted and then follows the upload deadlines. | default |
 | `HTTP_CONNECTION_TIMEOUT_MS`, `HTTP_REQUEST_TIMEOUT_MS`, `HTTP_KEEP_ALIVE_TIMEOUT_MS` | Server-wide socket idle (120000), whole request (upload total + 60000), keep-alive idle (72000). Must exceed the upload deadlines; the socket idle must also be at least 20000 (a persona draft answers 10 s before it: its deadline is `AGENT_RUN_TIMEOUT_MS`, at most the socket idle less 10 s). Keep the proxy's idle timeout above the keep-alive value. | defaults |
@@ -215,8 +251,9 @@ start-up with a message naming the variable. Values in the right column are for 
   start-up ends the old one's Agent replies in progress (they fail retryable, the owner retries), and when the old
   one's model call finishes it posts and charges nothing more (`app/service/README.md`, Agents and runs, Recovery).
   When the old container is stopped (`SIGTERM`), it ends the Agent replies and persona drafts it is still working on
-  itself — abandoned, failed and retryable, nothing charged — within 5 s, then exits (Agents and runs, Shutdown); give
-  it at least that long before it is killed. Only a container killed before that (or whose database stopped answering)
+  itself — abandoned, failed and retryable, nothing charged — within 5 s, then exits (Agents and runs, Shutdown).
+  **Give it 10 s before it is killed:** on Railway the service variable `RAILWAY_DEPLOYMENT_DRAINING_SECONDS=10` (check the
+  platform's page for its name and its default; `docker stop` waits 10 s by itself). Only a container killed before that (or whose database stopped answering)
   leaves a reply `running`; the running container's stale-run sweep then releases it (failed, retryable) within about
   twice the longer of `AGENT_RUN_TIMEOUT_MS` and `TOOLS.runTimeoutMs`, `MODEL_CALL_CEILING_MS` and two minutes (42
   minutes with the defaults: a reply whose model may think is cut by no clock but that ceiling). Until then that Agent shows "replying" and
@@ -228,8 +265,9 @@ start-up with a message naming the variable. Values in the right column are for 
 - **Same origin.** Users reach both the pages and `/api` at `APP_ORIGIN`; the Content-Security-Policy of the
   pages allows nothing else. Operators reach the admin app and `/api/admin` at `ADMIN_ORIGIN`; its pages' policy is
   stricter still (nothing to connect to but that address, no workers, no framing).
-- **The `Host` header reaches the service as the browser sent it** (Railway and Cloudflare pass it through): with
-  `ADMIN_ORIGIN` set it decides which address a request is for, so a proxy must not rewrite it.
+- **The `Host` header reaches the service as the browser sent it** (Railway passes it through, and so does Cloudflare's proxy
+  where the back office stands behind it): with `ADMIN_ORIGIN` set it decides which address a request is for, so a proxy must
+  not rewrite it.
 - The server sweeps unsent uploads itself (`SWEEP_INTERVAL_MINUTES`); `attachments:sweep` is only for running it by hand. Back up the database (and the bucket), and keep `PROVIDER_KEY_SECRET` with the backups.
 
 ## Backup and restore

@@ -272,6 +272,7 @@ export const settlementMethods = {
     // Errands: what its end queued or ended goes through the errands' one door (B2b), before the next reply.
     await this.afterErrand(result.errand);
     if (result.next.run) this.announce(result.next.run);
+    if (result.timed) this.deps.timers?.changed(run.conversationId);
     // A notice deciding the next reply appended (a chain budget spent), and whom a refusal of it tells (the owner's number for others'
     // use reached): after the run's end.
     this.actOnTold(result.next);
@@ -475,14 +476,8 @@ export const settlementMethods = {
       // On its owner's own key, what its calls carried of a clip somebody else sent and has not been counted yet (`countClips`).
       const runFlags = this.flags.get(run.id);
       if (!external) await countClips(t, run.id, runFlags);
-      // A reply that was writing a file for its owner and ended — stopped, out of time, its last round lost — with nothing of it reaching
-      // them (no message, nothing streamed to them live: `streamed`, not `progressed`, which a tool round sets too): charges nothing. What it
-      // wrote went into a file nobody got. (Anything streamed was seen live, and is settled as any reply: S2.)
-      const fileUndelivered = runFlags?.sendingFile === true && runFlags.streamed !== true && reply === undefined && (final.status === "failed" || final.status === "cancelled" || final.status === "stopped");
-      // A stop before any drawing, words or file reached the owner also releases the
-      // cost of the model round that requested the picture. Capture pays only for a posted picture.
-      const stoppedDrawing = final.status === "stopped" && runFlags?.drawing !== undefined && !runFlags.streamed && reply === undefined;
-      const settled = await settle(t, config, run.id, usage, fallback, final.status, now, { forgiveAll: ours || undelivered || fileUndelivered || stoppedDrawing, log: this.deps.log });
+      // (Which of its rounds nobody is charged for was decided as each ended, and is in `usage` and `fallback`: `forgiven`.)
+      const settled = await settle(t, config, run.id, usage, fallback, final.status, now, { forgiveAll: ours || undelivered, log: this.deps.log });
       // In the same transaction, under the account lock settlement took: the reminder about money it calls for, if any,
       // recorded (its whisper is made after commit, `finish`) — for the Agent's own conversation, or, its Agent deleted,
       // the conversation of the Agent its owner used last.
@@ -490,7 +485,7 @@ export const settlementMethods = {
       // A new Agent's hello that could not be made is no failure its owner is shown; a set-up greeting's is (`quietGreeting`).
       const kept = quietGreeting(final, state.rows[0], agent);
       // (A timer's reply that came to nothing: its timer remembers why — its owner's page says so; the members of a group are told nothing.
-      // One that came, a 重试's: that is forgotten.)
+      // One that came, a retry's: that is forgotten.)
       if (s.triggered_by === "timed" && (reply !== undefined || final.status === "failed" || quietTimed(final, s))) {
         await timedRunEnded(t, run.id, reply !== undefined ? "posted" : quietTimed(final, s) ? "points" : "failed");
       }
@@ -539,6 +534,7 @@ export const settlementMethods = {
         errand: errandNext,
         social: state.rows[0].social,
         retire,
+        ...(s.triggered_by === "timed" ? { timed: true as const } : {}),
       };
     }
   },

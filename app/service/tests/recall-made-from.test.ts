@@ -45,12 +45,12 @@ const RULE = { repeat: "weekly" as const, time: "08:00", weekdays: [5] };
 /** A timer of `agentId` set from the owner's message at `seq`, as the tool makes it. */
 const set = (o: { agentId: string; ownerId: string; conversationId: string; seq: number; text: string }) =>
   db.tx((t) =>
-    createTimer(t, { agentId: o.agentId, ownerId: o.ownerId, conversationId: o.conversationId, rule: RULE, what: o.text, said: o.text, saidSeq: o.seq, count: countFrom({ rule: RULE, last_on: null }, CLOCK, new Date())! }),
+    createTimer(t, { agentId: o.agentId, ownerId: o.ownerId, conversationId: o.conversationId, rule: RULE, what: o.text, from: [{ seq: o.seq, text: o.text }], read: [o.seq], mine: [], count: countFrom({ rule: RULE, last_on: null }, CLOCK, new Date())! }),
   );
 /** A run that timer made, in `status`. */
 const fired = async (timer: { id: string; n: number }, o: { agentId: string; ownerId: string; conversationId: string; seq: number; text: string }, status: "queued" | "done") => {
   const at = new Date().toISOString();
-  const timed: Timed = { id: timer.id, n: timer.n, said: o.text, saidSeq: o.seq, what: o.text, setAt: at, at, firedAt: at };
+  const timed: Timed = { id: timer.id, n: timer.n, said: o.text, saidSeqs: [o.seq], what: o.text, setAt: at, at, firedAt: at };
   const { rows } = await db.query<{ id: string }>(
     `insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, covers_seq, triggered_by, caller_id, lane, asker_ids, call_seqs, timed, finished_at)
      values ('reply', $1, $2, $3, $4, $5, 'timed', $3, 'own', array[$3::uuid], '{}', $6::jsonb, case when $4 = 'done' then now() end) returning id`,

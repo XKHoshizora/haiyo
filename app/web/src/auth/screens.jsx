@@ -16,9 +16,9 @@ function Link({ to, children, primary = false }) {
     e.preventDefault();
     navigate(to);
   };
-  // The one prominent link of a page is a button; the others are the shared text link.
+  // The one prominent link of a page is a button, as wide as a form's own; the others are the shared text link.
   return primary ? (
-    <a className="btn btn-primary" href={to} onClick={onClick}>
+    <a className="btn btn-primary auth-submit" href={to} onClick={onClick}>
       {children}
     </a>
   ) : (
@@ -262,7 +262,6 @@ export function Register({ api, signedIn }) {
     },
   });
 
-  const returning = <p className="muted">已经注册过？直接登录就行。</p>;
   if (sentTo) {
     // Registration answers alike for new and existing accounts, including when no mail was queued.
     const footer = (
@@ -276,9 +275,9 @@ export function Register({ api, signedIn }) {
         {mailDelivered === false ? (
           <Notice>{NO_MAIL.verify}</Notice>
         ) : (
-          <Notice>新账号请到 {sentTo} 查收验证邮件，点击链接完成验证。没收到？可以尝试登录申请新链接。</Notice>
+          <Notice>新账号请到 {sentTo} 查收验证邮件，点击链接完成验证。没收到？先看看垃圾邮件；还是没有，就登录一次申请新链接。</Notice>
         )}
-        {returning}
+        <p className="muted">已经注册过？直接登录就行。</p>
       </AuthCard>
     );
   }
@@ -302,7 +301,6 @@ export function Register({ api, signedIn }) {
         </Field>
         {asksTerms && <AcceptanceChecks form={form} />}
       </FormBody>
-      {returning}
     </AuthCard>
   );
 }
@@ -314,9 +312,11 @@ export function Verify({ api, error, verified, signedIn }) {
     navigate(error ? `/verify?error=${error}` : verified ? "/verify?verified=1" : "/verify", { replace: true });
   }, [error, verified]);
   const next = signedIn ? <Link to="/">进入应用</Link> : <Link to="/signin" primary>去登录</Link>;
+  // (An account whose link ran out is soon taken away: then only registering again helps. Which of the two it is, signing in tells.)
+  const orAgain = error === "TOKEN_EXPIRED" && !signedIn && mailDelivered !== false;
   if (error) {
     return (
-      <AuthCard title="邮箱没有验证成功" footer={needsRegistration(error) ? <Link to="/register" primary>重新注册</Link> : next}>
+      <AuthCard title="邮箱没有验证成功" footer={needsRegistration(error) ? <Link to="/register" primary>重新注册</Link> : <>{next}{orAgain && <Link to="/register">重新注册</Link>}</>}>
         <Notice tone="warn">{verifyMessage(error, mailDelivered === false)}</Notice>
       </AuthCard>
     );
@@ -328,11 +328,12 @@ export function Verify({ api, error, verified, signedIn }) {
   );
 }
 
-export function Forgot({ api, signedIn }) {
+/** The way to a new password, by a link in a mail: 忘记密码, and 修改密码 for whoever is signed in (`email`: theirs, in the box already). */
+export function Forgot({ api, signedIn, email: mine = "" }) {
   const [sent, setSent] = useState(false);
   const mailDelivered = useMailDelivered(api);
   const form = useAuthForm({
-    initial: { email: "" },
+    initial: { email: mine },
     rules: { email: rules.email },
     submit: async ({ email }) => {
       await api.requestPasswordReset({ email: email.trim() });
@@ -342,15 +343,22 @@ export function Forgot({ api, signedIn }) {
   const footer = signedIn ? <Link to="/">进入应用</Link> : <Link to="/signin">回到登录</Link>;
   if (sent) {
     return (
-      <AuthCard title={mailDelivered === false ? "重置密码" : "请查收邮箱"} footer={footer}>
-        <Notice>{mailDelivered === false ? NO_MAIL.reset : "如已注册，请查看最近的重置邮件。链接 1 小时内有效。没收到？请 1 小时后再申请。"}</Notice>
+      <AuthCard title={mailDelivered ? "请查收邮箱" : "重置密码"} footer={footer}>
+        <Notice>
+          {mailDelivered === false
+            ? NO_MAIL.reset
+            : mailDelivered
+              ? "如已注册，请查看最近的重置邮件。链接 1 小时内有效。没收到？先看看垃圾邮件；还是没有，请 1 小时后再申请。"
+              : // (The site could not be asked whether it sends mail: neither way is promised, both are named.)
+                "如已注册，请到邮箱里找重置邮件，链接 1 小时内有效。没有收到，请向管理员索取重置链接。"}
+        </Notice>
       </AuthCard>
     );
   }
   return (
     <AuthCard
-      title="忘记密码"
-      lead={mailDelivered === false ? "输入注册时用的邮箱。这个站点不发送邮件，提交后请向管理员索取重置链接。" : "输入注册时用的邮箱。"}
+      title={signedIn ? "修改密码" : "忘记密码"}
+      lead={mailDelivered === false ? "输入注册时用的邮箱。这个站点不发送邮件，提交后请向管理员索取重置链接。" : signedIn && mailDelivered ? "设置新密码的链接会发到你的邮箱。" : "输入注册时用的邮箱。"}
       footer={footer}
     >
       <FormBody form={form} submitLabel="发送重置邮件">
@@ -385,14 +393,14 @@ export function ResetPassword({ api }) {
 
   if (done) {
     return (
-      <AuthCard title="密码已重置" footer={<Link to="/signin">去登录</Link>}>
+      <AuthCard title="密码已重置" footer={<Link to="/signin" primary>去登录</Link>}>
         <Notice tone="ok">密码已重置，请用新密码登录。</Notice>
       </AuthCard>
     );
   }
   if (!token) {
     return (
-      <AuthCard title="重置密码" footer={<Link to="/forgot">重新申请</Link>}>
+      <AuthCard title="重置密码" footer={<Link to="/forgot" primary>重新申请</Link>}>
         <Notice tone="warn">{messageFor("invalid_token")}</Notice>
       </AuthCard>
     );

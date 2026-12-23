@@ -33,7 +33,7 @@ const mine = async (who: Actor) => (await api(app, who, "GET", "/api/agent-conta
 describe("Agent subjects in mine", () => {
   test("mine lists X's request with subjectId; the Agent's owner's waiting list shows it as before", async () => {
     await requestOfX();
-    expect(await mine(a)).toEqual([{ agentId: y, subjectId: x, state: "requested", conversationId: null, since: expect.any(String), until: expect.any(String), ended: null }]);
+    expect(await mine(a)).toEqual([{ agentId: y, subjectId: x, state: "requested", conversationId: null, since: expect.any(String), until: expect.any(String), ended: null, agent: { handle: expect.stringMatching(/^bob\./), displayName: expect.any(String), ownerName: expect.any(String) } }]);
     const waiting = (await api(app, b, "GET", "/api/agent-contacts")).json.waiting;
     expect(waiting).toMatchObject([{ agentId: y, subject: { id: x, kind: "agent", ownerId: a.id } }]);
     // Nobody else's mine has it.
@@ -56,11 +56,11 @@ describe("Agent subjects in mine", () => {
     expect((await db.query("select state from agent_contacts where agent_id = $1 and subject_id = $2", [y, x])).rows).toEqual([{ state: "requested" }]);
   });
 
-  test("a person's own rows read exactly as before: no subjectId, the same keys", async () => {
+  test("a person's own rows carry no subjectId", async () => {
     await db.query("insert into agent_contacts (agent_id, subject_id, person_id, state, basis) values ($1, $2, $2, 'live', 'approved')", [y, a.id]);
     const rows = await mine(a);
     expect(rows).toHaveLength(1);
-    expect(Object.keys(rows[0]!)).toEqual(["agentId", "state", "conversationId", "since", "until", "ended"]);
+    expect(Object.keys(rows[0]!)).toEqual(["agentId", "state", "conversationId", "since", "until", "ended", "agent"]);
     expect(rows[0]).toMatchObject({ agentId: y, state: "live", ended: null });
   });
 

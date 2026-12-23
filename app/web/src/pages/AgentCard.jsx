@@ -38,7 +38,7 @@ export function whyNotAgent(state, agent) {
   // My own row only: one of my Agents' (an errand's grant, its waiting request) is not my add (review #6 of lane friends-default).
   const row = myOwnAgentRows(state).find((r) => r.agentId === agent.id);
   if (row?.state === "live") return `你已经添加过${shownNameOf(state, agent)}了。`;
-  if (row?.state === "requested") return `已经申请过了，在等${ownerNameOf(state, agent) || "主人"}同意。`;
+  if (row?.state === "requested") return `申请已发送，在等${ownerNameOf(state, agent) || "主人"}同意。`;
   return "";
 }
 

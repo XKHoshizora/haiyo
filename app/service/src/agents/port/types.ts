@@ -124,7 +124,7 @@ export interface Toolbox {
      * Milestone 2, R2: `errand` "step" — X's step (its tools: `consult_owner` alone, or none); `consult` — the run may be offered
      * `consult_owner` (a lifted step or answer, D4).
      */
-    where: { place: Place; choices?: boolean; poll?: boolean; tapOnly?: boolean; activity?: true; web?: boolean; ask?: boolean; errand?: "opening" | "answer" | "step"; consult?: boolean; /** Pictures in chat: the reply answers a message its owner wrote, so it may be offered `generate_image`. */ draw?: boolean; /** A timer's own reply: no `timer` (agents/timers). */ timed?: true; /** Its model may make Office files. */ office?: boolean },
+    where: { place: Place; choices?: boolean; poll?: boolean; tapOnly?: boolean; /** The tap answers the Agent's question about a message its owner typed: `timer` may complete what that message asked for. */ continues?: true; activity?: true; web?: boolean; ask?: boolean; errand?: "opening" | "answer" | "step"; consult?: boolean; /** Pictures in chat: the reply answers a message its owner wrote, so it may be offered `generate_image`. */ draw?: boolean; /** A timer's own reply: no `timer` (agents/timers). */ timed?: true; /** Its model may make Office files. */ office?: boolean },
   ):{ tools: ToolSpec[]; perTool: Record<string, number>; kinds: Record<string, Activity>; web?: WebPrompt; ask?: true; /** `generate_image` is offered. */ draw?: true; repeatsToTool?: readonly string[]; statusOf?: StatusOf };
   run(scope: RunScope, call: ToolCall, signal: AbortSignal): Promise<ToolOutcome>;
 }
@@ -245,7 +245,7 @@ export interface RunFlags {
    * Null for one offered none. Forgotten with the run's flags: no number outlives its reply. A reply offered the web
    * search also keeps the texts of the notes and hearsay it was shown (`shown`: its query guard's, never stored or logged).
    */
-  tools: { tapOnly?: boolean; poll?: boolean; ownerSeq?: number; source?: Pick<Choice, "askedId" | "sourceSeq">; refs: RunRefs; heardTo: number; timeZone: string; shown?: readonly string[]; ownerAsked?: boolean; shownFrom: number | null; guard?: ErrandGuard; /** The owner's call (zero for 按档案生成), never stored or logged. */ draw?: { triggerSeq: number; ownerText: string; redraw?: boolean; portrait?: Portrait } } | null;
+  tools: { tapOnly?: boolean; continues?: true; poll?: boolean; ownerSeq?: number; source?: Pick<Choice, "askedId" | "sourceSeq">; refs: RunRefs; heardTo: number; timeZone: string; shown?: readonly string[]; ownerAsked?: boolean; shownFrom: number | null; guard?: ErrandGuard; /** The owner's call (zero for 按档案生成), never stored or logged. */ draw?: { triggerSeq: number; ownerText: string; redraw?: boolean; portrait?: Portrait } } | null;
   /** A social reply: how many notes it was shown (its run's `shown_notes`), from `begin` once the call is admitted; 0 until then, and elsewhere. A count only. */
   shownNotes: number;
   /**
@@ -345,14 +345,10 @@ export interface RunFlags {
   /**
    * An Agent can hand over a file (design 2026-12-10; tools/send-file.ts): the files the reply's `send_file` calls stored — unlinked
    * attachments, in the order it wrote them — which its post carries and links (`posting` → `postAsAgent`). `spare`: those stored that
-   * the reply had no room for after all. Whatever of either no post linked is retired when the run ends (`retireFiles`). Absent: it
-   * wrote none. Only the files' wire fields: never a character of their content.
+   * the reply had no room for after all, and those it wrote again in the same place. Whatever of either no post linked is retired when
+   * the run ends (`retireFiles`). Absent: it wrote none. Only the files' wire fields: never a character of their content.
    */
   files?: AttachmentRef[];
-  /** It called `send_file`: a file was being written for it. Ending with nothing of it reaching its owner, it charges nothing (`end`). */
-  sendingFile?: true;
-  /** Something of it — text, thinking — was streamed to its owner live (`emit`). */
-  streamed?: true;
   spareFiles?: AttachmentRef[];
   /**
    * Agent friends (step A §3.1): the run is a turn of a friend chat — the friendship and the revision it was made for (its row's, read
@@ -491,7 +487,7 @@ export interface FirstPlan {
    * (`guard`, R6 (D11): X's errand run's own guard items for its web search — `tools/web/tool.ts` `ErrandGuard`; absent elsewhere.)
    * (`timeZone`, task TZ: the zone of the person the run answers, `hearerOf` — its tools' dates are in it, as its "now" is.)
    */
-  tools: { tapOnly?: boolean; poll?: boolean; ownerSeq?: number; source?: Pick<Choice, "askedId" | "sourceSeq">; refs: RunRefs; heardTo: number; timeZone: string; shown?: readonly string[]; ownerAsked?: boolean; guard?: ErrandGuard } | null;
+  tools: { tapOnly?: boolean; continues?: true; poll?: boolean; ownerSeq?: number; source?: Pick<Choice, "askedId" | "sourceSeq">; refs: RunRefs; heardTo: number; timeZone: string; shown?: readonly string[]; ownerAsked?: boolean; guard?: ErrandGuard } | null;
   told: boolean;
   /** A reply somebody other than its owner caused: made at the Agent's level for such replies. */
   forOthers: boolean;
@@ -588,6 +584,8 @@ export interface Recorded {
   social?: boolean;
   /** Pictures in chat: the unlinked attachment rows of pictures its end discarded (`closeOfRun`), to retire now (`retirePictures`). */
   retire: string[];
+  /** A timer made it (agents/timers): what became of that moment is on its owner's page, which is told to read it again. */
+  timed?: true;
 }
 
 /**
@@ -606,4 +604,6 @@ export interface Recovered {
   /** Pictures in chat: the picture posted alone as the run's reply (`postPictureAlone`), to publish; and the files of discarded ones to retire. */
   resumed?: StoredMessage;
   retire?: string[];
+  /** A timer made it, as in `Recorded`. */
+  timed?: true;
 }

@@ -14,7 +14,7 @@ import { COARSE_QUERY, PHONE_QUERY } from "../src/ui/pointer.js";
 
 const ONE_COLUMN = "(max-width: 860px)";
 function windowOf(width) {
-  const on = width <= 640 ? [PHONE_QUERY, COARSE_QUERY, ONE_COLUMN, "(max-width: 1280px)"] : [];
+  const on = width <= 640 ? [PHONE_QUERY, COARSE_QUERY, ONE_COLUMN, "(max-width: 1099px)"] : [];
   window.matchMedia = (query) => ({ matches: on.includes(query), media: query, addEventListener() {}, removeEventListener() {} });
   vi.spyOn(Element.prototype, "getClientRects").mockImplementation(function rects() {
     if (!this.isConnected) return [];

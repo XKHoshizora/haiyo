@@ -251,7 +251,7 @@ function FindModal({ onClose, returnTo }) {
             </>
           )}
           {agent && <AgentCard key={agent.id} agent={agent} label="查找结果" onLive={onClose} onBusy={onBusy} />}
-          {nothing && <p className="muted">没有找到。找不认识的人，要输入对方完整的账号名，例如 ann_li。</p>}
+          {nothing && <p className="muted found-nothing">没有找到。找不认识的人，要输入对方完整的账号名，例如 ann_li。</p>}
         </div>
         {open?.agent && <AgentSheet agentId={open.agent.id} profile={open.agent} onClose={() => setOpen(null)} onLive={onClose} />}
         {open?.person && <PersonProfile person={open.person} agents={open.agents ?? null} onClose={() => setOpen(null)} onLive={onClose} />}

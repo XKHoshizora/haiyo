@@ -37,6 +37,12 @@ export const blockBetween = (state, id) => iBlocked(state, id) || blockedMe(stat
 /** The direct conversation with a friend (it exists once you are friends), or undefined. */
 export const directConvWith = (state, id) => Object.values(state.convs).find((c) => c.type === "human" && c.peerId === id);
 
+/**
+ * Whether the service would take my report of the person `id` (service: social/content-reports.ts), as far as this page knows: we are friends,
+ * one of us asked, or we are in a conversation together.
+ */
+export const dealtWith = (state, id) => relationOf(state, id) !== null || Object.values(state.convs).some((c) => c.members.includes(id));
+
 /** My friends who can be put in a group: known by name, no block in either direction, not in `exclude`. */
 export const eligibleFriends = (state, exclude = []) =>
   friendIds(state).filter((id) => state.people[id] && !blockBetween(state, id) && !exclude.includes(id));

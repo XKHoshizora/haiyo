@@ -65,6 +65,24 @@ export function outsideAddresses(text, mentions) {
   return kept.length === mentions.length ? mentions : kept;
 }
 
+/** A word character, as the service counts them around an "@" (agents/mentions.ts `MENTION`): Latin letters, digits and `_` alone. */
+const WORD = /[A-Za-z0-9_]/;
+
+/**
+ * Whether the "@" at `at` may begin a mention, by the service's rule: not right after a word character (an e-mail address). Anything else
+ * may stand before it — Chinese is written without spaces. (One inside a URL or a link is left out by `outsideAddresses`.)
+ */
+const mayMention = (text, at) => !WORD.test(text[at - 1] ?? "");
+
+/** The "@…" being typed at `caret`, which the @ list is for: `{start, query}`; null when there is none, or it is one of `tags` already. */
+export function typedAt(text, caret, tags) {
+  const query = /@([^\s@]*)$/u.exec(text.slice(0, caret))?.[1];
+  if (query === undefined) return null;
+  const typed = { start: caret - query.length - 1, length: query.length + 1 };
+  if (!mayMention(text, typed.start) || tags.some((t) => t.start === typed.start)) return null;
+  return outsideAddresses(text, [...tags, typed]).includes(typed) ? { start: typed.start, query } : null;
+}
+
 const isIndex = (n) => Number.isSafeInteger(n) && n >= 0;
 
 /**
@@ -401,14 +419,13 @@ export function typedNames(text, tags, people) {
   const names = [...byName.keys()].sort((a, b) => b.length - a.length);
   if (names.length === 0 || !text.includes("@")) return [];
   const skip = [...rangesOf(tags), ...[...text.matchAll(CODE)].map((m) => [m.index, m.index + m[0].length])];
-  const word = /[A-Za-z0-9_]/;
   const found = [];
   for (let at = text.indexOf("@"); at !== -1; at = text.indexOf("@", at + 1)) {
-    if (skip.some(([a, b]) => at >= a && at < b) || word.test(text[at - 1] ?? "")) continue;
+    if (skip.some(([a, b]) => at >= a && at < b) || !mayMention(text, at)) continue;
     // Leave a dotted handle intact for the service. An inferred tag over the owner would hide the whole token.
     const handle = /^@(\w+\.\w+)/.exec(text.slice(at))?.[1];
     if (handle && AGENT_HANDLE.test(handle.toLowerCase())) continue;
-    const name = names.find((n) => text.startsWith(n, at + 1) && !(word.test(n.at(-1)) && word.test(text[at + 1 + n.length] ?? "")));
+    const name = names.find((n) => text.startsWith(n, at + 1) && !(WORD.test(n.at(-1)) && WORD.test(text[at + 1 + n.length] ?? "")));
     if (name === undefined || byName.get(name) === null) continue;
     found.push({ id: byName.get(name), start: at, length: name.length + 1 });
   }
