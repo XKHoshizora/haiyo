@@ -312,7 +312,7 @@ describe("social and group wrappers", () => {
     expect(count(["conversation", G1])).toBe(1);
 
     await actions.createGroup("新群", [ANN, ME]);
-    expect(api.createGroup).toHaveBeenCalledWith({ title: "新群", memberIds: [ANN, ME_ID] });
+    expect(api.createGroup).toHaveBeenCalledWith({ title: "新群", memberIds: [ANN, ME_ID], clientTxn: expect.any(String) });
     await settle();
     expect(count("sync")).toBe(2);
 
