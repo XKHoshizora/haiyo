@@ -24,8 +24,13 @@ function settings() {
   try {
     return friendsSchema.parse(JSON.parse(process.env.FRIENDS || "{}"));
   } catch {
-    process.exit(2);
+    return stop("FRIENDS is not valid settings");
   }
+}
+/** Says why nothing is measured (names of settings only, never what they hold) and ends. */
+function stop(why: string): never {
+  console.error(`calibrate-agent-groups: ${why}`);
+  process.exit(2);
 }
 const rules = settings();
 const followUp = [
@@ -34,8 +39,9 @@ const followUp = [
 ];
 const mode = process.argv[2];
 const check = mode === "--check";
-if (!check && mode !== "--tune" && mode !== "--heldout") process.exit(2);
-if (!check && (!process.env.JUDGE_URL || !process.env.JUDGE_KEY || !process.env.JUDGE_MODEL)) process.exit(2);
+if (!check && mode !== "--tune" && mode !== "--heldout") stop("say --check (offline), --tune or --heldout");
+const missing = ["JUDGE_URL", "JUDGE_KEY", "JUDGE_MODEL"].filter((name) => !process.env[name]);
+if (!check && missing.length) stop(`${missing.join(", ")} not set: the judgement model a measurement asks`);
 const judge = check ? null : createJudge({
   model: process.env.JUDGE_MODEL!, channels: [{ url: process.env.JUDGE_URL!, apiKeyEnv: "JUDGE_KEY" }], timeoutMs: 10000, dailyLimit: 1000,
 });
@@ -106,6 +112,8 @@ async function measure(half: number) {
         }
         lines.push(latest);
         counts.judgements++;
+        // A half is hundreds of calls, one after another: what a run that is cut short came to is seen too, and that it is under way.
+        if (judge && counts.judgements % 50 === 0) console.log(JSON.stringify({ event: "group_so_far", half, ...counts }));
         if (!answeredAll(answers, questions)) counts.failed++;
         const { picks } = decideLine(options, answers, !agent, held);
         const next = [...new Set([...picks.map((m) => m.id), ...pending])];

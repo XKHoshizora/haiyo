@@ -6,6 +6,10 @@ import { blockedEitherWay } from "../../social/relations.ts";
 import type { Db, Queryable, Tx } from "../../db.ts";
 import { AppError, notFound } from "../../errors.ts";
 import { lockAgent } from "../store.ts";
+import type { Mention } from "../../messages/model.ts";
+import { handleOf } from "../../principals/store.ts";
+import { namesakesIn, sayWhich } from "../names.ts";
+import { callName, sameNamed } from "../runtime/prompt.ts";
 import type { ErrandStep, ReportKind } from "../../errands/types.ts";
 import type { ReceiptTarget } from "../../messages/read.ts";
 import { queueRun, RUN_COLUMNS, toWireRun, type Announced, type Askers, type Caller, type RunRow, type TriggeredBy } from "../runs.ts";
@@ -1179,16 +1183,20 @@ export interface WaitingGroupView {
 
 /**
  * The waiting calls of Agent `agentId` grouped as the owner sees them, newest first (by their newest call) — every group, or the newest
- * `limit` — each group's calls in numeric order. One statement; the groups have no identity in the database.
+ * `limit` — each group's calls in numeric order. One statement; the groups have no identity in the database. `asRead`: as a model reads
+ * them, not as the owner's screen shows them — two senders of one name told apart, in one place or in two, and in a call's words whom of
+ * two of a name it calls (names.ts; a second statement).
  */
-async function groupsOf(q: Queryable, agentId: string, ownerId: string | null, limit: number | null): Promise<WaitingGroupView[]> {
+async function groupsOf(q: Queryable, agentId: string, ownerId: string | null, limit: number | null, asRead = false): Promise<WaitingGroupView[]> {
   const { rows } = await q.query<{
     conversation_id: string;
     type: string;
     title: string | null;
     sender_id: string | null;
     sender_name: string | null;
-    calls: Array<{ id: string; seq: string; text: string | null; at: string; expires_at: string; retry: boolean; lane: "own" | "others"; errand: boolean }>;
+    sender_handle: string | null;
+    sender_erased: boolean | null;
+    calls: Array<{ id: string; seq: string; text: string | null; mentions: Mention[] | null; at: string; expires_at: string; retry: boolean; lane: "own" | "others"; errand: boolean }>;
   }>(
     // R6: a group is the DISPLAYED sender (who reads the receipt) in a place — never cut by lane or errand turn; a release partitions the
     // ids it is given by run identity itself (`releaseWaiting`).
@@ -1199,8 +1207,8 @@ async function groupsOf(q: Queryable, agentId: string, ownerId: string | null, l
         group by c.conversation_id, c.receipt_to
         order by max(c.arrived_at) desc, c.conversation_id, c.receipt_to
         ${limit === null ? "" : `limit ${limit}`})
-     select g.conversation_id, cv.type, cv.title, g.sender_id, ps.display_name as sender_name,
-            (select json_agg(json_build_object('id', c.id, 'seq', c.seq::text, 'text', m.body->>'text', 'at', c.arrived_at, 'expires_at', c.expires_at,
+     select g.conversation_id, cv.type, cv.title, g.sender_id, ps.display_name as sender_name, ${handleOf("ps")} as sender_handle, ps.erased_at is not null as sender_erased,
+            (select json_agg(json_build_object('id', c.id, 'seq', c.seq::text, 'text', m.body->>'text', 'mentions', m.mentions, 'at', c.arrived_at, 'expires_at', c.expires_at,
                                                'retry', c.retry_of is not null, 'lane', c.lane, 'errand', c.errand_id is not null) order by c.seq, c.id)
                from external_waiting c left join messages m on m.conversation_id = c.conversation_id and m.seq = c.seq
               where c.agent_id = $1 and c.state = 'waiting' and c.conversation_id = g.conversation_id and c.receipt_to is not distinct from g.sender_id
@@ -1209,11 +1217,15 @@ async function groupsOf(q: Queryable, agentId: string, ownerId: string | null, l
       order by g.at desc, g.conversation_id, g.sender_id`,
     [agentId, ownerId],
   );
+  const here = asRead ? await namesakesIn(q, [...new Set(rows.map((r) => r.conversation_id))]) : null;
+  const by = (r: (typeof rows)[number]) => ({ id: r.sender_id ?? "", name: r.sender_name ?? SOMEONE, handle: r.sender_handle ?? "" });
+  const senders = sameNamed(asRead ? rows.filter((r) => r.sender_id !== null && !r.sender_erased).map(by) : []);
   return rows.map((r) => {
+    const namesakes = new Map([...senders, ...(here?.get(r.conversation_id) ?? [])]);
     const calls = r.calls.map((c) => ({
       id: c.id,
       seq: Number(c.seq),
-      text: c.text ?? "",
+      text: sayWhich(c.text ?? "", c.mentions, namesakes),
       at: new Date(c.at).toISOString(),
       expiresAt: new Date(c.expires_at).toISOString(),
       retry: c.retry,
@@ -1223,7 +1235,7 @@ async function groupsOf(q: Queryable, agentId: string, ownerId: string | null, l
     const newest = calls.reduce((a, b) => (b.at > a.at || (b.at === a.at && b.seq > a.seq) ? b : a));
     return {
       conversation: { id: r.conversation_id, type: r.type, title: r.title },
-      sender: r.sender_id === null ? null : { id: r.sender_id, displayName: r.sender_name ?? SOMEONE },
+      sender: r.sender_id === null ? null : { id: r.sender_id, displayName: asRead ? callName(by(r), namesakes) : r.sender_name ?? SOMEONE },
       lane: newest.lane,
       errand: calls.some((c) => c.errand),
       calls,
@@ -1263,7 +1275,7 @@ export type EnvelopeWaitingGroup = WaitingGroupView & { lastHeard: string };
  * date — never UTC, which the Agent would then tell its owner). For the envelope's task (fitting it with the notes is the envelope's).
  */
 export async function waitingForEnvelope(q: Queryable, agentId: string): Promise<EnvelopeWaitingGroup[]> {
-  const groups = await groupsOf(q, agentId, null, ENVELOPE_ITEMS);
+  const groups = await groupsOf(q, agentId, null, ENVELOPE_ITEMS, true);
   if (groups.length === 0) return [];
   const owner = (await q.query<{ owner_id: string | null }>("select owner_id from principals where id = $1", [agentId])).rows[0]?.owner_id ?? null;
   const zone = owner === null ? UNKNOWN_ZONE : await personZone(q, owner);
