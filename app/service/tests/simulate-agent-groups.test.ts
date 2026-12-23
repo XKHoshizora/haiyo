@@ -55,16 +55,25 @@ it("a talk ends when nobody is chosen, at the bench's cut, or at the service's f
   expect(fused.decisions).toBe(on.fuse);
 });
 
-it("a stop is followed by nothing, words that only end the exchange by an answer still owed, a new subject by a new talk", async () => {
+it("a stop is followed by nothing, words that only end the exchange by whoever was asked by name and has not answered, a new subject by a new talk", async () => {
   // Four still have their turn to come. Told to be quiet they say nothing.
   const stopped = await played("zh-each", undefined, true);
   expect(ends(stopped)).toEqual([["opening", 2, "interrupted"], ["quiet", 0, "nobody"]]);
-  // One of six has answered, one only had something to add to that, which goes, and four still owe the person's question an answer: the next
-  // one gives it, one takes that up, and the rest have nothing left to add.
+  // One of six has answered what was put to all of them. That is over then, and so is what another only had to add.
   const closed = await playRoom({ room: room("zh-task"), later: true, at: 1 }, stubModels(room("zh-task")), on);
-  expect(ends(closed)).toEqual([["opening", 1, "interrupted"], ["closing", 2, "nobody"]]);
-  expect(closed.talks[1]!.owed).toBe(4);
-  expect(score([closed]).afterStop).toMatchObject({ n: 0, of: 1, met: true });
+  expect(ends(closed)).toEqual([["opening", 1, "interrupted"], ["closing", 0, "nobody"]]);
+  // Two are asked by name. The second still gives its answer. Whoever takes that up says one line too many, however many were owed.
+  const [one, two] = room("zh-task").members.map((m) => m.name);
+  const both = { ...room("zh-task"), opening: { text: `${one}、${two}，你们来定吧。`, asks: [one!, two!] } };
+  const named = await playRoom({ room: both, later: true, at: 1 }, stubModels(both), on);
+  expect(ends(named)).toEqual([["opening", 1, "interrupted"], ["closing", 1, "nobody"]]);
+  expect(named.talks[1]).toMatchObject({ owed: 1, unasked: 0 });
+  expect(score([named]).afterStop).toMatchObject({ n: 0, of: 1, met: true });
+  const { ask, speak } = stubModels(both);
+  const goesOn: Models = { speak, ask: async (state, questions) => new Map([...(await ask(state, questions))!].map(([k, a]) => [k, k.startsWith("adds_") && (state as { latest: { kind: string } }).latest.kind === "Agent" ? { type: "noul", p: 1 } : a])) };
+  const taken = await playRoom({ room: both, later: true, at: 1 }, goesOn, on, 2);
+  expect(taken.talks[1]).toMatchObject({ after: "closing", lines: 2, owed: 1, unasked: 1 });
+  expect(score([taken]).afterStop).toMatchObject({ n: 1, of: 1, met: false });
   // A talk the person was going to interrupt is no measure of how long one lasts, not even when it had ended before that.
   expect(score([stopped]).endless.of).toBe(0);
   expect(score([await played("zh-task", undefined, true)]).long.of).toBe(0);

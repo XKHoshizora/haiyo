@@ -198,6 +198,52 @@ it("a remark in the middle of a round everybody was asked for leaves the others 
   await rests(id);
 });
 
+it.each(["put to them all", "put to them all, nobody has answered", "of each of them"] as const)(
+  "words that end the exchange once one has answered: the question %s", async (which) => {
+    const { a, b, x, y, z, id } = await room();
+    heard({ to: [x, y, z], each: Number(which === "of each of them") });
+    await say(a, id, "大家推荐个周五吃饭的地方");
+    expect(await waiting(id)).toEqual([x.id, y.id, z.id]);
+    if (which !== "put to them all, nobody has answered") await speaks(id, x, undefined, 1);
+    const before = await waiting(id);
+    // Another remark leaves everybody their turn.
+    heard();
+    await say(b, id, "哈哈我也饿了");
+    expect(await waiting(id)).toEqual(before);
+    heard({ closing: 1 });
+    await say(b, id, "好，就这样");
+    expect(await waiting(id)).toEqual(which === "put to them all" ? [] : before);
+  });
+
+it("words that end the exchange leave whoever was asked by name that question alone", async () => {
+  const { a, b, x, y, z, id } = await room();
+  heard({ to: [x, y, z] });
+  await say(a, id, "大家推荐个周五吃饭的地方");
+  await speaks(id, x, undefined, 1);
+  heard({ to: [z] });
+  const own = await say(b, id, `${z.name}你呢？`);
+  expect(await waiting(id)).toEqual([z.id, y.id]);
+  heard({ closing: 1 });
+  await say(a, id, "好，就这样");
+  expect(await list(id)).toMatchObject({ waiting: [z.id], judge_at: null });
+  expect((await list(id)).causes).toEqual({ [z.id]: { seq: own, writer: "person", why: "addressed", asked: [own], named: true } });
+  await speaks(id, z);
+  await rests(id);
+});
+
+it("an Agent a person asked by its name answers, though the one called before it leaves nothing new to say", async () => {
+  const { a, x, y, id } = await room();
+  heard({ to: [y] });
+  const question = await say(a, id, `${y.name}你推荐哪家？`);
+  heard();
+  await say(a, id, "你周五来吗？", [x]);
+  expect(await waiting(id)).toEqual([x.id, y.id]);
+  await speaks(id, x, "来的。");
+  expect(await list(id)).toMatchObject({ waiting: [y.id], causes: { [y.id]: { seq: question, why: "addressed", named: true } } });
+  await speaks(id, y);
+  await rests(id);
+});
+
 it.each(["queued", "being written", "behind another"] as const)("a second question taken back leaves the first one standing (%s)", async (when) => {
   const { a, x, z, id } = await room();
   heard();

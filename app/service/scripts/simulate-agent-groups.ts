@@ -24,8 +24,8 @@ import { parseArgs } from "node:util";
 import { GROUP_CONTEXT_MESSAGES, labelledEntry, reserveCitations } from "../src/agents/context.ts";
 import { turnText } from "../src/agents/conversation.ts";
 import { decisionLines, HUSH, YES, type TranscriptLine } from "../src/agents/friends/continue.ts";
-import { candidates, decideLine, EACH, GROUP_ASKED, groupQuestions, groupState, nothingToAdd, ROOM, rulesFor, toldToStop, waitingQuestion, whomItCalls } from "../src/agents/friends/group-decision.ts";
-import { placesAfter, placesToCheck, publicCard, type GroupCause } from "../src/agents/friends/groups.ts";
+import { candidates, closes, decideLine, EACH, GROUP_ASKED, groupQuestions, groupState, nothingToAdd, ROOM, rulesFor, toldToStop, waitingQuestion, whomItCalls } from "../src/agents/friends/group-decision.ts";
+import { answeredBy, owesPerson, placesAfter, placesToCheck, publicCard, type GroupCause } from "../src/agents/friends/groups.ts";
 import { contextBudget, ContextPlan, type ContextEntry } from "../src/agents/runtime/context.ts";
 import { detectLanguage } from "../src/agents/runtime/language.ts";
 import { FINAL_LINES, fitsSchema, LoopGuard, OVER_CAP, REPEATED, UNUSABLE, withFinalLine } from "../src/agents/runtime/loop.ts";
@@ -142,7 +142,8 @@ export function plan(rooms: readonly Room[], count: number, seed: number): Play[
 
 // ───────── one turn, as the service would ask for it
 
-export interface Line { seq: number; who: string; agent: boolean; name: string; handle: string; text: string }
+/** `wrote`: what the turn was for, when an Agent wrote it. */
+export interface Line { seq: number; who: string; agent: boolean; name: string; handle: string; text: string; wrote?: GroupCause }
 export interface Turn { system: string; withoutTools: string; messages: ModelCall["messages"]; refs: RunRefs; mark: string }
 
 /** The request of one Agent's turn: the service's own system text, labels and context plan, put together as port-impl.ts `friendPlan` does
@@ -195,9 +196,9 @@ export interface Models {
 }
 
 /** What follows one line of a person's: the Agent lines until nobody is chosen (`nobody`), the person writes again (`interrupted`), or it is
- * stopped (`cut`, the bench's; `fuse`, the service's). `owed`: answers to an earlier line of the person's still to come when they wrote
- * this one. `missing`: Agents asked by name, or a question to the room, left without an answer. */
-export interface Talk { after: "opening" | LaterKind; lines: number; owed: number; end: "nobody" | "interrupted" | "cut" | "fuse"; asked: number; missing: number; each: number; eachSilent: number }
+ * stopped (`cut`, the bench's; `fuse`, the service's). `owed`: answers to an earlier line of the person's still to come once this one was
+ * decided. `unasked`: the lines among them that gave no such answer, each by what its own turn was for. `missing`: Agents asked by name, or a question to the room, left without an answer. */
+export interface Talk { after: "opening" | LaterKind; lines: number; owed: number; unasked: number; end: "nobody" | "interrupted" | "cut" | "fuse"; asked: number; missing: number; each: number; eachSilent: number }
 export interface Played {
   id: string; agents: number; talks: Talk[];
   spoken: number; hollow: number;
@@ -240,11 +241,12 @@ export async function playRoom(play: Play, models: Models, rules: FriendsConfig,
     const labels = new Map(ranked.map((m) => [m.id, m.label]));
     const facts = roster.map((m) => ({ name: labels.get(m.id) ?? m.name, owner: labelSafe(m.owner), persona: m.card }));
     const seen = decisionLines(transcript(lines), SHOWN)!;
-    const held = rulesFor(rules, { picked: mentions, called: whomItCalls(roster, line.who, line.text, mentions) }, options);
+    const called = whomItCalls(roster, line.who, line.text, mentions);
+    const held = rulesFor(rules, { picked: mentions, called }, options);
     const requests = groupQuestions(options, person, held);
     const replies = await Promise.all(requests.map(({ x, questions }) => ask(groupState(facts, watchers, seen, x), questions)));
     const answers = new Map(replies.flatMap((r) => (r ? [...r] : [])));
-    const { picks, observed } = decideLine(options, answers, person, held);
+    const { picks, observed } = decideLine(options, answers, person, held, called);
     out.wouldSpeak += observed?.would_speak ?? 0;
     const before = { waiting, causes };
     const redundant = new Set<string>();
@@ -257,7 +259,8 @@ export async function playRoom(play: Play, models: Models, rules: FriendsConfig,
       if (!gives) break;
       redundant.add(agent);
     }
-    const after = placesAfter({ seq: line.seq, person, quiet: person && toldToStop(answers, rules) === true, picks, wrote }, before, redundant);
+    const settled = person && closes(answers, rules) ? answeredBy(lines.map((l) => l.wrote ?? null)) : undefined;
+    const after = placesAfter({ seq: line.seq, person, quiet: person && toldToStop(answers, rules) === true, settled, picks, wrote }, before, redundant);
     waiting = after.waiting;
     causes = Object.fromEntries(Object.entries({ ...causes, ...after.causes }).filter(([id]) => waiting.includes(id)));
     out.dropped += after.dropped;
@@ -278,11 +281,13 @@ export async function playRoom(play: Play, models: Models, rules: FriendsConfig,
   let talk!: Talk;
   let spoke = new Set<string>();
   let asks: Asks = [];
+  let since = 0;
   const says = async (after: Talk["after"], said: Said) => {
-    talk = { after, lines: 0, owed: 0, end: "nobody", asked: 0, missing: 0, each: 0, eachSilent: 0 };
+    talk = { after, lines: 0, owed: 0, unasked: 0, end: "nobody", asked: 0, missing: 0, each: 0, eachSilent: 0 };
     spoke = new Set();
     asks = said.asks;
     const line = post({ who: host.id, agent: false, name: labelSafe(host.name), handle: "owner", text: said.text });
+    since = line.seq;
     await decide(line, said.called ? roster.filter((m) => asks.includes(m.name)).map((m) => m.id) : [], null);
     talk.owed = waiting.filter((id) => causes[id]!.seq !== line.seq).length;
   };
@@ -323,10 +328,11 @@ export async function playRoom(play: Play, models: Models, rules: FriendsConfig,
       continue;
     }
     const before = transcript(lines);
-    const line = post({ who: speaker.id, agent: true, name: speaker.name, handle: speaker.handle, text: reply.text }, ` [${cause.why}, line ${cause.seq}]`);
+    const line = post({ who: speaker.id, agent: true, name: speaker.name, handle: speaker.handle, text: reply.text, wrote: cause }, ` [${cause.why}, line ${cause.seq}]`);
     speaker.last = roster.length + line.seq;
     spoke.add(speaker.id);
     talk.lines++;
+    if (!(owesPerson(cause) && cause.seq < since)) talk.unasked++;
     out.spoken++;
     // groups.ts `groupPosted`: this line may be the one that meets the far fuse, which empties the list before anybody judges it.
     const fused = lines.length >= rules.fuse && lines.slice(-rules.fuse).every((l) => l.agent);
@@ -367,8 +373,9 @@ export function score(played: readonly Played[]) {
   return {
     endless: sum(free, (t) => Number(t.end !== "nobody"), free.length),
     long: sum(ended, (t) => Number(t.lines > BOUNDS.linesPerAgent * t.agents), ended.length, Math.floor(BOUNDS.longShare * ended.length)),
-    // Told to be quiet, nobody says another word. Words that only end the exchange take back no question: whoever still owes an answer gives it.
-    afterStop: sum(stops, (t) => (t.after === "quiet" ? t.lines : Math.max(0, t.lines - t.owed)), stops.length),
+    // Told to be quiet, nobody says another word. Words that only end the exchange leave an unanswered question standing: whoever owes that
+    // answer gives it, and nobody says anything else.
+    afterStop: sum(stops, (t) => (t.after === "quiet" ? t.lines : t.unasked), stops.length),
     hollow: sum(played, (r) => r.hollow, spoken, Math.floor(BOUNDS.hollowShare * spoken)),
     unanswered: sum(talks, (t) => t.missing, talks.reduce((n, t) => n + t.asked, 0)),
     each: sum(talks, (t) => t.eachSilent, each, Math.floor(BOUNDS.eachShare * each)),
@@ -507,17 +514,18 @@ export const FAULTS = { endless: "endless", long: "long", deaf: "afterStop", hol
 export type Fault = keyof typeof FAULTS;
 
 /** Models that answer as the room's labels ask: whoever is asked answers, a stop is a stop, and one other Agent takes up the first Agent
- * line. Nobody has anything left to add to an answer that is there, so where each was asked for one of their own only `EACH` keeps their
+ * line after a person's, unless that was a stop. Nobody has anything left to add to an answer that is there, so where each was asked for one of their own only `EACH` keeps their
  * places. With a `fault`, one thing goes wrong. */
 export function stubModels(room: Room, fault?: Fault): Models {
   let calls = 0;
   return {
     async ask(state, questions) {
       if (fault === "unjudged" && ++calls === 3) return null;
-      const s = state as { earlier: Array<{ kind: string }>; latest: { kind: string; text: string }; x: string };
+      const s = state as { earlier: Array<{ kind: string; text: string }>; latest: { kind: string; text: string }; x: string };
       const said = s.latest.kind === "person" ? (s.latest.text === oneLine(room.opening.text) ? { kind: "opening", ...room.opening } : room.later) : null;
       const stop = said !== null && (said.kind === "closing" || said.kind === "quiet");
       const heard = !(stop && fault === "deaf");
+      const over = fault !== "deaf" && room.later.kind !== "subject" && s.earlier.findLast((l) => l.kind === "person")?.text === oneLine(room.later.text);
       const since = s.earlier.length - s.earlier.findLastIndex((l) => l.kind === "person");
       const asked = said !== null && (said.asks === "any" || said.asks === "each" || said.asks.includes(s.x));
       const yes = (key: string): boolean => {
@@ -529,7 +537,7 @@ export function stubModels(room: Room, fault?: Fault): Models {
         if (key === "adds_waiting") return false;
         if (key.startsWith("addressed_")) return fault === "silent" ? false : asked || !heard;
         if (said) return !asked && !stop && fault !== "silent" && said.asks.length === 0;
-        return fault === "endless" || since <= (fault === "long" ? BOUNDS.linesPerAgent * room.members.length : 1);
+        return fault === "endless" || !over && since <= (fault === "long" ? BOUNDS.linesPerAgent * room.members.length : 1);
       };
       return new Map(questions.map((q) => [q.key, { type: "noul", p: Number(yes(q.key)) }]));
     },

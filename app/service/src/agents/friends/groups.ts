@@ -40,7 +40,7 @@ import { RUN_COLUMNS, toWireRun, type RunRow } from "../runs.ts";
 import { labelName, labelSafe, oneLine } from "../runtime/prompt.ts";
 import { lockAgent } from "../store.ts";
 import { chatTranscript, continueLines, type TranscriptLine } from "./continue.ts";
-import { candidates, GROUP_ASKED, groupQuestions, groupState, decideLine, nothingToAdd, rulesFor, toldToStop, waitingQuestion, whomItCalls, type Candidate, type Picked } from "./group-decision.ts";
+import { candidates, closes, GROUP_ASKED, groupQuestions, groupState, decideLine, nothingToAdd, rulesFor, toldToStop, waitingQuestion, whomItCalls, type Candidate, type Picked } from "./group-decision.ts";
 import { askFriendJudge, reserveGroupJudgement } from "./judge.ts";
 import { tellFriendSpent } from "./spent.ts";
 import { friendRoom, type Queued } from "./turns.ts";
@@ -64,6 +64,8 @@ export interface GroupCause {
   asked?: number[];
   /** The person's line asked each for an answer of their own (group-decision.ts `EACH`): nothing another Agent says takes this place away. */
   each?: true;
+  /** The person named this Agent, or spoke to nobody else (`Picked.named`): nothing another Agent says takes this place away either. */
+  named?: true;
   /** The place this Agent already had from a person when a newer line of a person's was said to it too: it answers once, the newer line, with
    * both in sight. Taken back, the newer line leaves this one standing (`skipGroupHead`). */
   older?: GroupCause;
@@ -74,6 +76,22 @@ export interface GroupCause {
 /** The people's lines a place answers (`GroupCause.asked`; for an older cause, its own line when a person wrote it). */
 export const askedOf = (cause: GroupCause | null | undefined): number[] =>
   cause == null ? [] : cause.asked ?? (cause.writer === "person" ? [cause.seq] : []);
+
+/** The lines a place answers itself, the newest first: the one that made it and those kept under it (`older`). */
+const chainOf = (cause: GroupCause | null | undefined): GroupCause[] => (cause ? [cause, ...chainOf(cause.older)] : []);
+
+/** The questions already answered, by what the lines said since were written for (their turns' causes). A line that only announces something is not
+ * among them (`unkept`). */
+export const answeredBy = (wrote: Iterable<GroupCause | null>): Set<number> => new Set([...wrote].flatMap((cause) => chainOf(cause).map((c) => c.seq)));
+
+/** What is left of a place without the lines `gone`; nothing is left without any. */
+function without(cause: GroupCause | undefined, gone: ReadonlySet<number>): GroupCause | undefined {
+  if (!cause) return undefined;
+  const older = without(cause.older, gone);
+  if (gone.has(cause.seq)) return older;
+  const { older: _, asked, ...own } = cause;
+  return { ...own, ...(asked ? { asked: asked.filter((seq) => !gone.has(seq)) } : {}), ...(older ? { older } : {}) };
+}
 
 /** The people's lines that whatever is said to a line answers with it: a person's line itself; an Agent's, those the turn that wrote it answered (`wrote`, its cause). */
 export const standsFor = (seq: number, person: boolean, wrote: GroupCause | null): number[] => (person ? [seq] : askedOf(wrote));
@@ -279,11 +297,12 @@ export function placesToCheck(
   // one could add. The same holds for a call or any other place we have to keep. In particular
   // a failed call about this Agent can leave a perfectly good answer about another one. Look
   // for the address on THIS line before a no about the older question can cost anyone a turn.
-  // A place that answers two lines of people's (`older`) stays as well: a no would be about one of them.
+  // A question a person put to this Agent stays its own to answer (`named`, `each`): only one put to all of them can have been settled by
+  // another's answer. A place that answers two lines of people's (`older`) stays as well: a no would be about one of them.
   if (line.person || line.picks.some((m) => !holds(m, before))) return checks;
   for (const agent of before.waiting) {
     const cause = before.causes?.[agent];
-    if (!cause || cause.seq >= line.seq || cause.why === "called" || cause.each || cause.older || cause.writer === "notice") break;
+    if (!cause || cause.seq >= line.seq || cause.why === "called" || cause.named || cause.each || cause.older || cause.writer === "notice") break;
     const i = line.options.findIndex((m) => m.id === agent);
     if (i < 0 || line.answers?.get(`addressed_${i}`)?.type !== "noul") break;
     checks.push({ agent, x: line.options[i]!.label, origin: cause.seq });
@@ -295,21 +314,32 @@ export function placesToCheck(
 
 /** Whether a place outlasts a person's next line: a person called this Agent or spoke to it, and has had no answer. What another Agent asked
  * it, and what it only had to add, belonged to the exchange that line has broken into. */
-const owesPerson = (cause: GroupCause | undefined): boolean =>
+export const owesPerson = (cause: GroupCause | undefined): boolean =>
   cause?.writer === "person" && (cause.why === "called" || cause.why === "addressed") && !cause.spoke;
 
 /** The list once a line is decided: its fresh places first, then those still owed (after a person's line, what a person is owed:
- * `owesPerson`; nothing once it asked for quiet, `quiet`), without the `redundant` ones. `causes`: those this line makes. `wrote`: the cause
- * of the turn that wrote the line, when an Agent did. `dropped`: how many Agents have lost a place still owed. */
+ * `owesPerson`; nothing once it asked for quiet, `quiet`), without the `redundant` ones. `causes`: those this line makes or changes.
+ * `wrote`: the cause of the turn that wrote the line, when an Agent did. `settled`: given with a person's words that only end the exchange
+ * (`closes`), the questions somebody has answered by then (`answeredBy`). 「好，就这样」 after one answer to a question put to all of them is an
+ * end to that question; whoever was asked by name, or for one of their own, still owes it. `dropped`: how many Agents have lost a place still owed. */
 export function placesAfter(
-  line: { seq: number; person: boolean; quiet?: boolean; picks: readonly Picked[]; wrote: GroupCause | null },
+  line: { seq: number; person: boolean; quiet?: boolean; settled?: ReadonlySet<number>; picks: readonly Picked[]; wrote: GroupCause | null },
   before: Places, redundant: ReadonlySet<string>,
 ): { waiting: string[]; causes: Record<string, GroupCause>; dropped: number } {
-  const owed = line.quiet ? [] : line.person ? before.waiting.filter((agent) => owesPerson(before.causes?.[agent])) : before.waiting;
+  const over = (cause: GroupCause | undefined) =>
+    new Set(chainOf(cause).filter((c) => line.settled?.has(c.seq) && c.why !== "called" && !c.named && !c.each).map((c) => c.seq));
+  const changed: Record<string, GroupCause> = {};
+  const owed = line.quiet ? [] : line.person ? before.waiting.filter((agent) => {
+    const cause = before.causes?.[agent], gone = over(cause);
+    const left = gone.size ? without(cause, gone) : cause;
+    if (!owesPerson(left)) return false;
+    if (left && left !== cause) changed[agent] = left;
+    return true;
+  }) : before.waiting;
   const kept = owed.filter((agent) => !redundant.has(agent));
-  const standing = { waiting: kept, causes: before.causes };
+  const standing = { waiting: kept, causes: { ...before.causes, ...changed } };
   // They are taking turns for the person: whoever has spoken and has more to say waits until everybody has had theirs.
-  const turns = kept.some((agent) => before.causes?.[agent]?.each);
+  const turns = kept.some((agent) => standing.causes[agent]?.each);
   const fresh = line.picks.filter((m) => !holds(m, standing) && !(turns && m.why === "adds"));
   // The speaker answering second can still be answering the person, even though the last line is now another Agent's. No line of an
   // Agent's takes that from the person: asked by another Agent, whoever owes a person goes next and still answers the person. Any other
@@ -318,16 +348,29 @@ export function placesAfter(
   // cause, `wrote`), so an Agent brought in by an answer to a newcomer reads only what the newcomer can see, however long the chain;
   // and a place still owed keeps the people it owed. A newer line of a person's is what the Agent answers from now on (`older`).
   const chain = standsFor(line.seq, line.person, line.wrote);
-  const causes = Object.fromEntries(fresh.map(({ id, why, each }) => {
-    const older = owed.includes(id) ? before.causes?.[id] : undefined;
+  const causes = Object.fromEntries(fresh.map(({ id, why, each, named }) => {
+    const older = owed.includes(id) ? standing.causes[id] : undefined;
     const stands = older?.writer === "person" && kept.includes(id);
     const asked = [...new Set([...chain, ...askedOf(older)])].sort((p, q) => p - q);
     return [id, stands && !line.person ? { ...older, asked } : {
-      seq: line.seq, writer: line.person ? "person" : "agent", why, asked, ...(each ? { each } : {}), ...(stands ? { older } : {}),
+      seq: line.seq, writer: line.person ? "person" : "agent", why, asked, ...(each ? { each } : {}), ...(named ? { named } : {}), ...(stands ? { older } : {}),
     } satisfies GroupCause];
   }));
   const waiting = [...new Set([...fresh.map((m) => m.id), ...kept])];
-  return { waiting, causes, dropped: owed.filter((agent) => !waiting.includes(agent)).length };
+  return { waiting, causes: { ...changed, ...causes }, dropped: owed.filter((agent) => !waiting.includes(agent)).length };
+}
+
+/** What has been answered here since the oldest question that still has somebody waiting to answer it (`answeredBy`). */
+async function answeredHere(t: Tx, id: string, causes: Record<string, GroupCause>): Promise<Set<number>> {
+  const owed = Object.values(causes).flatMap((cause) => chainOf(cause).map((c) => c.seq));
+  if (!owed.length) return new Set();
+  const { rows } = await t.query<{ wrote: GroupCause }>(
+    `select w.group_cause as wrote
+       from messages m join agent_runs w on w.id::text = m.client_txn and w.agent_id = m.sender_id and w.conversation_id = m.conversation_id
+      where m.conversation_id = $1 and m.kind = 'text' and m.removed_at is null and not m.body ? 'unkept' and w.group_cause is not null
+        and m.seq > $2`, [id, Math.min(...owed)],
+  );
+  return answeredBy(rows.map((r) => r.wrote));
 }
 
 /** What a line comes to once it is judged, or once nobody could: whom it gives a place, and what else it does to the list. */
@@ -335,13 +378,15 @@ interface Verdict {
   picks: Picked[];
   /** A person asks for quiet. */
   quiet: boolean;
+  /** A person's words only end the exchange. */
+  closing: boolean;
   observed?: { candidates: number; would_speak: number; closing: boolean };
   /** Whom it was asked about, with their labels, and the answers: for the places waiting behind an Agent's line (`placesToCheck`). */
   options: ReadonlyArray<{ id: string; label: string }>;
   answers: ReadonlyMap<string, Answer> | null;
   room: Array<{ name: string; owner: string; persona: string }>;
 }
-const NOTHING_SAID: Verdict = { picks: [], quiet: false, options: [], answers: null, room: [] };
+const NOTHING_SAID: Verdict = { picks: [], quiet: false, closing: false, options: [], answers: null, room: [] };
 
 /** The lines this process is asking the judge about, by conversation and line. The next line's decision needs what the ones before it came
  * to and takes the same answer: asked again, three quick lines in a room of six would fill the judge's places in flight for everybody. A
@@ -452,7 +497,10 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
       : null;
     const answers = replies ? new Map(replies.flatMap((reply) => reply ? [...reply] : [])) : null;
     // An Agent that does not take part by itself answers what is put to it, and volunteers nothing.
-    return { ...decideLine(options, answers, line.human, rules, line.called), quiet: line.human && toldToStop(answers, config.friends) === true, options, answers, room };
+    return {
+      ...decideLine(options, answers, line.human, rules, line.called), options, answers, room,
+      quiet: line.human && toldToStop(answers, config.friends) === true, closing: line.human && closes(answers, config.friends),
+    };
   };
   const heard = await Promise.all(lines.map(async (line) => {
     if (line.removed) return NOTHING_SAID;
@@ -503,10 +551,12 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
     )).rows;
     const since = new Map(present.map((m) => [m.id, m.since]));
     let { waiting, causes } = current, dropped = 0;
+    // What an Agent has answered here so far: nobody can post while this decision has the list.
+    const settled = verdicts.some((v) => v.closing) ? await answeredHere(t, id, causes) : undefined;
     for (const [i, line] of lines.entries()) {
       // Another call can have applied the earlier ones by now.
       if (line.seq <= current.judged) continue;
-      const after = placesAfter({ seq: line.seq, person: line.human, quiet: verdicts[i]!.quiet, picks: verdicts[i]!.picks, wrote: line.wrote }, { waiting, causes }, line === newest ? redundant : new Set());
+      const after = placesAfter({ seq: line.seq, person: line.human, quiet: verdicts[i]!.quiet, settled: verdicts[i]!.closing ? settled : undefined, picks: verdicts[i]!.picks, wrote: line.wrote }, { waiting, causes }, line === newest ? redundant : new Set());
       waiting = after.waiting.filter((agent) => (since.get(agent) ?? Infinity) < line.seq);
       causes = Object.fromEntries(Object.entries({ ...causes, ...after.causes }).filter(([agent]) => waiting.includes(agent)));
       dropped += after.dropped;

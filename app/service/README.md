@@ -6525,7 +6525,7 @@ a block or a bar as it stands at admission, before each guard call and at the po
 
 **The list and the run.** migration 142 keeps causes by Agent alongside the waiting list. Each run copies
 `group_cause` with `seq`, `writer` (`person`, `agent`, `notice`) and `why` (`called`, `addressed`, `adds`, `opening`, `start`),
-`each` where the person's line asked each for an answer of their own, `older` where the Agent already owed a person an answer when this
+`each` where the person's line asked each for an answer of their own, `named` where it names this Agent or is said to nobody else, `older` where the Agent already owed a person an answer when this
 line was said to it too, and `spoke` on the turn in which it does what it has just announced.
 The run's `triggered_by` is respectively `human`, `agent` or `notice`. A place owed to a person keeps its cause
 whatever Agents say meanwhile: asked by one of them the Agent goes next, and still answers the person. Something to add to an Agent's line
@@ -6535,8 +6535,9 @@ keeps the friend share. Its public tools are the same as for a new turn.
 
 A person's line interrupts any draft immediately and nobody speaks until it is judged. The list stays as it is meanwhile, the Agent
 interrupted at its head. A request for quiet then empties it. Otherwise whoever a person has called or spoken to still answers
-(`placesAfter`), whoever wrote the new line and whether or not it reads as the end of an exchange: a question is over when it is answered,
-taken back, or a person asks for quiet. The places of additions, and those an Agent's line made, go. Without an answer to `hush` the same
+(`placesAfter`), whoever wrote the new line: a question is over when it is answered, taken back, or a person asks for quiet. Words that end
+the exchange (`groupClosingAt`) also end a question that was put to all of them and that one has answered (`answeredBy`; an announcement is no
+answer). One put to an Agent by name (`called`, `named`), or to each of them, stays. The places of additions, and those an Agent's line made, go. Without an answer to `hush` the same
 places stay. Those the new line is said to go first, then the ones that stayed, in their old order. An Agent in both has ONE place: it
 answers the newer line with both in sight, and neither another Agent's line nor the check below takes that place away. When the newer line
 is recalled or removed, the place answers the `older` one again. An answer already posted counts as given: an Agent interrupted while it
@@ -6544,8 +6545,8 @@ does what it announced (`follow_up_of`) is not asked the same question again. A 
 address. An addition needs both its own yes and a closing score below the threshold.
 
 An Agent's answer pays its own debt. Only the Agent now first can be asked what remains to add. A new pick or a
-resolved call goes ahead without a check, and so does a place each was asked for (`groupEachAt`) or one that answers two lines of
-people's. An older place also stands if the question is unknown or the judge did not say whether the latest answer addressed that Agent.
+resolved call goes ahead without a check, and so does a place a person made for this Agent by name (`named`), one each was asked for
+(`groupEachAt`) or one that answers two lines of people's. An older place also stands if the question is unknown or the judge did not say whether the latest answer addressed that Agent.
 Everyone behind waits to hear what the next speaker says.
 
 For the check, the original person's or Agent's line is still `latest`. The most recent lines including the answer
