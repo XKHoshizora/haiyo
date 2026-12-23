@@ -8,6 +8,7 @@ import { latestRunId, mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge } from "./helpers/judge.ts";
 import { scriptedGateway } from "./helpers/models.ts";
+import { MULTIPART, multipart } from "./helpers/multipart.ts";
 
 /**
  * A reminder agreed over a few lines (README "An Agent's timers"): what the decision model is shown before a timer is saved is the short
@@ -149,6 +150,42 @@ describe("a reminder agreed over two messages", () => {
     await say(w.owner, w.conv, "八点也提醒我浇花");
     expect(await answers("好。", { ...PILLS, what: "浇花" })).toMatchObject({ state: "set", number: 2 });
     expect((await timersOf(w.agent.id)).map((t) => t.what)).toEqual(["吃药", "浇花"]);
+  });
+});
+
+describe("words typed with a photo or a file", () => {
+  /** The owner sends a small text file holding `data`, with `text` typed under it. */
+  const sayWithFile = async (w: Where, text: string, data: string): Promise<number> => {
+    const up = await app.inject({
+      method: "POST",
+      url: `/api/conversations/${w.conv}/attachments`,
+      headers: { cookie: w.owner.cookie, "content-type": MULTIPART },
+      payload: multipart([{ name: "file", filename: "闹钟.txt", type: "text/plain", data }]),
+    });
+    expect(up.statusCode).toBe(201);
+    const sent = await api(app, w.owner, "POST", `/api/conversations/${w.conv}/messages`, { attachmentId: up.json().id, clientTxn: `te${++txn}`, ...(text === "" ? {} : { text }) });
+    expect(sent.status).toBe(201);
+    return sent.json.message.seq as number;
+  };
+
+  it("are the owner's own: the reminder is judged by them, and nothing of the file is shown to the decision model", async () => {
+    const w = await owned("te_caption");
+    const seq = await sayWithFile(w, "明天下午三点提醒我交这张表", "每天早上六点叫我起床");
+    expect(await answers("好。", { ...MOM, what: "交表" })).toMatchObject({ state: "set" });
+    expect(states()).toEqual([{ owner_message: "明天下午三点提醒我交这张表", sent_at: expect.any(String), timer: { what: "交表", when: "once, Thursday 2026-12-17 15:00" } }]);
+    expect(await timersOf(w.agent.id)).toEqual([{ what: "交表", said: "明天下午三点提醒我交这张表", said_seq: seq, state: "on" }]);
+  });
+
+  it("may be the line before the time; a file with no words says nothing", async () => {
+    const w = await owned("te_caption2");
+    await sayWithFile(w, "明天提醒我交这张表", "一张表");
+    await answers("几点？");
+    await say(w.owner, w.conv, "下午三点");
+    await answers("好。", { ...MOM, what: "交表" });
+    expect(states()[0]!.before).toEqual([{ owner: "明天提醒我交这张表" }, { agent: "几点？" }]);
+    await sayWithFile(w, "", "每天早上六点叫我起床");
+    expect(await answers("这是一个闹钟的说明。", { ...PILLS, what: "叫起床" })).toMatchObject({ state: "owner_only" });
+    expect(states()).toHaveLength(1);
   });
 });
 

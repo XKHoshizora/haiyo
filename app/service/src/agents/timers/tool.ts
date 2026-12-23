@@ -12,7 +12,8 @@ import { TIMER_NOTES, TIMER_QUESTION, TIMER_YES, timerAsked, type Exchange } fro
  * `timer` (design 2026-12-16, step 2 as built): the Agent sets, lists, changes and stops what it does at a set time, for its owner.
  *
  * - Who: `set`, `change` and `stop` act only when the reply answers a message its owner TYPED (exchange.ts `ownerExchange`: in the owner's
- *   own chat every message of theirs; in a group the owner's own call — never a relay, a file or someone else's call the owner retried).
+ *   own chat every message of theirs, the words typed with a photo or a file too; in a group the owner's own call — never what a file
+ *   holds, a relay or someone else's call the owner retried).
  *   Anyone else's request is answered `owner_only`: nothing is done, and the Agent says so in its own words. `list` reads only.
  * - Whether: before a timer is saved (`set`, `change`), the site's decision model is asked ONE question about the timer proposed itself
  *   — what is to be done, and when — against that message and the short exchange it closes (`TIMER_QUESTION`: the owner's own lines just

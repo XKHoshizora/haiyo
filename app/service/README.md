@@ -2968,7 +2968,8 @@ migration `154_agent_timers.sql`; `tests/timers.test.ts`, `tests/timers-exchange
 the Agent sets it with its tool `timer` (`set`, `list`, `change`, `stop`; a closed shape: `once` with a date and a clock time or
 `in_minutes`, `daily`, `weekly` with days 1–7, `monthly` with a day 1–31, one clock time each), offered in its owner's own conversation
 and in a group — only where the site has a decision model (`JUDGE`), never in a social conversation, an errand or a timer's own reply.
-It acts only for a message its owner TYPED (a text message the reply answers: never a file, a quote, a relay or someone else's words);
+It acts only for a message its owner TYPED (a message the reply answers, by its words: those typed with a photo or a file too, never what
+the file holds, a quote, a relay or someone else's words);
 anyone else's request is answered `owner_only`. Before a timer is saved (`set`, `change`) the decision model is asked one question about
 the timer proposed itself — its task (`what`) and its time — against the short exchange that message closes: did the owner ask for this
 timer, or say yes to exactly it? The exchange (`src/agents/timers/exchange.ts`, the one place that decides which words are the owner's)

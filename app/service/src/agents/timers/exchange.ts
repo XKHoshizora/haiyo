@@ -21,8 +21,11 @@ const LINES_BEFORE = 4;
 /** The Agent's replies there looked back over for them: a few turns, and a bounded read in a busy group. */
 const REPLIES_BACK = 12;
 
-/** A message somebody wrote with words, still there: never one the site worded for them. */
-const TYPED = "m.kind = 'text' and coalesce(btrim(m.body ->> 'text'), '') <> '' and m.removed_at is null and (m.body -> 'fixed') is distinct from 'true'::jsonb";
+/**
+ * A message somebody wrote with words, still there: never one the site worded for them. The words typed with a photo or a file (a `file`
+ * message's text) are theirs as any are; what is in the file, and its name, never is.
+ */
+const TYPED = "m.kind in ('text', 'file') and coalesce(btrim(m.body ->> 'text'), '') <> '' and m.removed_at is null and (m.body -> 'fixed') is distinct from 'true'::jsonb";
 
 interface Line {
   seq: number;
