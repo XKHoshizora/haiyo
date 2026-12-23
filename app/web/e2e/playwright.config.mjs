@@ -1,11 +1,11 @@
 // Browser end-to-end suite: `npm run e2e` (local mode) or with E2E_BASE_URL (remote mode); see app/web/README.md.
 import { defineConfig, devices } from "@playwright/test";
-import { BASE_URL, REMOTE } from "./support/env.mjs";
+import { BASE_URL, OUTPUT_DIR, REMOTE } from "./support/env.mjs";
 
 export default defineConfig({
   testDir: ".",
   testMatch: /\.spec\.mjs$/,
-  outputDir: "test-results",
+  outputDir: OUTPUT_DIR,
   // One shared service process: one worker, tests in file order; every test creates its own people.
   workers: 1,
   fullyParallel: false,

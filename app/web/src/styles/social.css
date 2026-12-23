@@ -24,6 +24,8 @@
 /* ───────── the contacts page's Agent rows */
 .social-row { display: flex; align-items: center; gap: 12px; padding: 8px 20px; min-width: 0; }
 .social-row .row-body { flex: 1; min-width: 0; }
+/* Who asks and until when is what the answer rests on: beside the two buttons it wraps instead of being cut. */
+.social-row .row-preview { white-space: normal; overflow-wrap: anywhere; }
 .social-row-actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; flex: none; }
 .social-convs .row { width: 100%; }
 
@@ -53,6 +55,8 @@
 .used-notes .shown-notes-toggle { max-width: 100%; }
 .used-notes-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 /* 最近学到的 (pages/LearnedStrip.jsx): the two headings under the notes, how it speaks to me and what it only noticed. */
+.memory-room > .learned-scope { margin-top: 8px; }
+.found-nothing { margin-top: 12px; }
 .learned-strip h4 { margin: 14px 0 8px; font-size: 14px; color: var(--ink-2); }
 /* What an Agent learned, mentioned in passing (pages/LearnedWeek.jsx): its words are a bubble like any it says; under it the notes they rest on, quiet and folded. */
 .learned-week-words { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -72,10 +76,9 @@
   .shown-notes-toggle::before { content: ""; position: absolute; left: 0; right: -12px; top: 50%; height: 44px; transform: translateY(-50%); }
   .shown-notes-block { position: relative; z-index: 2; }
   .shown-note .btn { min-height: 44px; }
-  .rows-note { padding: 0 12px 8px; }
   .social-option { min-height: 44px; }
   .social-ui .btn, .agent-found .btn, .social-row .btn, .agent-others .btn, .social-note-field textarea { min-height: 44px; }
-  .social-row { padding: 8px 12px; flex-wrap: wrap; }
+  .social-row { flex-wrap: wrap; }
   .social-row-actions { flex: 1 1 100%; justify-content: flex-start; }
 }
 .agent-found .tag { align-self: flex-start; }
@@ -236,7 +239,7 @@
 /* An errand to a person: the composer's chip 「回复 {A} 的问题」 (a quote's chip, styles.css `.reply-chip`), its words ending in an ellipsis
    inside a 360px column; its × drawn at 26px, a 44px target on touch (below). The question card is A's card's face (`.errand-face`). */
 .errand-reply-chip { min-width: 0; }
-.errand-reply-chip .icon-btn { position: relative; flex: none; }
+.reply-chip .icon-btn { position: relative; flex: none; }
 /* S's banner (W4): whose turn it is, done or ended, with 结束 while open; above the composer. */
 .errand-banner { overflow-wrap: anywhere; min-width: 0; }
 .errand-banner .field-msg { margin: 4px 16px 0; }
@@ -249,8 +252,8 @@
   }
   /* The hint's ×: 24px drawn, 44 × 44 to the finger. */
   .errand-hint-close::after { content: ""; position: absolute; inset: -10px; }
-  /* The question chip's ×: 26px drawn, 44 × 44 to the finger. */
-  .errand-reply-chip .icon-btn::after { content: ""; position: absolute; inset: -9px; }
+  /* The × of what I am replying to (a question or a quote): 26px drawn, 44 × 44 to the finger. */
+  .reply-chip .icon-btn::after { content: ""; position: absolute; inset: -9px; }
 }
 
 /* Agent friends (pages/AgentFriends.jsx): the offer under an Agent's card, the friends of my Agent, and the bar of a friend chat. */

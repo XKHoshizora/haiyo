@@ -191,8 +191,14 @@ describe("the Agent list", () => {
 
   it("says how to start when there is none", async () => {
     await openAgents();
-    expect(document.querySelector(".list-col .rows-empty").textContent).toBe("还没有 Agent，点右上角的“+”创建一个");
-    expect(document.querySelector(".main-col .empty-main").textContent).toBe("选择一个 Agent");
+    // The next step itself, as on the other empty pages (pages/StartHere.jsx), never a sentence pointing at a "+" in a corner.
+    for (const part of [".list-col", ".main-col"]) {
+      const start = document.querySelector(`${part} .start-here`);
+      expect(start.querySelector(".start-line").textContent).toBe("还没有 Agent");
+      expect([...start.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["创建我的第一个 Agent"]);
+    }
+    expect(document.querySelector(".list-col").textContent).toContain("Agent 是你自己的 AI 伙伴，能陪你聊天，也能帮你做事。");
+    expect(document.querySelector(".list-col").textContent).not.toMatch(/右上角|你拥有的/);
   });
 
   it("an Agent whose record is not loaded yet shows its row in a neutral state, and never a form", async () => {

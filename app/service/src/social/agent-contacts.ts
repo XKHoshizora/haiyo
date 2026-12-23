@@ -11,6 +11,7 @@ import type { Queryable, Tx } from "../db.ts";
 import { lockOwnedAgent } from "../agents/store.ts";
 import { AppError, notFound } from "../errors.ts";
 import { ownerActive } from "../principals/active.ts";
+import { agentNamesOf, type AgentName } from "../principals/search.ts";
 import { handleOf } from "../principals/store.ts";
 import { endFriendshipsBetween, friendChatsBetween } from "./friendships.ts";
 import { lockPair, lockPairs, orderedPair } from "./pair.ts";
@@ -1029,6 +1030,8 @@ export interface MineRow {
   until: string | null;
   /** Of an ended row only, and never why: `declined`, or `ended` for every other way. */
   ended: "declined" | "ended" | null;
+  /** Who the Agent is; absent for one the caller may not see any more (principals/search.ts `agentNamesOf`). */
+  agent?: AgentName;
 }
 export interface WaitingRow {
   agentId: string;
@@ -1042,9 +1045,10 @@ export interface WaitingRow {
  * nothing says why a row ended) — their own, and those of their live Agents as subjects (errands A13b, D24: what an Agent of theirs
  * asked for, each with its `subjectId`; such rows are made only by errands) — and the requests waiting on the Agents they own
  * (`waiting`, newest first; the subject as a person, or as an Agent with its owner). Every row, no page. The Agents' rows only with
- * `agentSubjects` (`ERRANDS.enabled`; fix round 5, item 4): off, `mine` is read by exactly the statement before errands.
+ * `agentSubjects` (`ERRANDS.enabled`; fix round 5, item 4): off, `mine` is read by exactly the statement before errands. Every row of
+ * `mine` says who its Agent is (`agent`): until the owner answers there is no conversation that would.
  */
-export async function contactsOf(q: Queryable, me: string, o: { agentSubjects?: boolean } = {}): Promise<{ mine: MineRow[]; waiting: WaitingRow[] }> {
+export async function contactsOf(q: Queryable, me: string, config: Pick<Config, "social">, o: { agentSubjects?: boolean } = {}): Promise<{ mine: MineRow[]; waiting: WaitingRow[] }> {
   type Mine = { agent_id: string; subject_id?: string; state: ContactState; end_reason: EndReason | null; conversation_id: string | null; since: Date; until: Date | null };
   const mine = o.agentSubjects
     ? await q.query<Mine>(
@@ -1070,6 +1074,7 @@ export async function contactsOf(q: Queryable, me: string, o: { agentSubjects?: 
       order by c.since desc, c.agent_id`,
         [me],
       );
+  const agents = await agentNamesOf(q, mine.rows.map((r) => r.agent_id), me, config);
   const waiting = await q.query<{
     agent_id: string;
     since: Date;
@@ -1102,6 +1107,7 @@ export async function contactsOf(q: Queryable, me: string, o: { agentSubjects?: 
       since: r.since.toISOString(),
       until: r.state === "ended" && r.end_reason !== "declined" ? null : (r.until?.toISOString() ?? null),
       ended: r.state === "ended" ? (r.end_reason === "declined" ? "declined" : "ended") : null,
+      ...(agents.has(r.agent_id) ? { agent: agents.get(r.agent_id)! } : {}),
     })),
     waiting: waiting.rows.map((r) => ({
       agentId: r.agent_id,

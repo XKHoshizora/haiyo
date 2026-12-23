@@ -90,7 +90,7 @@ describe("4. with ERRANDS.enabled false A13b adds nothing", () => {
   test("a person's own row is listed and left as before", async () => {
     await db.query("insert into agent_contacts (agent_id, subject_id, person_id, state, basis) values ($1, $2, $2, 'live', 'approved')", [y, a.id]);
     const rows = (await api(app, a, "GET", "/api/agent-contacts")).json.mine as Array<Record<string, unknown>>;
-    expect(rows.map((r) => Object.keys(r))).toEqual([["agentId", "state", "conversationId", "since", "until", "ended"]]);
+    expect(rows.map((r) => Object.keys(r))).toEqual([["agentId", "state", "conversationId", "since", "until", "ended", "agent"]]);
     expect((await api(app, a, "DELETE", `/api/agent-contacts/${y}/${a.id}`)).status).toBe(200);
   });
 });

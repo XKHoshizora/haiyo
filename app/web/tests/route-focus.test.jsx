@@ -9,19 +9,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { ANN, BO, D1, G1, direct, emptySocial, group, syncOf, wire } from "./fixtures.js";
 import { PEOPLE, flush, installBrowser, openApp } from "./harness.jsx";
-import { COARSE_QUERY, PHONE_QUERY } from "../src/ui/pointer.js";
+import { COARSE_QUERY } from "../src/ui/pointer.js";
 import { AuthRoot } from "../src/auth/AuthRoot.jsx";
 import { ApiError } from "../src/api/http.js";
 
-const ONE_COLUMN = "(max-width: 860px)";
 const sync = () =>
   syncOf([direct(D1, ANN, { lastSeq: 1, readSeq: 1 }), group(G1, { lastSeq: 1, readSeq: 1 })], [wire(D1, 1, ANN, "早"), wire(G1, 1, BO, "大家好")]);
 const social = () => ({ ...emptySocial(), friends: [PEOPLE[ANN], PEOPLE[BO]] });
 
 /** A window `width` wide: its media queries, and what the stylesheet hides in one column (the pane that is not shown). */
 function windowOf(width) {
-  const on = width <= 640 ? [PHONE_QUERY, COARSE_QUERY, ONE_COLUMN, "(max-width: 1280px)"] : width <= 860 ? [ONE_COLUMN, "(max-width: 1280px)"] : [];
-  window.matchMedia = (query) => ({ matches: on.includes(query), media: query, addEventListener() {}, removeEventListener() {} });
+  const holds = (query) => (query === COARSE_QUERY ? width <= 640 : width <= Number(/^\(max-width: (\d+)px\)$/.exec(query)?.[1] ?? 0));
+  window.matchMedia = (query) => ({ matches: holds(query), media: query, addEventListener() {}, removeEventListener() {} });
   vi.spyOn(Element.prototype, "getClientRects").mockImplementation(function rects() {
     const app = this.closest?.(".app");
     if (!this.isConnected) return [];
@@ -111,6 +110,28 @@ describe("two columns (1280 px)", () => {
     expect(document.activeElement).toBe(within(document.querySelector(".side-col")).getByRole("heading", { name: "会话资料" }));
     expect(document.querySelector(".main-col").hasAttribute("inert")).toBe(false);
     await back();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "会话资料" }));
+  });
+});
+
+describe("会话资料 beside the chat, or over it", () => {
+  const openDetails = async (width) => {
+    windowOf(width);
+    await openApp({ sync, social: social() });
+    await press(row("小安"));
+    await press(screen.getByRole("button", { name: "会话资料" }));
+    return document.querySelector(".main-col");
+  };
+
+  it("from 1100 px it stands beside the chat, which stays in use", async () => {
+    expect((await openDetails(1100)).hasAttribute("inert")).toBe(false);
+  });
+
+  it("below that it lies over the chat, which is out of reach until it is closed: nothing under the panel takes the focus", async () => {
+    const main = await openDetails(1099);
+    expect(main.hasAttribute("inert")).toBe(true);
+    await press(within(document.querySelector(".side-col")).getByRole("button", { name: "关闭" }));
+    expect(main.hasAttribute("inert")).toBe(false);
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "会话资料" }));
   });
 });

@@ -520,6 +520,18 @@ button.tag { font-family: inherit; line-height: inherit; cursor: pointer; }
 :where(a).btn { color: inherit; text-decoration: none; }
 @media (hover: hover) { .btn:hover:not(:disabled) { background: var(--surface-solid); } }
 .btn-sm { height: 30px; padding: 0 11px; font-size: 13px; border-radius: 8px; }
+/* On a touch screen a button and the two quiet triggers of a chat keep their size and take a finger's 44px each way: an invisible reach round what is
+   drawn smaller, as far as it is short of that, and none round what is not. */
+@media (pointer: coarse), (max-width: 480px) {
+  .btn, .memory-chip, .ams-trigger { position: relative; }
+  .btn::after, .memory-chip::after, .ams-trigger::after { content: ""; position: absolute; inset: min(0px, calc(50% - 22px)); }
+  .btn:not(.btn-sm), .menu button { min-height: 40px; }
+  .memory-actions .icon-btn { min-width: 44px; min-height: 44px; }
+  .memory-add-vault { min-height: 44px; }
+  /* (A box with its words; not the terms' at registration: the links in them would lie under the reach.) */
+  :not(.check-field) > .check { position: relative; }
+  :not(.check-field) > .check::after { content: ""; position: absolute; inset: min(0px, calc(50% - 22px)) 0; }
+}
 .btn-primary { background: var(--purple); border-color: var(--purple); color: var(--on-accent); }
 @media (hover: hover) { .btn-primary:hover:not(:disabled) { background: var(--accent-hover); } }
 .btn-danger { color: var(--danger); border-color: rgba(var(--danger-rgb), 0.4); }
@@ -656,8 +668,8 @@ svg.model-brand { color: var(--ink-3); }
 .select-trigger:focus-visible, .select-trigger[aria-expanded="true"] { outline: none; border-color: var(--focus); background: var(--surface-solid); }
 .select-trigger:focus-visible { box-shadow: 0 0 0 2px var(--purple-soft); }
 .select-trigger:disabled { opacity: 0.55; }
-/* The header line that ends with the model: one line, the model's name cut short first. */
-.chat-title p:has(> .model-select, > .head-model) { display: flex; align-items: center; gap: 4px; min-width: 0; white-space: nowrap; padding: 3px; margin: -3px; overflow: hidden; }
+/* The header line that ends with the model: one line, the model's name cut short first. (Its room above and below is the finger's: what it cuts off is not hit.) */
+.chat-title p:has(> .model-select, > .head-model) { display: flex; align-items: center; gap: 4px; min-width: 0; white-space: nowrap; padding: 6px 3px; margin: -6px -3px; overflow: hidden; }
 .chat-title p > .model-select, .chat-title p > .head-model { flex: 0 1 auto; min-width: 0; }
 .select-pop {
   position: fixed; z-index: 56; left: var(--pop-left, 12px); width: var(--pop-w, 340px); top: var(--pop-top, auto); bottom: var(--pop-bottom, auto);
@@ -991,7 +1003,7 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 .thinking-text { margin-top: 4px; padding: 4px 10px; border-left: 3px solid var(--line-strong); white-space: pre-wrap; word-break: break-word; }
 .proposal-persona { white-space: pre-wrap; overflow-wrap: anywhere; }
 /* A proposal's 关于你: what the Agent learned about me (on the card a short list; in the editor one line each, with a remove button). */
-.proposal-about { margin: 0; padding-left: 18px; overflow-wrap: anywhere; }
+.proposal-about { margin: 0; padding-left: 18px; list-style: disc; overflow-wrap: anywhere; }
 .proposal-not-kept { display: block; margin-top: 4px; overflow-wrap: anywhere; }
 .proposal-about-edit { border: 0; margin: 0 0 12px; padding: 0; min-width: 0; }
 .proposal-about-edit legend { padding: 0; margin-bottom: 6px; font-weight: 600; }
@@ -1146,12 +1158,12 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 .md-copy { position: absolute; top: 6px; right: 6px; height: 26px; background: rgba(var(--glass-rgb), 0.9); opacity: 0; }
 .md-code:focus-within .md-copy { opacity: 1; }
 @media (hover: hover) { .md-code:hover .md-copy { opacity: 1; } }
-/* Without a hover 复制 is always there, so it gets a strip of its own above the code instead of standing over the end of its first line; and a 44px
-   reach for the finger (an invisible ring: the strip keeps its size). */
+/* Without a hover 复制 is always there, so it gets a strip of its own above the code instead of standing over the end of its first line; the
+   strip is as high as the finger's reach round the button (`.btn::after`), so no tap on the first line is 复制's. */
 @media (hover: none) {
   .md-copy { opacity: 1; }
-  .md-code:has(> .md-copy) > pre { padding-top: 42px; }
-  .md-copy::after { content: ""; position: absolute; inset: -9px -6px; }
+  .md-code:has(> .md-copy) > pre { padding-top: 46px; }
+  .md-copy { top: 9px; }
 }
 .md-table { max-width: 100%; overflow-x: auto; }
 .md table { border-collapse: collapse; font-size: 14px; line-height: 1.45; }
@@ -1465,10 +1477,12 @@ form.page-body .member-rows { max-width: var(--field-w); }
 .kv { border-top: 1px solid var(--line); margin: 8px 0; }
 .kv-row { display: flex; gap: 16px; padding: 9px 4px; border-bottom: 1px solid var(--line); font-size: 15px; }
 .kv-row dt { flex: none; width: 190px; font-weight: 600; }
-.kv-row dd { flex: 1; min-width: 0; }
+/* (Lines stay lines: a persona is written in them.) */
+.kv-row dd { flex: 1; min-width: 0; white-space: pre-line; }
 .check { display: inline-flex; align-items: center; gap: 10px; font-size: 16px; }
 .check input, .checks input { width: 18px; height: 18px; accent-color: var(--purple); flex: none; }
 .stack-actions { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
+.member-rows + .stack-actions { margin-top: 14px; }
 .stack-actions.row-actions { flex-direction: row; flex-wrap: wrap; margin-top: 14px; }
 /* 接入外部 Agent (ConnectAgent.jsx): the one command — wrapped, never a sideways scroll, selected whole by one tap — and the six digits
    the owner compares with the ones on the computer. */
@@ -1497,7 +1511,7 @@ form.page-body .member-rows { max-width: var(--field-w); }
 @media (max-width: 640px) { .contact-main > .btn.contact-go { align-self: stretch; width: 100%; } }
 .contact-quiet { margin-top: 28px; padding-top: 10px; border-top: 1px solid var(--line); display: flex; flex-direction: column; align-items: flex-start; }
 .contact-quiet > p { margin: 4px 0 2px; }
-.quiet-action { min-height: 44px; padding: 0 2px; border: 0; background: none; font: inherit; font-size: 15px; color: var(--ink-2); text-align: left; }
+.quiet-action { min-width: 44px; min-height: 44px; padding: 0 2px; border: 0; background: none; font: inherit; font-size: 15px; color: var(--ink-2); text-align: left; }
 .quiet-action.quiet-danger { color: var(--danger); }
 .quiet-action:disabled { opacity: 0.5; }
 @media (hover: hover) { .quiet-action:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 3px; } }
@@ -1582,10 +1596,10 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
    (a live region taken out of the page is often not announced when it comes back). */
 .form-actions .form-status { margin-right: auto; display: flex; flex-direction: column; }
 /* The Agent form's bar: a card stuck to the foot of the page's scroll area (clear of the home indicator), in the flow at the end, so
-   scrolled to the bottom it sits under the last field and covers nothing. The status line takes what room the buttons leave, or a row. */
+   scrolled to the bottom it sits under the last field and covers nothing. Opaque: the words it stands over would read as its own. The status line takes what room the buttons leave, or a row. */
 .form-bar {
   position: sticky; bottom: calc(10px + env(safe-area-inset-bottom)); z-index: 2; margin-top: 16px; padding: 10px 14px;
-  border: 1px solid var(--line); border-radius: var(--radius); background: rgba(var(--glass-rgb), 0.94); box-shadow: var(--shadow-bar);
+  border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-solid); box-shadow: var(--shadow-bar);
 }
 .form-bar .form-status { flex: 1 1 200px; min-width: 0; }
 .form-bar .form-status .reason { margin: 2px 0; }
@@ -1681,9 +1695,18 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
   max-width: 560px; margin: 0; padding: 10px 18px; border-radius: 12px; background: var(--toast-bg); color: var(--toast-ink); font-size: 14px; box-shadow: var(--shadow-toast);
 }
 
-/* ───────── narrower desktop: details panel overlays instead of squeezing */
-@media (max-width: 1280px) {
-  .side-col { position: absolute; top: env(safe-area-inset-top); right: env(safe-area-inset-right); bottom: 0; z-index: 30; background: rgba(var(--glass-rgb), 0.97); box-shadow: var(--shadow-side); }
+/* ───────── 会话资料 beside the chat in a window not much wider than the columns: the chat's header keeps who it is with. 群资料 gives way (the panel has
+   打开群资料), and so does what stands before the model, as on a phone. */
+@media (min-width: 1100px) and (max-width: 1279px) {
+  .app[data-side="open"] .chat-head { gap: 10px; padding: 12px 14px 10px; }
+  .app[data-side="open"] .chat-head-actions { gap: 6px; }
+  .app[data-side="open"] .chat-head-actions > .btn { display: none; }
+  .app[data-side="open"] .chat-title p:has(> .model-select, > .head-model) > :is(.chat-sub, .head-dot) { display: none; }
+}
+
+/* ───────── narrower desktop: details panel overlays instead of squeezing (ui/breakpoints.js `SIDE_OVER_MAX`; the chat under it is inert) */
+@media (max-width: 1099px) {
+  .side-col { position: absolute; top: env(safe-area-inset-top); right: env(safe-area-inset-right); bottom: 0; z-index: 30; background: var(--surface-solid); box-shadow: var(--shadow-side); }
 }
 
 /* ───────── mobile: one column at a time */
@@ -1785,6 +1808,8 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
 .auth-head h1 { font-size: 22px; font-weight: 700; }
 .auth-form { display: flex; flex-direction: column; gap: 4px; }
 .auth-form .field { max-width: none; }
+/* The first field that is wrong is brought up with its name above it, not with its box at the very edge of the screen. */
+.auth-form input { scroll-margin-block: 48px; }
 .auth-card .notice { margin: 6px 0; }
 .auth-submit { width: 100%; height: 44px; margin-top: 12px; font-size: 16px; }
 .auth-foot { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
@@ -1805,7 +1830,8 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
 /* Settings › 关于: rows that are links (a new tab), looking like the buttons around them. */
 .rows a.row { color: inherit; text-decoration: none; }
 .check-field .check { align-items: flex-start; font-size: 15px; font-weight: 400; line-height: 1.5; cursor: pointer; }
-.check-field .check input { margin-top: 2px; }
+.check-field .check input { margin: 2px 0 0; }
+@media (pointer: coarse), (max-width: 480px) { .check-field .check { min-height: 44px; padding: 10px 0; box-sizing: border-box; } }
 /* What a box needs, or what it means, under its sentence (past the box and its gap). */
 .check-field > .field-hint, .check-field > .field-msg { padding-left: 28px; }
 /* A link inside the sentence of a box reads as part of it (an inline link: its line is its target). */
