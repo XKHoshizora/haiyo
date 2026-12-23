@@ -122,10 +122,16 @@ export function registerRunRoutes(app: FastifyInstance, { readLimit }: { readLim
             limit $2`,
           [me.id, RUN_BATCH_SIZE],
         );
-        const conversations: z.infer<typeof batchAnswer>["conversations"] = {};
-        for (const [id, answer] of await readOwn(t, me.id, rows.flatMap((c) => (c.type === "agent" ? [c.id] : [])))) conversations[id] = answer;
+        const own = await readOwn(t, me.id, rows.flatMap((c) => (c.type === "agent" ? [c.id] : [])));
         const shared = new Map<string, Place>(rows.flatMap(({ id, type }) => (type === "agent" ? [] : [[id, placeOfType(type, id, { conversationId: id })] as const])));
-        for (const [id, runs] of await groupRunsIn(t, me.id, shared, config, { pictures: app.agentPort.ledger })) conversations[id] = { runs };
+        const runsIn = await groupRunsIn(t, me.id, shared, config, { pictures: app.agentPort.ledger });
+        // In the order of `rows`, the most recently active first (README): one's own chats and shared ones together.
+        const conversations: z.infer<typeof batchAnswer>["conversations"] = {};
+        for (const { id } of rows) {
+          const runs = runsIn.get(id);
+          const answer = runs ? { runs } : own.get(id);
+          if (answer) conversations[id] = answer;
+        }
         return { conversations };
       });
     },

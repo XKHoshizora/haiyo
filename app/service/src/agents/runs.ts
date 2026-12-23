@@ -332,8 +332,9 @@ export async function groupRuns(
 
 /**
  * `groupRuns` of several conversations at once, each with its `Place` (ids in lower case): the caller has just read, in the same
- * snapshot, that the reader is a current member of every one. As many statements for many as for one — every client asks for all of
- * its chats each time it connects (`GET /api/runs/latest`), and after a deploy they all do so together.
+ * snapshot, that the reader is a current member of every one. The latest runs of all of them are read together: every client asks for
+ * all of its chats each time it connects (`GET /api/runs/latest`), and after a deploy they all do so at once. Only whether a failed run
+ * of an external Agent of the reader's may be retried is asked run by run.
  */
 export async function groupRunsIn(
   q: Queryable,
@@ -378,7 +379,7 @@ export async function groupRunsIn(
     }
   }
   // The reader's own failed told replies: offered 重试 only while their whispers may be told again (THE rule).
-  await withTellable(q, mine.filter((row) => row.status === "failed"), config.whispers.elsewhereTtlHours);
+  await withTellable(q, mine, config.whispers.elsewhereTtlHours);
   const drawing = o.pictures ? await drawingRuns(q, rows.filter((row) => row.status === "running").map((row) => row.id)) : new Set<string>();
   for (const row of rows) {
     const owns = row.owner_id === readerId;
