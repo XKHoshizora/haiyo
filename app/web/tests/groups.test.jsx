@@ -526,7 +526,7 @@ describe("Agents in a group (batch 2C)", () => {
     const addMember = vi.fn(async () => ({ ok: true }));
     await openApp({ sync: withAgents(CREATED), social: social(), api: { addMember }, handlers });
     await openProfile();
-    expect(mainText()).toContain("只能添加你的好友和你自己的 Agent，和你有拉黑关系的人除外。群里最多 500 人。");
+    expect(mainText()).toContain("只能添加你的好友和你自己的 Agent，群里最多 500 人。");
     await click(button("添加成员"));
     expect(namesIn("可添加的好友")).toEqual(["朵拉"]);
     expect(within(dialog()).getByRole("heading", { name: "我的 Agent" })).toBeTruthy();

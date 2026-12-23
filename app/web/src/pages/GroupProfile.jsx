@@ -69,7 +69,7 @@ function Members({ conv }) {
       </ul>
       <div className="stack-actions">
         <Btn variant="primary" onClick={() => setDialog({ kind: "add" })}>添加成员</Btn>
-        <Reason>只能添加你的好友和你自己的 Agent，和你有拉黑关系的人除外。群里最多 500 人。</Reason>
+        <Reason>只能添加你的好友和你自己的 Agent，群里最多 500 人。</Reason>
       </div>
       {dialog?.kind === "add" && <AddMemberModal conv={conv} onClose={() => setDialog(null)} />}
       {dialog?.kind === "remove" && <RemoveMemberModal conv={conv} memberId={dialog.id} onClose={() => setDialog(null)} />}
