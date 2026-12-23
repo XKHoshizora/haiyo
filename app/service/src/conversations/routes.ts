@@ -37,6 +37,8 @@ export function registerConversationRoutes(app: FastifyInstance, agentGroupChang
           // Bounded only to keep input small; the 500-member rule is a 403 in createGroup.
           memberIds: z.array(uuidParam).max(1000),
           agentIds: z.array(uuidParam).max(1000).optional(),
+          // The press this is, repeated by a second try at it. Absent from a page loaded before there was one.
+          clientTxn: uuidParam.optional(),
         }).refine(({ memberIds, agentIds }) => {
           const count = memberIds.length + (agentIds?.length ?? 0);
           return count >= 2 && count <= 1000;
@@ -48,7 +50,7 @@ export function registerConversationRoutes(app: FastifyInstance, agentGroupChang
       const me = await requirePrincipal(req);
       await (req.body.memberIds.length ? createLimit : agentGroupChanges)(req, me.id);
 
-      const { conversationId, change } = await db.tx((t) => createGroup(t, me.id, req.body.title, req.body.memberIds, req.body.agentIds, groupsOn(app.deps.config)));
+      const { conversationId, change } = await db.tx((t) => createGroup(t, me.id, req.body.title, req.body.memberIds, req.body.agentIds, groupsOn(app.deps.config), req.body.clientTxn));
       conversations.publish(change, req.log);
       return reply.code(201).send({ id: conversationId });
     },
