@@ -42,6 +42,8 @@ const baseSync = () =>
 function chatApi(over = {}) {
   return {
     sendMessage: vi.fn(() => new Promise(() => {})),
+    // (The sender's lookup finds nothing stored unless a test says so.)
+    sentByTxn: vi.fn(async () => Promise.reject(apiError(404, "not_found"))),
     markRead: vi.fn(async (_id, seq) => ({ readSeq: seq })),
     listMessages: vi.fn(async () => ({ messages: [], nextBefore: null })),
     ...over,
@@ -671,6 +673,65 @@ describe("composer", () => {
     expect(api.sendMessage.mock.calls[1]).toEqual([D1, { clientTxn: "tx-1", text: "在吗" }]);
     expect(within(item()).queryByText(/发送失败/)).toBeNull();
     expect(item().querySelector(".receipt").textContent.trim()).toBe("已发送");
+  });
+
+  it("a send whose answer was lost and that cannot be asked about yet is never called unsent: it says so, and offers 重试", async () => {
+    const lost = async () => Promise.reject(apiError(0, "network_error"));
+    const { api } = await openApp({ api: { sendMessage: vi.fn(lost), sentByTxn: vi.fn(lost) } });
+    await openChat("小安");
+    type("在吗");
+    press("Enter");
+    await flush();
+    const item = () => screen.getByText("在吗", { selector: ".bubble" }).closest("li");
+    expect(item().querySelector(".msg-foot").textContent).toContain("还不确定有没有发出");
+    expect(item().querySelector(".msg-foot").textContent).toContain("会自动确认，稍等就好");
+    expect(item().textContent).not.toContain("未发布");
+    api.sendMessage.mockResolvedValueOnce({ message: wire(D1, 4, ME_ID, "在吗"), duplicate: true });
+    fireEvent.click(within(item()).getByRole("button", { name: /重试/ }));
+    await flush();
+    expect(item().querySelector(".receipt").textContent.trim()).toBe("已发送");
+  });
+
+  it("a line of mine that grows when it fails keeps a list at its newest message there; scrolled up, nothing moves", async () => {
+    const answer = deferred();
+    await openApp({ api: { sendMessage: vi.fn(() => answer.promise) } });
+    await openChat("小安");
+    type("在吗");
+    press("Enter");
+    await flush();
+    const list = tallList(2400);
+    list.scrollTop = 0; // (where it would stay if nothing followed the line's new height; no scroll of the reader's own)
+    answer.reject(apiError(0, "network_error"));
+    await flush();
+    expect(screen.getByText(/发送失败，未发布/)).toBeTruthy();
+    expect(list.scrollTop).toBe(3000);
+    list.scrollTop = 100;
+    fireEvent.scroll(list);
+    fireEvent.click(screen.getByRole("button", { name: /重试/ }));
+    await flush();
+    expect(list.scrollTop).toBe(100);
+  });
+
+  it.each([
+    ["too many at once", apiError(429, "rate_limited"), "发得太快了，过一会儿再试", "重试"],
+    ["the site in trouble", apiError(500, "internal"), "暂时发不出去，请稍后重试", "重试"],
+    ["no network", apiError(0, "network_error"), "网络连接失败，请检查网络后重试", "重试"],
+    ["refused as it is", apiError(400, "invalid_request"), "这条消息发不出去，改一下再发", "改一下"],
+  ])("a failed text says why — %s — and offers what can be done, 删除 among it", async (_what, error, why, first) => {
+    const { layer } = await openApp({ api: { sendMessage: vi.fn(async () => Promise.reject(error)) } });
+    await openChat("小安");
+    type("在吗");
+    press("Enter");
+    await flush();
+    const item = () => screen.queryByText("在吗", { selector: ".bubble" })?.closest("li") ?? null;
+    expect(within(item()).getByText("发送失败，未发布")).toBeTruthy();
+    expect(within(item()).getByText(why)).toBeTruthy();
+    expect(item().textContent).not.toContain("文件");
+    expect(within(item()).getAllByRole("button").map((b) => b.textContent.trim())).toEqual([first, "删除"]);
+    fireEvent.click(within(item()).getByRole("button", { name: "删除" }));
+    await flush();
+    expect(item()).toBeNull();
+    expect(layer.getSnapshot().model.pending).toEqual({});
   });
 
   it("cannot_send shows the hold notice with the real reason and disables the composer", async () => {

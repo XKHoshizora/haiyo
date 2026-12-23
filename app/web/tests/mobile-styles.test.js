@@ -14,6 +14,13 @@ const merged = (list) => list.map((r) => r.decl).reduce((all, d) => ({ ...all, .
 const plain = (selector) => merged(rulesFor(rules, selector, null));
 const phone = (selector) => merged(rulesFor(rules, selector, PHONE));
 
+describe("what stands under a message that was not sent", () => {
+  it("on a narrow phone why it failed and its buttons go on to a next line, under the message's own side", () => {
+    expect(plain(".msg-foot")["flex-wrap"]).toBe("wrap");
+    expect(plain(".msg.mine .msg-foot")["justify-content"]).toBe("flex-end");
+  });
+});
+
 describe("a text field never makes iOS zoom the page", () => {
   const floor = rules.filter((r) => r.conditions.length === 1 && r.conditions[0] === COARSE && r.decl["font-size"] !== undefined);
   const covered = (target) => floor.some((r) => r.selectors.some((s) => s.includes(target)) && /^16px\s*!important$/.test(r.decl["font-size"]));

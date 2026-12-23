@@ -1,0 +1,139 @@
+// What I have not sent yet, kept across a reload of this tab: the words in each composer, and my messages not stored (a text, one file, an
+// album: design 2026-12-01 §4.3, the sender's lookup says what became of each). A phone drops a tab in the background, and the page
+// reloads itself after a deploy: neither may take what was typed. Only words and ids: never a File, never a preview, never what is typed
+// in a form of the settings (data/drafts.js: an API key among it). sessionStorage, per account: this tab only, gone when the tab closes
+// or the session ends (`forget`). Nothing here is sent anywhere.
+import { interrupted, keptDrafts, stagedOf } from "./model.js";
+
+// (The name says albums, which were kept alone at first; it stays, so that a page loaded anew over an older one finds what that one kept.)
+const KEY = "haiyo.unsentAlbums.";
+
+/** The browser's sessionStorage, or null where there is none (or it refuses). */
+export function defaultStorage() {
+  try {
+    return globalThis.sessionStorage ?? null;
+  } catch {
+    return null;
+  }
+}
+
+const mentionsOf = (list) => (Array.isArray(list) ? list.map(({ id, start, length }) => ({ id, start, length })) : []);
+const fileOf = ({ id, name, size, inline }) => ({ id, name, size, inline: Boolean(inline) });
+
+/** What is kept of an unsent message: what the lookup and a retry need, as it stands if the page goes now (`interrupted`). */
+function keptMessage(entry, joinedSeq) {
+  const p = interrupted(entry);
+  return {
+    clientTxn: p.clientTxn,
+    conversationId: p.conversationId,
+    joinedSeq,
+    text: typeof p.text === "string" ? p.text : "",
+    replyToSeq: Number.isSafeInteger(p.replyToSeq) ? p.replyToSeq : null,
+    mentions: mentionsOf(p.mentions),
+    ...(p.attachments ? { attachments: p.attachments.map((a) => ({ ...fileOf(a), mime: a.mime ?? null })) } : {}),
+    ...(p.file ? { file: { name: p.file.name, size: p.file.size } } : {}),
+    ...(p.attachment ? { attachment: fileOf(p.attachment) } : {}),
+    ...(p.errandReplyOf ? { errandReplyOf: p.errandReplyOf } : {}),
+    ...(p.lost ? { lost: p.lost } : {}),
+    at: p.at,
+    afterSeq: p.afterSeq,
+    error: p.error,
+  };
+}
+
+/** The words of one composer, with what they answer: a reply that came back without its quote or its question would go out as something else. */
+function keptDraft(model, conversationId, draft) {
+  const { text, mentions } = typeof draft === "string" ? { text: draft, mentions: [] } : draft;
+  const { quote } = stagedOf(model, conversationId);
+  const question = model.replyTo?.[conversationId];
+  return {
+    joinedSeq: model.conversations[conversationId].joinedSeq,
+    text,
+    mentions: mentionsOf(mentions),
+    ...(quote === null ? {} : { quote }),
+    ...(question ? { question } : {}),
+  };
+}
+
+/** All that is kept of `model`, as it is written; null when there is nothing. */
+function writtenOf(model) {
+  const held = (id) => id in model.conversations;
+  const pending = Object.values(model.pending)
+    .filter((p) => held(p.conversationId))
+    .map((p) => keptMessage(p, model.conversations[p.conversationId].joinedSeq));
+  const drafts = Object.entries(keptDrafts(model)).filter(([id]) => held(id));
+  if (pending.length === 0 && drafts.length === 0) return null;
+  return JSON.stringify({ pending, drafts: Object.fromEntries(drafts.map(([id, draft]) => [id, keptDraft(model, id, draft)])) });
+}
+
+const isText = (v) => typeof v === "string";
+const isFile = (a) => a && isText(a.name) && Number.isFinite(a.size);
+const isUploaded = (a) => isFile(a) && isText(a.id);
+const isMessage = (e) =>
+  e &&
+  isText(e.clientTxn) &&
+  e.clientTxn !== "" &&
+  isText(e.conversationId) &&
+  isText(e.text) &&
+  Array.isArray(e.mentions) &&
+  (e.attachments === undefined || (Array.isArray(e.attachments) && e.attachments.length >= 2 && e.attachments.every(isUploaded))) &&
+  (e.file === undefined || isFile(e.file)) &&
+  (e.attachment === undefined || isUploaded(e.attachment)) &&
+  (e.attachments !== undefined || e.file !== undefined || e.text !== "");
+
+const NOTHING = { pending: [], drafts: {} };
+/** What was kept, whatever wrote it; only what is well formed. */
+function readUnsent(raw) {
+  const kept = JSON.parse(raw ?? "null");
+  // (An older page kept my albums alone, in a list: failed ones and ones still being sent. What became of either has to be asked.)
+  if (Array.isArray(kept)) return { ...NOTHING, pending: kept.filter((e) => isMessage(e) && e.attachments).map((e) => ({ ...e, lost: "unknown" })) };
+  if (!kept || typeof kept !== "object") return NOTHING;
+  return {
+    pending: Array.isArray(kept.pending) ? kept.pending.filter(isMessage) : [],
+    drafts: Object.fromEntries(Object.entries(kept.drafts ?? {}).filter(([, d]) => d && isText(d.text) && d.text !== "")),
+  };
+}
+
+/** The one place of a tab where what is unsent is kept. A storage that is not there, is full or refuses changes nothing else: it is then in memory alone. */
+export function createUnsentStore(storage) {
+  /** What was last written, and for whom: the same is not written twice (every keystroke's pause, every push comes by here). */
+  let last = { owner: null, written: null };
+  const remove = (owner) => {
+    try {
+      storage?.removeItem(KEY + owner);
+    } catch {
+      /* refused: nothing was kept there either */
+    }
+  };
+  return {
+    /** `owner`'s, kept before the reload: `{pending, drafts}` for `restoreUnsent` (data/model.js). */
+    load(owner) {
+      try {
+        return readUnsent(storage?.getItem(KEY + owner));
+      } catch {
+        return NOTHING;
+      }
+    },
+    save(model) {
+      const written = writtenOf(model);
+      if (!storage || (last.owner === model.owner && last.written === written)) return;
+      last = { owner: model.owner, written };
+      if (written === null) return remove(model.owner);
+      try {
+        storage.setItem(KEY + model.owner, written);
+      } catch {
+        remove(model.owner); // (full: older words must not come back as if they were these)
+      }
+    },
+    /** Everything kept in this tab goes, whoever's it is: a page told at its first request that the session is over never learnt whose. */
+    forget() {
+      last = { owner: null, written: null };
+      try {
+        const keys = Array.from({ length: storage?.length ?? 0 }, (_, i) => storage.key(i));
+        for (const key of keys) if (key?.startsWith(KEY)) storage.removeItem(key);
+      } catch {
+        /* refused: nothing was kept there either */
+      }
+    },
+  };
+}

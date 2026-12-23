@@ -23,7 +23,7 @@ export const useSession = () => useContext(SessionContext);
  * Decides signed in or out (one `GET /api/me` at start), shows the account screens or, for a signed-in user,
  * `children(dataLayer, key)`. While a session is confirmed the data layer runs; it is stopped when the session
  * ends (sign-out, a 401 on a non-auth request, socket close 4001). Unsent drafts stay in the layer for this tab
- * and the same account; another account gets a fresh layer.
+ * and the same account (nothing of them in the browser's storage); another account gets a fresh layer.
  */
 export function AuthRoot({ api = routes, createLayer = createDataLayer, children }) {
   useState(captureResetToken); // first: the reset token leaves the address bar before any request is made
@@ -46,6 +46,7 @@ export function AuthRoot({ api = routes, createLayer = createDataLayer, children
     setAccount(null);
     pushSessionEnded(); // (In the iOS shell: the badge goes; a no-op in a browser.)
     forgetDrafts(); // (What was typed in a form, an API key among it, does not outlive the session: gone at sign-out, not at the next shell.)
+    boxRef.current.layer.forgetUnsent?.(); // (Nor do my unsent words outlive it in the browser's storage.)
     setSession((s) => (s.status === "out" ? s : { status: "out", expired: wasExpired && s.status === "in", deletion: s.deletion }));
   }, []);
 
@@ -66,7 +67,10 @@ export function AuthRoot({ api = routes, createLayer = createDataLayer, children
         // Nothing of the account before is kept: its layer (retired at once: nothing more of it is applied, it signs nobody out; stopped
         // as the new one starts), what was typed in its forms.
         boxRef.current.layer.retire?.();
-        if (another) forgetDrafts();
+        if (another) {
+          forgetDrafts();
+          boxRef.current.layer.forgetUnsent?.();
+        }
         const layer = createLayer();
         setBox((b) => ({ layer, id: b.id + 1 }));
       }
