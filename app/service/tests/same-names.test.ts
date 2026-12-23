@@ -451,6 +451,7 @@ describe.each([[false, "names of their own"], [true, "one name shared"]])("a gro
     judge.answer(() => ({ closing: 0, "addressed_*": 0, "adds_*": 0, adds_waiting: 1 }));
     await turn(`去爬山。${again}`);
     await turn(`去书店。${again}`);
+    judge.answer(() => ({ closing: 0, "addressed_*": 1, "adds_*": 0 }));
     await turn(`${again}${call} 你说呢？`);
     expect((await lastLine(id)).text).toBe(`${again}${call} 你说呢？`);
     const read = JSON.stringify((await turn("那就爬山。")).messages);
