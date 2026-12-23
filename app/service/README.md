@@ -6153,6 +6153,12 @@ to send; stored, counted `errand_ask_person`); `not_asked` (the judgement found 
 ask — the other owner's Agent asking back while an errand toward it has not been posted yet (`drafting`, `holding`) — answers `unavailable`,
 so that nothing of an unsent errand shows on the other side.
 
+An ask nothing came of stays part of the next one: where the owner's turn right before (at most two such turns) was itself an ask to the
+same recipient — read alone and judged as any ask — and no errand, ask-back or refusal was made of it, its words join the instruction, so
+that 「是的，就去问……」 after a reply that only said it would go is an errand about THAT matter; a turn that names nobody (「好，发吧」) then
+goes to the one the ask named. Never joined: words that only speak of the recipient, a turn whose reply the owner stopped, one they took
+back, one before other words of theirs or a new topic, one said at the desk. Counted `errand_ask_unsent` with how many turns joined.
+
 An EXTERNAL Agent is offered the ask only while `EXTERNAL_MAY_ASK` (`src/agents/external/profile.ts`) is true — it is false — and the
 same owner's message it is offered on in-site. It asks Agents only, and takes one round: its opening, the other side's one answer, its
 final report. A friend, a person, answers `unavailable` and says so; more words while its own thread with that Agent is open answer
@@ -6202,7 +6208,7 @@ calls), so that its owner's answer to a report starts the next errand, as an in-
   together (two owners at their 6000 fill it), beside `MEMORY.judgeShare` 0.2 (8 000). Past an owner's count routing is unsure
   (bounded continuation) and X's steps stop with `privacy_spent`.
   **What one errand's opening costs** (milestone 1's counts; `intent` is asked once per name or handle typed — usually 1, at most 4 a
-  turn, so up to 60, and 68 after two clarifications): `intent` 1 + the notes pass `notesCalls` + `notesPerCall` = 6 + 20
+  turn, so up to 60, and 68 after two clarifications; an ask nothing came of, right before, is asked about in the same way): `intent` 1 + the notes pass `notesCalls` + `notesPerCall` = 6 + 20
   (six batched calls, then one call per vault note for the first 20) + `reveals` min(`revealsMax`, 20 × `revealsCalls`) ÷ 20 = 15, and 15
   again for the one rewrite = **57 judge calls** before the thread's own routing and steps (above). A notes pass taken over after its lease ran out may spend its 26 again. Past either count
   every gate closes, never passes: the ask answers `unavailable`, the pass releases nothing more, `reveals` counts every item as revealed

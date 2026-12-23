@@ -8,6 +8,7 @@ import { agentModelOf, lockAgents } from "../agents/store.ts";
 import type { Config } from "../config.ts";
 import { lockConversation, lockConversationKeys, takenBack } from "../conversations/store.ts";
 import type { Db, Queryable, Tx } from "../db.ts";
+import { notDesk } from "../messages/model.ts";
 import { modelUsable } from "../models/resolve.ts";
 import type { Notifier } from "../push/notify.ts";
 import { addContact } from "../social/agent-contacts.ts";
@@ -491,7 +492,7 @@ const isStored = (s: AskState): s is StoredOutcome => STORED.has(s as ToolState)
 export const ASK_BACK_MINUTES = 30;
 /** R2 A: the ask-backs whose reply is read alone first (when a person is among their choices): which of several / many. */
 const READ_ALONE: ReadonlySet<string> = new Set(["several", "many", "cap", "outside"]);
-/** At most this many earlier turns join one instruction (A8: the chain holds at most two earlier turns). */
+/** At most this many earlier turns join one instruction (A8: the chain holds at most two earlier turns; so does `unsentBefore`'s). */
 const EARLIER_TURNS_MAX = 2;
 
 /** The asking run as its row has it. */
@@ -814,7 +815,7 @@ async function decideOnce(deps: AskToolDeps, run: Run, seqs: number[]): Promise<
   const maxSeq = Math.max(...seqs);
   const key = `errand-deciding:${run.conversationId}:${maxSeq}`;
   const judge = deps.config.judge;
-  const patience = (judge ? judge.timeoutMs * Math.max(1, judge.channels.length) : 1000) * (JUDGED_MAX + 1) + 5000;
+  const patience = (judge ? judge.timeoutMs * Math.max(1, judge.channels.length) : 1000) * (JUDGED_MAX * (EARLIER_TURNS_MAX + 1) + 1) + 5000;
   const until = Date.now() + patience;
   for (;;) {
     const stored = (await deps.db.query<StoredRow>(STORED_ROW, [run.conversationId, maxSeq])).rows[0];
@@ -913,12 +914,55 @@ async function askBackFor(deps: AskToolDeps, run: Run, seqs: readonly number[]):
   return { seqs: p.call_seqs.map(Number), record, firstContact: record.reason === "first_contact" ? record.asked[0]!.id : null };
 }
 
+/** One turn of A's with its typed words, each message apart. */
+interface EarlierTurn {
+  seqs: number[];
+  typed: string[];
+}
+
+/**
+ * A's turn right before seq `before` of this conversation when nothing came of it: no instruction was decided there or since (an errand, an
+ * ask-back, a refusal: whatever was stored is dealt with), A did not stop its reply, took none of it back, wrote nothing else in between
+ * and began no new topic. Null otherwise. Nothing said at the desk (`notDesk`: an instruction is handed to somebody else's Agent). One
+ * statement; whether those words were an ask at all is for the reader of them.
+ */
+async function unsentBefore(deps: AskDeps, run: Run, before: number): Promise<EarlierTurn | null> {
+  const { rows } = await deps.db.query<{ seq: string; text: string | null }>(
+    `with prev as (
+       select r.call_seqs as seqs, (select min(s) from unnest(r.call_seqs) as s) as first, r.stop_asked from agent_runs r
+        where r.agent_id = $2 and r.conversation_id = $1 and r.purpose = 'reply' and r.covers_seq < $4
+          and r.lane = 'own' and r.triggered_by = 'human' and r.caller_id = $3
+        order by r.covers_seq desc, r.created_at desc limit 1)
+     select m.seq::text as seq, m.body ->> 'text' as text
+       from prev join messages m on m.conversation_id = $1 and m.seq = any(prev.seqs) and m.sender_id = $3 and m.kind = 'text'
+      where not prev.stop_asked
+        and not exists (select 1 from errand_instructions i where i.own_conversation_id = $1 and i.max_seq >= prev.first and i.max_seq < $4)
+        and not exists (select 1 from messages o where o.conversation_id = $1 and o.seq >= prev.first and o.seq < $4
+                          and (o.kind = 'system' and o.body ->> 'event' = 'topic_reset'
+                               or o.kind <> 'system' and o.sender_id = $3
+                                  and (o.seq <> all(prev.seqs) or o.removed_at is not null or not ${notDesk("o")})))
+      order by m.seq`,
+    [run.conversationId, run.agentId, run.ownerId, before],
+  );
+  return rows.length === 0 ? null : { seqs: rows.map((r) => Number(r.seq)), typed: rows.map((r) => r.text ?? "") };
+}
+
+/**
+ * Whom a decision is about by words the judgement passed: the one selected, or those it would ask back with. None for every other outcome,
+ * and none for an ask-back made without a pass (too many names to judge, a handle judged no).
+ */
+const whomOf = (d: Decision): readonly string[] => {
+  if (d.outcome === "selected") return [d.selection.id];
+  if (d.outcome === "person") return [d.id];
+  return (d.outcome === "ambiguous" || d.outcome === "whose") && d.reason !== "cap" && d.reason !== "handle_failed" ? d.asked : [];
+};
+
 /** The decision of one instruction by the copy holding its reservation: read, judged per key, decided, stored. */
 async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Promise<ToolAnswer> {
   const { config } = deps;
   const maxSeq = Math.max(...seqs);
 
-  /** The instruction's call seqs and turn count: this turn's, or with an ask-back answered, every turn's. */
+  /** The instruction's call seqs and turn count: this turn's, or with an ask-back answered or an ask nothing took before it, every turn's. */
   let instruction = seqs;
   let turns = 1;
   /** The typed messages read (this turn's, or the earlier turns' and then this one's), and `said`, them joined (A0, A8). */
@@ -1217,6 +1261,55 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
     deps.afterCommit?.(head.id, { queued: result.queued, ended });
     return { state: "extended" };
   };
+
+  // An ask of A's that nothing took is still what they are asking. Their Agent said it would go and did not call this tool, or asked them
+  // something first, and A's next line was 「是的，就去问……，直接发」: an errand made of that line alone names no matter, and its opening
+  // went looking for one in the older talk (seen on acceptance, 2026-12-23: it asked an earlier question again). So such an ask joins this
+  // one's instruction, as an ask-back's turns do. Only words that were THEMSELVES an ask to the very one asked now (read alone, judged as
+  // any ask is): an instruction is handed to the other side, and what A merely said about somebody is not for them. The turns right before
+  // this one, at most `EARLIER_TURNS_MAX`; the first that is no such ask ends it.
+  if (turns === 1 && (d.outcome === "none" || whomOf(d).length > 0)) {
+    const unsent: EarlierTurn[] = [];
+    let to = whomOf(d);
+    while (unsent.length < EARLIER_TURNS_MAX) {
+      const turn = await unsentBefore(deps, run, (unsent[0]?.seqs ?? seqs)[0]!);
+      // (A turn naming nobody that answers a report is that report's answer: the `none` case below.)
+      if (turn === null || (to.length === 0 && (await binding()) !== null)) break;
+      const text = turn.typed.join(SEPARATOR);
+      const r = read(turn.typed, await circle(deps.db, text));
+      if (r.veto || !judged(r).some((k) => to.length === 0 || k.ids.some((id) => to.includes(id)))) break;
+      const v = new Map<string, Verdict>();
+      const asked: Decision = (await judgeKeys(r, undefined, text, v, new Map())) === "unavailable" ? { outcome: "unavailable" } : decide(r, v);
+      // Not known whether it was an ask: nothing is started without the matter, and nothing is stored (a 重试 decides again).
+      if (asked.outcome === "unavailable") return { state: "unavailable", reason: "judge" };
+      const same = whomOf(asked).filter((id) => to.length === 0 || to.includes(id));
+      if (same.length === 0) break;
+      to = same;
+      unsent.unshift(turn);
+    }
+    if (unsent.length > 0 && d.outcome === "none") {
+      // This turn names nobody (「好，发吧」): the ask before it says whom, and the two are read and judged as one text — so a word that
+      // takes the ask back is read with it. Judged no ask, the turn is what it is alone: one that names nobody.
+      const joined = [...unsent.flatMap((u) => u.typed), ...parts];
+      const text = joined.join(SEPARATOR);
+      const both = read(joined, await circle(deps.db, text));
+      const judgedNow = await judgeKeys(both, undefined, text, verdicts, scores);
+      const now: Decision = judgedNow === "unavailable" ? { outcome: "unavailable" } : decide(both, verdicts);
+      if (now.outcome === "unavailable") return { state: "unavailable", reason: "judge" };
+      if (whomOf(now).length > 0) {
+        parts = joined;
+        said = text;
+        reading = both;
+        d = now;
+      }
+    }
+    if (unsent.length > 0 && d.outcome !== "none") {
+      instruction = [...unsent.flatMap((u) => u.seqs), ...seqs];
+      turns += unsent.length;
+      // Counted, with how many turns only: no name, no text.
+      deps.log.info({ metric: "errand_ask_unsent", joined: unsent.length }, "an ask that nothing took joined the next one");
+    }
+  }
 
   const instructionSource = {
     ownerId: run.ownerId,
