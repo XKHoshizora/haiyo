@@ -167,14 +167,22 @@ function withBreaks(text) {
 }
 
 /**
- * A text with the addresses written in it without a scheme (`example.org/books`: app/shared/addresses.mjs) as links — but not one that
- * runs on into a link (`example.org/?to=` before `https://…`), which is only the beginning of an address.
+ * Whether a link is an address GFM found written out, not one the text makes itself (`[…](…)`, `<…>`), which stays whole. GFM takes the
+ * Chinese right after an address into it, and knows none without a scheme: these are read again by the rule all addresses are read by.
+ */
+const isWrittenOut = (node) =>
+  node?.type === "link" && node.children.length === 1 && [node.url, node.url.replace("http://", "")].includes(node.children[0].value) &&
+  (node.position === undefined || !/[[<]/.test(current.source[node.position.start.offset]));
+
+/**
+ * A text with the addresses written in it as links (app/shared/addresses.mjs) — but not one that runs on into the next
+ * (`example.org/?to=` before `https://…`), which is only the beginning of an address.
  */
 function withAddresses({ value }, next) {
   const out = [];
   let from = 0;
-  for (const { at, length, href, bare } of writtenAddresses(value)) {
-    if (!bare || (next?.type === "link" && at + length === value.length)) continue;
+  for (const { at, length, href } of writtenAddresses(value)) {
+    if (at + length === value.length && isWrittenOut(next)) continue;
     if (at > from) out.push({ type: "text", value: value.slice(from, at) });
     out.push({ type: "link", url: href, children: [{ type: "text", value: value.slice(at, at + length) }] });
     from = at + length;
@@ -183,16 +191,9 @@ function withAddresses({ value }, next) {
   return out;
 }
 
-/** GFM's own link of a `www.…` takes the Chinese right after it into the address: cut again as the rest are. Null: any other link. */
-function cutAgain({ url, children: [text, ...more] }) {
-  if (more.length > 0 || text?.type !== "text" || url !== `http://${text.value}`) return null;
-  const parts = withAddresses(text);
-  return parts.length > 1 && parts[0].type === "link" ? parts : null;
-}
-
 /**
  * The first step after parsing. A text that nests too deeply, or whose tables would have more than `cells` cells, is
- * shown plain. An address without a scheme becomes a link (`withAddresses`), never in code or in a link. A maths block
+ * shown plain. An address written out is a link (`withAddresses`), never in code or in another link. A maths block
  * still open at the end (a reply being written) is its plain text until it closes, and a code fence still open is not
  * highlighted. Maths that is too long, beyond the count, or that defines macros becomes code before KaTeX sees it.
  */
@@ -208,8 +209,8 @@ function remarkLimits() {
     const walk = (node, inLink = false) => {
       if (!Array.isArray(node.children)) return;
       node.children = node.children.flatMap((child, i, all) => {
-        const cut = child.type === "text" && !inLink ? withAddresses(child, all[i + 1]) : child.type === "link" ? cutAgain(child) : null;
-        if (cut) return cut.flatMap((part) => (part.type === "text" ? withBreaks(part) : [part]));
+        const written = isWrittenOut(child) ? child.children[0] : child.type === "text" && !inLink ? child : null;
+        if (written) return withAddresses(written, all[i + 1]).flatMap((part) => (part.type === "text" ? withBreaks(part) : [part]));
         if (child.type === "text") return withBreaks(child);
         const block = child.type === "math" || (child.type === "code" && child.lang === "math");
         if (child.type === "code" && !block) return [closed(child, source) ? child : { ...child, lang: null, meta: null }];

@@ -3,6 +3,7 @@
 // (ui/MentionText.jsx) and in an Agent's reply (ui/markdownPipeline.js, ui/Markdown.jsx) they can be tapped, as in WeChat;
 // a file's name, a version and a name in code cannot.
 import "./markdown-ready.js";
+import { readFileSync } from "node:fs";
 import React from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, render } from "@testing-library/react";
@@ -17,6 +18,8 @@ afterEach(() => {
   useWorkers();
 });
 
+/** Where an address ends, one table for the page and for the service that decides which links open (tests/given.test.ts there). */
+const TABLE = JSON.parse(readFileSync("../shared/written-address-cases.json", "utf8"));
 const read = (text) => writtenAddresses(text).map((a) => [text.slice(a.at, a.at + a.length), a.href]);
 const links = (root) => [...root.querySelectorAll("a")].map((a) => [a.textContent, a.getAttribute("href")]);
 
@@ -40,9 +43,11 @@ describe("what is an address", () => {
     "example.org-x", "example.com:99999", "a.example/menu", "https://me:secret@example.org/", "ftp://example.org/x", "https://", "e.g.", "www.", "",
   ])("not %s", (text) => expect(read(text)).toEqual([]));
 
+  it.each(TABLE.written)("it ends before the Chinese, Japanese or Korean that touches it: $text", ({ text, links: wanted }) => expect(read(text)).toEqual(wanted));
+
   it("a text made to be slow is read in no time", () => {
     const started = performance.now();
-    for (const piece of ["a.", "a-", "example.org/", "www.", "https://", "example.com("]) writtenAddresses(piece.repeat(50000));
+    for (const piece of ["a.", "a-", "example.org/", "www.", "https://", "example.com(", "https://a，", "www.a，", "例", "https://a.example/?"]) writtenAddresses(piece.repeat(50000));
     expect(performance.now() - started).toBeLessThan(2000);
   });
 });
@@ -54,6 +59,20 @@ describe("a person's message", () => {
     expect(container.textContent).toBe(text);
     expect(links(container)).toEqual([["example.org/books", "http://example.org/books"], ["https://a.example/b", "https://a.example/b"]]);
     for (const a of container.querySelectorAll("a")) expect([a.target, a.rel, a.dir]).toEqual(["_blank", "noopener noreferrer nofollow", "ltr"]);
+  });
+
+  it.each(TABLE.written)("the same addresses, the words untouched: $text", ({ text, links: wanted }) => {
+    const { container } = render(<TextWithDiagrams text={text} mentions={[]} />);
+    expect(container.textContent).toBe(text);
+    expect(links(container)).toEqual(wanted);
+  });
+
+  it("an address whose host is spelled with look-alikes is not a link: no host stands beside it to tell, as in a reply", () => {
+    for (const text of ["https://ехаmple.org/login", "https://ехаmple.org/xn--mple-43d3a6i.org"]) {
+      const { container } = render(<TextWithDiagrams text={text} mentions={[]} />);
+      expect([container.textContent, links(container)]).toEqual([text, []]);
+      cleanup();
+    }
   });
 
   it("beside a mention too, which stays a tag", () => {
@@ -80,10 +99,17 @@ describe("an Agent's reply", () => {
     expect(shown.textContent).toBe("书单在example.org/books (example.org)，www.example.org (example.org) 也有");
   });
 
-  it("the Chinese right after `www.…` is no part of it", async () => {
-    const shown = await reply("www.example.org，很好\n下一行");
-    expect(links(shown)).toEqual([["www.example.org", "http://www.example.org/"]]);
-    expect(shown.textContent).toBe("www.example.org (example.org)，很好下一行");
+  it("the Chinese right after an address is no part of it, and goes on as it was written", async () => {
+    const shown = await reply("看 https://example.org/books，很好\n下一行 www.example.org的首页");
+    expect(links(shown)).toEqual([["https://example.org/books", "https://example.org/books"], ["www.example.org", "http://www.example.org/"]]);
+    expect(shown.textContent).toBe("看 https://example.org/books (example.org)，很好下一行 www.example.org (example.org)的首页");
+  });
+
+  it.each([...TABLE.written.map((c) => ({ text: c.text, opens: c.links.map((l) => l[1]) })), ...TABLE.markdown])("opens what the table says: $text", async ({ text, opens }) => {
+    expect(links(await reply(text)).map((l) => l[1])).toEqual(opens);
+    cleanup();
+    // The run was given those very addresses: every link stays one, so the page has asked for the same ones.
+    expect(links(await reply(text, { cites: [], onJump: null, plainLinks: true, givenLinks: opens })).map((l) => l[1])).toEqual(opens);
   });
 
   it("not in code, not a file's name, not the text of a link, not the beginning of an address that goes on", async () => {

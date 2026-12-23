@@ -139,7 +139,7 @@ describe("a link's content is one plain text", () => {
   });
 
   it("a text of 5 000 characters is cut at 200, with an ellipsis; its host is shown", async () => {
-    const long = `https://a.example/${"长".repeat(5000)}`;
+    const long = `https://a.example/${"b".repeat(5000)}`;
     for (const text of [long, `[${"字".repeat(5000)}](https://a.example/)`]) {
       const { tree } = renderToTree(text);
       const [a] = partsOf(tree).links;

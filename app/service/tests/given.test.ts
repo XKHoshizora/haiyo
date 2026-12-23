@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { BuiltContext, LoadedContext } from "../src/agents/context.ts";
 import { ledgerLinks, ledgerRead, parseLedger, type RunLedger } from "../src/agents/external/tokens.ts";
@@ -14,6 +15,11 @@ import { pieceBeyond } from "../src/vault/verbatim.ts";
  * (vault/verbatim.ts `pieceBeyond`). On a real run: tests/given-run.test.ts.
  */
 
+/** Where an address ends and what a link of it opens, one table for this and for the page (web/tests/addresses.test.jsx). */
+const TABLE = JSON.parse(readFileSync(new URL("../../shared/written-address-cases.json", import.meta.url), "utf8")) as {
+  written: Array<{ text: string; links: Array<[shown: string, href: string]> }>;
+  markdown: Array<{ text: string; opens: string[] }>;
+};
 const hrefs = (text: string): string[] => [...new Set(addressesIn(text).map((a) => a.href))];
 
 /** What a run began with: `entries`, each written as one text part, a file's content after its label when it has one. */
@@ -38,6 +44,17 @@ describe("the addresses of a text", () => {
     expect(hrefs("(https://a.example/b_(c)) and https://a.example/d.")).toEqual(expect.arrayContaining(["https://a.example/b_(c)", "https://a.example/d"]));
     expect(hrefs("[菜单](https://a.example/menu) ![图](https://a.example/p.png)")).toEqual(expect.arrayContaining(["https://a.example/menu", "https://a.example/p.png"]));
     expect(hrefs("www.a.example/menu")).toEqual(["http://www.a.example/menu"]);
+  });
+
+  it.each(TABLE.written)("the very ones the page makes links: $text", ({ text, links }) => {
+    expect(addressesIn(text).map((a) => [text.slice(a.at, a.at + a.length), a.href])).toEqual(links);
+  });
+
+  it.each([...TABLE.written.map((c) => ({ text: c.text, opens: c.links.map((l) => l[1]) })), ...TABLE.markdown])("given to a run, those and no others open in a reply that repeats them: $text", ({ text, opens }) => {
+    const given = nothingGiven();
+    readLine(given, text, true);
+    expect([...given.addresses].sort()).toEqual([...new Set(opens)].sort());
+    expect(givenLinksOf(linkFields(text, linksOf(given)).givenLinks, text).sort()).toEqual([...new Set(opens)].sort());
   });
 
   it("one written without its scheme is an address too, as the web client makes it a link: `www.` or a real ending, Chinese on either side", () => {
@@ -124,6 +141,10 @@ describe("which links of a reply can be tapped", () => {
     const fields = linkFields(text, linksOf(given));
     expect(fields).toEqual({ plainLinks: true, givenLinks: [[1, 17]] });
     expect(givenLinksOf(fields.givenLinks, text)).toEqual(["http://example.org/books"]);
+  });
+
+  it("the places stored with an older reply, which held the Chinese after an address too, still send the address itself", () => {
+    expect(givenLinksOf([[2, 25], [2, 28]], "看 https://example.org/books，很好")).toContain("https://example.org/books");
   });
 
   it("a stored place that holds no address, or that is no place, sends none", () => {
