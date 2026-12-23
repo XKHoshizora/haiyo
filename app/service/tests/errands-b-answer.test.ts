@@ -103,6 +103,16 @@ describe("Y's answer", () => {
     expect(shown?.map((n) => n.id)).toEqual([open]);
   });
 
+  it("the line of whose Agent asks for whom says which owner that is, when its own owner has the same name", async () => {
+    const r = rig();
+    const a = await signUp(app, "Sa"), b = await signUp(app, "Sb");
+    const e = await answerDue(a, b);
+    await db.query("update principals set display_name = '小周' where id = any($1::uuid[])", [[a.id, b.id]]);
+    r.gateway.reply("周六可以。");
+    expect(await r.worker.runOnce()).toBe(true);
+    expect(r.gateway.calls[0]!.system).toContain(JSON.stringify({ asked_by: { agent: await namesOf(e.x), on_behalf_of: `小周（@${a.handle}）` } }));
+  });
+
   it("a shown note put in the vault between its begin and its post → nothing posted, requeued once; the second time → unavailable (lost)", async () => {
     const r = rig();
     const e = await answerDue(await signUp(app, "Va"), await signUp(app, "Vb"));

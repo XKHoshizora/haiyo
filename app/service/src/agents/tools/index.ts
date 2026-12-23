@@ -151,6 +151,8 @@ export interface ToolDeps {
 export interface ElsewhereAsk {
   term: string;
   from: string | null;
+  /** `from` is an account's handle, not a name (messages/search.ts `SearchRowsOptions`). */
+  fromAccount?: boolean;
   before: string | null;
   after: string | null;
 }

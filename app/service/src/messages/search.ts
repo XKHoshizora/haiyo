@@ -115,6 +115,8 @@ export interface SearchRowsOptions {
   term: string;
   /** Only the sender this names (`senderNamed`); null: anyone. */
   from: string | null;
+  /** `from` is a full handle, and only that account is meant, never anybody called so. Absent or false: as `senderNamed` says. */
+  fromAccount?: boolean;
   /** Only messages sent before the start of this day (`YYYY-MM-DD`), or after its end, in `timeZone`; null: no bound. */
   before: string | null;
   after: string | null;
@@ -229,6 +231,15 @@ export const senderNamed = (sp: string, m: string, from: string): string =>
                            and case when fp.kind = 'human' then lower(fp.handle::text) = lower(${from}) or lower(btrim(fp.display_name)) = lower(${from})
                                     else lower(fp.handle::text) = lower(${from}) and not exists (select 1 from agents fx where fx.principal_id = fp.id and fx.deleted_at is not null) end)))`;
 
+/** Whether `handle` (any case) is the full handle of somebody who is or was in one of `conversationIds`. */
+export async function isAccountIn(q: Queryable, conversationIds: readonly string[], handle: string): Promise<boolean> {
+  const { rowCount } = await q.query(
+    `select 1 from memberships m join principals p on p.id = m.principal_id
+      where m.conversation_id = any($1::uuid[]) and lower(${handleOf("p")}) = lower($2) limit 1`, [conversationIds, handle],
+  );
+  return rowCount !== 0;
+}
+
 /**
  * The messages that match among `conversationIds` (and only those: the list is a parameter of the one statement) as
  * `readerId` sees them now (VISIBLE_JOIN: current members only, nothing from before they joined), text and file messages
@@ -277,7 +288,7 @@ export async function searchRows(q: Queryable, readerId: string, o: SearchRowsOp
       where m.conversation_id = any($2::uuid[])
         and ${matches(3, !!o.choices)}
         and (m.body -> 'fixed') is distinct from 'true'::jsonb
-        and ($4::text is null or ${senderNamed("sp", "m", "$4::text")})
+        and ($4::text is null or ${o.fromAccount ? `lower(${handleOf("sp")}) = lower($4::text)` : senderNamed("sp", "m", "$4::text")})
         and ($5::date is null or m.created_at < ($5::date)::timestamp at time zone $7::text)
         and ($6::date is null or m.created_at >= ($6::date + 1)::timestamp at time zone $7::text)
         and ($8::uuid is null or m.conversation_id <> $8::uuid or (m.seq > $9::bigint and m.seq <= $10::bigint))

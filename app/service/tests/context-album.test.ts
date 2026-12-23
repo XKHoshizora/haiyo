@@ -271,7 +271,7 @@ describe("an album in the plan", () => {
 // --- the summary's and the proactive judgement's lines -----------------------------------------------------------------
 
 const ref = (id: string, name: string, inline = false): AttachmentRef => ({ id, name, size: 10, inline });
-const placed = (over: Partial<PlacedMessage>): PlacedMessage => ({ at: 1, seq: 1, senderId: "u", name: "甲", handle: "jia", kind: "human", text: "", attachments: [], ...over });
+const placed = (over: Partial<PlacedMessage>): PlacedMessage => ({ at: 1, seq: 1, senderId: "u", name: "甲", handle: "jia", kind: "human", text: "", mentions: null, attachments: [], ...over });
 
 describe("the rolling summary's line", () => {
   it("one file: its label then its text, as before albums", () => {

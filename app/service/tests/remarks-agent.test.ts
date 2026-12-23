@@ -460,6 +460,29 @@ describe("search_messages' `from`", () => {
     expect(texts(await searchOnce(a, x.own, "小孩说过火锅吗？", { query: "火锅", from: "小孩" }))).toEqual([]);
     expect(texts(await searchOnce(a, x.own, "小李说过火锅吗？", { query: "火锅", from: li.handle }))).toEqual(["li 说：火锅不要辣"]);
   });
+
+  test("an account written as one is that account, whoever else is called so by a 备注名 or a name; an @ before a name that is no account is a name", async () => {
+    await groupWithX();
+    const found = async (from: string) => texts(await searchOnce(a, x.own, "谁说过火锅？", { query: "火锅", from }));
+    // The owner calls 小李 by what is 小周's account: the bare word is the owner's name for 小李, the account is 小周.
+    await remark(a, li.id, zhou.handle);
+    expect(await found(zhou.handle)).toEqual(["li 说：火锅不要辣"]);
+    expect(await found(`@${zhou.handle}`)).toEqual(["zhou 说：火锅要辣"]);
+    expect(await found(`＠${zhou.handle}`)).toEqual(["zhou 说：火锅要辣"]);
+    expect(await found(`小周（@${zhou.handle}）｜群成员`)).toEqual(["zhou 说：火锅要辣"]);
+    // Nor is somebody that account by having its handle for a name.
+    await remark(a, li.id, "小孩");
+    const { rows } = await db.query<{ display_name: string }>("select display_name from principals where id = $1", [li.id]);
+    await db.query("update principals set display_name = $2 where id = $1", [li.id, zhou.handle]);
+    expect((await found(zhou.handle)).sort()).toEqual(["li 说：火锅不要辣", "zhou 说：火锅要辣"].sort());
+    expect(await found(`@${zhou.handle}`)).toEqual(["zhou 说：火锅要辣"]);
+    await db.query("update principals set display_name = $2 where id = $1", [li.id, rows[0]!.display_name]);
+    // No such account here: a remark after an @ is still a remark, and an account beside a name is never taken for one.
+    expect(await found("@小孩")).toEqual(["li 说：火锅不要辣"]);
+    await remark(a, li.id, "nobody_here");
+    expect(await found("@nobody_here")).toEqual(["li 说：火锅不要辣"]);
+    expect(await found("小李（@nobody_here）")).toEqual([]);
+  });
 });
 
 const HEADER = "主人私下给一些人起了备注名";

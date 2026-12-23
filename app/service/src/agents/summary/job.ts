@@ -8,7 +8,8 @@ import { shown } from "../../memory/review.ts";
 import { count } from "../../memory/stats.ts";
 import { labelledEntry, toAttachment } from "../context.ts";
 import { attachmentLabel, entryText, minimalTokens } from "../runtime/context.ts";
-import { drawMark, speakerRole } from "../runtime/prompt.ts";
+import { namesakesHere, sayWhich } from "../names.ts";
+import { drawMark, NO_NAMESAKES, speakerRole } from "../runtime/prompt.ts";
 import { placeOf, type Place } from "../../social/place.ts";
 import { liveAgent, lockAgent } from "../store.ts";
 import { atLongest, callPerson, capped, hasItems, mapItems, noItems, parseSummary, shownForm, summaryInput, summarySystem, whoIn, type Sections } from "./prompt.ts";
@@ -339,10 +340,13 @@ export async function runSummary(deps: SummaryDeps, job: SummaryJob, ctx: Summar
 
   const limit = Math.min(SUMMARY_MAX_MESSAGES, carried(state, start).windowMessages ?? SUMMARY_MAX_MESSAGES);
   // What the call is shown, read in ONE snapshot (round 2, N-5): the messages, and who everyone they and the old summary
-  // name is now — so that a rename while the call runs changes nothing it was shown (and what is stored is by account).
+  // name is now — so that a rename while the call runs changes nothing it was shown (and what is stored is by account). Who said a
+  // line is its key; whom its words call is in the words, so of two of one name it is said there which (`sayWhich`).
   const { read, people } = await db.tx(async (t) => {
     await t.query("set transaction isolation level repeatable read, read only");
-    const read = await readPlaced(t, reader, start, job.upTo, limit + 1);
+    const placed = await readPlaced(t, reader, start, job.upTo, limit + 1);
+    const namesakes = reader.group && placed.some((m) => m.mentions !== null) ? await namesakesHere(t, job.conversationId) : NO_NAMESAKES;
+    const read = placed.map((m) => ({ ...m, text: sayWhich(m.text, m.mentions, namesakes) }));
     return { read, people: await peopleNow(t, reader, [...new Set([...(old === null ? [] : whoIn(old.items)), ...read.map((m) => m.senderId)])]) };
   });
   const texts = read.map((m) => lineText(m, memory.reviewMessageWeight));

@@ -38,7 +38,8 @@ import { friendSpeaks, type FriendRefusal } from "../../social/friend-chat.ts";
 import { causeLine } from "../context.ts";
 import { refusedInGroup } from "../refusal.ts";
 import { RUN_COLUMNS, toWireRun, type RunRow } from "../runs.ts";
-import { labelName, labelSafe, oneLine } from "../runtime/prompt.ts";
+import { namesakesHere } from "../names.ts";
+import { callName, labelName, labelSafe, oneLine, type Namesakes } from "../runtime/prompt.ts";
 import { lockAgent } from "../store.ts";
 import { chatTranscript, continueLines, type TranscriptLine } from "./continue.ts";
 import { candidates, closes, GROUP_ASKED, groupQuestions, groupState, decideLine, nothingToAdd, rulesFor, toldToStop, waitingQuestion, whomItCalls, type Candidate, type Picked } from "./group-decision.ts";
@@ -116,6 +117,7 @@ export const LINE_COLUMNS = `p.id as sender, p.kind = 'human' as human, m.mentio
 interface Member extends Candidate {
   ownerId: string;
   owner: string;
+  ownerHandle: string;
   joined: number;
   intro: string;
   field: string;
@@ -126,7 +128,7 @@ interface Member extends Candidate {
  * the public facts alone. A former stay is never counted towards how long a member has been quiet in this one. */
 export async function groupRoster(q: Queryable, id: string): Promise<Member[]> {
   const { rows } = await q.query<Member>(
-    `select p.id, p.display_name as name, ${handleOf("p")} as handle, p.owner_id as "ownerId", o.display_name as owner, a.proactive, a.intro, a.field,
+    `select p.id, p.display_name as name, ${handleOf("p")} as handle, p.owner_id as "ownerId", o.display_name as owner, ${handleOf("o")} as "ownerHandle", a.proactive, a.intro, a.field,
             (m.group_stopped or a.paused or a.deleted_at is not null or a.disabled_at is not null or a.model_source is null
               or a.producer = 'external' or ${principalDisabledSql("o")}) as unavailable,
             m.joined_seq::float8 as joined, coalesce(s.last_seq, m.joined_seq)::float8 as last
@@ -149,8 +151,8 @@ export const publicCard = (intro: string, field: string): string =>
 /** The owner watching a group can also take a speaking seat. A person's seat, never the ownership of an Agent,
  * tells us which it is. Keep the speakers too: they are part of the room the Agent needs to know about. */
 export async function groupPeople(q: Queryable, id: string) {
-  const { rows } = await q.query<{ id: string; name: string; watching: boolean }>(
-    `select p.id, p.display_name as name, m.role = 'observer' as watching from memberships m join principals p on p.id = m.principal_id
+  const { rows } = await q.query<{ id: string; name: string; handle: string; watching: boolean }>(
+    `select p.id, p.display_name as name, ${handleOf("p")} as handle, m.role = 'observer' as watching from memberships m join principals p on p.id = m.principal_id
       where m.conversation_id = $1 and m.left_seq is null and p.kind = 'human' order by m.joined_seq, m.id`, [id],
   );
   return rows.map((m) => ({ ...m, name: labelSafe(m.name) }));
@@ -179,8 +181,8 @@ export async function shutTo(q: Queryable, id: string, line: Line): Promise<Set<
 
 /** Who may answer a line, in the order to ask about them: whoever has been here since before it and is not `shut` to it. Those are left
  * out altogether, as an ordinary group's Agent stays silent: nobody is told, and no judgement is spent on them. */
-export const answerers = (roster: Member[], line: Line, shut: ReadonlySet<string>) =>
-  candidates(roster.filter((m) => m.joined < line.seq), line.sender, line.text, pickedIn(line), line.human).filter((m) => !shut.has(m.id));
+export const answerers = (roster: Member[], line: Line, shut: ReadonlySet<string>, namesakes: Namesakes) =>
+  candidates(roster.filter((m) => m.joined < line.seq), line.sender, line.text, pickedIn(line), line.human, namesakes).filter((m) => !shut.has(m.id));
 
 /** An owner's own question to their own Agent: answered at their own expense, never from the friends' share. */
 export const isOwners = (line: Line, agent: { ownerId: string }): boolean => line.human && agent.ownerId === line.sender;
@@ -261,11 +263,11 @@ export async function judgementsDue(q: Queryable, limit: number): Promise<Array<
 /** The reply just posted belongs in earlier. Keep the original question apart as latest, even when it
  * has fallen out of the window or is longer than an earlier line may be. Read one extra line in case
  * the question itself is still in the window. Several waiting Agents can owe the very same question. */
-async function waitingLines(q: Queryable, id: string, seq: number, origins: Set<number>, limits: Config["proactive"]) {
-  const recent = await chatTranscript(q, id, seq, { ...limits, transcriptMessages: limits.transcriptMessages + 1 }, true);
+async function waitingLines(q: Queryable, id: string, seq: number, origins: Set<number>, limits: Config["proactive"], namesakes: Namesakes) {
+  const recent = await chatTranscript(q, id, seq, { ...limits, transcriptMessages: limits.transcriptMessages + 1 }, namesakes, true);
   const lines = new Map<number, { earlier: TranscriptLine[]; latest: TranscriptLine }>();
   for (const origin of origins) {
-    const question = await continueLines(q, id, origin, { ...limits, transcriptMessages: 0 });
+    const question = await continueLines(q, id, origin, { ...limits, transcriptMessages: 0 }, namesakes);
     if (question) lines.set(origin, {
       latest: question.latest, earlier: recent.filter((l) => l.seq !== origin).slice(-limits.transcriptMessages),
     });
@@ -446,15 +448,16 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
       [id, group.judged, seq, config.proactive.transcriptMessages],
     );
     const everybody = await groupRoster(t, id);
+    const namesakes = await namesakesHere(t, id);
     const lines: Array<(typeof rows)[number] & { roster: Member[]; called: string[]; ranked: ReturnType<typeof answerers> }> = [];
     for (const line of rows) {
-      lines.push({ ...line, roster: everybody.filter((m) => m.joined < line.seq), called: calledIn(everybody, line), ranked: answerers(everybody, line, await shutTo(t, id, line)) });
+      lines.push({ ...line, roster: everybody.filter((m) => m.joined < line.seq), called: calledIn(everybody, line), ranked: answerers(everybody, line, await shutTo(t, id, line), namesakes) });
     }
-    return { ...group, lines, people: await groupPeople(t, id) };
+    return { ...group, lines, people: await groupPeople(t, id), namesakes };
   });
   if (!snapshot) return null;
-  const { lines, lease } = snapshot;
-  const watchers = snapshot.people.filter((m) => m.watching).map((m) => m.name);
+  const { lines, lease, namesakes } = snapshot;
+  const watchers = snapshot.people.filter((m) => m.watching).map((m) => callName(m, namesakes));
 
   // One reservation under this lease, extended for each line in turn: a restart pays only the increase. A refusal leaves out the calls it
   // was for and undoes none before them. The post has its ordinary reservation first, and the keys are disjoint.
@@ -490,11 +493,10 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
     }
     // No candidates, no transcript, no room in the bucket and a failed or partial call all reach the SAME final write.
     // Without an answer nobody who owes a person one loses their place, after a person's line or an Agent's.
-    const shown = options.length ? await continueLines(db, id, line.seq, config.proactive) : null;
+    const shown = options.length ? await continueLines(db, id, line.seq, config.proactive, namesakes) : null;
     const rules = rulesFor(config.friends, { picked: pickedIn(line), called: line.called }, options);
     const requests = groupQuestions(options, line.human, rules);
-    const labels = new Map(line.ranked.map((m) => [m.id, m.label]));
-    const room = line.roster.map((m) => ({ ...m, name: labels.get(m.id) ?? m.name }));
+    const room = line.roster.map((m) => ({ ...m, name: callName(m, namesakes), owner: callName({ id: m.ownerId, name: m.owner, handle: m.ownerHandle }, namesakes) }));
     const refusal = shown && await reserve(line.owner, requests.length);
     if (refusal === "unread") return null;
     // Keep the answers we got even if another candidate's call failed altogether.
@@ -524,7 +526,7 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
   const checks = placesToCheck({ seq, person: newest.human, picks, options, answers }, snapshot);
   const redundant = new Set<string>();
   if (checks.length) {
-    const byLine = await waitingLines(db, id, seq, new Set(checks.map((m) => m.origin)), config.proactive);
+    const byLine = await waitingLines(db, id, seq, new Set(checks.map((m) => m.origin)), config.proactive, namesakes);
     // Only a definite no brings the next Agent to the front without an intervening reply.
     // Extend the same reservation one call at a time so a refusal keeps this place and everyone behind it
     // without undoing an earlier no.

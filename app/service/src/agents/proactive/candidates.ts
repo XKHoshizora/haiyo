@@ -9,7 +9,8 @@ import { handleOf } from "../../principals/store.ts";
 import { ownerDisabledSql } from "../../social/reach.ts";
 import { refusedInGroup } from "../refusal.ts";
 import { agentModelOf } from "../store.ts";
-import { labelName, oneLine } from "../runtime/prompt.ts";
+import { namesakesHere, sayWhich } from "../names.ts";
+import { callName, oneLine, type Namesakes } from "../runtime/prompt.ts";
 import { followQuestion, type Follow } from "./follow.ts";
 import { heardFromOf, type Listener } from "./listeners.ts";
 import { judgedUpTo } from "./state.ts";
@@ -54,7 +55,7 @@ export interface Option {
   agentId: string;
   /** The seq it joined the group at, in its current stay. */
   joinedSeq: number;
-  /** Its option's description, and the name in it (a label's name, `labelName`). */
+  /** Its option's description, and the name in it (as its lines are said by: `callName`). */
   name: string;
   description: string;
 }
@@ -149,11 +150,12 @@ export const mayAnswerUnasked = (seq: string, sender: string): string =>
  * The Agents that may answer unasked `senderId`'s message at `seq` in the group (`mayAnswerUnasked`) and whose model is
  * there to call (models/resolve.ts `modelsUsable`: no judgement is spent on one that could not reply). At most
  * `MAX_AGENT_OPTIONS`: beyond that, those judged here least recently (`agent_group_state.judged_at`, never first) take
- * the places. Keyed and returned in id order.
+ * the places. Keyed and returned in id order. `shared`: the group's namesakes, when whoever decides has read them already.
  */
 export async function optionsFor(
   q: Queryable, conversationId: string, seq: number, senderId: string, config: Pick<Config, "siteModels">,
   invitation?: { makerOnly: boolean; day: string; allowanceMicro: bigint },
+  shared?: Namesakes,
 ): Promise<Option[]> {
   // In particular a paid model cannot open on the free allowance, even if the owner still has
   // plenty left of the number for others. Use admission's own rule before offering the options.
@@ -190,8 +192,10 @@ export async function optionsFor(
     .filter((r) => usable.has(r.id))
     .slice(0, MAX_AGENT_OPTIONS)
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  if (rows.length === 0) return [];
+  const namesakes = shared ?? await namesakesHere(q, conversationId);
   return rows.map((r, i) => {
-    const name = labelName(r.name, r.handle);
+    const name = callName(r, namesakes);
     return {
       key: `a${i + 1}`,
       agentId: r.id,
@@ -227,7 +231,8 @@ export interface JudgeRequest {
  * its own join alone) — oldest first, each `{name}：{text}`, opened with
  * `NEW_MARK` when it came after the message they were last judged up to (`judgedUpTo`; the latest always: a request to
  * be quiet that a later message covered is still asked about, and one judged already is not asked about again) (an
- * Agent's `{name}（Agent）：{text}`; a file `[文件] {caption or name}`, an album `[文件×N] {caption or names}`), the name a label's (`labelName`), the text on one
+ * Agent's `{name}（Agent）：{text}`; a file `[文件] {caption or name}`, an album `[文件×N] {caption or names}`), the name a label's (`labelName`; with
+ * the handle where two in the group have it, there, at a mention and in every question about them: `callName`, `sayWhich`), the text on one
  * line and cut at `transcriptChars` characters — then, when there are options, one choice over them and `nobody` about
  * the latest message, and a quiet question about each option that sent one of the messages shown, asked of the new
  * messages; then, for each listener (an owner whose Agents remember), whether a new message by someone else says
@@ -248,12 +253,13 @@ export async function requestFor(
   listeners: readonly Listener[] = [],
   window?: { after: number; newAfter: number },
   follow?: Follow | null,
+  shared?: Namesakes,
 ): Promise<JudgeRequest | null> {
   if (options.length === 0 && listeners.length === 0 && !follow) return null;
   const after = Math.max(...(options.length > 0 ? options : listeners).map((o) => o.joinedSeq), window?.after ?? 0, follow?.joinedSeq ?? 0);
-  const transcript = (through: number, limit: number) => q.query<{ seq: string; sender_id: string; sender_kind: string; name: string; handle: string; kind: string; text: string | null; files: string[] }>(
+  const transcript = (through: number, limit: number) => q.query<{ seq: string; sender_id: string; sender_kind: string; name: string; handle: string; kind: string; text: string | null; mentions: Mention[] | null; files: string[] }>(
     `select m.seq::text as seq, m.sender_id, p.kind as sender_kind, p.display_name as name, ${handleOf("p")} as handle, m.kind,
-            m.body ->> 'text' as text, (select coalesce(array_agg(f ->> 'name' order by o), '{}') from jsonb_array_elements(${attachmentsSql("m")}) with ordinality as af (f, o)) as files
+            m.body ->> 'text' as text, m.mentions, (select coalesce(array_agg(f ->> 'name' order by o), '{}') from jsonb_array_elements(${attachmentsSql("m")}) with ordinality as af (f, o)) as files
        from messages m join principals p on p.id = m.sender_id
       where m.conversation_id = $1 and m.seq > $2 and m.seq <= $3 and m.kind in ('text', 'file') and m.removed_at is null and (not $5::boolean or ${notAcknowledgement("m")}) and ${notReport("m")}
       order by m.seq desc
@@ -262,13 +268,15 @@ export async function requestFor(
   );
   const { rows } = await transcript(seq, P.transcriptMessages);
   if (rows.length === 0) return null;
+  const namesakes = shared ?? await namesakesHere(q, conversationId);
   // Null (never judged with an answer): only the latest message is new, as when each message is judged in turn.
   const judged = window !== undefined ? window.newAfter : Math.min((await judgedUpTo(q, conversationId, judgedAgentIds(options, listeners))) ?? seq - 1, seq - 1);
   rows.reverse();
   const line = (r: (typeof rows)[number], fresh: boolean) => {
     // One file as before albums; an album `[文件×N]` and its caption, or its names when it has none (design 2026-12-01 §8 S18).
-    const text = r.kind !== "file" ? (r.text ?? "") : r.files.length > 1 ? `[文件×${r.files.length}] ${r.text || r.files.join("、")}` : `[文件] ${r.text || r.files[0] || ""}`;
-    return groupLine(labelName(r.name, r.handle), r.sender_kind === "agent", text, fresh, P.transcriptChars, follow?.quoted && Number(r.seq) === follow.reply);
+    const words = sayWhich(r.text ?? "", r.mentions, namesakes);
+    const text = r.kind !== "file" ? words : r.files.length > 1 ? `[文件×${r.files.length}] ${words || r.files.join("、")}` : `[文件] ${words || r.files[0] || ""}`;
+    return groupLine(callName({ id: r.sender_id, name: r.name, handle: r.handle }, namesakes), r.sender_kind === "agent", text, fresh, P.transcriptChars, follow?.quoted && Number(r.seq) === follow.reply);
   };
   const lines = rows.map(r => line(r, Number(r.seq) > judged));
   // Pin the reply even outside the short window, within the same visibility floor.
@@ -278,7 +286,7 @@ export async function requestFor(
     if (pinned && Number(pinned.seq) === follow.reply) lines.unshift(line(pinned, false));
   }
   const questions: Question[] = [];
-  if (follow) questions.push(followQuestion(follow.name));
+  if (follow) questions.push(followQuestion(callName({ ...follow, id: follow.agentId }, namesakes)));
   if (options.length > 0) {
     const spoke = new Set(rows.map((r) => r.sender_id));
     questions.push(pickQuestion(options));
@@ -286,7 +294,8 @@ export async function requestFor(
   }
   const flaggable = await listenerQuestions(q, rows, judged, listeners);
   for (const f of flaggable) {
-    questions.push({ key: f.key, type: "noul", instructions: (f.kind === "hearsay" ? hearsayInstructions : ownInstructions)(f.listener.ownerName) });
+    const owner = callName({ id: f.listener.ownerId, name: f.listener.ownerName, handle: f.listener.ownerHandle }, namesakes);
+    questions.push({ key: f.key, type: "noul", instructions: (f.kind === "hearsay" ? hearsayInstructions : ownInstructions)(owner) });
   }
   if (questions.length === 0) return null;
   return { state: groupRecord(lines), questions, flaggable };
