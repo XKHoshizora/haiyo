@@ -66,6 +66,8 @@ test(`${size}: an owner's Agent is found by its full handle, added with the disc
   // Bo's own waiting request in his contacts.
   const asked = bo.page.locator(".social-row").filter({ hasText: "等主人同意" });
   await expect(asked).toBeVisible();
+  // (By its name, which the list says: there is no conversation yet that would.)
+  await expect(asked.locator(".row-name")).toHaveText(name);
   expect(await noSideways(bo.page)).toBe(true);
   await shot(bo.page, "03-visitor-contacts-my-request");
 

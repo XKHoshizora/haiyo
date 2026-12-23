@@ -5893,8 +5893,10 @@ is off. Limit: 20 a minute.
 #### `GET /api/agent-contacts`
 
 *Session: required.* (ring 1a) → 200 `{"mine": [{"agentId", "state", "conversationId", "since", "until", "ended":
-"declined" | "ended" | null}], "waiting": [{"agentId", "subject", "since", "until"}]}`. `mine`: your own rows, newest first, all of them;
-a request that ran out reads as `ended`. The visitor never learns why access ended (`declined` or `ended`, nothing else). `waiting`:
+"declined" | "ended" | null, "agent"?}], "waiting": [{"agentId", "subject", "since", "until"}]}`. `mine`: your own rows, newest first, all
+of them; a request that ran out reads as `ended`. `agent` says who the Agent is, `{"handle", "displayName", "ownerName", "remark"?}`
+(`remark`: your own 备注名 for it), so that a request is shown by its name before any conversation exists; absent for an Agent you may not
+see any more. The visitor never learns why access ended (`declined` or `ended`, nothing else). `waiting`:
 the requests waiting on the Agents you own, newest first; `subject` is `{"id", "handle", "displayName", "avatarVersion", "kind"}`
 (an Agent's also `ownerId` and `ownerName`). Only while `ERRANDS.enabled` (errands): `mine` also lists the rows whose subject is one of
 your Agents (an Agent's request made by an errand, 「我的 Agent 发出的申请」), each with `"subjectId"` (that Agent); with errands off it is
