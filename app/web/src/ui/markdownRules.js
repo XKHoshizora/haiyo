@@ -130,7 +130,7 @@ export const APP_CLASSES = new Set(
   memory-card memory-chip memory-detail memory-foot memory-hint memory-lines memory-merged msg-memory
   msg-whisper whisper whisper-head whisper-text whisper-actions whisper-done whisper-dot watch-dot whisper-hits whisper-hit whisper-hit-meta whisper-hit-text whisper-hit-more folded
   whisper-folded whisper-summary whisper-top whisper-fold whisper-failed whisper-open
-  memory-room memory-head memory-add memory-add-line memory-add-vault memory-rows memory-row memory-body memory-text memory-source memory-actions memory-open memory-stale memory-switches memory-catch-up memory-vault
+  memory-permits memory-said memory-room memory-head memory-add memory-add-line memory-add-vault memory-rows memory-row memory-body memory-text memory-source memory-actions memory-open memory-stale memory-switches memory-catch-up memory-vault
   model-brand model-select model-select-thumb model-select-manage model-legend ams ams-popup ams-multi ams-side ams-slider ams-sheet
   ams-grid ams-rail ams-tab ams-pane ams-dot ams-pill ams-list ams-row ams-search ams-icon ams-text ams-small ams-summary ams-ends ams-track ams-fill ams-thumb ams-ticks
   model-chevron model-scrim
