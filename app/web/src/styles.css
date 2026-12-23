@@ -348,8 +348,6 @@ button:disabled { cursor: not-allowed; }
    ui/composerKeyboard.js. Its look is a disabled button's.) */
 html[data-kbd="3"] .btn[aria-disabled="true"] { cursor: not-allowed; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-/* A page's heading takes the focus when the page changes, for whoever listens (ui/focusRules.js): nobody pressed it and it does nothing, so no box round it. */
-:is(h1, h2, h3)[tabindex="-1"]:focus-visible { outline: none; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 .muted { color: var(--ink-3); }
 .lab-logo { display: inline-block; flex: none; vertical-align: -0.2em; margin-right: 6px; }
@@ -1690,8 +1688,8 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
   max-width: 560px; margin: 0; padding: 10px 18px; border-radius: 12px; background: var(--toast-bg); color: var(--toast-ink); font-size: 14px; box-shadow: var(--shadow-toast);
 }
 
-/* ───────── narrower desktop: details panel overlays instead of squeezing */
-@media (max-width: 1280px) {
+/* ───────── narrower desktop: details panel overlays instead of squeezing (ui/breakpoints.js `SIDE_OVER_MAX`; the chat under it is inert) */
+@media (max-width: 1099px) {
   .side-col { position: absolute; top: env(safe-area-inset-top); right: env(safe-area-inset-right); bottom: 0; z-index: 30; background: var(--surface-solid); box-shadow: var(--shadow-side); }
 }
 

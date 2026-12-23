@@ -178,12 +178,13 @@ describe("the chat header on a phone is one row", () => {
   });
 });
 
-describe("the two widths are one number each", () => {
+describe("the widths are one number each", () => {
   it("the stylesheet's media queries use the constants of ui/breakpoints.js", async () => {
-    const { ONE_COLUMN_MAX, PHONE_MAX } = await import("../src/ui/breakpoints.js");
+    const { ONE_COLUMN_MAX, PHONE_MAX, SIDE_OVER_MAX } = await import("../src/ui/breakpoints.js");
     const conditions = new Set(rules.flatMap((r) => r.conditions));
     expect(conditions.has(`(max-width: ${ONE_COLUMN_MAX}px)`)).toBe(true);
     expect(conditions.has(`(max-width: ${PHONE_MAX}px)`)).toBe(true);
+    expect(conditions.has(`(max-width: ${SIDE_OVER_MAX}px)`)).toBe(true);
     const { PHONE_QUERY } = await import("../src/ui/pointer.js");
     expect(PHONE_QUERY).toBe(`(max-width: ${PHONE_MAX}px)`);
   });
@@ -242,7 +243,7 @@ describe("the pages on a phone (the owner's TestFlight screenshots, A to C)", ()
     // Once: with the tab bar below the list, the bar has the room (the list does not add it again).
     expect(rulesFor(rules, ".rows", null).every((r) => !String(r.decl["padding-bottom"] ?? "").includes("env("))).toBe(true);
     // And the overlay panel sits on the screen's bottom edge: its own body carries the room.
-    expect(plainDecl(".side-col")["bottom"] ?? merged(rulesFor(rules, ".side-col", "(max-width: 1280px)")).bottom).toBe("0");
+    expect(plainDecl(".side-col")["bottom"] ?? merged(rulesFor(rules, ".side-col", "(max-width: 1099px)")).bottom).toBe("0");
   });
 
   it("A: the sign-in page is a scrolling layer over the visible part, its card centred by auto margins (a tall card starts at the top, never centred out of reach)", () => {
@@ -418,7 +419,7 @@ describe("N: the chat header gives the title the room (the three controls stay 4
   });
 
   it("会话资料 laid over a chat hides it: nothing of the messages shows through", () => {
-    const over = merged(rulesFor(rules, ".side-col", "(max-width: 1280px)"));
+    const over = merged(rulesFor(rules, ".side-col", "(max-width: 1099px)"));
     expect(over.position).toBe("absolute");
     expect(over.background).toBe("var(--surface-solid)");
   });

@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
-// Where the focus may go when what had it went away (ui/focusRules.js): never a line kept from a screen reader, and the outline a
-// keyboard needs is not drawn round a heading nobody pressed.
+// Where the focus may go when what had it went away (ui/focusRules.js): never a line kept from a screen reader; and a keyboard sees where it is.
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { neighboursOf, restoreFocus, shown } from "../src/ui/focusRules.js";
 import { rulesFor, stylesheet } from "./css-rules.js";
@@ -25,9 +24,9 @@ it("an empty line hidden from screen readers never takes the focus: the item tha
   expect(document.activeElement).toBe(document.querySelector("ol"));
 });
 
-it("a heading that takes the focus as the page changes is not outlined (it cannot be pressed); everything else is", () => {
+it("whatever has the focus shows it to a keyboard, the heading of a page that opened included", () => {
   const rules = stylesheet();
-  const outline = (selector) => rulesFor(rules, selector, null).map((r) => r.decl.outline);
-  expect(outline(':is(h1, h2, h3)[tabindex="-1"]:focus-visible')).toEqual(["none"]);
-  expect(outline(":focus-visible")).toEqual(["2px solid var(--focus)"]);
+  expect(rulesFor(rules, ":focus-visible", null).map((r) => r.decl.outline)).toEqual(["2px solid var(--focus)"]);
+  const unseen = rules.filter((r) => /^(none|0)$/.test(r.decl.outline ?? "")).flatMap((r) => r.selectors);
+  expect(unseen.filter((s) => /\bh[1-6]\b|tabindex/.test(s))).toEqual([]);
 });
