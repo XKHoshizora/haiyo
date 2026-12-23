@@ -1184,6 +1184,12 @@ never reads: it needs no stop. Its Down drops them — every mark and every week
 an Agent's mention was made from. The words are shown only while the note still has it, so an undo, which puts a note's earlier time back,
 takes them away too. A nullable column the code before it never reads: it needs no stop. A row without it no longer shows its words.
 
+**Migration 172 (`172_note_sort_waiting.sql`).** It adds `sort_waiting_at` to `owner_notes` and `agent_notes`: the note is in the vault only
+because nobody could judge it, and is judged later (An Agent's memory, *A note nobody could judge*). It holds the note's own `updated_at` as
+that write left it, and says so only while the two are the same, so any write that does not say it again ends it: also one of the version
+before this one, which knows nothing of the column and may run beside it: it needs no stop. No note from before it has the mark: those stay
+where they are.
+
 **Migration 117 (the fresh accounting day's mark: `117_accounting_fresh_days.sql`).** It adds `accounting_fresh_days` (one row a
 run of `accounting:fresh-day`, keyed by the accounting date it started afresh, with the `SITE_TIMEZONE` it ran under, how many
 counter rows went and when; above) (`tests/migration-117-accounting-fresh-days.test.ts`). A new table that only the command reads:
@@ -2416,7 +2422,8 @@ An answer that finished with nothing in it (a content refusal, only
 thinking, a persona block cut at the limit, a group reply that was only its mark) is the provider's answer and is not
 retried; nor is anything else (no money, a model gone, a model its interface refused — `model_refused`, Calling a
 model —, a key or request refused, a context too small, a stop, a pause, a delete). Which runs (the table): an ordinary reply in the Agent's own conversation or in a
-group, whoever called it (an Agent's relayed call included) — never a reply nobody asked for (lane `proactive`), a
+group, whoever called it (an Agent's relayed call included), and a timer's reply, which answers no call: its retry keeps the
+fact it was made from (`agent_runs.timed`; An Agent's timers, At the hour) — never a reply nobody asked for (lane `proactive`), a
 told reply (`告诉他们`: its owner has just pressed it; its whisper reads open again and offers 重试; a member's call that
 waited behind it gets its own reply as it ends), a new Agent's greeting (what its owner wrote while it ran always gets an
 ordinary reply, however the greeting ends — answered, failed, stopped, lost at a restart, released at shutdown or by
@@ -2434,7 +2441,8 @@ member's, the owner's the owner's), held to the owner's replies a minute in that
 (so calls waiting behind it, there or elsewhere, never cost it its slot). It takes the Agent's place there BEFORE
 anything waiting behind the failed run: a call meanwhile waits behind it (up to the backoff) and gets its own reply after it;
 nothing is folded into a retry. It ends quietly (`cancelled`) when an attempt of its own chain posted its reply (assignments do
-not overlap: no other reply answers its calls). A chain never holds an
+not overlap: no other reply answers its calls); a timer's also when any attempt answered its moment, or its timer was stopped
+meanwhile. A chain never holds an
 acknowledgement (one posted makes the failure not passing), and it makes no second found-elsewhere whisper about the same
 asking message (a run lost between its whisper and its round's record is tried again). While it
 waits the run slot reads `queued` (there is no separate "trying again" state: everyone sees 正在回复…, up to about
@@ -2964,24 +2972,51 @@ Everything else a tool says is a fixed sentence.
 ### An Agent's timers
 
 An Agent does something at a set time (docs/design/2026-12-16-agents-that-do-work.md, step 2 as built; `src/agents/timers/`,
-migration `154_agent_timers.sql`; `tests/timers.test.ts`, `tests/timers-when.test.ts`). Said in chat — 「每周一早上八点告诉我这周的天气」 —
+migrations `154_agent_timers.sql` and `173_timer_lines.sql`; `tests/timers.test.ts`, `tests/timers-exchange.test.ts`, `tests/timers-when.test.ts`). Said in chat — 「每周一早上八点告诉我这周的天气」 —
 the Agent sets it with its tool `timer` (`set`, `list`, `change`, `stop`; a closed shape: `once` with a date and a clock time or
 `in_minutes`, `daily`, `weekly` with days 1–7, `monthly` with a day 1–31, one clock time each), offered in its owner's own conversation
 and in a group — only where the site has a decision model (`JUDGE`), never in a social conversation, an errand or a timer's own reply.
-It acts only for a message its owner TYPED (a text message the reply answers: never a file, a quote, a relay or someone else's words);
-anyone else's request is answered `owner_only`. Before a timer is saved (`set`, `change`) the decision model is asked one question about
-the timer proposed itself — its task (`what`) and its time — against that message: did the owner ask for this timer? Each timer is asked
-about alone, so instructions pasted beside a real request authorise nothing. Counted as the friends' judge calls are; yes above 0.7 saves
-it, no or unsure saves nothing and the model is told so (`unsure`), and so does no answer, said as what it is (`unchecked`: the owner is
-asked to say it again later, not to explain). `what` is required: the Agent's own few words,
-never the owner's sentence copied. The next moment is counted in the
+It acts only for a message its owner TYPED (a message the reply answers, by its words: those typed with a photo or a file too, never
+what the file holds, a quote, a relay or someone else's words); anyone else's request is answered `owner_only`. Before a timer is
+saved (`set`, `change`) the decision model is asked one question about the timer proposed itself — its task (`what`) and its time —
+against the short exchange that message closes: did the owner ask for this timer, or say yes to exactly it? The exchange
+(`src/agents/timers/exchange.ts`, the one place that decides which words are the owner's) is what the owner typed that this reply
+answers (two bubbles sent before one reply are one request, `owner_message`) and, when there is any, `before`: up to four of their own
+lines just before that this Agent answered, and the Agent's last line with the options it put to them — or, when the owner quotes a
+message, that one if it is the Agent's and no other — named as the Agent's, so that 「下午三点」 after 「几点提醒你？」 and 「好啊」 after an
+offer are read as what they are; an errand's report it passed on is never its line. A tap alone on the Agent's own options
+(`POST …/messages/:seq/card`) sets nothing by itself; where the card stands under a message the owner typed, and they typed nothing and
+opened no new topic between that message and the tap, the option is their answer to it: `timer` is offered, the option is a line of
+`owner_message` and that message is among `before`. What comes after the tap (a 「谢谢」, an automatic retry of its reply) changes nothing
+about it. Never anybody else's words or a quoted message's, nothing from before the latest new topic, and in a group nothing from before
+its newest member came, but the message a tap completes and what follows it. Any of these lines recalled while the decision model is
+asked: nothing is set, and nothing is changed. Each timer is asked about alone, so instructions pasted beside a real request authorise
+nothing.
+Counted as the friends' judge calls are; yes above 0.7 saves it, no or unsure saves nothing and the model is told so (`unsure`: ask,
+naming the task and the time together), and so does no answer, said as what it is (`unchecked`: the owner is asked to say it again
+later, not to explain). `scripts/calibrate-timers.ts` measures the question on invented exchanges
+(`calibration/timer-exchanges.jsonl`) and single lines (`calibration/timer-lines.jsonl`), each sent as the service sends it. Measured
+2026-12-23 on `jev-1.16.0` (wording `c7ba436e7b1e`): of the tuning exchanges 24 of 24 asked for saved and 0 of 24 others, of the single
+lines 10 of 10 and 0 of 10, of the held-out exchanges (used once) 24 of 24 and 0 of 24; the same at every threshold from 0.3 to 0.9.
+
+A timer is made from every line its owner asked for it in, not from the newest alone: 「每天讲个睡前故事，主角是小兔子，别吓人」 「几点？」
+「八点半」 keeps both of the owner's (`said`, oldest first; `said_seqs`, where each stands), so the Agent has the whole wish at the hour. The
+newest line and the message a tap completes always belong; for each other line of the owner's in the exchange one more question goes in
+the same request (`lineQuestions`: is it part of asking for this timer?), kept from 0.5, or when nothing was answered about it. (Its
+wording's own numbers are the `timer_lines` row of the same run, on the tuning half alone.) Any of them taken back, by its sender or an
+operator, stops the timer, clears its note and cancels a reply of it that waits; its note is shown only to who could read the earliest of
+them. An option tapped stands at the message that offered it. `change` keeps the lines of the timer it moves.
+
+`what` is required: the Agent's own few words, never the owner's sentence copied. The next moment is counted in the
 OWNER's zone (`accounts.time_zone`): a clock time a spring-forward night skips moves on by the gap, one that happens twice is the first,
 day 31 is the last day of a shorter month; relative times count from the owner's message, and one message makes one running timer per
-rule (a retry of the reply that set it is the same timer; one that ended is never set running again by it, `ended`; `change` onto the
-rule of another running timer of the same message is `same`). A `once` already past is not set (`past`). The tool answers with facts (the rule, ISO
-instants with the owner's offset), never words. `change` changes when, never what: a new thing to do is a new timer from the owner's new
-words. What is kept is the owner's own sentence (up to 500 characters) and the Agent's note of it (`what`, up to 40); at most 100 timers
-of an Agent are on or paused at once (`full`: far from any use).
+rule and thing to do: two things asked for at one time in one reply are two timers, while a retry of the reply that set them finds the
+same two, however it words them, and so does a later line of the exchange (「谢谢」) for the same thing at the same rule. One that ended is
+never set running again by it (`ended`); `change` onto the rule of another running timer of the same message for the same thing is
+`same`. A `once` already past is not set (`past`). The tool answers with facts (the rule, ISO instants with the owner's offset), never
+words. `change` changes when, never what: a new thing to do is a new timer from the owner's new words. What is kept is the owner's own
+lines (up to 500 characters each, 2000 in all) and the Agent's note of them (`what`, up to 40); at most 100 timers of an Agent are on or
+paused at once (`full`: far from any use).
 
 **At the hour** (`src/agents/timers/worker.ts`, every `AGENT_TIMERS_POLL_MS`; one transaction per due timer under the conversation's row,
 the Agent's, then the timer's, looked at again there, so a timer fires exactly once across processes): its moment is counted from the
@@ -2989,18 +3024,21 @@ rule, the owner's zone NOW, when it was set or last came and the local date it l
 is 08:00 where they are; a Monday rule stays a Monday) — and a repeating timer never comes twice on one local date. The kept `next_at`
 remembers the zone it was counted in: a timer whose owner's zone changed is counted again at the next pass. Then an ordinary queued reply of the owner's own lane (caller the owner, `triggered_by` `timed`, no call), in the same room with
 that room's tools, covering its latest message and carrying the fact it was made from (`agent_runs.timed`: the timer, the owner's
-sentence and where it was said, when it was set, the moment). Its last turn is that fact in the system's voice — do the timer's own task,
-the owner's sentence only where it came from; later replies see it,
-short, before the answer — the sentence only to a reply whose readers could see it where it was said — never as if the owner had just
+lines and where each was said, when it was set, the moment). Its last turn is that fact in the system's voice — do the timer's own task,
+the owner's lines only where it came from; later replies see it,
+short, before the answer — the lines only to a reply whose readers could see them all where they were said — never as if the owner had just
 written. The answer is an ordinary message (it rings as any message there does) marked `timed`. A service that was down fires once, late.
 With a reply of the Agent queued or running there, or the owner's replies of the minute used, it stays due and goes after. The Agent
 paused or without a model: that moment is skipped quietly (`missed`; a once ends `done` with why); deleted, or the room closed or gone:
-the timer stops. An Agent's stay in a room ending (taken out, or leaving with its owner) ends its timers there at that moment (a trigger
-on `memberships`). Its reply refused for the owner's points ends `cancelled` with nothing shown (`missed` `points`); one that failed is
-its owner's to see (`missed` `failed`) and nothing to the other members of a group. A person's message never folds into a timer's queued
-reply; it waits and is answered after. A failed timer reply is made again, from the same fact, by its owner's 重试 — once per moment: a
-moment whose reply was posted is never made again (409 `nothing_to_retry`); one that comes through clears that moment's `missed` (unless a
-later moment has made a reply since). In the owner's own conversation, when a timer's last three
+the timer stops. A reply that fails for a passing reason, or is lost with the service, is tried again by the system as any reply is
+(Automatic retry: the same waits, the same step to a site model's backup), from the same fact; the timer's next moment waits behind it. An Agent's stay in a room ending (taken out, or leaving with its owner) ends its timers there at that moment (a trigger
+on `memberships`). Its reply refused for the owner's points ends `cancelled` with nothing shown (`missed` `points`); one that failed, the
+system's own tries used up, is its owner's to see (`missed` `failed`, also when the last try was lost with the service) and nothing to the
+other members of a group. A person's message never folds into a timer's queued
+reply; it waits and is answered after. A failed timer reply is made again, from the same fact, by its owner's 重试 too — once per
+moment, whoever tries: a moment whose reply was posted is never made again (409 `nothing_to_retry`; a retry that waited ends quietly); one that
+comes through clears that moment's `missed` (unless a later moment has made a reply since). A timer stopped while its reply waits says
+nothing more (its owner's own 重试 is still answered), nor does one that was to say it stops once its owner has pressed 继续. In the owner's own conversation, when a timer's last three
 answers since its making or the owner's latest 继续 all lie past the owner's read marker, the next one is told to stop and say so in its
 own words (`timed.stop`), and the timer pauses (`why` `unread`).
 
@@ -3008,12 +3046,13 @@ own words (`timed.stop`), and the timer pauses (`why` `unread`).
 "what", "state": "on" | "paused" | "stopped" | "done", "why": "unread" | "owner" | "member" | "deleted" | "left" | "gone" | null, "next",
 "last", "missed": "paused" | "no_model" | "points" | "failed" | null, "outcome": "posted" | "pending" | null, "mine"}` — `rule` the facts on
 its owner's clock (a once's `date` and `time`; what 改 starts from; the client says them in its own words), `next` and `last` instants,
-`title` a group's as its owner may read it now, `outcome` whether a reply it made was posted or is on its way, `mine` whether you own its
-Agent. Never the owner's sentence; `what` (the Agent's note) only to whoever could see it asked for — its owner, a member whose stay began
-before the owner's words — else null (the line says when alone). To anyone but its owner, only while it is on or paused, with `last`,
+`title` a group's as its owner may read it now, `missed` why its last moment came to nothing (null while a reply that failed is being tried
+again), `outcome` whether a reply it made was posted or is on its way, `mine` whether you own its
+Agent. Never the owner's lines; `what` (the Agent's note) only to whoever could see it asked for — its owner, a member whose stay began
+before the first line it was made from — else null (the line says when alone). To anyone but its owner, only while it is on or paused, with `last`,
 `missed` and `outcome` null.
-Pushes: `timers` `{conversationId}` to everyone who sees that conversation's timers when one changes (a member's leaving is the
-conversation's own push).
+Pushes: `timers` `{conversationId}` to everyone who sees that conversation's timers when one changes, or when a reply one made has ended (a
+member's leaving is the conversation's own push).
 
 #### `GET /api/conversations/:id/timers`
 
@@ -3040,7 +3079,7 @@ already is answered as it is → 200 Timer. 404 for anyone else (and for an Agen
 *Session: required.* 改: its owner. Body `{"time": "HH:MM", "date"?: "YYYY-MM-DD"}` (`date` only for a once: its day; none keeps it). The
 same rule at the new clock time, on again at its next moment → 200 Timer. 400 `invalid_request` for a time or day that is none, or a
 day for a repeating rule; 409 `timer_past` for a moment already past, `timer_ended` for one stopped or done, `timer_same` for the rule of
-another running timer of the same words. 404 for anyone else.
+another running timer of the same words for the same thing. 404 for anyone else.
 
 ### An Agent's memory
 
@@ -3134,7 +3173,8 @@ An entry
 may be as long as its room has space (`roomOwner` 2000, `roomSelf` 3000 weight); otherwise 409 `{"error":
 "room_full", "left": n}` (`left` is a number and `count` a boolean, the only details that are not strings; `left` is about the room: for an addition what space is
 left, for an edit how long the new text may be, the note's old text counted as freed; an addition refused because the room already holds `roomNotes` notes adds `"count": true`, `left` still the weight really left) and nothing is stored. **The vault only fills by itself:** a note leaves it only when the
-owner sends `"vault": false` here. Any `vault` the owner sends is their choice, `unsure` becomes `false`, and no code
+owner sends `"vault": false` here, or, the one exception, when it was in there only because nobody could judge it (*A note nobody could
+judge*, below). Any `vault` the owner sends is their choice, `unsure` becomes `false`, and no code
 sorts that note again; without one a new note goes by the owner's setting (`newNotes`: `vault`, `open`, or `auto`: asked
 of the judgement model, in the vault when that cannot be asked or is not sure), and a text edit alone may move a note
 outside the vault into it (judged again; `unsure` then comes from that judgement) but never out, and never touches a note
@@ -3309,6 +3349,21 @@ as a review is (`memoryCall`, purpose `memory`: one call per room; the judgement
   in a day per owner, counted in this process's memory; rooms already done are not paid for again. What is remembered in
   memory (the failures, the rooms done) expires after 24 hours: a room that failed three times yesterday is tried again today.
   A room that napped, or was consolidated, within `dreamEveryMs` is not consolidated again by the sweep.
+- *A note nobody could judge* (`memory/waiting.ts`): while the judgement model gives no answer to the sorting — it is away, a day's limit is
+  reached, there is none — a new note goes into the vault, as safe as one judged private, and is marked as waiting there
+  (`sort_waiting_at`, migration 172). To everyone, its owner's page and every prompt included, it is a note in the vault and nothing else.
+  The same sweep, once it has queued the dreams, judges the waiting notes: one request each, one after another, the oldest first whoever's
+  it is. One that may be shared leaves the vault, one found private or unsure stays, and either waits no more. Nobody is asked or told, no
+  change is recorded and the note's `updatedAt` stays, so the change that made it is still undone. It takes at most half of the owner's
+  judgements of the day (`judgePerOwnerDay`, rounded down) and half of memory's of the site's (`judgeShare`): by default 150 of an owner's
+  and 4 000 in all, so what is written today is still sorted at once; the rest waits for the next day, and nothing is given up on. A request
+  that fails ends the pass until the next sweep, which asks about another note first: while the model is away that is one request a sweep. A
+  pass that has taken `dreamSweepMs` ends too, and the next sweep goes on. **Only a text as it was just written waits**: a note its owner
+  wrote, or an add or replace a review applied at once. One joined, split or restated by a merge or a dream, confirmed from a card, or put back by
+  an undo stays in the vault it is in. So does one that was judged, one the owner put or locked in the vault or has edited there, one an
+  answer asked to `lock` (also when the lock was dropped with the answer's other ops), one the owner would not take out when a card asked,
+  and any from before the mark. While such a card is open, while the owner's new notes all go into the vault (`newNotes` `vault`), or with
+  no Agent that remembers and reads that room, nothing is asked about a note and it waits on.
 - *A nap*: right after a change was applied or confirmed leaves a room at or above `napAt` of its limit, that room is
   consolidated at once, without waiting for idleness, at most once per `dreamEveryMs` per room (in this process's memory), and
   never with the owner's 入梦 switch off. A nap does not set `dreamed_at`. A room counts as consolidated only once the job has run, so
@@ -9858,7 +9913,7 @@ container `node dist/cli.js memory:stats --days 7` (`npm run memory:stats`, `mem
 | `review_failed` | a review's call returned nothing: no model to call on, too many calls running, or it failed (not one the memory allowance refused, which is `memory_refused_allowance`; not an answer that cannot be used; not the service stopping) |
 | `memory_refused_allowance` | a memory call (a review, a hearsay call, a dream or nap, a conversion, a rolling summary) was not started because the owner's memory allowance was spent; also a hearsay wake-up that kept its flags for the next site day without asking the judgement model, and a summary job that found it spent before reading its window |
 | `note_added`, `note_replaced`, `note_removed`, `note_locked` | a review's op was applied (not a pending card's; a confirmed card counts `card_confirmed` only; a merge counts `merge_joined` only) |
-| `lock_auto` | a review's `lock` applied at once, nobody asked (one per lock; every lock a review applies now is one; a lock of a note the owner took out of the vault, or of one already in it, is dropped and counts nothing) |
+| `lock_auto` | a review's `lock` applied at once, nobody asked (one per lock; every lock a review applies now is one; a lock of a note the owner took out of the vault, or of one already in it, is dropped and counts nothing; one that waited there for its judgement waits no more) |
 | `merge_joined` | a review's `merge` op, its notes joined in their own words, applied at once as a dream's merge (`MEMORY.mergeAuto` `"on"`; one put on a card by 先问我再记 counts `card_shown_ask_first` instead). Days before 2026-11-21 have `merge_auto` (a merge the judgement found faithful) and `merge_would_auto` / `merge_would_card` (observed) |
 | `merge_join_skipped` | a review's merge whose joined note could not be written — longer than `modelEntryMax`, or its room too full — so nothing happened to its notes |
 | `catchup_group_jobs`, `catchup_lines_judged`, `catchup_flags` | 也回顾一下 in a group (`memory/catchup.ts`): a catch-up that got going, counted once, when its first window is done (a job resumed after a restart does not count it again; one that stops before its first window is not counted); the lines its questions were about (others' lines for the hearsay question, the owner's for the owner's own; not an Agent's line, nor a blocked sender's); the flags it wrote (acted on as any flag) |
@@ -9878,6 +9933,7 @@ container `node dist/cli.js memory:stats --days 7` (`npm run memory:stats`, `mem
 | `dream_failed` | a dream or nap job had a room whose call failed (one of the day's three tries; a call the memory allowance refused is no failure and no try: `memory_refused_allowance`, and the owner's dreams wait for the next site day) |
 | `dream_merge`, `dream_rewrite`, `dream_split`, `dream_lock` | the model's op was applied (not a pending card's, not a language conversion's) |
 | `dream_resort_locked` | a new open note locked again by the dream's re-sort (not by an op of the model) |
+| `sort_late_opened`, `sort_late_kept` | a note that had waited for its judgement (*A note nobody could judge*) was judged: it left the vault, or stayed (found private, or unsure) |
 | `judge_memory_call_sort`, `_same`, `_faithful`, `_precheck`, `_explicit`, `_persona` | the judgement model was asked, by purpose (after the owner's and the site's limits let it; `_persona`: a sentence of a persona, by the persona aid) |
 | `judge_memory_call_gate` | one request for the write gate's four questions with the gate on, charged to the owner and the site after the other checks |
 | `judge_memory_call_gate_observe` | one request in observation (also a replace with the gate off). The same limits must let it through, but this is its only count. Both the owner's and the site's allowances stay available to later reviews |

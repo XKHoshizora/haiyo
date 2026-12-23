@@ -3,9 +3,10 @@ import { siteDay } from "../accounts/store.ts";
 import type { Config } from "../config.ts";
 import type { Db } from "../db.ts";
 import { JudgeError, type Answer, type Judge, type Question } from "../judge/client.ts";
-import { judgementsOn, memoryJudgementsOn, releaseMemoryJudgement, reserveMemoryJudgement, wentOut } from "../judge/day.ts";
+import { judgementsOn, memoryJudgementsOn, partOf, releaseMemoryJudgement, reserveMemoryJudgement, wentOut } from "../judge/day.ts";
 import { sameKey } from "./ops.ts";
 import { count } from "./stats.ts";
+import type { Sorted } from "./store.ts";
 
 /** Mirrors the store's `NoteKind` (a later task merges them). */
 type NoteKind = "owner" | "self";
@@ -157,9 +158,9 @@ export async function askAllOutcome(deps: SortDeps, state: string, questions: re
     // the total: whoever else asks is not memory. Nor anything once the site's day is used up. Its unit is taken before it asks, so two
     // checks racing for the last one ask once (judge/day.ts `reserveMemoryJudgement`).
     const refused = observe
-      ? (await ownerJudgementsUsed(db, deps.ownerId, day)) >= ceiling * config.memory.judgePerOwnerDay
+      ? (await ownerJudgementsUsed(db, deps.ownerId, day)) >= partOf(ceiling, config.memory.judgePerOwnerDay)
         ? "owner_limit"
-        : (await memoryJudgementsOn(db, day)) >= Math.floor(ceiling * config.memory.judgeShare * limit + 1e-9) || (await judgementsOn(db, day)) >= limit
+        : (await memoryJudgementsOn(db, day)) >= partOf(ceiling * config.memory.judgeShare, limit) || (await judgementsOn(db, day)) >= limit
           ? "site_share"
           : null
       : await reserveMemoryJudgement(db, config, deps.ownerId, day, ceiling);
@@ -218,19 +219,25 @@ async function ask(deps: SortDeps, state: string, question: Question, purpose: J
   return (await askAll(deps, state, [question], purpose, closing))?.get(question.key) ?? null;
 }
 
+const sortQuestion = (kind: NoteKind): Question => ({ key: SORT, type: "noul", instructions: kind === "owner" ? OWNER_INSTRUCTIONS : SELF_INSTRUCTIONS });
+const sortState = (text: string): string => `笔记：${text}`;
+
+/** What an answer to the sort question says of a note; null when it is none. */
+function sortVerdict(deps: SortDeps, answer: Answer | null | undefined): Sorted | null {
+  if (answer?.type !== "noul") return null;
+  if (answer.p >= deps.config.memory.shareAt) return { vault: false, unsure: false };
+  return { vault: true, unsure: answer.p >= UNSURE_FROM };
+}
+
 /**
  * Whether a new note may live outside the vault. `vault` / `open` settings answer without a call; `auto` asks once.
- * Everything that goes wrong puts the note in the vault.
+ * Everything that goes wrong puts the note in the vault, `waiting`: it was not judged private, it was not judged, and is once somebody can
+ * (waiting.ts).
  */
-export async function sortNote(
-  deps: SortDeps,
-  text: string,
-  kind: NoteKind,
-  setting: "auto" | "vault" | "open",
-): Promise<{ vault: boolean; unsure: boolean }> {
+export async function sortNote(deps: SortDeps, text: string, kind: NoteKind, setting: "auto" | "vault" | "open"): Promise<Sorted> {
   if (setting === "vault") return { vault: true, unsure: false };
   if (setting === "open") return { vault: false, unsure: false };
-  return (await resortNote(deps, text, kind)) ?? { vault: true, unsure: false };
+  return (await resortNote(deps, text, kind)) ?? { vault: true, unsure: false, waiting: true };
 }
 
 /**
@@ -239,13 +246,23 @@ export async function sortNote(
  * a new note in `auto` too). Null when there is no answer (no judge, the day's limit, an error, nothing usable): the caller leaves the
  * note where it is, where `sortNote` would lock it.
  */
-export async function resortNote(deps: SortDeps, text: string, kind: NoteKind): Promise<{ vault: boolean; unsure: boolean } | null> {
-  const instructions = kind === "owner" ? OWNER_INSTRUCTIONS : SELF_INSTRUCTIONS;
-  const answer = await ask(deps, `笔记：${text}`, { key: SORT, type: "noul", instructions }, "sort");
-  if (answer?.type !== "noul") return null;
-  const { shareAt } = deps.config.memory;
-  if (answer.p >= shareAt) return { vault: false, unsure: false };
-  return { vault: true, unsure: answer.p >= UNSURE_FROM };
+export async function resortNote(deps: SortDeps, text: string, kind: NoteKind): Promise<Sorted | null> {
+  return sortVerdict(deps, await ask(deps, sortState(text), sortQuestion(kind), "sort"));
+}
+
+/** The part of the owner's judgements of the day, and of memory's of the site's, that notes waiting since may take: what is written today is sorted first. */
+const LATE_PART = 0.5;
+
+/**
+ * The same judgement for a note that has waited for it since nobody could give it (waiting.ts), within `LATE_PART` of the day. With no
+ * verdict, `why`, and whether a request went out (`asked`): an answer that says nothing of the note is a request that failed.
+ */
+export async function lateVerdict(deps: SortDeps, text: string, kind: NoteKind, closing: AbortSignal): Promise<{ verdict: Sorted } | { verdict: null; why: NoAnswer; asked: boolean }> {
+  const question = sortQuestion(kind);
+  const got = await askAllOutcome(deps, sortState(text), [question], "sort", { closing, ceiling: LATE_PART });
+  if (got.answers === null) return { verdict: null, why: got.why, asked: got.started };
+  const verdict = sortVerdict(deps, got.answers.get(question.key));
+  return verdict === null ? { verdict: null, why: "failed", asked: true } : { verdict };
 }
 
 /** What a dream made out of notes: a split of one note into parts, or a merge or a rewrite into one. */
