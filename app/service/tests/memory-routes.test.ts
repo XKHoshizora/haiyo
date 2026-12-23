@@ -441,6 +441,33 @@ describe("the owner's room: /api/memory/notes", () => {
     expect((await api(app, owner, "DELETE", "/api/memory/notes/not-an-id")).status).toBe(400);
   });
 
+  it("a write held to the version the page showed is 409 note_changed once the note is another, in either room, and nothing is written; what is already so is no conflict, and a page that sends no version writes as before", async () => {
+    const { owner, agent } = await world();
+    for (const base of ["/api/memory/notes", `/api/agents/${agent.id}/memory/notes`]) {
+      const made = (await api(app, owner, "POST", base, { text: "住在北京", vault: false })).json;
+      const url = `${base}/${made.id}`;
+      const texts = async () => (await api(app, owner, "GET", base === "/api/memory/notes" ? base : `/api/agents/${agent.id}/memory`)).json.notes.map((n: { text: string }) => n.text);
+      // Another device, or a review, wrote it since.
+      const now = (await api(app, owner, "PATCH", url, { text: "住在上海", updatedAt: made.updatedAt })).json;
+      expect(now).toMatchObject({ text: "住在上海" });
+      for (const late of [
+        await api(app, owner, "PATCH", url, { text: "住在北京朝阳", updatedAt: made.updatedAt }),
+        await api(app, owner, "PATCH", url, { vault: true, updatedAt: made.updatedAt }),
+        await api(app, owner, "DELETE", url, { updatedAt: made.updatedAt }),
+      ])
+        expect(late).toMatchObject({ status: 409, json: { error: "note_changed" } });
+      expect(await texts()).toEqual(["住在上海"]);
+      // The save whose answer was lost, sent again.
+      expect(await api(app, owner, "PATCH", url, { text: "住在上海", updatedAt: made.updatedAt })).toMatchObject({ status: 200, json: { updatedAt: now.updatedAt } });
+      expect(await api(app, owner, "PATCH", url, { vault: false, updatedAt: made.updatedAt })).toMatchObject({ status: 200, json: { vault: false } });
+
+      const read = (await api(app, owner, "PATCH", url, { text: "住在广州" })).json;
+      expect((await api(app, owner, "PATCH", url, { text: "x", updatedAt: "yesterday" })).status).toBe(400);
+      expect(await api(app, owner, "DELETE", url, { updatedAt: read.updatedAt })).toMatchObject({ status: 200 });
+      expect(await texts()).toEqual([]);
+    }
+  });
+
   it("requires a session", async () => {
     const res = await app.inject({ method: "GET", url: "/api/memory/notes" });
     expect(res.statusCode).toBe(401);

@@ -8,6 +8,18 @@ import type { LineCode } from "../errands/types.ts";
 
 export type MessageKind = "text" | "file" | "system" | "tap";
 
+/**
+ * What an owner asked an Agent to keep, change or forget and was not done, as their memory notice says it. `text`: what was not kept, or
+ * the note not forgotten; null for a `secret` (a password, a key, a card's number), which is never repeated. `kind`: whose room it would be
+ * in. `rule`: what a model may not write into a note, though its owner may; `long`: longer than an entry a model writes; `full`: no room;
+ * `unsure`: a note named beside words of forgetting that were not taken for a request to forget it.
+ */
+export interface Unkept {
+  kind: "owner" | "self";
+  why: "rule" | "secret" | "long" | "full" | "unsure";
+  text: string | null;
+}
+
 /** Machine-readable system notices. `actorId` is whoever caused it; it is also stored as `sender_id`. */
 export type SystemEvent =
   | { event: "group_created"; actorId: string; title: string; memberIds: string[] }
@@ -71,6 +83,8 @@ export type SystemEvent =
       phase?: "rest" | "dream";
       /** The number of lines (`lines.length`); added when it is stored. */
       count?: number;
+      /** What the owner asked for and was not done (memory/pipeline.ts `notDone`); absent when there is none of it. Its `changeId` may be of a change that changed nothing. */
+      notKept?: Unkept[];
       /**
        * A hearsay notice (memory/hearsay.ts): per line, where, from whom and when it was heard — the link that lets an erasure or a removed
        * message change that line later (memory/heard-notices.ts). Absent on every other notice, and on hearsay notices from before.

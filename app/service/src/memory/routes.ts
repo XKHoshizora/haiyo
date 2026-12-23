@@ -20,6 +20,7 @@ import { noCallCanStart } from "./call.ts";
 import { recentLearned } from "./learned.ts";
 import { forgetManner, mannersShown, startManner } from "./manners.ts";
 import { loadNotes } from "./passage.ts";
+import { showAgain } from "./pipeline.ts";
 import { endPermit, listPermits, toldOf } from "./permits.ts";
 import { CHANGE_KEEP_DAYS } from "./sweep.ts";
 import { ownerNote } from "./clean.ts";
@@ -52,16 +53,24 @@ const changeStatus = z.object({ status: z.enum(["applied", "undone", "discarded"
 const textField = z.string().max(10_000);
 const newNote = z.strictObject({ text: textField, vault: z.boolean().optional() });
 /**
- * A patch: a text, the vault, or both (the memory page's); or 以后别说 under a social reply (ring 1b): `vault: true` and the reply it was
- * pressed under (`from`), nothing else — its own shape, held to that reply (`vaultFromReply`).
+ * The version of the note the page showed (its view's `updatedAt`): a write that carries it changes nothing once the note is another
+ * (409 `note_changed`). A page opened before this was asked for sends none, and writes as it did.
+ */
+const shownVersion = z.iso.datetime({ precision: 3 }).optional();
+/**
+ * A patch: a text, the vault, or both (the memory page's), held to the version it showed; or 以后别说 under a social reply (ring 1b):
+ * `vault: true` and the reply it was pressed under (`from`), nothing else — its own shape, held to that reply (`vaultFromReply`).
  */
 const notePatch = z
   .strictObject({
     text: textField.optional(),
     vault: z.boolean().optional(),
+    updatedAt: shownVersion,
     from: z.strictObject({ conversationId: uuidParam, seq: z.number().int().positive().max(Number.MAX_SAFE_INTEGER) }).optional(),
   })
-  .refine((b) => (b.from !== undefined ? b.vault === true && b.text === undefined : b.text !== undefined || b.vault !== undefined));
+  .refine((b) => (b.from !== undefined ? b.vault === true && b.text === undefined && b.updatedAt === undefined : b.text !== undefined || b.vault !== undefined));
+/** What a DELETE of a note may say: the version it showed. */
+const noteGone = z.object({ updatedAt: shownVersion }).nullish();
 
 const noteView = z.object({
   id: z.string(),
@@ -149,6 +158,10 @@ export function registerMemoryRoutes(app: FastifyInstance, { readLimit }: { read
   // `count: true` says the room refused for the number of its notes, not for their weight (`left` is the weight really left either way).
   const roomFull = (left: number, count = false) => new AppError(409, "room_full", (count ? { left, count: true } : { left }) as unknown as ErrorDetails);
   const refused = () => new AppError(422, "note_refused");
+  /** Refuses a write of `note` held to the version `updatedAt` once the note is another. */
+  const mustBeAsShown = (note: Note, updatedAt: string | undefined): void => {
+    if (updatedAt !== undefined && note.updatedAt.toISOString() !== updatedAt) throw new AppError(409, "note_changed");
+  };
 
   /** What the room holds, with the notes as the owner sees them. */
   async function view(room: Room): Promise<z.infer<typeof roomView>> {
@@ -223,12 +236,17 @@ export function registerMemoryRoutes(app: FastifyInstance, { readLimit }: { read
     return made;
   }
 
-  async function edit(room: Room, ownerId: string, noteId: string, body: { text?: string; vault?: boolean }, log: FastifyBaseLogger) {
+  async function edit(room: Room, ownerId: string, noteId: string, body: { text?: string; vault?: boolean; updatedAt?: string }, log: FastifyBaseLogger) {
     const text = body.text === undefined ? undefined : ownerNote(body.text);
     if (text === null) throw refused();
+    // A note that is already as it is asked to be is no conflict: the same save sent again, its first answer lost on the way.
+    const asShown = (note: Note): void => {
+      if ((text !== undefined && text !== note.text) || (body.vault !== undefined && body.vault !== note.vault)) mustBeAsShown(note, body.updatedAt);
+    };
     const notesBefore = await listRoom(db, room);
     const before = notesBefore.find((n) => n.id === noteId);
     if (!before) throw notFound();
+    asShown(before);
     // Over the room already (no judgement is spent on it); asked again under the lock.
     if (text !== undefined && !editFits(room, notesBefore, before, text)) throw roomFull(leftIn(room, notesBefore, before));
     // A text change alone re-sorts, and only a note outside the vault that the owner never chose for: towards the vault.
@@ -241,6 +259,7 @@ export function registerMemoryRoutes(app: FastifyInstance, { readLimit }: { read
       const notes = await listRoom(t, room);
       const note = notes.find((n) => n.id === noteId);
       if (!note) throw notFound();
+      asShown(note);
       if (text !== undefined && !editFits(room, notes, note, text)) throw roomFull(leftIn(room, notes, note));
       // In the vault when it was read above, so its new text was not sorted; and its old one has been judged fit to share since (waiting.ts).
       // The owner edited a note in the vault: it stays there.
@@ -313,11 +332,12 @@ export function registerMemoryRoutes(app: FastifyInstance, { readLimit }: { read
     return outcome;
   }
 
-  async function remove(room: Room, noteId: string): Promise<{ ok: true }> {
+  async function remove(room: Room, noteId: string, updatedAt?: string): Promise<{ ok: true }> {
     // Under the room's lock like every write: an undo or a confirm of a change holds it while it reads the room.
     const gone = await db.tx(async (t) => {
       await lockRoom(t, room);
       const note = await readNote(t, room, noteId);
+      if (note) mustBeAsShown(note, updatedAt);
       return (await deleteNote(t, room, noteId)) ? { origin: note?.origin ?? null } : null;
     });
     if (!gone) throw notFound();
@@ -384,10 +404,10 @@ export function registerMemoryRoutes(app: FastifyInstance, { readLimit }: { read
     return req.body.from !== undefined ? vaultFromReply(room, me.id, req.params.id, req.body.from, null) : edit(room, me.id, req.params.id, req.body, req.log);
   });
 
-  api.delete("/api/memory/notes/:id", { schema: { params: noteParams, querystring: empty, body: empty.nullish(), response: { 200: ok } } }, async (req) => {
+  api.delete("/api/memory/notes/:id", { schema: { params: noteParams, querystring: empty, body: noteGone, response: { 200: ok } } }, async (req) => {
     const me = await requirePrincipal(req);
     await writeLimit(req, me.id);
-    return remove({ kind: "owner", ownerId: me.id }, req.params.id);
+    return remove({ kind: "owner", ownerId: me.id }, req.params.id, req.body?.updatedAt);
   });
 
   // --- one language for the palace ---------------------------------------------------------------------------------
@@ -582,12 +602,12 @@ export function registerMemoryRoutes(app: FastifyInstance, { readLimit }: { read
 
   api.delete(
     "/api/agents/:id/memory/notes/:noteId",
-    { schema: { params: agentNoteParams, querystring: empty, body: empty.nullish(), response: { 200: ok } } },
+    { schema: { params: agentNoteParams, querystring: empty, body: noteGone, response: { 200: ok } } },
     async (req) => {
       const me = await requirePrincipal(req);
       await writeLimit(req, me.id);
       const agent = await ownAgent(me.id, req.params.id);
-      return remove({ kind: "self", agentId: agent.id }, req.params.noteId);
+      return remove({ kind: "self", agentId: agent.id }, req.params.noteId, req.body?.updatedAt);
     },
   );
 
@@ -697,13 +717,7 @@ export function registerMemoryRoutes(app: FastifyInstance, { readLimit }: { read
         const report: { dropped: number } & FullRoom = { dropped: 0 };
         // The notice of the change is pushed to its owner again, now with its new status (read when it is sent) — also when
         // a confirmation found the change stale and discarded it.
-        const again = async (): Promise<void> => {
-          const notices = await db.query<{ seq: string }>(
-            "select seq::text from messages where conversation_id = $1 and kind = 'system' and body ->> 'changeId' = $2",
-            [agent.conversationId, req.params.changeId],
-          );
-          for (const n of notices.rows) app.realtime.pushNoticeAgain(agent.conversationId, me.id, Number(n.seq));
-        };
+        const again = () => showAgain({ db, pages: app.realtime }, me.id, { changeId: req.params.changeId, conversationId: agent.conversationId });
         let decided: { status: typeof wanted };
         try {
           const kind = verb === "discard" ? null : await changeKind(db, req.params.changeId);

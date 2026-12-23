@@ -890,6 +890,9 @@ async function readChange(t: Tx, ownerId: string, changeId: string): Promise<Cha
   return r ? { agentId: r.agent_id, status: r.status, ops: r.ops.filter((s): s is StoredOp => !isHearsayOp(s)), hearsay: r.ops.filter(isHearsayOp), full: r.full } : null;
 }
 
+/** The notes a stored op names: its own, and those a merge takes in. */
+export const notesOf = (s: StoredOp): string[] => [s.noteId, ...(s.removed ?? []).map((r) => r.noteId)].filter((id): id is string => id !== null);
+
 const resolve = (t: Tx, changeId: string, status: "undone" | "discarded" | "applied", extra?: { ops: StoredOp[]; full: boolean }) =>
   extra
     ? t.query(`update memory_changes set status = $2, ops = $3::jsonb, "full" = $4, resolved_at = now() where id = $1`, [changeId, status, JSON.stringify(extra.ops), extra.full])
@@ -1233,6 +1236,44 @@ export async function discardPendingOf(t: Tx, ownerId: string, agentId: string):
   const { rowCount } = await t.query("update memory_changes set status = 'discarded', resolved_at = now() where owner_id = $1 and agent_id = $2 and status = 'pending'", [ownerId, agentId]);
   return rowCount ?? 0;
 }
+
+/** A change of the owner's, and the conversation its notice stands in. */
+export interface ChangeAt {
+  changeId: string;
+  conversationId: string;
+}
+
+/**
+ * Closes the owner's cards that wait about a note one of the changes `written` names (a review's own, in its transaction): what the owner has
+ * said since is done, or asked, there. Whichever of their Agents asked: the owner's room is shared. A card's replaces, removes and locks go
+ * together, for they could be confirmed only together (`confirmChange`); what it asks of other notes on their own — an add, a merge, a split,
+ * a request to unlock — goes on waiting, and with nothing left the card is discarded. A request to unlock among `written` closes nothing.
+ * Returned: the cards it changed, whose notices are to be shown again.
+ */
+export async function closeWaiting(t: Tx, ownerId: string, written: readonly string[]): Promise<ChangeAt[]> {
+  if (written.length === 0) return [];
+  await lockAccount(t, ownerId);
+  const { rows } = await t.query<{ id: string; conversation_id: string; phase: "rest" | "dream"; ops: StoredOp[]; full: boolean; mine: boolean }>(
+    `select id, conversation_id, phase, ops, "full", id = any($2::uuid[]) as mine from memory_changes
+      where owner_id = $1 and (status = 'pending' or id = any($2::uuid[])) order by id for update`,
+    [ownerId, written],
+  );
+  const named = new Set(rows.flatMap((r) => (r.mine ? r.ops.flatMap((s) => (s.op === "add" || s.op === "unlock" ? [] : notesOf(s))) : [])));
+  const closed: ChangeAt[] = [];
+  for (const r of rows) {
+    const about = (s: StoredOp): boolean => notesOf(s).some((id) => named.has(id));
+    if (r.mine || !r.ops.some(about)) continue;
+    const together = (s: StoredOp): boolean => r.phase === "rest" && (s.op === "replace" || s.op === "remove" || s.op === "lock");
+    const left = r.ops.filter((s) => !about(s) && !together(s));
+    if (left.length === 0) await resolve(t, r.id, "discarded");
+    else await t.query("update memory_changes set ops = $2::jsonb where id = $1", [r.id, JSON.stringify(left)]);
+    closed.push({ changeId: r.id, conversationId: r.conversation_id });
+  }
+  return closed;
+}
+
+/** Records a change that changed nothing: what a notice stands on that only says what was not kept. */
+export const recordNothing = (t: Tx, who: Ids, conversationId: string): Promise<string> => writeChange(t, who, conversationId, "applied", [], false);
 
 /** Declines a pending change of the owner's; no note is changed. Null when it is not theirs or not pending. */
 export async function discardChange(t: Tx, ownerId: string, changeId: string): Promise<"discarded" | null> {
