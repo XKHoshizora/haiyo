@@ -17,7 +17,7 @@ import { applyDream, applyOps, discardPendingOf, endWaits, proposeUnlocks, vault
 import { reviewCall, type MemoryCallReport } from "./call.ts";
 import { joinedNote, joinNotes, modelNote } from "./clean.ts";
 import { judgeComplaints, recordManners, type Tally } from "./manners.ts";
-import { lookedAt, parseAnswer, parseOps, refusedInPlace, sameKey, type Op } from "./ops.ts";
+import { lookedAt, parseAnswer, parseOps, refusedOps, sameKey, type Op } from "./ops.ts";
 import { linesOf, notForOthersAt, readReview, type RefNote, type ReviewInput } from "./review.ts";
 import { duplicateOf, ownerAsked, sortNote, worthKeeping, type KnownNote, type SortDeps } from "./sort.ts";
 import { count, countNoteOps } from "./stats.ts";
@@ -386,10 +386,14 @@ export async function runReview(deps: PipelineDeps, job: ReviewJob, ctx: ReviewC
   if (answer === null && !ctx.closing.aborted && report.refused === true) return "refused";
   if (answer === null || ctx.closing.aborted) return;
 
-  const parsed = parseOps(answer, new Set(input.refs.keys()), [...input.existing, ...pending.texts.map((p) => p.text)], input.given, {
-    lines: new Set(input.manners.lines.keys()),
-    refs: new Set(input.manners.refs.keys()),
-  }).filter((op) => allowed(op, kinds, group, input.refs));
+  const parsed = parseOps(
+    answer,
+    input.refs,
+    [...input.existing, ...pending.texts.map((p) => p.text)],
+    input.given,
+    { lines: new Set(input.manners.lines.keys()), refs: new Set(input.manners.refs.keys()) },
+    input.said,
+  ).filter((op) => allowed(op, kinds, group, input.refs));
   // 用上了 (T0.3): what the answer claims of which reply used which new note, of the pairs it was offered (`parseOps`) — set apart at once: a
   // claim changes no note, and is written only as far as the program can still prove it (`markUsed`, below, in the review's transaction).
   const uses: UseClaim[] = parsed.flatMap((op) => {
@@ -400,17 +404,16 @@ export async function runReview(deps: PipelineDeps, job: ReviewJob, ctx: ReviewC
   // 怎么跟你说话 (slice 1): the complaints the answer names change no note either, and are judged after everything a note needs (below).
   const complained = parsed.filter((op) => op.op === "manner");
   const answered = parsed.filter((op) => op.op !== "used" && op.op !== "manner");
+  // What the cleaning refused (a text, a shape) is dropped by itself, with whatever else the answer wants of the same note: the rest stands.
+  const refused = refusedOps(answer, input.refs, input.said, input.manners.lines.size > 0);
   // The ops that change a note in place depend on one another (the room check of one counts on the space another frees), so they are decided as one group,
   // before anything else: when any of them names a note a pending change of this owner already touches (the waiting card already asks
-  // about it), or the cleaning refused the text or the shape of one of them (it is gone from `answered`: the others would be half of it), ALL of them
-  // are dropped (adds and `seen` still go on). One whose note changed since it was read drops them all too, decided where they are
+  // about it), ALL of them are dropped (adds and `seen` still go on). One whose note changed since it was read drops them all too, decided where they are
   // applied (apply.ts `plan`). A lock dropped with the others still says that its note is private (`endWaits`, below).
-  const waits =
-    refusedInPlace(answer, new Set(input.refs.keys()), input.manners.lines.size > 0) ||
-    answered.some((op) => {
-      const note = inPlace(op) ? input.refs.get(op.ref) : undefined;
-      return note !== undefined && pending.touched.has(noteKey(note.kind, note.id));
-    });
+  const waits = refused.half || answered.some((op) => {
+    const note = inPlace(op) ? input.refs.get(op.ref) : undefined;
+    return note !== undefined && pending.touched.has(noteKey(note.kind, note.id));
+  });
   // A merge (`merge` op: which notes are one thing, ids only) is applied on its own, apart from everything else; one naming a note a
   // pending change of this owner touches is dropped (the waiting card already asks about it).
   const merges = answered.filter(
@@ -421,7 +424,7 @@ export async function runReview(deps: PipelineDeps, job: ReviewJob, ctx: ReviewC
         return pending.touched.has(noteKey(note.kind, note.id));
       }),
   );
-  const ops = (waits ? answered.filter((op) => !inPlace(op)) : answered).filter((op) => op.op !== "merge");
+  const ops = answered.filter((op) => op.op !== "merge" && !(inPlace(op) && (waits || refused.refs.has(op.ref))));
   // With MEMORY.mergeAuto "on" (the default) a merge's notes are joined in their own words, oldest first (`joinedMerges`), nobody is asked.
   // One whose notes say one same thing is no merge, and one whose joined note cannot be written is skipped: either way nothing happens to
   // its notes. With "off" a merge is ignored. The joined notes are not sorted (no judge): their vault state follows their notes'.
@@ -433,13 +436,13 @@ export async function runReview(deps: PipelineDeps, job: ReviewJob, ctx: ReviewC
   // of either room (the Agent's own notes are read in groups too), by a replace's new text or an add (a combine written as replace +
   // remove). Which text took what cannot be told, so every such text of the answer goes into the vault, whatever the sorting and the
   // owner's setting say. It is recorded with the op, applied at once or on a card alike, and a confirmed card applies it as recorded.
-  vaultBesideVaultRemoves(ops, input.refs, sorted.vaults);
+  vaultBesideVaultRemoves(ops, answered, input.refs, sorted.vaults);
   // What the owner said again: the notes the answer's adds repeat, by the judgement or word for word, are one stronger (below).
   const mentioned = ops.flatMap((o) => {
     const n = o.op === "seen" ? input.refs.get(o.ref) : undefined;
     return n ? [{ kind: n.kind, id: n.id }] : [];
   });
-  const repeats = [...sorted.repeats, ...mentioned, ...(await exactRepeats(deps, agent, kinds, answer, ops, input.manners.lines.size > 0))];
+  const repeats = [...sorted.repeats, ...mentioned, ...(await exactRepeats(deps, agent, kinds, answer, ops, input))];
   // A `seen` only says the owner mentioned a note again (above): there is nothing in it to apply, record or tell.
   const changes = ops.filter((o) => o.op !== "seen");
   // Judged outside any transaction: for the replaces and removes, whether the owner asked to forget (one request for the answer, when it
@@ -527,6 +530,7 @@ export async function runReview(deps: PipelineDeps, job: ReviewJob, ctx: ReviewC
         duplicates: sorted.duplicates,
         rooms: roomOf(config),
         ...(!group && keptAt !== null ? { keptAt } : {}),
+        said: input.said,
       });
     if (direct.length > 0) {
       const result = await apply(direct, locked.memoryAsk ? "pending" : "applied");
@@ -703,13 +707,13 @@ function allowed(op: Op, kinds: ReadonlySet<NoteKind>, group: boolean, refs: Map
 }
 
 /**
- * When `ops` remove a note in the vault, each `replace`'s new text and each `add`'s text among them, of either room, is put in the vault
- * (`vaults`, by `vaultKey`, `unsure` false), whatever its sorting said. A text that carries a vault note's content while the answer does
- * not remove that note cannot be told: the sorting alone decides it. It is a rule and no judgement that failed to come, so such a text
- * waits for none: it stays in the vault.
+ * When the answer (`answered`) removes a note in the vault, each `replace`'s new text and each `add`'s text among the `ops` left of it, of
+ * either room, is put in the vault (`vaults`, by `vaultKey`, `unsure` false), whatever its sorting said — also when that remove itself is
+ * not done. A text that carries a vault note's content while the answer does not remove that note cannot be told: the sorting alone decides
+ * it. It is a rule and no judgement that failed to come, so such a text waits for none: it stays in the vault.
  */
-function vaultBesideVaultRemoves(ops: readonly Op[], refs: ReadonlyMap<string, RefNote>, vaults: Map<string, Sorted>): void {
-  if (!ops.some((op) => op.op === "remove" && refs.get(op.ref)?.vault === true)) return;
+function vaultBesideVaultRemoves(ops: readonly Op[], answered: readonly Op[], refs: ReadonlyMap<string, RefNote>, vaults: Map<string, Sorted>): void {
+  if (!answered.some((op) => op.op === "remove" && refs.get(op.ref)?.vault === true)) return;
   for (const op of ops) {
     const kind = op.op === "replace" ? refs.get(op.ref)?.kind : op.op === "add" ? op.kind : undefined;
     if ((op.op === "replace" || op.op === "add") && kind !== undefined) vaults.set(vaultKey(kind, op.text), { vault: true, unsure: false });
@@ -792,17 +796,17 @@ async function sortOps(
  * (it is not new), and what the owner said again is what makes the note stronger. Only notes of the rooms this review may
  * change, whether or not it was shown them (in a group the vault is not shown, but is repeated all the same).
  */
-async function exactRepeats(deps: PipelineDeps, agent: AgentRow, kinds: ReadonlySet<NoteKind>, answer: string, kept: Op[], manners: boolean): Promise<Array<{ kind: NoteKind; id: string }>> {
+async function exactRepeats(deps: PipelineDeps, agent: AgentRow, kinds: ReadonlySet<NoteKind>, answer: string, kept: Op[], input: ReviewInput): Promise<Array<{ kind: NoteKind; id: string }>> {
   const parsed = parseAnswer(answer);
   const list = typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? (parsed as { ops?: unknown }).ops : undefined;
   if (!Array.isArray(list)) return [];
   const keptKeys = new Set(kept.flatMap((o) => (o.op === "add" ? [sameKey(o.text)] : [])));
   const said = new Set<string>();
-  for (const raw of lookedAt(list, manners)) {
+  for (const raw of lookedAt(list, input.manners.lines.size > 0)) {
     if (typeof raw !== "object" || raw === null) continue;
     const { op, kind, text } = raw as { op?: unknown; kind?: unknown; text?: unknown };
     if (op !== "add" || (kind !== "owner" && kind !== "self") || !kinds.has(kind) || typeof text !== "string") continue;
-    const clean = modelNote(text);
+    const clean = modelNote(text, input.said);
     if (clean !== null && !keptKeys.has(sameKey(clean))) said.add(sameKey(clean));
   }
   if (said.size === 0) return [];

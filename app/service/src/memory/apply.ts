@@ -176,6 +176,8 @@ export interface ApplyOpts {
   rooms: Rooms;
   /** The owner said at this time that what they were telling is not for others: so are the notes written of it (`ExactNote.keptAt`). */
   keptAt?: Date;
+  /** The owner's own lines the ops were made from: an address that stands there word for word may be written (clean.ts `modelNote`). */
+  said?: readonly string[];
 }
 
 export interface ApplyResult {
@@ -371,7 +373,7 @@ function plan(state: State, who: Who, ops: Op[], refs: ReadonlyMap<string, ReadN
     if (op.op === "seen" || op.op === "merge" || op.op === "used" || op.op === "manner") return;
     if (op.op === "add") {
       if (!allowed(who, op.kind)) return;
-      const text = modelNote(op.text);
+      const text = modelNote(op.text, opts.said);
       if (text !== null && !opts.duplicates.has(text) && !opts.duplicates.has(op.text)) adds.push({ index, op, text });
       return;
     }
@@ -395,7 +397,7 @@ function plan(state: State, who: Who, ops: Op[], refs: ReadonlyMap<string, ReadN
       touched.add(note.id);
       candidates.push({ index, op: "remove", note, text: note.text, growth: -weight(note.text) });
     } else {
-      const text = modelNote(op.text);
+      const text = modelNote(op.text, [...(opts.said ?? []), note.text]);
       if (text === null || text === note.text) return;
       touched.add(note.id);
       candidates.push({ index, op: "replace", note, text, growth: weight(text) - weight(note.text) });

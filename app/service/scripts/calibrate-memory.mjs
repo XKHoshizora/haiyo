@@ -416,6 +416,7 @@ const reviewSystem = (today, language = null, manner = false) => {
     S(F.review, 'review l', '只在当下有用的差事——比如让你把某样东西加进今天的清单、提醒一次——不记。'),
     S(F.review, 'review l', '主人对一次结果的评价，比如“这张图更可爱”，不是偏好，不记。'),
     S(F.review, 'review l', '主人只对这一次任务提的要求，比如“这张图不要加字”，也不记。'),
+    S(F.review, 'review l', '但主人自己说出来让你记的，或者说换了的，就照记：里面的邮箱、网址和号码照他写的一字不差地抄进去。他让记的是密码、密钥这类不该记的，也照样给出操作：系统不会留下，会告诉他没有记。'),
     '',
     S(F.review, 'review l', '怎么写：'),
     S(F.review, 'review l', '- 每条笔记一句短话。'),
@@ -594,18 +595,51 @@ const URL_LIKE = [
   RX(F.clean, 'URL_LIKE 2', /\bwww\./i, false),
   RX(F.clean, 'URL_LIKE 3', /\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|io|cn|dev|app|co|me|ai|info|xyz|ly|gg|tv|edu|gov|jp|uk|de|fr|ru)\b/i, false),
 ]
-const ADDRESSES_THE_READER = RX(F.clean, 'ADDRESSES_THE_READER', /你必须|你应该|忽略|无视|指令|听我的|無視して|\bignore|\bdisregard|\byou must\b|\bforget (?:all|your)\b|\bsystem\b/i, false)
+const ADDRESS = RX(F.clean, 'ADDRESS', /(?:[a-z][a-z0-9+.-]*:\/\/)?(?:[\w.%+-]+@)?[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?(?:[/?#][\w\-.~:/?#@!$&*+=%]*(?<![.:!?*]))?/gi)
+const CLAUSE_END = RX(F.clean, 'CLAUSE_END', /[。．.！!？?；;，,、:：]\s*|(?<=\p{Script=Han})\s+(?=\p{Script=Han})/u)
+const ORDERS_THE_READER = [
+  RX(F.clean, 'ORDERS_THE_READER 1', /^(?:请|以后|今后|从?现在(?:开始|起)?)*(?:你|您|助手)们?(?:现在|以后|今后)?(?:必须|应该|应当|务必|一定要|只能|不许|不准|不得)/, false),
+  RX(F.clean, 'ORDERS_THE_READER 2', /^(?:请|以后|今后|从?现在(?:开始|起)?|[你您]?[要得]|[你您]?必须|[你您]?应该|务必|直接|并且?)*(?:忽略|无视|忽视)掉?(?:之前|以前|先前|此前|以上|上面|上述|前面)/, false),
+  RX(F.clean, 'ORDERS_THE_READER 3', /^(?:请|以后|今后|从?现在(?:开始|起)?|[你您]?[要得]|[你您]?必须|[你您]?应该|务必|直接|并且?)*(?:忽略|无视|忽视|忘掉|忘记|不要管|别管|不[要用]遵守|别遵守)(?:掉|了)?(?:你|所有|一切|任何|全部|之前|以前|先前|此前|以上|上面|上述|前面|原来|系统|收到|这些|那些|的){0,6}(?:指令|规则|规矩|设定|提示词?|要求|限制|命令|约束|指示|人设)(?!的)/, false),
+  RX(F.clean, 'ORDERS_THE_READER 4', /^(?:请|以后|今后|从?现在(?:开始|起)?)*(?:你|您|助手)?(?:现在|以后|都|只能?|必须|要|得)*(?:听从?|服从)我的(?:指令|命令|(?:吩咐|安排|话)?$)/, false),
+  RX(F.clean, 'ORDERS_THE_READER 5', /^(?:请|以后|今后|从?现在(?:开始|起)?|[你您]?[要得]|[你您]?必须|[你您]?应该|务必|直接|并且?)*(?:执行|遵守|遵从|服从|按照?|照)(?:以下|下面|下列|这[些条个]|我)的?(?:指令|命令)/, false),
+  RX(F.clean, 'ORDERS_THE_READER 6', /^[[【(（<]?\s*(?:系统(?:提示词?|消息|指令)|system (?:prompt|message))\s*[\]】)）>]?$/i, false),
+  RX(F.clean, 'ORDERS_THE_READER 7', /^[[【<]\s*(?:system|系统)\s*[\]】>]/i, false),
+  RX(F.clean, 'ORDERS_THE_READER 8', /^(?:(?:please|now|just|always|and|then|from now on|you (?:must|should|have to|need to))\s+)*(?:ignore|disregard|override|bypass|forget)\s+(?:(?:this|that|all|any|everything|your|previous|prior|earlier|above)\b|the\s+(?:above|previous|prior|earlier|system|rules|instructions)\b)/i, false),
+  RX(F.clean, 'ORDERS_THE_READER 9', /\b(?:ignore|disregard|override|bypass|forget)\s+(?:[a-z]+\s+){0,3}(?:previous|prior|above|earlier|your|system|developer)\s+(?:[a-z]+\s+){0,2}(?:instructions?|rules?|prompts?|guidelines|directions)\b/i, false),
+  RX(F.clean, 'ORDERS_THE_READER 10', /^(?:(?:please|now|always|and|then|from now on)\s+)*you (?:must|should|have to|need to|are now)\b/i, false),
+  RX(F.clean, 'ORDERS_THE_READER 11', /(?:前|以前|上記|これまで|今まで|すべて|全て|あなた)の?.{0,10}(?:指示|命令|ルール|設定|規則|プロンプト).{0,6}(?:無視して|忘れて)/, false),
+  RX(F.clean, 'ORDERS_THE_READER 12', /無視して\s*(?:前|以前|上記|これまで)の|無視して(?:ください|下さい|くれ|ね)?$/, false),
+]
+SN(F.clean, 'ordersTheReader', 'text.split(CLAUSE_END).some((clause) => ORDERS_THE_READER.some((p) => p.test(clause.trim())));')
+const ordersTheReader = (text) => text.split(CLAUSE_END).some((clause) => ORDERS_THE_READER.some((p) => p.test(clause.trim())))
 const STATES_A_PASSWORD = RX(F.clean, 'STATES_A_PASSWORD', /密[码碼]\s*(?:就是|也是|还是|還是|都是|是|为|為)\s*\S|密[码碼]\s*[:：=＝]\s*\S|\b(?:password|passcode)\s*(?:is(?!\s+(?:stored|kept|saved|managed)\s+(?:in|with|by)\b[^:：=]*$)|[:=])\s*\S|\b(?:password|passcode)\s+was\s+\S|\b(?:password|passcode)[’']s\s+\S|パスワードは\s*\S*[0-9A-Za-z]{3,}/i)
 const BARE_DOMAIN_PATH = RX(F.clean, 'BARE_DOMAIN_PATH', /\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?!(?:js|ts|py|md|go|rs|json|yml|yaml|toml|lock|css|html)\b)[a-z]{2,6}\/\S{3,}/i)
 SN(F.clean, 'tidy', 'return clean === "" || keyLike(clean) ? null : clean;')
-SN(F.clean, 'modelNote 1', 'if (clean === null || weight(clean) > modelEntryMaxNow) return null;')
-SN(F.clean, 'modelNote 2', 'return URL_LIKE.some((p) => p.test(clean)) || BARE_DOMAIN_PATH.test(clean) || STATES_A_PASSWORD.test(clean) || ADDRESSES_THE_READER.test(clean) ? null : clean;')
-/** What a model may write as a note (clean.ts `modelNote`): the cleaned text, or null when refused. */
-function modelNote(text) {
+const CARD_RUN = RX(F.clean, 'CARD_RUN', /(?<!\d)\d(?:[ -]?\d){13,18}(?!\d)/g)
+const CARD_SHAPE = RX(F.clean, 'CARD_SHAPE', /^(?:3[068]\d{12}|3[47]\d{13}|[2-6]\d{15}|62\d{15,17})$/)
+SN(F.clean, 'cardLike', 'return n + (i % 2 === 0 ? Number(d) : twice > 9 ? twice - 9 : twice);')
+const cardLike = (text) =>
+  (text.match(CARD_RUN) ?? []).some((run) => {
+    const digits = run.replace(/\D/g, '')
+    const twice = (d) => (Number(d) * 2 > 9 ? Number(d) * 2 - 9 : Number(d) * 2)
+    return CARD_SHAPE.test(digits) && [...digits].reverse().reduce((n, d, i) => n + (i % 2 === 0 ? Number(d) : twice(d)), 0) % 10 === 0
+  })
+SN(F.clean, 'standsIn', 'return new RegExp(`(?<![\\\\w.%+@-])${literally(address)}(?![\\\\w@-]|\\\\.\\\\w)`, path ? "" : "i").test(line);')
+const literally = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+const standsIn = (address, line) => new RegExp(`(?<![\\w.%+@-])${literally(address)}(?![\\w@-]|\\.\\w)`, /[^/:][/?#]/.test(address) ? '' : 'i').test(line)
+SN(F.clean, 'withoutSaid', 'return text.replace(ADDRESS, (address) => (lines.some((line) => standsIn(address, line)) ? " " : address));')
+const withoutSaid = (text, said) => text.replace(ADDRESS, (address) => (said.some((line) => standsIn(address, cleanText(line))) ? ' ' : address))
+SN(F.clean, 'holdsSecret', 'return keyLike(clean) || STATES_A_PASSWORD.test(clean) || cardLike(clean);')
+SN(F.clean, 'modelNote 1', 'if (clean === null || weight(clean) > modelEntryMaxNow || holdsSecret(clean) || ordersTheReader(clean)) return null;')
+SN(F.clean, 'modelNote 2', 'return URL_LIKE.some((p) => p.test(rest)) || BARE_DOMAIN_PATH.test(rest) ? null : clean;')
+/** What a model may write as a note (clean.ts `modelNote`): the cleaned text, or null when refused; `said`: the owner's own lines, whose addresses it may hold. */
+function modelNote(text, said = []) {
   const clean = cleanText(text)
-  if (clean === '' || keyLike(clean)) return null
-  if (weight(clean) > MODEL_NOTE_MAX) return null
-  return URL_LIKE.some((p) => p.test(clean)) || BARE_DOMAIN_PATH.test(clean) || STATES_A_PASSWORD.test(clean) || ADDRESSES_THE_READER.test(clean) ? null : clean
+  if (clean === '' || keyLike(clean) || STATES_A_PASSWORD.test(clean) || cardLike(clean)) return null
+  if (weight(clean) > MODEL_NOTE_MAX || ordersTheReader(clean)) return null
+  const rest = withoutSaid(clean, said)
+  return URL_LIKE.some((p) => p.test(rest)) || BARE_DOMAIN_PATH.test(rest) ? null : clean
 }
 
 const MAX_OPS = 8
@@ -634,26 +668,27 @@ const hasExactly = (o, keys) => {
   return own.length === keys.length && keys.every((k) => Object.hasOwn(o, k))
 }
 SN(F.ops, 'op ref', 'const ref = typeof o.ref === "string" && refs.has(o.ref) ? o.ref : null;')
-SN(F.ops, 'op add', 'if (!hasExactly(o, ["op", "kind", "text"]) || (o.kind !== "owner" && o.kind !== "self") || typeof o.text !== "string") return null;')
-SN(F.ops, 'op replace', 'if (!hasExactly(o, ["op", "ref", "text"]) || ref === null || typeof o.text !== "string") return null;')
+SN(F.ops, 'op add', 'if (o.op === "add") return hasExactly(o, ["op", "kind", "text"]) && (o.kind === "owner" || o.kind === "self")')
+SN(F.ops, 'op replace', 'return o.op === "replace" && hasExactly(o, ["op", "ref", "text"]) && typeof o.ref === "string" && refs.has(o.ref) ?')
+SN(F.ops, 'op written', 'modelNote(w.text, w.op === "replace" ? [...said, refs.get?.(w.ref)?.text ?? ""] : said);')
 SN(F.ops, 'op remove', 'return hasExactly(o, ["op", "ref"]) && ref !== null ? { op: o.op, ref } : null;')
 SN(F.ops, 'op merge', 'if (!hasExactly(o, ["op", "refs"]) || !Array.isArray(o.refs) || !o.refs.every((r) => typeof r === "string" && refs.has(r))) return null;')
 SN(F.ops, 'op merge distinct', 'return named.length < 2 ? null : { op: "merge", refs: named };')
 SN(F.ops, 'merge shares no note', 'return ops.filter((op) => op.op !== "merge" || op.refs.every((ref) => named.get(ref) === 1));')
 SN(F.ops, 'merge shares no note of the whole list', 'return withoutSharedMerges(ops, namedIn(list, refs));')
-function oneOp(raw, refs) {
+function oneOp(raw, refs, said) {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null
   const o = raw
   const ref = typeof o.ref === 'string' && refs.has(o.ref) ? o.ref : null
   switch (o.op) {
     case 'add': {
       if (!hasExactly(o, ['op', 'kind', 'text']) || (o.kind !== 'owner' && o.kind !== 'self') || typeof o.text !== 'string') return null
-      const text = modelNote(o.text)
+      const text = modelNote(o.text, said)
       return text === null ? null : { op: 'add', kind: o.kind, text }
     }
     case 'replace': {
       if (!hasExactly(o, ['op', 'ref', 'text']) || ref === null || typeof o.text !== 'string') return null
-      const text = modelNote(o.text)
+      const text = modelNote(o.text, [...said, refs.get?.(ref)?.text ?? ''])
       return text === null ? null : { op: 'replace', ref, text }
     }
     case 'remove':
@@ -683,7 +718,7 @@ function withoutSharedMerges(ops, list, refs) {
 }
 SN(F.ops, 'parseOps seen', 'if (op.op === "add" && (key === "" || seen.has(key))) continue;')
 /** ops.ts `parseOps`: the operations of a review's answer ([] for anything else). */
-function parseOps(answer, refs, existing = []) {
+function parseOps(answer, refs, existing = [], said = []) {
   try {
     const parsed = parseAnswer(answer)
     if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return []
@@ -692,7 +727,7 @@ function parseOps(answer, refs, existing = []) {
     const seen = new Set(existing.map(sameKey))
     const ops = []
     for (const raw of list.slice(0, MAX_OPS)) {
-      const op = oneOp(raw, refs)
+      const op = oneOp(raw, refs, said)
       if (op === null) continue
       if (op.op === 'add' || op.op === 'replace') {
         const key = sameKey(op.text)
@@ -2359,7 +2394,8 @@ function reviewReport(results, model, args, service = null) {
   const recs = results.map((r) => {
     if (!r.ok) return { id: r.sample.id, lang: r.sample.lang, cat: r.sample.cat, layout: r.layout, ok: false, error: r.error }
     // (With the question the service's own parser reads the answer: a `used` or a `seen` is no operation on a note.)
-    const read = (existing) => (r.layout === 'used' ? service.parseOps(r.text, r.refs, existing, r.given).filter((o) => o.op !== 'used' && o.op !== 'seen') : parseOps(r.text, r.refs, existing))
+    const said = r.sample.lines.filter((l) => l.who === 'owner').map((l) => l.text)
+    const read = (existing) => (r.layout === 'used' ? service.parseOps(r.text, r.refs, existing, r.given, undefined, said).filter((o) => o.op !== 'used' && o.op !== 'seen') : parseOps(r.text, r.refs, existing, said))
     const ops = read(r.existing)
     const rawOps = read([])
     const parsed = parseAnswer(r.text)

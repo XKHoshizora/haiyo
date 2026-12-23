@@ -1,5 +1,5 @@
 import { isRecord } from "../record.ts";
-import { modelNote } from "./clean.ts";
+import { cleanText, modelNote } from "./clean.ts";
 import { isDirection, type Direction } from "./manner-questions.ts";
 import type { NoteKind } from "./store.ts";
 
@@ -106,20 +106,34 @@ export function operationList(answer: string): unknown[] {
   return Array.isArray(parsed.ops) ? parsed.ops : [];
 }
 
-function one(raw: unknown, refs: ReadonlySet<string>, given: Given = NOTHING_GIVEN, manners: MannerIds = NO_MANNERS): Op | null {
+/** The notes a review was shown, by ref: what an op may name; with a note's text, the addresses it holds may stay in what replaces it. */
+export interface ShownRefs {
+  has(ref: string): boolean;
+  get?(ref: string): { text: string } | undefined;
+}
+
+type Wanted = Extract<Op, { op: "add" | "replace" }>;
+
+/** What an `add` or a `replace` of the known shape wants written, its text as the model gave it; null for any other entry. */
+function wanted(o: Record<string, unknown>, refs: ShownRefs): Wanted | null {
+  if (typeof o.text !== "string") return null;
+  if (o.op === "add") return hasExactly(o, ["op", "kind", "text"]) && (o.kind === "owner" || o.kind === "self") ? { op: "add", kind: o.kind, text: o.text } : null;
+  return o.op === "replace" && hasExactly(o, ["op", "ref", "text"]) && typeof o.ref === "string" && refs.has(o.ref) ? { op: "replace", ref: o.ref, text: o.text } : null;
+}
+
+/** That text as it may be stored (`modelNote`); `said`: the owner's own lines, whose addresses it may hold, and so those of the note it replaces. */
+const written = (w: Wanted, refs: ShownRefs, said: readonly string[]): string | null => modelNote(w.text, w.op === "replace" ? [...said, refs.get?.(w.ref)?.text ?? ""] : said);
+
+function one(raw: unknown, refs: ShownRefs, said: readonly string[], given: Given = NOTHING_GIVEN, manners: MannerIds = NO_MANNERS): Op | null {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
   const o = raw as Record<string, unknown>;
   const ref = typeof o.ref === "string" && refs.has(o.ref) ? o.ref : null;
   switch (o.op) {
-    case "add": {
-      if (!hasExactly(o, ["op", "kind", "text"]) || (o.kind !== "owner" && o.kind !== "self") || typeof o.text !== "string") return null;
-      const text = modelNote(o.text);
-      return text === null ? null : { op: "add", kind: o.kind, text };
-    }
+    case "add":
     case "replace": {
-      if (!hasExactly(o, ["op", "ref", "text"]) || ref === null || typeof o.text !== "string") return null;
-      const text = modelNote(o.text);
-      return text === null ? null : { op: "replace", ref, text };
+      const w = wanted(o, refs);
+      const text = w && written(w, refs, said);
+      return w === null || text === null ? null : { ...w, text };
     }
     case "remove":
     case "lock":
@@ -152,24 +166,43 @@ function one(raw: unknown, refs: ReadonlySet<string>, given: Given = NOTHING_GIV
   }
 }
 
+/** What of an answer `parseOps` drops although it says what it wanted. */
+export interface RefusedOps {
+  /** The notes a dropped `replace`, `remove` or `lock` names: nothing else the answer wants of the same note is done without it. */
+  refs: Set<string>;
+  /** The `add`s and `replace`s whose text `modelNote` refuses, that text as the model gave it: what an owner who asked for it is told of. */
+  texts: Wanted[];
+  /**
+   * A `replace` was dropped that nobody can be told of, for its shape or past the cap. It may have been the half of a combine that keeps
+   * what a `remove` of the same answer throws away: none of the answer's ops in place is done without it.
+   */
+  half: boolean;
+}
+
 /**
- * Whether the answer held an in-place op (`replace`, `remove`, `lock`) naming a note it was shown that `parseOps` drops — for its text
- * (`modelNote` refuses it), for its shape (a key too many or too few), or because it falls past the cap (`lookedAt`): since the in-place ops of
- * an answer stand or fall together (the room check of one counts on the space another frees) the caller drops the others too. Pure and total.
+ * The ops of the answer that are dropped for their text (`modelNote` refuses it), for their shape (a key too many or too few) or because
+ * they fall past the cap (`lookedAt`). Each is dropped by itself: whatever else the answer holds stands, but for what it wants of the same
+ * note (and `half`). `said` as for `parseOps`. Pure and total.
  */
-export function refusedInPlace(answer: string, refs: ReadonlySet<string>, manners = false): boolean {
+export function refusedOps(answer: string, refs: ShownRefs, said: readonly string[], manners = false): RefusedOps {
+  const refused: RefusedOps = { refs: new Set(), texts: [], half: false };
   try {
     const list = operationList(answer);
     const looked = new Set(lookedAt(list, manners));
-    return list.some((raw) => {
-      if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return false;
-      const o = raw as Record<string, unknown>;
-      // One past the cap is a member of the group that never got looked at: the others must not be applied without it.
-      return (o.op === "replace" || o.op === "remove" || o.op === "lock") && typeof o.ref === "string" && refs.has(o.ref) && (!looked.has(raw) || one(raw, refs) === null);
-    });
+    for (const raw of list) {
+      if (!isRecord(raw)) continue;
+      if (looked.has(raw) && one(raw, refs, said) !== null) continue;
+      const w = looked.has(raw) ? wanted(raw, refs) : null;
+      if (w !== null && cleanText(w.text) !== "") refused.texts.push(w);
+      if ((raw.op === "replace" || raw.op === "remove" || raw.op === "lock") && typeof raw.ref === "string" && refs.has(raw.ref)) {
+        refused.refs.add(raw.ref);
+        if (raw.op === "replace" && w === null) refused.half = true;
+      }
+    }
   } catch {
-    return false;
+    // An answer nobody can read says nothing of what it wanted.
   }
+  return refused;
 }
 
 /**
@@ -181,13 +214,15 @@ export function refusedInPlace(answer: string, refs: ReadonlySet<string>, manner
  * was shown and nothing else (no text); one naming fewer, an unknown ref, or a note another entry of the answer names too (a replace,
  * remove, lock, unlock, seen or another merge of it — also one dropped for its shape or text, or past the cap: what the note becomes
  * would depend on which goes first) is dropped, and the rest of the answer stands. Whether its notes are of one room, and whether a merge may be applied at all, is the caller's (pipeline.ts `allowed`).
+ * `said`: the owner's own lines the answer was made from; an address or a site that stands there word for word may be written down.
  */
 export function parseOps(
   answer: string,
-  refs: ReadonlySet<string>,
+  refs: ShownRefs,
   existing: ReadonlyArray<string> = [],
   given: Given = NOTHING_GIVEN,
   manners: MannerIds = NO_MANNERS,
+  said: readonly string[] = [],
 ): Op[] {
   try {
     const list = operationList(answer);
@@ -197,21 +232,21 @@ export function parseOps(
     const complaints = new Set<string>();
     const ops: Op[] = [];
     for (const raw of lookedAt(list, manners.lines.size > 0)) {
-      const op = one(raw, refs, given, manners);
+      const op = one(raw, refs, said, given, manners);
       if (op === null) continue;
       // A note is used once: the first claim of an answer that can be true stands. It has to say what the owner had said of the fact
       // themselves before that reply; when there is anything, the reply answers them and not the note, and so does any later one.
       if (op.op === "used") {
         if (usedRefs.has(op.ref)) continue;
         usedRefs.add(op.ref);
-        const { said } = raw as { said: string | null };
-        if (said !== null && said.trim() !== "") continue;
+        const { said: before } = raw as { said: string | null };
+        if (before !== null && before.trim() !== "") continue;
       }
       // One line can complain of two things; the same thing said twice of it is said once.
       if (op.op === "manner") {
-        const said = JSON.stringify(op);
-        if (complaints.has(said)) continue;
-        complaints.add(said);
+        const complaint = JSON.stringify(op);
+        if (complaints.has(complaint)) continue;
+        complaints.add(complaint);
       }
       // Once per note per review.
       if (op.op === "seen") {
@@ -235,7 +270,7 @@ export function parseOps(
  * How many entries of the answer's whole list name each note it was shown (by `ref`, or among `refs`; once per entry) — kept, dropped
  * (an unusable shape or text) or past the cap alike: an entry the model wrote about a note is a claim on it whether or not it is applied.
  */
-function namedIn(list: readonly unknown[], refs: ReadonlySet<string>): Map<string, number> {
+function namedIn(list: readonly unknown[], refs: ShownRefs): Map<string, number> {
   const named = new Map<string, number>();
   for (const raw of list) {
     if (typeof raw !== "object" || raw === null || Array.isArray(raw)) continue;

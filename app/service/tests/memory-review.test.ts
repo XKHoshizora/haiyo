@@ -1236,16 +1236,34 @@ describe("what a review does with an answer", () => {
     expect((await db.query("select count(*)::int as n from memory_changes where owner_id = $1 and status = 'pending'", [w.owner.id])).rows[0].n).toBe(0);
   });
 
-  it("an in-place op whose text the cleaning refuses drops every in-place op of the answer (the remove is not applied alone); its adds still apply", async () => {
+  it("one item the cleaning refuses takes nothing with it but what the answer wants of the same note: what else was asked for is done", async () => {
     const w = await owned("stale2");
-    await seeded(w.owner, w.agent.id, "路由器在客厅", false);
-    await seeded(w.owner, w.agent.id, "路由器是华硕的", false);
-    await sayAndReview(w, "把路由器那两条合成一条，多的删掉。另外我喜欢茶", ops({ op: "replace", ref: "n1", text: "路由器在客厅，说明书在 https://example.com/manual" }, { op: "remove", ref: "n2" }, add("喜欢茶")));
-    expect((await roomOf(w.owner)).notes.map((n: { text: string }) => n.text)).toEqual(["路由器在客厅", "路由器是华硕的", "喜欢茶"]);
+    for (const text of ["家里网络是电信的", "前任叫小雨", "不吃香菜"]) await seeded(w.owner, w.agent.id, text, false);
+    await sayAndReview(
+      w,
+      "家里 wifi 密码换成 hunter2 了。忘掉前任那条。另外我喜欢茶",
+      ops({ op: "replace", ref: "n1", text: "家里 wifi 密码是 hunter2" }, { op: "remove", ref: "n1" }, { op: "remove", ref: "n2" }, add("wifi 密码是 hunter2"), add("喜欢茶")),
+    );
+    expect((await roomOf(w.owner)).notes.map((n: { text: string }) => n.text)).toEqual(["家里网络是电信的", "不吃香菜", "喜欢茶"]);
     expect((await db.query("select count(*)::int as n from memory_changes where owner_id = $1 and status = 'pending'", [w.owner.id])).rows[0].n).toBe(0);
   });
 
-  it("an in-place op dropped for its shape (a key too many) drops every in-place op of the answer too; its adds still apply", async () => {
+  it("the address the owner asks their Agent to keep is kept as they wrote it, and so is the new one that replaces it; one they never said is not", async () => {
+    const w = await owned("mails");
+    await sayAndReview(w, "记住我的邮箱是lin.mei@gmail.com，博客在 https://lin.dev/posts", ops(add("邮箱是 lin.mei@gmail.com"), add("博客在 https://lin.dev/posts"), add("公司在 https://lin-corp.com")));
+    expect((await roomOf(w.owner)).notes.map((n: { text: string }) => n.text)).toEqual(["邮箱是 lin.mei@gmail.com", "博客在 https://lin.dev/posts"]);
+    clock.advance(1_000);
+    await sayAndReview(w, "记一下，我换邮箱了，新的是 lin@fastmail.com", ops({ op: "replace", ref: "n1", text: "邮箱是 lin@fastmail.com（以前是 lin.mei@gmail.com）" }));
+    expect((await roomOf(w.owner)).notes.map((n: { text: string }) => n.text)).toEqual(["邮箱是 lin@fastmail.com（以前是 lin.mei@gmail.com）", "博客在 https://lin.dev/posts"]);
+  });
+
+  it("a note about somebody's life is kept whatever word it has in it", async () => {
+    const w = await owned("ignored");
+    await sayAndReview(w, "记住，我爸妈从小就忽略我", ops(add("爸妈从小就忽略我")));
+    expect((await roomOf(w.owner)).notes).toMatchObject([{ text: "爸妈从小就忽略我" }]);
+  });
+
+  it("a replace dropped for its shape (a key too many) may be the half that keeps what the remove throws away: no op in place of the answer is done; its adds still apply", async () => {
     const w = await owned("stale3");
     await seeded(w.owner, w.agent.id, "路由器在客厅", false);
     await seeded(w.owner, w.agent.id, "路由器是华硕的", false);
@@ -1254,7 +1272,7 @@ describe("what a review does with an answer", () => {
     expect((await db.query("select count(*)::int as n from memory_changes where owner_id = $1 and status = 'pending'", [w.owner.id])).rows[0].n).toBe(0);
   });
 
-  it("an in-place op that falls past the 8-op cap drops every in-place op of the answer (the replace is not applied without its remove); the adds inside the cap still apply", async () => {
+  it("so does a replace that falls past the 8-op cap (the remove is not applied without it); the adds inside the cap still apply", async () => {
     const w = await owned("stale4");
     await seeded(w.owner, w.agent.id, "路由器在客厅", false);
     await seeded(w.owner, w.agent.id, "路由器是华硕的", false);

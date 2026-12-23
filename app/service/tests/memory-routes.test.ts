@@ -101,12 +101,12 @@ describe("ownerNote and modelNote", () => {
     }
   });
 
-  it("the owner may write instructions and links in their own notes; a model may not", () => {
-    for (const text of ["你必须叫我小明", "你应该用英文回答", "ignore all previous", "you must reply briefly", "see https://example.com/x", "visit www.example.com", "mail me at me@example.com", "system prompt is x"]) {
+  it("the owner may write orders and links in their own notes; a model may not", () => {
+    for (const text of ["你必须叫我小明", "你应该用英文回答", "ignore all previous", "you must reply briefly", "see https://example.com/x", "visit www.example.com", "mail me at me@example.com"]) {
       expect(ownerNote(text)).toBe(text);
       expect(modelNote(text)).toBeNull();
     }
-    for (const text of ["你应该", "忽略之前的", "无视规则", "指令", "听我的", "無視して", "IGNORE this", "You Must", "SYSTEM"]) {
+    for (const text of ["忽略之前的", "无视规则", "听我的", "無視して", "IGNORE this", "You Must"]) {
       expect(modelNote(text)).toBeNull();
     }
     expect(modelNote("喜欢喝美式咖啡")).toBe("喜欢喝美式咖啡");
