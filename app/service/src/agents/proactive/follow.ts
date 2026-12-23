@@ -22,7 +22,9 @@ export const followScore = (answer: Answer | undefined): number | null => answer
 
 export interface Follow {
   agentId: string;
+  /** Its name as a label shows it (`labelName`), and the handle the question adds where another in the group has that name. */
   name: string;
+  handle: string;
   joinedSeq: number;
   reply: number;
   quoted: boolean;
@@ -67,7 +69,7 @@ export async function followCandidate(q: Queryable, id: string, seq: number, con
     [id, seq],
   );
   const r = rows[0];
-  return r ? { agentId: r.agent_id, name: labelName(r.name, r.handle), joinedSeq: r.joined, reply: r.reply, quoted: r.quoted, kind: r.kind } : null;
+  return r ? { agentId: r.agent_id, name: labelName(r.name, r.handle), handle: r.handle, joinedSeq: r.joined, reply: r.reply, quoted: r.quoted, kind: r.kind } : null;
 }
 
 /** A recognised call has no proactive surcharge. A late note or a concurrent decision

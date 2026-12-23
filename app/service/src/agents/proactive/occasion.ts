@@ -3,7 +3,8 @@ import { groupsOn } from "../../conversations/store.ts";
 import type { Queryable } from "../../db.ts";
 import type { Answer } from "../../judge/client.ts";
 import { handleOf } from "../../principals/store.ts";
-import { labelName } from "../runtime/prompt.ts";
+import { namesakesHere } from "../names.ts";
+import { callName, labelName } from "../runtime/prompt.ts";
 import { NEW_MARK, NOBODY, pickQuestion, type JudgeRequest, type Option } from "./candidates.ts";
 
 interface Seat {
@@ -54,12 +55,13 @@ export async function invitationAt(
       where m.conversation_id = $1 and m.left_seq is null and m.role = 'speaker' order by m.joined_seq, m.id`, [id],
   );
   if (!rows.some((m) => m.agent && m.joined >= notice.start && m.joined < seq)) return null;
+  const namesakes = await namesakesHere(q, id);
   return {
     senderId: notice.sender_id,
     social: notice.social,
     maker: notice.start === 0 ? notice.sender_id : null,
     people: rows.some((m) => !m.agent),
-    statement: statementOf(rows.map((m) => ({ ...m, name: labelName(m.name, m.handle) })), notice.start, seq, config.proactive.transcriptChars),
+    statement: statementOf(rows.map((m) => ({ ...m, name: callName(labelName(m.name, m.handle), m.handle, namesakes) })), notice.start, seq, config.proactive.transcriptChars),
   };
 }
 

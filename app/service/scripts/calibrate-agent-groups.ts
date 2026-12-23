@@ -2,7 +2,8 @@
 // are authored here. The offline check sends nothing. A measurement prints only counts, never a state, an answer or an error body.
 import { friendsSchema } from "../src/config.ts";
 import { createJudge, type Answer } from "../src/judge/client.ts";
-import { answeredAll, HUSH, sayWhich, type TranscriptLine } from "../src/agents/friends/continue.ts";
+import { answeredAll, HUSH, type TranscriptLine } from "../src/agents/friends/continue.ts";
+import { sayWhich } from "../src/agents/names.ts";
 import { callName, sameNamed } from "../src/agents/runtime/prompt.ts";
 import { candidates, GROUP_OPTIONS, groupQuestions, groupState, decideLine, rulesFor, whomItCalls } from "../src/agents/friends/group-decision.ts";
 

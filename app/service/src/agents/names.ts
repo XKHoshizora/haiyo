@@ -1,6 +1,7 @@
 import type { Queryable } from "../db.ts";
+import type { Mention } from "../messages/model.ts";
 import { handleOf } from "../principals/store.ts";
-import { sameNamed, type Namesakes } from "./runtime/prompt.ts";
+import { sameNamed, withHandle, type Namesakes } from "./runtime/prompt.ts";
 
 /** Everybody a text about a conversation may name, as `everybodyHereSql` gives them; null when there is nobody. */
 export type Everybody = Array<{ id: string; name: string; handle: string }> | null;
@@ -24,4 +25,21 @@ export const everybodyHereSql = (conversation: string): string =>
 export async function namesakesHere(q: Queryable, conversationId: string): Promise<Namesakes> {
   const { rows } = await q.query<{ here: Everybody }>(`select ${everybodyHereSql("$1")} as here`, [conversationId]);
   return sameNamed(rows[0]?.here ?? []);
+}
+
+/**
+ * A line's text as a model is shown it: after each mention of one of `shared` (`namesakesHere`), its handle. 「@小明」 says to a reader of the
+ * words alone that either 小明 was meant, and the other one answered beside the one picked (0.95 to 0.97, 2026-12-23): who was meant is
+ * stored with the message, so the words say it. `mentions`: the stored ones, in the order of the text; never read from the words, where a
+ * name may be the beginning of another or stand in a quote.
+ */
+export function sayWhich(text: string, mentions: readonly Mention[] | null, shared: Namesakes): string {
+  let said = "", at = 0;
+  for (const { id, start, length } of mentions ?? []) {
+    const handle = shared.get(id)?.handle;
+    if (handle === undefined || text.slice(start + 1, start + length).toLowerCase() === handle.toLowerCase()) continue; // (typed as its handle: said already)
+    said += withHandle(text.slice(at, start + length), handle);
+    at = start + length;
+  }
+  return said + text.slice(at);
 }

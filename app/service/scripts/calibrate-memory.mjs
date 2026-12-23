@@ -290,10 +290,10 @@ const ownInstructions = (name) =>
   tOwn`群里有一位成员叫「${name}」。在标着${NEW_MARK}的消息里，${name}自己说了一件关于自己的、以后还用得上的事：喜欢或不喜欢什么、习惯、安排、情况，或者要别人记住的事。只是闲聊、接话、提问、对别人的事发表看法，都不算。消息可能是任何语言。`
 SN(F.cand, 'transcript header', '`群聊记录：\\n${lines.join("\\n")}`')
 SN(F.cand, 'transcript line', '`${fresh ? NEW_MARK : ""}${quoted ? "【引用】" : ""}${name}${agent ? "（Agent）" : ""}：${cut(text, chars)}`')
-SN(F.cand, 'transcript line of', 'groupLine(labelName(r.name, r.handle), r.sender_kind === "agent", text, fresh, P.transcriptChars,')
+SN(F.cand, 'transcript line of', 'groupLine(callName(labelName(r.name, r.handle), r.handle, namesakes), r.sender_kind === "agent", text, fresh, P.transcriptChars,')
 SN(F.cand, 'transcript fresh', 'line(r, Number(r.seq) > judged)')
 SN(F.cand, 'transcript cut', 'const cut = (text: string, chars: number): string => Array.from(oneLine(text)).slice(0, chars).join("");')
-SN(F.cand, 'hearsay question', '{ key: f.key, type: "noul", instructions: (f.kind === "hearsay" ? hearsayInstructions : ownInstructions)(f.listener.ownerName) }')
+SN(F.cand, 'hearsay question', '{ key: f.key, type: "noul", instructions: (f.kind === "hearsay" ? hearsayInstructions : ownInstructions)(owner) }')
 SN(F.cand, 'hearsayKey', 'export const hearsayKey = (l: Pick<Listener, "key">): string => l.key;')
 SN(F.cand, 'ownKey', 'export const ownKey = (l: Pick<Listener, "key">): string => `${l.key}o`;')
 SN(F.listeners, 'listener key', 'key: `h${i + 1}`,')

@@ -1,12 +1,17 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { decideStart, leaseQuietPair } from "../src/agents/friends/start.ts";
 import { decideGroupStart, leaseQuietGroup } from "../src/agents/friends/group-start.ts";
 import { QUIET_ASKED } from "../src/agents/friends/group-start-facts.ts";
 import { namesakesHere } from "../src/agents/names.ts";
+import { optionsFor, requestFor } from "../src/agents/proactive/candidates.ts";
+import { followCandidate } from "../src/agents/proactive/follow.ts";
+import { listenersFor } from "../src/agents/proactive/listeners.ts";
+import { invitationAt } from "../src/agents/proactive/occasion.ts";
 import { callName, labelName, NO_NAMESAKES, sameNamed } from "../src/agents/runtime/prompt.ts";
+import { hearsayInput } from "../src/memory/hearsay.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
 import { hermetic } from "./errands-b-config.ts";
-import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
+import { api, befriend, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge } from "./helpers/judge.ts";
@@ -47,6 +52,7 @@ async function say(who: Actor, conv: string, text: string, mentions?: Array<{ id
   const sent = await api(app, who, "POST", `/api/conversations/${conv}/messages`, { text, clientTxn: `same${++n}`, ...(mentions ? { mentions } : {}) });
   expect(sent.status).toBe(201);
   await app.friends.idle();
+  return sent.json.message.seq as number;
 }
 /** The turn that waits, said by its Agent; what the model was given for it. */
 async function turn(text: string): Promise<ModelCall> {
@@ -54,6 +60,13 @@ async function turn(text: string): Promise<ModelCall> {
   gateway.reply(text);
   expect(await app.agentWorker.runOnce()).toBe(true);
   await app.friends.idle();
+  return gateway.calls.at(-1)!;
+}
+/** `who` calls `agent` in a group by picking its name from the list, and it answers; what the model was given for that. */
+async function called(who: Actor, conv: string, agent: Someone, text: string, reply: string): Promise<ModelCall> {
+  await say(who, conv, `@${agent.name} ${text}`, [{ id: agent.id, start: 0, length: agent.name.length + 1 }]);
+  gateway.reply(reply);
+  expect(await app.agentWorker.runOnce()).toBe(true);
   return gateway.calls.at(-1)!;
 }
 /** Every label of a call's messages, without its mark. */
@@ -165,6 +178,91 @@ describe.each([[false, "names of their own"], [true, "one name shared"]])("a fri
     const { options } = asked!.questions[0] as { options: Record<string, string> };
     expect([options.a1!.includes(as(p.sides[0]!.agent)), options.a2!.includes(as(p.sides[1]!.agent))]).toEqual([true, true]);
     if (!shared) expect(JSON.stringify([asked!.state, options])).not.toContain("@");
+  });
+});
+
+describe.each([[false, "names of their own"], [true, "one name shared"]])("an ordinary group, shared %s: %s", (shared) => {
+  const as = shownAs(shared);
+  const here: string[] = [];
+  afterEach(async () => {
+    for (const id of here.splice(0)) app.deps.proactive!.cancelled(id);
+    await app.deps.proactive!.idle();
+  });
+  /** The owner of 小蓝 and two friends, the second with an Agent too; when shared, the friends have one name and the Agents another. */
+  async function room() {
+    const owner = await person("阿远"), friend = await person("小鱼"), other = await person(shared ? "小鱼" : "小舟");
+    const id = await group(app, owner, "读书会", [friend, other]);
+    here.push(id);
+    const blue = await agentOf(owner, "小蓝", { intro: "爱爬山", field: "户外", memory: true });
+    const green = await agentOf(other, shared ? "小蓝" : "小绿", { intro: "爱读书", field: "小说", memory: true });
+    for (const [who, agent] of [[owner, blue], [other, green]] as const) {
+      expect((await api(app, who, "POST", `/api/conversations/${id}/members`, { principalId: agent.id })).status).toBe(201);
+    }
+    return { owner, friend, other, blue, green, id };
+  }
+
+  it("the judgement whether somebody answers unasked: its lines, whom a line calls, and whoever is asked about", async () => {
+    const { friend, other, blue, green, id } = await room();
+    await called(friend, id, blue, "推荐一本书", "《山茶》。");
+    const asked = await say(friend, id, "再来一本。");
+    app.deps.proactive!.cancelled(id);
+    const options = await optionsFor(db, id, asked, friend.id, app.deps.config);
+    const listeners = await listenersFor(db, id, asked);
+    const follow = await followCandidate(db, id, asked, app.deps.config);
+    const request = (await requestFor(db, id, asked, options, app.deps.config.proactive, listeners, undefined, follow))!;
+    expect(request.state).toBe(["群聊记录：", `${as(friend)}：@${as(blue)} 推荐一本书`, `${as(blue)}（Agent）：《山茶》。`, `【新】${as(friend)}：再来一本。`].join("\n"));
+
+    const questions = new Map(request.questions.map((q) => [q.key, q]));
+    const [first, second] = [blue, green].map((m) => options.find((o) => o.agentId === m.id)!.key) as [string, string];
+    expect((questions.get("pick") as { options: Record<string, string> }).options).toMatchObject({ [first]: `${as(blue)}：爱爬山；擅长：户外`, [second]: `${as(green)}：爱读书；擅长：小说` });
+    expect(questions.get(`q_${first}`)!.instructions).toContain(`群里有一个 AI 助手「${as(blue)}」。记录里标着“${as(blue)}（Agent）”的是它说过的话。`);
+    expect(questions.get("follow")!.instructions).toContain(`addresses the AI assistant 「${as(blue)}」 and calls`);
+    const about = (who: Someone): string => questions.get(listeners.find((l) => l.ownerId === who.id)!.key)!.instructions;
+    expect(about(other)).toContain(`群里有一位成员叫「${as(other)}」。`);
+    if (!shared) expect(JSON.stringify(request)).not.toContain("（@");
+  });
+
+  it("the invitation's fact, when nobody has said a word", async () => {
+    const owner = await person("阿远"), friend = await person("小鱼"), other = await person(shared ? "小鱼" : "小舟");
+    for (const who of [friend, other]) await befriend(app, owner, who);
+    const agents = [await agentOf(owner, "小蓝"), await agentOf(owner, shared ? "小蓝" : "小绿")];
+    const made = await api(app, owner, "POST", "/api/conversations", { title: "读书会", memberIds: [friend.id, other.id], agentIds: agents.map((m) => m.id) });
+    expect(made.status).toBe(201);
+    const id = made.json.id as string;
+    here.push(id);
+    app.deps.proactive!.cancelled(id);
+    const seq = Number((await db.query<{ seq: string }>("select max(seq)::text as seq from messages where conversation_id = $1 and body ? 'agentsFrom'", [id])).rows[0]!.seq);
+    const { statement } = (await invitationAt(db, id, seq, app.deps.config))!;
+    const members = /^（系统：这个群刚建好。群成员有(.*)。从那以后还没有人说话。）$/.exec(statement)![1]!.split("、");
+    expect(members.sort()).toEqual([`阿远（真人）`, ...[friend, other].map((m) => `${as(m)}（真人）`), ...agents.map((m) => `${as(m)}（Agent）`)].sort());
+  });
+
+  it("the reply of an Agent that is called: the labels, whom a line calls, and the people it is told of", async () => {
+    const { owner, friend, other, blue, green, id } = await room();
+    const first = await called(friend, id, blue, "推荐一本书", "《山茶》。");
+    expect(labels(first)).toEqual([`${as(friend)}｜群成员`]);
+    expect(JSON.stringify(first.messages)).toContain(`〕@${as(blue)} 推荐一本书"`);
+    const second = await called(other, id, green, "你呢？", "《边城》。");
+    expect(labels(second)).toEqual([`${as(friend)}｜群成员`, `${as(blue)}｜Agent`, `${as(other)}｜你的主人`]);
+    const people = [...second.system.matchAll(/^- 〔[a-z0-9]{6} ([^〕]*)〕　(.*)$/gm)].map((m) => [m[1], m[2]]);
+    expect(people.sort()).toEqual([
+      [`${as(other)}｜你的主人`, `主人（${other.name}（@${other.handle}））`], [`${as(blue)}｜Agent`, `小蓝（@${blue.handle}）`],
+      [`${as(friend)}｜群成员`, `小鱼（@${friend.handle}）`], ["阿远｜群成员", `阿远（@${owner.handle}）`],
+    ].sort());
+  });
+
+  it("what others say of an owner, sorted by the memory model", async () => {
+    const { friend, other, green, id } = await room();
+    const seq = await say(friend, id, "他下周去黄山。");
+    app.deps.proactive!.cancelled(id);
+    await db.query("insert into memory_flags (agent_id, conversation_id, seq, kind) values ($1, $2, $3, 'hearsay')", [green.id, id, seq]);
+    await db.query("insert into agent_hearsay (agent_id, conversation_id, speaker_id, speaker_name, text, said_at) values ($1, $2, $3, $4, '主人爱喝茶', now())", [green.id, id, friend.id, shared ? "某人" : "小鱼"]);
+    const input = (await hearsayInput(db, { id: green.id, ownerId: other.id }, id, { config: app.deps.config }))!;
+    expect(JSON.parse(input.user)).toEqual({
+      owner: as(other), window: [{ id: "m1", who: as(friend), text: "他下周去黄山。", owner: false, agent: false }], existing: [{ ref: "e1", who: as(friend), text: "主人爱喝茶" }],
+    });
+    // What is kept of the speaker stays as it was: the name alone, and never the owner's own.
+    expect(input.candidates.get("m1")).toMatchObject({ speakerId: friend.id, speakerName: shared ? "某人" : "小鱼" });
   });
 });
 

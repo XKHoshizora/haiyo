@@ -1,10 +1,11 @@
-import { labelName, labelSafe, NO_GROUP_TITLE, speakerShown } from "../agents/runtime/prompt.ts";
+import { namesakesHere, sayWhich } from "../agents/names.ts";
+import { callName, labelName, labelSafe, NO_GROUP_TITLE, speakerShown } from "../agents/runtime/prompt.ts";
 import type { Config } from "../config.ts";
 import { VISIBLE_JOIN } from "../conversations/store.ts";
 import { appendSystem } from "../conversations/system.ts";
 import type { Queryable } from "../db.ts";
 import type { Question } from "../judge/client.ts";
-import type { StoredMessage } from "../messages/model.ts";
+import type { Mention, StoredMessage } from "../messages/model.ts";
 import { handleOf } from "../principals/store.ts";
 import { blockedEitherWay } from "../social/relations.ts";
 import { applyHearsay, type NewHearsay } from "./apply.ts";
@@ -114,6 +115,7 @@ interface SaidRow {
   seq: string;
   sender_id: string;
   text: string | null;
+  mentions: Mention[] | null;
   display_name: string;
   handle: string;
 }
@@ -122,6 +124,8 @@ interface SaidRow {
  * What the hearsay call is asked, for the hearsay flags of `agent` in group `conversationId`; null when there are none.
  * Everything untrusted is a string of one JSON object (`JSON.stringify`): `{"owner": the owner's name, "window": [{"id"?:
  * "m1", "who": the speaker's name, "text", "owner": boolean, "agent": boolean}…], "existing": [{"ref": "e1", "who", "text"}…]}`.
+ * Whoever shares a name with another of the group is called with their handle in all of it (`callName`); what is stored of a speaker
+ * (`speakerName`) stays the name alone, for the note keeps the speaker's id and is read elsewhere too.
  * The window is shown once: the messages from `flaggedContext` before the earliest flagged one to `flaggedContext` after the
  * latest, as the Agent itself may read them (`VISIBLE_JOIN`: nothing from before it joined) and may hear them (`HEARD_FROM`: nothing at or
  * before where it hears from in the group, so nothing said while its memory was off), `id` on the flagged ones
@@ -142,13 +146,14 @@ export async function hearsayInput(
   if (seqs.length === 0) return null;
   const newest = seqs.slice(-Math.min(memory.flaggedMax, WINDOW_MAX));
 
-  const said = (r: SaidRow): string => shown(r.text ?? "", memory.reviewMessageWeight);
-  const nameOf = (r: SaidRow): string => labelName(r.display_name, r.handle);
+  const namesakes = await namesakesHere(q, conversationId);
+  const said = (r: SaidRow): string => shown(sayWhich(r.text ?? "", r.mentions, namesakes), memory.reviewMessageWeight);
+  const nameOf = (r: Pick<SaidRow, "display_name" | "handle">): string => callName(labelName(r.display_name, r.handle), r.handle, namesakes);
   const owner = (await q.query<{ display_name: string; handle: string }>("select display_name, handle::text as handle from principals where id = $1", [agent.ownerId])).rows[0];
   const ownerName = owner ? labelName(owner.display_name, owner.handle) : "";
 
   const flagged = await q.query<SaidRow & { created_at: Date }>(
-    `select m.seq::text, m.sender_id, m.created_at, m.body ->> 'text' as text, p.display_name, p.handle::text as handle
+    `select m.seq::text, m.sender_id, m.created_at, m.body ->> 'text' as text, m.mentions, p.display_name, p.handle::text as handle
        from messages m ${VISIBLE_JOIN} join principals p on p.id = m.sender_id
       where m.conversation_id = $2 and m.seq = any($3::bigint[]) and m.kind in ('text', 'file') and m.sender_id <> $1 and m.sender_id <> $4
         and p.kind = 'human' and not ${blockedEitherWay("$4::uuid", "m.sender_id")} and ${UNSPOKEN} and m.seq > ${HEARD_FROM}
@@ -157,7 +162,11 @@ export async function hearsayInput(
   );
   const read = flagged.rows.filter((r) => said(r) !== "");
   const heard = await listHearsay(q, agent.id, conversationId);
-  const existing = heard.map((h, i) => ({ ref: `e${i + 1}`, id: h.id, speakerId: h.speakerId, who: cleanText(h.speakerName), text: cleanText(h.text) }));
+  const whoSaid = (h: (typeof heard)[number]): string => {
+    const shared = h.speakerId === null ? undefined : namesakes.get(h.speakerId);
+    return shared ? callName(shared.name, shared.handle, namesakes) : cleanText(h.speakerName);
+  };
+  const existing = heard.map((h, i) => ({ ref: `e${i + 1}`, id: h.id, speakerId: h.speakerId, who: whoSaid(h), text: cleanText(h.text) }));
   const base = { seqs, refs: new Map(existing.map((e) => [e.ref, e.id])), existing, system: hearsaySystem(await getMemoryLanguage(q, agent.ownerId)) };
   if (read.length === 0) return { ...base, user: "", candidates: new Map(), sources: [] };
 
@@ -166,7 +175,7 @@ export async function hearsayInput(
     const bySeq = new Map<string, SaidRow[]>();
     if (memory.flaggedContext === 0) return bySeq;
     const { rows } = await q.query<SaidRow & { of: string }>(
-      `select c.seq::text as of, m.seq::text, m.sender_id, m.body ->> 'text' as text, p.display_name, ${handleOf("p")} as handle
+      `select c.seq::text as of, m.seq::text, m.sender_id, m.body ->> 'text' as text, m.mentions, p.display_name, ${handleOf("p")} as handle
          from unnest($3::bigint[]) as c (seq)
         cross join lateral (
           select m.* from messages m ${VISIBLE_JOIN}
@@ -187,7 +196,7 @@ export async function hearsayInput(
   const lower = (before.get(first.seq) ?? []).at(-1)?.seq ?? first.seq;
   const upper = (after.get(last.seq) ?? []).at(-1)?.seq ?? last.seq;
   const stretch = await q.query<SaidRow>(
-    `select m.seq::text, m.sender_id, m.body ->> 'text' as text, p.display_name, ${handleOf("p")} as handle
+    `select m.seq::text, m.sender_id, m.body ->> 'text' as text, m.mentions, p.display_name, ${handleOf("p")} as handle
        from messages m ${VISIBLE_JOIN} join principals p on p.id = m.sender_id
       where m.conversation_id = $2 and m.seq between $3 and $4 and m.kind in ('text', 'file') and ${UNSPOKEN} and m.seq > ${HEARD_FROM}
       order by m.seq limit ${WINDOW_MAX + 1}`,
@@ -209,7 +218,7 @@ export async function hearsayInput(
   const candidates = new Map<string, HearsayCandidate>();
   for (const r of read) candidates.set(ids.get(r.seq)!, { speakerId: r.sender_id, speakerName: speakerShown(labelSafe(r.display_name), ownerName), saidAt: r.created_at, text: said(r) });
   const user = JSON.stringify({
-    owner: ownerName,
+    owner: owner ? nameOf(owner) : "",
     window: window.map((r) => ({ ...(ids.has(r.seq) ? { id: ids.get(r.seq) } : {}), who: nameOf(r), text: said(r), owner: r.sender_id === agent.ownerId, agent: r.sender_id === agent.id })),
     existing: existing.map(({ ref, who, text }) => ({ ref, who, text })),
   });

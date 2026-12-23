@@ -2,7 +2,7 @@ import { lockAccount } from "../../accounts/store.ts";
 import type { Config } from "../../config.ts";
 import { VISIBLE_JOIN } from "../../conversations/store.ts";
 import type { Queryable, Tx } from "../../db.ts";
-import { attachmentsOf, type MessageBody } from "../../messages/model.ts";
+import { attachmentsOf, type Mention, type MessageBody } from "../../messages/model.ts";
 import { FRIEND_TURN_SQL, friendSpent } from "../../metering/others.ts";
 import { pairOwnerDisabledSql } from "../../principals/active.ts";
 import { handleOf } from "../../principals/store.ts";
@@ -142,6 +142,8 @@ export interface ChatLine {
   /** Its text; a message with files adds what was sent, by name alone (a turn is given no file: it has no tool to read one). */
   text: string;
   quote: string | null;
+  /** Whom its text means (`messages.mentions`), at their places in `text`: what it says of itself comes first there. */
+  mentions: Mention[] | null;
 }
 
 /**
@@ -152,9 +154,9 @@ export interface ChatLine {
  * either (0: nothing bounds it): a group turn a person's line caused reads what that person can see (port-impl.ts `friendPlan`).
  */
 export async function chatLines(q: Queryable, conversationId: string, agentId: string, limit: number, cause?: number, after = 0): Promise<ChatLine[]> {
-  type Row = { seq: string; sender_id: string; agent: boolean; name: string; handle: string; body: MessageBody };
+  type Row = { seq: string; sender_id: string; agent: boolean; name: string; handle: string; body: MessageBody; mentions: Mention[] | null };
   const visible = `select m.seq::text as seq, m.sender_id, p.kind = 'agent' as agent,
-                          p.display_name as name, ${handleOf("p")} as handle, m.body
+                          p.display_name as name, ${handleOf("p")} as handle, m.body, m.mentions
                      from messages m ${VISIBLE_JOIN} join principals p on p.id = m.sender_id
                     where m.conversation_id = $2 and m.kind in ('text', 'file') and m.removed_at is null and m.seq > $4::bigint`;
   const { rows } = await q.query<Row>(`${visible} order by m.seq desc limit $3`, [agentId, conversationId, limit, after]);
@@ -171,7 +173,7 @@ export async function chatLines(q: Queryable, conversationId: string, agentId: s
     const said = typeof r.body.text === "string" ? r.body.text : "";
     const sent = files.length === 0 ? "" : `（发了文件：${files.join("、")}）`;
     return { seq: Number(r.seq), senderId: r.sender_id, ...(r.sender_id === agentId && r.body.unkept ? { unkept: r.body.unkept } : {}), agent: r.agent, name: r.name, handle: r.handle,
-      quote: quoteFor(r.body.replyToSeq), text: said === "" ? sent : sent === "" ? said : `${said}\n${sent}` };
+      mentions: r.mentions, quote: quoteFor(r.body.replyToSeq), text: said === "" ? sent : sent === "" ? said : `${said}\n${sent}` };
   });
 }
 

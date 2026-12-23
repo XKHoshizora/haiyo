@@ -10,8 +10,8 @@ import { pairOwnerDisabledSql } from "../../principals/active.ts";
 import { handleOf } from "../../principals/store.ts";
 import { loadQuotes } from "../context.ts";
 import { entryText } from "../runtime/context.ts";
-import { namesakesHere } from "../names.ts";
-import { callName, labelName, oneLine, withHandle, type Namesakes } from "../runtime/prompt.ts";
+import { namesakesHere, sayWhich } from "../names.ts";
+import { callName, labelName, oneLine } from "../runtime/prompt.ts";
 import { askFriendJudge, reserveFriendCalls } from "./judge.ts";
 
 /**
@@ -204,22 +204,6 @@ export function pickSpeaker(answer: Answer | undefined, keys: readonly string[],
 /** The first `chars` characters of `text` once it is on one line. */
 const cut = (text: string, chars: number): string => Array.from(text).slice(0, chars).join("");
 
-/**
- * A line's text as a decision is shown it: after each mention of one of `shared` (`namesakesHere`), its handle. 「@小明」 says to a reader of the
- * words alone that either 小明 was meant, and the other one answered beside the one picked (0.95 to 0.97, 2026-12-23): who was meant is
- * stored with the message, so the words say it. `mentions`: the stored ones, in the order of the text; never read from the words, where a
- * name may be the beginning of another or stand in a quote.
- */
-export function sayWhich(text: string, mentions: readonly Mention[] | null, shared: Namesakes): string {
-  let said = "", at = 0;
-  for (const { id, start, length } of mentions ?? []) {
-    const handle = shared.get(id)?.handle;
-    if (handle === undefined || text.slice(start + 1, start + length).toLowerCase() === handle.toLowerCase()) continue; // (typed as its handle: said already)
-    said += withHandle(text.slice(at, start + length), handle);
-    at = start + length;
-  }
-  return said + text.slice(at);
-}
 
 /** The newest `limit` messages of friend chat `conversationId` up to `upTo` that still have their words (none recalled or removed), oldest
  * first, their text whole (a file: its caption or its names). Who said each, and whom it names, by `callName`. */

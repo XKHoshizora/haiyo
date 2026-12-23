@@ -6,7 +6,8 @@ import { cutToWeight, lastToWeight, weight } from "../../metering/tokens.ts";
 import type { ToolSpec } from "../../models/gateway.ts";
 import { askerLine } from "../context.ts";
 import type { ToolOutcome } from "../runtime/port.ts";
-import { cleanText, labelName, NO_GROUP_TITLE, oneLine, speakerRole, TOOL_MATERIAL } from "../runtime/prompt.ts";
+import { namesakesHere } from "../names.ts";
+import { callName, cleanText, labelName, NO_GROUP_TITLE, NO_NAMESAKES, oneLine, speakerRole, TOOL_MATERIAL, type Namesakes } from "../runtime/prompt.ts";
 import { groupPlaceSql, type Place } from "../../social/place.ts";
 import { handleByRemark } from "../../principals/remarks.ts";
 import { siteDateTime, siteWeekday, zoneOf } from "./clock.ts";
@@ -119,11 +120,12 @@ function day(text: string): string | null {
 
 /**
  * Whom `from` names, as the model may write it: cleaned, without a leading `@`, and without what follows a `｜` (a
- * result's `who` is `name｜role`); null when nothing is left.
+ * result's `who` is `name｜role`); of `name（@handle）`, as one of two of a name is called (`callName`), the handle; null when nothing is left.
  */
 function sender(from: string | undefined): string | null {
   if (from === undefined) return null;
-  const name = cleanText(from).replace(/^@+/, "").split(/[｜|]/)[0]!.trim();
+  const written = cleanText(from).replace(/^@+/, "").split(/[｜|]/)[0]!.trim();
+  const name = /[（(]@([A-Za-z0-9_.-]+)[）)]$/.exec(written)?.[1] ?? written;
   return name === "" ? null : name;
 }
 
@@ -207,6 +209,8 @@ interface Found {
   rows: MatchedSearchRow[];
   /** In a group: whether everyone the reply answers is the Agent's owner (rule 3's hint). */
   ownerAsked: boolean;
+  /** Who shares a name in each conversation something was found in (agents/names.ts); none kept for the Agent's own (its two are known by role). */
+  namesakes: Map<string, Namesakes>;
 }
 
 /** Whether `err` is Postgres cancelling a statement past its time (`statement_timeout`). */
@@ -327,7 +331,9 @@ async function look(t: Tx, deps: ToolDeps, scope: RunScope, o: { term: string; f
     const asked = await t.query<{ only: boolean | null }>("select coalesce(asker_ids, '{}') = array[$2::uuid] as only from agent_runs where id = $1", [scope.id, scope.ownerId]);
     ownerAsked = asked.rows[0]?.only === true;
   }
-  return { rows, ownerAsked };
+  const namesakes = new Map<string, Namesakes>();
+  for (const id of new Set(rows.map((r) => r.conversation_id))) if (scope.place !== "own" || id !== scope.conversationId) namesakes.set(id, await namesakesHere(t, id));
+  return { rows, ownerAsked, namesakes };
 }
 
 /** The longest numbers a reply's search can mint (`refs.ts`: six digits), whose tokens results are measured with. */
@@ -337,7 +343,7 @@ const WIDEST_FILE = "f999999";
 /**
  * The results handed over: the newest first, at most `SEARCH_RESULTS_MAX`, then as many as fit `TOOLS.resultMaxWeight`
  * whole (measured with the widest numbers, then numbered); `more` when any found were left out. Who wrote each (`name｜
- * role`, as a group's labels name people: by account, never by what anyone wrote; `你自己` for the Agent), when (the
+ * role`, as a group's labels name people, `callName`: by account, never by what anyone wrote; `你自己` for the Agent), when (the
  * site's time, `YYYY-MM-DD HH:mm 周X`), what (`excerpt`), where (in the Agent's own conversation, a group's title for
  * what was said there), and a file's number and name (a call the run answers, which its model is shown as its text only
  * when it is at or before a group reply's line, is never among them: item E). In a group the run's mark is taken out of whatever someone else wrote; the rest is shown as it is
@@ -350,6 +356,7 @@ function fit(found: Found, deps: ToolDeps, scope: RunScope, term: string): { res
     const seq = Number(row.seq);
     // Who they are to the Agent by account, as a group's labels say it (`speakerRole`); the Agent itself is `你自己`.
     const role = row.sender_id === scope.agentId ? null : speakerRole(row.sender_id, row.sender_kind, scope.ownerId, scope.place === "social" ? "social" : "group");
+    const name = callName(labelName(row.sender_name, row.sender_handle), row.sender_handle, found.namesakes.get(row.conversation_id) ?? NO_NAMESAKES);
     const { date, time } = siteDateTime(row.created_at, zoneOf(scope));
     const elsewhere = scope.place === "own" && row.conversation_id !== scope.conversationId;
     // A one-file message's file (`file`, as before albums); an album's (`files`, matched first, at most RESULT_FILES_MAX, `moreFiles`).
@@ -359,7 +366,7 @@ function fit(found: Found, deps: ToolDeps, scope: RunScope, term: string): { res
     const result: Result = {
       ref: scope.refs.token(WIDEST_MESSAGE),
       ...(elsewhere ? { where: oneLine(clean(cleanText(row.title ?? ""))) || NO_GROUP_TITLE } : {}),
-      who: role === null ? BY_YOU : `${clean(labelName(row.sender_name, row.sender_handle))}｜${role}`,
+      who: role === null ? BY_YOU : `${clean(name)}｜${role}`,
       when: `${date} ${time} ${siteWeekday(row.created_at, zoneOf(scope))}`,
       text: excerpt(clean(row.text ?? ""), term),
       ...(file ? { file: { ref: scope.refs.token(WIDEST_FILE), name: file.name } } : {}),

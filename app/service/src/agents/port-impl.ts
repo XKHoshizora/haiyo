@@ -57,7 +57,7 @@ import { loadExtension, loadStep } from "../errands/loaders.ts";
 import { finalLineTokens } from "./runtime/loop.ts";
 import { mayPropose, missedConfirmationSql } from "./persona.ts";
 import { namePartCalls } from "./mentions.ts";
-import { namesakesHere } from "./names.ts";
+import { namesakesHere, sayWhich } from "./names.ts";
 import { invitationAt } from "./proactive/occasion.ts";
 import { BUSY, RunNotRunning, type AgentPort, type RunEnd, type RunTicket } from "./runtime/port.ts";
 import { detectLanguage, type ReplyLanguage } from "./runtime/language.ts";
@@ -80,6 +80,7 @@ import {
   LOOK_CLOSED_LINE,
   mannersNote,
   newMark,
+  NO_NAMESAKES,
   NO_NOTES,
   offerLookLine,
   passageBudget,
@@ -667,7 +668,7 @@ export class DbAgentPort implements AgentPort {
       // Errands (B6b): Y's answer in the errand's conversation — a social reply with one line of whose Agent asks for whom
       // (`askedByOf`, plan D28) and no `read_file`.
       const answering = social && state.errand_step === "answer" && errand !== null;
-      const askedBy = answering ? await askedByOf(t, errand.id) : null;
+      const askedBy = answering ? await askedByOf(t, errand.id, socialScene?.namesakes ?? NO_NAMESAKES) : null;
       // A reply to Y's interim is the owner's instruction for Y's next post only. Keep it out of S's history and
       // X's released revisions. Reading the original seqs again also gives a lost turn's retry the same instruction.
       let answer = "";
@@ -1074,7 +1075,7 @@ export class DbAgentPort implements AgentPort {
     const after = asked.length > 0 ? await causeLine(t, run.conversationId, asked) : 0;
     const namesakes = await namesakesHere(t, run.conversationId);
     const lines = opening ? [] : (await chatLines(t, run.conversationId, agent.id, GROUP_CONTEXT_MESSAGES, unprompted ? undefined : cause?.seq, after))
-      .map((l) => ({ ...l, as: callName(labelName(l.name, l.handle), l.handle, namesakes) }));
+      .map((l) => ({ ...l, as: callName(labelName(l.name, l.handle), l.handle, namesakes), said: sayWhich(l.text, l.mentions, namesakes) }));
     const roster = friend ? [] : await groupRoster(t, run.conversationId);
     const people = friend ? [] : await groupPeople(t, run.conversationId);
     // Take the writer from the very line we will show. A recorded cause confers no right to see
@@ -1106,11 +1107,11 @@ export class DbAgentPort implements AgentPort {
           ...(offer ? { tools: offer.web ? { web: offer.web } : {} } : {}),
         }, forCache));
     const unmarked = systemFor(null, "").text;
-    const mark = newMark((m) => unmarked.includes(m) || lines.some(l => l.text.includes(m) || l.quote?.includes(m) || l.as.includes(m)), this.deps.drawMark);
+    const mark = newMark((m) => unmarked.includes(m) || lines.some(l => l.said.includes(m) || l.quote?.includes(m) || l.as.includes(m)), this.deps.drawMark);
     // A person may sit in a group without an Agent of theirs in it. The two ends of a friendship are always owned here.
     const owns = (id: string) => friend !== null || roster.some((m) => m.ownerId === id);
     const entries: ContextEntry[] = lines.map((l) => {
-      const text = entryText(l.text, l.quote);
+      const text = entryText(l.said, l.quote);
       if (l.senderId === agent.id) return { role: "assistant", text, attachments: [], ...afterClaim(l.unkept) };
       const role = speakerRole(l.senderId, l.agent ? "agent" : "human", agent.ownerId);
       return labelledEntry({ role: "user", text, attachments: [] }, {

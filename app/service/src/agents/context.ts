@@ -7,20 +7,21 @@ import { currentMembership, VISIBLE_JOIN } from "../conversations/store.ts";
 import type { Queryable } from "../db.ts";
 import { audioSeconds } from "../attachments/audio.ts";
 import { AUDIO, IMAGE_TOKENS, pdfTokens } from "../metering/prices.ts";
-import { attachmentCoverageSchema, attachmentsSql, notAcknowledgement, notReport, type AttachmentCoverage, type AttachmentRef, type CoverageReason } from "../messages/model.ts";
+import { attachmentCoverageSchema, attachmentsSql, notAcknowledgement, notReport, type AttachmentCoverage, type AttachmentRef, type CoverageReason, type Mention } from "../messages/model.ts";
 import { postingRun } from "../messages/read.ts";
 import type { ModelCall } from "../models/gateway.ts";
 import type { Resolved } from "../models/resolve.ts";
 import { handleOf } from "../principals/store.ts";
 import { afterClaim, withoutDeliveryLabels } from "./runtime/deliveries.ts";
 import { renderProposalBlock } from "./persona.ts";
-import { everybodyHereSql, type Everybody } from "./names.ts";
+import { everybodyHereSql, sayWhich, type Everybody } from "./names.ts";
 import {
   callName,
   GREETING_TURN,
   GROUP_AGENTS_NAMED,
   GROUP_PEOPLE_NAMED,
   labelName,
+  labelSafe,
   newMark,
   NO_NAMESAKES,
   sameNamed,
@@ -649,6 +650,8 @@ interface MessageRow {
   sender_kind: "human" | "agent";
   sender_present: boolean;
   text: string | null;
+  /** Whom its text means (`messages.mentions`): among people or Agents of one name, the text says which (names.ts `sayWhich`). */
+  mentions: Mention[] | null;
   /**
    * Its files (messages/model.ts `attachmentsSql`: an album's, or its one), in the sender's order. Of a call at or before `from` (the
    * asker's line) they are never shown: only recorded (`Loaded.hidden`).
@@ -978,7 +981,7 @@ async function loadPage(
        from (select ${run.choices ? "case when m.body ? 'card' then m.id end as choice_id, " : ""}m.seq::text as seq, m.sender_id, sp.display_name as sender_name, ${handleOf("sp")} as sender_handle, sp.kind as sender_kind,
             $8::boolean and exists (select 1 from memberships sm
                                      where sm.conversation_id = m.conversation_id and sm.principal_id = m.sender_id and ${inGroupNow("sm")}) as sender_present,
-            m.body ->> 'text' as text, ${attachmentsSql("m")} as attachments,
+            m.body ->> 'text' as text, m.mentions, ${attachmentsSql("m")} as attachments,
             case when $14::boolean and m.seq > $3 and (m.kind = 'file' or
               (m.sender_id = $1 and (m.body ? 'attachment' or m.body ? 'attachments')))
               then ${ownFilesSql("m")} end as own_files,
@@ -1126,7 +1129,7 @@ async function loadPage(
       const quote = quoteFor(replyTo, numbered, quotedLabels[0]);
       // Old replies may already contain copies. Leave the person's transcript and the words of every other
       // speaker untouched, but do not put the very same examples back in the assistant's voice on the next turn.
-      const words = role === "assistant" ? withoutDeliveryLabels(r.text ?? "") : picked ?? r.text ?? "";
+      const words = role === "assistant" ? withoutDeliveryLabels(r.text ?? "") : picked ?? sayWhich(r.text ?? "", r.mentions, namesakes);
       const said = entryText(words, quote, numbered ? quotedLabels.map(attachmentLabel) : []);
       const plain: ContextEntry = {
         role,
@@ -1880,16 +1883,18 @@ export async function loadSocialScene(q: Queryable, agent: Pick<AgentRow, "id" |
 
 /**
  * Errands (B6b; plan D28): whose Agent asks for whom in errand `errandId`'s conversation, for Y's answer (`socialSystemText`'s
- * `askedBy`): the initiating Agent's display name and its owner's, as they are now. A plain read.
+ * `askedBy`): the initiating Agent's display name and its owner's, as they are now, as labels (`labelSafe`) and with the handle where
+ * one of `namesakes`, those of that conversation, has it too (`callName`): the asker's owner is not to be taken for Y's own. A plain read.
  */
-export async function askedByOf(q: Queryable, errandId: string): Promise<{ agent: string; onBehalfOf: string } | null> {
-  const { rows } = await q.query<{ agent: string; owner: string }>(
-    `select px.display_name as agent, pa.display_name as owner
+export async function askedByOf(q: Queryable, errandId: string, namesakes: Namesakes): Promise<{ agent: string; onBehalfOf: string } | null> {
+  const { rows } = await q.query<{ agent: string; agent_handle: string; owner: string; owner_handle: string }>(
+    `select px.display_name as agent, ${handleOf("px")} as agent_handle, pa.display_name as owner, ${handleOf("pa")} as owner_handle
        from errands e join principals px on px.id = e.initiator_id join principals pa on pa.id = e.owner_id
       where e.id = $1`,
     [errandId],
   );
-  return rows[0] ? { agent: rows[0].agent, onBehalfOf: rows[0].owner } : null;
+  const r = rows[0];
+  return r ? { agent: callName(labelSafe(r.agent), r.agent_handle, namesakes), onBehalfOf: callName(labelSafe(r.owner), r.owner_handle, namesakes) } : null;
 }
 
 /**

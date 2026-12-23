@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { candidates, groupQuestions, groupState, decideLine, whomItCalls, type Candidate } from "../src/agents/friends/group-decision.ts";
-import { sayWhich } from "../src/agents/friends/continue.ts";
+import { sayWhich } from "../src/agents/names.ts";
 import { sameNamed } from "../src/agents/runtime/prompt.ts";
 import { decideGroup, placesAfter, placesToCheck, type GroupCause } from "../src/agents/friends/groups.ts";
 import type { FriendsWorkerDeps } from "../src/agents/friends/worker.ts";
