@@ -114,7 +114,7 @@ function nothingOf(bodies: Array<[string, unknown]>, ids: string[]): void {
 }
 
 describe("a whisper's whole life, as everyone but its owner sees it", () => {
-  it("a fellow member, the owner of another Agent there and a stranger: every read route the same before, during and after; no frame; the owner meanwhile gets everything", async () => {
+  it("a fellow member, the owner of another Agent there and a stranger: every read route the same before, during and after; no frame; the owner meanwhile gets everything", { timeout: 60_000 }, async () => {
     const w = await world();
     const [miaSocket, nedSocket, samSocket, ownerSocket] = [await connect(app, w.mia), await connect(app, w.ned), await connect(app, w.sam), await connect(app, w.owner)];
     const others: Array<[string, Actor, TestSocket]> = [

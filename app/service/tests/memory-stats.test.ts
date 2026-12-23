@@ -241,16 +241,20 @@ describe("a review", () => {
     expect(await stats()).not.toHaveProperty("merge_joined");
   });
 
-  it("whose call fails counts the run and the failure; one that answers garbage is no failure", async () => {
+  it("whose call fails counts the run and the failure; one that answers garbage is a failure only when the owner had asked for something", async () => {
+    const v = await owned("st4g");
+    await exchange(v, "我喜欢茶");
+    await quietThen("我不知道");
+    expect(await stats()).toEqual({ review_run: 1 });
     const w = await owned("st4");
     await say(w.owner, w.conv, "请记住我不吃香菜");
     gateway.reply("好的。").fail("provider_unavailable");
     expect(await app.agentWorker.runOnce()).toBe(true);
-    expect(await stats()).toEqual({ review_run: 1, review_failed: 1 });
+    expect(await stats()).toEqual({ review_run: 2, review_failed: 1 });
     await say(w.owner, w.conv, "请记住我喜欢茶");
     gateway.reply("好的。").reply("我不知道");
     expect(await app.agentWorker.runOnce()).toBe(true);
-    expect(await stats()).toEqual({ review_run: 2, review_failed: 1 });
+    expect(await stats()).toEqual({ review_run: 3, review_failed: 2 });
   });
 
   it("a review that is not started because the memory allowance is empty is counted as refused by the allowance, not as a failure", async () => {

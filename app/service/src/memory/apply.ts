@@ -2,7 +2,7 @@ import { lockAccount } from "../accounts/store.ts";
 import { lockConversationKeys } from "../conversations/store.ts";
 import type { Tx } from "../db.ts";
 import { modelNote } from "./clean.ts";
-import type { Op } from "./ops.ts";
+import { inPlace, sameKey, type Op } from "./ops.ts";
 import { keptOrigin } from "./origin.ts";
 import { hearsayCost, hearsayUsed, type Note, type NoteKind, type Rooms, type Sorted } from "./store.ts";
 import { weight, weightOf } from "./weight.ts";
@@ -177,6 +177,21 @@ export interface ApplyOpts {
   rooms: Rooms;
   /** The owner said at this time that what they were telling is not for others: so are the notes written of it (`ExactNote.keptAt`). */
   keptAt?: Date;
+  /** The owner's own lines the ops were made from: an address that stands there word for word may be written (clean.ts `modelNote`). */
+  said?: readonly string[];
+  /**
+   * The owner asked for these, and is told by name of any that is not done (`ApplyResult.undone`): what frees room is done although a
+   * longer text beside it finds none. Unasked, they stand or fall together: a replace may carry on what a remove beside it takes away.
+   */
+  asked?: boolean;
+}
+
+/** An op that was not carried out: its room cannot take what it writes (`full`), or a note is not as the review read it (`moved`). */
+export interface Undone {
+  op: Op;
+  why: "full" | "moved";
+  /** What the note it was to change says now; null when there is none. */
+  now: string | null;
 }
 
 export interface ApplyResult {
@@ -187,6 +202,8 @@ export interface ApplyResult {
   applied: AppliedOp[];
   /** An `add` or `replace` was dropped because the room is full. */
   full: boolean;
+  /** The ops that were dropped for the room, or for a note that changed meanwhile, in the order they came. */
+  undone: Undone[];
   /** Refs of `unlock` ops naming notes in the vault: never applied here. */
   unlocks: string[];
 }
@@ -345,22 +362,27 @@ function allowed(who: Who, kind: NoteKind): boolean {
  * What the operations would do to the rooms as they stand. A change is judged by its net effect: every remove and every
  * shrinking replace is counted first (they free room), then every growth (a growing replace or an add) in the order the
  * ops came, each dropped (and `full` set) when its room would pass its limit. A note is touched by at most one op (the
- * first). When a replace, remove or lock names a note whose `updated_at` is no longer what the review read (`refs`), or when the room
- * cannot take one of them, every replace, remove and lock is dropped (all or nothing). The result lists removes, replaces and locks first, then the adds, so the notes added
+ * first). When a replace, remove or lock names a note whose `updated_at` is no longer what the review read (`refs`), every replace, remove
+ * and lock is dropped (all or nothing); so they are when the room cannot take one of them, unless the owner asked for them (`opts.asked`:
+ * then only that one is). What is dropped for either is listed (`undone`). The result lists removes, replaces and locks first, then the adds, so the notes added
  * list in op order; `waiting` holds the adds and replaces whose text waits for its judgement once written. Nothing is written.
  * A note whose words did not open (words/lock.ts) is touched by nobody but its owner: what a model says of it, it says of a sentence that
  * stands for the words.
  */
-function plan(state: State, who: Who, ops: Op[], refs: ReadonlyMap<string, ReadNote>, opts: ApplyOpts): { stored: StoredOp[]; waiting: Set<StoredOp>; full: boolean; unlocks: string[] } {
+function plan(
+  state: State,
+  who: Who,
+  ops: Op[],
+  refs: ReadonlyMap<string, ReadNote>,
+  opts: ApplyOpts,
+): { stored: StoredOp[]; waiting: Set<StoredOp>; full: boolean; undone: Undone[]; unlocks: string[] } {
   // The in-place ops of an answer stand or fall together (the room check of one counts on the space another frees): when one names a note that changed (or is
   // gone) since the review read it, none of them is applied — what the model wrote was about a note that is no longer there.
-  const moved = ops.some((op) => {
-    if (op.op !== "replace" && op.op !== "remove" && op.op !== "lock") return false;
-    const target = refs.get(op.ref);
-    if (!target || target.updatedAt === undefined || !allowed(who, target.kind)) return false;
-    const now = state[target.kind].get(target.id);
-    return now === undefined || now.updatedAt.getTime() !== target.updatedAt.getTime();
+  const changing = ops.flatMap((op) => {
+    const target = inPlace(op) ? refs.get(op.ref) : undefined;
+    return target && allowed(who, target.kind) ? [{ op, read: target.updatedAt, now: state[target.kind].get(target.id) }] : [];
   });
+  const moved = changing.some(({ read, now }) => read !== undefined && now?.updatedAt.getTime() !== read.getTime());
   const touched = new Set<string>();
   const candidates: Candidate[] = [];
   const adds: AddStep[] = [];
@@ -374,7 +396,7 @@ function plan(state: State, who: Who, ops: Op[], refs: ReadonlyMap<string, ReadN
     if (op.op === "seen" || op.op === "merge" || op.op === "used" || op.op === "manner") return;
     if (op.op === "add") {
       if (!allowed(who, op.kind)) return;
-      const text = modelNote(op.text);
+      const text = modelNote(op.text, opts.said);
       if (text !== null && !opts.duplicates.has(text) && !opts.duplicates.has(op.text)) adds.push({ index, op, text });
       return;
     }
@@ -398,7 +420,7 @@ function plan(state: State, who: Who, ops: Op[], refs: ReadonlyMap<string, ReadN
       touched.add(note.id);
       candidates.push({ index, op: "remove", note, text: note.text, growth: -weight(note.text) });
     } else {
-      const text = modelNote(op.text);
+      const text = modelNote(op.text, [...(opts.said ?? []), note.text]);
       if (text === null || text === note.text) return;
       touched.add(note.id);
       candidates.push({ index, op: "replace", note, text, growth: weight(text) - weight(note.text) });
@@ -416,9 +438,9 @@ function plan(state: State, who: Who, ops: Op[], refs: ReadonlyMap<string, ReadN
     );
   let kept = candidates;
   let sized = sizeRule(kept);
-  // The in-place ops stand or fall together here too: when the room cannot take one of them, none is applied (a merge's remove never
-  // alone), and the adds are judged without the room the others would have freed. The room was full all the same.
-  if (kept.some((c) => sized.rejected.has(c.index))) {
+  // The in-place ops stand or fall together here too, unless the owner asked for them: when the room cannot take one of them, none is applied
+  // (a merge's remove never alone), and the adds are judged without the room the others would have freed. The room was full all the same.
+  if (opts.asked !== true && kept.some((c) => sized.rejected.has(c.index))) {
     kept = [];
     sized = { ...sizeRule(kept), full: true };
   }
@@ -433,6 +455,11 @@ function plan(state: State, who: Who, ops: Op[], refs: ReadonlyMap<string, ReadN
   );
   const rejected = new Set([...sized.rejected, ...tooMany]);
   const full = sized.full || tooMany.size > 0;
+  const undone: Undone[] = [
+    ...(moved ? changing.map(({ op, now }): Undone => ({ op, why: "moved", now: now?.text ?? null })) : []),
+    ...candidates.filter((c) => !kept.includes(c) || rejected.has(c.index)).map((c): Undone => ({ op: ops[c.index]!, why: "full", now: c.note.text })),
+    ...adds.filter((a) => rejected.has(a.index)).map((a): Undone => ({ op: a.op, why: "full", now: null })),
+  ];
 
   const stored: StoredOp[] = [];
   const waiting = new Set<StoredOp>();
@@ -472,7 +499,7 @@ function plan(state: State, who: Who, ops: Op[], refs: ReadonlyMap<string, ReadN
     });
     if (verdict.waiting) waiting.add(stored.at(-1)!);
   }
-  return { stored, waiting, full, unlocks };
+  return { stored, waiting, full, undone, unlocks };
 }
 
 /**
@@ -598,7 +625,7 @@ export async function endWaits(t: Tx, w: Ids, notes: ReadonlyArray<{ kind: NoteK
  * net effect on each room: every remove and shrinking replace is counted first, then every growth (a growing replace or
  * an add) in the order the ops came; one that would pass its room's limit is dropped and sets `full`. The result lists
  * removes, replaces and locks, then adds. An `unlock` is never applied (its refs come back in `unlocks`). Null when there is
- * nothing to report: no op left, no unlock, not full; also when the Agent is not the owner's. A change that only found
+ * nothing to report: no op left, none dropped (`undone`), no unlock, not full; also when the Agent is not the owner's. A change that only found
  * the room full is still recorded (`ops: []`, `full`).
  */
 export async function applyOps(
@@ -614,12 +641,12 @@ export async function applyOps(
   if (!(await ownsAgent(t, who))) return null;
   const state = await loadState(t, who);
   const planned = plan(state, who, ops, refs, opts);
-  const { full, unlocks } = planned;
+  const { full, undone, unlocks } = planned;
   const stored = opts.status === "applied" ? await execute(t, who, planned.stored, planned.waiting) : planned.stored;
   if (opts.status === "applied") await stamp(t, who, stored);
-  if (stored.length === 0 && !full && unlocks.length === 0) return null;
+  if (stored.length === 0 && !full && undone.length === 0 && unlocks.length === 0) return null;
   const changeId = stored.length > 0 || full ? await writeChange(t, who, opts.conversationId, opts.status, stored, full) : null;
-  return { changeId, applied: stored.map(plain), full, unlocks };
+  return { changeId, applied: stored.map(plain), full, undone, unlocks };
 }
 
 export interface DreamApplyOpts {
@@ -786,10 +813,10 @@ export async function applyDream(t: Tx, who: Who, ops: DreamOp[], refs: Map<stri
   const stored = opts.status === "applied" ? await execute(t, who, planned.stored) : planned.stored;
   if (opts.status === "applied") await stamp(t, who, stored);
   // A room too full to take a longer text is nothing a dream has to say (a conversion is told how many it left for that: `noRoom`).
-  if (stored.length === 0) return planned.noRoom > 0 ? { changeId: null, applied: [], full: planned.full, unlocks: [], noRoom: planned.noRoom } : null;
+  if (stored.length === 0) return planned.noRoom > 0 ? { changeId: null, applied: [], full: planned.full, undone: [], unlocks: [], noRoom: planned.noRoom } : null;
   const full = planned.full && opts.tellFull !== false;
   const changeId = await writeChange(t, who, opts.conversationId, opts.status, stored, full, opts.phase ?? "dream");
-  return { changeId, applied: stored.map(plain), full, unlocks: [], noRoom: planned.noRoom };
+  return { changeId, applied: stored.map(plain), full, undone: [], unlocks: [], noRoom: planned.noRoom };
 }
 
 /** An entry to write into an Agent's hearsay: who said it (a flagged message's own sender), where and when. */
@@ -892,6 +919,9 @@ async function readChange(t: Tx, ownerId: string, changeId: string): Promise<Cha
   const r = rows[0];
   return r ? { agentId: r.agent_id, status: r.status, ops: r.ops.filter((s): s is StoredOp => !isHearsayOp(s)), hearsay: r.ops.filter(isHearsayOp), full: r.full } : null;
 }
+
+/** The notes a stored op names: its own, and those a merge takes in. */
+export const notesOf = (s: StoredOp): string[] => [s.noteId, ...(s.removed ?? []).map((r) => r.noteId)].filter((id): id is string => id !== null);
 
 const resolve = (t: Tx, changeId: string, status: "undone" | "discarded" | "applied", extra?: { ops: StoredOp[]; full: boolean }) =>
   extra
@@ -1236,6 +1266,46 @@ export async function discardPendingOf(t: Tx, ownerId: string, agentId: string):
   const { rowCount } = await t.query("update memory_changes set status = 'discarded', resolved_at = now() where owner_id = $1 and agent_id = $2 and status = 'pending'", [ownerId, agentId]);
   return rowCount ?? 0;
 }
+
+/** A change of the owner's, and the conversation its notice stands in. */
+export interface ChangeAt {
+  changeId: string;
+  conversationId: string;
+}
+
+/**
+ * Closes what the owner's cards ask about a note one of the changes `written` names, or of a note one of them adds word for word (a review's
+ * own, in its transaction): what the owner has said since is done, or asked, there. Whichever of their Agents asked: the owner's room is
+ * shared. What a card asks about any other note goes on waiting, and with nothing left the card is discarded; a card whose other words did
+ * not open (words/lock.ts) waits whole, as it lies. A request to unlock among `written` closes nothing. Returned: the cards it changed,
+ * whose notices are to be shown again.
+ */
+export async function closeWaiting(t: Tx, ownerId: string, written: readonly string[]): Promise<ChangeAt[]> {
+  if (written.length === 0) return [];
+  await lockAccount(t, ownerId);
+  const { rows } = await t.query<{ id: string; agent_id: string; conversation_id: string; ops: StoredOp[]; mine: boolean }>(
+    `select id, agent_id, conversation_id, ops, id = any($2::uuid[]) as mine from memory_changes
+      where owner_id = $1 and (status = 'pending' or id = any($2::uuid[])) order by id for update`,
+    [ownerId, written],
+  );
+  // What an add says, in the room it is for: the owner's, or that one Agent's.
+  const added = (r: { agent_id: string }, s: StoredOp): string => JSON.stringify([s.kind === "self" ? r.agent_id : null, sameKey(s.after ?? "")]);
+  const named = new Set(rows.flatMap((r) => (r.mine ? r.ops.flatMap((s) => (s.op === "unlock" ? [] : s.op === "add" ? [added(r, s)] : notesOf(s))) : [])));
+  const closed: ChangeAt[] = [];
+  for (const r of rows) {
+    const about = (s: StoredOp): boolean => (s.op === "add" ? named.has(added(r, s)) : notesOf(s).some((id) => named.has(id)));
+    if (r.mine || !r.ops.some(about)) continue;
+    const left = r.ops.filter((s) => !about(s));
+    if (!didOpen(left)) continue;
+    if (left.length === 0) await resolve(t, r.id, "discarded");
+    else await t.query("update memory_changes set ops = $2::jsonb where id = $1", [r.id, JSON.stringify(left)]);
+    closed.push({ changeId: r.id, conversationId: r.conversation_id });
+  }
+  return closed;
+}
+
+/** Records a change that changed nothing: what a notice stands on that only says what was not kept. */
+export const recordNothing = (t: Tx, who: Ids, conversationId: string): Promise<string> => writeChange(t, who, conversationId, "applied", [], false);
 
 /** Declines a pending change of the owner's; no note is changed. Null when it is not theirs or not pending. */
 export async function discardChange(t: Tx, ownerId: string, changeId: string): Promise<"discarded" | null> {

@@ -10,7 +10,7 @@ import { lockAgent } from "../src/agents/store.ts";
 import { runSummary } from "../src/agents/summary/job.ts";
 import { fsBlobStore } from "../src/attachments/blob.ts";
 import { appendSystem } from "../src/conversations/system.ts";
-import { applyDream, applyHearsay, applyOps, proposeUnlocks, vaultKey, type DreamOp } from "../src/memory/apply.ts";
+import { applyDream, applyHearsay, applyOps, closeWaiting, proposeUnlocks, vaultKey, type DreamOp } from "../src/memory/apply.ts";
 import type { Op } from "../src/memory/ops.ts";
 import { hearsayCost, type NoteKind, type Rooms } from "../src/memory/store.ts";
 import { listRoomExact } from "../src/memory/write.ts";
@@ -115,6 +115,23 @@ it("a review changes no note it could not read, and the rest of what it found is
   }
   await back();
   expect((await notes(w)).map((x) => [x.text, x.vault]).sort()).toEqual([["喜欢红茶", false], ["对花生过敏", false], ["生日是三月三", true]].sort());
+});
+
+it("a card that asks about two notes and did not open goes on waiting whole when one of them is settled", async () => {
+  const w = await world();
+  const refs = new Map([["n1", await note(w, "喜欢喝茶")], ["n2", await note(w, "住在北京")]].map(([ref, id]) => [ref!, { kind: "owner" as const, id: id! }]));
+  const apply = async (status: "applied" | "pending", ops: Op[]): Promise<string> =>
+    (await db.tx((t) => applyOps(t, who(w), ops, refs, { conversationId: w.conv, originConversationId: w.conv, status, vaults: new Map([[vaultKey("owner", "住在上海"), { vault: false, unsure: false }]]), duplicates: new Set(), rooms: ROOMS })))!.changeId!;
+  const card = await apply("pending", [{ op: "remove", ref: "n1" }, { op: "replace", ref: "n2", text: "住在上海" }]);
+  const asks = async () => (await db.query<{ status: string; n: number }>("select status, jsonb_array_length(ops) as n from memory_changes where id = $1", [card])).rows[0];
+  const back = await loseKey(db, "memory_changes.ops", "id = $1", [card]);
+  const settled = await apply("applied", [{ op: "remove", ref: "n1" }]);
+  const close = () => db.tx((t) => closeWaiting(t, w.owner.id, [settled]));
+  expect(await close()).toEqual([]);
+  await back();
+  expect(await asks()).toEqual({ status: "pending", n: 2 });
+  expect(await close()).toEqual([{ changeId: card, conversationId: w.conv }]);
+  expect(await asks()).toEqual({ status: "pending", n: 1 });
 });
 
 it("what an Agent heard and cannot read is neither dropped nor trimmed for what comes in, and never becomes a note", async () => {

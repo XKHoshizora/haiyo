@@ -9,7 +9,13 @@
  */
 const ADDRESS = /(?:https?:\/\/|(?<![\p{L}\p{N}/._@-])www\.)(?:(?![^\x21-\x7e]https?:\/\/)[^\s\p{Z}<>"`\\|])+/giu;
 /** What a sentence puts after an address, not of it (what a Markdown reader leaves out too). */
-const AFTER = /[?!.,:;*_~'\]}]+$/u;
+const AFTER = new Set("?!.,:;*_~']}");
+/** Where `raw` ends without it: looked for from the end, so that a long run of dots takes no longer than any other text. */
+function endOf(raw: string): number {
+  let end = raw.length;
+  while (end > 0 && AFTER.has(raw[end - 1]!)) end -= 1;
+  return end;
+}
 
 /** `raw` as a link opens it — the web's own reading (web/src/ui/markdownRules.js `safeHref`): http(s), no user name — or null. */
 function hrefOf(raw: string): string | null {
@@ -43,7 +49,7 @@ export function addressesIn(text: string): Array<{ at: number; length: number; h
     const ends = new Set<number>();
     for (const whole of [raw.length, /[^\x21-\x7e]/u.exec(raw)?.index ?? raw.length]) {
       const closed = closedAt(raw.slice(0, whole));
-      for (const end of [whole, closed]) for (const cut of [end, raw.slice(0, end).replace(AFTER, "").length]) ends.add(cut);
+      for (const end of [whole, closed]) for (const cut of [end, endOf(raw.slice(0, end))]) ends.add(cut);
     }
     for (const length of [...ends].sort((a, b) => b - a)) {
       const href = hrefOf(raw.slice(0, length));

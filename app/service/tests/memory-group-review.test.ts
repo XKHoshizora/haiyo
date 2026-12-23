@@ -13,7 +13,8 @@ import { closeAllSockets, connect } from "./helpers/ws.ts";
 /**
  * What the owner says about themselves in a group (src/memory/hearsay.ts `runFlags`, pipeline.ts `runReview` with `own`;
  * README "An Agent's memory", "Acting on flags"): the judgement flags it, and once the group has been quiet the owner's
- * reviewing Agent reviews that group for notes about the owner — additions only, even if the Agent never replied there.
+ * reviewing Agent reviews that group for notes about the owner, even if the Agent never replied there: it adds, and changes or forgets a
+ * note only when the owner's own line there asks for it (memory-asked.test.ts).
  * The app is built with the proactive scheduler too (a short real debounce), so a test can go from a person's message
  * through the judgement to the review.
  */
@@ -186,13 +187,13 @@ describe("the owner's own remark, flagged", () => {
     expect(posted.rows[0].n).toBe(0);
   });
 
-  it("is the normal group review: add-only (a scripted remove, lock and replace are dropped, and the owner's words of forgetting and locking ask the judgement nothing), the owner's room and the Agent's own both shown and writable", async () => {
+  it("is the normal group review: it adds, to the owner's room and the Agent's own, both shown; a remove nobody asked for and a lock are dropped, no card is made of them, and the prompt offers no lock and no merge", async () => {
     const w = await world("b");
     const seeded = (await api(app, w.owner, "POST", "/api/memory/notes", { text: "喜欢喝茶", vault: false })).json;
     await api(app, w.owner, "POST", `/api/agents/${w.agent.id}/memory/notes`, { text: "回答要简短", vault: false });
-    const seq = await say(w.owner, w.g, "我现在不喝茶了，改喝咖啡，喝茶那条删掉，再锁起来");
-    judge.answer(() => ({ sort: 0.95, explicit_forget: 0.95, "faithful*": 0.95 }));
-    gateway.reply(ops({ op: "remove", ref: "n1" }, { op: "lock", ref: "n1" }, { op: "replace", ref: "n1", text: "喜欢咖啡" }, add("答案要带例子", "self"), add("喝咖啡")));
+    const seq = await say(w.owner, w.g, "我也喝咖啡，喝茶那条锁起来");
+    judge.answer(() => ({ sort: 0.95, explicit_forget: 0.05, "faithful*": 0.95 }));
+    gateway.reply(ops({ op: "remove", ref: "n1" }, { op: "lock", ref: "n1" }, add("答案要带例子", "self"), add("喝咖啡")));
     await flag(w.agent.id, w.g, seq, "own");
     await wake();
     const [call] = reviewCalls();
@@ -203,17 +204,19 @@ describe("the owner's own remark, flagged", () => {
     ]);
     expect(sent.room_left).toEqual({ owner: 2000 - 4, self: 3000 - 5 });
     expect(call!.system.includes("主人又提到已记下的事实仍用 seen")).toBe(true);
-    for (const word of ["used", "replace", "remove", "unlock", "合并", "替换", "删除", "锁"]) expect([word, call!.system.includes(word)]).toEqual([word, false]);
+    for (const word of ["used", "lock", "merge", "合并", "锁"]) expect([word, call!.system.includes(word)]).toEqual([word, false]);
+    for (const op of ["replace", "remove"]) expect([op, call!.system.includes(`{"op":"${op}"`)]).toEqual([op, true]);
     expect((await notesOf(w.owner)).map((n) => [n.id, n.text, n.vault])).toEqual([
       [seeded.id, "喜欢喝茶", false],
       [expect.any(String), "喝咖啡", false],
     ]);
     const own = await api(app, w.owner, "GET", `/api/agents/${w.agent.id}/memory`);
     expect(own.json.notes.map((n: any) => n.text)).toEqual(["回答要简短", "答案要带例子"]);
-    expect(judge.calls.flatMap((c) => c.questions.map((q) => q.key)).filter((k) => k.startsWith("explicit_") || k.startsWith("faithful"))).toEqual([]);
+    expect(judge.calls.flatMap((c) => c.questions.map((q) => q.key)).filter((k) => k.startsWith("explicit_") || k.startsWith("faithful"))).toEqual(["explicit_forget"]);
+    expect((await chips(w.owner, w.agent.conversationId)).map((c) => [c.system.pending, c.system.notKept])).toEqual([[false, undefined]]);
   });
 
-  it("a merge op in a group, and a replace and a remove there, are dropped (a group review only adds): nothing merged, no judgement question, only the add", async () => {
+  it("the owner's own words asking for it there, a replace and a remove are done; a merge op beside them is dropped", async () => {
     const w = await world("bm");
     await api(app, w.owner, "POST", "/api/memory/notes", { text: "路由器在客厅", vault: false });
     await api(app, w.owner, "POST", "/api/memory/notes", { text: "路由器是华硕的", vault: false });
@@ -222,12 +225,14 @@ describe("the owner's own remark, flagged", () => {
     gateway.reply(ops({ op: "merge", refs: ["n1", "n2"] }, { op: "replace", ref: "n1", text: "路由器在客厅，是华硕的" }, { op: "remove", ref: "n2" }, add("养了一只猫")));
     await flag(w.agent.id, w.g, seq, "own");
     await wake();
-    expect((await notesOf(w.owner)).map((n) => n.text)).toEqual(["路由器在客厅", "路由器是华硕的", "养了一只猫"]);
-    expect(judge.calls.flatMap((c) => c.questions.map((q) => q.key)).filter((k) => k.startsWith("explicit_") || k.startsWith("faithful"))).toEqual([]);
-    expect((await chips(w.owner, w.agent.conversationId)).map((c) => [c.system.pending, c.system.lines])).toEqual([[false, ["记住了：养了一只猫"]]]);
+    expect((await notesOf(w.owner)).map((n) => n.text)).toEqual(["路由器在客厅，是华硕的", "养了一只猫"]);
+    expect(judge.calls.flatMap((c) => c.questions.map((q) => q.key)).filter((k) => k.startsWith("explicit_") || k.startsWith("faithful"))).toEqual(["explicit_forget"]);
+    expect((await chips(w.owner, w.agent.conversationId)).map((c) => [c.system.pending, [...c.system.lines].sort()])).toEqual([
+      [false, ["忘掉了：路由器是华硕的", "改成了：路由器在客厅，是华硕的", "记住了：养了一只猫"].sort()],
+    ]);
   });
 
-  it("a merge op alone in a group (a group review only adds) is dropped: the notes stay as they were, nothing is joined; the add applies", async () => {
+  it("a merge op alone in a group is dropped: the notes stay as they were, nothing is joined; the add applies", async () => {
     const w = await world("bj");
     await api(app, w.owner, "POST", "/api/memory/notes", { text: "路由器在客厅", vault: false });
     await api(app, w.owner, "POST", "/api/memory/notes", { text: "路由器是华硕的", vault: false });
@@ -240,7 +245,7 @@ describe("the owner's own remark, flagged", () => {
     expect(await holding(db, '"merge"', "select ops as words from memory_changes where owner_id = $1", [w.owner.id])).toBe(0);
   });
 
-  it("a seen is allowed in a group: the note it names is one stronger, with no change row, no chip, no judge call; the group prompt offers add and seen only", async () => {
+  it("a seen is allowed in a group: the note it names is one stronger, with no change row, no chip, no judge call", async () => {
     const w = await world("bs");
     const seeded = (await api(app, w.owner, "POST", "/api/memory/notes", { text: "喜欢喝茶", vault: false })).json;
     const seq = await say(w.owner, w.g, "我还是爱喝茶");

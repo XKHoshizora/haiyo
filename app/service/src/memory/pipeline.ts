@@ -9,33 +9,39 @@ import { appendSystem } from "../conversations/system.ts";
 import { ownOrGroupPlaceSql } from "../social/memory-places.ts";
 import { groupPlaceSql, socialPlaceSql } from "../social/place.ts";
 import type { Db, Queryable, Tx } from "../db.ts";
+import { lockAccount, nextSiteMidnight } from "../accounts/store.ts";
 import { personZone } from "../accounts/zone.ts";
 import type { Judge } from "../judge/client.ts";
-import type { StoredMessage } from "../messages/model.ts";
+import type { StoredMessage, Unkept } from "../messages/model.ts";
 import type { ModelGateway } from "../models/gateway.ts";
-import { applyDream, applyOps, discardPendingOf, endWaits, proposeUnlocks, vaultKey, type AppliedOp, type DreamOp, type StoredOp } from "./apply.ts";
+import { applyDream, applyOps, closeWaiting, discardPendingOf, endWaits, notesOf, proposeUnlocks, recordNothing, vaultKey, type AppliedOp, type ChangeAt, type DreamOp, type StoredOp, type Undone } from "./apply.ts";
 import { reviewCall, type MemoryCallReport } from "./call.ts";
-import { joinedNote, joinNotes, modelNote } from "./clean.ts";
+import { cleanText, holdsSecret, joinedNote, joinNotes, modelEntryMax } from "./clean.ts";
 import { judgeComplaints, recordManners, type Tally } from "./manners.ts";
-import { lookedAt, parseAnswer, parseOps, refusedInPlace, sameKey, type Op } from "./ops.ts";
-import { linesOf, notForOthersAt, readReview, type RefNote, type ReviewInput } from "./review.ts";
+import { inPlace, readAnswer, sameKey, type Entry, type Op } from "./ops.ts";
+import { ASKS_TO_FORGET, EXPLICIT, linesOf, notForOthersAt, readReview, REMEMBER, type RefNote, type ReviewInput } from "./review.ts";
 import { duplicateOf, ownerAsked, sortNote, worthKeeping, type KnownNote, type SortDeps } from "./sort.ts";
 import { count, countNoteOps } from "./stats.ts";
 import { getMemoryLanguage, getNewNotes, listAgentNotes, listOwnerNotes, roomOf, type NoteKind, type Sorted } from "./store.ts";
 import { markUsed, type UseClaim } from "./used.ts";
+import { cutToWeight, weight } from "./weight.ts";
+import { UNOPENED_MARK } from "../words/lock.ts";
 import { bumpNotes, keepFromOthers, stampsOf } from "./write.ts";
 
 /**
  * One review, start to finish (the scheduler, reviewer.ts, decides when): the input (`readReview`), one metered call
- * (`memoryCall`), the answer as safe operations (`parseOps`), the duplicate test and the vault sorting for what they add
+ * (`memoryCall`), the answer as safe operations (`readAnswer`), the duplicate test and the vault sorting for what they add
  * (outside any transaction), then one transaction that applies them (`applyOps`), moves `reviewed_seq` and writes the
  * owner's notice, and the notice's announcement after commit.
  *
  * Fail closed: a call that could not be made, failed or was abandoned changes nothing and leaves `reviewed_seq`, and so does one whose
  * Agent had memory switched off meanwhile, also when it is on again by the time the call answers (`memorySwitched`); an answer
  * that cannot be used (garbage, cut, empty) changes nothing but is reviewed (`reviewed_seq` moves, as it does when there
- * was no owner message to look at). In a group only additions are applied: forgetting and locking by speech are the
- * owner's, in their own conversation. What this owner has pending already counts as known. In the owner's own conversation memory asks
+ * was no owner message to look at). When the owner had asked for something (`EXPLICIT`) nothing of it is lost in silence: an answer that
+ * cannot be used, and one about a note that changed meanwhile, is a review that failed and is tried again (`reviewOrAgain`), and what is
+ * not done in the end is said in the notice (`notKept`).
+ * A group's review adds, and changes or forgets a note only when the owner's own lines there ask for it.
+ * What this owner has pending already counts as known. In the owner's own conversation memory asks
  * as little as it can (`runReview`): a lock and (with `MEMORY.mergeAuto` "on", the default) a merge, its notes joined in their own words,
  * apply at once, a remove only when the owner asked for it.
  */
@@ -49,8 +55,11 @@ export interface PipelineDeps {
   /** The memory calls this process is working on, by run id (the stale-run sweep leaves them alone). */
   inFlight: Set<string>;
   conversations: Pick<ConversationEvents, "publish">;
-  /** An open memory page of the owner's is told to read again when a permission, or what it reaches, changed behind it (coverage.ts, agents/tell/untell.ts). */
-  pages?: Pick<Hub, "pushMemory">;
+  /**
+   * An open memory page of the owner's is told to read again when a permission, or what it reaches, changed behind it (coverage.ts,
+   * agents/tell/untell.ts); and a waiting card a review closed is shown again as it is now (`showAgain`).
+   */
+  pages?: Pick<Hub, "pushMemory" | "pushNoticeAgain">;
   now: () => number;
 }
 
@@ -60,13 +69,17 @@ export interface ReviewJob {
   conversationId: string;
   /** The one retry of a review whose call met the owner's cap of calls running (`ReviewContext.retry`): not retried again. */
   retried?: boolean;
+  /** How often it has been tried again because it failed while the owner had asked for something (`reviewOrAgain`). */
+  tries?: number;
+  /** Nobody tries it again: what it does not do of what the owner asked for is said now. */
+  last?: boolean;
 }
 
 export interface ReviewContext {
   /** The service is stopping: a call under way is abandoned, and nothing is applied. */
   closing: AbortSignal;
-  /** Called with the newest seq a review looked at, as soon as it is known (before its call). */
-  attempted(seq: number): void;
+  /** Called with the newest seq a review looked at, as soon as it is known (before its call), and whether the owner asks for something in it (`EXPLICIT`). */
+  attempted(seq: number, asks: boolean): void;
   /** After commit: a change was applied to the notes of this Agent's owner; the scheduler may nap the rooms it left nearly full. */
   changed?(agentId: string): void;
   /** After commit: a note about `ownerId` was written: what they allowed somebody to be told may reach it (coverage.ts). */
@@ -270,34 +283,43 @@ export function announce(deps: Pick<PipelineDeps, "conversations" | "log">, noti
   }
 }
 
+/** After commit: the notice of a change of `ownerId`'s is pushed to them again, as it reads now (messages/read.ts). */
+export async function showAgain(deps: { db: Queryable; pages?: Pick<Hub, "pushNoticeAgain"> }, ownerId: string, { changeId, conversationId }: ChangeAt): Promise<void> {
+  const { rows } = await deps.db.query<{ seq: string }>("select seq::text from messages where conversation_id = $1 and kind = 'system' and body ->> 'changeId' = $2", [conversationId, changeId]);
+  for (const n of rows) void deps.pages?.pushNoticeAgain(conversationId, ownerId, Number(n.seq));
+}
+
 /**
  * What this owner has waiting for their yes: texts of added, replaced, merged or split entries, the notes asked to be unlocked, and
  * every note a pending change touches (whatever it does to it), by `noteKey`.
  */
-async function pendingOf(db: Db, agent: AgentRow): Promise<{ texts: Array<{ kind: NoteKind; text: string }>; unlocks: Set<string>; touched: Set<string> }> {
+async function pendingOf(db: Db, agent: AgentRow): Promise<{ texts: PendingText[]; unlocks: Set<string>; touched: Set<string> }> {
   const { rows } = await db.query<{ agent_id: string; ops: StoredOp[] }>("select agent_id, ops from memory_changes where owner_id = $1 and status = 'pending'", [agent.ownerId]);
-  const texts: Array<{ kind: NoteKind; text: string }> = [];
+  const texts: PendingText[] = [];
   const unlocks = new Set<string>();
   const touched = new Set<string>();
   for (const row of rows) {
     for (const s of row.ops) {
-      if (s.noteId) touched.add(noteKey(s.kind, s.noteId));
-      for (const r of s.removed ?? []) if (r.noteId) touched.add(noteKey(s.kind, r.noteId));
+      for (const id of notesOf(s)) touched.add(noteKey(s.kind, id));
       // The owner's room is shared by all their Agents; an Agent's own room is its own.
       if (s.kind === "self" && row.agent_id !== agent.id) continue;
-      if ((s.op === "add" || s.op === "replace" || s.op === "merge") && s.after) texts.push({ kind: s.kind, text: s.after });
-      if (s.op === "split") for (const part of s.parts ?? []) texts.push({ kind: s.kind, text: part.text });
+      if ((s.op === "add" || s.op === "replace" || s.op === "merge") && s.after) texts.push({ kind: s.kind, text: s.after, added: s.op === "add" });
+      if (s.op === "split") for (const part of s.parts ?? []) texts.push({ kind: s.kind, text: part.text, added: false });
       if (s.op === "unlock" && s.noteId) unlocks.add(s.noteId);
     }
   }
   return { texts, unlocks, touched };
 }
 
+/** A text a card would write; `added`: as a note of its own, not over one that is there. */
+interface PendingText {
+  kind: NoteKind;
+  text: string;
+  added: boolean;
+}
+
 /** A note, as `pendingOf` keeps the notes pending changes touch. */
 const noteKey = (kind: NoteKind, noteId: string): string => `${kind}|${noteId}`;
-
-/** An op that changes a note in place: what depends on the other such ops of its answer, and what a pending change may already ask about. */
-const inPlace = (op: Op): op is Extract<Op, { op: "replace" | "remove" | "lock" }> => op.op === "replace" || op.op === "remove" || op.op === "lock";
 
 /** The kinds a review of `conversationId` may change; in a group the owner's room only for the owner's reviewing Agent there. */
 export async function kindsFor(db: Db, agent: AgentRow, conversationId: string, group: boolean): Promise<ReadonlySet<NoteKind>> {
@@ -311,14 +333,14 @@ export async function kindsFor(db: Db, agent: AgentRow, conversationId: string, 
 
 /**
  * The notice of a change, in the Agent's own conversation with its owner (the Agent is locked, in the transaction): the lines
- * `linesOf` makes of what the change recorded, its status and fullness as stored. A room too full to take anything is only told,
- * never asked about: a pending change with no ops is applied, no card with no lines.
+ * `linesOf` makes of what the change recorded, its status and fullness as stored, and what the owner asked for and was not kept
+ * (`notKept`). A room too full to take anything is only told, never asked about: a pending change with no ops is applied, no card with no lines.
  */
 export async function memoryNotice(
   t: Tx,
   locked: AgentRow,
   changeId: string,
-  how: { unlock: boolean; phase: "rest" | "dream"; linesOf: (ops: StoredOp[], pending: boolean) => { lines: string[]; vaultLines: boolean[]; sourceLines?: boolean[] } },
+  how: { unlock: boolean; phase: "rest" | "dream"; notKept?: Unkept[]; linesOf: (ops: StoredOp[], pending: boolean) => { lines: string[]; vaultLines: boolean[]; sourceLines?: boolean[] } },
 ): Promise<StoredMessage> {
   const row = (await t.query<{ ops: StoredOp[]; full: boolean; status: "applied" | "pending" }>(`select ops, "full", status from memory_changes where id = $1`, [changeId])).rows[0]!;
   let status = row.status;
@@ -340,11 +362,70 @@ export async function memoryNotice(
     status,
     phase: how.phase,
     count: lines.length,
+    ...(how.notKept !== undefined && how.notKept.length > 0 ? { notKept: how.notKept } : {}),
   });
 }
 
+/** From now to the group's quiet time into the next site day: when what met the day's memory allowance is tried again. */
+export function untilNextSiteDay(deps: Pick<PipelineDeps, "now" | "config">): number {
+  const now = deps.now();
+  return nextSiteMidnight(new Date(now), deps.config.siteTimezone).getTime() - now + deps.config.memory.groupQuietMs;
+}
+
+/** What came of a review whose lines are still to be reviewed: its call was not made for the owner's memory allowance, or it failed. */
+type Unfinished = "refused" | "failed";
+
 /**
- * A review; "refused" when its call was not made because the owner's memory allowance is spent (no failure: it waits for the next site day).
+ * A review the scheduler runs, tried again by itself when it came to nothing (it failed, or met the memory allowance) and the owner had asked
+ * for something in it (`EXPLICIT`): once after the quiet time, then on the next site day (`again`, the wake-up of the flags); after that the
+ * owner is told (`sayNotDone`). Any other waits for the owner's next words. One tried again after the owner's words were reviewed meanwhile
+ * finds nothing to do.
+ */
+export async function reviewOrAgain(deps: PipelineDeps, job: ReviewJob, ctx: ReviewContext & { again(afterMs: number): void }): Promise<void> {
+  const tries = job.tries ?? 0;
+  const last = tries >= 2;
+  let asks = false;
+  let outcome: Unfinished | undefined = "failed";
+  try {
+    outcome = await runReview(deps, { ...job, last }, { ...ctx, attempted: (seq, explicit) => ctx.attempted(seq, (asks = explicit)) });
+  } finally {
+    if (asks && outcome !== undefined && !ctx.closing.aborted) {
+      if (!last) ctx.again(tries === 0 ? deps.config.memory.quietMs : untilNextSiteDay(deps));
+      else if (outcome === "refused") await sayNotDone(deps, job.agentId);
+    }
+  }
+}
+
+/** What the notice says when nobody can say what it was. */
+const NOT_DONE: Unkept = { kind: "owner", why: "failed", text: null };
+
+/** The owner is told that what they asked for could not be done, by the site's own notice. Their lines stay unreviewed: their next words bring them up again. */
+async function sayNotDone(deps: PipelineDeps, agentId: string): Promise<void> {
+  const notices = await inLockedAgent(deps.db, agentId, async (t, locked) => {
+    // (The lock order of every change: the account before the change's row.)
+    await lockAccount(t, locked.ownerId);
+    const changeId = await recordNothing(t, { ownerId: locked.ownerId, agentId }, locked.conversationId);
+    return [await memoryNotice(t, locked, changeId, { unlock: false, phase: "rest", notKept: [NOT_DONE], linesOf })];
+  });
+  announce(deps, notices, agentId);
+}
+
+/** A review (`review`). When it fails with nobody left to try it again (`ReviewJob.last`) and the owner had asked for something in it, they are told. */
+export async function runReview(deps: PipelineDeps, job: ReviewJob, ctx: ReviewContext): Promise<Unfinished | undefined> {
+  let asks = false;
+  let outcome: Unfinished | undefined = "failed";
+  try {
+    return (outcome = await review(deps, job, { ...ctx, attempted: (seq, explicit) => ctx.attempted(seq, (asks = explicit)) }));
+  } finally {
+    if (job.last === true && asks && outcome === "failed" && !ctx.closing.aborted) await sayNotDone(deps, job.agentId);
+  }
+}
+
+/**
+ * A review; "refused" when its call was not made because the owner's memory allowance is spent (no failure: it waits for the next site day);
+ * "failed" when what it read is still to be reviewed: the call got no answer, a line it had read was removed meanwhile, or — when the owner
+ * asks for something in it and it is tried again (not `last`) — its answer cannot be read, or a note that is to be changed is no longer as
+ * the review read it.
  *
  * What of an answer applies at once, in the owner's own conversation without 先问我再记: its adds; its locks (a lock only makes a note more
  * private, and is undone in one tap: never asked about; never of a note the owner took out of the vault, apply.ts `plan`); with
@@ -352,10 +433,11 @@ export async function memoryNotice(
  * own texts joined (`joinedMerges`; nobody is asked), applied as a dream's merge, ONE change of its own; and the replaces and removes only
  * when none of them needs the owner's word (`needsWords`: a remove needs the owner to have asked, `askedFor`), else they wait together in
  * ONE card. A replace and removes are never read as a merge: they are what they say. The ops that change a note in place stand or fall
- * together; a merge stands apart from them. With "off" a `merge` op is ignored. With 先问我再记 everything waits: a merge as a card of its
- * own; a group only adds.
+ * together; a merge stands apart from them. With "off" a `merge` op is ignored. With 先问我再记 everything waits (a merge as a card of its
+ * own) but what the owner asks for in so many words (`EXPLICIT`): that is done now, there and in a group alike. A group only adds, but for
+ * what its owner asks for there.
  */
-export async function runReview(deps: PipelineDeps, job: ReviewJob, ctx: ReviewContext): Promise<"refused" | undefined> {
+async function review(deps: PipelineDeps, job: ReviewJob, ctx: ReviewContext): Promise<Unfinished | undefined> {
   const { db, config, log } = deps;
   const { agentId, conversationId } = job;
   const agent = await reviewableAgent(db, agentId);
@@ -363,7 +445,9 @@ export async function runReview(deps: PipelineDeps, job: ReviewJob, ctx: ReviewC
   if (await inSocial(db, conversationId)) return;
   const group = conversationId !== agent.conversationId;
   const kinds = await kindsFor(db, agent, conversationId, group);
-  const { input, seen } = await readReview(db, agent, conversationId, await reviewedSeq(db, agentId, conversationId), { kinds, config, now: new Date(deps.now()) });
+  // In a group any Agent of theirs the owner speaks to may be asked to forget or correct a note about them; what it adds there stays with `kinds`.
+  const reach: ReadonlySet<NoteKind> = group && agent.sharedNotes ? new Set<NoteKind>(["owner", "self"]) : kinds;
+  const { input, seen } = await readReview(db, agent, conversationId, await reviewedSeq(db, agentId, conversationId), { kinds: reach, config, now: new Date(deps.now()) });
   if (input === null) {
     count(db, "review_skipped_no_owner_words");
     // Nothing the owner said to look at: what the read saw is not looked at again, and nothing newer than what it saw is
@@ -371,26 +455,44 @@ export async function runReview(deps: PipelineDeps, job: ReviewJob, ctx: ReviewC
     if (seen !== null) await markReviewed(db, agentId, conversationId, seen);
     return;
   }
-  ctx.attempted(input.upToSeq);
+  // The owner asks for something here: the one reading of it that everything below goes by, and what makes the review run at once.
+  const asks = input.said.some((line) => EXPLICIT.test(line));
+  ctx.attempted(input.upToSeq, asks);
   const pending = await pendingOf(db, agent);
+  // What waits for their yes counts as known; but what a card would add is not kept, and they may be asking for just that now.
+  const known = asks ? pending.texts.filter((p) => !p.added) : pending.texts;
 
   const report: MemoryCallReport = { answered: false };
   count(db, "review_run");
-  let answer = await reviewCall(deps, agent.ownerId, input, ctx.closing, report);
-  // Charged for an answer that cannot be used: reviewed all the same (nothing is asked again for the same words).
-  if (answer === null && report.answered) answer = "";
-  // No answer at all: no model or allowance to call on, the call failed, or the service is stopping (that one is no failure).
-  if (answer === null && !ctx.closing.aborted && report.refused !== true) count(db, "review_failed");
-  // The owner's calls running were at their cap: a moment later there is room again (once; then it waits for their next words).
-  if (answer === null && !ctx.closing.aborted && report.capped === true) ctx.retry?.();
-  if (answer === null && !ctx.closing.aborted && report.refused === true) return "refused";
-  if (answer === null || ctx.closing.aborted) return;
-
-  const parsed = parseOps(answer, new Set(input.refs.keys()), [...input.existing, ...pending.texts.map((p) => p.text)], input.given, {
-    lines: new Set(input.manners.lines.keys()),
-    refs: new Set(input.manners.refs.keys()),
-  }).filter((op) => allowed(op, kinds, group, input.refs));
-  // 用上了 (T0.3): what the answer claims of which reply used which new note, of the pairs it was offered (`parseOps`) — set apart at once: a
+  const answer = await reviewCall(deps, agent.ownerId, input, ctx.closing, report);
+  if (ctx.closing.aborted) return;
+  // No answer at all: no model or allowance to call on, or the call failed.
+  if (answer === null && !report.answered) {
+    if (report.refused === true) return "refused";
+    count(db, "review_failed");
+    // The owner's calls running were at their cap: a moment later there is room again (once; then it is a failure as any other).
+    return report.capped === true && !job.retried ? void ctx.retry?.() : "failed";
+  }
+  // Charged for an answer that cannot be read (empty, cut, garbage): asked again only when the owner had asked for something.
+  const again = asks && job.last !== true;
+  const read =
+    answer === null
+      ? null
+      : readAnswer(
+          answer,
+          input.refs,
+          [...input.existing, ...known.map((p) => p.text)],
+          input.given,
+          { lines: new Set(input.manners.lines.keys()), refs: new Set(input.manners.refs.keys()) },
+          input.said,
+        );
+  if (read === null && again) {
+    count(db, "review_failed");
+    return "failed";
+  }
+  const entries = read ?? [];
+  const parsed = entries.flatMap((e) => (e.as === "op" && allowed(e.op, kinds, reach, group, input.refs) ? [e.op] : []));
+  // 用上了 (T0.3): what the answer claims of which reply used which new note, of the pairs it was offered (`readAnswer`) — set apart at once: a
   // claim changes no note, and is written only as far as the program can still prove it (`markUsed`, below, in the review's transaction).
   const uses: UseClaim[] = parsed.flatMap((op) => {
     const note = op.op === "used" ? input.refs.get(op.ref) : undefined;
@@ -400,17 +502,13 @@ export async function runReview(deps: PipelineDeps, job: ReviewJob, ctx: ReviewC
   // 怎么跟你说话 (slice 1): the complaints the answer names change no note either, and are judged after everything a note needs (below).
   const complained = parsed.filter((op) => op.op === "manner");
   const answered = parsed.filter((op) => op.op !== "used" && op.op !== "manner");
-  // The ops that change a note in place depend on one another (the room check of one counts on the space another frees), so they are decided as one group,
-  // before anything else: when any of them names a note a pending change of this owner already touches (the waiting card already asks
-  // about it), or the cleaning refused the text or the shape of one of them (it is gone from `answered`: the others would be half of it), ALL of them
-  // are dropped (adds and `seen` still go on). One whose note changed since it was read drops them all too, decided where they are
-  // applied (apply.ts `plan`). A lock dropped with the others still says that its note is private (`endWaits`, below).
-  const waits =
-    refusedInPlace(answer, new Set(input.refs.keys()), input.manners.lines.size > 0) ||
-    answered.some((op) => {
-      const note = inPlace(op) ? input.refs.get(op.ref) : undefined;
-      return note !== undefined && pending.touched.has(noteKey(note.kind, note.id));
-    });
+  // What the cleaning refused (a text, a shape) is dropped by itself, with whatever else the answer wants of the same note: the rest stands.
+  const refused = new Set(entries.flatMap((e) => (e.as === "lost" && e.ref !== null ? [e.ref] : e.as === "refused" && e.wanted.op === "replace" ? [e.wanted.ref] : [])));
+  // But a replace nobody can read may be the half of a combine that keeps what a remove beside it throws away: it drops every op that changes
+  // a note in place, and so does one whose note changed since it was read, decided where they are applied (apply.ts `plan`). A lock dropped
+  // with the others still says that its note is private (`endWaits`, below).
+  const half = entries.some((e) => e.as === "lost" && e.op === "replace" && e.ref !== null);
+  const falls = (op: Op): boolean => inPlace(op) && (half || refused.has(op.ref));
   // A merge (`merge` op: which notes are one thing, ids only) is applied on its own, apart from everything else; one naming a note a
   // pending change of this owner touches is dropped (the waiting card already asks about it).
   const merges = answered.filter(
@@ -421,35 +519,49 @@ export async function runReview(deps: PipelineDeps, job: ReviewJob, ctx: ReviewC
         return pending.touched.has(noteKey(note.kind, note.id));
       }),
   );
-  const ops = (waits ? answered.filter((op) => !inPlace(op)) : answered).filter((op) => op.op !== "merge");
+  const ops = answered.filter((op) => op.op !== "merge" && !falls(op));
   // With MEMORY.mergeAuto "on" (the default) a merge's notes are joined in their own words, oldest first (`joinedMerges`), nobody is asked.
   // One whose notes say one same thing is no merge, and one whose joined note cannot be written is skipped: either way nothing happens to
   // its notes. With "off" a merge is ignored. The joined notes are not sorted (no judge): their vault state follows their notes'.
   const { joins, skipped } =
     deps.config.memory.mergeAuto === "on" && merges.length > 0 ? joinedMerges(merges, input.refs, await getMemoryLanguage(db, agent.ownerId)) : { joins: [], skipped: 0 };
-  const sorted = await sortOps(deps, agent, ops, input.refs, group ? [] : pending.texts, ctx.closing);
+  const sorted = await sortOps(deps, agent, ops, input.refs, group ? [] : known, ctx.closing);
   if (ctx.closing.aborted) return;
   // The vault only fills inwards, across notes too: an answer that removes a note in the vault may carry its content into another note,
   // of either room (the Agent's own notes are read in groups too), by a replace's new text or an add (a combine written as replace +
   // remove). Which text took what cannot be told, so every such text of the answer goes into the vault, whatever the sorting and the
   // owner's setting say. It is recorded with the op, applied at once or on a card alike, and a confirmed card applies it as recorded.
-  vaultBesideVaultRemoves(ops, input.refs, sorted.vaults);
+  vaultBesideVaultRemoves(ops, answered, input.refs, sorted.vaults);
   // What the owner said again: the notes the answer's adds repeat, by the judgement or word for word, are one stronger (below).
   const mentioned = ops.flatMap((o) => {
     const n = o.op === "seen" ? input.refs.get(o.ref) : undefined;
     return n ? [{ kind: n.kind, id: n.id }] : [];
   });
-  const repeats = [...sorted.repeats, ...mentioned, ...(await exactRepeats(deps, agent, kinds, answer, ops, input.manners.lines.size > 0))];
+  const repeats = [...sorted.repeats, ...mentioned, ...(await exactRepeats(deps, agent, kinds, entries, ops))];
   // A `seen` only says the owner mentioned a note again (above): there is nothing in it to apply, record or tell.
   const changes = ops.filter((o) => o.op !== "seen");
   // Judged outside any transaction: for the replaces and removes, whether the owner asked to forget (one request for the answer, when it
-  // can matter). A lock needs nothing.
-  const asked = await askedFor(deps, agent, inPlaceLeft(changes, true), input, group, ctx.closing);
+  // can matter: with 先问我再记 what they did not ask for waits anyway, but for what it does to a card that waits already). A lock needs nothing.
+  const waiting = (op: Op): boolean => {
+    const note = inPlace(op) ? input.refs.get(op.ref) : undefined;
+    return note !== undefined && pending.touched.has(noteKey(note.kind, note.id));
+  };
+  const asked = (group || !agent.memoryAsk || asks || changes.some(waiting)) && (await askedFor(deps, agent, inPlaceLeft(changes, true), input, ctx.closing));
   if (ctx.closing.aborted) return;
+  const { standing, leftOut } = byTheirWord(changes, {
+    group,
+    waiting,
+    lacks: (op) => needsWords(op, input, asked),
+    // With 先问我再记 on, a card that would say again what one says already.
+    onCard: (op) => agent.memoryAsk && !asks && op.op === "replace" && waiting(op) && pending.texts.some((p) => p.kind === input.refs.get(op.ref)!.kind && sameKey(p.text) === sameKey(op.text)),
+  });
   const judging: SortDeps = { db, judge: deps.judge, ownerId: agent.ownerId, config, log };
-  const changing = await gateOps(judging, changes, sorted.duplicates, input.turns, ctx.closing);
+  const { ops: changing, asked: wished } = await gateOps(judging, standing, sorted.duplicates, input, ctx.closing);
   if (ctx.closing.aborted) return;
   const complaints = await judgeComplaints(judging, agent.persona, complained, input.manners, ctx.closing);
+  if (ctx.closing.aborted) return;
+  const notKept = await notDone(judging, entries, leftOut, answered.filter(falls), input, { asks, group, kinds, reach }, ctx.closing);
+  if (read === null && asks) notKept.push(NOT_DONE);
   if (ctx.closing.aborted) return;
 
   // What took effect, counted once the transaction has committed (`stats.ts`).
@@ -459,14 +571,29 @@ export async function runReview(deps: PipelineDeps, job: ReviewJob, ctx: ReviewC
   let joinSkipped = skipped;
   let use = { marked: 0, refused: 0 };
   let manners: Partial<Tally> = {};
+  let closed: ChangeAt[] = [];
+  let gone = false;
+  let moved = false;
   const shown: CardReason[] = [];
   const notices = await inLockedAgent(db, agentId, async (t, locked): Promise<StoredMessage[] | null> => {
     // Memory was switched off and on again while the call was under way (`memorySwitched` moved the position past what it read): what it
     // read was said before memory was switched off, and is never learned.
     if ((await reviewedSeq(t, agentId, conversationId)) >= input.upToSeq) return null;
     // The answer can combine any of the lines. Leave the surviving ones for a fresh review.
-    if ((await standingSources(t, conversationId, [...input.sources])).size !== input.sources.size) return null;
+    if ((await standingSources(t, conversationId, [...input.sources])).size !== input.sources.size) {
+      gone = true;
+      return null;
+    }
     const ids = { ownerId: locked.ownerId, agentId };
+    // A note the owner asked to have changed is not as the review read it: read again, and nothing of this answer is done by halves.
+    if (again) {
+      const named = changing.flatMap((op) => (inPlace(op) ? (input.refs.get(op.ref) ?? []) : []));
+      if (named.length > 0) {
+        await lockAccount(t, locked.ownerId);
+        moved = (await asReviewed(t, ids, named)).size < new Set(named.map((n) => n.id)).size;
+      }
+      if (moved) return null;
+    }
     // Every note the answer locks, whatever becomes of its ops: one that waits in the vault for its judgement is to stay there.
     const locks = answered.flatMap((op) => (op.op === "lock" ? (input.refs.get(op.ref) ?? []) : []));
     await endWaits(t, ids, locks);
@@ -488,11 +615,14 @@ export async function runReview(deps: PipelineDeps, job: ReviewJob, ctx: ReviewC
     // whose notes are joined (`joins`), as a dream's merge, one change of its own (with 先问我再记 it is a card of its own). The replaces and
     // removes need the owner's words (`needsWords`, `asked`), and they depend on one another (the room check of the one counts on the space
     // the other frees): when ANY of them is held ALL of them are, together in one pending change, the card 先问我再记 produces. Adds apply at
-    // once. With 先问我再记 on everything waits anyway; a group review has nothing but adds.
+    // once. From a group nothing in place comes this far without the owner's words (`byTheirWord`). With 先问我再记 on everything waits, in a
+    // group too, but what they ask for now in so many words, which is done now: a remove or a lock they asked for, a text they asked to be kept.
     const auto = !group && !locked.memoryAsk;
     const left = inPlaceLeft(changing, auto);
     const held: Op[] = auto && left.some((op) => needsWords(op, input, asked)) ? left : [];
-    const direct = changing.filter((op) => !held.includes(op));
+    const now = (op: Op): boolean => op.op === "unlock" || (asks && !needsWords(op, input, asked) && (op.op === "remove" || op.op === "lock" || wished.has(op)));
+    const cards = locked.memoryAsk ? changing.filter((op) => !now(op)) : held;
+    const direct = changing.filter((op) => !cards.includes(op));
     if (joins.length > 0) {
       // First: what it frees in a room is there for the adds below.
       const notes = joins.flatMap((j) => j.notes);
@@ -519,7 +649,7 @@ export async function runReview(deps: PipelineDeps, job: ReviewJob, ctx: ReviewC
       joinSkipped += result?.noRoom ?? 0;
     }
     const apply = (list: Op[], status: "applied" | "pending") =>
-      applyOps(t, { ...ids, sharedNotes: locked.sharedNotes, kinds }, list, input.refs, {
+      applyOps(t, { ...ids, sharedNotes: locked.sharedNotes, kinds: reach }, list, input.refs, {
         conversationId: locked.conversationId,
         originConversationId: conversationId,
         status,
@@ -527,11 +657,18 @@ export async function runReview(deps: PipelineDeps, job: ReviewJob, ctx: ReviewC
         duplicates: sorted.duplicates,
         rooms: roomOf(config),
         ...(!group && keptAt !== null ? { keptAt } : {}),
+        said: input.said,
+        asked: asks && status === "applied",
       });
+    // What they asked for and their room could not take, or whose note is not as it was read, is said by name.
+    const tell = (undone: readonly Undone[] = []): void => {
+      for (const { op, why, now: text } of undone) if (op.op === "add" ? wished.has(op) : asks) notKept.push(...unkeptOf(op, why === "full" ? "full" : "failed", text, input));
+    };
     if (direct.length > 0) {
-      const result = await apply(direct, locked.memoryAsk ? "pending" : "applied");
-      if (result && !locked.memoryAsk) made.push(...result.applied);
-      if (result?.changeId) written.push({ changeId: result.changeId, unlock: false, reason: locked.memoryAsk ? "ask_first" : null });
+      const result = await apply(direct, "applied");
+      if (result) made.push(...result.applied);
+      if (result?.changeId) written.push({ changeId: result.changeId, unlock: false, reason: null });
+      tell(result?.undone);
       if (result && result.unlocks.length > 0) {
         const targets = result.unlocks.flatMap((ref) => {
           const n = input.refs.get(ref);
@@ -541,10 +678,14 @@ export async function runReview(deps: PipelineDeps, job: ReviewJob, ctx: ReviewC
         if (unlockId) written.push({ changeId: unlockId, unlock: true, reason: "other" });
       }
     }
-    if (held.length > 0) {
-      const result = await apply(held, "pending");
-      if (result?.changeId) written.push({ changeId: result.changeId, unlock: false, reason: heldFor(held) });
+    if (cards.length > 0) {
+      const result = await apply(cards, "pending");
+      if (result?.changeId) written.push({ changeId: result.changeId, unlock: false, reason: locked.memoryAsk ? "ask_first" : heldFor(held) });
+      tell(result?.undone);
     }
+    // The cards that waited about a note this review wrote, or asks about now, are closed with it.
+    closed = await closeWaiting(t, locked.ownerId, written.map((w) => w.changeId));
+    if (notKept.length > 0 && !written.some((w) => w.reason === null)) written.push({ changeId: await recordNothing(t, ids, locked.conversationId), unlock: false, reason: null });
     await markReviewed(t, agentId, conversationId, input.upToSeq);
     // After every change of this review (the locks they take are held by now; this takes none of its own): the marks that can be proved.
     // Only ever in the Agent's own conversation with its owner (`allowed` drops a group's claim; the conversation named is the Agent's own).
@@ -557,8 +698,9 @@ export async function runReview(deps: PipelineDeps, job: ReviewJob, ctx: ReviewC
       });
     }
     const stored: StoredMessage[] = [];
+    const says = written.find((w) => w.reason === null);
     for (const w of written) {
-      const notice = await memoryNotice(t, locked, w.changeId, { unlock: w.unlock, phase: "rest", linesOf });
+      const notice = await memoryNotice(t, locked, w.changeId, { unlock: w.unlock, phase: "rest", linesOf, ...(w === says ? { notKept } : {}) });
       if (notice.body.pending === true && w.reason !== null) shown.push(w.reason);
       stored.push(notice);
     }
@@ -567,6 +709,7 @@ export async function runReview(deps: PipelineDeps, job: ReviewJob, ctx: ReviewC
   }, group ? conversationId : undefined);
   announce(deps, notices, agentId);
   if (notices !== null) {
+    for (const change of closed) await showAgain(deps, agent.ownerId, change);
     countNoteOps(db, made);
     count(db, "strength_bump", strengthened);
     // Every lock a review applies is one nobody was asked about.
@@ -589,31 +732,130 @@ export async function runReview(deps: PipelineDeps, job: ReviewJob, ctx: ReviewC
   // A new topic's words were left for a review of their own: it follows this one.
   if (notices !== null && input.more) ctx.more?.();
   log.info({ metric: "memory_review", agentId, conversationId, ops: ops.length, notices: notices?.length ?? 0 }, "a memory review ended");
+  if (moved) count(db, "review_failed");
+  return gone || moved ? "failed" : undefined;
 }
 
 /**
- * Whether a replace or remove of the owner's own conversation lacks the owner's word and so waits for their yes: a `remove` unless the
+ * Whether a replace or remove lacks the owner's word and so waits for their yes: a `remove` unless the
  * owner asked, in the review's window, to forget or delete something (`asked`, the judgement's answer); a `replace` unless the window
- * holds an owner line at all and one of them came after the note was last changed. An `add`, a `lock` (always applied at once) or an
- * `unlock` (which is only ever a request) never waits for it.
+ * holds an owner line at all and one of them came after the note was last changed; a `lock`, where it is asked about at all (of a note a
+ * card waits about: any other applies at once), unless they said that it is not for others. An `add` or an `unlock` (which is only ever a
+ * request) never waits for it.
  */
-function needsWords(op: Op, input: Pick<ReviewInput, "ownerAt" | "refs">, asked: boolean): boolean {
+function needsWords(op: Op, input: Pick<ReviewInput, "ownerAt" | "refs" | "said">, asked: boolean): boolean {
   if (op.op === "remove") return !asked;
+  if (op.op === "lock") return notForOthersAt(input) === null;
   if (op.op !== "replace") return false;
   const note = input.refs.get(op.ref);
   return note === undefined || input.ownerAt.length === 0 || !input.ownerAt.some((at) => at > note.updatedAt);
 }
 
 /**
+ * An answer's ops without those that need the owner's word, have none (`lacks`) and are not asked about either. About a note a card already
+ * waits for (`waiting`): when the owner asked for all of the answer's replaces and removes they stand, and that card is closed with them
+ * (`closeWaiting`); else they are all left out and it goes on waiting, as it does about a lock nobody asked for. From a group, whose review
+ * only adds, what lacks their word is left out by itself and no card is made of it. `onCard`: a card says just that already. `leftOut`: the
+ * replaces and removes no card asks about.
+ */
+function byTheirWord(
+  changes: readonly Op[],
+  is: { group: boolean; waiting: (op: Op) => boolean; lacks: (op: Op) => boolean; onCard: (op: Op) => boolean },
+): { standing: Op[]; leftOut: Op[] } {
+  const rewrites = changes.filter((op) => op.op === "replace" || op.op === "remove");
+  const again = rewrites.filter(is.onCard);
+  const rest = rewrites.filter((op) => !again.includes(op));
+  const lacking = rest.filter(is.lacks);
+  const out = new Set<Op>([
+    ...changes.filter((op) => op.op === "lock" && is.waiting(op) && is.lacks(op)),
+    ...again,
+    ...(is.group ? lacking : lacking.length > 0 && rewrites.some(is.waiting) ? rest : []),
+  ]);
+  return { standing: changes.filter((op) => !out.has(op)), leftOut: rewrites.filter((op) => out.has(op) && !again.includes(op)) };
+}
+
+/**
+ * A text as a notice repeats it, at most an entry long; null when it holds a secret (`said`: the owner's lines), whoever wrote it down. Of a
+ * note that did not open it quotes the sentence that says so, without the mark no words are stored with (words/lock.ts).
+ */
+const repeated = (text: string, said: readonly string[]): string | null =>
+  holdsSecret(text, said) ? null : cutToWeight(cleanText(text.replaceAll(UNOPENED_MARK, "")), modelEntryMax());
+
+/** The notice's word for an op that is not done: what it was to write, or else the note it leaves as it is (`now`: that note's text; null: there is none, and nothing to say). */
+function unkeptOf(op: Op, why: "full" | "failed", now: string | null, input: Pick<ReviewInput, "refs" | "said">): Unkept[] {
+  if (op.op === "add") return [{ kind: op.kind, why, text: repeated(op.text, input.said) }];
+  if (!inPlace(op)) return [];
+  const { kind } = input.refs.get(op.ref)!;
+  if (op.op === "replace") return [{ kind, why, text: repeated(op.text, input.said) }];
+  return now === null ? [] : [{ kind, why: "untouched", text: repeated(now, input.said) }];
+}
+
+/**
+ * What the owner asked for and this review does not do, for the notice to say so (messages/model.ts `Unkept`), in the order of its answer
+ * (`entries`): a secret it says it was asked to keep; a text the cleaning refused that they asked to be kept — by the gate's own judgement,
+ * or, when nobody could judge, by their words (`REMEMBER`); and, when they ask for something in so many words (`asks`, the reading that
+ * makes a review run at once), a correction refused, an entry nobody can read, what falls with either
+ * (`fallen`), and what no card asks about and lacks their word (`leftOut`: a forgetting the judgement did not hear). What the review thought
+ * of by itself is dropped unsaid. A secret is never repeated.
+ */
+async function notDone(
+  deps: SortDeps,
+  entries: readonly Entry[],
+  leftOut: readonly Op[],
+  fallen: readonly Op[],
+  input: ReviewInput,
+  is: { asks: boolean; group: boolean; kinds: ReadonlySet<NoteKind>; reach: ReadonlySet<NoteKind> },
+  closing: AbortSignal,
+): Promise<Unkept[]> {
+  const unkept: Unkept[] = [];
+  const once = (one: Unkept): void => void (unkept.some((n) => n.why === one.why && n.text === one.text) || unkept.push(one));
+  // The notes something is said of already: what else the answer wanted of one is not said again.
+  const named = new Set<string>();
+  for (const e of entries) {
+    if (e.as === "secret") {
+      once({ kind: "owner", why: "secret", text: null });
+    } else if (e.as === "refused") {
+      const op = e.wanted;
+      const kind = op.op === "add" ? op.kind : input.refs.get(op.ref)!.kind;
+      if (!(op.op === "add" ? is.kinds : is.reach).has(kind)) continue;
+      if (!(is.asks && op.op === "replace") && !askedToKeep(await worthKeeping(deps, input.turns, op.text, closing), input)) continue;
+      if (op.op === "replace") named.add(op.ref);
+      const text = repeated(op.text, input.said);
+      once({ kind, why: text === null ? "secret" : weight(cleanText(op.text)) > modelEntryMax() ? "long" : "rule", text });
+    } else if (e.as === "lost" && is.asks) {
+      const note = e.ref === null ? undefined : input.refs.get(e.ref);
+      // (Nothing is locked in a group, whatever its review says.)
+      if (note !== undefined && (!is.reach.has(note.kind) || (is.group && e.op === "lock"))) continue;
+      if (e.ref !== null) named.add(e.ref);
+      const text = e.text === null ? null : repeated(e.text, input.said);
+      if (e.text !== null) once(text === null ? { kind: note?.kind ?? "owner", why: "secret", text } : { kind: note?.kind ?? "owner", why: "failed", text });
+      else once(note === undefined ? NOT_DONE : { kind: note.kind, why: "untouched", text: repeated(note.text, input.said) });
+    }
+  }
+  if (!is.asks) return unkept;
+  const forgets = input.said.some((line) => ASKS_TO_FORGET.test(line));
+  for (const op of [...fallen, ...leftOut]) {
+    if (!inPlace(op) || named.has(op.ref)) continue;
+    named.add(op.ref);
+    const note = input.refs.get(op.ref)!;
+    if (op.op !== "remove" || fallen.includes(op)) for (const one of unkeptOf(op, "failed", note.text, input)) once(one);
+    else if (forgets) once({ kind: note.kind, why: "unsure", text: repeated(note.text, input.said) });
+  }
+  return unkept;
+}
+
+/** Whether the owner asked for a note to be kept: the gate's answer, or their words when it has none. */
+const askedToKeep = (gate: Awaited<ReturnType<typeof worthKeeping>>, input: Pick<ReviewInput, "said">): boolean => gate === "asked" || (gate === "unjudged" && input.said.some((line) => REMEMBER.test(line)));
+
+/**
  * Whether the owner asked to forget, for the removes among `left` (the answer's replaces and removes once its merges are taken
- * out): the judgement's answer (`ownerAsked`), ONE request for the whole answer, made whatever words the owner used, but only when it can
- * change what is applied at once — in the owner's own conversation (a group review only adds), without 先问我再记 (everything waits then),
- * when `left` holds a remove, not when a replace of `left` waits whatever the answer (no owner line after its note's last change: the ops
+ * out): the judgement's answer (`ownerAsked`), ONE request for the whole answer, made whatever words the owner used, but only when
+ * `left` holds a remove, not when a replace of `left` waits whatever the answer (no owner line after its note's last change: the ops
  * left stand or fall together), and not once the service is closing (a request under way ends with it). Otherwise nothing is asked: not
  * asked for.
  */
-async function askedFor(deps: PipelineDeps, agent: AgentRow, left: Op[], input: ReviewInput, group: boolean, closing: AbortSignal): Promise<boolean> {
-  if (group || agent.memoryAsk || closing.aborted || !left.some((op) => op.op === "remove")) return false;
+async function askedFor(deps: PipelineDeps, agent: AgentRow, left: Op[], input: ReviewInput, closing: AbortSignal): Promise<boolean> {
+  if (closing.aborted || !left.some((op) => op.op === "remove")) return false;
   if (left.some((op) => op.op === "replace" && needsWords(op, input, false))) return false;
   return ownerAsked({ db: deps.db, judge: deps.judge, ownerId: agent.ownerId, config: deps.config, log: deps.log }, input.said, closing);
 }
@@ -684,10 +926,10 @@ async function asReviewed(q: Queryable, ids: { ownerId: string; agentId: string 
 }
 
 /**
- * Whether an op may be applied here: in a group only an addition (or a note's `seen`); only to a room this review may change; a `merge`
- * only of notes of one room, never in a group.
+ * Whether an op may be applied here: only to a room this review may change (`kinds`; `reach` for a replace or a remove, which in a group
+ * need the owner's word too, `byTheirWord`); a `merge` only of notes of one room. In a group nothing is locked, unlocked or merged.
  */
-function allowed(op: Op, kinds: ReadonlySet<NoteKind>, group: boolean, refs: Map<string, RefNote>): boolean {
+function allowed(op: Op, kinds: ReadonlySet<NoteKind>, reach: ReadonlySet<NoteKind>, group: boolean, refs: Map<string, RefNote>): boolean {
   if (op.op === "add") return kinds.has(op.kind);
   // Neither is ever asked of a group's review.
   if (op.op === "used" || op.op === "manner") return !group;
@@ -696,20 +938,19 @@ function allowed(op: Op, kinds: ReadonlySet<NoteKind>, group: boolean, refs: Map
     const notes = op.refs.map((ref) => refs.get(ref));
     return notes.every((n) => n !== undefined && n.kind === notes[0]!.kind && kinds.has(n.kind));
   }
-  // That the owner mentioned a note again is no change to it: also in a group.
-  if (group && op.op !== "seen") return false;
+  if (group && (op.op === "lock" || op.op === "unlock")) return false;
   const target = refs.get(op.ref);
-  return target !== undefined && kinds.has(target.kind);
+  return target !== undefined && (op.op === "seen" ? kinds : reach).has(target.kind);
 }
 
 /**
- * When `ops` remove a note in the vault, each `replace`'s new text and each `add`'s text among them, of either room, is put in the vault
- * (`vaults`, by `vaultKey`, `unsure` false), whatever its sorting said. A text that carries a vault note's content while the answer does
- * not remove that note cannot be told: the sorting alone decides it. It is a rule and no judgement that failed to come, so such a text
- * waits for none: it stays in the vault.
+ * When the answer (`answered`) removes a note in the vault, each `replace`'s new text and each `add`'s text among the `ops` left of it, of
+ * either room, is put in the vault (`vaults`, by `vaultKey`, `unsure` false), whatever its sorting said — also when that remove itself is
+ * not done. A text that carries a vault note's content while the answer does not remove that note cannot be told: the sorting alone decides
+ * it. It is a rule and no judgement that failed to come, so such a text waits for none: it stays in the vault.
  */
-function vaultBesideVaultRemoves(ops: readonly Op[], refs: ReadonlyMap<string, RefNote>, vaults: Map<string, Sorted>): void {
-  if (!ops.some((op) => op.op === "remove" && refs.get(op.ref)?.vault === true)) return;
+function vaultBesideVaultRemoves(ops: readonly Op[], answered: readonly Op[], refs: ReadonlyMap<string, RefNote>, vaults: Map<string, Sorted>): void {
+  if (!answered.some((op) => op.op === "remove" && refs.get(op.ref)?.vault === true)) return;
   for (const op of ops) {
     const kind = op.op === "replace" ? refs.get(op.ref)?.kind : op.op === "add" ? op.kind : undefined;
     if ((op.op === "replace" || op.op === "add") && kind !== undefined) vaults.set(vaultKey(kind, op.text), { vault: true, unsure: false });
@@ -722,16 +963,23 @@ function vaultBesideVaultRemoves(ops: readonly Op[], refs: ReadonlyMap<string, R
  * has its own count so that even a later review has every call it would have had with the gate off.
  * A repeat already went to strength. Leave it to the usual duplicate handling, and leave an unjudged addition to the usual
  * write. Only a settled no with the gate on removes an op, before room, cards and notices are worked out from the same list.
+ * `asked`: what the owner asked to be kept (`askedToKeep`), an addition or the new text of a note: with 先问我再记 it is written now, and an
+ * addition their room cannot take is named.
  */
-async function gateOps(deps: SortDeps, ops: Op[], duplicates: ReadonlySet<string>, turns: ReviewInput["turns"], closing: AbortSignal): Promise<Op[]> {
+async function gateOps(deps: SortDeps, ops: Op[], duplicates: ReadonlySet<string>, input: ReviewInput, closing: AbortSignal): Promise<{ ops: Op[]; asked: ReadonlySet<Op> }> {
+  const { turns } = input;
   const mode = deps.config.memory.writeGate;
   const dropped = new Set<Op>();
-  if (mode !== "off") {
-    for (const op of ops) {
-      if (closing.aborted) break;
-      if (op.op !== "add" || duplicates.has(op.text)) continue;
+  const asked = new Set<Op>();
+  for (const op of ops) {
+    if (closing.aborted) break;
+    if (op.op !== "add" || duplicates.has(op.text)) continue;
+    // Switched off, nobody judges: the owner's words say what they asked for.
+    if (mode === "off" && askedToKeep("unjudged", input)) asked.add(op);
+    if (mode !== "off") {
       count(deps.db, "gate_candidates");
       const result = await worthKeeping(deps, turns, op.text, closing);
+      if (askedToKeep(result, input)) asked.add(op);
       if (result === "drop") {
         count(deps.db, "gate_would_drop");
         if (mode === "on") dropped.add(op);
@@ -742,9 +990,12 @@ async function gateOps(deps: SortDeps, ops: Op[], duplicates: ReadonlySet<string
   // A one-task detail can come in with an old note. Measure how often, even with additions switched off, never refuse the change.
   for (const op of ops) {
     if (closing.aborted) break;
-    if (op.op === "replace" && (await worthKeeping(deps, turns, op.text, closing)) === "drop") count(deps.db, "gate_replace_would_drop");
+    if (op.op !== "replace") continue;
+    const result = await worthKeeping(deps, turns, op.text, closing);
+    if (askedToKeep(result, input)) asked.add(op);
+    if (result === "drop") count(deps.db, "gate_replace_would_drop");
   }
-  return dropped.size === 0 ? ops : ops.filter((op) => !dropped.has(op));
+  return { ops: dropped.size === 0 ? ops : ops.filter((op) => !dropped.has(op)), asked };
 }
 
 /** The duplicate test and the vault sorting for what the ops add or replace, outside any transaction. */
@@ -788,23 +1039,13 @@ async function sortOps(
 }
 
 /**
- * The notes the answer's `add`s repeat word for word (case, whitespace and punctuation aside): `parseOps` drops such an add
+ * The notes the answer's `add`s repeat word for word (case, whitespace and punctuation aside): `readAnswer` drops such an add
  * (it is not new), and what the owner said again is what makes the note stronger. Only notes of the rooms this review may
  * change, whether or not it was shown them (in a group the vault is not shown, but is repeated all the same).
  */
-async function exactRepeats(deps: PipelineDeps, agent: AgentRow, kinds: ReadonlySet<NoteKind>, answer: string, kept: Op[], manners: boolean): Promise<Array<{ kind: NoteKind; id: string }>> {
-  const parsed = parseAnswer(answer);
-  const list = typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? (parsed as { ops?: unknown }).ops : undefined;
-  if (!Array.isArray(list)) return [];
+async function exactRepeats(deps: PipelineDeps, agent: AgentRow, kinds: ReadonlySet<NoteKind>, entries: readonly Entry[], kept: readonly Op[]): Promise<Array<{ kind: NoteKind; id: string }>> {
   const keptKeys = new Set(kept.flatMap((o) => (o.op === "add" ? [sameKey(o.text)] : [])));
-  const said = new Set<string>();
-  for (const raw of lookedAt(list, manners)) {
-    if (typeof raw !== "object" || raw === null) continue;
-    const { op, kind, text } = raw as { op?: unknown; kind?: unknown; text?: unknown };
-    if (op !== "add" || (kind !== "owner" && kind !== "self") || !kinds.has(kind) || typeof text !== "string") continue;
-    const clean = modelNote(text);
-    if (clean !== null && !keptKeys.has(sameKey(clean))) said.add(sameKey(clean));
-  }
+  const said = new Set(entries.flatMap((e) => (e.as === "repeat" && kinds.has(e.kind) && !keptKeys.has(sameKey(e.text)) ? [sameKey(e.text)] : [])));
   if (said.size === 0) return [];
   const rooms: Array<[NoteKind, Array<{ id: string; text: string }>]> = [
     ["owner", kinds.has("owner") && agent.sharedNotes ? await listOwnerNotes(deps.db, agent.ownerId) : []],
