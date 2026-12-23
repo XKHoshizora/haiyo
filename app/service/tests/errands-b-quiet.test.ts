@@ -279,6 +279,12 @@ const DISABLE_KNOWN: ReadonlyArray<readonly [now: string, before: string, why: s
   ["then null when e.end_cause = ? then ? when e.end_reason = ? then case", "then null when e.end_reason = ? then case", "B3: a person card's close reads the operator's end (errands/store.ts `personCloseSql`)"],
 ];
 const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> = [
+  // (First: the entries below spell what follows this column of the page's read.)
+  [
+    " as text, m.mentions, ",
+    " as text, ",
+    "two of one name: the context's page read also returns whom a line's text means (agents/context.ts `loadPage`), so that a mention of one of two says which (agents/names.ts `sayWhich`) — a column more, no statement more, no lock more",
+  ],
   // 用上了 on as shipped (2026-12-23): the fan-out's read says whether a reply of the owner's own conversation carries a mark (messages/read.ts
   // `marks`) — a column more on a statement already made; what the mark says is asked only when there is one, and none is here.
   [shapeOf(", c.type = 'agent' and exists (select 1 from note_uses nu where nu.message_id = m.id) as marked"), "", "the posting run's read also says whether the reply carries a 用上了 mark"],
