@@ -36,6 +36,23 @@ export function ianaZone(v: unknown): string | null {
   }
 }
 
+const formats = new Map<string, Intl.DateTimeFormat>();
+
+/**
+ * `new Intl.DateTimeFormat(locale, options)`, made once for each zone and shape. Making one costs over ten times what using it does,
+ * a few tenths of a millisecond with everybody waiting, and a reply asks for the date of every message it reads. A formatter holds nothing of
+ * whom it was made for; past 200 of them (a zone has a handful of shapes) all are dropped and made again as they are asked for.
+ */
+export function zoneFormat(locale: string, options: Intl.DateTimeFormatOptions & { timeZone: string }): Intl.DateTimeFormat {
+  const key = `${locale} ${JSON.stringify(options)}`;
+  let format = formats.get(key);
+  if (format === undefined) {
+    if (formats.size >= 200) formats.clear();
+    formats.set(key, (format = new Intl.DateTimeFormat(locale, options)));
+  }
+  return format;
+}
+
 /**
  * The instant `at` as the web writes a date (`M月D日 HH:MM`, app/web/src/data/errorTexts.js `resetTimeText`) on the clock of `timeZone`:
  * how a reset is written for a person to read (a whisper, metering/reminders.ts) or for an Agent to tell (agents/tools/ask.ts) — never
@@ -43,7 +60,7 @@ export function ianaZone(v: unknown): string | null {
  */
 export function dateWords(at: Date, timeZone: string): string {
   const parts = Object.fromEntries(
-    new Intl.DateTimeFormat("en-US", { timeZone, month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+    zoneFormat("en-US", { timeZone, month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
       .formatToParts(at)
       .map((p) => [p.type, p.value]),
   );

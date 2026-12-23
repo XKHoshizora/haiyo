@@ -1,5 +1,6 @@
 import { isRecord } from "../../../record.ts";
 import { webUrlOf } from "../../../messages/lookups.ts";
+import { zoneFormat } from "../../../accounts/zone.ts";
 import { keyNow, type KeySource } from "../../../site-keys.ts";
 import { cleanSnippet, cleanTitle } from "./text.ts";
 
@@ -82,7 +83,7 @@ function refusedWarner(name: string, log: EngineLog, now: () => number) {
  * answered with a stale year).
  */
 const dateIn = (now: Date, timeZone: string): string =>
-  new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+  zoneFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
 
 /** `res`'s body as text, or null once more than `max` bytes have come (the rest is not read). */
 async function cappedText(res: Response, max: number): Promise<string | null> {

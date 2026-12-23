@@ -2,6 +2,7 @@ import { PG_MIGRATE_LOCK_ID, runner } from "node-pg-migrate";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { makeSmallRole } from "./db-role.ts";
+import { forgetTables } from "./db.ts";
 
 const MIGRATIONS_DIR = fileURLToPath(new URL("../migrations", import.meta.url));
 
@@ -170,7 +171,7 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
   "122_site_secrets":
     "122's Down drops the table site_secrets: every key for an outside service kept in the back office (外部服务) is lost for good — they cannot be read back out. Each service is then called with the deployment variable of its name again, at once; one whose variable is not set stops working until it is set (and the code before 122 refuses to start while a site model's or the judgement model's variable is unset: set them first). No other row changes. It must be undone before 121.",
   "123_contact_remarks":
-    "123's Down drops the table contact_remarks: every 备注名 (the private name a person gave someone else, a person or another person's Agent) is lost for good, and everyone is shown everyone's own name again. No other row changes; the code before 123 reads none of it. It must be undone before 122.",
+    "123's Down drops the table contact_remarks: every 备注名 (the private name a person gave someone else, a person or another person's Agent) is lost for good, and everyone is shown everyone's own name again. No other row changes; the code before 123 reads none of it. A service that runs meanwhile has found the table and goes on asking for it: start it again. It must be undone before 122.",
   "124_site_settings":
     "124's Down drops the table site_settings: every change made on 站点模型 in the back office (a model's name, 免费/付费, its two prices, 下架) is lost, and the site uses the deployment's SITE_MODELS as they are again. It also drops agent_runs.input_micro_per_token and output_micro_per_token: a reply still running settles at the deployment's price when it ends. No other row changes. It must be undone before 123.",
   "125_external_connection_product":
@@ -189,6 +190,7 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
     "131's Down drops agent_runs.group_look_shown: whether an answer being written in a group was shown the look. A run in flight at that moment is prepared again by the next worker, which decides afresh; nothing said or charged changes. It must be undone before 130.",
   "132_group_seats":
     "132's Down drops memberships.seat_version and attention_after_seq. A change of seat and where counting began are forgotten. Roles, stays and read markers remain. It must be undone before 131.",
+  "174_refused_reply_runs": "Drops only the agent_runs_content_refused_idx index a reply uses to find what its model's vendor refused. It must be undone before the migration under it.",
   "172_note_sort_waiting":
     "172's Down forgets which notes are in the vault only because the judgement model gave no answer when they were written (sort_waiting_at on owner_notes and agent_notes). They stay in the vault until their owners take them out. No note is changed or deleted. Undo before 171.",
   "173_timer_lines":
@@ -319,6 +321,7 @@ export async function undoMigration(
         noLock: true,
         log: quiet ? () => {} : (msg: string) => console.log(msg),
       });
+      forgetTables();
     } finally {
       await client.query("select pg_advisory_unlock($1)", [MIGRATION_LOCK]).catch(() => {});
     }

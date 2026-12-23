@@ -18,7 +18,7 @@ import type { GroupCause } from "./friends/groups.ts";
 import type { FriendChatMessage } from "./friends/worker.ts";
 import { refusedInGroup } from "./refusal.ts";
 import { groupPlaceSql, placeOf, placeOfType, socialPlaceSql, type Place } from "../social/place.ts";
-import { modelRouteOf, modelRoutes, modelUsable } from "../models/resolve.ts";
+import { modelRouteOf, modelRoutes, modelUsable, plainRoute } from "../models/resolve.ts";
 import { agentModelOf, lockAgent, type AgentRow } from "./store.ts";
 import { mayTell, tellableRuns } from "../whispers/store.ts";
 import { momentPosted } from "./timers/store.ts";
@@ -79,38 +79,42 @@ export type RunStatus = (typeof RUN_STATUSES)[number];
 /**
  * Errors after which trying again unchanged does not help (the key, the address, the Agent itself, a context too small
  * for the persona, a model its interface does not serve — design 2026-12-04 §7: the owner must change something first). A model that is gone (`model_gone`) is `retryable`'s own
- * case: it follows the Agent's model as it is now. So is a model refused (`model_refused`) once the Agent's route is known: it is
+ * case: it follows the Agent's model as it is now. So is a refusal of `REFUSED_THERE` once the Agent's route is known: it is
  * retryable on another route than the one refused (`refusedRoute`).
  */
-const NOT_RETRYABLE: ReadonlySet<string> = new Set(["provider_rejected", "address_not_allowed", "agent_deleted", "context_too_small", "model_refused"]);
+const NOT_RETRYABLE: ReadonlySet<string> = new Set(["provider_rejected", "address_not_allowed", "agent_deleted", "context_too_small", "model_refused", "content_refused"]);
+/** The refusals that say something of the route alone: the model on its interface (`model_refused`), the message to that vendor (`content_refused`). */
+const REFUSED_THERE: ReadonlySet<string> = new Set(["model_refused", "content_refused"]);
 
 /**
- * Whether run `r`, failed `model_refused`, would be tried again on the route it was refused on: the Agent's route now (`route`,
+ * Whether run `r`, failed by one of `REFUSED_THERE`, would be tried again on the route it was refused on: the Agent's route now (`route`,
  * models/resolve.ts `modelRoutes`) is the one the run was admitted on (`r.route`), or that one is not known (a run from before it
- * was recorded). A switch of model, of interface or of the interface's address is another route.
+ * was recorded). A switch of model, of interface or of the interface's address is another route. That the model has answered there since
+ * is one too for `model_refused`, and says nothing of a message refused for its content: that vendor would refuse it again.
  */
-const refusedRoute = (r: Pick<RunRow, "route">, route: string): boolean => r.route == null || r.route === route;
+const refusedRoute = (r: Pick<RunRow, "error" | "route">, route: string): boolean =>
+  r.route == null || r.route === (r.error === "content_refused" ? plainRoute(route) : route);
 
 /**
  * The one rule of `retryable` (README "Run"): the run failed, trying it again as it is may work (not after an error of
  * `NOT_RETRYABLE`), and the Agent's model is there to call — while it is not, a retry is refused (409 `model_gone`, `retryRun`),
  * and a run that failed `model_gone` is retryable again once it is. `route`: the Agent's model's route as the reader knows it now
  * (`GET …/run`, `GET …/runs`: models/resolve.ts `modelRoutes`, null when it is not there to call); then a run refused
- * `model_refused` is retryable once that route is another than the one it was refused on (`refusedRoute`). Absent: as it was when
+ * there (`REFUSED_THERE`) is retryable once that route is another than the one it was refused on (`refusedRoute`). Absent: as it was when
  * the run ended — usable, unless it ended `model_gone`, and a refused run not retryable.
  */
 export const retryable = (r: Pick<RunRow, "status" | "error" | "route">, route?: string | null): boolean => {
   if (r.status !== "failed") return false;
   if (route === undefined) return r.error !== "model_gone" && !NOT_RETRYABLE.has(r.error ?? "");
   if (route === null) return false;
-  if (r.error === "model_refused") return !refusedRoute(r, route);
+  if (REFUSED_THERE.has(r.error ?? "")) return !refusedRoute(r, route);
   return !NOT_RETRYABLE.has(r.error ?? "");
 };
 
 /**
  * What `retryable` reads as the route of an external Agent's run (it has no model): a route while its product can reply (`ok`: bound,
  * and THE evaluator would retry it), null — "not there to call" — otherwise. Never compared with a refused route: an external run is
- * never refused `model_refused`.
+ * never refused by one of `REFUSED_THERE`.
  */
 export const externalRoute = (ok: boolean): string | null => (ok ? "external" : null);
 
@@ -189,7 +193,7 @@ export interface RunRow {
   tellable_until?: Date | null;
   /**
    * The route its call was admitted on (models/resolve.ts `routeOf`); null when it was never admitted. Read only for a run refused
-   * `model_refused` (`withRefusedRoutes`), the one whose `retryable` turns on it; never on the wire.
+   * by one of `REFUSED_THERE` (`withRefusedRoutes`), those whose `retryable` turns on it; never on the wire.
    */
   route?: string | null;
   /** A new Agent's first reply (`agent_runs.greets`); absent: not read (as false). */
@@ -204,12 +208,12 @@ export interface RunRow {
 export const RUN_COLUMNS = "r.id, r.status, r.error, r.resets_at, r.dismissed_at, r.greets, r.follow_up_of, r.redraw_seq::text as redraw_seq";
 
 /**
- * Each failed one of `rows` refused `model_refused` gets its `route` (`RunRow.route`), in place: so `retryable` can tell whether the
+ * Each failed one of `rows` refused by one of `REFUSED_THERE` gets its `route` (`RunRow.route`), in place: so `retryable` can tell whether the
  * Agent's route now is the one refused. One statement, and only when there is such a run (no other read changes); others are left as
  * they are.
  */
 export async function withRefusedRoutes<R extends RunRow>(q: Queryable, rows: readonly R[]): Promise<readonly R[]> {
-  const refused = rows.filter((r) => r.status === "failed" && r.error === "model_refused" && r.route === undefined);
+  const refused = rows.filter((r) => r.status === "failed" && REFUSED_THERE.has(r.error ?? "") && r.route === undefined);
   if (refused.length === 0) return rows;
   const found = await q.query<{ id: string; route: string | null }>("select id, route from agent_runs where id = any($1::uuid[])", [refused.map((r) => r.id)]);
   for (const r of refused) r.route = found.rows.find((f) => f.id === r.id)?.route ?? null;
@@ -327,20 +331,39 @@ export async function groupRuns(
 ): Promise<GroupRunEntry[]> {
   const place = await runSitePlace(q, conversationId);
   if (place === "own" || !(await currentMembership(q, conversationId, readerId))) throw notFound();
+  return (await groupRunsIn(q, readerId, new Map([[conversationId.toLowerCase(), place]]), config, o)).get(conversationId.toLowerCase())!;
+}
+
+/**
+ * `groupRuns` of several conversations at once, each with its `Place` (ids in lower case): the caller has just read, in the same
+ * snapshot, that the reader is a current member of every one. The latest runs of all of them are read together: every client asks for
+ * all of its chats each time it connects (`GET /api/runs/latest`), and after a deploy they all do so at once. Only whether a failed run
+ * of an external Agent of the reader's may be retried is asked run by run.
+ */
+export async function groupRunsIn(
+  q: Queryable,
+  readerId: string,
+  places: ReadonlyMap<string, Place>,
+  config: Pick<Config, "siteModels" | "whispers"> & WithExternal,
+  o: { pictures?: boolean } = {},
+): Promise<Map<string, GroupRunEntry[]>> {
+  const entries = new Map<string, GroupRunEntry[]>([...places.keys()].map((id) => [id, []]));
+  if (places.size === 0) return entries;
   const seam = config.external;
-  const { rows } = await q.query<RunRow & Parameters<typeof agentModelOf>[0] & { agent_id: string; owner_id: string; lane: Lane; triggered_by: string; group_cause: GroupCause | null; external?: unknown }>(
-    `select m.principal_id as agent_id, p.owner_id, ${RUN_COLUMNS}, r.lane, r.triggered_by, r.group_cause${seam ? `, (${seam.standingSql("m.principal_id")}) as external` : ""}, a.model_source, a.site_model_id, a.provider_id, a.provider_model
+  const { rows } = await q.query<RunRow & Parameters<typeof agentModelOf>[0] & { conversation_id: string; agent_id: string; owner_id: string; lane: Lane; triggered_by: string; group_cause: GroupCause | null; external?: unknown }>(
+    `select m.conversation_id, m.principal_id as agent_id, p.owner_id, ${RUN_COLUMNS}, r.lane, r.triggered_by, r.group_cause${seam ? `, (${seam.standingSql("m.principal_id")}) as external` : ""}, a.model_source, a.site_model_id, a.provider_id, a.provider_model
        from memberships m
        join principals p on p.id = m.principal_id and p.kind = 'agent'
        join agents a on a.principal_id = p.id
        join ${latestInStay("m")} r on true
-      where m.conversation_id = $1 and m.left_seq is null
+      where m.conversation_id = any($1::uuid[]) and m.left_seq is null
       order by m.principal_id`,
-    [conversationId],
+    [[...places.keys()]],
   );
   const standings = new Map(rows.map((row) => [row.agent_id, seam ? parseStanding(row.external) : null]));
   const mine = rows.filter((row) => row.owner_id === readerId);
-  const usable = new Map(mine.map((row, i) => [row.agent_id, i]));
+  // (By row: the same Agent may be in several of them, each with a run of its own there.)
+  const usable = new Map(mine.map((row, i) => [row, i]));
   const now = [...(await modelRoutes(q, config, readerId, mine.map(agentModelOf)))];
   await withRefusedRoutes(q, mine);
   for (const [i, row] of mine.entries()) {
@@ -353,23 +376,23 @@ export async function groupRuns(
     // the latest failed run of its stay THE evaluator would retry (`externalRetry`, what `retryRun` asks), while any of its sequences is
     // left to retry (each decided alone: a later run that asked it closes that one, `taken`; a call that waited, by S4's claim).
     if (again || row.status === "queued" || row.status === "running" || !canReply({ model: null, external: s })) continue;
-    const eligible = await eligibleExternalRetry(q, seam!, readerId, row.agent_id, conversationId, row.id, s);
+    const eligible = await eligibleExternalRetry(q, seam!, readerId, row.agent_id, row.conversation_id, row.id, s);
     if (eligible !== null) {
       Object.assign(row, eligible);
       now[i] = externalRoute(true);
     }
   }
   // The reader's own failed told replies: offered 重试 only while their whispers may be told again (THE rule).
-  await withTellable(q, mine.filter((row) => row.status === "failed"), config.whispers.elsewhereTtlHours);
+  await withTellable(q, mine, config.whispers.elsewhereTtlHours);
   const drawing = o.pictures ? await drawingRuns(q, rows.filter((row) => row.status === "running").map((row) => row.id)) : new Set<string>();
-  const entries: GroupRunEntry[] = [];
   for (const row of rows) {
     const owns = row.owner_id === readerId;
     const external = standings.get(row.agent_id) != null;
     const state = groupRunState({ ...row, external }, owns ? "owner" : "member");
     if (state === null) continue;
     const draws = state === "replying" && drawing.has(row.id) ? { activity: "image" as const } : {};
-    entries.push({ agentId: row.agent_id, state, ...(owns ? { run: toWireRun(row, now[usable.get(row.agent_id)!], { social: place === "social", external }) } : {}), ...draws });
+    const social = places.get(row.conversation_id) === "social";
+    entries.get(row.conversation_id)!.push({ agentId: row.agent_id, state, ...(owns ? { run: toWireRun(row, now[usable.get(row)!], { social, external }) } : {}), ...draws });
   }
   return entries;
 }
@@ -496,15 +519,24 @@ export async function ownedAgentOf(q: Queryable, ownerId: string, conversationId
 }
 
 /**
- * The conversation's newest run (there is at most one active, and it is the newest) that serves no errand: an errand's opening in an
- * Agent's own conversation is never shown to its owner (`GET …/run`, errands B4a).
+ * Those of `conversationIds` that are an Agent conversation of `ownerId`'s, by id: the Agent, and the conversation's newest run (there is
+ * at most one active, and it is the newest; null before the first) that serves no errand — an errand's opening in an Agent's own
+ * conversation is never shown to its owner (`GET …/run`, errands B4a). One statement, however many are asked for.
  */
-export async function latestRun(q: Queryable, conversationId: string): Promise<RunRow | null> {
-  const { rows } = await q.query<RunRow>(
-    `select ${RUN_COLUMNS} from agent_runs r where r.conversation_id = $1 and r.errand_id is null order by r.created_at desc, r.id desc limit 1`,
-    [conversationId],
+export async function latestOwnRuns(q: Queryable, ownerId: string, conversationIds: readonly string[]): Promise<Map<string, { agentId: string; run: RunRow | null }>> {
+  if (conversationIds.length === 0) return new Map();
+  const { rows } = await q.query<RunRow & { conversation_id: string; agent_id: string }>(
+    `select ac.conversation_id, ac.agent_id, r.*
+       from agent_conversations ac
+       left join lateral (
+         select ${RUN_COLUMNS} from agent_runs r
+          where r.conversation_id = ac.conversation_id and r.errand_id is null
+          order by r.created_at desc, r.id desc limit 1
+       ) r on true
+      where ac.conversation_id = any($1::uuid[]) and ac.owner_id = $2`,
+    [conversationIds, ownerId],
   );
-  return rows[0] ?? null;
+  return new Map(rows.map(({ conversation_id, agent_id, ...run }) => [conversation_id, { agentId: agent_id, run: run.id === null ? null : run }]));
 }
 
 /**
@@ -722,7 +754,7 @@ export async function interruptRuns(
                 or (e.state = 'done'
                     and ((e.initiator_id = $1 and ${owedSql("initiator")} in ('final', 'late')) or (e.target_id = $1 and ${owedSql("target")} in ('final', 'late'))
                          or exists (select 1 from agent_runs x where x.errand_id = e.id and x.agent_id = $1 and x.status in ('queued', 'running')))))${endedToo}
-            order by e.id for update of e`,
+            order by e.id for no key update of e`,
           [agent.id],
         );
   // R1S S5 (errands off, once reports go by obligation): the errands its queued tickets name locked BEFORE the run rows (`skip locked`), and
@@ -735,7 +767,7 @@ export async function interruptRuns(
           await t.query<{ id: string }>(
             `select e.id from errands e
               where e.id in (select r.errand_id from agent_runs r where r.agent_id = $1 and r.status = 'queued' and r.errand_id is not null)
-              order by e.id for update skip locked`,
+              order by e.id for no key update skip locked`,
             [agent.id],
           )
         ).rows.map((e) => e.id)
@@ -826,7 +858,7 @@ export async function endWhatPauseMissed(t: Tx, agent: AgentRow): Promise<{ canc
           `select e.id from errands e
             where e.initiator_id = $1 and exists (select 1 from agent_runs r where r.errand_id = e.id and r.agent_id = $1 and r.status = 'queued'
                                                     and r.errand_step = 'report' and r.errand_report in ('final', 'late'))
-            order by e.id for update`,
+            order by e.id for no key update`,
           [agent.id],
         )
   ).rows;
@@ -2471,9 +2503,11 @@ export async function triggerInSocial(t: Tx, lock: WriteLock, message: StoredMes
   if (parts.length === 0) {
     const pair = await ownerInFriendChat(t, lock, message);
     if (pair.friendChat || !config.friends?.groups) return pair;
-    // A person speaking supersedes even a decision that has not come back yet. The group owns one draft, whoever was writing it.
+    // A person speaking supersedes even a decision that has not come back yet. The group owns one draft, whoever was writing it. Whoever
+    // was waiting stays on the list, and nobody speaks, until this line is judged: that decides who still owes an answer (groups.ts
+    // `placesAfter`), the Agent interrupted here among them.
     const reset = await t.query(
-      `update agent_groups set revision = revision + 1, waiting = '{}', causes = '{}', fused = false, turn_at = null, redraft = false,
+      `update agent_groups set revision = revision + 1, fused = false, turn_at = null, redraft = false,
               judge_at = now(), judge_reserved = 0,
               start_due_at = now(), start_backoff = 0, start_lease_until = null, start_lease_token = null where conversation_id = $1`, [conversationId],
     );
@@ -2638,7 +2672,7 @@ async function interjection(t: Tx, conversationId: string, agentIds: readonly st
   // (Errands milestone 2, R1 fix round 2, finding 3: once reports go by obligation, an `ended` errand's too — X's final runs on it.)
   const errands = config.errands.enabled
     ? await t.query<{ id: string }>(
-        `select id from errands where conversation_id = $1 and state in ('open', 'done', 'ended') order by id for update`,
+        `select id from errands where conversation_id = $1 and state in ('open', 'done', 'ended') order by id for no key update`,
         [conversationId],
       )
     : { rowCount: 0 };
@@ -2653,7 +2687,7 @@ async function interjection(t: Tx, conversationId: string, agentIds: readonly st
             `select e.id from errands e
               where e.id in (select r.errand_id from agent_runs r where r.conversation_id = $1 and r.agent_id = any($2::uuid[]) and r.purpose = 'reply'
                                                                   and r.status = 'queued' and r.errand_id is not null)
-              order by e.id for update skip locked`,
+              order by e.id for no key update skip locked`,
             [conversationId, [...agentIds]],
           )
         ).rows.map((e) => e.id)
@@ -3151,8 +3185,8 @@ interface FailedRun {
  * `invalid_request` when the run did not fail, it is from before the Agent's current stay in the group, or the Agent has no model;
  * 409 `nothing_to_retry` (the web's quiet answer: the failure is closed) when a later run took it on since or no call of it is left (nor,
  * of a reply nobody asked for, the message it was decided on); 409 `model_gone` while its model is not there to call (`retryable`'s rule); 409
- * `stale_whisper` for a told reply whose whisper reads open no more; 409 `model_refused` for a run its model's interface refused, while
- * the Agent's model's route is still the one refused (`retryable`: a switch of model or interface lets it be tried there) — each after
+ * `stale_whisper` for a told reply whose whisper reads open no more; 409 `model_refused` for a run its model's interface refused, and
+ * `content_refused` for one whose message its model's provider refused, while the Agent's model's route is still the one refused (`retryable`: a switch of model or interface lets it be tried there) — each after
  * `nothing_to_retry`, which wins when nothing is left to answer;
  * 429 over the owner's own `agentRunsPerMinute`.
  * An external Agent's (with the external seam; external Agents design §2.3, `owner_retry`): able while bound (`canReply`, else 400 as
@@ -3238,9 +3272,10 @@ export async function retryRun(
   if ((!zeroCall && calls.length === 0) || failed.origin_gone) throw new AppError(409, "nothing_to_retry");
   const route = await modelRouteOf(t, config, agent);
   if (route === null) throw new AppError(409, "model_gone");
-  // Its model's upstream does not serve it on the route it was called on (design 2026-12-04 §7): a permanent refusal is never tried
-  // again there. Once the owner switched the Agent's model or its interface (another route), it is tried there (`retryable`'s rule).
-  if (failed.error === "model_refused" && !retryable(failed, route)) throw new AppError(409, "model_refused");
+  // Its model's upstream does not serve it on the route it was called on (design 2026-12-04 §7), or will not take the message: a permanent
+  // refusal is never tried again there. Once the owner switched the Agent's model or its interface (another route), it is tried there
+  // (`retryable`'s rule).
+  if (REFUSED_THERE.has(failed.error ?? "") && !retryable(failed, route)) throw new AppError(409, failed.error!);
   // A told reply tells again only a whisper that reads open (whispers/store.ts `mayTell`, the one rule a press and a told
   // reply's beginning keep too): declined and expired are final. Under the conversation's row and the Agent's, held.
   if (failed.whisper_id !== null && !(await mayTell(t, { id: failed.whisper_id, ownerId }, { ttlHours: config.whispers.elsewhereTtlHours })).may) {
@@ -3532,14 +3567,15 @@ async function stopLockedRun(
 
 /**
  * Most replies name their calls directly. The two kinds of social turn have empty call_seqs: an Agent group
- * records the line it chose to answer, and a pair's CONTINUE answers the last text or file it saw, never an opener.
+ * records the lines it chose to answer (friends/groups.ts `GroupCause`, a person's line and those kept under it), and a pair's CONTINUE answers the last text or file it saw, never an opener.
  * A group's inherited audience (group_cause.asked) still limits what a reply to another Agent may read.
  * A reply nobody asked for (and its owner's 重试 of one) has none either: it answers the message it was decided on, its origin
  * (origin.ts), so that message's recall stops it like a call's. A reminder come due answers every line it was set from (agents/timers;
  * `saidSeq`: a row written before all of them were kept).
  */
 export const callsForRecall = `case
-  when r.agent_group_revision is not null and r.group_cause ->> 'writer' = 'person' then array[(r.group_cause ->> 'seq')::bigint]
+  when r.agent_group_revision is not null and r.group_cause ->> 'writer' = 'person' then array(
+    select (line #>> '{}')::bigint from jsonb_path_query(r.group_cause, 'strict $.**.seq') line)
   when r.friendship_id is not null and r.opener is null then array[
     (select max(f.seq) from messages f where f.conversation_id = r.conversation_id and f.seq <= r.covers_seq and f.kind in ('text', 'file'))]
   when ${originOnlySql("r")} then array[r.origin_seq]

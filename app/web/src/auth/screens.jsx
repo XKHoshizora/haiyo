@@ -413,28 +413,27 @@ export function Forgot({ api, signedIn, email: mine = "" }) {
 /** The token was taken from the address (captureResetToken) before this renders; it lives only in this state. */
 export function ResetPassword({ api }) {
   const [token, setToken] = useState(takeResetToken);
-  const [done, setDone] = useState(false);
+  /** What the reset answered, once it is done. */
+  const [done, setDone] = useState(null);
   useEffect(() => clearResetToken, []);
   const form = useAuthForm({
     initial: { password: "" },
     rules: { password: rules.newPassword },
     submit: async ({ password }) => {
       try {
-        await api.resetPassword({ newPassword: password, token });
+        setDone(await api.resetPassword({ newPassword: password, token }));
       } catch (err) {
         if (err?.code !== "invalid_token") throw err;
         clearResetToken();
         setToken(null);
-        return;
       }
-      setDone(true);
     },
   });
 
   if (done) {
     return (
       <AuthCard title="密码已重置" footer={<Link to="/signin" primary>去登录</Link>}>
-        <Notice tone="ok">密码已重置，请用新密码登录。</Notice>
+        <Notice tone="ok">密码已重置，请用新密码登录。{done.disconnected ? "之前连接的电脑和助手也已断开，登录后需要重新连接。" : null}</Notice>
       </AuthCard>
     );
   }

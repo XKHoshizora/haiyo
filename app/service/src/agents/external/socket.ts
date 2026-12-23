@@ -158,7 +158,8 @@ export function parseInbound(raw: unknown): InboundFrame | null {
  * THE socket fence (§4.2) raised for an authenticated socket — and, in the SAME transaction, what pays its key-declared Agents' launches
  * (key billing D4, F5): `key` when the window says it holds a key (`capabilities.key === true`), else `subscription` — absent included, an
  * old connector. Nothing is offered on the socket before this commits (the hub attaches it after), so no offer is ever decided on a stale
- * reading. The Agents' rows first, then the connection's (raised only while still live at this generation). Its owner and the new
+ * reading. The Agents' rows first, in id order, then the connection's (raised only while still live at this generation): the order a password
+ * reset takes them in (detach.ts `endConnections`). Its owner and the new
  * `socket_seq`, or null: no such live connection.
  */
 export async function raiseSocket(
@@ -167,10 +168,10 @@ export async function raiseSocket(
 ): Promise<{ socketSeq: number; ownerId: string } | null> {
   return db.tx(async (t: Queryable) => {
     await t.query(
-      `update external_agents xa set billing_seen = $3, updated_at = now()
-         from external_connections xc
-        where xa.connection_id = $1 and xc.id = xa.connection_id and xc.generation = $2 and xc.revoked_at is null
-          and xa.billing = 'key'`, // no "is distinct from" filter: every authentication takes the rows' locks, so two windows of one connection are serialized and the one that raises the sequence last also wrote the reading last (review F5-b)
+      `with held as (select agent_id from external_agents where connection_id = $1 and billing = 'key' order by agent_id for update)
+       update external_agents xa set billing_seen = $3, updated_at = now()
+         from held, external_connections xc
+        where xa.agent_id = held.agent_id and xa.connection_id = $1 and xc.id = $1 and xc.generation = $2 and xc.revoked_at is null`, // no "is distinct from" filter: every authentication takes the rows' locks, so two windows of one connection are serialized and the one that raises the sequence last also wrote the reading last (review F5-b)
       [a.connectionId, a.generation, a.capabilities.key === true ? "key" : "subscription"],
     );
     const raised = await t.query<{ socket_seq: string; owner_id: string }>(

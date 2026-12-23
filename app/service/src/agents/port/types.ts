@@ -39,6 +39,7 @@ import type { FriendTurn } from "../friends/groups.ts";
 import type { FriendsWorker } from "../friends/worker.ts";
 import type { ErrandStep, QueuedTurn } from "../../errands/types.ts";
 import type { EndedRuns } from "../group-leave.ts";
+import type { Given } from "../given.ts";
 
 export interface AgentPortDeps {
   db: Db;
@@ -327,6 +328,8 @@ export interface RunFlags {
   answerMarks?: string[];
   /** A delivered report in the system text is material on the plain call too, even if the tool replay was lowered. */
   receivedMaterial?: true;
+  /** What the run has read (agents/given.ts): from `begin`, for the request it makes, and on with what each tool brings back (`tool`). */
+  given?: Given;
   /**
    * Pictures in chat (design 2026-12-07 §5): the picture the reply's `generate_image` call stored — its record and its unlinked
    * attachment — which its post carries and captures (`posting` → `postAsAgent`), whatever the reply says. Set by `tool` once the
@@ -415,6 +418,8 @@ export type ExternalPlanned =
       place: Place;
       mayAsk: boolean;
       groupLook?: true;
+      /** `FirstPlan.passages`. */
+      passages?: readonly string[];
     }
   | { planned: false; end: RunEnd }
   | { planned: false; withheld: RunEnd }
@@ -461,6 +466,8 @@ export interface PlanSource<M extends Plannable> {
   resolve(t: Tx, agent: AgentRow & WithStanding, level: AgentRow["reasoning"], hasAudio?: () => Promise<boolean>, viaChat?: boolean): Promise<M | null>;
   ratio(t: Tx, m: M): Promise<{ key: string; ratio: number }>;
   tools(m: M): boolean;
+  /** In-site only: the route it is called on (`routeOf`). An external Agent's own program calls its model, and what a vendor refused there is not known here. */
+  route?(m: M): string;
 }
 
 /** What `begin`'s first step plans (`beginOnce`; an errand's opening: `openingPlan`), for its third to admit. */
@@ -489,6 +496,8 @@ export interface FirstPlan {
    */
   tools: { tapOnly?: boolean; continues?: true; poll?: boolean; ownerSeq?: number; source?: Pick<Choice, "askedId" | "sourceSeq">; refs: RunRefs; heardTo: number; timeZone: string; shown?: readonly string[]; ownerAsked?: boolean; guard?: ErrandGuard } | null;
   told: boolean;
+  /** The texts of others its system text holds (agents/given.ts): a passage it tells, reports handed to it, an errand's thread. Absent: none. */
+  passages?: readonly string[];
   /** A reply somebody other than its owner caused: made at the Agent's level for such replies. */
   forOthers: boolean;
   /** A social run: the notes it was shown, to be written to the run with its admission (B7c); a run of the owner's own conversation: the new notes it carried (T0.2). */

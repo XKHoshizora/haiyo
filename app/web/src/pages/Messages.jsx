@@ -295,11 +295,11 @@ function AlbumBody({ msg }) {
 
 /**
  * An Agent's text, with its citations (`msg.cites`, beside its text) as links that jump to their messages (`onJump`), and
- * the chips of the web pages it cites (`msg.webCites`), which open them. A reply whose run was handed web pages
- * (`msg.plainLinks`) shows its own links as plain text: only its sources open anything.
+ * the chips of the web pages it cites (`msg.webCites`), which open them. A reply whose run had read something its owner did not
+ * write (`msg.plainLinks`) shows its own links as text, but for the addresses it was given (`msg.givenLinks`).
  */
 function CitingAgentText({ msg, onJump }) {
-  const value = useMemo(() => citingOf(msg, onJump), [msg.cites, msg.webCites, msg.plainLinks, onJump]);
+  const value = useMemo(() => citingOf(msg, onJump), [msg.cites, msg.webCites, msg.plainLinks, msg.givenLinks, onJump]);
   return (
     <CitesContext.Provider value={value}>
       <AgentText text={msg.text} id={msg.id} mentions={msg.mentions} />

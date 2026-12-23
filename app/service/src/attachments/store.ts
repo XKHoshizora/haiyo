@@ -240,11 +240,11 @@ async function retire(
   wait: boolean,
 ): Promise<boolean> {
   const key = await deps.db.tx(async (t) => {
-    // The tombstone's foreign keys share-lock its conversation and uploader rows. Taken FIRST, in a send's order (its
+    // Never beside a send in that conversation, which may be claiming this very row. Its conversation FIRST, in a send's order (its
     // conversation, then its attachments): holding the attachment row while waiting for the conversation a send holds
-    // `for update` — the send itself waiting for that attachment — would be a deadlock.
+    // — the send itself waiting for that attachment — would be a deadlock. The uploader's row as the tombstone's foreign key takes it.
     const held = wait ? "" : " skip locked";
-    const conversation = await t.query(`select 1 from conversations where id = $1 for key share${held}`, [conversationId]);
+    const conversation = await t.query(`select 1 from conversations where id = $1 for share${held}`, [conversationId]);
     const uploader = await t.query(`select 1 from principals where id = $1 for key share${held}`, [uploaderId]);
     if (conversation.rowCount === 0 || uploader.rowCount === 0) return undefined; // held by a send (or gone): the next sweep's
     const found = await t.query<{ blob_key: string; original_key: string | null }>(

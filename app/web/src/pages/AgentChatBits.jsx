@@ -255,8 +255,11 @@ export function arrivingPicture(runId, reply, now = Date.now()) {
  * `forgetRevealed`); the newest REVEALED_KEPT at most. A run id is never used twice, and its text only grows.
  */
 const revealedSoFar = new Map();
-/** What a reply being written hands its text while the site offers web search (ui/cites.jsx `CitesContext`): no citation, its links plain. */
-const PLAIN_LINKS = Object.freeze({ cites: [], onJump: null, plainLinks: true });
+/**
+ * What a reply being written hands its text (ui/cites.jsx `CitesContext`): no citation, and no link to open until it is stored — only
+ * then is it said what its run had read, and so which of its links can be opened.
+ */
+const WRITING_LINKS = Object.freeze({ cites: [], onJump: null, plainLinks: true, writing: true });
 const REVEALED_KEPT = 20;
 function noteRevealed(runId, upTo) {
   if (!revealedSoFar.has(runId) && revealedSoFar.size >= REVEALED_KEPT) revealedSoFar.delete(revealedSoFar.keys().next().value);
@@ -370,9 +373,6 @@ export function StreamBubble({ conv, finishing = null, onReveal = null, onFinish
   const picture = usePictureWait(run.redraws ? null : run.id, run.since ?? conv.lastSeq, finishing ? null : run.activity ?? null);
   // What its tool looks at now, while one runs (a picture's box says it itself).
   const doing = finishing || picture.line ? null : activity === "gist" ? THINKING_BACK : activityStatus(run.activity);
-  // While the site offers web search, what any reply writes shows its links as plain text until it is stored (a reply that
-  // searched keeps them so, WebSources.jsx): this page may not have seen it search (a reload, another tab).
-  const linksPlain = state.webSearchAvailable === true ? PLAIN_LINKS : null;
   // (While its thinking streams, the line heads it, folded: the bubble keeps the dots only; so it does for the frame before
   // the first characters of the text of a reply that thought, and — under words written before a drawing — while a picture's box
   // says it is drawing.)
@@ -395,7 +395,7 @@ export function StreamBubble({ conv, finishing = null, onReveal = null, onFinish
           <div className="bubble">
             {text ? (
               <>
-                <CitesContext.Provider value={linksPlain}>
+                <CitesContext.Provider value={WRITING_LINKS}>
                   <StreamingAgentText
                     key={run.id}
                     text={text}
@@ -593,6 +593,7 @@ export function RunStatusLine({ conv, run, agentId = null }) {
   const now = useNow();
   const [busy, setBusy] = useState(null);
   const [note, setNote] = useState(null);
+  const [topicOpen, setTopicOpen] = useState(false);
   const go = (patch) => dispatch({ type: "nav", patch: { pane: "main", ...patch } });
   const act = async (key, work, quiet = () => false) => {
     setBusy(key);
@@ -624,11 +625,15 @@ export function RunStatusLine({ conv, run, agentId = null }) {
                 修改 Agent
               </Btn>
             )}
-            {/* (An external Agent's model is its own product's: nothing to choose here.) */}
-            {ANOTHER_MODEL_HELPS.has(run.error) && state.agents[agent]?.mine && !state.agents[agent].external && (
+            {/* (An external Agent's model is its own product's: nothing to choose here. A message its model's provider refused: once another
+                model was chosen, 重试 stands here instead.) */}
+            {(run.error === "content_refused" ? !offered : ANOTHER_MODEL_HELPS.has(run.error)) && state.agents[agent]?.mine && !state.agents[agent].external && (
               <Btn small onClick={() => openModelChoice(dispatch, agent)}>
                 {MODEL_GONE.action}
               </Btn>
+            )}
+            {run.error === "content_refused" && !offered && !agentId && (
+              <Btn small onClick={() => setTopicOpen(true)}>开始新话题</Btn>
             )}
             <IconBtn label="关闭提示" disabled={busy !== null} onClick={dismiss}>
               <X size={16} />
@@ -646,6 +651,7 @@ export function RunStatusLine({ conv, run, agentId = null }) {
         {run.greets && !quota && <span className="notice-sub">{greetingFailedNext(nameOf(state, agent), state.agents[agent]?.replyMode === "mention")}</span>}
         {note && <span className="notice-sub">{note}</span>}
       </Notice>
+      {topicOpen && <NewTopicModal conv={conv} onClose={() => setTopicOpen(false)} />}
     </li>
   );
 }

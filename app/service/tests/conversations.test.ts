@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { canSend, listMembers, visibleJoin } from "../src/conversations/store.ts";
+import { canSend, listMembers, lockConversation, MAX_GROUP_MEMBERS, visibleJoin } from "../src/conversations/store.ts";
 import type { StoredMessage } from "../src/messages/model.ts";
 import { api, befriend, group, signUp, type Actor } from "./helpers/actors.ts";
 import { useApp } from "./helpers/harness.ts";
+import { holdLocks, waitersBehind } from "./helpers/locks.ts";
 
 const { app, db } = useApp();
 
@@ -270,6 +271,29 @@ describe("membership rules", () => {
         [g, d.id],
       ),
     ).toBe(1);
+  });
+
+  it("two people added at once for the last place: the group's row lets one of them in and refuses the other", async () => {
+    const [a, b, c, d, e] = await people("alice", "bob", "carol", "dave", "erin");
+    const g = await group(app, a, "g", [b, c]);
+    await befriend(app, a, d);
+    await befriend(app, b, e);
+    await db.query(
+      `with fill as (insert into principals (kind, handle, display_name, owner_id)
+                     select 'agent', 'last_' || n, 'Last ' || n, $1 from generate_series(1, $3::int) n returning id)
+       insert into memberships (conversation_id, principal_id, role, joined_seq) select $2, id, 'speaker', 0 from fill`,
+      [a.id, g, MAX_GROUP_MEMBERS - 4],
+    );
+    // Both are under way before either has the row: held here until both wait for it.
+    const holder = holdLocks(db, (t) => lockConversation(t, g));
+    const pid = await holder.pid;
+    const adding = Promise.all([add(a, g, d), add(b, g, e)]);
+    const bothWait = await waitersBehind(db, pid, 2);
+    holder.release();
+    await holder.done;
+    expect((await adding).map((r) => r.status).sort()).toEqual([201, 403]);
+    expect(bothWait).toBe(true);
+    expect(await count("select count(*) n from memberships where conversation_id = $1 and left_seq is null", [g])).toBe(MAX_GROUP_MEMBERS);
   });
 });
 

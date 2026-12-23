@@ -607,6 +607,22 @@ export async function insertMessage(
 }
 
 /**
+ * The acknowledgement run `runId` of Agent `senderId` posted, turned into its reply (agents/conversation.ts `postAsAgent`, `ahead`):
+ * the same message at the same seq, named by the run now (`postingRun`) and with a reply's `body` — so from here on it counts as unread
+ * and rings (`alertSeats`, as `insertMessage` keeps them), which an acknowledgement does not. The caller holds the conversation's lock.
+ * Null when there is none, or it was taken down.
+ */
+export async function acknowledgementAsReply(t: Tx, conversationId: string, senderId: string, runId: string, body: MessageBody): Promise<StoredMessage | null> {
+  const { rows } = await t.query<MessageRow & { alert_seats: string[] }>(
+    `update messages m set client_txn = $3, body = $5::jsonb
+      where m.conversation_id = $1 and m.sender_id = $2 and m.client_txn = $4 and m.removed_at is null
+     returning ${MESSAGE_COLUMNS}, ${currentAlertSeatsSql} as alert_seats`,
+    [conversationId, senderId, runId, acknowledgementTxn(runId), JSON.stringify(body)],
+  );
+  return rows[0] ? { ...toStored(rows[0]), alertSeats: rows[0].alert_seats } : null;
+}
+
+/**
  * A persona proposal's status as its owner sees it. `stale`: stored so once a confirmation ran into it, and shown so
  * already while it is `open` but the Agent's persona has moved past the version it was made against.
  */
@@ -853,10 +869,13 @@ const wireShape = {
    */
   webSources: z.array(z.object({ n: z.number(), url: z.string(), title: z.string() })).optional(),
   /**
-   * Present (true) whenever its run was handed web pages, decided from what is stored (even if none of them is sent): a
-   * client shows its own links and bare addresses as plain text, so that only its sources open anything.
+   * Present (true) whenever its run had read something its owner did not write — web pages, a file, another member's lines
+   * (agents/given.ts) —, decided from what is stored: a client shows its links and bare addresses as plain text, each with its whole
+   * address, so that only its sources and `givenLinks` open anything.
    */
   plainLinks: z.literal(true).optional(),
+  /** With `plainLinks`: the addresses of its text that its run was given word for word, as a link opens them. Those stay links. Absent when none. */
+  givenLinks: z.array(z.string()).optional(),
   /** Where its text cites one of `webSources` (`at` as a cite's, ascending; `n` its number). Absent when none. */
   webCites: z.array(z.object({ at: z.number(), n: z.number() })).optional(),
   /** Of the messages its tools found, those this reader can see now (VISIBLE_JOIN), in order; absent when none is. */

@@ -357,14 +357,14 @@ export async function ownerAsked(deps: SortDeps, said: readonly string[], closin
 }
 
 /** The character bigrams of a text after `sameKey`'s normalisation (a text of one character: that character). */
-function bigrams(text: string): Set<string> {
+export function bigrams(text: string): Set<string> {
   const chars = [...sameKey(text)];
   if (chars.length < 2) return new Set(chars);
   return new Set(chars.slice(1).map((c, i) => chars[i]! + c));
 }
 
 /** How much two bigram sets overlap, 0 to 1 (Dice). */
-function overlap(a: Set<string>, b: Set<string>): number {
+export function overlap(a: Set<string>, b: Set<string>): number {
   if (a.size === 0 || b.size === 0) return 0;
   let shared = 0;
   for (const g of a) if (b.has(g)) shared++;

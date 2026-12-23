@@ -121,6 +121,8 @@ describe("read_more's renderer (X1b): the earlier part, as the envelope's histor
     expect(turns.slice(0, history.length)).toEqual(history);
     expect(page!.text).not.toContain("OWN-THREE");
     expect(page!.next).toBe(s1);
+    // Its owner's words and its own: nobody else's.
+    expect(page!.given!.foreign).toBe(false);
     // Before where it began: nothing.
     expect(await p.readMore()(db, reader as FencedRun, { after: 0, before: s1 })).toEqual({ text: "", next: null });
     // A window that starts after the first exchange holds none of it.
@@ -161,6 +163,7 @@ describe("read_more's renderer (X1b): the earlier part, as the envelope's histor
     expect(text).not.toContain("MIA-CALL");
     expect(JSON.stringify(turns)).not.toContain('"attachment"');
     expect(page!.next).toBe(a);
+    expect(page!.given!.foreign).toBe(true);
     // The labels are the envelope's own: Mia's first line is written exactly as the envelope of that window writes it.
     const labelled = (ts: RenderedTurn[]): string | undefined => ts.flatMap((t) => t.parts).map((x) => (x.type === "text" ? x.text : "")).find((s) => s.includes("MIA-EARLY"));
     expect(labelled(turns)).toBe(labelled(history));

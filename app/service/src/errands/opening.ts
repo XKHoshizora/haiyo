@@ -96,7 +96,7 @@ export type PostOutcome = "posted" | "early" | "not_holding" | "needs_approval" 
 
 /**
  * `postOpening(errandId, press?)` (A9; "The opening run", 4; fix round 3, rulings 1, 4, 5): the service's own post of a held opening, one
- * transaction — `lockForPost` (pair locks → A's own conversation's key → S → both Agents) → the contacts (cross-owner: Y's rows for X and
+ * transaction — `lockForPost` (pair locks → A's own conversation → S → both Agents) → the contacts (cross-owner: Y's rows for X and
  * for A) → the errand; THEN the service's clock (read after every lock) — `holding` and due (`hold_until` ≤ now; not due → `early`,
  * anything else → `not_holding`) →
  * (立即发送, `press`: instead of "due", the errand A's and its card version the one A's card showed, else `not_holding`; all below is the
@@ -124,16 +124,16 @@ export type PostOutcome = "posted" | "early" | "not_holding" | "needs_approval" 
  *
  * THE POST'S LOCK ORDER (fix round 4, A1 a), all held to the commit:
  *   1. the pair advisory locks of (A, B) and (X, Y) (social/pair.ts `lockPairs`, in their own order), then the row of A's own conversation
- *      with X `for key share`: the errand's foreign key to it, which this post's second write of the errand checks again (`lockForPost`);
- *   2. S's row `for update`, when the pair has one;
- *   3. X's and Y's `agents` rows `for update`, in id order, one statement;
+ *      with X `for share`: a recall of the message this was asked in is waited for, and seen (`lockForPost`);
+ *   2. S's row, when the pair has one;
+ *   3. X's and Y's `agents` rows, in id order, one statement;
  *   4. cross-owner: Y's `agent_contacts` rows for X and for A `for update`, by subject id;
- *   5. the errand's row `for update`;
+ *   5. the errand's row;
  *   6. the asking side's memory: `memory-room:owner:<A>` → `memory-room:self:<X>` → `memory-hearsay:<X>` (advisory, memory/write.ts);
  *   then the clock; and after these only rows this post writes or makes (the contact the add flow writes, S, its memberships and messages,
  *   other errands of the pair, runs, deliveries, marks).
  * Why it cannot deadlock with the memory write path: every writer of A's or X's notes or X's hearsay takes, in this order, [the
- * conversations its rows point at, `for key share`] → [A's account] → [X's own conversation and X's row] → A's room → X's room → X's
+ * conversations its rows point at, `for share`] → [A's account] → [X's own conversation and X's row] → A's room → X's room → X's
  * hearsay (memory/apply.ts `loadState`, `applyHearsay`, `undoChange`; memory/pipeline.ts `inLockedAgent`; memory/routes.ts; persona-aid.ts
  * takes X's row before A's room) and, once it holds a room or the hearsay lock, only note rows, hearsay rows, `memory_changes` rows, `for key
  * share` of `principals` (their foreign keys) and X's own conversation's notices — nothing of 1–5 and nothing the post takes after 6. The

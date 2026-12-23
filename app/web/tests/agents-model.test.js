@@ -326,6 +326,44 @@ describe("a reply's stream across reconnects, duplicates, a follow-up run and go
     // 2–3 s here, and took past the default 5 s when the whole suite ran on a loaded machine; nothing in it waits for anything.)
   }, 30_000);
 
+  it("words said before a tool that turn out to be the answer: the same message, now the reply — counted as unread once, its stream gone", () => {
+    const before = loaded();
+    let s = M.applyRun(before, A1, runOf(R1, "running"));
+    s = M.applyMessage(s, wire(A1, 3, AG1, "好的，我来定。", { ack: true })).state;
+    expect(s.conversations[A1]).toMatchObject({ position: 3, unread: before.conversations[A1].unread });
+    expect(s.runs[A1].posted).not.toBe(true);
+    s = M.applyDelta(s, { conversationId: A1, runId: R1, reasoning: "已经说过了" });
+
+    const answer = wire(A1, 3, AG1, "好的，我来定。", { timers: [{ id: "t1", n: 1 }] });
+    s = M.applyMessage(s, answer).state;
+    const held = s.messages[A1].filter((m) => m.seq === 3);
+    expect(held).toEqual([answer]);
+    expect(s.conversations[A1]).toMatchObject({ position: 3, unread: before.conversations[A1].unread + 1 });
+    expect(s.runs[A1].posted).toBe(true);
+    expect(s.streams).toEqual({});
+    // Pushed once more (its charged copy): nothing is counted twice. Read already as an acknowledgement: nothing is counted at all.
+    s = M.applyMessage(s, { ...answer, via: { model: "快", source: "site" } }).state;
+    expect(s.conversations[A1].unread).toBe(before.conversations[A1].unread + 1);
+    const read = M.setRead(M.applyMessage(before, wire(A1, 3, AG1, "好的，我来定。", { ack: true })).state, A1, 3);
+    expect(M.applyMessage(read, answer).state.conversations[A1].unread).toBe(0);
+  });
+
+  it("a number read while the words were becoming the answer is not added to: the service is asked, and its word stands, whichever it had counted", () => {
+    const said = M.applyMessage(loaded(), wire(A1, 3, AG1, "好的，我来定。", { ack: true })).state;
+    const before = said.conversations[A1].unread;
+    const muted = (unread) => agentConv(A1, AG1, { muted: true, seatVersion: 2, lastSeq: 3, readSeq: said.conversations[A1].readSeq, unread });
+    // The seat changed (静音) and the answer to that is read before the push that says the words are the reply.
+    for (const counted of [before + 1, before]) {
+      let s = M.applyConversation(said, muted(counted));
+      expect(s.conversations[A1].unread).toBe(counted);
+      s = M.applyMessage(s, wire(A1, 3, AG1, "好的，我来定。")).state;
+      expect(s.conversations[A1]).toMatchObject({ unread: counted, recount: true });
+      s = M.applyConversation(s, muted(before + 1));
+      expect(s.conversations[A1].unread).toBe(before + 1);
+      expect(s.conversations[A1].recount).toBeUndefined();
+    }
+  });
+
   it("a duplicate push of an earlier reply, at any point, never brings a bubble back or doubles a message", () => {
     for (let at = 5; at <= T.length; at += 1) {
       let state = loaded();

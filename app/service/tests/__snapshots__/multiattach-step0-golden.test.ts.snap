@@ -1003,6 +1003,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
         "conversationId": "<id1>",
         "createdAt": "<ts>",
         "kind": "text",
+        "plainLinks": true,
         "proposal": {
           "id": "<id7>",
           "persona": "你是小金，说话简短。",
@@ -1042,6 +1043,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
         "lookups": {
           "search": 1,
         },
+        "plainLinks": true,
         "queries": [
           "笔记",
         ],
@@ -1133,6 +1135,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
         "conversationId": "<id1>",
         "createdAt": "<ts>",
         "kind": "text",
+        "plainLinks": true,
         "proposal": {
           "id": "<id7>",
           "persona": "你是小金，说话简短。",
@@ -1146,6 +1149,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
         "conversationId": "<id1>",
         "createdAt": "<ts>",
         "kind": "text",
+        "plainLinks": true,
         "proposal": {
           "id": "<id7>",
           "persona": "你是小金，说话简短。",
@@ -1185,6 +1189,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
         "lookups": {
           "search": 1,
         },
+        "plainLinks": true,
         "queries": [
           "笔记",
         ],
@@ -1205,6 +1210,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
         "lookups": {
           "search": 1,
         },
+        "plainLinks": true,
         "queries": [
           "笔记",
         ],
@@ -1296,6 +1302,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
         "conversationId": "<id1>",
         "createdAt": "<ts>",
         "kind": "text",
+        "plainLinks": true,
         "proposal": {
           "id": "<id7>",
           "persona": "你是小金，说话简短。",
@@ -1335,6 +1342,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
         "lookups": {
           "search": 1,
         },
+        "plainLinks": true,
         "queries": [
           "笔记",
         ],
@@ -1502,6 +1510,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
         "conversationId": "<id1>",
         "createdAt": "<ts>",
         "kind": "text",
+        "plainLinks": true,
         "proposal": {
           "id": "<id7>",
           "persona": "你是小金，说话简短。",
@@ -1541,6 +1550,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
         "lookups": {
           "search": 1,
         },
+        "plainLinks": true,
         "queries": [
           "笔记",
         ],

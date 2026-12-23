@@ -174,12 +174,12 @@ const since = (started: number): number => Math.max(0, Math.round(performance.no
 
 /**
  * A failed test call as the test answers it: the gateway keeps only the code and the upstream's status. A model the provider
- * refused on this interface is `model_refused` (design §7, §10).
+ * refused on this interface is `model_refused` (design §7, §10). (Our "hi" refused as content is no more than an answer that was no good.)
  */
 function chatFailure(err: unknown, protocol: Protocol): CallFailure {
   if (err instanceof ModelError && err.code !== "thinking_exhausted") {
     const status = err.upstreamStatus === undefined ? {} : { upstreamStatus: String(err.upstreamStatus), detail: { upstreamStatus: String(err.upstreamStatus) } };
-    return { ok: false, error: err.code, protocol, ...status };
+    return { ok: false, error: err.code === "content_refused" || err.code === "answer_refused" ? "provider_unavailable" : err.code, protocol, ...status };
   }
   return { ok: false, error: "provider_unavailable", protocol };
 }

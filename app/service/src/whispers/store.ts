@@ -31,12 +31,12 @@ import { socialPlaceSql } from "../social/place.ts";
  * tell is ever written to the whisper, so a tell that posts nothing leaves nothing to repair: it simply reads open again.
  *
  * Lock order, one rule for everything here and for whatever calls it: the conversation's row → the Agent's `agents` row
- * (`createWhisper` takes it for share, `resolveWhisper` for update) → run rows → `accounts` rows (runs.ts's order) → whisper
+ * (`createWhisper` takes it for share, `resolveWhisper` for itself) → run rows → `accounts` rows (runs.ts's order) → whisper
  * rows, always last. `createWhisper` and `resolveWhisper` take the conversation's row and the Agent's before they insert or
  * lock a whisper; the delete (agents/routes.ts) and leaving (conversations/groups.ts, agents/group-leave.ts) expire whisper
  * rows after everything else they lock; the sweep never waits for a row (`skip locked`) and takes what it can in id order.
  * An answer's hook (whispers/routes.ts) runs with its whisper's row held and may then lock the Agent's row (already its
- * answer's, for update), run rows and accounts: the Agent's row, which `resolveWhisper` holds before the whisper's, keeps out
+ * answer's, locked), run rows and accounts: the Agent's row, which `resolveWhisper` holds before the whisper's, keeps out
  * the one transaction that takes those and then this whisper's row (the Agent's delete), and any other answer about the
  * same Agent; other conversations' leavings take other whisper rows.
  */
@@ -577,7 +577,7 @@ export async function whisperOfRun(q: Queryable, runId: string): Promise<Whisper
  * derived state is open: "busy" while it is telling (a told reply of it queued or running), "stale" once it is told or
  * when none of what it found can be read by its owner now (it reads expired); and `accepted` stores nothing — the told
  * reply its hook queues is what makes it telling (Redesign D), so a tell that posts nothing leaves it open, to answer again.
- * Takes, in the lock order, the conversation's row, the Agent's (`for update`: what an answer's hook will lock next, held
+ * Takes, in the lock order, the conversation's row, the Agent's (as `lockAgent` locks it: what an answer's hook will lock next, held
  * from here, so a delete in flight is waited for before the whisper's row is taken, and two answers about one Agent never
  * both hold it and then wait to strengthen it), then the whisper's. A told reply posts under the conversation's row, held
  * here from the first read: whether it has posted cannot change before this answer commits.
@@ -593,7 +593,7 @@ export async function resolveWhisper(
   if (!found.rows[0]) return "gone";
   const { conversation_id: conversationId, agent_id: agentId } = found.rows[0];
   await lockConversation(t, conversationId);
-  const agent = await t.query<{ deleted: boolean }>("select deleted_at is not null as deleted from agents where principal_id = $1 for update", [agentId]);
+  const agent = await t.query<{ deleted: boolean }>("select deleted_at is not null as deleted from agents where principal_id = $1 for no key update", [agentId]);
   const { rows } = await t.query<WhisperRow>(`select ${COLUMNS} from whispers where id = $1 and owner_id = $2 for update`, [id, ownerId]);
   const row = rows[0];
   if (!row || agent.rows[0]?.deleted !== false) return "gone";

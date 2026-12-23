@@ -2,6 +2,7 @@ import type { EndedRuns } from "../agents/group-leave.ts";
 import type { RunEnd } from "../agents/runtime/port.ts";
 import type { Config } from "../config.ts";
 import type { Tx } from "../db.ts";
+import type { linkFields } from "../messages/links.ts";
 import type { MessageBody } from "../messages/model.ts";
 import type { ErrandRow, QueuedTurn, RouteOutcome, RouteScores, RunErrand, ToolState } from "./types.ts";
 
@@ -23,7 +24,7 @@ export type AcceptOpening = (runId: string, cleanedText: string) => Promise<"hel
  */
 export type AcceptExtension = (runId: string, cleanedText: string, cited?: ExtensionCited) => Promise<"posted" | "refused" | "private">;
 /** What an extension's message keeps beside its text (agents/conversation.ts `citedFields`), validated by the port that made the text. */
-export type ExtensionCited = Partial<Pick<MessageBody, "cites" | "webSources" | "webCites">>;
+export type ExtensionCited = Partial<Pick<MessageBody, "cites" | "webSources" | "webCites">> & ReturnType<typeof linkFields>;
 /**
  * Milestone 2, D2 (J1's judgement, S1's rule): a post's routing, decided BEFORE the post's transaction (R3). `outcome` the first of D2's
  * rules that holds (`unsure_*` when none does, or the judge could not answer); `consults` J2's yes (P(consults) ≥ `consultsAt`).

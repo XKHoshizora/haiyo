@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from "vitest";
+import pg from "pg";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeInvite } from "../src/auth/invites.ts";
 import { namedMessage, requestAlert } from "../src/push/alert.ts";
 import { api, befriend, group, signUp, TERMS, type Actor } from "./helpers/actors.ts";
@@ -31,6 +32,26 @@ const say = async (who: Actor, conv: string, text: string, extra: Record<string,
   expect(r.status).toBe(201);
   return r.json.message.seq as number;
 };
+
+it("no reading asks the database whether the table is there: the app asked as it started", async () => {
+  const a = await signUp(app, "rmk_ask_a");
+  const b = await signUp(app, "rmk_ask_b");
+  const g = await group(app, a, "问一次", [b, await signUp(app, "rmk_ask_c")]);
+  await setRemark(a, b.id, "小问");
+  const seq = await say(b, g, "你好");
+  const spy = vi.spyOn(pg.Client.prototype, "query");
+  try {
+    expect((await syncOf(a, b.id))?.remark).toBe("小问");
+    for (const url of ["/api/social", `/api/conversations/${g}/messages`, `/api/conversations/${g}/members`, `/api/principals/lookup?handle=${b.handle}`]) {
+      expect((await api(app, a, "GET", url)).status).toBe(200);
+    }
+    expect(await namedMessage(db, app.deps.config, a.id, g, seq, "full")).toMatchObject({ body: "小问：你好" });
+    const asked = spy.mock.calls.filter(([q, values]) => /to_regclass/.test(String(q)) && /contact_remarks/.test(`${String(q)} ${String(values)}`));
+    expect(asked).toEqual([]);
+  } finally {
+    spy.mockRestore();
+  }
+});
 
 describe("setting, changing and removing a 备注名", () => {
   it("is kept as typed but cleaned as a name is (spaces round it cut, characters that show nothing taken out); the same name again changes nothing; empty, white space or null removes it", async () => {

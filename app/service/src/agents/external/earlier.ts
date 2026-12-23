@@ -3,6 +3,7 @@ import { partTokens, type ContextEntry } from "../runtime/context.ts";
 import type { Resolved } from "../../models/resolve.ts";
 import type { Queryable } from "../../db.ts";
 import type { EarlierPage } from "../../mcp/server.ts";
+import { nothingGiven, readLine } from "../given.ts";
 import type { ExternalProfile } from "./profile.ts";
 import type { FencedRun } from "./tokens.ts";
 import { byName, type RenderedPart, type RenderedTurn } from "./view.ts";
@@ -84,8 +85,8 @@ export async function earlierPage(
   }
   // What the loader read, each entry at its place, inside the window only (whatever the loader's own bounds were: checked, not trusted).
   const placed = loaded.entries
-    .map((entry: ContextEntry, i) => ({ place: loaded.places[i], role: entry.role, parts: byName(entry) }))
-    .filter((e): e is { place: number; role: "user" | "assistant"; parts: RenderedPart[] } => e.place !== undefined && e.place > window.after && e.place < window.before && e.parts.length > 0);
+    .map((entry: ContextEntry, i) => ({ place: loaded.places[i], role: entry.role, parts: byName(entry), others: entry.others === true }))
+    .filter((e): e is { place: number; role: "user" | "assistant"; parts: RenderedPart[]; others: boolean } => e.place !== undefined && e.place > window.after && e.place < window.before && e.parts.length > 0);
   if (placed.length === 0) return { text: "", next: null };
   const room = Math.min(loaded.budget, o.groupTokens);
   let from = placed.length;
@@ -100,10 +101,12 @@ export async function earlierPage(
     from = start;
   }
   const turns: RenderedTurn[] = [];
+  const given = nothingGiven();
   for (const e of placed.slice(from)) {
+    if (e.role === "user") for (const p of e.parts) if (p.type === "text") readLine(given, p.text, e.others);
     const last = turns[turns.length - 1];
     if (last?.role === e.role) last.parts.push(...e.parts);
     else turns.push({ role: e.role, parts: [...e.parts] });
   }
-  return { text: JSON.stringify(turns), next: placed[from]!.place };
+  return { text: JSON.stringify(turns), next: placed[from]!.place, given };
 }

@@ -1,6 +1,6 @@
 import { randomInt } from "node:crypto";
 import { HELP_PAGE_NAME, HELP_PAGE_OPEN } from "../../../../shared/help-page.mjs";
-import { UNKNOWN_ZONE } from "../../accounts/zone.ts";
+import { UNKNOWN_ZONE, zoneFormat } from "../../accounts/zone.ts";
 import { PRODUCT_NAME } from "../../brand.ts";
 import { estimateTokens } from "../../metering/tokens.ts";
 import type { Place } from "../../social/place.ts";
@@ -63,7 +63,7 @@ const replyLanguageLine = (language: ReplyLanguage | undefined): string => (lang
 
 /** Today in `timeZone`, as a Chinese date with its weekday: 2026年11月17日星期二. */
 export function siteDate(now: Date, timeZone: string): string {
-  return new Intl.DateTimeFormat("zh-CN", { timeZone, year: "numeric", month: "long", day: "numeric", weekday: "long" }).format(now);
+  return zoneFormat("zh-CN", { timeZone, year: "numeric", month: "long", day: "numeric", weekday: "long" }).format(now);
 }
 
 /**
@@ -74,7 +74,7 @@ export function siteDate(now: Date, timeZone: string): string {
  * is the friend's (review B6); a friend who is in UTC reads the same, which is as true.
  */
 export function recipientNow(now: Date, timeZone: string): string {
-  const time = new Intl.DateTimeFormat("en-US", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(now);
+  const time = zoneFormat("en-US", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(now);
   const whose = timeZone === UNKNOWN_ZONE ? "UTC 时间" : "对方那里的时间";
   return `今天是${siteDate(now, timeZone)}，现在是${time}（${whose}）。`;
 }
@@ -467,6 +467,13 @@ export const portraitLine = (agent: { intro: string; field: string }, creating: 
  */
 export const OWN_WORDS_TURN =
   "（系统：你上一条回复只有设定卡片，没有你自己说的话。请只用一两句你自己的话告诉主人：这是一张设定卡片，主人点了确认才会生效，在那之前什么都不会变。不要再写设定提议的标记。）";
+
+/**
+ * What a reply whose proposal cannot be read is told, once, in the same way: its owner was shown no card (and none of its tags), so the
+ * card is asked for again. Why it could not be read is one of a few slips, all of which the way it is written rules out: that is said.
+ */
+export const CARD_AGAIN_TURN =
+  "（系统：你上一条回复里的设定卡片写得不对，没有生成，主人没有看到这张卡片。请把整张卡片按规定的写法重写一次：每个标记只写一遍，不要嵌套，不要写别的标记，人格设定放在最后。卡片前面用一两句你自己的话告诉主人：这是一张设定卡片，点了确认才会生效。）";
 
 /**
  * A new Agent's first reply (agents/conversation.ts `createAgent`, `agent_runs.greets`): its system text ends with this, so
@@ -1325,7 +1332,7 @@ export const NO_GROUP_TITLE = "某个群";
 
 /** A note's or a hearsay's date, as the passage shows it: `YYYY-MM-DD` in the site's time zone (as `siteDate` shows today). */
 const dateOf = (d: Date, timeZone: string): string =>
-  new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+  zoneFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
 
 /** Who said a heard thing when the name is nothing once cleaned, is `主人`, or is the owner's own name. */
 export const NO_SPEAKER_NAME = "某人";

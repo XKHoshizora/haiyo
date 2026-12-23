@@ -177,9 +177,9 @@ interface AgentFacts {
 type AgentDecision = AskOutcome & { stored?: StoredRow };
 
 /**
- * The ask's one transaction (the tool runs it with no other transaction open; A's own conversation's row is NOT taken for update, L1). In
- * the lock order: the pair locks of (A, B) and (X, Y) → A's own conversation `for key share` (what the inserts' foreign keys take; taken
- * first, conversations/store.ts `lockConversationKeys`) → S's row when the pair has one → both Agents' rows, in one statement → accounts.
+ * The ask's one transaction (the tool runs it with no other transaction open; A's own conversation's row is NOT locked for itself, L1). In
+ * the lock order: the pair locks of (A, B) and (X, Y) → A's own conversation `for share` (what is asked here is made from a message there;
+ * taken first, conversations/store.ts `lockConversationKeys`) → S's row when the pair has one → both Agents' rows, in one statement → accounts.
  * Before it, one statement: an unknown id, a deleted Agent and another owner's Agent hidden from A or X → `not_named`, with no lock (I-5).
  *  0. an instruction stored already for (A's own conversation, `maxSeq`) → its outcome, nothing written (two copies of one ask);
  *  1. X deleted or paused → throws; Y gone (no Agent, deleted), or another owner's Y not discoverable to A and to X → `not_named`;
@@ -264,8 +264,8 @@ export async function askForAgent(deps: AskDeps, ask: Ask): Promise<AgentDecisio
       [ask.ownerId, targetOwner],
       [ask.agentId, ask.targetId],
     ]);
-    // The rows this transaction will insert point at A's own conversation (`errands`, `errand_instructions`): the key share those inserts
-    // take is taken HERE, before any Agent's row (fix round 1, I-1). A pause or delete of X holds that conversation `for update` and then
+    // The message this is asked in is in A's own conversation: that row is held from HERE, before any Agent's row (fix round 1, I-1), so
+    // a recall is wholly before this or wholly after. A pause or delete of X holds that conversation and then
     // asks for X's row (agents/store.ts `lockAgent`); taken after X's row, the two would wait on each other.
     await lockConversationKeys(t, [ask.ownConversationId]);
     // Recalled while it was being understood: nothing is asked of anyone (a recall that comes later withdraws it: opening.ts `withdrawRecalled`).
@@ -960,12 +960,16 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
   /**
    * Stores a terminal outcome for this instruction, with its record, under its lock (`lockInstruction`) — the copy whose insert wins keeps
    * its outcome (the unique row decides) — and answers what is stored, whole. `outcome`: what the row stores, when the answer's state is
-   * not one (`person` is stored `not_named`, its record saying `person`).
+   * not one (`person` is stored `not_named`, its record saying `person`). Recalled while it was being understood: nothing is stored, as
+   * `askForAgent` asks of nobody. A recall forgets the names typed in a message only from the records it finds (askback.ts `forgetAskedFrom`),
+   * so one stored after it would keep them.
    */
   const keep = async (answer: ToolAnswer, record: Omit<AskRecord, "v" | "saidSha256" | "turns">, matchedId: string | null = null, outcome: AskState = answer.state): Promise<ToolAnswer> => {
     if (!isStored(outcome)) return answer;
     const row = await deps.db.tx(async (t) => {
       await lockInstruction(t, run.conversationId, maxSeq);
+      await lockConversationKeys(t, [run.conversationId]);
+      if (await takenBack(t, run.conversationId, instruction)) return null;
       const inserted = await t.query<{ id: string }>(
         `insert into errand_instructions (own_conversation_id, max_seq, call_seqs, ask_run_id, outcome, matched_id)
          values ($1, $2, $3::bigint[], $4, $5, $6) on conflict (own_conversation_id, max_seq) do nothing returning id`,
@@ -974,6 +978,7 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
       if (inserted.rows[0]) await storeRecord(t, inserted.rows[0].id, { v: 2, saidSha256: saidSha256(said), turns, ...record });
       return { won: inserted.rows[0] !== undefined, row: (await t.query<StoredRow>(STORED_ROW, [run.conversationId, maxSeq])).rows[0]! };
     });
+    if (row === null) return { state: "unavailable" };
     return row.won ? answer : winner(row.row);
   };
 
@@ -1158,6 +1163,8 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
       const stored = (await t.query<StoredRow>(STORED_ROW, [run.conversationId, maxSeq])).rows[0];
       if (stored) return { stored };
       await lockConversationKeys(t, [run.conversationId]);
+      // The answer recalled while it was being understood: it goes to nobody, and the question is still out.
+      if (await takenBack(t, run.conversationId, instruction)) return null;
       const s = await lockForPost(t, head);
       await lockContacts(t, head);
       const e = await lockErrand(t, head.id);

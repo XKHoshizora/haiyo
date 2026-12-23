@@ -1,5 +1,6 @@
 import { estimateTokens } from "../../metering/tokens.ts";
 import { stripUnsafeText } from "../../schemas.ts";
+import { BLOCK_TAG, TAG_STARTS } from "../persona.ts";
 import { TokenHold } from "../tools/refs.ts";
 import { deliveryStart, withoutDeliveryLabels } from "./deliveries.ts";
 import type { Delta } from "./port.ts";
@@ -8,13 +9,13 @@ import type { Delta } from "./port.ts";
 export const DELTA_INTERVAL_MS = 50;
 
 /**
- * Where a persona proposal's block (`<af-persona>` and its kin; agents/persona.ts) starts. From the first one in a
- * reply's text, nothing more of that text is pushed: tags never reach a `delta`, and the rest arrives with the stored
- * message, which has the block taken out.
+ * What holds the stream back. From the first tag of a persona proposal's block in a reply's text (`TAG_STARTS`: also an end left without
+ * its beginning) nothing more of that text is pushed: tags never reach a `delta`, and the rest arrives with the stored message, which
+ * has the block taken out.
  */
 // A typed delivery label can be split even between the bracket and the first character. Its opening
 // words alone only ask us to wait for the next piece (`deliveryStart`); a real label can cost the draft.
-const HELD_STARTS = ["<af-", "[图片", "[你发的文件"];
+const HELD_STARTS = [...TAG_STARTS, "[图片", "[你发的文件"];
 const LONGEST_START = Math.max(...HELD_STARTS.map((s) => s.length));
 
 /** How many characters at the end of `s` could still begin something the stream must hold. */
@@ -37,7 +38,7 @@ const isHighSurrogate = (code: number): boolean => code >= 0xd800 && code <= 0xd
  * — a token goes as it completes, what may still become one waits for the next piece however deep it nests, and at every
  * end (`end`, `flushNow`: a stop, a cut, a time limit, a failure, an acknowledgement) what may have begun one is
  * dropped, never pushed. Nothing of it is secret: the stream shows what the stored message will. The text is pushed only up
- * to the first `BLOCK_START` (looked for in the text as cleaned and without those tokens, as the stored message is
+ * to the first `BLOCK_TAG` (looked for in the text as cleaned and without those tokens, as the stored message is
  * read): a `<` that may begin one waits for the next piece, and goes out in order once it turns out not to (or at
  * `end`). The reasoning is pushed as it comes.
  */
@@ -114,7 +115,7 @@ export class ReplyStream {
         if (found >= 0 && (at < 0 || found < at)) at = found;
       }
       if (at < 0) return this.release(this.shown.length - pendingStart(this.shown));
-      const kind = this.shown.startsWith("<af-", at) ? "label" : deliveryStart(this.shown.slice(at));
+      const kind = TAG_STARTS.some((start) => this.shown.startsWith(start, at)) ? "label" : deliveryStart(this.shown.slice(at));
       if (kind !== "ordinary") {
         this.held = kind === "label";
         return this.release(at);
@@ -133,7 +134,7 @@ export class ReplyStream {
     // An unfinished quote may itself contain a complete label or the start of a proposal.
     if (!this.held && this.released < this.shown.length) {
       const tail = this.shown.slice(this.released);
-      this.held = tail.includes("<af-") || withoutDeliveryLabels(tail) !== tail;
+      this.held = BLOCK_TAG.test(tail) || withoutDeliveryLabels(tail) !== tail;
     }
   }
 

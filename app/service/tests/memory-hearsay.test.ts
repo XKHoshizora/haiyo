@@ -1299,7 +1299,7 @@ describe("the lock order of what points at a group", () => {
     const sender = holdGroupThenAgent(db, w.g, w.agent.id);
     await sender.locked;
     const waking = wake();
-    await someoneWaits(db, ["%for key share%", "%insert into agent_hearsay%"]).finally(() => sender.release());
+    await someoneWaits(db, ["%for share%", "%insert into agent_hearsay%"]).finally(() => sender.release());
     await sender.done;
     await waking;
     expect((await hearsayRows(w.agent.id)).map((r) => [r.text, r.conversation_id])).toEqual([[SAID, w.g]]);
@@ -1317,7 +1317,7 @@ describe("the lock order of what points at a group", () => {
     const job = holdThen(db, ["select 1 from agents where principal_id = $1 for update", [w.agent.id]], ["select pg_advisory_xact_lock(hashtextextended($1, 0))", [`memory-room:owner:${w.owner.id}`]]);
     await job.locked;
     const confirming = api(app, w.owner, "POST", `/api/agents/${w.agent.id}/memory/hearsay/${rows[0]!.id}/confirm`);
-    await someoneWaits(db, ["%for key share%", "%insert into owner_notes%"]).finally(() => {
+    await someoneWaits(db, ["%for share%", "%insert into owner_notes%"]).finally(() => {
       job.release();
       sender.release();
     });

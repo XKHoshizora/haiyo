@@ -487,10 +487,10 @@ function locksOf(sent: readonly Sent[], names: ReadonlyMap<string, string>, pair
     let entry: string | null = null;
     if (/pg_advisory_xact_lock\(\$1::int\)/.test(t)) entry = `advisory ${pairs.get(Number(values[0])) ?? "?"}`;
     else if (/pg_advisory_xact_lock\(hashtextextended/.test(t)) entry = `advisory ${roles(String(values[0]))}`;
-    else if (/^select id, type, title, creator_id, seq, closed_at from conversations where id = \$1 for update$/.test(t)) entry = `row conversations ${name(values[0])}`;
-    else if (/^select principal_id from agents where principal_id = any\(\$1::uuid\[\]\) order by principal_id for update$/.test(t)) entry = `row agents ${name(values[0])}`;
+    else if (/^select id, type, title, creator_id, seq, closed_at from conversations where id = \$1 for no key update$/.test(t)) entry = `row conversations ${name(values[0])}`;
+    else if (/^select principal_id from agents where principal_id = any\(\$1::uuid\[\]\) order by principal_id for no key update$/.test(t)) entry = `row agents ${name(values[0])}`;
     else if (/from agent_contacts where agent_id = \$1 and subject_id = any\(\$2::uuid\[\]\) order by subject_id for update$/.test(t)) entry = `row agent_contacts ${name(values[0])} of ${name(values[1])}`;
-    else if (/from errands e where e\.id = \$1 for update$/.test(t)) entry = `row errands ${name(values[0])}`;
+    else if (/from errands e where e\.id = \$1 for no key update$/.test(t)) entry = `row errands ${name(values[0])}`;
     else if (/memory_changes c/.test(t) && /with e as/.test(t)) entry = "guardState";
     else if (/insert into messages/.test(t)) entry = "insert message";
     if (entry !== null && !out.includes(entry)) out.push(entry);
