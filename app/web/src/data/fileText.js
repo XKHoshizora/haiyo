@@ -42,6 +42,58 @@ function blocksOf(lines) {
   return blocks;
 }
 
+const SEPARATORS = [";", "\t", ","];
+
+/**
+ * What stands between a .csv's cells: the one its first line holds most of. Excel writes `;` where a comma is the decimal mark, so of two
+ * as many the comma is the decimals' (`Apfel;1,20`).
+ */
+function separatorOf(text) {
+  const seen = new Map(SEPARATORS.map((mark) => [mark, 0]));
+  let quoted = false;
+  for (const ch of text) {
+    if (ch === '"') quoted = !quoted;
+    else if (!quoted && (ch === "\n" || ch === "\r")) break;
+    else if (!quoted && seen.has(ch)) seen.set(ch, seen.get(ch) + 1);
+  }
+  return SEPARATORS.reduce((most, mark) => (seen.get(mark) > seen.get(most) ? mark : most));
+}
+
+/**
+ * The rows of a .csv or .tsv (RFC 4180: a cell in quotes may hold the separator, line breaks, and `""` for a quote). A row the part shown
+ * stopped in is left out: half a number is a wrong one. Null when a quote of a whole file never closes: it is not written as a table.
+ */
+function delimitedRows(text, end, separator) {
+  const rows = [];
+  let row = [];
+  let cell = "";
+  let quoted = false;
+  const endRow = () => {
+    row.push(cell);
+    if (row.length > 1 || cell !== "") rows.push(row);
+    row = [];
+    cell = "";
+  };
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (quoted) {
+      if (ch !== '"') cell += ch;
+      else if (text[i + 1] === '"') cell += text[(i += 1)];
+      else quoted = false;
+    } else if (ch === '"' && cell === "") quoted = true;
+    else if (ch === separator) {
+      row.push(cell);
+      cell = "";
+    } else if (ch === "\n" || ch === "\r") {
+      if (ch === "\r" && text[i + 1] === "\n") i += 1;
+      endRow();
+    } else cell += ch;
+  }
+  if (end && quoted) return null;
+  if (end) endRow();
+  return rows.length > 0 ? rows : null;
+}
+
 /** `## 第 N 页` heads each slide, counted from 1: a line that looks like one but is not the next page's is the slide's own words. */
 function slidesOf(lines) {
   const slides = [];
@@ -53,10 +105,16 @@ function slidesOf(lines) {
 }
 
 /**
- * `{sheets: [{name, rows: [{n, cells}]}]}`, `{slides: [{title, blocks}]}` or `{blocks}`. A block is a text of one or more lines, or an array
- * of rows of cells. `end` false: the file goes on, and its last line here may be half a line, so it is not shown.
+ * `{sheets: [{name, rows: [{n, cells}]}]}`, `{slides: [{title, blocks}]}`, `{markdown}` or `{blocks}`. A block is a text of one or more lines,
+ * or an array of rows of cells. `end` false: the file goes on, and its last line here may be half a line, so it is not shown.
+ * `form`: what a text file is written as (ui/fileKind.js `textForm`); what the reader found inside goes first (a workbook named .csv is one).
  */
-export function fileTextView({ kind, text, end }) {
+export function fileTextView({ kind, text, end }, form = null) {
+  const written = kind === "text" ? form : null;
+  // (A row of a table the part shown stopped in would show a wrong value, here as in every other kind.)
+  if (written === "markdown" && text.trim() !== "") return { markdown: end ? text : text.replace(/\n[^\n]*\|[^\n]*$/, "\n") };
+  const table = written === "tsv" || written === "csv" ? delimitedRows(text, end, written === "tsv" ? "\t" : separatorOf(text.trimStart())) : null;
+  if (table) return { blocks: [table] };
   const lines = text.split(/\r\n?|\n/);
   // An unfinished part may stop inside its last line. Half a row of a table would show a wrong value, so it goes; half a paragraph is
   // still the file's own words, and a file that is one long paragraph would otherwise show nothing.

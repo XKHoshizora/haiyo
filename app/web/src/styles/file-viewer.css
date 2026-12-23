@@ -17,8 +17,8 @@
 }
 .file-view-body:focus-visible { outline-offset: -2px; }
 .file-view-paper { max-width: 760px; margin: 0 auto; padding: 16px; font-size: 15px; line-height: 1.7; }
-.file-view-paper h3 { margin: 20px 0 6px; font-size: 13px; color: var(--ink-3); }
-.file-view-paper section:first-child h3 { margin-top: 0; }
+.file-view-paper > section > h3 { margin: 20px 0 6px; font-size: 13px; color: var(--ink-3); }
+.file-view-paper > section:first-child > h3 { margin-top: 0; }
 .file-view-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* A table wider than the text scrolls sideways by itself. */
 .file-view-wide { margin: 8px 0; overflow-x: auto; }

@@ -54,6 +54,10 @@ const READABLE = new Set([...EXTENSIONS.code.split(" ").filter((ext) => !PAGES.i
 /** Whether the service's reader (`GET /api/attachment-text/:id`) can say what is in a file of this name: text of any kind and today's Office files. */
 export const isReadable = (name) => READABLE.has(extensionOf(name));
 
+const TEXT_FORMS = new Map([["md", "markdown"], ["markdown", "markdown"], ["csv", "csv"], ["tsv", "tsv"]]);
+/** What a text file of this name is written as, when that is more than its lines: `markdown`, `csv` or `tsv`; null for any other. */
+export const textForm = (name) => TEXT_FORMS.get(extensionOf(name)) ?? null;
+
 /** An extension longer than this is not taken for one. */
 const EXTENSION_MAX = 16;
 /** How much of the name before the extension stays beside it (code points), and how much of a name without one. */

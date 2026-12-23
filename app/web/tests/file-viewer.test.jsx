@@ -204,6 +204,40 @@ describe("what it shows", () => {
     expect(cells(view().querySelector("table"))).toEqual([[markup, "<b>1</b>"]]);
   });
 
+  it("a Markdown file as Markdown: its headings, lists and tables; markup in it as text, and no link of it opens anything", async () => {
+    const words = "# 周末清单\n\n- 牛奶\n- <img src=x onerror=alert(1)>\n\n| 品名 | 单价 |\n| --- | --- |\n| 苹果 | 3 |\n\n看[菜谱](https://example.com/a)\n";
+    await openOne(file(1, "清单.md", "text/markdown"), text("text", words));
+    await flush();
+    const paper = view().querySelector(".file-view-paper");
+    expect(within(paper).getByRole("heading", { name: "周末清单" })).toBeTruthy();
+    expect([...paper.querySelectorAll("li")].map((li) => li.textContent.trim())).toEqual(["牛奶", "<img src=x onerror=alert(1)>"]);
+    expect(cells(paper.querySelector("table"))).toEqual([["品名", "单价"], ["苹果", "3"]]);
+    expect(paper.querySelector("img, a")).toBeNull();
+    expect(paper.textContent).toContain("菜谱 (example.com)");
+  });
+
+  it("a Markdown file that goes on says so at its end", async () => {
+    await openOne(file(1, "清单.md", "text/markdown"), text("text", "# 周末清单\n牛", false));
+    await flush();
+    expect(within(view()).getByRole("heading", { name: "周末清单" })).toBeTruthy();
+    expect(within(view()).getByText(GOES_ON)).toBeTruthy();
+  });
+
+  it("a .csv as its table", async () => {
+    await openOne(file(1, "价格.csv", "text/csv"), text("text", '名称,单价\n"苹果,红",3\n'));
+    expect(cells(view().querySelector("table"))).toEqual([["名称", "单价"], ["苹果,红", "3"]]);
+  });
+
+  it("the opening of a Markdown file under its card is without its marks; another file's stays as it is written", async () => {
+    const opening = { title: "# 周末清单", lines: ["- **牛奶**", "1. 鸡蛋"] };
+    await openChat([wire(A1, 1, ME_ID, "", { kind: "file", attachment: file(1, "清单.md", "text/markdown", opening) }), wire(A1, 2, ME_ID, "", { kind: "file", attachment: file(2, "清单.txt", "text/plain", opening) }), wire(A1, 3, ME_ID, "", { kind: "file", attachment: file(3, "命令.md", "text/markdown", { title: "# 命令", lines: ["```sh", "ls *.csv | sort"] }) })]);
+    const lines = (seq) => [...row(seq).querySelectorAll(".doc-preview > *")].map((n) => n.textContent);
+    expect(lines(1)).toEqual(["周末清单", "牛奶", "鸡蛋"]);
+    expect(lines(2)).toEqual(["# 周末清单", "- **牛奶**", "1. 鸡蛋"]);
+    // (With code in it a line cannot be read by itself: as it is written.)
+    expect(lines(3)).toEqual(["# 命令", "```sh", "ls *.csv | sort"]);
+  });
+
   it("a file that goes on says so at its end, beside 下载", async () => {
     await openOne(note(1), text("docx", "第一行\n品名\t半", false));
     const line = within(view()).getByText(GOES_ON).parentElement;

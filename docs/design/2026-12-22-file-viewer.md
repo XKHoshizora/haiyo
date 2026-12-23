@@ -14,6 +14,9 @@ the file's first 16,000 characters, which is the whole of an ordinary quote, pla
 - The view covers the screen: a bar with ←, the file's name and 下载; under it the content, scrolling. Back and Esc close it.
   - **Workbook**: one tab a sheet, the sheet as a table with the file's own row numbers; the first row is a row like the others.
   - **Word file, text file**: its lines; a line that holds tabs is drawn as a row of cells (a Word table's row, or a tabbed line: alike).
+  - **Markdown file** (.md; since 2026-12-23): drawn as an Agent's text is, by the same code. Its links are their words and their hosts and
+    open nothing, as in a PDF. The opening under its card is without its marks.
+  - **.csv, .tsv** (since 2026-12-23): its rows and cells as a table. One that is not written as a table is its lines.
   - **Slides**: 第 1 页, 第 2 页 … each with its text.
   - **PDF**: its pages as they look, one under another.
 - A Word, slides or text file longer than the part shown ends with one line: 「后面还有内容，下载后查看完整文件。」 beside 下载. A workbook

@@ -88,8 +88,8 @@ test("a PDF is drawn page by page, and a scanned one through the JavaScript deco
 
 test("a text file opens by its kind: its lines, markup as text, and a line with tabs as cells", async ({ people }) => {
   const { page, chat, send } = await chatOf(people);
-  const name = `周报${uniq(4)}.md`;
-  await send(name, "text/markdown", Buffer.from("# 周报\n<img src=x onerror=alert(1)>\n品名\t单价\n苹果\t3\n"));
+  const name = `周报${uniq(4)}.txt`;
+  await send(name, "text/plain", Buffer.from("# 周报\n<img src=x onerror=alert(1)>\n品名\t单价\n苹果\t3\n"));
   const view = await open(page, chat, name);
   await expect(view.locator(".file-view-text")).toHaveText("# 周报\n<img src=x onerror=alert(1)>");
   await expect(view.locator("img")).toHaveCount(0);
@@ -97,6 +97,22 @@ test("a text file opens by its kind: its lines, markup as text, and a line with 
   await page.keyboard.press("Escape");
   await expect(view).toHaveCount(0);
   await expect(chat.getByRole("button", { name: new RegExp(`^打开 ${name}`) })).toBeFocused();
+});
+
+test("a Markdown file is drawn as Markdown over the chat it was sent in, and a .csv as its table", async ({ people }) => {
+  const { page, chat, send } = await chatOf(people);
+  const [notes, prices] = [`清单${uniq(4)}.md`, `价格${uniq(4)}.csv`];
+  await send(notes, "text/markdown", Buffer.from("# 周末清单\n\n- 牛奶\n- 鸡蛋\n\n<img src=x onerror=alert(1)>\n\n看[菜谱](https://example.com/a)\n"));
+  await send(prices, "text/csv", Buffer.from('\ufeff"名称",单价\r\n"苹果,红",3\r\n'));
+  let view = await open(page, chat, notes);
+  await expect(view.getByRole("heading", { name: "周末清单" })).toBeVisible();
+  await expect(view.getByRole("listitem")).toHaveText(["牛奶", "鸡蛋"]);
+  await expect(view.getByText("菜谱 (example.com)")).toBeVisible();
+  await expect(view.locator(".file-view-paper").locator("img, a")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(view).toHaveCount(0);
+  view = await open(page, chat, prices);
+  await expect(view.getByRole("cell")).toHaveText(["名称", "单价", "苹果,红", "3"]);
 });
 
 test("a PDF that is broken or has a password says which in one plain line beside 下载", async ({ people }) => {

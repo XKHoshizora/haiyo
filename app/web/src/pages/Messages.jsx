@@ -15,6 +15,8 @@ import { Avatar, Btn, ExternalMark, Tag, TextLink } from "../ui/primitives.jsx";
 import { MediaBody } from "../ui/MediaBody.jsx";
 import { FileCard } from "../ui/FileCard.jsx";
 import { FileViewer, canOpenFile } from "../ui/FileViewer.jsx";
+import { textForm } from "../ui/fileKind.js";
+import { previewOfMarkdown } from "../ui/markdownPreview.js";
 import { DocumentPreview, TablePreview } from "../ui/TablePreview.jsx";
 import { CardMotion } from "../ui/DisplayCards.jsx";
 import { DiagramFrom, SvgFile, TextWithDiagrams } from "../ui/DiagramBlock.jsx";
@@ -229,8 +231,13 @@ function Preview({ preview, name, onOpen }) {
     if (!onOpen || String(window.getSelection?.() ?? "") !== "") return;
     onOpen(node.previousElementSibling?.querySelector("button") ?? null);
   });
-  const shown = { preview, tap: onOpen ? tap : null };
-  return preview.title !== undefined ? <DocumentPreview {...shown} /> : <TablePreview {...shown} name={name} />;
+  return preview.title !== undefined ? <DocumentPreview preview={withoutMarks(preview, name)} tap={onOpen ? tap : null} /> : <TablePreview preview={preview} tap={onOpen ? tap : null} name={name} />;
+}
+
+/** The opening of a Markdown file without its marks. One with code in it stays as it is written: line by line, code cannot be told from marks. */
+function withoutMarks(preview, name) {
+  if (textForm(name) !== "markdown" || [preview.title, ...preview.lines].some((line) => /^(`{3}|~{3})/.test(line))) return preview;
+  return { ...preview, title: previewOfMarkdown(preview.title), lines: preview.lines.map(previewOfMarkdown) };
 }
 
 /**
