@@ -139,7 +139,7 @@ const rows: Row[] = [
   ["MEMORY_ON memory", "你有记忆", Y, O, O, O, O],
   ["notesPassage passage noted NOTES_HEADING cleanText FORMAT_CHARACTERS WHITESPACE_RUN CONTROL_OR_LONE_SURROGATE", "OpenNoteFixture", Y, Y, Y, S, S],
   ["hearsay speakerShown NO_GROUP_TITLE NO_SPEAKER_NAME dateOf", "HeardFixture", Y, Y, S, S, S],
-  ["manners speaking mannersNote MANNERS_HEADING", c => JSON.stringify([c.system, c.messages]).includes("MannerFixture"), Y, O, O, O, O],
+  ["manners speaking mannersNote MANNERS_HEADING besideNote", c => JSON.stringify([c.system, c.messages]).includes("MannerFixture"), Y, O, O, O, O],
   ["private notes", "PrivateNoteFixture", Y, O, O, O, O],
   // (The visitor is the friend its owner allowed to be told of it; they are in the group too, and it is their Agent in the last two.)
   ["MAY_TELL_LINE", c => c.system.includes(MAY_TELL_LINE) && c.system.includes("ToldNoteFixture"), "no: own chat", "no: others read it", Y, S, S],

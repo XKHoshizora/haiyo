@@ -8,6 +8,7 @@ import { agentModelOf, lockAgents } from "../agents/store.ts";
 import type { Config } from "../config.ts";
 import { lockConversation, lockConversationKeys, takenBack } from "../conversations/store.ts";
 import type { Db, Queryable, Tx } from "../db.ts";
+import { notDesk } from "../messages/model.ts";
 import { modelUsable } from "../models/resolve.ts";
 import type { Notifier } from "../push/notify.ts";
 import { addContact } from "../social/agent-contacts.ts";
@@ -18,7 +19,7 @@ import { handleOf } from "../principals/store.ts";
 import { remarksGiven } from "../principals/remarks.ts";
 import { closedBySubject, discoverable, discoverableSql, reach } from "../social/reach.ts";
 import { type AskedAgent, type AskRecord, type KeyVerdict, readRecord, saidSha256, storeRecord, storeRetryChoices } from "./askback.ts";
-import { intentScored, reserveContinues, reserveIntent } from "./judge.ts";
+import { intentScored, reserveContinues, reserveIntent, saysNothing, saysWhat } from "./judge.ts";
 import { askerAdmissible, threadsReached } from "./limits.ts";
 import { ownerMayErrand } from "./owners.ts";
 import { friendRows } from "./person.ts";
@@ -491,7 +492,7 @@ const isStored = (s: AskState): s is StoredOutcome => STORED.has(s as ToolState)
 export const ASK_BACK_MINUTES = 30;
 /** R2 A: the ask-backs whose reply is read alone first (when a person is among their choices): which of several / many. */
 const READ_ALONE: ReadonlySet<string> = new Set(["several", "many", "cap", "outside"]);
-/** At most this many earlier turns join one instruction (A8: the chain holds at most two earlier turns). */
+/** At most this many earlier turns join one instruction (A8: the chain holds at most two earlier turns; so does `unsentBefore`'s). */
 const EARLIER_TURNS_MAX = 2;
 
 /** The asking run as its row has it. */
@@ -804,6 +805,27 @@ async function dropInterim(deps: AskDeps, run: Run, row: StoredRow, maxSeq: numb
 export const RESERVATION_LEASE = { staleSeconds: 120, renewMs: 15_000 };
 
 /**
+ * The errand some of this turn's messages already went into, and which of A's text messages here went into none. An errand's instruction
+ * can hold more than the turn that asked for it (an ask nothing had come of joins the next one), and is found by its last message: a 重试
+ * of the earlier reply finds none of its own, and would ask the other side the same thing again. Null when none of them did.
+ */
+async function askedAlready(deps: AskDeps, run: Run, seqs: readonly number[]): Promise<{ row: StoredRow; rest: number[] } | null> {
+  const { rows } = await deps.db.query<StoredRow & { rest: string[] }>(
+    `with made as (
+       select id, outcome, matched_id, call_seqs, max_seq from errand_instructions
+        where own_conversation_id = $1 and errand_id is not null and call_seqs && $2::bigint[])
+     select i.id, i.outcome, i.matched_id,
+            array(select m.seq::text from messages m
+                   where m.conversation_id = $1 and m.seq = any($2::bigint[]) and m.sender_id = $3 and m.kind = 'text'
+                     and not exists (select 1 from made where m.seq = any(made.call_seqs))
+                   order by m.seq) as rest
+       from made i order by i.max_seq desc limit 1`,
+    [run.conversationId, seqs, run.ownerId],
+  );
+  return rows[0] === undefined ? null : { row: rows[0], rest: rows[0].rest.map(Number) };
+}
+
+/**
  * One instruction decided once: its stored row, or the decision of the copy holding its reservation (R-k). The reservation is taken in one
  * statement that also finds no stored row, and the stored row is looked up again once it is held — a copy that looked before another
  * stored its decision and released finds that decision, never decides again; while deciding, the lease is renewed.
@@ -814,7 +836,9 @@ async function decideOnce(deps: AskToolDeps, run: Run, seqs: number[]): Promise<
   const maxSeq = Math.max(...seqs);
   const key = `errand-deciding:${run.conversationId}:${maxSeq}`;
   const judge = deps.config.judge;
-  const patience = (judge ? judge.timeoutMs * Math.max(1, judge.channels.length) : 1000) * (JUDGED_MAX + 1) + 5000;
+  // The most calls one decision makes in a row: `JUDGED_MAX` for each turn it reads, this one and the earlier ones, and one more for a line
+  // that names nobody (whether it says what to ask). A line with nothing unsent before it makes one for each name in it, as ever.
+  const patience = (judge ? judge.timeoutMs * Math.max(1, judge.channels.length) : 1000) * (JUDGED_MAX * (EARLIER_TURNS_MAX + 1) + 1) + 5000;
   const until = Date.now() + patience;
   for (;;) {
     const stored = (await deps.db.query<StoredRow>(STORED_ROW, [run.conversationId, maxSeq])).rows[0];
@@ -856,7 +880,12 @@ async function decideOnce(deps: AskToolDeps, run: Run, seqs: number[]): Promise<
           if (answer !== "again") return answer;
           await dropInterim(deps, run, now, maxSeq);
         }
-        return await decideReserved(deps, run, seqs);
+        const made = await askedAlready(deps, run, seqs);
+        if (made !== null && made.rest.length === 0) {
+          const answer = await storedAnswer(deps, run, made.row);
+          return answer === "again" ? { state: "not_named" } : answer;
+        }
+        return await decideReserved(deps, run, made?.rest ?? seqs, until);
       } finally {
         clearInterval(timer);
         await chain.catch(() => {});
@@ -913,17 +942,67 @@ async function askBackFor(deps: AskToolDeps, run: Run, seqs: readonly number[]):
   return { seqs: p.call_seqs.map(Number), record, firstContact: record.reason === "first_contact" ? record.asked[0]!.id : null };
 }
 
-/** The decision of one instruction by the copy holding its reservation: read, judged per key, decided, stored. */
-async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Promise<ToolAnswer> {
+/** One turn of A's with its typed words, each message apart. */
+interface EarlierTurn {
+  seqs: number[];
+  typed: string[];
+}
+
+/**
+ * A's turn right before seq `before` of this conversation when nothing came of it: no instruction was decided there or since (an errand, an
+ * ask-back, a refusal: whatever was stored is dealt with), A did not stop its reply (one stopped before it began says so by its status
+ * alone), took none of it back, wrote nothing else in between and began no new topic. Null otherwise. Nothing said at the desk
+ * (`notDesk`: an instruction is handed to somebody else's Agent). One
+ * statement; whether those words were an ask at all is for the reader of them.
+ */
+async function unsentBefore(deps: AskDeps, run: Run, before: number): Promise<EarlierTurn | null> {
+  const { rows } = await deps.db.query<{ seq: string; text: string | null }>(
+    `with prev as (
+       select r.call_seqs as seqs, (select min(s) from unnest(r.call_seqs) as s) as first, r.stop_asked or r.status = 'stopped' as stopped from agent_runs r
+        where r.agent_id = $2 and r.conversation_id = $1 and r.purpose = 'reply' and r.covers_seq < $4
+          and r.lane = 'own' and r.triggered_by = 'human' and r.caller_id = $3
+        order by r.covers_seq desc, r.created_at desc limit 1)
+     select m.seq::text as seq, m.body ->> 'text' as text
+       from prev join messages m on m.conversation_id = $1 and m.seq = any(prev.seqs) and m.sender_id = $3 and m.kind = 'text'
+      where not prev.stopped
+        and not exists (select 1 from errand_instructions i where i.own_conversation_id = $1 and i.max_seq >= prev.first and i.max_seq < $4)
+        and not exists (select 1 from messages o where o.conversation_id = $1 and o.seq >= prev.first and o.seq < $4
+                          and (o.kind = 'system' and o.body ->> 'event' = 'topic_reset'
+                               or o.kind <> 'system' and o.sender_id = $3
+                                  and (o.seq <> all(prev.seqs) or o.removed_at is not null or not ${notDesk("o")})))
+      order by m.seq`,
+    [run.conversationId, run.agentId, run.ownerId, before],
+  );
+  return rows.length === 0 ? null : { seqs: rows.map((r) => Number(r.seq)), typed: rows.map((r) => r.text ?? "") };
+}
+
+/**
+ * Whom a decision is about by words the judgement passed: the one selected, or those it would ask back with. None for every other outcome,
+ * and none for an ask-back made without a pass (too many names to judge, a handle judged no).
+ */
+const whomOf = (d: Decision): readonly string[] => {
+  if (d.outcome === "selected") return [d.selection.id];
+  if (d.outcome === "person") return [d.id];
+  return (d.outcome === "ambiguous" || d.outcome === "whose") && d.reason !== "cap" && d.reason !== "handle_failed" ? d.asked : [];
+};
+
+/**
+ * The decision of one instruction by the copy holding its reservation: read, judged per key, decided, stored. `until`: when another copy
+ * stops waiting for it; no judgement about an earlier turn begins after that.
+ */
+async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[], until: number): Promise<ToolAnswer> {
   const { config } = deps;
   const maxSeq = Math.max(...seqs);
 
-  /** The instruction's call seqs and turn count: this turn's, or with an ask-back answered, every turn's. */
+  /** The instruction's call seqs and turn count: this turn's, or with an ask-back answered or an ask nothing took before it, every turn's. */
   let instruction = seqs;
   let turns = 1;
   /** The typed messages read (this turn's, or the earlier turns' and then this one's), and `said`, them joined (A0, A8). */
   let parts: string[] = [];
   let said = "";
+  /** The whole instruction's text, where `said` is this turn's alone: an ask nothing took joined a turn that names whom it is for. */
+  let whole: string | null = null;
+  const digest = (): string => saidSha256(whole ?? said);
   let reading: Reading;
   let clarify: Clarify | undefined;
   /** R-f: the ask-back's mapping — every Agent it holds with its keys as shown — when this turn answers it. */
@@ -934,20 +1013,29 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
   /**
    * One `intent` per judged key of `r` (A7.2–A7.4: none with a veto, nobody or over the cap), every call reserved first (R-k); `who` its
    * typed text and (J3b, reading c) `others` the typed text of the other keys judged here. `unavailable`: no threshold or no reservation.
+   * With `silent`, each request also asks whether `text` says what that one is to be asked, and the keys it clearly does not say it for are
+   * added there.
    */
-  const judgeKeys = async (r: Reading, c: Clarify | undefined, text: string, into: Map<string, Verdict>, scored: Map<string, number>): Promise<"ok" | "unavailable"> => {
+  const judgeKeys = async (r: Reading, c: Clarify | undefined, text: string, into: Map<string, Verdict>, scored: Map<string, number>, silent?: Set<string>): Promise<"ok" | "unavailable"> => {
     const keys = r.veto ? [] : judged(r, c);
     if (r.veto || keys.length === 0 || keys.length > JUDGED_MAX) return "ok";
     // No threshold, no call: nothing is reserved for calls that would not be made.
     if (config.errands.intentAt === null) return "unavailable";
     if (!(await reserveIntent(deps, run.ownerId, keys.length))) return "unavailable";
     for (const k of keys) {
-      const v = await intentScored(deps, run.ownerId, text, k.who, { reserved: true, others: othersOf(keys, k) });
+      const v = await intentScored(deps, run.ownerId, text, k.who, { reserved: true, others: othersOf(keys, k), matter: silent !== undefined });
+      if (saysNothing(v.says)) silent?.add(keyId(k));
       into.set(keyId(k), v.verdict === "yes" ? "pass" : v.verdict === "no" ? "fail" : "unavailable");
       if (v.score !== null) scored.set(keyId(k), v.score);
       if (v.verdict === "unavailable") break;
     }
     return "ok";
+  };
+
+  /** Whether a text read as `r` only gives the word: it asks for somebody (`v`), and says of nobody it asks for what to ask them (`silent`). */
+  const onlyTheWord = (r: Reading, v: ReadonlyMap<string, Verdict>, silent: ReadonlySet<string>): boolean => {
+    const asked = judged(r).filter((k) => v.get(keyId(k)) === "pass");
+    return asked.length > 0 && asked.every((k) => silent.has(keyId(k)));
   };
 
   // Every losing writer answers the same instruction as a retry, after releasing the write locks. An interim
@@ -975,7 +1063,7 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
          values ($1, $2, $3::bigint[], $4, $5, $6) on conflict (own_conversation_id, max_seq) do nothing returning id`,
         [run.conversationId, maxSeq, instruction, run.runId, outcome, matchedId],
       );
-      if (inserted.rows[0]) await storeRecord(t, inserted.rows[0].id, { v: 2, saidSha256: saidSha256(said), turns, ...record });
+      if (inserted.rows[0]) await storeRecord(t, inserted.rows[0].id, { v: 2, saidSha256: digest(), turns, ...record });
       return { won: inserted.rows[0] !== undefined, row: (await t.query<StoredRow>(STORED_ROW, [run.conversationId, maxSeq])).rows[0]! };
     });
     if (row === null) return { state: "unavailable" };
@@ -1070,8 +1158,11 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
   const askedOf = (ids: readonly string[]): AskedAgent[] => ids.flatMap((id) => (reading.keysById.has(id) ? [{ id, keys: reading.keysById.get(id)! }] : []));
   const mappedBesides = (ids: readonly string[]): AskedAgent[] => askedOf([...new Set(judgedKeys().flatMap((k) => k.ids))].filter((id) => !ids.includes(id)));
 
+  /** An ask nothing took, right before this turn (joined below, or not): only then is it also asked whether this turn says its matter itself. */
+  const before = turns === 1 && alone === null ? await unsentBefore(deps, run, seqs[0]!) : null;
+  const silent = new Set<string>();
   // A7.2–A7.4 before any judge: a veto, nobody, the cap. (R2 A: a reply read alone was judged already.)
-  if (alone === null && (await judgeKeys(reading, clarify, said, verdicts, scores)) === "unavailable") return { state: "unavailable", reason: "judge" };
+  if (alone === null && (await judgeKeys(reading, clarify, said, verdicts, scores, before === null ? undefined : silent)) === "unavailable") return { state: "unavailable", reason: "judge" };
   /**
    * R-k: the decision made again in the transaction that starts the errand — the rows read again there (with the same mapping), the
    * same typed text, the same verdicts and the same ask-back.
@@ -1186,7 +1277,7 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
          values ($1, $2, $3::bigint[], $4, 'extended', $5, $6) returning id`,
         [run.conversationId, maxSeq, instruction, run.runId, e.id, e.initiatorId],
       );
-      const record: AskRecord = named ?? { v: 2, reason: "none", strong: null, saidSha256: saidSha256(said), turns, asked: [], mapped: [], keys: [] };
+      const record: AskRecord = named ?? { v: 2, reason: "none", strong: null, saidSha256: digest(), turns, asked: [], mapped: [], keys: [] };
       await storeRecord(t, inserted.rows[0]!.id, { ...record, answers: bound.messageId });
       // Move the position a turn claims, without counting a post or raising X's disclosed revision (there
       // may already be an extension staged at R + 1). Only a post that read the instruction can take its
@@ -1217,6 +1308,63 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
     deps.afterCommit?.(head.id, { queued: result.queued, ended });
     return { state: "extended" };
   };
+
+  // An ask of A's that nothing took is still what they are asking. Their Agent said it would go and did not call this tool, or asked them
+  // something first, and A's next line was 「是的，就去问……，直接发」: an errand made of that line alone names no matter, and its opening
+  // went looking for one in the older talk (seen on acceptance, 2026-12-23: it asked an earlier question again). So such an ask joins this
+  // one's instruction, as an ask-back's turns do. Only when this line clearly does not say what to ask: one that does is a new matter, and
+  // the ask before it may have been dealt with in words (their Agent knew the answer itself), so it would be asked of the other side for
+  // nothing. Only words that were THEMSELVES an ask to the very one asked now (read alone, judged as any ask is): an instruction is handed
+  // to the other side, and what A merely said about somebody is not for them. The turns right before this one, at most
+  // `EARLIER_TURNS_MAX`, back to the one that says the matter; the first that is no such ask ends it.
+  // (A turn naming nobody that answers a report is that report's answer: the `none` case below.)
+  if (before !== null && (d.outcome === "none" ? (await binding()) === null : whomOf(d).length > 0 && onlyTheWord(reading, verdicts, silent))) {
+    const unsent: EarlierTurn[] = [];
+    let to = whomOf(d);
+    let turn: EarlierTurn | null = before;
+    while (turn !== null) {
+      // Too late to know: as with a judgement that is not answered, nothing is started and nothing is stored (a 重试 decides again).
+      if (Date.now() > until) return { state: "unavailable", reason: "judge" };
+      const text = turn.typed.join(SEPARATOR);
+      const r = read(turn.typed, await circle(deps.db, text));
+      const named = r.veto ? undefined : judged(r).find((k) => to.length === 0 || k.ids.some((id) => to.includes(id)));
+      if (named === undefined) break;
+      // This line names nobody, so nothing was asked about it yet: whether it says what to ask, first.
+      if (to.length === 0 && !saysNothing(await saysWhat(deps, run.ownerId, said, named.who))) break;
+      const v = new Map<string, Verdict>();
+      const word = new Set<string>();
+      const asked: Decision = (await judgeKeys(r, undefined, text, v, new Map(), word)) === "unavailable" ? { outcome: "unavailable" } : decide(r, v);
+      // Not known whether it was an ask: nothing is started without the matter, and nothing is stored (a 重试 decides again).
+      if (asked.outcome === "unavailable") return { state: "unavailable", reason: "judge" };
+      const same = whomOf(asked).filter((id) => to.length === 0 || to.includes(id));
+      if (same.length === 0) break;
+      to = same;
+      unsent.unshift(turn);
+      turn = unsent.length < EARLIER_TURNS_MAX && onlyTheWord(r, v, word) ? await unsentBefore(deps, run, turn.seqs[0]!) : null;
+    }
+    if (unsent.length > 0 && d.outcome === "none") {
+      // This turn names nobody (「好，发吧」): the ask before it says whom, and the two are read and judged as one text — so a word that
+      // takes the ask back is read with it. Judged no ask, the turn is what it is alone: one that names nobody.
+      const joined = [...unsent.flatMap((u) => u.typed), ...parts];
+      const text = joined.join(SEPARATOR);
+      const both = read(joined, await circle(deps.db, text));
+      const judgedNow = Date.now() > until ? "unavailable" : await judgeKeys(both, undefined, text, verdicts, scores);
+      const now: Decision = judgedNow === "unavailable" ? { outcome: "unavailable" } : decide(both, verdicts);
+      if (now.outcome === "unavailable") return { state: "unavailable", reason: "judge" };
+      if (whomOf(now).length > 0) {
+        parts = joined;
+        said = text;
+        reading = both;
+        d = now;
+      }
+    } else if (unsent.length > 0) whole = [...unsent.flatMap((u) => u.typed), ...parts].join(SEPARATOR);
+    if (unsent.length > 0 && d.outcome !== "none") {
+      instruction = [...unsent.flatMap((u) => u.seqs), ...seqs];
+      turns += unsent.length;
+      // Counted, with how many turns only: no name, no text.
+      deps.log.info({ metric: "errand_ask_unsent", joined: unsent.length }, "an ask that nothing took joined the next one");
+    }
+  }
 
   const instructionSource = {
     ownerId: run.ownerId,
@@ -1265,7 +1413,7 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
           ...instructionSource,
           personId: p,
           redecide: async () => ({ outcome: "person", id: p }),
-          record: { v: 2, reason: "none", strong: null, saidSha256: saidSha256(said), turns, ...base },
+          record: { v: 2, reason: "none", strong: null, saidSha256: digest(), turns, ...base },
           // (The integrated fix round, B: the errand bound, carried by id into the locked write — only it is extended.)
           bound: { errandId: bound.errandId, messageId: bound.messageId },
         });
@@ -1276,7 +1424,7 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
           ...instructionSource,
           targetId: bound.otherId,
           continuation: { errandId: bound.errandId, reportId: bound.reportId },
-          record: { v: 2, reason: "none", strong: null, saidSha256: saidSha256(said), turns, asked: [], mapped: [], keys: [] },
+          record: { v: 2, reason: "none", strong: null, saidSha256: digest(), turns, asked: [], mapped: [], keys: [] },
         });
         if (out.stored) return winner(out.stored);
         if (out.state === "extended") return { state: "extended" };
@@ -1291,7 +1439,7 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
       // F1: an answer to an ENDED thread's report (either side) — a NEW errand from this owner's Agent to the thread's other Agent, the
       // recipient selected by the binding (`Ask.answering`), the report's message kept in the record for the opening's input.
       if (bound !== null && answers) {
-        const record: AskRecord = { v: 2, reason: "none", strong: null, saidSha256: saidSha256(said), turns, asked: [], mapped: [], keys: [], answers: bound.messageId };
+        const record: AskRecord = { v: 2, reason: "none", strong: null, saidSha256: digest(), turns, asked: [], mapped: [], keys: [], answers: bound.messageId };
         const out = await askForAgent(deps, {
           ...instructionSource,
           targetId: bound.otherId,
@@ -1340,7 +1488,7 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
     }
     case "selected": {
       const y = d.selection.id;
-      const record: AskRecord = { v: 2, reason: null, strong: d.strong, saidSha256: saidSha256(said), turns, asked: askedOf([y]), mapped: mappedBesides([y]), keys: keyRecord() };
+      const record: AskRecord = { v: 2, reason: null, strong: d.strong, saidSha256: digest(), turns, asked: askedOf([y]), mapped: mappedBesides([y]), keys: keyRecord() };
       const bound = await binding();
       if (bound !== null && !("many" in bound) && bound.open && bound.side === "target" && bound.otherId === y) {
         const resumed = await answerVisitor(bound, record);
@@ -1372,7 +1520,7 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
       // re-decides in its transaction as `askForAgent` does, writes the person errand and stores the instruction (`started` / `extended`,
       // `matched_id` the person); `unreachable` is stored here (a `not_named` row whose record says so); `unavailable` is not stored.
       const p = d.id;
-      const record: AskRecord = { v: 2, reason: null, strong: null, saidSha256: saidSha256(said), turns, asked: askedOf([p]), mapped: mappedBesides([p]), keys: keyRecord() };
+      const record: AskRecord = { v: 2, reason: null, strong: null, saidSha256: digest(), turns, asked: askedOf([p]), mapped: mappedBesides([p]), keys: keyRecord() };
       const asked = await askPersonOf(deps, {
         ...instructionSource,
         personId: p,

@@ -29,6 +29,7 @@ import {
 // An errand's answer refused at admission by its asker's numbers (`askerAdmissible`; plan B6a): ONE class, thrown by `askerHook` (in-site)
 // and by `admitExternal` (external) alike.
 import { AskerRefused } from "../../errands/limits.ts";
+import { besideNote, putBeside } from "../runtime/beside.ts";
 import { ContextPlan, filesOf, contextBudget, partText, partTokens } from "../runtime/context.ts";
 import { firstLookFailed } from "../first-look.ts";
 import { albumCoverageSchema, type AttachmentCoverage } from "../../messages/model.ts";
@@ -49,6 +50,7 @@ import {
   type Told,
 } from "../runs.ts";
 import { originOnly } from "../origin.ts";
+import { recentNote } from "../activity.ts";
 import type { AgentRow } from "../store.ts";
 import { queueClamp } from "../../errands/basis.ts";
 import { takeFinals } from "../../errands/engine.ts";
@@ -461,29 +463,31 @@ export const beginMethods = {
       diagnostics.system_tokens = systemEstimate = systemTokens(context.system, planned);
     }
     // Keep the owner's question and its attachments together. A second user turn can break role alternation
-    // at the gateway. This last part is held and metered with the rest of the request on every protocol and
-    // through every tool round, but no reusable system text, history stamp or stored message acquires it.
+    // at the gateway. What is put beside it (runtime/beside.ts) is held and metered with the rest of the request
+    // on every protocol and through every tool round, but no reusable system text, history stamp or stored message
+    // acquires it.
     const last = context.messages.at(-1);
-    let recent = first.recent ?? "";
+    const news = (reported: readonly string[]): string => (first.recent === undefined ? "" : recentNote(first.recent, reported));
+    const { reported = [] } = first;
+    let recent = news([...context.reported, ...reported]);
     if (recent && last?.role === "user") {
       // Give the conversation its full plan first, even on the attempt without tools. Only the built parts
       // tell us what really fitted (including the album's labels and contents). Spend the remainder at the
       // plan's ratio, dropping oldest whole facts first. A heading on its own tells the model nothing.
       let room = loaded.budget;
       for (const message of context.messages) for (const part of message.parts) room -= partTokens(part, planned);
-      while (recent && estimateTokens(recent, planned) > room) {
+      while (recent && estimateTokens(besideNote(recent), planned) > room) {
         const end = recent.lastIndexOf("\n");
         recent = end > recent.indexOf("\n") ? recent.slice(0, end) : "";
       }
-      if (recent) {
-        last.parts.push({ type: "text", text: recent });
-        context.inputTokensEstimate += estimateTokens(recent);
-      }
     }
-    // Last of all, so that no earlier reply that speaks the old way stands nearer to the one being written (runtime/prompt.ts `mannersNote`).
-    if (first.speaking && last?.role === "user") {
-      last.parts.push({ type: "text", text: first.speaking });
-      context.inputTokensEstimate += estimateTokens(first.speaking);
+    // What it did since its last answer happened before these words, and stands before them. How its owner likes to be spoken to stands last
+    // of all, so that no earlier reply that speaks the old way is nearer to the one being written (runtime/prompt.ts `mannersNote`).
+    if (last?.role === "user") {
+      // The reports the replayed calls give are gone where the request is sent without them; their room is free then for the facts.
+      const beside = { before: besideNote(recent), ...(context.reported.length > 0 ? { beforeLowered: besideNote(news(reported)) } : {}), after: first.speaking ?? "" };
+      putBeside(last.parts, beside);
+      context.inputTokensEstimate += estimateTokens(beside.before) + estimateTokens(beside.after);
     }
     const { covers, key, learned, reserved } = first;
     // The tools the reply is offered (step 1): `read_file` and the search in their album wording when what the call renders holds an album

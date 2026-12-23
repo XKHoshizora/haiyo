@@ -17,6 +17,7 @@ import { RunRefs } from "../tools/refs.ts";
 import type { RunScope } from "../tools/index.ts";
 import type { Hub } from "../../sync/hub.ts";
 import type { BuiltContext, LeftOut, LoadedContext } from "../context.ts";
+import type { RecentFacts } from "../activity.ts";
 import type { Ask, ExternalStanding, WithStanding } from "../external/authority.ts";
 import type { Billing } from "../external/admit.ts";
 import type { FileReads } from "../runtime/context.ts";
@@ -206,7 +207,7 @@ export interface RunFlags {
    * can be repeated at settlement without ever calling the tool twice. */
   following?: { result(): Promise<void>; pending: boolean };
   /** Set even for an empty read. Replanning history or retrying the window must not move the cutoff mid-run. */
-  recent?: string;
+  recent?: RecentFacts;
   /** Private facts given to this reply, independently of replay. An offer alone or an empty tail gives it none. */
   activityMaterial?: boolean;
   /** The last plan we made, even if admission ended the reply. A stale plan is discarded with its record. */
@@ -478,7 +479,10 @@ export interface PlanSource<M extends Plannable> {
 /** What `begin`'s first step plans (`beginOnce`; an errand's opening: `openingPlan`), for its third to admit. */
 export interface FirstPlan {
   continuedSeq?: number;
-  recent?: string;
+  /** What the Agent did since it last answered its owner (`recentActivity`); the note of it is made once the request is whole (`recentNote`). */
+  recent?: RecentFacts;
+  /** The errands whose reports its system text gives (`receivedReports`). */
+  reported?: readonly string[];
   /** How the owner likes to be spoken to (`mannersNote`), for the end of the message being answered; "" with none. */
   speaking?: string;
   lookOffer?: string;

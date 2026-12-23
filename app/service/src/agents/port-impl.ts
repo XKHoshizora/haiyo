@@ -599,6 +599,11 @@ export class DbAgentPort implements AgentPort {
       // And whether they name one of their friends there: only then can they be saying who may be told something (agents/tell), and only of
       // what this Agent shares with their others. One column more, no statement.
       const mayTell = remarks && agent.memory && agent.sharedNotes && (activity || "continues" in tapped);
+      // Errands: whether the reply may be offered `ask_agent` (`mayAsk`), and whether the toolbox then offered it (its rules in the
+      // system text). Never anything but its owner's own reply to their own words in its own conversation.
+      const ask = ownerInstruction && mayAsk(config, agent, place, state);
+      /** Whether this reply can be given tools at all, and with them the calls of its earlier ones. */
+      const capable = this.toolsOn() && source.tools(resolved);
       const readRecent = activity && flagsOf().recent === undefined;
       const column = readRecent ? (remarks ? recentSql("$4", "$2") : recentSql("$2", "$3")) : "";
       const owner = await t.query<{
@@ -612,10 +617,10 @@ export class DbAgentPort implements AgentPort {
       );
       if (readRecent) {
         const budget = Math.min(900, Math.floor(resolved.contextTokens / (12 * planned)));
-        flagsOf().recent = await recentActivity(t, agent, owner.rows[0]!.recent!, config.errands.enabled, budget);
+        flagsOf().recent = { facts: await recentActivity(t, agent, owner.rows[0]!.recent!, config.errands.enabled), budget };
       }
       if (owner.rows[0]!.named === true) flagsOf().named = true;
-      const recent = activity ? flagsOf().recent ?? "" : "";
+      const recent = activity ? flagsOf().recent : undefined;
       const displayName = owner.rows[0]!.display_name;
       // What its Agent may be shown of its memory here (`notesFor`'s rules), read once with the rest, under the same locks.
       // An onboarding run (its own conversation, no persona yet) is shown none (`systemPrompt`), so none is read.
@@ -672,15 +677,13 @@ export class DbAgentPort implements AgentPort {
       /** Pictures in chat: what the reply's system text says of drawing (prompt.ts `DrawPrompt`), set with the offer below. */
       let drawing: DrawPrompt | undefined;
       let removed: RemovedTools | undefined;
-      // Errands: whether the reply may be offered `ask_agent` (`mayAsk`), and whether the toolbox then offered it (its rules in the
-      // system text). Never anything but its owner's own reply to their own words in its own conversation.
-      const ask = ownerInstruction && mayAsk(config, agent, place, state);
       const reports = (side: "target" | "initiator") =>
         receivedReports(t, run, Math.min(...(state.call_seqs ?? []).map(Number)), siteDateTime(now, zone).date, side);
-      const received = ask ? await reports("target") : "";
+      const visits = ask ? await reports("target") : null;
+      const received = visits?.text ?? "";
       if (received) flagsOf().receivedMaterial = true;
       // An in-site Agent reads what its own errands came to where its ask is replayed; an external one's plan replays no call.
-      const carried = ask && !inSite ? await reports("initiator") : "";
+      const carried = ask && !inSite ? (await reports("initiator")).text : "";
       let asking = false;
       // Milestone 2 (R2 fix round 1, finding 10): whether the toolbox offered `consult_owner` (Y's lifted answer) — its passage then.
       let consulting = false;
@@ -850,7 +853,6 @@ export class DbAgentPort implements AgentPort {
       // the owner's own reply to their own message, in their own conversation or addressing the Agent in a group; never a relay, a
       // member's call the owner retried, a reply nobody asked for, a greeting, a told reply, a confirmation, an errand's run or a social
       // conversation). Read only while the site can draw and the reply may be offered tools at all: one statement, none otherwise.
-      const capable = this.toolsOn() && source.tools(resolved);
       const mayOffer = invitation === null && told === null && !state.greets && !state.confirms && capable;
       let drawFor = mayOffer && this.deps.pictures != null && !social && errand === null && state.lane === "own" && !unasked
         ? (choices ? ownerCall ?? null : await ownerCallOf(t, run.id)) : null;
@@ -1013,7 +1015,7 @@ export class DbAgentPort implements AgentPort {
       const choiceSource = target && offer?.tools.some(t => t.name === OFFER_CHOICES)
         ? { source: { askedId: target.senderId, sourceSeq: target.seq }, poll: offer.tools.some(t => t.name === START_POLL) } : {};
       const tools = heardTo === null || refs === null ? null : { refs, heardTo, timeZone: zone, ...shown, ...draw, ...choiceSource, ...tapped };
-      return { continuedSeq: continued?.seq, basis: basisOf(state, agent, levelOf(agent, state.lane, forOthers)), resolved, loaded, covers, key, learned, offer, removed, reserved, withoutTools, tools, recent, speaking, told: told !== null, passages: [...(told === null ? [] : [toldPassage(told)]), received, carried], forOthers, social: socialNotes, mayAsk: ask, lookOffer: lookOffer?.points, portrait, ...groupLook };
+      return { continuedSeq: continued?.seq, basis: basisOf(state, agent, levelOf(agent, state.lane, forOthers)), resolved, loaded, covers, key, learned, offer, removed, reserved, withoutTools, tools, recent, reported: visits?.errands, speaking, told: told !== null, passages: [...(told === null ? [] : [toldPassage(told)]), received, carried], forOthers, social: socialNotes, mayAsk: ask, lookOffer: lookOffer?.points, portrait, ...groupLook };
     }
   }
 

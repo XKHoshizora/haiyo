@@ -1,5 +1,6 @@
 import { GENERATE_IMAGE } from "../tools/image-words.ts";
 import { SEND_FILE } from "../tools/send-file-words.ts";
+import { besideNote, withoutNotes } from "./beside.ts";
 
 /**
  * Only the two labels once put in the Agent's own voice by loadPage. The file number was optional and taking a
@@ -32,7 +33,9 @@ export function deliveryStart(tail: string): "label" | "pending" | "ordinary" {
 /** A finished reply may have had nothing but this label. Its failure then belongs to the picture. */
 export const hasPictureLabel = (text: string): boolean => DRAWN.test(text);
 
-export function withoutDeliveryLabels(text: string): string {
+/** What an Agent wrote, without what is never its own words: the labels of a delivery, and a copy of one of its request's `notes` (beside.ts). */
+export function withoutDeliveryLabels(written: string, notes: readonly string[] = []): string {
+  const text = withoutNotes(written, notes);
   if (!DRAWN.test(text) && !SENT.test(text)) return text;
   return text.split(/\r?\n/).flatMap((line) => {
     const words = line.replace(LABELS, "");
@@ -48,14 +51,15 @@ export function deliveryClaims(text: string): { claimed?: { picture: boolean; fi
   return picture || file ? { claimed: { picture, file } } : {};
 }
 
-/** The words in the record are the speaker's. These are ours, on the input side and only
- * beside that speaker's own turn. Never turn an arbitrary value from a body into a prompt. */
+/** The words in the record are the speaker's. These are ours, on the input side, in the form
+ * every note of ours has (beside.ts), and only beside that speaker's own turn. Never turn an
+ * arbitrary value from a body into a prompt. */
 export function afterClaim(unkept: unknown): { after?: string } {
   switch (unkept) {
-    case "action": return { after: "这条回复说要做的事没有执行。" };
-    case "picture": return { after: "这条回复没有发出图片。" };
-    case "file": return { after: "这条回复没有发出文件。" };
-    case "both": return { after: "这条回复没有发出图片，也没有发出文件。" };
+    case "action": return { after: besideNote("这条回复说要做的事没有执行。") };
+    case "picture": return { after: besideNote("这条回复没有发出图片。") };
+    case "file": return { after: besideNote("这条回复没有发出文件。") };
+    case "both": return { after: besideNote("这条回复没有发出图片，也没有发出文件。") };
     default: return {};
   }
 }
