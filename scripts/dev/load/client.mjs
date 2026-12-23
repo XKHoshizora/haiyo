@@ -32,6 +32,7 @@ export class Refused extends Error {
 /** The connections every person's requests share, as a proxy in front of the service would. */
 export const agent = new http.Agent({ keepAlive: true, maxSockets: Infinity });
 
+/** One of them for the whole evening: who goes and comes back later goes on with their own numbers (`random`, `sent`). */
 export class Person {
   /**
    * @param {object} who {id, token} of world.mjs
@@ -146,7 +147,9 @@ export class Person {
         onStatus: (status) => {
           this.status = status;
           if (status !== "live" || !this.connecting) return;
-          this.ledger.time(this.connecting.as, performance.now() - this.connecting.from);
+          const now = performance.now();
+          this.ledger.time(this.connecting.as, now - this.connecting.from);
+          this.ledger.back(this.id, now);
           this.connecting = null;
           this.onLive?.();
           this.onLive = null;

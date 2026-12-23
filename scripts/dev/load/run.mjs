@@ -1,12 +1,13 @@
 // What gives way first with a few hundred people: an evening of simulated people against the real service, on this machine.
 //
-//   node scripts/dev/load/run.mjs --people 200 --online 60 [--minutes 4] [--seed 1] [--tag x] [--out result.json]
+//   node scripts/dev/load/run.mjs --people 200 --online 60 [--minutes 4] [--seed 1] [--out result.json]
 //
-// It makes a throwaway database beside the test database (database.mjs), writes a world into it (world.mjs, seed.mjs), starts the service
-// as the browser suite does (one process, its default 10 connections and 16 replies at once) with a model and a judgement model of its own
-// (stubs.mjs), lets people in one after another, plays the evening (evening.mjs, client.mjs: the web client's own engine), closes every
-// socket at the same moment as a deploy does, and writes what it measured: one JSON (--out) and a short table. The same seed plays the
-// same people. The service is measured from inside by measure.mjs. No message text, name or address of anybody is in the output.
+// It makes a throwaway database of its own beside the test database (database.mjs: runs side by side do not touch each other's), writes a
+// world into it (world.mjs, seed.mjs), starts the service as the browser suite does (one process, its default 10 connections and 16 replies
+// at once) with a model and a judgement model of its own (stubs.mjs), lets people in one after another, plays the evening (evening.mjs,
+// client.mjs: the web client's own engine), closes every socket at the same moment as a deploy does, and writes what it measured: one JSON
+// (--out) and a short table. The same seed plays the same people. The service is measured from inside by measure.mjs. No message text, name
+// or address of anybody is in the output.
 //
 // `--world <name>` keeps the written world as a database of its own and plays on a copy of it, so that a run before a change and one after
 // it start from the same rows (and the second need not write them again); `--forget <name>` drops it and does nothing else.
@@ -15,7 +16,7 @@
 // `--profile <folder>` writes where the service's processor time went, one .cpuprofile for each part of the evening.
 //
 // It leaves nothing else behind: the service, the stubs, the files and the database go when it ends, however it ends — and a database a killed
-// run left goes when the next run of the same --tag begins. It stops early when the machine stays short of memory (MEMORY_FLOOR).
+// run left goes when the next run begins. It stops early when the machine stays short of memory (MEMORY_FLOOR).
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
@@ -26,18 +27,18 @@ import { monitorEventLoopDelay, performance } from "node:perf_hooks";
 import { parseArgs } from "node:util";
 import { pathToFileURL } from "node:url";
 import { agent as connections } from "./client.mjs";
-import { bareEnv, connect, copyDatabase, databaseOf, dropDatabase, holdsWorld, keepWorld, makeDatabase, ROOT, SERVICE, TSX, withoutDiskWaits } from "./database.mjs";
+import { bareEnv, Databases, migrate, ROOT, SERVICE, TSX, withoutAddress } from "./database.mjs";
 import { Evening, Ledger } from "./evening.mjs";
 import { MODEL_ID, seed as writeWorld } from "./seed.mjs";
-import { percentiles, slowestOf, tableOf } from "./stats.mjs";
+import { cameBackLine, percentiles, slowestOf, tableOf } from "./stats.mjs";
 import { startStubs } from "./stubs.mjs";
 import { sizeOf, worldOf } from "./world.mjs";
 
 /** People come one after another over this long. */
 const ARRIVING_MS = 45_000;
-/** After everybody was cut off: how long the coming back is watched, at least, and at most when somebody does not make it. */
-const BACK_MS = 30_000;
+/** After everybody was cut off: how long they are waited for at most, and how long the service is watched once they are back. */
 const BACK_MOST_MS = 180_000;
+const BACK_MS = 30_000;
 /** A run does not start with less memory free than this, and ends when it stays below it for SHORT_MS (other work comes and goes) or at half of it. */
 const MEMORY_FLOOR = 2 * 2 ** 30;
 const SHORT_MS = 20_000;
@@ -48,7 +49,6 @@ const { values } = parseArgs({
     online: { type: "string", default: "20" },
     minutes: { type: "string", default: "4" },
     seed: { type: "string", default: "1" },
-    tag: { type: "string", default: "" },
     out: { type: "string" },
     world: { type: "string" },
     forget: { type: "string" },
@@ -59,8 +59,7 @@ const { values } = parseArgs({
 const options = { people: Number(values.people), online: Number(values.online), minutes: Number(values.minutes), seed: Number(values.seed) };
 for (const [k, v] of Object.entries(options)) if (!Number.isFinite(v) || v <= 0) throw new Error(`--${k} must be a number over 0`);
 if (options.online > options.people) throw new Error("--online cannot be more than --people");
-for (const k of ["tag", "world", "forget"]) if (!/^[a-z0-9]{0,12}$/.test(values[k] ?? "")) throw new Error(`--${k} is a few lower-case letters or digits`);
-if (values.world !== undefined && (values.world === "" || values.world === values.tag)) throw new Error("--world needs a name of its own");
+for (const k of ["world", "forget"]) if (!/^[a-z0-9]{1,12}$/.test(values[k] ?? "w")) throw new Error(`--${k} is a few lower-case letters or digits`);
 
 const say = (line) => console.error(`${new Date().toLocaleTimeString("en-GB")}  ${line}`);
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -79,7 +78,18 @@ async function startService({ db, stubs, folder, secret, port }) {
   const origin = `http://127.0.0.1:${port}`;
   const log = fs.openSync(path.join(folder, "service.log"), "w");
   const model = { id: MODEL_ID, label: "Load", tier: "free", model: "load-chat", protocol: "openai_chat", baseUrl: stubs.modelUrl, apiKeyEnv: "E2E_STUB_MODEL_KEY", maxOutputTokens: 1000, contextTokens: 32_000, vision: true, pdf: false, reasoning: [], inputMicroPerToken: 1, outputMicroPerToken: 1 };
-  const child = spawn(
+  let child = null;
+  let gone = false;
+  /** Ends this very process (a handle, not a number looked up). */
+  const stop = () =>
+    new Promise((done) => {
+      if (child === null || gone) return done();
+      child.once("exit", () => done());
+      child.kill();
+    });
+  // (Before it is there: a run ended while the service starts must not leave it behind.)
+  atEnd(stop);
+  child = spawn(
     process.execPath,
     ["--enable-source-maps", "--import", TSX, "--import", pathToFileURL(path.join(ROOT, "scripts", "dev", "load", "measure.mjs")).href, path.join(SERVICE, "tests", "helpers", "e2e-server.ts")],
     {
@@ -113,7 +123,6 @@ async function startService({ db, stubs, folder, secret, port }) {
     },
   );
   fs.closeSync(log);
-  let gone = false;
   child.once("exit", () => (gone = true));
   const answers = new Map();
   child.on("message", (m) => {
@@ -131,13 +140,6 @@ async function startService({ db, stubs, folder, secret, port }) {
         child.once("exit", () => failed(new Error("the service ended by itself")));
         child.send({ type, id });
       }),
-    /** Ends this very process (a handle, not a number looked up). */
-    stop: () =>
-      new Promise((done) => {
-        if (gone) return done();
-        child.once("exit", () => done());
-        child.kill();
-      }),
   };
   for (let i = 0; i < 240; i += 1) {
     if (gone) break;
@@ -145,8 +147,7 @@ async function startService({ db, stubs, folder, secret, port }) {
     if (ok) return service;
     await sleep(500);
   }
-  await service.stop();
-  throw new Error(`the service did not start: ${fs.readFileSync(path.join(folder, "service.log"), "utf8").slice(-1500).replace(/postgres(ql)?:\/\/\S+/gi, "<database>")}`);
+  throw new Error(`the service did not start: ${withoutAddress(fs.readFileSync(path.join(folder, "service.log"), "utf8")).slice(-1500)}`);
 }
 
 /** The time all processors of the machine have been busy and idle so far. */
@@ -208,15 +209,24 @@ function watcher(q) {
 }
 
 const endings = [];
-/** Undoes everything begun, the last first; each step whatever became of the one before. */
-async function cleanUp() {
-  for (const end of endings.splice(0).reverse()) {
-    try {
-      await end();
-    } catch (err) {
-      say(`clean-up: ${err.message}`);
+let ending = null;
+/** `end` is done when the run ends, however it does. Once it is ending nothing more is begun: this throws. */
+function atEnd(end) {
+  if (ending) throw new Error("the run was ended");
+  endings.push(end);
+}
+/** Undoes everything begun, the last first; each step whatever became of the one before. Done once: a signal and the run's own end share it. */
+function cleanUp() {
+  ending ??= (async () => {
+    for (const end of endings.reverse()) {
+      try {
+        await end();
+      } catch (err) {
+        say(`clean-up: ${withoutAddress(err.message)}`);
+      }
     }
-  }
+  })();
+  return ending;
 }
 for (const signal of ["SIGINT", "SIGTERM", "SIGBREAK"]) process.once(signal, () => void cleanUp().finally(() => process.exit(130)));
 
@@ -224,60 +234,53 @@ async function main() {
   const freeAtStart = os.freemem();
   if (values.profile) fs.mkdirSync(values.profile, { recursive: true });
   if (freeAtStart < MEMORY_FLOOR) throw new Error("less than 2 GB of memory is free on this machine: not started");
-  const db = databaseOf(values.tag);
+  const databases = await Databases.open();
+  atEnd(() => databases.close());
+  await databases.sweep();
   const world = worldOf(options);
   const size = sizeOf(world);
-  /** Makes `into` and writes the world into it. */
+  /** The service's tables and the world, into the new database `into`. */
   const write = async (into) => {
     say(`making the database ${into.name}`);
-    await makeDatabase(into);
+    const c = await databases.connect(into.name);
+    migrate(into);
     say(`writing ${size.people} people, ${size.groups} groups, ${size.agents} Agents, ${size.messages} messages`);
-    const c = await connect(into);
     try {
       await writeWorld(c, world);
     } finally {
       await c.end();
     }
   };
-  endings.push(() => dropDatabase(db));
-  if (values.world) {
-    const kept = databaseOf(values.world);
-    const what = `people=${options.people} seed=${options.seed}`;
-    if (!(await holdsWorld(kept, what))) {
-      await write(kept);
-      await keepWorld(kept, what);
-    }
-    await copyDatabase(kept, db);
-  } else await write(db);
-  if (values["no-disk"]) await withoutDiskWaits(db);
-  const q = await connect(db);
-  q.on("error", () => {});
-  endings.push(() => q.end());
+  if (values.world) await databases.copyWorld(values.world, `people=${options.people} seed=${options.seed}`, write);
+  else await databases.makeRun(write);
+  if (values["no-disk"]) await databases.withoutDiskWaits();
+  const q = await databases.connect();
+  atEnd(() => q.end());
 
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), "haiyo-load-"));
-  endings.push(() => fs.rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
+  atEnd(() => fs.rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
   const stubs = await startStubs(options.seed);
-  endings.push(() => stubs.close());
+  atEnd(() => stubs.close());
   const secret = randomBytes(32).toString("hex");
   say("starting the service");
-  const service = await startService({ db, stubs, folder, secret, port: await freePort() });
-  endings.push(() => service.stop());
-  endings.push(() => connections.destroy());
+  const service = await startService({ db: databases.run, stubs, folder, secret, port: await freePort() });
+  atEnd(() => connections.destroy());
 
   const ledger = new Ledger(world.people.map((p) => p.id));
   const evening = new Evening({ world, origin: service.origin, secret, seed: options.seed, online: options.online, ledger });
   const watch = watcher(q);
-  endings.push(() => watch.stop());
-  endings.push(() => evening.finish());
+  atEnd(() => watch.stop());
+  atEnd(() => evening.finish());
 
   const result = { when: new Date().toISOString(), options: { ...options, diskWaits: !values["no-disk"] }, world: size, machine: { cpu: os.cpus()[0].model.trim(), threads: os.cpus().length, node: process.version, freeGbAtStart: freeAtStart / 2 ** 30 }, parts: [] };
   const part = async (name, more = {}) => {
     result.parts.push({ name, ...ledger.take(), service: await service.ask("take"), ...watch.take(), upstreams: stubs.counts(), ...more });
   };
   let shortSince = null;
-  /** Waits `ms`, or less when the machine runs short of memory. */
-  const wait = async (ms) => {
-    for (const until = Date.now() + ms; Date.now() < until; await sleep(500)) {
+  /** Waits `ms`, or until `enough`; false when the machine runs short of memory. */
+  const wait = async (ms, enough = () => false) => {
+    for (const until = Date.now() + ms; Date.now() < until && !enough(); await sleep(500)) {
+      if (!databases.held) throw new Error("the connection that holds this run's database was cut");
       const free = os.freemem();
       if (free >= MEMORY_FLOOR) shortSince = null;
       else shortSince ??= Date.now();
@@ -302,16 +305,15 @@ async function main() {
     await part("the evening");
   }
   if (going) {
-    const cut = evening.live();
-    say(`everybody is cut off at the same moment (${cut} connected)`);
-    const from = performance.now();
+    const connected = evening.connected();
+    say(`everybody is cut off at the same moment (${connected.length} connected)`);
+    ledger.cutOff(connected, performance.now());
     await service.ask("drop");
-    await sleep(500);
-    while (evening.live() < cut * 0.98 && performance.now() - from < BACK_MOST_MS) await sleep(100);
-    const backMs = performance.now() - from;
-    say(`they are back after ${(backMs / 1000).toFixed(1)} s`);
-    going = await wait(BACK_MS);
-    await part("everybody comes back at once", { cutOff: cut, backAfterMs: backMs });
+    going = await wait(BACK_MOST_MS, () => ledger.cameBack().notBack === 0);
+    if (going) await wait(BACK_MS);
+    const cameBack = ledger.cameBack();
+    say(cameBackLine(cameBack));
+    await part("everybody comes back at once", { cameBack });
   }
   if (values.out) fs.writeFileSync(values.out, `${JSON.stringify(result, null, 1)}\n`);
   console.log(tableOf(result));
@@ -319,10 +321,13 @@ async function main() {
 }
 
 try {
-  if (values.forget) await dropDatabase(databaseOf(values.forget));
-  else await main();
+  if (values.forget) {
+    const databases = await Databases.open();
+    atEnd(() => databases.close());
+    await databases.forget(values.forget);
+  } else await main();
 } catch (err) {
-  console.error(err.message.replace(/postgres(ql)?:\/\/\S+/gi, "<database>"));
+  console.error(withoutAddress(err.message));
   process.exitCode = 1;
 } finally {
   await cleanUp();

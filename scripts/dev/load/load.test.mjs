@@ -2,8 +2,8 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
-import { Ledger } from "./evening.mjs";
-import { percentiles, summary } from "./stats.mjs";
+import { Evening, Ledger } from "./evening.mjs";
+import { cameBackLine, percentiles, summary } from "./stats.mjs";
 import { GROUP_MAX, GROUP_MIN, sizeOf, worldOf } from "./world.mjs";
 
 const print = (world) => createHash("sha256").update(JSON.stringify(world)).digest("hex");
@@ -61,4 +61,60 @@ test("a call is answered by the first word in one's own chat, and by the called 
   assert.deepEqual(times["the first word of a reply"], { count: 2, p50: 600, p95: 1200, p99: 1200, max: 1200 });
   assert.deepEqual(times["a called Agent's whole reply in a group"], { count: 1, p50: 4000, p95: 4000, p99: 4000, max: 4000 });
   assert.deepEqual(ledger.take().times, {});
+});
+
+test("the message the reply before ends with is no answer to a call made meanwhile: that one waits for its own reply's first word", () => {
+  const ledger = new Ledger(["ann"]);
+  ledger.called("ann", "own", null, 0);
+  ledger.underWay("ann", "own", "r1");
+  ledger.firstWord("ann", "own", "r1", 500);
+  ledger.called("ann", "own", null, 1000); // while r1 is being written
+  ledger.answered("ann", "own", "helper", 1200); // r1's message
+  ledger.underWay("ann", "own", "r2");
+  ledger.firstWord("ann", "own", "r2", 1900);
+  ledger.called("ann", "own", null, 3000);
+  ledger.underWay("ann", "own", "r3");
+  ledger.answered("ann", "own", "helper", 3500); // r3 said it all at once: no word of it to be timed, and nothing left to wait for
+  ledger.firstWord("ann", "own", "r4", 9000);
+  assert.deepEqual(ledger.take().times["the first word of a reply"], { count: 2, p50: 500, p95: 900, p99: 900, max: 900 });
+});
+
+test("coming back is told of the very people who were cut off: how many were back, the last of them when, and how many were not", () => {
+  const ledger = new Ledger([]);
+  ledger.cutOff(["ann", "bob", "cid"], 1000);
+  ledger.back("dan", 1500); // somebody else comes meanwhile
+  ledger.back("bob", 3000);
+  ledger.back("ann", 5000);
+  ledger.back("bob", 90_000); // away and back once more, later
+  assert.deepEqual(ledger.cameBack(), { cutOff: 3, back: 2, lastBackMs: 4000, notBack: 1 });
+  assert.equal(ledger.awaits("cid"), true);
+  assert.equal(ledger.awaits("ann"), false);
+  assert.equal(cameBackLine(ledger.cameBack()), "Of the 3 people connected when it broke 2 were back, the last of them after 4000 ms; 1 were not by the end.");
+  ledger.cutOff(["ann"], 0);
+  assert.equal(cameBackLine(ledger.cameBack()), "Of the 1 people connected when it broke 0 were back; 1 were not by the end.");
+});
+
+test("somebody who goes and comes again goes on with their own numbers: no message is sent under the key of an earlier one", async () => {
+  const world = worldOf({ people: 1, seed: 1 });
+  const evening = new Evening({ world, origin: "http://127.0.0.1", secret: "x", seed: 1, online: 1, ledger: new Ledger([]) });
+  const keys = [];
+  for (const person of evening.waiting) {
+    person.openApp = async () => {};
+    person.request = async (_label, _method, _path, body) => {
+      keys.push(body.clientTxn);
+      return { message: { conversationId: "chat", seq: keys.length } };
+    };
+  }
+  evening.stay = async (person) => {
+    person.model = { conversations: { chat: { type: "direct" } }, messages: {} };
+    person.open = "chat";
+    await person.send();
+    person.model = { conversations: {} };
+    evening.over = keys.length === 2;
+  };
+  await evening.arrive(0);
+  while (!evening.over) await new Promise((done) => setTimeout(done, 50));
+  assert.equal(keys.length, 2);
+  assert.notEqual(keys[0], keys[1]);
+  assert.match(keys[1], /^load-2-/);
 });

@@ -42,6 +42,8 @@ export class Ledger {
     this.calls = new Map();
     /** person conversation → the reply last seen under way there. */
     this.running = new Map();
+    /** Since everybody was cut off: when that was, who was connected then, who of them is not back yet, and when the last one was. */
+    this.cut = null;
   }
   time(what, ms) {
     if (!this.times.has(what)) this.times.set(what, []);
@@ -88,13 +90,36 @@ export class Ledger {
     this.calls.delete(key);
     this.time("the first word of a reply", now - call.from);
   }
+  /**
+   * An Agent's message. In one's own chat it ends the wait only when a reply was under way that is not the one the call met there: the
+   * message that one ends with is no answer to a call made meanwhile. (In a group nobody is told which reply a message is of: there the
+   * called Agent's next message counts.)
+   */
   answered(reader, id, agentId, now) {
     const key = `${reader} ${id}`;
     const call = this.calls.get(key);
-    if (!call || (call.agentId !== null && call.agentId !== agentId)) return;
+    if (!call || (call.agentId === null ? call.during === this.running.get(key) : call.agentId !== agentId)) return;
     this.calls.delete(key);
     if (call.agentId !== null) this.time("a called Agent's whole reply in a group", now - call.from);
   }
+
+  /** Everybody in `ids`, connected now, is being cut off: from here on each of them is waited for. */
+  cutOff(ids, now) {
+    this.cut = { at: now, people: ids.length, awaited: new Set(ids), lastMs: null };
+  }
+  awaits(id) {
+    return this.cut?.awaited.has(id) === true;
+  }
+  /** `id` is connected and up to date. */
+  back(id, now) {
+    if (this.cut?.awaited.delete(id)) this.cut.lastMs = now - this.cut.at;
+  }
+  /** Of the people who were cut off: how many, how many of them were back so far, the last of these after how long, and how many were not. */
+  cameBack() {
+    const { people, awaited, lastMs } = this.cut;
+    return { cutOff: people, back: people - awaited.size, lastBackMs: lastMs, notBack: awaited.size };
+  }
+
   /** Everything since the last take, summed up; what still waits stays. */
   take() {
     const now = performance.now();
@@ -135,11 +160,9 @@ export function photoOf(random) {
 export class Evening {
   /** @param {object} o {world, origin, secret, seed, online, ledger} */
   constructor({ world, origin, secret, seed, online, ledger }) {
-    this.o = { origin, secret, ledger };
-    this.seed = seed;
     this.online = online;
     this.ledger = ledger;
-    this.waiting = world.people.map((who, number) => ({ who, number }));
+    this.waiting = world.people.map((who, number) => new Person(who, { origin, secret, number, random: randomOf(seed + 7919 * (number + 1)), ledger }));
     // (Who comes when is decided by the seed too, not by the order they were made in: else the first to come were all of one circle.)
     const random = randomOf(seed ^ 0x3c6ef372);
     for (let i = this.waiting.length - 1; i > 0; i -= 1) {
@@ -168,49 +191,49 @@ export class Evening {
   async slot(afterMs, ready) {
     await sleep(afterMs);
     while (!this.over && this.waiting.length > 0) {
-      const { who, number } = this.waiting.shift();
-      const random = randomOf(this.seed + 7919 * (number + 1));
-      const person = new Person(who, { ...this.o, number, random });
+      const person = this.waiting.shift();
       try {
         await person.openApp();
       } catch {
         // (A page that could not load is loaded again by whoever wants to chat.)
-        this.waiting.unshift({ who, number });
+        this.waiting.unshift(person);
         await sleep(2000);
         continue;
       }
       this.present.add(person);
       ready();
-      await this.stay(person, random);
+      await this.stay(person);
       this.present.delete(person);
       person.closeApp();
       // They may well come again later in the evening.
-      this.waiting.push({ who, number });
+      this.waiting.push(person);
       if (!this.over) await sleep(1000);
     }
     ready();
   }
 
   /** Until they go for good. */
-  async stay(person, random) {
-    this.choose(person, random);
+  async stay(person) {
+    const { random } = person;
+    this.choose(person);
     while (!this.over) {
       await sleep(-Math.log(1 - random() * 0.99) * PAUSE_MS);
       if (this.over) return;
-      if (person.status !== "live") continue;
+      // (Nor does anybody leave who is just being cut off: their coming back is what is watched then.)
+      if (person.status !== "live" || this.ledger.awaits(person.id)) continue;
       let at = random();
       const [what] = WHAT.find(([, share]) => (at -= share) < 0) ?? WHAT[0];
       try {
-        if (what === "open") this.choose(person, random);
+        if (what === "open") this.choose(person);
         else if (what === "back") await person.readBack();
-        else if (what === "send") await this.write(person, random);
+        else if (what === "send") await this.write(person);
         else {
           if (random() < REPLACED) return;
           person.pause();
           await sleep(AWAY_MS[0] + random() * (AWAY_MS[1] - AWAY_MS[0]));
           if (this.over) return;
           await Promise.race([person.resume(), this.ended()]);
-          this.choose(person, random);
+          this.choose(person);
         }
       } catch {
         // (Counted by the ledger where it was refused; a person tries something else.)
@@ -223,7 +246,8 @@ export class Evening {
     return this.end;
   }
 
-  choose(person, random) {
+  choose(person) {
+    const { random } = person;
     const at = random();
     const type = at < TO_AGENT ? "agent" : at < TO_AGENT + TO_GROUP ? "group" : "direct";
     const chats = person.chats().sort((a, b) => (a.id < b.id ? -1 : 1));
@@ -231,7 +255,8 @@ export class Evening {
     if (chat) person.openChat(chat.id);
   }
 
-  write(person, random) {
+  write(person) {
+    const { random } = person;
     const chat = person.model.conversations[person.open];
     if (!chat) return undefined;
     const agents = chat.type === "group" ? chat.members.filter((id) => this.handles.has(id)) : [];
@@ -239,11 +264,9 @@ export class Evening {
     return person.send({ mention: mention && { id: mention, handle: this.handles.get(mention) }, photo: random() < PHOTOS ? this.photo : null });
   }
 
-  /** How many of those present are connected and up to date. */
-  live() {
-    let n = 0;
-    for (const p of this.present) if (p.status === "live") n += 1;
-    return n;
+  /** Who of those present is connected and up to date. */
+  connected() {
+    return [...this.present].filter((p) => p.status === "live").map((p) => p.id);
   }
 
   async finish() {

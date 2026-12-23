@@ -196,5 +196,7 @@ if (process.send) {
       process.send({ type: "taken", id: m.id });
     }
   });
+  // (Whoever started it is gone, killed: nobody would end it any more.)
+  process.on("disconnect", () => process.exit());
   process.channel?.unref();
 }

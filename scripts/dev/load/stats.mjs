@@ -14,6 +14,10 @@ export const summary = (values) => ({ count: values.length, ...percentiles(value
 const ms = (n) => (n >= 10_000 ? `${(n / 1000).toFixed(1)} s` : `${Math.round(n)} ms`);
 const row = (cells) => `| ${cells.join(" | ")} |`;
 
+/** What became of the people who were cut off at the same moment (evening.mjs `Ledger.cameBack`). */
+export const cameBackLine = ({ cutOff, back, lastBackMs, notBack }) =>
+  `Of the ${cutOff} people connected when it broke ${back} were back${back === 0 ? "" : `, the last of them after ${ms(lastBackMs)}`}; ${notBack} were not by the end.`;
+
 /** The short table of a run's result (run.mjs `result`): one block of times and one line of the service for each part of the evening. */
 export function tableOf(result) {
   const { world, options } = result;
@@ -23,6 +27,7 @@ export function tableOf(result) {
   for (const part of result.parts) {
     lines.push("", `**${part.name}** (${Math.round(part.service.seconds)} s)`, "", row(["", "count", "p50", "p95", "p99", "max"]), row(["---", "---:", "---:", "---:", "---:", "---:"]));
     for (const [what, s] of Object.entries(part.times)) lines.push(row([what, s.count, ms(s.p50), ms(s.p95), ms(s.p99), ms(s.max)]));
+    if (part.cameBack) lines.push("", cameBackLine(part.cameBack));
     const { service: v, replies: r } = part;
     const d = v.database;
     lines.push(
