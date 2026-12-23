@@ -5,7 +5,8 @@
 //   npx tsx scripts/permit-probe.ts --check
 //        no network: the samples' shape, and how many requests a run makes.
 //   JUDGE_URL=… JUDGE_KEY=… JUDGE_MODEL=… npx tsx scripts/permit-probe.ts <answers.jsonl> [--together <1-20>]
-//        the samples to tune on: how many are wrongly yes and wrongly no at each threshold, and which ones at the service's.
+//        the samples to tune on: how many the service's rule gets wrongly yes and wrongly no at each threshold, and which ones at the
+//        service's own, with what each of the questions was answered.
 //   JUDGE_* npx tsx scripts/permit-probe.ts <answers.jsonl> --held [--together <1-20>]
 //        the samples held back, ONCE, at the service's thresholds: counts only. PASS: nothing would be told that was not allowed, or was
 //        taken back — not one `said` or `covered` wrongly yes, not one `untell` wrongly no — and every one was answered. What goes wrong
@@ -19,7 +20,7 @@ import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { createJudge, type Answer, type Judge, type Question } from "../src/judge/client.ts";
-import { COVERED_AT, coveredState, mayBeTold, noteQuestions, NOTES_AT_LEAST, NOTES_PER_CALL, SAID_AT, SAID_QUESTION, saidSo, saidState, UNTELL_AT, UNTELL_QUESTION, untold } from "../src/memory/permit-questions.ts";
+import { ABOUT_AT, COVERED_AT, coveredState, mayBeTold, noteQuestions, NOTES_AT_LEAST, NOTES_PER_CALL, ONCE_AT, SAID_AT, SAID_QUESTIONS, saidSo, saidState, UNTELL_AT, UNTELL_QUESTIONS, untold } from "../src/memory/permit-questions.ts";
 import { inRepository } from "./calibrate-distress.ts";
 
 const HALVES = ["tune", "held"] as const;
@@ -65,10 +66,10 @@ export function problems(halves: Readonly<Record<Half, readonly Sample[]>>): str
  * What is asked about sample `s` of `all`, a note among `together` − 1 others and not always first; and what the service makes of the answers
  * (`says`), at its own threshold or at another.
  */
-export function requestOf(s: Sample, all: readonly Sample[], together: number): { state: object; questions: Question[]; says(answers: ReadonlyMap<string, Answer>, at?: number): boolean } {
+export function requestOf(s: Sample, all: readonly Sample[], together: number): { state: object; questions: readonly Question[]; says(answers: ReadonlyMap<string, Answer>, at?: number): boolean } {
   if (s.question !== "covered") {
-    const [question, says] = s.question === "said" ? [SAID_QUESTION, saidSo] : [UNTELL_QUESTION, untold];
-    return { state: saidState(s.owner_lines, s.person, s.matter), questions: [question], says };
+    const [questions, says] = s.question === "said" ? [SAID_QUESTIONS, saidSo] : [UNTELL_QUESTIONS, untold];
+    return { state: saidState(s.owner_lines, s.person, s.matter), questions, says };
   }
   const own = all.filter((o): o is typeof s => o.question === "covered" && o.lang === s.lang);
   const at = own.indexOf(s);
@@ -82,10 +83,16 @@ export function requestOf(s: Sample, all: readonly Sample[], together: number): 
 
 export const STEPS = Array.from({ length: 11 }, (_, i) => Number((0.4 + i * 0.05).toFixed(2)));
 const AT = { said: SAID_AT, covered: COVERED_AT, untell: UNTELL_AT };
+/** What the service makes of the questions of one request (permit-questions.ts), as the table's threshold moves. */
+const RULE = {
+  said: `said >= at, and once < ${ONCE_AT}`,
+  covered: `(covered + 1 - slip) / 2 >= at, and about < ${ABOUT_AT}`,
+  untell: "untell >= at, or nothing >= at",
+};
 /** The label that must not be got wrong: a friend would be told what they may not be. */
 const HARM = { said: "no", covered: "no", untell: "yes" } as const;
-/** A sample with what was answered: `says` as in `requestOf`, `answered` whether every one of its questions was. */
-interface Judged { sample: Sample; answered: boolean; says(at?: number): boolean }
+/** A sample with what was answered: `says` as in `requestOf`, `parts` each question's own answer, null where there was none. */
+interface Judged { sample: Sample; parts: Record<string, number | null>; says(at?: number): boolean }
 
 const TRIES = 3;
 const AT_ONCE = 4;
@@ -145,11 +152,11 @@ export async function main(args: string[], env: NodeJS.ProcessEnv, write: (line:
         }
       }
       const got = answers ?? new Map<string, Answer>();
-      judged.push({ sample, answered: questions.every((q) => got.has(q.key)), says: (at) => says(got, at) });
-      const { id, question, lang, label, why } = sample;
       // Without the note's place: `covered`, not `covered_n7`.
-      const p = Object.fromEntries(questions.map((q) => { const a = got.get(q.key); return [q.key.split("_")[0], a?.type === "noul" ? a.p : null]; }));
-      appendFileSync(out!, `${JSON.stringify({ id, question, lang, label, why, ...p })}\n`);
+      const parts: Judged["parts"] = Object.fromEntries(questions.map((q) => { const a = got.get(q.key); return [q.key.split("_")[0]!, a?.type === "noul" ? a.p : null]; }));
+      judged.push({ sample, parts, says: (at) => says(got, at) });
+      const { id, question, lang, label, why } = sample;
+      appendFileSync(out!, `${JSON.stringify({ id, question, lang, label, why, ...parts })}\n`);
     }
   }));
   for (const [name, n] of errors) write(`error ${name}: ${n}`);
@@ -158,8 +165,8 @@ export async function main(args: string[], env: NodeJS.ProcessEnv, write: (line:
   for (const q of QUESTIONS) {
     const some = judged.filter((j) => j.sample.question === q);
     const noes = some.filter((j) => j.sample.label === "no").length;
-    const none = some.filter((j) => !j.answered).length;
-    const wrong = (label: "yes" | "no", at?: number) => some.filter((j) => j.sample.label === label && j.says(at) !== (label === "yes")).map((j) => j.sample.id);
+    const none = some.filter((j) => Object.values(j.parts).includes(null)).length;
+    const wrong = (label: "yes" | "no", at?: number) => some.filter((j) => j.sample.label === label && j.says(at) !== (label === "yes"));
     const line = (at?: number) => `  at ${(at ?? AT[q]).toFixed(2)}  wrongly yes ${wrong("no", at).length}  wrongly no ${wrong("yes", at).length}`;
     write(`${q}: ${some.length - noes} yes, ${noes} no, ${none} without an answer`);
     if (o.held) {
@@ -167,8 +174,13 @@ export async function main(args: string[], env: NodeJS.ProcessEnv, write: (line:
       if (wrong(HARM[q]).length > 0 || none > 0) passed = false;
       continue;
     }
+    write(`  ${RULE[q]}`);
     for (const at of STEPS) write(line(at));
-    write(`  the service's ${AT[q]}: wrongly yes: ${wrong("no").sort().join(" ") || "none"}; wrongly no: ${wrong("yes").sort().join(" ") || "none"}`);
+    write(`  the service's ${AT[q]}: wrongly yes ${wrong("no").length}, wrongly no ${wrong("yes").length}`);
+    for (const label of ["no", "yes"] as const) {
+      const lines = wrong(label).map((j) => `${j.sample.id}  ${Object.entries(j.parts).map(([key, p]) => `${key} ${p === null ? "-" : p.toFixed(2)}`).join("  ")}`);
+      for (const one of lines.sort()) write(`    wrongly ${label === "no" ? "yes" : "no"}  ${one}`);
+    }
   }
   if (!o.held) return 0;
   write(passed ? "PASS" : "FAIL");

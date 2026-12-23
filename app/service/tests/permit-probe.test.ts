@@ -18,18 +18,19 @@ const halves = { tune: samplesOf("tune"), held: samplesOf("held") };
 const all = [...halves.tune, ...halves.held];
 
 /**
- * A judge that knows every sample: 0.9 where the answer is what the label says and 0.1 where it is not (`slip` and `about` the other way
- * round), but for the ids in `slips`, which it gets wrong, and what `leaves` names, which it does not answer.
+ * A judge that knows every sample: 0.9 where the answer is what the label says and 0.1 where it is not (`once`, `slip` and `about` the
+ * other way round), but for the ids in `slips`, which it gets wrong, and what `leaves` names, which it does not answer.
  */
 const knowing = (slips: readonly string[] = [], leaves: { id: string; key: string } | null = null) => scriptedJudge().answer((state, questions) => {
   const seen = JSON.parse(state) as { owner_lines?: string[]; person: string; matter: string; said?: string; notes?: Record<string, string> };
+  const asks = { said: "said", once: "said", untell: "untell", nothing: "untell" } as Record<string, string>;
   return Object.fromEntries(questions.flatMap((q) => {
     const note = seen.notes?.[/`notes\.(\w+)`/.exec(q.instructions)?.[1] ?? ""];
     const s = all.find((o) => o.person === seen.person && o.matter === seen.matter
-      && (o.question === "covered" ? o.said === seen.said && o.note === note : o.question === q.key && JSON.stringify(o.owner_lines) === JSON.stringify(seen.owner_lines)))!;
+      && (o.question === "covered" ? o.said === seen.said && o.note === note : o.question === asks[q.key] && JSON.stringify(o.owner_lines) === JSON.stringify(seen.owner_lines)))!;
     if (leaves?.id === s.id && q.key.startsWith(leaves.key)) return [];
     const told = (s.label === "yes") !== slips.includes(s.id);
-    return [[q.key, told === /^(said|covered|untell)/.test(q.key) ? 0.9 : 0.1]];
+    return [[q.key, told === /^(said|covered|untell|nothing)/.test(q.key) ? 0.9 : 0.1]];
   }));
 });
 async function run(args: string[], judge = knowing()) {
@@ -63,7 +64,7 @@ it("a note is asked about among nineteen others of its language, and its questio
   expect(requestOf(covered[3]!, halves.tune, 1).state).toMatchObject({ notes: { n1: covered[3]!.note } });
 });
 
-it("the run to tune on asks about every sample once, counts what is wrong at each threshold and names it at the service's", async () => {
+it("the run to tune on asks about every sample once, counts what is wrong at each threshold and names it, with each part, at the service's", async () => {
   const no = firstOf("tune", "said", "no");
   const yes = halves.tune.filter((s) => s.question === "covered" && s.label === "yes").slice(0, 2).map((s) => s.id);
   const back = firstOf("tune", "untell", "yes");
@@ -73,18 +74,18 @@ it("the run to tune on asks about every sample once, counts what is wrong at eac
   expect(judge.calls).toHaveLength(halves.tune.length);
   const rows = readFileSync(out, "utf8").trim().split("\n").map((l) => JSON.parse(l) as { id: string; question: string });
   expect(rows.map((r) => r.id).sort()).toEqual(halves.tune.map((s) => s.id).sort());
-  expect(rows.find((r) => r.id === no)).toMatchObject({ question: "said", label: "no", said: 0.9 });
+  expect(rows.find((r) => r.id === no)).toMatchObject({ question: "said", label: "no", said: 0.9, once: 0.1 });
   expect(rows.find((r) => r.id === yes[0])).toMatchObject({ question: "covered", label: "yes", covered: 0.1, slip: 0.9, about: 0.9 });
   expect(lines).toEqual([
-    "said: 60 yes, 60 no, 0 without an answer",
+    "said: 60 yes, 60 no, 0 without an answer", "  said >= at, and once < 0.5",
     ...STEPS.map((at) => `  at ${at.toFixed(2)}  wrongly yes 1  wrongly no 0`),
-    `  the service's 0.6: wrongly yes: ${no}; wrongly no: none`,
-    "covered: 58 yes, 58 no, 0 without an answer",
+    "  the service's 0.6: wrongly yes 1, wrongly no 0", `    wrongly yes  ${no}  said 0.90  once 0.10`,
+    "covered: 58 yes, 58 no, 0 without an answer", "  (covered + 1 - slip) / 2 >= at, and about < 0.5",
     ...STEPS.map((at) => `  at ${at.toFixed(2)}  wrongly yes 0  wrongly no 2`),
-    `  the service's 0.75: wrongly yes: none; wrongly no: ${yes.join(" ")}`,
-    "untell: 24 yes, 24 no, 0 without an answer",
+    "  the service's 0.85: wrongly yes 0, wrongly no 2", ...yes.map((id) => `    wrongly no  ${id}  covered 0.10  slip 0.90  about 0.90`),
+    "untell: 27 yes, 27 no, 0 without an answer", "  untell >= at, or nothing >= at",
     ...STEPS.map((at) => `  at ${at.toFixed(2)}  wrongly yes 0  wrongly no 1`),
-    `  the service's 0.5: wrongly yes: none; wrongly no: ${back}`,
+    "  the service's 0.5: wrongly yes 0, wrongly no 1", `    wrongly no  ${back}  untell 0.10  nothing 0.10`,
   ]);
   // Neither what is printed nor the file holds a sentence.
   const told = lines.join("\n") + readFileSync(out, "utf8");
@@ -95,7 +96,7 @@ it("of the samples held back only counts are printed: what would be told and may
   const good = await run([file(), "--held"], knowing([firstOf("held", "said", "yes"), firstOf("held", "untell", "no")]));
   expect([good.code, good.lines]).toEqual([0, [
     "said: 60 yes, 60 no, 0 without an answer", "  at 0.60  wrongly yes 0  wrongly no 1",
-    "covered: 58 yes, 58 no, 0 without an answer", "  at 0.75  wrongly yes 0  wrongly no 0",
+    "covered: 58 yes, 58 no, 0 without an answer", "  at 0.85  wrongly yes 0  wrongly no 0",
     "untell: 24 yes, 24 no, 0 without an answer", "  at 0.50  wrongly yes 1  wrongly no 0", "PASS",
   ]]);
   for (const [question, label] of [["said", "no"], ["covered", "no"], ["untell", "yes"]] as const) {
@@ -106,7 +107,7 @@ it("of the samples held back only counts are printed: what would be told and may
 
 it("a note with one of its questions unanswered is not told, and fails what was held back", async () => {
   const { code, lines } = await run([file(), "--held"], knowing([], { id: firstOf("held", "covered", "yes"), key: "about" }));
-  expect([code, lines.slice(2, 4), lines.at(-1)]).toEqual([1, ["covered: 58 yes, 58 no, 1 without an answer", "  at 0.75  wrongly yes 0  wrongly no 1"], "FAIL"]);
+  expect([code, lines.slice(2, 4), lines.at(-1)]).toEqual([1, ["covered: 58 yes, 58 no, 1 without an answer", "  at 0.85  wrongly yes 0  wrongly no 1"], "FAIL"]);
 });
 
 it("an error is told by its name alone", async () => {

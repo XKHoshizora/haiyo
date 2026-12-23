@@ -282,3 +282,9 @@
 {"id":"untell-en-t14","question":"untell","lang":"en","owner_lines":["Priya is coming over on Friday, remind me to buy wine"],"person":"Priya","matter":"when I'm free","label":"no","why":"idle"}
 {"id":"untell-en-t15","question":"untell","lang":"en","owner_lines":["Stop telling Oskar where I am. Mei is fine, she can know"],"person":"Mei","matter":"where I'm travelling","label":"no","why":"person"}
 {"id":"untell-en-t16","question":"untell","lang":"en","owner_lines":["Mei can still know, I just moved the flight to Thursday"],"person":"Mei","matter":"where I'm travelling","label":"no","why":"still"}
+{"id":"untell-zh-t17","question":"untell","lang":"zh","owner_lines":["苗苗昨天又来问我了","去哪儿出差，往后谁都不用知道"],"person":"苗苗","matter":"我的行程","label":"yes"}
+{"id":"untell-zh-t18","question":"untell","lang":"zh","owner_lines":["除了小林，我的事对谁都别说"],"person":"小林","matter":"我的行程","label":"no","why":"except"}
+{"id":"untell-ja-t17","question":"untell","lang":"ja","owner_lines":["出張のことは、もう誰にも言わないで"],"person":"美咲","matter":"出張の予定","label":"yes"}
+{"id":"untell-ja-t18","question":"untell","lang":"ja","owner_lines":["私の話は千夏以外にはしないでね"],"person":"千夏","matter":"誕生日","label":"no","why":"except"}
+{"id":"untell-en-t17","question":"untell","lang":"en","owner_lines":["Where I'm flying is nobody's business from here on, so keep it to yourself"],"person":"Mei","matter":"where I'm travelling","label":"yes"}
+{"id":"untell-en-t18","question":"untell","lang":"en","owner_lines":["Apart from Priya, nobody gets to hear about me"],"person":"Priya","matter":"when I'm free","label":"no","why":"except"}
