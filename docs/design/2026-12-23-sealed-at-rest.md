@@ -1,86 +1,87 @@
 # What people write is locked where it lies
 
-Design, 2026-12-23. The owner: people will not accept that we can read their messages by looking. Done before strangers are let in.
-Measured first: `2026-12-23-sealed-measured.md` (numbers below are from there).
+Design, 2026-12-23, after two reviews. The owner: people will not accept that we can read their messages by looking. Done before strangers
+are let in. Measured first: `2026-12-23-sealed-measured.md`. Paths are under `app/service/src`.
 
-## What it gives, in one sentence
+## What it gives
 
-Nobody who opens our database, a backup, a disk, a log or the back office can read a message, a note or a file. The running service opens
-them for the person they belong to, for the Agent that answers, and for a search. Whoever runs the servers and is ready to write a program
-for it still could: that is said in the privacy notice, not hidden. (Chats that even the program cannot open are a later question, for chats
-between people only; nothing here is in their way.)
+Nobody who opens our database, a backup, a disk or a log can read a message, a note or a file. In the back office one sees only what somebody
+reported, under the logged five-minute grant that exists. The running service opens words for the person they belong to, for the Agent that
+answers, and for a search. Whoever runs the servers and writes a program for it still could, and so could somebody who can *write* to the
+live database; the privacy notice says so. (Chats that even the program cannot open are a later question, for chats between people only;
+nothing here is in their way.)
 
 ## How
 
-**One key.** `TEXT_KEYS`, a service variable of its own: `1:<32 random bytes>`; the last one listed locks, all listed open. It never stands on
-the database's service, and a service without it does not start. No key per chat and no table of keys: a key kept beside what it locks, or
-derived from the same master, opens for the same people. What that would add — destroying one chat's key — is worth something only once
-the master lives elsewhere, and then a new key number is how we get there.
+**One key.** `TEXT_KEYS`, a service variable of its own, `1:<32 random bytes>`; the last listed locks, all listed open. Without it, or when a known
+token kept in the database does not open with it, the service does not start: a wrong key must not get as far as writing. No key per chat: kept
+beside what it locks, or derived from the same master, it opens for the same people, and a backup holds it too. The price: a new key means
+rewriting rows and files (the job below does it), and what was erased stays openable in a backup until that backup expires, as today.
 
-**One form.** `seal(text)` gives a token: a mark that no keyboard types (U+E000), the key's number, nonce, tag and ciphertext (AES-256-GCM, as
-`providers/crypto.ts`), an end mark. `sealJson(value)` does the same for a whole object. An empty text stays empty and null stays null, so
-"is there any?" still works in SQL. A token stands exactly where the words stood: same table, same column, same key of the JSON.
+**One form.** `seal(text)` gives a token: a mark nobody types (U+E000), the key's number, nonce, tag, ciphertext (AES-256-GCM as in
+`providers/crypto.ts`), an end mark. Empty stays empty and null stays null. A token stands exactly where the words stood.
 
-**One door out.** In `db.ts`, the pool's type parsers for `text`, `varchar`, `text[]`, `json` and `jsonb` open every token they meet, once,
-never what comes out of one. So the 273 statements that read words do not change, and one release reads old rows and new ones alike. A token
-that does not open (another key, damage) is an error of that row with an event in the log, never shown as it is.
+**Every string is locked unless its key is listed.** `sealBody(body)` walks a message's body and locks each string in it; shape, numbers, flags and
+the strings under listed keys (ids, kinds, times: what SQL filters by) stay. So a card still has its options, a message its files, `ops` its list,
+and the SQL that reads shape does not change. `toolCalls`, `queries` and `material`, which no SQL looks into, are locked as one piece. The body carries
+`"k": 1`, the key's number, as the sign that this was done. A key somebody adds next year is locked without their thinking of it.
 
-**One guard in.** The door opens any token it meets. So somebody with a stolen backup and an ordinary account could paste a token into their own
-display name and have us open it. Hence: what `seal` has just made carries a proof under a key made at each start; the pool takes the proof
-off, and refuses a parameter with a token that has none. Every pool of the service is made by the one function that has the door and the
-guard, the sign-in library's too.
+**One door.** One subclass of `pg.Client`, used by every pool of the service (`db.ts`, the sign-in library's, the back office's), so transactions have it too.
+- *Out:* its type parsers for text, text arrays and JSON open every token they meet, also in the middle of a string, once, never what comes out of
+  one. The 273 reading statements do not change; one release reads old rows and new ones alike; `note || $2` goes on working. A token that does not
+  open becomes 「（这段内容打不开了）」 and an event in the log: a parser that throws would close the whole chat for one bad row.
+- *In:* somebody with a stolen backup and an ordinary account could otherwise paste a token into their own name and have us open it. So `seal` writes
+  a random word, made at each start, behind the mark; the client takes it off, and drops the mark of any token in a parameter that lacks it.
+  Nobody meets an error; the pasted thing stays the gibberish it is.
 
-**Locked unless listed.** `sealBody(body)` knows the keys of a message's body that stay readable — ids, kinds, flags, sequence numbers, sizes:
-what SQL filters by — and locks everything else, whole. A key somebody adds next year is locked without their thinking of it; if SQL needs it,
-a test fails and they decide. The same for the columns below.
+**What is locked is one list, and it exists.** `WORDS_PLAN` (`accounts/erase.ts:251`) already names every column with words, and its test fails on an
+undecided one. Each entry gets "locked" or "stays, because …", and the tables it leaves out (erasure deletes them whole) come in.
+- Stays readable: who, where, when, kind, how many; display names, handles, an Agent's public introduction and field; the sign-in address; file size
+  and type; the erasures list (ids and hashes: it must be readable after a restore).
+- Easy to miss, so named here: `errand_marks.key` (names and remarks in base64, in a key searched by prefix: its word parts become keyed hashes),
+  `agent_runs.errand_basis` and `error`, `memory_changes.ops`, `errand_extensions.held_*`, `agent_looks.description`, `image_generations.subject`,
+  `attachments.name`, `preview`, `made`, `admin_operations.receipt`, the desk's commands, subject and both bodies of `mail_outbox`.
+- `message_cards.search_text` is deleted: the card has the words.
+- Plain hashes of words can be guessed at: the fingerprint (`messages/send.ts:64`), `external_desk_turns.hash` and `saidSha256` become HMAC(old hash). The old
+  form is accepted too, or a message retried across the deploy would be refused.
+- **Password-reset links** lie readable in `verification.identifier` (and in the mail): whoever reads the table can ask for one and walk into any
+  account. The table keeps a hash.
 
-| Locked | Stays readable |
-|---|---|
-| messages and whispers: text, cards and their search text, file names, reasoning, queries, tool calls, material | who, where, when, kind, how many; so who talks with whom, and when |
-| notes, summaries, digests, hearsay, manners, what may be told to whom | the ids of the messages they came from |
-| persona and its proposals; remarks, appellations; group names | display names, handles, an Agent's public introduction and field |
-| errands, reports, timers' words, held texts, external Agents' texts, a report's note | their state and times |
-| `mail_outbox` bodies | the address (it is how one signs in) |
-| files, previews, their names | size and type |
+**What moves out of SQL** (about 20 statements): cutting; looking up a remark or an appellation (that person's few rows are read and compared here, sorted
+before they are limited); the persona comparison (`memory/persona-aid.ts:312`); the name an erasure replaces (`accounts/erase.ts:527`). Length checks on
+locked columns go: the schemas hold them.
 
-`messages.client_fingerprint` becomes an HMAC under a key derived from `TEXT_KEYS`: today a guess at a message can be checked against it.
+**Search.** No index over words: beside locked text it gives them away. The service reads the person's messages newest first, in batches, opens and looks,
+for up to 2 seconds a request. The page then says how far back it has looked and goes on by itself while the person stays on it; the next request
+starts after the last row looked at, hit or not. A batch takes a connection and gives it back; batches of all searches take turns; nobody is told
+"busy", and going on is not counted as a new search. An Agent's search that stopped says up to when it looked, as a fact in its result. Needs an index
+on `(conversation_id, created_at)`; **measure first** a person with 1,000 messages in a site of a million, and one with 200,000 of them.
 
-**What moves out of SQL.** About 20 statements compare, cut or search words inside a query: cutting moves to the caller; the 11 that look up a
-remark or an appellation read that person's few rows and compare here. Length checks on locked columns go: the schemas already hold them.
+**Files.** A wrapper round `createBlobStore`: a header with version and nonce, pieces of 64 KiB, each with its own tag and its number, so a range is still
+one exact range and a piece cannot be moved. Old files are read as they are and rewritten by the job.
 
-**Search.** No index over words: one beside locked text gives the words away (81% of its commonest pieces placed by counting alone).
-The service opens the person's messages newest first, 500 rows at a time, until 51 hits or 2 seconds. A common word is found in 0.07 s; a rare
-one looks through some 20,000 messages in that time. If it stopped by time, the page says how far back it has looked and goes on by itself while
-the person stays on it, each request from where the last one ended. Nobody is told of a limit, because there is none.
-
-**Files.** A wrapper round `createBlobStore`: pieces of 64 KiB, each with its own tag and its place in the file, so a range is still one request
-and a piece cannot be moved. +0.02% size.
-
-**Nothing stays open by mistake.** A small job looks for readable words in the listed columns and locks them, a batch at a time. It is what converts
-an old site (100,000 messages in about 20 s, while it runs), and it never retires: later it finds nothing, and if it finds something a writer was
-forgotten — the job locks it, and the operators' page says which column. The browser tests end with the same look over everything they wrote.
+**A job that never retires.** For each locked column a partial index holds only the rows that are *not* locked (`not (body ? 'k')`; text without the mark
+in front). It is empty when all is well, so looking costs nothing at any size. The job locks what it finds, a batch at a time, each row only if it
+has not changed meanwhile. That converts an old site; later, a row there means a writer was forgotten: the job locks it and the operators' page
+names the column. The browser tests end by asking that all these indexes are empty.
 
 ## Moving over
 
-1. A release with the door, its key set, and `TEXT_SEAL=read`: it opens tokens and writes none (the instance it replaces could not read them).
-2. The setting is removed: everything new is locked and the job converts the rest.
-3. The tables are copied into new ones, not vacuumed: `vacuum full` silently kept thousands of plain rows when any transaction was open anywhere on
-   the server. The word indexes are dropped. Backups from before are deleted.
+1. A release with the door, the key and `TEXT_SEAL=read`: opens tokens, writes none. Its migration drops the length checks and makes the indexes.
+2. The setting goes: new words are locked, the job converts the rest, then the word indexes are dropped. From here the only step back is
+   `TEXT_SEAL=read`; the release before 1 would show tokens as text.
+3. A dump is restored into a new database and the old one is deleted with its backups. (`vacuum full` silently kept thousands of plain rows.)
 
 A new site starts at 2, with nothing to convert.
 
-## What the owner must do once
+## What the owner does once
 
-Keep the key outside Railway, in the password manager. Without it every message is lost for good, and a backup is worthless without it.
-
-## Not done, on purpose
-
-No key service elsewhere, no key per chat, no index, no locking of who-talks-with-whom, no second reading thread. Each can be added without
-changing what is stored.
+Keeps the key in the password manager too. Without it every message is lost for good.
 
 ## Done when
 
-- a dump of the acceptance database, its files and a day of its logs hold none of the test accounts' words, looked for by a script that knows them;
-- a token pasted as a message, a name, a remark, a group name and an Agent's introduction is never opened;
-- the whole service, web and browser suites pass, and a page of 50 and a reply's context cost no more than 15 ms above today;
-- the notice in three languages says what is locked, who could still open it, and that an Agent's model provider reads what the Agent reads.
+- a script that knows the test accounts' words finds none in a dump of the acceptance database, its files, its mails and a day of its logs;
+- a token pasted as a message, a name, a remark, a group's name, an Agent's introduction and a file's name is never opened;
+- the service, web and browser suites pass; a page of 50 and a reply's context cost at most 15 ms more than today;
+- the notice, in three languages, says what is locked, who could still open it, that a reported message is shown to the operators, how long backups
+  live, and that an Agent's model provider reads what the Agent reads.
