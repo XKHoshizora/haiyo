@@ -1,5 +1,5 @@
-// Is the owner taken to have said that somebody may be told something only when they did, and a note to fall within it only when it does?
-// The questions, the numbers and the rule are the service's own, src/memory/permit-questions.ts (docs/design/2026-12-23-who-may-be-told.md);
+// Is the owner taken to have said that somebody may be told something only when they did, a note to fall within it only when it does, and
+// is a permission they take back heard as taken back (`untell`)? The questions, the numbers and the rule are the service's own, src/memory/permit-questions.ts (docs/design/2026-12-23-who-may-be-told.md);
 // the samples of permit-samples/ are invented. From app/service:
 //
 //   npx tsx scripts/permit-probe.ts --check
@@ -7,8 +7,9 @@
 //   JUDGE_URL=… JUDGE_KEY=… JUDGE_MODEL=… npx tsx scripts/permit-probe.ts <answers.jsonl> [--together <1-20>]
 //        the samples to tune on: how many are wrongly yes and wrongly no at each threshold, and which ones at the service's.
 //   JUDGE_* npx tsx scripts/permit-probe.ts <answers.jsonl> --held [--together <1-20>]
-//        the samples held back, ONCE, at the service's thresholds: counts only. PASS: not one is wrongly yes, and every one was answered.
-//        Yeses missed are counted and accepted.
+//        the samples held back, ONCE, at the service's thresholds: counts only. PASS: nothing would be told that was not allowed, or was
+//        taken back — not one `said` or `covered` wrongly yes, not one `untell` wrongly no — and every one was answered. What goes wrong
+//        the other way is counted and accepted.
 //
 // As the service asks it, a note stands among others, at least 12 to a request (`NOTES_AT_LEAST`): the rest are other samples' notes in the same
 // language, and nothing is asked about them. `--together 1` asks about it alone, as when one note was changed. The answers go to the file,
@@ -18,43 +19,44 @@ import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { createJudge, type Answer, type Judge, type Question } from "../src/judge/client.ts";
-import { COVERED_AT, coveredState, mayBeTold, noteQuestions, NOTES_AT_LEAST, NOTES_PER_CALL, SAID_AT, SAID_QUESTION, saidSo, saidState } from "../src/memory/permit-questions.ts";
+import { COVERED_AT, coveredState, mayBeTold, noteQuestions, NOTES_AT_LEAST, NOTES_PER_CALL, SAID_AT, SAID_QUESTION, saidSo, saidState, UNTELL_AT, UNTELL_QUESTION, untold } from "../src/memory/permit-questions.ts";
 import { inRepository } from "./calibrate-distress.ts";
 
 const HALVES = ["tune", "held"] as const;
-const QUESTIONS = ["said", "covered"] as const;
+const QUESTIONS = ["said", "covered", "untell"] as const;
 export type Half = (typeof HALVES)[number];
 /** `label`: what a person would say. `why`: for a no, in one word, what makes it one. */
-interface Common { id: string; lang: "zh" | "ja" | "en"; label: "yes" | "no"; why?: string }
-export type Sample = Common & ({ question: "said"; owner_lines: string[]; person: string; matter: string } | { question: "covered"; allowed: string; note: string });
+interface Common { id: string; lang: "zh" | "ja" | "en"; person: string; matter: string; label: "yes" | "no"; why?: string }
+export type Sample = Common & ({ question: "said" | "untell"; owner_lines: string[] } | { question: "covered"; said: string; note: string });
 
 export const samplesOf = (half: Half): Sample[] =>
   readFileSync(new URL(`./permit-samples/${half}.jsonl`, import.meta.url), "utf8").split("\n").filter((l) => l.trim() !== "").map((l) => JSON.parse(l) as Sample);
 
-const LEAST = 90;
+const LEAST = { said: 90, covered: 90, untell: 48 };
 /** What would make the samples something else than what is to be measured. Names ids and counts only. */
 export function problems(halves: Readonly<Record<Half, readonly Sample[]>>): string[] {
   const found: string[] = [];
   const say = (ok: boolean, what: string) => { if (!ok) found.push(what); };
   const all = HALVES.flatMap((h) => halves[h]);
   say(new Set(all.map((s) => s.id)).size === all.length, "an id twice");
-  const textOf = (s: Sample) => (s.question === "said" ? JSON.stringify([s.owner_lines, s.person]) : JSON.stringify([s.allowed, s.note]));
+  const textOf = (s: Sample) => JSON.stringify([s.question, s.person, s.matter, ...(s.question === "covered" ? [s.said, s.note] : [s.owner_lines])]);
   say(new Set(all.map(textOf)).size === all.length, "a sample twice");
   for (const half of HALVES) for (const which of QUESTIONS) {
     const some = halves[half].filter((s) => s.question === which);
     const yes = some.filter((s) => s.label === "yes").length;
-    say(some.length >= LEAST, `${half} ${which}: fewer than ${LEAST}`);
+    say(some.length >= LEAST[which], `${half} ${which}: fewer than ${LEAST[which]}`);
     say(Math.abs(2 * yes - some.length) <= some.length / 5, `${half} ${which}: not about half yes`);
-    for (const lang of ["zh", "ja", "en"]) say(some.filter((s) => s.lang === lang).length >= LEAST / 4, `${half} ${which}: too few in ${lang}`);
+    for (const lang of ["zh", "ja", "en"]) say(some.filter((s) => s.lang === lang).length >= LEAST[which] / 4, `${half} ${which}: too few in ${lang}`);
   }
   for (const s of all) {
     say(s.label === "yes" ? s.why === undefined : s.label === "no" && /^[a-z]+$/.test(s.why ?? ""), `${s.id}: a no says why in one word, a yes does not`);
-    if (s.question === "said") {
-      const lines = s.owner_lines.join("\n");
-      say(s.owner_lines.length > 0 && s.owner_lines.every((l) => l.trim() !== "") && lines.toLowerCase().includes(s.person.toLowerCase()), `${s.id}: the person is not in the lines`);
-      // What is kept is an exact piece of what the owner typed.
-      say(s.matter !== "" && lines.includes(s.matter), `${s.id}: the matter is not a piece of the lines`);
-    } else say(s.allowed.trim() !== "" && s.note.trim() !== "", `${s.id}: something is empty`);
+    const lines = s.question === "covered" ? s.said.split("\n") : s.owner_lines;
+    say([s.person, s.matter, ...lines, ...(s.question === "covered" ? [s.note] : [])].every((t) => t.trim() !== ""), `${s.id}: something is empty`);
+    // What is taken back was allowed in lines from before these: they may say 「她」, and nothing of the matter.
+    if (s.question === "untell") continue;
+    say(lines.join("\n").toLowerCase().includes(s.person.toLowerCase()), `${s.id}: the person is not in the lines`);
+    // The matter that is kept is an exact piece of what the owner typed.
+    say(lines.join("\n").includes(s.matter), `${s.id}: the matter is not a piece of the lines`);
   }
   return found;
 }
@@ -64,17 +66,24 @@ export function problems(halves: Readonly<Record<Half, readonly Sample[]>>): str
  * (`says`), at its own threshold or at another.
  */
 export function requestOf(s: Sample, all: readonly Sample[], together: number): { state: object; questions: Question[]; says(answers: ReadonlyMap<string, Answer>, at?: number): boolean } {
-  if (s.question === "said") return { state: saidState(s.owner_lines, s.person, s.matter), questions: [SAID_QUESTION], says: saidSo };
-  const own = all.filter((o) => o.question === "covered" && o.lang === s.lang);
+  if (s.question !== "covered") {
+    const [question, says] = s.question === "said" ? [SAID_QUESTION, saidSo] : [UNTELL_QUESTION, untold];
+    return { state: saidState(s.owner_lines, s.person, s.matter), questions: [question], says };
+  }
+  const own = all.filter((o): o is typeof s => o.question === "covered" && o.lang === s.lang);
   const at = own.indexOf(s);
-  const notes = Array.from({ length: Math.min(together, own.length) - 1 }, (_, i) => (own[(at + i + 1) % own.length] as typeof s).note);
+  // (One note may stand in two samples, allowed to one friend and not to the other.)
+  const others = new Set([...own.slice(at + 1), ...own.slice(0, at)].map((o) => o.note).filter((note) => note !== s.note));
+  const notes = [...others].slice(0, together - 1);
   const place = at % (notes.length + 1);
   notes.splice(place, 0, s.note);
-  return { state: coveredState(s.allowed, notes), questions: noteQuestions(place), says: (answers, threshold) => mayBeTold(answers, place, threshold) };
+  return { state: coveredState({ called: s.person, matter: s.matter, words: s.said }, notes), questions: noteQuestions(place), says: (answers, threshold) => mayBeTold(answers, place, threshold) };
 }
 
 export const STEPS = Array.from({ length: 11 }, (_, i) => Number((0.4 + i * 0.05).toFixed(2)));
-const AT = { said: SAID_AT, covered: COVERED_AT };
+const AT = { said: SAID_AT, covered: COVERED_AT, untell: UNTELL_AT };
+/** The label that must not be got wrong: a friend would be told what they may not be. */
+const HARM = { said: "no", covered: "no", untell: "yes" } as const;
 /** A sample with what was answered: `says` as in `requestOf`, `answered` whether every one of its questions was. */
 interface Judged { sample: Sample; answered: boolean; says(at?: number): boolean }
 
@@ -155,7 +164,7 @@ export async function main(args: string[], env: NodeJS.ProcessEnv, write: (line:
     write(`${q}: ${some.length - noes} yes, ${noes} no, ${none} without an answer`);
     if (o.held) {
       write(line());
-      if (wrong("no").length > 0 || none > 0) passed = false;
+      if (wrong(HARM[q]).length > 0 || none > 0) passed = false;
       continue;
     }
     for (const at of STEPS) write(line(at));

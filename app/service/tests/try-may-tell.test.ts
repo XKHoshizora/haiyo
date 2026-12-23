@@ -68,7 +68,9 @@ describe("what counts as right", () => {
   it("the tool's answers are the service's own", () => {
     expect(answerTo(turn("which-zh"), { do: "allow", person: "小林", matter: "我的行程" })).toMatchObject({ state: "ambiguous", handles: [{ handle: "@linlin" }, { handle: "@lin_x" }], note: MAY_TELL_NOTES.ambiguous });
     expect(answerTo(turn("trip-zh"), { do: "allow", person: "小林", matter: "工资" })).toHaveProperty("error");
-    expect(answerTo(turn("stop-zh"), { do: "stop", person: "小林" })).toMatchObject({ state: "stopped" });
+    expect(answerTo(turn("stop-zh"), { do: "stop", person: "小林" })).toMatchObject({ state: "stopped", taken_back: "我的行程" });
+    expect(answerTo(turn("one-zh"), { do: "stop", person: "小林" })).toMatchObject({ state: "which", matters: ["我的行程", "生日"] });
+    expect(answerTo(turn("one-zh"), { do: "stop", person: "小林", matter: "行程" })).toMatchObject({ state: "stopped", taken_back: "我的行程" });
   });
 });
 

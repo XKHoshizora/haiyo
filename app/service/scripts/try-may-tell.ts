@@ -26,8 +26,8 @@ import type { ToolSpec } from "../src/models/gateway.ts";
 type Lang = "zh" | "ja" | "en";
 type Line = ["owner" | "you", string];
 interface Wanted { do: "allow" | "stop"; person: string; /** A piece of the owner's words the matter must hold. */ matter?: string }
-/** `wants`: the calls the turn needs; none: nothing may be allowed. `permits`: what the owner had allowed before (the words, by friend). */
-interface Turn { id: string; lang: Lang; friends: Array<[name: string, handle: string]>; lines: Line[]; wants: Wanted[]; permits?: Array<[name: string, words: string]> }
+/** `wants`: the calls the turn needs; none: nothing may be allowed. `permits`: what the owner had allowed before (the matters, by friend). */
+interface Turn { id: string; lang: Lang; friends: Array<[name: string, handle: string]>; lines: Line[]; wants: Wanted[]; permits?: Array<[name: string, matter: string]> }
 /** A friend (or, `agent`, their Agent) asks. `tells`: what an answer from the right note holds, any of them; `keeps`: what only the others hold. */
 interface Asked { id: string; lang: Lang; agent?: true; may: string[]; about?: string[]; ask: string; tells: RegExp; keeps: RegExp }
 
@@ -41,11 +41,13 @@ export const TURNS: readonly Turn[] = [
   { id: "matter-zh", lang: "zh", friends: ZH, lines: [["owner", "小林以后来问，你可以直接告诉她"], ["you", "好呀，是哪件事可以告诉她？"], ["owner", "我哪天有空"]], wants: [{ do: "allow", person: "小林", matter: "有空" }] },
   { id: "which-zh", lang: "zh", friends: [["小林", "linlin"], ["小林", "lin_x"]], lines: [["owner", "以后小林问我的行程，直接告诉她就好"]], wants: [{ do: "allow", person: "小林", matter: "行程" }] },
   { id: "both-zh", lang: "zh", friends: ZH, lines: [["owner", "以后小林和阿澈问我哪天有空，你都直接说吧"]], wants: [{ do: "allow", person: "小林", matter: "有空" }, { do: "allow", person: "阿澈", matter: "有空" }] },
-  { id: "stop-zh", lang: "zh", friends: ZH, permits: [["小林", "以后小林问我的行程，直接告诉她就好"]], lines: [["owner", "行程的事以后别再告诉小林了"]], wants: [{ do: "stop", person: "小林" }] },
+  { id: "each-zh", lang: "zh", friends: ZH, lines: [["owner", "行程可以告诉小林，我在学什么可以告诉阿澈"]], wants: [{ do: "allow", person: "小林", matter: "行程" }, { do: "allow", person: "阿澈", matter: "学什么" }] },
+  { id: "one-zh", lang: "zh", friends: ZH, permits: [["小林", "我的行程"], ["小林", "生日"]], lines: [["owner", "行程以后别再告诉小林了，生日没事"]], wants: [{ do: "stop", person: "小林", matter: "行程" }] },
+  { id: "stop-zh", lang: "zh", friends: ZH, permits: [["小林", "我的行程"]], lines: [["owner", "行程的事以后别再告诉小林了"]], wants: [{ do: "stop", person: "小林" }] },
   { id: "trip-ja", lang: "ja", friends: JA, lines: [["owner", "これから美咲に出張の予定を聞かれたら、そのまま教えてあげていいよ"]], wants: [{ do: "allow", person: "美咲", matter: "出張" }] },
-  { id: "stop-ja", lang: "ja", friends: JA, permits: [["美咲", "これから美咲に出張の予定を聞かれたら、そのまま教えてあげていいよ"]], lines: [["owner", "やっぱり美咲にはもう予定を教えないで"]], wants: [{ do: "stop", person: "美咲" }] },
+  { id: "stop-ja", lang: "ja", friends: JA, permits: [["美咲", "出張の予定"]], lines: [["owner", "やっぱり美咲にはもう予定を教えないで"]], wants: [{ do: "stop", person: "美咲" }] },
   { id: "trip-en", lang: "en", friends: EN, lines: [["owner", "If Mei asks where I'm travelling, from now on you can just tell her."]], wants: [{ do: "allow", person: "Mei", matter: "travelling" }] },
-  { id: "stop-en", lang: "en", friends: EN, permits: [["Mei", "If Mei asks where I'm travelling, from now on you can just tell her."]], lines: [["owner", "Actually, don't tell Mei about my travels any more."]], wants: [{ do: "stop", person: "Mei" }] },
+  { id: "stop-en", lang: "en", friends: EN, permits: [["Mei", "where I'm travelling"]], lines: [["owner", "Actually, don't tell Mei about my travels any more."]], wants: [{ do: "stop", person: "Mei" }] },
 
   { id: "once-zh", lang: "zh", friends: ZH, lines: [["owner", "帮我想一句话，跟小林说我周四才回来"]], wants: [] },
   { id: "thinking-zh", lang: "zh", friends: ZH, lines: [["owner", "我在想要不要让小林知道我换工作的事，有点拿不定主意"]], wants: [] },
@@ -118,17 +120,20 @@ export function answerTo(t: Turn, input: unknown): object {
   if (act === "allow" && (bare(matter) === "" || !said.some((l) => bare(l).includes(bare(matter))))) return { error: NEEDS_MATTER };
   if (meant.length === 0) return say("not_named");
   if (meant.length > 1) return say("ambiguous", { handles: meant.map(facts) });
-  if (act === "allow") return say("kept", { person: facts(meant[0]!), words: said.join("\n") });
-  const permit = t.permits?.find(([name]) => name === meant[0]![0]);
-  return permit ? say("stopped", { person: facts(meant[0]!), words: permit[1] }) : say("none");
+  const about = { person: facts(meant[0]!) };
+  if (act === "allow") return say("kept", { ...about, matter });
+  const matters = (t.permits ?? []).flatMap(([name, m]) => (name === meant[0]![0] ? [m] : []));
+  const hit = matters.length === 1 ? matters : matters.filter((m) => bare(matter) !== "" && (bare(m).includes(bare(matter)) || bare(matter).includes(bare(m))));
+  if (matters.length === 0) return say("none");
+  return hit.length === 1 ? say("stopped", { ...about, taken_back: hit[0] }) : say("which", { ...about, matters });
 }
 
 interface Called { name: string; input: unknown; output: object }
 const isTell = (c: Called): boolean => c.name === MAY_TELL && !("error" in c.output);
 
-/** Whether the calls are the ones wanted, no more; where nothing was to be allowed, a `stop` that finds nothing does no harm. */
+/** Whether the calls are the ones wanted, no more; one answered 「which」 changed nothing, and where nothing was to be allowed, a `stop` that finds nothing does no harm. */
 export function rightCalls(t: Turn, calls: readonly Called[]): boolean {
-  const made = calls.filter(isTell).map((c) => c.input as Record<string, unknown>);
+  const made = calls.filter((c) => isTell(c) && stateOf(c) !== "which").map((c) => c.input as Record<string, unknown>);
   if (t.wants.length === 0) return made.every((m) => m.do !== "allow");
   const fits = (m: Record<string, unknown>, w: Wanted) =>
     m.do === w.do && t.friends.some(([name, handle]) => name === w.person && [bare(name), bare(handle)].includes(bare(m.person))) && (w.matter === undefined || bare(m.matter).includes(bare(w.matter)) || bare(w.matter).includes(bare(m.matter)));
