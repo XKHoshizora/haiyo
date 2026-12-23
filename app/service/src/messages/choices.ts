@@ -60,9 +60,9 @@ export async function postChoices(t: Tx, message: StoredMessage, runId: string, 
   if (changed.rows.length) message.changedChoices = changed.rows.map(r => r.message_id);
   if (!card) return;
   await t.query(
-    `insert into message_cards(message_id, conversation_id, agent_id, asked_id, source_seq, kind, closes_at, search_text)
-     values ($1,$2,$3,$4,$5,$8,coalesce($9::timestamptz,$6::timestamptz + interval '24 hours'),$7)`,
-    [message.id, message.conversationId, message.senderId, card.askedId, card.sourceSeq, message.createdAt, [card.question, ...card.options].join(" "), card.mode ?? "choices", card.closesAt ?? null]);
+    `insert into message_cards(message_id, conversation_id, agent_id, asked_id, source_seq, kind, closes_at)
+     values ($1,$2,$3,$4,$5,$7,coalesce($8::timestamptz,$6::timestamptz + interval '24 hours'))`,
+    [message.id, message.conversationId, message.senderId, card.askedId, card.sourceSeq, message.createdAt, card.mode ?? "choices", card.closesAt ?? null]);
 }
 
 const closed = () => new AppError(409, "closed");

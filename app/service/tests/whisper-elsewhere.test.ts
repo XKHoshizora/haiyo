@@ -16,6 +16,7 @@ import { api, befriend, group, signUp, type Actor } from "./helpers/actors.ts";
 import { latestRunId, mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedGateway } from "./helpers/models.ts";
+import { looks } from "./helpers/searches.ts";
 import { closeAllSockets, connect, type TestSocket } from "./helpers/ws.ts";
 
 /**
@@ -53,10 +54,10 @@ function spyDb(real: Db): { db: Db; sql: string[] } {
     });
   return { sql, db: { pool: real.pool, query: spied(real).query, tx: (fn) => real.tx((client) => fn(spied(client))), close: () => real.close() } as Db };
 }
-const searchesIn = (sql: string[]) => sql.filter((s) => /ilike/i.test(s)).length;
+const searchesIn = (sql: string[]) => sql.filter(looks).length;
 
 function elsewhereDeps(over: Partial<ElsewhereDeps> = {}): ElsewhereDeps {
-  return { db: app.deps.db, config: app.deps.config, realtime: app.realtime, log: app.log, ...over };
+  return { db: app.deps.db, searches: app.deps.searches, config: app.deps.config, realtime: app.realtime, log: app.log, ...over };
 }
 /**
  * Each socket's frames once everything pushed before now has reached it (one socket's pushes keep their order): `who`
@@ -384,7 +385,7 @@ describe("a search in a group that finds nothing there", () => {
             return async (text: unknown, params?: unknown) => {
               const s = typeof text === "string" ? text : String((text as { text?: string }).text);
               sql.push(s);
-              if (/ilike/i.test(s) && !held) {
+              if (looks(s) && !held) {
                 held = true;
                 reached();
                 await gate;
@@ -403,7 +404,7 @@ describe("a search in a group that finds nothing there", () => {
     const first = hook(scope, { term: "蓝鲸计划", from: null, before: null, after: null });
     await reachedP;
     await hook(scope, { term: "口令是七七", from: null, before: null, after: null });
-    const searched = sql.filter((s) => /ilike/i.test(s)).length;
+    const searched = sql.filter(looks).length;
     release();
     await first;
     expect(searched).toBe(1);

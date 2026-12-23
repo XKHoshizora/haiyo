@@ -3,7 +3,7 @@ import { TIME_ZONE_HEADER } from "../src/accounts/zone.ts";
 import { createAgentPort } from "../src/agents/port-impl.ts";
 import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worker.ts";
 import { createToolbox, SEARCH_MESSAGES, type ToolDeps } from "../src/agents/tools/index.ts";
-import type { Db, Queryable } from "../src/db.ts";
+import type { Db, Tx } from "../src/db.ts";
 import { searchRows } from "../src/messages/search.ts";
 import { weight } from "../src/metering/tokens.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
@@ -14,6 +14,8 @@ import { useProbeBlobs } from "./helpers/blobs.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedGateway } from "./helpers/models.ts";
 import { MULTIPART, multipart } from "./helpers/multipart.ts";
+import { looks } from "./helpers/searches.ts";
+import { createSearches } from "../src/messages/walk.ts";
 
 /**
  * The search tool (`search_messages`, agents/tools/search.ts) as the model meets it, on the real port, toolbox and
@@ -111,6 +113,23 @@ async function searchOnce(asker: Actor, conv: string, question: string, input: R
 }
 
 describe("what a search gives", () => {
+  it("out of time before the beginning, it says since when it has looked: beside finding nothing, which is not all there is, and beside what it found", async () => {
+    const { owner, own } = await owned("vera");
+    await postAs(own, owner.id, "钥匙在抽屉里", "2026-10-01T04:00:00Z");
+    for (let i = 1; i <= 6; i++) await postAs(own, owner.id, `别的事${i}`, `2026-11-0${i}T04:00:00Z`);
+    const since = "这次只看了 2026-11-04 12:00 周三 以来的消息，更早的还没有看。";
+    // One batch: the question, the answer before it, and three of the six.
+    const nothing = await searchOnce(owner, own, "钥匙在哪？", { query: "钥匙" }, deps({ searches: createSearches({ lookMs: 0, batch: 5 }) }));
+    expect(nothing).toEqual({ more: true, results: [], note: `没找到。${since}` });
+    // The reply keeps the day it came back to, for the replies after it.
+    expect((await bodyOf(own, await lastOf(own))).toolCalls).toEqual([{ name: SEARCH_MESSAGES, round: 1, outcome: "ok", input: { query: "钥匙" }, found: 0, lookedTo: "2026-11-04" }]);
+    const some = await searchOnce(owner, own, "还有别的事吗", { query: "别的事" }, deps({ searches: createSearches({ lookMs: 0, batch: 8 }) }));
+    expect(some).toEqual({ about: TOOL_MATERIAL, more: true, note: since, results: [6, 5, 4].map((i) => expect.objectContaining({ text: `别的事${i}` })) });
+    // Time enough: everything was looked at, and nothing is said of it.
+    expect(await searchOnce(owner, own, "钥匙呢？", { query: "抽屉" })).toMatchObject({ more: false, results: [{ text: "钥匙在抽屉里" }] });
+    expect(await searchOnce(owner, own, "伞呢？", { query: "雨伞" })).toEqual({ results: [], note: "没找到。" });
+  });
+
   it("the newest 8 hits at most, each with its number, who said it, when and what was said; `more` when there are others; the whole within resultMaxWeight", async () => {
     const { owner, agent, own } = await owned();
     for (let i = 1; i <= 10; i++) await postAs(own, owner.id, `第${i}次：饺子馆在河边`, `2026-11-${String(i).padStart(2, "0")}T04:00:00Z`);
@@ -255,7 +274,7 @@ describe("what a search refuses", () => {
           return (text: unknown, params?: unknown) => {
             const s = typeof text === "string" ? text : String((text as { text?: string }).text);
             sql.push(s);
-            if (/ilike/i.test(s)) return Promise.reject(Object.assign(new Error("canceling statement due to statement timeout"), { code: "57014" }));
+            if (looks(s)) return Promise.reject(Object.assign(new Error("canceling statement due to statement timeout"), { code: "57014" }));
             return (value as Function).call(t, text, params);
           };
         },
@@ -283,7 +302,7 @@ describe("what a search refuses", () => {
     ] as const) {
       const spy = failingSearches(app.deps.db);
       expect([query, await searchOnce(owner, own, "查", { query }, deps({ db: spy.db }))]).toEqual([query, { error }]);
-      expect(spy.sql.filter((s) => /ilike/i.test(s))).toEqual([]);
+      expect(spy.sql).toEqual([]);
     }
   });
 
@@ -724,8 +743,7 @@ describe("a search never returns the messages its run answers (item E): they are
     expect(outputs(gateway.calls.at(-1)!)[0].results.map((r: any) => r.text)).toEqual(["雨伞以前放在门口"]);
   });
 
-  it("own conversation: the bound is read once per search, however many of the owner's messages match (round 3 S-3) — by the statement's plan", async () => {
-
+  it("own conversation: the bound is read once per statement, however many of the owner's messages match (round 3 S-3) — by the statement's plan", async () => {
     const { owner, agent, own } = await owned("yuri");
     const many = async (n: number) =>
       db.query(
@@ -751,8 +769,18 @@ describe("a search never returns the messages its run answers (item E): they are
       Plans?: PlanNode[];
     }
     // The statement as the search sends it, explained as it runs.
-    const explained = { query: (text: string, params?: unknown[]) => db.query(`explain (analyze, format json) ${text}`, params) } as unknown as Queryable;
-    const out = (await searchRows(explained, agent.id, {
+    const plans: PlanNode[] = [];
+    const explained = {
+      tx: <T>(work: (t: Tx) => Promise<T>) =>
+        db.tx((t) => {
+          const query = async (text: string, params?: unknown[]) => {
+            if (looks(text)) plans.push((await t.query<{ "QUERY PLAN": Array<{ Plan: PlanNode }> }>(`explain (analyze, format json) ${text}`, params)).rows[0]!["QUERY PLAN"][0]!.Plan);
+            return t.query(text, params);
+          };
+          return work({ query } as unknown as Tx);
+        }),
+    } as Db;
+    const { rows: found } = await searchRows({ ...app.deps, db: explained }, agent.id, {
       conversationIds: [own],
       term: "钥匙",
       from: null,
@@ -762,19 +790,22 @@ describe("a search never returns the messages its run answers (item E): they are
       window: null,
       answering: { runId: run.rows[0]!.id, conversationId: own, shownFrom: covers - 14 },
       limit: 9,
-    })) as unknown as Array<{ "QUERY PLAN": Array<{ Plan: PlanNode }> }>;
+    });
+    // (One batch reads them all; the last 15 are what the run answers, and before them stands the Agent's reply.)
+    expect(found.map((r) => Number(r.seq))).toEqual(Array.from({ length: 9 }, (_, i) => covers - 16 - i));
+    expect(plans).toHaveLength(1);
     const walk = (n: PlanNode, inside: string | null): Array<{ node: PlanNode; inside: string | null }> => {
       const here = n["Subplan Name"]?.startsWith("CTE ") ? n["Subplan Name"] : inside;
       return [{ node: n, inside: here }, ...(n.Plans ?? []).flatMap((c) => walk(c, here))];
     };
-    const all = walk(out[0]!["QUERY PLAN"][0]!.Plan, null);
+    const all = walk(plans[0]!, null);
     // The run's row and everything the bound reads (the Agent's latest posted reply, its run, its conversation) are read
     // inside one CTE, computed once…
     expect(all.find((x) => x.node["Subplan Name"] === "CTE answering")?.node["Actual Loops"]).toBe(1);
     const readers = all.filter((x) => ["agent_runs", "agent_conversations"].includes(x.node["Relation Name"] ?? ""));
     expect(readers.length).toBeGreaterThan(0);
     expect(readers.map((x) => x.inside)).toEqual(readers.map(() => "CTE answering"));
-    // …while each of the 135 matching messages is held to its one row.
+    // …while each of the messages is held to its one row.
     const scans = all.filter((x) => x.node["Node Type"] === "CTE Scan" && x.node["CTE Name"] === "answering");
     expect(scans.reduce((n, x) => n + x.node["Actual Loops"], 0)).toBeGreaterThanOrEqual(120);
   });

@@ -4,6 +4,7 @@ import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worke
 import { OVER_CAP } from "../src/agents/runtime/loop.ts";
 import { createToolbox, type RunScope } from "../src/agents/tools/index.ts";
 import { SEARCH_OWN_WORDS } from "../src/agents/tools/own-words.ts";
+import { createSearches } from "../src/messages/walk.ts";
 import { NOT_FOUND } from "../src/agents/tools/search.ts";
 import { RunRefs } from "../src/agents/tools/refs.ts";
 import type { Config } from "../src/config.ts";
@@ -31,7 +32,7 @@ const config = (): Config => ({
   tools: { ...app.deps.config.tools, enabled: true },
 });
 const errands: ErrandsDeps = { ...errandsNotBuilt, acceptOpening: async () => "held" };
-const toolbox = () => createToolbox({ db: app.deps.db, blobs: app.deps.blobs, searches: app.deps.searches, config: config(), log: app.log, errands });
+const toolbox = (searches = app.deps.searches) => createToolbox({ db: app.deps.db, blobs: app.deps.blobs, searches, config: config(), log: app.log, errands });
 
 function rig(gateway: ScriptedGateway = scriptedGateway()): { worker: AgentWorker; gateway: ScriptedGateway } {
   const c = config();
@@ -72,9 +73,9 @@ async function instruct(e: SeededErrand, text: string): Promise<void> {
 }
 
 /** One call of the tool for an opening run of `e`'s, straight through the toolbox; its results' texts, or its note. */
-async function search(e: SeededErrand, query: string): Promise<{ texts: string[]; note?: string; more?: boolean }> {
+async function search(e: SeededErrand, query: string, searches = app.deps.searches): Promise<{ texts: string[]; note?: string; more?: boolean }> {
   const scope: RunScope = { id: "00000000-0000-4000-8000-0000000000aa", agentId: e.x, ownerId: e.errand.ownerId, conversationId: e.own, place: "own", refs: new RunRefs({}, false), heardTo: 1_000_000, mark: null };
-  const out = (await toolbox().run(scope, { id: "c1", name: SEARCH_OWN_WORDS, input: { query } }, AbortSignal.timeout(10_000))).output as { results: Array<{ text: string }>; note?: string; more?: boolean };
+  const out = (await toolbox(searches).run(scope, { id: "c1", name: SEARCH_OWN_WORDS, input: { query } }, AbortSignal.timeout(10_000))).output as { results: Array<{ text: string }>; note?: string; more?: boolean };
   return { texts: out.results.map((r) => r.text), ...(out.note ? { note: out.note } : {}), ...(out.more !== undefined ? { more: out.more } : {}) };
 }
 
@@ -92,16 +93,15 @@ describe("search_own_words", () => {
     expect((await search(e, "我知道了")).texts).toEqual(["他说我知道了"]);
   });
 
-  it("an old real hit behind 60 newer quoted ones is found (it pages back until the real hits are filled)", async () => {
+  it("an old real hit behind 60 newer quoted ones is found", async () => {
     const e = await drafting("Pg");
     await say(e.own, e.errand.ownerId, { text: "REALWORD 是我自己的话" });
     for (let i = 0; i < 60; i++) await say(e.own, e.errand.ownerId, { text: `第${i}次：「REALWORD」` });
     expect((await search(e, "REALWORD")).texts).toEqual(["REALWORD 是我自己的话"]);
   });
 
-  // Fix round 2, review finding 8: the pages come newest first by when a message was sent; the cursor was by position. A real hit whose
-  // position is after 50 newer-sent quoted ones (two sends committed out of order) was passed over.
-  it("a real hit sent before 50 quoted ones but numbered after them is found (the cursor follows the pages' order)", async () => {
+  // (Two sends committed out of order.)
+  it("a real hit sent before 50 quoted ones but numbered after them is found", async () => {
     const e = await drafting("Cu");
     for (let i = 0; i < 50; i++) await say(e.own, e.errand.ownerId, { text: `第${i}次：「CURWORD」` });
     const real = await say(e.own, e.errand.ownerId, { text: "CURWORD 是我自己的话" });
@@ -109,7 +109,7 @@ describe("search_own_words", () => {
     expect((await search(e, "CURWORD")).texts).toEqual(["CURWORD 是我自己的话"]);
   });
 
-  it("past the pages it may read with no real hit, it says there is more — never that there is nothing", async () => {
+  it("a real hit behind 2 600 quoted ones is found; a search out of time before it says since when it looked and that there is more — never that there is nothing", async () => {
     const e = await drafting("Cx");
     await say(e.own, e.errand.ownerId, { text: "CAPWORD 是我自己的话" });
     await db.query(
@@ -119,9 +119,9 @@ describe("search_own_words", () => {
          from next, generate_series(1, 2600) as s`,
       [e.own, e.errand.ownerId],
     );
-    const out = await search(e, "CAPWORD");
-    expect(out.texts).toEqual([]);
-    expect(out.more).toBe(true);
+    expect((await search(e, "CAPWORD")).texts).toEqual(["CAPWORD 是我自己的话"]);
+    const out = await search(e, "CAPWORD", createSearches({ lookMs: 0 }));
+    expect(out).toEqual({ texts: [], more: true, note: expect.stringMatching(/^这次只看了 \d{4}-\d\d-\d\d \d\d:\d\d 周. 以来的消息，更早的还没有看。$/) });
   });
 
   // Several attachments in one message, step 0 (design 2026-12-01 §3, S7): the caption of a file message — an album's or a one-file
@@ -135,8 +135,6 @@ describe("search_own_words", () => {
     for (const word of ["ALBWORD", "ALBNAME2", "ALBNAME5", "ONEWORD"]) expect([word, await search(e, word)]).toEqual([word, { texts: [], note: NOT_FOUND }]);
   });
 
-  // The intended change of step 0 (design §3, §10): file rows are left out in the statement, before the pages, so they no longer fill
-  // them. 2 600 matching captions of the owner's legacy file messages, newer than one text hit: the hit is found (it used to say `more`).
   it("one text hit behind 2 600 newer matching file captions is found", async () => {
     const e = await drafting("Fc");
     await say(e.own, e.errand.ownerId, { text: "FCWORD 是我自己的话" });

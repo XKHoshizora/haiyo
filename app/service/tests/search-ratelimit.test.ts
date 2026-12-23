@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { encodeSearchCursor } from "../src/messages/search.ts";
 import { api, befriend, signUp } from "./helpers/actors.ts";
 import { useApp } from "./helpers/harness.ts";
 
@@ -19,5 +20,8 @@ describe("search rate limit", () => {
       json: { error: "rate_limited" },
     });
     expect((await api(app, b, "GET", "/api/search?q=x")).status).toBe(200);
+    // Going on with a search is not a new one: the page does it by itself, as often as it takes to come to the beginning.
+    const before = encodeSearchCursor({ createdAt: "2026-01-01T00:00:00.000000Z", conversationId: dm, seq: 5 });
+    for (const url of [`/api/search?q=x&before=${before}`, `/api/conversations/${dm}/search?q=x&before=5`]) expect((await api(app, a, "GET", url)).status).toBe(200);
   });
 });

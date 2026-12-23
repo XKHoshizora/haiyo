@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decodeSearchCursor, encodeSearchCursor, matchOn } from "../src/messages/search.ts";
+import { decodeSearchCursor, encodeSearchCursor } from "../src/messages/search.ts";
 import { api, befriend, group as makeGroup, signUp, type Actor } from "./helpers/actors.ts";
 import { useProbeBlobs } from "./helpers/blobs.ts";
 import { useApp } from "./helpers/harness.ts";
@@ -93,8 +93,7 @@ describe("search matching", () => {
     expect(texts(await global(b, "L"))).toEqual(["Hello World"]);
   });
 
-  // Case folding beyond ASCII is whatever the database's character classification does (here UTF8 with
-  // ctype C.UTF-8, see README "Search"). These pin today's behaviour, so a locale change is noticed.
+  // (What case is beyond ASCII: tests/search-words.test.ts, for every sign.)
   it("folds case of non-ASCII Latin letters (É/é) but does not strip accents", async () => {
     const [a, b] = await people("alice", "bob");
     const { conversationId: dm } = await befriend(app, a, b);
@@ -170,19 +169,6 @@ describe("search matching", () => {
     expect(upper.json.messages).toHaveLength(1);
   });
 
-  it("uses the trigram indexes for the searched expressions (planner check with seq scans disabled)", async () => {
-    const plan = await db.tx(async (t) => {
-      await t.query("set local enable_seqscan = off");
-      const { rows } = await t.query<{ "QUERY PLAN": string }>(
-        `explain select m.id from messages m where ${matchOn(1).replaceAll("$1", "'%abc%'")}`,
-      );
-      return rows.map((r) => r["QUERY PLAN"]).join("\n");
-    });
-    expect(plan).toMatch(/messages_text_trgm_idx/);
-    // The names: every file's, through migration 081's index (multiattach step 0; 007's single-name index is kept for a rollback's
-    // search and dropped by a later release).
-    expect(plan).toMatch(/messages_file_names_trgm_idx/);
-  });
 });
 
 describe("in-conversation search", () => {
@@ -351,7 +337,7 @@ describe("global search", () => {
     expect(texts(await global(d, "needle"))).toEqual(["needle never after"]);
     // Someone in none of the conversations gets an empty list, not an error.
     const [outsider] = await people("zed");
-    expect(await global(outsider, "needle")).toEqual({ status: 200, json: { messages: [], nextBefore: null, principals: {} } });
+    expect(await global(outsider, "needle")).toEqual({ status: 200, json: { messages: [], nextBefore: null, lookedTo: null, principals: {} } });
     // A term that only exists where I am not: empty list.
     expect(await global(c, "needle never")).toMatchObject({ status: 200, json: { messages: [], nextBefore: null } });
   });

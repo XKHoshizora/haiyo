@@ -159,9 +159,9 @@ describe("message.hide {reportId}", () => {
       const card = { ...(kind === "choices" ? {} : { mode: kind }), askedId: w.c.id, sourceSeq: Number(source), question: "选哪个", options: ["甲", "乙"] };
       const question = await insertMessage(t, w.g, agent.id, "text", { text: "答", card }, randomUUID());
       await t.query(
-        `insert into message_cards(message_id, conversation_id, agent_id, asked_id, source_seq, kind, closes_at, search_text)
-         values ($1,$2,$3,$4,$5,$7,now()+interval '1 day',$6)`,
-        [question.id, w.g, agent.id, w.c.id, source, [card.question, ...card.options].join(" "), kind],
+        `insert into message_cards(message_id, conversation_id, agent_id, asked_id, source_seq, kind, closes_at)
+         values ($1,$2,$3,$4,$5,$6,now()+interval '1 day')`,
+        [question.id, w.g, agent.id, w.c.id, source, kind],
       );
       if (kind !== "choices") {
         await t.query("insert into card_answers(message_id,person_id,options) values ($1,$2,'{0}')", [question.id,w.a.id]);
