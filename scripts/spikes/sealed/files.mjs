@@ -1,5 +1,5 @@
 // Sealing the file store: a wrapper with the store's own three calls (src/attachments/blob.ts `BlobStore`), around the folder store. From
-// app/service: node ../../scripts/spikes/sealed/files.mjs
+// app/service: node ../../scripts/spikes/sealed/files.mjs [a folder to work in, instead of the system's own for temporary files]
 // A file is sealed in pieces of 64 KiB, each with its own tag, so a range opens only the pieces it touches and nothing is ever handed on
 // that has not been checked. Every file has a random key of its own (it would lie, wrapped, in the file's row), so a piece's number can be
 // its nonce: piece i is AES-256-GCM(key, nonce = i, the piece), 16 bytes longer than it was. No header: the sealed place of any byte is
@@ -102,7 +102,10 @@ async function both(label, stores, times, fn) {
   console.log(`${label.padEnd(40)} plain ${String(mid(wall[0])).padStart(7)} ms (cpu ${mid(cpu[0])})   sealed ${String(mid(wall[1])).padStart(7)} ms (cpu ${mid(cpu[1])})`);
 }
 
-const dir = await mkdtemp(path.join(os.tmpdir(), "haiyo-sealed-"));
+/** As an upload arrives: 64 KB at a time. (Handed over whole, the plain store wrote 100 MB in one go and the sealed one in 1,601.) */
+const arriving = (bytes) => Readable.from((function* () { for (let i = 0; i < bytes.length; i += 65_536) yield bytes.subarray(i, i + 65_536); })());
+
+const dir = await mkdtemp(path.join(process.argv[2] ?? os.tmpdir(), "haiyo-sealed-"));
 try {
   const plain = fsBlobStore(path.join(dir, "plain")), under = fsBlobStore(path.join(dir, "sealed"));
   const keys = new Map();
@@ -130,9 +133,9 @@ try {
   console.log(`size: ${a} bytes, sealed ${b} (+${b - a}, ${round((100 * (b - a)) / a)}%); a 300 KB picture +${(await stat(path.join(dir, "sealed", "small"))).size - small.length}`);
 
   const stores = [plain, sealed];
-  await both("put 100 MB", stores, 5, async (s, i) => { await s.put(`w${i}`, big); await s.delete(`w${i}`); });
+  await both("put 100 MB", stores, 5, async (s, i) => { await s.put(`w${i}`, arriving(big)); await s.delete(`w${i}`); });
   await both("get 100 MB", stores, 5, async (s) => drain(await s.get("big")));
-  await both("put a 300 KB picture", stores, 60, async (s, i) => { await s.put(`p${i}`, small); await s.delete(`p${i}`); });
+  await both("put a 300 KB picture", stores, 60, async (s, i) => { await s.put(`p${i}`, arriving(small)); await s.delete(`p${i}`); });
   await both("get a 300 KB picture", stores, 60, async (s) => drain(await s.get("small")));
   await both("a video's seek: 1 MB from anywhere", stores, 100, async (s, i) => { const at = ((i + 2) * 999_983) % (big.length - 2 ** 20); await drain(await s.get("big", { start: at, end: at + 2 ** 20 - 1 })); });
   await both("2 bytes (a player's first question)", stores, 100, async (s, i) => { const at = ((i + 2) * 999_983) % (big.length - 2); await drain(await s.get("big", { start: at, end: at + 1 })); });

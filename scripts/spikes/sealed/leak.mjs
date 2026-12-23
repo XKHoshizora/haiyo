@@ -1,5 +1,5 @@
 // What a blind index gives away to somebody who holds the database and no key: how many of its hashes can be named by counting alone.
-//   node scripts/spikes/sealed/leak.mjs        (no database)
+//   From app/service: node ../../scripts/spikes/sealed/leak.mjs        (no database is touched)
 // The reader of the stolen table counts in how many messages each hash stands, and lays that list beside one made from text of the same
 // kind that is nobody's secret (here: other messages of the same generator; for them, any chat corpus). The commonest hash is taken for the
 // commonest piece, and so on. This is the plainest attack; pieces that stand together would name more. Synthetic text on both sides.
