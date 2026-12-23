@@ -27,6 +27,7 @@ import { thumbMaxWidth, thumbSize } from "../ui/thumbSize.js";
 import { PictureWaitBox, usePictureArrival } from "../ui/PictureWait.jsx";
 import { PictureLoader } from "../ui/AiImageLoader.jsx";
 import { useTapToOpen } from "../ui/tapOpen.js";
+import { usePictureLoad } from "../ui/usePictureLoad.js";
 import { useBubbleMenu } from "../ui/BubbleMenu.jsx";
 import { canReply, messageActions, quoteWords, replyTarget } from "./messageActions.js";
 import { useImageViewer } from "../ui/ImageViewer.jsx";
@@ -92,6 +93,15 @@ function MessageFrom({ msg, fresh, children }) {
   return <DiagramFrom.Provider value={value}><CardMotion.Provider value={motion}>{children}</CardMotion.Provider></DiagramFrom.Provider>;
 }
 
+/** In the place of a picture that did not load (ui/usePictureLoad.js), in its box: a press asks for it again. */
+function PictureAgain({ name, onPress, className = "", style }) {
+  return (
+    <button type="button" className={`picture-again ${className}`} style={style} aria-label={`${name}：图片没加载出来，点一下重试`} onClick={onPress}>
+      图片没加载出来，点一下重试
+    </button>
+  );
+}
+
 /** A file that cannot be shown or fetched (no longer visible to me, removed): neutral, no reason given. */
 function UnavailableCard({ name }) {
   return (
@@ -116,7 +126,7 @@ function UnavailableCard({ name }) {
  * then the picture itself shows, as any other.
  */
 function ImageBody({ msg, arrives = null }) {
-  const [broken, setBroken] = useState(false);
+  const load = usePictureLoad(msg.src);
   const [box, setBox] = useState(null);
   const img = useRef(null);
   const viewer = useImageViewer();
@@ -134,7 +144,14 @@ function ImageBody({ msg, arrives = null }) {
   useGrowOnSize(frame?.width, frame?.height);
   // (A drawn picture's box eases from the waiting shape to its own while it develops: the list follows it all the way.)
   useGrowDuring(arrival.phase === "revealing", PICTURE_SETTLE_MS + 80);
-  if (broken) return <UnavailableCard name={msg.text} />;
+  if (load.fault === "gone") return <UnavailableCard name={msg.text} />;
+  if (load.fault) {
+    return (
+      <figure className="attachment-image" style={frame ? { width: frame.width } : undefined}>
+        <PictureAgain name={msg.text} onPress={load.again} style={aspect ? { aspectRatio: aspect } : undefined} />
+      </figure>
+    );
+  }
   return (
     <figure className="attachment-image" data-sized={box ? "" : undefined} data-arrival={arrival.phase ?? undefined} style={frame ? { width: frame.width } : undefined}>
       <button
@@ -151,7 +168,7 @@ function ImageBody({ msg, arrives = null }) {
           alt={msg.text}
           loading={arrival.phase ? "eager" : "lazy"}
           onLoad={(e) => measure(e.currentTarget)}
-          onError={() => setBroken(true)}
+          onError={load.onError}
         />
       </button>
       {arrival.phase && <PictureLoader drawKey={arrival.key} aspect={aspect} result={arrival.result} onDone={arrival.done} />}
@@ -191,14 +208,15 @@ function FailedPicture({ msg, conv, arrives = null, redrawing = false }) {
 
 /** One picture of an album: a square cell of the grid (cropped from the middle), a button that opens the viewer at it. */
 function AlbumCell({ msg, item, place, of }) {
-  const [broken, setBroken] = useState(false);
+  const load = usePictureLoad(item.url);
   const viewer = useImageViewer();
   const id = `${msg.id}:${item.index}`;
   const tap = useTapToOpen((node) => viewer.open(id, node));
-  if (broken) return <UnavailableCard name={item.name} />;
+  if (load.fault === "gone") return <UnavailableCard name={item.name} />;
+  if (load.fault) return <PictureAgain name={item.name} onPress={load.again} className="album-cell" />;
   return (
     <button type="button" className="album-cell" aria-haspopup="dialog" aria-label={`图片 ${place}/${of}：${item.name}`} data-image={id} {...tap}>
-      <img src={item.url} alt="" loading="lazy" onError={() => setBroken(true)} />
+      <img src={item.url} alt="" loading="lazy" onError={load.onError} />
     </button>
   );
 }

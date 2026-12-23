@@ -304,12 +304,12 @@ describe("AlbumBody", () => {
     expect(item(1).querySelector(".bubble").textContent).toBe("两份");
   });
 
-  it("a picture that cannot be fetched is the unavailable card in its cell's place", async () => {
+  it("a picture that did not load says so in its cell, which keeps its place in the grid (what comes next: attachments.test.jsx)", async () => {
     await openGroup([album(G1, 1, ANN, [png(1), png(2)])]);
     fireEvent.error(item(1).querySelectorAll(".album-grid img")[1]);
     await flush();
     expect(item(1).querySelectorAll(".album-grid img")).toHaveLength(1);
-    expect(item(1).textContent).toContain("文件不可用");
+    expect(item(1).querySelectorAll(".album-grid > .album-cell")[1].textContent).toBe("图片没加载出来，点一下重试");
   });
 
   it("a one-file message is drawn as before: no album", async () => {

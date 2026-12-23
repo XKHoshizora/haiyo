@@ -1,0 +1,27 @@
+// A picture of the chat that did not load (a phone in a lift, a passing failure of the site) is not a file that is gone: it can be asked for
+// again, and is asked for again by itself when the connection is back. Only the service's own word makes it unavailable.
+import { useEffect, useState } from "react";
+import { useStore } from "../data/store.jsx";
+import { headExists } from "../api/http.js";
+
+/**
+ * For the `<img>` of `url`: `fault` — null while it loads or shows, `failed` (it can be asked for `again`), `gone` (the service says so);
+ * `onError` for the image. While there is a fault the image is not drawn: drawn anew, the browser asks for it anew.
+ */
+export function usePictureLoad(url) {
+  const { state } = useStore();
+  const [fault, setFault] = useState(null);
+  const again = () => setFault((was) => (was === "failed" ? null : was));
+  const live = state.connection === "live";
+  useEffect(() => {
+    if (live) again();
+  }, [live]);
+  const onError = () => {
+    setFault("failed");
+    // (An image tells nobody why it did not load. Asked for again meanwhile, it says so itself if it fails once more.)
+    headExists(url).then((there) => {
+      if (there === false) setFault((was) => (was === "failed" ? "gone" : was));
+    });
+  };
+  return { fault, onError, again };
+}

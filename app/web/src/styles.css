@@ -1203,6 +1203,9 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 /* A phone: at most 70% of the bubble column (82% of the list, which is padded 12px a side). */
 @media (max-width: 860px) { .attachment-image { max-width: min(280px, calc(0.574 * (100vw - 24px))); } }
 .attachment-image .image-open:focus-visible { outline-offset: -2px; }
+/* A picture that did not load, in the box it has: the words that ask for it again. */
+.picture-again { display: block; width: 100%; aspect-ratio: 3 / 2; padding: 8px; border: 0; background: var(--surface-solid); color: var(--ink-2); font: inherit; font-size: 13px; line-height: 1.5; text-align: center; cursor: pointer; }
+.picture-again:focus-visible { outline-offset: -2px; }
 /* Pictures in chat (ui/PictureWait.jsx, ui/AiImageLoader.jsx): the box a picture being drawn waits in — a picture's frame, the drawing's
    loader filling it (the owner's AiImageLoader: its own black frame, with the box's corners) — and its stage line under it (the reply's
    status line, below). The picture that lands in the box's place develops in the same loader, laid over it: the picture itself is
