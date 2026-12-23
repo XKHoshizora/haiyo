@@ -95,6 +95,12 @@ export async function copyDatabase(from, db) {
   });
 }
 
+/**
+ * A commit in `db` is not waited for until it is on the disk (--no-disk). Beside other work on one disk that wait is most of what a run
+ * measures, and says nothing about the service: without it, a run before a change and one after it can be compared.
+ */
+export const withoutDiskWaits = (db) => withMaintenance(db, (c) => c.query(`alter database "${db.name}" set synchronous_commit = off`));
+
 export const dropDatabase = (db) => withMaintenance(db, (c) => dropOurs(c, db.name));
 
 export async function connect(db) {

@@ -18,7 +18,7 @@ const row = (cells) => `| ${cells.join(" | ")} |`;
 export function tableOf(result) {
   const { world, options } = result;
   const lines = [
-    `${options.people} people, ${options.online} at once, seed ${options.seed}: ${world.messages} messages, ${world.groups} groups (largest ${world.largestGroup}), ${world.agents} Agents`,
+    `${options.people} people, ${options.online} at once, seed ${options.seed}${options.diskWaits === false ? ", commits not waiting for the disk" : ""}: ${world.messages} messages, ${world.groups} groups (largest ${world.largestGroup}), ${world.agents} Agents`,
   ];
   for (const part of result.parts) {
     lines.push("", `**${part.name}** (${Math.round(part.service.seconds)} s)`, "", row(["", "count", "p50", "p95", "p99", "max"]), row(["---", "---:", "---:", "---:", "---:", "---:"]));
@@ -27,9 +27,9 @@ export function tableOf(result) {
     const d = v.database;
     lines.push(
       "",
-      `Database connections in use p50/p95/max ${d.connectionsInUse.p50}/${d.connectionsInUse.p95}/${d.connectionsInUse.max}, waiting for one ${d.waitingForOne.p50}/${d.waitingForOne.p95}/${d.waitingForOne.max}, the wait p95/p99/max ${ms(d.waitMs.p95)}/${ms(d.waitMs.p99)}/${ms(d.waitMs.max)}; ${Math.round(d.statements / v.seconds)} statements a second.`,
+      `Database connections in use p50/p95/max ${d.connectionsInUse.p50}/${d.connectionsInUse.p95}/${d.connectionsInUse.max}, waiting for one ${d.waitingForOne.p50}/${d.waitingForOne.p95}/${d.waitingForOne.max}, the wait p95/p99/max ${ms(d.waitMs.p95)}/${ms(d.waitMs.p99)}/${ms(d.waitMs.max)}; ${Math.round(d.statements / v.seconds)} statements a second (${d.statements} in all), connections held for ${d.heldSeconds.toFixed(1)} s in all.`,
       `Deliveries queued p95/max ${v.deliveriesQueued.p95}/${v.deliveriesQueued.max}; replies running/waiting at most ${r.running}/${r.waiting}; event loop busy ${Math.round(v.loopBusy * 100)}%, its delay p95/p99/max ${ms(v.loopDelayMs.p95)}/${ms(v.loopDelayMs.p99)}/${ms(v.loopDelayMs.max)}; CPU ${v.cpuCores.toFixed(2)} cores; memory at most ${Math.round(v.memoryMb.rssMost)} MB.`,
-      `Refused or failed requests: ${Object.keys(part.refused).length === 0 ? "none" : Object.entries(part.refused).map(([k, n]) => `${k} × ${n}`).join(", ")}. The tool's own event loop: delay p99 ${ms(part.tool.loopDelayMs.p99)}, busy ${Math.round(part.tool.loopBusy * 100)}%. The machine: ${Math.round(part.machine.busy * 100)}% busy, ${part.machine.freeLeastGb.toFixed(1)} GB free at least, an empty question to the database ${part.machine.emptyQuestionMs.p50.toFixed(1)} ms (p95 ${part.machine.emptyQuestionMs.p95.toFixed(1)}).`,
+      `Refused or failed requests: ${Object.keys(part.refused).length === 0 ? "none" : Object.entries(part.refused).map(([k, n]) => `${k} × ${n}`).join(", ")}. The tool's own event loop: delay p99 ${ms(part.tool.loopDelayMs.p99)}, busy ${Math.round(part.tool.loopBusy * 100)}%. The machine: ${Math.round(part.machine.busy * 100)}% busy, ${part.machine.freeLeastGb.toFixed(1)} GB free at least, an empty question to the database ${part.machine.emptyQuestionMs.p50.toFixed(1)} ms (p95 ${part.machine.emptyQuestionMs.p95.toFixed(1)}), an empty commit ${part.machine.emptyCommitMs.p50.toFixed(1)} ms (p95 ${part.machine.emptyCommitMs.p95.toFixed(1)}).`,
     );
   }
   return lines.join("\n");

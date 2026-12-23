@@ -3,8 +3,10 @@
 // statement is timed where the service sends it (pg's own client), as the service sees it: the wait for the answer, its own busy event loop
 // included. What it keeps are texts of statements (their values are parameters, never in the text), counts and times.
 //
-// It answers three messages of the process that started it: `take` (everything measured since the last `take`), `drop` (close every
-// socket at once, as a deploy does) and nothing else.
+// It answers two messages of the process that started it: `take` (everything measured since the last `take`) and `drop` (close every
+// socket at once, as a deploy does). With LOAD_PROFILE_DIR set it also writes where the processor's time went, a .cpuprofile for each `take`.
+import fs from "node:fs";
+import { Session } from "node:inspector/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { monitorEventLoopDelay, performance } from "node:perf_hooks";
@@ -151,6 +153,11 @@ function take() {
     deliveriesQueued: { ...percentiles(of("tasks")), max: Math.max(0, ...of("tasks")) },
     slowest: top(statements, 15),
     heldBy: top(holds, 15),
+    // How often each is asked does not depend on how busy the machine is: what a change saves can be read here on a bad day too.
+    oftenest: [...statements]
+      .sort((a, b) => b[1].count - a[1].count)
+      .slice(0, 40)
+      .map(([what, s]) => ({ what, count: s.count, totalMs: s.total })),
   };
   statements = new Map();
   holds = new Map();
@@ -161,9 +168,29 @@ function take() {
   return answer;
 }
 
+/** The profiler (LOAD_PROFILE_DIR), on from the first `take` on; each further one writes what it saw since. */
+const profile = process.env.LOAD_PROFILE_DIR ? { to: process.env.LOAD_PROFILE_DIR, session: new Session(), parts: 0 } : null;
+async function nextProfile() {
+  const { session } = profile;
+  if (profile.parts === 0) {
+    session.connect();
+    await session.post("Profiler.enable");
+  } else {
+    const { profile: seen } = await session.post("Profiler.stop");
+    fs.writeFileSync(path.join(profile.to, `part-${profile.parts}.cpuprofile`), JSON.stringify(seen));
+  }
+  profile.parts += 1;
+  await session.post("Profiler.start");
+}
+
 if (process.send) {
   process.on("message", (m) => {
-    if (m?.type === "take") process.send({ type: "taken", id: m.id, measured: take() });
+    if (m?.type === "take") {
+      const measured = take();
+      const send = () => process.send({ type: "taken", id: m.id, measured });
+      if (profile) nextProfile().then(send, send);
+      else send();
+    }
     if (m?.type === "drop") {
       for (const list of [...(hub?.byPrincipal.values() ?? [])]) for (const conn of [...list]) hub.drop(conn, 1012, "restart");
       process.send({ type: "taken", id: m.id });
