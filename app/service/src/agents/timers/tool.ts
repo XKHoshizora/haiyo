@@ -228,7 +228,7 @@ export async function timerTool(deps: TimerToolDeps, scope: TimerScope, input: u
   const said = await askedFor(deps, scope.ownerId, call, zone, { what: seen.what, rule, ...(was ? { from: was } : {}) });
   if (typeof said === "string") return { output: { state: said, note: TIMER_NOTES[said] } };
   const changed = await db.tx(async (t) => {
-    if (!(await stillStands(t, scope.conversationId, call.seqs))) return "taken_back";
+    if (!(await stillStands(t, scope.agentId, scope.conversationId, call.seqs))) return "taken_back";
     const row = await timerByNumber(t, scope.agentId, number!, room);
     if (row === null || row.id !== seen.id || JSON.stringify(row.rule) !== JSON.stringify(seen.rule)) return null;
     return changeTimer(t, row, rule, count);

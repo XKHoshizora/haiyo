@@ -100,12 +100,19 @@ export interface SaidLine {
 }
 
 /**
- * Whether all of the messages `seqs` of `conversationId` still stand, and will until this transaction ends: what a timer is made or changed
- * from was read before the decision model was asked, and any of it may have been taken back meanwhile (conversations/store.ts `takenBack`).
+ * Whether what `agentId` was asked in the messages `seqs` of `conversationId` still stands, and will until this transaction ends: it was read
+ * before the decision model was asked, and meanwhile any of it may have been taken back (conversations/store.ts `takenBack`), or the Agent
+ * taken out of the group. Added again since, it is in another stay, which was told only what came after its `joined_seq`: not these.
  */
-export async function stillStands(t: Tx, conversationId: string, seqs: readonly number[]): Promise<boolean> {
+export async function stillStands(t: Tx, agentId: string, conversationId: string, seqs: readonly number[]): Promise<boolean> {
   await lockConversationKeys(t, [conversationId]);
-  return !(await takenBack(t, conversationId, seqs));
+  if (await takenBack(t, conversationId, seqs)) return false;
+  const stay = await t.query("select 1 from memberships where conversation_id = $1 and principal_id = $2 and left_seq is null and joined_seq < $3", [
+    conversationId,
+    agentId,
+    Math.max(...seqs),
+  ]);
+  return stay.rowCount === 1;
 }
 
 /**
@@ -116,15 +123,15 @@ export async function stillStands(t: Tx, conversationId: string, seqs: readonly 
  * the timers it has set or found so far): two things asked for at one time are two, and trying again makes no third. One that ended —
  * stopped, by its owner, a member, its Agent leaving — is never made to run again by it (`ended`): only the owner's new words set a new
  * one. One still running for the same thing at the same rule, set from an earlier line of the exchange this was read from (`read`: every
- * line of it), is that timer too: a 「谢谢」 after it is not a second one. `full` at `TIMERS_PER_AGENT`. `taken_back`: a line of `read` was
- * taken back while the decision model was asked about it — nothing is set. Made at `count.from`: the clock of whoever counted it (the wall
- * clock, but in a test).
+ * line of it), is that timer too: a 「谢谢」 after it is not a second one. `full` at `TIMERS_PER_AGENT`. `taken_back`: while the decision
+ * model was asked about it, a line of `read` was taken back or the Agent left (`stillStands`) — nothing is set. Made at `count.from`: the
+ * clock of whoever counted it (the wall clock, but in a test).
  */
 export async function createTimer(
   t: Tx,
   input: { agentId: string; ownerId: string; conversationId: string; rule: Rule; what: string; from: readonly SaidLine[]; read: readonly number[]; mine: readonly string[]; count: Count },
 ): Promise<{ made: TimerRow } | { same: TimerRow } | { ended: TimerRow } | "full" | "taken_back"> {
-  if (!(await stillStands(t, input.conversationId, input.read))) return "taken_back";
+  if (!(await stillStands(t, input.agentId, input.conversationId, input.read))) return "taken_back";
   const what = cut(input.what, WHAT_MAX);
   const newest = input.from.at(-1)!.seq;
   // One at a time per Agent (two calls of one reply, or two of its replies in two rooms, may set one at once): a lock of the transaction's

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { ownerExchange } from "../src/agents/timers/exchange.ts";
+import { ownerExchange, type OwnerExchange } from "../src/agents/timers/exchange.ts";
 import { countFrom, createTimer } from "../src/agents/timers/store.ts";
 import { TIMER, TIMER_NOTES, TIMER_QUESTION } from "../src/agents/timers/words.ts";
 import { forgetRemovedContext } from "../src/messages/removed.ts";
@@ -93,6 +93,12 @@ const joins = async (g: Where, name: string): Promise<Actor> => {
   return late;
 };
 const states = () => judge.calls.filter((c) => c.questions.some((q) => q.key === TIMER_QUESTION.key)).map((c) => JSON.parse(c.state) as Record<string, any>);
+/** What setting a timer from `said` comes to, once the decision model has said yes. */
+const setsFrom = (w: Where, said: OwnerExchange) => {
+  const rule = { repeat: "daily" as const, time: "15:00" };
+  const count = countFrom({ rule, last_on: null }, { zone: "Asia/Shanghai", held: "Asia/Shanghai" }, NOW)!;
+  return db.tx((t) => createTimer(t, { agentId: w.agent.id, ownerId: w.owner.id, conversationId: w.conv, rule, what: "打电话", from: said.own, read: said.seqs, mine: [], count }));
+};
 const timersOf = async (agentId: string) =>
   (await db.query<{ what: string; said: string; said_seqs: number[]; state: string }>("select what, said, said_seqs::int[] as said_seqs, state from agent_timers where agent_id = $1 order by n", [agentId])).rows;
 
@@ -537,9 +543,16 @@ describe("whose words", () => {
     const said = (await ownerExchange(db, await latestRunId(db, w.conv)))!;
     expect(said.seqs).toContain(first);
     expect((await api(app, w.owner, "POST", `/api/conversations/${w.conv}/messages/${first}/recall`, {})).status).toBe(200);
-    const rule = { repeat: "daily" as const, time: "15:00" };
-    const count = countFrom({ rule, last_on: null }, { zone: "Asia/Shanghai", held: "Asia/Shanghai" }, NOW)!;
-    const made = await db.tx((t) => createTimer(t, { agentId: w.agent.id, ownerId: w.owner.id, conversationId: w.conv, rule, what: "给妈妈打电话", from: said.own, read: said.seqs, mine: [], count }));
-    expect(made).toBe("taken_back");
+    expect(await setsFrom(w, said)).toBe("taken_back");
+  });
+
+  it.each(["left", "back"])("its Agent taken out of the group meanwhile, added again since or not (%s): nothing is set", async (now) => {
+    const g = await grouped(`te_stay_${now}`, `testay${now}`);
+    await say(g.owner, g.conv, `@testay${now} 每天下午三点提醒大家打卡`);
+    const said = (await ownerExchange(db, await latestRunId(db, g.conv)))!;
+    const members = `/api/conversations/${g.conv}/members`;
+    expect((await api(app, g.owner, "DELETE", `${members}/${g.agent.id}`)).status).toBe(200);
+    if (now === "back") expect((await api(app, g.owner, "POST", members, { principalId: g.agent.id })).status).toBe(201);
+    expect(await setsFrom(g, said)).toBe("taken_back");
   });
 });
