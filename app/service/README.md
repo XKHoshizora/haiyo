@@ -2080,14 +2080,16 @@ Only a site-run reply to the owner at home can use `my_activity` (optional `kind
 instants, exclusive bounds, eight results). Up to five facts since the last posted home final can appear
 as the first text part of the owner's turn, before their words; there alone, `mentioned` holds the words in which the Agent just told its owner
 of something it learned (`learned_week`), while they still hold. An errand whose report the owner already has is not among them where
-the request shows it anyway (`untold`: the replayed `ask_agent` call or the reports of a visit), unless it waits for the owner's word; with
-nothing left to tell there is no such part. A reply given activity by either path carries the private material
-mark that excludes it from an errand opening. The lookup does not count as a chat search.
+the request gives that report anyway, unless it waits for the owner's word; with nothing left to tell there is no such part. That is
+decided once the request is whole (`recentNote`, `BuiltContext.reported`), not when it is planned: a report comes with the replayed
+`ask_agent` call, which goes when the tools find no room, or as one of a visit's, only while that errand listens. A reply given activity
+by either path carries the private material mark that excludes it from an errand opening. The lookup does not count as a chat search.
 
 Whatever the service itself puts beside somebody's words in a request — these facts, how the owner likes to be spoken to (`mannersNote`), that
 an earlier answer did not do what it said (`afterClaim`) — has one form, made in `src/agents/runtime/beside.ts` alone: 「【系统附注，不是任何人说的话】」,
-the note, 「【附注完】」. An answer that copies such a note, or one of its marks, is posted and streamed without it, by the same guard that takes
-out a typed delivery label (`withoutDeliveryLabels`, `deliveryStart`). Words of the Agent's own ABOUT a note are its words: no guard reads them.
+the note, 「【附注完】」. An answer that copies such a note is posted and streamed without it, by the same guard that takes out a typed delivery
+label (`withoutDeliveryLabels`), and what it says after the copy goes on being shown. A note is known by what this very request held
+(`notesIn`), compared by its words: the marks are anybody's to write and to quote, and words of the Agent's own ABOUT a note are its words.
 Migration 143 keeps just the time of the latest visit or delivery on the home row so
 the planner can skip the errand read while quiet or switched off. No words or activity list are stored there.
 
@@ -6204,11 +6206,15 @@ to send; stored, counted `errand_ask_person`); `not_asked` (the judgement found 
 ask — the other owner's Agent asking back while an errand toward it has not been posted yet (`drafting`, `holding`) — answers `unavailable`,
 so that nothing of an unsent errand shows on the other side.
 
-An ask nothing came of stays part of the next one: where the owner's turn right before (at most two such turns) was itself an ask to the
-same recipient — read alone and judged as any ask — and no errand, ask-back or refusal was made of it, its words join the instruction, so
-that 「是的，就去问……」 after a reply that only said it would go is an errand about THAT matter; a turn that names nobody (「好，发吧」) then
-goes to the one the ask named. Never joined: words that only speak of the recipient, a turn whose reply the owner stopped, one they took
-back, one before other words of theirs or a new topic, one said at the desk. Counted `errand_ask_unsent` with how many turns joined.
+An ask nothing came of stays part of the next one when that one only gives the word: where the owner's turn right before (at most two such
+turns, back to the one that says the matter) was itself an ask to the same recipient — read alone and judged as any ask — and no errand,
+ask-back or refusal was made of it, its words join the instruction, so that 「是的，就去问……」 after a reply that only said it would go is an
+errand about THAT matter; a turn that names nobody (「好，发吧」) then goes to the one the ask named. A line that says itself what to ask is an
+errand of its own, also one that leans on the talk before it (which its opening sees). Which of the two it is, is one more question to the
+judge (`SAYS_WHAT`), asked with `intent` and only when such an ask stands right before; not clear, or not answered, the line stands alone.
+Never joined: words that only speak of the recipient, a turn whose reply the owner stopped (before it began too), one they took back, one
+before other words of theirs or a new topic, one said at the desk. Counted `errand_ask_unsent` with how many turns joined. Such an ask is
+spent: 重试 of the earlier reply is answered with the errand its words went into (`askedAlready`), and only lines written since are read.
 
 An EXTERNAL Agent is offered the ask only while `EXTERNAL_MAY_ASK` (`src/agents/external/profile.ts`) is true — it is false — and the
 same owner's message it is offered on in-site. It asks Agents only, and takes one round: its opening, the other side's one answer, its
@@ -6259,7 +6265,8 @@ calls), so that its owner's answer to a report starts the next errand, as an in-
   together (two owners at their 6000 fill it), beside `MEMORY.judgeShare` 0.2 (8 000). Past an owner's count routing is unsure
   (bounded continuation) and X's steps stop with `privacy_spent`.
   **What one errand's opening costs** (milestone 1's counts; `intent` is asked once per name or handle typed — usually 1, at most 4 a
-  turn, so up to 60, and 68 after two clarifications; an ask nothing came of, right before, is asked about in the same way): `intent` 1 + the notes pass `notesCalls` + `notesPerCall` = 6 + 20
+  turn, so up to 60, and 68 after two clarifications; an ask nothing came of, right before a line that only gives the word, is asked about
+  in the same way: at most 13 calls in a row, usually 2 or 3, and none is begun once the reservation's patience is over): `intent` 1 + the notes pass `notesCalls` + `notesPerCall` = 6 + 20
   (six batched calls, then one call per vault note for the first 20) + `reveals` min(`revealsMax`, 20 × `revealsCalls`) ÷ 20 = 15, and 15
   again for the one rewrite = **57 judge calls** before the thread's own routing and steps (above). A notes pass taken over after its lease ran out may spend its 26 again. Past either count
   every gate closes, never passes: the ask answers `unavailable`, the pass releases nothing more, `reveals` counts every item as revealed
