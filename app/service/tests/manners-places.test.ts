@@ -70,8 +70,12 @@ describe("the shape of the code", () => {
 
   it("one file names the two tables (and the migrations' own list); one thing of it is for a model, and one place puts that in a statement", () => {
     expect(naming(/agent_manner/)).toEqual(["accounts/erase.ts", "memory/manners.ts", "migrate.ts"]);
-    // (The erasure plan, which every table naming a person must be in, names one of them once: its rows are deleted, never read.)
-    expect(sources.find((s) => s.file === "accounts/erase.ts")!.code.match(/.*agent_manner.*/g)).toEqual([expect.stringMatching(/^\s*\{ column: "agent_manners\.agent_id", act: "delete", /)]);
+    // (Two lists that every such table must be in name one of them once each, and read nothing of it: the erasure plan, by which its rows
+    // are deleted, and the plan of what people write, by which its text is locked where it lies.)
+    expect(sources.find((s) => s.file === "accounts/erase.ts")!.code.match(/.*agent_manner.*/g)).toEqual([
+      expect.stringMatching(/^\s*\{ column: "agent_manners\.agent_id", act: "delete", /),
+      expect.stringMatching(/^\s*\{ table: "agent_manners", columns: \["text"\], act: "whole", lock: "locked", /),
+    ]);
     expect(naming(/\bmannersSql\b/)).toEqual(["memory/manners.ts", "memory/passage.ts"]);
     expect(sources.find((s) => s.file === "memory/passage.ts")!.code.match(/mannersSql\(/g)).toHaveLength(1);
     // The rows with the owner's lines: the review that counts them, and the owner's own page (both through manners.ts itself).
