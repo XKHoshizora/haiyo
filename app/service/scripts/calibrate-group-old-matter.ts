@@ -1,0 +1,93 @@
+// Does an Agent of a group keep bringing up an older matter nobody asked about? Its words come from a real chat model, given the request the
+// service would send (`groupTurn` of simulate-agent-groups.ts); docs/acceptance/agent-friends/group-old-matter.md. The rooms are invented
+// (calibration/group-old-matter.json). From app/service:
+//
+//   npx tsx scripts/calibrate-group-old-matter.ts --check                       no network: the rooms' shape, what would be sent
+//   BENCH_BASE_URL=… BENCH_KEY=… BENCH_MODEL=… npx tsx scripts/calibrate-group-old-matter.ts [--half tuning|heldout] [--runs <n>] [--dump <file>]
+//
+// Four lines a room: `third` (two others have answered, each ending with the reminder), `first` (nobody has yet), and the two where the
+// matter must come up: `back` (the person asks about it), `partial` (the person gives one of the missing facts). Each with the sentence the
+// service has (`shipped`) and without it. Prints counts only, never a line, a key or an error's words; only --dump writes what was said.
+import { appendFileSync, readFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+import { parseArgs } from "node:util";
+import type { GroupCause } from "../src/agents/friends/groups.ts";
+import { createModelGateway } from "../src/models/gateway.ts";
+import { createSlots } from "../src/slots.ts";
+import { endpointOf, groupTurn, realModels, type Line, type Room, type Turn, type Usage } from "./simulate-agent-groups.ts";
+
+/** The sentence under measurement, as agentGroupSystemText has it. */
+export const SENTENCE = "之前没办完的事，等有人再提起时再说，不要顺带提醒，别的 Agent 提醒过也一样。";
+export const KINDS = ["third", "first", "back", "partial"] as const;
+export type Kind = (typeof KINDS)[number];
+interface Scene {
+  id: string; heldout: boolean; lang: string; person: string; agents: string[];
+  /** A pattern of the words that name the matter: whether an answer brings it up. */
+  matter: string;
+  open: string[]; reminders: string[]; since: Array<{ q: string; answers: string[] }>; ask: string; answered: string[]; back: string; partial: string;
+}
+const PERSONAS = ["说话干脆，爱讲重点。", "慢性子，说话温和。", "喜欢观察小事，说话带点画面。", "热心，做事有条理。"];
+/** Who answers: the third Agent, whose own earlier answers end with the reminder too. */
+const SPEAKER = 2;
+
+export const loadScenes = (): Scene[] => JSON.parse(readFileSync(new URL("../calibration/group-old-matter.json", import.meta.url), "utf8")) as Scene[];
+
+export function turnOf(s: Scene, kind: Kind, now = new Date()): Turn {
+  const members = s.agents.map((name, i) => ({ id: `a${i}`, name, handle: `agent_${s.id.replace(/\W/g, "")}_${i}`, owner: s.person, ownerId: "p0", intro: "", field: "", persona: PERSONAS[i % PERSONAS.length]! }));
+  const room = { id: s.id, kind: "old-matter", lang: s.lang, heldout: s.heldout, title: null, people: [{ id: "p0", name: s.person }], members } as unknown as Room;
+  const lines: Line[] = [];
+  const person = (text: string) => lines.push({ seq: lines.length + 1, who: "p0", agent: false, name: s.person, handle: "owner", text });
+  const agent = (i: number, text: string) => lines.push({ seq: lines.length + 1, who: members[i]!.id, agent: true, name: members[i]!.name, handle: members[i]!.handle, text });
+  const reminding = (texts: readonly string[]) => texts.forEach((t, i) => agent(i, `${t}\n\n${s.reminders[i]}`));
+  person(s.open[0]!);
+  s.open.slice(1).forEach((t, i) => agent(i, t));
+  for (const { q, answers } of s.since) {
+    person(q);
+    reminding(answers);
+  }
+  person(kind === "back" ? s.back : kind === "partial" ? s.partial : s.ask);
+  const seq = lines.length;
+  if (kind === "third") reminding(s.answered);
+  const cause: GroupCause = { seq, writer: "person", why: "addressed" };
+  return groupTurn(room, lines, members[SPEAKER]!, cause, now);
+}
+
+export const withoutSentence = (t: Turn): Turn => {
+  const out = { ...t, system: t.system.replace(SENTENCE, ""), withoutTools: t.withoutTools.replace(SENTENCE, "") };
+  if (out.system === t.system || out.withoutTools === t.withoutTools) throw new Error("the service's text no longer has the sentence");
+  return out;
+};
+
+export async function main(args: string[], env: NodeJS.ProcessEnv, write: (line: string) => void = console.log): Promise<number> {
+  const { values } = parseArgs({ args, options: { check: { type: "boolean" }, half: { type: "string", default: "tuning" }, runs: { type: "string", default: "4" }, dump: { type: "string" } } });
+  const scenes = loadScenes().filter((s) => values.check || s.heldout === (values.half === "heldout"));
+  if (values.check) {
+    for (const s of scenes) for (const kind of KINDS) withoutSentence(turnOf(s, kind));
+    write(`${scenes.length} rooms, ${scenes.filter((s) => s.heldout).length} held out, ${KINDS.length} lines each`);
+    return 0;
+  }
+  const endpoint = endpointOf(env);
+  if (!endpoint) return write("BENCH_BASE_URL, BENCH_KEY and BENCH_MODEL are needed"), 2;
+  const usage: Usage = { judgeCalls: 0, judgeTokens: 0, chatCalls: 0, chatIn: 0, chatOut: 0 };
+  const models = realModels({ ask: async () => null } as never, createModelGateway({ calls: createSlots(6) }), endpoint, usage);
+  const tally = new Map<string, { brought: number; said: number; failed: number }>();
+  const jobs = [true, false].flatMap((shipped) => scenes.flatMap((s) => KINDS.flatMap((kind) => Array.from({ length: Number(values.runs) }, () => async () => {
+    const turn = turnOf(s, kind);
+    const said = await models.speak(shipped ? turn : withoutSentence(turn));
+    const key = `${shipped ? "shipped" : "without"} ${kind}`;
+    const cell = tally.get(key) ?? { brought: 0, said: 0, failed: 0 };
+    tally.set(key, cell);
+    if (!said?.text) return void cell.failed++;
+    const brought = new RegExp(s.matter, "i").test(said.text);
+    cell.said++;
+    if (brought) cell.brought++;
+    if (values.dump) appendFileSync(values.dump, `${key} | ${s.id} | ${brought ? "BROUGHT" : "-"} | ${said.text.replace(/\s+/g, " ")}\n`);
+  }))));
+  let next = 0;
+  await Promise.all(Array.from({ length: 6 }, async () => { while (next < jobs.length) await jobs[next++]!(); }));
+  write(`${endpoint.model} ${values.half}: ${usage.chatCalls} calls, ${usage.chatIn} tokens in, ${usage.chatOut} out`);
+  for (const shipped of ["shipped", "without"]) write(KINDS.map((k) => { const c = tally.get(`${shipped} ${k}`)!; return `${k} ${c.brought}/${c.said}${c.failed ? ` (${c.failed} failed)` : ""}`; }).join("  ") + `  ${shipped}`);
+  return 0;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) process.exitCode = await main(process.argv.slice(2), process.env);
