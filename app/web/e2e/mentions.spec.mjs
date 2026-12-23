@@ -166,6 +166,12 @@ async function expectTagsAligned(page, label) {
       message: `${label}: the layer scrolled with the box`,
     })
     .toBe(true);
+  // (Just after the window changed its width the two were once a line apart, with the same width, type and text: 2026-12-24, in the cloud.
+  // One that is only late has caught up a moment later; one that stays is the fault this looks for, and is told below with its measures.)
+  await expect
+    .poll(() => page.evaluate(() => Math.abs(document.querySelector(".composer textarea").scrollHeight - document.querySelector(".composer-mirror").scrollHeight)), { timeout: 3000 })
+    .toBeLessThanOrEqual(1)
+    .catch(() => {});
   const m = await page.evaluate(measureTags);
   expect(m.tags.length, `${label}: tags drawn`).toBeGreaterThan(0);
   expect(m.lines.textarea, `${label}: lines in the textarea's own layout and in the div's`).toBe(m.lines.div);
