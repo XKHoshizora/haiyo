@@ -99,6 +99,15 @@ describe("找人", () => {
     expect(screen.getAllByText("发放点数")).toHaveLength(2);
   });
 
+  it("no daily number set for the role: what sets it is said in place of 发放点数, which would be refused every day", async () => {
+    const said = "还没有设置每天最多能发放多少点。请先在服务器上运行一次：ceiling:set --role owner --points <点数>";
+    const server = peopleServer({ [`GET /api/admin/people/${MIKA}`]: () => ({ json: { ...SUMMARY, grantLeft: "0", grantBlocked: said } }) });
+    renderApp(server, `/people/${MIKA}`);
+    expect(await screen.findByText(said)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "发放点数" })).toBeNull();
+    expect(screen.getByRole("button", { name: "收回点数" })).toBeTruthy();
+  });
+
   it("nobody found is said plainly", async () => {
     const server = peopleServer();
     renderApp(server, "/people");

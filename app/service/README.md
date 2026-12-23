@@ -628,7 +628,8 @@ operator's confirmed personal-account link, and takes `{principalId, …}` of a 
 - `account.grant` `{principalId, points}` (`points.grant`): `points` a decimal above 0 with at most 6 decimals (else 400
   `invalid_points`); never to the operator's own linked account (403 `own_account`) nor to a person an operator disabled
   (409 `account_disabled`, 停用账号); charged to the role's ceiling of the
-  UTC day (409 `over_ceiling` `{left}`). The receipt's `result`: `{principalId, handle, points, balance, ledgerId, day,
+  UTC day (409 `over_ceiling` `{left}`; while the role has no number at all, 409 `no_ceiling` `{role}`, whose sentence names
+  the command that sets one). The receipt's `result`: `{principalId, handle, points, balance, ledgerId, day,
   message}` — `message` is §3's 「已发放 500 点 · @mika 现在有 1012 点 · 操作号 7f3a…」. Audit fields `{ledgerId,
   amountMicro, balanceBeforeMicro, balanceAfterMicro, day}`.
 - `account.takeBack` `{principalId, points}` (`points.takeBack`): under the account's lock, refused beyond the
@@ -642,7 +643,7 @@ operator's confirmed personal-account link, and takes `{principalId, …}` of a 
 - **The ceiling** (`role_day_ceilings`): one row per role and UTC day; every points-adding manual entry is charged to it in
   the command's transaction; a reversal of a grant or a role change never refills it. Its number is set by maintenance
   (`ceiling:set --role <role> --points <n> | --none` with the database owner credential, calling `setCeiling`, one audit row
-  `ceiling.set` printed as its witness: no role sets its own, §2d) and holds from that day on; none means the role cannot grant.
+  `ceiling.set` printed as its witness: no role sets its own, §2d) and holds from that day on; none — as on a new site — means the role cannot grant.
 - **The personal-account link**: `operator.linkAccount` `{principalId}` mails a one-time link (one hour, kind
   `operator_setup`) to that person's verified address (`no_verified_address`, `already_linked`, `link_mail_not_queued`);
   `operator.confirmLink` `{token}` — sent by the admin app's page at `/link-account?token=` in the operator's signed-in
@@ -823,8 +824,9 @@ a read-only transaction under `SEARCH_STATEMENT_TIMEOUT_MS` (past it: 503 `busy`
 slots (a third at once: 429 `rate_limited`): the pool keeps 8 connections for people. A lookup writes one audit row
 (`person.lookup`) with its count only; opening a person page one (`person.view`) with the person's id; a refusal of
 either a row with its code. The summary: `{id, handle, disabled, disableMail, displayName, email, emailVerified, joinedAt, invite (hash prefix),
-tier, agents, balance, unreserved, held, free: {used, allowance}, ownAccount, grantLeft}` — the e-mail and the display
-name appear here alone. `disableMail` is the current disable's notice (`queued`, `sent`, `failed`, `expired`, `capped`,
+tier, agents, balance, unreserved, held, free: {used, allowance}, ownAccount, grantLeft, grantBlocked}` — the e-mail and the display
+name appear here alone. `grantLeft` is what the operator's role may still grant today (null: it may not grant); `grantBlocked` is null, or,
+when no daily number was ever set for the role, `no_ceiling`'s sentence, which the page shows in place of 发放点数. `disableMail` is the current disable's notice (`queued`, `sent`, `failed`, `expired`, `capped`,
 `outbox` for a local copy only, null for no matching row). 点数流水's rows: `{id, at, points, reason, reasonCategory, caseRef, operator, reverses,
 reversedBy, reversible}`. 用量's days: `{day, runs, failed, free, balance, forgiven, memory}`. 操作记录's rows: `{id,
 at, command, outcome, operator, reasonCategory, caseRef, fields}`.
