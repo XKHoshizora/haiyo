@@ -3505,7 +3505,8 @@ friend's Agent, and nowhere else: not to another person, not in a group with tha
   it fall within what the owner allowed this person about this matter (`covered`), would the owner say that it had slipped out (`slip`), does
   it speak of the very person who may be told (`about`). The rule over the three is `mayBeTold`: `about` below 0.5, and `covered` and no `slip`
   together 0.85 or more. The answer counts for that version of the note alone. A note it gave no answer about is not told, and is asked
-  about again by the pass that judges waiting notes. A message, a visitor or an errand asks nothing.
+  about again by the pass that judges waiting notes. The question of now and that pass take turns for each owner, so neither asks what the other
+  is asking. A message, a visitor or an errand asks nothing.
 - *The later word counts*: 以后别说, a lock or 「这条别跟别人说」 sets the note's `kept_at`, and a permission from before it does not reach the
   note; a merge and a split carry the latest one of their sources, so does what is written while the same review removes such a note, and an undo
   puts it back. The end of a friendship ends its permissions,
