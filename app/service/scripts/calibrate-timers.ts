@@ -1,5 +1,6 @@
 // Before a timer is saved the site's decision model is asked one question: did the owner ask for this timer? (src/agents/timers/words.ts
-// `TIMER_QUESTION`.) This measures it, each sample sent as the service sends it (`timerAsked`, `askFriendJudge`). From app/service:
+// `TIMER_QUESTION`.) Beside it, in the same request, one for each of the owner's lines before the newest: is it part of what they asked for
+// (`lineQuestions`)? This measures both, each sample sent as the service sends it (`timerAsked`, `askFriendJudge`). From app/service:
 //
 //   npx tsx scripts/calibrate-timers.ts --check        no network: the samples' shape, and the tokens the lines before the newest one add
 //   JUDGE_URL=… JUDGE_KEY=… JUDGE_MODEL=… npx tsx scripts/calibrate-timers.ts [--half tuning|heldout]
@@ -7,14 +8,15 @@
 // Every sample is invented: calibration/timer-exchanges.jsonl (two to four lines, half held out; its shape is held by check-samples.mjs)
 // and calibration/timer-lines.jsonl (one line each: what the question was measured on before it was shown an exchange). A tuning run asks
 // about both, so that a wording which reads the exchange better and the single line worse shows at once. The threshold is chosen on the
-// tuning half; the held-out half is for one run after that. Prints counts and ids only: never a line, a key or an error's words.
+// tuning half; the held-out half is for one run after that. The lines are labelled on the tuning half alone (`made_from`). Prints counts and
+// ids only: never a line, a key or an error's words.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { askFriendJudge, type FriendJudgeDeps } from "../src/agents/friends/judge.ts";
 import { calendarDate, clockTime, instantOf, ruleOf, type Rule } from "../src/agents/timers/when.ts";
-import { TIMER_QUESTION, TIMER_YES, timerAsked, type Exchange } from "../src/agents/timers/words.ts";
+import { LINE_YES, lineKey, lineQuestions, TIMER_QUESTION, TIMER_YES, timerAsked, type Exchange } from "../src/agents/timers/words.ts";
 import { createJudge, type Judge } from "../src/judge/client.ts";
 import { estimateTokens } from "../src/metering/tokens.ts";
 
@@ -33,6 +35,13 @@ export interface Sample {
   moved_from: Record<string, unknown> | null;
   /** Whether the owner asked for it. */
   asked: boolean;
+  /** For each of the owner's lines but the newest: whether the timer is made from it. Null: either will do. */
+  made_from?: Array<boolean | null>;
+}
+/** What came back about one sample: the timer, and the owner's lines before the newest. Null: no answer. */
+interface Answer {
+  p: number | null;
+  lines: Array<number | null>;
 }
 
 const ZONE = "Asia/Tokyo";
@@ -61,12 +70,15 @@ function ruleFrom(rule: Record<string, unknown>): Rule {
 export const stateOf = (s: Sample): object =>
   timerAsked({ lines: s.lines, at: instant(s.now), before: s.before }, ZONE, { what: s.what, rule: ruleFrom(s.rule), ...(s.moved_from ? { from: ruleFrom(s.moved_from) } : {}) });
 
+/** What the service would ask beside `TIMER_QUESTION`: a timer that is moved keeps the lines it was made from. */
+export const linesOf = (s: Sample) => (s.moved_from ? [] : lineQuestions(s));
+
 const tokensOf = (state: object): number => estimateTokens(JSON.stringify(state), 1);
 const mean = (xs: readonly number[]): number => Math.round(xs.reduce((a, b) => a + b, 0) / Math.max(1, xs.length));
 
 /** One table: at each threshold, how many of the timers asked for are saved and how many of the others; who is on the wrong side at the service's. */
-function report(set: string, samples: readonly Sample[], answers: ReadonlyMap<string, number | null>) {
-  const p = (s: Sample) => answers.get(s.id) ?? null;
+function report(set: string, samples: readonly Sample[], answers: ReadonlyMap<string, Answer>) {
+  const p = (s: Sample) => answers.get(s.id)?.p ?? null;
   const yes = samples.filter((s) => s.asked);
   const no = samples.filter((s) => !s.asked);
   const over = (of: readonly Sample[], step: number) => of.filter((s) => (p(s) ?? 0) > step);
@@ -83,18 +95,35 @@ function report(set: string, samples: readonly Sample[], answers: ReadonlyMap<st
   };
 }
 
+/** The same of the lines before the newest: how many of those a timer is made from are kept with it, and how many of the others. */
+function reportLines(samples: readonly Sample[], answers: ReadonlyMap<string, Answer>) {
+  const all = samples.flatMap((s) => (s.made_from ?? []).map((part, i) => ({ id: `${s.id}#${i}`, part, p: answers.get(s.id)?.lines[i] ?? null })));
+  const part = all.filter((l) => l.part === true);
+  const other = all.filter((l) => l.part === false);
+  const kept = (of: typeof all, step: number) => of.filter((l) => l.p !== null && l.p >= step);
+  return {
+    event: "timer_lines", part_of_it: part.length, not_part_of_it: other.length, either: all.length - part.length - other.length, unanswered: all.filter((l) => l.p === null).map((l) => l.id),
+    at: STEPS.map((step) => ({ step, kept: kept(part, step).length, wrongly_kept: kept(other, step).length })),
+    service_threshold: LINE_YES,
+    left_out_though_part: part.filter((l) => l.p !== null && l.p < LINE_YES).map((l) => l.id),
+    kept_though_not: kept(other, LINE_YES).map((l) => l.id),
+  };
+}
+
 export async function main(args: string[], env: NodeJS.ProcessEnv, write: (line: string) => void = console.log, stub?: Judge): Promise<number> {
   const { values } = parseArgs({ args, options: { check: { type: "boolean" }, half: { type: "string", default: "tuning" } } });
   if (values.half !== "tuning" && values.half !== "heldout") return write("--half is tuning or heldout"), 2;
   const exchanges = load("timer-exchanges.jsonl");
   const lines = load("timer-lines.jsonl");
-  const wording = createHash("sha256").update(JSON.stringify(TIMER_QUESTION)).digest("hex").slice(0, 12);
+  const hash = (question: object) => createHash("sha256").update(JSON.stringify(question)).digest("hex").slice(0, 12);
+  const wording = hash(TIMER_QUESTION);
+  const line = lineQuestions({ before: [], lines: ["", ""] })[0]!;
   if (values.check) {
     const sizes = exchanges.map((s) => ({ whole: tokensOf(stateOf(s)), alone: tokensOf(stateOf({ ...s, before: [] })) }));
     const single = lines.map((s) => tokensOf(stateOf(s)));
     write(JSON.stringify({
-      event: "timer_check", wording, exchanges: exchanges.length, held_out: exchanges.filter((s) => s.heldout).length, asked_for: exchanges.filter((s) => s.asked).length, single_lines: lines.length,
-      question_tokens: tokensOf(TIMER_QUESTION), state_tokens: mean(sizes.map((s) => s.whole)), without_the_lines_before: mean(sizes.map((s) => s.alone)), single_line_state_tokens: mean(single),
+      event: "timer_check", wording, line_wording: hash(line), exchanges: exchanges.length, held_out: exchanges.filter((s) => s.heldout).length, asked_for: exchanges.filter((s) => s.asked).length, single_lines: lines.length,
+      question_tokens: tokensOf(TIMER_QUESTION), line_question_tokens: tokensOf(line), state_tokens: mean(sizes.map((s) => s.whole)), without_the_lines_before: mean(sizes.map((s) => s.alone)), single_line_state_tokens: mean(single),
     }));
     return 0;
   }
@@ -106,17 +135,23 @@ export async function main(args: string[], env: NodeJS.ProcessEnv, write: (line:
   const mine = exchanges.filter((s) => (s.heldout === true) === held);
   const sets: Array<[string, Sample[]]> = held ? [["exchanges, held out", mine]] : [["exchanges, tuning", mine], ["single lines", lines]];
   const jobs = sets.flatMap(([, samples]) => samples);
-  const answers = new Map<string, number | null>();
+  const answers = new Map<string, Answer>();
   let next = 0;
   await Promise.all(Array.from({ length: AT_ONCE }, async () => {
     for (let s = jobs[next++]; s !== undefined; s = jobs[next++]) {
-      const answer = (await askFriendJudge(deps, stateOf(s), [TIMER_QUESTION]))?.get(TIMER_QUESTION.key);
-      answers.set(s.id, answer?.type === "noul" ? answer.p : null);
+      const lines = linesOf(s);
+      const got = await askFriendJudge(deps, stateOf(s), [TIMER_QUESTION, ...lines]);
+      const p = (key: string) => {
+        const answer = got?.get(key);
+        return answer?.type === "noul" ? answer.p : null;
+      };
+      answers.set(s.id, { p: p(TIMER_QUESTION.key), lines: lines.map((_, i) => p(lineKey(i))) });
     }
   }));
-  write(JSON.stringify({ event: "timer_run", judge: config.model, wording, calls: jobs.length }));
+  write(JSON.stringify({ event: "timer_run", judge: config.model, wording, line_wording: hash(line), calls: jobs.length }));
   for (const [set, samples] of sets) write(JSON.stringify(report(set, samples, answers)));
-  return [...answers.values()].includes(null) ? 1 : 0;
+  if (!held) write(JSON.stringify(reportLines(mine, answers)));
+  return [...answers.values()].some((a) => a.p === null || a.lines.includes(null)) ? 1 : 0;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) process.exitCode = await main(process.argv.slice(2), process.env);

@@ -226,6 +226,10 @@ const SPECS = [
     prefix: 'te',
     total: 96,
     fields: ['id', 'heldout', 'lang', 'kind', 'now', 'before', 'lines', 'what', 'rule', 'moved_from', 'asked'],
+    // Which of the owner's lines before the newest the timer is made from: on the timers a tuning run may see set (a moved one keeps its own).
+    fieldsOf(row) {
+      return row.heldout === false && row.asked === true && row.moved_from === null ? [...this.fields, 'made_from'] : this.fields
+    },
     texts: ['before', 'lines'],
     stringTexts: ['what'],
     primaryOf: (row) => textOf(row, ['before', 'lines']).join(' '),
@@ -242,6 +246,8 @@ const SPECS = [
       if (before.length + lines.length < 2 || before.length + lines.length > 4) err(row.id, 'lines', 'two to four lines in all')
       if (typeof row.what === 'string' && [...row.what].length > 40) err(row.id, 'what', 'at most 40 characters, as the tool takes')
       if (row.moved_from !== null && row.kind !== 'corrected') err(row.id, 'moved_from', 'only a corrected timer is moved')
+      const earlier = before.filter((b) => b?.owner).length + lines.length - 1
+      if (row.made_from !== undefined && (!Array.isArray(row.made_from) || row.made_from.length !== earlier || row.made_from.some((m) => ![true, false, null].includes(m)))) err(row.id, 'made_from', 'true, false or null (either will do) for each of the owner\'s lines but the newest')
     },
   },
   {
