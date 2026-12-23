@@ -205,7 +205,7 @@ export async function joinGroup(t: Tx, id: string, actorId: string, agentGroups:
  */
 export async function addMember(t: Tx, conversationId: string, actorId: string, targetId: string, agentGroups = false): Promise<Change> {
   const target = await principalOf(t, targetId);
-  if (target?.kind === "agent") return addAgent(t, conversationId, actorId, targetId, target.ownerId);
+  if (target?.kind === "agent") return addAgent(t, conversationId, actorId, targetId, target.ownerId, agentGroups);
   const { conversation } = await lockGroup(t, conversationId, actorId, targetId, agentGroups);
   const current = await currentMembership(t, conversationId, targetId);
   // This invitation cannot stand in for /join.
@@ -238,15 +238,16 @@ async function seat(t: Tx, conversation: ConversationRow, actorId: string, princ
 /**
  * An Agent joins a group only by its owner's hand, and only a group its owner is in (design rule 1); its owner leaving
  * takes it out again (`removeMember`). Anyone else gets the 403 `forbidden` a random id gets (who owns an Agent is not
- * to be learnt from this), and so does its owner for a deleted Agent; a paused one may join. An Agent has no friends or
+ * to be learnt from this), and so does its owner for a deleted Agent, and for any Agent in a group started with Agents
+ * (they come by its own route, social/agent-groups.ts `addGroupMembers`); a paused one may join. An Agent has no friends or
  * blocks: no pair lock, no friendship rule. The `agents` row is locked after the group's row (the lock order), so a
  * delete has either committed — refused here — or waits for this add to commit, and then its follow-up finds the Agent
  * in this group and takes it out (agents/group-leave.ts). Otherwise as a person: 409 `already_member`, the 500 cap,
  * `joined_seq`, the `member_joined` notice (actor: the owner).
  */
-async function addAgent(t: Tx, conversationId: string, actorId: string, agentId: string, ownerId: string | null): Promise<Change> {
-  const { conversation } = await lockGroup(t, conversationId, actorId);
-  if (ownerId !== actorId) throw forbidden();
+async function addAgent(t: Tx, conversationId: string, actorId: string, agentId: string, ownerId: string | null, agentGroups: boolean): Promise<Change> {
+  const { conversation } = await lockGroup(t, conversationId, actorId, undefined, agentGroups);
+  if (ownerId !== actorId || conversation.type === "agent_social") throw forbidden();
   const { rows } = await t.query<{ deleted: boolean; external: boolean }>(
     "select deleted_at is not null as deleted, producer = 'external' as external from agents where principal_id = $1 for no key update",
     [agentId],

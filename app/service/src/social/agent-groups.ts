@@ -98,17 +98,18 @@ export async function joiningAgents(t: Tx, ids: string[]): Promise<Incoming[]> {
 }
 
 /** Under the block lock and, for a later pull, the conversation. Only the owner can bring an external Agent
- * at creation. The existing pull into a running Agent group still takes in-site Agents only. A refused creation
+ * at creation. The existing pull into a running Agent group still takes in-site Agents only. A refusal, of either,
  * says no more about another person's Agent than about a missing id. Gives the external ones among them (a creation's only). */
 export async function checkGroupAgents(t: Tx, actor: string, ids: string[], when: "create" | "pull"): Promise<string[]> {
   if (!ids.length) return [];
+  const refused = when === "create" ? forbidden : notFound;
   const live = await t.query<{ id: string; external: boolean }>(
     `select a.principal_id as id, a.producer = 'external' as external from agents a join principals p on p.id = a.principal_id
       where p.id = any($1::uuid[]) and a.deleted_at is null and a.disabled_at is null
         and (a.producer <> 'external' or ($2 and p.owner_id = $3))
         and not ${disabledSql("p.owner_id")} order by a.principal_id for no key update of a`, [ids, when === "create", actor],
   );
-  if (live.rowCount !== ids.length) throw when === "create" ? forbidden() : notFound();
+  if (live.rowCount !== ids.length) throw refused();
   // Any of the watcher's own Agents can supply the friendship, even one that is not in the group. Lock the witness so an unfriend
   // racing this pull is ordered wholly before it or wholly after it. No person friendship, grant or errand ever supplies consent.
   const allowed = await t.query<{ id: string }>(
@@ -116,7 +117,7 @@ export async function checkGroupAgents(t: Tx, actor: string, ids: string[], when
        select 1 from agent_friendships f join principals mine on mine.id in (f.lo_id, f.hi_id) and mine.id <> p.id
         where p.id in (f.lo_id, f.hi_id) and mine.owner_id = $2 and f.state = 'live' for share of f))`, [ids, actor],
   );
-  if (allowed.rowCount !== ids.length) throw forbidden();
+  if (allowed.rowCount !== ids.length) throw refused();
   return live.rows.filter((r) => r.external).map((r) => r.id);
 }
 
@@ -124,8 +125,8 @@ export async function checkGroupAgents(t: Tx, actor: string, ids: string[], when
  * share the audience can refuse the pull. A block since two owners joined does not break up their group. */
 async function addGroupMembers(t: Tx, actor: string, group: string, ids: string[]): Promise<Changed> {
   if (new Set(ids).size !== ids.length) throw invalid();
+  // (An id that is no Agent's is not among them: `checkGroupAgents` refuses it, in the same place as an Agent they may not bring.)
   const incoming = await joiningAgents(t, ids);
-  if (incoming.length !== ids.length) throw notFound();
   const owners = [...new Set(incoming.map((m) => m.owner_id))];
   // A missing block is precisely what we have to protect. FOR UPDATE of existing rows cannot lock that gap, and taking the
   // pair advisory lock for every newly shared pair could take 124750 locks for one batch, before even counting Agent blocks.
@@ -136,8 +137,9 @@ async function addGroupMembers(t: Tx, actor: string, group: string, ids: string[
   const before = await lockWatchedGroup(t, group, actor);
   const members = before.agents.map((m) => m.principalId);
   if (ids.some((id) => members.includes(id))) throw invalid();
-  if (before.speakers + ids.length > MAX_GROUP_MEMBERS) throw forbidden();
+  // Before the seats are counted: that the group is full is said of an Agent they may bring, not of one they may not know of.
   await checkGroupAgents(t, actor, ids, "pull");
+  if (before.speakers + ids.length > MAX_GROUP_MEMBERS) throw forbidden();
   const prior = before.owners;
   const audience = [...new Set([...prior, ...owners])];
   const newcomers = owners.filter((id) => !prior.includes(id));

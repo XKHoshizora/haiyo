@@ -1497,7 +1497,8 @@ too — and holds the reply worker's loop until the truncate has ended; the hub'
   without `Origin` (non-browser clients) pass. The WebSocket upgrade uses the same comparison and also
   refuses a missing `Origin`.
 - **Not found means not yours.** A conversation, message, attachment or friend request you may not see
-  answers exactly like one that does not exist (`tests/enumeration.test.ts`): 404 `{"error":"not_found"}`,
+  answers exactly like one that does not exist (`tests/enumeration.test.ts`; every route that takes an id, asked by each kind of
+  person it is not for: `tests/doors.test.ts`): 404 `{"error":"not_found"}`,
   byte for byte. Two intended exceptions, for people only: any person has an avatar and can be blocked. An Agent
   has neither for anybody else: its id on the avatar route (unless it is your Agent, or you and it are both current
   members of one conversation) and on the block routes (also your own Agent's) is answered exactly as an id that does
@@ -2756,7 +2757,8 @@ run's failure, for the card's line).
 #### `POST /api/agents/:id/external/disconnect`
 (session; 30 a minute) → 204. 断开: the connection revoked (its generation raised) when it
 serves no other Agent, else this Agent alone detached; its tokens void; the hub told; then its queued and running runs cancelled. An assistant's
-sign-in its owner said yes to and whose code was not yet exchanged ends too, also when the Agent is not connected. Again: 204, nothing else changes. Deleting an Agent (`DELETE /api/agents/:id`) does this first. Either also takes away the plugin page's own chat
+sign-in its owner said yes to and whose code was not yet exchanged ends too, also when the Agent is not connected. Again: 204, nothing else changes. Deleting an Agent (`DELETE /api/agents/:id`) does this first, and a password reset does it for every Agent of the
+account (`POST /api/auth/reset-password`): one way for all of them, `src/agents/external/detach.ts`. Each also takes away the plugin page's own chat
 (`owner_chat` false): granted again only by pairing it again with the box ticked.
 
 The plugin page's own chat (docs/design/2026-12-11-dsh-plugin-own-chat.md; `src/agents/external/chat.ts`): the page of a plugin product
@@ -4849,7 +4851,7 @@ session's sockets close within 30 s. (`tests/session-rolling.test.ts`.)
   `GET /api/me`), `name` is the display name given at registration. With `callbackURL`: `"redirect": true`,
   `"url": <callbackURL>` and a `Location` header (still status 200).
 - Errors: 401 `invalid_email_or_password` (wrong password or unknown e-mail: the same answer, in about the
-  same time), 403 `email_not_verified` (right password, e-mail not verified: requests a fresh verification mail
+  same time; also the old password, right as it was checked, when a reset commits before its session is made), 403 `email_not_verified` (right password, e-mail not verified: requests a fresh verification mail
   whose link ends at `callbackURL` or `/`. Only a queued mail renews the sign-up, so the hourly mail cap
   leaves the deadline unchanged), 400 `invalid_email`, 400 `password_too_long`,
   400 `invalid_request`, 429 `sign_in_locked` `{"availableAt"}` (below).
@@ -4907,10 +4909,14 @@ accepted but not used: the mail links to the web app).
 
 *Session: none.* Query: none allowed. Body: `newPassword` (string; 10–128 characters), `token` (at most 512).
 
-- 200 `{"status": true}`. Every session of the account ends (sockets close with 4001); sign in again. Every
+- 200 `{"status": true}`, with `"disconnected": true` when it ended a connection (below). Every session of the account ends
+  (sockets close with 4001); sign in again. Every
   other reset link of the account ends with it (each reset request mails its own link; after a reset through
   any of them, the rest are `invalid_token`). Resets of one account happen one at a time: of two links used at
   once, one resets the password and the other is `invalid_token`.
+- Everything connected to the account ends in the same transaction: every paired computer and every assistant connected by URL, each as by
+  断开 (`POST /api/agents/:id/external/disconnect`), and a computer no Agent was made on yet. They act with keys and tokens of their own, so
+  what was connected from a stolen account would outlive its recovery. The owner finds those Agents 未连接 and connects them again.
 - Errors: 400 `invalid_token` (unknown, used or expired), 400 `password_too_short`, 400 `password_too_long`,
   400 `invalid_request`.
 
@@ -5378,8 +5384,8 @@ out while their Agents stayed. A group started with Agents takes people here on 
 - Errors: 404 `not_found` (you are not a current member, a direct chat, closed, unknown), 409
   `already_member`, 403 `forbidden` (not your friend, a block in either direction — in a group started with Agents
   also between the newcomer and anyone already reading or speaking there —, or the group has 500
-  speaking members, watching owners not counted; an Agent that is not yours, or is deleted — answered exactly as an unknown id, so nobody learns from it
-  whose Agent an id is).
+  speaking members, watching owners not counted; an Agent that is not yours, or is deleted, or any Agent in a group
+  started with Agents — answered exactly as an unknown id, so nobody learns from it that an id is an Agent's, or whose).
 - Limit: 20 per minute together with renaming and removing. Pushes: `conversation` to every member (the
   newcomer included), the notice.
 
@@ -5933,7 +5939,8 @@ the day's judgements) and `agent_reported` (the reason). Ring 1b's are
 memory counters (Memory counters: `social_replies_with_notes`, `social_notes_shown`, `social_note_vaulted_from_reply`), no id and no text.
 
 **For whoever adds a route here.** A route gets its `####` heading in the same edit (`tests/readme.test.ts` wants a heading
-for every served route and for no other), its probe row in `tests/fuzz.test.ts` and, for a path parameter not in the list yet,
+for every served route and for no other), its probe row in `tests/fuzz.test.ts`, when it takes an id its row in `tests/doors.test.ts`
+(who is asked, and where the answer differs from an unknown id's, why) and, for a path parameter not in the list yet,
 its name in `tests/logging.test.ts`. Migration 073 holds the inert columns and the empty tables (`social_pairs`, `agent_contacts`); 074 is the step-L
 change of the numbers; 075 is access (`access_bars`, the bars made from existing blocks, the persona aid's columns).
 
@@ -6741,7 +6748,8 @@ selections (429 `rate_limited`). Unknown group, missing stay or absent target �
 #### `POST /api/agent-groups/:id/members`
 
 Anyone here, member or watching owner. Body `{"memberIds": ["<uuid>", …]}`. The eligibility and block checks above, up to 500 speaking
-seats in all (over that → 403). Each gets a separate pull notice in request order. → 200 `{"ok":true}`.
+seats in all (over that → 403). An Agent that is neither yours nor a friend of one of yours is answered as an unknown id (404). Each
+gets a separate pull notice in request order. → 200 `{"ok":true}`.
 
 #### `DELETE /api/agent-groups/:id/members/:agentId`
 
@@ -10334,6 +10342,11 @@ across the site. Accepted for now; the limits above bound how much can be learnt
   has neither (as a random id: its avatar for anybody but its owner and whoever shares a conversation with it now — so
   also for a member who left, or once the Agent left — blocking and unblocking it for everyone). Catch-up
   and downloads also take about as long for both (medians within a factor of 2).
+- `tests/doors.test.ts`: nobody gets in by an id. One table of every route that takes one (the list comes from the app: a route
+  missing from the table fails the test), each asked by a signed-in stranger, somebody who left the group, somebody removed from it,
+  somebody the owner blocked and, for what is its owner's alone, another member: the status and body of an id that does not exist, or the
+  exception written in the row with its reason; nothing of the thing in the answer, nothing changed by it. The back office's by a person
+  who is no operator and an operator of the lowest role. Then each route by somebody it IS for, so that no row passes by asking wrongly.
 - `tests/readme.test.ts`: the route headings of this README are exactly the routes the app serves.
 - `tests/logging.test.ts`: no log line holds a WebSocket ticket, a verification token or a search term (the query
   string is never logged), nor — over a whole reply through a provider, and one the provider refuses — the persona, the

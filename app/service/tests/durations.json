@@ -104,6 +104,7 @@
   "tests/deferred-calls-migration.test.ts": 2000,
   "tests/deferred-calls.test.ts": 21200,
   "tests/demo.test.ts": 7200,
+  "tests/doors.test.ts": 88000,
   "tests/e2e-entry.test.ts": 15200,
   "tests/effort-refusals-shared.test.ts": 100,
   "tests/enumeration.test.ts": 33300,
