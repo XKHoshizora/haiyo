@@ -254,7 +254,7 @@ interface ViaRow {
 
 /**
  * `via` from what the query read: for an external reply (S8, switch on), `{source: "external", product, label, billing, processor}`
- * without requiring a site model or usage record; for a site model its id and current or last published label (id if unknown; never
+ * without requiring a site model or usage record; for a site model its id and current or last published label, else the catalogue's name for it (id if unknown; never
  * upstream name, address, key variable or prices); for a provider model the name its owner saved; `webSearches` only when its run searched the web.
  */
 function toWireVia(r: ViaRow, config: ReadConfig, withdrawn: ReadonlyMap<string, string>): WireVia | null {
