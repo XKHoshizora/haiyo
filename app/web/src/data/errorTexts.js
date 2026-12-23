@@ -83,7 +83,9 @@ const GROUPS = {
   add: {
     not_found: NOT_IN_GROUP,
     already_member: "对方已经在群里了。",
-    forbidden: "没能添加：对方已不是你的好友、与你存在拉黑，或本群已满 500 人。",
+    // (It may be that the person has blocked me, which I am not told: no list of reasons, for I can see that the others are not so.)
+    forbidden: "现在不能把对方加进这个群。",
+    group_full: "群里已满 500 人，不能再添加。",
   },
   // The avatar of a group (upload and removal): the creator only.
   avatar: {

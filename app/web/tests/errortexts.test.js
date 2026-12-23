@@ -40,7 +40,7 @@ describe("friend and block refusals", () => {
     });
   }
   it("the same code reads differently where it means something different", () => {
-    expect(friendErrorText("accept", err("blocked"))).not.toBe(friendErrorText("sendRequest", err("blocked")));
+    expect(friendErrorText("accept", err("refused"))).not.toBe(friendErrorText("sendRequest", err("refused")));
     expect(friendErrorText("lookup", err("not_found"))).not.toBe(friendErrorText("accept", err("not_found")));
   });
 });
@@ -57,7 +57,9 @@ describe("group refusals", () => {
     });
   }
   it("forbidden says what it means on each route", () => {
-    expect(groupErrorText("add", err("forbidden"))).toContain("500");
+    // Never a list of what it may be: the page rules out the others, and what is left is that the person has blocked me.
+    expect(groupErrorText("add", err("forbidden"))).toBe("现在不能把对方加进这个群。");
+    expect(groupErrorText("add", err("group_full"))).toContain("500");
     expect(groupErrorText("create", err("forbidden"))).toContain("换人");
     expect(groupErrorText("create", err("own_agent_required"))).toContain("自己的 Agent");
     expect(groupErrorText("create", err("group_full"))).toContain("500");

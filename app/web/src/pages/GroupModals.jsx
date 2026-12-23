@@ -6,7 +6,7 @@ import { groupErrorText, socialErrorText } from "../data/errorTexts.js";
 import { groupTitle } from "../auth/validation.js";
 import { ME } from "../data/identities.js";
 import { convTitle, isAgent, myAgents, nameOf, ownerOf, shownNameOf } from "../state/selectors.js";
-import { directConvWith, eligibleFriends, iBlocked, matchesPerson, myOwnAgentRows } from "../state/social.js";
+import { directConvWith, eligibleFriends, groupFull, iBlocked, matchesPerson, myOwnAgentRows } from "../state/social.js";
 import { Avatar, Btn, Field, IdentityLine, Modal, Notice, Tag, focusInvalid } from "../ui/primitives.jsx";
 import { useMounted } from "../ui/lifecycle.js";
 import { openAgentChat } from "./AgentForm.jsx";
@@ -163,8 +163,10 @@ export function AddMemberModal({ conv, onClose }) {
   const agents = friendsOnly ? [] : myAgents(state).filter((a) => !a.deleted && !conv.members.includes(a.id));
   const shownAgents = agents.filter((a) => matchesPerson(a, query));
 
+  /** Why a person was not added. The service refuses without a reason; that the group is full is the one the page sees for itself. */
+  const personRefused = (e) => groupErrorText("add", e?.code === "forbidden" && groupFull(conv.members.length) ? { ...e, code: "group_full" } : e);
   const add = async (id) => {
-    const res = await run(id, () => actions.addMember(conv.id, id), (e) => groupErrorText(isAgent(state, id) ? "addAgent" : "add", e));
+    const res = await run(id, () => actions.addMember(conv.id, id), (e) => (isAgent(state, id) ? groupErrorText("addAgent", e) : personRefused(e)));
     if (res.ok) {
       setAdded((list) => [...list, id]);
       dispatch({ type: "toast", text: `已添加${nameOf(state, id)}` });

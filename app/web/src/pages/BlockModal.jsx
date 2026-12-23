@@ -75,7 +75,8 @@ export function BlockModal({ target, name: given = null, onClose }) {
       }
     >
       {blocked ? (
-        <p>{agent ? `解除后，你又能找到${name}了。` : `解除后，你可以再给${name}发消息；如果已经不是好友，需要重新添加。`}</p>
+        // (Only what my own block did: theirs may stand as well, which I am not told, and then lifting mine brings nothing back.)
+        <p>{agent ? `解除后，你这边不再挡着${name}。` : `解除后，你不再拒收${name}的消息和好友申请。`}</p>
       ) : agent ? (
         <p>{agentBlockMeans(name)}</p>
       ) : (

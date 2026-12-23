@@ -428,7 +428,8 @@ describe("adding members", () => {
 
   it.each([
     ["already_member", 409, "对方已经在群里了。"],
-    ["forbidden", 403, "没能添加：对方已不是你的好友、与你存在拉黑，或本群已满 500 人。"],
+    // (No reason is named: whoever sees that the others are not so would know that the person has blocked them.)
+    ["forbidden", 403, "现在不能把对方加进这个群。"],
     ["not_found", 404, "你已不在这个群聊中。"],
     ["rate_limited", 429, "操作太频繁了，请稍等一分钟再试。"],
   ])("a refusal (%s) is a Chinese toast", async (code, status, text) => {
@@ -438,6 +439,16 @@ describe("adding members", () => {
     await click(within(dialog()).getByRole("button", { name: "添加" }));
     expect(toastText()).toBe(text);
     expect(within(dialog()).getByRole("button", { name: "添加" }).disabled).toBe(false);
+  });
+
+  it("a group that the page sees is full says so: that is no news of the person", async () => {
+    const crowd = Array.from({ length: 499 }, (_, i) => MEMBER(`00000000-0000-4000-8000-1${String(i).padStart(11, "0")}`));
+    const full = () => syncOf([direct(D1, ANN), group(G1, { members: [MEMBER(ME_ID, true), ...crowd], lastSeq: 1, readSeq: 1 })], [wire(G1, 1, ANN, "大家好")]);
+    await openApp({ sync: full, social: social(), api: { addMember: vi.fn(async () => Promise.reject(apiError(403, "forbidden"))) } });
+    await openProfile();
+    await click(button("添加成员"));
+    await click(within(dialog()).getAllByRole("button", { name: "添加" })[0]);
+    expect(toastText()).toBe("群里已满 500 人，不能再添加。");
   });
 });
 

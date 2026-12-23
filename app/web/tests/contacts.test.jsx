@@ -468,7 +468,7 @@ describe("friends: message and unfriend", () => {
     const quiet = document.querySelector(".main-col .contact-quiet");
     expect([...quiet.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["解除好友", "举报"]);
     await click(lift);
-    expect(dialog().textContent).toContain("解除后，你可以再给小安发消息");
+    expect(dialog().textContent).toContain("解除后，你不再拒收小安的消息和好友申请。");
   });
 
   it("the block button keeps the person's name for a screen reader (its face says only 拉黑)", async () => {
@@ -585,7 +585,7 @@ describe("blocks", () => {
     expect(screen.getByText("小安", { selector: ".row-name" }).closest("button").textContent).toContain("已拉黑");
 
     await click(button("解除拉黑"));
-    expect(dialog().textContent).toContain("解除后，你可以再给小安发消息");
+    expect(dialog().textContent).toContain("解除后，你不再拒收小安的消息和好友申请。");
     await click(dialogButton("解除拉黑"));
     expect(unblockPrincipal).toHaveBeenCalledWith(ANN);
     expect(mainText()).not.toContain("你已拉黑小安");

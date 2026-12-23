@@ -604,15 +604,14 @@ describe("carried fixes", () => {
     expect(document.activeElement).toBe(within(dialog()).getByLabelText("搜索好友或我的 Agent"));
   });
 
-  it("lifting my block says what has to be true for sending to work again", async () => {
+  it("lifting my block says what mine did, and promises no talk: the other may have blocked me too, and I am not told", async () => {
     const sync = () => syncOf([direct(D1, ANN, { lastSeq: 1, readSeq: 1, canSend: { ok: false, reason: "blocked" } })], [wire(D1, 1, ANN, "早")]);
     await openApp({ sync, social: { ...emptySocial(), blocked: [PEOPLE[ANN]] } });
     await click(screen.getByText("小安", { selector: ".list-col .row-name" }));
     fireEvent.click(button("会话资料"));
     await flush();
     await click(within(document.querySelector(".side-col")).getByRole("button", { name: "解除拉黑" }));
-    expect(dialog().textContent).toContain("如果已经不是好友，需要重新添加。");
-    expect(dialog().textContent).not.toContain("仍需对方解除");
+    expect(dialog().querySelector("p").textContent).toBe("解除后，你不再拒收小安的消息和好友申请。");
   });
 });
 

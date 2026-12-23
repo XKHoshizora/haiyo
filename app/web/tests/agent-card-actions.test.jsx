@@ -167,6 +167,8 @@ describe("the Agent's card in a social chat", () => {
     expect(side.queryByRole("button", { name: "拉黑" })).toBeNull();
     await click(side.getByRole("button", { name: "解除拉黑" }));
     expect(inDialog().getByRole("heading", { name: "解除拉黑小帮手" })).toBeTruthy();
+    // What my own block did, no more: with its owner's block standing too, 小帮手 is still not to be found.
+    expect(dialog().querySelector("p").textContent).toBe("解除后，你这边不再挡着小帮手。");
   });
 
   it("switch off: none of the three is offered", async () => {

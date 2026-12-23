@@ -41,6 +41,9 @@ export const directConvWith = (state, id) => Object.values(state.convs).find((c)
  */
 export const dealtWith = (state, id) => relationOf(state, id) !== null || Object.values(state.convs).some((c) => c.members.includes(id));
 
+/** Whether a group of `count` speakers holds all it may (service: conversations/groups.ts `MAX_GROUP_MEMBERS`). */
+export const groupFull = (count) => count >= 500;
+
 /** My friends who can be put in a group: known by name, not blocked by me, not in `exclude`. */
 export const eligibleFriends = (state, exclude = []) =>
   friendIds(state).filter((id) => state.people[id] && !iBlocked(state, id) && !exclude.includes(id));
