@@ -377,18 +377,11 @@ describe("N: the chat header gives the title the room (the three controls stay 4
     expect(px(narrow(".chat-head .icon-btn").width)).toBeGreaterThanOrEqual(44);
   });
 
-  it("a small button, a memory's chip and the model's trigger keep their size and take a finger's 40px (an invisible reach)", () => {
+  // (That what is drawn small takes a finger is measured on the page: e2e/touch-targets.spec.mjs.)
+  it("a button, a menu's line and a box with its words are high enough on a touch screen", () => {
     const TOUCH = "(pointer: coarse), (max-width: 480px)";
     const touch = (selector) => merged(rulesFor(rules, selector, TOUCH));
-    for (const [selector, height] of [[".btn-sm", 30], [".memory-chip", 28], [".ams-trigger", 32]]) {
-      const reach = touch(`${selector}::after`);
-      expect(reach.position, selector).toBe("absolute");
-      expect(height - 2 * parseFloat(reach.inset), selector).toBeGreaterThanOrEqual(40);
-      expect(touch(selector).position, selector).toBe("relative");
-    }
     expect(px(touch(".check-field .check")["min-height"])).toBeGreaterThanOrEqual(40);
-    // A box with its words (24px) and a switch the same; not the terms' box, whose own links would lie under the reach.
-    expect(24 - 2 * parseFloat(touch(":not(.check-field) > .check::after").inset)).toBeGreaterThanOrEqual(40);
     expect(px(touch(".btn:not(.btn-sm)")["min-height"])).toBeGreaterThanOrEqual(40);
     expect(px(touch(".menu button")["min-height"])).toBeGreaterThanOrEqual(40);
     expect(px(touch(".memory-actions .icon-btn")["min-height"])).toBeGreaterThanOrEqual(40);

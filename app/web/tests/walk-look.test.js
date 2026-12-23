@@ -20,15 +20,8 @@ describe("the account screens", () => {
 });
 
 describe("a block of code without a hover", () => {
-  it("shows 复制 in a strip of its own above the code, never over the end of the first line, with a 44px reach", () => {
-    const touch = (selector) => at(selector, "(hover: none)");
-    expect(touch(".md-copy").opacity).toBe("1");
-    const strip = parseFloat(touch(".md-code:has(> .md-copy) > pre")["padding-top"]);
-    expect(touch(".md-copy::after")).toMatchObject({ content: '""', position: "absolute", inset: "-9px -6px" });
-    // The code starts under the button and under its ring too (the ring reaches 9px below the button): no tap on the first line is 复制's.
-    const button = at(".md-copy", null);
-    expect(parseFloat(button.top) + parseFloat(button.height) + 9).toBeLessThan(strip);
-    expect(parseFloat(button.height) + 18).toBeGreaterThanOrEqual(44);
+  it("shows 复制", () => {
+    expect(at(".md-copy", "(hover: none)").opacity).toBe("1");
   });
 
   it("keeps the code's own top where there is no 复制 (a diagram's source)", () => {

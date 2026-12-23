@@ -41,10 +41,12 @@ export function measure({ touch }) {
       }
       return far;
     };
-    const w = Math.max(r.width, reach(-1, 0) + reach(1, 0) + 1);
-    const h = Math.max(r.height, reach(0, -1) + reach(0, 1) + 1);
+    // (What is drawn does not count by itself: something may cut it off, or lie over its edge.)
+    const w = reach(-1, 0) + reach(1, 0) + 1;
+    const h = reach(0, -1) + reach(0, 1) + 1;
     const inText = el.tagName === "A" && getComputedStyle(el).display === "inline";
-    if (!inText && (w < 39.5 || h < 39.5)) out.small.push(`${what(el)} ${Math.round(w)}×${Math.round(h)}`);
+    // (44 is a finger's; a pixel is lost where an edge falls inside one.)
+    if (!inText && (w < 43 || h < 43)) out.small.push(`${what(el)} ${Math.round(w)}×${Math.round(h)}`);
     if (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) && !["checkbox", "radio", "range", "color"].includes(el.type) && parseFloat(getComputedStyle(el).fontSize) < 16) out.under16.push(what(el));
   }
 

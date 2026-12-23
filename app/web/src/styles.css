@@ -520,15 +520,16 @@ button.tag { font-family: inherit; line-height: inherit; cursor: pointer; }
 :where(a).btn { color: inherit; text-decoration: none; }
 @media (hover: hover) { .btn:hover:not(:disabled) { background: var(--surface-solid); } }
 .btn-sm { height: 30px; padding: 0 11px; font-size: 13px; border-radius: 8px; }
-/* On a touch screen the small ones, and the two quiet triggers of a chat, keep their size and are hit at least 40px high (an invisible reach). */
+/* On a touch screen a button and the two quiet triggers of a chat keep their size and take a finger's 44px each way: an invisible reach round what is
+   drawn smaller, as far as it is short of that, and none round what is not. */
 @media (pointer: coarse), (max-width: 480px) {
-  .btn-sm, .memory-chip, .ams-trigger { position: relative; }
-  .btn-sm::after, .memory-chip::after, .ams-trigger::after { content: ""; position: absolute; inset: -6px 0; }
+  .btn, .memory-chip, .ams-trigger { position: relative; }
+  .btn::after, .memory-chip::after, .ams-trigger::after { content: ""; position: absolute; inset: min(0px, calc(50% - 22px)); }
   .btn:not(.btn-sm), .menu button { min-height: 40px; }
   .memory-actions .icon-btn { min-width: 40px; min-height: 40px; }
   /* (A box with its words; not the terms' at registration: the links in them would lie under the reach.) */
   :not(.check-field) > .check { position: relative; }
-  :not(.check-field) > .check::after { content: ""; position: absolute; inset: -8px 0; }
+  :not(.check-field) > .check::after { content: ""; position: absolute; inset: min(0px, calc(50% - 22px)) 0; }
 }
 .btn-primary { background: var(--purple); border-color: var(--purple); color: var(--on-accent); }
 @media (hover: hover) { .btn-primary:hover:not(:disabled) { background: var(--accent-hover); } }
@@ -666,8 +667,8 @@ svg.model-brand { color: var(--ink-3); }
 .select-trigger:focus-visible, .select-trigger[aria-expanded="true"] { outline: none; border-color: var(--focus); background: var(--surface-solid); }
 .select-trigger:focus-visible { box-shadow: 0 0 0 2px var(--purple-soft); }
 .select-trigger:disabled { opacity: 0.55; }
-/* The header line that ends with the model: one line, the model's name cut short first. */
-.chat-title p:has(> .model-select, > .head-model) { display: flex; align-items: center; gap: 4px; min-width: 0; white-space: nowrap; padding: 3px; margin: -3px; overflow: hidden; }
+/* The header line that ends with the model: one line, the model's name cut short first. (Its room above and below is the finger's: what it cuts off is not hit.) */
+.chat-title p:has(> .model-select, > .head-model) { display: flex; align-items: center; gap: 4px; min-width: 0; white-space: nowrap; padding: 6px 3px; margin: -6px -3px; overflow: hidden; }
 .chat-title p > .model-select, .chat-title p > .head-model { flex: 0 1 auto; min-width: 0; }
 .select-pop {
   position: fixed; z-index: 56; left: var(--pop-left, 12px); width: var(--pop-w, 340px); top: var(--pop-top, auto); bottom: var(--pop-bottom, auto);
@@ -1155,12 +1156,12 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 .md-copy { position: absolute; top: 6px; right: 6px; height: 26px; background: rgba(var(--glass-rgb), 0.9); opacity: 0; }
 .md-code:focus-within .md-copy { opacity: 1; }
 @media (hover: hover) { .md-code:hover .md-copy { opacity: 1; } }
-/* Without a hover 复制 is always there, so it gets a strip of its own above the code instead of standing over the end of its first line; and a 44px
-   reach for the finger (an invisible ring: the strip keeps its size). */
+/* Without a hover 复制 is always there, so it gets a strip of its own above the code instead of standing over the end of its first line; the
+   strip is as high as the finger's reach round the button (`.btn::after`), so no tap on the first line is 复制's. */
 @media (hover: none) {
   .md-copy { opacity: 1; }
-  .md-code:has(> .md-copy) > pre { padding-top: 42px; }
-  .md-copy::after { content: ""; position: absolute; inset: -9px -6px; }
+  .md-code:has(> .md-copy) > pre { padding-top: 46px; }
+  .md-copy { top: 9px; }
 }
 .md-table { max-width: 100%; overflow-x: auto; }
 .md table { border-collapse: collapse; font-size: 14px; line-height: 1.45; }
