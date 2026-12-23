@@ -263,6 +263,10 @@ describe("the pages on a phone (the owner's TestFlight screenshots, A to C)", ()
     // Any single child is centred (the loading line, the crash fallback), not only a card; several things go in one stack.
     expect(plain(".auth-page > *").margin).toBe("auto");
     expect(plain(".auth-stack")["flex-direction"]).toBe("column");
+    // The eye in a password box: a finger's width beside the words, and Edge's own eye does not stand next to it.
+    expect(plain(".password-input .icon-btn").width).toBe("44px");
+    expect(parseInt(plain(".password-input input")["padding-right"], 10)).toBeGreaterThanOrEqual(44);
+    expect(plain(".password-input input::-ms-reveal").display).toBe("none");
     expect(plain(".auth-stack")["align-items"]).toBe("center");
   });
 

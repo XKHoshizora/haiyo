@@ -315,6 +315,56 @@ describe("register", () => {
     expect(screen.getByRole("link", { name: "已有账号？去登录" }).getAttribute("href")).toBe("/signin");
   });
 
+  describe("opened from an invitation's link (/register#<code>)", () => {
+    const CODE = "Abcdefghij_-23456789";
+    async function openLink(api = outApi(), path = `/register#${CODE}`) {
+      at(path);
+      mount(api);
+      await screen.findByRole("checkbox", { name: ADULT_LABEL });
+      return api;
+    }
+    const fillRest = () => {
+      for (const [label, value] of Object.entries({ 邮箱: "ann@x.com", 密码: "0123456789", 昵称: "小安", 账号名: "ann_1" })) typeInto(label, value);
+      tickAcceptance();
+    };
+
+    it("asks for no code: it is sent with the rest, and stays after the # (in no request, no log)", async () => {
+      const api = await openLink();
+      expect(screen.queryByLabelText("邀请码")).toBeNull();
+      expect(screen.getByText("你收到了邀请，填好下面几项就能注册。")).toBeTruthy();
+      fillRest();
+      submit("注册");
+      await screen.findByText(/新账号请到 ann@x.com 查收验证邮件/);
+      expect(api.register.mock.calls[0][0]).toMatchObject({ inviteCode: CODE, email: "ann@x.com" });
+      expect(place()).toBe("/register");
+      expect(location.hash).toBe(`#${CODE}`);
+    });
+
+    it("a code that is refused is shown with what is wrong, everything typed kept; another invitation's link opened there is taken", async () => {
+      const register = vi.fn().mockRejectedValueOnce(new ApiError(400, "invalid_invite")).mockResolvedValue({ ok: true });
+      await openLink(outApi({ register }));
+      fillRest();
+      submit("注册");
+      await screen.findByText("邀请码无效、已过期或已用完，请向邀请你的人确认。");
+      expect(screen.getByLabelText("邀请码").value).toBe(CODE);
+      await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText("邀请码")));
+      act(() => {
+        at("/register#Zyxwvutsrq9876543210");
+        dispatchEvent(new PopStateEvent("popstate"));
+      });
+      await waitFor(() => expect(screen.queryByLabelText("邀请码")).toBeNull());
+      submit("注册");
+      await screen.findByText(/新账号请到 ann@x.com 查收验证邮件/);
+      expect(register.mock.calls[1][0]).toMatchObject({ inviteCode: "Zyxwvutsrq9876543210", email: "ann@x.com", handle: "ann_1" });
+    });
+
+    it.each(["/register", "/register#", "/register#%E4%BD%A0"])("%s holds no code: the field is there", async (path) => {
+      await openLink(outApi(), path);
+      expect(screen.getByLabelText("邀请码").value).toBe("");
+      expect(screen.getByText("需要邀请码才能注册。")).toBeTruthy();
+    });
+  });
+
   it("links the terms, the privacy policy and the contact page", async () => {
     await open();
     expectLegalLinks();
@@ -693,6 +743,34 @@ describe("what every account form's fields declare to the keyboard and to AutoFi
       for (const el of inputs) expect(el.getAttribute("autocomplete")).not.toBe("username");
     });
   }
+});
+
+describe("a password can be looked at while it is typed", () => {
+  it.each([
+    ["/signin", "登录", "密码", "current-password"],
+    ["/register", "注册", "密码", "new-password"],
+    ["/reset-password?token=t0", "重置密码", "新密码", "new-password"],
+  ])("%s: an eye button shows it and hides it again, what was typed kept; sent, it is hidden", async (path, button, label, autocomplete) => {
+    at(path);
+    mount(outApi());
+    await screen.findByRole("button", { name: button });
+    typeInto(label, "0123 456789");
+    const box = screen.getByLabelText(label);
+    expect(box.type).toBe("password");
+    const eye = screen.getByRole("button", { name: "显示密码" });
+    // Not the form's own button: pressing it sends nothing.
+    expect(eye.type).toBe("button");
+    fireEvent.click(eye);
+    expect([box.type, box.value, box.getAttribute("autocomplete")]).toEqual(["text", "0123 456789", autocomplete]);
+    // Shown, it is no text for the keyboard to correct.
+    expect([box.getAttribute("autocapitalize"), box.getAttribute("autocorrect"), box.getAttribute("spellcheck")]).toEqual(["none", "off", "false"]);
+    fireEvent.click(screen.getByRole("button", { name: "隐藏密码" }));
+    expect(box.type).toBe("password");
+    // A browser offers to keep what is sent from a password box, not from a text box.
+    fireEvent.click(screen.getByRole("button", { name: "显示密码" }));
+    fireEvent.submit(box.form);
+    await waitFor(() => expect(box.type).toBe("password"));
+  });
 });
 
 describe("forgot and reset password", () => {

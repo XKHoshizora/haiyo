@@ -3,12 +3,13 @@ import React, { useEffect, useId, useRef, useState } from "react";
 import { PRODUCT_NAME, titled } from "../brand.js";
 import { BrandMark, Btn, Field, Notice, TextLink, focusInvalid } from "../ui/primitives.jsx";
 import { fieldOf, messageFor, needsRegistration, verifyMessage } from "./errors.js";
-import { clearResetToken, navigate, takeResetToken, takeReturn } from "./router.js";
+import { clearResetToken, navigate, takeResetToken, takeReturn, useInvitation } from "./router.js";
 import * as rules from "./validation.js";
 import { undoDeletionText } from "./deletion.js";
 import { AuthPage } from "../ui/AuthPage.jsx";
 import { LegalLink, LegalLinks } from "../legal/LegalLinks.jsx";
 import { LEGAL_CHANGES, LEGAL_VERSIONS } from "../legal/versions.js";
+import { Eye, EyeOff } from "../icons.js";
 
 function Link({ to, children, primary = false }) {
   const onClick = (e) => {
@@ -104,7 +105,31 @@ function useAuthForm({ initial, rules: fieldRules, submit, noMail = false }) {
     }
   };
 
-  return { values, errors, formError, busy, bind, bindCheck, onSubmit, formRef };
+  return { values, errors, formError, busy, set, bind, bindCheck, onSubmit, formRef };
+}
+
+/**
+ * A password's box with an eye: what was typed can be looked at instead of typed twice. Hidden again as it is sent, so that the browser
+ * keeps it as a password and never offers it as text typed before. (`id` and `aria-*` come from `Field`.)
+ */
+function PasswordInput(props) {
+  const [shown, setShown] = useState(false);
+  const box = useRef(null);
+  useEffect(() => {
+    const { form } = box.current;
+    const hide = () => setShown(false);
+    form?.addEventListener("submit", hide);
+    return () => form?.removeEventListener("submit", hide);
+  }, []);
+  const Icon = shown ? EyeOff : Eye;
+  return (
+    <span className="password-input">
+      <input {...props} ref={box} type={shown ? "text" : "password"} autoCapitalize="none" autoCorrect="off" spellCheck={false} />
+      <button type="button" className="icon-btn" aria-label={shown ? "隐藏密码" : "显示密码"} onClick={() => setShown((was) => !was)}>
+        <Icon size={18} aria-hidden="true" />
+      </button>
+    </span>
+  );
 }
 
 /** A checkbox with its sentence, and under it what is wrong (or a hint), as `Field` does for a text box. */
@@ -231,7 +256,7 @@ export function SignIn({ api, onSignedIn, expired, deletion }) {
           <input type="email" autoComplete="email" inputMode="email" autoCapitalize="none" spellCheck={false} {...form.bind("email")} />
         </Field>
         <Field label="密码" error={form.errors.password}>
-          <input type="password" autoComplete="current-password" {...form.bind("password")} />
+          <PasswordInput autoComplete="current-password" {...form.bind("password")} />
         </Field>
       </FormBody>
     </AuthCard>
@@ -248,19 +273,29 @@ export function Register({ api, signedIn }) {
   // cannot be had (a site that does not ask then asks nobody).
   const [refusedWithout, setRefusedWithout] = useState(false);
   const asksTerms = site.termsRequired === true || refusedWithout;
+  // Opened from an invitation's link: its code is sent as it is and not asked for — until the service refuses it, when the field is what
+  // says so and takes another. A new link opened here starts over with its own.
+  const invitation = useInvitation();
+  const [refusedCode, setRefusedCode] = useState("");
+  const asksCode = !invitation || refusedCode === invitation;
   const form = useAuthForm({
-    initial: { inviteCode: "", email: "", password: "", displayName: "", handle: "", ...ACCEPTANCE_INITIAL },
+    initial: { inviteCode: invitation, email: "", password: "", displayName: "", handle: "", ...ACCEPTANCE_INITIAL },
     rules: { inviteCode: rules.inviteCode, email: rules.email, password: rules.newPassword, displayName: rules.displayName, handle: rules.handle, ...(asksTerms ? ACCEPTANCE_RULES : {}) },
     submit: async (v) => {
       try {
         await api.register({ inviteCode: v.inviteCode.trim(), email: v.email.trim(), password: v.password, displayName: v.displayName.trim(), handle: v.handle, ...(asksTerms ? acceptance() : {}) });
       } catch (err) {
         if (err?.code === "terms_required") setRefusedWithout(true);
+        if (err?.code === "invalid_invite") setRefusedCode(invitation);
         throw err;
       }
       setSentTo(v.email.trim());
     },
   });
+  const setField = form.set;
+  useEffect(() => {
+    if (invitation) setField("inviteCode", invitation);
+  }, [invitation]);
 
   if (sentTo) {
     // Registration answers alike for new and existing accounts, including when no mail was queued.
@@ -282,16 +317,18 @@ export function Register({ api, signedIn }) {
     );
   }
   return (
-    <AuthCard title="注册账号" lead="需要邀请码才能注册。" footer={signedIn ? <Link to="/">进入应用</Link> : <Link to="/signin">已有账号？去登录</Link>}>
+    <AuthCard title="注册账号" lead={invitation ? "你收到了邀请，填好下面几项就能注册。" : "需要邀请码才能注册。"} footer={signedIn ? <Link to="/">进入应用</Link> : <Link to="/signin">已有账号？去登录</Link>}>
       <FormBody form={form} submitLabel="注册">
-        <Field label="邀请码" error={form.errors.inviteCode}>
-          <input type="text" autoComplete="off" autoCapitalize="none" spellCheck={false} {...form.bind("inviteCode")} />
-        </Field>
+        {asksCode && (
+          <Field label="邀请码" error={form.errors.inviteCode}>
+            <input type="text" autoComplete="off" autoCapitalize="none" spellCheck={false} {...form.bind("inviteCode")} />
+          </Field>
+        )}
         <Field label="邮箱" error={form.errors.email}>
           <input type="email" autoComplete="email" inputMode="email" autoCapitalize="none" spellCheck={false} {...form.bind("email")} />
         </Field>
         <Field label="密码" hint="至少 10 位" error={form.errors.password}>
-          <input type="password" autoComplete="new-password" {...form.bind("password")} />
+          <PasswordInput autoComplete="new-password" {...form.bind("password")} />
         </Field>
         <Field label="昵称" hint="别人看到的名字，最多 40 个字" error={form.errors.displayName}>
           <input type="text" autoComplete="nickname" {...form.bind("displayName")} />
@@ -409,7 +446,7 @@ export function ResetPassword({ api }) {
     <AuthCard title="重置密码" lead="设置一个新密码。" footer={<Link to="/signin">回到登录</Link>}>
       <FormBody form={form} submitLabel="重置密码">
         <Field label="新密码" hint="至少 10 位" error={form.errors.password}>
-          <input type="password" autoComplete="new-password" {...form.bind("password")} />
+          <PasswordInput autoComplete="new-password" {...form.bind("password")} />
         </Field>
       </FormBody>
     </AuthCard>

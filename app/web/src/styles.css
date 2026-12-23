@@ -1816,6 +1816,12 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
 /* A line of the card's own under the form (注册's 「已经注册过？…」): the same 12px from the button as the links below it, not touching it. */
 .auth-card > p.muted { margin-top: 12px; }
 
+/* A password's box with its eye (auth/screens.jsx `PasswordInput`): the button stands in the box, over room kept free of the words. */
+.password-input { position: relative; display: flex; }
+.password-input input { flex: 1; min-width: 0; padding-right: 46px; }
+.password-input input::-ms-reveal { display: none; } /* (Edge draws an eye of its own.) */
+.password-input .icon-btn { position: absolute; top: 0; right: 0; width: 44px; height: 100%; color: var(--ink-3); }
+
 /* An Agent's account name in the create form: my handle and the dot, fixed, then the name part's box (family names). */
 .handle-input { display: flex; align-items: center; gap: 2px; min-width: 0; }
 .handle-input .handle-prefix { color: var(--ink-3); font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 50%; }

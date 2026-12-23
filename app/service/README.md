@@ -34,7 +34,7 @@ npm run migrate:down -- --name <migration> [--i-understand-this-deletes-data] [-
 npm run dev          # tsx watch src/server.ts
 npm test             # vitest, against TEST_DATABASE_URL
 npm run typecheck    # tsc --noEmit (src and tests)
-npm run invite:create -- --reason <category> [--case <ref>] [--ttl-hours <n>] [--uses <n>]   # signs in to the back office (ADMIN_ORIGIN) as an operator, then prints a new invite code once (default 72 h, at most 2160; default 1 sign-up; --uses 1-1000); Back office, The dispatcher
+npm run invite:create -- --reason <category> [--case <ref>] [--ttl-hours <n>] [--uses <n>]   # signs in to the back office (ADMIN_ORIGIN) as an operator, then prints a new invite code once and, on stderr, the link that fills it in, `<APP_ORIGIN>/register#<code>` (default 72 h, at most 2160; default 1 sign-up; --uses 1-1000); Back office, The dispatcher
 npm run invite:list                                 # every code by the first 8 characters of its hash (never the code): sign-ups taken / allowed, expiry, created, state
 npm run invite:revoke -- --prefix <hash prefix> --reason <category> [--case <ref>]   # signs in likewise; closes that code to further sign-ups (accounts already made stay); refused when the prefix matches none or several
 npm run inbox:list -- [--to <email>]                # the mail outbox
@@ -516,8 +516,8 @@ come from the session, never from the request.
   operation id (one spelling, lower case) is bound to operator + command + target + the hash of the validated input
   (`admin_operations`).
   The effect, audit row, receipt and security-log row commit together.
-- **Answers**: 200 `{receipt: {operationId, command, at, auditId, result}, replayed: false, once?}` — `once` (a new invite
-  code) is answered this one time, never stored, audited or logged. The same id and input again (a lost answer): 200
+- **Answers**: 200 `{receipt: {operationId, command, at, auditId, result}, replayed: false, once?}` — `once` (a new invite's
+  `code` and the `link` that carries it) is answered this one time, never stored, audited or logged. The same id and input again (a lost answer): 200
   `{receipt, replayed: true}`, the same receipt, no second effect, the permission checked again first. Refusals `{error}`:
   401 `unauthenticated` / `session_expired`, 403 `enrolment_required`, 404 `unknown_command`, 400 `invalid_request` (the
   envelope, or a reason the command does not take), 403 `forbidden` (the role lacks the permission), 400 `invalid_input`

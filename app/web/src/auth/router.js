@@ -95,6 +95,16 @@ export function navigate(path, { replace = false } = {}) {
   notify();
 }
 
+// ───────── an invitation's link
+/** What a code may look like after the `#` (app/service/src/auth/invites.ts makes 20 of these characters; the service judges it). */
+const INVITE = /^#([A-Za-z0-9_-]{6,100})$/;
+const readInvite = () => (cleanPath(globalThis.location.pathname) === "/register" && INVITE.exec(globalThis.location.hash)?.[1]) || "";
+/**
+ * The code of the invitation's link that is open (`/register#<code>`), "" for none. It stays where it is: what is after the `#` is sent to
+ * nobody, and a reload finds it again. (Another link pasted into this tab loads no page: the browser says it as a `popstate`.)
+ */
+export const useInvitation = () => useSyncExternalStore(subscribe, readInvite, readInvite);
+
 // ───────── where a signed-out visit was going
 let returnTo = null;
 /**
