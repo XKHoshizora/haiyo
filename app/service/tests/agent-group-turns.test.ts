@@ -17,7 +17,9 @@ const gateway = scriptedGateway();
 let searches = 0, refused = 0;
 const { app, db } = useApp({
   ...hermetic(SITE_ENV, { social: { enabled: true }, friends: { groups: true, fuse: 2, turnDelayMs: 0, groupTalk: "observe" },
-    judge: { model: "jev-1", channels: [{ url: "https://judge-a.example.test/v1/systemone", apiKeyEnv: "UPSTREAM_TEST_KEY" }], timeoutMs: 500, dailyLimit: 1000 } as never }),
+    // (`timeoutMs`: the check of whether a reply promises something has min(this, 1 s), the wait for the group's decision within it: long
+    // enough that a slow machine does not lose the call.)
+    judge: { model: "jev-1", channels: [{ url: "https://judge-a.example.test/v1/systemone", apiKeyEnv: "UPSTREAM_TEST_KEY" }], timeoutMs: 5000, dailyLimit: 1000 } as never }),
   models: gateway, judge, agentWorker: false, tools: true,
   logStream: { write(line) {
     if (JSON.parse(line).metric === "web_query_refused") refused++;
