@@ -45,7 +45,8 @@ export type Part =
   // somebody's words (agents/runtime/beside.ts); never sent, only read by the guard on the answer.
   | { type: "text"; text: string; whenLowered?: string; whenNoTools?: string; note?: true }
   | { type: "image"; mime: string; data: Uint8Array }
-  | { type: "file"; mime: "application/pdf"; name: string; data: Uint8Array };
+  // `pages`: what it is counted by (metering/prices.ts `pdfTokens`), where they could be told; never sent.
+  | { type: "file"; mime: "application/pdf"; name: string; data: Uint8Array; pages?: number };
 
 /**
  * A tool call an earlier reply of this conversation made, returned in its history (README "Agents and runs", Earlier tool

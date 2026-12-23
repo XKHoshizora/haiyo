@@ -3722,7 +3722,7 @@ outward result is the line of the person the call is for (the sender; for an Age
   them, oldest dropped first, within that cap, as in its own conversation (What the model is shown): the cap replaces
   the model's context as the budget when the context would hold more. It is the service's estimate — text in weight,
   times the model's learned ratio when it is above 1 (Metering, Token estimates), labels and quotes included, 1 500 an
-  image, 300 per KB of PDF — so a provider may bill an
+  image, 3 000 a page of PDF — so a provider may bill an
   image or a PDF at more. The system text, the roster included, comes on top of it. Its own conversation has no such cap.
   Every call of its assignment is shown, whatever the 80 and the cap leave out (a call older than the latest 80 is read by its
   seq; past the cap, cut from the front to what is left): when it answers two or more, each one's label says so,
@@ -8144,7 +8144,9 @@ releases a run and after a persona draft ends, and also looks every 2 s (another
 - Attachments, read only through the download's own permission with the Agent as reader, and only after their stored
   size passed the limit: a PNG, JPEG or WebP image (what all four protocols take) of at most 5 MB as the image when the
   model sees images, else `[图片：name]` (a GIF always; at most 10 images a call, the newest); a PDF of at most 10 MB as the file when the model reads PDFs,
-  else `[文件：name]`; audio as below, any other file as `[文件：name]` followed by its text when its bytes are text — valid UTF-8, no
+  else `[文件：name]` (one PDF sent several times, told by its bytes, goes once a call, at its newest place; each other place has its label
+  followed by `（和下面的[文件：name]是同一份文件，内容只在那里）` (上面 for a second copy in one album), from what the budget has left, and
+  counts as shown: `ContextPlan.sameAs`); audio as below, any other file as `[文件：name]` followed by its text when its bytes are text — valid UTF-8, no
   NUL, at most 1 in 100 characters a control character other than tab, line breaks and form feed; decided by the bytes,
   not the name or type — at most 100 000 characters a file and 200 000 a call (newest first), cut with `…（已截断）`, a
   byte-order mark dropped and what message text may not hold removed (bidi controls, control characters); else
@@ -8156,7 +8158,8 @@ releases a run and after a persona draft ends, and also looks every 2 s (another
   an album, a file out of the tool's reach is marked `（未展示：…）` with why. A file is read at most 4 bytes per character it may still
   show, and its first 4 KB decide whether the rest is read. A message with only an attachment is a turn like any other. At most 20 MiB of attachments are
   held for one call, whatever their kind (four images of 5 MiB, or two PDFs of 10 MiB, fill it; an attachment that would
-  pass it is named), each checked on its stored size before a byte is read. **Memory:** the worst case for one reply is
+  pass it is named), each checked on its stored size before a byte is read (a PDF's pages are counted once it is read, and remembered in the
+  process: one too long for the call is not read for every reply after it). **Memory:** the worst case for one reply is
   20 MiB of attachment bytes, held in up to about five copies at its peak (the bytes, the model library's base64 text of
   them, a third larger, the request body holding that text, and its encoded bytes), and at most
   `AGENT_MAX_RUNS_IN_FLIGHT` (16) replies run at once: about 16 × 20 MiB × 5 = 1.6 GiB for the whole service at the
@@ -8194,7 +8197,7 @@ releases a run and after a persona draft ends, and also looks every 2 s (another
   and the system text (and, for a reply offered tools, their reservation: Tools in a reply), less a tenth of what that
   leaves (kept free for what the estimate may be short by), counted in the
   service's one measure (text in weight, `ceil(utf-8 bytes / 3)`, times the model's learned ratio when it is above 1;
-  1 500 an image, 300 per KB of PDF; Metering, Token estimates) — the system text, every message, the notes passage's
+  1 500 an image, 3 000 a page of PDF; Metering, Token estimates) — the system text, every message, the notes passage's
   share and the cut of the newest message alike. What fits, in this order: the current turn (the owner's messages after
   the Agent's last) by name only, newest first — the owner's newest message is always there, cut from the front (`…`
   then as much of its end as the budget holds, in weight) when it alone is over the budget (which then holds at least 200 tokens: with less the run fails
@@ -9868,7 +9871,12 @@ usage, memory's sizes — is one measure, *weight*: `ceil(utf-8 bytes / 3)` (How
 for is a bound, not an estimate: Admission). A
 Chinese, Japanese or Korean character weighs 1 and a Latin letter a third, so 3 000 English letters are 1 000 tokens, as
 1 000 Chinese characters are (until this, a token was a character, three times too many for Latin text). Images (1 500)
-and PDFs (300 per KB) keep their constants. What one model really counts for a weight is its own, so a call's input
+and PDFs (3 000 a page) keep their constants. A PDF's pages are counted from its bytes (`src/attachments/pdf-pages.ts`: its page objects,
+those packed in object streams included; `tests/pdf-pages.test.ts`), and one whose pages cannot be told — encrypted, or packed another
+way — is counted at 300 per KB. Vendors bill pages (`docs/research/2026-12-09-model-file-support.md`): Anthropic, the dearest, 1 500 to 3 000
+for a page's text and at most 1 568 for its picture; Gemini about 560 in all; OpenAI both without a number. 3 000 is a page of ordinary text
+with its picture at the dearest. By its size alone (every PDF until 2026-12-24) a one-page list of 90 KB was planned at 27 153, and a scan of
+2 MB fitted no call. What one model really counts for a weight is its own, so a call's input
 estimate is corrected by its model's *ratio*, learned from replies: admission records on a reply's run its estimate at
 ratio 1 (`agent_runs.input_estimate`, only when the call showed text alone: an image's or a PDF's real tokens are not
 text's) and the key of its model's ratio (`ratio_key`: `site:<id>` for a site model, shared by every owner's calls of
@@ -9903,7 +9911,7 @@ exactly what was sent. A reply offered tools (Agents and runs, Tools in a reply)
 **Admission** decides, once, the one source the call is charged to, and holds against that source the most the call can
 cost until it is settled — a bound, not an estimate: its input's text at its utf-8 bytes, since no tokenizer counts more
 than one token a byte, but never more than the model's context leaves beside the call's output limit, since no request
-carries more input (`holdTokens`; whatever the model's ratio: Token estimates), plus 1 500 per image and 300 per KB of
+carries more input (`holdTokens`; whatever the model's ratio: Token estimates), plus 1 500 per image and 3 000 per page of
 PDF, plus the call's whole output limit (at a reasoning level, its thinking allowance included: Calling a
 model), at the model's prices. So text an upstream counts at up to a token a byte never costs more than was held. A hold larger than
 the call's cost takes nothing from the owner: the call is charged what it cost, and a larger hold only makes other

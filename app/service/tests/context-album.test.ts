@@ -336,6 +336,8 @@ async function answer(reply: string) {
   expect(await app.agentWorker.runOnce()).toBe(true);
 }
 const PDF = Buffer.from(`%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n${"% filler\n".repeat(30)}trailer\n<< /Root 1 0 R >>\n%%EOF\n`, "latin1");
+/** Another file: one PDF sent twice is shown once (context.test.ts). */
+const OTHER_PDF = Buffer.concat([PDF, Buffer.from("% another\n")]);
 const BINARY = Buffer.from([0x50, 0x4b, 0x00, 0x01, 0xff, 0xfe, 0x00, 0x00, 0x13, 0x37]);
 
 let txn = 0;
@@ -580,7 +582,7 @@ describe("albums as stored, through the readers", () => {
       ["x.bin", BINARY],
       ["t2.txt", "二"],
       ["p3.png", PNG],
-      ["d2.pdf", PDF],
+      ["d2.pdf", OTHER_PDF],
       ["p4.png", PNG],
       ["t3.txt", "三"],
     ];
@@ -589,7 +591,7 @@ describe("albums as stored, through the readers", () => {
     const parts = lastCall().messages.flatMap((m) => m.parts);
     const expected = files.flatMap(([name, data]) => {
       if (name.endsWith(".png")) return [{ type: "text", text: `[图片：${name}]` }, { type: "image", mime: "image/png", data: PNG }];
-      if (name.endsWith(".pdf")) return [{ type: "text", text: `[文件：${name}]` }, { type: "file", mime: "application/pdf", name, data: PDF }];
+      if (name.endsWith(".pdf")) return [{ type: "text", text: `[文件：${name}]` }, { type: "file", mime: "application/pdf", name, data: data as typeof PDF }];
       if (name.endsWith(".txt")) return [{ type: "text", text: `[文件：${name}]` }, { type: "text", text: data as string }];
       return [{ type: "text", text: `[文件：${name}]${notShownSuffix("not_text")}` }];
     });
