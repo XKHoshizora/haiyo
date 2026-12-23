@@ -535,7 +535,7 @@ describe("a reply's thinking in a group is its Agent's owner's only", () => {
   const THINK = { owner: "THINK-OWNER-gr5 想想周六", ned: "THINK-NED-gr5 想想周日", only: "ONLYINTHOUGHTgr5" };
   const OWNERS_THOUGHT = `${THINK.owner} ${THINK.only}`;
   /** The keys of a message no reader is shown anything only its owner may see of. */
-  const PLAIN_KEYS = ["conversationId", "createdAt", "kind", "senderId", "seq", "text"];
+  const PLAIN_KEYS = ["conversationId", "createdAt", "kind", "plainLinks", "senderId", "seq", "text"];
   /** The keys its owner reads of their own Agent's reply: its thinking, and which model and level gave it (`via`). */
   const OWNERS_KEYS = [...PLAIN_KEYS, "reasoning", "via"].sort();
 

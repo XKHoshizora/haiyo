@@ -168,6 +168,12 @@ export interface ToolOutcome {
    * still fails, and the file is retired with it.
    */
   carries?: true | "note";
+  /**
+   * The call changed something: a timer set, changed or stopped, somebody asked. Only after such a call can what the reply said before it
+   * (「好的，我来定」) stand as its whole answer (worker.ts `toolReply`, `changed`): a call that only looked something up, or that could not do
+   * what was asked, leaves it to be told. Said by the tool that did it, never shown to the model.
+   */
+  changed?: true;
   /** The drawing tool asked for another description in this very reply. Only the tool knows which
    * checks do that. The worker keeps the drawing live without reading the words given to the model. */
   retryDrawing?: true;
@@ -218,7 +224,10 @@ export interface Estimated {
  * provider's list or called through none of its provider's interfaces (unavailable), its provider gone, a site model no
  * longer configured (models/resolve.ts `resolveModel` null); no
  * call is made, and only choosing another model helps. `model_refused`: the provider does not serve the model on the
- * interface it was called through (models/gateway.ts `refusalOf`); permanent, never retried by itself.
+ * interface it was called through (models/gateway.ts `refusalOf`); permanent, never retried by itself. `content_refused`: the provider
+ * will not take what was sent; the same request would be refused again, so the run's calls are left out of what that model is sent from
+ * then on (agents/context.ts `loadPage`), and another model may be asked. `answer_refused`: the provider held back what the model
+ * wrote; another attempt may write another answer, but only its owner asks for it.
  */
 export type RunErrorCode =
   | "provider_rejected"
@@ -233,7 +242,9 @@ export type RunErrorCode =
   | "picture_not_made"
   | "took_too_long"
   | "model_gone"
-  | "model_refused";
+  | "model_refused"
+  | "content_refused"
+  | "answer_refused";
 
 /**
  * How a run ends, as the worker saw it. `finish` records what is true under the Agent's lock: a reply that was posted
@@ -276,7 +287,7 @@ export const UNAVAILABLE = { status: "failed", error: "provider_unavailable" } a
  * lost, what its row recorded, `agent_runs.progressed`, and at a release what the worker knew: `AgentPort.release`).
  * - `upstream`: the call failed with an error of the gateway's (`code`), with the upstream's HTTP status when it answered one;
  * - `cut`: the stream ended without its finish; `timeout`: the reply's own time ran out;
- * - `nothing`: the answer finished and nothing visible was left (a content refusal, only thinking, a persona block cut at
+ * - `nothing`: the answer finished and nothing visible was left (only thinking, a persona block cut at
  *   the limit, a group reply that was only the mark and labels);
  * - `lost`: the service lost the run mid-call (start-up recovery, the release at a stop or shutdown, the stale-run sweep).
  */
@@ -390,6 +401,11 @@ export interface Reply extends LookupFields {
    * stop, a time-out, `extend` ending it, a reply offered no tools.
    */
   toolCalls?: readonly ToolTrace[];
+  /**
+   * Its tools did what was asked and it said nothing after them: `text` is what it said before them, which its acknowledgement shows
+   * already. That very message becomes the reply; no second one is posted.
+   */
+  ahead?: true;
   /** Only which delivery labels the final answer copied, before taking the labels out. */
   claimed?: { picture: boolean; file: boolean };
   /**

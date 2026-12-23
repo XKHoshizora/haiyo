@@ -74,6 +74,8 @@ const anotherSession = async (who: Actor): Promise<Actor> => ({ ...who, cookie: 
 const contentFree = async (who: Actor) => expect((await api(app, who, "PATCH", "/api/me", { notificationDetail: "none" })).status).toBe(200);
 /** Registers a phone for `who`'s session; returns its token. */
 const phone = async (who: Actor): Promise<string> => {
+  // What was announced before this phone was there (the invitation to a group just made) has gone out: none of it is this phone's.
+  await app.push.idle();
   const token = newToken();
   expect((await api(app, who, "POST", "/api/push/devices", { token, env: "production" })).status).toBe(200);
   return token;
@@ -299,7 +301,7 @@ describe("present: the phone's own session has a socket", () => {
       expect([meanwhile, requests().length]).toEqual([meanwhile, 0]);
       expect([meanwhile, app.push.flush()]).toMatchObject([meanwhile, { sent: 0, stale: 1 }]);
     }
-  });
+  }, 40_000); // (Four times the 3 s of an unanswered ping, and twelve sign-ups.)
 
   test("a read during the ping cancels only the first banner", async () => {
     const a = await signUp(app, "newer_a");

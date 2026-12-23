@@ -5,7 +5,7 @@ import { accountEligible } from "../../../session.ts";
 import { lockAgent } from "../../store.ts";
 import type { HubControl } from "../contracts.ts";
 import { byUrlSql } from "../kind.ts";
-import { detach, endDetached, lockBinding, type Detached } from "../pairing.ts";
+import { detach, endDetached, lockBinding, type Detached } from "../detach.ts";
 import { CLOUD_SCOPE, type CloudProduct } from "./products.ts";
 
 /**

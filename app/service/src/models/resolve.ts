@@ -172,9 +172,16 @@ export function providerAudio(id: string, model: ProviderModel, interfaces: Prov
  */
 export const routeOf = (call: Pick<ModelCall, "upstreamId" | "protocol" | "model">): string => `${call.upstreamId ?? ""} ${call.protocol} ${call.model}`;
 
+/** What `modelRoutes` puts before the route of a provider's model that has answered there since it was last refused. */
+const ANSWERED = /^answered \S+ /;
+
+/** A route of `modelRoutes` as `routeOf` writes it, and as a run records it: without what it says of an answer there. */
+export const plainRoute = (route: string): string => route.replace(ANSWERED, "");
+
 /**
- * Each model's route for retry comparison, read without opening any key. A reply supersedes a refusal at the same
- * address. A new key alone does not: the store retires both observations when the key changes.
+ * Each model's route for retry comparison, read without opening any key. A reply supersedes a refusal of the model at the same
+ * address, so the route then says so and is another than the refused run's (`plainRoute` where only the address counts).
+ * A new key alone does not: the store retires both observations when the key changes.
  * null for one that is not there to call (`modelsUsable` false). One read of the owner's providers when any model is a provider's.
  */
 export async function modelRoutes(q: Queryable, config: RouteConfig, ownerId: string, models: ReadonlyArray<AgentRow["model"]>): Promise<Array<string | null>> {
