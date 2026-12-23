@@ -4,7 +4,7 @@ import { announceEnded, leaveGroupsOfDeleted } from "../agents/group-leave.ts";
 import type { DbAgentPort } from "../agents/port-impl.ts";
 import { interruptRuns } from "../agents/runs.ts";
 import { lockAgent, setAgentState } from "../agents/store.ts";
-import { isMissingBlob, type BlobStore } from "../attachments/blob.ts";
+import { ERASURE_LIST_KEY, isMissingBlob, type BlobStore } from "../attachments/blob.ts";
 import { holdBlob } from "../attachments/pending.ts";
 import type { Config } from "../config.ts";
 import type { ConversationEvents } from "../conversations/events.ts";
@@ -667,7 +667,7 @@ async function scrubReceipts(t: Tx, personId: string, ids: string[], authUserId:
  * round 3: a backup from before a person signed up or renamed has no hash of their name either): at start the server puts every line of
  * it back (`reapplyErasureList`).
  */
-export const ERASURE_LIST_KEY = "erasures-list";
+export { ERASURE_LIST_KEY };
 
 const HASH_LINE = /^h:[0-9a-f]{64}$/;
 

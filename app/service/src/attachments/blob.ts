@@ -1,5 +1,5 @@
 import { createReadStream, createWriteStream } from "node:fs";
-import { mkdir, rename, rm } from "node:fs/promises";
+import { mkdir, open, rename, rm } from "node:fs/promises";
 import path from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -8,6 +8,7 @@ import { DeleteObjectCommand, GetObjectCommand, S3Client } from "@aws-sdk/client
 import { Upload } from "@aws-sdk/lib-storage";
 import type { Config } from "../config.ts";
 import { untilAborted } from "../until-aborted.ts";
+import { lockedFiles, type WordsFiles } from "../words/files.ts";
 
 /** An inclusive byte range of a blob (the HTTP kind: both ends are bytes of the file). */
 export interface ByteRange {
@@ -35,6 +36,12 @@ export interface BlobStore {
    * missing key is not an error.
    */
   delete(key: string, call?: BlobCall): Promise<void>;
+}
+
+/** Where the bytes lie. The service has it behind a lock (words/files.ts `lockedFiles`), which asks one thing more of it. */
+export interface RawBlobStore extends BlobStore {
+  /** The first `bytes` bytes of the blob (all of a shorter one) and its size; rejects as `get` does when the key is absent. */
+  start(key: string, bytes: number): Promise<{ bytes: Buffer; size: number }>;
 }
 
 /**
@@ -74,7 +81,7 @@ function counted(body: Readable | Buffer): { stream: Readable; size: () => numbe
   return { stream, size: () => size };
 }
 
-export function fsBlobStore(dir: string): BlobStore {
+export function fsBlobStore(dir: string): RawBlobStore {
   const root = path.resolve(dir);
   const file = (key: string) => path.join(root, checkKey(key));
   return {
@@ -102,6 +109,16 @@ export function fsBlobStore(dir: string): BlobStore {
         stream.once("error", reject);
       });
       return stream;
+    },
+    async start(key, bytes) {
+      const at = await open(file(key));
+      try {
+        const { size } = await at.stat();
+        const { buffer, bytesRead } = await at.read(Buffer.alloc(Math.min(bytes, size)), 0, Math.min(bytes, size), 0);
+        return { bytes: buffer.subarray(0, bytesRead), size };
+      } finally {
+        await at.close();
+      }
     },
     async delete(key) {
       await rm(file(key), { force: true });
@@ -159,7 +176,7 @@ function cutBy(s3: S3Client, signal: AbortSignal): S3Client {
 }
 
 /** `client` is injectable for tests; production builds one from the config. */
-export function s3BlobStore(cfg: S3Config, client?: S3Client): BlobStore {
+export function s3BlobStore(cfg: S3Config, client?: S3Client): RawBlobStore {
   const s3 =
     client ??
     new S3Client({
@@ -195,15 +212,43 @@ export function s3BlobStore(cfg: S3Config, client?: S3Client): BlobStore {
       // No Content-Range: the service sent the whole object (some S3-compatible services ignore Range). Only the slice is passed on.
       return sliced(out.Body, range);
     },
+    async start(key, bytes) {
+      let out;
+      try {
+        out = await s3.send(new GetObjectCommand({ Bucket: cfg.bucket, Key: checkKey(key), Range: `bytes=0-${bytes - 1}` }));
+      } catch (err) {
+        // (An empty object has no first byte to give.)
+        if ((err as { name?: string }).name === "InvalidRange") return { bytes: Buffer.alloc(0), size: 0 };
+        throw err;
+      }
+      if (!(out.Body instanceof Readable)) throw new Error("unexpected S3 body type");
+      // The whole object's size: behind the slash of a 206, or the length of a whole object (a service that ignores Range).
+      const size = out.ContentRange === undefined ? out.ContentLength : Number(/\/(\d+)$/.exec(out.ContentRange)?.[1]);
+      const chunks: Buffer[] = [];
+      let got = 0;
+      for await (const chunk of out.Body as AsyncIterable<Buffer>) {
+        chunks.push(chunk);
+        got += chunk.length;
+        if (got >= bytes) break;
+      }
+      if (size === undefined || !Number.isSafeInteger(size)) throw new Error("S3 did not say how large the object is");
+      return { bytes: Buffer.concat(chunks).subarray(0, bytes), size };
+    },
     async delete(key, call = {}) {
       await s3.send(new DeleteObjectCommand({ Bucket: cfg.bucket, Key: checkKey(key) }), call.signal ? { abortSignal: call.signal } : {});
     },
   };
 }
 
-/** `fsBlobStore(config.blobDir)` unless the S3 settings are present. */
-export function createBlobStore(config: Config): BlobStore {
-  return config.s3 ? s3BlobStore(config.s3) : fsBlobStore(config.blobDir);
+/** The erasure list's copy outside the database (accounts/erase.ts): ids alone, and it must be readable whatever was lost. */
+export const ERASURE_LIST_KEY = "erasures-list";
+
+/**
+ * `fsBlobStore(config.blobDir)` unless the S3 settings are present, behind the lock of words/files.ts: it opens locked files and reads old
+ * ones as they are. New ones are not locked yet: that begins with the words of the database (the second part of the change).
+ */
+export function createBlobStore(config: Config): WordsFiles {
+  return lockedFiles(config.s3 ? s3BlobStore(config.s3) : fsBlobStore(config.blobDir), { lock: false, readable: [ERASURE_LIST_KEY] });
 }
 
 export function isMissingBlob(err: unknown): boolean {
