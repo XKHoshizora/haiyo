@@ -2,15 +2,15 @@ import { groupsOn, socialCanSendMany, VISIBLE_JOIN, type ConversationType } from
 import type { Config } from "../config.ts";
 import { personCloseSql, personSql } from "../errands/store.ts";
 import type { ErrandState, Side } from "../errands/types.ts";
-import { onSnapshot, type Db, type Tx } from "../db.ts";
+import { onSnapshot, tableThere, type Db, type Tx } from "../db.ts";
 import { MESSAGE_COLUMNS, toStored, type MessageRow, type StoredMessage, type WireMessage } from "../messages/model.ts";
 import { mentionedIn, readPrincipals, type SyncPrincipal } from "../messages/principals.ts";
 import { toWireFor, type ReadConfig } from "../messages/read.ts";
 import { friendChatShapes, type FriendChatShape } from "../social/friend-chat.ts";
-import { canDirectSendMany, type DirectRefusal } from "../social/relations.ts";
+import { directRefusal, directStandingSql, type DirectStanding } from "../social/relations.ts";
 import { waitingSql, whispersFrom } from "../whispers/store.ts";
 import { attentionAfterSql, mutedSql, removedSql } from "../conversations/attention.ts";
-import { readingSql, unreadTotal, type Reading } from "./unread.ts";
+import { readingSql, unreadTotalSql, type Reading } from "./unread.ts";
 import { wireWhispers, type WireOptions, type WireWhisper } from "../whispers/wire.ts";
 
 /** What sync and catch-up read by: the site models' labels (messages), the site's time zone and `WHISPERS` (whispers). */
@@ -150,27 +150,19 @@ export interface CatchUp {
 }
 
 /**
- * What every member of a social conversation is shown of it: its two participants (lower id first) and the participating Agents
- * with their owners, for all `ids` in one statement. Nothing owner-only (no `paused`, no `deleted`: attack I12).
+ * SQL (jsonb): what every member of the social conversation `c` is shown of it: its two participants (lower id first) and the
+ * participating Agents with their owners. Nothing owner-only (no `paused`, no `deleted`: attack I12). Null for one with no pair.
  */
-async function socialShapes(t: Tx, ids: readonly string[]): Promise<Map<string, SyncSocial>> {
-  const out = new Map<string, SyncSocial>();
-  if (ids.length === 0) return out;
-  const { rows } = await t.query<{ id: string; a_id: string; b_id: string; agent_id: string; owner_id: string }>(
-    `select sp.conversation_id as id, sp.a_id, sp.b_id, p.id as agent_id, p.owner_id
-       from social_pairs sp join principals p on p.id in (sp.a_id, sp.b_id) and p.kind = 'agent'
-      where sp.conversation_id = any($1::uuid[])
-      order by sp.conversation_id, p.id`,
-    [ids],
-  );
-  for (const r of rows) {
-    const shape = out.get(r.id) ?? { participants: [r.a_id, r.b_id] as [string, string], agents: [] };
-    shape.agents.push({ id: r.agent_id, ownerId: r.owner_id });
-    out.set(r.id, shape);
-  }
-  // One with no pair is the pair chat of two Agent friends: read only when one is among them (no statement more for anyone else).
-  if (out.size < new Set(ids).size) for (const [id, shape] of await friendChatShapes(t, ids.filter((id) => !out.has(id)))) out.set(id, shape);
-  if (out.size < new Set(ids).size) {
+const pairSql = `(select jsonb_build_object('participants', jsonb_build_array(sp.a_id, sp.b_id), 'agents',
+                     (select jsonb_agg(jsonb_build_object('id', p.id, 'ownerId', p.owner_id) order by p.id)
+                        from principals p where p.id in (sp.a_id, sp.b_id) and p.kind = 'agent'))
+                from social_pairs sp where sp.conversation_id = c.id)`;
+
+/** The same of the social conversations `ids` that have no pair: asked only when somebody has one. */
+async function pairlessShapes(t: Tx, ids: readonly string[]): Promise<Map<string, SyncSocial>> {
+  // The pair chat of two Agent friends.
+  const out = new Map<string, SyncSocial>(await friendChatShapes(t, ids));
+  if (out.size < ids.length) {
     // Preserve the group itself when a person who joined outstays the last Agent. Their
     // speaking row still carries the group into sync, with an empty list of Agents.
     const groups = await t.query<{ id: string; agent: string | null; owner_id: string | null; group_stopped: boolean }>(
@@ -192,14 +184,49 @@ async function socialShapes(t: Tx, ids: readonly string[]): Promise<Map<string, 
   return out;
 }
 
+/** A removal is replayed to a reconnecting client for this long (a client away longer starts from a fresh read anyway), and at most this many. */
+const REMOVED_REPLAY_DAYS = 7;
+const REMOVED_REPLAY_MAX = 500;
+
+/**
+ * SQL (jsonb): the latest removals in `c` that the seat `me` may be told of, each `[seq, recalled, when]` (`messages_removed_at`).
+ */
+const removalsSql = `(select jsonb_agg(jsonb_build_array(x.seq, x.recalled, x.at)) from (
+              select m.seq, m.body -> 'recalled' = 'true'::jsonb as recalled, extract(epoch from m.removed_at) as at
+                from messages m
+               where m.conversation_id = c.id and m.seq > me.joined_seq and m.removed_at > now() - make_interval(days => ${REMOVED_REPLAY_DAYS})
+               order by m.removed_at desc limit ${REMOVED_REPLAY_MAX}) x)`;
+
+/** What stands beside the entries in a full sync: about the caller, not about one conversation. */
+interface Mine {
+  entries: SyncConversation[];
+  unreadTotal: number;
+  removed: NonNullable<SyncView["removed"]>;
+  /** Whether a whisper was ever written for the caller: with none, none is looked for. */
+  whispered: boolean;
+  /** `accounts.time_zone` as stored. */
+  timeZone: string | null;
+}
+
 /**
  * The caller's entries for the conversations they are currently in (all of them, or only `onlyId`), in
  * `/api/sync` order: what both `GET /api/sync` and `GET /api/conversations/:id` answer.
+ *
+ * Everything about a conversation that hangs on nothing but the caller and it is read by one statement, however many there are, and with
+ * all of them what the sync says about the caller comes along: everybody asks for this at once when the service was started again, and each
+ * statement more is one more trip there and back on one of ten connections. What only some conversations need (a social conversation's
+ * write rule, an errand's thread) is asked by itself, and only when there is one.
  */
-async function conversationEntries(t: Tx, me: string, config: Pick<Config, "whispers" | "social" | "errands">, onlyId: string | null = null, counts?: Record<string, Reading>): Promise<SyncConversation[]> {
+async function readMine(t: Tx, me: string, config: Pick<Config, "whispers" | "social" | "errands">, onlyId: string | null = null): Promise<Mine> {
   const ttlHours = config.whispers.elsewhereTtlHours;
-  const conversations = await t.query<{
-    id: string;
+  const all = onlyId === null;
+  // On a schema from before the replay's index (during a rollback) there is nothing to replay.
+  const replay = all && (await tableThere(t, "messages_removed_at"));
+  const { rows } = await t.query<{
+    total?: string;
+    whispered?: boolean;
+    time_zone?: string | null;
+    id: string | null;
     type: ConversationType;
     title: string | null;
     creator_id: string;
@@ -223,10 +250,24 @@ async function conversationEntries(t: Tx, me: string, config: Pick<Config, "whis
     gist_at: string | null;
     agent_read_seq: string | null;
     whispers: string;
+    members: Array<{ id: string; role: Role }>;
+    standing: DirectStanding | null;
+    pair: { participants: string[]; agents: SyncSocial["agents"] | null } | null;
+    removals: Array<[seq: number, recalled: boolean | null, at: number]> | null;
+    own_errands: SyncConversation["errands"] | null;
   }>(
     // A direct chat's other party comes from its pair (direct_pairs), the one source the send path uses;
     // only the peer's read marker is read from their membership.
-    `select c.id, c.type, c.title, c.creator_id,
+    `with ${all ? `unread as materialized (${unreadTotalSql(config, true)}),` : ""}
+     ${
+       // Errands (A8b), read only while `ERRANDS.enabled`: the ones asked from each of my own conversations that are still live, oldest first.
+       config.errands.enabled
+         ? `own as (select e.own_conversation_id, jsonb_agg(jsonb_build_object('id', e.id, 'targetId', e.target_id, 'state', e.state) order by e.created_at, e.id) as errands
+                    from errands e where e.owner_id = $1 and e.state in ('drafting', 'holding', 'open') group by 1),`
+         : ""
+     }
+     mine as materialized (
+     select c.id, c.type, c.title, c.creator_id,
             case when c.type = 'group' and c.avatar_key is not null then c.avatar_version end as avatar_version,
             c.seq, c.closed_at is not null as closed, c.created_at, me.role, me.read_seq,
             pair.peer_id, peer.read_seq as peer_read_seq,
@@ -240,7 +281,12 @@ async function conversationEntries(t: Tx, me: string, config: Pick<Config, "whis
             ac.agent_id, ag.paused as agent_paused, ag.deleted_at is not null as agent_deleted, agm.read_seq as agent_read_seq,
             me.joined_seq, coalesce((to_jsonb(me) ->> 'seat_version')::integer, 1) as seat_version,
             ${attentionAfterSql("me")} as attention_after_seq, ${mutedSql("me")} as muted, ${removedSql("me")} as removed,
-            ${counts ? "null" : `(${readingSql(config)})`} as reading,
+            ${all ? "" : `(${readingSql(config)}) as reading,`}
+            (select jsonb_agg(jsonb_build_object('id', ms.principal_id, 'role', ms.role) order by ms.joined_seq, ms.id)
+               from memberships ms where ms.conversation_id = c.id and ms.left_seq is null) as members,
+            case when pair.peer_id is not null then (select to_jsonb(s) from (select ${directStandingSql("$1::uuid", "pair.peer_id")}) s) end as standing,
+            case when c.type = 'agent_social' then ${pairSql} end as pair,
+            ${replay ? removalsSql : "null::jsonb"} as removals,
             -- The caller's own whispers there that wait for an answer (open, offering a button; a found-elsewhere one neither
             -- told nor telling, with a hit left to read: whispers/store.ts), and nobody else's (owner_id is the reader).
             (select count(*) from whispers w
@@ -258,50 +304,36 @@ async function conversationEntries(t: Tx, me: string, config: Pick<Config, "whis
        left join agents ag on ag.principal_id = ac.agent_id
        left join memberships agm
          on agm.conversation_id = c.id and agm.principal_id = ac.agent_id and agm.left_seq is null
-      where me.principal_id = $1 and me.left_seq is null and ($2::uuid is null or me.conversation_id = $2::uuid)
-      order by c.created_at, c.id`,
+      where me.principal_id = $1 and me.left_seq is null and ($2::uuid is null or me.conversation_id = $2::uuid))
+     select mine.*, ${config.errands.enabled ? "own.errands" : "null::jsonb"} as own_errands
+            ${
+              all
+                ? `, unread.total, unread.counts -> mine.id::text as reading, exists (select 1 from whispers w where w.owner_id = $1) as whispered,
+            (select to_jsonb(a) ->> 'time_zone' from accounts a where a.principal_id = $1) as time_zone`
+                : ""
+            }
+       from ${all ? "unread left join mine on true" : "mine"} ${config.errands.enabled ? "left join own on own.own_conversation_id = mine.id" : ""}
+      order by mine.created_at, mine.id`,
     [me, onlyId],
   );
-  if (conversations.rows.length === 0) return [];
-
-  const members = await t.query<{ conversation_id: string; principal_id: string; role: Role; is_creator: boolean }>(
-    `select ms.conversation_id, ms.principal_id, ms.role, (c.type = 'group' and c.creator_id = ms.principal_id) as is_creator
-       from memberships me
-       join conversations c on c.id = me.conversation_id
-       join memberships ms on ms.conversation_id = me.conversation_id and ms.left_seq is null
-      where me.principal_id = $1 and me.left_seq is null and ($2::uuid is null or me.conversation_id = $2::uuid)
-      order by ms.joined_seq, ms.id`,
-    [me, onlyId],
-  );
-  const membersOf = new Map<string, SyncConversation["members"]>();
-  for (const r of members.rows) {
-    const list = membersOf.get(r.conversation_id) ?? [];
-    list.push({ id: r.principal_id, role: r.role, isCreator: r.is_creator });
-    membersOf.set(r.conversation_id, list);
-  }
-
-  const verdicts = await canDirectSendMany(
-    t,
-    me,
-    conversations.rows.flatMap((c) => (c.peer_id ? [c.peer_id] : [])),
-  );
-  /** A direct chat without a verdict (cannot happen) shows as refused, never as allowed. */
-  const directVerdict = (peerId: string | null): DirectRefusal | null => {
-    const verdict = peerId ? verdicts.get(peerId) : undefined;
-    return verdict === undefined ? "not_friends" : verdict;
-  };
-  // A social conversation: who is in it, and the write rule's answer for all of them in one statement (`socialCanSendMany`).
-  const socialIds = conversations.rows.filter((c) => c.type === "agent_social").map((c) => c.id);
-  const socialOf = await socialShapes(t, socialIds);
+  // (Somebody in no conversation is one row with no id: what was read about them alone.)
+  const conversations = rows.filter((c): c is typeof c & { id: string } => c.id !== null);
+  const socialIds = conversations.filter((c) => c.type === "agent_social").map((c) => c.id);
+  const socialOf = new Map<string, SyncSocial>();
+  for (const { id, pair } of conversations) if (pair?.agents) socialOf.set(id, { participants: pair.participants, agents: pair.agents });
+  const pairless = socialIds.filter((id) => !socialOf.has(id));
+  if (pairless.length > 0) for (const [id, shape] of await pairlessShapes(t, pairless)) socialOf.set(id, shape);
+  // The write rule's answer for all of them in one statement.
   const socialVerdicts = await socialCanSendMany(t, socialIds, config, me);
-  const errandsOf = config.errands.enabled ? await errandFields(t, me, conversations.rows.map((c) => c.id), config.errands.lifetimeHours) : { thread: new Map(), own: new Map() };
-  return conversations.rows.map((c) => {
-    const thread = errandsOf.thread.get(c.id);
-    const own = errandsOf.own.get(c.id);
-    const verdict = c.type === "direct" ? directVerdict(c.peer_id) : c.agent_deleted ? "agent_deleted" : null;
+  const threads = config.errands.enabled ? await errandThreads(t, me, socialIds, config.errands.lifetimeHours) : new Map<string, NonNullable<SyncConversation["errand"]>>();
+  const entries = conversations.map((c): SyncConversation => {
+    const thread = threads.get(c.id);
+    const own = c.own_errands;
+    // (A direct chat with no pair, which cannot happen, shows as refused, never as allowed.)
+    const verdict = c.type === "direct" ? (c.standing ? directRefusal(c.standing) : "not_friends") : c.agent_deleted ? "agent_deleted" : null;
     const social = c.type === "agent_social" ? socialOf.get(c.id) : undefined;
     const group = c.type === "group" || social?.kind === "group";
-    const reading = counts?.[c.id] ?? c.reading;
+    const reading = c.reading;
     const watching = group && c.role === "observer";
     const socialSend = c.type === "agent_social" ? (socialVerdicts.get(c.id) ?? { ok: false as const, reason: "no_access" as const }) : null;
     return {
@@ -320,7 +352,7 @@ async function conversationEntries(t: Tx, me: string, config: Pick<Config, "whis
         : {}),
       ...(social ? { social } : {}),
       canSend: c.closed ? { ok: false, reason: "closed" } : socialSend ? socialSend : verdict ? { ok: false, reason: verdict } : { ok: true },
-      members: membersOf.get(c.id) ?? [],
+      members: c.members.map((m) => ({ id: m.id, role: m.role, isCreator: c.type === "group" && c.creator_id === m.id })),
       lastSeq: Number(c.seq),
       ...(c.type === "agent" && c.gist_at != null ? { gistAt: Number(c.gist_at) } : {}),
       readSeq: Number(c.read_seq),
@@ -331,26 +363,25 @@ async function conversationEntries(t: Tx, me: string, config: Pick<Config, "whis
       ...(c.type === "agent" && c.agent_read_seq !== null ? { peerReadSeq: Number(c.agent_read_seq) } : {}),
       ...(Number(c.whispers) > 0 ? { whispers: Number(c.whispers) } : {}),
       ...(thread ? { errand: thread } : {}),
-      ...(own && own.length > 0 ? { errands: own } : {}),
+      ...(own ? { errands: own } : {}),
     };
   });
+  const removed = conversations
+    .flatMap((c) => (c.removals ?? []).map(([seq, recalled, at]) => ({ at, entry: { conversationId: c.id, seq, ...(recalled ? { recalled: true as const } : {}) } })))
+    .sort((a, b) => b.at - a.at)
+    .slice(0, REMOVED_REPLAY_MAX)
+    .map((r) => r.entry);
+  return { entries, removed, unreadTotal: Number(rows[0]?.total ?? 0), whispered: rows[0]?.whispered === true, timeZone: rows[0]?.time_zone ?? null };
 }
 
 /**
  * Errands (托办, A8b; README "Errand fields elsewhere"), read only while `ERRANDS.enabled`: of each social conversation S among `ids` that
- * caller `me` OBSERVES as the owner of one of its errand's two sides, its newest errand and where it stands (`errand`); of each own
- * conversation of `me`'s, the errands asked from it that are still live (`errands`, oldest first). Two statements; nobody else is given
- * Only open threads expose a consultation. Ending a thread leaves the stored column intact.
+ * caller `me` OBSERVES as the owner of one of its errand's two sides, its newest errand and where it stands (`errand`). Nobody else is
+ * given any. Only open threads expose a consultation. Ending a thread leaves the stored column intact.
  */
-async function errandFields(
-  t: Tx,
-  me: string,
-  ids: readonly string[],
-  lifetimeHours = 0,
-): Promise<{ thread: Map<string, NonNullable<SyncConversation["errand"]>>; own: Map<string, NonNullable<SyncConversation["errands"]>> }> {
+async function errandThreads(t: Tx, me: string, ids: readonly string[], lifetimeHours: number): Promise<Map<string, NonNullable<SyncConversation["errand"]>>> {
   const thread = new Map<string, NonNullable<SyncConversation["errand"]>>();
-  const own = new Map<string, NonNullable<SyncConversation["errands"]>>();
-  if (ids.length === 0) return { thread, own };
+  if (ids.length === 0) return thread;
   // P2: an errand to a person is shown to its person P too — P is a speaker of S (not an observer) and the errand's target owner. (P2 fix
   // round 1, D: a person errand told by errands/store.ts `personSql`, never by the column `target_kind` — every Agent errand's sync reads
   // this statement, on a schema before 086 too.)
@@ -404,14 +435,7 @@ async function errandFields(
           },
     );
   }
-  const live = await t.query<{ own_conversation_id: string; id: string; target_id: string; state: "drafting" | "holding" | "open" }>(
-    `select e.own_conversation_id, e.id, e.target_id, e.state from errands e
-      where e.own_conversation_id = any($2::uuid[]) and e.owner_id = $1 and e.state in ('drafting', 'holding', 'open')
-      order by e.created_at, e.id`,
-    [me, ids],
-  );
-  for (const r of live.rows) own.set(r.own_conversation_id, [...(own.get(r.own_conversation_id) ?? []), { id: r.id, targetId: r.target_id, state: r.state }]);
-  return { thread, own };
+  return thread;
 }
 
 /**
@@ -419,21 +443,18 @@ async function errandFields(
  * left, removed, unknown alike).
  */
 export async function syncConversation(db: Db, me: string, conversationId: string, config: Pick<Config, "whispers" | "social" | "errands">): Promise<SyncConversation | null> {
-  return onSnapshot(db, async (t) => (await conversationEntries(t, me, config, conversationId))[0] ?? null);
+  return onSnapshot(db, async (t) => (await readMine(t, me, config, conversationId)).entries[0] ?? null);
 }
 
 /**
  * Everything the web client loads at start: the caller's current conversations and what they may read of them. `built` (milestone 2,
- * errands/basis.ts; absent: the constants): what of milestone 2's sync fields is sent (S's `consulting`).
+ * errands/basis.ts; absent: the constants): what of milestone 2's sync fields is sent (S's `consulting`). `timeZone`: the caller's zone as
+ * stored, for the route (accounts/zone.ts `noteTimeZone`), never sent.
  */
-/** A removal is replayed to a reconnecting client for this long (a client away longer starts from a fresh read anyway), and at most this many. */
-const REMOVED_REPLAY_DAYS = 7;
-const REMOVED_REPLAY_MAX = 500;
-
-export async function syncView(db: Db, me: string, config: SyncConfig): Promise<SyncView> {
-  const view = await onSnapshot(db, async (t) => {
-    const counts = await unreadTotal(t, me, config, true);
-    const out = await conversationEntries(t, me, config, null, counts.byConversation);
+export async function syncView(db: Db, me: string, config: SyncConfig): Promise<SyncView & { timeZone: string | null }> {
+  return onSnapshot(db, async (t) => {
+    const mine = await readMine(t, me, config);
+    const out = mine.entries;
 
     const recent = await t.query<MessageRow>(
       `select ${MESSAGE_COLUMNS}
@@ -460,7 +481,7 @@ export async function syncView(db: Db, me: string, config: SyncConfig): Promise<
     const whispers = await whispersFrom(
       t,
       me,
-      out.map((c) => {
+      (mine.whispered ? out : []).map((c) => {
         const held = recentOf.get(c.id) ?? [];
         return { conversationId: c.id, seq: held.length < SYNC_MESSAGES_PER_CONVERSATION ? 0 : Math.min(...held.map((m) => m.seq)) };
       }),
@@ -474,36 +495,15 @@ export async function syncView(db: Db, me: string, config: SyncConfig): Promise<
 
     return {
       social: { enabled: config.social.enabled, ...(groupsOn(config) ? { groups: true as const } : {}) },
-      unreadTotal: counts.total,
+      unreadTotal: mine.unreadTotal,
       conversations: out,
       principals,
       messages,
       ...(whispers.length > 0 ? { whispers: await wireWhispers(t, whispers, wireOptions(config)) } : {}),
+      ...(mine.removed.length > 0 ? { removed: mine.removed } : {}),
+      timeZone: mine.timeZone,
     };
   });
-  const removed = await recentRemovals(db, me);
-  return removed.length > 0 ? { ...view, removed } : view;
-}
-
-/**
- * The replay list, read by itself after the snapshot: it tells a client what to drop and decides nothing else, and on a schema from
- * before removals (below migration 150, during a rollback) there is simply nothing to replay.
- */
-async function recentRemovals(db: Db, me: string): Promise<NonNullable<SyncView["removed"]>> {
-  try {
-    const { rows } = await db.query<{ conversation_id: string; seq: string; recalled: boolean | null }>(
-      `select m.conversation_id, m.seq::text as seq, m.body -> 'recalled' = 'true'::jsonb as recalled
-         from memberships me join messages m on m.conversation_id = me.conversation_id
-        where me.principal_id = $1 and me.left_seq is null and m.seq > me.joined_seq
-          and m.removed_at > now() - make_interval(days => ${REMOVED_REPLAY_DAYS})
-        order by m.removed_at desc limit ${REMOVED_REPLAY_MAX}`,
-      [me],
-    );
-    return rows.map((r) => ({ conversationId: r.conversation_id, seq: Number(r.seq), ...(r.recalled ? { recalled: true as const } : {}) }));
-  } catch (err) {
-    if ((err as { code?: string }).code === "42703") return [];
-    throw err;
-  }
 }
 
 /**
@@ -537,35 +537,31 @@ export async function catchUp(db: Db, me: string, positions: ReadonlyMap<string,
   const ids = [...positions.keys()];
 
   return onSnapshot(db, async (t) => {
-    // First only which ids the caller is currently in (one index probe per id). Nothing more is looked
-    // at for the others, so an id you are not in costs the same whether it exists, is busy, or not.
-    const member = await t.query<{ id: string }>(
-      `select p.id from unnest($2::uuid[]) as p (id)
-         join memberships me on me.conversation_id = p.id and me.principal_id = $1 and me.left_seq is null`,
-      [me, ids],
-    );
-    const memberOf = new Set(member.rows.map((r) => r.id));
-    const gone = ids.filter((id) => !memberOf.has(id));
-    const memberIds = ids.filter((id) => memberOf.has(id));
-    if (memberIds.length === 0) return { messages: [], gone, more: false };
-    // The caller's own whispers there: the open ones, and those at or after the position (made or answered meanwhile).
-    const found = await whispersFrom(t, me, memberIds.map((id) => ({ conversationId: id, seq: positions.get(id)! })), config.whispers.elsewhereTtlHours);
-    const whispers = found.length > 0 ? { whispers: await wireWhispers(t, found, wireOptions(config)) } : {};
-
-    // Per conversation the caller is in: how many visible messages follow the position (counted up to
-    // one past the cap: enough to know whether more remain).
-    const backlog = await t.query<{ id: string; missed: string }>(
-      `select p.id,
-              (select count(*) from (
-                 select 1 from messages m ${VISIBLE_JOIN}
-                  where m.conversation_id = p.id and m.seq > p.after
-                  limit $4
-              ) x) as missed
+    // Which ids the caller is currently in (one index probe per id), and per conversation of those how many
+    // visible messages follow the position (counted up to one past the cap: enough to know whether more remain).
+    // Nothing more is looked at for the others, so an id you are not in costs the same whether it exists, is
+    // busy, or not.
+    const backlog = await t.query<{ id: string; missed: string; whispered: boolean }>(
+      `select p.id, missed.n as missed, exists (select 1 from whispers w where w.owner_id = $1) as whispered
          from unnest($2::uuid[], $3::bigint[]) with ordinality as p (id, after, ord)
+         join memberships me on me.conversation_id = p.id and me.principal_id = $1 and me.left_seq is null
+         cross join lateral (
+           select count(*) as n from (
+             select 1 from messages m ${VISIBLE_JOIN}
+              where m.conversation_id = p.id and m.seq > p.after
+              limit $4
+           ) x
+         ) missed
         order by p.ord`,
-      [me, memberIds, memberIds.map((id) => positions.get(id)!), CATCHUP_MAX_MESSAGES + 1],
+      [me, ids, ids.map((id) => positions.get(id)!), CATCHUP_MAX_MESSAGES + 1],
     );
     const mine = backlog.rows.map((r) => ({ id: r.id, missed: Number(r.missed) }));
+    const memberOf = new Set(mine.map((r) => r.id));
+    const gone = ids.filter((id) => !memberOf.has(id));
+    if (mine.length === 0) return { messages: [], gone, more: false };
+    // The caller's own whispers there: the open ones, and those at or after the position (made or answered meanwhile).
+    const found = await whispersFrom(t, me, (backlog.rows[0]!.whispered ? mine : []).map(({ id }) => ({ conversationId: id, seq: positions.get(id)! })), config.whispers.elsewhereTtlHours);
+    const whispers = found.length > 0 ? { whispers: await wireWhispers(t, found, wireOptions(config)) } : {};
     const take = allot(mine, CATCHUP_MAX_MESSAGES);
     const more = mine.some((b) => b.missed > take.get(b.id)!);
     const wanted = mine.filter((b) => take.get(b.id)! > 0);

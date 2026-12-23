@@ -117,6 +117,31 @@ describe("StoreProvider", () => {
     expect(screen.getByText("阿波：周六可以吗")).toBeTruthy();
   });
 
+  it("a return the service asked to be spread shows no failure, and a touch, a key or coming back to the window ends the wait", async () => {
+    for (const sign of ["pointerdown", "keydown", "focus"]) {
+      const t = fakeTransport({ sync: () => syncOf([direct(D1, ANN, { lastSeq: 2 })], range(D1, 1, 2)) });
+      const page = new EventTarget();
+      const layer = createDataLayer({ transport: t, api: {}, timers: fakeTimers(), random: () => 0.5, page });
+      layer.start();
+      await settle();
+      const connects = () => t.log.filter((x) => x === "connect").length;
+      page.dispatchEvent(new Event(sign));
+      await settle();
+      expect(connects()).toBe(1);
+      t.socket.drop(1012, "60000");
+      expect(layer.getSnapshot()).toMatchObject({ connection: "connecting", failed: false });
+      expect(connects()).toBe(1);
+      page.dispatchEvent(new Event(sign));
+      await settle();
+      expect([sign, connects(), layer.getSnapshot().connection]).toEqual([sign, 2, "live"]);
+      t.socket.drop(1012, "60000");
+      layer.stop();
+      page.dispatchEvent(new Event(sign));
+      await settle();
+      expect(connects()).toBe(2);
+    }
+  });
+
   it("a sync answered for another account than the layer runs for is not applied: the layer stops and names that account (T2 fix 2, R4)", async () => {
     const other = { id: BO, handle: "bo", displayName: "阿波", email: "bo@example.test" };
     let as = ME_ID;

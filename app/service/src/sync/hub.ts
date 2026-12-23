@@ -36,6 +36,15 @@ export const MAX_SOCKETS_PER_PRINCIPAL = 5;
 export const HEARTBEAT_MS = 30_000;
 /** Conversations whose highest announced read marker the hub remembers (`Hub.announcedReads`). */
 const READ_GUARD_CONVERSATIONS = 5_000;
+/**
+ * How many pages a second may come back after the service was started again without a queue for its ten database connections. A page that
+ * comes back asks about a hundred statements; on a busy machine sixty at once took a little over three seconds (docs/status/2026-12-23-load.md).
+ */
+export const RETURNS_PER_SECOND = 20;
+/** However many there are, no page is asked to wait longer than this for its turn. */
+export const GOODBYE_SPREAD_MAX_MS = 60_000;
+/** Over how long `pages` pages are to spread their return. */
+export const goodbyeSpreadMs = (pages: number): number => Math.min(GOODBYE_SPREAD_MAX_MS, Math.ceil((pages * 1000) / RETURNS_PER_SECOND));
 /** A socket with this much unsent data cannot keep up; it is closed and its client catches up instead. */
 export const MAX_BUFFERED_BYTES = 1024 * 1024;
 /** At most this many messages of one conversation go out in one fan-out step; older ones are left to catch-up. */
@@ -56,6 +65,8 @@ export const CLOSE_CODES = {
   messageTooBig: 1009,
   /** The server could not confirm the session. */
   internalError: 1011,
+  /** The service stops, to be started again (`Hub.goodbye`). The reason is a number: over how many milliseconds the pages spread their return. */
+  restarting: 1012,
 } as const;
 
 /** Everything the server ever sends on a socket. */
@@ -644,6 +655,16 @@ export class Hub {
   drop(conn: Connection, code: number, reason: string): void {
     this.forget(conn);
     if (conn.ws.readyState === conn.ws.OPEN) conn.ws.close(code, reason);
+  }
+
+  /**
+   * The service is stopping: every page is told so, and how wide to spread its return, so that they come back one after another and not
+   * all in the same second. A page comes back at once all the same when its person does something in it (app/web/src/data/sync.js).
+   */
+  goodbye(): void {
+    const conns = [...this.byPrincipal.values()].flat();
+    const spread = String(goodbyeSpreadMs(conns.length));
+    for (const conn of conns) this.drop(conn, CLOSE_CODES.restarting, spread);
   }
 
   send(conn: Connection, event: PushEvent): void {

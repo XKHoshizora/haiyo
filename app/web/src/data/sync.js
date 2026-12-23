@@ -1,9 +1,13 @@
 // First load, pushes, gap repair and the reconnect procedure (app/service/README.md, "Client contract").
 //
-// Every connection: get a ticket and open the socket, buffering its pushes; then (if something is held
-// already) catch up every held position while `more`, then GET /api/sync and /api/social; then apply the
-// buffered pushes. While live, a gap, an unknown conversation, a `conversation` or `social` push starts
-// the same kind of repair, and pushes are buffered again until it is done.
+// Every connection: get a ticket and open the socket, buffering its pushes; then GET /api/sync, and before it is applied
+// catch up (while `more`) the held conversations its window does not reach, which are few after a short break; then
+// GET /api/social; then apply the buffered pushes. While live, a gap, an unknown conversation, a `conversation` or
+// `social` push starts the same kind of repair, and pushes are buffered again until it is done.
+//
+// A service that stops says goodbye (CLOSE_RESTARTING) and how wide the pages are to spread their return, so that not everybody
+// is back in the same second. That wait is no failure and is not shown as one, and it is over as soon as the person does
+// something in the page (`wake`).
 //
 // Agents (README "Agents and runs", "Replies"). Nothing about Agents delays or breaks the connection: its critical
 // path (above) and the moment it goes live are batch 1's. Every connection drops what was streamed before it (deltas
@@ -43,6 +47,7 @@ import {
   applySync,
   applyWhisper,
   applyWaiting, applyTimers,
+  behindSync,
   clearStreams,
   markGroupRunsUnknown,
   markRunUnknown,
@@ -72,6 +77,12 @@ export const CLOSE_REPLACED = 4002;
 /** After CLOSE_REPLACED wait this long (plus up to REPLACED_JITTER_MS) so tabs do not keep displacing each other. */
 export const REPLACED_DELAY_MS = 60_000;
 export const REPLACED_JITTER_MS = 30_000;
+/** Close code: the service stops, to be started again. The reason is over how many ms the pages are to spread their return. */
+export const CLOSE_RESTARTING = 1012;
+/** Nobody is back before this: the service has to start again first. */
+export const RETURN_MIN_MS = 1000;
+/** No goodbye makes a page wait longer than this (plus RETURN_MIN_MS). */
+export const RETURN_SPREAD_MAX_MS = 60_000;
 /** At most this many `GET .../run` requests of one connection in flight at once. */
 export const RUN_FETCHES = 3;
 /** A run that could not be fetched is tried once more after this long. */
@@ -86,6 +97,12 @@ function lastSeqsOf(model) {
 export function backoffDelay(attempt, random = Math.random) {
   const base = Math.min(BACKOFF_MAX_MS, BACKOFF_MIN_MS * 2 ** (attempt + 1));
   return Math.round(base / 2 + (random() * base) / 2);
+}
+
+/** This page's turn after a goodbye: somewhere in the width its `reason` names; null when it names none. */
+export function returnDelay(reason, random = Math.random) {
+  if (!/^\d{1,9}$/.test(reason ?? "")) return null;
+  return Math.round(RETURN_MIN_MS + random() * Math.min(Number(reason), RETURN_SPREAD_MAX_MS));
 }
 
 /** The real transport: the service's routes and a ticketed WebSocket on the page's origin. */
@@ -138,7 +155,8 @@ function safeClose(socket) {
  * Starts keeping the model in step with the service. Returns a handle:
  * `stop()` (closes the socket, cancels timers; late answers are ignored), `pause()` / `resume()` (the iOS shell's
  * `haiyo:pause` / `haiyo:resume`: let the socket go quietly, and come back through the ordinary reconnect procedure below;
- * `paused: true` in the options starts without connecting, for a page that loads in the background) and `request({sync, social,
+ * `paused: true` in the options starts without connecting, for a page that loads in the background), `wake()` (the person did something in
+ * the page: a wait after the service's goodbye is over) and `request({sync, social,
  * conversation, agents, agent, openRun, run, groupRuns})` (ask for fresh state after an action). `order`: the order of answers about records, shared
  * with the actions (data/order.js): the Agents' records it reads are held only when no later answer is, and a look push is the latest word.
  *
@@ -174,6 +192,8 @@ export function start(
   let conn = 0;
   let socket = null;
   let retryTimer = null;
+  /** The attempt planned is this page's turn after a goodbye (`returnDelay`), not a try after a failure. */
+  let returning = false;
   let attempt = 0;
   let liveSince = null;
   let buffering = true;
@@ -195,7 +215,7 @@ export function start(
   const runRetries = new Set();
 
   function freshNeeds() {
-    return { catchupAll: false, catchup: new Set(), sync: false, convs: new Set(), social: false };
+    return { catchup: new Set(), sync: false, convs: new Set(), social: false };
   }
   function freshAgentNeeds() {
     return {
@@ -219,16 +239,17 @@ export function start(
       models: false,
     };
   }
-  const hasNeeds = () => need.catchupAll || need.catchup.size > 0 || need.sync || need.convs.size > 0 || need.social;
+  const hasNeeds = () => need.catchup.size > 0 || need.sync || need.convs.size > 0 || need.social;
   const setStatus = (s) => {
     if (s === status) return;
     status = s;
     onStatus(s);
   };
 
-  /** `back`: a return from the background (the shell's resume), which is no failed connection and is not shown as one. */
+  /** `back`: a return from the background (the shell's resume) or after a goodbye, which is no failed connection and is not shown as one. */
   async function connect(back = false) {
     retryTimer = null;
+    returning = false;
     if (!alive || paused) return;
     const my = ++conn;
     working = false;
@@ -237,8 +258,7 @@ export function start(
     floors = lastSeqsOf(getModel());
     need = freshNeeds();
     const fresh = !getModel().synced;
-    // Reconnect: catch up what is held first; sync and social are refetched every time (their pushes are not replayed).
-    need.catchupAll = !fresh;
+    // Sync and social are refetched every time (their pushes are not replayed).
     need.sync = true;
     need.social = true;
     // Nor are `agent`, `run` and `delta`: once live, the Agents, every run and (on a reconnect) the open cards are
@@ -263,8 +283,8 @@ export function start(
         onEvent: (event) => {
           if (my === conn) onEvent(event);
         },
-        onClose: (code) => {
-          if (my === conn) onSocketClose(code);
+        onClose: (code, reason) => {
+          if (my === conn) onSocketClose(code, reason);
         },
       });
     } catch (err) {
@@ -306,8 +326,11 @@ export function start(
     try {
       for (;;) {
         if (my !== conn) return;
-        if (need.catchupAll || need.catchup.size > 0) await catchUp(my);
-        else if (need.sync) await sync(my);
+        if (need.catchup.size > 0) {
+          const ids = [...need.catchup];
+          need.catchup.clear();
+          await catchUp(my, ids);
+        } else if (need.sync) await sync(my);
         else if (need.convs.size > 0) await refreshConversation(my);
         else if (need.social) await social(my);
         else if (buffer.length > 0) flush();
@@ -330,10 +353,7 @@ export function start(
     }
   }
 
-  async function catchUp(my) {
-    const ids = need.catchupAll ? Object.keys(getModel().conversations) : [...need.catchup];
-    need.catchupAll = false;
-    need.catchup.clear();
+  async function catchUp(my, ids) {
     for (let i = 0; i < ids.length; i += CATCHUP_MAX_POSITIONS) {
       let chunk = ids.slice(i, i + CATCHUP_MAX_POSITIONS);
       for (;;) {
@@ -366,6 +386,8 @@ export function start(
       accountChanged(res.me);
       return;
     }
+    await catchUp(my, behindSync(getModel(), res));
+    if (my !== conn) return;
     const before = getModel();
     // What was removed while this client was away (a recall, an operator's removal) is not among the newest messages it just read:
     // the service lists the recent removals, and a copy held anywhere, however old, loses its words like on the live push.
@@ -863,38 +885,42 @@ export function start(
     }
   }
 
-  function onSocketClose(code) {
+  function onSocketClose(code, reason) {
     socket = null;
-    if (code === CLOSE_SESSION_ENDED) signedOut();
-    else if (code === CLOSE_REPLACED) fail(REPLACED_DELAY_MS + Math.round(random() * REPLACED_JITTER_MS));
-    else fail();
+    if (code === CLOSE_SESSION_ENDED) return signedOut();
+    if (code === CLOSE_REPLACED) return fail(REPLACED_DELAY_MS + Math.round(random() * REPLACED_JITTER_MS));
+    // (A page that has nothing to show yet does not wait for its turn.)
+    const turn = code === CLOSE_RESTARTING && getModel().synced ? returnDelay(reason, random) : null;
+    fail(turn, turn !== null);
   }
 
-  /** Gives up this connection and schedules the next one (after `delay` ms, else the backoff). */
-  function fail(delay = null) {
+  /** Gives up this connection and schedules the next one (after `delay` ms, else the backoff). `goodbye`: the service said to come back then. */
+  function fail(delay = null, goodbye = false) {
     conn += 1;
     safeClose(socket);
     socket = null;
-    retry(delay);
+    retry(delay, goodbye);
   }
 
-  function retry(delay = null) {
+  function retry(delay = null, goodbye = false) {
     if (!alive || paused) return;
     if (liveSince !== null && now() - liveSince >= STABLE_MS) attempt = 0;
     liveSince = null;
-    setStatus("reconnecting");
+    setStatus(goodbye ? "connecting" : "reconnecting");
+    returning = goodbye;
     let wait = delay;
     if (wait === null) {
       wait = backoffDelay(attempt, random);
       attempt += 1;
     }
-    retryTimer = timers.setTimeout(connect, wait);
+    retryTimer = timers.setTimeout(() => connect(goodbye), wait);
   }
 
   function clearConnection() {
     conn += 1;
     if (retryTimer !== null) timers.clearTimeout(retryTimer);
     retryTimer = null;
+    returning = false;
     safeClose(socket);
     socket = null;
     buffer = [];
@@ -919,7 +945,7 @@ export function start(
     setStatus("idle");
   }
 
-  /** The ordinary reconnect (`connect`): catch-up from what is held, then sync and social. The back-off starts over. */
+  /** The ordinary reconnect (`connect`): sync, with what it does not reach caught up, then social. The back-off starts over. */
   function resume() {
     if (!alive || !paused) return;
     paused = false;
@@ -942,9 +968,17 @@ export function start(
 
   connect();
 
+  /** The person did something in the page: a turn waited for after a goodbye is now. Nothing at any other time. */
+  function wake() {
+    if (!returning) return;
+    timers.clearTimeout(retryTimer);
+    connect(true);
+  }
+
   return {
     pause,
     resume,
+    wake,
     stop() {
       if (!alive) return;
       halt();

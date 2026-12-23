@@ -59,14 +59,27 @@ export async function canDirectSend(t: Queryable, a: string, b: string): Promise
  */
 export async function canDirectSendMany(t: Queryable, a: string, others: string[]): Promise<Map<string, null | DirectRefusal>> {
   if (others.length === 0) return new Map();
-  const { rows } = await t.query<{ other: string; blocked: boolean; friends: boolean; leaving: boolean }>(
+  const { rows } = await t.query<{ other: string } & DirectStanding>(
     `select o.id as other,
-            coalesce((select ${leavingSql("lp")} from principals lp where lp.id = o.id), false) as leaving,
-            ${blockedEitherWay("$1::uuid", "o.id")} as blocked,
-            exists (select 1 from friendships f
-                     where f.a_id = least($1::uuid, o.id) and f.b_id = greatest($1::uuid, o.id)) as friends
+            ${directStandingSql("$1::uuid", "o.id")}
        from unnest($2::uuid[]) as o (id)`,
     [a, others],
   );
-  return new Map(rows.map((r) => [r.other, r.leaving ? "account_closed" : r.blocked ? "blocked" : r.friends ? null : "not_friends"]));
+  return new Map(rows.map((r) => [r.other, directRefusal(r)]));
 }
+
+/** What a direct chat between two people hangs on: the columns `directStandingSql` reads, and the answer they give (`directRefusal`). */
+export interface DirectStanding {
+  leaving: boolean;
+  blocked: boolean;
+  friends: boolean;
+}
+
+/** SQL columns: how `other` stands to `a` (both SQL expressions of ids). For `canDirectSendMany`, and for the sync, which reads them with each chat. */
+export const directStandingSql = (a: string, other: string): string =>
+  `coalesce((select ${leavingSql("lp")} from principals lp where lp.id = ${other}), false) as leaving,
+            ${blockedEitherWay(a, other)} as blocked,
+            exists (select 1 from friendships f
+                     where f.a_id = least(${a}, ${other}) and f.b_id = greatest(${a}, ${other})) as friends`;
+
+export const directRefusal = (r: DirectStanding): null | DirectRefusal => (r.leaving ? "account_closed" : r.blocked ? "blocked" : r.friends ? null : "not_friends");

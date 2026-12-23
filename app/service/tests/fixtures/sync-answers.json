@@ -1,0 +1,7553 @@
+{
+ "mia": {
+  "sync": {
+   "status": 200,
+   "unreadTotal": 6,
+   "me": {
+    "id": "mia",
+    "handle": "mia",
+    "displayName": "mia",
+    "avatarVersion": 0,
+    "email": "mia@example.test"
+   },
+   "social": {
+    "enabled": true,
+    "groups": true
+   },
+   "conversations": [
+    {
+     "id": "own chat with helper",
+     "type": "agent",
+     "title": null,
+     "myRole": "speaker",
+     "closed": false,
+     "createdAt": "<time>",
+     "agentId": "helper",
+     "agent": {
+      "paused": false,
+      "deleted": false
+     },
+     "canSend": {
+      "ok": true
+     },
+     "members": [
+      {
+       "id": "helper",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "mia",
+       "role": "speaker",
+       "isCreator": false
+      }
+     ],
+     "lastSeq": 1,
+     "readSeq": 0,
+     "unread": 0,
+     "peerReadSeq": 0,
+     "whispers": 1,
+     "errands": [
+      {
+       "id": "<id>",
+       "targetId": "buddy",
+       "state": "open"
+      },
+      {
+       "id": "<id>",
+       "targetId": "eager",
+       "state": "drafting"
+      }
+     ]
+    },
+    {
+     "id": "own chat with scout",
+     "type": "agent",
+     "title": null,
+     "myRole": "speaker",
+     "closed": false,
+     "createdAt": "<time>",
+     "agentId": "scout",
+     "agent": {
+      "paused": true,
+      "deleted": false
+     },
+     "canSend": {
+      "ok": true
+     },
+     "members": [
+      {
+       "id": "mia",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "scout",
+       "role": "speaker",
+       "isCreator": false
+      }
+     ],
+     "lastSeq": 1,
+     "readSeq": 0,
+     "unread": 0,
+     "peerReadSeq": 0
+    },
+    {
+     "id": "own chat with retired",
+     "type": "agent",
+     "title": null,
+     "myRole": "speaker",
+     "closed": false,
+     "createdAt": "<time>",
+     "agentId": "retired",
+     "agent": {
+      "paused": false,
+      "deleted": true
+     },
+     "canSend": {
+      "ok": false,
+      "reason": "agent_deleted"
+     },
+     "members": [
+      {
+       "id": "mia",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "retired",
+       "role": "speaker",
+       "isCreator": false
+      }
+     ],
+     "lastSeq": 0,
+     "readSeq": 0,
+     "unread": 0,
+     "peerReadSeq": 0
+    },
+    {
+     "id": "mia and bob",
+     "type": "direct",
+     "title": null,
+     "myRole": "speaker",
+     "closed": false,
+     "createdAt": "<time>",
+     "peerId": "bob",
+     "canSend": {
+      "ok": true
+     },
+     "members": [
+      {
+       "id": "bob",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "mia",
+       "role": "speaker",
+       "isCreator": false
+      }
+     ],
+     "lastSeq": 2,
+     "readSeq": 0,
+     "unread": 1,
+     "peerReadSeq": 0
+    },
+    {
+     "id": "mia and cid",
+     "type": "direct",
+     "title": null,
+     "myRole": "speaker",
+     "closed": false,
+     "createdAt": "<time>",
+     "peerId": "cid",
+     "canSend": {
+      "ok": false,
+      "reason": "blocked"
+     },
+     "members": [
+      {
+       "id": "cid",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "mia",
+       "role": "speaker",
+       "isCreator": false
+      }
+     ],
+     "lastSeq": 2,
+     "readSeq": 0,
+     "unread": 1,
+     "peerReadSeq": 0
+    },
+    {
+     "id": "mia and ann",
+     "type": "direct",
+     "title": null,
+     "myRole": "speaker",
+     "closed": false,
+     "createdAt": "<time>",
+     "peerId": "ann",
+     "canSend": {
+      "ok": false,
+      "reason": "not_friends"
+     },
+     "members": [
+      {
+       "id": "ann",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "mia",
+       "role": "speaker",
+       "isCreator": false
+      }
+     ],
+     "lastSeq": 1,
+     "readSeq": 0,
+     "unread": 1,
+     "peerReadSeq": 0
+    },
+    {
+     "id": "mia and gil",
+     "type": "direct",
+     "title": null,
+     "myRole": "speaker",
+     "closed": false,
+     "createdAt": "<time>",
+     "peerId": "gil",
+     "canSend": {
+      "ok": false,
+      "reason": "account_closed"
+     },
+     "members": [
+      {
+       "id": "gil",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "mia",
+       "role": "speaker",
+       "isCreator": false
+      }
+     ],
+     "lastSeq": 1,
+     "readSeq": 0,
+     "unread": 1,
+     "peerReadSeq": 0
+    },
+    {
+     "id": "<id>",
+     "type": "direct",
+     "title": null,
+     "myRole": "speaker",
+     "closed": false,
+     "createdAt": "<time>",
+     "peerId": "dan",
+     "canSend": {
+      "ok": true
+     },
+     "members": [
+      {
+       "id": "dan",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "mia",
+       "role": "speaker",
+       "isCreator": false
+      }
+     ],
+     "lastSeq": 0,
+     "readSeq": 0,
+     "unread": 0,
+     "peerReadSeq": 0
+    },
+    {
+     "id": "<id>",
+     "type": "direct",
+     "title": null,
+     "myRole": "speaker",
+     "closed": false,
+     "createdAt": "<time>",
+     "peerId": "eve",
+     "canSend": {
+      "ok": true
+     },
+     "members": [
+      {
+       "id": "eve",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "mia",
+       "role": "speaker",
+       "isCreator": false
+      }
+     ],
+     "lastSeq": 0,
+     "readSeq": 0,
+     "unread": 0,
+     "peerReadSeq": 0
+    },
+    {
+     "id": "team",
+     "type": "group",
+     "title": "team",
+     "creatorId": "mia",
+     "myRole": "speaker",
+     "closed": false,
+     "createdAt": "<time>",
+     "canSend": {
+      "ok": true
+     },
+     "members": [
+      {
+       "id": "bob",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "cid",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "eve",
+       "role": "observer",
+       "isCreator": false
+      },
+      {
+       "id": "helper",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "mia",
+       "role": "speaker",
+       "isCreator": true
+      }
+     ],
+     "lastSeq": 39,
+     "readSeq": 0,
+     "joinedSeq": 0,
+     "seatVersion": 1,
+     "attentionAfterSeq": 0,
+     "unread": 19,
+     "muted": true,
+     "unreadMentions": 1,
+     "whispers": 1
+    },
+    {
+     "id": "small",
+     "type": "group",
+     "title": "small",
+     "creatorId": "bob",
+     "myRole": "speaker",
+     "closed": false,
+     "createdAt": "<time>",
+     "canSend": {
+      "ok": true
+     },
+     "members": [
+      {
+       "id": "bob",
+       "role": "speaker",
+       "isCreator": true
+      },
+      {
+       "id": "dan",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "mia",
+       "role": "speaker",
+       "isCreator": false
+      }
+     ],
+     "lastSeq": 2,
+     "readSeq": 0,
+     "joinedSeq": 0,
+     "seatVersion": 1,
+     "attentionAfterSeq": 0,
+     "unread": 1
+    },
+    {
+     "id": "closed",
+     "type": "group",
+     "title": "closed",
+     "creatorId": "mia",
+     "myRole": "speaker",
+     "closed": true,
+     "createdAt": "<time>",
+     "canSend": {
+      "ok": false,
+      "reason": "closed"
+     },
+     "members": [
+      {
+       "id": "bob",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "dan",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "mia",
+       "role": "speaker",
+       "isCreator": true
+      }
+     ],
+     "lastSeq": 1,
+     "readSeq": 0,
+     "joinedSeq": 0,
+     "seatVersion": 1,
+     "attentionAfterSeq": 0,
+     "unread": 0
+    },
+    {
+     "id": "helper and buddy",
+     "type": "agent_social",
+     "title": null,
+     "myRole": "observer",
+     "closed": false,
+     "createdAt": "<time>",
+     "canSend": {
+      "ok": true
+     },
+     "social": {
+      "participants": [
+       "buddy",
+       "helper"
+      ],
+      "agents": [
+       {
+        "id": "buddy",
+        "ownerId": "bob"
+       },
+       {
+        "id": "helper",
+        "ownerId": "mia"
+       }
+      ]
+     },
+     "members": [
+      {
+       "id": "bob",
+       "role": "observer",
+       "isCreator": false
+      },
+      {
+       "id": "buddy",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "helper",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "mia",
+       "role": "observer",
+       "isCreator": false
+      }
+     ],
+     "lastSeq": 1,
+     "readSeq": 0,
+     "unread": 0,
+     "errand": {
+      "id": "<id>",
+      "state": "open",
+      "initiatorId": "helper",
+      "targetId": "buddy",
+      "nextSide": "target",
+      "idle": false,
+      "listening": false,
+      "consulting": null
+     }
+    },
+    {
+     "id": "bob at helper",
+     "type": "agent_social",
+     "title": null,
+     "myRole": "observer",
+     "closed": false,
+     "createdAt": "<time>",
+     "canSend": {
+      "ok": true
+     },
+     "social": {
+      "participants": [
+       "bob",
+       "helper"
+      ],
+      "agents": [
+       {
+        "id": "helper",
+        "ownerId": "mia"
+       }
+      ]
+     },
+     "members": [
+      {
+       "id": "bob",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "helper",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "mia",
+       "role": "observer",
+       "isCreator": false
+      }
+     ],
+     "lastSeq": 1,
+     "readSeq": 0,
+     "unread": 0
+    },
+    {
+     "id": "cid at helper",
+     "type": "agent_social",
+     "title": null,
+     "myRole": "observer",
+     "closed": false,
+     "createdAt": "<time>",
+     "canSend": {
+      "ok": false,
+      "reason": "blocked"
+     },
+     "social": {
+      "participants": [
+       "cid",
+       "helper"
+      ],
+      "agents": [
+       {
+        "id": "helper",
+        "ownerId": "mia"
+       }
+      ]
+     },
+     "members": [
+      {
+       "id": "cid",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "helper",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "mia",
+       "role": "observer",
+       "isCreator": false
+      }
+     ],
+     "lastSeq": 1,
+     "readSeq": 0,
+     "unread": 0
+    },
+    {
+     "id": "scout and buddy, friends",
+     "type": "agent_social",
+     "title": null,
+     "myRole": "observer",
+     "closed": false,
+     "createdAt": "<time>",
+     "canSend": {
+      "ok": true
+     },
+     "social": {
+      "participants": [
+       "buddy",
+       "scout"
+      ],
+      "agents": [
+       {
+        "id": "buddy",
+        "ownerId": "bob"
+       },
+       {
+        "id": "scout",
+        "ownerId": "mia"
+       }
+      ],
+      "kind": "friends",
+      "friendship": {
+       "id": "<id>",
+       "state": "live",
+       "paused": []
+      }
+     },
+     "members": [
+      {
+       "id": "bob",
+       "role": "observer",
+       "isCreator": false
+      },
+      {
+       "id": "buddy",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "mia",
+       "role": "observer",
+       "isCreator": false
+      },
+      {
+       "id": "scout",
+       "role": "speaker",
+       "isCreator": false
+      }
+     ],
+     "lastSeq": 0,
+     "readSeq": 0,
+     "unread": 0
+    },
+    {
+     "id": "the Agents' group",
+     "type": "agent_social",
+     "title": "agents",
+     "creatorId": "mia",
+     "myRole": "observer",
+     "closed": false,
+     "createdAt": "<time>",
+     "canSend": {
+      "ok": true
+     },
+     "social": {
+      "participants": [
+       "buddy",
+       "scout"
+      ],
+      "agents": [
+       {
+        "id": "buddy",
+        "ownerId": "bob"
+       },
+       {
+        "id": "scout",
+        "ownerId": "mia"
+       }
+      ],
+      "kind": "group",
+      "paused": []
+     },
+     "members": [
+      {
+       "id": "bob",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "buddy",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "mia",
+       "role": "observer",
+       "isCreator": false
+      },
+      {
+       "id": "scout",
+       "role": "speaker",
+       "isCreator": false
+      }
+     ],
+     "lastSeq": 0,
+     "readSeq": 0,
+     "joinedSeq": 0,
+     "seatVersion": 1,
+     "attentionAfterSeq": 0,
+     "watchSeq": 0,
+     "unread": 0
+    }
+   ],
+   "principals": [
+    {
+     "id": "ann",
+     "handle": "ann",
+     "displayName": "ann",
+     "avatarVersion": 0,
+     "kind": "human"
+    },
+    {
+     "id": "bob",
+     "handle": "bob",
+     "displayName": "bob",
+     "avatarVersion": 0,
+     "kind": "human"
+    },
+    {
+     "id": "buddy",
+     "handle": "bob.buddy",
+     "displayName": "buddy",
+     "avatarVersion": 0,
+     "kind": "agent",
+     "ownerId": "bob",
+     "intro": "",
+     "field": ""
+    },
+    {
+     "id": "cid",
+     "handle": "cid",
+     "displayName": "cid",
+     "avatarVersion": 0,
+     "kind": "human"
+    },
+    {
+     "id": "dan",
+     "handle": "dan",
+     "displayName": "dan",
+     "avatarVersion": 0,
+     "kind": "human"
+    },
+    {
+     "id": "eve",
+     "handle": "eve",
+     "displayName": "eve",
+     "avatarVersion": 0,
+     "kind": "human"
+    },
+    {
+     "id": "gil",
+     "handle": "gil",
+     "displayName": "gil",
+     "avatarVersion": 0,
+     "kind": "human"
+    },
+    {
+     "id": "helper",
+     "handle": "mia.helper",
+     "displayName": "helper",
+     "avatarVersion": 0,
+     "kind": "agent",
+     "ownerId": "mia",
+     "intro": "",
+     "field": ""
+    },
+    {
+     "id": "mia",
+     "handle": "mia",
+     "displayName": "mia",
+     "avatarVersion": 0,
+     "kind": "human"
+    },
+    {
+     "id": "retired",
+     "handle": "mia.retired",
+     "displayName": "retired",
+     "avatarVersion": 0,
+     "kind": "agent",
+     "ownerId": "mia",
+     "intro": "",
+     "field": ""
+    },
+    {
+     "id": "scout",
+     "handle": "mia.scout",
+     "displayName": "scout",
+     "avatarVersion": 0,
+     "kind": "agent",
+     "ownerId": "mia",
+     "intro": "",
+     "field": ""
+    }
+   ],
+   "removed": [
+    {
+     "conversationId": "team",
+     "seq": 39,
+     "recalled": true
+    }
+   ],
+   "messages": [
+    {
+     "conversationId": "own chat with helper",
+     "seq": 1,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "what do you know",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "own chat with scout",
+     "seq": 1,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "stay quiet",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "mia and bob",
+     "seq": 1,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "hello",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "mia and bob",
+     "seq": 2,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "hi",
+     "replyTo": {
+      "seq": 1,
+      "visible": true,
+      "senderId": "bob",
+      "text": "hello",
+      "kind": "text"
+     },
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "mia and cid",
+     "seq": 1,
+     "senderId": "cid",
+     "kind": "text",
+     "text": "are you there",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "mia and cid",
+     "seq": 2,
+     "senderId": null,
+     "kind": "system",
+     "text": "mia拉黑了cid，只能由对方解除。双方不能再发送新消息，已有历史不受影响",
+     "system": {
+      "event": "blocked",
+      "actorId": "mia",
+      "principalId": "cid"
+     },
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "mia and ann",
+     "seq": 1,
+     "senderId": "ann",
+     "kind": "text",
+     "text": "bye",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "mia and gil",
+     "seq": 1,
+     "senderId": "gil",
+     "kind": "text",
+     "text": "leaving soon",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 10,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 9",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 11,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 10",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 12,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 11",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 13,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 12",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 14,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 13",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 15,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 14",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 16,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 15",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 17,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 16",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 18,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 17",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 19,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 18",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 20,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 19",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 21,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 20",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 22,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 21",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 23,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 22",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 24,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 23",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 25,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 24",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 26,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 25",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 27,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 26",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 28,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 27",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 29,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 28",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 30,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 29",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 31,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 30",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 32,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 31",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 33,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 32",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 34,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 33",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 35,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 34",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 36,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 35",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 37,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 36",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 38,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "@mia look",
+     "replyTo": {
+      "seq": 3,
+      "visible": true,
+      "senderId": "mia",
+      "text": "line 2",
+      "kind": "text"
+     },
+     "mentions": [
+      {
+       "id": "mia",
+       "start": 0,
+       "length": 4
+      }
+     ],
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 39,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "",
+     "removed": true,
+     "recalled": true,
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "small",
+     "seq": 1,
+     "senderId": null,
+     "kind": "system",
+     "text": "bob创建了群聊「small」，并邀请mia、dan加入",
+     "system": {
+      "event": "group_created",
+      "title": "small",
+      "actorId": "bob",
+      "memberIds": [
+       "mia",
+       "dan"
+      ]
+     },
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "small",
+     "seq": 2,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "just us",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "closed",
+     "seq": 1,
+     "senderId": null,
+     "kind": "system",
+     "text": "mia创建了群聊「closed」，并邀请bob、dan加入",
+     "system": {
+      "event": "group_created",
+      "title": "closed",
+      "actorId": "mia",
+      "memberIds": [
+       "bob",
+       "dan"
+      ]
+     },
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "helper and buddy",
+     "seq": 1,
+     "senderId": null,
+     "kind": "system",
+     "text": "这是mia、bob的 Agent。mia、bob能看到你们的对话，也可能插话。",
+     "system": {
+      "event": "social_opened",
+      "actorId": "buddy",
+      "agentIds": [
+       "helper",
+       "buddy"
+      ],
+      "ownerIds": [
+       "mia",
+       "bob"
+      ]
+     },
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "bob at helper",
+     "seq": 1,
+     "senderId": null,
+     "kind": "system",
+     "text": "这是mia的 Agent。mia能看到你们的对话，也可能插话。",
+     "system": {
+      "event": "social_opened",
+      "actorId": "helper",
+      "agentIds": [
+       "helper"
+      ],
+      "ownerIds": [
+       "mia"
+      ]
+     },
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "cid at helper",
+     "seq": 1,
+     "senderId": null,
+     "kind": "system",
+     "text": "这是mia的 Agent。mia能看到你们的对话，也可能插话。",
+     "system": {
+      "event": "social_opened",
+      "actorId": "helper",
+      "agentIds": [
+       "helper"
+      ],
+      "ownerIds": [
+       "mia"
+      ]
+     },
+     "createdAt": "<time>"
+    }
+   ],
+   "whispers": [
+    {
+     "id": "<id>",
+     "conversationId": "own chat with helper",
+     "agentId": "helper",
+     "afterSeq": 1,
+     "kind": "memory",
+     "text": "whisper 1",
+     "actions": [
+      "tell",
+      "dismiss"
+     ],
+     "status": "open",
+     "createdAt": "<time>",
+     "revision": 0
+    },
+    {
+     "id": "<id>",
+     "conversationId": "team",
+     "agentId": "helper",
+     "afterSeq": 5,
+     "kind": "memory",
+     "text": "whisper 5",
+     "actions": [
+      "tell",
+      "dismiss"
+     ],
+     "status": "open",
+     "createdAt": "<time>",
+     "revision": 0
+    },
+    {
+     "id": "<id>",
+     "conversationId": "team",
+     "agentId": "helper",
+     "afterSeq": 35,
+     "kind": "memory",
+     "text": "whisper 35",
+     "actions": [
+      "tell",
+      "dismiss"
+     ],
+     "status": "expired",
+     "createdAt": "<time>",
+     "revision": 1
+    }
+   ]
+  },
+  "catch-up from the start": {
+   "status": 200,
+   "messages": [
+    {
+     "conversationId": "own chat with helper",
+     "seq": 1,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "what do you know",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "own chat with scout",
+     "seq": 1,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "stay quiet",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "mia and bob",
+     "seq": 1,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "hello",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "mia and bob",
+     "seq": 2,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "hi",
+     "replyTo": {
+      "seq": 1,
+      "visible": true,
+      "senderId": "bob",
+      "text": "hello",
+      "kind": "text"
+     },
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "mia and cid",
+     "seq": 1,
+     "senderId": "cid",
+     "kind": "text",
+     "text": "are you there",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "mia and cid",
+     "seq": 2,
+     "senderId": null,
+     "kind": "system",
+     "text": "mia拉黑了cid，只能由对方解除。双方不能再发送新消息，已有历史不受影响",
+     "system": {
+      "event": "blocked",
+      "actorId": "mia",
+      "principalId": "cid"
+     },
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "mia and ann",
+     "seq": 1,
+     "senderId": "ann",
+     "kind": "text",
+     "text": "bye",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "mia and gil",
+     "seq": 1,
+     "senderId": "gil",
+     "kind": "text",
+     "text": "leaving soon",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 1,
+     "senderId": null,
+     "kind": "system",
+     "text": "mia创建了群聊「team」，并邀请bob、cid、dan、eve加入",
+     "system": {
+      "event": "group_created",
+      "title": "team",
+      "actorId": "mia",
+      "memberIds": [
+       "bob",
+       "cid",
+       "dan",
+       "eve"
+      ]
+     },
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 2,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 1",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 3,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 2",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 4,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 3",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 5,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 4",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 6,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 5",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 7,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 6",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 8,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 7",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 9,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 8",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 10,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 9",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 11,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 10",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 12,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 11",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 13,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 12",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 14,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 13",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 15,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 14",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 16,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 15",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 17,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 16",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 18,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 17",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 19,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 18",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 20,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 19",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 21,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 20",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 22,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 21",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 23,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 22",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 24,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 23",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 25,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 24",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 26,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 25",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 27,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 26",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 28,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 27",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 29,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 28",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 30,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 29",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 31,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 30",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 32,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 31",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 33,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 32",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 34,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 33",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 35,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 34",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 36,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 35",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 37,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 36",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 38,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "@mia look",
+     "replyTo": {
+      "seq": 3,
+      "visible": true,
+      "senderId": "mia",
+      "text": "line 2",
+      "kind": "text"
+     },
+     "mentions": [
+      {
+       "id": "mia",
+       "start": 0,
+       "length": 4
+      }
+     ],
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 39,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "",
+     "removed": true,
+     "recalled": true,
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "small",
+     "seq": 1,
+     "senderId": null,
+     "kind": "system",
+     "text": "bob创建了群聊「small」，并邀请mia、dan加入",
+     "system": {
+      "event": "group_created",
+      "title": "small",
+      "actorId": "bob",
+      "memberIds": [
+       "mia",
+       "dan"
+      ]
+     },
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "small",
+     "seq": 2,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "just us",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "closed",
+     "seq": 1,
+     "senderId": null,
+     "kind": "system",
+     "text": "mia创建了群聊「closed」，并邀请bob、dan加入",
+     "system": {
+      "event": "group_created",
+      "title": "closed",
+      "actorId": "mia",
+      "memberIds": [
+       "bob",
+       "dan"
+      ]
+     },
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "helper and buddy",
+     "seq": 1,
+     "senderId": null,
+     "kind": "system",
+     "text": "这是mia、bob的 Agent。mia、bob能看到你们的对话，也可能插话。",
+     "system": {
+      "event": "social_opened",
+      "actorId": "buddy",
+      "agentIds": [
+       "helper",
+       "buddy"
+      ],
+      "ownerIds": [
+       "mia",
+       "bob"
+      ]
+     },
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "bob at helper",
+     "seq": 1,
+     "senderId": null,
+     "kind": "system",
+     "text": "这是mia的 Agent。mia能看到你们的对话，也可能插话。",
+     "system": {
+      "event": "social_opened",
+      "actorId": "helper",
+      "agentIds": [
+       "helper"
+      ],
+      "ownerIds": [
+       "mia"
+      ]
+     },
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "cid at helper",
+     "seq": 1,
+     "senderId": null,
+     "kind": "system",
+     "text": "这是mia的 Agent。mia能看到你们的对话，也可能插话。",
+     "system": {
+      "event": "social_opened",
+      "actorId": "helper",
+      "agentIds": [
+       "helper"
+      ],
+      "ownerIds": [
+       "mia"
+      ]
+     },
+     "createdAt": "<time>"
+    }
+   ],
+   "gone": [
+    "own chat with buddy",
+    "own chat with eager"
+   ],
+   "more": false,
+   "whispers": [
+    {
+     "id": "<id>",
+     "conversationId": "own chat with helper",
+     "agentId": "helper",
+     "afterSeq": 1,
+     "kind": "memory",
+     "text": "whisper 1",
+     "actions": [
+      "tell",
+      "dismiss"
+     ],
+     "status": "open",
+     "createdAt": "<time>",
+     "revision": 0
+    },
+    {
+     "id": "<id>",
+     "conversationId": "team",
+     "agentId": "helper",
+     "afterSeq": 5,
+     "kind": "memory",
+     "text": "whisper 5",
+     "actions": [
+      "tell",
+      "dismiss"
+     ],
+     "status": "open",
+     "createdAt": "<time>",
+     "revision": 0
+    },
+    {
+     "id": "<id>",
+     "conversationId": "team",
+     "agentId": "helper",
+     "afterSeq": 6,
+     "kind": "memory",
+     "text": "whisper 6",
+     "actions": [
+      "tell",
+      "dismiss"
+     ],
+     "status": "expired",
+     "createdAt": "<time>",
+     "revision": 1
+    },
+    {
+     "id": "<id>",
+     "conversationId": "team",
+     "agentId": "helper",
+     "afterSeq": 35,
+     "kind": "memory",
+     "text": "whisper 35",
+     "actions": [
+      "tell",
+      "dismiss"
+     ],
+     "status": "expired",
+     "createdAt": "<time>",
+     "revision": 1
+    }
+   ]
+  },
+  "catch-up of the last two": {
+   "status": 200,
+   "messages": [
+    {
+     "conversationId": "own chat with helper",
+     "seq": 1,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "what do you know",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "own chat with scout",
+     "seq": 1,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "stay quiet",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "mia and bob",
+     "seq": 1,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "hello",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "mia and bob",
+     "seq": 2,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "hi",
+     "replyTo": {
+      "seq": 1,
+      "visible": true,
+      "senderId": "bob",
+      "text": "hello",
+      "kind": "text"
+     },
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "mia and cid",
+     "seq": 1,
+     "senderId": "cid",
+     "kind": "text",
+     "text": "are you there",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "mia and cid",
+     "seq": 2,
+     "senderId": null,
+     "kind": "system",
+     "text": "mia拉黑了cid，只能由对方解除。双方不能再发送新消息，已有历史不受影响",
+     "system": {
+      "event": "blocked",
+      "actorId": "mia",
+      "principalId": "cid"
+     },
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "mia and ann",
+     "seq": 1,
+     "senderId": "ann",
+     "kind": "text",
+     "text": "bye",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "mia and gil",
+     "seq": 1,
+     "senderId": "gil",
+     "kind": "text",
+     "text": "leaving soon",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 38,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "@mia look",
+     "replyTo": {
+      "seq": 3,
+      "visible": true,
+      "senderId": "mia",
+      "text": "line 2",
+      "kind": "text"
+     },
+     "mentions": [
+      {
+       "id": "mia",
+       "start": 0,
+       "length": 4
+      }
+     ],
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 39,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "",
+     "removed": true,
+     "recalled": true,
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "small",
+     "seq": 1,
+     "senderId": null,
+     "kind": "system",
+     "text": "bob创建了群聊「small」，并邀请mia、dan加入",
+     "system": {
+      "event": "group_created",
+      "title": "small",
+      "actorId": "bob",
+      "memberIds": [
+       "mia",
+       "dan"
+      ]
+     },
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "small",
+     "seq": 2,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "just us",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "closed",
+     "seq": 1,
+     "senderId": null,
+     "kind": "system",
+     "text": "mia创建了群聊「closed」，并邀请bob、dan加入",
+     "system": {
+      "event": "group_created",
+      "title": "closed",
+      "actorId": "mia",
+      "memberIds": [
+       "bob",
+       "dan"
+      ]
+     },
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "helper and buddy",
+     "seq": 1,
+     "senderId": null,
+     "kind": "system",
+     "text": "这是mia、bob的 Agent。mia、bob能看到你们的对话，也可能插话。",
+     "system": {
+      "event": "social_opened",
+      "actorId": "buddy",
+      "agentIds": [
+       "helper",
+       "buddy"
+      ],
+      "ownerIds": [
+       "mia",
+       "bob"
+      ]
+     },
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "bob at helper",
+     "seq": 1,
+     "senderId": null,
+     "kind": "system",
+     "text": "这是mia的 Agent。mia能看到你们的对话，也可能插话。",
+     "system": {
+      "event": "social_opened",
+      "actorId": "helper",
+      "agentIds": [
+       "helper"
+      ],
+      "ownerIds": [
+       "mia"
+      ]
+     },
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "cid at helper",
+     "seq": 1,
+     "senderId": null,
+     "kind": "system",
+     "text": "这是mia的 Agent。mia能看到你们的对话，也可能插话。",
+     "system": {
+      "event": "social_opened",
+      "actorId": "helper",
+      "agentIds": [
+       "helper"
+      ],
+      "ownerIds": [
+       "mia"
+      ]
+     },
+     "createdAt": "<time>"
+    }
+   ],
+   "gone": [
+    "own chat with buddy",
+    "own chat with eager"
+   ],
+   "more": false,
+   "whispers": [
+    {
+     "id": "<id>",
+     "conversationId": "own chat with helper",
+     "agentId": "helper",
+     "afterSeq": 1,
+     "kind": "memory",
+     "text": "whisper 1",
+     "actions": [
+      "tell",
+      "dismiss"
+     ],
+     "status": "open",
+     "createdAt": "<time>",
+     "revision": 0
+    },
+    {
+     "id": "<id>",
+     "conversationId": "team",
+     "agentId": "helper",
+     "afterSeq": 5,
+     "kind": "memory",
+     "text": "whisper 5",
+     "actions": [
+      "tell",
+      "dismiss"
+     ],
+     "status": "open",
+     "createdAt": "<time>",
+     "revision": 0
+    }
+   ]
+  },
+  "each conversation": {
+   "own chat with helper": {
+    "id": "own chat with helper",
+    "type": "agent",
+    "title": null,
+    "myRole": "speaker",
+    "closed": false,
+    "createdAt": "<time>",
+    "agentId": "helper",
+    "agent": {
+     "paused": false,
+     "deleted": false
+    },
+    "canSend": {
+     "ok": true
+    },
+    "members": [
+     {
+      "id": "helper",
+      "role": "speaker",
+      "isCreator": false
+     },
+     {
+      "id": "mia",
+      "role": "speaker",
+      "isCreator": false
+     }
+    ],
+    "lastSeq": 1,
+    "readSeq": 0,
+    "unread": 0,
+    "peerReadSeq": 0,
+    "whispers": 1,
+    "errands": [
+     {
+      "id": "<id>",
+      "targetId": "buddy",
+      "state": "open"
+     },
+     {
+      "id": "<id>",
+      "targetId": "eager",
+      "state": "drafting"
+     }
+    ]
+   },
+   "own chat with scout": {
+    "id": "own chat with scout",
+    "type": "agent",
+    "title": null,
+    "myRole": "speaker",
+    "closed": false,
+    "createdAt": "<time>",
+    "agentId": "scout",
+    "agent": {
+     "paused": true,
+     "deleted": false
+    },
+    "canSend": {
+     "ok": true
+    },
+    "members": [
+     {
+      "id": "mia",
+      "role": "speaker",
+      "isCreator": false
+     },
+     {
+      "id": "scout",
+      "role": "speaker",
+      "isCreator": false
+     }
+    ],
+    "lastSeq": 1,
+    "readSeq": 0,
+    "unread": 0,
+    "peerReadSeq": 0
+   },
+   "own chat with retired": {
+    "id": "own chat with retired",
+    "type": "agent",
+    "title": null,
+    "myRole": "speaker",
+    "closed": false,
+    "createdAt": "<time>",
+    "agentId": "retired",
+    "agent": {
+     "paused": false,
+     "deleted": true
+    },
+    "canSend": {
+     "ok": false,
+     "reason": "agent_deleted"
+    },
+    "members": [
+     {
+      "id": "mia",
+      "role": "speaker",
+      "isCreator": false
+     },
+     {
+      "id": "retired",
+      "role": "speaker",
+      "isCreator": false
+     }
+    ],
+    "lastSeq": 0,
+    "readSeq": 0,
+    "unread": 0,
+    "peerReadSeq": 0
+   },
+   "own chat with buddy": {
+    "status": 404
+   },
+   "own chat with eager": {
+    "status": 404
+   },
+   "mia and bob": {
+    "id": "mia and bob",
+    "type": "direct",
+    "title": null,
+    "myRole": "speaker",
+    "closed": false,
+    "createdAt": "<time>",
+    "peerId": "bob",
+    "canSend": {
+     "ok": true
+    },
+    "members": [
+     {
+      "id": "bob",
+      "role": "speaker",
+      "isCreator": false
+     },
+     {
+      "id": "mia",
+      "role": "speaker",
+      "isCreator": false
+     }
+    ],
+    "lastSeq": 2,
+    "readSeq": 0,
+    "unread": 1,
+    "peerReadSeq": 0
+   },
+   "mia and cid": {
+    "id": "mia and cid",
+    "type": "direct",
+    "title": null,
+    "myRole": "speaker",
+    "closed": false,
+    "createdAt": "<time>",
+    "peerId": "cid",
+    "canSend": {
+     "ok": false,
+     "reason": "blocked"
+    },
+    "members": [
+     {
+      "id": "cid",
+      "role": "speaker",
+      "isCreator": false
+     },
+     {
+      "id": "mia",
+      "role": "speaker",
+      "isCreator": false
+     }
+    ],
+    "lastSeq": 2,
+    "readSeq": 0,
+    "unread": 1,
+    "peerReadSeq": 0
+   },
+   "mia and ann": {
+    "id": "mia and ann",
+    "type": "direct",
+    "title": null,
+    "myRole": "speaker",
+    "closed": false,
+    "createdAt": "<time>",
+    "peerId": "ann",
+    "canSend": {
+     "ok": false,
+     "reason": "not_friends"
+    },
+    "members": [
+     {
+      "id": "ann",
+      "role": "speaker",
+      "isCreator": false
+     },
+     {
+      "id": "mia",
+      "role": "speaker",
+      "isCreator": false
+     }
+    ],
+    "lastSeq": 1,
+    "readSeq": 0,
+    "unread": 1,
+    "peerReadSeq": 0
+   },
+   "mia and gil": {
+    "id": "mia and gil",
+    "type": "direct",
+    "title": null,
+    "myRole": "speaker",
+    "closed": false,
+    "createdAt": "<time>",
+    "peerId": "gil",
+    "canSend": {
+     "ok": false,
+     "reason": "account_closed"
+    },
+    "members": [
+     {
+      "id": "gil",
+      "role": "speaker",
+      "isCreator": false
+     },
+     {
+      "id": "mia",
+      "role": "speaker",
+      "isCreator": false
+     }
+    ],
+    "lastSeq": 1,
+    "readSeq": 0,
+    "unread": 1,
+    "peerReadSeq": 0
+   },
+   "team": {
+    "id": "team",
+    "type": "group",
+    "title": "team",
+    "creatorId": "mia",
+    "myRole": "speaker",
+    "closed": false,
+    "createdAt": "<time>",
+    "canSend": {
+     "ok": true
+    },
+    "members": [
+     {
+      "id": "bob",
+      "role": "speaker",
+      "isCreator": false
+     },
+     {
+      "id": "cid",
+      "role": "speaker",
+      "isCreator": false
+     },
+     {
+      "id": "eve",
+      "role": "observer",
+      "isCreator": false
+     },
+     {
+      "id": "helper",
+      "role": "speaker",
+      "isCreator": false
+     },
+     {
+      "id": "mia",
+      "role": "speaker",
+      "isCreator": true
+     }
+    ],
+    "lastSeq": 39,
+    "readSeq": 0,
+    "joinedSeq": 0,
+    "seatVersion": 1,
+    "attentionAfterSeq": 0,
+    "unread": 19,
+    "muted": true,
+    "unreadMentions": 1,
+    "whispers": 1
+   },
+   "small": {
+    "id": "small",
+    "type": "group",
+    "title": "small",
+    "creatorId": "bob",
+    "myRole": "speaker",
+    "closed": false,
+    "createdAt": "<time>",
+    "canSend": {
+     "ok": true
+    },
+    "members": [
+     {
+      "id": "bob",
+      "role": "speaker",
+      "isCreator": true
+     },
+     {
+      "id": "dan",
+      "role": "speaker",
+      "isCreator": false
+     },
+     {
+      "id": "mia",
+      "role": "speaker",
+      "isCreator": false
+     }
+    ],
+    "lastSeq": 2,
+    "readSeq": 0,
+    "joinedSeq": 0,
+    "seatVersion": 1,
+    "attentionAfterSeq": 0,
+    "unread": 1
+   },
+   "closed": {
+    "id": "closed",
+    "type": "group",
+    "title": "closed",
+    "creatorId": "mia",
+    "myRole": "speaker",
+    "closed": true,
+    "createdAt": "<time>",
+    "canSend": {
+     "ok": false,
+     "reason": "closed"
+    },
+    "members": [
+     {
+      "id": "bob",
+      "role": "speaker",
+      "isCreator": false
+     },
+     {
+      "id": "dan",
+      "role": "speaker",
+      "isCreator": false
+     },
+     {
+      "id": "mia",
+      "role": "speaker",
+      "isCreator": true
+     }
+    ],
+    "lastSeq": 1,
+    "readSeq": 0,
+    "joinedSeq": 0,
+    "seatVersion": 1,
+    "attentionAfterSeq": 0,
+    "unread": 0
+   },
+   "helper and buddy": {
+    "id": "helper and buddy",
+    "type": "agent_social",
+    "title": null,
+    "myRole": "observer",
+    "closed": false,
+    "createdAt": "<time>",
+    "canSend": {
+     "ok": true
+    },
+    "social": {
+     "participants": [
+      "buddy",
+      "helper"
+     ],
+     "agents": [
+      {
+       "id": "buddy",
+       "ownerId": "bob"
+      },
+      {
+       "id": "helper",
+       "ownerId": "mia"
+      }
+     ]
+    },
+    "members": [
+     {
+      "id": "bob",
+      "role": "observer",
+      "isCreator": false
+     },
+     {
+      "id": "buddy",
+      "role": "speaker",
+      "isCreator": false
+     },
+     {
+      "id": "helper",
+      "role": "speaker",
+      "isCreator": false
+     },
+     {
+      "id": "mia",
+      "role": "observer",
+      "isCreator": false
+     }
+    ],
+    "lastSeq": 1,
+    "readSeq": 0,
+    "unread": 0,
+    "errand": {
+     "id": "<id>",
+     "state": "open",
+     "initiatorId": "helper",
+     "targetId": "buddy",
+     "nextSide": "target",
+     "idle": false,
+     "listening": false,
+     "consulting": null
+    }
+   },
+   "bob at helper": {
+    "id": "bob at helper",
+    "type": "agent_social",
+    "title": null,
+    "myRole": "observer",
+    "closed": false,
+    "createdAt": "<time>",
+    "canSend": {
+     "ok": true
+    },
+    "social": {
+     "participants": [
+      "bob",
+      "helper"
+     ],
+     "agents": [
+      {
+       "id": "helper",
+       "ownerId": "mia"
+      }
+     ]
+    },
+    "members": [
+     {
+      "id": "bob",
+      "role": "speaker",
+      "isCreator": false
+     },
+     {
+      "id": "helper",
+      "role": "speaker",
+      "isCreator": false
+     },
+     {
+      "id": "mia",
+      "role": "observer",
+      "isCreator": false
+     }
+    ],
+    "lastSeq": 1,
+    "readSeq": 0,
+    "unread": 0
+   },
+   "cid at helper": {
+    "id": "cid at helper",
+    "type": "agent_social",
+    "title": null,
+    "myRole": "observer",
+    "closed": false,
+    "createdAt": "<time>",
+    "canSend": {
+     "ok": false,
+     "reason": "blocked"
+    },
+    "social": {
+     "participants": [
+      "cid",
+      "helper"
+     ],
+     "agents": [
+      {
+       "id": "helper",
+       "ownerId": "mia"
+      }
+     ]
+    },
+    "members": [
+     {
+      "id": "cid",
+      "role": "speaker",
+      "isCreator": false
+     },
+     {
+      "id": "helper",
+      "role": "speaker",
+      "isCreator": false
+     },
+     {
+      "id": "mia",
+      "role": "observer",
+      "isCreator": false
+     }
+    ],
+    "lastSeq": 1,
+    "readSeq": 0,
+    "unread": 0
+   },
+   "scout and buddy, friends": {
+    "id": "scout and buddy, friends",
+    "type": "agent_social",
+    "title": null,
+    "myRole": "observer",
+    "closed": false,
+    "createdAt": "<time>",
+    "canSend": {
+     "ok": true
+    },
+    "social": {
+     "participants": [
+      "buddy",
+      "scout"
+     ],
+     "agents": [
+      {
+       "id": "buddy",
+       "ownerId": "bob"
+      },
+      {
+       "id": "scout",
+       "ownerId": "mia"
+      }
+     ],
+     "kind": "friends",
+     "friendship": {
+      "id": "<id>",
+      "state": "live",
+      "paused": []
+     }
+    },
+    "members": [
+     {
+      "id": "bob",
+      "role": "observer",
+      "isCreator": false
+     },
+     {
+      "id": "buddy",
+      "role": "speaker",
+      "isCreator": false
+     },
+     {
+      "id": "mia",
+      "role": "observer",
+      "isCreator": false
+     },
+     {
+      "id": "scout",
+      "role": "speaker",
+      "isCreator": false
+     }
+    ],
+    "lastSeq": 0,
+    "readSeq": 0,
+    "unread": 0
+   },
+   "the Agents' group": {
+    "id": "the Agents' group",
+    "type": "agent_social",
+    "title": "agents",
+    "creatorId": "mia",
+    "myRole": "observer",
+    "closed": false,
+    "createdAt": "<time>",
+    "canSend": {
+     "ok": true
+    },
+    "social": {
+     "participants": [
+      "buddy",
+      "scout"
+     ],
+     "agents": [
+      {
+       "id": "buddy",
+       "ownerId": "bob"
+      },
+      {
+       "id": "scout",
+       "ownerId": "mia"
+      }
+     ],
+     "kind": "group",
+     "paused": []
+    },
+    "members": [
+     {
+      "id": "bob",
+      "role": "speaker",
+      "isCreator": false
+     },
+     {
+      "id": "buddy",
+      "role": "speaker",
+      "isCreator": false
+     },
+     {
+      "id": "mia",
+      "role": "observer",
+      "isCreator": false
+     },
+     {
+      "id": "scout",
+      "role": "speaker",
+      "isCreator": false
+     }
+    ],
+    "lastSeq": 0,
+    "readSeq": 0,
+    "joinedSeq": 0,
+    "seatVersion": 1,
+    "attentionAfterSeq": 0,
+    "watchSeq": 0,
+    "unread": 0
+   }
+  }
+ },
+ "bob": {
+  "sync": {
+   "status": 200,
+   "unreadTotal": 19,
+   "me": {
+    "id": "bob",
+    "handle": "bob",
+    "displayName": "bob",
+    "avatarVersion": 0,
+    "email": "bob@example.test"
+   },
+   "social": {
+    "enabled": true,
+    "groups": true
+   },
+   "conversations": [
+    {
+     "id": "own chat with buddy",
+     "type": "agent",
+     "title": null,
+     "myRole": "speaker",
+     "closed": false,
+     "createdAt": "<time>",
+     "agentId": "buddy",
+     "agent": {
+      "paused": false,
+      "deleted": false
+     },
+     "canSend": {
+      "ok": true
+     },
+     "members": [
+      {
+       "id": "bob",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "buddy",
+       "role": "speaker",
+       "isCreator": false
+      }
+     ],
+     "lastSeq": 0,
+     "readSeq": 0,
+     "unread": 0,
+     "peerReadSeq": 0
+    },
+    {
+     "id": "mia and bob",
+     "type": "direct",
+     "title": null,
+     "myRole": "speaker",
+     "closed": false,
+     "createdAt": "<time>",
+     "peerId": "mia",
+     "canSend": {
+      "ok": true
+     },
+     "members": [
+      {
+       "id": "bob",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "mia",
+       "role": "speaker",
+       "isCreator": false
+      }
+     ],
+     "lastSeq": 2,
+     "readSeq": 0,
+     "unread": 1,
+     "peerReadSeq": 0
+    },
+    {
+     "id": "team",
+     "type": "group",
+     "title": "team",
+     "creatorId": "mia",
+     "myRole": "speaker",
+     "closed": false,
+     "createdAt": "<time>",
+     "canSend": {
+      "ok": true
+     },
+     "members": [
+      {
+       "id": "bob",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "cid",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "eve",
+       "role": "observer",
+       "isCreator": false
+      },
+      {
+       "id": "helper",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "mia",
+       "role": "speaker",
+       "isCreator": true
+      }
+     ],
+     "lastSeq": 39,
+     "readSeq": 0,
+     "joinedSeq": 0,
+     "seatVersion": 1,
+     "attentionAfterSeq": 0,
+     "unread": 18
+    },
+    {
+     "id": "<id>",
+     "type": "direct",
+     "title": null,
+     "myRole": "speaker",
+     "closed": false,
+     "createdAt": "<time>",
+     "peerId": "dan",
+     "canSend": {
+      "ok": true
+     },
+     "members": [
+      {
+       "id": "bob",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "dan",
+       "role": "speaker",
+       "isCreator": false
+      }
+     ],
+     "lastSeq": 0,
+     "readSeq": 0,
+     "unread": 0,
+     "peerReadSeq": 0
+    },
+    {
+     "id": "small",
+     "type": "group",
+     "title": "small",
+     "creatorId": "bob",
+     "myRole": "speaker",
+     "closed": false,
+     "createdAt": "<time>",
+     "canSend": {
+      "ok": true
+     },
+     "members": [
+      {
+       "id": "bob",
+       "role": "speaker",
+       "isCreator": true
+      },
+      {
+       "id": "dan",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "mia",
+       "role": "speaker",
+       "isCreator": false
+      }
+     ],
+     "lastSeq": 2,
+     "readSeq": 0,
+     "joinedSeq": 0,
+     "seatVersion": 1,
+     "attentionAfterSeq": 0,
+     "unread": 0
+    },
+    {
+     "id": "closed",
+     "type": "group",
+     "title": "closed",
+     "creatorId": "mia",
+     "myRole": "speaker",
+     "closed": true,
+     "createdAt": "<time>",
+     "canSend": {
+      "ok": false,
+      "reason": "closed"
+     },
+     "members": [
+      {
+       "id": "bob",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "dan",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "mia",
+       "role": "speaker",
+       "isCreator": true
+      }
+     ],
+     "lastSeq": 1,
+     "readSeq": 0,
+     "joinedSeq": 0,
+     "seatVersion": 1,
+     "attentionAfterSeq": 0,
+     "unread": 0
+    },
+    {
+     "id": "helper and buddy",
+     "type": "agent_social",
+     "title": null,
+     "myRole": "observer",
+     "closed": false,
+     "createdAt": "<time>",
+     "canSend": {
+      "ok": true
+     },
+     "social": {
+      "participants": [
+       "buddy",
+       "helper"
+      ],
+      "agents": [
+       {
+        "id": "buddy",
+        "ownerId": "bob"
+       },
+       {
+        "id": "helper",
+        "ownerId": "mia"
+       }
+      ]
+     },
+     "members": [
+      {
+       "id": "bob",
+       "role": "observer",
+       "isCreator": false
+      },
+      {
+       "id": "buddy",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "helper",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "mia",
+       "role": "observer",
+       "isCreator": false
+      }
+     ],
+     "lastSeq": 1,
+     "readSeq": 0,
+     "unread": 0,
+     "errand": {
+      "id": "<id>",
+      "state": "open",
+      "initiatorId": "helper",
+      "targetId": "buddy",
+      "nextSide": "target",
+      "idle": false,
+      "listening": false,
+      "consulting": null
+     }
+    },
+    {
+     "id": "bob at helper",
+     "type": "agent_social",
+     "title": null,
+     "myRole": "speaker",
+     "closed": false,
+     "createdAt": "<time>",
+     "canSend": {
+      "ok": true
+     },
+     "social": {
+      "participants": [
+       "bob",
+       "helper"
+      ],
+      "agents": [
+       {
+        "id": "helper",
+        "ownerId": "mia"
+       }
+      ]
+     },
+     "members": [
+      {
+       "id": "bob",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "helper",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "mia",
+       "role": "observer",
+       "isCreator": false
+      }
+     ],
+     "lastSeq": 1,
+     "readSeq": 0,
+     "unread": 0
+    },
+    {
+     "id": "scout and buddy, friends",
+     "type": "agent_social",
+     "title": null,
+     "myRole": "observer",
+     "closed": false,
+     "createdAt": "<time>",
+     "canSend": {
+      "ok": true
+     },
+     "social": {
+      "participants": [
+       "buddy",
+       "scout"
+      ],
+      "agents": [
+       {
+        "id": "buddy",
+        "ownerId": "bob"
+       },
+       {
+        "id": "scout",
+        "ownerId": "mia"
+       }
+      ],
+      "kind": "friends",
+      "friendship": {
+       "id": "<id>",
+       "state": "live",
+       "paused": []
+      }
+     },
+     "members": [
+      {
+       "id": "bob",
+       "role": "observer",
+       "isCreator": false
+      },
+      {
+       "id": "buddy",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "mia",
+       "role": "observer",
+       "isCreator": false
+      },
+      {
+       "id": "scout",
+       "role": "speaker",
+       "isCreator": false
+      }
+     ],
+     "lastSeq": 0,
+     "readSeq": 0,
+     "unread": 0
+    },
+    {
+     "id": "the Agents' group",
+     "type": "agent_social",
+     "title": "agents",
+     "creatorId": "mia",
+     "myRole": "speaker",
+     "closed": false,
+     "createdAt": "<time>",
+     "canSend": {
+      "ok": true
+     },
+     "social": {
+      "participants": [
+       "buddy",
+       "scout"
+      ],
+      "agents": [
+       {
+        "id": "buddy",
+        "ownerId": "bob"
+       },
+       {
+        "id": "scout",
+        "ownerId": "mia"
+       }
+      ],
+      "kind": "group",
+      "paused": []
+     },
+     "members": [
+      {
+       "id": "bob",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "buddy",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "mia",
+       "role": "observer",
+       "isCreator": false
+      },
+      {
+       "id": "scout",
+       "role": "speaker",
+       "isCreator": false
+      }
+     ],
+     "lastSeq": 0,
+     "readSeq": 0,
+     "joinedSeq": 0,
+     "seatVersion": 1,
+     "attentionAfterSeq": 0,
+     "unread": 0
+    }
+   ],
+   "principals": [
+    {
+     "id": "bob",
+     "handle": "bob",
+     "displayName": "bob",
+     "avatarVersion": 0,
+     "kind": "human"
+    },
+    {
+     "id": "buddy",
+     "handle": "bob.buddy",
+     "displayName": "buddy",
+     "avatarVersion": 0,
+     "kind": "agent",
+     "ownerId": "bob",
+     "intro": "",
+     "field": ""
+    },
+    {
+     "id": "cid",
+     "handle": "cid",
+     "displayName": "cid",
+     "avatarVersion": 0,
+     "kind": "human"
+    },
+    {
+     "id": "dan",
+     "handle": "dan",
+     "displayName": "dan",
+     "avatarVersion": 0,
+     "kind": "human"
+    },
+    {
+     "id": "eve",
+     "handle": "eve",
+     "displayName": "eve",
+     "avatarVersion": 0,
+     "kind": "human"
+    },
+    {
+     "id": "helper",
+     "handle": "mia.helper",
+     "displayName": "helper",
+     "avatarVersion": 0,
+     "kind": "agent",
+     "ownerId": "mia",
+     "intro": "",
+     "field": ""
+    },
+    {
+     "id": "mia",
+     "handle": "mia",
+     "displayName": "mia",
+     "avatarVersion": 0,
+     "kind": "human"
+    },
+    {
+     "id": "scout",
+     "handle": "mia.scout",
+     "displayName": "scout",
+     "avatarVersion": 0,
+     "kind": "agent",
+     "ownerId": "mia",
+     "intro": "",
+     "field": ""
+    }
+   ],
+   "removed": [
+    {
+     "conversationId": "team",
+     "seq": 39,
+     "recalled": true
+    }
+   ],
+   "messages": [
+    {
+     "conversationId": "mia and bob",
+     "seq": 1,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "hello",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "mia and bob",
+     "seq": 2,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "hi",
+     "replyTo": {
+      "seq": 1,
+      "visible": true,
+      "senderId": "bob",
+      "text": "hello",
+      "kind": "text"
+     },
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 10,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 9",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 11,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 10",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 12,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 11",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 13,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 12",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 14,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 13",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 15,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 14",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 16,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 15",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 17,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 16",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 18,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 17",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 19,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 18",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 20,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 19",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 21,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 20",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 22,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 21",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 23,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 22",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 24,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 23",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 25,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 24",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 26,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 25",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 27,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 26",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 28,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 27",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 29,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 28",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 30,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 29",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 31,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 30",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 32,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 31",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 33,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 32",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 34,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 33",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 35,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 34",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 36,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 35",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 37,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 36",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 38,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "@mia look",
+     "replyTo": {
+      "seq": 3,
+      "visible": true,
+      "senderId": "mia",
+      "text": "line 2",
+      "kind": "text"
+     },
+     "mentions": [
+      {
+       "id": "mia",
+       "start": 0,
+       "length": 4
+      }
+     ],
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 39,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "",
+     "removed": true,
+     "recalled": true,
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "small",
+     "seq": 1,
+     "senderId": null,
+     "kind": "system",
+     "text": "bob创建了群聊「small」，并邀请mia、dan加入",
+     "system": {
+      "event": "group_created",
+      "title": "small",
+      "actorId": "bob",
+      "memberIds": [
+       "mia",
+       "dan"
+      ]
+     },
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "small",
+     "seq": 2,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "just us",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "closed",
+     "seq": 1,
+     "senderId": null,
+     "kind": "system",
+     "text": "mia创建了群聊「closed」，并邀请bob、dan加入",
+     "system": {
+      "event": "group_created",
+      "title": "closed",
+      "actorId": "mia",
+      "memberIds": [
+       "bob",
+       "dan"
+      ]
+     },
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "helper and buddy",
+     "seq": 1,
+     "senderId": null,
+     "kind": "system",
+     "text": "这是mia、bob的 Agent。mia、bob能看到你们的对话，也可能插话。",
+     "system": {
+      "event": "social_opened",
+      "actorId": "buddy",
+      "agentIds": [
+       "helper",
+       "buddy"
+      ],
+      "ownerIds": [
+       "mia",
+       "bob"
+      ]
+     },
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "bob at helper",
+     "seq": 1,
+     "senderId": null,
+     "kind": "system",
+     "text": "这是mia的 Agent。mia能看到你们的对话，也可能插话。",
+     "system": {
+      "event": "social_opened",
+      "actorId": "helper",
+      "agentIds": [
+       "helper"
+      ],
+      "ownerIds": [
+       "mia"
+      ]
+     },
+     "createdAt": "<time>"
+    }
+   ]
+  },
+  "catch-up from the start": {
+   "status": 200,
+   "messages": [
+    {
+     "conversationId": "mia and bob",
+     "seq": 1,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "hello",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "mia and bob",
+     "seq": 2,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "hi",
+     "replyTo": {
+      "seq": 1,
+      "visible": true,
+      "senderId": "bob",
+      "text": "hello",
+      "kind": "text"
+     },
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 1,
+     "senderId": null,
+     "kind": "system",
+     "text": "mia创建了群聊「team」，并邀请bob、cid、dan、eve加入",
+     "system": {
+      "event": "group_created",
+      "title": "team",
+      "actorId": "mia",
+      "memberIds": [
+       "bob",
+       "cid",
+       "dan",
+       "eve"
+      ]
+     },
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 2,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 1",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 3,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 2",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 4,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 3",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 5,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 4",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 6,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 5",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 7,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 6",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 8,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 7",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 9,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 8",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 10,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 9",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 11,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 10",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 12,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 11",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 13,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 12",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 14,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 13",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 15,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 14",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 16,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 15",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 17,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 16",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 18,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 17",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 19,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 18",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 20,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 19",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 21,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 20",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 22,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 21",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 23,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 22",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 24,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 23",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 25,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 24",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 26,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 25",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 27,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 26",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 28,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 27",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 29,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 28",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 30,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 29",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 31,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 30",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 32,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 31",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 33,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 32",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 34,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 33",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 35,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 34",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 36,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 35",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 37,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 36",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 38,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "@mia look",
+     "replyTo": {
+      "seq": 3,
+      "visible": true,
+      "senderId": "mia",
+      "text": "line 2",
+      "kind": "text"
+     },
+     "mentions": [
+      {
+       "id": "mia",
+       "start": 0,
+       "length": 4
+      }
+     ],
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 39,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "",
+     "removed": true,
+     "recalled": true,
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "small",
+     "seq": 1,
+     "senderId": null,
+     "kind": "system",
+     "text": "bob创建了群聊「small」，并邀请mia、dan加入",
+     "system": {
+      "event": "group_created",
+      "title": "small",
+      "actorId": "bob",
+      "memberIds": [
+       "mia",
+       "dan"
+      ]
+     },
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "small",
+     "seq": 2,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "just us",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "closed",
+     "seq": 1,
+     "senderId": null,
+     "kind": "system",
+     "text": "mia创建了群聊「closed」，并邀请bob、dan加入",
+     "system": {
+      "event": "group_created",
+      "title": "closed",
+      "actorId": "mia",
+      "memberIds": [
+       "bob",
+       "dan"
+      ]
+     },
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "helper and buddy",
+     "seq": 1,
+     "senderId": null,
+     "kind": "system",
+     "text": "这是mia、bob的 Agent。mia、bob能看到你们的对话，也可能插话。",
+     "system": {
+      "event": "social_opened",
+      "actorId": "buddy",
+      "agentIds": [
+       "helper",
+       "buddy"
+      ],
+      "ownerIds": [
+       "mia",
+       "bob"
+      ]
+     },
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "bob at helper",
+     "seq": 1,
+     "senderId": null,
+     "kind": "system",
+     "text": "这是mia的 Agent。mia能看到你们的对话，也可能插话。",
+     "system": {
+      "event": "social_opened",
+      "actorId": "helper",
+      "agentIds": [
+       "helper"
+      ],
+      "ownerIds": [
+       "mia"
+      ]
+     },
+     "createdAt": "<time>"
+    }
+   ],
+   "gone": [
+    "cid at helper",
+    "mia and ann",
+    "mia and cid",
+    "mia and gil",
+    "own chat with eager",
+    "own chat with helper",
+    "own chat with retired",
+    "own chat with scout"
+   ],
+   "more": false
+  },
+  "catch-up of the last two": {
+   "status": 200,
+   "messages": [
+    {
+     "conversationId": "mia and bob",
+     "seq": 1,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "hello",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "mia and bob",
+     "seq": 2,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "hi",
+     "replyTo": {
+      "seq": 1,
+      "visible": true,
+      "senderId": "bob",
+      "text": "hello",
+      "kind": "text"
+     },
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 38,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "@mia look",
+     "replyTo": {
+      "seq": 3,
+      "visible": true,
+      "senderId": "mia",
+      "text": "line 2",
+      "kind": "text"
+     },
+     "mentions": [
+      {
+       "id": "mia",
+       "start": 0,
+       "length": 4
+      }
+     ],
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 39,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "",
+     "removed": true,
+     "recalled": true,
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "small",
+     "seq": 1,
+     "senderId": null,
+     "kind": "system",
+     "text": "bob创建了群聊「small」，并邀请mia、dan加入",
+     "system": {
+      "event": "group_created",
+      "title": "small",
+      "actorId": "bob",
+      "memberIds": [
+       "mia",
+       "dan"
+      ]
+     },
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "small",
+     "seq": 2,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "just us",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "closed",
+     "seq": 1,
+     "senderId": null,
+     "kind": "system",
+     "text": "mia创建了群聊「closed」，并邀请bob、dan加入",
+     "system": {
+      "event": "group_created",
+      "title": "closed",
+      "actorId": "mia",
+      "memberIds": [
+       "bob",
+       "dan"
+      ]
+     },
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "helper and buddy",
+     "seq": 1,
+     "senderId": null,
+     "kind": "system",
+     "text": "这是mia、bob的 Agent。mia、bob能看到你们的对话，也可能插话。",
+     "system": {
+      "event": "social_opened",
+      "actorId": "buddy",
+      "agentIds": [
+       "helper",
+       "buddy"
+      ],
+      "ownerIds": [
+       "mia",
+       "bob"
+      ]
+     },
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "bob at helper",
+     "seq": 1,
+     "senderId": null,
+     "kind": "system",
+     "text": "这是mia的 Agent。mia能看到你们的对话，也可能插话。",
+     "system": {
+      "event": "social_opened",
+      "actorId": "helper",
+      "agentIds": [
+       "helper"
+      ],
+      "ownerIds": [
+       "mia"
+      ]
+     },
+     "createdAt": "<time>"
+    }
+   ],
+   "gone": [
+    "cid at helper",
+    "mia and ann",
+    "mia and cid",
+    "mia and gil",
+    "own chat with eager",
+    "own chat with helper",
+    "own chat with retired",
+    "own chat with scout"
+   ],
+   "more": false
+  },
+  "each conversation": {
+   "own chat with helper": {
+    "status": 404
+   },
+   "own chat with scout": {
+    "status": 404
+   },
+   "own chat with retired": {
+    "status": 404
+   },
+   "own chat with buddy": {
+    "id": "own chat with buddy",
+    "type": "agent",
+    "title": null,
+    "myRole": "speaker",
+    "closed": false,
+    "createdAt": "<time>",
+    "agentId": "buddy",
+    "agent": {
+     "paused": false,
+     "deleted": false
+    },
+    "canSend": {
+     "ok": true
+    },
+    "members": [
+     {
+      "id": "bob",
+      "role": "speaker",
+      "isCreator": false
+     },
+     {
+      "id": "buddy",
+      "role": "speaker",
+      "isCreator": false
+     }
+    ],
+    "lastSeq": 0,
+    "readSeq": 0,
+    "unread": 0,
+    "peerReadSeq": 0
+   },
+   "own chat with eager": {
+    "status": 404
+   },
+   "mia and bob": {
+    "id": "mia and bob",
+    "type": "direct",
+    "title": null,
+    "myRole": "speaker",
+    "closed": false,
+    "createdAt": "<time>",
+    "peerId": "mia",
+    "canSend": {
+     "ok": true
+    },
+    "members": [
+     {
+      "id": "bob",
+      "role": "speaker",
+      "isCreator": false
+     },
+     {
+      "id": "mia",
+      "role": "speaker",
+      "isCreator": false
+     }
+    ],
+    "lastSeq": 2,
+    "readSeq": 0,
+    "unread": 1,
+    "peerReadSeq": 0
+   },
+   "mia and cid": {
+    "status": 404
+   },
+   "mia and ann": {
+    "status": 404
+   },
+   "mia and gil": {
+    "status": 404
+   },
+   "team": {
+    "id": "team",
+    "type": "group",
+    "title": "team",
+    "creatorId": "mia",
+    "myRole": "speaker",
+    "closed": false,
+    "createdAt": "<time>",
+    "canSend": {
+     "ok": true
+    },
+    "members": [
+     {
+      "id": "bob",
+      "role": "speaker",
+      "isCreator": false
+     },
+     {
+      "id": "cid",
+      "role": "speaker",
+      "isCreator": false
+     },
+     {
+      "id": "eve",
+      "role": "observer",
+      "isCreator": false
+     },
+     {
+      "id": "helper",
+      "role": "speaker",
+      "isCreator": false
+     },
+     {
+      "id": "mia",
+      "role": "speaker",
+      "isCreator": true
+     }
+    ],
+    "lastSeq": 39,
+    "readSeq": 0,
+    "joinedSeq": 0,
+    "seatVersion": 1,
+    "attentionAfterSeq": 0,
+    "unread": 18
+   },
+   "small": {
+    "id": "small",
+    "type": "group",
+    "title": "small",
+    "creatorId": "bob",
+    "myRole": "speaker",
+    "closed": false,
+    "createdAt": "<time>",
+    "canSend": {
+     "ok": true
+    },
+    "members": [
+     {
+      "id": "bob",
+      "role": "speaker",
+      "isCreator": true
+     },
+     {
+      "id": "dan",
+      "role": "speaker",
+      "isCreator": false
+     },
+     {
+      "id": "mia",
+      "role": "speaker",
+      "isCreator": false
+     }
+    ],
+    "lastSeq": 2,
+    "readSeq": 0,
+    "joinedSeq": 0,
+    "seatVersion": 1,
+    "attentionAfterSeq": 0,
+    "unread": 0
+   },
+   "closed": {
+    "id": "closed",
+    "type": "group",
+    "title": "closed",
+    "creatorId": "mia",
+    "myRole": "speaker",
+    "closed": true,
+    "createdAt": "<time>",
+    "canSend": {
+     "ok": false,
+     "reason": "closed"
+    },
+    "members": [
+     {
+      "id": "bob",
+      "role": "speaker",
+      "isCreator": false
+     },
+     {
+      "id": "dan",
+      "role": "speaker",
+      "isCreator": false
+     },
+     {
+      "id": "mia",
+      "role": "speaker",
+      "isCreator": true
+     }
+    ],
+    "lastSeq": 1,
+    "readSeq": 0,
+    "joinedSeq": 0,
+    "seatVersion": 1,
+    "attentionAfterSeq": 0,
+    "unread": 0
+   },
+   "helper and buddy": {
+    "id": "helper and buddy",
+    "type": "agent_social",
+    "title": null,
+    "myRole": "observer",
+    "closed": false,
+    "createdAt": "<time>",
+    "canSend": {
+     "ok": true
+    },
+    "social": {
+     "participants": [
+      "buddy",
+      "helper"
+     ],
+     "agents": [
+      {
+       "id": "buddy",
+       "ownerId": "bob"
+      },
+      {
+       "id": "helper",
+       "ownerId": "mia"
+      }
+     ]
+    },
+    "members": [
+     {
+      "id": "bob",
+      "role": "observer",
+      "isCreator": false
+     },
+     {
+      "id": "buddy",
+      "role": "speaker",
+      "isCreator": false
+     },
+     {
+      "id": "helper",
+      "role": "speaker",
+      "isCreator": false
+     },
+     {
+      "id": "mia",
+      "role": "observer",
+      "isCreator": false
+     }
+    ],
+    "lastSeq": 1,
+    "readSeq": 0,
+    "unread": 0,
+    "errand": {
+     "id": "<id>",
+     "state": "open",
+     "initiatorId": "helper",
+     "targetId": "buddy",
+     "nextSide": "target",
+     "idle": false,
+     "listening": false,
+     "consulting": null
+    }
+   },
+   "bob at helper": {
+    "id": "bob at helper",
+    "type": "agent_social",
+    "title": null,
+    "myRole": "speaker",
+    "closed": false,
+    "createdAt": "<time>",
+    "canSend": {
+     "ok": true
+    },
+    "social": {
+     "participants": [
+      "bob",
+      "helper"
+     ],
+     "agents": [
+      {
+       "id": "helper",
+       "ownerId": "mia"
+      }
+     ]
+    },
+    "members": [
+     {
+      "id": "bob",
+      "role": "speaker",
+      "isCreator": false
+     },
+     {
+      "id": "helper",
+      "role": "speaker",
+      "isCreator": false
+     },
+     {
+      "id": "mia",
+      "role": "observer",
+      "isCreator": false
+     }
+    ],
+    "lastSeq": 1,
+    "readSeq": 0,
+    "unread": 0
+   },
+   "cid at helper": {
+    "status": 404
+   },
+   "scout and buddy, friends": {
+    "id": "scout and buddy, friends",
+    "type": "agent_social",
+    "title": null,
+    "myRole": "observer",
+    "closed": false,
+    "createdAt": "<time>",
+    "canSend": {
+     "ok": true
+    },
+    "social": {
+     "participants": [
+      "buddy",
+      "scout"
+     ],
+     "agents": [
+      {
+       "id": "buddy",
+       "ownerId": "bob"
+      },
+      {
+       "id": "scout",
+       "ownerId": "mia"
+      }
+     ],
+     "kind": "friends",
+     "friendship": {
+      "id": "<id>",
+      "state": "live",
+      "paused": []
+     }
+    },
+    "members": [
+     {
+      "id": "bob",
+      "role": "observer",
+      "isCreator": false
+     },
+     {
+      "id": "buddy",
+      "role": "speaker",
+      "isCreator": false
+     },
+     {
+      "id": "mia",
+      "role": "observer",
+      "isCreator": false
+     },
+     {
+      "id": "scout",
+      "role": "speaker",
+      "isCreator": false
+     }
+    ],
+    "lastSeq": 0,
+    "readSeq": 0,
+    "unread": 0
+   },
+   "the Agents' group": {
+    "id": "the Agents' group",
+    "type": "agent_social",
+    "title": "agents",
+    "creatorId": "mia",
+    "myRole": "speaker",
+    "closed": false,
+    "createdAt": "<time>",
+    "canSend": {
+     "ok": true
+    },
+    "social": {
+     "participants": [
+      "buddy",
+      "scout"
+     ],
+     "agents": [
+      {
+       "id": "buddy",
+       "ownerId": "bob"
+      },
+      {
+       "id": "scout",
+       "ownerId": "mia"
+      }
+     ],
+     "kind": "group",
+     "paused": []
+    },
+    "members": [
+     {
+      "id": "bob",
+      "role": "speaker",
+      "isCreator": false
+     },
+     {
+      "id": "buddy",
+      "role": "speaker",
+      "isCreator": false
+     },
+     {
+      "id": "mia",
+      "role": "observer",
+      "isCreator": false
+     },
+     {
+      "id": "scout",
+      "role": "speaker",
+      "isCreator": false
+     }
+    ],
+    "lastSeq": 0,
+    "readSeq": 0,
+    "joinedSeq": 0,
+    "seatVersion": 1,
+    "attentionAfterSeq": 0,
+    "unread": 0
+   }
+  }
+ },
+ "cid": {
+  "sync": {
+   "status": 200,
+   "unreadTotal": 26,
+   "me": {
+    "id": "cid",
+    "handle": "cid",
+    "displayName": "cid",
+    "avatarVersion": 0,
+    "email": "cid@example.test"
+   },
+   "social": {
+    "enabled": true,
+    "groups": true
+   },
+   "conversations": [
+    {
+     "id": "mia and cid",
+     "type": "direct",
+     "title": null,
+     "myRole": "speaker",
+     "closed": false,
+     "createdAt": "<time>",
+     "peerId": "mia",
+     "canSend": {
+      "ok": false,
+      "reason": "blocked"
+     },
+     "members": [
+      {
+       "id": "cid",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "mia",
+       "role": "speaker",
+       "isCreator": false
+      }
+     ],
+     "lastSeq": 2,
+     "readSeq": 0,
+     "unread": 0,
+     "peerReadSeq": 0
+    },
+    {
+     "id": "team",
+     "type": "group",
+     "title": "team",
+     "creatorId": "mia",
+     "myRole": "speaker",
+     "closed": false,
+     "createdAt": "<time>",
+     "canSend": {
+      "ok": true
+     },
+     "members": [
+      {
+       "id": "bob",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "cid",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "eve",
+       "role": "observer",
+       "isCreator": false
+      },
+      {
+       "id": "helper",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "mia",
+       "role": "speaker",
+       "isCreator": true
+      }
+     ],
+     "lastSeq": 39,
+     "readSeq": 12,
+     "joinedSeq": 0,
+     "seatVersion": 1,
+     "attentionAfterSeq": 0,
+     "unread": 26
+    },
+    {
+     "id": "cid at helper",
+     "type": "agent_social",
+     "title": null,
+     "myRole": "speaker",
+     "closed": false,
+     "createdAt": "<time>",
+     "canSend": {
+      "ok": false,
+      "reason": "no_access"
+     },
+     "social": {
+      "participants": [
+       "cid",
+       "helper"
+      ],
+      "agents": [
+       {
+        "id": "helper",
+        "ownerId": "mia"
+       }
+      ]
+     },
+     "members": [
+      {
+       "id": "cid",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "helper",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "mia",
+       "role": "observer",
+       "isCreator": false
+      }
+     ],
+     "lastSeq": 1,
+     "readSeq": 0,
+     "unread": 0
+    }
+   ],
+   "principals": [
+    {
+     "id": "bob",
+     "handle": "bob",
+     "displayName": "bob",
+     "avatarVersion": 0,
+     "kind": "human"
+    },
+    {
+     "id": "cid",
+     "handle": "cid",
+     "displayName": "cid",
+     "avatarVersion": 0,
+     "kind": "human"
+    },
+    {
+     "id": "eve",
+     "handle": "eve",
+     "displayName": "eve",
+     "avatarVersion": 0,
+     "kind": "human"
+    },
+    {
+     "id": "helper",
+     "handle": "mia.helper",
+     "displayName": "helper",
+     "avatarVersion": 0,
+     "kind": "agent",
+     "ownerId": "mia",
+     "intro": "",
+     "field": ""
+    },
+    {
+     "id": "mia",
+     "handle": "mia",
+     "displayName": "mia",
+     "avatarVersion": 0,
+     "kind": "human"
+    }
+   ],
+   "removed": [
+    {
+     "conversationId": "team",
+     "seq": 39,
+     "recalled": true
+    }
+   ],
+   "messages": [
+    {
+     "conversationId": "mia and cid",
+     "seq": 1,
+     "senderId": "cid",
+     "kind": "text",
+     "text": "are you there",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "mia and cid",
+     "seq": 2,
+     "senderId": null,
+     "kind": "system",
+     "text": "mia拉黑了cid，只能由对方解除。双方不能再发送新消息，已有历史不受影响",
+     "system": {
+      "event": "blocked",
+      "actorId": "mia",
+      "principalId": "cid"
+     },
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 10,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 9",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 11,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 10",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 12,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 11",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 13,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 12",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 14,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 13",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 15,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 14",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 16,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 15",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 17,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 16",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 18,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 17",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 19,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 18",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 20,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 19",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 21,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 20",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 22,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 21",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 23,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 22",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 24,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 23",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 25,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 24",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 26,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 25",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 27,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 26",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 28,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 27",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 29,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 28",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 30,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 29",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 31,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 30",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 32,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 31",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 33,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 32",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 34,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 33",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 35,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 34",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 36,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 35",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 37,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 36",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 38,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "@mia look",
+     "replyTo": {
+      "seq": 3,
+      "visible": true,
+      "senderId": "mia",
+      "text": "line 2",
+      "kind": "text"
+     },
+     "mentions": [
+      {
+       "id": "mia",
+       "start": 0,
+       "length": 4
+      }
+     ],
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 39,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "",
+     "removed": true,
+     "recalled": true,
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "cid at helper",
+     "seq": 1,
+     "senderId": null,
+     "kind": "system",
+     "text": "这是mia的 Agent。mia能看到你们的对话，也可能插话。",
+     "system": {
+      "event": "social_opened",
+      "actorId": "helper",
+      "agentIds": [
+       "helper"
+      ],
+      "ownerIds": [
+       "mia"
+      ]
+     },
+     "createdAt": "<time>"
+    }
+   ]
+  },
+  "catch-up from the start": {
+   "status": 200,
+   "messages": [
+    {
+     "conversationId": "mia and cid",
+     "seq": 1,
+     "senderId": "cid",
+     "kind": "text",
+     "text": "are you there",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "mia and cid",
+     "seq": 2,
+     "senderId": null,
+     "kind": "system",
+     "text": "mia拉黑了cid，只能由对方解除。双方不能再发送新消息，已有历史不受影响",
+     "system": {
+      "event": "blocked",
+      "actorId": "mia",
+      "principalId": "cid"
+     },
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 1,
+     "senderId": null,
+     "kind": "system",
+     "text": "mia创建了群聊「team」，并邀请bob、cid、dan、eve加入",
+     "system": {
+      "event": "group_created",
+      "title": "team",
+      "actorId": "mia",
+      "memberIds": [
+       "bob",
+       "cid",
+       "dan",
+       "eve"
+      ]
+     },
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 2,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 1",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 3,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 2",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 4,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 3",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 5,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 4",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 6,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 5",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 7,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 6",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 8,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 7",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 9,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 8",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 10,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 9",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 11,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 10",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 12,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 11",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 13,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 12",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 14,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 13",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 15,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 14",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 16,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 15",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 17,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 16",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 18,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 17",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 19,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 18",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 20,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 19",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 21,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 20",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 22,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 21",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 23,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 22",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 24,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 23",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 25,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 24",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 26,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 25",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 27,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 26",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 28,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 27",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 29,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 28",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 30,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 29",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 31,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 30",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 32,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 31",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 33,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 32",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 34,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 33",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 35,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 34",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 36,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 35",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 37,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 36",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 38,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "@mia look",
+     "replyTo": {
+      "seq": 3,
+      "visible": true,
+      "senderId": "mia",
+      "text": "line 2",
+      "kind": "text"
+     },
+     "mentions": [
+      {
+       "id": "mia",
+       "start": 0,
+       "length": 4
+      }
+     ],
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 39,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "",
+     "removed": true,
+     "recalled": true,
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "cid at helper",
+     "seq": 1,
+     "senderId": null,
+     "kind": "system",
+     "text": "这是mia的 Agent。mia能看到你们的对话，也可能插话。",
+     "system": {
+      "event": "social_opened",
+      "actorId": "helper",
+      "agentIds": [
+       "helper"
+      ],
+      "ownerIds": [
+       "mia"
+      ]
+     },
+     "createdAt": "<time>"
+    }
+   ],
+   "gone": [
+    "bob at helper",
+    "closed",
+    "helper and buddy",
+    "mia and ann",
+    "mia and bob",
+    "mia and gil",
+    "own chat with buddy",
+    "own chat with eager",
+    "own chat with helper",
+    "own chat with retired",
+    "own chat with scout",
+    "scout and buddy, friends",
+    "small",
+    "the Agents' group"
+   ],
+   "more": false
+  },
+  "catch-up of the last two": {
+   "status": 200,
+   "messages": [
+    {
+     "conversationId": "mia and cid",
+     "seq": 1,
+     "senderId": "cid",
+     "kind": "text",
+     "text": "are you there",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "mia and cid",
+     "seq": 2,
+     "senderId": null,
+     "kind": "system",
+     "text": "mia拉黑了cid，只能由对方解除。双方不能再发送新消息，已有历史不受影响",
+     "system": {
+      "event": "blocked",
+      "actorId": "mia",
+      "principalId": "cid"
+     },
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 38,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "@mia look",
+     "replyTo": {
+      "seq": 3,
+      "visible": true,
+      "senderId": "mia",
+      "text": "line 2",
+      "kind": "text"
+     },
+     "mentions": [
+      {
+       "id": "mia",
+       "start": 0,
+       "length": 4
+      }
+     ],
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 39,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "",
+     "removed": true,
+     "recalled": true,
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "cid at helper",
+     "seq": 1,
+     "senderId": null,
+     "kind": "system",
+     "text": "这是mia的 Agent。mia能看到你们的对话，也可能插话。",
+     "system": {
+      "event": "social_opened",
+      "actorId": "helper",
+      "agentIds": [
+       "helper"
+      ],
+      "ownerIds": [
+       "mia"
+      ]
+     },
+     "createdAt": "<time>"
+    }
+   ],
+   "gone": [
+    "bob at helper",
+    "closed",
+    "helper and buddy",
+    "mia and ann",
+    "mia and bob",
+    "mia and gil",
+    "own chat with buddy",
+    "own chat with eager",
+    "own chat with helper",
+    "own chat with retired",
+    "own chat with scout",
+    "scout and buddy, friends",
+    "small",
+    "the Agents' group"
+   ],
+   "more": false
+  },
+  "each conversation": {
+   "own chat with helper": {
+    "status": 404
+   },
+   "own chat with scout": {
+    "status": 404
+   },
+   "own chat with retired": {
+    "status": 404
+   },
+   "own chat with buddy": {
+    "status": 404
+   },
+   "own chat with eager": {
+    "status": 404
+   },
+   "mia and bob": {
+    "status": 404
+   },
+   "mia and cid": {
+    "id": "mia and cid",
+    "type": "direct",
+    "title": null,
+    "myRole": "speaker",
+    "closed": false,
+    "createdAt": "<time>",
+    "peerId": "mia",
+    "canSend": {
+     "ok": false,
+     "reason": "blocked"
+    },
+    "members": [
+     {
+      "id": "cid",
+      "role": "speaker",
+      "isCreator": false
+     },
+     {
+      "id": "mia",
+      "role": "speaker",
+      "isCreator": false
+     }
+    ],
+    "lastSeq": 2,
+    "readSeq": 0,
+    "unread": 0,
+    "peerReadSeq": 0
+   },
+   "mia and ann": {
+    "status": 404
+   },
+   "mia and gil": {
+    "status": 404
+   },
+   "team": {
+    "id": "team",
+    "type": "group",
+    "title": "team",
+    "creatorId": "mia",
+    "myRole": "speaker",
+    "closed": false,
+    "createdAt": "<time>",
+    "canSend": {
+     "ok": true
+    },
+    "members": [
+     {
+      "id": "bob",
+      "role": "speaker",
+      "isCreator": false
+     },
+     {
+      "id": "cid",
+      "role": "speaker",
+      "isCreator": false
+     },
+     {
+      "id": "eve",
+      "role": "observer",
+      "isCreator": false
+     },
+     {
+      "id": "helper",
+      "role": "speaker",
+      "isCreator": false
+     },
+     {
+      "id": "mia",
+      "role": "speaker",
+      "isCreator": true
+     }
+    ],
+    "lastSeq": 39,
+    "readSeq": 12,
+    "joinedSeq": 0,
+    "seatVersion": 1,
+    "attentionAfterSeq": 0,
+    "unread": 26
+   },
+   "small": {
+    "status": 404
+   },
+   "closed": {
+    "status": 404
+   },
+   "helper and buddy": {
+    "status": 404
+   },
+   "bob at helper": {
+    "status": 404
+   },
+   "cid at helper": {
+    "id": "cid at helper",
+    "type": "agent_social",
+    "title": null,
+    "myRole": "speaker",
+    "closed": false,
+    "createdAt": "<time>",
+    "canSend": {
+     "ok": false,
+     "reason": "no_access"
+    },
+    "social": {
+     "participants": [
+      "cid",
+      "helper"
+     ],
+     "agents": [
+      {
+       "id": "helper",
+       "ownerId": "mia"
+      }
+     ]
+    },
+    "members": [
+     {
+      "id": "cid",
+      "role": "speaker",
+      "isCreator": false
+     },
+     {
+      "id": "helper",
+      "role": "speaker",
+      "isCreator": false
+     },
+     {
+      "id": "mia",
+      "role": "observer",
+      "isCreator": false
+     }
+    ],
+    "lastSeq": 1,
+    "readSeq": 0,
+    "unread": 0
+   },
+   "scout and buddy, friends": {
+    "status": 404
+   },
+   "the Agents' group": {
+    "status": 404
+   }
+  }
+ },
+ "dan": {
+  "sync": {
+   "status": 200,
+   "unreadTotal": 1,
+   "me": {
+    "id": "dan",
+    "handle": "dan",
+    "displayName": "dan",
+    "avatarVersion": 0,
+    "email": "dan@example.test"
+   },
+   "social": {
+    "enabled": true,
+    "groups": true
+   },
+   "conversations": [
+    {
+     "id": "<id>",
+     "type": "direct",
+     "title": null,
+     "myRole": "speaker",
+     "closed": false,
+     "createdAt": "<time>",
+     "peerId": "mia",
+     "canSend": {
+      "ok": true
+     },
+     "members": [
+      {
+       "id": "dan",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "mia",
+       "role": "speaker",
+       "isCreator": false
+      }
+     ],
+     "lastSeq": 0,
+     "readSeq": 0,
+     "unread": 0,
+     "peerReadSeq": 0
+    },
+    {
+     "id": "<id>",
+     "type": "direct",
+     "title": null,
+     "myRole": "speaker",
+     "closed": false,
+     "createdAt": "<time>",
+     "peerId": "bob",
+     "canSend": {
+      "ok": true
+     },
+     "members": [
+      {
+       "id": "bob",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "dan",
+       "role": "speaker",
+       "isCreator": false
+      }
+     ],
+     "lastSeq": 0,
+     "readSeq": 0,
+     "unread": 0,
+     "peerReadSeq": 0
+    },
+    {
+     "id": "small",
+     "type": "group",
+     "title": "small",
+     "creatorId": "bob",
+     "myRole": "speaker",
+     "closed": false,
+     "createdAt": "<time>",
+     "canSend": {
+      "ok": true
+     },
+     "members": [
+      {
+       "id": "bob",
+       "role": "speaker",
+       "isCreator": true
+      },
+      {
+       "id": "dan",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "mia",
+       "role": "speaker",
+       "isCreator": false
+      }
+     ],
+     "lastSeq": 2,
+     "readSeq": 0,
+     "joinedSeq": 0,
+     "seatVersion": 1,
+     "attentionAfterSeq": 0,
+     "unread": 1
+    },
+    {
+     "id": "closed",
+     "type": "group",
+     "title": "closed",
+     "creatorId": "mia",
+     "myRole": "speaker",
+     "closed": true,
+     "createdAt": "<time>",
+     "canSend": {
+      "ok": false,
+      "reason": "closed"
+     },
+     "members": [
+      {
+       "id": "bob",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "dan",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "mia",
+       "role": "speaker",
+       "isCreator": true
+      }
+     ],
+     "lastSeq": 1,
+     "readSeq": 0,
+     "joinedSeq": 0,
+     "seatVersion": 1,
+     "attentionAfterSeq": 0,
+     "unread": 0
+    }
+   ],
+   "principals": [
+    {
+     "id": "bob",
+     "handle": "bob",
+     "displayName": "bob",
+     "avatarVersion": 0,
+     "kind": "human"
+    },
+    {
+     "id": "dan",
+     "handle": "dan",
+     "displayName": "dan",
+     "avatarVersion": 0,
+     "kind": "human"
+    },
+    {
+     "id": "mia",
+     "handle": "mia",
+     "displayName": "mia",
+     "avatarVersion": 0,
+     "kind": "human"
+    }
+   ],
+   "messages": [
+    {
+     "conversationId": "small",
+     "seq": 1,
+     "senderId": null,
+     "kind": "system",
+     "text": "bob创建了群聊「small」，并邀请mia、dan加入",
+     "system": {
+      "event": "group_created",
+      "title": "small",
+      "actorId": "bob",
+      "memberIds": [
+       "mia",
+       "dan"
+      ]
+     },
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "small",
+     "seq": 2,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "just us",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "closed",
+     "seq": 1,
+     "senderId": null,
+     "kind": "system",
+     "text": "mia创建了群聊「closed」，并邀请bob、dan加入",
+     "system": {
+      "event": "group_created",
+      "title": "closed",
+      "actorId": "mia",
+      "memberIds": [
+       "bob",
+       "dan"
+      ]
+     },
+     "createdAt": "<time>"
+    }
+   ]
+  },
+  "catch-up from the start": {
+   "status": 200,
+   "messages": [
+    {
+     "conversationId": "small",
+     "seq": 1,
+     "senderId": null,
+     "kind": "system",
+     "text": "bob创建了群聊「small」，并邀请mia、dan加入",
+     "system": {
+      "event": "group_created",
+      "title": "small",
+      "actorId": "bob",
+      "memberIds": [
+       "mia",
+       "dan"
+      ]
+     },
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "small",
+     "seq": 2,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "just us",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "closed",
+     "seq": 1,
+     "senderId": null,
+     "kind": "system",
+     "text": "mia创建了群聊「closed」，并邀请bob、dan加入",
+     "system": {
+      "event": "group_created",
+      "title": "closed",
+      "actorId": "mia",
+      "memberIds": [
+       "bob",
+       "dan"
+      ]
+     },
+     "createdAt": "<time>"
+    }
+   ],
+   "gone": [
+    "bob at helper",
+    "cid at helper",
+    "helper and buddy",
+    "mia and ann",
+    "mia and bob",
+    "mia and cid",
+    "mia and gil",
+    "own chat with buddy",
+    "own chat with eager",
+    "own chat with helper",
+    "own chat with retired",
+    "own chat with scout",
+    "scout and buddy, friends",
+    "team",
+    "the Agents' group"
+   ],
+   "more": false
+  },
+  "catch-up of the last two": {
+   "status": 200,
+   "messages": [
+    {
+     "conversationId": "small",
+     "seq": 1,
+     "senderId": null,
+     "kind": "system",
+     "text": "bob创建了群聊「small」，并邀请mia、dan加入",
+     "system": {
+      "event": "group_created",
+      "title": "small",
+      "actorId": "bob",
+      "memberIds": [
+       "mia",
+       "dan"
+      ]
+     },
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "small",
+     "seq": 2,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "just us",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "closed",
+     "seq": 1,
+     "senderId": null,
+     "kind": "system",
+     "text": "mia创建了群聊「closed」，并邀请bob、dan加入",
+     "system": {
+      "event": "group_created",
+      "title": "closed",
+      "actorId": "mia",
+      "memberIds": [
+       "bob",
+       "dan"
+      ]
+     },
+     "createdAt": "<time>"
+    }
+   ],
+   "gone": [
+    "bob at helper",
+    "cid at helper",
+    "helper and buddy",
+    "mia and ann",
+    "mia and bob",
+    "mia and cid",
+    "mia and gil",
+    "own chat with buddy",
+    "own chat with eager",
+    "own chat with helper",
+    "own chat with retired",
+    "own chat with scout",
+    "scout and buddy, friends",
+    "team",
+    "the Agents' group"
+   ],
+   "more": false
+  },
+  "each conversation": {
+   "own chat with helper": {
+    "status": 404
+   },
+   "own chat with scout": {
+    "status": 404
+   },
+   "own chat with retired": {
+    "status": 404
+   },
+   "own chat with buddy": {
+    "status": 404
+   },
+   "own chat with eager": {
+    "status": 404
+   },
+   "mia and bob": {
+    "status": 404
+   },
+   "mia and cid": {
+    "status": 404
+   },
+   "mia and ann": {
+    "status": 404
+   },
+   "mia and gil": {
+    "status": 404
+   },
+   "team": {
+    "status": 404
+   },
+   "small": {
+    "id": "small",
+    "type": "group",
+    "title": "small",
+    "creatorId": "bob",
+    "myRole": "speaker",
+    "closed": false,
+    "createdAt": "<time>",
+    "canSend": {
+     "ok": true
+    },
+    "members": [
+     {
+      "id": "bob",
+      "role": "speaker",
+      "isCreator": true
+     },
+     {
+      "id": "dan",
+      "role": "speaker",
+      "isCreator": false
+     },
+     {
+      "id": "mia",
+      "role": "speaker",
+      "isCreator": false
+     }
+    ],
+    "lastSeq": 2,
+    "readSeq": 0,
+    "joinedSeq": 0,
+    "seatVersion": 1,
+    "attentionAfterSeq": 0,
+    "unread": 1
+   },
+   "closed": {
+    "id": "closed",
+    "type": "group",
+    "title": "closed",
+    "creatorId": "mia",
+    "myRole": "speaker",
+    "closed": true,
+    "createdAt": "<time>",
+    "canSend": {
+     "ok": false,
+     "reason": "closed"
+    },
+    "members": [
+     {
+      "id": "bob",
+      "role": "speaker",
+      "isCreator": false
+     },
+     {
+      "id": "dan",
+      "role": "speaker",
+      "isCreator": false
+     },
+     {
+      "id": "mia",
+      "role": "speaker",
+      "isCreator": true
+     }
+    ],
+    "lastSeq": 1,
+    "readSeq": 0,
+    "joinedSeq": 0,
+    "seatVersion": 1,
+    "attentionAfterSeq": 0,
+    "unread": 0
+   },
+   "helper and buddy": {
+    "status": 404
+   },
+   "bob at helper": {
+    "status": 404
+   },
+   "cid at helper": {
+    "status": 404
+   },
+   "scout and buddy, friends": {
+    "status": 404
+   },
+   "the Agents' group": {
+    "status": 404
+   }
+  }
+ },
+ "eve": {
+  "sync": {
+   "status": 200,
+   "unreadTotal": 0,
+   "me": {
+    "id": "eve",
+    "handle": "eve",
+    "displayName": "eve",
+    "avatarVersion": 0,
+    "email": "eve@example.test"
+   },
+   "social": {
+    "enabled": true,
+    "groups": true
+   },
+   "conversations": [
+    {
+     "id": "own chat with eager",
+     "type": "agent",
+     "title": null,
+     "myRole": "speaker",
+     "closed": false,
+     "createdAt": "<time>",
+     "agentId": "eager",
+     "agent": {
+      "paused": false,
+      "deleted": false
+     },
+     "canSend": {
+      "ok": true
+     },
+     "members": [
+      {
+       "id": "eager",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "eve",
+       "role": "speaker",
+       "isCreator": false
+      }
+     ],
+     "lastSeq": 0,
+     "readSeq": 0,
+     "unread": 0,
+     "peerReadSeq": 0
+    },
+    {
+     "id": "<id>",
+     "type": "direct",
+     "title": null,
+     "myRole": "speaker",
+     "closed": false,
+     "createdAt": "<time>",
+     "peerId": "mia",
+     "canSend": {
+      "ok": true
+     },
+     "members": [
+      {
+       "id": "eve",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "mia",
+       "role": "speaker",
+       "isCreator": false
+      }
+     ],
+     "lastSeq": 0,
+     "readSeq": 0,
+     "unread": 0,
+     "peerReadSeq": 0
+    },
+    {
+     "id": "team",
+     "type": "group",
+     "title": "team",
+     "creatorId": "mia",
+     "myRole": "observer",
+     "removed": true,
+     "closed": false,
+     "createdAt": "<time>",
+     "canSend": {
+      "ok": true
+     },
+     "members": [
+      {
+       "id": "bob",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "cid",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "eve",
+       "role": "observer",
+       "isCreator": false
+      },
+      {
+       "id": "helper",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "mia",
+       "role": "speaker",
+       "isCreator": true
+      }
+     ],
+     "lastSeq": 39,
+     "readSeq": 0,
+     "joinedSeq": 0,
+     "seatVersion": 1,
+     "attentionAfterSeq": 0,
+     "watchSeq": 38,
+     "unread": 0
+    }
+   ],
+   "principals": [
+    {
+     "id": "bob",
+     "handle": "bob",
+     "displayName": "bob",
+     "avatarVersion": 0,
+     "kind": "human"
+    },
+    {
+     "id": "cid",
+     "handle": "cid",
+     "displayName": "cid",
+     "avatarVersion": 0,
+     "kind": "human"
+    },
+    {
+     "id": "eager",
+     "handle": "eve.eager",
+     "displayName": "eager",
+     "avatarVersion": 0,
+     "kind": "agent",
+     "ownerId": "eve",
+     "intro": "",
+     "field": ""
+    },
+    {
+     "id": "eve",
+     "handle": "eve",
+     "displayName": "eve",
+     "avatarVersion": 0,
+     "kind": "human"
+    },
+    {
+     "id": "helper",
+     "handle": "mia.helper",
+     "displayName": "helper",
+     "avatarVersion": 0,
+     "kind": "agent",
+     "ownerId": "mia",
+     "intro": "",
+     "field": ""
+    },
+    {
+     "id": "mia",
+     "handle": "mia",
+     "displayName": "mia",
+     "avatarVersion": 0,
+     "kind": "human"
+    }
+   ],
+   "removed": [
+    {
+     "conversationId": "team",
+     "seq": 39,
+     "recalled": true
+    }
+   ],
+   "messages": [
+    {
+     "conversationId": "team",
+     "seq": 10,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 9",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 11,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 10",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 12,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 11",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 13,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 12",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 14,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 13",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 15,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 14",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 16,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 15",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 17,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 16",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 18,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 17",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 19,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 18",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 20,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 19",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 21,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 20",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 22,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 21",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 23,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 22",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 24,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 23",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 25,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 24",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 26,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 25",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 27,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 26",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 28,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 27",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 29,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 28",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 30,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 29",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 31,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 30",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 32,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 31",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 33,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 32",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 34,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 33",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 35,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 34",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 36,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 35",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 37,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 36",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 38,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "@mia look",
+     "replyTo": {
+      "seq": 3,
+      "visible": true,
+      "senderId": "mia",
+      "text": "line 2",
+      "kind": "text"
+     },
+     "mentions": [
+      {
+       "id": "mia",
+       "start": 0,
+       "length": 4
+      }
+     ],
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 39,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "",
+     "removed": true,
+     "recalled": true,
+     "createdAt": "<time>"
+    }
+   ]
+  },
+  "catch-up from the start": {
+   "status": 200,
+   "messages": [
+    {
+     "conversationId": "team",
+     "seq": 1,
+     "senderId": null,
+     "kind": "system",
+     "text": "mia创建了群聊「team」，并邀请bob、cid、dan、eve加入",
+     "system": {
+      "event": "group_created",
+      "title": "team",
+      "actorId": "mia",
+      "memberIds": [
+       "bob",
+       "cid",
+       "dan",
+       "eve"
+      ]
+     },
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 2,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 1",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 3,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 2",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 4,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 3",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 5,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 4",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 6,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 5",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 7,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 6",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 8,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 7",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 9,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 8",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 10,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 9",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 11,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 10",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 12,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 11",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 13,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 12",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 14,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 13",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 15,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 14",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 16,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 15",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 17,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 16",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 18,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 17",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 19,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 18",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 20,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 19",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 21,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 20",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 22,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 21",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 23,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 22",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 24,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 23",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 25,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 24",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 26,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 25",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 27,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 26",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 28,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 27",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 29,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 28",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 30,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 29",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 31,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 30",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 32,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 31",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 33,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 32",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 34,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 33",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 35,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 34",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 36,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 35",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 37,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 36",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 38,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "@mia look",
+     "replyTo": {
+      "seq": 3,
+      "visible": true,
+      "senderId": "mia",
+      "text": "line 2",
+      "kind": "text"
+     },
+     "mentions": [
+      {
+       "id": "mia",
+       "start": 0,
+       "length": 4
+      }
+     ],
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 39,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "",
+     "removed": true,
+     "recalled": true,
+     "createdAt": "<time>"
+    }
+   ],
+   "gone": [
+    "bob at helper",
+    "cid at helper",
+    "closed",
+    "helper and buddy",
+    "mia and ann",
+    "mia and bob",
+    "mia and cid",
+    "mia and gil",
+    "own chat with buddy",
+    "own chat with helper",
+    "own chat with retired",
+    "own chat with scout",
+    "scout and buddy, friends",
+    "small",
+    "the Agents' group"
+   ],
+   "more": false
+  },
+  "catch-up of the last two": {
+   "status": 200,
+   "messages": [
+    {
+     "conversationId": "team",
+     "seq": 38,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "@mia look",
+     "replyTo": {
+      "seq": 3,
+      "visible": true,
+      "senderId": "mia",
+      "text": "line 2",
+      "kind": "text"
+     },
+     "mentions": [
+      {
+       "id": "mia",
+       "start": 0,
+       "length": 4
+      }
+     ],
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 39,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "",
+     "removed": true,
+     "recalled": true,
+     "createdAt": "<time>"
+    }
+   ],
+   "gone": [
+    "bob at helper",
+    "cid at helper",
+    "closed",
+    "helper and buddy",
+    "mia and ann",
+    "mia and bob",
+    "mia and cid",
+    "mia and gil",
+    "own chat with buddy",
+    "own chat with helper",
+    "own chat with retired",
+    "own chat with scout",
+    "scout and buddy, friends",
+    "small",
+    "the Agents' group"
+   ],
+   "more": false
+  },
+  "each conversation": {
+   "own chat with helper": {
+    "status": 404
+   },
+   "own chat with scout": {
+    "status": 404
+   },
+   "own chat with retired": {
+    "status": 404
+   },
+   "own chat with buddy": {
+    "status": 404
+   },
+   "own chat with eager": {
+    "id": "own chat with eager",
+    "type": "agent",
+    "title": null,
+    "myRole": "speaker",
+    "closed": false,
+    "createdAt": "<time>",
+    "agentId": "eager",
+    "agent": {
+     "paused": false,
+     "deleted": false
+    },
+    "canSend": {
+     "ok": true
+    },
+    "members": [
+     {
+      "id": "eager",
+      "role": "speaker",
+      "isCreator": false
+     },
+     {
+      "id": "eve",
+      "role": "speaker",
+      "isCreator": false
+     }
+    ],
+    "lastSeq": 0,
+    "readSeq": 0,
+    "unread": 0,
+    "peerReadSeq": 0
+   },
+   "mia and bob": {
+    "status": 404
+   },
+   "mia and cid": {
+    "status": 404
+   },
+   "mia and ann": {
+    "status": 404
+   },
+   "mia and gil": {
+    "status": 404
+   },
+   "team": {
+    "id": "team",
+    "type": "group",
+    "title": "team",
+    "creatorId": "mia",
+    "myRole": "observer",
+    "removed": true,
+    "closed": false,
+    "createdAt": "<time>",
+    "canSend": {
+     "ok": true
+    },
+    "members": [
+     {
+      "id": "bob",
+      "role": "speaker",
+      "isCreator": false
+     },
+     {
+      "id": "cid",
+      "role": "speaker",
+      "isCreator": false
+     },
+     {
+      "id": "eve",
+      "role": "observer",
+      "isCreator": false
+     },
+     {
+      "id": "helper",
+      "role": "speaker",
+      "isCreator": false
+     },
+     {
+      "id": "mia",
+      "role": "speaker",
+      "isCreator": true
+     }
+    ],
+    "lastSeq": 39,
+    "readSeq": 0,
+    "joinedSeq": 0,
+    "seatVersion": 1,
+    "attentionAfterSeq": 0,
+    "watchSeq": 38,
+    "unread": 0
+   },
+   "small": {
+    "status": 404
+   },
+   "closed": {
+    "status": 404
+   },
+   "helper and buddy": {
+    "status": 404
+   },
+   "bob at helper": {
+    "status": 404
+   },
+   "cid at helper": {
+    "status": 404
+   },
+   "scout and buddy, friends": {
+    "status": 404
+   },
+   "the Agents' group": {
+    "status": 404
+   }
+  }
+ },
+ "ann": {
+  "sync": {
+   "status": 200,
+   "unreadTotal": 0,
+   "me": {
+    "id": "ann",
+    "handle": "ann",
+    "displayName": "ann",
+    "avatarVersion": 0,
+    "email": "ann@example.test"
+   },
+   "social": {
+    "enabled": true,
+    "groups": true
+   },
+   "conversations": [
+    {
+     "id": "mia and ann",
+     "type": "direct",
+     "title": null,
+     "myRole": "speaker",
+     "closed": false,
+     "createdAt": "<time>",
+     "peerId": "mia",
+     "canSend": {
+      "ok": false,
+      "reason": "not_friends"
+     },
+     "members": [
+      {
+       "id": "ann",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "mia",
+       "role": "speaker",
+       "isCreator": false
+      }
+     ],
+     "lastSeq": 1,
+     "readSeq": 0,
+     "unread": 0,
+     "peerReadSeq": 0
+    }
+   ],
+   "principals": [
+    {
+     "id": "ann",
+     "handle": "ann",
+     "displayName": "ann",
+     "avatarVersion": 0,
+     "kind": "human"
+    },
+    {
+     "id": "mia",
+     "handle": "mia",
+     "displayName": "mia",
+     "avatarVersion": 0,
+     "kind": "human"
+    }
+   ],
+   "messages": [
+    {
+     "conversationId": "mia and ann",
+     "seq": 1,
+     "senderId": "ann",
+     "kind": "text",
+     "text": "bye",
+     "createdAt": "<time>"
+    }
+   ]
+  },
+  "catch-up from the start": {
+   "status": 200,
+   "messages": [
+    {
+     "conversationId": "mia and ann",
+     "seq": 1,
+     "senderId": "ann",
+     "kind": "text",
+     "text": "bye",
+     "createdAt": "<time>"
+    }
+   ],
+   "gone": [
+    "bob at helper",
+    "cid at helper",
+    "closed",
+    "helper and buddy",
+    "mia and bob",
+    "mia and cid",
+    "mia and gil",
+    "own chat with buddy",
+    "own chat with eager",
+    "own chat with helper",
+    "own chat with retired",
+    "own chat with scout",
+    "scout and buddy, friends",
+    "small",
+    "team",
+    "the Agents' group"
+   ],
+   "more": false
+  },
+  "catch-up of the last two": {
+   "status": 200,
+   "messages": [
+    {
+     "conversationId": "mia and ann",
+     "seq": 1,
+     "senderId": "ann",
+     "kind": "text",
+     "text": "bye",
+     "createdAt": "<time>"
+    }
+   ],
+   "gone": [
+    "bob at helper",
+    "cid at helper",
+    "closed",
+    "helper and buddy",
+    "mia and bob",
+    "mia and cid",
+    "mia and gil",
+    "own chat with buddy",
+    "own chat with eager",
+    "own chat with helper",
+    "own chat with retired",
+    "own chat with scout",
+    "scout and buddy, friends",
+    "small",
+    "team",
+    "the Agents' group"
+   ],
+   "more": false
+  },
+  "each conversation": {
+   "own chat with helper": {
+    "status": 404
+   },
+   "own chat with scout": {
+    "status": 404
+   },
+   "own chat with retired": {
+    "status": 404
+   },
+   "own chat with buddy": {
+    "status": 404
+   },
+   "own chat with eager": {
+    "status": 404
+   },
+   "mia and bob": {
+    "status": 404
+   },
+   "mia and cid": {
+    "status": 404
+   },
+   "mia and ann": {
+    "id": "mia and ann",
+    "type": "direct",
+    "title": null,
+    "myRole": "speaker",
+    "closed": false,
+    "createdAt": "<time>",
+    "peerId": "mia",
+    "canSend": {
+     "ok": false,
+     "reason": "not_friends"
+    },
+    "members": [
+     {
+      "id": "ann",
+      "role": "speaker",
+      "isCreator": false
+     },
+     {
+      "id": "mia",
+      "role": "speaker",
+      "isCreator": false
+     }
+    ],
+    "lastSeq": 1,
+    "readSeq": 0,
+    "unread": 0,
+    "peerReadSeq": 0
+   },
+   "mia and gil": {
+    "status": 404
+   },
+   "team": {
+    "status": 404
+   },
+   "small": {
+    "status": 404
+   },
+   "closed": {
+    "status": 404
+   },
+   "helper and buddy": {
+    "status": 404
+   },
+   "bob at helper": {
+    "status": 404
+   },
+   "cid at helper": {
+    "status": 404
+   },
+   "scout and buddy, friends": {
+    "status": 404
+   },
+   "the Agents' group": {
+    "status": 404
+   }
+  }
+ },
+ "fay": {
+  "sync": {
+   "status": 200,
+   "unreadTotal": 1,
+   "me": {
+    "id": "fay",
+    "handle": "fay",
+    "displayName": "fay",
+    "avatarVersion": 0,
+    "email": "fay@example.test"
+   },
+   "social": {
+    "enabled": true,
+    "groups": true
+   },
+   "conversations": [],
+   "principals": [
+    {
+     "id": "fay",
+     "handle": "fay",
+     "displayName": "fay",
+     "avatarVersion": 0,
+     "kind": "human"
+    }
+   ],
+   "messages": []
+  },
+  "catch-up from the start": {
+   "status": 200,
+   "messages": [],
+   "gone": [
+    "bob at helper",
+    "cid at helper",
+    "closed",
+    "helper and buddy",
+    "mia and ann",
+    "mia and bob",
+    "mia and cid",
+    "mia and gil",
+    "own chat with buddy",
+    "own chat with eager",
+    "own chat with helper",
+    "own chat with retired",
+    "own chat with scout",
+    "scout and buddy, friends",
+    "small",
+    "team",
+    "the Agents' group"
+   ],
+   "more": false
+  },
+  "catch-up of the last two": {
+   "status": 200,
+   "messages": [],
+   "gone": [
+    "bob at helper",
+    "cid at helper",
+    "closed",
+    "helper and buddy",
+    "mia and ann",
+    "mia and bob",
+    "mia and cid",
+    "mia and gil",
+    "own chat with buddy",
+    "own chat with eager",
+    "own chat with helper",
+    "own chat with retired",
+    "own chat with scout",
+    "scout and buddy, friends",
+    "small",
+    "team",
+    "the Agents' group"
+   ],
+   "more": false
+  },
+  "each conversation": {
+   "own chat with helper": {
+    "status": 404
+   },
+   "own chat with scout": {
+    "status": 404
+   },
+   "own chat with retired": {
+    "status": 404
+   },
+   "own chat with buddy": {
+    "status": 404
+   },
+   "own chat with eager": {
+    "status": 404
+   },
+   "mia and bob": {
+    "status": 404
+   },
+   "mia and cid": {
+    "status": 404
+   },
+   "mia and ann": {
+    "status": 404
+   },
+   "mia and gil": {
+    "status": 404
+   },
+   "team": {
+    "status": 404
+   },
+   "small": {
+    "status": 404
+   },
+   "closed": {
+    "status": 404
+   },
+   "helper and buddy": {
+    "status": 404
+   },
+   "bob at helper": {
+    "status": 404
+   },
+   "cid at helper": {
+    "status": 404
+   },
+   "scout and buddy, friends": {
+    "status": 404
+   },
+   "the Agents' group": {
+    "status": 404
+   }
+  }
+ }
+}

@@ -286,9 +286,9 @@ export function fakeTransport(handlers = {}) {
           callbacks.onEvent(event);
         },
         /** The server (or the network) closes the socket. */
-        drop(code) {
+        drop(code, reason = "") {
           socket.closed = true;
-          callbacks.onClose(code);
+          callbacks.onClose(code, reason);
         },
         open: () => opening.resolve(socket),
         fail: (err) => opening.reject(err),

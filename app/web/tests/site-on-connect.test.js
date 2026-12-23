@@ -113,15 +113,17 @@ describe("/api/site on each connection", () => {
     });
   });
 
-  it("across a reconnect that turns albums on, today's texts and files (first sync, then catch-up) are read and drawn as before", async () => {
+  it("across a reconnect that turns albums on, today's texts and files (first sync, then the next) are read and drawn as before", async () => {
     const t = withSite([{ attachmentsPerMessage: 1 }, { attachmentsPerMessage: 10 }]);
     const pdf = { id: "00000000-0000-4000-8000-00000000f001", name: "报告.pdf", size: 4096, inline: false, mime: "application/pdf" };
     const pic = { id: "00000000-0000-4000-8000-00000000f002", name: "照片.png", size: 2048, inline: true, mime: "image/png" };
-    t.handlers.sync = () => syncOf([direct(D1, ANN, { lastSeq: 2, readSeq: 2 })], [wire(D1, 1, ANN, "早"), wire(D1, 2, ANN, "看这个", { kind: "file", attachment: pdf })]);
+    const first = [wire(D1, 1, ANN, "早"), wire(D1, 2, ANN, "看这个", { kind: "file", attachment: pdf })];
+    t.handlers.sync = () => syncOf([direct(D1, ANN, { lastSeq: 2, readSeq: 2 })], first);
     const { box, timers } = run(t);
     await settle();
     expect(attachmentsPerMessage(box.model)).toBe(1);
-    t.handlers.catchUp = () => ({ messages: [wire(D1, 3, ANN, "", { kind: "file", attachment: pic }), wire(D1, 4, ANN, "好")], gone: [], more: false });
+    const later = [wire(D1, 3, ANN, "", { kind: "file", attachment: pic }), wire(D1, 4, ANN, "好")];
+    t.handlers.sync = () => syncOf([direct(D1, ANN, { lastSeq: 4, readSeq: 2 })], [...first, ...later]);
     t.socket.drop(1006);
     timers.advance(60_000);
     await settle();

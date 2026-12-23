@@ -44,14 +44,14 @@ const counted = `(c.type <> 'agent' or not exists (
  * The two tab numbers together (web state/selectors.js unreadTotal and waitingForMe). One statement even without sync's snapshot:
  * an acceptance, a read or a new message cannot fall between its parts. Only current memberships with a tail to read need a range
  * of messages (conversation_id, seq). A push skips even that for histories outside the number and brings back one scalar. Sync
- * needs those histories too: take the individual counts from the very same scan, including those older than the message window.
+ * needs those histories too (`entries`): take the individual counts from the very same scan, including those older than the message
+ * window. The sync asks this very text inside its own statement (sync/read.ts).
  *
  * The requests are the incoming list of social/friends.ts and the waiting list of social/agent-contacts.ts, still in time. Requests
  * between Agent friends have their own list, outside 通讯录's number, even though a new one can ring the phone too.
  */
-export async function unreadTotal(q: Queryable, me: string, config: Switches, entries = false): Promise<{ total: number; byConversation?: Record<string, Reading> }> {
-  const { rows } = await q.query<{ total: string; counts?: Record<string, Reading> | null }>(
-    `select coalesce(sum(case when ${mutedSql("me")} then u.mentions else u.n end) ${entries ? `filter (where ${counted})` : ""}, 0)
+export const unreadTotalSql = (config: Switches, entries: boolean): string =>
+  `select coalesce(sum(case when ${mutedSql("me")} then u.mentions else u.n end) ${entries ? `filter (where ${counted})` : ""}, 0)
             + (select count(*) from friend_requests r where r.to_id = $1 and r.status = 'pending' and r.expires_at > now())
             ${config.social?.enabled ? `+ (select count(*) from principals p
                  join agents a on a.principal_id = p.id and a.deleted_at is null
@@ -60,9 +60,10 @@ export async function unreadTotal(q: Queryable, me: string, config: Switches, en
             ${entries ? ", jsonb_object_agg(c.id, jsonb_build_object('unread', u.n, 'latest', u.latest, 'mentions', u.mentions)) as counts" : ""}
        from memberships me join conversations c on c.id = me.conversation_id
        cross join lateral (select count(*) as n, ${mentions} as mentions ${entries ? ", max(m.seq) as latest" : ""} ${unreadMessagesSql(config)}) u
-      where me.principal_id = $1 and me.left_seq is null and c.seq > ${unreadAfterSql("me")} ${entries ? "" : `and ${counted}`}`,
-    [me],
-  );
+      where me.principal_id = $1 and me.left_seq is null and c.seq > ${unreadAfterSql("me")} ${entries ? "" : `and ${counted}`}`;
+
+export async function unreadTotal(q: Queryable, me: string, config: Switches, entries = false): Promise<{ total: number; byConversation?: Record<string, Reading> }> {
+  const { rows } = await q.query<{ total: string; counts?: Record<string, Reading> | null }>(unreadTotalSql(config, entries), [me]);
   const row = rows[0]!;
   return { total: Number(row.total), ...(entries ? { byConversation: row.counts ?? {} } : {}) };
 }

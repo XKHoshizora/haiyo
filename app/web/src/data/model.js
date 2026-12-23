@@ -873,7 +873,8 @@ export function applySync(state, sync) {
     const readsInFlight = prev?.readsInFlight ?? 0;
     const conv = {
       ...metadata(entry),
-      lastSeq: entry.lastSeq,
+      // (What was caught up after this snapshot was read is held already.)
+      lastSeq: Math.max(entry.lastSeq, position),
       readSeq: entry.readSeq,
       serverReadSeq: entry.readSeq,
       readsInFlight,
@@ -1253,6 +1254,27 @@ export function forgetShownNote(state, kind, id) {
 /** Back to the newest messages: the window is dropped. */
 export function closeWindow(state, conversationId) {
   return conversationId in state.windows ? { ...state, windows: without(state.windows, conversationId) } : state;
+}
+
+/**
+ * The held conversations of which more was said since than a sync's window shows (ids): only these are caught up before it is applied. The
+ * window of any other joins the messages held, and brings what happened to the whispers after them as well.
+ */
+export function behindSync(state, sync) {
+  const windows = new Map();
+  for (const m of sync.messages) {
+    const w = windows.get(m.conversationId);
+    if (w) Object.assign(w, { count: w.count + 1, first: Math.min(w.first, m.seq) });
+    else windows.set(m.conversationId, { count: 1, first: m.seq });
+  }
+  return sync.conversations
+    .filter((entry) => {
+      const held = state.conversations[entry.id];
+      const w = windows.get(entry.id);
+      // (A later stay starts anew: nothing held belongs to it. A window that is not full is all there is to see.)
+      return held && w && !(entry.joinedSeq > held.joinedSeq) && w.count >= SYNC_WINDOW && w.first > held.position;
+    })
+    .map((entry) => entry.id);
 }
 
 /** `{conversationId: position}` for the held ones among `ids`. */

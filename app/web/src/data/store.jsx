@@ -132,6 +132,16 @@ export function createDataLayer({
     if (engine && !dead) unsure.wake();
   };
 
+  /** The person is at this page: a return the service asked to be spread (sync.js `wake`) does not wait any longer. */
+  const HERE = ["pointerdown", "keydown", "focus"];
+  const here = () => engine?.wake();
+  /** Starts (`add`) or stops (`remove`) hearing the page. */
+  const hear = (how) => {
+    const method = page?.[`${how}EventListener`]?.bind(page);
+    method?.("online", backAgain);
+    for (const event of HERE) method?.(event, here);
+  };
+
   function notifySignedOut() {
     engine = null;
     unsure.stop();
@@ -161,7 +171,7 @@ export function createDataLayer({
     const running = engine;
     engine = null;
     running?.stop();
-    page?.removeEventListener?.("online", backAgain);
+    hear("remove");
   }
 
   /** The order of answers about records (data/order.js): one for this layer, the actions' and every sync engine's alike. */
@@ -221,7 +231,7 @@ export function createDataLayer({
         }
       };
       engine = startSync(tx, { getModel, setModel, timers, now, random, onSignedOut: notifySignedOut, onStatus: setConnection, paused, accountId, onAccountChanged, order });
-      page?.addEventListener?.("online", backAgain);
+      hear("add");
     },
     retire,
     /**
@@ -244,7 +254,7 @@ export function createDataLayer({
       const running = engine;
       engine = null;
       running?.stop();
-      page?.removeEventListener?.("online", backAgain);
+      hear("remove");
       model = resetKeepingDrafts(model);
       connection = "idle";
       emit();
