@@ -119,7 +119,7 @@ describe("the settings row and the page", () => {
     expect(window.location.pathname).toBe("/settings/others");
     expect(document.title).toBe(`${NAME} · 设置 · Haiyo`);
     expect([...mainEl().querySelectorAll("h2")].map((h) => h.textContent)).toEqual([NAME]);
-    expect(inList().getByText("访客的每日额度和用量")).toBeTruthy();
+    expect(inList().getByText("别人每天最多用多少，今天用了多少")).toBeTruthy();
   });
 
   it("the sentence with the owner's one number (300 by default) and what it covers; today's use with the proactive part; who used it, by points", async () => {

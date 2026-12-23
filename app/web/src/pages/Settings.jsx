@@ -175,7 +175,7 @@ export function SettingsList() {
         {page("profile", "昵称、头像与账号")}
         {page("providers", "你自己的模型服务账号与密钥")}
         {page("usage", "今日免费额度、余额与最近用量")}
-        {page("others", "访客的每日额度和用量")}
+        {page("others", "别人每天最多用多少，今天用了多少")}
         {page("memory", "记住的关于你的事，可以在这里整理")}
         {page("blocks", "你拉黑的人和 Agent，可在这里解除")}
         {LEGAL_DOCS.includes("help") && <SettingsRow name={LEGAL_LINK_NAMES.help} note="难受的时候，可以打电话找人说说话" href={LEGAL_PATHS.help} />}

@@ -126,7 +126,7 @@ describe("the owner's notice when others' use of my Agents reached my number tod
     await openAgentChat({ messages: [...BASE, reached] });
     const line = storedLi(3);
     // (When it works again: the instant the notice carries, in this browser's clock — task TZ.)
-    expect(line.textContent).toContain(`访客已用完每天的额度 300 点，先不回复别人，${dateTimeText(resetsAt)} 恢复；已经在回复的会照常回完。`);
+    expect(line.textContent).toContain(`别人已用完你定的每天 300 点，先不回复别人，${dateTimeText(resetsAt)} 恢复；已经在回复的会照常回完。`);
     await click(within(line).getByRole("link", { name: "查看和修改" }));
     expect(window.location.pathname).toBe("/settings/others");
   });

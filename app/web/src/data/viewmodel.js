@@ -436,7 +436,7 @@ export function noticeText(system, fallback, nameOf, where = {}) {
       // notice stays in the history: never 今天, which is the viewer's day, not the accounting day's). An event without it says no time.
       if (typeof system.points !== "string" || !/^\d{1,12}(\.\d{1,6})?$/.test(system.points)) return fallback;
       const when = dateTimeText(system.resetsAt, where.timeZone);
-      text = `访客已用完每天的额度 ${formatPoints(system.points)} 点，先不回复别人，${when === null ? "下次重新算时" : `${when} `}恢复；已经在回复的会照常回完。`;
+      text = `别人已用完你定的每天 ${formatPoints(system.points)} 点，先不回复别人，${when === null ? "下次重新算时" : `${when} `}恢复；已经在回复的会照常回完。`;
       break;
     }
     case "learned_week":
