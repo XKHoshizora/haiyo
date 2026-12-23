@@ -109,7 +109,10 @@ function keep(actions, timer) {
 /** `"HH:MM"` from the field, or null. */
 const clock = (v) => (/^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? v : null);
 
-/** 改 in place: the time field (and a once's day), applied on Enter or when left; Esc gives it up. */
+/**
+ * 改 in place: the time field (and a once's day), applied on Enter or when left; Esc gives it up. `onDone(timer, error, gone)`: `gone` when
+ * the answer came after this 改 was closed (Esc while it was being saved) — what changed is told, and whatever is open by then is not its to close.
+ */
 function ChangeTime({ timer, onDone }) {
   const { actions } = useStore();
   const [time, setTime] = useState(timer.rule.time);
@@ -117,15 +120,28 @@ function ChangeTime({ timer, onDone }) {
   const [missing, setMissing] = useState("");
   const box = useRef(null);
   const sent = useRef(false);
+  /** Nothing typed asks for nothing: an answer to an earlier 改 may have moved the time under this one, which still shows the old. */
+  const typed = useRef(false);
+  const here = useRef(false);
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+    };
+  }, []);
   const apply = async () => {
     if (sent.current) return;
     const t = clock(time);
     if (!t) return setMissing("请填写几点。");
     if (timer.rule.repeat === "once" && !date) return setMissing("请选择哪天。");
     sent.current = true;
-    if (t === timer.rule.time && (timer.rule.repeat !== "once" || date === timer.rule.date)) return onDone(null);
+    if (!typed.current || (t === timer.rule.time && (timer.rule.repeat !== "once" || date === timer.rule.date))) return onDone(null);
     const r = await actions.changeTimer(timer.id, timer.rule.repeat === "once" ? { time: t, date } : { time: t });
-    onDone(r.ok ? r.value : null, r.ok ? null : r.text);
+    onDone(r.ok ? r.value : null, r.ok ? null : r.text, !here.current);
+  };
+  const changed = () => {
+    typed.current = true;
+    setMissing("");
   };
   const keys = (e) => {
     if (isEnter(e)) {
@@ -142,7 +158,7 @@ function ChangeTime({ timer, onDone }) {
     if (!box.current?.contains(e.relatedTarget)) apply();
   };
   return (
-    <span className="timer-change" ref={box} onChange={() => setMissing("")}>
+    <span className="timer-change" ref={box} onChange={changed}>
       {timer.rule.repeat === "once" && <input type="date" aria-label="哪天" value={date} onChange={(e) => setDate(e.target.value)} onKeyDown={keys} onBlur={left} />}
       {missing && <span className="field-msg" role="alert">{missing}</span>}
       <input type="time" aria-label="几点" value={time} autoFocus onChange={(e) => setTime(e.target.value)} onKeyDown={keys} onBlur={left} />
@@ -168,10 +184,12 @@ export function TimerLine({ timer, page = false, onChanged }) {
     back.current = false;
     change.current?.focus({ preventScroll: true });
   }, [changing]);
-  const done = (next, error) => {
-    back.current = changing && line.current?.contains(document.activeElement) === true;
-    setChanging(false);
-    setSaid(error ?? null);
+  const done = (next, error, gone = false) => {
+    if (!gone) {
+      back.current = changing && line.current?.contains(document.activeElement) === true;
+      setChanging(false);
+    }
+    if (error || !gone) setSaid(error ?? null);
     if (next && next.id) {
       keep(actions, next);
       onChanged?.(next);

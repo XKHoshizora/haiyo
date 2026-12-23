@@ -5,7 +5,7 @@
 import "./markdown-ready.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
-import { A1, AG1, ME_ID, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, syncOf, wire, at } from "./fixtures.js";
+import { A1, AG1, ME_ID, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, deferred, syncOf, wire, at } from "./fixtures.js";
 import { dateTimeText } from "../src/data/errorTexts.js";
 import { click, flush, inMain, installBrowser, openApp, push } from "./harness.jsx";
 
@@ -106,6 +106,45 @@ describe("the line under an answer", () => {
     expect(routes.changeTimer).toHaveBeenCalledWith(T1, { time: "07:30" });
     expect(lineIn(2).textContent).toContain("每周一 7:30");
     expect(document.activeElement).toBe(within(lineIn(2)).getByRole("button", { name: "改" }));
+  });
+
+  it("a slow answer to an earlier 改 closes only the one it was made in: the next one keeps its field, what is typed in it and the focus", async () => {
+    const slow = deferred();
+    const { routes } = await openChat({ api: { changeTimer: vi.fn(() => slow.promise) } });
+    const change = () => click(within(lineIn(2)).getByRole("button", { name: "改" }));
+    const field = () => within(lineIn(2)).queryByLabelText("几点");
+    await change();
+    fireEvent.change(field(), { target: { value: "07:30" } });
+    fireEvent.keyDown(field(), { key: "Enter" });
+    fireEvent.keyDown(field(), { key: "Escape" });
+    await change();
+    fireEvent.change(field(), { target: { value: "09:15" } });
+    slow.resolve(timer({ rule: { repeat: "weekly", weekdays: [1], time: "07:30" } }));
+    await flush();
+    expect(field().value).toBe("09:15");
+    expect(document.activeElement).toBe(field());
+    // (What the earlier one changed is shown all the same.)
+    expect(lineIn(2).textContent).toContain("每周一 7:30");
+    expect(routes.changeTimer).toHaveBeenCalledTimes(1);
+  });
+
+  it("改 opened again before the answer and left as it was asks for nothing: the time it still shows is not a wish to go back", async () => {
+    const slow = deferred();
+    const { routes } = await openChat({ api: { changeTimer: vi.fn(() => slow.promise) } });
+    const change = () => click(within(lineIn(2)).getByRole("button", { name: "改" }));
+    const field = () => within(lineIn(2)).queryByLabelText("几点");
+    await change();
+    fireEvent.change(field(), { target: { value: "07:30" } });
+    fireEvent.keyDown(field(), { key: "Enter" });
+    fireEvent.keyDown(field(), { key: "Escape" });
+    await change();
+    slow.resolve(timer({ rule: { repeat: "weekly", weekdays: [1], time: "07:30" } }));
+    await flush();
+    fireEvent.keyDown(field(), { key: "Enter" });
+    await flush();
+    expect(field()).toBeNull();
+    expect(routes.changeTimer).toHaveBeenCalledTimes(1);
+    expect(lineIn(2).textContent).toContain("每周一 7:30");
   });
 
   it("改 onto the time of another of the same words: said in place, nothing changes", async () => {
