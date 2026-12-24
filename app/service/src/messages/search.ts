@@ -113,6 +113,18 @@ export function holdsSome(parts: readonly Part[]): (texts: ReadonlyArray<string 
   return (texts) => some(smallOf(texts));
 }
 function someIn(parts: readonly Part[]): (small: readonly string[]) => Part[] {
+  const held = partsIn(parts);
+  return (small) => {
+    const there = held(small);
+    return there.length > 1 || there.some((part) => part.whole) ? there : [];
+  };
+}
+/** Which of `parts` a message holds, by its texts, one pair alone too: for whoever weighs several messages together (passages.ts). */
+export function holdsParts(parts: readonly Part[]): (texts: ReadonlyArray<string | null>) => Part[] {
+  const held = partsIn(parts);
+  return (texts) => held(smallOf(texts));
+}
+function partsIn(parts: readonly Part[]): (small: readonly string[]) => Part[] {
   const words = parts.map((part) => (part.whole ? finder(part.text) : null));
   // The pairs, by the sign they begin with: there are dozens of a long query, and one way through a text finds them all. (Of Han and kana, so there when its signs are: `finder`.)
   const pairs = new Map<number, Array<{ i: number; looked: string }>>();
@@ -130,8 +142,7 @@ function someIn(parts: readonly Part[]): (small: readonly string[]) => Part[] {
         }
       }
     }
-    const held = parts.filter((_, i) => there[i]);
-    return held.length > 1 || held.some((part) => part.whole) ? held : [];
+    return parts.filter((_, i) => there[i]);
   };
 }
 
