@@ -172,6 +172,7 @@ const NOT_SHOWN: Readonly<Record<CoverageReason, string>> = {
   pdf_size: "PDF 超过 10 MB",
   no_pdf: "当前模型读不了 PDF",
   pdf_locked: "这个 PDF 是加密的，打不开",
+  pdf_refused: "这个 PDF 这次没能打开",
   no_audio: "本轮未附上这段录音",
   audio_format: "不支持这种音频格式",
   audio_size: "音频超过本次附件大小上限",
@@ -207,8 +208,11 @@ export const OPEN_FIRST = "（这里只有文件名，先用 read_file 读内容
 export const OPEN_WANTED = "（这里只有文件名，要看内容就用 read_file 读）";
 type OpenNote = typeof OPEN_FIRST | typeof OPEN_WANTED;
 
-/** What stands in a PDF's place in a request made again without it, after the vendor refused the one that carried it (models/gateway.ts `instead`). */
-export const PDF_NOT_OPENED = "（未展示：这个 PDF 这次没能打开）";
+/**
+ * What stands in a PDF's place in a request made again without it, after the vendor refused the one that carried it (models/gateway.ts
+ * `instead`), and in every later one, which is made without it at once.
+ */
+export const PDF_NOT_OPENED = notShownSuffix("pdf_refused");
 
 /** After a file whose very content the call shows once already, at `label`: `where` it is from here (`ContextPlan.sameAs`). */
 export const sameFileNote = (where: "上面" | "下面", label: string): string => `（和${where}的${label}是同一份文件，内容只在那里）`;
@@ -924,7 +928,7 @@ export class ContextPlan {
    * Once every content is placed, what is left is spent on an album's files not shown — the newest message first, within an album
    * first to last: first each one's mark (`NOT_SHOWN_MARK`) where it holds it, then, where it holds that too, why instead
    * (`notShownSuffix`; the budget's when nothing was found out), or how to open it (`toOpen`: a message's one file too, which has no
-   * mark; so is a locked one's reason said: its sender can do something about it). Their labels were planned alone (`nameText`): each step is charged to what is left, so the call stays within the budget; a file
+   * mark; so is the reason of a locked PDF and of a refused one: its sender can do something about it). Their labels were planned alone (`nameText`): each step is charged to what is left, so the call stays within the budget; a file
    * it holds no mark for is its label alone.
    */
   private noteNotShown(): void {
@@ -939,7 +943,7 @@ export class ContextPlan {
         if (copy) return [{ k, a, at, mark: "", whole: sameFileNote(copy.where, attachmentLabel(copy.file)) }];
         const mark = isAlbumEntry(k.entry) ? NOT_SHOWN_MARK : "";
         const why = k.reasons[at] ?? "budget";
-        return [{ k, a, at, mark, whole: k.opens[at] ?? (mark !== "" || why === "pdf_locked" ? notShownSuffix(why) : "") }];
+        return [{ k, a, at, mark, whole: k.opens[at] ?? (mark !== "" || why === "pdf_locked" || why === "pdf_refused" ? notShownSuffix(why) : "") }];
       });
     });
     for (const step of ["mark", "whole"] as const) {

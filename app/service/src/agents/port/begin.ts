@@ -952,9 +952,11 @@ export const beginMethods = {
       sending.splice(0, sending.length, ...withoutPdfs(sending));
       recount(pdfParts.reduce((n, p) => n + partTokens(p), 0), pdfParts.map((p) => p.instead ?? ""));
       if (seen || !flags.coverage) return;
+      // The only one there was is what was refused, and is not sent to this vendor again. Of several nobody says which.
+      const reason = pdfParts.length === 1 ? "pdf_refused" : "read_failed";
       flags.coverage = flags.coverage.map((entry) => ({
         ...entry,
-        items: entry.items.map((item) => item.state === "shown" && loaded.attachments.get(fileKey(entry.seq, item.id))?.mime === "application/pdf" ? { ...item, state: "omitted", reason: "read_failed" } : item),
+        items: entry.items.map((item) => item.state === "shown" && loaded.attachments.get(fileKey(entry.seq, item.id))?.mime === "application/pdf" ? { ...item, state: "omitted", reason } : item),
       }));
       flags.contentsOmitted = true;
     };

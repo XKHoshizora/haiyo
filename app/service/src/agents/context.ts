@@ -286,6 +286,8 @@ export interface LoadedContext {
    * them to the Agent — each as a file of that message (`loadContext`).
    */
   attachments: Map<string, Downloadable>;
+  /** The PDFs among them that the vendor asked now has refused here before (`refusedPdfs`), by id. Absent: none. */
+  refusedPdfs?: ReadonlySet<string>;
   /** The seq of the latest `topic_reset` notice the Agent can see; 0 when there is none. */
   topicStart: number;
   /**
@@ -1000,6 +1002,26 @@ export const refusedThere = (route: string): string => `coalesce((select range_a
           ) x
           where f.agent_id = $1 and f.conversation_id = $2 and f.purpose = 'reply' and f.status = 'failed' and f.error = 'content_refused'
             and f.route = ${route}::text), '{}'::int8multirange)`;
+
+/**
+ * The PDFs among `files` (by `fileKey`) that the vendor of `route` would not take from this Agent in this conversation: each would cost every
+ * later reply one more refused request. The runs that answered without them are what remembers it (`pdf_refused` in their record of the
+ * files), from the message that brought the file on. The same file sent again is another one, and is tried.
+ */
+async function refusedPdfs(q: Queryable, run: ContextRun, route: string, files: ReadonlyMap<string, Downloadable>): Promise<Set<string>> {
+  const pdfs = [...files].filter(([, f]) => f.mime === "application/pdf").map(([key]) => key.split(":") as [string, string]);
+  if (pdfs.length === 0) return new Set();
+  const { rows } = await q.query<{ id: string }>(
+    `select distinct i ->> 'id' as id
+       from agent_runs r
+       cross join lateral jsonb_array_elements(case when jsonb_typeof(r.attachment_coverage) = 'array' then r.attachment_coverage else '[]'::jsonb end) e
+       cross join lateral jsonb_array_elements(e -> 'items') i
+      where r.agent_id = $1 and r.conversation_id = $2 and r.purpose = 'reply' and r.covers_seq >= $3 and r.status = 'done' and r.route = $4
+        and i ->> 'reason' = 'pdf_refused' and i ->> 'id' = any($5::text[])`,
+    [run.agentId, run.conversationId, Math.min(...pdfs.map(([seq]) => Number(seq))), route, pdfs.map(([, id]) => id)],
+  );
+  return new Set(rows.map((r) => r.id));
+}
 
 async function loadPage(
   q: Queryable,
@@ -1744,6 +1766,7 @@ export async function loadContext(
     const found = await findDownloadable(q, run.agentId, a.id, { conversationId: run.conversationId, after: seq - 1, upTo: seq });
     if (found) attachments.set(fileKey(seq, a.id), found);
   }
+  const refused = run.route !== undefined ? await refusedPdfs(q, run, run.route, attachments) : null;
   const places = ordered.map((l) => l.answers);
   // What the stopping page found unread of the run's addressed calls: every one older than what is read (item B: an Agent message kept,
   // such as the acknowledgement a retry reads, removes none of them).
@@ -1779,6 +1802,7 @@ export async function loadContext(
     entries,
     places,
     attachments,
+    ...(refused?.size ? { refusedPdfs: refused } : {}),
     ...(audioSeqs ? { audioSeqs } : {}),
     topicStart: start,
     leftOut,
@@ -2101,6 +2125,7 @@ export async function buildContext(
       const twin = known && pdfs.get(known.digest);
       if (twin) return plan.sameAs(slot, index, twin);
       if (known?.locked) return omit("pdf_locked");
+      if (loaded.refusedPdfs?.has(attachment.id)) return omit("pdf_refused");
       // One never read, as large as one shown already, may be that very file, which costs nothing more: only its bytes tell.
       if (known || ![...pdfs.values()].some((p) => p.data.length === found.size)) {
         if (found.size > plan.bytesLeft) return omit("call_bytes");
