@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { applyRun, applyDelta, applyGroupRun, behindSync, initial, markFailed, markSending, setDraft, SYNC_WINDOW } from "../src/data/model.js";
-import { backoffDelay, CLOSE_RESTARTING, RETURN_MIN_MS, RETURN_SPREAD_MAX_MS, returnDelay, start } from "../src/data/sync.js";
+import { applyRun, applyDelta, applyGroupRun, behindSync, initial, markFailed, markRunUnknown, markSending, setDraft, SYNC_WINDOW } from "../src/data/model.js";
+import { backoffDelay, CLOSE_RESTARTING, RETURN_IN_FRONT, RETURN_MIN_MS, RETURN_SPREAD_MAX_MS, returnDelay, start } from "../src/data/sync.js";
 import {
   A1,
   AG1,
@@ -35,7 +35,7 @@ afterEach(() => {
   engines = [];
 });
 
-function run(transport, { random = () => 0.5 } = {}) {
+function run(transport, { random = () => 0.5, ...options } = {}) {
   const box = { model: initial() };
   const timers = fakeTimers();
   const onSignedOut = vi.fn();
@@ -50,6 +50,7 @@ function run(transport, { random = () => 0.5 } = {}) {
     random,
     onSignedOut,
     onStatus: (s) => statuses.push(s),
+    ...options,
   });
   engines.push(engine);
   return { box, timers, onSignedOut, statuses, engine };
@@ -266,27 +267,67 @@ describe("reconnect", () => {
     expect(box.model.conversations[D1]).toMatchObject({ position: 32, readSeq: 4, unread: 28, hasOlder: false });
   });
 
-  it("where more was said than the sync's window shows, that chat alone is caught up from its position, while more", async () => {
+  it("where more was said than the sync's window shows, that chat alone is caught up from its position, while more, and the sync read afresh", async () => {
     const t = fakeTransport({ sync: twoChats });
     const { box, timers } = run(t);
     await settle();
     t.socket.drop(1006);
     expect(timers.delays()).toEqual([backoffDelay(0, () => 0.5)]);
-    // (Two more are said between the sync and the end of the catch-up: they are counted once, their pushes are duplicates.)
+    // (Two more are said between the first sync and the end of the catch-up: they are counted once, their pushes are duplicates.)
     const catchups = [
       { messages: range(D1, 4, 20), gone: [], more: true },
       { messages: range(D1, 21, 42), gone: [], more: false },
     ];
     t.handlers.catchUp = () => catchups.shift();
-    t.handlers.sync = () => syncOf([direct(D1, ANN, { lastSeq: 40, readSeq: 4, unread: 36, peerReadSeq: 6 }), group(G1, { lastSeq: 6, readSeq: 5, unread: 1 })], [...range(D1, 11, 40), ...range(G1, 1, 6)]);
+    const upTo = (last) => syncOf([direct(D1, ANN, { lastSeq: last, readSeq: 4, unread: last - 4, peerReadSeq: 6 }), group(G1, { lastSeq: 6, readSeq: 5, unread: 1 })], [...range(D1, last - 29, last), ...range(G1, 1, 6)]);
+    const syncs = [upTo(40), upTo(42)];
+    t.handlers.sync = () => syncs.shift();
     t.log.length = 0;
     timers.advance(timers.delays()[0]);
     await settle();
     t.socket.emit(push(wire(D1, 41, ANN)));
-    expect(t.log).toEqual(["connect", "sync", ["catchup", { [D1]: 3 }], ["catchup", { [D1]: 20 }], "social"]);
+    expect(t.log).toEqual(["connect", "sync", ["catchup", { [D1]: 3 }], ["catchup", { [D1]: 20 }], "sync", "social"]);
     expect(seqs(box.model, D1)).toEqual(Array.from({ length: 42 }, (_, i) => i + 1));
     expect(box.model.conversations[D1]).toMatchObject({ position: 42, lastSeq: 42, readSeq: 4, unread: 38, peerReadSeq: 6 });
     expect(box.model.conversations[G1]).toMatchObject({ position: 6, unread: 1 });
+  });
+
+  it("a sync read before the catch-up undoes nothing of it: a chat I was removed from stays gone, a marker and a number stay the newest", async () => {
+    const t = fakeTransport({ sync: twoChats });
+    const { box, timers } = run(t);
+    await settle();
+    t.socket.drop(1006);
+    // Between the first sync and the catch-up I read everything on another device and was removed from the group.
+    const syncs = [
+      syncOf([direct(D1, ANN, { lastSeq: 40, readSeq: 3, unread: 37 }), group(G1, { lastSeq: 40, readSeq: 5, unread: 35 })], [...range(D1, 11, 40), ...range(G1, 11, 40)]),
+      syncOf([direct(D1, ANN, { lastSeq: 40, readSeq: 40, unread: 0 })], range(D1, 11, 40)),
+    ];
+    t.handlers.sync = () => syncs.shift();
+    t.handlers.catchUp = () => ({ messages: range(D1, 4, 40), gone: [G1], more: false });
+    t.log.length = 0;
+    timers.advance(timers.delays()[0]);
+    await settle();
+    expect(t.log).toEqual(["connect", "sync", ["catchup", { [D1]: 3, [G1]: 5 }], "sync", "social"]);
+    expect(Object.keys(box.model.conversations)).toEqual([D1]);
+    expect(seqs(box.model, D1)).toEqual(Array.from({ length: 40 }, (_, i) => i + 1));
+    expect(box.model.conversations[D1]).toMatchObject({ readSeq: 40, unread: 0 });
+  });
+
+  it("of the sync read afresh nothing is applied when it is another account's", async () => {
+    const t = fakeTransport({ sync: twoChats });
+    const onAccountChanged = vi.fn();
+    const { box, timers } = run(t, { accountId: ME_ID, onAccountChanged });
+    await settle();
+    t.socket.drop(1006);
+    const behind = syncOf([direct(D1, ANN, { lastSeq: 40, readSeq: 3, unread: 37 })], range(D1, 11, 40));
+    const syncs = [behind, { ...behind, me: { ...behind.me, id: BO } }];
+    t.handlers.sync = () => syncs.shift();
+    t.handlers.catchUp = () => ({ messages: range(D1, 4, 40), gone: [], more: false });
+    timers.advance(timers.delays()[0]);
+    await settle();
+    expect(syncs).toEqual([]);
+    expect(onAccountChanged.mock.calls).toEqual([[expect.objectContaining({ id: BO })]]);
+    expect([box.model.me.id, Object.keys(box.model.conversations)]).toEqual([ME_ID, [D1, G1]]);
   });
 
   it("a chat is behind only when a full window of the same stay starts after what is held", async () => {
@@ -317,9 +358,11 @@ describe("reconnect", () => {
     };
 
     it("spreads the return over the width it names, and shows no failed connection because of it", async () => {
-      expect([returnDelay("20000", () => 0), returnDelay("20000", () => 0.5), returnDelay("20000", () => 1)]).toEqual([RETURN_MIN_MS, RETURN_MIN_MS + 10_000, RETURN_MIN_MS + 20_000]);
-      expect(returnDelay("99999999", () => 1)).toBe(RETURN_MIN_MS + RETURN_SPREAD_MAX_MS);
-      const { t, timers, statuses } = await spread("20000");
+      const turns = (inFront) => [0, 0.5, 1].map((at) => returnDelay("20000", inFront, () => at) - RETURN_MIN_MS);
+      expect([turns(false), turns(true), RETURN_IN_FRONT]).toEqual([[0, 10_000, 20_000], [0, 2_000, 4_000], 1 / 5]);
+      expect(returnDelay("99999999", false, () => 1)).toBe(RETURN_MIN_MS + RETURN_SPREAD_MAX_MS);
+      expect((await spread("20000")).timers.delays()).toEqual([3_000]);
+      const { t, timers, statuses } = await spread("20000", { inFront: () => false });
       expect(timers.delays()).toEqual([11_000]);
       timers.advance(10_999);
       await settle();
@@ -328,6 +371,25 @@ describe("reconnect", () => {
       await settle();
       expect(t.log).toEqual(["connect", "sync", "social"]);
       expect(statuses).toEqual(["connecting", "live"]);
+    });
+
+    it("gives no turn to a page where somebody waits for an answer: a message being sent, a reply queued or being written", async () => {
+      const waits = async (change) => {
+        const t = fakeTransport({ sync: () => syncOf([direct(D1, ANN, { lastSeq: 3 }), agentConv(A1, AG1, { lastSeq: 1 }), group(G1, { lastSeq: 5 })], [...range(D1, 1, 3), ...range(A1, 1, 1), ...range(G1, 1, 5)], [...PRINCIPALS, agentPrincipal(AG1)]) });
+        const { box, timers, statuses } = run(t);
+        await settle();
+        box.model = change(box.model);
+        t.socket.drop(CLOSE_RESTARTING, "60000");
+        return [statuses.at(-1), timers.delays()];
+      };
+      const noTurn = ["reconnecting", [backoffDelay(0, () => 0.5)]];
+      const turn = ["connecting", [7_000]];
+      const sending = (m) => markSending(m, { clientTxn: "t1", conversationId: D1, text: "hi", at: 0 });
+      const replying = (status) => (m) => applyRun(m, A1, { id: "r1", status });
+      const inGroup = (state) => (m) => ({ ...m, groupRuns: { [G1]: { [AG1]: { state } } } });
+      for (const change of [sending, replying("queued"), replying("running"), inGroup("replying")]) expect(await waits(change)).toEqual(noTurn);
+      const over = [(m) => m, (m) => markFailed(sending(m), "t1", apiError(422, "text_too_long")), replying("done"), (m) => markRunUnknown(replying("running")(m), A1), inGroup("unavailable")];
+      for (const change of over) expect(await waits(change)).toEqual(turn);
     });
 
     it("is over at once when the person does something in the page; at any other time that does nothing", async () => {

@@ -117,28 +117,61 @@ describe("StoreProvider", () => {
     expect(screen.getByText("阿波：周六可以吗")).toBeTruthy();
   });
 
-  it("a return the service asked to be spread shows no failure, and a touch, a key or coming back to the window ends the wait", async () => {
-    for (const sign of ["pointerdown", "keydown", "focus"]) {
+  it("a return the service asked to be spread shows no failure, and a touch, a key, the wheel or coming back to the page ends the wait", async () => {
+    const page = new EventTarget();
+    page.document = new EventTarget();
+    const seen = (state) => {
+      page.document.visibilityState = state;
+      page.document.dispatchEvent(new Event("visibilitychange"));
+    };
+    // (Something in the page that keeps an event to itself.)
+    const button = document.body.appendChild(document.createElement("button"));
+    for (const type of ["pointerdown", "keydown", "wheel"]) button.addEventListener(type, (e) => e.stopPropagation());
+    const signs = [
+      ...["pointerdown", "keydown", "wheel", "focus"].map((type) => [type, page, () => page.dispatchEvent(new Event(type))]),
+      ...["pointerdown", "keydown", "wheel"].map((type) => [`${type}, stopped`, window, () => button.dispatchEvent(new Event(type, { bubbles: true }))]),
+      ["seen again", page, () => (seen("hidden"), seen("visible"))],
+    ];
+    for (const [name, on, sign] of signs) {
       const t = fakeTransport({ sync: () => syncOf([direct(D1, ANN, { lastSeq: 2 })], range(D1, 1, 2)) });
-      const page = new EventTarget();
-      const layer = createDataLayer({ transport: t, api: {}, timers: fakeTimers(), random: () => 0.5, page });
+      const layer = createDataLayer({ transport: t, api: {}, timers: fakeTimers(), random: () => 0.5, page: on });
       layer.start();
       await settle();
       const connects = () => t.log.filter((x) => x === "connect").length;
-      page.dispatchEvent(new Event(sign));
+      sign();
       await settle();
       expect(connects()).toBe(1);
       t.socket.drop(1012, "60000");
       expect(layer.getSnapshot()).toMatchObject({ connection: "connecting", failed: false });
       expect(connects()).toBe(1);
-      page.dispatchEvent(new Event(sign));
+      sign();
       await settle();
-      expect([sign, connects(), layer.getSnapshot().connection]).toEqual([sign, 2, "live"]);
+      expect([name, connects(), layer.getSnapshot().connection]).toEqual([name, 2, "live"]);
       t.socket.drop(1012, "60000");
       layer.stop();
-      page.dispatchEvent(new Event(sign));
+      sign();
       await settle();
       expect(connects()).toBe(2);
+    }
+    button.remove();
+  });
+
+  it("a page in front takes a fifth of the width, a hidden one all of it, and going out of sight ends no wait", async () => {
+    for (const [state, wait] of [["visible", 7_000], ["hidden", 31_000]]) {
+      const t = fakeTransport({ sync: () => syncOf([direct(D1, ANN, { lastSeq: 2 })], range(D1, 1, 2)) });
+      const page = new EventTarget();
+      page.document = new EventTarget();
+      page.document.visibilityState = state;
+      const timers = fakeTimers();
+      const layer = createDataLayer({ transport: t, api: {}, timers, random: () => 0.5, page });
+      layer.start();
+      await settle();
+      t.socket.drop(1012, "60000");
+      page.document.visibilityState = "hidden";
+      page.document.dispatchEvent(new Event("visibilitychange"));
+      await settle();
+      expect([state, timers.delays()]).toEqual([state, [wait]]);
+      layer.stop();
     }
   });
 

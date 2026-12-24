@@ -763,6 +763,12 @@ function noteRunPosted(state, conversationId, arrived, pushed) {
 /** Whether a group slot is a reply being written: my Agent's run queued or running, or someone else's `replying`. */
 const replyingSlot = (slot) => ("run" in slot ? Boolean(slot.run) && isActive(slot.run.status) : slot.state === "replying");
 
+/** Somebody waits for an answer in this page: a message of mine is on its way, or an Agent's reply is queued or being written. */
+export const awaitsAnswer = (state) =>
+  Object.values(state.pending).some((p) => p.status === "sending") ||
+  Object.values(state.runs).some((run) => isActive(run?.status) && !run.unknown) ||
+  Object.values(state.groupRuns).some((slots) => Object.values(slots).some((slot) => replyingSlot(slot) && !slot.unknown));
+
 /** The same rule in a group, for each Agent whose reply is being written: a message of that Agent is its reply. */
 function noteGroupPosted(state, conversationId, arrived, pushed) {
   const slots = state.groupRuns[conversationId];
@@ -875,8 +881,7 @@ export function applySync(state, sync) {
     const readsInFlight = prev?.readsInFlight ?? 0;
     const conv = {
       ...metadata(entry),
-      // (What was caught up after this snapshot was read is held already.)
-      lastSeq: Math.max(entry.lastSeq, position),
+      lastSeq: entry.lastSeq,
       readSeq: entry.readSeq,
       serverReadSeq: entry.readSeq,
       readsInFlight,
@@ -1259,9 +1264,10 @@ export function closeWindow(state, conversationId) {
 }
 
 /**
- * The held conversations of which more was said since than a sync's window shows (ids): only these are caught up before it is applied. The
- * window of any other joins the messages held, and brings what happened to the whispers after them as well. A window that is not full is all
- * there is to see: where it begins past the next message I was removed and added again, which the catch-up settles (`applyCatchup`).
+ * The held conversations of which more was said since than a sync's window shows (ids): only these are caught up, and the sync is asked for
+ * again after that. The window of any other joins the messages held, and brings what happened to the whispers after them as well. A window
+ * that is not full is all there is to see: where it begins past the next message I was removed and added again, which the catch-up settles
+ * (`applyCatchup`).
  */
 export function behindSync(state, sync) {
   const windows = new Map();

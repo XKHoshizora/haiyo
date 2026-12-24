@@ -80,7 +80,7 @@ files have one each and `image-viewer.spec.mjs` has two. Registration defaults t
 - `src/api/socket.js` - ticket → WebSocket, ping every 25 s, `onEvent` / `onClose(code, reason)`.
 - `src/data/model.js` - the client's copy of the service's data as pure functions (seq rule, catch-up, optimistic sends).
 - `src/data/sync.js` - first load, push buffering, gap repair, reconnect with backoff (1 s → 30 s), or after a service that said goodbye in
-  this page's turn (`returnDelay`; over as soon as the person does something in the page).
+  this page's turn (`returnDelay`; over as soon as the person does something in the page or looks at it again).
 - `src/data/actions.js` - async actions (send, retry, read, older history, social and group routes).
 - `src/data/viewmodel.js` - model → the prototype's state shape (signed-in user under the alias id `"me"`).
 - `src/data/store.jsx` - `createDataLayer()`, store provider and `useStore()` → `{state, dispatch, actions, start, stop, onSignedOut}`.

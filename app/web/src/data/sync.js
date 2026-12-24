@@ -1,13 +1,15 @@
 // First load, pushes, gap repair and the reconnect procedure (app/service/README.md, "Client contract").
 //
-// Every connection: get a ticket and open the socket, buffering its pushes; then GET /api/sync, and before it is applied
-// catch up (while `more`) the held conversations its window does not reach, which are few after a short break; then
-// GET /api/social; then apply the buffered pushes. While live, a gap, an unknown conversation, a `conversation` or
-// `social` push starts the same kind of repair, and pushes are buffered again until it is done.
+// Every connection: get a ticket and open the socket, buffering its pushes; then GET /api/sync, which after a short break
+// is all there is to ask. Where it does not reach what is held, those conversations are caught up (while `more`) and the
+// sync is asked for once more, so that what is applied is never older than what was caught up; then GET /api/social; then
+// apply the buffered pushes. While live, a gap, an unknown conversation, a `conversation` or `social` push starts the
+// same kind of repair, and pushes are buffered again until it is done.
 //
 // A service that stops says goodbye (CLOSE_RESTARTING) and how wide the pages are to spread their return, so that not everybody
 // is back in the same second. That wait is no failure and is not shown as one, and it is over as soon as the person does
-// something in the page (`wake`); so is the wait of a page whose place a newer one took (CLOSE_REPLACED).
+// something in the page or looks at it again (`wake`); so is the wait of a page whose place a newer one took (CLOSE_REPLACED).
+// A page in front waits a fifth as long as a hidden one, and one where somebody waits for an answer has no turn to wait for.
 //
 // Agents (README "Agents and runs", "Replies"). Nothing about Agents delays or breaks the connection: its critical
 // path (above) and the moment it goes live are batch 1's. Every connection drops what was streamed before it (deltas
@@ -47,6 +49,7 @@ import {
   applySync,
   applyWhisper,
   applyMemoryNews, applyWaiting, applyTimers,
+  awaitsAnswer,
   behindSync,
   clearStreams,
   markGroupRunsUnknown,
@@ -83,6 +86,8 @@ export const CLOSE_RESTARTING = 1012;
 export const RETURN_MIN_MS = 1000;
 /** No goodbye makes a page wait longer than this (plus RETURN_MIN_MS). */
 export const RETURN_SPREAD_MAX_MS = 60_000;
+/** A page in front takes its turn within this part of the width: somebody may be looking, and on a phone the service takes them for gone meanwhile. */
+export const RETURN_IN_FRONT = 1 / 5;
 /** At most this many `GET .../run` requests of one connection in flight at once. */
 export const RUN_FETCHES = 3;
 /** A run that could not be fetched is tried once more after this long. */
@@ -99,10 +104,10 @@ export function backoffDelay(attempt, random = Math.random) {
   return Math.round(base / 2 + (random() * base) / 2);
 }
 
-/** This page's turn after a goodbye: somewhere in the width its `reason` names; null when it names none. */
-export function returnDelay(reason, random = Math.random) {
+/** This page's turn after a goodbye: somewhere in the width its `reason` names (in the first part of it: `inFront`); null when it names none. */
+export function returnDelay(reason, inFront, random = Math.random) {
   if (!/^\d{1,9}$/.test(reason ?? "")) return null;
-  return Math.round(RETURN_MIN_MS + random() * Math.min(Number(reason), RETURN_SPREAD_MAX_MS));
+  return Math.round(RETURN_MIN_MS + random() * Math.min(Number(reason), RETURN_SPREAD_MAX_MS) * (inFront ? RETURN_IN_FRONT : 1));
 }
 
 /** The real transport: the service's routes and a ticketed WebSocket on the page's origin. */
@@ -157,8 +162,9 @@ function safeClose(socket) {
  * `haiyo:pause` / `haiyo:resume`: let the socket go quietly, and come back through the ordinary reconnect procedure below;
  * `paused: true` in the options starts without connecting, for a page that loads in the background), `wake()` (the person did something in
  * the page: a wait for its turn is over), `drop()` (the browser says the network is gone) and `request({sync, social,
- * conversation, agents, agent, openRun, run, groupRuns})` (ask for fresh state after an action). `order`: the order of answers about records, shared
- * with the actions (data/order.js): the Agents' records it reads are held only when no later answer is, and a look push is the latest word.
+ * conversation, agents, agent, openRun, run, groupRuns})` (ask for fresh state after an action). `inFront()`: whether the page is on the
+ * screen. `order`: the order of answers about records, shared with the actions (data/order.js): the Agents' records it reads are held only
+ * when no later answer is, and a look push is the latest word.
  *
  * @param transport {connect({onEvent, onClose}) → Promise<{close()}>, getSync(), catchUp(positions),
  *   getConversation(id), getSocial(), listAgents(), getAgent(id), getMessage(conversationId, seq),
@@ -172,6 +178,7 @@ export function start(
     timers = defaultTimers,
     now = () => Date.now(),
     random = Math.random,
+    inFront = () => true,
     onSignedOut = () => {},
     onStatus = () => {},
     paused: startPaused = false,
@@ -375,19 +382,31 @@ export function start(
     }
   }
 
-  async function sync(my) {
+  /** `GET /api/sync`; null when there is nothing to apply: this connection is over, or the answer is another account's. */
+  async function snapshot(my) {
     need.sync = false;
     need.convs.clear(); // a full sync refreshes every conversation
     const res = await transport.getSync();
-    if (my !== conn) return;
+    if (my !== conn) return null;
     // Another account than this layer runs for (a tab that reconnects after someone else signed in in this browser): nothing of it
     // is applied here. The engine stops, and the sign-in gate gives that account a layer of its own (AuthRoot `confirm`).
     if (accountId !== null && res?.me?.id && res.me.id !== accountId) {
       accountChanged(res.me);
-      return;
+      return null;
     }
-    await catchUp(my, behindSync(getModel(), res));
-    if (my !== conn) return;
+    return res;
+  }
+
+  async function sync(my) {
+    let res = await snapshot(my);
+    const behind = res ? behindSync(getModel(), res) : [];
+    if (behind.length > 0) {
+      await catchUp(my, behind);
+      if (my !== conn) return;
+      // What was caught up is newer than that snapshot: its members, markers and numbers would undo some of it.
+      res = await snapshot(my);
+    }
+    if (!res) return;
     const before = getModel();
     // What was removed while this client was away (a recall, an operator's removal) is not among the newest messages it just read:
     // the service lists the recent removals, and a copy held anywhere, however old, loses its words like on the live push.
@@ -893,8 +912,9 @@ export function start(
     socket = null;
     if (code === CLOSE_SESSION_ENDED) return signedOut();
     if (code === CLOSE_REPLACED) return fail(REPLACED_DELAY_MS + Math.round(random() * REPLACED_JITTER_MS), true);
-    // (A page that has nothing to show yet does not wait for its turn.)
-    const turn = code === CLOSE_RESTARTING && getModel().synced ? returnDelay(reason, random) : null;
+    // (A page that has nothing to show yet, or where somebody waits for an answer, does not wait for its turn.)
+    const waits = code === CLOSE_RESTARTING && getModel().synced && !awaitsAnswer(getModel());
+    const turn = waits ? returnDelay(reason, inFront(), random) : null;
     fail(turn, turn !== null);
   }
 

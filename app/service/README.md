@@ -5835,8 +5835,9 @@ unread, the chat keeps the whole `unread` number. A new stay starts unmuted (mig
 - Pushes: in a direct chat, when the marker moved, `read` to both people (all their sockets). Not rate
   limited.
 - Markers that arrive within a quarter of a second are written together (`src/messages/read-markers.ts`): several of yours in one
-  conversation as one, the newest, which every one of them is answered with. The answer comes after the commit, and a stop of the service
-  writes what waits first: a marker that was answered is stored.
+  conversation as one, the newest, which every one of them is answered with. One whose membership is locked just then, and each of them
+  when that one statement fails, is tried once by itself. The answer comes after the commit, and a stop of the service waits for all of
+  them before the database is closed: a marker that was answered is stored.
 
 ### Search
 
@@ -7455,9 +7456,10 @@ is stopping, to be started again. On `4001` sign in again; on anything else reco
 
 The reason of a `1012` is a number, over how many milliseconds the clients are to spread their return
 (`goodbyeSpreadMs`, `src/sync/hub.ts`: 20 of them a second, a minute at most), so that a restart does not bring everybody back in
-the same second. Wait a second and a random part of it, then reconnect; the backoff starts only if that fails. That wait is no failure
-and is not shown as one, and it ends at once when the person does something in the page (any touch or key, or the
-window in front again).
+the same second. Wait a second and a random part of it (a page in front: of a fifth of it), then reconnect; the backoff starts only if
+that fails. That wait is no failure and is not shown as one, and it ends at once when the person does something in the page (any touch,
+key or turn of the wheel) or looks at it again. A page that holds a message being sent, or a reply queued or running, does not wait:
+it reconnects with the ordinary backoff.
 
 **Ordering and gaps.** Within one conversation a socket receives that conversation's events one at a
 time, in the order the writes announced them after commit, with `message` seqs strictly ascending
@@ -7488,9 +7490,10 @@ starts at the join notice, nothing from before it or from your earlier stay is s
 **Reconnect.** 1. Get a ticket and open the socket; buffer pushes. 2. `GET /api/sync`: the newest messages, metadata, members,
 read markers and principals, and the conversations you are in now (drop the others) — `conversation`, `social`, `read`, `run` and
 `delta` events sent while you were offline are not replayed. 3. Its 30 messages reach what you hold of a conversation unless more than
-that was said meanwhile. Only for those where the first of the 30 comes after your position, before you apply the sync:
-`POST /api/sync/catchup` with that position; append, advance, drop the `gone` ones; repeat while `more`. After a short
-break that is none. 4. Apply the buffered pushes by the rules above. An acknowledgement you held when the connection was lost, with
+that was said meanwhile. After a short break that is none, and the sync is applied. Otherwise, only for those where the first of the 30
+comes after your position: `POST /api/sync/catchup` with that position; append, advance, drop the `gone` ones; repeat while `more`; then
+`GET /api/sync` once more, and apply that one: the first is older than what you caught up, and its markers, numbers and conversations
+would undo some of it. 4. Apply the buffered pushes by the rules above. An acknowledgement you held when the connection was lost, with
 nothing later of that Agent's, may be the reply by now: read it again (`GET /api/conversations/:id/messages/:seq`), since the pages above
 may not reach it. Refresh run state in the
 background with `GET /api/runs/latest`, using the single read for an open chat omitted from the snapshot.

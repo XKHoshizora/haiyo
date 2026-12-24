@@ -1,4 +1,4 @@
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { buildApp } from "../src/app.ts";
 import { ReadMarkers } from "../src/messages/read-markers.ts";
 import { api, befriend, group, signUp, type Actor } from "./helpers/actors.ts";
@@ -69,11 +69,39 @@ it("a seat somebody holds locked keeps nobody else's marker waiting, and its own
   expect(await stored(bob, team)).toBe(5);
 });
 
-it("what waits when the service stops is written first, and so is what comes after", async () => {
+it("when the statement for everybody fails, each marker is tried once by itself, and only its own failure is its answer", async () => {
+  const { ann, bob, cid, team } = await world();
+  const asked: string[][] = [];
+  const failing: Pick<typeof db, "query"> = {
+    query: ((text: string, values: [string[], string[], number[]]) => {
+      asked.push(values[1]);
+      if (values[1].length > 1 || values[1][0] === ann.id) return Promise.reject(new Error("canceling statement due to statement timeout"));
+      return db.query(text, values);
+    }) as typeof db.query,
+  };
+  const markers = new ReadMarkers(failing);
+  const answers = await Promise.allSettled([ann, bob, cid].map((who, i) => markers.mark({ readerId: who.id, conversationId: team, seq: i + 1 })));
+  expect(answers.map((a) => (a.status === "fulfilled" ? a.value?.readSeq : a.reason.message))).toEqual(["canceling statement due to statement timeout", 2, 3]);
+  expect(asked).toEqual([[ann.id, bob.id, cid.id], [ann.id], [bob.id], [cid.id]]);
+  expect([await stored(bob, team), await stored(cid, team)]).toEqual([2, 3]);
+});
+
+it("what waits when the service stops is written first, a seat somebody holds locked and what comes meanwhile included", async () => {
   const { bob, cid, team } = await world();
   const quiet = new ReadMarkers(db);
-  await quiet.close();
-  expect(await quiet.mark({ readerId: cid.id, conversationId: team, seq: 1 })).toMatchObject({ readSeq: 1 });
+  const order: string[] = [];
+  let ended!: Promise<unknown>;
+  await db.tx(async (t) => {
+    await t.query("select 1 from memberships where conversation_id = $1 and principal_id = $2 and left_seq is null for update", [team, bob.id]);
+    const first = quiet.mark({ readerId: bob.id, conversationId: team, seq: 2 }).then(() => order.push("locked"));
+    const closed = quiet.close().then(() => order.push("closed"));
+    expect(await quiet.mark({ readerId: cid.id, conversationId: team, seq: 1 })).toMatchObject({ readSeq: 1 });
+    order.push("came later");
+    ended = Promise.all([first, closed]);
+  });
+  await ended;
+  expect(order).toEqual(["came later", "locked", "closed"]);
+  expect(await quiet.mark({ readerId: cid.id, conversationId: team, seq: 3 })).toMatchObject({ readSeq: 3 });
 
   const options = { answerFloor: NO_ANSWER_FLOOR, agentWorker: false, mail: { sender: false }, heartbeat: false, pushTimer: false, noteJudgeTimer: false, errandsSweepTimer: false } as const;
   const stopping = await buildApp({ config: app.deps.config, db }, options);
@@ -87,10 +115,13 @@ it("what waits when the service stops is written first, and so is what comes aft
     return answer;
   };
   try {
-    expect((await read(bob, team, 5, stopping)).json).toEqual({ readSeq: 5 });
+    const answer = read(bob, team, 5, stopping);
+    await vi.waitFor(() => expect(closed).toBeDefined());
+    await closed;
+    expect(await stored(bob, team)).toBe(5);
+    expect((await answer).json).toEqual({ readSeq: 5 });
   } finally {
     ReadMarkers.prototype.mark = mark;
     await closed;
   }
-  expect(await stored(bob, team)).toBe(5);
 });

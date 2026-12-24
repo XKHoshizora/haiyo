@@ -8,7 +8,6 @@ type Answer = ReadResult | null;
 interface Waiting extends ReadMark {
   answer: Promise<Answer>;
   resolve(answer: Answer | Promise<Answer>): void;
-  reject(err: unknown): void;
 }
 
 /**
@@ -24,6 +23,8 @@ export class ReadMarkers {
   private waiting = new Map<string, Waiting>();
   private timer: NodeJS.Timeout | null = null;
   private writing: Promise<void> | null = null;
+  /** The markers being tried by themselves (`alone`). */
+  private readonly trying = new Set<Promise<Answer>>();
   private closed = false;
 
   constructor(private readonly q: Queryable) {}
@@ -36,12 +37,10 @@ export class ReadMarkers {
       entry.seq = Math.max(entry.seq, mark.seq);
     } else {
       let resolve!: Waiting["resolve"];
-      let reject!: Waiting["reject"];
-      const answer = new Promise<Answer>((yes, no) => {
+      const answer = new Promise<Answer>((yes) => {
         resolve = yes;
-        reject = no;
       });
-      entry = { ...mark, answer, resolve, reject };
+      entry = { ...mark, answer, resolve };
       this.waiting.set(key, entry);
     }
     if (this.closed) this.write();
@@ -49,11 +48,11 @@ export class ReadMarkers {
     return entry.answer;
   }
 
-  /** The service stops: what waits is written now, and whatever still comes at once. */
+  /** The service stops: what waits is written now, and whatever still comes at once. Resolves when nothing is on its way any more. */
   async close(): Promise<void> {
     this.closed = true;
     this.write();
-    await this.writing;
+    while (this.writing || this.trying.size > 0) await Promise.allSettled([this.writing, ...this.trying]);
   }
 
   /** One statement at a time: what comes while one is on its way goes with the next. */
@@ -71,13 +70,18 @@ export class ReadMarkers {
     })();
   }
 
+  /**
+   * No seat, one that somebody holds locked just now, or a statement that failed for everybody: each such marker is tried once by itself,
+   * so that nobody else waits for it, or fails with it.
+   */
   private async store(batch: Waiting[]): Promise<void> {
-    try {
-      const stored = await markReads(this.q, batch, { skipLocked: true });
-      // No seat, or one that somebody holds locked just now: asked by itself, so that nobody else waits for it.
-      for (const [i, w] of batch.entries()) w.resolve(stored[i] ?? markRead(this.q, w.readerId, w.conversationId, w.seq));
-    } catch (err) {
-      for (const w of batch) w.reject(err);
-    }
+    const stored = await markReads(this.q, batch, { skipLocked: true }).catch((): Answer[] => []);
+    for (const [i, w] of batch.entries()) w.resolve(stored[i] ?? this.alone(w));
+  }
+
+  private alone(mark: ReadMark): Promise<Answer> {
+    const answer = markRead(this.q, mark.readerId, mark.conversationId, mark.seq).finally(() => this.trying.delete(answer));
+    this.trying.add(answer);
+    return answer;
   }
 }

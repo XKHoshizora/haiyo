@@ -139,8 +139,9 @@ export function registerMessageRoutes(app: FastifyInstance, hub?: HubControl | n
   const { db, config, conversations, reads, searches, proactive } = app.deps;
   const api = app.withTypeProvider<ZodTypeProvider>();
 
+  // (Closed once no request is on its way any more, and before the pool: hooks run last-in first-out.)
   const markers = new ReadMarkers(db);
-  app.addHook("preClose", () => markers.close());
+  app.addHook("onClose", () => markers.close());
 
   const sendLimit = perPrincipalLimit(app, 120);
   /** What closing a person errand's card needs (errands/person-close.ts `closePersonNow`), from the app. */
