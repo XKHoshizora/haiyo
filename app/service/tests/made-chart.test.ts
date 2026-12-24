@@ -287,7 +287,7 @@ describe("a line", () => {
   it("without a single point it is no chart: the rows that have a date have no number", () => {
     const rows = [["2026-03-01", null, "1"], ["2026-03-02", null, "2"], [null, "123", "3"]];
     const sheets = [sheet([DATE, { title: "体重", type: "number", unit: "kg" }, SPENT], rows)];
-    expect(draw(sheets, { kind: "line", labels: "日期", values: ["体重"] })).toEqual({ chart: null, said: { drawn: null, why: "「体重（kg）」在有日期的行里一个数都没有，图没有画。" } });
+    expect(draw(sheets, { kind: "line", labels: "日期", values: ["体重"] })).toEqual({ chart: null, said: { drawn: null, why: "「体重（kg）」在有日期的行里一个数都没有，图没有画。换一列有数的。" } });
     expect(draw(sheets, { kind: "line", labels: "日期", values: ["支出", "体重"] }).chart).toBeNull();
     expect(drawn(sheets, { kind: "bar", labels: "日期", values: ["体重"] }).labels.at(-1)).toBe("（空）");
   });

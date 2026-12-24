@@ -54,6 +54,8 @@ export interface Sheet {
   name: string;
   columns: Column[];
   rows: Cell[][];
+  /** Its newest row is on top, as a bank writes a statement: a running total begins at the last one. */
+  up?: true;
   /** Each declared total by its column's title, as calculated (in the model's terms). */
   totals?: Record<string, number>;
 }
@@ -65,8 +67,8 @@ export interface Table {
   chart?: ChartSaid;
   /** Its rows come out of a file somebody sent (sent.ts): `checkTable` reads them as `theirs` whenever it is written again. */
   sent?: true;
-  /** Its cells (sheet, row, column) that are empty because what theirs says could not be read: written again they are still that, and no nothing. */
-  missing?: Array<[number, number, number]>;
+  /** Its cells (sheet, row, column) that are empty because what theirs says could not be read (1: a formula whose number nobody saved): written again they are still that, and no nothing. */
+  missing?: Array<[number, number, number, 1?]>;
 }
 
 /** The most problems one answer lists; the rest are counted (「还有 N 处」). */
@@ -325,38 +327,56 @@ export function columnLetters(col: number): string {
   return out;
 }
 
-/** The formula of `e` in Excel row `row` (1-based); the rows begin in the second. */
-export function formulaOf(e: Expr, row: number, cell = (col: number): string => `${columnLetters(col)}${row}`): string {
+/** The formula of `e` in Excel row `row` (1-based); the rows begin in the second. `from`: the last one, where a running total begins there. */
+function formulaOf(e: Expr, row: number, from: number | null = null, cell = (col: number): string => `${columnLetters(col)}${row}`): string {
   switch (e.k) {
     case "num":
       return e.text;
     case "ref":
       return cell(e.col);
     case "neg":
-      return `-${formulaOf(e.e, row, cell)}`;
+      return `-${formulaOf(e.e, row, from, cell)}`;
     case "group":
-      return `(${formulaOf(e.e, row, cell)})`;
+      return `(${formulaOf(e.e, row, from, cell)})`;
     case "run":
-      return formulaOf(e.e, row, (col) => `SUM(${columnLetters(col)}$2:${columnLetters(col)}${row})`);
+      return formulaOf(e.e, row, from, (col) => (from === null ? `SUM(${columnLetters(col)}$2:${columnLetters(col)}${row})` : `SUM(${columnLetters(col)}${row}:${columnLetters(col)}$${from})`));
     case "op":
-      return `${formulaOf(e.a, row, cell)}${e.op}${formulaOf(e.b, row, cell)}`;
+      return `${formulaOf(e.a, row, from, cell)}${e.op}${formulaOf(e.b, row, from, cell)}`;
   }
 }
 
-/** The sums of columns from the first row on, of one table whose rows are asked for in order: `at(row, column)`, a cell that is empty adding nothing. */
-function runningSums<T>(cell: (row: number, col: number) => T | null | undefined, plus: (a: T, b: T) => T, zero: T): (row: number, col: number) => T {
-  const sums = new Map<number, { row: number; sum: T }>();
-  return (row, col) => {
-    const so = sums.get(col) ?? { row: -1, sum: zero };
-    for (; so.row < row; so.row++) so.sum = plus(so.sum, cell(so.row + 1, col) ?? zero);
-    sums.set(col, so);
-    return so.sum;
+/** The running sums of a table's columns, from its first row, or with `up` from its last: a cell that is empty adds nothing, and from one on whose number nobody knows (`false`) the sum is null. */
+function runningSums<T>(rows: number, up: boolean, cell: (row: number, col: number) => T | null | undefined | false, plus: (a: T, b: T) => T, zero: T): (row: number, col: number) => T | null {
+  const sums = new Map<number, Array<T | null>>();
+  const sumsOf = (col: number): Array<T | null> => {
+    const own = new Array<T | null>(rows);
+    let sum: T | null = zero;
+    for (let i = 0; i < rows; i++) {
+      const x = cell(up ? rows - 1 - i : i, col);
+      sum = sum === null || x === false ? null : plus(sum, x ?? zero);
+      own[up ? rows - 1 - i : i] = sum;
+    }
+    sums.set(col, own);
+    return own;
   };
+  return (row, col) => (sums.get(col) ?? sumsOf(col))[row]!;
+}
+/** Whether `days`, one for every row, fall from the first to the last (-1), rise (1) or stand in no order (0); null where one has none, or all are the same. */
+export function orderOf(days: ReadonlyArray<string | null | undefined>): -1 | 0 | 1 | null {
+  if (days.some((d) => !d)) return null;
+  const steps = new Set(days.slice(1).map((d, i) => (d! < days[i]! ? -1 : d! > days[i]! ? 1 : 0)));
+  return steps.has(-1) ? (steps.has(1) ? 0 : -1) : steps.has(1) ? 1 : null;
 }
 
 class DivisionByZero extends Error {}
-/** A value a calc needs is missing: a person's cell that could not be read, or a formula of theirs without its value. */
-class Missing extends Error {}
+/** A value a calc needs is missing: a person's cell that could not be read, or (`lost`) a formula of theirs without its value. */
+class Missing extends Error {
+  readonly lost: boolean;
+  constructor(lost: boolean) {
+    super("missing");
+    this.lost = lost;
+  }
+}
 /**
  * `e` for one row, exactly, by the values of `value(col)` (null when a cell it uses is empty: then it is empty too). `nothing`: called where an
  * empty cell adds nothing to another that is there, as in every spreadsheet; without it, no such thing is done. `sum(col)`: a column's running total.
@@ -456,8 +476,8 @@ export interface Checked {
  */
 export type Author = "model" | "ours" | "theirs";
 
-/** Each row's numbers exactly: null for a cell with nothing in it, undefined for one of `theirs` that is missing. */
-type Exact = Array<Array<Rat | null | undefined>>;
+/** Each row's numbers exactly: null for a cell with nothing in it; of `theirs`, undefined for one that says something else, and false for one whose number is there and nobody knows (a formula saved without it). */
+type Exact = Array<Array<Rat | null | undefined | false>>;
 
 export type CheckOutcome = { ok: true; checked: Checked } | { ok: false; problems: Problem[] };
 
@@ -582,7 +602,7 @@ export function checkTable(input: unknown, clean: (text: string) => string = (te
         else sheetExprs[c] = e;
       } catch (err) {
         if (err instanceof UnknownTitle) problem("formula", `${sheetLabel}「${col.title}」的 calc 里的 [${err.title}] 没有这一列。有的列：${columns.map((x) => x.title).join("、")}。`);
-        else problem("formula", `${sheetLabel}「${col.title}」的 calc 写不通：只能用 [列名]、数字（如 1.5）、+ - * / 和括号；从第一行累加到这一行写 累计([列名])。`);
+        else problem("formula", `${sheetLabel}「${col.title}」的 calc 写不通：只能用 [列名]、数字（如 1.5）、+ - * / 和括号；从第一行累加到这一行写 累计([列名])${RUNNING.test(col.calc) ? "，括号里只能是列的加减；要累加乘出来的数，先加一列算它（如 金额：[数量]*[单价]），再写 累计([金额])" : ""}。`);
       }
     }
     const order = calcOrder(sheetExprs);
@@ -605,7 +625,8 @@ export function checkTable(input: unknown, clean: (text: string) => string = (te
       const cells: Cell[] = [];
       const numbers: Exact[number] = [];
       for (const [c, col] of columns.entries()) {
-        const v: unknown = c < row.length ? row[c] : null;
+        const lost = by === "theirs" && row[c] === false;
+        const v: unknown = c < row.length && !lost ? row[c] : null;
         // A calc column's cells are ours: whatever was written there is not read.
         const read = col.calc !== undefined ? null : readCell(col, v, clean, by);
         if (read !== null && typeof read === "object" && "problem" in read) {
@@ -617,7 +638,7 @@ export function checkTable(input: unknown, clean: (text: string) => string = (te
           numbers.push(read.rat);
         } else {
           cells.push(read);
-          numbers.push(v === undefined ? undefined : null);
+          numbers.push(lost ? false : v === undefined ? undefined : null);
         }
       }
       if (cells.some((v) => v !== null)) {
@@ -636,7 +657,10 @@ export function checkTable(input: unknown, clean: (text: string) => string = (te
 
     // Empty: nothing in it at all — said only when nothing else was (a row refused for its shape is not an empty table).
     if (problems.length === before && rows.length === 0) problem("empty", sheetLabel === "" ? "表是空的，没有发：rows 里没有内容。" : `${sheetLabel.slice(0, -1)}是空的：rows 里没有内容。`);
-    sheets.push({ name, columns, rows: rows.map((row) => row.cells) });
+    // (Of a person's own table sent.ts says it, which has read their days.)
+    const day = columns.findIndex((c) => c.type === "date" && c.calc === undefined);
+    const up = by === "theirs" ? raw.up === true : day >= 0 && orderOf(rows.map((row) => row.cells[day] as string | null)) === -1;
+    sheets.push({ name, columns, rows: rows.map((row) => row.cells), ...(up ? { up } : {}) });
     exprs.push(sheetExprs);
     exactSheets.push(exact);
     theirs.push(by === "theirs");
@@ -803,7 +827,7 @@ function calculate(sheets: Sheet[], exprs: Array<Array<Expr | undefined>>, exact
       sheet.columns.map((col, c) => {
         if (col.calc !== undefined) return null;
         if (col.type === "date") return typeof row[c] === "string" ? rat(BigInt(dateSerial(row[c] as string))) : null;
-        const n = exact[s]![r]![c] ?? null;
+        const n = exact[s]![r]![c] || null;
         return n === null ? null : col.type === "percent" ? div(n, HUNDRED) : n;
       }),
     );
@@ -831,27 +855,31 @@ function calculate(sheets: Sheet[], exprs: Array<Array<Expr | undefined>>, exact
       }
       const empty: number[] = [];
       const partly: number[] = [];
-      const sums = runningSums((r, k) => held[r]![k], add, ZERO);
+      const sums = runningSums(sheet.rows.length, sheet.up === true, (r, k) => held[r]![k] ?? (exact[s]![r]![k] === false ? false : null), add, ZERO);
+      if (sheet.up && isRunning(col)) left.push(`${where}「${col.title}」是从最下面一行（最早的）往上累加的，因为行是从新到旧排的。`);
       for (const r of sheet.rows.keys()) {
         const what = `${where}「${col.title}」第 ${r + 1} 行`;
         const cannot = (text: string): void => {
-          if (theirs) empty.push(r + 1);
-          else problem(text);
+          if (!theirs) return problem(text);
+          empty.push(r + 1);
+          exact[s]![r]![c] = undefined;
+        };
+        /** (One that is missing makes no number of what is worked out from it.) */
+        const there = <T>(x: T | null, lost: boolean | null): T | null => {
+          if (x === null && theirs && lost !== null) throw new Missing(lost);
+          return x;
         };
         let v: Rat | null;
         try {
-          const value = (k: number): Rat | null => {
-            // (One that is missing makes no number of what is worked out from it.)
-            if (theirs && held[r]![k] == null && (exact[s]![r]![k] === undefined || empty.includes(r + 1))) throw new Missing();
-            return held[r]![k] ?? null;
-          };
-          v = evaluate(e, value, (k) => sums(r, k), theirs ? () => void (partly.at(-1) === r + 1 || partly.push(r + 1)) : null);
-        } catch {
+          const value = (k: number): Rat | null => there(held[r]![k] ?? null, exact[s]![r]![k] === false ? true : exact[s]![r]![k] === undefined ? false : null);
+          v = evaluate(e, value, (k) => there(sums(r, k), true)!, theirs ? () => void (partly.at(-1) === r + 1 || partly.push(r + 1)) : null);
+        } catch (err) {
           cannot(`${what}要除以 0，算不出来。`);
+          if (err instanceof Missing && err.lost) exact[s]![r]![c] = false;
           continue;
         }
         if (v === null) continue;
-        let formula = formulaOf(e, r + 2);
+        let formula = formulaOf(e, r + 2, sheet.up ? sheet.rows.length + 1 : null);
         // In the column's own terms: a percent as its number of percent.
         let own = col.type === "percent" ? mul(v, HUNDRED) : v;
         if (rounds) {
@@ -937,7 +965,7 @@ function calculate(sheets: Sheet[], exprs: Array<Array<Expr | undefined>>, exact
   }
   if (problems.length > 0) return { ok: false, problems };
   // (Told by what the cell came as: `undefined` is what could not be read.)
-  const missing = exact.flatMap((rows, s) => (whose[s] ? rows.flatMap((row, r) => row.flatMap((v, c): Array<[number, number, number]> => (v === undefined && exprs[s]![c] === undefined ? [[s, r, c]] : []))) : []));
+  const missing = exact.flatMap((rows, s) => (whose[s] ? rows.flatMap((row, r) => row.flatMap((v, c): NonNullable<Table["missing"]> => (exprs[s]![c] !== undefined || (v !== undefined && v !== false) ? [] : [v === false ? [s, r, c, 1] : [s, r, c]]))) : []));
   return { ok: true, checked: { table: { kind: "xlsx", sheets, ...(whose.includes(true) ? { sent: true as const } : {}), ...(missing.length > 0 ? { missing } : {}) }, file, totals, left } };
 }
 
@@ -973,11 +1001,11 @@ function excelAgrees(sheet: Sheet, exprs: ReadonlyArray<Expr | undefined>, file:
   };
   for (const c of calcOrder(exprs).order) {
     const col = sheet.columns[c]!;
-    const sums = runningSums((r, k) => excel[r]![k], (a, b) => a + b, 0);
+    const sums = runningSums(file.length, sheet.up === true, (r, k) => excel[r]![k], (a, b) => a + b, 0);
     for (const [r, row] of file.entries()) {
       const cell = row[c];
       if (cell === null || cell === undefined || cell.f === undefined) continue;
-      let x = excelEvaluate(exprs[c]!, (k) => excel[r]![k] ?? null, (k) => sums(r, k));
+      let x = excelEvaluate(exprs[c]!, (k) => excel[r]![k] ?? null, (k) => sums(r, k)!);
       if (x === null || !Number.isFinite(x)) {
         problem(`${where}「${col.title}」第 ${r + 1} 行 Excel 算不出来。`);
         continue;

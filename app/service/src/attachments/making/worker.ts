@@ -115,7 +115,7 @@ function askedOf(job: TableJob, clean: (text: string) => string): Asked | { why:
   // (A stored table is read back the same way, each number from its own digits: checked, calculated and guarded like a new one.)
   const stored = (readWritten(JSON.stringify(job.again.sheets)) ?? []) as Parameters<typeof madeOver>[0];
   // (What theirs could not be read there is that still, and no nothing.)
-  for (const [s, r, c] of job.again.missing ?? []) if (Array.isArray(stored[s]?.rows[r])) (stored[s].rows[r] as unknown[])[c] = undefined;
+  for (const [s, r, c, lost] of job.again.missing ?? []) if (Array.isArray(stored[s]?.rows[r])) (stored[s].rows[r] as unknown[])[c] = lost ? false : undefined;
   const laid = madeOver(stored, { ...job, sheets }, job.again.sent ? "theirs" : "ours", clean);
   return "why" in laid ? laid : { ...laid, chart: job.chart };
 }

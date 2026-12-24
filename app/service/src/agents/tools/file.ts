@@ -167,6 +167,7 @@ export async function readFile(deps: ToolDeps, scope: RunScope, input: FileInput
   // and joined again while the call waited is not shown a file from before their new joining.
   const visible = (): Promise<Downloadable | null> => visibleFile(deps, scope, attachmentId);
   const found = await visible();
+  scope.refs.opened.add(attachmentId);
   if (found === null) return { output: { error: FILE_NOT_SEEN } };
   // A file an Agent made here (design 2026-12-16 §1): what it was made from, never its bytes — what a change is made to. A table's
   // structure; a document's Markdown, each picture by its number in this run (one it can see now) or said to be gone.

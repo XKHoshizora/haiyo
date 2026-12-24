@@ -198,11 +198,15 @@ export function buildRequest(S, set, turns, now) {
   const plan = new S.runtime.ContextPlan(entries, BUDGET, 1);
   // As the service shows a file (agents/context.ts `buildContext`): a text by its words, any other by its name and how to open it, to be read
   // first when it came with what is answered now.
+  // (`unshown`: those of what is answered now that it does not show, port/tools.ts.)
+  const unshown = [];
   const show = (older) => {
     for (const [slot, { id }, index] of plan.attachments(older)) {
-      const { office, text } = files.get(id);
-      if (office) plan.toOpen(slot, index, older ? S.runtime.OPEN_WANTED : S.runtime.OPEN_FIRST);
-      else plan.offer(slot, { type: "text", text, chars: Array.from(text).length }, index);
+      const { office, text, name } = files.get(id);
+      if (office) {
+        plan.toOpen(slot, index, older ? S.runtime.OPEN_WANTED : S.runtime.OPEN_FIRST);
+        if (!older) unshown.push(id);
+      } else if (plan.offer(slot, { type: "text", text, chars: Array.from(text).length, ...(S.file.isTableName(name) ? { table: true } : {}) }, index)) refs.plant(text);
     }
   };
   show(false);
@@ -211,7 +215,7 @@ export function buildRequest(S, set, turns, now) {
   const built = plan.build();
   const box = S.toolbox.createToolbox({ config: { tools: S.config.DEFAULT_TOOLS } });
   const offer = box.offer({ id: "bench" }, { place: "own", office: true });
-  return { system: system.text, messages: built.messages, tools: offer.tools, refs, files };
+  return { system: system.text, messages: built.messages, tools: offer.tools, refs, files, unshown };
 }
 
 /** The OpenAI-compatible body: system, the turns, then this turn's rounds so far (the assistant's calls and their results). */
@@ -256,9 +260,13 @@ async function runCall(S, req, run, turn, call) {
     const id = req.refs.fileOf(String(input?.file ?? ""));
     const f = id === null ? undefined : req.files.get(id);
     if (!f) return { error: S.file.NO_SUCH_FILE };
+    req.refs.opened.add(id);
     if (f.kind === "made") return { about: S.prompt.TOOL_MATERIAL, name: f.name, from: 0, next: null, note: f.table.chart ? S.file.MADE_CHART_NOTE : S.file.MADE_NOTE, text: JSON.stringify(S.table.modelView(f.table)) };
     const page = pageOf(S, f, Number.isSafeInteger(input?.from) && input.from > 0 ? input.from : 0);
-    if (page.text !== undefined) req.refs.noteRead(id, page.text);
+    if (page.text !== undefined) {
+      req.refs.noteRead(id, page.text);
+      req.refs.plant(page.text);
+    }
     return page;
   }
   if (call.name !== "send_file" || !isRecord(input) || typeof input.name !== "string") return { error: UNUSABLE_CALL };
@@ -267,13 +275,14 @@ async function runCall(S, req, run, turn, call) {
   const ext = name.slice(name.lastIndexOf(".") + 1).toLowerCase();
   const chart = input.chart ?? undefined;
   // Where the numbers are that a table came without (send-file.ts `tablesInReach`).
-  const pointed = (sent) => {
-    const tables = (read) => req.refs.fileRefs(read).filter((ref) => ((f) => S.file.isTableName(f.name) && f.thisTurn !== true && !(sent && f.kind === "made"))(req.files.get(req.refs.fileOf(ref))));
+  const pointed = (sent, among = null) => {
+    const near = (id) => among === null || among.includes(id);
+    const tables = (read) => req.refs.fileRefs(read).filter((ref) => near(req.refs.fileOf(ref)) && ((f) => S.file.isTableName(f.name) && f.thisTurn !== true && !(sent && f.kind === "made"))(req.files.get(req.refs.fileOf(ref))));
     const there = tables(true).length > 0 ? tables(true) : tables(false);
     if (there.length === 0) return null;
     run.checksFailed++;
     run.failedChecks.empty = (run.failedChecks.empty ?? 0) + 1;
-    return { error: S.send.TABLE_NOT_MADE, problems: [S.send.numbersAreIn(there)] };
+    return { error: S.send.TABLE_NOT_MADE, problems: [S.send.numbersAreIn(there, among !== null)] };
   };
   if (ext !== "xlsx") {
     // A text or a document, as the service answers one that is stored; what is in it is not looked at here.
@@ -290,6 +299,12 @@ async function runCall(S, req, run, turn, call) {
   // That, or with columns laid over it, whose rows are never written out (`laid`).
   const laid = redrawn || (from !== "" && Array.isArray(input.sheets) && input.sheets.some(S.sent.withoutRows));
   if (!laid && (input.sheets === undefined || input.sheets === null)) return (chart === undefined ? null : pointed(false)) ?? { error: S.send.TABLE_NEEDS_SHEETS };
+  // Numbers typed though the table that came with the message was never opened (send-file.ts).
+  const unopened = laid ? [] : req.unshown.filter((id) => !req.refs.opened.has(id));
+  if (unopened.length > 0 && Array.isArray(input.sheets) && S.send.numbersOfNobody(input.sheets, req.refs)) {
+    const there = pointed(true, unopened);
+    if (there !== null) return there;
+  }
   // The file it replaces, as the service finds it: a table this conversation made.
   let earlier = null;
   let fromSaid = null;
@@ -302,7 +317,7 @@ async function runCall(S, req, run, turn, call) {
   const named = from === "" ? null : (req.files.get(place ?? "") ?? null);
   const hadChart = named?.table?.chart !== undefined;
   if (laid) {
-    if (named === null) return { error: `${S.file.NO_SUCH_FILE}${S.send.NOTHING_NEW}` };
+    if (named === null) return { error: S.send.NO_SUCH_FROM };
     if (named.kind === "made") {
       again = named;
       if (!redrawn && named.thisTurn !== true) earlier = { ref: from, table: named.table };

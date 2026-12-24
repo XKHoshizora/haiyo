@@ -89,7 +89,12 @@ const POINTS = [
   ["headings or remarks", /是小标题或备注/],
   ["cells that say no number or day", /格不是/],
   ["formulas without a value", /没有存算出来的数|算不出来|用到了空格子/],
-  ["read one of two ways", /是按 .* 读的/],
+  ["read one of two ways", /是按.+读的/],
+  ["the order of the days", /不是按先后排的|从最下面一行/],
+  ["the file has totals of its parts", /原表是分开合计的/],
+  ["a running sum by names", /是一行一行累加的，按/],
+  ["names without a number", /没有数，没有画/],
+  ["a column of no file", /没有写进去/],
   ["no year", /没有写年份/],
   ["rows without a day", /没有日期，没有画/],
   ["empty names filled", /算作和上面一行相同/],
@@ -97,7 +102,7 @@ const POINTS = [
   ["other sheets left", /表没有放进新文件|没有叫/],
   ["another table below", /是另一张表/],
   ["hidden", /文件里隐藏的/],
-  ["a word not found", /没有一行写着|里没有「/],
+  ["a word not found", /没有一行写着|」里没有「/],
   ["a column without a title", /没有列名/],
   ["rows of several years", /这些行有 .* 年的/],
   ["a name put together with its year", /合成了一个名字/],
@@ -108,11 +113,13 @@ const POINTS = [
 const GENERAL = [
   ["the words added together", /这些行里，/],
   ["the largest rows", /最大的几行/],
-  ["how it was put together", /是加起来的；|是算的平均；/],
+  ["how it was put together", /是加起来的；|是算的平均；|取最后一[天行]/],
 ];
 /** Why the tool made nothing, or no picture, as a key: never a word of the file. */
 const REASONS = [
   ["no numbers in it, and where they are", /一个数都没有。数在/],
+  ["numbers of a table never opened", /你又还没有打开/],
+  ["hours that are no numbers", /这样的时长，不是数/],
   ["the file is too long", /太长/],
   ["several sheets have the columns", /张表都有这些列/],
   ["no such column", /没有对上|不在同一张表|表里没有|这张表里没有/],

@@ -147,7 +147,8 @@ export type AttachmentContent =
   | Omit<Extract<Part, { type: "audio" }>, "label">
   | { type: "image"; mime: string; data: Uint8Array }
   | { type: "pdf"; data: Uint8Array; pages?: number }
-  | { type: "text"; text: string; chars: number; cut?: boolean };
+  /** `table`: one `send_file` takes a table out of (`TABLE_WORDS`). */
+  | { type: "text"; text: string; chars: number; cut?: boolean; table?: true };
 
 /** What a numbered picture's label calls it, by its place in what the reply answers (`ContextAttachment.of`). */
 const PICTURE_OF = { answered: "这次发来的图片", quoted: "引用的图片" } as const;
@@ -211,6 +212,11 @@ export const NOT_SHOWN_MARK = "（未展示）";
 export const OPEN_FIRST = "（这里只有文件名，先用 read_file 读内容）";
 export const OPEN_WANTED = "（这里只有文件名，要看内容就用 read_file 读）";
 type OpenNote = typeof OPEN_FIRST | typeof OPEN_WANTED;
+/**
+ * After a CSV whose words the call shows, in a reply that may make a table: no `read_file` is needed of it, and so its answer never says what to
+ * do with its numbers (tools/file.ts `SENT_TABLE_NOTE`). Without it a model adds them up, or types them, itself.
+ */
+export const TABLE_WORDS = "（要加总、画图或加一列，就用 send_file：from 写这个编号，不写 rows；数由系统算）";
 
 /** What stands in a PDF's place in a request made again without it, after the vendor refused the one that carried it (models/gateway.ts `instead`). */
 export const PDF_NOT_OPENED = "（未展示：这个 PDF 这次没能打开）";
@@ -328,8 +334,13 @@ function attachmentPart(a: ContextAttachment, content: AttachmentContent): Part 
     case "pdf":
       return { type: "file", mime: "application/pdf", name: a.name, instead: attachmentLabel(a) + PDF_NOT_OPENED, data: content.data, ...(content.pages === undefined ? {} : { pages: content.pages }) };
     case "text":
-      return { type: "text", text: `${attachmentLabel(a)}\n${content.text}` };
+      return labelPart(a, content, `\n${content.text}`);
   }
+}
+/** The label of a file whose content follows it: in a part of its own, or, `then`, in this one. */
+function labelPart(a: ContextAttachment, content: AttachmentContent, then = ""): Part {
+  const table = content.type === "text" && content.table === true;
+  return { type: "text", text: `${attachmentLabel(a)}${table ? TABLE_WORDS : ""}${then}`, ...(table ? { whenNoTools: attachmentLabel(a) + then } : {}) };
 }
 
 /**
@@ -364,7 +375,7 @@ function albumFileParts(a: ContextAttachment, content: AttachmentContent | null,
   if (content.type === "audio") return [{ type: "text", text: label }, { ...content, label: AUDIO_LABEL.omitted }];
   const part = content.type === "text" ? { type: "text" as const, text: content.text } : attachmentPart(a, content);
   // (Its label stands before it already.)
-  return [{ type: "text", text: label }, part.type === "file" ? { ...part, instead: PDF_NOT_OPENED } : part];
+  return [labelPart(a, content), part.type === "file" ? { ...part, instead: PDF_NOT_OPENED } : part];
 }
 
 /**

@@ -33,7 +33,7 @@ import { TIMER, timerSpec } from "../timers/words.ts";
 
 export { ASK_AGENT } from "./ask.ts";
 export { CURRENT_TIME } from "./clock.ts";
-export { mayBeDocument, READ_FILE } from "./file.ts";
+export { isTableName, mayBeDocument, READ_FILE } from "./file.ts";
 export { SEARCH_MESSAGES } from "./search.ts";
 export { SEARCH_WEB } from "./web/tool.ts";
 export { GENERATE_IMAGE } from "./image.ts";

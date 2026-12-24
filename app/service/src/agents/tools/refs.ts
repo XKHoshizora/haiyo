@@ -4,6 +4,11 @@ import { CLOSE, fileNumber, INSIDE_MAX, MAX_NUMBER, OPEN, pendingStart, beginsTo
 
 export { fileNumber } from "./tokens.ts";
 
+/** The numbers in `text`, as they stand there. */
+const numbersIn = (text: string): string[] => text.match(/\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?/g) ?? [];
+/** A number without its thousands marks and the zeros that say nothing. */
+const plainNumber = (n: string): string => n.replaceAll(",", "").replace(/^0+(?=\d)/, "").replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "");
+
 /**
  * The numbers a reply's model is given for what its tools and its context show it (README "Agents and runs", Tools in a
  * reply, Citations): `m1`, `m2`… for messages a search handed it, `f1`, `f2`… for files (every attachment label of a reply
@@ -36,6 +41,10 @@ export class RunRefs {
   private readonly last: { m: number; f: number; w: number };
   /** What this reply was shown of each file it read (`read_file`'s pages, by attachment): what a table it makes may be checked against. */
   private readonly read = new Map<string, string[]>();
+  /** The files this reply asked `read_file` for, whether they could be read or not. */
+  readonly opened = new Set<string>();
+  /** The numbers in what the run was shown (`plant`), without their sign; what commas part may be one or several. */
+  private readonly numbers = new Set<string>();
 
   /**
    * `start`: the last number already given of each kind (none: 0), so a test can number near the ceiling. `webOffered`:
@@ -57,6 +66,12 @@ export class RunRefs {
     const normalised = text.normalize("NFKC");
     for (const ref of tokensIn(text, this.webOffered)) this.planted.add(ref);
     if (normalised !== text) for (const ref of tokensIn(normalised, this.webOffered)) this.planted.add(ref);
+    for (const n of numbersIn(normalised)) for (const one of [n, ...n.split(",")]) this.numbers.add(plainNumber(one));
+  }
+
+  /** Whether every number of `text` stands in what the run was shown. */
+  hasNumbers(text: string): boolean {
+    return numbersIn(text.normalize("NFKC")).every((n) => this.numbers.has(plainNumber(n)));
   }
 
   /** Whether `ref` (`m1`, as a token holds it) can become a citation: a number the run gave, and nobody typed. */

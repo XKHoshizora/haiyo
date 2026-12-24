@@ -122,6 +122,7 @@ export const toolsMethods = {
         quotas: { attachmentQuotaBytes, attachmentSiteQuotaBytes },
         maxBytes: this.deps.config.attachmentMaxBytes,
         ...(office === undefined ? {} : { office }),
+        unshown: () => (flags.coverage ?? []).flatMap((e) => e.items.flatMap((it) => (it.state === "omitted" ? [it.id] : []))),
         held: () => flags.files?.length ?? 0,
         mine: (id) => flags.files?.find((f) => f.id.toLowerCase() === id.toLowerCase()) ?? null,
         named: (name) => flags.files?.find((f) => f.name.toLowerCase() === name.toLowerCase()) ?? null,

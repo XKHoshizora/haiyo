@@ -40,9 +40,9 @@ async function holds(s: Sample): Promise<void> {
     return;
   }
   if (!out.ok) throw new Error(JSON.stringify(out));
-  const read = ((out.said.read as string[] | undefined) ?? []).join("\n");
   const sheet = (out.made as Table).sheets[0]!;
   const chart = (out.preview as Preview).chart;
+  const read = [...((out.said.read as string[] | undefined) ?? []), chart?.note ?? ""].join("\n");
   if (s.drawn !== undefined) expect({ labels: chart?.labels, values: chart?.series.map((x) => x.values), read }).toMatchObject(s.drawn);
   if (s.columns !== undefined) expect(sheet.columns.map((c) => c.title)).toEqual(s.columns);
   if (s.rows !== undefined) expect(sheet.rows.length, read).toBe(s.rows);
@@ -278,6 +278,37 @@ describe("a column laid over the table", () => {
     expect(got.drawn).toEqual({ labels: ["9月", "10月"], values: [["120.50", "420.50"]] });
     expect((await told(file, { sheets: [{ columns: [spent] }], only: { column: "项目", words: ["买菜"] } })).sheet?.rows.map((r) => r[3])).toEqual([100, 100]);
   });
+  it("a running total of rows in no order goes by their days, and that is told; drawn by names that repeat, what it adds up is drawn", async () => {
+    const running = [{ columns: [{ title: "累计", type: "number", calc: "累计([金额])" }] }];
+    const mixed = await told("日期,金额\n2026-09-03,5\n2026-09-01,10\n2026-09-02,-2\n", { sheets: running });
+    expect(mixed.sheet!.rows).toEqual([["2026-09-01", 10, 10], ["2026-09-02", -2, 8], ["2026-09-03", 5, 13]]);
+    expect(mixed.read).toContain("「日期」不是按先后排的，行按日期重新排过，再从最早的一行累加。");
+    // (No year on any: 12月 may be before 1月 or after it.)
+    const yearless = await told("日期,金额\n9月3日,5\n9月1日,10\n9月2日,-2\n", { sheets: running });
+    expect(yearless.sheet!.rows.map((r) => r.at(-1))).toEqual([5, 15, 13]);
+    expect(yearless.read).toContain("「日期」不是按先后排的，累计是按行从上往下加的。");
+    const names = await told("处室,金额\n办公室,30\n人事处,20\n办公室,12\n", { sheets: running, chart: bar("处室", "累计") });
+    expect(names.drawn).toEqual({ labels: ["办公室", "人事处"], values: [["42", "20"]] });
+    expect(names.chart!.series[0]!.title).toBe("金额");
+    expect(names.note).toBe("「累计」是一行一行累加的，按「处室」分开看没有意义，画的是每个名字的「金额」合计。");
+  });
+
+  it("a title the file has not, beside a chart of columns it has, is left out and told; without a chart, or when the chart needs it, nothing is made", async () => {
+    const goods = "商品,金额\n米,30\n油,20\n米,12\n";
+    const spare = [{ columns: [{ title: "商品", type: "text" }, { title: "销售额", type: "money" }] }];
+    const out = await told(goods, { sheets: spare, chart: bar("商品", "金额") });
+    expect(out.drawn).toEqual({ labels: ["米", "油"], values: [["42", "20"]] });
+    expect(out.sheet!.columns.map((c) => c.title)).toEqual(["商品", "金额"]);
+    expect(out.read).toContain("表里没有「销售额」这一列，没有写进去；要加的列写 calc，由系统算。");
+    for (const asked of [{ sheets: spare }, { sheets: spare, chart: bar("商品", "销售额") }]) expect((await told(goods, asked)).why).toContain("文件里没有对上「销售额」这一列。");
+  });
+
+  it("a name that has no number is no slice of a pie, and that is told", async () => {
+    const out = await told("项目,金额\n房租,3000\n水电,\n吃饭,1200\n", { chart: { ...bar("项目", "金额"), kind: "pie" } });
+    expect(out.drawn!.labels).toEqual(["房租", "吃饭"]);
+    expect(out.note).toBe("「水电」没有数，没有画。");
+  });
+
   it("a cell whose number is missing stays missing: what is worked out of it is empty, in the table drawn again as well", async () => {
     const file = book({ name: "账", rows: [["Item", "Cost", "Paid"], ["Tent", 20, 5], ["Boat", { f: "B2*2" }, 9]] });
     const got = await told(file, { sheets: [{ columns: [{ title: "Due", type: "money", calc: "[Cost]-[Paid]" }] }], chart: bar("Item", "Due") });

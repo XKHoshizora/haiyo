@@ -205,11 +205,11 @@ describe("tables of another file (`--cases`)", { timeout: 120_000 }, () => {
 
   it("a wrong figure is counted by whether the answer shows it, nothing made by why, and rows typed by the model beside; no word of a reply or a file is printed", async () => {
     const typed = sends({ name: "a.xlsx", sheets: [{ columns: [{ title: "Answer", type: "text" }, { title: "Share", type: "number" }], rows: [["Yes", "62"], ["No", "37"]] }], chart: { kind: "pie", labels: "Answer", values: ["Share"] } });
-    const { code, out } = await tried(null, [sends({ name: "花销.xlsx", from: "f1", chart }), done, typed, done, beans("[袋数]*[进价]"), done], ["--cases", FILE]);
+    const { code, out } = await tried(null, [sends({ name: "花销.xlsx", from: "f1", chart }), done, reads({ file: "f1" }), typed, done, beans("[袋数]*[进价]"), done], ["--cases", FILE]);
     expect(code).toBe(1);
     expect(out.trim().split("\n")).toEqual([
       "wrong, said   pocket: 1 calls; rows left out as totals; the words added together (said of all such); how it was put together (said of all such)",
-      "wrong, unsaid answers: 1 calls; rows typed 2",
+      "wrong, unsaid answers: 2 calls; rows typed 2",
       "none          beans: 1 calls; no such column",
       "3 cases: right 0; wrong, said 1; wrong, unsaid 1; none 1; rows typed in 1",
     ]);
@@ -228,6 +228,19 @@ describe("tables of another file (`--cases`)", { timeout: 120_000 }, () => {
     expect(judged(["7月"], ["620"], [mixed, "这些行有 2025、2026 年的；只要一年"], { "7月": 120 })).toMatchObject({ verdict: "wrong, said", general: false });
     for (const [shown, meant] of [["2026-12-01", "12月1日"], ["12/1", "12月1日"], ["2026-12-01", "Dec 1"], ["1 Dec 2026", "2026-12-01"], ["Dec 1st", "12/1"]] as const) expect(judged([shown], ["50"], [], { [meant]: 50 }).verdict, `${shown} ${meant}`).toBe("right");
     for (const [shown, meant] of [["2026-12-11", "12月1日"], ["2025-12-01", "2026-12-01"], ["2026-12-01", "12月"]] as const) expect(judged([shown], ["50"], [], { [meant]: 50 }).verdict, `${shown} ${meant}`).not.toBe("right");
+  });
+
+  it("what is said of particular rows and columns counts as said", () => {
+    const keys = (read: string) => judge.judgedCase({ want: "chart", right: [{ 甲: 1 }] }, { made: { chart: { labels: ["甲"], series: [{ values: ["2"] }] }, table: { sheets: [] } } }, [{ name: "send_file", input: {}, output: { read: [read] } }], 0);
+    for (const [read, key] of [
+      ["「金额」里写着 CR 的是按负数读的。", "read one of two ways"],
+      ["「日期」不是按先后排的，行按日期重新排过，再从最早的一行累加。", "the order of the days"],
+      ["原表是分开合计的（「收入合计」「支出合计」），这里算在一起了；只要一种，写 without 去掉别的。", "the file has totals of its parts"],
+      ["「累计」是一行一行累加的，按「处室」分开看没有意义，画的是每个名字的「金额」合计。", "a running sum by names"],
+      ["「丙」没有数，没有画。", "names without a number"],
+      ["表里没有「销售额」这一列，没有写进去；要加的列写 calc，由系统算。", "a column of no file"],
+    ]) expect(keys(read!)).toMatchObject({ verdict: "wrong, said", keys: [key] });
+    expect(keys("按月取最后一天。")).toMatchObject({ verdict: "wrong, unsaid", general: true });
   });
 
   it("a reply that says nothing after its tools is asked once more in words alone, as the service does; how each round ended is in the folder", async () => {

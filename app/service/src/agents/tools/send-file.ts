@@ -272,19 +272,25 @@ export const CHART_NOT_DRAWN =
   `表格已经附在你这条回复上，但是图没有画，原因在 chart 的 why 里。要补上图，就再用 send_file 发一次：${CHART_AGAIN}补上的会放进同一张卡片。没有补上就不要说有图；提到表里算出来的数，只用这里 totals 和 calculated 的数。`;
 /** A table with a chart was replaced by one without: a fact, for the person may miss it. */
 export const CHART_LEFT_OUT = "原来那个文件有图，这个没有写 chart，所以没有图。还要图，就再用 send_file 发一次，只写 name、from（这个新文件的编号）和 chart。";
-/** No new file came of a call that left its rows to the file `from` names: said after the reason. */
-export const NOTHING_NEW = "没有做新的文件，也没有发。";
+const NOTHING_SENT = "没有做新的文件，也没有发。";
+/** No new file came of a call that left its rows to the file `from` names: said after the reason. (A model that gives up types the rows itself.) */
+export const NOTHING_NEW = `${NOTHING_SENT}不要自己编数写成表，把原因告诉对方。`;
+/** `from` is no number of a file. */
+export const NO_SUCH_FROM = `${NO_SUCH_FILE}${NOTHING_SENT}from 照抄文件名前面的编号，再发一次。`;
 /** `from` was to give the rows, and names a file that holds no table: a document, a picture, a PDF, a text of this same reply. */
-export const chartNoTable = (ref: string): string => `${ref} 不是可以取数的表格（.xlsx、.csv 这样的）。${NOTHING_NEW}把表写在 sheets 里再发，要图就带上 chart。`;
+export const chartNoTable = (ref: string): string => `${ref} 不是可以取数的表格（.xlsx、.csv 这样的）。${NOTHING_SENT}把表写在 sheets 里再发，要图就带上 chart。`;
 /** An earlier table whose chart could not be drawn: the same table is not sent a second time. */
 export const chartNotSent = (why: string): string => `${why}没有发新的文件。再发一次：${CHART_AGAIN}`;
 /** A Word file or a PDF stored: its number, its pages, what changed. */
 export const DOCUMENT_ATTACHED = "文档已经附在你这条回复上，会和这条回复一起显示成一张可以下载的文件卡片，卡片下面有开头几行的预览。回复里简单说一句它是什么就行，不要把内容再贴一遍。";
 /** `.xlsx` with `content` and no `sheets`. */
 export const TABLE_NEEDS_SHEETS = ".xlsx 不写 content，写 sheets：每张表的 columns（每列 title 和 type）和 rows（每行一个列表）。";
-/** What was to be added up, worked out or drawn has no number, and there is a table that may have them: where, before a model makes some up. */
-export const numbersAreIn = (refs: readonly string[]): string =>
-  `要算、要画的格子里一个数都没有。数在已有的表里（${refs.join("、")}）：不要抄，也不要自己编。from 写它的编号，列名用它里面的，数由系统取：加列，sheets 只写那一列、不写 rows；只要图，写 chart，不写 sheets。要的就是空表，就去掉 calc、total、chart 和 from。`;
+/**
+ * What was to be added up, worked out or drawn has no number — or (`unopened`) has some that nobody wrote and that are not out of the table that
+ * came with the message, which was never looked at —, and there is a table that may have them: where, before a model makes some up.
+ */
+export const numbersAreIn = (refs: readonly string[], unopened = false): string =>
+  `${unopened ? `rows 里的数没有人写过，对方发来的表（${refs.join("、")}）你又还没有打开：先用 read_file 看它有哪些列，再发一次。` : `要算、要画的格子里一个数都没有。数在已有的表里（${refs.join("、")}）：`}不要抄，也不要自己编。from 写它的编号，列名用它里面的，数由系统取：加列，sheets 只写那一列、不写 rows；只要图，写 chart，不写 sheets。${unopened ? "" : "要的就是空表，就去掉 calc、total、chart 和 from。"}`;
 /** Checks failed: nothing stored, nothing charged; the problems follow, each a fact. */
 export const TABLE_NOT_MADE = "表格没有做，也没有保存。改好下面这些，再用 send_file 发一次：";
 export const DOCUMENT_NOT_MADE = "文档没有做，也没有保存。改好下面这些，再用 send_file 发一次：";
@@ -328,6 +334,8 @@ export interface SendScope {
    * Absent: it was offered `sendFileSpec`, and those kinds are refused as any kind it may not send.
    */
   office?: "site" | "provider";
+  /** The files of the messages the reply answers whose content its call did not show (`RunFlags.coverage`), by attachment id. */
+  unshown?(): readonly string[];
   /** How many files this reply holds already (`RunFlags.files`). */
   held(): number;
   /** The file `id` of this reply (`RunFlags.files`), which no message carries yet, or null for any other. */
@@ -403,13 +411,21 @@ export const hollow = (table: Table, asked: boolean): boolean =>
     return empty.some((c) => c.calc !== undefined) || (asked && numbers.length > 0 && numbers.every((c) => empty.includes(c)));
   });
 
+/** Whether a table written out by a model has a number that stands nowhere in what the run was shown: read out of nothing it was given. */
+export const numbersOfNobody = (sheets: readonly unknown[], refs: Pick<RunRefs, "hasNumbers">): boolean =>
+  sheets.some((sheet) => {
+    if (!isRecord(sheet) || !Array.isArray(sheet.columns) || !Array.isArray(sheet.rows)) return false;
+    const typed = sheet.columns.flatMap((c, i) => (isRecord(c) && ["number", "money", "percent"].includes(String(c.type)) && (c.calc ?? "") === "" ? [i] : []));
+    return sheet.rows.some((row) => Array.isArray(row) && typed.some((i) => (typeof row[i] === "number" || typeof row[i] === "string") && !refs.hasNumbers(String(row[i]))));
+  });
+
 /** The most files looked at for the table that is meant. */
 const IN_REACH_MAX = 20;
-/** The numbers of the tables `scope`'s reply can see now — `sent`: that somebody sent —, those it has read where there are any. */
-async function tablesInReach(deps: Deps, scope: Scope, sent: boolean): Promise<string[]> {
+/** The numbers of the tables `scope`'s reply can see now — `sent`: that somebody sent; `among`: of these files —, those it has read where there are any. */
+async function tablesInReach(deps: Deps, scope: Scope, sent: boolean, among: readonly string[] | null): Promise<string[]> {
   for (const read of [true, false]) {
     const found: string[] = [];
-    for (const ref of scope.refs.fileRefs(read).slice(-IN_REACH_MAX)) {
+    for (const ref of scope.refs.fileRefs(read).filter((f) => among === null || among.includes(scope.refs.fileOf(f)!)).slice(-IN_REACH_MAX)) {
       const id = scope.refs.fileOf(ref)!;
       if (isTableName((await visibleFile(deps, scope, id))?.name ?? "") && !(sent && (await madeOf(deps.db, id)) !== null)) found.push(ref);
     }
@@ -484,11 +500,17 @@ export async function sendFileTool(deps: Deps, scope: Scope, input: SendInput, s
   // That, or with columns laid over it: its rows are where they are — stored here, or in a file somebody sent — and never written out by the model.
   const laid = redrawn || (office === "xlsx" && from !== "" && items.some(withoutRows));
   /** Where the numbers are that a table came without, if there is such a place. */
-  const pointed = async (sent: boolean): Promise<ToolOutcome | null> => {
-    const there = await tablesInReach(deps, scope, sent);
-    return there.length > 0 ? notMade([{ check: "empty", text: numbersAreIn(there) }]) : null;
+  const pointed = async (sent: boolean, among: readonly string[] | null = null): Promise<ToolOutcome | null> => {
+    const there = await tablesInReach(deps, scope, sent, among);
+    return there.length > 0 ? notMade([{ check: "empty", text: numbersAreIn(there, among !== null) }]) : null;
   };
   if (office === "xlsx" && !laid && (input.sheets === undefined || input.sheets === null)) return (chart === undefined ? null : await pointed(false)) ?? refused("table_sheets", TABLE_NEEDS_SHEETS);
+  // (A table came with what is answered here, and nothing of it was looked at: no number of the model's own can be out of it.)
+  const unopened = office === "xlsx" && !laid ? (send.unshown?.() ?? []).filter((f) => !scope.refs.opened.has(f)) : [];
+  if (unopened.length > 0 && numbersOfNobody(items, scope.refs)) {
+    const there = await pointed(true, unopened);
+    if (there !== null) return there;
+  }
   if (office !== "xlsx" && input.content === undefined && input.sheets !== undefined) return notMade([{ check: "shape", text: DOCUMENT_NEEDS_CONTENT }]);
 
   // The file it replaces (`from`): one this reply can see, of the same family, made here.
@@ -507,7 +529,7 @@ export async function sendFileTool(deps: Deps, scope: Scope, input: SendInput, s
   const id = from === "" ? null : scope.refs.fileOf(from);
   const mine = id === null ? null : send.mine(id);
   if (laid) {
-    if (id === null) return refused("chart_from", `${NO_SUCH_FILE}${NOTHING_NEW}`);
+    if (id === null) return refused("chart_from", NO_SUCH_FROM);
     const seen = mine === null ? await visibleFile(deps, scope, id) : null;
     const found = mine ?? seen;
     if (found === null) return refused("chart_from", `${FILE_NOT_SEEN}${NOTHING_NEW}`);

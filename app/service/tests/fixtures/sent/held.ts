@@ -127,7 +127,7 @@ export const HELD: Sample[] = [
     columns: ["来源", "比例"],
   },
   {
-    name: "zh: a balance by month is averaged, not added up, and that is told",
+    name: "zh: a balance by month is that of its latest day, not added up, and that is told",
     file: book({
       name: "账户",
       rows: [
@@ -138,8 +138,8 @@ export const HELD: Sample[] = [
       ],
     }),
     chart: { kind: "line", labels: "日期", values: ["余额"], by: "month" },
-    drawn: { labels: ["9月", "10月"], values: [["875", "650"]] },
-    says: ["「余额」是算的平均"],
+    drawn: { labels: ["9月", "10月"], values: [["850", "650"]] },
+    says: ["按月取最后一天"],
   },
   {
     name: "ja: an empty column at the left, days of 令和, a loss with ▲, full-width digits, a note in the middle and one at the end",

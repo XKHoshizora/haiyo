@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { DIAGRAM_LINE, DIAGRAM_LINE_CHART, TOOL_MATERIAL } from "../src/agents/runtime/prompt.ts";
-import { MADE_CHART_NOTE, NO_SUCH_FILE, READ_FILE } from "../src/agents/tools/file.ts";
+import { MADE_CHART_NOTE, READ_FILE } from "../src/agents/tools/file.ts";
 import {
   CHART_ATTACHED,
   CHART_LEFT_OUT,
@@ -9,7 +9,7 @@ import {
   FILE_ATTACHED,
   fileNotHere,
   fileReplaced,
-  NOTHING_NEW,
+  NO_SUCH_FROM,
   SEND_FILE,
   numbersAreIn,
   TABLE_NOT_MADE,
@@ -222,7 +222,7 @@ describe("an earlier table, drawn without being written again", () => {
       .reply("画不了。");
     await app.agentWorker.runOnce();
     expect(resultsOf(gateway.calls.at(-1)!)).toEqual([
-      { error: `${NO_SUCH_FILE}${NOTHING_NEW}` },
+      { error: NO_SUCH_FROM },
       { about: TOOL_MATERIAL, error: TABLE_NOT_MADE, problems: ["文件里没有对上「日期」「支出」这几列。文件里有的列：a、b。用文件里的列名再发一次；要加新的列，写 calc。"] },
       { error: chartNotSent("「项目」不是数字列，图没有画。数字列有：支出。") },
       // (Which one it is, the model is asked: the rows of neither are to be written out.)

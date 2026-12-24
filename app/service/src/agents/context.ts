@@ -192,6 +192,8 @@ export interface ContextRun {
    * (runtime/context.ts `OPEN_FIRST`), never as something the Agent cannot see. Absent: no such tool.
    */
   opens?: (head: Uint8Array, file: Pick<Downloadable, "name" | "mime">) => boolean;
+  /** A reply whose `send_file` makes tables: whether a file of this name is one it takes numbers out of (runtime/context.ts `TABLE_WORDS`). */
+  tables?: (name: string) => boolean;
   /**
    * Only a later tooled reply by this Agent reads the trace. In groups only a visible card can return. Keep the parameters
    * the worker will actually offer: a name alone cannot distinguish an invitation to draw a portrait
@@ -309,6 +311,7 @@ export interface LoadedContext {
   refs: RunRefs | null;
   /** A reply offered `read_file`: `ContextRun.opens`. */
   opens?: ContextRun["opens"];
+  tables?: ContextRun["tables"];
   /**
    * The messages the run's coverage record may name (`BuiltContext.coverage`), by seq: in a group (or a social conversation) the calls
    * the run answers — the messages addressed to it, not one somebody posted beside them; none for a run that answers no call
@@ -1790,6 +1793,7 @@ export async function loadContext(
     summary: carried,
     refs: run.refs ?? null,
     ...(run.opens ? { opens: run.opens } : {}),
+    ...(run.tables ? { tables: run.tables } : {}),
     ...(run.answersNoCall === true ? { recorded: [] } : run.group !== null ? { recorded: run.group.calls } : run.addressed !== undefined ? { recorded: run.addressed } : {}),
     ...(turnUnread.length > 0 ? { unread: turnUnread } : {}),
     ...(hidden.length > 0 ? { hidden } : {}),
@@ -2141,7 +2145,8 @@ export async function buildContext(
       const cut = Array.from(text.text).length > text.chars;
       // What it shows of what anyone wrote is read for numbers they typed (refs.ts `RunRefs.plant`): none is cited.
       const shownText = withoutMark(text.text, loaded.mark);
-      if (plan.offer(slot, { type: "text", text: shownText, chars: text.chars, ...(cut ? { cut } : {}) }, index)) loaded.refs?.plant(shownText);
+      const table = attachment.ref !== undefined && loaded.tables?.(found.name) === true;
+      if (plan.offer(slot, { type: "text", text: shownText, chars: text.chars, ...(cut ? { cut } : {}), ...(table ? { table } : {}) }, index)) loaded.refs?.plant(shownText);
     }
   }
 

@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { TABLE_WORDS } from "../src/agents/runtime/context.ts";
 import { TOOL_MATERIAL } from "../src/agents/runtime/prompt.ts";
 import { runTool, type ToolDeps } from "../src/agents/tools/index.ts";
-import { ENCRYPTED_OFFICE, FILE_NOT_SEEN, NO_SUCH_FILE, OFFICE_OFF, OLD_OFFICE, READ_FILE, SENT_TABLE_NOTE, TOO_SLOW, VISIBLE_ONLY } from "../src/agents/tools/file.ts";
+import { ENCRYPTED_OFFICE, FILE_NOT_SEEN, OFFICE_OFF, OLD_OFFICE, READ_FILE, SENT_TABLE_NOTE, TOO_SLOW, VISIBLE_ONLY } from "../src/agents/tools/file.ts";
 import { RunRefs } from "../src/agents/tools/refs.ts";
-import { CHART_ATTACHED, CHART_NOT_DRAWN, chartNoTable, chartNotSent, fileNotHere, fileReplaced, NOTHING_NEW, numbersAreIn, READ_SAID, SEND_FILE, sentUntouched, TABLE_ATTACHED, TABLE_NEEDS_SHEETS, TABLE_NOT_MADE, TOO_MUCH } from "../src/agents/tools/send-file.ts";
+import { CHART_ATTACHED, CHART_NOT_DRAWN, chartNoTable, chartNotSent, fileNotHere, fileReplaced, NO_SUCH_FROM, NOTHING_NEW, numbersAreIn, READ_SAID, SEND_FILE, sentUntouched, TABLE_ATTACHED, TABLE_NEEDS_SHEETS, TABLE_NOT_MADE, TOO_MUCH } from "../src/agents/tools/send-file.ts";
 import { ONLY_OF_FROM } from "../src/attachments/making/sent.ts";
 import { startReading } from "../src/attachments/reading/gate.ts";
 import { callsWaiting, childrenStarted, takeSlot } from "../src/attachments/reading/launch.ts";
@@ -302,6 +303,55 @@ describe("a table written out without its numbers, though somebody sent them", (
     }
   });
 
+  it("a CSV stands in the conversation by its words, and the way on right after its label: only there, and only to a reply that may make a table", async () => {
+    const w = await owned("ot_words");
+    const shown = async (question: string) => {
+      await say(w.owner, w.conv, question);
+      gateway.reply("好了。");
+      expect(await app.agentWorker.runOnce()).toBe(true);
+      return gateway.calls.at(-1)!.messages.flatMap((m) => m.parts.flatMap((p) => (p.type === "text" && p.text.startsWith("[文件 ") ? [{ text: p.text, whenNoTools: p.whenNoTools }] : [])));
+    };
+    await sendFile(w.owner, w.conv, "説明.txt", "担当は二人です。", "text/plain");
+    const [text, ...none] = await shown("読んで");
+    expect(none).toEqual([]);
+    expect(text).toEqual({ text: expect.stringMatching(/^\[文件 〔f1〕：説明\.txt\]\n担当は二人です。$/), whenNoTools: undefined });
+    await sendFile(w.owner, w.conv, "売上.csv", SALES, "text/csv");
+    await sendFile(w.owner, w.conv, "売上.tsv", SALES.replaceAll(",", "\t"), "text/tab-separated-values");
+    const [same, ...tables] = await shown("売上をグラフにして");
+    expect(same).toEqual(text);
+    expect(tables).toHaveLength(2);
+    for (const one of tables) {
+      expect(one.text.split("\n")[0]!.endsWith(`]${TABLE_WORDS}`)).toBe(true);
+      expect(one.whenNoTools).toBe(one.text.replace(TABLE_WORDS, ""));
+    }
+    const { config } = app.deps;
+    Object.assign(config, { siteModelOffice: "off" });
+    try {
+      expect((await shown("もう一度")).map((one) => one.text)).toEqual([text!.text, ...tables.map((one) => one.whenNoTools)]);
+    } finally {
+      Object.assign(config, { siteModelOffice: "on" });
+    }
+  });
+
+  it("numbers typed though the table that came with the question was never opened are nobody's: refused, unless they were written in the conversation", async () => {
+    const w = await owned("ot_typed");
+    const typed = (name: string, ...sums: Array<number | string>) => ({ name, sheets: [{ name: "担当者別", columns: [{ title: "担当者", type: "text" }, { ...total, total: "sum" }], rows: sums.map((n, i) => [["佐々木", "森"][i]!, n]) }], chart });
+    await sendFile(w.owner, w.conv, "九月.xlsx", LEDGER, XLSX);
+    await sendFile(w.owner, w.conv, "写真の説明.txt", "ただの説明です。", "text/plain");
+    const told = await replies(w.owner, w.conv, "担当者別の売上合計をグラフにして。佐々木は 1,500 円、森は 2400 円", typed("a.xlsx", 120500, 124000), typed("b.xlsx", 1500, "124,000 円"), { ...typed("c.xlsx", 1500, 7), from: "f1" }, typed("d.xlsx", 1500, 2400));
+    for (const one of told.slice(0, 3)) expect(one).toEqual({ error: TABLE_NOT_MADE, problems: [numbersAreIn(["f1"], true)] });
+    expect(told[3]).toMatchObject({ name: "d.xlsx" });
+    // Opened, it may write what it read of it, as before; and a later question is not held to a table that came with an earlier one.
+    await sendFile(w.owner, w.conv, "十月.xlsx", LEDGER, XLSX);
+    await say(w.owner, w.conv, "この表は？");
+    gateway.callTools([make(typed("e.xlsx", 28, 41))]).callTools([{ name: READ_FILE, input: { file: "f4" } }]).callTools([make(typed("f.xlsx", 28, 41))]).reply("はい。");
+    await app.agentWorker.runOnce();
+    expect(resultsOf(gateway.calls.at(-3)!)[0]).toEqual({ error: TABLE_NOT_MADE, problems: [numbersAreIn(["f4"], true)] });
+    expect(resultsOf(gateway.calls.at(-1)!)[0]).toMatchObject({ name: "f.xlsx" });
+    const [later] = await replies(w.owner, w.conv, "別の表を作って", typed("g.xlsx", 31, 32));
+    expect(later).toMatchObject({ name: "g.xlsx" });
+  });
+
   it("a picture's name, or none of ours, with a chart is a workbook's; so is `from` inside the chart; a text keeps its name", async () => {
     const w = await owned("ot_png");
     await sendFile(w.owner, w.conv, "売上.csv", SALES, "text/csv");
@@ -323,7 +373,7 @@ describe("what cannot be used, said as it is", () => {
     await sendFile(w.owner, w.conv, "人数.csv", "城市,人数\n北京,12\n上海,9\n", "text/csv");
     const draw = (from: string) => ({ name: "图.xlsx", from, chart: MONTHLY });
     expect(await replies(w.owner, w.conv, "画图", draw("f9"), draw("f1"), draw("f2"), draw("f3"), draw("f4"))).toEqual([
-      { error: `${NO_SUCH_FILE}${NOTHING_NEW}` },
+      { error: NO_SUCH_FROM },
       { error: chartNoTable("f1") },
       { error: `${OLD_OFFICE}${NOTHING_NEW}` },
       { error: `${ENCRYPTED_OFFICE}${NOTHING_NEW}` },

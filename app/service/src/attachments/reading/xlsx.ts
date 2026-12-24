@@ -66,7 +66,9 @@ const oneLine = (s: string): string => s.replace(/\\/g, "\\\\").replace(/\t/g, "
 
 /** What a formula in `column` and `row` makes of other rows of its own column (`SUM(D3:D9)` in D10; a table's total row), or nothing. */
 function rowsAdded(formula: string, column: number, row: number): "" | "\\+" | "\\~" {
-  const m = /^\s*(?:(SUM)|(AVERAGE)|SUBTOTAL\(\s*(?:10)?([19])\s*,)\(?([^()!]*)\)\s*$/i.exec(formula.slice(0, 1000));
+  // (A sum that is rounded is one: `ROUND(SUM(D3:D9),2)`.)
+  const inner = formula.slice(0, 1000).replace(/^\s*(?:ROUND(?:UP|DOWN)?|IFERROR|INT|TRUNC)\((.*?)(?:,[^()]*)?\)\s*$/i, "$1");
+  const m = /^\s*(?:(SUM)|(AVERAGE)|SUBTOTAL\(\s*(?:10)?([19])\s*,)\(?([^()!]*)\)\s*$/i.exec(inner);
   if (m === null) return "";
   const says = m[2] !== undefined || m[3] === "1" ? "\\~" : "\\+";
   if (m[3] !== undefined && /\[[^[\]]+\]\s*$/.test(m[4]!)) return says;
@@ -75,12 +77,12 @@ function rowsAdded(formula: string, column: number, row: number): "" | "\\+" | "
   return own ? says : "";
 }
 
-/** What stands beside a field that shows `text` (`raw`): the number the file holds, where the text is not its digits; a formula without a value; a total. */
+/** What stands beside a field that shows `text` (`raw`): the number the file holds, where the text is not its digits (none at all, by a format that shows nothing); a formula without a value; a total. */
 function besideOf(cell: { type: string; value: string; formula: string | null; valued: boolean }, text: string, added: string): string {
   // (Some programs write an empty value for one they did not work out. An empty text is one a formula may well give: no number stands there.)
   if (cell.formula !== null && cell.value.trim() === "") return `${added}${cell.valued && cell.type !== "n" ? "\\=" : "\\?"}`;
   // (Digits with a point, too: beside a text "1.234" somebody typed, that may be a thousand, they are a number whatever the column says.)
-  return added + (cell.type === "n" && text !== "" && (cell.value !== text || text.includes(".")) && cell.value.trim() !== "" && Number.isFinite(Number(cell.value)) ? `\\=${cell.value.trim()}` : "");
+  return added + (cell.type === "n" && (cell.value !== text || text.includes(".")) && cell.value.trim() !== "" && Number.isFinite(Number(cell.value)) ? `\\=${cell.value.trim()}` : "");
 }
 
 interface Merged {

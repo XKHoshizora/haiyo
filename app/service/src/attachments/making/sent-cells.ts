@@ -197,22 +197,56 @@ function delimitedGrid(text: string, name: string): Grid[] | "long" {
 
 /**
  * What a cell says as a number. `n`: plain digits, at most 15 that count (of a percent, the number of percent); `unit`: its unit or currency, as
- * written; `places`: how many decimals the cell shows; `letter`: the `k`, `w` or `M` behind it, where no currency says that it counts thousands:
- * its column says whether it does (`byLetters`).
+ * written; `places`: how many decimals the cell shows; `letter`: the `k`, `w` or `M` behind it, where no currency says that it counts thousands,
+ * and `mark`: the CR or DR behind it, of which its column says what they mean (`settledIn`); `turned`: `n` is not what the cell shows.
  */
-export type Amount = { n: string; form: "number" | "money" | "percent"; unit?: string; places: number; letter?: string };
+export type Amount = { n: string; form: "number" | "money" | "percent"; unit?: string; places: number; letter?: string; mark?: string; turned?: true };
 
 const CURRENCIES = String.raw`(?:us|hk|nt|au|ca|sg|[acs])?\$|[€£¥₩₹₽฿₫₱]|rmb|cny|usd|eur|gbp|jpy|hkd|twd|krw|sgd|aud|cad|chf|元|円|圓|圆|块|塊|원`;
 const SCALES: Readonly<Record<string, bigint>> = { 千: 1_000n, 万: 10_000n, 萬: 10_000n, 百万: 1_000_000n, 百萬: 1_000_000n, 千万: 10_000_000n, 千萬: 10_000_000n, 亿: 100_000_000n, 億: 100_000_000n, k: 1_000n, thousand: 1_000n, w: 10_000n, m: 1_000_000n, mn: 1_000_000n, million: 1_000_000n, b: 1_000_000_000n, bn: 1_000_000_000n, billion: 1_000_000_000n };
+/** (千米, 千克 and 千瓦 are units, and no thousand of one.) */
+const MANY = "百万|百萬|千万|千萬|千(?![米克瓦卡])|万|萬|亿|億";
 const LETTERS = "(?:thousand|million|billion|mn|bn|[kwmb])(?![a-z/])";
 /** A character a unit may have. */
 const WORDY = String.raw`[^\d\s.,%()'"\[\]\\+*/=<>:;|\-−–△▲]`;
-const AMOUNT = new RegExp(String.raw`^(\()?([-−–△▲+]?)(${CURRENCIES})?([-−]?)(\d[\d.,'’ ]*|\.\d+)(百万|百萬|千万|千萬|千|万|萬|亿|億|${LETTERS})?(%|/?(?:${CURRENCIES}|${WORDY})(?:${WORDY}|/){0,7})?(-)?(\))?$`, "iu");
+const AMOUNT = new RegExp(String.raw`^(\()?([-−–△▲+]?)(${CURRENCIES})?([-−]?)(\d[\d.,'’ ]*|\.\d+)(${MANY}|${LETTERS})?(%|/?(?:${CURRENCIES}|${WORDY})(?:${WORDY}|/){0,7})?(-)?(\))?$`, "iu");
 const CURRENCY = new RegExp(`^(?:${CURRENCIES})(?:/|$)`, "iu");
 /** What stands for no number: a dash, 「无」, N/A. */
 const NOTHING = /^(?:[-−–—―ー/\\]+|n\/?a|nil|none|null|nan|无|無|なし|空)$/i;
 /** What a spreadsheet shows in the place of a value it could not work out. */
 const FAULT = /^#(?:DIV\/0!|N\/A|NAME\?|NULL!|NUM!|REF!|VALUE!|SPILL!|CALC!|GETTING_DATA|#+)$/i;
+
+const COINS: ReadonlyArray<[RegExp, string]> = [[/^(?:元|圆|圓|块|塊|rmb|cny|人民币)$/, "yuan"], [/^(?:円|jpy|日元)$/, "yen"], [/^(?:(?:us)?\$|usd|美元)$/, "dollar"], [/^(?:€|eur|欧元)$/, "euro"], [/^(?:£|gbp)$/, "pound"], [/^(?:₩|원|krw)$/, "won"], [/^(?:hk\$|hkd|港元|港币)$/, "hkd"]];
+/** Measures of one kind, each as many of the smallest as it is: 500 m under km is 0.5. */
+const MEASURES: ReadonlyArray<ReadonlyArray<readonly [number, string]>> = [
+  [[1, "mm 毫米"], [10, "cm 厘米 公分"], [1e3, "m 米"], [1e6, "km 公里 千米"]],
+  [[1, "mg 毫克"], [1e3, "g 克"], [5e5, "斤"], [1e6, "kg 公斤 千克"], [1e9, "t 吨 噸"]],
+  [[1, "ml 毫升"], [1e3, "l 升"]],
+  [[1, "min minute 分钟 分鐘"], [60, "h hr hour 小时 小時 時間"]],
+  [[1, "w 瓦"], [1e3, "kw 千瓦"]],
+];
+/** What else counts the number it stands behind. */
+const COUNTING = "件 个 個 份 人 位 名 箱 瓶 台 辆 册 次 只 套 包 盒 袋 张 枚 本 条 支 双 股 户 间 页 点 分 天 日 年 周 个月 步 杯 桶 卷 根 把 块钱 度 千卡 大卡 回 冊 個月 週 歳 岁 本 枚 pc piece unit ea box pack bag bottle day night week month year step item mile mi ft in lb oz kwh kb mb gb kcal cal point pt person people";
+/** What a unit is one of, and how much of it it is. `known`: it is a unit, and not just any word (「2000左右」). */
+export type Kind = { kind: string; by: bigint; known: boolean };
+const KINDS = new Map<string, Kind>([
+  ...COUNTING.split(" ").map((w): [string, Kind] => [w, { kind: w, by: 1n, known: true }]),
+  ...MEASURES.flatMap((units, i) => units.flatMap(([by, words]) => words.split(" ").map((w): [string, Kind] => [w, { kind: `measure ${i}`, by: BigInt(by), known: true }]))),
+]);
+function kindOf(unit: string): Kind {
+  const u = folded(unit).toLowerCase();
+  const coin = COINS.find(([written]) => written.test(u))?.[1];
+  return KINDS.get(u) ?? KINDS.get(u.replace(/(?:(?<=x)es|(?<=[a-z]{2})s)$/, "")) ?? { kind: coin ?? u, by: 1n, known: coin !== undefined || CURRENCY.test(u) };
+}
+/** What tells the units of a column apart: one money is one, however it is written. The sign ¥ is of the one that is named beside it, the yuan or the yen; where both are, of neither. */
+export function unitsApart(units: Iterable<string>): (unit: string) => Kind {
+  const there = new Set([...units].map((u) => kindOf(u).kind));
+  const [named, another] = ["yuan", "yen"].filter((c) => there.has(c));
+  return (unit) => {
+    const own = kindOf(unit);
+    return own.kind === "¥" && named !== undefined && another === undefined ? { ...own, kind: named } : own;
+  };
+}
 
 /** Which of `,` and `.` begins the decimals in what is written, as far as it says: by both, by several of one, or by digits that are no thousands. */
 function decimalMark(digits: string): "," | "." | null {
@@ -242,18 +276,20 @@ function plain(written: string, mark: "," | "."): { digits: string; grouped: boo
 const folded = (text: string): string => text.normalize("NFKC").trim();
 const parted = (text: string): RegExpExecArray | null => (text.length > 60 ? null : AMOUNT.exec(folded(text).replace(/\s+(?=[^\d\s])|(?<=[^\d\s])\s+/g, "")));
 
-/** Whether what these cells show is written with a decimal comma, by the cells that say so; undefined when none does. */
+/** Whether what these cells show is written with a decimal comma, by the cells that say so; undefined when none does. (A comma before three digits, in every cell that has one, marks thousands.) */
 export function commaDecimals(cells: Iterable<SentCell>): boolean | undefined {
-  let [commas, points] = [0, 0];
+  let [commas, points, thousands] = [0, 0, 0];
   for (const cell of cells) {
     if (cell.raw !== undefined || !/[.,]/.test(cell.text)) continue;
     const digits = parted(cell.text)?.[5];
     // (A day written 01.09.2026 has points too, and is no number.)
-    const mark = digits === undefined || plain(digits, ".") === null ? null : decimalMark(digits.trim());
+    if (digits === undefined || plain(digits, ".") === null) continue;
+    const mark = decimalMark(digits.trim());
     if (mark === ",") commas++;
     else if (mark === ".") points++;
+    else if (digits.includes(",")) thousands++;
   }
-  return commas + points === 0 ? undefined : commas > points;
+  return commas + points > 0 ? commas > points : thousands > 0 ? false : undefined;
 }
 
 const placesOf = (n: string): number => (n.split(".")[1] ?? "").length;
@@ -273,28 +309,35 @@ function placesBelow(held: Rat, digits: string, most: number): number {
   };
   return most > 0 && stands(most) ? most : stands(0) || shown.p === 0n ? 0 : (Array.from({ length: 12 }, (_, k) => k + 1).find(stands) ?? 0);
 }
-/** How many places below its numbers a column shows them, by the most of its first ones. */
-export function shownBelow(cells: readonly SentCell[]): number {
+/** How many places below its numbers a column shows them, by the most of its first ones. Where they all show 0 and are more (150 in thousands), what its title counts in (`by`) says it. */
+export function shownBelow(cells: readonly SentCell[], by = 1n): number {
   const count = new Map<number, number>();
+  let less = false;
   for (const cell of cells.slice(0, 2_000)) {
     const m = cell.raw === undefined ? null : parted(cell.text);
     const [held, written] = m === null || m[6] !== undefined || m[7] === "%" ? [null, null] : [digitsOf(cell.raw!), plain(m[5]!, ".")];
-    if (held === null || written === null || held.p === 0n || /^[0.]+$/.test(written.digits)) continue;
+    if (held === null || written === null || held.p === 0n) continue;
+    if (/^[0.]+$/.test(written.digits)) {
+      less ||= roundHalfAway(held, placesOf(written.digits)).p !== 0n;
+      continue;
+    }
     const k = placesBelow(held, written.digits, 0);
     count.set(k, (count.get(k) ?? 0) + 1);
   }
-  return [...count].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 0;
+  return [...count].sort((a, b) => b[1] - a[1])[0]?.[0] ?? (less ? String(by).length - 1 : 0);
 }
 
 /** How a column's cells are read. `comma`: its decimals begin with a comma. `asked`: it is asked for as numbers, so a unit is a unit (「45 件」) and 「1.2万」 is 12000; in any other 「3班」 is a name. `below`: `shownBelow`. `by`: how many its title counts in (`countedIn`). */
 export type Ways = { comma?: boolean; asked?: boolean; below?: number; by?: bigint };
 /**
  * What `cell` says as a number, null when it says none, "empty" when it says nothing. The number the file holds is the number, a zero shown as a
- * dash too; where it is shown in thousands and the cell does not say so, what is shown is, with all its digits. One that says itself how much it
- * is (「1.2万」, 「5000元」) is that much of what the title counts in.
+ * dash or as nothing too; where it is shown in thousands and the cell does not say so, what is shown is, with all its digits. One that says itself
+ * how much it is (「1.2万」, 「5000元」, `$12,000`) is that much of what the title counts in.
  */
 export function amountOf(cell: SentCell, { comma = false, asked = false, below = 0, by = 1n }: Ways = {}): Amount | "empty" | null {
-  const text = folded(cell.text);
+  const whole = folded(cell.text);
+  const mark = /[\d)]\s*(cr|dr)\.?$/i.exec(whole)?.[1]!.toUpperCase();
+  const text = mark === undefined ? whole : whole.replace(/\s*[a-z]+\.?$/i, "");
   if (cell.lost || cell.raw === "") return null;
   if (cell.raw === undefined && (text === "" || NOTHING.test(text))) return "empty";
   if (FAULT.test(text) || dayShown(text) || /^-?\d+:\d{2}/.test(text)) return null;
@@ -305,14 +348,14 @@ export function amountOf(cell: SentCell, { comma = false, asked = false, below =
   // (The word for a money says more than the sign before it: $3 CAD.)
   const coin = [m?.[7], m?.[3]].find((u) => u !== undefined && CURRENCY.test(u));
   let unit = percent ? undefined : (coin ?? m?.[7]);
-  const said = (value: Rat, places: number, letter?: string): Amount => ({ n: decimalText(value), form: percent ? "percent" : coin !== undefined || written?.grouped === true ? "money" : "number", ...(unit === undefined ? {} : { unit }), places, ...(letter === undefined ? {} : { letter }) });
+  const said = (value: Rat, places: number, letter?: string): Amount => ({ n: decimalText(value), form: percent ? "percent" : coin !== undefined || written?.grouped === true ? "money" : "number", ...(unit === undefined ? {} : { unit }), places, ...(letter === undefined ? {} : { letter }), ...(mark === undefined ? {} : { mark }) });
   if (cell.raw !== undefined) {
     const held = digitsOf(cell.raw);
     if (held === null) return null;
     // (12 shown as 12W is watts; 12,000 shown as 12K is 12,000 of whatever it is.)
     const watts = scale !== undefined && written?.digits === decimalText(held);
     if (scale !== undefined) unit = coin ?? (watts ? m![6] : undefined);
-    if (scale !== undefined && !watts) return scaled(said(held, placesOf(decimalText(held))), 1n, by);
+    if (scale !== undefined && !watts) return scaled(said(held, placesOf(decimalText(held))), 1n, by, false);
     const value = percent ? mul(held, HUNDRED) : written === null ? held : div(held, tens(placesBelow(held, written.digits, below)));
     return said(value, written === null || watts ? placesOf(decimalText(value)) : placesOf(written.digits));
   }
@@ -326,26 +369,33 @@ export function amountOf(cell: SentCell, { comma = false, asked = false, below =
   if (minus > 1) return null;
   const size = parseDecimal(written.digits)!;
   const amount = said(minus === 1 ? neg(size) : size, placesOf(written.digits), scale !== undefined && /[a-z]/.test(scale) && coin === undefined ? m[6] : undefined);
-  return amount.letter !== undefined ? amount : scaled(amount, SCALES[scale ?? ""] ?? 1n, scale !== undefined || (coin !== undefined && coin === m[7]) ? by : 1n);
+  return amount.letter !== undefined ? amount : scaled(amount, SCALES[scale ?? ""] ?? 1n, scale !== undefined || unit !== undefined ? by : 1n, by > 1n);
 }
-/** `amount` counted `times` over, in a column that counts by `by`; null for more digits than a workbook keeps. */
-function scaled(amount: Amount, times: bigint, by: bigint): Amount | null {
+/** `amount` counted `times` over, in a column that counts by `by`; null for more digits than a workbook keeps. `told`: whether that it is not what the cell shows is to be known. */
+export function scaled(amount: Amount, times: bigint, by: bigint, told = true): Amount | null {
   const value = mul(parseDecimal(amount.n)!, rat(times, by));
-  return significantDigits(value) > DIGITS_MAX ? null : times === by ? amount : { ...amount, n: decimalText(value), places: placesOf(decimalText(value)) };
+  return significantDigits(value) > DIGITS_MAX ? null : times === by ? amount : { ...amount, n: decimalText(value), places: placesOf(decimalText(value)), ...(told ? { turned: true as const } : {}) };
 }
 /**
- * A column's amounts with their letters settled: `1.2k` beside a bare number, another letter or a money, or under a title that counts, counts
- * thousands; a column that has the same one everywhere has it as its unit (60W), and so has one of metres. `counted`: whether they count.
+ * A column's amounts with their letters and marks settled. `1.2k` beside a bare number, another letter or a money, or under a title in anything
+ * but what the letter is a unit of (`head`), counts thousands; a column that has the same one everywhere has it as its unit (60W), and so has one
+ * of metres. CR beside DR is money in beside money out, as a bank has them; beside amounts without one, as a card has them, it is money back.
+ * `minus`: how the marks were read, undefined where they say nothing.
  */
-export function byLetters<T>(amounts: ReadonlyArray<Amount | T>, isAmount: (a: Amount | T) => a is Amount, by = 1n): { amounts: Array<Amount | T | null>; counted: boolean } {
+export function settledIn<T>(amounts: ReadonlyArray<Amount | T>, isAmount: (a: Amount | T) => a is Amount, by = 1n, head: string | null = null): { amounts: Array<Amount | T | null>; minus?: "CR" | "DR" | "" } {
   const there = amounts.filter(isAmount);
   const letters = new Set(there.flatMap((a) => (a.letter === undefined ? [] : [a.letter === "m" ? "m" : a.letter.toUpperCase()])));
-  const counted = letters.size > 1 || (letters.size === 1 && (by > 1n || (!letters.has("m") && there.some((a) => a.letter === undefined))));
-  const settled = ({ letter, unit, ...rest }: Amount): Amount | null => (counted ? scaled({ ...rest, ...(unit === undefined ? {} : { unit }) }, SCALES[letter!.toLowerCase()]!, by) : { ...rest, unit: `${letter}${unit ?? ""}` });
-  return { counted, amounts: amounts.map((a) => (isAmount(a) && a.letter !== undefined ? settled(a) : a)) };
+  const counted = head !== null ? [...letters].some((l) => kindOf(l).kind !== kindOf(head).kind) : letters.size > 1 || by > 1n || (!letters.has("m") && there.some((a) => a.letter === undefined));
+  const marks = new Set(there.map((a) => a.mark));
+  // (All marked alike say nothing: a balance. And where one is below zero already, its mark only says so.)
+  const minus = marks.size < 2 || there.some((a) => a.mark !== undefined && a.n.startsWith("-")) ? undefined : marks.has("CR") ? (marks.has("DR") ? "DR" : "CR") : "";
+  const settled = ({ letter, mark, ...rest }: Amount): Amount | null => {
+    const amount = mark === undefined || mark !== minus ? rest : { ...rest, n: decimalText(neg(parseDecimal(rest.n)!)) };
+    return letter === undefined ? amount : counted ? scaled(amount, SCALES[letter.toLowerCase()]!, by) : { ...amount, unit: `${letter}${rest.unit ?? ""}` };
+  };
+  return { ...(minus === undefined ? {} : { minus }), amounts: amounts.map((a) => (isAmount(a) && (a.letter ?? a.mark) !== undefined ? settled(a) : a)) };
 }
 
-const MANY = "百万|百萬|千万|千萬|千|万|萬|亿|億";
 /** What a title ends with where its numbers are counted in more than ones: 「（万元）」, 「/千円」, `($m)`, `(in thousands)`. */
 const COUNTED = new RegExp(
   String.raw`(?:^|[(\[【/:,]|\bin\s+|(?=(?:${MANY})(?:${CURRENCIES})[)\]】]?$))\s*(?:in\s+)?((?:${CURRENCIES})\s*(k|mn?|bn?)|(k|mn?|bn?)\s*(?:${CURRENCIES})|(?:${CURRENCIES})?\s*(${MANY}|thousands?|millions?|billions?|'?000s?)\s*(?:of\s+)?(?:${CURRENCIES}|美元|日元|港元|港币|欧元|人民币|[人件个個份户吨股台辆册次只套克米瓦卡])?)\s*[)\]】]?$`,
@@ -361,16 +411,11 @@ export function countedIn(text: string, alone = false): { unit: string; by: bigi
 }
 /** A line above a table that says what its money is counted in: 「单位：万元」. */
 export const countsAll = (text: string): boolean => /^\(?(?:(?:金额|金額)?(?:单位|單位|単位)|units?)\s*:|^\(?in\s+(?:thousands|millions|billions)/i.test(folded(text));
-const COINS: ReadonlyArray<[RegExp, string]> = [[/^(?:元|圆|圓|块|塊|rmb|cny)$/, "yuan"], [/^(?:円|jpy)$/, "yen"], [/^(?:(?:us)?\$|usd)$/, "dollar"], [/^(?:€|eur)$/, "euro"], [/^(?:£|gbp)$/, "pound"], [/^(?:₩|원|krw)$/, "won"]];
-/** What tells the units of a column apart: one money is one, however it is written. The sign ¥ is of the one that is named beside it, the yuan or the yen; where both are, of neither. */
-export function unitsApart(units: Iterable<string>): (unit: string) => string {
-  const own = (unit: string): string => {
-    const u = folded(unit).toLowerCase();
-    return COINS.find(([written]) => written.test(u))?.[1] ?? u;
-  };
-  const there = new Set([...units].map(own));
-  const [named, another] = ["yuan", "yen"].filter((c) => there.has(c));
-  return (unit) => (own(unit) === "¥" && another === undefined ? (named ?? "¥") : own(unit));
+/** The unit a title names, in brackets at its end or as its last word (`Distance (km)`, `Amount USD`, 「折扣%」), and that of what it counts in (`counted`: 件 of 「万件」); null for none that is one. */
+export function unitIn(title: string, counted?: string): string | null {
+  const text = folded(title);
+  const words = counted !== undefined ? [folded(counted).replace(new RegExp(`${MANY}|'?000s?|(?:thousand|million|billion)s?(?:\\s+of)?`, "iu"), "").replace(/(?<=[^a-z])(?:k|mn?|bn?)$|^(?:k|mn?|bn?)(?=[^a-z])/i, "")] : [/[([【]([^()[\]【】]+)[)\]】]$/, /(?:^|[\s/_])([a-z]{2,}|[^\s\w/]+)$/i, /([$%€£¥])$/].flatMap((p) => p.exec(text)?.[1] ?? []);
+  return words.map((w) => w.trim()).find((w) => w === "%" || kindOf(w).known) ?? null;
 }
 
 // --- a day --------------------------------------------------------------------------------------------------------------------------
@@ -381,14 +426,14 @@ const dayShown = (text: string): boolean => /^\d{4}-\d{2}-\d{2}(?:T|$)/.test(tex
 
 /**
  * What a cell says as a day: `YYYY-MM-DD`, or null for one without its year (「9月3日」), of which only the month and its `date` are known. `timed`: it
- * says a time too; `twoWays`: `3/9/2026` is a day either way round.
+ * says a time too, `clock`; `twoWays`: `3/9/2026` is a day either way round.
  */
-export type Day = { day: string | null; month: number; date: number; timed: boolean; twoWays: boolean };
+export type Day = { day: string | null; month: number; date: number; timed: boolean; clock: string; twoWays: boolean };
 /** `dayFirst`: `3/9/2026` is the 3rd of September; `yearFirst`: `26/09/03` is 2026-09-03; `digits`: `20260903` is a day, asked for as one. */
 export type DayWays = { dayFirst?: boolean; yearFirst?: boolean; digits?: boolean };
 
 const WEEKDAY = /\s*\((?:周|週|星期)?[一二三四五六日天月火水木金土](?:曜日?)?\)|\s*(?:星期|周|週)[一二三四五六日天]|\s*[月火水木金土日]曜日?|^(?:mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)(?:day)?\.?,?\s+/gi;
-const CLOCK = /(?:T|\s+)(?:上午|下午|午前|午後)?\s*(\d{1,2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?\s*(?:[ap]m)?\s*(?:z|[+-]\d{2}:?\d{2})?$/i;
+const CLOCK = /(?:T|\s+)(上午|下午|午前|午後)?\s*(\d{1,2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?\s*([ap]m)?\s*(?:z|[+-]\d{2}:?\d{2})?$/i;
 
 /** What texts said as days: a sheet of 200,000 rows has the same few hundred days in them, each asked about several times. */
 const known = new Map<string, Day | null>();
@@ -410,10 +455,13 @@ function readDay(written: string, { dayFirst = false, yearFirst = false, digits 
   const clock = CLOCK.exec(text);
   if (clock !== null) text = text.slice(0, clock.index);
   text = text.replace(WEEKDAY, "").trim();
-  const timed = clock !== null && [clock[1], clock[2], clock[3]].some((n) => Number(n ?? 0) !== 0);
+  const [h, min, s] = [clock?.[2], clock?.[3], clock?.[4]].map((n) => Number(n ?? 0)) as [number, number, number];
+  const half = /[下後p]/i.test(`${clock?.[1] ?? ""}${clock?.[5] ?? ""}`) ? 12 : 0;
+  const at = [clock?.[1] || clock?.[5] ? (h % 12) + half : h, min, s].map((n) => String(n).padStart(2, "0")).join(":");
+  const when = { timed: h + min + s > 0, clock: at };
   const of = (y: number, m: number, d: number, twoWays = false): Day | null => {
     const day = readDate(`${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`);
-    return day === null ? null : { day, month: m, date: d, timed, twoWays };
+    return day === null ? null : { day, month: m, date: d, ...when, twoWays };
   };
   let m = /^(\d{4})\s*[-/.年]\s*(\d{1,2})\s*[-/.月]\s*(\d{1,2})\s*[日号]?$/.exec(text);
   if (m) return of(Number(m[1]), Number(m[2]), Number(m[3]));
@@ -434,7 +482,7 @@ function readDay(written: string, { dayFirst = false, yearFirst = false, digits 
   m = /^([a-z]{3,9})\.?\s*(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})$/i.exec(text);
   if (m) return of(Number(m[3]), monthOf(m[1]!), Number(m[2]));
   // Without a year: only its month is told, and never a year added.
-  const yearless = (month: number, d: number, twoWays = false): Day | null => (month >= 1 && month <= 12 && d >= 1 && d <= 31 ? { day: null, month, date: d, timed, twoWays } : null);
+  const yearless = (month: number, d: number, twoWays = false): Day | null => (month >= 1 && month <= 12 && d >= 1 && d <= 31 ? { day: null, month, date: d, ...when, twoWays } : null);
   if ((m = /^(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]?$/.exec(text))) return yearless(Number(m[1]), Number(m[2]));
   if ((m = /^([a-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?$/i.exec(text))) return yearless(monthOf(m[1]!), Number(m[2]));
   if ((m = /^(\d{1,2})[/-](\d{1,2})$/.exec(text)) === null) return null;
