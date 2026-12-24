@@ -1,9 +1,10 @@
+import { isUtf8 } from "node:buffer";
 import { readPrefix } from "../../agents/context.ts";
 import { CALL_ATTACHMENT_MAX_BYTES, fileText, startsLikeText, UTF8_MAX_BYTES_PER_CHAR } from "../../agents/runtime/context.ts";
 import type { BlobStore } from "../blob.ts";
 import type { Downloadable } from "../store.ts";
 import { readingLauncher } from "./gate.ts";
-import { extract, takeSlot, type Extracted, type Launcher, type ReadFailure, type Slot } from "./launch.ts";
+import { extract, extractBytes, TABLE_OUTPUT_MAX_BYTES, takeSlot, type Extracted, type Launcher, type ReadFailure, type Slot } from "./launch.ts";
 
 /** Characters of a file the tool reads into at most (`from` may not go past them). */
 export const FILE_READ_MAX_CHARS = 1_000_000;
@@ -50,7 +51,10 @@ function encryptedOffice(head: Uint8Array, name: string): boolean {
 
 export type PageFailure = ReadFailure | "missing" | "off" | "old" | "encrypted" | "busy" | "not_seen";
 export type Page = Extracted | { ok: false; code: PageFailure };
+/** A table somebody sent, whole: a workbook's cells as xlsx.ts writes them for our own code, or a delimited text, in UTF-8. */
+export type TableBytes = { ok: true; kind: "xlsx" | "text"; bytes: Uint8Array } | { ok: false; code: PageFailure };
 
+type AgentReader = { recheck: () => Promise<Downloadable | null>; onChild: (code: ReadFailure | "ok" | "untrusted", ms: number) => void };
 type Reader =
   // An upload's preview and a person's view take their disposable slot only for a child too (a UTF-8 text never needs one), in their
   // own way (launch.ts `takePreviewSlot`): null means busy. A view's right to read may have gone while it waited, or since the try that
@@ -58,7 +62,7 @@ type Reader =
   // off here, and only UTF-8 text is read.
   | { launcher: Launcher | null; take: () => Promise<Slot | null>; recheck?: () => Promise<Downloadable | null>; again?: boolean }
   // An Agent takes a slot only for a child. Its right to read may have gone while it waited.
-  | { recheck: () => Promise<Downloadable | null>; onChild: (code: ReadFailure | "ok" | "untrusted", ms: number) => void };
+  | AgentReader;
 
 /**
  * One page [from, chars) for read_file, an upload or a person's view. The first bytes decide whether UTF-8 alone will do.
@@ -78,11 +82,53 @@ export async function readPage(
     const shown = Array.from(text.text);
     return { ok: true, kind: "text", text: shown.slice(from, text.chars).join(""), end: shown.length === text.chars };
   }
-  const office = startsWith(got.data, ZIP_START);
-  const old = startsWith(got.data, OLE_START);
+  return inChild(blobs, found, got.data, FILE_READ_MAX_CHARS * UTF8_MAX_BYTES_PER_CHAR, signal, reader, async (launcher, office, bytes) => {
+    const out = await extract(launcher, office ? { kind: "office", from, chars } : { kind: "text", from, chars, complete: bytes.complete }, bytes.data, signal);
+    const trusted = out.ok && (out.text === "" || fileText(Buffer.from(out.text, "utf8"), true, Number.MAX_SAFE_INTEGER)?.text === out.text) && Array.from(out.text).length <= chars - from;
+    return out.ok && !trusted ? "untrusted" : out;
+  });
+}
+
+/** How many of a text's first bytes say that it is one (the rest is only asked to be UTF-8). */
+const HEAD_BYTES = 4096;
+
+/**
+ * A whole table somebody sent, for the making worker (making/sent.ts): decided by the first bytes and by who may read as `readPage` decides
+ * it, read by the same child, and handed on as bytes. Nothing of it is made into words here, on the service's own thread. A file that
+ * cannot be had whole is too big: half a table has wrong sums.
+ */
+export async function readTable(blobs: BlobStore, found: Pick<Downloadable, "blobKey" | "name" | "size">, signal: AbortSignal, reader: AgentReader): Promise<TableBytes> {
+  if (found.size > CALL_ATTACHMENT_MAX_BYTES) return { ok: false, code: "too_big" };
+  const got = await readPrefix(blobs, found.blobKey, found.size, { probe: startsLikeText, signal });
+  if (got === null) return { ok: false, code: "missing" };
+  if (got.complete && startsLikeText(got.data.subarray(0, HEAD_BYTES)) && isUtf8(got.data)) return { ok: true, kind: "text", bytes: got.data };
+  return inChild(blobs, found, got.data, found.size, signal, reader, async (launcher, office, bytes) => {
+    const page = { from: 0, chars: TABLE_OUTPUT_MAX_BYTES, raw: true } as const;
+    const out = await extractBytes(launcher, office ? { kind: "office", ...page } : { kind: "text", ...page, complete: bytes.complete }, bytes.data, signal);
+    if (!out.ok) return out;
+    if (!out.end) return { ok: false, code: "too_big" };
+    return out.kind === "xlsx" || out.kind === "text" ? { ok: true, kind: out.kind, bytes: out.body } : "untrusted";
+  });
+}
+
+/**
+ * What is no UTF-8 text, read by a child: an Office file whole, or the first `most` bytes of a text in an old encoding. `head`, the file's
+ * first bytes, says which, or that it is neither; `run` starts the child and says what came of it (`untrusted`: nothing to go on).
+ */
+async function inChild<T extends { ok: true }>(
+  blobs: BlobStore,
+  found: Pick<Downloadable, "blobKey" | "name" | "size">,
+  head: Uint8Array,
+  most: number,
+  signal: AbortSignal,
+  reader: Reader,
+  run: (launcher: Launcher, office: boolean, bytes: { data: Buffer; complete: boolean }) => Promise<T | { ok: false; code: ReadFailure } | "untrusted">,
+): Promise<T | { ok: false; code: PageFailure }> {
+  const office = startsWith(head, ZIP_START);
+  const old = startsWith(head, OLE_START);
   const launcher = "launcher" in reader ? reader.launcher : readingLauncher();
   if (launcher === null) return { ok: false, code: office || old ? "off" : "not_document" };
-  if (old) return { ok: false, code: encryptedOffice(got.data, found.name) ? "encrypted" : "old" };
+  if (old) return { ok: false, code: encryptedOffice(head, found.name) ? "encrypted" : "old" };
   if (office && found.size > CALL_ATTACHMENT_MAX_BYTES) return { ok: false, code: "too_big" };
 
   const slot = "take" in reader ? await reader.take() : await takeSlot(signal);
@@ -92,7 +138,7 @@ export async function readPage(
     if (since && reader.recheck && (await reader.recheck()) === null) return { ok: false, code: "not_seen" };
     let bytes: { data: Buffer; complete: boolean } | null;
     try {
-      bytes = await readPrefix(blobs, found.blobKey, office ? found.size : Math.min(found.size, FILE_READ_MAX_CHARS * UTF8_MAX_BYTES_PER_CHAR), { signal });
+      bytes = await readPrefix(blobs, found.blobKey, office ? found.size : Math.min(found.size, most), { signal });
     } catch (err) {
       if (signal.aborted) throw err;
       return { ok: false, code: "failed" };
@@ -101,10 +147,9 @@ export async function readPage(
     // A stored Office file longer than its record says is none of the file's doing.
     if (office && !bytes.complete) return { ok: false, code: "failed" };
     const started = Date.now();
-    const out = await extract(launcher, office ? { kind: "office", from, chars } : { kind: "text", from, chars, complete: bytes.complete }, bytes.data, signal);
-    const trusted = out.ok && (out.text === "" || fileText(Buffer.from(out.text, "utf8"), true, Number.MAX_SAFE_INTEGER)?.text === out.text) && Array.from(out.text).length <= chars - from;
-    if ("onChild" in reader) reader.onChild(!out.ok ? out.code : trusted ? "ok" : "untrusted", Date.now() - started);
-    return out.ok && !trusted ? { ok: false, code: "failed" } : out;
+    const out = await run(launcher, office, bytes);
+    if ("onChild" in reader) reader.onChild(out === "untrusted" ? out : out.ok ? "ok" : out.code, Date.now() - started);
+    return out === "untrusted" ? { ok: false, code: "failed" } : out;
   } finally {
     slot.release();
   }

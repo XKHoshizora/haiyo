@@ -10,8 +10,8 @@ import { docx, esc, pptx, shape, xlsx, zip } from "./fixtures/reading/make.ts";
  */
 
 /** The office job through the real child (not under the OS limit, as tests run). */
-async function read(file: Buffer, from = 0, chars = 1_000_000): Promise<{ ok: boolean; end?: boolean; code?: string; text: string }> {
-  const got = await runChild({ limited: false, script: childScript() }, { kind: "office", from, chars }, file, new AbortController().signal);
+async function read(file: Buffer, from = 0, chars = 1_000_000, raw = false): Promise<{ ok: boolean; end?: boolean; code?: string; text: string }> {
+  const got = await runChild({ limited: false, script: childScript() }, { kind: "office", from, chars, ...(raw ? { raw: true as const } : {}) }, file, new AbortController().signal);
   if (got.how !== "answered") throw new Error(`the child ${got.how}`);
   return { ok: got.header.ok as boolean, end: got.header.end as boolean | undefined, code: got.header.code as string | undefined, text: got.body.toString("utf8") };
 }
@@ -288,6 +288,46 @@ describe("Excel", () => {
     expect(got.text).not.toMatch(CANARY);
     expect(got.text).not.toContain("987654321");
     expect(got.text).toBe("## 表一\n1\t可见\t\tE 列\n3\t2\n4\t\t5\t漢字\n");
+  });
+
+  it("for our own code (`raw`): the number the file holds beside what a cell shows, a formula without its value, merges down rows, how much is hidden; a person's text cannot be any of them, and nobody else is given it", async () => {
+    const file = xlsx({
+      shared: ["项目", "\\=5", "a\\?"],
+      xfs: [0, 164, 14],
+      formats: { 164: '0.0,"千"' },
+      sheets: [
+        {
+          name: "账",
+          xml:
+            '<cols><col min="2" max="2" width="0" hidden="1"/></cols><sheetData>' +
+            '<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1"><v>7</v></c><c r="C1" t="s"><v>1</v></c><c r="D1" t="s"><v>2</v></c></row>' +
+            '<row r="2"><c r="A2"><v>12</v></c><c r="C2" s="1"><v>12345</v></c><c r="D2"><v>0.30000000000000004</v></c><c r="E2" s="2"><v>46266</v></c></row>' +
+            '<row r="3" hidden="1"><c r="A3"><v>1</v></c></row><row r="4" hidden="1"/>' +
+            '<row r="5"><c r="A5"><f>SUM(A2:A3)</f></c><c r="C5"><f>A2</f><v>12</v></c></row>' +
+            '</sheetData><mergeCells count="3"><mergeCell ref="C2:C5"/><mergeCell ref="A1:C1"/><mergeCell ref="B2:B5"/></mergeCells>',
+        },
+      ],
+    });
+    expect((await read(file, 0, 1_000_000, true)).text).toBe("## 账\n1\t项目\t\\\\=5\ta\\\\?\n2\t12\t12.3千\\=12345\t0.3\\=0.30000000000000004\t2026-09-01\\=46266\n5\t\\+\\?\t12\n\\m\t2\t2\t5\n\\h\t1\t1\n");
+    expect((await read(file)).text).toBe("## 账\n1\t项目\t\\\\=5\ta\\\\?\n2\t12\t12.3千\t0.3\t2026-09-01\n5\t\t12\n");
+    expect(await read(docx(para(run("一"))), 0, 1_000_000, true)).toMatchObject({ ok: false, code: "not_document" });
+  });
+
+  it("for our own code: a formula that adds up, or averages, other rows of its own column is said; one of other cells, or of another sheet, is not", async () => {
+    const f = (ref: string, formula: string, more = "") => `<c r="${ref}"><f${more}>${formula}</f><v>1</v></c>`;
+    const file = xlsx({
+      sheets: [
+        {
+          name: "账",
+          xml:
+            `<sheetData><row r="1">${f("A1", "SUM(A2:A9)")}${f("B1", "SUM($B$2:$B$4,B6:B8)")}${f("C1", "average(C2:C9)")}${f("D1", "SUBTOTAL(109,表1[支出])")}${f("E1", "SUBTOTAL(101,E2:E9)")}</row>` +
+            `<row r="2">${f("A2", "SUM(B2:D2)")}${f("B2", "SUM(C3:C9)")}${f("C2", "SUM(C$2:C2)")}${f("D2", "SUM('1月'!D3:D9)")}${f("E2", "SUM(E3:E9)/2")}</row>` +
+            `<row r="9">${f("A9", "SUM(A3:A8)", ' t="shared" ref="A9:B9" si="0"')}<c r="B9"><f t="shared" si="0"/><v>1</v></c><c r="C9"><f t="shared" si="4"/><v>1</v></c></row></sheetData>`,
+        },
+      ],
+    });
+    expect((await read(file, 0, 1_000_000, true)).text).toBe("## 账\n1\t1\\+\t1\\+\t1\\~\t1\\+\t1\\~\n2\t1\t1\t1\t1\t1\n9\t1\\+\t1\\+\t1\n");
+    expect((await read(file)).text).toBe("## 账\n1\t1\t1\t1\t1\t1\n2\t1\t1\t1\t1\t1\n9\t1\t1\t1\n");
   });
 
   it("the shared strings' phonetic guides are not read either", async () => {

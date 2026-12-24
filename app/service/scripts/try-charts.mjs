@@ -9,12 +9,19 @@
 //        whether the numbers in the Agent's own sentence are the chart's. Never a word of a reply, never the endpoint, key or model.
 //   node scripts/try-charts.mjs --dry-run
 //        no network: the requests, and the size of the first one.
+//   … --own [--heldout]
+//        instead: seven requests about a table the person sent themselves (docs/design/2026-12-24-own-chart.md, scripts/own-charts.mjs), or
+//        with --heldout the seven held back (own-charts-heldout.mjs). Three of the fourteen are questions, that must become no chart; two
+//        ask for a column more. As wanted here is also: the numbers added up beforehand are on the picture, or in the column, and the model
+//        wrote no row of the table itself (`rows typed`).
 //
 // A number of the sentence is `in the chart` when the chart prints it (a name, a value, a percent, a total, the line under it), `only in
 // the chat` when the person said it, else `nowhere`: worked out by the model itself, which is what the chart is there to make needless.
-import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { converse, loadService, newRun, buildRequest } from "./calibrate-office.mjs";
+import { OWN } from "./own-charts.mjs";
+import { OWN_HELDOUT } from "./own-charts-heldout.mjs";
 
 const chat = (name, text) => ({ name, kind: "chat", text });
 const SPENDING_ZH = [
@@ -59,6 +66,35 @@ export function keysOf(input) {
 /** What the reply draws in its own words: numbers belong in none of these. */
 const blocks = (text) => ["mermaid", "svg", "ratings", "layers"].filter((k) => text.includes(`\`\`\`${k}`));
 
+/** The rows of a table that a call wrote out: none, where they are the person's own. */
+const typed = (input) => (isRecord(input) && Array.isArray(input.sheets) ? input.sheets.reduce((n, s) => n + (isRecord(s) && Array.isArray(s.rows) ? s.rows.length : 0), 0) : 0);
+const close = (a, b) => Math.abs(a - b) < 0.005;
+/** Whether a turn about the person's own table has it right: `chart` prints the numbers of `shows`, or a column of the new file holds those of `column`. */
+function rightNumbers(request, turn, shown) {
+  if (request.column !== undefined) return (turn.made?.table.sheets ?? []).some((s) => s.columns.some((_, c) => request.column.length === s.rows.length && request.column.every((n, r) => typeof s.rows[r][c] === "number" && close(s.rows[r][c], n))));
+  return (request.shows ?? []).every((n) => [...shown].some((m) => close(m, n)));
+}
+
+/** What the person sent, as the service has it: its text for `read_file`, and for `send_file` the same with what stands beside it (xlsx.ts `raw`). */
+async function sourcesOf(S, files) {
+  const load = (path) => import(pathToFileURL(join(fileURLToPath(new URL("..", import.meta.url)), path)).href);
+  const [{ book }, { readXlsx }, { readZip }, { Emitter }] = await Promise.all(["tests/fixtures/sent/book.ts", "src/attachments/reading/xlsx.ts", "src/attachments/reading/zip.ts", "src/attachments/reading/scan.ts"].map(load));
+  return Promise.all(
+    files.map(async (f) => {
+      if (f.text !== undefined) return { name: f.name, kind: "text", text: f.text };
+      const file = book(...f.pages);
+      const [text, raw] = await Promise.all(
+        [false, true].map(async (own) => {
+          const out = new Emitter(0, Number.MAX_SAFE_INTEGER);
+          await readXlsx(readZip(file), out, own);
+          return out.page;
+        }),
+      );
+      return { name: f.name, kind: "xlsx", text, sent: { kind: "xlsx", bytes: Buffer.from(raw, "utf8") } };
+    }),
+  );
+}
+
 /** One turn, as it is printed and judged. */
 export function judged(request, i, turn, calls) {
   const chart = turn.made?.chart ?? null;
@@ -69,8 +105,11 @@ export function judged(request, i, turn, calls) {
   const inChart = said.filter((n) => shown.has(n)).length;
   const nowhere = said.filter((n) => !shown.has(n) && !chatted.has(n)).length;
   const byMonth = request.by === undefined || calls.some((c) => c.output?.chart?.by === request.by);
+  const rowsTyped = request.files === undefined ? 0 : calls.reduce((n, c) => n + typed(c.input), 0);
+  const own = request.files === undefined || (rowsTyped === 0 && ((expects === null && request.column === undefined) || rightNumbers(request, turn, shown)));
   return {
-    asExpected: expects === null ? !calls.some((c) => isRecord(c.input) && c.input.chart !== undefined) : chart?.kind === expects && byMonth,
+    asExpected: own && (expects === null ? !calls.some((c) => isRecord(c.input) && c.input.chart !== undefined) : [expects].flat().includes(chart?.kind) && byMonth),
+    rowsTyped,
     calls: calls.map((c) => `${c.name}{${c.name === "send_file" ? keysOf(c.input) : ""}}${c.output?.error ? " refused" : ""}`),
     drawn: chart === null ? "none" : `${chart.kind}, ${chart.labels.length} names, ${chart.series.length} columns`,
     blocks: blocks(turn.text),
@@ -81,12 +120,15 @@ export function judged(request, i, turn, calls) {
 async function main() {
   const at = process.argv.indexOf("--only");
   const only = at < 0 ? null : (process.argv[at + 1] ?? "").split(",");
-  const chosen = REQUESTS.filter((r) => only === null || only.includes(r.id));
-  if (chosen.length === 0) {
-    console.error(`No such request. There are: ${REQUESTS.map((r) => r.id).join(", ")}`);
+  const all = !process.argv.includes("--own") ? REQUESTS : process.argv.includes("--heldout") ? OWN_HELDOUT : OWN;
+  const asked = all.filter((r) => only === null || only.includes(r.id));
+  if (asked.length === 0) {
+    console.error(`No such request. There are: ${all.map((r) => r.id).join(", ")}`);
     return 2;
   }
   const S = await loadService();
+  const chosen = [];
+  for (const r of asked) chosen.push(r.files === undefined ? r : { ...r, sources: await sourcesOf(S, r.files) });
   // The line about drawings, as port-impl.ts adds it to a reply that is offered the chart.
   const prepare = (req) => ({ ...req, system: `${req.system}\n\n${S.send.offersChart(req.tools) ? S.prompt.DIAGRAM_LINE_CHART : S.prompt.DIAGRAM_LINE}` });
   if (process.argv.includes("--dry-run")) {
@@ -117,7 +159,7 @@ async function main() {
       if (j.asExpected) right++;
       nowhere += j.numbers.nowhere;
       const n = j.numbers;
-      console.log(`${j.asExpected ? "ok  " : "NOT "} ${request.id}${request.expects.length > 1 ? `#${i + 1}` : ""}: wanted ${request.expects[i] ?? "no chart"}; ${j.calls.join(" then ") || "no tool"}; drawn ${j.drawn}${j.blocks.length > 0 ? `; wrote ${j.blocks.join(", ")}` : ""}; numbers said ${n.said}: ${n.inChart} in the chart, ${n.chatOnly} only in the chat, ${n.nowhere} nowhere`);
+      console.log(`${j.asExpected ? "ok  " : "NOT "} ${request.id}${request.expects.length > 1 ? `#${i + 1}` : ""}: wanted ${request.column ? "a column" : [request.expects[i] ?? "no chart"].flat().join(" or ")}; ${j.calls.join(" then ") || "no tool"}; drawn ${j.drawn}${j.rowsTyped > 0 ? `; rows typed ${j.rowsTyped}` : ""}${j.blocks.length > 0 ? `; wrote ${j.blocks.join(", ")}` : ""}; numbers said ${n.said}: ${n.inChart} in the chart, ${n.chatOnly} only in the chat, ${n.nowhere} nowhere`);
     });
     if (run.failure) console.log(`NOT  ${request.id}: failed (${run.failure})`);
   }

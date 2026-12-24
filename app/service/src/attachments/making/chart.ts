@@ -1,5 +1,5 @@
 import { isRecord } from "../../record.ts";
-import { add, div, exactScale, fixed, HUNDRED, mul, rat, roundHalfEven, shortestDecimal, toNumber, ZERO, type Rat } from "./decimal.ts";
+import { add, decimalText, div, exactScale, fifteen, fixed, HUNDRED, mul, rat, roundHalfEven, shortestDecimal, toNumber, ZERO, type Rat } from "./decimal.ts";
 import { DECIMALS_DEFAULT, formatsOf, key, languageOf, PREVIEW_CELL_MAX, shortenCell, shownExact, shownValue, titleShown, wordsOf, type Column, type Format, type Sheet, type Table } from "./table.ts";
 
 /**
@@ -70,11 +70,18 @@ export interface ChartSaid {
 export interface ChartOutcome {
   chart: Chart | null;
   said: ChartSaid;
+  /**
+   * Of a chart that is drawn: every name with its numbers, the largest twelve or not, as a table of its own — what is kept of a table too
+   * large to be written again (sent.ts). Where those are more cells than the caller's `max`, only the names drawn by themselves, and the rest.
+   */
+  rows?: { columns: Column[]; rows: Array<Array<string | null>> };
 }
 
 // The words a chart puts beside the table's own are the page's, which is Chinese; the names of months alone follow the table.
 const BLANK = "（空）";
 const ELSEWHERE = "在表格里";
+/** The same where the file made has the drawn names alone. */
+const IN_THEIRS = "在原来的表里";
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 /** A name that is a time as people write one: a year, a month, a day, a quarter, a week, a weekday (zh, ja, en). */
@@ -126,8 +133,11 @@ const larger = (r: Rat, s: Rat): number => {
 };
 const sumOf = (values: ReadonlyArray<Rat | null>): Rat => values.reduce<Rat>((n, v) => (v === null ? n : add(n, v)), ZERO);
 
-/** Draws what `asked` names of a checked `table`. `clean` takes the run's mark out of the titles, as it was taken out of the table. */
-export function chartOf(asked: unknown, table: Table, clean: (text: string) => string = (text) => text): ChartOutcome {
+/**
+ * Draws what `asked` names of a checked `table`. `clean` takes the run's mark out of the titles, as it was taken out of the table. `max`:
+ * the most cells of `ChartOutcome.rows`, where those are all the file made will hold.
+ */
+export function chartOf(asked: unknown, table: Table, clean: (text: string) => string = (text) => text, max = Number.MAX_SAFE_INTEGER): ChartOutcome {
   if (!isRecord(asked)) return none(CHART_SHAPE);
   const kind = CHART_KINDS.find((k) => k === asked.kind);
   const values = (Array.isArray(asked.values) ? asked.values : [asked.values]).map((v) => (typeof v === "string" ? clean(v).trim() : ""));
@@ -149,7 +159,7 @@ export function chartOf(asked: unknown, table: Table, clean: (text: string) => s
   const wrong = drawn.filter((c) => !numeric(sheet.columns[c]!));
   if (wrong.length > 0) {
     const others = sheet.columns.filter(numeric);
-    return none(`${quoted(wrong.map(titleOf))}不是数字列，图没有画。${others.length === 0 ? `这张表没有数字列：要画的数，那一列的 type 写成 number 或 money，${WITH_SHEETS}` : `数字列有：${listed(others)}。`}`);
+    return none(`${quoted(wrong.map(titleOf))}不是数字列，图没有画。${others.length === 0 ? table.sent ? "这张表里没有一列是数字。" : `这张表没有数字列：要画的数，那一列的 type 写成 number 或 money，${COLUMN_AGAIN}` : `数字列有：${listed(others)}。`}`);
   }
   const dated = sheet.columns[names]!.type === "date";
   if (byMonth && !dated) return none(`by 写 "month" 时 labels 要是日期列（type 是 date），「${titleOf(names)}」不是，图没有画。`);
@@ -188,7 +198,7 @@ export function chartOf(asked: unknown, table: Table, clean: (text: string) => s
       // Rows of one month cannot stand apart, and a column nobody said may be added is not added.
       drawn = drawn.filter((c) => !alone.includes(c));
       const which = `${quoted(alone.map(titleOf))}没有写 total，同一个月的几行不能合在一起，`;
-      if (drawn.length === 0) return none(`${which}图没有画。这些数能合在一起，就在这一列写 total（数字和金额写 "sum"，百分比写 "avg"），${WITH_SHEETS}不能合在一起，就去掉 by，一行一行画。`);
+      if (drawn.length === 0) return none(`${which}图没有画。这些数能合在一起，就在这一列写 total（数字和金额写 "sum"，百分比写 "avg"），${COLUMN_AGAIN}不能合在一起，就去掉 by，一行一行画。`);
       why.push(`${which}没有画${alone.length > 1 ? "这几列" : "这一列"}。`);
     } else {
       list = [...groups.values()].flatMap((g) => g.rows.map((r) => ({ ...g, rows: [r] }))).sort((a, b) => a.rows[0]! - b.rows[0]!);
@@ -224,7 +234,8 @@ export function chartOf(asked: unknown, table: Table, clean: (text: string) => s
       why.push(`有 ${undated} 行没有日期，没有画在线上。`);
     }
     if (list.length > CHART_POINTS) {
-      const monthly = dated && !byMonth && drawn.some((c) => sheet.columns[c]!.total !== undefined);
+      // (Of a file somebody sent, a column put together by the month is added up without being asked to be.)
+      const monthly = dated && !byMonth && (table.sent === true || drawn.some((c) => sheet.columns[c]!.total !== undefined));
       return none(`一共 ${list.length} 个点，一条线最多画 ${CHART_POINTS} 个，图没有画。${monthly ? '写 by: "month" 就按月合在一起画。' : `要画其中一段，就在 sheets 里只写那一段，${WITH_SHEETS}`}`);
     }
     if (list.length === 1) {
@@ -259,8 +270,11 @@ export function chartOf(asked: unknown, table: Table, clean: (text: string) => s
     } else if (as === "pie" && !timed) list = sorted;
   }
 
+  /** Every name is in the table the picture stands beside. */
+  const everywhere = everyone.length * (drawn.length + 1) <= max;
   const labels = [...list.map((n) => n.label), ...(rest.length > 0 ? [`其余 ${rest.length} 项`] : [])];
   const said: NonNullable<ChartSaid["numbers"]> = [];
+  const numbersOf: Array<Array<string | null>> = [];
   const series = drawn.map((c, i): ChartSeries => {
     const col = sheet.columns[c]!;
     const adds = summed(i) || (as === "pie" && hundred(i));
@@ -276,8 +290,10 @@ export function chartOf(asked: unknown, table: Table, clean: (text: string) => s
     const rows = list.map(rowOf);
     if (rest.length > 0) {
       const others = adds ? sumOf(rest.map((n) => n.values[i]!)) : null;
-      rows.push({ label: labels.at(-1)!, value: others === null ? ELSEWHERE : text(others), exact: others, share: shareOf(others) });
+      rows.push({ label: labels.at(-1)!, value: others !== null ? text(others) : everywhere ? ELSEWHERE : IN_THEIRS, exact: others, share: shareOf(others) });
     }
+    const plain = (v: Rat | null): string | null => (v === null ? null : decimalText(fifteen(exactScale(v) === null ? roundHalfEven(v, places) : v)));
+    numbersOf.push(everywhere ? everyone.map((n) => plain(printed(n))) : [...list.map((n) => plain(printed(n))), ...(rest.length > 0 ? [plain(adds ? sumOf(rest.map((n) => n.values[i]!)) : null)] : [])]);
     const title = titleOf(c);
     const unit = col.type === "percent" ? "%" : col.unit;
     const ends = extremes(everyone.filter((n) => n.values[i] !== null), i).map(rowOf);
@@ -304,7 +320,14 @@ export function chartOf(asked: unknown, table: Table, clean: (text: string) => s
     series,
     ...(note === undefined ? {} : { note }),
   };
-  return { chart, said: { drawn: as, labels: chart.names, ...(byMonth ? { by: "month" as const } : {}), numbers: said, ...(note === undefined ? {} : { note }), ...(why.length === 0 ? {} : { why: why.join("") }) } };
+  // (Days stay days: the names of a chart by the day.)
+  const days = dated && !byMonth && rest.length === 0 && everyone.every((n) => !n.blank);
+  const columns: Column[] = [{ title: sheet.columns[names]!.title, type: days ? "date" : "text" }, ...drawn.map((c): Column => {
+    const { title, type, unit, decimals, total } = sheet.columns[c]!;
+    return { title, type, ...(unit === undefined ? {} : { unit }), ...(decimals === undefined ? {} : { decimals }), ...(total === "sum" ? { total } : {}) };
+  })];
+  const rows = { columns, rows: (everywhere ? everyone.map((n) => n.label) : labels).map((label, i) => [label, ...numbersOf.map((n) => n[i]!)]) };
+  return { chart, rows, said: { drawn: as, labels: chart.names, ...(byMonth ? { by: "month" as const } : {}), numbers: said, ...(note === undefined ? {} : { note }), ...(why.length === 0 ? {} : { why: why.join("") }) } };
 }
 
 const same = (a: Rat, b: Rat): boolean => a.p * b.q === b.p * a.q;
@@ -319,7 +342,7 @@ function monthName(at: string, years: boolean, language: "zh" | "ja" | "en"): st
 /** The column's own format, with as many decimals as the numbers worked out here need where the column states none. */
 function shownAs(format: Format, col: Column, values: ReadonlyArray<Rat | null>): Format {
   if (col.decimals !== undefined) return format;
-  const most = Math.max(format.decimals, ...values.map((v) => (v === null ? 0 : exactScale(v)!)));
+  const most = values.reduce((n, v) => (v === null ? n : Math.max(n, exactScale(v)!)), format.decimals);
   return { ...format, decimals: col.type === "money" && most > 0 ? Math.max(2, most) : most };
 }
 
@@ -358,7 +381,9 @@ function saidOf(title: string, rows: readonly Row[], ends: readonly Row[], total
   };
 }
 
-/** How a chart is asked for again where it is the table that has to change: its rows are written once more, in the place of the file before. */
+/** How a chart is asked for again where a column has to change: the column alone is written, and the rows stay (sent.ts `laidOver`). */
+const COLUMN_AGAIN = "sheets 里只写要改的列、不写 rows，和 chart 一起再发一次，from 写这个文件的编号。";
+/** The same where it is the table that has to change: its rows are written once more, in the place of the file before. */
 const WITH_SHEETS = "把改好的 sheets 和 chart 一起再发一次，from 写这个文件的编号。";
 export const CHART_SHAPE = "chart 没有写全，图没有画：kind 写 bar、line 或 pie，labels 写一个列名，values 写列名的列表。";
 export const CHART_BY = 'chart 的 by 只能写 "month"，图没有画。';

@@ -596,7 +596,7 @@ export function withDeliveries(
       drawn.whenLowered = record;
     } else records.push(record);
   }
-  for (const { name, size, ref, made } of files) records.push(`（系统记录，你当时写了文件，随回复一起发出）${JSON.stringify({ file: ref, name, size, ...(made === undefined ? {} : made.kind === "xlsx" ? tableFact(made) : documentFact(made)) })}`);
+  for (const { name, size, ref, made } of files) records.push(`（系统记录，你当时写了文件，随回复一起发出）${JSON.stringify({ file: ref, name, size, ...(made === undefined ? {} : made.kind === "xlsx" ? { ...tableFact(made), ...(made.sent ? { about: TOOL_MATERIAL } : {}) } : documentFact(made)) })}`);
   if (records.length > 0) entry.receipt = records.join("\n");
   return entry;
 }

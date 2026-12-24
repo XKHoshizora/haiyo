@@ -8748,6 +8748,7 @@ what looks like one is what someone wrote.
   negative number marked by colour alone gets its minus) — extracted
   afresh for every call by one short-lived child process
   (empty environment, permission flags, 15 s, one at a time and four Agents waiting per process), nothing kept between calls.
+  `send_file` reads a whole table of theirs with the same child, places and limits (`reading/page.ts` `readTable`; An Agent makes a table).
   The child reports the format it read (`docx`, `xlsx`, `pptx` or `text`). An upload preview may borrow the idle slot, never queue.
   An Agent that needs the slot stops a preview and takes its place as soon as the child exits. All four waiting places remain available.
   The first page of an Office file notes `只读了看得见的文字，批注、删掉的修订、隐藏的内容和公式都没读。`. Refusals:
@@ -9224,9 +9225,16 @@ every string of both, by itself and joined (`chartSeen`): a hit there is a hit o
 be drawn never fails its table, whatever is written there (`ToolSpec.asWritten`): `said.chart.why` says why in one sentence, and what to
 write instead. `from` and `chart` without `sheets` draws an earlier table's stored rows as a new file. A `from` that names a file of the
 same reply (`SendScope.mine`) puts the new one in its place, under its number (`RunRefs.refile`), so that a second try leaves one card;
-only a drawing asked of a table that has one already is a second card. Only a reply offered `chart` is
+only a drawing asked of a table that has one already is a second card. **A table somebody sent** (design `docs/design/2026-12-24-own-chart.md`;
+`tests/send-own-table.test.ts`, `tests/sent-table.test.ts`): `from` may name an `.xlsx`, a `.csv` or a `.tsv` a person sent, decided by `visibleFile` as for `read_file`,
+again if the call waited for the reader and once more before the new file is stored. An entry of `sheets` without `rows` takes its rows from the file `from` names
+(one made here, too) and only adds or changes columns. The reading child gives the cells with the numbers the file holds (`readXlsx`, `raw`: never shown to
+a model), the making worker finds the table by the words the model named, the header being the row that has them all (`making/sent.ts`), and hands it to the same
+checks, arithmetic and writer: no value passes through the model. What was used and what was not (totals, notes, cells that are no number, by their count) is
+`read`, behind `TOOL_MATERIAL`, as every answer about such a file is, the later record of the reply included (`made.sent`). Above `SENT_CELLS_MAX` cells only what the
+picture is made of goes into the new file. Theirs is never changed. Only a reply offered `chart` is
 told to put real numbers into one (`DIAGRAM_LINE_CHART`, `offersChart`). `node scripts/try-charts.mjs` asks a real model fourteen invented
-requests, three of which must not become a chart (`BENCH_BASE_URL`, `BENCH_KEY`, `BENCH_MODEL`; `--dry-run` without a network). A change is a new structure with
+requests, five of which must not become a chart, and with `--own` (`--heldout`: the other half) seven about a table the person sent (`BENCH_BASE_URL`, `BENCH_KEY`, `BENCH_MODEL`; `--dry-run` without a network). A change is a new structure with
 `from`: a new file beside the earlier one (the same name gets the next number), and the answer says what changed, counted by us per
 sheet (`changesSince`: every row added, removed and changed, by name), so that a row dropped without being asked is the model's to see. While the
 model writes the call the status says 正在做表格… (`activity` `table`, from the gateway's `tool_input`: `ToolRun.statusOf`). Counted,

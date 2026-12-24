@@ -12,6 +12,13 @@ import type { Zip } from "./zip.ts";
  * as last saved (a formula's cached value, never the formula), a number as its format shows it (number-format.ts: `12,000.00`, `15%`,
  * a date in ISO form, blank where the format shows it blank); a tab, line break or backslash inside a cell is written `\t`, `\n`, `\\`.
  * Not read: comments, phonetic guides, defined names.
+ *
+ * `raw`: the same text for our own code to take a table out of (making/sent.ts), never shown to anybody. Beside what a cell shows it says
+ * what a person sees in Excel and the text cannot: after the field, `\=` and the number the file holds where that is not what is shown
+ * (`1.2万` is 12000), or `\?` for a formula saved without its value, and before either `\+` or `\~` for a formula that adds up, or averages,
+ * other rows of its own column: a total, whatever its row is called; after a sheet's rows, a line `\m` with the first row, the column and the
+ * last row of each merge that spans rows (its column counted as the fields are), and a line `\h` with how many rows and columns with
+ * something in them are hidden. (A backslash of the cell's own is written `\\`, so none of these can be a cell's words.)
  */
 
 /** The part that makes a zip a workbook. */
@@ -56,6 +63,32 @@ async function workbook(zip: Zip): Promise<Workbook> {
 
 /** A cell's text written on one line: a backslash, tab or line break as `\\`, `\t`, `\n`. */
 const oneLine = (s: string): string => s.replace(/\\/g, "\\\\").replace(/\t/g, "\\t").replace(/\r\n|\r|\n/g, "\\n");
+
+/** What a formula in `column` and `row` makes of other rows of its own column (`SUM(D3:D9)` in D10; a table's total row), or nothing. */
+function rowsAdded(formula: string, column: number, row: number): "" | "\\+" | "\\~" {
+  const m = /^\s*(?:(SUM)|(AVERAGE)|SUBTOTAL\(\s*(?:10)?([19])\s*,)\(?([^()!]*)\)\s*$/i.exec(formula.slice(0, 1000));
+  if (m === null) return "";
+  const says = m[2] !== undefined || m[3] === "1" ? "\\~" : "\\+";
+  if (m[3] !== undefined && /\[[^[\]]+\]\s*$/.test(m[4]!)) return says;
+  const ranges = m[4]!.split(",").map((r) => /^\s*\$?([A-Z]{1,3})\$?([0-9]+):\$?([A-Z]{1,3})\$?([0-9]+)\s*$/i.exec(r));
+  const own = ranges.some((r) => r !== null && r[1]!.toUpperCase() === r[3]!.toUpperCase() && columnOf(`${r[1]!.toUpperCase()}1`) === column && Number(r[2]) < Number(r[4]) && (row < Number(r[2]) || row > Number(r[4])));
+  return own ? says : "";
+}
+
+/** What stands beside a field that shows `text` (`raw`): the number the file holds, where the text is not its digits; a formula without a value; a total. */
+function besideOf(cell: { type: string; value: string; formula: string | null; valued: boolean }, text: string, added: string): string {
+  if (cell.formula !== null && !cell.valued) return `${added}\\?`;
+  // (Digits with a point, too: beside a text "1.234" somebody typed, that may be a thousand, they are a number whatever the column says.)
+  return added + (cell.type === "n" && text !== "" && (cell.value !== text || text.includes(".")) && cell.value.trim() !== "" && Number.isFinite(Number(cell.value)) ? `\\=${cell.value.trim()}` : "");
+}
+
+/** The rows and the first column of a merge (`B3:B5` → 3, 2, 5), when it spans rows. */
+function mergeOf(ref: string): { top: number; column: number; bottom: number } | null {
+  const [from, to] = ref.split(":");
+  const column = columnOf(from ?? "");
+  const [top, bottom] = [from, to].map((r) => Number(/[0-9]+$/.exec(r ?? "")?.[0] ?? 0)) as [number, number];
+  return column === null || top < 1 || bottom <= top ? null : { top, column, bottom };
+}
 
 /** Column number of a cell reference (`AB12` → 28), or null. */
 function columnOf(ref: string): number | null {
@@ -111,7 +144,7 @@ async function sharedStrings(zip: Zip, part: string | null): Promise<string[]> {
   return out;
 }
 
-export async function readXlsx(zip: Zip, out: Emitter): Promise<void> {
+export async function readXlsx(zip: Zip, out: Emitter, raw = false): Promise<void> {
   const book = await workbook(zip);
   if (book.shared !== null) await scanPart(zip, book.shared, NOTHING);
   if (book.styles !== null) await scanPart(zip, book.styles, NOTHING);
@@ -156,9 +189,17 @@ export async function readXlsx(zip: Zip, out: Emitter): Promise<void> {
     let row = 0;
     let rowHidden = false;
     let values = new Map<number, string>();
+    // (For `raw`: what stands beside a field, the merges that span rows, and what is hidden with something in it.)
+    let beside = new Map<number, string>();
+    const merges: Array<{ top: number; column: number; bottom: number }> = [];
+    /** (A formula drawn over several cells stands in the first of them alone: what it was there, by its number.) */
+    const drawnOver = new Map<string, string>();
+    let hiddenRows = 0;
+    let rowHeld = false;
+    const hiddenHeld = new Set<number>();
     let column = 0;
-    let cell = { type: "n", style: GENERAL, value: "", inline: "" };
-    let where: "" | "v" | "is" = "";
+    let cell: { type: string; style: Style; value: string; inline: string; formula: string | null; drawn: string | undefined; valued: boolean } = { type: "n", style: GENERAL, value: "", inline: "", formula: null, drawn: undefined, valued: false };
+    let where: "" | "v" | "f" | "is" = "";
     let inText = false;
     let phonetic = 0;
     await scanPart(zip, sheet.part, {
@@ -177,6 +218,8 @@ export async function readXlsx(zip: Zip, out: Emitter): Promise<void> {
             rowHidden = yes(attrs.get("hidden"));
             rowStyle = yes(attrs.get("customFormat")) ? styles[Number(attrs.get("s") ?? 0)] : undefined;
             values = new Map();
+            beside = new Map();
+            rowHeld = false;
             column = 0;
             break;
           }
@@ -189,12 +232,23 @@ export async function readXlsx(zip: Zip, out: Emitter): Promise<void> {
             // selects the workbook's first style, even when the rest of the row is blank.
             const own = attrs.get("s");
             const s = own === undefined ? rowStyle ?? columnStyles.find(({ lo, hi }) => lo <= c && c <= hi)?.style : styles[Number(own)];
-            cell = { type: attrs.get("t") ?? "n", style: s ?? styles[0] ?? GENERAL, value: "", inline: "" };
+            cell = { type: attrs.get("t") ?? "n", style: s ?? styles[0] ?? GENERAL, value: "", inline: "", formula: null, drawn: undefined, valued: false };
             break;
           }
           case "v":
             where = "v";
+            cell.valued = true;
             break;
+          case "f":
+            cell.formula = "";
+            cell.drawn = attrs.get("t") === "shared" ? attrs.get("si") : undefined;
+            if (raw) where = "f";
+            break;
+          case "mergeCell": {
+            const merge = raw ? mergeOf(attrs.get("ref") ?? "") : null;
+            if (merge !== null && !columnHidden(merge.column)) merges.push(merge);
+            break;
+          }
           case "is":
             where = "is";
             break;
@@ -209,6 +263,7 @@ export async function readXlsx(zip: Zip, out: Emitter): Promise<void> {
       close(name) {
         switch (name) {
           case "v":
+          case "f":
           case "is":
             where = "";
             break;
@@ -221,17 +276,28 @@ export async function readXlsx(zip: Zip, out: Emitter): Promise<void> {
           case "c":
             if (!rowHidden && !columnHidden(column)) {
               const text = shown(cell.type, cell.style, cell.value, cell.inline);
-              if (text !== "") values.set(column, text);
+              let added = "";
+              if (raw && cell.formula !== null) {
+                added = cell.formula === "" && cell.drawn !== undefined ? (drawnOver.get(cell.drawn) ?? "") : rowsAdded(cell.formula, column, row);
+                if (cell.formula !== "" && cell.drawn !== undefined) drawnOver.set(cell.drawn, added);
+              }
+              const said = raw ? besideOf(cell, text, added) : "";
+              if (said !== "") beside.set(column, said);
+              if (text !== "" || said !== "") values.set(column, text);
+            } else if (cell.value !== "" || cell.inline !== "") {
+              if (rowHidden) rowHeld = true;
+              else hiddenHeld.add(column);
             }
             break;
           case "row": {
+            if (rowHeld) hiddenRows++;
             if (rowHidden || values.size === 0) break;
             const last = Math.max(...values.keys());
             // A few bytes in each cell can point at the same very long shared string. Building an escaped line first
             // multiplies that string by the width of the row before the page counter gets any say. Let it stop us at
             // any field, keeping the tabs for the empty places and the very same line ending across page boundaries.
             out.emit(String(row));
-            for (let c = 1; c <= last; c++) if (!columnHidden(c)) out.emit(`\t${oneLine(values.get(c) ?? "")}`);
+            for (let c = 1; c <= last; c++) if (!columnHidden(c)) out.emit(`\t${oneLine(values.get(c) ?? "")}${beside.get(c) ?? ""}`);
             out.emit("\n");
             break;
           }
@@ -239,8 +305,16 @@ export async function readXlsx(zip: Zip, out: Emitter): Promise<void> {
       },
       text(s) {
         if (where === "v") cell.value += s;
+        // (An array formula may be as long as anything: what says a total is short.)
+        else if (where === "f") cell.formula = cell.formula!.length > 1000 ? cell.formula : cell.formula + s;
         else if (where === "is" && inText && phonetic === 0) cell.inline += s;
       },
     });
+    for (const m of merges) {
+      let field = m.column;
+      for (let c = 1; c < m.column; c++) if (columnHidden(c)) field--;
+      out.emit(`\\m\t${m.top}\t${field}\t${m.bottom}\n`);
+    }
+    if (raw && hiddenRows + hiddenHeld.size > 0) out.emit(`\\h\t${hiddenRows}\t${hiddenHeld.size}\n`);
   }
 }

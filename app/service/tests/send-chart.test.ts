@@ -1,17 +1,18 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { DIAGRAM_LINE, DIAGRAM_LINE_CHART } from "../src/agents/runtime/prompt.ts";
-import { MADE_CHART_NOTE, READ_FILE } from "../src/agents/tools/file.ts";
+import { DIAGRAM_LINE, DIAGRAM_LINE_CHART, TOOL_MATERIAL } from "../src/agents/runtime/prompt.ts";
+import { MADE_CHART_NOTE, NO_SUCH_FILE, READ_FILE } from "../src/agents/tools/file.ts";
 import {
   CHART_ATTACHED,
   CHART_LEFT_OUT,
   CHART_NOT_DRAWN,
-  chartNoTable,
   chartNotSent,
   FILE_ATTACHED,
   fileNotHere,
   fileReplaced,
+  NOTHING_NEW,
   SEND_FILE,
   TABLE_NEEDS_SHEETS,
+  TABLE_NOT_MADE,
 } from "../src/agents/tools/send-file.ts";
 import { CHART_ONLY_TABLES, CHART_SHAPE } from "../src/attachments/making/chart.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
@@ -202,7 +203,7 @@ describe("an earlier table, drawn without being written again", () => {
     expect(files[1]!.made.sheets).toEqual(files[0]!.made.sheets);
   });
 
-  it("no such table, a file somebody sent, or a chart that cannot be drawn: nothing is sent, and the reason is said", async () => {
+  it("no such table, a file without those columns, or a chart that cannot be drawn: nothing is sent, and the reason is said", async () => {
     const w = await owned("sc_none");
     const uploaded = await app.inject({ method: "POST", url: `/api/conversations/${w.conv}/attachments`, headers: { cookie: w.owner.cookie, "content-type": MULTIPART }, payload: multipart([{ name: "file", filename: "a.csv", type: "text/csv", data: "a,b\n1,2" }]) });
     await api(app, w.owner, "POST", `/api/conversations/${w.conv}/messages`, { attachmentId: uploaded.json().id, clientTxn: `sc${++txn}` });
@@ -221,8 +222,8 @@ describe("an earlier table, drawn without being written again", () => {
       .reply("画不了。");
     await app.agentWorker.runOnce();
     expect(resultsOf(gateway.calls.at(-1)!)).toEqual([
-      { error: chartNoTable("f9") },
-      { error: chartNoTable("f1") },
+      { error: `${NO_SUCH_FILE}${NOTHING_NEW}` },
+      { about: TOOL_MATERIAL, error: TABLE_NOT_MADE, problems: ["文件里没有对上「日期」「支出」这几列。文件里有的列：a、b。用文件里的列名再发一次。"] },
       { error: chartNotSent("「项目」不是数字列，图没有画。数字列有：支出。") },
       { error: TABLE_NEEDS_SHEETS },
     ]);

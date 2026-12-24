@@ -106,6 +106,9 @@ export function significantDigits(r: Rat): number {
   return decimalText(r).replace(/^-/, "").replace(".", "").replace(/^0+/, "").replace(/0+$/, "").length;
 }
 
+/** `r` with the 15 digits a spreadsheet keeps of it, where it has more. */
+export const fifteen = (r: Rat): Rat => (significantDigits(r) > DIGITS_MAX ? excelDigits(toNumber(r)) : r);
+
 /** `r` as a JSON number: exact, since it has at most 15 significant digits (every number a table stores does). */
 export const toNumber = (r: Rat): number => Number(decimalText(r));
 

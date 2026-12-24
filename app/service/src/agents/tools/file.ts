@@ -60,7 +60,7 @@ export const VISIBLE_ONLY = "只读了看得见的文字，批注、删掉的修
  * The first page of a workbook an Agent made here: the structure it was made from, calc cells and totals filled in with what the
  * file shows. A change is a new structure (send-file.ts, `from`).
  */
-export const MADE_NOTE = "这是这个表格的结构，calc 列和 totals 的数是系统算的。要在它的基础上改，就把整个结构改好，用 send_file 发一个新的 .xlsx，from 写这个文件的编号。";
+export const MADE_NOTE = "这是这个表格的结构，calc 列和 totals 的数是系统算的。要在它的基础上改，就把整个结构改好，用 send_file 发一个新的 .xlsx，from 写这个文件的编号；只加一列或改一列的算法，sheets 里就只写那一列、不写 rows。";
 /** The same for a workbook with a chart (`chart` in its structure): a drawing changed is not a table written again. */
 export const MADE_CHART_NOTE = `${MADE_NOTE}只换图的画法，就不用写表：send_file 只写 name、from 和 chart。`;
 /** The first page of a Word file or a PDF an Agent made here: the Markdown it was made from. */
@@ -68,7 +68,7 @@ export const MADE_DOCUMENT_NOTE = "这是这个文档的内容（Markdown）。�
 /** The types of a file an Agent may have made here (send-file.ts). */
 const MADE_MIMES: ReadonlySet<string> = new Set([XLSX_MIME, DOCX_MIME, PDF_MIME]);
 /** What each refusal of the reader tells the model; `not_document` is what any file that is not text was always told. */
-const FAILED_AS: Readonly<Record<PageFailure, string>> = {
+export const FAILED_AS: Readonly<Record<PageFailure, string>> = {
   missing: FILE_MISSING,
   off: OFFICE_OFF,
   old: OLD_OFFICE,

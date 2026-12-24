@@ -10,7 +10,7 @@ import type { Zip } from "./zip.ts";
  *
  * Jobs: `office` reads a .docx, .xlsx or .pptx — which one is decided by the part the zip holds, never by a name or type — and
  * answers `{ ok, kind, end }` and the characters `[from, chars)` of its text (`end`: the text ended there; `pictures: true` beside them
- * when the file holds pictures or charts, `PICTURED`), or `{ ok: false, code }` (zip.ts `ReadCode`). `text` reads the bytes (the file's first 4 MB at most; `complete` when that is all of it) as one of the old
+ * when the file holds pictures or charts, `PICTURED`), or `{ ok: false, code }` (zip.ts `ReadCode`); with `raw`, a workbook alone, its cells for our own code (xlsx.ts). `text` reads the bytes (the file's first 4 MB at most; `complete` when that is all of it) as one of the old
  * encodings text.ts knows, the same way. `limits` reports the process's data limit (`RLIMIT_DATA`, launch.ts) as /proc/self/limits gives it (null where there is
  * none); `alloc` takes memory in 64 MiB steps up to `upTo` and says whether it got there (the start-up check, gate.ts, expects it
  * not to). Every header carries the process's peak resident memory in KiB (`rss`), which the service does not log.
@@ -22,7 +22,7 @@ import type { Zip } from "./zip.ts";
 
 /** The reading modules, loaded by `load`. */
 interface Readers {
-  formats: ReadonlyArray<readonly [string, Exclude<ReadKind, "text">, (zip: Zip, out: Emitter) => Promise<void>]>;
+  formats: ReadonlyArray<readonly [string, Exclude<ReadKind, "text">, (zip: Zip, out: Emitter, raw?: boolean) => Promise<void>]>;
   scan: typeof import("./scan.ts");
   readText: (typeof import("./text.ts"))["readText"];
   readZip: (typeof import("./zip.ts"))["readZip"];
@@ -169,7 +169,9 @@ async function run(r: Readers): Promise<void> {
     case "office": {
       const zip = r.readZip(bytes);
       const [, kind, read] = officeReader(r, zip);
-      return paged(r, job, kind, (out) => read(zip, out), { pictures: [...zip.entries.keys()].some((name) => PICTURED.test(name)) });
+      // (Asked for a table's cells, which nothing else has.)
+      if (job.raw === true && kind !== "xlsx") throw new r.scan.ReadError("not_document", "no workbook");
+      return paged(r, job, kind, (out) => read(zip, out, job.raw === true), { pictures: [...zip.entries.keys()].some((name) => PICTURED.test(name)) });
     }
     case "text": {
       const complete = job.complete === true;

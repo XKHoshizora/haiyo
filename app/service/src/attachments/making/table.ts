@@ -1,6 +1,6 @@
 import { isRecord } from "../../record.ts";
 import type { Chart, ChartSaid } from "./chart.ts";
-import { add, decimalText, DIGITS_MAX, div, exactScale, excelDigits, fixed, HUNDRED, mul, neg, parseDecimal, rat, roundHalfAway, roundHalfEven, shortestDecimal, significantDigits, sub, toNumber, ZERO, type Rat } from "./decimal.ts";
+import { add, decimalText, DIGITS_MAX, div, exactScale, excelDigits, fifteen, fixed, HUNDRED, mul, neg, parseDecimal, rat, roundHalfAway, roundHalfEven, shortestDecimal, significantDigits, sub, toNumber, ZERO, type Rat } from "./decimal.ts";
 
 /**
  * A table an Agent makes (design 2026-12-16, docs/design/2026-12-16-office-files.md §1, §5; the second review's rules): what the model
@@ -13,7 +13,7 @@ import { add, decimalText, DIGITS_MAX, div, exactScale, excelDigits, fixed, HUND
  *  - Every calculation is exact (decimal.ts: rationals of big integers, no binary floating point). A result is an exact decimal of at
  *    most 15 significant digits, or the table is refused — never rounded; only a division can leave a result without an exact decimal,
  *    and it is rounded to the column's decimals (its formula then carries ROUND, so Excel shows the same).
- *  - Totals only by declaration (`total`: `sum` for numbers and money, `avg` for percentages); we write the totals row. A row the model
+ *  - Totals only by declaration (`total`: `sum` for numbers and money, `avg` for any number); we write the totals row. A row the model
  *    labelled as a total is refused. A sum alone is never evidence of a total.
  *  - A formula only from our code (`calc`, `total`); text is stored as written, so text never becomes a formula in any program.
  *
@@ -63,6 +63,8 @@ export interface Table {
   sheets: Sheet[];
   /** What the model was told of the chart drawn of it (chart.ts): a later reply reads the same. */
   chart?: ChartSaid;
+  /** Its rows come out of a file somebody sent (sent.ts): `checkTable` reads them as `theirs` whenever it is written again. */
+  sent?: true;
 }
 
 /** The most problems one answer lists; the rest are counted (「还有 N 处」). */
@@ -318,22 +320,26 @@ export function formulaOf(e: Expr, row: number): string {
 }
 
 class DivisionByZero extends Error {}
-/** `e` for one row, exactly, by the values of `value(col)` (null when a cell it uses is empty: then it is empty too). */
-function evaluate(e: Expr, value: (col: number) => Rat | null): Rat | null {
+/**
+ * `e` for one row, exactly, by the values of `value(col)` (null when a cell it uses is empty: then it is empty too; `nothing`: an empty
+ * cell adds nothing to another that is there, as in every spreadsheet).
+ */
+function evaluate(e: Expr, value: (col: number) => Rat | null, nothing: boolean): Rat | null {
   switch (e.k) {
     case "num":
       return parseDecimal(e.text)!;
     case "ref":
       return value(e.col);
     case "neg": {
-      const v = evaluate(e.e, value);
+      const v = evaluate(e.e, value, nothing);
       return v === null ? null : neg(v);
     }
     case "group":
-      return evaluate(e.e, value);
+      return evaluate(e.e, value, nothing);
     case "op": {
-      const a = evaluate(e.a, value);
-      const b = evaluate(e.b, value);
+      const a = evaluate(e.a, value, nothing);
+      const b = evaluate(e.b, value, nothing);
+      if (nothing && (e.op === "+" || e.op === "-") && (a === null) !== (b === null)) return a ?? (e.op === "-" ? neg(b!) : b);
       if (a === null || b === null) return null;
       if (e.op === "/" && b.p === 0n) throw new DivisionByZero();
       return e.op === "+" ? add(a, b) : e.op === "-" ? sub(a, b) : e.op === "*" ? mul(a, b) : div(a, b);
@@ -399,7 +405,14 @@ export interface Checked {
   file: Array<Array<Array<FileNumber | null>>>;
   /** Per sheet, per column: the declared total as the file holds it. */
   totals: Array<Array<FileNumber | undefined>>;
+  /** What could not be worked out of `theirs` and was left empty: a fact a column. */
+  left: string[];
 }
+/**
+ * Who wrote the numbers of a table: the model, now (`model`); this code, a table made here that is written again (`ours`); a person, in
+ * a file they sent (`theirs`).
+ */
+export type Author = "model" | "ours" | "theirs";
 
 export type CheckOutcome = { ok: true; checked: Checked } | { ok: false; problems: Problem[] };
 
@@ -435,10 +448,12 @@ const UNIT = /^[^\d"'\\[\]()（）\n\t]{1,8}$/u;
 
 /**
  * Checks what the model wrote as `sheets` and calculates it, exactly. Every problem is one plain fact, in the order met; nothing is
- * made when there is one. `stored`: a table made here, read back to be written again. Its decimals may be ours (`calculate` gives a
- * division as many as it needs), so the bound set for what a model writes is not asked of them.
+ * made when there is one. A table that is `ours` may have more decimals than a model may write (`calculate` gives a division as many as
+ * it needs). One that is `theirs` cannot be sent back to be mended, so what its numbers are is taken as it is: a name with 合计 in it is
+ * a name (its totals were taken out: sent.ts), more decimals than are shown are kept, a result keeps a spreadsheet's 15 digits, and what
+ * cannot be worked out in a row is left empty and told (`left`).
  */
-export function checkTable(input: unknown, clean: (text: string) => string = (text) => text, stored = false): CheckOutcome {
+export function checkTable(input: unknown, clean: (text: string) => string = (text) => text, by: Author = "model"): CheckOutcome {
   const problems: Problem[] = [];
   const problem = (check: Check, text: string) => void problems.push({ check, text });
   if (!Array.isArray(input) || input.length === 0) return { ok: false, problems: [{ check: "empty", text: "sheets 是空的：至少要有一张表，每张表写 columns 和 rows。" }] };
@@ -480,7 +495,7 @@ export function checkTable(input: unknown, clean: (text: string) => string = (te
       if (col.decimals !== undefined && col.decimals !== null) {
         const decimals = wholeOf(col.decimals);
         if (!numeric) problem("shape", `${sheetLabel}「${title}」不是数字列，不写 decimals。`);
-        else if (!Number.isSafeInteger(decimals) || decimals < 0 || decimals > (stored ? DIGITS_MAX : DECIMALS_MAX)) problem("shape", `${sheetLabel}「${title}」的 decimals 是 0 到 ${DECIMALS_MAX} 的整数。`);
+        else if (!Number.isSafeInteger(decimals) || decimals < 0 || decimals > (by === "model" ? DECIMALS_MAX : DIGITS_MAX)) problem("shape", `${sheetLabel}「${title}」的 decimals 是 0 到 ${DECIMALS_MAX} 的整数。`);
         else column.decimals = decimals;
       }
       if (col.calc !== undefined && col.calc !== null && col.calc !== "") {
@@ -489,7 +504,7 @@ export function checkTable(input: unknown, clean: (text: string) => string = (te
       }
       if (col.total !== undefined && col.total !== null && col.total !== "") {
         if (col.total === "sum" && (type === "number" || type === "money")) column.total = "sum";
-        else if (col.total === "avg" && type === "percent") column.total = "avg";
+        else if (col.total === "avg" && numeric) column.total = "avg";
         else problem("formula", `${sheetLabel}「${title}」的 total：数字和金额列写 "sum"，百分比列写 "avg"，别的列不写。`);
       }
       columns.push(column);
@@ -542,7 +557,7 @@ export function checkTable(input: unknown, clean: (text: string) => string = (te
       for (const [c, col] of columns.entries()) {
         const v: unknown = c < row.length ? row[c] : null;
         // A calc column's cells are ours: whatever was written there is not read.
-        const read = col.calc !== undefined ? null : readCell(col, v, clean);
+        const read = col.calc !== undefined ? null : readCell(col, v, clean, by);
         if (read !== null && typeof read === "object" && "problem" in read) {
           problem("value", read.problem(`${sheetLabel}「${col.title}」第 ${r + 1} 行`));
           cells.push(null);
@@ -563,7 +578,7 @@ export function checkTable(input: unknown, clean: (text: string) => string = (te
 
     // A row the model typed as a total: ours to write, so it is refused — by a total's label in any of its text cells (a blank SKU
     // with "Total" under the description is one). By its words only: numbers alone never make a total (1, 2, 3 are numbers).
-    for (const row of rows) {
+    for (const row of by === "theirs" ? [] : rows) {
       if (row.cells.some((v, c) => columns[c]!.type === "text" && typeof v === "string" && totalWord(v))) {
         problem("total_claim", `${sheetLabel}第 ${row.at} 行是合计行：合计由系统算，不要自己写。删掉这一行，在要合计的列上写 total（数字和金额列 "sum"，百分比列 "avg"）。`);
       }
@@ -576,14 +591,14 @@ export function checkTable(input: unknown, clean: (text: string) => string = (te
     exactSheets.push(exact);
   }
   if (problems.length > 0) return { ok: false, problems };
-  return calculate(sheets, exprs, exactSheets);
+  return calculate(sheets, exprs, exactSheets, by === "theirs");
 }
 
 /**
  * A cell of `col` read from what the model wrote: its stored value (a number exactly), or how to say what is wrong with it. `clean`
  * (the run's mark taken out) is applied to text alone: a number is digits, and taking anything out of it would change it.
  */
-function readCell(col: Column, v: unknown, clean: (text: string) => string): Cell | { rat: Rat } | { problem: (where: string) => string } {
+function readCell(col: Column, v: unknown, clean: (text: string) => string, by: Author): Cell | { rat: Rat } | { problem: (where: string) => string } {
   if (v === null || v === undefined || (typeof v === "string" && cellText(v).trim() === "")) return null;
   // A provider that parsed the arguments may have lost digits before we saw the call. Never send its approximation back as a hint.
   if (typeof v === "number") return { problem: (where) => `${where}的原始数字无法确认，请按原始记录重新填写，用引号写成文字。` };
@@ -600,7 +615,7 @@ function readCell(col: Column, v: unknown, clean: (text: string) => string): Cel
       if (!Number.isFinite(toNumber(n))) return { problem: (where) => `${where}的数太大，Excel 存不下。请换个单位。` };
       if (significantDigits(n) > DIGITS_MAX) return { problem: (where) => `${where}的 ${shortly(shownAs)} 超过 ${DIGITS_MAX} 位有效数字，Excel 存不准；编号这类写进 text 列，加引号写成文字。` };
       const scale = exactScale(n)!;
-      if (col.decimals !== undefined && scale > col.decimals) return { problem: (where) => `${where}的 ${shortly(shownAs)} 有 ${scale} 位小数，这一列的 decimals 是 ${col.decimals}。` };
+      if (by !== "theirs" && col.decimals !== undefined && scale > col.decimals) return { problem: (where) => `${where}的 ${shortly(shownAs)} 有 ${scale} 位小数，这一列的 decimals 是 ${col.decimals}。` };
       return { rat: n };
     }
     case "date": {
@@ -675,7 +690,8 @@ export const SHOWN_DECIMALS_MAX = 30;
 export function formatOf(col: Column, values: readonly number[]): Format {
   if (col.type === "text" || col.type === "link" || col.type === "source") return { kind: "text", decimals: 0 };
   if (col.type === "date") return { kind: "date", decimals: 0 };
-  const most = Math.min(SHOWN_DECIMALS_MAX, Math.max(0, ...values.map((v) => exactScale(ratOf(v))!)));
+  // (Counted only where the column does not say: a table somebody sent may have 200,000 rows.)
+  const most = col.decimals !== undefined ? 0 : Math.min(SHOWN_DECIMALS_MAX, values.reduce((n, v) => Math.max(n, exactScale(ratOf(v))!), 0));
   const decimals = col.decimals ?? (col.type === "money" && most > 0 ? Math.max(2, most) : most);
   return { kind: col.type, decimals };
 }
@@ -715,10 +731,12 @@ export function excelShown(format: Format, x: number): string {
  * is rounded half to even to its column's decimals, its formula carrying ROUND; a result of more than 15 significant digits, a date
  * outside the days Excel counts truly, or a division by zero is refused — nothing is rounded otherwise. Then Excel's own arithmetic is
  * run over the same formulas (`excelEvaluate`, on doubles): where Excel would SHOW a value other than ours, the cell is refused rather
- * than cached with a value Excel would replace.
+ * than cached with a value Excel would replace. Of a table that is `theirs` no row can be sent back for it: its result keeps the 15
+ * digits, or is left empty.
  */
-function calculate(sheets: Sheet[], exprs: Array<Array<Expr | undefined>>, exact: Array<Array<Array<Rat | null>>>): CheckOutcome {
+function calculate(sheets: Sheet[], exprs: Array<Array<Expr | undefined>>, exact: Array<Array<Array<Rat | null>>>, theirs: boolean): CheckOutcome {
   const problems: Problem[] = [];
+  const left: string[] = [];
   const problem = (text: string) => void problems.push({ check: "formula", text });
   const file: Checked["file"] = [];
   const totals: Checked["totals"] = [];
@@ -741,7 +759,7 @@ function calculate(sheets: Sheet[], exprs: Array<Array<Expr | undefined>>, exact
     const places = (k: number): number => {
       const col = sheet.columns[k]!;
       if (col.decimals !== undefined) return col.decimals;
-      return Math.max(0, ...sheet.rows.map((row) => (typeof row[k] === "number" ? exactScale(ratOf(row[k] as number))! : 0)));
+      return sheet.rows.reduce((n, row) => (typeof row[k] === "number" ? Math.max(n, exactScale(ratOf(row[k] as number))!) : n), 0);
     };
     for (const c of calcOrder(sheetExprs).order) {
       const col = sheet.columns[c]!;
@@ -750,20 +768,25 @@ function calculate(sheets: Sheet[], exprs: Array<Array<Expr | undefined>>, exact
       // A calc that divides and states no decimals gets them from what it divides (at least `DECIMALS_DEFAULT`): kept with the column,
       // so that what it is rounded to is what it shows and what a later reply reads.
       if (rounds && col.decimals === undefined) {
-        const required = Math.max(DECIMALS_DEFAULT, operandDecimals(e, places));
+        const required = Math.min(theirs ? DECIMALS_MAX : Number.POSITIVE_INFINITY, Math.max(DECIMALS_DEFAULT, operandDecimals(e, places)));
         if (required > DIGITS_MAX) {
           problem(`${where}「${col.title}」的除法需要保留 ${required} 位小数，不能截到 ${DIGITS_MAX} 位。请换个单位。`);
           continue;
         }
         col.decimals = required;
       }
+      const empty: number[] = [];
       for (const r of sheet.rows.keys()) {
         const what = `${where}「${col.title}」第 ${r + 1} 行`;
+        const cannot = (text: string): void => {
+          if (theirs) empty.push(r + 1);
+          else problem(text);
+        };
         let v: Rat | null;
         try {
-          v = evaluate(e, (k) => held[r]![k] ?? null);
+          v = evaluate(e, (k) => held[r]![k] ?? null, theirs);
         } catch {
-          problem(`${what}要除以 0，算不出来。`);
+          cannot(`${what}要除以 0，算不出来。`);
           continue;
         }
         if (v === null) continue;
@@ -772,10 +795,11 @@ function calculate(sheets: Sheet[], exprs: Array<Array<Expr | undefined>>, exact
         let own = col.type === "percent" ? mul(v, HUNDRED) : v;
         if (rounds) {
           const exactly = own;
-          own = roundHalfEven(own, decimalsOf(col));
+          // (Where nothing is refused, what lies halfway goes as Excel's ROUND has it: up.)
+          own = (theirs ? roundHalfAway : roundHalfEven)(own, decimalsOf(col));
           formula = `ROUND(${formula},${decimalsOf(col) + (col.type === "percent" ? 2 : 0)})`;
           // (Nothing nonzero comes out as zero.)
-          if (own.p === 0n && exactly.p !== 0n) {
+          if (own.p === 0n && exactly.p !== 0n && !theirs) {
             problem(`${what}算出来不是 0，按这一列的 ${decimalsOf(col)} 位小数取整成了 0，看不出来。把 decimals 写大。`);
             continue;
           }
@@ -784,9 +808,10 @@ function calculate(sheets: Sheet[], exprs: Array<Array<Expr | undefined>>, exact
           continue;
         }
         if (col.type === "date" && (exactScale(own) !== 0 || own.p < BigInt(SERIAL_MIN) || own.p > BigInt(SERIAL_MAX))) {
-          problem(`${what}算出来不是 ${DATE_MIN} 到 ${DATE_MAX} 之间的一天。日期只能加减整天数。`);
+          cannot(`${what}算出来不是 ${DATE_MIN} 到 ${DATE_MAX} 之间的一天。日期只能加减整天数。`);
           continue;
         }
+        if (theirs) own = fifteen(own);
         if (significantDigits(own) > DIGITS_MAX) {
           problem(`${what}算出来是 ${decimalText(own)}，有 ${significantDigits(own)} 位有效数字，超过 Excel 能存的 ${DIGITS_MAX} 位；不会四舍五入，检查一下用到的数。`);
           continue;
@@ -795,6 +820,7 @@ function calculate(sheets: Sheet[], exprs: Array<Array<Expr | undefined>>, exact
         formulas[r]![c] = formula;
         sheet.rows[r]![c] = col.type === "date" ? isoOfSerial(Number(own.p)) : toNumber(own);
       }
+      if (empty.length > 0) left.push(`${where}「${col.title}」有 ${empty.length} 行算不出来（除以 0，或算出来不是日期），空着：第 ${empty.slice(0, 5).join("、")}${empty.length > 5 ? " 等" : ""} 行。`);
     }
     const last = sheet.rows.length + 1;
     const sheetTotals: Array<FileNumber | undefined> = [];
@@ -806,7 +832,8 @@ function calculate(sheets: Sheet[], exprs: Array<Array<Expr | undefined>>, exact
       }
       const ns = held.map((row) => row[c]).filter((n): n is Rat => n !== null && n !== undefined);
       if (ns.length === 0) {
-        problem(`${where}「${col.title}」列没有数，算不了 total。`);
+        if (theirs) delete col.total;
+        else problem(`${where}「${col.title}」列没有数，算不了 total。`);
         sheetTotals.push(undefined);
         continue;
       }
@@ -826,12 +853,13 @@ function calculate(sheets: Sheet[], exprs: Array<Array<Expr | undefined>>, exact
         const exactly = div(own, rat(BigInt(ns.length)));
         own = roundHalfEven(exactly, to);
         formula = `ROUND(AVERAGE(${range}),${to + (col.type === "percent" ? 2 : 0)})`;
-        if (own.p === 0n && exactly.p !== 0n) {
+        if (own.p === 0n && exactly.p !== 0n && !theirs) {
           problem(`${where}「${col.title}」的 total 算出来不是 0，按 ${to} 位小数取整成了 0，看不出来。把 decimals 写大。`);
           sheetTotals.push(undefined);
           continue;
         }
       }
+      if (theirs) own = fifteen(own);
       if (significantDigits(own) > DIGITS_MAX) {
         problem(`${where}「${col.title}」的 total 算出来是 ${decimalText(own)}，有 ${significantDigits(own)} 位有效数字，超过 Excel 能存的 ${DIGITS_MAX} 位；不会四舍五入。`);
         sheetTotals.push(undefined);
@@ -843,10 +871,10 @@ function calculate(sheets: Sheet[], exprs: Array<Array<Expr | undefined>>, exact
     totals.push(sheetTotals);
     if (Object.keys(stored).length > 0) sheet.totals = stored;
     file.push(held.map((row, r) => row.map((n, c) => (n === null ? null : { v: decimalText(n), ...(formulas[r]![c] === undefined ? {} : { f: formulas[r]![c] }) }))));
-    if (problems.length === before) excelAgrees(sheet, sheetExprs, file.at(-1)!, sheetTotals, where, problem);
+    if (problems.length === before && !theirs) excelAgrees(sheet, sheetExprs, file.at(-1)!, sheetTotals, where, problem);
   }
   if (problems.length > 0) return { ok: false, problems };
-  return { ok: true, checked: { table: { kind: "xlsx", sheets }, file, totals } };
+  return { ok: true, checked: { table: { kind: "xlsx", sheets, ...(theirs ? { sent: true as const } : {}) }, file, totals, left } };
 }
 
 /**

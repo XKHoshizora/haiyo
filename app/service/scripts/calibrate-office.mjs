@@ -104,7 +104,7 @@ export async function loadService() {
   const require = createRequire(join(ROOT, "package.json"));
   (await import(pathToFileURL(require.resolve("tsx/esm/api")).href)).register();
   const load = (path) => import(pathToFileURL(join(ROOT, path)).href);
-  const [prompt, runtime, context, toolbox, language, refsModule, replay, table, file, send, run, ooxml, config] = await Promise.all([
+  const [prompt, runtime, context, toolbox, language, refsModule, replay, table, file, send, run, sent, tokens, ooxml, config] = await Promise.all([
     load("src/agents/runtime/prompt.ts"),
     load("src/agents/runtime/context.ts"),
     load("src/agents/context.ts"),
@@ -116,10 +116,12 @@ export async function loadService() {
     load("src/agents/tools/file.ts"),
     load("src/agents/tools/send-file.ts"),
     load("src/attachments/making/run.ts"),
+    load("src/attachments/making/sent.ts"),
+    load("src/metering/tokens.ts"),
     load("tests/helpers/ooxml.ts"),
     load("src/config.ts"),
   ]);
-  return { prompt, runtime, context, toolbox, language, refsModule, replay, table, file, send, run, ooxml, config };
+  return { prompt, runtime, context, toolbox, language, refsModule, replay, table, file, send, run, sent, tokens, ooxml, config };
 }
 
 // ───────── one set, as the service would ask it
@@ -147,7 +149,9 @@ function conversationOf(set, turns) {
       continue;
     }
     const ref = { id: attachmentId(++n), name: source.name, size: Buffer.byteLength(source.text), inline: false, mime: MIMES[source.kind] };
-    files.set(ref.id, { kind: "source", name: source.name, text: source.text, office: source.kind !== "text" });
+    // (`sent`: what `send_file` takes a table out of. A set holds a workbook as our reader gives it; another script may give the rest: scripts/try-charts.mjs.)
+    const sent = source.sent ?? (source.kind === "docx" ? null : { kind: source.kind, bytes: Buffer.from(source.text, "utf8") });
+    files.set(ref.id, { kind: "source", name: source.name, text: source.text, office: source.kind !== "text", sent });
     rows.push({ role: "user", text: "", files: [ref] });
   }
   // (`asIs`: a request of another script's, asked in its own words: scripts/try-charts.mjs.)
@@ -213,6 +217,24 @@ function chatBody(model, req, rounds) {
 
 const UNUSABLE_CALL = "这次调用没能执行。";
 
+/** A source's text from `from` on, as much as one result holds (tools/file.ts `paged`). */
+function pageOf(S, f, from) {
+  const rest = Array.from(f.text).slice(from);
+  if (rest.length === 0 && from > 0) return { error: S.file.FROM_PAST_END };
+  const page = (n) => {
+    const next = n < rest.length ? from + n : null;
+    const note = (f.office && from === 0 ? S.file.VISIBLE_ONLY : "") + (next === null ? "" : S.file.READ_ON);
+    return { about: S.prompt.TOOL_MATERIAL, name: f.name, from, next, ...(note === "" ? {} : { note }), text: rest.slice(0, n).join("") };
+  };
+  let [low, high] = [0, rest.length];
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    if (S.tokens.weight(JSON.stringify(page(mid))) <= S.config.DEFAULT_TOOLS.resultMaxWeight) low = mid;
+    else high = mid - 1;
+  }
+  return page(low);
+}
+
 /** Runs one tool call as the service would, for the bench: its output; a table it made is kept in `turn.made`. */
 async function runCall(S, req, run, turn, call) {
   const input = call.input;
@@ -222,8 +244,9 @@ async function runCall(S, req, run, turn, call) {
     const f = id === null ? undefined : req.files.get(id);
     if (!f) return { error: S.file.NO_SUCH_FILE };
     if (f.kind === "made") return { about: S.prompt.TOOL_MATERIAL, name: f.name, from: 0, next: null, note: f.table.chart ? S.file.MADE_CHART_NOTE : S.file.MADE_NOTE, text: JSON.stringify(S.table.modelView(f.table)) };
-    req.refs.noteRead(id, f.text);
-    return { about: S.prompt.TOOL_MATERIAL, name: f.name, from: 0, next: null, ...(f.office ? { note: S.file.VISIBLE_ONLY } : {}), text: f.text };
+    const page = pageOf(S, f, Number.isSafeInteger(input?.from) && input.from > 0 ? input.from : 0);
+    if (page.text !== undefined) req.refs.noteRead(id, page.text);
+    return page;
   }
   if (call.name !== "send_file" || !isRecord(input) || typeof input.name !== "string") return { error: UNUSABLE_CALL };
   const ext = input.name.slice(input.name.lastIndexOf(".") + 1).toLowerCase();
@@ -235,19 +258,27 @@ async function runCall(S, req, run, turn, call) {
   const from = typeof input.from === "string" ? input.from.trim() : "";
   // A table made before, asked for as a chart without its rows (send-file.ts `redrawn`).
   const redrawn = chart !== undefined && from !== "" && (input.sheets === undefined || input.sheets === null || (Array.isArray(input.sheets) && input.sheets.length === 0));
-  if (!redrawn && (input.sheets === undefined || input.sheets === null)) return { error: S.send.TABLE_NEEDS_SHEETS };
+  // That, or with columns laid over it, whose rows are never written out (`laid`).
+  const laid = redrawn || (from !== "" && Array.isArray(input.sheets) && input.sheets.some(S.sent.withoutRows));
+  if (!laid && (input.sheets === undefined || input.sheets === null)) return { error: S.send.TABLE_NEEDS_SHEETS };
   // The file it replaces, as the service finds it: a table this conversation made.
   let earlier = null;
   let fromSaid = null;
   let again = null;
+  // One the person sent (design 2026-12-24).
+  let theirs = null;
   // One of this same turn, whose place the new one takes (send-file.ts `instead`).
   let instead = null;
   const named = from === "" ? null : (req.files.get(req.refs.fileOf(from) ?? "") ?? null);
   const hadChart = named?.table?.chart !== undefined;
-  if (redrawn) {
-    again = named;
-    if (again?.kind !== "made") return { error: S.send.chartNoTable(from) };
-    if (again.thisTurn === true && !hadChart) instead = again;
+  if (laid) {
+    if (named === null) return { error: `${S.file.NO_SUCH_FILE}${S.send.NOTHING_NEW}` };
+    if (named.kind === "made") {
+      again = named;
+      if (!redrawn && named.thisTurn !== true) earlier = { ref: from, table: named.table };
+      if (named.thisTurn === true && (!redrawn || !hadChart)) instead = named;
+    } else if (named.sent) theirs = named;
+    else return { error: S.send.chartNoTable(from) };
   } else if (named?.thisTurn === true) instead = named;
   else if (from !== "") {
     if (named?.kind === "made") earlier = { ref: from, table: named.table };
@@ -270,7 +301,11 @@ async function runCall(S, req, run, turn, call) {
   // (With the arguments' own text, as the service reads a provider that streams it: every number as written.)
   const job = {
     kind: "xlsx",
-    ...(again !== null ? { sheets: null, again: again.table, earlier: null } : { sheets: input.sheets, earlier: earlier?.table ?? null, ...(typeof call.raw === "string" ? { written: call.raw } : {}) }),
+    sheets: input.sheets,
+    ...(typeof call.raw === "string" ? { written: call.raw } : {}),
+    ...(again === null ? {} : { again: again.table }),
+    ...(theirs === null ? {} : { sent: { ...theirs.sent, name: theirs.name.replace(/\.[^.]*$/, "") } }),
+    earlier: earlier?.table ?? null,
     ...(chart === undefined ? {} : { chart }),
     name: input.name,
     maxBytes: 50_000_000,
@@ -278,11 +313,12 @@ async function runCall(S, req, run, turn, call) {
     notes: [],
   };
   const built = await S.run.makeFile(job, new AbortController().signal, ask);
+  const material = theirs !== null || again?.table.sent === true ? { about: S.prompt.TOOL_MATERIAL } : {};
   if (!built.ok) {
-    if (built.why !== "problems") return { error: S.send.FILE_NOT_STORED };
+    if (built.why !== "problems") return { error: theirs !== null && built.why === "timeout" ? `${S.file.TOO_SLOW}${S.send.NOTHING_NEW}` : S.send.FILE_NOT_STORED };
     run.checksFailed++;
     for (const p of built.problems) run.failedChecks[p.check] = (run.failedChecks[p.check] ?? 0) + 1;
-    return { error: S.send.TABLE_NOT_MADE, problems: S.table.problemLines(built.problems) };
+    return { ...material, error: S.send.TABLE_NOT_MADE, problems: S.table.problemLines(built.problems) };
   }
   let opens = true;
   try {
@@ -291,21 +327,23 @@ async function runCall(S, req, run, turn, call) {
     opens = false;
   }
   run.sourceMisses += built.counts.source_misses ?? 0;
-  if (again !== null && built.made.chart === undefined) return { error: S.send.chartNotSent(built.said.chart?.why ?? "") };
+  if (redrawn && built.made.chart === undefined) return { ...material, error: S.send.chartNotSent(built.said.chart?.why ?? "") };
   // (`chart`: what the card draws, for whoever asks what a person was shown.)
   turn.made = { name: input.name, table: built.made, bytes: built.bytes.length, opens, chart: built.preview?.chart ?? null };
   // Its number in this turn, as a reply's file gets one: its own, or that of the file it takes the place of.
   const id = instead === null ? attachmentId(900 + run.made++) : req.refs.fileOf(from);
   req.files.set(id, { kind: "made", name: input.name, table: built.made, thisTurn: true });
   const file = req.refs.file(id, { conversationId: CONVERSATION, seq: 0 });
-  const changes = fromSaid ?? (instead !== null ? S.send.fileReplaced(from) : null) ?? (earlier !== null && built.changes !== null ? `比 ${earlier.ref}：${built.changes.join("；")}。` : null);
+  const changes = fromSaid ?? (theirs !== null ? S.send.sentUntouched(from) : null) ?? (instead !== null ? S.send.fileReplaced(from) : null) ?? (earlier !== null && built.changes !== null ? `比 ${earlier.ref}：${built.changes.join("；")}。` : null);
+  const note = chart === undefined ? S.send.TABLE_ATTACHED : built.said.chart?.drawn ? S.send.CHART_ATTACHED : S.send.CHART_NOT_DRAWN;
   return {
+    ...material,
     file,
     name: input.name,
     ...built.said,
     ...(changes === null ? {} : { changes }),
     ...(chart === undefined && hadChart ? { chart: S.send.CHART_LEFT_OUT } : {}),
-    note: chart === undefined ? S.send.TABLE_ATTACHED : built.said.chart?.drawn ? S.send.CHART_ATTACHED : S.send.CHART_NOT_DRAWN,
+    note: built.said.read === undefined ? note : `${note}${S.send.READ_SAID}`,
   };
 }
 
