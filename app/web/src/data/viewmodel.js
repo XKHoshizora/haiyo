@@ -436,7 +436,7 @@ export function noticeText(system, fallback, nameOf, where = {}) {
     case "memory_changed":
       // Only the owner's own conversation with the Agent shows it (the chip), never a group; the lines travel in the event.
       if (!where.agentId || !Array.isArray(system.lines)) return null;
-      text = "记忆已更新";
+      text = system.lines.length > 0 ? "记忆已更新" : "记忆没有更新";
       break;
     case "topic_reset":
       if (!where.agentId) return fallback;
