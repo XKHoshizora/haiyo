@@ -56,7 +56,7 @@ import { timedToAnswer } from "./timers/store.ts";
 import { ownerExchange } from "./exchange.ts";
 import { friendNamedSql } from "./tell/tool.ts";
 import { saidShown, timedTurn } from "./timers/words.ts";
-import { loadExtension, loadStep } from "../errands/loaders.ts";
+import { loadExtension, loadStep, saidWhen } from "../errands/loaders.ts";
 import { finalLineTokens } from "./runtime/loop.ts";
 import { mayPropose, missedConfirmationSql } from "./persona.ts";
 import { namePartCalls } from "./mentions.ts";
@@ -119,6 +119,8 @@ import { guardState } from "../errands/guard.ts";
 import { friendChatOf } from "../social/friend-chat.ts";
 import { askedOf, groupPeople, groupRoster, quietHours, seqsOf, turnSpeaks, type FriendTurn, type GroupCause } from "./friends/groups.ts";
 import { saidOnce } from "./friends/said-before.ts";
+import { besideNote } from "./runtime/beside.ts";
+import { tapNote } from "./tools/ask.ts";
 import { siteDateTime } from "./tools/clock.ts";
 import { quietLabel } from "./friends/start.ts";
 import { chatLines, friendFacts } from "./friends/turns.ts";
@@ -158,6 +160,7 @@ import {
   PLANS_AT_MOST,
   keeperTurn,
   type RunState,
+  POINTED,
   TAP_ONLY,
   RUN_STATE,
   lookStateSql,
@@ -411,7 +414,7 @@ export class DbAgentPort implements AgentPort {
     const firstLook = ownPlan && this.deps.pictures ? firstLookSql : "";
     const confirmation = ownPlan && agent.personaVersion > 0 && errand === null;
     const state = await t.query<RunState & Partial<RunIdentity>>(
-      `select ${RUN_STATE}${withLook ? TAP_ONLY : ""}${withLook ? lookStateSql(socialOnSql(this.deps.config)) : ""}${firstLook}${confirmation ? missedConfirmationSql : ""}${open === "queued" ? RUN_IDENTITY : ""} from agent_runs where id = $1 for update`,
+      `select ${RUN_STATE}${withLook ? TAP_ONLY : ""}${ownPlan && this.deps.config.chatChoices === "on" ? POINTED : ""}${withLook ? lookStateSql(socialOnSql(this.deps.config)) : ""}${firstLook}${confirmation ? missedConfirmationSql : ""}${open === "queued" ? RUN_IDENTITY : ""} from agent_runs where id = $1 for update`,
       confirmation ? [run.id, agent.personaVersion - 1] : [run.id],
     );
     // Ended elsewhere meanwhile (another instance's recovery, or the stale-run sweep): nothing more of it is done here. (An external
@@ -654,6 +657,10 @@ export class DbAgentPort implements AgentPort {
       // Agent's request names every part of its messages by the message it came from (external/view.ts): there it ends the system text.
       const spokenTo = place === "own" ? mannersNote(notes) : "";
       const speaking = inSite ? spokenTo : "";
+      // Its owner's tap on whom an errand is for (docs/design/2026-12-24-errand-by-tap.md): asked by the service between two plans
+      // (`askPointed`), and what it came to is told right after the tap.
+      const pointed = inSite && state.pointed?.length && mayAsk(config, agent, place, state) ? { taps: state.pointed.map(Number), timeZone: zone } : undefined;
+      const pointedNote = pointed && flagsOf().pointed ? besideNote(tapNote(flagsOf().pointed!)) : "";
       // A social run records what it was shown: the refs of the notes `fitNotes` kept (each note a visitor may be shown carries its ref);
       // written with the admission (step 3), for its owner's eyes only (messages/read.ts `shownNotes`).
       // A reply in the owner's OWN conversation records, the same way, only the NEW notes `fitNotes` kept (written or changed within
@@ -945,7 +952,7 @@ export class DbAgentPort implements AgentPort {
         // Polls exist only in groups. There, the maker may see the card call alone, never another tool's history.
         const tools = inSite && refs && offer ? offer.tools.filter(t => !away || (group && choices && isCard(t.name))) : [];
         const replay = tools.length ? { replay: { tools: new Map(tools.map(tool => [tool.name, tool.parameters])), timeZone: zone, maxCalls: maxCallsOf(config.tools) } } : {};
-        const loaded = await loadContext(t, { ...plan, reserved: reserved + estimateTokens(speaking, planned), ...(inSite ? { search: numbered && offer?.tools.some((tool) => tool.name === SEARCH_MESSAGES) === true } : {}), ...(refs ? { refs } : {}), ...(numbered && offer?.tools.some((tool) => tool.name === READ_FILE) ? { opens: mayBeDocument } : {}), ...replay }, asPlanned(resolved), system(refs !== null), this.deps.drawMark);
+        const loaded = await loadContext(t, { ...plan, reserved: reserved + estimateTokens(speaking, planned) + estimateTokens(pointedNote, planned), ...(inSite ? { search: numbered && offer?.tools.some((tool) => tool.name === SEARCH_MESSAGES) === true } : {}), ...(refs ? { refs } : {}), ...(numbered && offer?.tools.some((tool) => tool.name === READ_FILE) ? { opens: mayBeDocument } : {}), ...replay }, asPlanned(resolved), system(refs !== null), this.deps.drawMark);
         // Like an opening this turn has no new author. The original call still anchors the
         // history and authorises the tools. Put our fact after the answer, never in a replay
         // step with no result (which some protocols would send as an assistant prefill).
@@ -1015,7 +1022,7 @@ export class DbAgentPort implements AgentPort {
       const choiceSource = target && offer?.tools.some(t => t.name === OFFER_CHOICES)
         ? { source: { askedId: target.senderId, sourceSeq: target.seq }, poll: offer.tools.some(t => t.name === START_POLL) } : {};
       const tools = heardTo === null || refs === null ? null : { refs, heardTo, timeZone: zone, ...shown, ...draw, ...choiceSource, ...tapped };
-      return { continuedSeq: continued?.seq, basis: basisOf(state, agent, levelOf(agent, state.lane, forOthers)), resolved, loaded, covers, key, learned, offer, removed, reserved, withoutTools, tools, recent, reported: visits?.errands, speaking, told: told !== null, passages: [...(told === null ? [] : [toldPassage(told)]), received, carried], forOthers, social: socialNotes, mayAsk: ask, lookOffer: lookOffer?.points, portrait, ...groupLook };
+      return { continuedSeq: continued?.seq, basis: basisOf(state, agent, levelOf(agent, state.lane, forOthers)), resolved, loaded, covers, key, learned, offer, removed, reserved, withoutTools, tools, recent, reported: visits?.errands, speaking, ...(pointed ? { pointed, pointedNote } : {}), told: told !== null, passages: [...(told === null ? [] : [toldPassage(told)]), received, carried, pointedNote], forOthers, social: socialNotes, mayAsk: ask, lookOffer: lookOffer?.points, portrait, ...groupLook };
     }
   }
 
@@ -1414,6 +1421,8 @@ export class DbAgentPort implements AgentPort {
       });
       const fits = (loaded: LoadedContext): boolean => holdsNewest(loaded.entries, loaded.budget, loaded.planRatio);
       const plain = { basis: p.basis, resolved, key: p.key, learned: p.learned, covers: p.covers, told: false, forOthers: false, social: null, mayAsk: false, step };
+      // (When its owner said what it is given of theirs: a person errand's from the first ask on, `loadStep`; a supplement's own words last.)
+      const said = await saidWhen(s, { errandId: p.errandId, ownerId: p.agent.ownerId, from: p.person === true ? 0 : 1, to: p.extension ? p.revision + 1 : p.revision });
       for (let weight = Number.POSITIVE_INFINITY; ; ) {
         // (P4, N7: a person errand reads its tagged thread alone, and is told of a person on the other side.)
         const person = p.person === true ? { person: true as const } : {};
@@ -1425,8 +1434,8 @@ export class DbAgentPort implements AgentPort {
         const passages = input.thread.filter((m) => m.from === "them" || m.from === "their_owner").map((m) => m.text);
         const systemWith = (tool: boolean | RemovedTools): SystemText =>
           extended !== null
-            ? extensionSystemText({ name: x.name, persona: x.persona }, { displayName: x.owner }, { ...extended, ...person }, now, p.timeZone, tool)
-            : stepSystemText({ name: x.name, persona: x.persona }, { displayName: x.owner }, { ...input, ...person }, now, p.timeZone, tool);
+            ? extensionSystemText({ name: x.name, persona: x.persona }, { displayName: x.owner }, { ...extended, ...person, said }, now, p.timeZone, tool)
+            : stepSystemText({ name: x.name, persona: x.persona }, { displayName: x.owner }, { ...input, ...person, said }, now, p.timeZone, tool);
         const withTool = p.offer === null ? null : systemWith(true);
         const without = systemWith(false);
         // The mark the post takes out of the reply: one that occurs nowhere in what the request says.

@@ -374,6 +374,9 @@ describe("a tap stays what it was", () => {
     await say(w.owner, w.conv, "明天提醒我给妈妈打电话");
     const card = await offers(w, "好呀。", "几点提醒你", ["上午十点", "下午三点"]);
     await newTopic(w);
+    // (The topic closes them, so that no tap comes; one from before it did so completes nothing either.)
+    expect((await api(app, w.owner, "POST", `/api/conversations/${w.conv}/messages/${card}/card`, { option: 1, clientTxn: "te-closed" })).status).toBe(409);
+    await db.query("update message_cards set closed_at = null, closed_why = null where conversation_id = $1", [w.conv]);
     await taps(w.owner, w, card, 1);
     await answers("下午三点怎么了？");
     expect(offered()).not.toContain(TIMER);

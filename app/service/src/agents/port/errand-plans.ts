@@ -13,6 +13,7 @@ import {
   loadOpening,
   loadReport,
   pageBefore,
+  saidWhen,
   writtenSince,
   type EndReportLoad,
   type OpeningLoad,
@@ -78,6 +79,7 @@ export const errandPlansMethods = {
     });
     log.info({ metric: "errand_opening_replies", read: input.replies.read, skipped: input.replies.skipped }, "errand opening: the Agent's earlier replies it reads");
     if (input.instruction === "") return { end: BUSY };
+    const said = await saidWhen(t, { errandId: errand.id, ownerId: errand.ownerId, from: 0, to: state.errand_revision ?? errand.revision });
     const owner = await t.query<{ display_name: string }>("select display_name from principals where id = $1", [agent.ownerId]);
     const names = input.disclosed.names;
     // Fix round 2, ruling 3: the instruction is the request's one turn, whole (never cut, never merged with an earlier message of A's);
@@ -90,8 +92,8 @@ export const errandPlansMethods = {
         // (F1: the recipient's owner named as such — another owner's; of one's own two Agents there is no third person — and the report the
         // instruction answers, when it answers one.)
         person
-          ? { to: { name: names.y, handle: names.yHandle }, notes: input.disclosed.notes.map((n) => n.text), answering: input.answering, person: true }
-          : { to: { name: names.y, handle: names.yHandle, ...(errand.targetOwnerId !== errand.ownerId ? { owner: names.b } : {}) }, notes: input.disclosed.notes.map((n) => n.text), history, answering: input.answering },
+          ? { to: { name: names.y, handle: names.yHandle }, notes: input.disclosed.notes.map((n) => n.text), answering: input.answering, person: true, said }
+          : { to: { name: names.y, handle: names.yHandle, ...(errand.targetOwnerId !== errand.ownerId ? { owner: names.b } : {}) }, notes: input.disclosed.notes.map((n) => n.text), history, answering: input.answering, said },
         now,
         // (Task TZ: a person errand's opening is written to that person, in their day; an Agent errand's in its asker's — `hearerOf`.)
         zone,

@@ -94,6 +94,10 @@ export interface RunScope extends RunTicket {
    * `RunFlags.roundsWithResults`). Above 0, an ask is refused `not_now`. Absent: 0.
    */
   readonly roundsWithResults?: number;
+  /** Errands: an ask-back's choices can hang under this reply as buttons (agents/port/tools.ts). Absent: they are asked in words. */
+  readonly buttons?: true;
+  /** Errands: the tap this ask is for (its message's seq); the service asks, before the model is called (port/begin.ts). */
+  readonly tap?: number;
   /**
    * A run whose record has a file not shown (port-impl.ts `RunFlags.filesRead`): `read_file` returns what its page shows of the file
    * (`ToolOutcome.credit`, file.ts), which the worker credits only once a model call carrying it was answered, for what it was given of it (`AgentPort.credit`).
