@@ -20,7 +20,6 @@ export function emptyState(me = null) {
       section: "chat",
       convId: null,
       view: "chat",
-      profileTab: "members",
       detailsOpen: false,
       contactId: null,
       addFriend: false,

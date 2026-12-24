@@ -218,7 +218,7 @@ describe.each(LAYOUTS)("a wider random walk keeps the same promises, and the dra
       return x / 4294967296;
     };
   };
-  const CLOSERS = [/^返回列表$/, /^返回群聊/, /^返回通讯录/, /^返回我的 Agent/, /^返回$/, /^返回模型供应商/];
+  const CLOSERS = [/^返回列表$/, /^返回通讯录/, /^返回我的 Agent/, /^返回$/, /^返回模型供应商/];
 
   it.each([11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22])("seed %i", async (seed) => {
     const rand = random(seed * 104729);
@@ -268,15 +268,12 @@ describe.each(LAYOUTS)("a wider random walk keeps the same promises, and the dra
       else if (pick === 10) await press(document.querySelector(".list-col .row"));
       else if (pick === 11) await press(screen.queryByText("模型供应商", { selector: ".list-col .row-name" }));
       else if (pick === 12) await press(within(document.querySelector(".main-col")).queryAllByRole("button", { name: /添加供应商|编辑/ })[0]);
-      else if (screen.queryByRole("tab", { name: "群设置" })) {
-        // Nobody here is my Agent: leaving from 群设置 is asked once.
-        await press(screen.queryByRole("tab", { name: "群设置" }));
-        const leave = screen.queryByRole("button", { name: "退出群聊" });
-        if (leave) {
-          await press(leave);
-          await press(screen.queryByRole("button", { name: "确认退出" }));
-          await remove(app, alive, G1);
-        }
+      else if (screen.queryByRole("button", { name: "退出群聊" })) {
+        // Nobody here is my Agent: leaving from 群资料 is asked once.
+        const left = path().split("/")[2];
+        await press(screen.queryByRole("button", { name: "退出群聊" }));
+        await press(screen.queryByRole("button", { name: "确认退出" }));
+        await remove(app, alive, left);
       }
       drawnIsTheAddress();
       // Where one pane shows, a tab pressed is its section's list, whatever was seen in that section before.

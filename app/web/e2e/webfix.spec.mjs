@@ -4,7 +4,7 @@ import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { test, expect } from "./support/fixtures.mjs";
 import { befriend, uniq } from "./support/accounts.mjs";
-import { chatPane, goTo, listRow, openChat, openSettingsCard, sendFile } from "./support/app.mjs";
+import { chatPane, goTo, listRow, openChat, openGroupProfile, openSettingsCard, sendFile } from "./support/app.mjs";
 import { canControlService } from "./support/control.mjs";
 import { modelStub } from "./support/model-stub.mjs";
 import { addApi, agentApi, groupApi } from "./support/tools.mjs";
@@ -423,21 +423,8 @@ for (const [size, viewport, options] of [["402x874", { width: 402, height: 874 }
     expect(wide.h).toBeLessThanOrEqual(24);
     expect(wide.head).toBe(true);
     await shot(page, `f6-group-header-888-${size}`);
-    // Both member views: the side panel (会话资料 > 群成员, where there is one) and the full page (群资料 > 群成员): nobody is labelled a person;
-    // the Agent keeps its tag and its owner, the creator her tag.
-    const pane = chatPane(page, title);
-    const panelButton = pane.getByRole("button", { name: "会话资料" });
-    if (await panelButton.count()) {
-      await panelButton.first().click();
-      await expect(page.locator(".side").getByRole("heading", { name: "群成员" })).toBeVisible();
-      await expect(page.locator("body")).not.toContainText("真人");
-      await expect(page.getByText("主人：").first()).toBeVisible();
-      await shot(page, `f6-details-panel-${size}`);
-      await page.getByRole("button", { name: "打开群资料" }).click();
-    } else {
-      await pane.getByRole("button", { name: "群资料" }).first().click();
-    }
-    const profile = page.getByRole("region", { name: "群资料" });
+    // The members, on 群资料: nobody is labelled a person; the Agent keeps its tag and its owner, the creator her tag.
+    const profile = await openGroupProfile(page, title);
     await expect(profile.getByRole("heading", { name: "群成员" })).toBeVisible();
     await expect(profile.getByText("共 4 位成员")).toBeVisible();
     await expect(profile.getByText("创建者", { exact: true })).toBeVisible();

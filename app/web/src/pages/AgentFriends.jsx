@@ -5,7 +5,7 @@
 // Every fact is the service's; every sentence is data/friendCopy.js's. Nothing is drawn while the site's Agent social switch is off, and
 // nothing until the service has answered (a layer that does not know these routes draws nothing at all).
 import React, { useState } from "react";
-import { AddMemberModal, NewGroupModal, RemoveMemberModal } from "./GroupModals.jsx";
+import { NewGroupModal } from "./GroupModals.jsx";
 import { ReadFailure } from "./ReadFailure.jsx";
 import { useFriends } from "./useFriends.js";
 import { useStore } from "../data/store.jsx";
@@ -38,16 +38,13 @@ import {
   WITHDRAW,
 } from "../data/friendCopy.js";
 import { myAgents, nameOf, shownNameOf } from "../state/selectors.js";
-import { eligibleFriends, friendChatOf, groupFull, socialOn } from "../state/social.js";
-import { groupTitle } from "../auth/validation.js";
-import { ME } from "../data/identities.js";
-import { Avatar, Btn, Field, Modal, Notice, Tag } from "../ui/primitives.jsx";
+import { friendChatOf, groupFull, socialOn } from "../state/social.js";
+import { Avatar, Btn, Modal, Notice, Tag } from "../ui/primitives.jsx";
 import { socialAction, useAction, useNow } from "./useAction.js";
 import { daysLeft, untilText } from "./untilText.js";
-import { groupMembers } from "../state/nameOrder.js";
 
-/** Pulling into an existing Agent group still has its own, narrower list. Creation belongs to NewGroupModal below. */
-function AgentPicker({ conv, onClose }) {
+/** Pulling into an existing Agent group still has its own, narrower list. Creation belongs to NewGroupModal. (Opened in 群资料: GroupProfile.jsx.) */
+export function AgentPicker({ conv, onClose }) {
   const { state, actions } = useStore();
   const [held, reload, , failed] = useFriends();
   const [picked, setPicked] = useState([]);
@@ -66,7 +63,7 @@ function AgentPicker({ conv, onClose }) {
   const full = groupFull(joined.size + chosen.length);
   const submit = async () => {
     if (!chosen.length) return;
-    const result = await run("pull", () => actions.pullGroupAgents(conv.id, chosen), groupError);
+    const result = await run("pull", () => actions.pullGroupAgents(conv.id, chosen), groupAgentError);
     if (result.ok) onClose();
   };
   return (
@@ -97,92 +94,22 @@ function AgentPicker({ conv, onClose }) {
   );
 }
 
-const groupError = (e) => e?.status === 403 ? "没法这样改群成员。请确认群成员和权限。" : socialErrorText(e);
+export const groupAgentError = (e) => e?.status === 403 ? "没法这样改群成员。请确认群成员和权限。" : socialErrorText(e);
 
-/** A watcher can already write. Joining gives them a place in the roster and starts their unread
- * number. Both buttons share the same pending action. Wait for the service's seat to change the page:
- * even a successful retry cannot tell us where counting starts. A member keeps the same Agent controls
- * in 群资料, without the watcher's bar. Only a group started with Agents has those controls. Anyone here can
- * bring in a friend, whichever way the group began. Somebody the maker took out has no 加入群聊: the line at the
- * top of the chat says how to come back. */
-export function AgentGroupBar({ conv }) {
-  const { state, actions } = useStore();
-  const [sheet, setSheet] = useState(null);
-  const [removing, setRemoving] = useState(null);
-  const [title, setTitle] = useState(conv.title);
+/** Under the messages, for somebody who watches a group. They can already write. Joining gives them a place in the roster and starts their
+ * unread number. Wait for the service's seat to change the page: even a successful retry cannot tell us where counting starts. Who is here, and
+ * the controls of their own Agent, are in 群资料 as for everybody. Somebody the maker took out has no 加入群聊: the line at the top of the chat
+ * says how to come back. */
+export function WatcherBar({ conv }) {
+  const { dispatch, actions } = useStore();
   const { busy, run } = useAction();
-  const watching = conv.myRole === "observer";
-  const manage = state.social?.groups && conv.social?.kind === "group";
-  const maker = manage && conv.creatorId === ME;
-  const agents = new Map(conv.social?.agents?.map((a) => [a.id, a.ownerId]));
-  const close = () => setSheet(null);
-  const change = async (work) => {
-    if ((await run("change", work, groupError)).ok) close();
-  };
-  const join = async () => {
-    const result = await run("join", () => actions.joinGroup(conv.id), (e) => groupErrorText("join", e));
-    if (result.ok) close();
-  };
   const full = groupFull(conv.members.length);
-  const entrance = conv.removed ? null : <>
-    <Btn small variant="primary" disabled={full || busy !== null} onClick={join}>加入群聊</Btn>
-    {full && <span className="muted">{groupErrorText("join", { code: "group_full" })}</span>}
-  </>;
-  const roster = (!watching || sheet === "members") && (
-    <>
-      {manage && !full && <Btn small onClick={() => setSheet("add")}>拉 Agent 进群</Btn>}
-      {!full && eligibleFriends(state, conv.members).length > 0 && <Btn small onClick={() => setSheet("invite")}>添加成员</Btn>}
-      {maker && <Btn small onClick={() => { setTitle(conv.title); setSheet("rename"); }}>改群名</Btn>}
-      <ul className="member-rows">
-        {/* (In the one order of a group's members, as 群资料 and 会话资料 list them: state/nameOrder.js `groupMembers`.) */}
-        {groupMembers(state, conv).map((id) => {
-          const ownerId = agents.get(id);
-          const mine = ownerId === state.account.id;
-          const name = nameOf(state, id);
-          const stopped = conv.social?.paused?.includes(id);
-          return (
-            <li key={id}>
-              <Avatar id={id} size={36} />
-              <div className="row-body">
-                <strong>{name}</strong>
-                {ownerId && <p className="muted">{nameOf(state, mine ? ME : ownerId)}的 Agent{state.agents[id] ? ` · ${state.agents[id].handle}` : ""}</p>}
-                {manage && mine && <Btn small disabled={busy !== null} onClick={() => change(() => actions.pauseGroupAgent(conv.id, id, !stopped))}>
-                  {stopped ? resumeLabel(name) : pauseLabel(name)}
-                </Btn>}
-                {manage && ownerId && (mine || maker) && <Btn small disabled={busy !== null} onClick={() => change(() => actions.removeGroupAgent(conv.id, id))}>
-                  {mine ? `让${name}退出` : `移出${name}`}
-                </Btn>}
-                {maker && !ownerId && id !== ME && <Btn small disabled={busy !== null} onClick={() => { close(); setRemoving(id); }}>移出{name}</Btn>}
-              </div>
-            </li>
-          );
-        })}
-      </ul>
-    </>
-  );
+  const join = () => run("join", () => actions.joinGroup(conv.id), (e) => groupErrorText("join", e));
   return (
-    <div className={watching ? "friend-chat-bar" : undefined}>
-      {watching ? <>
-        <Btn small onClick={() => setSheet("members")}>群成员（{conv.members.length}）</Btn>
-        {entrance}
-      </> : roster}
-      {watching && sheet === "members" && (
-        <Modal title="群成员" onClose={close} footer={<><Btn onClick={close}>完成</Btn>{entrance}</>}>
-          {roster}
-        </Modal>
-      )}
-      {sheet === "add" && <AgentPicker conv={conv} onClose={close} />}
-      {sheet === "invite" && <AddMemberModal conv={conv} onClose={close} />}
-      {removing && <RemoveMemberModal conv={conv} memberId={removing} onClose={() => setRemoving(null)} />}
-      {sheet === "rename" && maker && (
-        <Modal title="改群名" onClose={close} footer={
-          <Btn variant="primary" disabled={busy !== null || Boolean(groupTitle(title))} onClick={() => change(() => actions.renameAgentGroup(conv.id, title.trim()))}>保存</Btn>
-        }>
-          <Field label="群名称" error={groupTitle(title)}>
-            <input value={title} onChange={(e) => setTitle(e.target.value)} autoComplete="off" data-autofocus />
-          </Field>
-        </Modal>
-      )}
+    <div className="friend-chat-bar">
+      <Btn small onClick={() => dispatch({ type: "nav", patch: { view: "profile" } })}>群成员（{conv.members.length}）</Btn>
+      {!conv.removed && <Btn small variant="primary" disabled={full || busy !== null} onClick={join}>加入群聊</Btn>}
+      {!conv.removed && full && <span className="muted">{groupErrorText("join", { code: "group_full" })}</span>}
     </div>
   );
 }

@@ -27,7 +27,7 @@ for (const asset of assets()) add(asset);
 const notices = [
   "# 开源组件与许可",
   "",
-  "Haiyo 自有代码采用 MIT（见 [LICENSE](LICENSE)）。第三方组件的版权声明、许可正文和来源见 [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt)。",
+  "第三方组件的版权声明、许可正文和来源见 [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt)。",
   "",
   "按许可分组，同一包的相同版本只列一次。生产依赖包括间接依赖和各平台的可选包，浏览器打包时可能只用到其中一部分。仅用于开发、测试和构建的工具不计入。",
   "",
@@ -37,7 +37,7 @@ const notices = [
   "",
   "服务端用 docx 和 pdfkit 生成 Word、PDF 文件。PDF 嵌入 Noto Sans CJK 的部分字形。网页版使用 KaTeX 字体、Lucide 图标（含源自 Feather 的图标）、Lobe Icons 品牌标识和 hoshizora-design 组件。模型选择器改编自 Baby UI。各品牌商标归各自所有人所有。",
   "",
-  "DSH 插件使用宿主提供的 React。当前目录树没有 iOS 原生壳。平台包或组件未提供完整许可时，文本文件会注明来源和缺项。",
+  "DSH 插件使用宿主提供的 React。iOS 原生壳（app/ios）只用苹果的系统框架，没有第三方包。平台包或组件未提供完整许可时，文本文件会注明来源和缺项。",
   "",
   "依赖或资源更新后，在仓库根目录运行 `node scripts/generate-notices.mjs` 重新生成。",
 ];

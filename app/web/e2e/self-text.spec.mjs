@@ -42,11 +42,9 @@ async function look(page, name) {
     await page.setViewportSize({ width, height });
     await expect(block(page)).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `${name} at ${width}`).toBeLessThanOrEqual(0);
-    const box = await block(page).boundingBox();
-    for (const el of await block(page).locator("button, p, input").all()) {
-      const at = await el.boundingBox();
-      if (at) expect(at.x + at.width, `${name} at ${width}`).toBeLessThanOrEqual(box.x + box.width + 1);
-    }
+    // (Measured in one go, and again until the page has taken its new width.)
+    const over = () => block(page).evaluate((box) => Math.max(...[...box.querySelectorAll("button, p, input")].map((el) => el.getBoundingClientRect().right)) - box.getBoundingClientRect().right);
+    await expect.poll(over, { message: `${name} at ${width}` }).toBeLessThanOrEqual(1);
     if (SHOTS === "") continue;
     mkdirSync(SHOTS, { recursive: true });
     for (const scheme of ["light", "dark"]) {

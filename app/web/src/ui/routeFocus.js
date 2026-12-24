@@ -1,6 +1,6 @@
 // Where the focus goes when the page changes, and what is said: one rule for every width, decided by what is on screen rather
 // than by the width itself (the shown/focus rules are ui/focusRules.js, shared with the layers). After a change of what is drawn:
-// - the details panel opened: the focus goes to its heading (it covers the button that opened it on all but the widest screens);
+// - a chat's panel (会话资料, a group's 群资料) opened: the focus goes to its heading (it covers the button that opened it on all but the widest screens);
 //   it closed: back to that button;
 // - a page opened over the list or in place of another: if the focus was lost with what it was on (one column hides the list,
 //   `display: none`; a page that went away takes its controls; a dialog that closed with it), it goes to the new page's heading;
@@ -21,7 +21,7 @@ export function useRouteFocus({ where, label, title }) {
   const before = useRef(null);
   /** The control of the list the focus was last on (a row): where Back from a page returns it. */
   const inList = useRef(null);
-  /** What opened the details panel. */
+  /** What opened the chat's panel. */
   const opener = useRef(null);
 
   useEffect(() => {
@@ -80,8 +80,9 @@ export function useRouteFocus({ where, label, title }) {
     } else if (!where.overlay && was.overlay && where.path === was.path) {
       if (lost() && !focusOn(opener.current)) focusView(main);
     } else if (where.pane === "main") {
-      view = main;
-      if (lost()) focusView(main);
+      // (A chat arrived at with its panel open: the panel is what is on top.)
+      view = where.overlay ? side : main;
+      if (lost()) focusView(view);
     } else {
       view = list;
       if (lost() && !focusOn(inList.current)) focusView(list);

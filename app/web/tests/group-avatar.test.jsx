@@ -29,12 +29,9 @@ const mine = (fields = {}) =>
 /** A group somebody else created: 小安 is the creator. */
 const others = (fields = {}) => mine({ creatorId: ANN, members: [MEMBER(ANN, true), MEMBER(ME_ID), MEMBER(BO)], ...fields });
 
-const openProfile = async (tab = "群设置") => {
+const openProfile = async () => {
   await click(screen.getByText("周末小组", { selector: ".list-col .row-name" }));
-  fireEvent.click(button("会话资料"));
-  await flush();
-  await click(within(document.querySelector(".side-col")).getByRole("button", { name: "打开群资料" }));
-  await click(screen.getByRole("tab", { name: tab }));
+  await click(button("群资料"));
 };
 const URL_OF = (v) => `/api/conversations/${G1}/avatar?v=${v}`;
 const picturesOf = (root) => [...root.querySelectorAll(".group-picture img")].map((i) => i.getAttribute("src"));
@@ -45,20 +42,17 @@ describe("where it shows", () => {
     expect(document.querySelector(".list-col .group-avatar")).toBeTruthy();
     expect(document.querySelector(".group-picture")).toBeNull();
     await openProfile();
-    expect(document.querySelector(".profile-head .group-avatar")).toBeTruthy();
+    expect(document.querySelector(".side-hero .group-avatar")).toBeTruthy();
     expect(document.querySelector(".group-picture")).toBeNull();
   });
 
-  it("a group with one shows it, versioned, in the list, the chat header, the side panel and the group's page; others' groups too", async () => {
+  it("a group with one shows it, versioned, in the list, the chat header and the group's page (once: the row that changes it does not draw it again); others' groups too", async () => {
     await openApp({ sync: () => mine({ avatarVersion: 3 }) });
     await click(screen.getByText("周末小组", { selector: ".list-col .row-name" }));
     expect(picturesOf(document.querySelector(".list-col"))).toEqual([URL_OF(3)]);
     expect(picturesOf(document.querySelector(".main-col"))).toEqual([URL_OF(3)]);
-    fireEvent.click(button("会话资料"));
-    await flush();
+    await click(button("群资料"));
     expect(picturesOf(document.querySelector(".side-col"))).toEqual([URL_OF(3)]);
-    await click(within(document.querySelector(".side-col")).getByRole("button", { name: "打开群资料" }));
-    expect(picturesOf(document.querySelector(".profile-head"))).toEqual([URL_OF(3)]);
     expect(document.querySelector(".group-avatar")).toBeNull();
   });
 
@@ -90,7 +84,7 @@ describe("where it shows", () => {
 });
 
 describe("the controls, by role", () => {
-  it("the creator sees 更换头像 (and 移除头像 once there is one) in the group's settings; nobody else sees any control", async () => {
+  it("the creator sees 更换头像 (and 移除头像 once there is one) on the group's page; nobody else sees any control", async () => {
     await openApp({ sync: () => mine() });
     await openProfile();
     expect(screen.getByRole("heading", { name: "群头像" })).toBeTruthy();
@@ -110,7 +104,7 @@ describe("the controls, by role", () => {
     expect(screen.queryByRole("button", { name: "更换头像" })).toBeNull();
     expect(screen.queryByRole("button", { name: "移除头像" })).toBeNull();
     expect(screen.queryByLabelText("选择头像图片")).toBeNull();
-    expect(picturesOf(document.querySelector(".profile-head"))).toEqual([URL_OF(2)]);
+    expect(picturesOf(document.querySelector(".side-hero"))).toEqual([URL_OF(2)]);
   });
 });
 
@@ -139,7 +133,7 @@ describe("changing it", () => {
     expect(sent.name).toBe("avatar.webp");
     expect(toastText()).toBe("群头像已更新");
     expect(dialog()).toBeNull();
-    expect(picturesOf(document.querySelector(".profile-head"))).toEqual([URL_OF(1)]);
+    expect(picturesOf(document.querySelector(".side-hero"))).toEqual([URL_OF(1)]);
     expect(button("移除头像")).toBeTruthy();
   });
 
@@ -183,7 +177,7 @@ describe("changing it", () => {
     await flush();
     await click(within(dialog()).getByRole("button", { name: "取消" }));
     expect(uploadGroupAvatar).not.toHaveBeenCalled();
-    expect(document.querySelector(".profile-head .group-avatar")).toBeTruthy();
+    expect(document.querySelector(".side-hero .group-avatar")).toBeTruthy();
   });
 
   it.each([
@@ -212,7 +206,7 @@ describe("changing it", () => {
     await flush();
     expect(removeGroupAvatar).toHaveBeenCalledWith(G1);
     expect(toastText()).toBe("群头像已移除");
-    expect(document.querySelector(".profile-head .group-avatar")).toBeTruthy();
+    expect(document.querySelector(".side-hero .group-avatar")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "移除头像" })).toBeNull();
     expect(document.activeElement).toBe(button("更换头像")); // the pressed button is gone: focus goes to the first one
   });

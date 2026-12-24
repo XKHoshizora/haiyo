@@ -182,8 +182,8 @@ export async function createAgent(
     `insert into agents (principal_id, intro, field, persona, persona_version, reply_mode, group_mentions, reasoning,
                          model_source, site_model_id, provider_id, provider_model, chain_budget_micro, owner_appellation,
                          proactive, proactive_level, memory, memory_ask, shared_notes, whisper_elsewhere, web_search,
-                         others_reasoning, proactive_reasoning, contact_policy, contact_picked)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, false) returning created_at`,
+                         others_reasoning, contact_policy, contact_picked, proactive_reasoning)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, false, ${proactiveReasoning === null ? "default" : "$24"}) returning created_at`,
     [
       id,
       input.intro,
@@ -204,9 +204,10 @@ export async function createAgent(
       input.whisperElsewhere,
       input.webSearch ?? true,
       othersReasoning,
-      proactiveReasoning,
       // Who may add it: the owner's friends directly, no picks (the column's default since 083, written here so neither can drift).
       DEFAULT_CONTACT_POLICY,
+      // (None of its own: the column's default.)
+      ...(proactiveReasoning === null ? [] : [proactiveReasoning]),
     ],
   );
   const conversation = await t.query<{ id: string }>("insert into conversations (type, creator_id) values ('agent', $1) returning id", [ownerId]);

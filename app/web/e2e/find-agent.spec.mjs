@@ -135,8 +135,7 @@ test("a group's member is a button of its own: the Agent's card by its id, and t
 
   await goTo(bo.page, "消息");
   await listRow(bo.page, group.title).first().click();
-  await chatPane(bo.page, group.title).getByRole("button", { name: "会话资料" }).click();
-  await bo.page.getByRole("button", { name: "打开群资料" }).click();
+  await chatPane(bo.page, group.title).getByRole("button", { name: "群资料" }).click();
   const page = bo.page.getByRole("region", { name: "群资料" });
   const member = (name) => page.locator(".member-rows li").filter({ hasText: name }).getByRole("button").filter({ hasText: name });
   await expect(member(open.name)).toBeVisible();

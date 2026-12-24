@@ -1,5 +1,5 @@
 // Push registration in the iOS shell: what the page does so that the person's phone is told when something arrives (the shell's README,
-// "What the web side still has to do", 2; the service's README, "Push devices (the iOS app)").
+// "What the web side does with it"; the service's README, "Push devices (the iOS app)").
 //
 // Signed in, inside the shell: `hello` said how the system's permission stands. `granted`: `push.register` answers with the token silently.
 // `notDetermined`: the same call is what shows the system's one question, so it is made once, when the person is in (the caller is the signed-in
