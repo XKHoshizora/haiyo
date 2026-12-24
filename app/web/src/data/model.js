@@ -1637,13 +1637,14 @@ export function markSendingAlbum(state, { clientTxn, conversationId, text = "", 
 }
 
 /**
- * What was unsent before a reload (data/unsent.js) is held again: the words in the composers, and my messages not stored — one nobody
- * knows the fate of is asked about before anything is said of it (`checking`; §4.3), any other is as it was, unless its message is here now
+ * What was unsent before a reload (data/unsent.js) is held again: the words and the uploaded files in the composers, and my messages not
+ * stored — one nobody knows the fate of is asked about before anything is said of it (`checking`; §4.3), any other is as it was, unless its message is here now
  * (`settleUnsent`). Only into a conversation held now and of the stay it was written in, never over what is held already. No File survives a
  * reload: an album's files get keys of their own, so none meets a chip of this page, and one file that would have to go up again is said to
  * be gone.
  */
 export function restoreUnsent(state, { pending: messages, drafts }) {
+  const keptFiles = (list, of) => list.map((f, i) => ({ key: `kept:${of}:${i}`, id: f.id, name: f.name, size: f.size, inline: Boolean(f.inline), mime: f.mime ?? null, thumb: null }));
   const here = (id, joinedSeq) => id in state.conversations && !(state.conversations[id].joinedSeq > joinedSeq);
   let pending = state.pending;
   for (const a of messages) {
@@ -1658,7 +1659,7 @@ export function restoreUnsent(state, { pending: messages, drafts }) {
         replyToSeq: a.replyToSeq ?? null,
         mentions: a.mentions,
         attachment: a.attachment ?? null,
-        ...(a.attachments ? { attachments: a.attachments.map((f, i) => ({ key: `kept:${a.clientTxn}:${i}`, id: f.id, name: f.name, size: f.size, inline: Boolean(f.inline), mime: f.mime ?? null, thumb: null })) } : {}),
+        ...(a.attachments ? { attachments: keptFiles(a.attachments, a.clientTxn) } : {}),
         ...(a.file ? { file: a.file } : {}),
         ...(typeof a.errandReplyOf === "string" ? { errandReplyOf: a.errandReplyOf } : {}),
         ...(a.lost === "unknown" || a.lost === "absent" ? { lost: a.lost } : {}),
@@ -1675,6 +1676,8 @@ export function restoreUnsent(state, { pending: messages, drafts }) {
     if (!here(id, d.joinedSeq) || id in next.drafts) continue;
     next = setDraft(next, id, d.text, d.mentions);
     if (d.quote !== undefined) next = setStagedQuote(next, id, d.quote);
+    if (d.files) next = putStaged(next, id, { ...stagedOf(next, id), items: keptFiles(d.files, id).map((f) => ({ ...f, status: "done", progress: 1, error: null })) });
+    if (d.lostFiles > 0) next = setStagedNotice(next, id, lostFilesText(d.lostFiles));
     if (d.question !== undefined) next = setReplyTo(next, id, d.question);
   }
   return next;

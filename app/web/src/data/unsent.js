@@ -1,9 +1,10 @@
-// What I have not sent yet, kept across a reload of this tab: the words in each composer, and my messages not stored (a text, one file, an
-// album: design 2026-12-01 §4.3, the sender's lookup says what became of each). A phone drops a tab in the background, and the page
-// reloads itself after a deploy: neither may take what was typed. Only words and ids: never a File, never a preview, never what is typed
+// What I have not sent yet, kept across a reload of this tab: the words and the uploaded files in each composer, and my messages not
+// stored (a text, one file, an album: design 2026-12-01 §4.3, the sender's lookup says what became of each). A phone drops a tab in the
+// background, and the page reloads itself after a deploy: neither may take what was typed. Only words and ids: never a File, never a preview, never what is typed
 // in a form of the settings (data/drafts.js: an API key among it). sessionStorage, per account: this tab only, gone when the tab closes
 // or the session ends (`forget`). Nothing here is sent anywhere.
 import { interrupted, keptDrafts, stagedOf } from "./model.js";
+import { retryHopeless } from "./uploadErrors.js";
 
 // (The name says albums, which were kept alone at first; it stays, so that a page loaded anew over an older one finds what that one kept.)
 const KEY = "haiyo.unsentAlbums.";
@@ -19,6 +20,7 @@ export function defaultStorage() {
 
 const mentionsOf = (list) => (Array.isArray(list) ? list.map(({ id, start, length }) => ({ id, start, length })) : []);
 const fileOf = ({ id, name, size, inline }) => ({ id, name, size, inline: Boolean(inline) });
+const filesOf = (list) => list.map((a) => ({ ...fileOf(a), mime: a.mime ?? null }));
 
 /** What is kept of an unsent message: what the lookup and a retry need, as it stands if the page goes now (`interrupted`). */
 function keptMessage(entry, joinedSeq) {
@@ -30,7 +32,7 @@ function keptMessage(entry, joinedSeq) {
     text: typeof p.text === "string" ? p.text : "",
     replyToSeq: Number.isSafeInteger(p.replyToSeq) ? p.replyToSeq : null,
     mentions: mentionsOf(p.mentions),
-    ...(p.attachments ? { attachments: p.attachments.map((a) => ({ ...fileOf(a), mime: a.mime ?? null })) } : {}),
+    ...(p.attachments ? { attachments: filesOf(p.attachments) } : {}),
     ...(p.file ? { file: { name: p.file.name, size: p.file.size } } : {}),
     ...(p.attachment ? { attachment: fileOf(p.attachment) } : {}),
     ...(p.errandReplyOf ? { errandReplyOf: p.errandReplyOf } : {}),
@@ -41,15 +43,23 @@ function keptMessage(entry, joinedSeq) {
   };
 }
 
-/** The words of one composer, with what they answer: a reply that came back without its quote or its question would go out as something else. */
-function keptDraft(model, conversationId, draft) {
+/**
+ * The words of one composer, with what they answer: a reply that came back without its quote or its question would go out as something else.
+ * So would a caption without its files: those the service has are kept by their ids (it holds an upload nobody sent for an hour; one that is
+ * gone by then says so when it is sent), and of the others, whose File goes with the page, how many there were (`lostFiles`).
+ */
+function keptDraft(model, conversationId, draft = "") {
   const { text, mentions } = typeof draft === "string" ? { text: draft, mentions: [] } : draft;
-  const { quote } = stagedOf(model, conversationId);
+  const { quote, items } = stagedOf(model, conversationId);
+  const files = filesOf(items.filter((i) => i.status === "done"));
+  const lostFiles = items.filter((i) => i.status !== "done" && !retryHopeless(i.error)).length;
   const question = model.replyTo?.[conversationId];
   return {
     joinedSeq: model.conversations[conversationId].joinedSeq,
     text,
     mentions: mentionsOf(mentions),
+    ...(files.length > 0 ? { files } : {}),
+    ...(lostFiles > 0 ? { lostFiles } : {}),
     ...(quote === null ? {} : { quote }),
     ...(question ? { question } : {}),
   };
@@ -61,9 +71,11 @@ function writtenOf(model) {
   const pending = Object.values(model.pending)
     .filter((p) => held(p.conversationId))
     .map((p) => keptMessage(p, model.conversations[p.conversationId].joinedSeq));
-  const drafts = Object.entries(keptDrafts(model)).filter(([id]) => held(id));
+  const words = keptDrafts(model);
+  const withFiles = Object.keys(model.staged ?? {}).filter((id) => stagedOf(model, id).items.length > 0);
+  const drafts = [...new Set([...Object.keys(words), ...withFiles])].filter(held);
   if (pending.length === 0 && drafts.length === 0) return null;
-  return JSON.stringify({ pending, drafts: Object.fromEntries(drafts.map(([id, draft]) => [id, keptDraft(model, id, draft)])) });
+  return JSON.stringify({ pending, drafts: Object.fromEntries(drafts.map((id) => [id, keptDraft(model, id, words[id])])) });
 }
 
 const isText = (v) => typeof v === "string";
@@ -81,6 +93,9 @@ const isMessage = (e) =>
   (e.attachment === undefined || isUploaded(e.attachment)) &&
   (e.attachments !== undefined || e.file !== undefined || e.text !== "");
 
+const isDraft = (d) =>
+  d && isText(d.text) && (d.files === undefined || (Array.isArray(d.files) && d.files.every(isUploaded))) && (d.text !== "" || d.files?.length > 0 || d.lostFiles > 0);
+
 const NOTHING = { pending: [], drafts: {} };
 /** What was kept, whatever wrote it; only what is well formed. */
 function readUnsent(raw) {
@@ -90,7 +105,7 @@ function readUnsent(raw) {
   if (!kept || typeof kept !== "object") return NOTHING;
   return {
     pending: Array.isArray(kept.pending) ? kept.pending.filter(isMessage) : [],
-    drafts: Object.fromEntries(Object.entries(kept.drafts ?? {}).filter(([, d]) => d && isText(d.text) && d.text !== "")),
+    drafts: Object.fromEntries(Object.entries(kept.drafts ?? {}).filter(([, d]) => isDraft(d))),
   };
 }
 

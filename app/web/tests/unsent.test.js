@@ -892,6 +892,29 @@ describe("the words in the composer when the page is loaded again", () => {
     expect(again.view().staged[D1]).toMatchObject({ quoteSeq: 2 });
   });
 
+  it("the files already uploaded come back beside their words, ready to be sent; of those that were not, how many must be picked again", async () => {
+    const storage = memoryStorage();
+    const first = await loaded({ storage });
+    first.actions.setDraft(D1, "配图说明");
+    first.actions.stage(D1, [fakeFile("a.jpg", 100, "image/jpeg"), fakeFile("b.pdf", 200), fakeFile("c.pdf", 300)]);
+    first.actions.stage(G1, [fakeFile("没有字.pdf", 100)]);
+    await settle();
+    first.up.finish(0);
+    first.up.finish(1);
+    await settle();
+    const again = await loaded({ storage });
+    expect(again.view().drafts).toEqual({ [D1]: "配图说明" });
+    expect(again.view().staged[D1]).toMatchObject({ ready: true, notice: { text: "1 个附件已失效，请重新选择文件" } });
+    expect(again.view().staged[D1].items.map((i) => [i.name, i.size, i.mime, i.status])).toEqual([["a.jpg", 100, "image/jpeg", "done"], ["b.pdf", 200, "application/octet-stream", "done"]]);
+    expect(again.view().staged[G1]).toMatchObject({ items: [], notice: { text: "1 个附件已失效，请重新选择文件" } });
+
+    void again.actions.sendStaged(D1, "配图说明");
+    again.actions.setDraft(D1, "");
+    expect(again.api.sendAlbum).toHaveBeenCalledWith(D1, expect.objectContaining({ text: "配图说明", attachmentIds: first.view().staged[D1].items.slice(0, 2).map((i) => i.id) }));
+    expect(again.up.calls).toHaveLength(0);
+    expect((await loaded({ storage })).view().staged[D1]).toBeUndefined();
+  });
+
   it("sent or deleted, they do not", async () => {
     const storage = memoryStorage();
     const first = await loaded({ storage, api: { sendMessage: vi.fn(async () => ({ message: wire(D1, 4, ME_ID, "在写") })) } });
