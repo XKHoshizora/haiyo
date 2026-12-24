@@ -10,6 +10,7 @@ import type { ModelCall } from "../src/models/gateway.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, PNG } from "./helpers/agents.ts";
 import { useProbeBlobs } from "./helpers/blobs.ts";
+import { seedErrand } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { grant } from "./helpers/metering.ts";
 import { scriptedGateway } from "./helpers/models.ts";
@@ -335,6 +336,34 @@ describe("the files of the stretch the summary stands for", () => {
     const call = await reply();
     expect(call.system).toContain(HEADING);
     expect(call.system).not.toContain(SUMMARY_FILES);
+  });
+});
+
+describe("an errand asked for in the stretch the summary stands for", () => {
+  beforeEach(() => void (app.deps.config.social.enabled = true));
+  afterEach(() => void (app.deps.config.social.enabled = false));
+
+  it("what it came to is said beside the summary, for its call is replayed no more; one asked for since is not said twice", async () => {
+    const w = await own("errands");
+    const came = async (askedAt: number, text: string) => {
+      const { errand } = await seedErrand(app, { a: w.owner, b: await signUp(app, `other${askedAt}`), x: w.agent.id, state: "open" });
+      const run = (await db.query<{ id: string }>("select id from agent_runs where conversation_id = $1 order by created_at limit 1", [w.conv])).rows[0]!.id;
+      await db.query("insert into errand_instructions (own_conversation_id, max_seq, call_seqs, ask_run_id, outcome, errand_id, revision) values ($1, $2, array[$2::bigint], $3, 'started', $4, 0)", [w.conv, askedAt, run, errand.id]);
+      const report = (await db.query<{ id: string }>("insert into errand_reports (errand_id, side, n, kind, text) values ($1, 'initiator', 1, 'interim', $2) returning id", [errand.id, text])).rows[0]!.id;
+      const m = await db.tx((t) => insertMessage(t, w.conv, w.agent.id, "text", { text, report: true }, null));
+      await db.query("insert into errand_deliveries (errand_id, owner_id, agent_id, kind, report_id, message_id) values ($1, $2, $3, 'report', $4, $5)", [errand.id, w.owner.id, w.agent.id, report, m.id]);
+    };
+    const seeded = await seed(w.conv, [w.owner.id, w.agent.id], 0, 40);
+    await say(w.owner, w.conv, "在吗");
+    await reply(true);
+    const edge = (await edgeOf(w.conv))!;
+    await came([...seeded.values()][2]!, "对方说周六下午三点可以");
+    await came(edge + 3, "对方说地点还没定");
+    await say(w.owner, w.conv, "他那边怎么说");
+    const { system } = await reply();
+    expect(system).toContain(HEADING);
+    expect(system).toContain("对方说周六下午三点可以");
+    expect(system).not.toContain("对方说地点还没定");
   });
 });
 

@@ -891,6 +891,7 @@ function askedOf(f: AskRow, asked: boolean): AskedFacts {
  * Check for a report in the own chat first so an ordinary conversation needn't touch any errand table.
  * `side` `initiator`: the errands this Agent itself went on, however they ended — for an EXTERNAL Agent, whose plan replays no call
  * (`askFacts`): without them it was asked 「好的」 or 「中午十二点吧」 under a report of its own that it was not shown.
+ * `asked`: only the errands nothing was asked for after this place: those whose call is in the stretch a summary stands for (`ContextRun.window`).
  * `text`: "" with none; `errands`: the errands it gives reports of.
  */
 export async function receivedReports(
@@ -899,6 +900,7 @@ export async function receivedReports(
   before: number,
   day: string,
   side: "target" | "initiator" = "target",
+  asked: number | null = null,
 ): Promise<{ text: string; errands: string[] }> {
   const args = [run.conversationId, run.agentId, before];
   const visible = await q.query("select 1 from messages where conversation_id = $1 and sender_id = $2 and seq < $3 and body -> 'report' = 'true'::jsonb limit 1", args);
@@ -913,10 +915,11 @@ export async function receivedReports(
               and case when $5 = 'target' then e.target_id = $2 and e.target_owner_id = $4 else e.initiator_id = $2 and e.owner_id = $4 end
          join principals p on p.id = case when $5 = 'target' then e.initiator_id else e.target_id end
         where d.owner_id = $4 and d.agent_id = $2 and d.kind = 'report' and m.conversation_id = $1 and m.sender_id = $2 and m.seq < $3
-          and ($5 = 'initiator' or e.state = 'open' or (e.state = 'done' and e.listening_until > now())))
+          and ($5 = 'initiator' or e.state = 'open' or (e.state = 'done' and e.listening_until > now()))
+          and ($6::bigint is null or not exists (select 1 from errand_instructions n where n.errand_id = e.id and n.own_conversation_id = $1 and n.max_seq > $6)))
      select id::text as errand_id, state, end_reason, end_side, to_handle, true as latest, json_agg(json_build_object('kind', kind, 'text', text) order by seq) as reports
        from delivered where n <= 3 group by id, state, end_reason, end_side, to_handle order by max(seq) desc limit 2`,
-    [...args, run.ownerId, side],
+    [...args, run.ownerId, side, asked],
   );
   const head = side === "target" ? "以下是你转述给主人、对方来谈的事。" : "以下是你替主人去找别的 Agent 谈的事，和你已经转述给主人的话。";
   const told = rows.map((r) => askedOf(r, true));

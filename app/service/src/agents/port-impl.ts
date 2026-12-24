@@ -693,13 +693,13 @@ export class DbAgentPort implements AgentPort {
       /** Pictures in chat: what the reply's system text says of drawing (prompt.ts `DrawPrompt`), set with the offer below. */
       let drawing: DrawPrompt | undefined;
       let removed: RemovedTools | undefined;
-      const reports = (side: "target" | "initiator") =>
-        receivedReports(t, run, Math.min(...(state.call_seqs ?? []).map(Number)), siteDateTime(now, zone).date, side);
+      const reports = (side: "target" | "initiator", asked?: number) =>
+        receivedReports(t, run, Math.min(...(state.call_seqs ?? []).map(Number)), siteDateTime(now, zone).date, side, asked);
       const visits = ask ? await reports("target") : null;
       const received = visits?.text ?? "";
       if (received) flagsOf().receivedMaterial = true;
       // An in-site Agent reads what its own errands came to where its ask is replayed; an external one's plan replays no call.
-      const carried = ask && !inSite ? (await reports("initiator")).text : "";
+      let carried = ask && !inSite ? (await reports("initiator")).text : "";
       let asking = false;
       // Milestone 2 (R2 fix round 1, finding 10): whether the toolbox offered `consult_owner` (Y's lifted answer) — its passage then.
       let consulting = false;
@@ -834,6 +834,8 @@ export class DbAgentPort implements AgentPort {
       const skipSummary = invitation !== null || flagsOf().skipSummary === true;
       const summary = social || skipSummary ? { stored: null, shown: null } : await readPairSummary(t, { agentId: agent.id, ownerId: agent.ownerId, conversationId: run.conversationId, group }, config.memory.summaryMaxWeight).catch(() => { throw new SummaryReadFailed(); });
       const window = source.window?.(resolved) ?? null;
+      // An ask in the stretch the window has folded is replayed no more, and no summary holds a report: what it came to is said here instead.
+      if (inSite && place === "own" && ask && window === "on" && summary.shown !== null && summary.stored !== null) carried = (await reports("initiator", summary.stored.uptoSeq)).text;
       const plan = {
         ...(choices ? { choices: true } : {}),
         agentId: agent.id,

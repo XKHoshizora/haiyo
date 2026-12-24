@@ -8551,7 +8551,8 @@ the next. While no summary could be written (the allowance spent, a failure, the
 weighs its label only. After the summary, code lists the files whose messages it stands for by name and number, the newest first, at
 most `FILED_AWAY` (8), so that `read_file` opens one with no search before it (`filedAway`, `SUMMARY_FILES`): the summary's writer is
 not trusted with them, for a number is one reply's alone. Pictures, recordings and PDFs somebody sent are not listed, which `read_file`
-cannot open, and the text sent without tools has no list. `observe` reports `fold` and has the summary written, and the reply reads every
+cannot open, and the text sent without tools has no list. An errand whose call is in that stretch is replayed no more,
+and a report is in no summary: what the two newest of them came to is said in the system text, as an external Agent is told (`receivedReports`, `asked`). `observe` reports `fold` and has the summary written, and the reply reads every
 word. The run's diagnostics count what would be folded as `summary_backlog`. The numbers are in code (`WINDOW`), to be changed after a
 measurement: `scripts/try-window.ts` asks the same questions of invented long chats with the window and with every word.
 
