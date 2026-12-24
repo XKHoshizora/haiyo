@@ -11,8 +11,9 @@ export async function loseKey(db: Db, place: string, where: string, params: unkn
   const renumber = async (from: number, to: number) => {
     const renumbered = `replace((${at === undefined ? column : `${column} #> '${at}'`})::text, chr(64976) || 't${from}.', chr(64976) || 't${to}.')::${JSON_WORDS.has(place) ? "jsonb" : "text"}`;
     const put = at === undefined ? renumbered : `jsonb_set(${column}, '${at}', ${renumbered})`;
-    return (await db.query(`update ${table} set ${column} = ${put} where ${where}`, params)).rowCount ?? 0;
+    // (Words that lie open have no key to lose.)
+    return (await db.query(`update ${table} set ${column} = ${put} where (${where}) and strpos(${column}::text, chr(64976) || 't${from}.') > 0`, params)).rowCount ?? 0;
   };
-  if ((await renumber(1, 9)) === 0) throw new Error(`no row of ${table} is meant`);
+  if ((await renumber(1, 9)) === 0) throw new Error(`no row of ${table} is meant, or none is locked`);
   return async () => void (await renumber(9, 1));
 }

@@ -221,6 +221,7 @@ it("a failed look at all columns, a failed count and a failed hash each keep not
 
   // Nothing is open any more, but the look failed: that is not known.
   await words();
+  await db.query("update text_keys set words_done_at = null");
   said.length = 0;
   expect(await lockOpenWords({ db: unseen, log })).toEqual({});
   expect([said.splice(0), (await keys())[0].words]).toEqual([look, false]);

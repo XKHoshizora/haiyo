@@ -182,7 +182,7 @@ describe("two friends of one name", () => {
   });
 
   it("a remark that does not open is left out where the buttons are made: the question goes out with them, and their own name stands there", async () => {
-    await db.query("insert into contact_remarks (owner_id, target_id, remark) values ($1, $2, '爬山的小明')", [a.id, ming.id]);
+    await db.query("insert into contact_remarks (owner_id, target_id, remark) values ($1, $2, $3)", [a.id, ming.id, "爬山的小明"]);
     await loseKey(db, "contact_remarks.remark", "owner_id = $1", [a.id]);
     const { seq } = await offered();
     const { card } = await at(seq);
