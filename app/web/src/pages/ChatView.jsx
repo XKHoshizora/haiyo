@@ -551,6 +551,8 @@ export function ChatView({ conv, covered = false, shown = true }) {
     const end = list.scrollHeight;
     list.scrollTop = keep ? Math.min(end, list.scrollTop + Math.max(0, keep.getBoundingClientRect().top - list.getBoundingClientRect().top)) : end;
     lastTop.current = list.scrollTop;
+    // (Stopped short of the end for what is being read: it is read from here now, and the next change of the list leaves it alone.)
+    if (keep && list.scrollTop + list.clientHeight < end - 1) atBottom.current = false;
     return true;
   };
 
