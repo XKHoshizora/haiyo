@@ -19,7 +19,7 @@ import { scriptedGateway } from "./helpers/models.ts";
  *
  * Every literal below is copied VERBATIM from `git show de3c6525:app/service/src/agents/tools/{search,clock,file}.ts`
  * (`searchSpec`, `clockSpec`, `fileSpec`), but for the two descriptions changed on purpose since, each in the same bytes (`BASE_CLOCK`,
- * `BASE_FILE`). `toolSpecs`' order and `withoutFileTool` are unchanged since de3c6525 (index.ts). What a reply's request is sent is
+ * `BASE_FILE`), and what the search says of its `query` (`BASE_SEARCH_PARAMETERS`). `toolSpecs`' order and `withoutFileTool` are unchanged since de3c6525 (index.ts). What a reply's request is sent is
  * those three, then what its toolbox offers after them on purpose since: `send_file` (an Agent can hand over a file, design
  * 2026-12-10; tools/send-file.ts), its own bytes (`sentTools`) — the three before it still de3c6525's.
  */
@@ -32,11 +32,15 @@ const BASE_SEARCH: Record<"own" | "group" | "social", string> = {
     "在这个群的聊天记录里按原文查找消息：找包含这些字的消息，不是按意思找。返回最新的几条，每条有编号 ref（引用时把它原样照抄进回复）、谁说的 who、什么时候 when、原文片段 text；文件消息还有 file（文件编号和文件名，可以用 read_file 读）。more 为 true 时还有更早的，可以换词或加日期再查。",
   own: "在我们的对话和你所在的群里按原文查找消息：找包含这些字的消息，不是按意思找。返回最新的几条，每条有编号 ref（引用时把它原样照抄进回复）、谁说的 who、什么时候 when、原文片段 text；在群里说的有 where（群名），没有 where 的就是我们之间说的；文件消息还有 file（文件编号和文件名，可以用 read_file 读）。more 为 true 时还有更早的，可以换词或加日期再查。",
 };
-/** verbatim from de3c6525:app/service/src/agents/tools/search.ts `searchSpec` (parameters). */
+/**
+ * from de3c6525:app/service/src/agents/tools/search.ts `searchSpec` (parameters) — but for what is said of `query`, changed on purpose
+ * (de3c6525: 「原文里连着出现的」): a search now also finds messages that hold the words apart, so a model that is not sure how a thing was
+ * put is told to give several words at once. More bytes than before, in every request alike, an album or none.
+ */
 const BASE_SEARCH_PARAMETERS = {
   type: "object",
   properties: {
-    query: { type: "string", description: "要找的字或词，原文里连着出现的，至少两个字。" },
+    query: { type: "string", description: "要找的字或词，至少两个字。不确定原话怎么说，就一次写几个可能的词，用空格隔开。" },
     from: { type: "string", description: "只看这个人说的：写对话里显示的名字，或他的账号名。" },
     before: { type: "string", description: "只看这一天之前的（不含这一天），格式 YYYY-MM-DD。" },
     after: { type: "string", description: "只看这一天之后的（不含这一天），格式 YYYY-MM-DD。" },

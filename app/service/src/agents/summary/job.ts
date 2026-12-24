@@ -12,7 +12,7 @@ import { namesakesHere, sayWhich } from "../names.ts";
 import { drawMark, NO_NAMESAKES, speakerRole } from "../runtime/prompt.ts";
 import { placeOf, type Place } from "../../social/place.ts";
 import { liveAgent, lockAgent } from "../store.ts";
-import { atLongest, callPerson, capped, hasItems, mapItems, noItems, parseSummary, shownForm, summaryInput, summarySystem, whoIn, type Sections } from "./prompt.ts";
+import { atLongest, callPerson, capped, hasItems, mapItems, noItems, parseSummary, shownForm, summaryInput, summarySystem, whoIn, type Sections, type Speaker } from "./prompt.ts";
 import {
   peopleNow,
   readAttempt,
@@ -76,6 +76,8 @@ export type SummaryDeps = MemoryCallDeps & { now?: () => number };
 
 /** The most messages one job reads; the rest waits for the next job. */
 export const SUMMARY_MAX_MESSAGES = 200;
+/** The most weight a fold is shown of one message: what somebody pasted leaves the window for good, and only the writer still reads it. */
+export const FOLD_MESSAGE_WEIGHT = 4_000;
 /** The fewest messages a halved window takes (`nextWindow`). */
 export const SUMMARY_MIN_WINDOW = 10;
 
@@ -273,6 +275,84 @@ export function lineText(m: PlacedMessage, maxWeight: number): string {
 }
 
 /**
+ * How many of a window's messages one call takes, the oldest first: at most `limit` of them and `most` in weight (one is always taken),
+ * cut between places (`at`), so that when the first left for later shares its place with the last taken, that place waits whole.
+ */
+export function taking(at: readonly number[], weights: readonly number[], limit: number, most: number): number {
+  let n = Math.min(at.length, limit);
+  let total = 0;
+  for (let i = 0; i < n; i++) {
+    if (i > 0 && total + weights[i]! > most) {
+      n = i;
+      break;
+    }
+    total += weights[i]!;
+  }
+  if (n < at.length && n > 0 && at[n] === at[n - 1]) {
+    const place = at[n - 1];
+    while (n > 0 && at[n - 1] === place) n--;
+  }
+  return n;
+}
+
+/**
+ * What a fold is shown of `messages` (oldest first): the text of each, cut at `FOLD_MESSAGE_WEIGHT`, and how many it takes (`taking`), at
+ * most a review's input in weight. When the first place alone is more than that — several long texts sent before one answer — each is cut as
+ * a review cuts it (`reviewMessageWeight`) instead: a place that is never taken would hold back everything after it. So is each when the
+ * window is `smaller`, taken again because it was too much: a few long texts are no fewer by half of two hundred messages.
+ */
+export function foldWindow(messages: readonly PlacedMessage[], limit: number, memory: Pick<SummaryDeps["config"]["memory"], "reviewMessages" | "reviewMessageWeight">, smaller = false): { texts: string[]; n: number } {
+  const most = memory.reviewMessages * memory.reviewMessageWeight;
+  const cutAt = (max: number) => {
+    const texts = messages.map((m) => lineText(m, max));
+    return { texts, n: taking(messages.map((m) => m.at), texts.map(weight), limit, most) };
+  };
+  const long = smaller ? null : cutAt(Math.min(FOLD_MESSAGE_WEIGHT, most));
+  return long !== null && long.n > 0 ? long : cutAt(memory.reviewMessageWeight);
+}
+
+/**
+ * The call that folds `lines` (each with its sender's account) into `old`, and how its answer is read: all of it but the database and the
+ * model (`runSummary`; scripts/try-window.ts). `people`: everyone the two name, as they are now.
+ */
+export function foldCall(
+  { group, old, lines, people }: { group: boolean; old: Sections | null; lines: ReadonlyArray<{ sender: string; text: string }>; people: ReadonlyMap<string, Speaker> },
+  memory: Pick<SummaryDeps["config"]["memory"], "modelEntryMax" | "summaryMaxWeight" | "reviewMaxOutputTokens">,
+): { system: string; user: string; maxOutputTokens: number; read: (answer: string) => { items: Sections | null; unknown: number; empty: boolean } } {
+  // The call's roster: a key for everyone it is shown — the old summary's speakers first, then the senders of its
+  // messages, and nobody else —, for this call only.
+  const accounts = [...new Set([...(old === null ? [] : whoIn(old)), ...lines.map((l) => l.sender)])];
+  const keyOf = new Map(accounts.map((id, i) => [id, `p${i + 1}`]));
+  const accountOf = new Map(accounts.map((id, i) => [`p${i + 1}`, id]));
+  // The old summary as it is built on: under the keys, its texts as stored (as a reply is shown them, store.ts
+  // `shownSummary`); one with no item (a window folded with nothing to add) is none.
+  const before = old === null || !hasItems(old) ? null : mapItems(old, (id) => keyOf.get(id)!);
+  const itemMax = Math.min(memory.modelEntryMax, memory.summaryMaxWeight);
+  // What is stored is held to the cap as a reply would be shown it with the names of now and every account at its
+  // longest (prompt.ts `atLongest`, `capped`): a rename since can then only cost names, which a reply's passage shortens
+  // before it drops any item (prompt.ts `fitted`).
+  const longest = new Map([...people].map(([id, p]) => [id, atLongest(p)]));
+  return {
+    system: summarySystem(group, memory.summaryMaxWeight, itemMax),
+    user: summaryInput(
+      Object.fromEntries(accounts.map((id) => [keyOf.get(id)!, callPerson(people.get(id)!)])),
+      before,
+      lines.map((l) => ({ said_by: keyOf.get(l.sender)!, text: l.text })),
+    ),
+    // The answer names speakers by short keys: it is no bigger than the passage it becomes, which is held to the cap;
+    // twice the cap leaves room for an answer that overshoots (it is then cut).
+    maxOutputTokens: Math.max(memory.reviewMaxOutputTokens, 2 * memory.summaryMaxWeight),
+    // Held to its shape (prompt.ts `parseSummary`): an item whose `said_by` is absent or no key it was given goes, counted;
+    // each key back to the account it stands for; then held to the cap. Valid and within the cap is all it has to be.
+    read(answer) {
+      const parsed = parseSummary(answer, new Set(accountOf.keys()), itemMax);
+      const items = parsed.sections && capped(mapItems(parsed.sections, (key) => accountOf.get(key)!), memory.summaryMaxWeight, (x) => JSON.stringify(shownForm(x, longest)));
+      return { items, unknown: parsed.unknown, empty: parsed.empty };
+    },
+  };
+}
+
+/**
  * Why a call wrote nothing: `unchanged` — it could not start for a reason that clears by itself (the memory allowance
  * spent, the owner's calls running at once): nothing changes, the next job looks again; else a `FailureKind` for the rule.
  * A started call that failed for its key, its account or its address (`provider_rejected`, `provider_unpaid`, `address_not_allowed`), or that the provider
@@ -295,7 +375,7 @@ function outcomeOf(report: MemoryCallReport, answer: string | null): "unchanged"
  * The job: what to read, whether to call, the call, what to keep. The window is the pair's messages placed after what its
  * summary covers (or, with none, after where the Agent may be shown the conversation from: `summaryBase`) and up to
  * `job.upTo`, at most `SUMMARY_MAX_MESSAGES` of them — or the fewer its streak allows — and at most what a review is shown
- * in weight (`reviewMessages` × `reviewMessageWeight`, each cut at `reviewMessageWeight`), cut between places, so that an
+ * in weight (`reviewMessages` × `reviewMessageWeight`, each cut at `FOLD_MESSAGE_WEIGHT`: `foldWindow`), cut between places, so that an
  * exchange is never split; the rest waits for the next job. A summary written before migration 059 (text only) is none to
  * build on: the window starts where a first summary's would. One whose words did not open is left as it lies, and no window is folded
  * into it: nobody could say what it held.
@@ -340,34 +420,20 @@ export async function runSummary(deps: SummaryDeps, job: SummaryJob, ctx: Summar
   const state = await readAttempt(db, job.conversationId, agent.id);
   if (!due(state, now())) return outcomeOfJob("busy");
 
-  const limit = Math.min(SUMMARY_MAX_MESSAGES, carried(state, start).windowMessages ?? SUMMARY_MAX_MESSAGES);
+  const halved = carried(state, start).windowMessages;
+  const limit = Math.min(SUMMARY_MAX_MESSAGES, halved ?? SUMMARY_MAX_MESSAGES);
   // What the call is shown, read in ONE snapshot (round 2, N-5): the messages, and who everyone they and the old summary
   // name is now — so that a rename while the call runs changes nothing it was shown (and what is stored is by account). Who said a
   // line is its key; whom its words call is in the words, so of two of one name it is said there which (`sayWhich`).
   const { read, people } = await db.tx(async (t) => {
     await t.query("set transaction isolation level repeatable read, read only");
-    const placed = await readPlaced(t, reader, start, job.upTo, limit + 1);
+    const placed = await readPlaced(t, reader, start, job.upTo, limit + 1, old?.fromSeq);
     const namesakes = reader.group && placed.some((m) => m.mentions !== null) ? await namesakesHere(t, job.conversationId) : NO_NAMESAKES;
     const read = placed.map((m) => ({ ...m, text: sayWhich(m.text, m.mentions, namesakes) }));
     return { read, people: await peopleNow(t, reader, [...new Set([...(old === null ? [] : whoIn(old.items)), ...read.map((m) => m.senderId)])]) };
   });
-  const texts = read.map((m) => lineText(m, memory.reviewMessageWeight));
-  let n = Math.min(read.length, limit);
-  let total = 0;
-  for (let i = 0; i < n; i++) {
-    const w = weight(texts[i]!);
-    if (i > 0 && total + w > memory.reviewMessages * memory.reviewMessageWeight) {
-      n = i;
-      break;
-    }
-    total += w;
-  }
+  const { texts, n } = foldWindow(read, limit, memory, halved !== null);
   const full = n < read.length;
-  // Cut between places: when the first message left for later shares its place with the last one taken, that place waits whole.
-  if (full && n > 0 && read[n]!.at === read[n - 1]!.at) {
-    const at = read[n - 1]!.at;
-    while (n > 0 && read[n - 1]!.at === at) n--;
-  }
   if (n === 0) return;
   const upto = full ? read[n - 1]!.at : job.upTo;
   // A recall between the snapshot and the claim, or while the model was working, invalidates this window
@@ -415,21 +481,7 @@ export async function runSummary(deps: SummaryDeps, job: SummaryJob, ctx: Summar
   const lease = claim.lease;
   const next: Omit<Summary, "items"> = { fromSeq: old?.fromSeq ?? read[0]!.at, uptoSeq: upto };
 
-  // The call's roster: a key for everyone it is shown — the old summary's speakers first, then the senders of its
-  // messages, and nobody else —, for this call only.
-  const accounts = [...new Set([...(old === null ? [] : whoIn(old.items)), ...taken.map((l) => l.sender)])];
-  const keyOf = new Map(accounts.map((id, i) => [id, `p${i + 1}`]));
-  const accountOf = new Map(accounts.map((id, i) => [`p${i + 1}`, id]));
-  // The old summary as it is built on: under the keys, its texts as stored (as a reply is shown them, store.ts
-  // `shownSummary`); one with no item (a window folded with nothing to add) is none.
-  const before = old === null || !hasItems(old.items) ? null : mapItems(old.items, (id) => keyOf.get(id)!);
-  const itemMax = Math.min(memory.modelEntryMax, memory.summaryMaxWeight);
-  // What is stored is held to the cap as a reply would be shown it with the names of now and every account at its
-  // longest (prompt.ts `atLongest`, `capped`): a rename since can then only cost names, which a reply's passage shortens
-  // before it drops any item (prompt.ts `fitted`).
-  const longest = new Map([...people].map(([id, p]) => [id, atLongest(p)]));
-  const asStored = (s: Sections): Sections => capped(s, memory.summaryMaxWeight, (x) => JSON.stringify(shownForm(x, longest)));
-
+  const { read: kind, ...call } = foldCall({ group: reader.group, old: old?.items ?? null, lines: taken, people }, memory);
   count(db, "summary_run");
   const report: MemoryCallReport = { answered: false };
   const answer = await memoryCall(
@@ -438,15 +490,7 @@ export async function runSummary(deps: SummaryDeps, job: SummaryJob, ctx: Summar
     {
       groupReply: reader.group ? job.replyId ?? null : undefined,
       ...(waiting ? { stop: waiting.stop, onStart: () => waiting.started(upto) } : {}),
-      system: summarySystem(reader.group, memory.summaryMaxWeight, itemMax),
-      user: summaryInput(
-        Object.fromEntries(accounts.map((id) => [keyOf.get(id)!, callPerson(people.get(id)!)])),
-        before,
-        taken.map((l) => ({ said_by: keyOf.get(l.sender)!, text: l.text })),
-      ),
-      // The answer names speakers by short keys: it is no bigger than the passage it becomes, which is held to the cap;
-      // twice the cap leaves room for an answer that overshoots (it is then cut).
-      maxOutputTokens: Math.max(memory.reviewMaxOutputTokens, 2 * memory.summaryMaxWeight),
+      ...call,
     },
     ctx.closing,
     report,
@@ -462,11 +506,9 @@ export async function runSummary(deps: SummaryDeps, job: SummaryJob, ctx: Summar
   if (report.timedOut) outcomeOfJob("timeout");
   else if (report.refused) outcomeOfJob("no_allowance");
   else if (report.capped) outcomeOfJob("busy");
-  // Held to its shape (prompt.ts `parseSummary`): an item whose `said_by` is absent or no key it was given goes, counted;
-  // each key back to the account it stands for; then held to the cap. Valid and within the cap is all it has to be.
-  const parsed = answer === null ? null : parseSummary(answer, new Set(accountOf.keys()), itemMax);
+  const parsed = answer === null ? null : kind(answer);
   count(db, "summary_who_unknown", parsed?.unknown ?? 0);
-  const answered = parsed?.sections ? asStored(mapItems(parsed.sections, (key) => accountOf.get(key)!)) : null;
+  const answered = parsed?.items ?? null;
   // The four lists, all empty: nothing worth keeping — the summary's items stay as they are, and what it covers moves on.
   // For a window that weighs twice the threshold or more, only when it is the second such answer in a row (N4-m1): the
   // first is doubted, and asked again by the failure rule.

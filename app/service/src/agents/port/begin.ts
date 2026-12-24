@@ -433,7 +433,7 @@ export const beginMethods = {
       history_budget: loaded.budget,
       tool_reservation: first.reserved,
       floor_kept: false,
-      summary_backlog: loaded.leftOut?.messages ?? 0,
+      summary_backlog: (loaded.leftOut ?? loaded.fold)?.messages ?? 0,
       summary_carried: loaded.summary !== null,
       tools_removed_for_room: removed !== undefined,
     });
@@ -476,11 +476,18 @@ export const beginMethods = {
       return this.beginOnce(run, closing);
     }
 
+    // The words the summary covers were given as they were said, and this turn's files took their room after all: plan once more with the
+    // summary, which says what they said. No writer is asked for anything.
+    if (loaded.originals && loaded.history?.gap && !mine.bySummary) {
+      mine.bySummary = true;
+      return this.beginOnce(run, closing, retry);
+    }
+
     // Occasionally only the bytes (never read with a lock held) uncover a gap. It is still a preview: nothing
     // has been admitted yet. At most one such restart, since tidy sets mine.gist even when it could do nothing.
     if (loaded.afterFiles && !loaded.leftOut && loaded.history?.gap && !mine.stop) {
       if (await this.tidy(run, mine, loaded, closing, retry, context)) return this.beginOnce(run, closing, retry);
-      diagnostics.summary_backlog = first.loaded.leftOut?.messages ?? 0;
+      diagnostics.summary_backlog = (first.loaded.leftOut ?? first.loaded.fold)?.messages ?? 0;
     }
     if (loaded.history) {
       diagnostics.floor_kept = context.floorKept;
@@ -896,8 +903,9 @@ export const beginMethods = {
     flags.lookOffer = first.lookOffer;
     flags.money = result.money;
     // A failed or partial foreground call is still the one attempt. The old finish hook remains for a gap
-    // that only appeared later (for instance, at a smaller provider window).
-    flags.leftOut = mine.gist === undefined ? first.loaded.leftOut : null;
+    // that only appeared later (for instance, at a smaller provider window), and is the only way of what the window moved past.
+    const { leftOut, fold } = first.loaded;
+    flags.leftOut = mine.gist !== undefined ? null : fold && (!leftOut || fold.to > leftOut.to) ? fold : leftOut;
     flags.shownNotes = first.social?.shown.length ?? 0;
     // Its record, and — when a file of it was not shown — what its `read_file` calls reach, to finalise it at the post.
     flags.coverage = result.coverage;

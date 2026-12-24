@@ -9,7 +9,7 @@ import { createToolbox } from "../src/agents/tools/index.ts";
 import type { Db } from "../src/db.ts";
 import * as admission from "../src/metering/admit.ts";
 import { holdTokens, TOOL_PREAMBLE_TOKENS } from "../src/metering/tokens.ts";
-import { runSummary, type SummaryContext } from "../src/agents/summary/job.ts";
+import { foldWindow, runSummary, type SummaryContext } from "../src/agents/summary/job.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import { settled } from "../src/memory/stats.ts";
 import { weight } from "../src/metering/tokens.ts";
@@ -2095,6 +2095,44 @@ describe("redesign B, fix round 3", () => {
     expect(summaryCalls()).toHaveLength(0);
     expect(await attemptOf(w.conv, w.agent.id)).toBeNull();
     expect((await db.query<{ n: number }>("select count(*)::int as n from agent_runs where owner_id = $1 and purpose = 'memory'", [w.owner.id])).rows[0]!.n).toBe(0);
+  });
+
+  it("a long text somebody pasted is read by the writer up to 4,000, not only its first 500", async () => {
+    const w = await own("pl");
+    const pasted = (n: number, end: string) => `${"合".repeat(n)}${end}`;
+    const seqs = await seed(w.conv, [w.owner.id, w.agent.id], [pasted(3_000, "尾款三十天内付"), "收到", pasted(4_100, "这一句太远了")]);
+    gateway.reply(ANSWER);
+    await runSummary(jobDeps(), { kind: "summary", agentId: w.agent.id, conversationId: w.conv, upTo: seqs.at(-1)! }, jobContext().ctx);
+    const [first, , third] = inputOf(summaryCalls()[0]!).messages.map((m) => m.text);
+    expect(first!.endsWith("尾款三十天内付")).toBe(true);
+    expect([weight(third!), third!.includes("这一句太远了")]).toEqual([4_000, false]);
+  });
+
+  it("the whole stays a review's input: long texts are fewer to a call, and several of them sent before one answer are cut shorter rather than never taken", () => {
+    const { memory } = app.deps.config;
+    const at = (places: number[]) => places.map((place) => ({ at: place, text: "合".repeat(5_000), attachments: [] }) as unknown as summaryStore.PlacedMessage);
+    const most = memory.reviewMessages * memory.reviewMessageWeight;
+    const apart = foldWindow(at([1, 2, 3, 4, 5, 6, 7]), 200, memory);
+    expect([apart.n, apart.texts.slice(0, apart.n).reduce((sum, t) => sum + weight(t), 0)]).toEqual([5, most]);
+    const together = foldWindow(at([1, 1, 1, 1, 1, 1, 7]), 200, memory);
+    expect([together.n, weight(together.texts[0]!)]).toEqual([7, memory.reviewMessageWeight]);
+  });
+
+  it("a window taken again because it was too much is really less: a few long texts are cut as a review cuts them, and none is set aside", async () => {
+    const w = await own("pc");
+    const seqs = await seed(w.conv, [w.owner.id, w.agent.id], Array.from({ length: 4 }, () => "合".repeat(4_000)));
+    const run = () => runSummary(jobDeps(), { kind: "summary", agentId: w.agent.id, conversationId: w.conv, upTo: seqs.at(-1)! }, jobContext().ctx);
+    for (let i = 0; i < 3; i++) {
+      gateway.reply("这不是 JSON");
+      await run();
+      clock.advance(HOUR + 1000);
+    }
+    gateway.reply(ANSWER);
+    await run();
+    // (Half of 200 messages, and half of that, are the same four.)
+    expect(summaryCalls().map((c) => inputOf(c).messages.map((m) => weight(m.text)))).toEqual([4_000, 4_000, 4_000, app.deps.config.memory.reviewMessageWeight].map((each) => Array(4).fill(each)));
+    expect(await summaryOf(w.conv, w.agent.id)).toMatchObject({ from: seqs[0], upto: seqs[3] });
+    expect(await attemptOf(w.conv, w.agent.id)).toMatchObject({ failures: 0, skipped: 0 });
   });
 
   it("N-I1: enough material makes exactly one call, and the window it folded is never asked again", async () => {

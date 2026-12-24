@@ -139,7 +139,8 @@ describe("what a search gives", () => {
     // (Never the question the reply answers: its model is shown it already — item E.)
     expect(out.results.map((r: any) => r.text)).toEqual([10, 9, 8, 7, 6, 5, 4, 3].map((i) => `第${i}次：饺子馆在河边`));
     expect(out.results.map((r: any) => r.ref)).toEqual([1, 2, 3, 4, 5, 6, 7, 8].map((n) => `〔m${n}〕`));
-    expect(out.results[0]).toEqual({ ref: "〔m1〕", who: "olive｜你的主人", when: "2026-11-10 12:00 周二", text: "第10次：饺子馆在河边" });
+    // (With what was said after it; before it stand the next results.)
+    expect(out.results[0]).toEqual({ ref: "〔m1〕", who: "olive｜你的主人", when: "2026-11-10 12:00 周二", text: "第10次：饺子馆在河边", said_after: [{ who: "你自己", text: "收到。" }] });
     expect(weight(JSON.stringify(out))).toBeLessThanOrEqual(app.deps.config.tools.resultMaxWeight);
     // Smaller results: as many hits as fit, and `more`.
     const small = deps({ config: { ...app.deps.config, tools: { ...app.deps.config.tools, resultMaxWeight: 200 } } });
@@ -258,30 +259,240 @@ describe("what a search gives", () => {
     gateway.reply("收到。");
     expect(await toolWorker().runOnce()).toBe(true);
     const out = await searchOnce(owner, own, "菜单在哪？", { query: "菜单-sr" });
-    expect(out.results).toEqual([{ ref: "〔m1〕", who: "olive｜你的主人", when: expect.any(String), text: "看看这个", file: { ref: "〔f1〕", name: "菜单-sr.txt" } }]);
+    expect(out.results).toEqual([{ ref: "〔m1〕", who: "olive｜你的主人", when: expect.any(String), text: "看看这个", file: { ref: "〔f1〕", name: "菜单-sr.txt" }, said_after: [{ who: "你自己", text: "收到。" }, { who: "你自己", text: "收到。" }] }]);
   });
 });
 
-describe("what a search refuses", () => {
-  /** `db` whose message searches fail as Postgres fails a statement past its timeout; every statement recorded. */
-  function failingSearches(real: Db): { db: Db; sql: string[] } {
-    const sql: string[] = [];
-    const spied = <T extends object>(target: T): T =>
-      new Proxy(target, {
-        get(t, prop) {
-          const value = Reflect.get(t, prop, t);
-          if (prop !== "query") return typeof value === "function" ? value.bind(t) : value;
-          return (text: unknown, params?: unknown) => {
-            const s = typeof text === "string" ? text : String((text as { text?: string }).text);
-            sql.push(s);
-            if (looks(s)) return Promise.reject(Object.assign(new Error("canceling statement due to statement timeout"), { code: "57014" }));
-            return (value as Function).call(t, text, params);
-          };
-        },
-      });
-    return { sql, db: { pool: real.pool, query: spied(real).query, tx: (fn) => real.tx((client) => fn(spied(client))), close: () => real.close() } as Db };
-  }
+describe("what was said before and after a result", () => {
+  const removed = (conv: string, seq: number) => db.query(`update messages set body = '{"removed":true}', removed_at = now() where conversation_id = $1 and seq = $2`, [conv, seq]);
 
+  it("comes with it, on one line cut from its start, whoever said it and whatever the search was narrowed to: the answer often holds none of the words", async () => {
+    const { owner, agent, own } = await owned("lena");
+    await postAs(own, owner.id, "先说天气。\n再说别的", "2026-10-01T04:00:00Z");
+    await postAs(own, owner.id, "滑雪场叫什么来着？", "2026-10-02T04:00:00Z");
+    await postAs(own, agent.id, `白马八方尾根。${"还有很多要说的。".repeat(30)}`, "2026-10-03T04:00:00Z");
+    const [hit, ...others] = (await searchOnce(owner, own, "叫什么？", { query: "滑雪场", from: "lena", after: "2026-10-01", before: "2026-10-03" })).results;
+    expect(others).toEqual([]);
+    expect(hit).toMatchObject({ text: "滑雪场叫什么来着？", said_before: [{ who: "lena｜你的主人", text: "先说天气。 再说别的" }], said_after: [{ who: "你自己", text: expect.stringMatching(/^白马八方尾根。.*…$/) }, { who: "你自己", text: "收到。" }] });
+    expect(weight(hit.said_after[0].text)).toBeLessThanOrEqual(80);
+    // The reply keeps the message that was found, not those beside it.
+    expect((await bodyOf(own, await lastOf(own))).found).toHaveLength(1);
+  });
+
+  it("up to three on either side, the oldest first: asked back, the owner says what matters two lines later", async () => {
+    const { owner, agent, own } = await owned("lena");
+    const said: Array<[string, string]> = [[owner.id, "太早的话"], [owner.id, "早"], [agent.id, "早上好"], [owner.id, "有件事"], [owner.id, "我们有一场合唱演出"], [agent.id, "什么时候？"], [owner.id, "12月20日，在礼堂"]];
+    for (const [who, text] of said) await postAs(own, who, text);
+    const [hit] = (await searchOnce(owner, own, "哪天演出？", { query: "合唱演出" })).results;
+    expect(hit.said_before).toEqual([{ who: "lena｜你的主人", text: "早" }, { who: "你自己", text: "早上好" }, { who: "lena｜你的主人", text: "有件事" }]);
+    expect(hit.said_after).toEqual([{ who: "你自己", text: "什么时候？" }, { who: "lena｜你的主人", text: "12月20日，在礼堂" }, { who: "你自己", text: "收到。" }]);
+  });
+
+  it("they end at the first that was taken back: what lies beyond it is not shown either", async () => {
+    const { owner, own } = await owned("lena");
+    const at: Record<string, number> = {};
+    for (const text of ["第一句", "第二句", "第三句", "滑雪场在长野", "第四句", "第五句", "第六句"]) at[text] = await postAs(own, owner.id, text);
+    const beside = async (question: string) => {
+      const [hit] = (await searchOnce(owner, own, question, { query: "滑雪场" })).results;
+      return [hit.said_before, hit.said_after].map((side) => side?.map((s: any) => s.text));
+    };
+    expect(await beside("在哪？")).toEqual([["第一句", "第二句", "第三句"], ["第四句", "第五句", "第六句"]]);
+    for (const text of ["第二句", "第五句"]) await removed(own, at[text]!);
+    expect(await beside("到底在哪？")).toEqual([["第三句"], ["第四句"]]);
+    for (const text of ["第三句", "第四句"]) await removed(own, at[text]!);
+    expect(await beside("想起来了吗？")).toEqual([undefined, undefined]);
+  });
+
+  it("one that is a result itself is not said twice; of one that has no words, its files' names", async () => {
+    const { owner, own } = await owned("lena");
+    await postAs(own, owner.id, "滑雪场一");
+    await postAs(own, owner.id, "滑雪场二");
+    const uploaded = await app.inject({
+      method: "POST",
+      url: `/api/conversations/${own}/attachments`,
+      headers: { cookie: owner.cookie, "content-type": MULTIPART },
+      payload: multipart([{ name: "file", filename: "长野.txt", type: "application/octet-stream", data: "地址" }]),
+    });
+    expect((await api(app, owner, "POST", `/api/conversations/${own}/messages`, { attachmentId: uploaded.json().id, clientTxn: `tsr${++txn}` })).status).toBe(201);
+    gateway.reply("收到。");
+    expect(await toolWorker().runOnce()).toBe(true);
+    const { results } = await searchOnce(owner, own, "哪些？", { query: "滑雪场" });
+    expect(results.map((r: any) => [r.text, "said_before" in r, r.said_after])).toEqual([
+      ["滑雪场二", false, [{ who: "lena｜你的主人", text: "长野.txt" }, { who: "你自己", text: "收到。" }, { who: "你自己", text: "收到。" }]],
+      ["滑雪场一", false, undefined],
+    ]);
+  });
+
+  const long = (what: string) => `${what}${"说来话长。".repeat(40)}`;
+  const within = (max: number) => deps({ config: { ...app.deps.config, tools: { ...app.deps.config.tools, resultMaxWeight: max } } });
+  /** Room for `out` and no line more (each weighs about 80; the results are measured with the widest numbers). */
+  const roomFor = (out: unknown) => within(weight(JSON.stringify(out)) + 20);
+
+  it("between two results three apart each line is shown once, beside the first of them; and where it is too heavy it goes as a line of the one it is nearer to", async () => {
+    const { owner, own } = await owned("lena");
+    const texts = ["滑雪场一", long("甲"), long("乙"), "滑雪场二", long("丙"), long("丁")];
+    for (const text of texts) await postAs(own, owner.id, text);
+    const signs = (out: any) => out.results.map((r: any) => [r.text, r.said_before?.map((s: any) => s.text[0]), r.said_after?.map((s: any) => s.text[0])]);
+    const all = await searchOnce(owner, own, "哪些？", { query: "滑雪场" });
+    expect(signs(all)).toEqual([["滑雪场二", ["甲", "乙"], ["丙", "丁", "收"]], ["滑雪场一", undefined, undefined]]);
+    // (甲 is two away from the result it stands beside, but right after the other: 丁 goes before it.)
+    const [first, last] = all.results;
+    const less = { ...all, results: [{ ...first, said_after: first.said_after.slice(0, 1) }, last] };
+    expect(signs(await searchOnce(owner, own, "还有哪些？", { query: "滑雪场" }, roomFor(less)))).toEqual([["滑雪场二", ["甲", "乙"], ["丙"]], ["滑雪场一", undefined, undefined]]);
+  });
+
+  it("where the whole is too heavy the farthest lines go first, the last result's before the others', one right beside a result after all that are farther, and only then results", async () => {
+    const { owner, own } = await owned("lena");
+    for (const i of [1, 2]) for (const text of [long(`前三${i}`), long(`前二${i}`), long(`前一${i}`), `第${i}次：滑雪场`, long(`后一${i}`), long(`后二${i}`), long(`后三${i}`)]) await postAs(own, owner.id, text);
+    const all = await searchOnce(owner, own, "零", { query: "滑雪场" });
+    expect(all.results.map((r: any) => [r.said_before.length, r.said_after.length])).toEqual([[3, 3], [3, 3]]);
+    const left = structuredClone(all);
+    let gone = 0;
+    for (const _away of [3, 2, 1]) {
+      for (const result of [left.results[1], left.results[0]]) {
+        for (const side of ["said_before", "said_after"]) {
+          // (The farthest: the oldest of those before it, the newest of those after it.)
+          if (side === "said_before") result[side].shift();
+          else result[side].pop();
+          if (result[side].length === 0) delete result[side];
+          if ([1, 2, 4, 7, 9, 12].includes(++gone)) expect([gone, await searchOnce(owner, own, `少${gone}`, { query: "滑雪场" }, roomFor(left))]).toEqual([gone, left]);
+        }
+      }
+    }
+    const fewer = await searchOnce(owner, own, "更少", { query: "滑雪场" }, within(weight(JSON.stringify(left)) - 5));
+    expect([fewer.results.map((r: any) => Object.keys(r)), fewer.more]).toEqual([[["ref", "who", "when", "text"]], true]);
+  });
+
+  it("where it cannot be read in time, the results come without it, and the log says no word of them", async () => {
+    const { owner, own } = await owned("lena");
+    for (const text of ["前一句", "滑雪场在长野", "后一句"]) await postAs(own, owner.id, text);
+    const warned: unknown[] = [];
+    const log = { warn: (obj: unknown) => void warned.push(obj), error: app.log.error.bind(app.log) } as unknown as ToolDeps["log"];
+    const failing = failingSearches(app.deps.db, (sql) => sql.includes("as next"));
+    const out = await searchOnce(owner, own, "在哪？", { query: "滑雪场" }, deps({ db: failing.db, log }));
+    expect(out).toEqual({ about: TOOL_MATERIAL, more: false, results: [{ ref: "〔m1〕", who: "lena｜你的主人", when: expect.any(String), text: "滑雪场在长野" }] });
+    expect(warned).toEqual([{ runId: expect.any(String), kind: "57014" }]);
+    // One statement for all the results, and it did ask.
+    expect(failing.sql.filter((sql) => sql.includes("as next"))).toHaveLength(1);
+  });
+});
+
+describe("when no message holds the words as they are written", () => {
+  // (It says that they do not stand by time: `more` is of what is less likely then, not of what is older.)
+  const ONLY_PARTS = "没有一条消息原样写着这些字；下面这些含其中的一些字，最像的在前，不按时间排，不一定是要找的。";
+  const texts = (out: any) => out.results.map((r: any) => r.text);
+
+  it("those that hold parts of them come, and a note says so; one that shares a single common pair does not", async () => {
+    const { owner, own } = await owned("lena");
+    const said = await postAs(own, owner.id, "老师说乐乐这周进步很大", "2026-10-01T04:00:00Z");
+    await postAs(own, owner.id, "老师傅来修水管了", "2026-10-02T04:00:00Z");
+    expect(await searchOnce(owner, own, "他学得怎么样？", { query: "乐乐老师" })).toEqual({
+      about: TOOL_MATERIAL,
+      more: false,
+      note: ONLY_PARTS,
+      results: [{ ref: "〔m1〕", who: "lena｜你的主人", when: "2026-10-01 12:00 周四", text: "老师说乐乐这周进步很大", said_after: [{ who: "lena｜你的主人", text: "老师傅来修水管了" }, { who: "你自己", text: "收到。" }] }],
+    });
+    expect((await bodyOf(own, await lastOf(own))).found).toEqual([{ conversationId: own, seq: said }]);
+    expect(await searchOnce(owner, own, "修好了吗？", { query: "老师请假" })).toEqual({ results: [], note: "没找到。" });
+  });
+
+  it("the likeliest first: a rare word before a common one, more before fewer, the newest among equals", async () => {
+    const { owner, own } = await owned("lena");
+    for (const [i, text] of ["The regional round of Robotics is in Leeds", "what a venue", "regional news", "regional trains are late", "no bus today"].entries()) await postAs(own, owner.id, text, `2026-10-0${i + 1}T04:00:00Z`);
+    const out = await searchOnce(owner, own, "哪里比赛？", { query: "robotics regional venue" });
+    expect([out.note, out.more]).toEqual([ONLY_PARTS, false]);
+    expect(texts(out)).toEqual(["The regional round of Robotics is in Leeds", "what a venue", "regional trains are late", "regional news"]);
+  });
+
+  it("one message that holds them as written, however old, is the answer alone, with no note", async () => {
+    const { owner, own } = await owned("lena");
+    await postAs(own, owner.id, "the robotics venue is Leeds", "2026-10-01T04:00:00Z");
+    for (let i = 2; i <= 9; i++) await postAs(own, owner.id, `venue ${i} for robotics`, `2026-10-0${i}T04:00:00Z`);
+    const out = await searchOnce(owner, own, "哪里比赛？", { query: "robotics venue" });
+    expect([Object.keys(out), out.more, texts(out)]).toEqual([["about", "more", "results"], false, ["the robotics venue is Leeds"]]);
+    // Eight at most of parts too, and `more`.
+    const parts = await searchOnce(owner, own, "再找找", { query: "venue robotics" });
+    expect([parts.results.length, parts.more, parts.note]).toEqual([8, true, ONLY_PARTS]);
+  });
+
+  it("a long message is cut around the rarest part it holds", async () => {
+    const { owner, own } = await owned("lena");
+    await postAs(own, owner.id, `robotics 开始了。${"中间很长。".repeat(100)}the venue is Leeds${"后面也长。".repeat(100)}`, "2026-10-01T04:00:00Z");
+    await postAs(own, owner.id, "robotics club", "2026-10-02T04:00:00Z");
+    const [first] = texts(await searchOnce(owner, own, "哪里比赛？", { query: "venue of robotics" }));
+    expect(first).toContain("the venue is Leeds");
+    expect(first.startsWith("…")).toBe(true);
+    expect(weight(first)).toBeLessThanOrEqual(200);
+  });
+
+  it("cut around that part by the rule it was found by, whatever its capitals are", async () => {
+    const { owner, own } = await owned("lena");
+    await postAs(own, owner.id, `${"长".repeat(380)}İstanbul, Dolapdere`);
+    const [text] = texts(await searchOnce(owner, own, "住哪？", { query: "istanbul hotel" }));
+    expect(text).toContain("İstanbul, Dolapdere");
+  });
+
+  it("`more` also when one of those chosen was taken back before it was read again: others were found and are not here", async () => {
+    const { owner, own } = await owned("lena");
+    const seqs: number[] = [];
+    for (let i = 1; i <= 10; i++) seqs.push(await postAs(own, owner.id, `venue ${i} for robotics`));
+    const searches = createSearches();
+    const goes = { ...searches, turn: async <T>(who: string, work: () => Promise<T>) => {
+      const looked = await searches.turn(who, work);
+      await db.query(`update messages set body = '{"removed":true}', removed_at = now() where conversation_id = $1 and seq = $2`, [own, seqs[9]]);
+      return looked;
+    } };
+    const out = await searchOnce(owner, own, "哪里比赛？", { query: "robotics venue" }, deps({ searches: goes }));
+    expect([texts(out), out.more]).toEqual([[9, 8, 7, 6, 5, 4, 3, 2].map((i) => `venue ${i} for robotics`), true]);
+  });
+
+  it("out of time before the beginning, the note says both: since when it has looked, and that of those none does", async () => {
+    const { owner, own } = await owned("lena");
+    for (let i = 1; i <= 3; i++) await postAs(own, owner.id, `别的事${i}`, `2026-11-0${i}T04:00:00Z`);
+    await postAs(own, owner.id, "老师说乐乐进步了", "2026-11-04T04:00:00Z");
+    const out = await searchOnce(owner, own, "他学得怎么样？", { query: "乐乐老师" }, deps({ searches: createSearches({ lookMs: 0, batch: 5 }) }));
+    expect(out).toMatchObject({ more: true, note: `这次只看了 2026-11-02 12:00 周一 以来的消息，更早的还没有看。${ONLY_PARTS.replace("没有一条消息", "其中没有一条")}`, results: [{ text: "老师说乐乐进步了" }] });
+  });
+
+  it("in a group whose messages hold only parts, the elsewhere hook starts all the same; not when one holds every word", async () => {
+    const { owner, agent } = await owned("owen");
+    const mia = await signUp(app, "mia");
+    const g = await group(app, owner, "饭搭子", [mia, await signUp(app, "ned")]);
+    await addAgent(owner, g, agent.id);
+    await say(mia, g, "老师说乐乐进步了");
+    const called: string[] = [];
+    const hooked = deps({ elsewhere: (_scope, ask) => void called.push(ask.term) });
+    expect(texts(await searchOnce(mia, g, "@owen_bot 怎么说的", { query: "乐乐老师" }, hooked))).toEqual(["老师说乐乐进步了"]);
+    expect(texts(await searchOnce(mia, g, "@owen_bot 再看看", { query: "乐乐 老师" }, hooked))).toEqual(["老师说乐乐进步了"]);
+    expect(called).toEqual(["乐乐老师"]);
+    // Nor when that one is older than many that hold some, and one of the words is a single sign.
+    await postAs(g, mia.id, "8点，周五见");
+    for (let i = 0; i < 9; i++) await postAs(g, mia.id, "周五要开会");
+    expect(texts(await searchOnce(mia, g, "@owen_bot 几点见", { query: "周五 8" }, hooked))[0]).toBe("8点，周五见");
+    expect(called).toEqual(["乐乐老师"]);
+  });
+});
+
+/** `db` whose message searches (or the statements `fails` names) fail as Postgres fails a statement past its timeout; every statement recorded. */
+function failingSearches(real: Db, fails: (sql: string) => boolean = looks): { db: Db; sql: string[] } {
+  const sql: string[] = [];
+  const spied = <T extends object>(target: T): T =>
+    new Proxy(target, {
+      get(t, prop) {
+        const value = Reflect.get(t, prop, t);
+        if (prop !== "query") return typeof value === "function" ? value.bind(t) : value;
+        return (text: unknown, params?: unknown) => {
+          const s = typeof text === "string" ? text : String((text as { text?: string }).text);
+          sql.push(s);
+          if (fails(s)) return Promise.reject(Object.assign(new Error("canceling statement due to statement timeout"), { code: "57014" }));
+          return (value as Function).call(t, text, params);
+        };
+      },
+    });
+  return { sql, db: { pool: real.pool, query: spied(real).query, tx: (fn) => real.tx((client) => fn(spied(client))), close: () => real.close() } as Db };
+}
+
+describe("what a search refuses", () => {
   it("a search past its time: the fixed error, and nothing is counted or kept", async () => {
     const { owner, own } = await owned();
     const failing = failingSearches(app.deps.db);

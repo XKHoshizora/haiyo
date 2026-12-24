@@ -1,5 +1,6 @@
 import { VISIBLE_JOIN } from "../../conversations/store.ts";
 import type { Queryable } from "../../db.ts";
+import { cardsFor } from "../../messages/choices.ts";
 import { attachmentsSql, notAcknowledgement, notReport, type AttachmentRef, type Mention } from "../../messages/model.ts";
 import { postingRun } from "../../messages/read.ts";
 import { handleOf } from "../../principals/store.ts";
@@ -25,7 +26,7 @@ import { fitted, hasItems, SECTIONS, shownForm, whoIn, type Item, type Passage, 
 /**
  * Whose messages are read for Agent `agentId`'s summary of `conversationId` (`group`: a group's), with the Agent as reader
  * (`VISIBLE_JOIN`: nothing from before it joined): in its own conversation its owner's (`ownerId`) and its own, in a group
- * everyone's; text and file messages only, never a notice nor the fixed greeting, nor an errand's report (`notReport`: a report is
+ * everyone's; text and file messages and what somebody picked of an Agent's options, never a notice nor the fixed greeting, nor an errand's report (`notReport`: a report is
  * inert and in no summary, errands A10; a reply's context leaves it out alike — lane B's agents/context.ts — so the places agree).
  */
 export interface PlacedReader {
@@ -38,7 +39,7 @@ export interface PlacedReader {
 /** `$1` the Agent, `$2` the conversation, `$3`/`$4` the places (after, up to and with), `$5` group, `$6` the owner. */
 const PLACED_FROM = `from messages m ${VISIBLE_JOIN}
   left join agent_runs r on m.sender_id = $1 and ${postingRun("m", "r")}`;
-const PLACED_WHERE = `where m.conversation_id = $2 and m.removed_at is null and m.kind in ('text', 'file') and (m.body -> 'fixed') is distinct from 'true'::jsonb
+const PLACED_WHERE = `where m.conversation_id = $2 and m.removed_at is null and m.kind in ('text', 'file', 'tap') and (m.body -> 'fixed') is distinct from 'true'::jsonb
     and ${notAcknowledgement("m")} and ${notReport("m")}
     and m.seq > $3 and coalesce(r.covers_seq, m.seq) > $3 and coalesce(r.covers_seq, m.seq) <= $4
     and ($5::boolean or m.sender_id in ($1, $6))`;
@@ -63,6 +64,7 @@ export async function countPlaced(q: Queryable, r: PlacedReader, after: number, 
 /**
  * A message as a summary reads it: its place, who sent it (their account; their name, handle as everyone is shown it —
  * `handleOf` — and kind, as a reply's context reads them to label it), its text and its files (an album's, or its one).
+ * Of a tap on an Agent's option (messages/choices.ts), which has no text: what was asked and what was picked.
  */
 export interface PlacedMessage {
   at: number;
@@ -78,8 +80,15 @@ export interface PlacedMessage {
   attachments: AttachmentRef[];
 }
 
-/** The first `limit` messages `r` reads whose place is after `after` and at most `upto`, by place and then seq. */
-export async function readPlaced(q: Queryable, r: PlacedReader, after: number, upto: number, limit: number): Promise<PlacedMessage[]> {
+/** A tap as a summary reads it: nobody is named in it, for who tapped is the message's sender. */
+export const pickedText = (question: string, option: string): string => `（点了选项「${option}」，问的是「${question}」）`;
+
+/**
+ * The first `limit` messages `r` reads whose place is after `after` and at most `upto`, by place and then seq. `from`: where the summary
+ * they go on from begins (`Summary.fromSeq`); absent, it begins with the first of them. A tap whose question lies before that has no
+ * text, as in a reply (agents/context.ts `loadPage`): the summary is shown to whoever joined before its beginning, not before the question.
+ */
+export async function readPlaced(q: Queryable, r: PlacedReader, after: number, upto: number, limit: number, from?: number): Promise<PlacedMessage[]> {
   if (upto <= after) return [];
   const { rows } = await q.query<{
     at: string;
@@ -89,11 +98,12 @@ export async function readPlaced(q: Queryable, r: PlacedReader, after: number, u
     handle: string;
     kind: "human" | "agent";
     text: string | null;
+    tap: string | null;
     mentions: Mention[] | null;
     attachments: AttachmentRef[];
   }>(
     `select coalesce(r.covers_seq, m.seq)::text as at, m.seq::text as seq, m.sender_id, sp.display_name as name, ${handleOf("sp")} as handle, sp.kind,
-            m.body ->> 'text' as text, m.mentions, ${attachmentsSql("m")} as attachments
+            m.body ->> 'text' as text, case when m.kind = 'tap' then m.id::text end as tap, m.mentions, ${attachmentsSql("m")} as attachments
        ${PLACED_FROM}
        join principals sp on sp.id = m.sender_id
       ${PLACED_WHERE}
@@ -101,6 +111,12 @@ export async function readPlaced(q: Queryable, r: PlacedReader, after: number, u
       limit $7`,
     [...placedParams(r, after, upto), limit],
   );
+  const cards = await cardsFor(q, [r.agentId], rows.flatMap((row) => row.tap ?? []));
+  const begins = from ?? Number(rows[0]?.at);
+  const picked = (id: string): string => {
+    const c = cards.get(`${r.agentId}|${id}`);
+    return c === undefined || c.selected === null || Number(c.seq) < begins ? "" : pickedText(c.card.question, c.card.options[c.selected]!);
+  };
   return rows.map((row) => ({
     at: Number(row.at),
     seq: Number(row.seq),
@@ -108,7 +124,7 @@ export async function readPlaced(q: Queryable, r: PlacedReader, after: number, u
     name: row.name,
     handle: row.handle,
     kind: row.kind,
-    text: row.text ?? "",
+    text: row.tap === null ? (row.text ?? "") : picked(row.tap),
     mentions: row.mentions,
     attachments: row.attachments,
   }));

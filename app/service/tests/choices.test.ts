@@ -280,6 +280,30 @@ it("later members cannot read a pre-join question through a tap, its quote or it
   expect((await look(agent.conversationId)).found).toBeUndefined();
 });
 
+it("beside a search result a question with buttons is what it asked and what was picked, as far as the reply had heard; a tap is both", async () => {
+  const { owner, agent, who, room, seq } = await offer(true);
+  const id = await latestRunId(db, room);
+  const picked = (await tap(who, room, seq, 1)).json.message.seq;
+  const last = (await say(owner, room, "换个话题")).seq;
+  const beside = async (query: string, heardTo: number) => {
+    const { output } = await searchMessages({ ...app.deps, log: app.log }, { id, agentId: agent.id, conversationId: room, ownerId: owner.id, place: "group", refs: new RunRefs(), heardTo, mark: null }, { query }, new AbortController().signal);
+    const { results } = output as { results: Array<{ said_before?: unknown; said_after?: unknown }> };
+    return results.map((r) => [r.said_before, r.said_after]);
+  };
+  const check = async () => {
+    // (Before the first stands the message this reply answers.)
+    const tapped = { who: expect.stringContaining("｜群成员"), text: "「样式？」选了「素朴」" };
+    const question = { who: "你自己", text: "「样式？」选了「素朴」 你喜欢哪种？" };
+    expect(await beside("先看看", seq)).toEqual([[undefined, [{ who: "你自己", text: "样式？ 你喜欢哪种？" }]]]);
+    expect(await beside("先看看", picked)).toEqual([[undefined, [question, tapped]]]);
+    expect(await beside("换个话题", last)).toEqual([[[{ who: "你自己", text: "先看看。" }, question, tapped], undefined]]);
+  };
+  await check();
+  // The same once every word is locked.
+  await lockMessages(db);
+  await check();
+});
+
 it("an Agent leaving a group disables its open question", async () => {
   const { who, agent, room, seq } = await offer(true);
   await db.query("update memberships set left_seq=$3 where conversation_id=$1 and principal_id=$2", [room, agent.id, seq]);

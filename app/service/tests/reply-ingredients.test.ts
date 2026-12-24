@@ -7,7 +7,7 @@ import { chatLines } from "../src/agents/friends/turns.ts";
 import { NOTHING, UNAVAILABLE } from "../src/agents/runtime/port.ts";
 import {
   ASKED_BY_HEADING, CARE, CITE_HOW, CONSULT_ALSO, DIAGRAM_HOW, DIAGRAM_LINE, DIAGRAM_LINE_GROUP, DRAW_OWNER_ONLY, DRAW_RULES, FRIEND_NO_COMMIT, HOW_TOLD, MAY_TELL_LINE,
-  SUMMARY_SAID_BY, TOLD_NO_TOOLS, UNASKED_PASSAGE,
+  SUMMARY_FILES, SUMMARY_SAID_BY, TOLD_NO_TOOLS, UNASKED_PASSAGE,
   lookPassage, NEVER_KEPT, NO_TOOLS, noTools, OWNER_NO_PRONOUN, REPLY_LANGUAGE_FOR, siteDate, SOCIAL_NO_COMMIT, TOOL_MATERIAL, WEB_RULES,
 } from "../src/agents/runtime/prompt.ts";
 import { lockConversation } from "../src/conversations/store.ts";
@@ -148,6 +148,7 @@ const rows: Row[] = [
   ["told notes", "ToldNoteFixture", Y, "no: others read it", Y, S, S],
   ["remarksPassage", "备注名", Y, O, O, O, O],
   ["summaryPassage withSummary SUMMARY_HEADING SUMMARY_SAID_BY SHOWN_ROLE", SUMMARY_SAID_BY, "no: short chat", "no: short chat", S, S, S],
+  ["SUMMARY_FILES", SUMMARY_FILES, "no: short chat", "no: own chat only", "no: own chat only", S, S],
   ["withHistory", "有些较早的消息没有展示", "no: no gap", "no: no gap", "no: no gap", S, S],
   ["OWNER_NO_GENDER OWNER_NO_PRONOUN", OWNER_NO_PRONOUN, Y, O, O, O, O],
   ["NORMAL rules", "修改人格设定", Y, O, O, O, O],

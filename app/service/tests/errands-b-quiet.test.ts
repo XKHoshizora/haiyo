@@ -675,6 +675,11 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
     "select id, conversation_id, principal_id, role, joined_seq, left_seq, read_seq from memberships",
     "a current membership is read without `left_seq`, which is null in every row read (conversations/store.ts `currentMembership`): a column less",
   ],
+  [
+    shapeOf("m.removed_at is null and m.kind in ('text', 'file', 'tap') and (m.body -> 'fixed')"),
+    shapeOf("m.removed_at is null and m.kind in ('text', 'file') and (m.body -> 'fixed')"),
+    "what somebody picked of an Agent's options is among the messages a summary is made of, so also in the count of what a reply left out (agents/summary/store.ts `PLACED_WHERE`, 2026-12-24): a kind more in the same predicate, no statement more, no lock more",
+  ],
   // What a context left out is counted to a bound (agents/summary/store.ts `countPlaced`): the same rows by the same predicates, inside a
   // subselect that stops at `$8` — the same one statement, no lock.
   ["select count(*)::int as n from (select ? from messages m", "select count(*)::int as n from messages m", "the count of what was left out reads no further than its bound"],

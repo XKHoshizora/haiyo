@@ -141,6 +141,16 @@ it("drops a whole exchange when only its last question line and answer would fit
   expect(plan.floorKept()).toBe(false);
 });
 
+it("beside a summary says what a summary leaves out and to look it up first; with a gap alone there is no summary to speak of", () => {
+  const system = { text: "一", rest: "一", passage: "" };
+  const LOOK_FIRST = "摘要只记了大概：问到日期、数字、名字或当初怎么说的，而摘要里没写全，先用 search_messages 查一下再答。";
+  const summary = { people: {}, sections: {} };
+  expect(withHistory(system, summary, false, true).text).toContain(`前面的对话有一部分整理成了摘要。${LOOK_FIRST}`);
+  expect(withHistory(system, summary, true, true).text).toContain(LOOK_FIRST);
+  expect(withHistory(system, summary, false, false).text).not.toContain("先用");
+  expect(withHistory(system, null, true, true).text).toBe("一\n\n有些较早的消息没有展示。需要原话时，可以用 search_messages 查聊天记录。");
+});
+
 it("does not change a plan that fits and only suggests a lookup when the call can make one", () => {
   const system = { text: "一", rest: "一", passage: "" };
   expect(withHistory(system, null, false, true)).toBe(system);

@@ -71,6 +71,7 @@ import {
   IMAGE_MAX_BYTES,
   isAlbumEntry,
   holdsNewest,
+  minimalTokens,
   OPEN_FIRST,
   OPEN_WANTED,
   MODEL_IMAGE_MIMES,
@@ -94,6 +95,15 @@ import {
 
 /** In the Agent's own conversation, messages read per query, newest first, until the budget is passed. */
 const PAGE = 200;
+/**
+ * The window (docs/design/2026-12-24-free-window.md; `ContextRun.window`): the newest words a free model is given as they were said, in
+ * weight, the fewest exchanges among them (a long text just pasted is not gone after a few lines), and how much older there must be
+ * before it is folded. So it moves in jumps, never a little with every reply: what a provider caches of the conversation lasts from one
+ * jump to the next. In code, not settings: one place to change them after a measurement (scripts/try-window.ts).
+ */
+export const WINDOW = { keep: 6_000, exchanges: 10, step: 6_000 } as const;
+/** The most files of the stretch a summary stands for that are named with their numbers, the newest (`filedAway`). */
+export const FILED_AWAY = 8;
 /**
  * How far the messages a context left out are counted, above those it loaded: what reads the number asks only whether there are more
  * than it loaded, and the run's record says how many, or at least so many. A conversation of 100 000 messages is not read for it.
@@ -143,6 +153,18 @@ export interface ContextRun {
   skipSummary?: boolean;
   /** Omitted by readers other than the in-site reply planner. */
   search?: boolean;
+  /**
+   * An in-site reply in its owner's own chat (port-impl.ts `begin`): what the pair's summary covers is read as it was said while all of
+   * it fits, and the summary stands for it only when it does not. Absent: a summary, once there, stands for what it covers whatever fits
+   * (elsewhere; a model with the window; a reply whose files took the room of those words, `RunFlags.bySummary`).
+   */
+  originals?: true;
+  /**
+   * The window (`WINDOW`), for a reply its model has one for (`REPLY.window`): once enough is older than the stretch kept word for word,
+   * it is reported as `LoadedContext.fold`, for the summary to take after the reply. `on`: the reply starts after what the summary
+   * covers, and is told of the files there by name and number; `observe`: it is given every word, as with no window (`originals`).
+   */
+  window?: "observe" | "on";
   agentId: string;
   /** The Agent's owner: in a group, the one account whose messages are labelled as its owner's (`speakerRole`). */
   ownerId: string;
@@ -307,6 +329,13 @@ export interface LoadedContext {
    * job, `to` what it is to cover up to (the job weighs it before it makes a call). Null when none was left out.
    */
   leftOut: LeftOut | null;
+  /**
+   * What the window has moved past (`ContextRun.window`), though all of it was given to this reply: for the summary to take once the reply
+   * is made. Never `leftOut`: nothing is missing here, so no reply ever waits for it. Absent: nothing to fold yet, or no window.
+   */
+  fold?: LeftOut;
+  /** What the pair's summary covers was read as it was said, and the summary is carried by nobody (`ContextRun.originals`). */
+  originals?: true;
   /** A file of the newest turn may be the only reason a whole exchange was left out. Check its actual places
    * before the hold too, using the same membership and assignment as the labels-only preview. */
   afterFiles?: (q: Queryable, places: number[]) => Promise<LeftOut | null>;
@@ -862,6 +891,7 @@ function askedOf(f: AskRow, asked: boolean): AskedFacts {
  * Check for a report in the own chat first so an ordinary conversation needn't touch any errand table.
  * `side` `initiator`: the errands this Agent itself went on, however they ended — for an EXTERNAL Agent, whose plan replays no call
  * (`askFacts`): without them it was asked 「好的」 or 「中午十二点吧」 under a report of its own that it was not shown.
+ * `asked`: only the errands nothing was asked for after this place: those whose call is in the stretch a summary stands for (`ContextRun.window`).
  * `text`: "" with none; `errands`: the errands it gives reports of.
  */
 export async function receivedReports(
@@ -870,6 +900,7 @@ export async function receivedReports(
   before: number,
   day: string,
   side: "target" | "initiator" = "target",
+  asked: number | null = null,
 ): Promise<{ text: string; errands: string[] }> {
   const args = [run.conversationId, run.agentId, before];
   const visible = await q.query("select 1 from messages where conversation_id = $1 and sender_id = $2 and seq < $3 and body -> 'report' = 'true'::jsonb limit 1", args);
@@ -884,10 +915,11 @@ export async function receivedReports(
               and case when $5 = 'target' then e.target_id = $2 and e.target_owner_id = $4 else e.initiator_id = $2 and e.owner_id = $4 end
          join principals p on p.id = case when $5 = 'target' then e.initiator_id else e.target_id end
         where d.owner_id = $4 and d.agent_id = $2 and d.kind = 'report' and m.conversation_id = $1 and m.sender_id = $2 and m.seq < $3
-          and ($5 = 'initiator' or e.state = 'open' or (e.state = 'done' and e.listening_until > now())))
+          and ($5 = 'initiator' or e.state = 'open' or (e.state = 'done' and e.listening_until > now()))
+          and ($6::bigint is null or not exists (select 1 from errand_instructions n where n.errand_id = e.id and n.own_conversation_id = $1 and n.max_seq > $6)))
      select id::text as errand_id, state, end_reason, end_side, to_handle, true as latest, json_agg(json_build_object('kind', kind, 'text', text) order by seq) as reports
        from delivered where n <= 3 group by id, state, end_reason, end_side, to_handle order by max(seq) desc limit 2`,
-    [...args, run.ownerId, side],
+    [...args, run.ownerId, side, asked],
   );
   const head = side === "target" ? "以下是你转述给主人、对方来谈的事。" : "以下是你替主人去找别的 Agent 谈的事，和你已经转述给主人的话。";
   const told = rows.map((r) => askedOf(r, true));
@@ -1388,6 +1420,9 @@ const inAnsweredOrder = (list: readonly Loaded[]): Loaded[] => [...list].sort((a
 /** `inAnsweredOrder`, each as `shown`, without labels. */
 const answeredOrder = (list: readonly Loaded[]): ContextEntry[] => inAnsweredOrder(list).map((l) => shown(l, null));
 
+// A replay's dated input still belongs to the preceding answer, also when restoring an exchange above a summary.
+const partOfReply = (l: Pick<Loaded, "entry" | "reply">): boolean => l.entry.role === "assistant" || (l.reply && l.entry.cardFact !== undefined);
+
 /** The indices promised to this question, before either file numbers or the merging of consecutive turns.
  * In the owner's chat a turn can span several lines, with an acknowledgement beside the answer. In a group adjacency
  * says nothing about who asked: follow only the calls the posting run actually answered, never another member's chatter.
@@ -1429,8 +1464,6 @@ function exchanges(ordered: readonly Loaded[], run: ContextRun, polls: readonly 
       pairs++;
     }
   } else {
-    // A replay's dated input still belongs to the preceding answer when restoring an exchange above a summary.
-    const partOfReply = (l: Loaded) => l.entry.role === "assistant" || (l.reply && l.entry.cardFact !== undefined);
     let i = newest - 1;
     while (i >= 0 && units.length < 3) {
       while (i >= 0 && !partOfReply(ordered[i]!)) i--;
@@ -1455,9 +1488,57 @@ interface HistoryPlan {
   earlier: boolean;
   ordinary: number[];
   gap: boolean;
+  /** The labels of the files whose messages the summary stands for (`filedAway`). */
+  files: readonly string[];
 }
 
-export const historySystem = (h: HistoryPlan, base: SystemText, search = h.search): SystemText => withHistory(base, h.shown, h.gap, search);
+/** `tooled` false: the text sent when the tools are not, which names neither the search nor a file's number. */
+export const historySystem = (h: HistoryPlan, base: SystemText, tooled = true): SystemText => withHistory(base, h.shown, h.gap, tooled && h.search, tooled ? h.files : []);
+
+/**
+ * What the window has moved past (`WINDOW`), of what is placed after `after` (all the summary covers already): up to the last reply
+ * before the exchanges kept word for word, so that none is split. Weighed as shown, at ratio 1: where the edge falls is the
+ * conversation's, not a model's. A file weighs its label alone: it is kept, read again with the message it came in, and goes with it.
+ * Null while too little is older than what is kept. (Also scripts/try-window.ts.)
+ */
+export function foldOf(ordered: ReadonlyArray<Pick<Loaded, "entry" | "reply" | "answers" | "placed">>, after: number): LeftOut | null {
+  let kept = 0;
+  let exchanges = 0;
+  for (let i = ordered.length - 1; i > 0; i--) {
+    if (ordered[i]!.answers <= after) return null;
+    kept += minimalTokens(ordered[i]!.entry);
+    const to = ordered[i - 1]!.answers;
+    if (partOfReply(ordered[i]!) || !partOfReply(ordered[i - 1]!) || ordered[i]!.answers <= to) continue;
+    exchanges += 1;
+    if (kept < WINDOW.keep || exchanges < WINDOW.exchanges) continue;
+    const older = ordered.slice(0, i).filter((l) => l.placed && l.answers > after);
+    return older.reduce((n, l) => n + minimalTokens(l.entry), 0) < WINDOW.step ? null : { to, messages: older.length };
+  }
+  return null;
+}
+
+/**
+ * The newest files among the messages placed after `after` and up to `upto` — what the pair's summary stands for — that `read_file` has
+ * something to say of (tools/file.ts: no picture, recording or PDF somebody sent; one the Agent made, yes). By code, from the messages as
+ * they are now: a number is this run's alone (tools/refs.ts), so a summary that kept one would name another file in the next reply, and
+ * its writer keeps what matters, not every name. The Agent as reader, as in every read here.
+ */
+async function filedAway(q: Queryable, run: ContextRun, after: number, upto: number): Promise<Array<{ id: string; seq: number; name: string }>> {
+  const { rows } = await q.query<{ id: string; seq: string; name: string }>(
+    `select a.id::text as id, m.seq::text as seq, a.name
+       from attachments a
+       join messages m on m.id = a.message_id and m.conversation_id = a.conversation_id
+       ${VISIBLE_JOIN}
+       left join agent_runs r on m.sender_id = $1 and ${postingRun("m", "r")}
+      where a.conversation_id = $2 and m.removed_at is null and m.kind in ('text', 'file') and ${notReport("m")}
+        and coalesce(r.covers_seq, m.seq) > $3 and coalesce(r.covers_seq, m.seq) <= $4
+        and not a.inline and a.mime !~ '^(image|audio|video)/' and (a.mime <> $5 or a.made is not null)
+      order by m.seq desc, a.created_at desc, a.id
+      limit $6`,
+    [run.agentId, run.conversationId, after, upto, PDF_MIME, FILED_AWAY],
+  );
+  return rows.map((r) => ({ id: r.id, seq: Number(r.seq), name: r.name }));
+}
 
 function misses(h: HistoryPlan, plan: ContextPlan): boolean {
   const shown = new Set(plan.shownAt());
@@ -1514,8 +1595,9 @@ export function measureHistory(h: HistoryPlan, entries: ContextEntry[], ratio: n
  * after the topic start and, in a group, after the asker's line, and something left to answer — is the system text's last
  * passage (`withSummary`, so in every `system(…)` above, the mark's drawing included), and the conversation part then starts
  * after what it covers; dropped first (the part still starting there) when, with it, the newest message would not fit
- * whole. What the plan left out — by place, after where the part starts and before the oldest message it shows by name —
- * is reported as `leftOut` (one count of what the Agent can see there), for `begin` to keep and `finish` to act on.
+ * whole. With `run.originals` what it covers is read as it was said instead, while all of it fits. What the plan left out — by place,
+ * after where the part starts and before the oldest message it shows by name — is reported as `leftOut` (one count of what the Agent
+ * can see there), what the window has moved past as `fold` (`run.window`), for `begin` to keep and `finish` to act on.
  */
 export async function loadContext(
   q: Queryable,
@@ -1546,19 +1628,20 @@ export async function loadContext(
   const stored = pair.stored;
   const base = baseOf(stay);
   const owned = stored !== null && base !== null && stored.fromSeq > base ? stored : null;
-  const summary = owned !== null && pair.shown !== null && owned.fromSeq > line && owned.uptoSeq < run.coversSeq ? owned : null;
+  let summary = owned !== null && pair.shown !== null && owned.fromSeq > line && owned.uptoSeq < run.coversSeq ? owned : null;
   const reader: PlacedReader = { agentId: run.agentId, ownerId: run.ownerId, conversationId: run.conversationId, group: run.group !== null };
   // Once an album is among what was read, the system text says what a file marked as not shown means (`ALBUM_NOTE`; design
   // 2026-12-01 §6.2), before the summary's passage. A call with no album is sent exactly the system text it was before albums.
   let albums = false;
   const noted = (mark: string, speakers: readonly Speaker[]): SystemText => withAlbumNote(system(mark, speakers), albums);
   const carrying = (shown: ShownSummary | null) => (mark: string, speakers: readonly Speaker[]): SystemText => withSummary(noted(mark, speakers), shown);
-  const withPassage = carrying(summary === null ? null : pair.shown);
-  const reading = budgetWith(withPassage("", []));
+  const reading = budgetWith(carrying(summary === null ? null : pair.shown)("", []));
   // In a group, nothing at or before the asker's line either (`askerLine`): what is read starts after the later of the two;
-  // with a summary shown, after what it covers.
-  const from = Math.max(start, line, summary?.uptoSeq ?? 0);
-  const loaded: Loaded[] = [];
+  // with a summary shown, after what it covers — unless that too is to be read as it was said (`run.originals`), and all of it fits.
+  const lower = Math.max(start, line, base ?? 0);
+  const originals = summary !== null && run.originals === true;
+  let from = originals ? lower : Math.max(start, line, summary?.uptoSeq ?? 0);
+  let loaded: Loaded[] = [];
   // Pages come newest first. A posted answer can be on the page before its recording, so
   // keep its facts across the read. The first fit and the numbered pass must weigh the same
   // words, including for a whole exchange restored from above the summary.
@@ -1592,6 +1675,17 @@ export async function loadContext(
     if (more && (run.group !== null || pastBudget(answeredOrder(loaded.filter((l) => l.answers >= oldest)).reverse(), reading, ratio))) break;
     before = page.oldest;
   }
+  if (summary !== null && originals) {
+    if (!more && !pastBudget(answeredOrder(loaded).reverse(), reading, ratio)) summary = null;
+    else {
+      // The summary stands for it after all, and the part starts after what it covers: the rows such a reading would have given.
+      const upto = summary.uptoSeq;
+      from = upto;
+      loaded = loaded.filter((l) => l.seq > upto && l.answers > upto);
+      if (oldest <= upto) more = false;
+    }
+  }
+  const withPassage = carrying(summary === null ? null : pair.shown);
   const kept = more ? loaded.filter((l) => l.answers >= oldest) : [...loaded];
   // Every call of its assignment is shown, also one older than the group's page (`maxMessages`): read by its seq (T2 fix 1, F11).
   const unread = (run.group?.calls ?? []).filter((seq) => !kept.some((l) => l.seq === seq));
@@ -1601,7 +1695,6 @@ export async function loadContext(
   // A quote points to a message, a mention only to a person. A page boundary and a summary boundary are neither of
   // them visibility boundaries. Read just the missing rows through loadPage, so that joining, reports and file rights
   // still have exactly one rule. Extra rows can overlap the summary; they never move the start of the ordinary page.
-  const lower = Math.max(start, line, base ?? 0);
   if (reserve && !run.group && summary && !more && exchanges(inAnsweredOrder(kept), run).length < 3) {
     // A previous reply may have had less room than this one. Restore just the missing whole exchanges, including a
     // reply posted above the summary's place in seq order. They have already been folded: never count them again.
@@ -1676,6 +1769,7 @@ export async function loadContext(
   }
 
   const floor = reserve || polls.length ? { window: resolved.contextTokens, units: exchanges(ordered, run, polls) } : undefined;
+  const files: string[] = [];
   // The attachments of every message the plan could keep (those it keeps with no attachment contents at all).
   let could = new ContextPlan(entries, budget, ratio, floor);
   could.keepOlder();
@@ -1704,6 +1798,16 @@ export async function loadContext(
     // order they are shown, the oldest first, so that a later file leaves every label before it as it was, wherever the
     // reading stopped. (The plan is made again with the labels as they are now: they are a little longer.)
     reserveCitations(run.refs, text, kept);
+    // The files whose messages the summary stands for come first: nothing of them changes until the window moves again, so neither they
+    // nor the labels after them are numbered anew meanwhile.
+    if (floor && carried && run.window === "on" && run.opens) {
+      const away = await filedAway(q, run, lower, carried.uptoSeq);
+      for (const f of away) run.refs.plant(f.name);
+      for (const f of away) {
+        const ref = run.refs.file(f.id, { conversationId: run.conversationId, seq: f.seq });
+        if (ref !== null) files.push(attachmentLabel({ name: f.name, image: false, ref }));
+      }
+    }
     for (const at of could.shownAt()) ordered[at]!.entry = ordered[at]!.build(run.refs, ordered[at]!);
     entries = asShown();
     could = new ContextPlan(entries, budget, ratio, floor);
@@ -1713,7 +1817,7 @@ export async function loadContext(
   // itself a gap: the query started beyond it. A gist and a gap can both be true even on a successful write.
   const history: HistoryPlan | undefined = floor ? {
     floor, lower, search: run.search === true, base: carried === null ? text : noted(mark ?? "", speakers), shown: carried === null ? null : pair.shown,
-    gap: false, earlier: summary !== null && carried === null, ordinary: ordered.flatMap((l, i) => l.placed && (ordinary.has(l) || l.answers > from) ? [i] : []),
+    files, gap: false, earlier: summary !== null && carried === null, ordinary: ordered.flatMap((l, i) => l.placed && (ordinary.has(l) || l.answers > from) ? [i] : []),
   } : undefined;
   // What it left out, by place: from where the conversation part starts — or, past it, what the pair's summary covers
   // already, shown to this run or not — to the oldest message it shows (after `from`).
@@ -1746,6 +1850,7 @@ export async function loadContext(
     }
     return messages > 0 ? { to, messages } : null;
   };
+  const fold = run.window === undefined || run.skipSummary ? null : foldOf(ordered.filter((l) => ordinary.has(l)), after);
   let leftOut = await backlog(q, could.shownAt());
   if (history) {
     // Only messages outside the entries require a separate fact. Those we did load are checked
@@ -1815,6 +1920,8 @@ export async function loadContext(
     ...(audioSeqs ? { audioSeqs } : {}),
     topicStart: start,
     leftOut,
+    ...(fold === null ? {} : { fold }),
+    ...(originals && summary === null ? { originals: true as const } : {}),
     ...(history && could.attachments(false).length ? { afterFiles: backlog } : {}),
     summary: carried,
     refs: run.refs ?? null,
@@ -2180,7 +2287,7 @@ export async function buildContext(
   // Contents of the current turn can leave out more than the labels-only preview. Reserve the line now, before
   // reading any older files. Re-offer only the bytes already read; never make the owner wait for a second download.
   if (h && !h.gap && misses(h, plan)) {
-    const system = withHistory(h.base, h.shown, true, h.search);
+    const system = historySystem({ ...h, gap: true }, h.base);
     const room = loaded.budget - (systemTokens(system, loaded.planRatio) - systemTokens(loaded.system, loaded.planRatio));
     if (holdsNewest(loaded.entries, room, loaded.planRatio)) {
       h.gap = true;

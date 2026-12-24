@@ -87,7 +87,7 @@ describe("a reply that says it will act and ends without doing so", () => {
 
   it("the site can observe, turn the question off or change the measured threshold", () => {
     const reply = (value: object) => hermetic({ REPLY: JSON.stringify(value) }).config.reply;
-    expect(hermetic({}).config.reply).toEqual({ unkeptPromise: "on", unkeptPromiseAt: 0.7, promptCache: "on" });
+    expect(hermetic({}).config.reply).toEqual({ unkeptPromise: "on", unkeptPromiseAt: 0.7, promptCache: "on", window: "off" });
     expect(reply({ unkeptPromise: "observe", unkeptPromiseAt: 0.8 })).toMatchObject({ unkeptPromise: "observe", unkeptPromiseAt: 0.8 });
     expect(reply({ unkeptPromise: "off" })?.unkeptPromise).toBe("off");
     expect(() => reply({ unkeptPromise: "yes" })).toThrow();
