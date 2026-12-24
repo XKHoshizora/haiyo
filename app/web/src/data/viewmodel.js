@@ -1112,11 +1112,15 @@ function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf,
   // The owner message a reply that drew was for (`pictureFor`, every reader): which replies are attempts at the same picture.
   if (m.kind === "text" && drewFor(m) !== null) view.pictureFor = drewFor(m);
   // The files an Agent's reply wrote (`files`): file cards under its words (pages/Messages.jsx). Never in an errand's thread; no key on
-  // any other message.
+  // any other message. Beside one an operator took out, each has its place `index` too, as an album's has: its picture was sent first.
   const wrote = view.relayed || view.report ? [] : replyFilesOf(m);
   if (wrote.length > 0) view.files = wrote;
   const removed = view.relayed || view.report ? [] : removedFilesOf(m);
-  if (removed.length > 0) view.removedFiles = removed;
+  if (removed.length > 0) {
+    view.removedFiles = removed;
+    const places = freePlaces(wrote.length + (picture ? 1 : 0), removed).slice(picture ? 1 : 0);
+    if (wrote.length > 0) view.files = wrote.map((f, i) => ({ ...f, index: places[i] }));
+  }
   return view;
 }
 

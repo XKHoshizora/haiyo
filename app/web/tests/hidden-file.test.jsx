@@ -7,7 +7,7 @@ import * as M from "../src/data/model.js";
 import { toView } from "../src/data/viewmodel.js";
 import { messageActions, quoteWords } from "../src/pages/messageActions.js";
 import { viewerImages } from "../src/ui/ImageViewer.jsx";
-import { ANN, G1, ME_ID, PRINCIPALS, emptySocial, group, syncOf, wire } from "./fixtures.js";
+import { A1, AG1, ANN, G1, ME_ID, PRINCIPALS, agentConv, agentOf, agentPrincipal, emptySocial, group, syncOf, wire } from "./fixtures.js";
 import { flush, installBrowser, openApp, push } from "./harness.jsx";
 import { album, storedPdf, storedPng } from "./albums.js";
 
@@ -104,5 +104,36 @@ describe("on the screen", () => {
     expect(card.textContent).toContain(GONE);
     expect(bubble.textContent).toBe("看这个");
     expect(card.compareDocumentPosition(bubble) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  /** My own chat with my Agent, whose one line is `text` with `extra`. */
+  async function openOwn(text, extra) {
+    const app = await openApp({
+      sync: () => syncOf([agentConv(A1, AG1, { lastSeq: 1, readSeq: 1 })], [wire(A1, 1, AG1, text, extra)], [...PRINCIPALS, agentPrincipal()]),
+      api: {},
+      handlers: { agents: () => ({ agents: [agentOf(AG1)] }), agent: () => agentOf(AG1), run: () => ({ run: null }) },
+    });
+    fireEvent.click(screen.getByText("小助手", { selector: ".list-col .row-name" }));
+    await flush();
+    return app;
+  }
+
+  it("the files an Agent wrote keep the order they were sent in, the one taken out among them", async () => {
+    const [FOUR, FIVE] = [storedPdf(4), storedPdf(5)];
+    // (Its picture comes first of all; the places count it.)
+    const { transport } = await openOwn("做好了", { attachment: ONE, files: [THREE, FOUR, FIVE] });
+    const cards = () => [...row(1).querySelectorAll(".album-files > li")].map((li) => (li.textContent.includes(GONE) ? GONE : [THREE, FOUR, FIVE].find((f) => li.textContent.includes(f.name)).name));
+    expect(cards()).toEqual([THREE.name, FOUR.name, FIVE.name]);
+    await push(transport, { type: "removed", conversationId: A1, seq: 1, files: [THREE.id] });
+    expect(cards()).toEqual([GONE, FOUR.name, FIVE.name]);
+    await push(transport, { type: "removed", conversationId: A1, seq: 1, files: [FOUR.id] });
+    expect(cards()).toEqual([GONE, GONE, FIVE.name]);
+  });
+
+  it("a draft of a persona whose picture was taken out says so over the draft", async () => {
+    await openOwn("", { proposal: { id: "00000000-0000-4000-8000-000000000aaa", status: "open", persona: "耐心的规划师" }, removedFiles: [{ id: ONE.id, index: 1, inline: true }] });
+    expect(row(1).querySelector(".file-card").textContent).toContain(GONE);
+    expect(row(1).textContent).toContain("耐心的规划师");
+    expect(row(1).querySelector(".bubble")).toBeNull();
   });
 });

@@ -273,6 +273,22 @@ function withoutMarks(preview, name) {
   return { ...preview, title: previewOfMarkdown(preview.title), lines: preview.lines.map(previewOfMarkdown) };
 }
 
+/** Files as cards, each downloading under its own name, in the order they were sent; one an operator took out (no `id`) says so in its place. */
+function FileCards({ items }) {
+  return (
+    <ul className="album-files">
+      {items.map((item) => (
+        <li key={item.id ?? item.index} data-removed={item.id ? undefined : ""}>
+          {item.id ? <SentFile item={item} /> : <RemovedCard inline={false} />}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** What is left of a message's files with the places an operator emptied among them. */
+const inPlaces = (files, removed) => (removed.length > 0 ? [...files, ...removed].sort((a, b) => a.index - b.index) : files);
+
 /**
  * Several files in one message (design 2026-12-01 §7.3, styles/album.css): its pictures in a grid (2: two columns; 3: one wide over two;
  * 4: two by two; 5-10: three columns), each opening the viewer, which steps through them; its other files as cards under the grid,
@@ -281,7 +297,7 @@ function withoutMarks(preview, name) {
  * (`msg.removedFiles`: no `id`) leaves its cell or its card, saying so.
  */
 function AlbumBody({ msg }) {
-  const all = [...msg.attachments, ...(msg.removedFiles ?? [])].sort((a, b) => a.index - b.index);
+  const all = inPlaces(msg.attachments, msg.removedFiles ?? []);
   const images = all.filter((a) => a.inline);
   const files = all.filter((a) => !a.inline);
   return (
@@ -293,15 +309,7 @@ function AlbumBody({ msg }) {
           )}
         </div>
       )}
-      {files.length > 0 && (
-        <ul className="album-files">
-          {files.map((item) => (
-            <li key={item.index} data-removed={item.id ? undefined : ""}>
-              {item.id ? <SentFile item={item} /> : <RemovedCard inline={false} />}
-            </li>
-          ))}
-        </ul>
-      )}
+      {files.length > 0 && <FileCards items={files} />}
     </div>
   );
 }
@@ -389,21 +397,7 @@ function Body({ msg, conv, agent, onJump, arrives = null, redrawing = false }) {
   else if (over.length > 0) picture = over.map((f) => <RemovedCard key={f.index} inline={f.inline} />);
   // The files it wrote and sent with the reply (`msg.files`; `send_file`): a card each under its words, each downloading under its own
   // name, as an album's files are — a table it made with its first rows under its card — and no empty bubble for files alone.
-  const files =
-    agent && (msg.files || under.length > 0) ? (
-      <ul className="album-files">
-        {(msg.files ?? []).map((item) => (
-          <li key={item.id}>
-            <SentFile item={item} />
-          </li>
-        ))}
-        {under.map((f) => (
-          <li key={f.index} data-removed="">
-            <RemovedCard inline={false} />
-          </li>
-        ))}
-      </ul>
-    ) : null;
+  const files = agent && (msg.files || under.length > 0) ? <FileCards items={inPlaces(msg.files ?? [], under)} /> : null;
   if ((picture || files) && !msg.text && !msg.quote)
     return (
       <>
@@ -706,8 +700,8 @@ export function MessageItem({ msg, fresh = false, conv, onReply, onJump, onOpenM
         )}
         {thinking && <Thinking text={msg.reasoning} startOpen={thinkingOpen} />}
         {/* A reply that is only a persona proposal has no text: its card alone, no empty bubble. One that also carries a picture shows the
-            picture (its owner paid for it; Body draws no empty bubble under a picture alone). */}
-        {!(ownChat && msg.proposal && !msg.text && !msg.quote && !msg.picture && !msg.files) && (
+            picture (its owner paid for it; Body draws no empty bubble under a picture alone), or that an operator took it out. */}
+        {!(ownChat && msg.proposal && !msg.text && !msg.quote && !msg.picture && !msg.files && !msg.removedFiles) && (
           <MessageFrom msg={msg} fresh={fresh}>
             <Body msg={msg} conv={conv} agent={agent} onJump={onJump} arrives={pictureArrives} redrawing={pictureRedrawing} />
           </MessageFrom>
