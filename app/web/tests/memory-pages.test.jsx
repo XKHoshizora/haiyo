@@ -176,7 +176,7 @@ describe("the 关于我 room on the Settings page", () => {
     expect(within(row).queryByRole("button", { name: "取出" })).toBeNull();
   });
 
-  it("the source line is {date} · {source}: the Agent's conversation, the group's title, or 手动添加", async () => {
+  it("the source line is {date} · {source}: the Agent's conversation, the group's title, or 你写的 (added by hand, or typed over what an Agent had written: the service says no more of either)", async () => {
     await openPalace(
       service({
         notes: [
@@ -189,7 +189,7 @@ describe("the 关于我 room on the Settings page", () => {
     const lines = (text) => rowWith(room("关于我"), text).querySelector(".memory-source").textContent;
     expect(lines("住在上海")).toBe("11月10日 · 和小助手的对话");
     expect(lines("周五要加班")).toBe("11月10日 · 项目群");
-    expect(lines("喜欢猫")).toBe("11月10日 · 手动添加");
+    expect(lines("喜欢猫")).toBe("11月10日 · 你写的");
   });
 
   it("the vault block is set apart at the bottom: its heading says the count, its rows have 取出, 编辑 and 删除", async () => {

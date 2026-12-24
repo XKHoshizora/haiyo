@@ -158,6 +158,8 @@ export interface NotePatch {
   seenBack?: { before: string; after: string };
   /** The conversation the note began in: `null` clears it, left out keeps it (what to write is origin.ts's rule; an undo writes what was recorded). */
   originConversationId?: string | null;
+  /** The owner typed its words anew: a note of theirs from now on, whoever wrote it first. Left out keeps it. */
+  origin?: "owner";
 }
 
 /** Changes the fields given of a note of `room` (under `lockRoom`); false when `room` has no such note. Every call bumps `updated_at`, even when no value changes: it is how a change knows the owner touched a note since. */
@@ -169,7 +171,8 @@ export async function updateNote(t: Tx, room: Room, id: string, patch: NotePatch
             strength = case when $8::int is not null then $8::int when $12::int is not null then greatest($12::int, $12::int + strength - $13::int) else strength end,
             seen_at = case when $9::text = 'now' then clock_timestamp() when $9::text is not null then $9::timestamptz
                            when $14::timestamptz is not null then (case when seen_at > $15::timestamptz then seen_at else $14::timestamptz end) else seen_at end,
-            origin_conversation_id = case when $10::boolean then (select id from conversations where id = $11::uuid) else origin_conversation_id end
+            origin_conversation_id = case when $10::boolean then (select id from conversations where id = $11::uuid) else origin_conversation_id end,
+            origin = coalesce($17, origin)
        from (select coalesce($7::timestamptz, clock_timestamp()) as ts) c
       where id = $1 and ${COLUMN[room.kind]} = $2`,
     [
@@ -189,6 +192,7 @@ export async function updateNote(t: Tx, room: Room, id: string, patch: NotePatch
       patch.seenBack?.before ?? null,
       patch.seenBack?.after ?? null,
       patch.waiting === true,
+      patch.origin ?? null,
     ],
   );
   return rowCount === 1;
