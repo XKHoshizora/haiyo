@@ -287,11 +287,20 @@ describe("what was said before and after a result", () => {
 
   it("up to three on either side, the oldest first: asked back, the owner says what matters two lines later", async () => {
     const { owner, agent, own } = await owned("lena");
-    const said: Array<[string, string]> = [[owner.id, "太早的话"], [owner.id, "早"], [agent.id, "早上好"], [owner.id, "有件事"], [owner.id, "我们有一场合唱演出"], [agent.id, "什么时候？"], [owner.id, "12月20日，在礼堂"]];
+    const said: Array<[string, string]> = [[owner.id, "去年也有合唱演出"], [owner.id, "太早的话"], [owner.id, "早"], [agent.id, "早上好"], [owner.id, "有件事"], [owner.id, "我们有一场合唱演出"], [agent.id, "什么时候？"], [owner.id, "12月20日，在礼堂"]];
     for (const [who, text] of said) await postAs(own, who, text);
     const [hit] = (await searchOnce(owner, own, "哪天演出？", { query: "合唱演出" })).results;
     expect(hit.said_before).toEqual([{ who: "lena｜你的主人", text: "早" }, { who: "你自己", text: "早上好" }, { who: "lena｜你的主人", text: "有件事" }]);
     expect(hit.said_after).toEqual([{ who: "你自己", text: "什么时候？" }, { who: "lena｜你的主人", text: "12月20日，在礼堂" }, { who: "你自己", text: "收到。" }]);
+  });
+
+  it("before the oldest result up to eight: how a name came about is told before anybody uses it", async () => {
+    const { owner, own } = await owned("lena");
+    const line = (i: number) => `第${i}句`;
+    const from = (a: number, b: number) => Array.from({ length: b - a + 1 }, (_, i) => line(a + i));
+    for (const text of [...from(1, 10), "那就叫它老黄吧", ...from(11, 16), "老黄又坏了"]) await postAs(own, owner.id, text);
+    const { results } = await searchOnce(owner, own, "老黄这名字怎么来的？", { query: "老黄" });
+    expect(results.map((r: any) => [r.text, r.said_before.map((s: any) => s.text)])).toEqual([["老黄又坏了", from(14, 16)], ["那就叫它老黄吧", from(3, 10)]]);
   });
 
   it("they end at the first that was taken back: what lies beyond it is not shown either", async () => {

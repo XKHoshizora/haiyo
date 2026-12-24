@@ -33,6 +33,8 @@ export const EXCERPT_MAX_WEIGHT = 200;
 export const BESIDE_MAX_WEIGHT = 80;
 /** At most this many messages on either side: asked back "when?", people say what matters two lines after what they began with. */
 export const BESIDE_MAX = 3;
+/** Before the oldest of the results, more: how a nickname, a joke or a count came about is told before anybody gives it the name it is looked for by. */
+export const BEFORE_OLDEST_MAX = 8;
 /** Of a cut excerpt, at most this much comes before what matched. */
 const EXCERPT_BEFORE_WEIGHT = 60;
 /** The words searched for weigh at most this much, once cleaned. */
@@ -376,7 +378,7 @@ async function look({ db, searches, config, log }: ToolDeps, scope: RunScope, o:
   const { rows: found, ...rest } = await searchRows({ db, searches, config, signal }, scope.agentId, asked);
   signal.throwIfAborted();
   // What stands beside a result is a help and no answer of its own: where it cannot be read, the results come without it.
-  const rows = await withBeside({ db, searches, config, signal }, scope.agentId, asked, found, BESIDE_MAX).catch((err: unknown): SearchRow[] => {
+  const rows = await withBeside({ db, searches, config, signal }, scope.agentId, asked, found, BESIDE_MAX, BEFORE_OLDEST_MAX).catch((err: unknown): SearchRow[] => {
     log.warn({ runId: scope.id, kind: (err as { code?: unknown } | null)?.code ?? (err as { name?: unknown } | null)?.name ?? typeof err }, "agent tool: what was said beside the results could not be read");
     return found;
   });

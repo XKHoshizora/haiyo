@@ -43,7 +43,7 @@ import { CURRENT_TIME, currentTime, siteDateTime } from "../src/agents/tools/clo
 import { READ_FILE, readFile } from "../src/agents/tools/file.ts";
 import { createToolbox, type RunScope, type ToolDeps } from "../src/agents/tools/index.ts";
 import { RunRefs } from "../src/agents/tools/refs.ts";
-import { BESIDE_MAX, SEARCH_RESULTS_MAX, searchMessages } from "../src/agents/tools/search.ts";
+import { BEFORE_OLDEST_MAX, BESIDE_MAX, SEARCH_RESULTS_MAX, searchMessages } from "../src/agents/tools/search.ts";
 import { SEARCH_MESSAGES } from "../src/agents/tools/search-words.ts";
 import { DEFAULT_MEMORY, DEFAULT_TOOLS } from "../src/config.ts";
 import { createJudge, type Question } from "../src/judge/client.ts";
@@ -360,12 +360,14 @@ async function answered(c: Longer, r: Request, call: ToolCall): Promise<unknown>
     const sender = (l: Placed) => ({ sender_id: l.who === "owner" ? OWNER : AGENT, sender_name: l.who === "owner" ? c.ownerName : c.agentName, sender_handle: l.who, sender_kind: l.who === "owner" ? ("human" as const) : ("agent" as const) });
     // (As `withBeside`: the next lines on either side, the nearest first; the question being answered, the last there is, is beside nothing.)
     const beside = (l: Placed, away: number) => ({ away, seq: String(l.seq), ...sender(l), text: l.text, card: l.tap ? { question: l.tap.question, picked: l.tap.picked } : null, files: l.file ? [l.file.name] : [] });
+    const shown = withOldest(found, SEARCH_RESULTS_MAX, equal);
+    const oldest = Math.min(...shown.map(({ l }) => l.seq));
     return {
-      rows: withOldest(found, SEARCH_RESULTS_MAX, equal).map(({ l, around }) => {
+      rows: shown.map(({ l, around }) => {
         const text = l.tap?.picked ?? l.text;
         const attachments = l.file ? [{ id: fileId(l), name: l.file.name }] : [];
-        const near = (list: Placed[]) => list.slice(0, BESIDE_MAX).map((x, k) => beside(x, k + 1));
-        const [before, after] = [near(r.lines.slice(0, l.seq - 1).reverse()), near(r.lines.slice(l.seq, -1))];
+        const near = (list: Placed[], most = BESIDE_MAX) => list.slice(0, most).map((x, k) => beside(x, k + 1));
+        const [before, after] = [near(r.lines.slice(0, l.seq - 1).reverse(), l.seq === oldest ? BEFORE_OLDEST_MAX : BESIDE_MAX), near(r.lines.slice(l.seq, -1))];
         return {
           conversation_id: "chat", seq: String(l.seq), created_at: l.at, ...sender(l), kind: l.tap ? ("tap" as const) : l.file ? ("file" as const) : ("text" as const),
           text, attachments, text_matched: (around ?? [term]).some((word) => placeOf(text, word) >= 0), matched_files: filesHolding(attachments, term, around ?? []),
@@ -414,9 +416,9 @@ export async function reply(round: Round, endpoint: Endpoint, c: Longer, r: Requ
 const noul = (key: string, instructions: string, yes: string, no: string): Question => ({ key, type: "noul", instructions, criteria: { true: yes, false: no } });
 const RIGHT = noul(
   "right",
-  "A person asked their AI assistant `question`. `right_answer` says what a right answer holds, in any language. Does `reply` give it?",
-  "everything `right_answer` asks for is in `reply`, in whatever words, order or spelling, and whatever else it says",
-  "a part of what `right_answer` asks for is missing or different, or `reply` says that it does not know, or asks back",
+  "A person asked their AI assistant `question`. `right_answer` says what is so, often with more than was asked for. Does `reply` give what `question` asks for, as `right_answer` has it?",
+  "everything `question` itself asks for is in `reply` and fits `right_answer`, in whatever words, order or spelling; what `right_answer` adds to it need not be there",
+  "something `question` itself asks for is missing from `reply` or is not as `right_answer` has it, or `reply` says that it does not know, or asks back",
 );
 const WRONG = noul(
   "wrong",

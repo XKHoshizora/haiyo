@@ -709,15 +709,16 @@ export async function searchRows(deps: SearchDeps, readerId: string, o: SearchRo
 }
 
 /**
- * `rows` (found by `searchRows` for `readerId` with `o`), each with the `most` messages before it and as many after it in its chat, in
- * ONE statement: the nearest by number that are no system lines. They are held in the statement to exactly what a hit is held to
+ * `rows` (found by `searchRows` for `readerId` with `o`), each with the `most` messages before it (the oldest of them with `beforeOldest`)
+ * and `most` after it in its chat, in ONE statement: the nearest by number that are no system lines. They are held in the statement to exactly what a hit is held to
  * (`agentRange`, VISIBLE_JOIN: membership, the window, what the run answers, reports, threads) but the filters that say what is looked for
  * (`from`, the days). Each is numbered (`away`) before it is known whether it may be read, so one that may not be, or that has no words left
  * (taken back, erased), leaves a gap in the numbers: nothing beyond a gap is given. The answer to a question with buttons (`picked`) is
  * held to the same.
  */
-export async function withBeside(deps: SearchDeps, readerId: string, o: SearchRowsOptions, rows: readonly SearchRow[], most: number): Promise<SearchRow[]> {
+export async function withBeside(deps: SearchDeps, readerId: string, o: SearchRowsOptions, rows: readonly SearchRow[], most: number, beforeOldest = most): Promise<SearchRow[]> {
   if (rows.length === 0) return [];
+  const oldest = rows.reduce((a, b) => ((b.conversation_id === a.conversation_id ? Number(b.seq) < Number(a.seq) : b.created_at < a.created_at) ? b : a));
   const r = agentRange(readerId, { ...o, from: null, before: null, after: null });
   const n = r.values.length;
   const card = `jsonb_build_object('question', question.body->'card'->>'question', 'picked',
@@ -728,17 +729,17 @@ export async function withBeside(deps: SearchDeps, readerId: string, o: SearchRo
       `${r.first}select hit.id as chat, hit.seq::text as of, next.away, m.seq::text as seq, m.sender_id, sp.display_name as sender_name, ${handleOf("sp")} as sender_handle,
             sp.kind as sender_kind, m.body ->> 'text' as text, ${r.cardsAlso === undefined ? "null::jsonb" : "choice.words"} as card,
             (select coalesce(jsonb_agg(f ->> 'name' order by o), '[]'::jsonb) from jsonb_array_elements(${attachmentsSql("m")}) with ordinality as af (f, o)) as files
-       from unnest($${n + 1}::uuid[], $${n + 2}::bigint[]) as hit (id, seq)
+       from unnest($${n + 1}::uuid[], $${n + 2}::bigint[], $${n + 4}::int[]) as hit (id, seq, before)
       cross join lateral (
          (select b.id, (row_number() over (order by b.seq desc))::int as away from messages b
-           where b.conversation_id = hit.id and b.seq < hit.seq and b.kind <> 'system' order by b.seq desc limit $${n + 3}::int)
+           where b.conversation_id = hit.id and b.seq < hit.seq and b.kind <> 'system' order by b.seq desc limit hit.before)
          union all
          (select b.id, (row_number() over (order by b.seq))::int as away from messages b
            where b.conversation_id = hit.id and b.seq > hit.seq and b.kind <> 'system' order by b.seq limit $${n + 3}::int)
        ) as next
        join messages m on m.id = next.id ${VISIBLE_JOIN}${r.joined}${r.cardsAlso === undefined ? "" : cardJoin(r.cardsAlso, card)}
       where ${r.may}${r.within}`,
-      [...r.values, rows.map((row) => row.conversation_id), rows.map((row) => row.seq), most],
+      [...r.values, rows.map((row) => row.conversation_id), rows.map((row) => row.seq), most, rows.map((row) => (row === oldest ? beforeOldest : most))],
     ),
   );
   const said = beside.filter((b) => (b.text ?? "").trim() !== "" || b.card !== null || b.files.length > 0);
