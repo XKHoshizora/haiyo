@@ -2448,13 +2448,14 @@ function heldReplyAfter(state, conversationId, since) {
  * - the run it brings is `joined` (no piece of it is taken: its reply may already be held).
  * An ordered run gets its `since`: the conversation's lastSeq now, or (`since` given) the seq the push says its reply comes
  * after, or for a push that waited while a snapshot was fetched the lastSeq from before that snapshot; a message of the
- * Agent already held after it is the run's reply (the snapshot brought it), so the run is posted at once.
+ * Agent already held after it is the run's reply (the snapshot brought it), so the run is posted at once. `after`, the seq the push
+ * itself says its reply comes after, is right over any place taken before it: an answer to an earlier message is not this one's.
  * Either way the same run's status only moves forward and it keeps what is known of it (`posted`, `since`); a failed
  * run I dismissed does not come back; a run that is not running, or is posted, has no stream; a newer run ends the
  * older one's stream. `activity`: what the push says its tool is doing now (`search`, `file`, `time`), kept on a run
  * that is running and in order only; every push says it anew (one without it: nothing is being looked at).
  */
-export function applyRun(state, conversationId, run, { ordered = true, since, activity, progress, gistAt } = {}) {
+export function applyRun(state, conversationId, run, { ordered = true, since, after, activity, progress, gistAt } = {}) {
   const conv = state.conversations[conversationId];
   if (!conv) return state;
   if (run !== null && !(run && typeof run.id === "string" && typeof run.status === "string")) return state;
@@ -2462,13 +2463,18 @@ export function applyRun(state, conversationId, run, { ordered = true, since, ac
   let next = run === null ? null : wireRun(run);
   if (next && next.status === "failed" && state.dismissed[conversationId] === next.id) next = null;
   if (!ordered && prev && !prev.joined && (next === null || next.id !== prev.id)) return state;
+  // (An older frame, as `ownerSlot` says: none ends while another is active.)
+  if (ordered && next && prev && next.id !== prev.id && isActive(prev.status) && !isActive(next.status)) return state;
   const from = typeof since === "number" ? since : conv.lastSeq;
   let placed = false;
   if (next && prev && prev.id === next.id) {
     if (runRank(next.status) < runRank(prev.status)) return state;
     if (prev.posted) next.posted = true;
     if (prev.greets) next.greets = true;
-    if (ordered && prev.joined) placed = true; // from now on in order with the pushes
+    if (ordered && Number.isSafeInteger(after) && after !== prev.since) {
+      placed = true;
+      delete next.posted;
+    } else if (ordered && prev.joined) placed = true; // from now on in order with the pushes
     else if (prev.joined) next.joined = true;
     else {
       next.since = prev.since;

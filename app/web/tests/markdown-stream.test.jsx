@@ -196,6 +196,8 @@ describe("a reply being written", () => {
       ["the words under a heading", "# 标", "题\n正文", "h1", "标题", "正文"],
       ["the words after code that closes", "```\nconst a", ";\n```\n\n然后", "pre code", "const a;", "然后"],
       ["the words after closed code", "```\nconst a\n```", "\n然后", "pre code", "const a\n", "然后"],
+      ["the words after code whose closing line was half written", "```\nconst a\n``", "`\n然后", "pre code", "const a\n``", "然后"],
+      ["the words after indented code", "看：\n\n    const a", "\n\n然后", "pre code", "const a\n", "然后"],
       ["the next row of a table", "|一|二|\n|-|-|\n|1|2|", "\n|3", "td:last-child", "2", "|3"],
     ])("under it: %s", async (_what, text, more, where, whole, below) => {
       const { container } = await grown(text, more);
@@ -207,6 +209,22 @@ describe("a reply being written", () => {
       const { container } = await grown("看图：", "\n```mermaid\nflowchart LR");
       expect(container.querySelector(".md p").textContent.trim()).toBe("看图：");
       expect(container.querySelector('.md-text > [aria-busy="true"]').textContent).toBe("图");
+    });
+
+    it("a card under a sentence keeps its place while the stored message takes the bubble's", async () => {
+      const whole = "看图：\n```mermaid\nflowchart LR\nA-->B\n```";
+      const { container, rerender } = render(<StreamingAgentText key="writing" text="看图：" />);
+      await settle();
+      workers[0].answer(0);
+      await settle();
+      rerender(<StreamingAgentText key="writing" text={whole} />);
+      await settle();
+      rerender(<AgentText key="stored" text={whole} />);
+      expect(container.querySelector('.md-text > [aria-busy="true"]').textContent).toBe("图");
+      expect(container.textContent).not.toContain("flowchart");
+      await settle();
+      expect(container.querySelector('.md-text > [aria-busy="true"]').textContent).toBe("图");
+      expect(container.textContent).not.toContain("flowchart");
     });
 
     it("costs the words that came, however long the answer is: nothing of the tree is touched", async () => {

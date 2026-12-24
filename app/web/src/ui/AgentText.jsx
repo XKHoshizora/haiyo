@@ -217,7 +217,8 @@ export const AgentText = memo(function AgentText({ text, id = null, mentions = n
 
   const granted = useBudget(view, host, prior?.result ?? result, epoch, !streamMotion);
   const written = shown.trimStart();
-  const rest = useRest(prior && granted ? prior.result.tree : null, prior?.prefix.trimStart() ?? "", written, written.length);
+  const cards = useMemo(() => (prior ? [...displayFences(written, { includeOpen: true })] : NO_IDS), [prior, written]);
+  const rest = useRest(prior && granted ? prior.result.tree : null, prior?.prefix.trimStart() ?? "", written, written.length, 0, cards);
   // A stored card or diagram is plain text until the worker has answered (a chat just opened, a message scrolled near).
   // Its source would flash where the card is about to be: hold the card's place instead, as while it streamed.
   const fenced = useMemo(() => displayFences(shown).next().done !== true, [shown]);
@@ -228,7 +229,7 @@ export const AgentText = memo(function AgentText({ text, id = null, mentions = n
       <>
         <Rich tree={prior.result.tree} plain={<StreamTail source={prior.prefix} />} view={view} endNode={rest.endNode} endRef={rest.endRef} />
         {rest.goesOn}
-        <StreamTail source={written} from={rest.after} />
+        <StreamTail source={written} from={rest.after} fences={cards} />
       </>
     );
     kind = "rich";

@@ -7,12 +7,13 @@ const HOLDERS = new Set(["ul", "ol", "li", "blockquote"]);
 const BLANK_LINE = /\n[^\S\n]*\n/;
 const LINE_END = /\n/;
 const CLOSING_LINE = /\n[ \t>]*(?:`{3,}|~{3,})[^\S\n]*(?:\n|$)/;
+const FENCE = /`{3}|~{3}/;
 const LINES = { p: BLANK_LINE, h1: LINE_END, h2: LINE_END, h3: LINE_END, h4: LINE_END, h5: LINE_END, h6: LINE_END };
 
 /**
  * Of a checked tree (markdownTree.js) made of `text`, the block that is still being written: `node`, that element of the tree; `from`, where
  * in the text the words begin that it does not hold yet (`opening`: code whose first line may still be written — they begin after it); and
- * `over`, what ends it. Null where the tree ends in something words cannot go on in: a table, a formula, code that is closed.
+ * `over`, what ends it. Null where the tree ends in something words cannot go on in: a table, a formula, code that is closed or indented.
  */
 export function growingEnd(tree, text) {
   let end = text.length;
@@ -26,6 +27,7 @@ export function growingEnd(tree, text) {
     }
     const code = last?.tag === "pre" ? last.children?.[0] : null;
     if (code?.tag === "code") {
+      if (!FENCE.test(text)) return null;
       if (!code.children) return { node: code, from: end, opening: true, over: CLOSING_LINE };
       if (CLOSING_LINE.test(text.slice(text.lastIndexOf("\n", end - 1), end))) return null;
       return { node: code, from: text.endsWith("\n") ? text.length - 1 : text.length, over: CLOSING_LINE };
@@ -53,9 +55,11 @@ function nextLine(source, at, to) {
 export function splitRest(end, source, length, to, fences) {
   if (!end) return { from: length, until: length, after: nextLine(source, length, to) };
   const from = Math.min(end.opening ? source.indexOf("\n", end.from) + 1 || to : end.from, to);
-  const over = end.over.exec(source.slice(from, to));
+  // (The line that closes code may have begun before the tree was made: ``| `.)
+  const line = end.over === CLOSING_LINE ? Math.max(source.lastIndexOf("\n", from - 1), 0) : from;
+  const over = end.over.exec(source.slice(line, to));
   const card = fences.find(({ start }) => start >= from)?.start ?? to;
-  if (!over || from + over.index >= card) return { from, until: Math.min(card, to), after: Math.min(card, to) };
-  const until = from + over.index;
-  return { from, until, after: nextLine(source, end.over === CLOSING_LINE ? until + over[0].length : until, to) };
+  if (!over || line + over.index >= card) return { from, until: Math.min(card, to), after: Math.min(card, to) };
+  const ends = line + over.index;
+  return { from, until: Math.max(from, ends), after: nextLine(source, end.over === CLOSING_LINE ? ends + over[0].length : ends, to) };
 }

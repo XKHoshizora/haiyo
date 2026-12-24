@@ -196,6 +196,21 @@ describe("a reply's stream (Review Focus 1 and 2)", () => {
     expect(s.runs[A1]).toMatchObject({ id: R2, status: "queued" });
   });
 
+  it("a push that says what its reply comes after is right over the place taken before it: an earlier answer in the snapshot is not this one's", () => {
+    // Queued while the snapshot was fetched (no floor): the Agent's reply of before is held and looks like this run's.
+    let s = M.applyRun(loaded(), A1, runOf(R1, "running"));
+    s = M.applyRun(STEPS.message(s), A1, runOf(R1, "done"));
+    const { lastSeq } = s.conversations[A1];
+    s = M.applyRun(s, A1, runOf(R2, "queued"), { since: 0 });
+    s = M.applyRun(s, A1, runOf(R2, "running"), { since: lastSeq, after: lastSeq });
+    expect(s.runs[A1]).toMatchObject({ id: R2, since: lastSeq });
+    expect(s.runs[A1].posted).toBeUndefined();
+    s = M.applyDelta(s, { conversationId: A1, runId: R2, text: "正在写", reasoning: "" });
+    expect(s.streams).toEqual({ [R2]: { text: "正在写", reasoning: "" } });
+    // An earlier run's end that comes late takes nothing from it.
+    expect(M.applyRun(s, A1, runOf(R1, "failed", { error: "busy", retryable: true }))).toBe(s);
+  });
+
   it("a run's status never goes back (an HTTP answer that overtook the push), and null means no run to show", () => {
     let s = M.applyRun(loaded(), A1, runOf(R1, "running"));
     expect(M.applyRun(s, A1, runOf(R1, "queued"))).toBe(s);
