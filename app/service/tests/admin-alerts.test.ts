@@ -139,16 +139,17 @@ describe("a vendor that refuses every call", () => {
   function vendor() {
     let at = now.getTime();
     let says: "provider_unpaid" | "provider_rejected" | null = "provider_unpaid";
+    let status: number | undefined;
     const siteRest = new SiteRest(app.deps.config, () => at);
     const gateway = siteRest.watch({
       listModels: () => Promise.reject(new Error("not asked")),
       async *stream() {
-        if (says) throw new ModelError(says, says === "provider_unpaid" ? 402 : 401);
+        if (says) throw new ModelError(says, status ?? (says === "provider_unpaid" ? 402 : 401));
         yield { type: "finish" };
       },
     } as unknown as ModelGateway);
     return {
-      says: (what: typeof says) => (says = what),
+      says: (what: typeof says, by?: number) => [says, status] = [what, by],
       /** One call `minutes` later, on a site model or, without one, with a person's own key. */
       async ask(minutes: number, model?: string) {
         at += minutes * 60_000;
@@ -177,14 +178,36 @@ describe("a vendor that refuses every call", () => {
       expect(await sweep()).toBe(0);
     }
     const [mail] = await alerts();
-    expect(["api.example.test", "3 次", "余额不足", "Fast、Thinker"].every((word) => mail!.body.includes(word))).toBe(true);
+    expect(["api.example.test", "3 次", "余额不足", "fast、thinker"].every((word) => mail!.body.includes(word))).toBe(true);
     expect(mail!.body).not.toContain("not-a-real-key");
     says(null);
     await ask(1, "thinker");
     says("provider_rejected");
     for (const later of [1, 10, 10]) await ask(later, "fast");
     expect(await sweep()).toBe(1);
-    expect((await alerts()).map((r) => r.notice_key)).toEqual(["vendor:chat_models:UPSTREAM_TEST_KEY:2026-12-18", "vendor:chat_models:UPSTREAM_TEST_KEY:2026-12-21"]);
+    expect((await alerts()).map((r) => r.notice_key.split(":").slice(0, 3).join(":"))).toEqual(Array(2).fill("vendor:chat_models:UPSTREAM_TEST_KEY"));
+  });
+
+  it("is told of again when it was well in between, on the same day too", async () => {
+    const { says, ask, sweep } = vendor();
+    for (const outage of [1, 2]) {
+      says("provider_unpaid");
+      for (const later of [120, 10, 10]) await ask(later, "fast");
+      expect([outage, await sweep(), await sweep()]).toEqual([outage, 1, 0]);
+      says(null);
+      await ask(10, "fast");
+    }
+    expect(await alerts()).toHaveLength(2);
+  });
+
+  it("a 403, which may be about one request's words or place, says nothing of the key: the model whose replies fail so is told of alone", async () => {
+    const { says, ask, sweep } = vendor();
+    says("provider_rejected", 403);
+    for (const later of [0, 10, 10]) await ask(later, "fast");
+    expect(await sweep()).toBe(0);
+    await run("fast", "provider_rejected", 3, new Date(now.getTime() + 20 * 60_000));
+    expect(await sweep()).toBe(1);
+    expect((await alerts()).map((r) => r.notice_key)).toEqual(["model:fast:2026-12-19"]);
   });
 
   it("is one mail, not one for each of its models, when their replies fail", async () => {
@@ -196,7 +219,7 @@ describe("a vendor that refuses every call", () => {
     }
     expect(await sweep()).toBe(1);
     const rows = await alerts();
-    expect(rows.map((r) => r.notice_key)).toEqual(["vendor:chat_models:UPSTREAM_TEST_KEY:2026-12-18"]);
+    expect(rows.map((r) => r.notice_key)).toEqual([`vendor:chat_models:UPSTREAM_TEST_KEY:${now.toISOString()}`]);
     expect(["6 次", "不认这个密钥"].every((word) => rows[0]!.body.includes(word))).toBe(true);
   });
 

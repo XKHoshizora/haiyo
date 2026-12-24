@@ -243,7 +243,8 @@ function RecordTable({ record: r }) {
     ["对话可用空间", number(r.history_budget)],
     ["为工具预留的空间", number(r.tool_reservation)],
     ["首次展示的对话条数", !opened ? "未发出" : number(r.shown_entries)],
-    ["待总结的消息数", number(r.summary_backlog)],
+    // (Counted no further than a thousand beyond what was read, agents/context.ts `COUNTED_LEFT_OUT`: from there on it says at least.)
+    ["待总结的消息数", r.summary_backlog >= 1000 ? `至少 ${number(r.summary_backlog)}` : number(r.summary_backlog)],
     ...(r.version >= 4 ? [["整理前面的对话", GIST[r.gist_outcome] ?? "未尝试"]] : []),
     ["带上了之前的总结", yes(r.summary_carried)],
     ["首次提供的工具数", !opened ? "未发出" : number(r.tools_offered)],

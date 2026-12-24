@@ -46,6 +46,11 @@ it.each([1024, 390])("the reply line at %i pixels opens only the selected record
   }
 });
 
+it("a count of waiting messages that stopped at its bound is shown as at least so many", async () => {
+  const dialog = await open({ ...record, summary_backlog: 1080 });
+  expect(await dialog.findByText("至少 1,080")).toBeTruthy();
+});
+
 it("shows whether the reply was checked, continued and called a tool on that turn", async () => {
   const dialog = await open({ ...record, version: 8, window_retry: false, floor_kept: true, gist_outcome: null,
     promise: { asked: true, followed_up: true, acted: false } });

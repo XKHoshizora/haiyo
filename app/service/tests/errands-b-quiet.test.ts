@@ -675,6 +675,10 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
     "select id, conversation_id, principal_id, role, joined_seq, left_seq, read_seq from memberships",
     "a current membership is read without `left_seq`, which is null in every row read (conversations/store.ts `currentMembership`): a column less",
   ],
+  // What a context left out is counted to a bound (agents/summary/store.ts `countPlaced`): the same rows by the same predicates, inside a
+  // subselect that stops at `$8` — the same one statement, no lock.
+  ["select count(*)::int as n from (select ? from messages m", "select count(*)::int as n from messages m", "the count of what was left out reads no further than its bound"],
+  [" and ($7::bigint is null or m.seq <= $7::bigint) limit $8::bigint) x", " and ($7::bigint is null or m.seq <= $7::bigint)", "the same"],
   // (Last: the entries above spell some statements by calling today's helpers — L3's `lookSeenSql` — whose text holds the disable's
   // predicate; these then take it out of the statements no entry above rewrote.)
   // Account deletion (migration 149): principals/active.ts `principalDisabledSql` also reads a person who asked to leave or was erased,

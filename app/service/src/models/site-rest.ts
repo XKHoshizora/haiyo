@@ -16,7 +16,8 @@ export class SiteRest {
   private readonly failures = new Map<string, Failure>();
   /**
    * The calls in a row that a vendor refused for the site's key or its account, by the key's slot: every model called with one key is
-   * refused with it. Kept beside the rests as a stand-in's answers hide them: nobody's reply fails (admin/alerts.ts `mailModelAlerts`).
+   * refused with it. (A 403 says nothing here: it can be about one request's words or place, not the key.) Kept beside the rests as a
+   * stand-in's answers hide them: nobody's reply fails (admin/alerts.ts `mailModelAlerts`).
    */
   readonly refusals = new FailureStreaks<string, "provider_rejected" | "provider_unpaid">();
   readonly #config: Pick<Config, "siteModels"> & WithSiteKeys;
@@ -54,7 +55,7 @@ export class SiteRest {
     // The model is well: it is one message, or one answer, that its vendor refused, whatever status says so.
     if (error.code === "content_refused" || error.code === "answer_refused") return;
     const now = this.now();
-    if (error.code === "provider_rejected" || error.code === "provider_unpaid") this.refusals.saw(slot, error.code, now);
+    if (error.code === "provider_unpaid" || (error.code === "provider_rejected" && error.upstreamStatus !== 403)) this.refusals.saw(slot, error.code, now);
     const previous = this.resting(m);
     let duration: number;
     // An account without money (some vendors say it with a 429) is not back in a minute.
@@ -63,7 +64,7 @@ export class SiteRest {
       const hint = error.retryAfter;
       const ms = !hint ? 60000 : "seconds" in hint ? hint.seconds * 1000 : hint.until - now;
       duration = Math.min(600000, Math.max(10000, ms));
-    // (A 403 can be about one request's words or place, not the key: it takes two, as any passing failure.)
+    // (A 403 takes two, as any passing failure.)
     } else if ((error.code === "provider_rejected" && error.upstreamStatus !== 403) || error.code === "model_refused") duration = 600000;
     else if (error.code === "provider_rejected" || passingFailure(error.code, error.upstreamStatus)) duration = this.failures.has(id) ? 120000 : 0;
     else return;

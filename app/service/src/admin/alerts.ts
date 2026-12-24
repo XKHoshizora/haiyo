@@ -78,9 +78,9 @@ export async function mailModelAlerts(q: Queryable, config: Config, policy: Mail
     if (!models[0]) continue;
     const { failures, reason, since } = refusals!.get(slot)!;
     const vendor = vendorOfHost(models[0].baseUrl);
-    const mail = vendorAlertMail(vendor === OTHER_VENDOR ? new URL(models[0].baseUrl).host : vendorName(vendor), failures, MODEL_FAILURES[reason], models.map((m) => m.label));
-    // The day it began, not today's: however many days it lasts, it is one notice.
-    written += await mailOwners(q, "site_alert", mail, { ...policy, day: siteDay(now ?? new Date(), config.siteTimezone) }, `vendor:${slot}:${siteDay(new Date(since), config.siteTimezone)}`);
+    const mail = vendorAlertMail(vendor === OTHER_VENDOR ? new URL(models[0].baseUrl).host : vendorName(vendor), failures, MODEL_FAILURES[reason], models.map((m) => m.id));
+    // By the moment it began: however many days it lasts it is one notice, and the next one, on the same day too, is another.
+    written += await mailOwners(q, "site_alert", mail, { ...policy, day: siteDay(now ?? new Date(), config.siteTimezone) }, `vendor:${slot}:${new Date(since).toISOString()}`);
   }
   return written;
 }
