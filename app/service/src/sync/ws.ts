@@ -53,6 +53,13 @@ export async function registerWebSocketRoute(app: FastifyInstance, hub: Hub, tic
       req.log.info({ err }, "websocket error");
       if (socket.readyState === socket.OPEN) socket.terminate();
     },
+    // The service stops: the pages hear when to come back (`Hub.goodbye`); any other socket is closed as the plugin would close it.
+    preClose(done) {
+      hub.goodbye();
+      for (const socket of app.websocketServer.clients) socket.close();
+      app.websocketServer.close();
+      done();
+    },
   });
 
   // An upgrade request to any other route (or to no route) is refused with 404 before any handler runs.

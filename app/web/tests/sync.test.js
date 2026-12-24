@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { applyRun, applyDelta, applyGroupRun, initial, markFailed, markSending, setDraft } from "../src/data/model.js";
-import { backoffDelay, start } from "../src/data/sync.js";
+import { applyRun, applyDelta, applyGroupRun, behindSync, initial, markFailed, markRunUnknown, markSending, setDraft, SYNC_WINDOW } from "../src/data/model.js";
+import { backoffDelay, CLOSE_RESTARTING, RETURN_IN_FRONT, RETURN_MIN_MS, RETURN_SPREAD_MAX_MS, returnDelay, start } from "../src/data/sync.js";
 import {
   A1,
   AG1,
@@ -35,7 +35,7 @@ afterEach(() => {
   engines = [];
 });
 
-function run(transport, { random = () => 0.5 } = {}) {
+function run(transport, { random = () => 0.5, ...options } = {}) {
   const box = { model: initial() };
   const timers = fakeTimers();
   const onSignedOut = vi.fn();
@@ -50,6 +50,7 @@ function run(transport, { random = () => 0.5 } = {}) {
     random,
     onSignedOut,
     onStatus: (s) => statuses.push(s),
+    ...options,
   });
   engines.push(engine);
   return { box, timers, onSignedOut, statuses, engine };
@@ -172,13 +173,12 @@ describe("live pushes", () => {
     const t = fakeTransport({ sync: () => syncOf([startEntry], range(G1, 1, 5, [ANN, BO])) });
     const { box, timers } = run(t);
     await settle();
-    // Offline leave and rejoin: catch-up runs before sync on reconnect.
+    // Offline leave and rejoin: the sync of the reconnect names the later stay.
     box.model = setDraft(box.model, G1, "offline draft");
     box.model = markFailed(markSending(box.model, { clientTxn: "off-fail", conversationId: G1, text: "offline fail", at: 1 }), "off-fail", { code: "network_error", reason: null });
     t.socket.drop(1006);
     const join1 = notice(G1, 9, "", { event: "member_joined", actorId: ANN, principalId: ME_ID });
     const back1 = group(G1, { joinedSeq: 8, attentionAfterSeq: 8, lastSeq: 9, readSeq: 8, unread: 0 });
-    t.handlers.catchUp = () => ({ messages: [join1], gone: [], more: false });
     t.handlers.sync = () => syncOf([back1], [join1]);
     timers.advance(timers.delays()[0]);
     await settle();
@@ -252,25 +252,204 @@ describe("live pushes", () => {
 });
 
 describe("reconnect", () => {
-  it("on a non-4001 close: backoff, new socket, catch-up for every held position while more, drop gone, then sync", async () => {
+  it("on a non-4001 close: backoff, new socket, one sync, and nothing caught up where its window reaches what is held", async () => {
+    const t = fakeTransport({ sync: twoChats });
+    const { box, timers } = run(t);
+    await settle();
+    t.socket.drop(1006);
+    t.handlers.sync = () => syncOf([direct(D1, ANN, { lastSeq: 32, readSeq: 4, unread: 28 })], range(D1, 3, 32));
+    t.log.length = 0;
+    timers.advance(timers.delays()[0]);
+    await settle();
+    expect(t.log).toEqual(["connect", "sync", "social"]);
+    expect(box.model.conversations[G1]).toBeUndefined();
+    expect(seqs(box.model, D1)).toEqual(Array.from({ length: 32 }, (_, i) => i + 1));
+    expect(box.model.conversations[D1]).toMatchObject({ position: 32, readSeq: 4, unread: 28, hasOlder: false });
+  });
+
+  it("where more was said than the sync's window shows, that chat alone is caught up from its position, while more, and the sync read afresh", async () => {
     const t = fakeTransport({ sync: twoChats });
     const { box, timers } = run(t);
     await settle();
     t.socket.drop(1006);
     expect(timers.delays()).toEqual([backoffDelay(0, () => 0.5)]);
+    // (Two more are said between the first sync and the end of the catch-up: they are counted once, their pushes are duplicates.)
     const catchups = [
-      { messages: [wire(D1, 4, ANN), wire(D1, 5, ANN)], gone: [G1], more: true },
-      { messages: [wire(D1, 6, ANN)], gone: [], more: false },
+      { messages: range(D1, 4, 20), gone: [], more: true },
+      { messages: range(D1, 21, 42), gone: [], more: false },
     ];
     t.handlers.catchUp = () => catchups.shift();
-    t.handlers.sync = () => syncOf([direct(D1, ANN, { lastSeq: 6, readSeq: 4, unread: 2, peerReadSeq: 6 })], range(D1, 1, 6));
+    const upTo = (last) => syncOf([direct(D1, ANN, { lastSeq: last, readSeq: 4, unread: last - 4, peerReadSeq: 6 }), group(G1, { lastSeq: 6, readSeq: 5, unread: 1 })], [...range(D1, last - 29, last), ...range(G1, 1, 6)]);
+    const syncs = [upTo(40), upTo(42)];
+    t.handlers.sync = () => syncs.shift();
     t.log.length = 0;
     timers.advance(timers.delays()[0]);
     await settle();
-    expect(t.log).toEqual(["connect", ["catchup", { [D1]: 3, [G1]: 5 }], ["catchup", { [D1]: 5 }], "sync", "social"]);
-    expect(box.model.conversations[G1]).toBeUndefined();
-    expect(seqs(box.model, D1)).toEqual([1, 2, 3, 4, 5, 6]);
-    expect(box.model.conversations[D1]).toMatchObject({ position: 6, readSeq: 4, unread: 2, peerReadSeq: 6 });
+    t.socket.emit(push(wire(D1, 41, ANN)));
+    expect(t.log).toEqual(["connect", "sync", ["catchup", { [D1]: 3 }], ["catchup", { [D1]: 20 }], "sync", "social"]);
+    expect(seqs(box.model, D1)).toEqual(Array.from({ length: 42 }, (_, i) => i + 1));
+    expect(box.model.conversations[D1]).toMatchObject({ position: 42, lastSeq: 42, readSeq: 4, unread: 38, peerReadSeq: 6 });
+    expect(box.model.conversations[G1]).toMatchObject({ position: 6, unread: 1 });
+  });
+
+  it("a sync read before the catch-up undoes nothing of it: a chat I was removed from stays gone, a marker and a number stay the newest", async () => {
+    const t = fakeTransport({ sync: twoChats });
+    const { box, timers } = run(t);
+    await settle();
+    t.socket.drop(1006);
+    // Between the first sync and the catch-up I read everything on another device and was removed from the group.
+    const syncs = [
+      syncOf([direct(D1, ANN, { lastSeq: 40, readSeq: 3, unread: 37 }), group(G1, { lastSeq: 40, readSeq: 5, unread: 35 })], [...range(D1, 11, 40), ...range(G1, 11, 40)]),
+      syncOf([direct(D1, ANN, { lastSeq: 40, readSeq: 40, unread: 0 })], range(D1, 11, 40)),
+    ];
+    t.handlers.sync = () => syncs.shift();
+    t.handlers.catchUp = () => ({ messages: range(D1, 4, 40), gone: [G1], more: false });
+    t.log.length = 0;
+    timers.advance(timers.delays()[0]);
+    await settle();
+    expect(t.log).toEqual(["connect", "sync", ["catchup", { [D1]: 3, [G1]: 5 }], "sync", "social"]);
+    expect(Object.keys(box.model.conversations)).toEqual([D1]);
+    expect(seqs(box.model, D1)).toEqual(Array.from({ length: 40 }, (_, i) => i + 1));
+    expect(box.model.conversations[D1]).toMatchObject({ readSeq: 40, unread: 0 });
+  });
+
+  it("of the sync read afresh nothing is applied when it is another account's", async () => {
+    const t = fakeTransport({ sync: twoChats });
+    const onAccountChanged = vi.fn();
+    const { box, timers } = run(t, { accountId: ME_ID, onAccountChanged });
+    await settle();
+    t.socket.drop(1006);
+    const behind = syncOf([direct(D1, ANN, { lastSeq: 40, readSeq: 3, unread: 37 })], range(D1, 11, 40));
+    const syncs = [behind, { ...behind, me: { ...behind.me, id: BO } }];
+    t.handlers.sync = () => syncs.shift();
+    t.handlers.catchUp = () => ({ messages: range(D1, 4, 40), gone: [], more: false });
+    timers.advance(timers.delays()[0]);
+    await settle();
+    expect(syncs).toEqual([]);
+    expect(onAccountChanged.mock.calls).toEqual([[expect.objectContaining({ id: BO })]]);
+    expect([box.model.me.id, Object.keys(box.model.conversations)]).toEqual([ME_ID, [D1, G1]]);
+  });
+
+  it("a chat is behind only when a full window of the same stay starts after what is held", async () => {
+    const t = fakeTransport({ sync: twoChats });
+    const { box } = run(t);
+    await settle();
+    // Held: up to 3 of this chat. A whisper after the third message is brought by a window that holds the third.
+    const behind = (from, count, over = {}) => behindSync(box.model, syncOf([direct(D1, ANN, { lastSeq: from + count - 1, ...over })], range(D1, from, from + count - 1)));
+    expect(behind(3, SYNC_WINDOW)).toEqual([]);
+    expect(behind(4, SYNC_WINDOW)).toEqual([D1]);
+    expect(behind(4, SYNC_WINDOW - 1)).toEqual([]);
+    expect(behind(5, SYNC_WINDOW - 1)).toEqual([D1]);
+    box.model.conversations[D1].joinedSeq = 0;
+    expect(behind(9, SYNC_WINDOW, { joinedSeq: 0 })).toEqual([D1]);
+    expect(behind(9, SYNC_WINDOW, { joinedSeq: 8 })).toEqual([]);
+    expect(behindSync(box.model, syncOf([direct("new", ANN, { lastSeq: 60 })], range("new", 31, 60)))).toEqual([]);
+  });
+
+  describe("a goodbye of the service", () => {
+    const spread = async (reason, options) => {
+      const t = fakeTransport({ sync: twoChats });
+      const r = run(t, options);
+      await settle();
+      r.statuses.length = 0;
+      t.log.length = 0;
+      t.socket.drop(CLOSE_RESTARTING, reason);
+      return { t, ...r };
+    };
+
+    it("spreads the return over the width it names, and shows no failed connection because of it", async () => {
+      const turns = (inFront) => [0, 0.5, 1].map((at) => returnDelay("20000", inFront, () => at) - RETURN_MIN_MS);
+      expect([turns(false), turns(true), RETURN_IN_FRONT]).toEqual([[0, 10_000, 20_000], [0, 2_000, 4_000], 1 / 5]);
+      expect(returnDelay("99999999", false, () => 1)).toBe(RETURN_MIN_MS + RETURN_SPREAD_MAX_MS);
+      expect((await spread("20000")).timers.delays()).toEqual([3_000]);
+      const { t, timers, statuses } = await spread("20000", { inFront: () => false });
+      expect(timers.delays()).toEqual([11_000]);
+      timers.advance(10_999);
+      await settle();
+      expect(t.log).toEqual([]);
+      timers.advance(1);
+      await settle();
+      expect(t.log).toEqual(["connect", "sync", "social"]);
+      expect(statuses).toEqual(["connecting", "live"]);
+    });
+
+    it("gives no turn to a page where somebody waits for an answer: a message being sent, a reply queued or being written", async () => {
+      const waits = async (change) => {
+        const t = fakeTransport({ sync: () => syncOf([direct(D1, ANN, { lastSeq: 3 }), agentConv(A1, AG1, { lastSeq: 1 }), group(G1, { lastSeq: 5 })], [...range(D1, 1, 3), ...range(A1, 1, 1), ...range(G1, 1, 5)], [...PRINCIPALS, agentPrincipal(AG1)]) });
+        const { box, timers, statuses } = run(t);
+        await settle();
+        box.model = change(box.model);
+        t.socket.drop(CLOSE_RESTARTING, "60000");
+        return [statuses.at(-1), timers.delays()];
+      };
+      const noTurn = ["reconnecting", [backoffDelay(0, () => 0.5)]];
+      const turn = ["connecting", [7_000]];
+      const sending = (m) => markSending(m, { clientTxn: "t1", conversationId: D1, text: "hi", at: 0 });
+      const replying = (status) => (m) => applyRun(m, A1, { id: "r1", status });
+      const inGroup = (state) => (m) => ({ ...m, groupRuns: { [G1]: { [AG1]: { state } } } });
+      for (const change of [sending, replying("queued"), replying("running"), inGroup("replying")]) expect(await waits(change)).toEqual(noTurn);
+      const over = [(m) => m, (m) => markFailed(sending(m), "t1", apiError(422, "text_too_long")), replying("done"), (m) => markRunUnknown(replying("running")(m), A1), inGroup("unavailable")];
+      for (const change of over) expect(await waits(change)).toEqual(turn);
+    });
+
+    it("is over at once when the person does something in the page; at any other time that does nothing", async () => {
+      const { t, timers, engine } = await spread("60000");
+      engine.wake();
+      await settle();
+      expect(t.log).toEqual(["connect", "sync", "social"]);
+      expect(timers.pending()).toBe(0);
+      engine.wake();
+      t.socket.drop(1006);
+      engine.wake();
+      await settle();
+      expect(t.log).toEqual(["connect", "sync", "social"]);
+      expect(timers.delays()).toEqual([backoffDelay(0, () => 0.5)]);
+    });
+
+    it("whose service is not back yet is an ordinary failure from the first try on", async () => {
+      const { t, timers, statuses } = await spread("1000");
+      t.handlers.ticket = () => {
+        throw apiError(503, "busy");
+      };
+      timers.advance(timers.delays()[0]);
+      await settle();
+      expect(statuses).toEqual(["connecting", "reconnecting"]);
+      expect(timers.delays()).toEqual([backoffDelay(0, () => 0.5)]);
+    });
+
+    it("that names no width, or comes before anything was loaded, is a lost connection like any other", async () => {
+      for (const reason of ["", "restart", "-5"]) {
+        const { timers, statuses } = await spread(reason);
+        expect(statuses).toEqual(["reconnecting"]);
+        expect(timers.delays()).toEqual([backoffDelay(0, () => 0.5)]);
+      }
+      const t = fakeTransport({ sync: () => deferred().promise });
+      const { timers } = run(t);
+      await settle();
+      t.socket.drop(CLOSE_RESTARTING, "60000");
+      expect(timers.delays()).toEqual([backoffDelay(0, () => 0.5)]);
+    });
+
+    it("is still no failure when the browser says the network is back meanwhile: it connects at once, and a socket given up is one", async () => {
+      const { t, statuses, engine } = await spread("60000");
+      engine.drop(); // (no socket to give up)
+      engine.request({ retryNow: true });
+      await settle();
+      expect([t.log, statuses]).toEqual([["connect", "sync", "social"], ["connecting", "live"]]);
+      engine.drop();
+      expect(statuses.at(-1)).toBe("reconnecting");
+    });
+
+    it("is forgotten by a pause: the resume connects, and nothing is waited for twice", async () => {
+      const { t, timers, engine } = await spread("60000");
+      engine.pause();
+      engine.wake();
+      await settle();
+      expect([t.log, timers.pending()]).toEqual([[], 0]);
+      engine.resume();
+      await settle();
+      expect(t.log).toEqual(["connect", "sync", "social"]);
+    });
   });
 
   it("立即重试 (request {retryNow}) ends the back-off now: a new attempt at once, not after the delay; with nothing waiting it does nothing", async () => {
@@ -297,18 +476,17 @@ describe("reconnect", () => {
     await settle();
     t.socket.drop(1011);
     const held = deferred();
-    t.handlers.catchUp = () => held.promise;
-    t.handlers.sync = () => syncOf([direct(D1, ANN, { lastSeq: 4 }), group(G1, { lastSeq: 5 })], [...range(D1, 1, 4), ...range(G1, 1, 5)]);
+    t.handlers.sync = () => held.promise;
     timers.advance(30_000);
     await settle();
     t.socket.emit(push(wire(D1, 4, ANN)));
     t.socket.emit(push(wire(D1, 5, ANN)));
     expect(seqs(box.model, D1)).toEqual([1, 2, 3]);
-    held.resolve({ messages: [wire(D1, 4, ANN)], gone: [], more: false });
+    held.resolve(syncOf([direct(D1, ANN, { lastSeq: 4 }), group(G1, { lastSeq: 5 })], [...range(D1, 1, 4), ...range(G1, 1, 5)]));
     await settle();
     expect(seqs(box.model, D1)).toEqual([1, 2, 3, 4, 5]);
     expect(box.model.conversations[D1].position).toBe(5);
-    expect(t.log.filter((x) => Array.isArray(x) && x[0] === "catchup")).toHaveLength(1);
+    expect(t.log.filter((x) => Array.isArray(x) && x[0] === "catchup")).toHaveLength(0);
   });
 
   it("4001 calls onSignedOut once and never reconnects", async () => {
@@ -339,6 +517,18 @@ describe("reconnect", () => {
     // other close codes keep the normal backoff
     t.socket.drop(1006);
     expect(timers.delays()).toEqual([backoffDelay(0, () => 0.5)]);
+  });
+
+  it("a page whose place a newer one took comes back at once when the person does something in it, and shows no failure", async () => {
+    const t = fakeTransport({ sync: twoChats });
+    const { timers, statuses, engine } = run(t);
+    await settle();
+    statuses.length = 0;
+    t.socket.drop(4002);
+    engine.wake();
+    await settle();
+    expect(t.log.filter((x) => x === "connect")).toHaveLength(2);
+    expect([statuses, timers.pending()]).toEqual([["connecting", "live"], 0]);
   });
 
   it("401 from any request (ticket, sync) is a sign-out, not a reconnect", async () => {

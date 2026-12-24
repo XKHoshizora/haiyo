@@ -119,7 +119,7 @@ describe("markRead seat metadata", () => {
         queries.push(sql);
         return {
           rowCount: 1,
-          rows: [{ read_seq: "8", previous: "4", type: "group", role: "observer", attention_after_seq: "10" }],
+          rows: [{ n: "1", read_seq: "8", previous: "4", type: "group", role: "observer", attention_after_seq: "10" }],
         };
       },
     } as unknown as Queryable;
