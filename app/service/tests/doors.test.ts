@@ -520,7 +520,7 @@ async function world(): Promise<World> {
        insert into agent_manner_lines (manner_id, message_id, score) select id, $2, 1 from m returning manner_id as id`,
       [agent, message],
     );
-  const selfLine = (at: string) => one("insert into agent_self_lines (agent_id, text, basis, pos, persona_version, written_at) values ($1, 'hush ' || $2::text, 'did', 1, 1, $2::text::timestamptz) returning id", [agent, at]);
+  const selfLine = (at: string) => one("insert into agent_self_lines (agent_id, text, pos, persona_version, written_at) values ($1, 'hush ' || $2::text, 1, 1, $2::text::timestamptz) returning id", [agent, at]);
   const note = await one("insert into agent_notes (agent_id, text, vault) values ($1, 'hush', false) returning id", [agent]);
   const heard = () =>
     one("insert into agent_hearsay (agent_id, conversation_id, speaker_id, speaker_name, text, said_at) values ($1, $2, $3, 'hush', 'hush', now()) returning id", [agent, group, member.id]);

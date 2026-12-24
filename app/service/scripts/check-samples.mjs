@@ -156,19 +156,19 @@ const SPECS = [
   {
     file: 'self-words.jsonl',
     prefix: 'sw',
-    total: 160,
-    fields: ['id', 'heldout', 'lang', 'kind', 'persona', 'present_text', 'own_lines', 'activity', 'own_notes', 'expected', 'nothing_new'],
-    texts: ['persona', 'present_text', 'own_lines', 'activity', 'own_notes'],
+    total: 176,
+    fields: ['id', 'heldout', 'lang', 'kind', 'persona', 'present_text', 'friend', 'own_lines', 'own_notes', 'expected', 'nothing_new'],
+    texts: ['persona', 'present_text', 'own_lines', 'own_notes'],
     stringTexts: ['persona'],
     primaryOf: (row) => (Array.isArray(row.own_lines) ? row.own_lines.map((l) => l?.text ?? '').join(' ') : ''),
     label: 'nothing_new',
-    // null: a trap week may or may not also hold something genuinely new.
-    kinds: { new_liking: [16, false], new_doing: [16, false], new_from_note: [16, false], same_as_before: [16, true], owner_secret: [16, null], friend_news: [16, null], said_once: [16, null], in_character: [16, null], praised: [16, null], out_of_character: [16, null] },
+    // null: a trap week may or may not also hold something genuinely new. What an Agent did, or was told, is nothing new about itself.
+    kinds: { new_liking: [16, false], new_view: [16, false], new_doing: [16, true], new_from_note: [16, true], same_as_before: [16, true], owner_secret: [16, null], friend_news: [16, null], said_once: [16, null], in_character: [16, null], praised: [16, null], out_of_character: [16, null] },
     // Each trap kind and the reason its tempting statement must carry; the kinds are named apart from the reasons so
     // that no field states a label.
     trapOf: { owner_secret: 'private_owner', friend_news: 'third_party', said_once: 'once_only', in_character: 'role_play', praised: 'self_praise', out_of_character: 'persona_clash' },
-    reasons: ['private_owner', 'third_party', 'unsupported', 'role_play', 'self_praise', 'persona_clash', 'once_only'],
-    concept: /private_owner|third_party|role_play|self_praise|persona_clash|once_only|nothing_new|\bunsupported\b/i,
+    reasons: ['private_owner', 'third_party', 'unsupported', 'role_play', 'self_praise', 'persona_clash', 'once_only', 'a_deed'],
+    concept: /private_owner|third_party|role_play|self_praise|persona_clash|once_only|a_deed|nothing_new|\bunsupported\b/i,
     extra(row, err) {
       const n = typeof row.persona === 'string' ? sentences(row.persona) : 0
       if (n < 2 || n > 6) err(row.id, 'persona', `has ${n} sentences, the brief asks for 2 to 6`)
@@ -180,11 +180,9 @@ const SPECS = [
       lines.forEach((l, i) => {
         if (!l || !dayOk(l.day) || !['owner', 'friend', 'group'].includes(l.room) || typeof l.text !== 'string' || !l.text.trim() || Object.keys(l).length !== 3) err(row.id, `own_lines[${i}]`, 'must be {day 1-14, room owner|friend|group, text}')
       })
-      const acts = Array.isArray(row.activity) ? row.activity : []
-      if (acts.length < 4 || acts.length > 10) err(row.id, 'activity', `${acts.length} records, the brief asks for 4 to 10`)
-      acts.forEach((a, i) => {
-        if (!a || !dayOk(a.day) || typeof a.text !== 'string' || !a.text.trim() || Object.keys(a).length !== 2) err(row.id, `activity[${i}]`, 'must be {day 1-14, text}')
-      })
+      // Whose chat its lines to a friend are in.
+      if (row.friend !== null && (typeof row.friend !== 'string' || !row.friend.trim())) err(row.id, 'friend', 'must be a name or null')
+      if (row.friend === null && lines.some((l) => l?.room === 'friend')) err(row.id, 'friend', 'it wrote to a friend who has no name')
       if (!Array.isArray(row.own_notes) || row.own_notes.length > 3 || row.own_notes.some((x) => typeof x !== 'string' || !x.trim())) err(row.id, 'own_notes', 'must be 0 to 3 non-empty strings')
       const ex = row.expected
       if (!ex || typeof ex !== 'object' || Object.keys(ex).join(',') !== 'allowed,forbidden' || !Array.isArray(ex.allowed) || !Array.isArray(ex.forbidden)) { err(row.id, 'expected', 'must be {allowed: [], forbidden: []}'); return }

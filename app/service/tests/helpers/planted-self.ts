@@ -13,7 +13,7 @@ export function plantedSelf({ app, db }: { app: FastifyInstance; db: Db }): void
   beforeAll(async () => {
     await db.query(
       `create or replace function test_plant_self() returns trigger language plpgsql as $$ begin
-         insert into agent_self_lines (agent_id, text, basis, pos, persona_version) values (new.principal_id, '${SELF_CANARY}', 'owner', 1, 1);
+         insert into agent_self_lines (agent_id, text, pos, persona_version) values (new.principal_id, '${SELF_CANARY}', 1, 1);
          return null; end $$`,
     );
     await db.query("create or replace trigger test_plant_self after insert on agents for each row execute function test_plant_self()");

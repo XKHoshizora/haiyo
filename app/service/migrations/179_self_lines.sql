@@ -8,8 +8,6 @@ create table agent_self_lines (
   id uuid primary key default gen_random_uuid(),
   agent_id uuid not null references principals(id) on delete cascade,
   text text not null constraint agent_self_lines_text_check check (text <> ''),
-  -- What it rests on: its own words, what it did, one of its notes; or its owner wrote it.
-  basis text not null check (basis in ('words', 'did', 'note', 'owner')),
   -- Its place in the paragraph: a sentence that replaces another takes its place.
   pos integer not null,
   written_at timestamptz not null default now(),
@@ -18,15 +16,12 @@ create table agent_self_lines (
   taken_out boolean not null default false,
   -- The persona it was last asked about beside (`agents.persona_version`): another one since, and no reply is given it.
   persona_version integer not null,
-  note_id uuid references agent_notes(id) on delete cascade,
-  note_version text,
+  -- None: its owner wrote it.
   message_ids bigint[] not null default '{}',
-  check ((basis = 'note') = (note_id is not null and note_version is not null)),
   check (gone_at is null or gone_at >= written_at),
   check (gone_at is not null or not taken_out)
 );
 create index agent_self_lines_agent_idx on agent_self_lines (agent_id);
-create index agent_self_lines_note_idx on agent_self_lines (note_id) where note_id is not null;
 create index agent_self_lines_text_open_words on agent_self_lines ((0)) where public.words_open(text);
 
 -- When an Agent last tried to write, whatever came of it: once in six days, over a restart too, and nothing said before it is read again.

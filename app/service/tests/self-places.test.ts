@@ -28,7 +28,6 @@ describe("the shape of the code", () => {
     expect(codeOf("accounts/erase.ts").match(/.*agent_self_lines.*/g)).toEqual([
       expect.stringMatching(/^\s*\{ column: "agent_self_lines\.agent_id", act: "delete", /),
       expect.stringMatching(/^\s*\{ table: "agent_self_lines", columns: \["text"\], act: "whole", lock: "locked", /),
-      expect.stringMatching(/^\s*\{ table: "agent_self_lines", columns: \["note_version"\], act: "whole", /),
     ]);
   });
 

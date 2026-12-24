@@ -265,8 +265,8 @@ export const getAgentMemory = (agentId) => request("GET", `/api/agents/${seg(age
  */
 export const getAgentLearned = (agentId) => request("GET", `/api/agents/${seg(agentId)}/learned`);
 /**
- * 自述 → {lines: [{id, text, isNew, from: {kind: "words", rooms: [{room: "own" | "group" | "friend", name: string | null}]} | {kind: "did"} |
- * {kind: "note", text} | {kind: "owner"}}], earlier: [{at, lines: [text]}]}, newest earlier text first; the three writes answer the same.
+ * 自述 → {lines: [{id, text, isNew, from: {kind: "words", rooms: [{room: "own" | "group" | "friend", name: string | null}]} |
+ * {kind: "owner"}}], earlier: [{at, lines: [text]}]}, newest earlier text first; the three writes answer the same.
  */
 export const getAgentSelf = (agentId) => request("GET", `/api/agents/${seg(agentId)}/self`);
 export const patchSelfLine = (agentId, lineId, text) => request("PATCH", `/api/agents/${seg(agentId)}/self/${seg(lineId)}`, { text });

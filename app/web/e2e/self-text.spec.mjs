@@ -25,15 +25,15 @@ test.beforeEach(async () => {
   await modelStub.reset();
 });
 
-const SHORT = [["我喜欢下雨天。", "words", 20]];
+const SHORT = [["我喜欢下雨天。", 20]];
 const LONG = [
-  ["我喜欢下雨天，也喜欢听人慢慢把一件事从头讲完。", "words", 40],
-  ["别人着急的时候，我会先把话说短，再问一句要不要细讲。", "note", 40],
-  ["上个月我给主人画了三张海边的图，还是最喜欢有灯塔的那张。", "did", 12],
-  ["I still get lost whenever somebody explains the rules of cricket to me.", "words", 12],
-  ["我不太会讲笑话，可是一直在学。", "words", 9],
-  ["最近常和团子聊旧书，我们都偏爱写坏了的结尾。", "words", 2],
-].map(([text, basis, days]) => [text, basis === "note" ? "words" : basis, days]);
+  ["我喜欢下雨天，也喜欢听人慢慢把一件事从头讲完。", 40],
+  ["别人着急的时候，我会先把话说短，再问一句要不要细讲。", 40],
+  ["画海边的时候，我总想在远处添一座小小的灯塔。", 12],
+  ["I still get lost whenever somebody explains the rules of cricket to me.", 12],
+  ["我不太会讲笑话，可是愿意学。", 9],
+  ["我喜欢和团子聊旧书，尤其是写坏了的结尾。", 2],
+];
 
 const block = (page) => page.getByRole("region", { name: "自述", exact: true });
 /** The block in each theme at each width, and nothing in it wider than the page. */
@@ -67,7 +67,7 @@ test("an Agent's few sentences about itself: read, changed, taken out and brough
   const long = await agentApi(ann, { name: "一个名字特别长的写作搭子小满", intro: "陪我说说话" });
   const none = await agentApi(ann, { name: "阿默" });
   await writeSelfText(short.id, short.conversationId, SHORT);
-  await writeSelfText(long.id, long.conversationId, [["我喜欢晴天。", "words", 60, 40], ...LONG]);
+  await writeSelfText(long.id, long.conversationId, [["我喜欢晴天。", 60, 40], ...LONG]);
 
   const page = ann.page;
   // One that wrote nothing: the tab is as it always was.
@@ -81,7 +81,7 @@ test("an Agent's few sentences about itself: read, changed, taken out and brough
   await look(page, "short-read");
 
   await page.goto(`/agents/${long.id}`);
-  await expect(block(page).locator(".self-text")).toContainText("我们都偏爱写坏了的结尾。新");
+  await expect(block(page).locator(".self-text")).toContainText("尤其是写坏了的结尾。新");
   await expect(block(page).locator(".self-new")).toHaveCount(1);
   await look(page, "long-read");
   await block(page).getByRole("button", { name: "改一改" }).click();
@@ -107,12 +107,12 @@ test("an Agent's few sentences about itself: read, changed, taken out and brough
 
   await block(page).getByRole("button", { name: "以前怎么写的" }).click();
   const earlier = block(page).getByRole("list", { name: "以前怎么写的" }).getByRole("listitem");
-  await expect(earlier.first()).toContainText("上个月我给主人画了三张海边的图");
+  await expect(earlier.first()).toContainText("我总想在远处添一座小小的灯塔");
   await look(page, "long-earlier");
-  // The one just before the bin: my own sentence and the one about the pictures.
+  // The one just before the bin: my own sentence and the one about the lighthouse.
   await earlier.first().getByRole("button", { name: "换回这一版" }).click();
   await expect(block(page).getByRole("status")).toHaveText("换回来了。");
   await page.reload();
   await expect(block(page).locator(".self-text")).toContainText("我喜欢下雨天。别人着急的时候");
-  await expect(block(page).locator(".self-text")).toContainText("上个月我给主人画了三张海边的图");
+  await expect(block(page).locator(".self-text")).toContainText("我总想在远处添一座小小的灯塔");
 });

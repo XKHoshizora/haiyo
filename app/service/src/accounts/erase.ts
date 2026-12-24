@@ -433,7 +433,6 @@ export const WORDS_PLAN: readonly WordsEntry[] = [
   { table: "card_answer_retries", columns: ["request_hash"], act: "none", lock: HASH, why: "a hash" },
   { table: "errand_deliveries", columns: ["code", "owed_key"], act: "none", lock: CODES, why: "codes and ids" },
   { table: "errand_notes", columns: ["note_version"], act: "none", lock: CODES, why: "a time" },
-  { table: "agent_self_lines", columns: ["note_version"], act: "whole", lock: CODES, why: "a time (and the row goes with its Agent)" },
   { table: "lesson_digest_items", columns: ["version"], act: "none", lock: CODES, why: "a time (and the row goes with its digest)" },
   { table: "errand_obligations", columns: ["delivery_key"], act: "none", lock: CODES, why: "codes and ids" },
   { table: "invites", columns: ["code_hash"], act: "none", lock: HASH, why: "a hash" },

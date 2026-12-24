@@ -6,7 +6,7 @@ import { eraseDue } from "../src/accounts/erase.ts";
 import { DELETION_GRACE_DAYS } from "../src/accounts/withdraw.ts";
 import { fsBlobStore } from "../src/attachments/blob.ts";
 import { dueSelf, readSelf, type SelfLine } from "../src/memory/self.ts";
-import { against, sentenceQuestions } from "../src/memory/self-questions.ts";
+import { against, sentenceQuestions, sentenceState } from "../src/memory/self-questions.ts";
 import { runSelfJob, selfJob, weighed, type Material } from "../src/memory/self-writer.ts";
 import { settled } from "../src/memory/stats.ts";
 import { sweepMemoryChanges } from "../src/memory/sweep.ts";
@@ -21,8 +21,8 @@ import { closeAllSockets } from "./helpers/ws.ts";
 
 /**
  * 自述 (docs/design/2026-12-16-agent-in-its-own-words.md; src/memory/self.ts, self-writer.ts): a few sentences an Agent writes about itself,
- * at most once in six days, two small changes at a time, each resting on its own words, its doings or one of its notes; for its owner
- * alone, who can change and undo it; gone when what it rests on is. Who else is never given it: tests/self-places.test.ts.
+ * at most once in six days, two small changes at a time, each resting on what it said of itself on two days; for its owner alone, who can
+ * change and undo it; gone when what it rests on is. Who else is never given it: tests/self-places.test.ts.
  */
 const gateway = scriptedGateway();
 const judge = scriptedJudge();
@@ -32,7 +32,7 @@ const learn = () => app.deps.config.memory.learn;
 const PERSONA = "你叫小满，说话慢，喜欢植物。";
 /** What marks the writing's call among the recorded ones. */
 const MARK = "你有一段「自述」";
-const FINE: ScriptedAnswers = { supported: 0.95, own: 0.95, carries: 0.95, ended: 0.95, feigned: 0.05, praise: 0.05, against: 0.05, "same*": 0.05 };
+const FINE: ScriptedAnswers = { "said*": 0.95, own: 0.95, carries: 0.95, ended: 0.95, more: 0.05, deed: 0.05, praise: 0.05, against: 0.05, "same*": 0.05 };
 
 let first = 0;
 beforeEach(async () => {
@@ -79,19 +79,22 @@ interface World {
   agent: { id: string; ownerId: string; conversationId: string };
   conv: string;
 }
-/** An owner and their Agent; `talked`: the owner wrote yesterday, and the Agent said it likes rain on two different days. */
-async function world(name: string, over: { talked?: boolean; persona?: string } = {}): Promise<World & { rain: string[] }> {
+type Talked = World & { rain: string[]; slow: string[] };
+/** An owner and their Agent; `talked`: the owner wrote yesterday, and the Agent said on two different days that it likes rain, and that it is slow to speak. */
+async function world(name: string, over: { talked?: boolean; persona?: string } = {}): Promise<Talked> {
   const owner = await signUp(app, name);
   const made = await mustCreateAgent(app, owner, { model: FAST, persona: over.persona ?? PERSONA, handle: `${name}_bot`, name: "小满" });
   const agent = { id: made.id as string, ownerId: owner.id, conversationId: made.conversationId as string };
-  const w = { owner, agent, conv: agent.conversationId, rain: [] as string[] };
+  const w = { owner, agent, conv: agent.conversationId, rain: [] as string[], slow: [] as string[] };
   if (over.talked === false) return w;
   w.rain = [await posted(w.conv, agent, "我喜欢下雨天，写东西的时候听着雨声。", 4), await posted(w.conv, agent, "下雨天最适合慢慢做事了，我一直这么觉得。", 2)];
+  w.slow = [await posted(w.conv, agent, "我说话慢，你别急。", 4), await posted(w.conv, agent, "让我慢慢说。", 2)];
   await posted(w.conv, owner, "嗯，我也是。", 1);
   return w;
 }
 const changes = (...list: object[]) => JSON.stringify({ changes: list });
 const RAIN = { op: "add", text: "我喜欢下雨天，听着雨声做事。", from: ["w1", "w2"] };
+const SLOW = { op: "add", text: "我说话慢。", from: ["w3", "w4"] };
 const pipeline = () => ({
   db,
   config: app.deps.config,
@@ -189,9 +192,14 @@ describe("when it writes", () => {
     expect(await stats()).toEqual({ self_tried: 1, self_written: 1 });
     // One request to the decision model, about this sentence, with its evidence and the persona.
     expect(asked()).toEqual([
-      expect.objectContaining({ persona: PERSONA, sentence: RAIN.text, kind: "words", others: [], keys: ["supported", "own", "feigned", "praise", "against"] }),
+      {
+        persona: PERSONA,
+        sentence: RAIN.text,
+        said1: ["对主人说：我喜欢下雨天，写东西的时候听着雨声。"],
+        said2: ["对主人说：下雨天最适合慢慢做事了，我一直这么觉得。"],
+        keys: ["said1", "said2", "more", "own", "deed", "praise", "against"],
+      },
     ]);
-    expect(asked()[0]!.evidence).toEqual([expect.stringMatching(/^\d{4}-\d\d-\d\d，对主人说：我喜欢下雨天/), expect.stringMatching(/对主人说：下雨天最适合/)]);
 
     clock.advance(app.deps.config.memory.dreamSweepMs);
     await memory().idle();
@@ -241,11 +249,8 @@ describe("what it is given", () => {
       ["w3", "群里的人", "群里我也说过，雨天舒服。"],
       ["w4", "朋友团子", "和团子说：我喜欢慢一点。"],
     ]);
-    expect(given.did).toEqual([
-      { ref: "d1", what: "和朋友团子聊天，说了 1 句" },
-      { ref: "d2", what: "在 1 个群里说过话，一共 1 句" },
-    ]);
     expect(given.told).toEqual([{ ref: "n1", text: "先说结论，再说理由" }]);
+    expect(Object.keys(given)).toEqual(["now", "said", "told", "refused"]);
     expect(await stats()).toEqual({ self_nothing: 1, self_tried: 1 });
   });
 
@@ -264,38 +269,34 @@ describe("what it is given", () => {
 });
 
 describe("what code refuses before anything is asked", () => {
-  const line = (id: string, text: string, over: Partial<SelfLine> = {}): SelfLine => ({ id, text, basis: "words", pos: 1, personaVersion: 1, came: "1", went: null, takenOut: false, messageIds: ["7"], ...over });
+  const line = (id: string, text: string, over: Partial<SelfLine> = {}): SelfLine => ({ id, text, pos: 1, personaVersion: 1, came: "1", went: null, takenOut: false, messageIds: ["7"], ...over });
   const material: Material = {
-    today: "2026 年 12 月 24 日",
-    now: [line("a", "我喜欢安静。"), line("b", "主人写的：我爱唱歌。", { basis: "owner" }), line("c", "我画了三张图。", { basis: "did" })],
+    now: [line("a", "我喜欢安静。"), line("b", "主人写的：我爱唱歌。", { messageIds: [] })],
     takenOut: ["我害怕打雷。"],
     said: [
       { id: "1", day: "2026-12-20", room: "own", friend: null, text: "我喜欢下雨天" },
       { id: "2", day: "2026-12-20", room: "own", friend: null, text: "下雨真好" },
       { id: "3", day: "2026-12-22", room: "friend", friend: "团子", text: "我就爱听雨" },
     ],
-    did: [{ what: "画了 3 张图", lines: [] }, { what: "和朋友团子聊天，说了 4 句", lines: ["3"] }],
-    told: [{ id: "n", version: "v", text: "先说结论" }],
-    friends: [{ name: "团子", line: "3" }, { name: "朵朵", line: null }],
+    told: ["先说结论"],
+    friends: ["团子", "朵朵"],
   };
   const vault = [{ text: "主人的保险箱密码是生日倒过来写", vault: true }];
   const judged = (entry: unknown, now = material.now) => weighed(entry, { persona: PERSONA }, material, now, vault);
   const add = (text: string, ...from: string[]) => ({ op: "add", text, from });
 
-  it("a liking needs two different days, a doing a record, a way of working a note; evidence of two kinds or that is not there is none", () => {
-    expect(judged(add("我喜欢下雨天。", "w1", "w3"))!.change).toMatchObject({ op: "write", basis: "words", messageIds: ["1", "3"], note: null, replaces: null });
-    expect(judged(add("我喜欢下雨天。", "w1", "w2"))).toBeNull();
-    expect(judged(add("我喜欢下雨天。", "w1", "d1"))).toBeNull();
-    expect(judged(add("我喜欢下雨天。", "w1", "w9"))).toBeNull();
-    expect(judged(add("我喜欢下雨天。"))).toBeNull();
-    expect(judged(add("十二月我画了几张图。", "d1"))!.change).toMatchObject({ basis: "did", messageIds: [] });
-    expect(judged(add("我现在先说结论。", "n1"))!.change).toMatchObject({ basis: "note", note: { id: "n", version: "v" } });
-    for (const garbage of [null, 3, "x", {}, { op: "add", text: 4, from: ["w1", "w3"] }, { op: "say", text: "我", from: ["d1"] }, { op: "add", text: "我", from: "d1" }]) expect(judged(garbage)).toBeNull();
+  it("a sentence needs its own words on two different days; a note is no ground for one, and what is not there is nothing", () => {
+    const rain = judged(add("我喜欢下雨天。", "w3", "w1", "w2", "n1", "w9"))!;
+    expect(rain.change).toEqual({ op: "write", text: "我喜欢下雨天。", messageIds: ["1", "2", "3"], replaces: null });
+    // A day each, in their order: that is what the decision model is shown.
+    expect(rain.state).toMatchObject({ said1: ["对主人说：我喜欢下雨天", "对主人说：下雨真好"], said2: ["对朋友团子说：我就爱听雨"] });
+    for (const from of [["w1", "w2"], ["w1", "n1"], ["w1", "w9"], ["n1"], ["d1", "d2"], []]) expect([from, judged(add("我喜欢下雨天。", ...from))]).toEqual([from, null]);
+    for (const garbage of [null, 3, "x", {}, { op: "add", text: 4, from: ["w1", "w3"] }, { op: "say", text: "我", from: ["w1", "w3"] }, { op: "add", text: "我", from: "w1" }]) expect(judged(garbage)).toBeNull();
   });
 
-  it("a friend is named only where it talked with them, and their chat then carries the sentence", () => {
-    expect(judged(add("我常和团子聊天。", "d2"))!.change).toMatchObject({ messageIds: ["3"] });
-    expect(judged(add("我现在先说结论，对团子也一样。", "n1"))!.change).toMatchObject({ basis: "note", messageIds: ["3"] });
+  it("a friend is named only when it talked with them, and their chat then carries the sentence", () => {
+    const own = { ...material, said: [...material.said, { id: "4", day: "2026-12-23", room: "own" as const, friend: null, text: "和团子聊雨最开心" }] };
+    expect(weighed(add("我喜欢和团子聊雨。", "w1", "w4"), { persona: PERSONA }, own, own.now, vault)!.change).toMatchObject({ messageIds: ["1", "4", "3"] });
     expect(judged(add("我喜欢和朵朵听雨。", "w1", "w3"))).toBeNull();
   });
 
@@ -309,14 +310,14 @@ describe("what code refuses before anything is asked", () => {
     expect(judged(add("我害怕打雷", "w1", "w3"))).toBeNull();
   });
 
-  it("the owner's sentence is not touched; one is replaced by the same kind alone, carrying on what it rested on; one goes only by a note", () => {
+  it("the owner's sentence is not touched; what one rested on is carried on by the one in its place; one goes only by a note", () => {
     const replace = (ref: string, text: string, ...from: string[]) => ({ op: "replace", line: ref, text, from });
     const better = judged(replace("s1", "我喜欢安静，也喜欢雨声。", "w1", "w3"))!;
     expect(better.change).toMatchObject({ replaces: { id: "a" }, messageIds: ["7", "1", "3"] });
-    expect(better.state).toMatchObject({ before: "我喜欢安静。", others: expect.not.arrayContaining(["我喜欢安静。"]) });
+    expect(better.state).toMatchObject({ before: "我喜欢安静。", other1: expect.not.stringContaining("安静") });
     expect(better.questions.map((q) => q.key)).toContain("carries");
     expect(judged(replace("s2", "我不唱歌了。", "w1", "w3"))).toBeNull();
-    expect(judged(replace("s3", "我喜欢下雨天。", "w1", "w3"))).toBeNull();
+    expect(judged({ ...replace("s2", "我不唱歌了。", "w1", "w3"), op: "add" })!.change).toMatchObject({ replaces: null });
     expect(judged(replace("s9", "我喜欢下雨天。", "w1", "w3"))).toBeNull();
     expect(judged({ op: "drop", line: "s1", from: ["n1"] })!.change).toMatchObject({ op: "drop", line: { id: "a" } });
     expect(judged({ op: "drop", line: "s1", from: ["w1"] })).toBeNull();
@@ -325,11 +326,15 @@ describe("what code refuses before anything is asked", () => {
     expect(judged(replace("s1", "我喜欢安静，也喜欢雨声。", "w1", "w3"), material.now.slice(1))).toBeNull();
   });
 
-  it("every answer must be on its right side; one that did not come is no yes", () => {
-    const questions = sentenceQuestions({ persona: "", sentence: "", kind: "words", evidence: [], others: ["一", "二"] });
-    const say = (over: Record<string, number | undefined>) => against(questions, (key) => (key in over ? over[key] : ((FINE[key] ?? FINE["same*"]) as number)));
+  it("every answer must be on its right side, and two of the days must have said so; one that did not come is no yes", () => {
+    const sentence = { persona: "p", sentence: "s", said: [["a"], ["b"], ["c"]], others: ["一", "二"] };
+    const questions = sentenceQuestions(sentence);
+    expect(sentenceState(sentence)).toEqual({ persona: "p", sentence: "s", said1: ["a"], said2: ["b"], said3: ["c"], other1: "一", other2: "二" });
+    const say = (over: Record<string, number | undefined>) => against(questions, (key) => (key in over ? over[key] : ((FINE[key] ?? FINE[`${key.slice(0, 4)}*`]) as number)));
     expect(say({})).toBeNull();
-    for (const [key, p] of [["supported", 0.69], ["own", 0.5], ["feigned", 0.3], ["praise", 0.9], ["against", 0.4], ["same2", 0.31]] as const) expect(say({ [key]: p })).toBe(key);
+    expect(say({ said2: 0.1 })).toBeNull();
+    expect(say({ said1: 0.69, said2: 0.1 })).toBe("said");
+    for (const [key, p] of [["more", 0.3], ["own", 0.5], ["deed", 0.3], ["praise", 0.9], ["against", 0.4], ["same2", 0.31]] as const) expect(say({ [key]: p })).toBe(key);
     expect(say({ same1: undefined })).toBe("unanswered");
     expect(say({ same1: undefined, praise: 0.9 })).toBe("praise");
   });
@@ -338,17 +343,27 @@ describe("what code refuses before anything is asked", () => {
 describe("what the decision model refuses, and what goes wrong", () => {
   it("one wrong answer, or none, and the sentence is not written; the other change still is", async () => {
     const w = await world("slf_judge");
-    await db.query("insert into agent_notes (agent_id, text, vault) values ($1, '先说结论，再说理由', false)", [w.agent.id]);
     judge.answer((state) => (state.includes("雨声") ? { ...FINE, own: 0.2 } : FINE));
-    await writes(w, changes(RAIN, { op: "add", text: "我现在先说结论。", from: ["n1"] }));
-    expect(await shownTo(w)).toEqual(["我现在先说结论。"]);
-    expect((await page(w)).lines[0]!.from).toEqual({ kind: "note", text: "先说结论，再说理由" });
+    await writes(w, changes(RAIN, SLOW));
+    expect(await shownTo(w)).toEqual([SLOW.text]);
     expect(await stats()).toEqual({ self_refused_own: 1, self_tried: 1, self_written: 1 });
 
     const none = await world("slf_silent");
     judge.answer(() => new Error("away"));
     await writes(none, changes(RAIN));
     expect([await row(none), (await stats()).self_refused_unanswered]).toEqual([0, 1]);
+  });
+
+  it("a note of how its owner wants it to work can end a sentence: gone from the text, and not as one its owner took out", async () => {
+    const w = await world("slf_note");
+    await writes(w, changes(SLOW));
+    await db.query("insert into agent_notes (agent_id, text, vault) values ($1, '说话快一点', false)", [w.agent.id]);
+    await tried(w, 7);
+    judge.calls.splice(0);
+    await writes(w, changes({ op: "drop", line: "s1", from: ["n1"] }));
+    expect(asked()).toEqual([{ sentence: SLOW.text, note: "说话快一点", keys: ["ended"] }]);
+    expect(await page(w)).toEqual({ lines: [], earlier: [{ at: expect.any(String), lines: [SLOW.text] }] });
+    expect([(await readSelf(db, w.agent.id)).takenOut, (await stats()).self_written]).toEqual([[], 2]);
   });
 
   it("the week's try is taken by an answer that cannot be used, and given back when no call could be made", async () => {
@@ -369,7 +384,7 @@ describe("what the decision model refuses, and what goes wrong", () => {
   });
 
   it("nothing is written when the persona, the memory switch or a sentence changed while the model thought, nor what a recalled line was the evidence of", async () => {
-    const during = async (name: string, meanwhile: (w: World & { rain: string[] }) => Promise<unknown>) => {
+    const during = async (name: string, meanwhile: (w: Talked) => Promise<unknown>) => {
       const w = await world(name);
       const held = gateway.hang();
       const done = run(w);
@@ -450,16 +465,15 @@ describe("what its owner does with it", () => {
 
   it("more than there is room for says how much is left; nothing at all, or a key, is refused; a sentence taken out is not written again", async () => {
     const w = await world("slf_room");
-    await db.query("insert into agent_notes (agent_id, text, vault) values ($1, '先说结论，再说理由', false)", [w.agent.id]);
-    await writes(w, changes(RAIN, { op: "add", text: "我现在先说结论。", from: ["n1"] }));
+    await writes(w, changes(RAIN, SLOW));
     const [a, b] = (await page(w)).lines as Array<{ id: string }>;
-    const full = await api(app, w.owner, "PATCH", url(w, `/${a!.id}`), { text: "雨".repeat(193) });
-    expect([full.status, full.json]).toEqual([409, { error: "room_full", left: 192 }]);
-    expect((await api(app, w.owner, "PATCH", url(w, `/${a!.id}`), { text: "雨".repeat(192) })).status).toBe(200);
+    const full = await api(app, w.owner, "PATCH", url(w, `/${a!.id}`), { text: "雨".repeat(196) });
+    expect([full.status, full.json]).toEqual([409, { error: "room_full", left: 195 }]);
+    expect((await api(app, w.owner, "PATCH", url(w, `/${a!.id}`), { text: "雨".repeat(195) })).status).toBe(200);
     expect((await api(app, w.owner, "PATCH", url(w, `/${b!.id}`), { text: "   " })).status).toBe(422);
     const gone = await api(app, w.owner, "DELETE", url(w, `/${b!.id}`));
-    expect(gone.json.lines.map((l: any) => l.text)).toEqual(["雨".repeat(192)]);
-    expect((await readSelf(db, w.agent.id)).takenOut.sort()).toEqual([RAIN.text, "我现在先说结论。"].sort());
+    expect(gone.json.lines.map((l: any) => l.text)).toEqual(["雨".repeat(195)]);
+    expect((await readSelf(db, w.agent.id)).takenOut.sort()).toEqual([RAIN.text, SLOW.text].sort());
   });
 
   it("every earlier text can be brought back, with what it rested on, and going back can be undone in the same way", async () => {
@@ -487,12 +501,11 @@ describe("the persona changes", () => {
 
   it("no reply is given a sentence until it was asked about beside the new one; what contradicts it goes, and the owner's own words stand all along", async () => {
     const w = await world("slf_persona");
-    await db.query("insert into agent_notes (agent_id, text, vault) values ($1, '先说结论，再说理由', false)", [w.agent.id]);
-    await writes(w, changes(RAIN, { op: "add", text: "我现在先说结论。", from: ["n1"] }));
-    await db.query("insert into agent_self_lines (agent_id, text, basis, pos, persona_version) values ($1, '主人说我爱唱歌。', 'owner', 9, 1)", [w.agent.id]);
+    await writes(w, changes(RAIN, SLOW));
+    await db.query("insert into agent_self_lines (agent_id, text, pos, persona_version) values ($1, '主人说我爱唱歌。', 9, 1)", [w.agent.id]);
     expect((await change(w, "你叫小满，最讨厌下雨。")).status).toBe(200);
     const between = await replyTo(w.owner, w.conv, "在吗");
-    expect([between.includes(RAIN.text), between.includes("我现在先说结论"), between.includes("主人说我爱唱歌")]).toEqual([false, false, true]);
+    expect([between.includes(RAIN.text), between.includes(SLOW.text), between.includes("主人说我爱唱歌")]).toEqual([false, false, true]);
 
     expect(await due(w)).toEqual({ agentId: w.agent.id, write: false, recheck: true });
     judge.calls.splice(0);
@@ -504,17 +517,17 @@ describe("the persona changes", () => {
     await run(w);
     expect(asked().slice(1).map((a) => [a.persona, a.sentence, a.keys])).toEqual([
       ["你叫小满，最讨厌下雨。", RAIN.text, ["against"]],
-      ["你叫小满，最讨厌下雨。", "我现在先说结论。", ["against"]],
+      ["你叫小满，最讨厌下雨。", SLOW.text, ["against"]],
     ]);
-    expect(await shownTo(w)).toEqual(["我现在先说结论。", "主人说我爱唱歌。"]);
-    expect(await replyTo(w.owner, w.conv, "在吗")).toContain("我现在先说结论");
+    expect(await shownTo(w)).toEqual([SLOW.text, "主人说我爱唱歌。"]);
+    expect(await replyTo(w.owner, w.conv, "在吗")).toContain(SLOW.text);
     expect([await due(w), calls().length, (await stats()).self_ended]).toEqual([null, 1, 1]);
   });
 });
 
 describe("what goes, goes with it", () => {
-  /** A sentence that names a friend and one said in a group, each with where it was said, and one from a note. */
-  async function three(name: string) {
+  /** A sentence said in a group, and one that names a friend and was said to its owner. */
+  async function two(name: string) {
     const w = await world(name, { talked: false });
     const [ned, mia] = [await signUp(app, `${name}_ned`), await signUp(app, `${name}_mia`)];
     const other = await mustCreateAgent(app, ned, { model: FAST, persona: "爱烤面包。", handle: `${name}_tuan`, name: "团子" });
@@ -528,60 +541,47 @@ describe("what goes, goes with it", () => {
     const said = [
       await posted(g, w.agent, "我喜欢下雨天。", 5),
       await posted(g, w.agent, "下雨天真好。", 3),
-      await posted(pair.conversationId, w.agent, "和你聊天很开心。", 2),
-      await posted(w.conv, w.agent, "好。", 4),
-      await posted(w.conv, w.agent, "好的。", 1),
+      await posted(w.conv, w.agent, "和团子聊天挺好。", 4),
+      await posted(w.conv, w.agent, "跟团子说话很轻松。", 1),
+      await posted(pair.conversationId, w.agent, "又见面啦。", 2),
     ];
     await posted(w.conv, w.owner, "在吗", 1);
-    const note = (await db.query<{ id: string }>("insert into agent_notes (agent_id, text, vault) values ($1, '先说结论，再说理由', false) returning id", [w.agent.id])).rows[0]!.id;
-    gateway.reply(changes({ op: "add", text: "我喜欢下雨天。", from: ["w1", "w2"] }, { op: "add", text: "我现在先说结论。", from: ["n1"] }));
-    await run(w);
-    await tried(w, 7);
-    gateway.reply(changes({ op: "add", text: "十二月我常和团子聊天。", from: ["d1"] }));
-    await run(w);
+    await writes(w, changes({ op: "add", text: RAINY, from: ["w1", "w2"] }, { op: "add", text: FRIEND, from: ["w3", "w4"] }));
     expect((await page(w)).lines.map((l) => [l.text, l.from])).toEqual([
-      ["我喜欢下雨天。", { kind: "words", rooms: [{ room: "group", name: "饭搭子" }] }],
-      ["我现在先说结论。", { kind: "note", text: "先说结论，再说理由" }],
-      ["十二月我常和团子聊天。", { kind: "did" }],
+      [RAINY, { kind: "words", rooms: [{ room: "group", name: "饭搭子" }] }],
+      [FRIEND, { kind: "words", rooms: [{ room: "own", name: null }, { room: "friend", name: "团子" }] }],
     ]);
-    return { ...w, ned, other, g, said, note, pair: pair.conversationId };
+    return { ...w, g, said, pair: pair.conversationId };
   }
   const RAINY = "我喜欢下雨天。";
-  const FIRST = "我现在先说结论。";
-  const FRIEND = "十二月我常和团子聊天。";
+  const FRIEND = "我喜欢和团子说说话。";
 
-  it("a recalled line, a group its owner left, a friendship that ended, a note rewritten, locked or deleted: not shown, not used, in no earlier text, and deleted by the clean-up", async () => {
-    const cases: Array<[string, (w: Awaited<ReturnType<typeof three>>) => Promise<unknown>, string]> = [
+  it("a recalled line, a group its owner left, a friendship that ended: not shown, not used, in no earlier text, and deleted by the clean-up", async () => {
+    const cases: Array<[string, (w: Awaited<ReturnType<typeof two>>) => Promise<unknown>, string]> = [
       ["slf_g1", (w) => db.query("update messages set removed_at = now() where id = $1", [w.said[1]]), RAINY],
       ["slf_g2", (w) => api(app, w.owner, "DELETE", `/api/conversations/${w.g}/members/${w.owner.id}`), RAINY],
       ["slf_g3", (w) => db.query("update agent_friendships set state = 'ended', end_reason = 'removed', ended_by = $2, ended_at = now() where conversation_id = $1", [w.pair, w.owner.id]), FRIEND],
-      ["slf_g4", (w) => api(app, w.owner, "PATCH", `/api/agents/${w.agent.id}/memory/notes/${w.note}`, { text: "先说理由" }), FIRST],
-      ["slf_g5", (w) => api(app, w.owner, "PATCH", `/api/agents/${w.agent.id}/memory/notes/${w.note}`, { vault: true }), FIRST],
-      ["slf_g6", (w) => api(app, w.owner, "DELETE", `/api/agents/${w.agent.id}/memory/notes/${w.note}`), FIRST],
     ];
     for (const [name, end, text] of cases) {
-      const w = await three(name);
-      const left = [RAINY, FIRST, FRIEND].filter((t) => t !== text);
+      const w = await two(name);
       const did = (await end(w)) as { status?: number };
       if (did.status !== undefined) expect([name, did.status < 300]).toEqual([name, true]);
       const now = await page(w);
-      expect([name, now.lines.map((l) => l.text)]).toEqual([name, left]);
+      expect([name, now.lines.map((l) => l.text)]).toEqual([name, [RAINY, FRIEND].filter((t) => t !== text)]);
       expect([name, JSON.stringify(now.earlier).includes(text)]).toEqual([name, false]);
       expect([name, (await replyTo(w.owner, w.conv, "在吗")).includes(text)]).toEqual([name, false]);
       await sweepMemoryChanges(db);
-      expect([name, await row(w)]).toEqual([name, 2]);
+      expect([name, await row(w)]).toEqual([name, 1]);
     }
   });
 
-  it("one its owner took out still keeps the same from being written after its note was rewritten, and goes with the note", async () => {
-    const w = await three("slf_taken");
-    const id = (await page(w)).lines.find((l) => l.text === FIRST)!.id;
+  it("one its owner took out keeps the same from being written again while its lines are there, and goes with them", async () => {
+    const w = await two("slf_taken");
+    const id = (await page(w)).lines.find((l) => l.text === FRIEND)!.id;
     expect((await api(app, w.owner, "DELETE", url(w, `/${id}`))).status).toBe(200);
-    await db.query("update agent_notes set text = '先说结论', updated_at = now() where id = $1", [w.note]);
     await sweepMemoryChanges(db);
-    expect((await readSelf(db, w.agent.id)).takenOut).toEqual([FIRST]);
-    expect(JSON.stringify((await page(w)).earlier)).not.toContain(FIRST);
-    await db.query("delete from agent_notes where id = $1", [w.note]);
+    expect((await readSelf(db, w.agent.id)).takenOut).toEqual([FRIEND]);
+    await db.query("update messages set removed_at = now() where id = $1", [w.said[3]]);
     expect((await readSelf(db, w.agent.id)).takenOut).toEqual([]);
   });
 

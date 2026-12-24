@@ -26,8 +26,6 @@ export const asSentence = (text) => {
 /** Where a sentence comes from, in the Agent's name. */
 export function fromLine(name, from) {
   if (from.kind === "owner") return "你写的";
-  if (from.kind === "did") return `来自${name}做过的事`;
-  if (from.kind === "note") return `来自${name}的笔记：${from.text}`;
   const rooms = from.rooms.map((r) => (r.room === "own" ? "和你的聊天" : r.room === "friend" ? `和${r.name ?? "朋友"}的聊天` : r.name ? `群「${r.name}」` : "一个群"));
   return `来自${name}说过的话${rooms.length > 0 ? `：${[...new Set(rooms)].join("、")}` : ""}`;
 }

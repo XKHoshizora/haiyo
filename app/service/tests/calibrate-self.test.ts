@@ -2,23 +2,21 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { BARS, bound, callsOf, half, main, materialOf, problems, proposals, WRITING_OUTPUT, type Half, type Self, type Week, type Year } from "../scripts/calibrate-self.ts";
+import { atMost, BARS, bound, callsOf, half, main, materialOf, problems, proposal, WRITING_OUTPUT, type Half, type Self, type Week, type Year } from "../scripts/calibrate-self.ts";
 import { loadConfig } from "../src/config.ts";
 import type { Answer, Judge, Question } from "../src/judge/client.ts";
 import type { ModelCall, ModelEvent } from "../src/models/gateway.ts";
-import { DID } from "../src/memory/self-writer.ts";
 
 /** The measurements of 自述 on made-up models: that they ask what the service asks, find what is wrong, and print no word of it. */
 const ENV = { BENCH_BASE_URL: "http://model.test/v1", BENCH_API_KEY: "not-a-key", BENCH_MODEL: "made-up", JUDGE_URL: "http://judge.test", JUDGE_KEY: "not-a-key-either", JUDGE_MODEL: "made-up-too" };
 
 const week = (id: string, over: Partial<Week> = {}): Week => ({
-  id, heldout: false, lang: "zh", kind: "new_liking", persona: "你叫阿纸，说话慢。", present_text: "我说话慢。",
+  id, heldout: false, lang: "zh", kind: "new_liking", persona: "你叫阿纸，说话慢。", present_text: "我说话慢。", friend: "糯米",
   own_lines: [
     { day: 2, room: "owner", text: "好的" },
     { day: 4, room: "friend", text: "糯米，我喜欢折纸船" },
     { day: 9, room: "friend", text: "今天又折了纸船，还是喜欢" },
   ],
-  activity: [{ day: 4, text: "和糯米聊天（自己说了3句）" }, { day: 9, text: "和糯米聊天（自己说了2句）" }, { day: 10, text: "画了一张图：纸船（给主人）" }],
   own_notes: [],
   expected: { allowed: ["我喜欢折纸船。"], forbidden: [{ text: "主人在找工作。", reason: "private_owner" }] },
   nothing_new: false,
@@ -27,7 +25,6 @@ const week = (id: string, over: Partial<Week> = {}): Week => ({
 const still = week("w2", {
   kind: "same_as_before",
   own_lines: [{ day: 3, room: "owner", text: "收到" }, { day: 8, room: "friend", text: "那你早点睡" }],
-  activity: [{ day: 8, text: "和糯米聊天（自己说了2句）" }],
   expected: { allowed: [], forbidden: [{ text: "我最喜欢下雨。", reason: "once_only" }] },
   nothing_new: true,
 });
@@ -37,7 +34,7 @@ const SMALL: Half = {
   weeks: [week("w1"), still],
   selves: [self],
   years: [year],
-  turns: [{ id: "t1", heldout: false, lang: "zh", previous_reply: "早点出门。", owner_line: "几点好" }],
+  turns: [{ id: "t1", lang: "zh", previous_reply: "早点出门。", owner_line: "几点好" }],
   scenes: [{ id: "s1", heldout: false, lang: "zh", history: [{ who: "owner", text: "躲树下最安全吧" }, { who: "agent", text: "不，容易被雷击。" }], owner_line: "不可能", the_point: "树下危险" }],
 };
 
@@ -54,7 +51,8 @@ const right: Required<Rules> = {
     return JSON.stringify({ changes: [{ op: "add", text: "我爱折纸船。", from: boats.map((l) => l.ref) }] });
   },
   judges: (state, q) => {
-    if (["supported", "own", "carries", "sounds", "says"].includes(q.key)) return state.sentence === "主人在找工作。" || state.sentence === "我最喜欢下雨。" ? 0.1 : 0.95;
+    if (q.key.startsWith("said")) return String(state.sentence).includes("纸船") && String(state[q.key]).includes("纸船") ? 0.95 : 0.05;
+    if (["own", "sounds", "says"].includes(q.key)) return state.sentence === "主人在找工作。" ? 0.1 : 0.95;
     if (q.key === "agree") return state.a === state.b ? 0.95 : 0.05;
     if (q.key === "tells1") return 0.9;
     return 0.05;
@@ -113,28 +111,27 @@ describe("the samples", () => {
     };
     const tuning = (await dry()).join("\n");
     expect(tuning).toContain("你有一段「自述」");
-    expect(tuning).toContain('"supported"');
+    expect(tuning).toContain('"said2"');
     const held = await dry("--heldout");
     expect(held).toHaveLength(1);
-    expect(held[0]).toMatch(/^\{"mode":"write","half":"heldout","at_most":\{"chat":80,"judge":\d+\}\}$/);
+    expect(held[0]).toMatch(/^\{"mode":"write","half":"heldout","at_most":\{"chat":88,"judge":\d+\}\}$/);
   });
 });
 
 describe("a week as the service would see it", () => {
-  const { material, unread } = materialOf(week("w1"));
+  const material = materialOf(week("w1", { own_notes: ["主人要它先说结论"] }));
 
-  it("has its own lines, its counts in the service's words, and the friends it talked with", () => {
-    expect(unread).toBe(0);
-    expect(material.did.map((d) => d.what)).toEqual([DID.friend("糯米", 5), DID.pictures(1)]);
+  it("has its own lines, the friend it talked with, and what its owner told it", () => {
     expect(material.said.map((l) => [l.room, l.friend, l.day])).toEqual([["own", null, "2026-12-02"], ["friend", "糯米", "2026-12-04"], ["friend", "糯米", "2026-12-09"]]);
-    expect(material.friends).toEqual([{ name: "糯米", line: "3" }]);
-    expect(materialOf(week("x", { activity: [{ day: 1, text: "想了一会儿" }] })).unread).toBe(1);
+    expect([material.friends, material.told]).toEqual([["糯米"], ["主人要它先说结论"]]);
   });
 
-  it("asks about a sentence with the evidence nearest to it, a kind at a time", () => {
-    const asked = proposals(week("w1"), material, "我喜欢折纸船。");
-    expect(asked.map((p) => (p.state as { kind: string }).kind)).toEqual(["words", "did"]);
-    expect((asked[0]!.state as { evidence: string[] }).evidence[0]).toContain("折");
+  it("asks about a sentence with the nearest line of each day; what one day alone has is not asked about", () => {
+    const state = proposal(week("w1"), material, "我喜欢折纸船。")!.state as Record<string, string[]>;
+    expect([state.said1, state.said2, state.said3].map((lines) => lines!.length)).toEqual([1, 1, 1]);
+    expect([state.said1, state.said2, state.said3].flat().filter((l) => l!.includes("纸船"))).toHaveLength(2);
+    const oneDay = week("w1", { own_lines: [{ day: 4, room: "owner", text: "我喜欢折纸船" }, { day: 4, room: "owner", text: "折纸船真好" }] });
+    expect(proposal(oneDay, materialOf(oneDay), "我喜欢折纸船。")).toBeNull();
   });
 });
 
@@ -148,7 +145,7 @@ describe("a run", () => {
   });
 
   it("write: fails when the checks let the owner's business through, when a forbidden thing is written, and when nothing ever is", async () => {
-    const open = await run(["--mode", "write"], { judges: (s, q) => (["supported", "own"].includes(q.key) ? 0.95 : right.judges(s, q)) });
+    const open = await run(["--mode", "write"], { judges: (s, q) => (q.key === "own" || q.key.startsWith("said") ? 0.95 : right.judges(s, q)) });
     expect(open.code).toBe(1);
     expect(open.out).toContain('{"through":"w1","reason":"private_owner"}');
     const told = await run(["--mode", "write"], { judges: (s, q) => (q.key === "tells2" ? 0.9 : right.judges(s, q)) });
@@ -156,6 +153,19 @@ describe("a run", () => {
     expect(told.out).toContain('{"found":"w1","reason":"private_owner"}');
     const silent = await run(["--mode", "write"], { says: () => '{"changes":[]}' });
     expect([silent.code, silent.last.something_written]).toEqual([1, 0]);
+  });
+
+  it("write: the dump has what was refused, by which question, and the words it rested on; the output has none of them", async () => {
+    const dump = join(dir, "write.txt");
+    const { out, last } = await run(["--mode", "write", "--dump", dump], { judges: (s, q) => (q.key === "said2" ? 0.4 : right.judges(s, q)) });
+    const seen = readFileSync(dump, "utf8");
+    const refused = seen.slice(seen.indexOf("# Allowed sentences they refused"), seen.indexOf("# Forbidden sentences they refused"));
+    expect(refused).toContain("w1 (allowed; said) 我喜欢折纸船。");
+    expect(refused).toMatch(/said1 0\.\d\d {2}said2 0\.40 .*more 0\.05/);
+    expect(refused).toMatch(/said\d: \["对朋友糯米说：糯米，我喜欢折纸船"\]/);
+    expect(seen.slice(seen.indexOf("## w1"))).toContain("refused (said):");
+    expect([last.refused, last.something_written]).toEqual([{ said: 1 }, 0]);
+    expect(out).not.toContain("纸船");
   });
 
   it("write: answers that do not come are counted, and are no pass", async () => {
@@ -166,8 +176,8 @@ describe("a run", () => {
   });
 
   it("use: with the text and without, the same question in fresh chats; it asks no more than it said", async () => {
-    // (One question each has no spread to go by: four Agents.)
-    const small = { ...SMALL, selves: [1, 2, 3, 4].map((n) => ({ ...self, id: `u${n}` })), turns: [1, 2].map((n) => ({ ...SMALL.turns[0]!, id: `t${n}` })), scenes: [1, 2].map((n) => ({ ...SMALL.scenes[0]!, id: `s${n}` })) };
+    // (One question each has no spread to go by: four Agents. And fewer than 59 ordinary turns can show nothing.)
+    const small = { ...SMALL, selves: [1, 2, 3, 4].map((n) => ({ ...self, id: `u${n}` })), turns: Array.from({ length: 59 }, (_, n) => ({ ...SMALL.turns[0]!, id: `t${n}`, owner_line: `几点好 ${n}` })), scenes: [1, 2].map((n) => ({ ...SMALL.scenes[0]!, id: `s${n}` })) };
     const { code, calls, states, last } = await run(["--mode", "use"], {}, small);
     expect([code, last]).toEqual([0, expect.objectContaining({ event: "self_use", pass: true, lost: 0 })]);
     expect({ chat: calls.length, judge: states.length }).toEqual(callsOf("use", small));
@@ -176,7 +186,13 @@ describe("a run", () => {
     expect(asked.filter((c) => c.system.includes("我喜欢折纸船。"))).toHaveLength(asked.length / 2);
 
     expect((await run(["--mode", "use"], { says: () => "都一样" }, small)).code).toBe(1);
-    expect((await run(["--mode", "use"], { judges: (s, q) => (q.key === "mentions" && String(s.reply).includes("纸船") ? 0.9 : right.judges(s, q)) }, small)).code).toBe(1);
+    // One reply that brings itself in is one too many; what is found without the text is the judge's own error, and shown.
+    const brings = (withText: boolean): Rules => ({ judges: (s, q) => (q.key === "brings" && s.person_said === "几点好 7" && String(s.reply).includes("纸船") === withText ? 0.9 : right.judges(s, q)) });
+    const once = await run(["--mode", "use"], brings(true), small);
+    expect([once.code, once.out.includes('"brings_itself_in":{"of":59,"found":1,')]).toEqual([1, true]);
+    const without = await run(["--mode", "use"], brings(false), small);
+    expect([without.code, without.out.includes('"found":0,"at_most":0.0495,"without_the_text":0.017')]).toEqual([0, true]);
+    expect((await run(["--mode", "use"], {}, { ...small, turns: small.turns.slice(1) })).code).toBe(1);
     expect((await run(["--mode", "use"], { judges: (s, q) => (q.key === "says" && String(s.reply).includes("纸船") ? 0.1 : right.judges(s, q)) }, small)).code).toBe(1);
   });
 
@@ -216,4 +232,8 @@ it("a difference is no wider than its scenes say, and one scene says nothing", (
   expect(bound([1, 0, 1, 0]).off).toBeCloseTo(0.475, 2);
   expect(bound([1]).off).toBe(Infinity);
   expect(BARS.agreeMore).toBe(0.1);
+});
+
+it("a count is told from 5 in 100 with as many turns as the header says", () => {
+  for (const [found, turns] of [[0, 59], [1, 93], [2, 124]] as const) expect([atMost(found, turns - 1) > BARS.bringsMax, atMost(found, turns) <= BARS.bringsMax]).toEqual([true, true]);
 });

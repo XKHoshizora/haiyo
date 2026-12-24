@@ -56,8 +56,7 @@ const selfView = z.object({
       isNew: z.boolean(),
       from: z.union([
         z.object({ kind: z.literal("words"), rooms: z.array(z.object({ room: z.enum(["own", "group", "friend"]), name: z.string().nullable() })) }),
-        z.object({ kind: z.literal("note"), text: z.string() }),
-        z.object({ kind: z.enum(["did", "owner"]) }),
+        z.object({ kind: z.literal("owner") }),
       ]),
     }),
   ),

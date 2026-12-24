@@ -76,10 +76,10 @@ describe("自述", () => {
   });
 
   it("stands at the top of the tab as one paragraph, the new sentence marked, saying whose words they are and who sees them; nothing to go back to, nothing offered", async () => {
-    await openProfile(service([words("a", "我喜欢下雨天"), words("b", "I like tea."), words("c", "十二月我常和团子聊天。", { isNew: true })]));
+    await openProfile(service([words("a", "我喜欢下雨天"), words("b", "I like tea."), words("c", "我喜欢和团子聊星星。", { isNew: true })]));
     expect(block().querySelector("h3").textContent).toBe("自述");
     expect(block().querySelector(".memory-head .muted").textContent).toBe("小助手自己写的，只有你看得到");
-    expect(block().querySelector(".self-text").textContent).toBe("我喜欢下雨天。I like tea. 十二月我常和团子聊天。新");
+    expect(block().querySelector(".self-text").textContent).toBe("我喜欢下雨天。I like tea. 我喜欢和团子聊星星。新");
     expect(block().compareDocumentPosition(document.querySelector(".kv")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect([...block().querySelectorAll("button")].map((b) => b.textContent)).toEqual(["改一改"]);
     expect(block().textContent).not.toContain("它");
@@ -88,16 +88,14 @@ describe("自述", () => {
   it("改一改 is a row a sentence with where it comes from; the pencil writes my own words in its place, and the focus stays in the row", async () => {
     const svc = service([
       words("a", "我喜欢下雨天。", { from: { kind: "words", rooms: [{ room: "own", name: null }, { room: "group", name: "饭搭子" }, { room: "friend", name: "团子" }] } }),
-      { id: "b", text: "我现在先说结论。", isNew: false, from: { kind: "note", text: "回答先说结论" } },
-      { id: "c", text: "我画了三张图。", isNew: false, from: { kind: "did" } },
+      { id: "b", text: "我说话慢。", isNew: false, from: { kind: "owner" } },
     ]);
     await openProfile(svc);
     await click(button("改一改"));
     expect(block().querySelector(".self-text")).toBeNull();
     expect(rows().map((r) => [r.querySelector(".memory-text").textContent, r.querySelector(".memory-source").textContent])).toEqual([
       ["我喜欢下雨天。", "来自小助手说过的话：和你的聊天、群「饭搭子」、和团子的聊天"],
-      ["我现在先说结论。", "来自小助手的笔记：回答先说结论"],
-      ["我画了三张图。", "来自小助手做过的事"],
+      ["我说话慢。", "你写的"],
     ]);
     await click(button("编辑", rowWith("我喜欢下雨天")));
     const box = within(rows()[0]).getByRole("textbox", { name: "改这一句" });
@@ -107,7 +105,7 @@ describe("自述", () => {
     expect(rows().map((r) => r.querySelector(".memory-source").textContent)[0]).toBe("你写的");
     expect(rows()[0].contains(document.activeElement)).toBe(true);
     await click(button("改好了"));
-    expect(block().querySelector(".self-text").textContent).toBe("我喜欢下雨天，也怕打雷。我现在先说结论。我画了三张图。");
+    expect(block().querySelector(".self-text").textContent).toBe("我喜欢下雨天，也怕打雷。我说话慢。");
     // The same words again are no change.
     await click(button("改一改"));
     await click(button("编辑", rows()[1]));
