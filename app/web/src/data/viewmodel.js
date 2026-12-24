@@ -419,7 +419,7 @@ export function noticeText(system, fallback, nameOf, where = {}) {
       text = `${n(system.actorId)}将群名改为「${title}」`;
       break;
     case "friendship_ended":
-      text = `${n(system.actorId)}解除了与${n(system.principalId)}的好友关系，双方不能再发送新消息，已有历史不受影响`;
+      text = `${n(system.actorId)}解除了与${n(system.principalId)}的好友关系`;
       break;
     case "friendship_restored":
       text = `${n(system.actorId)}和${n(system.principalId)}重新成为好友，可以继续发送消息`;

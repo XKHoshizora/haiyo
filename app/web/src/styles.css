@@ -1877,6 +1877,11 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
   .notice { flex-wrap: wrap; }
   .notice-body { flex-basis: 150px; min-width: 0; }
   .notice-actions { max-width: 100%; flex-wrap: wrap; }
+  /* Its × would stand alone on a second row: it is in the corner, as a card's is, and the buttons have the row. */
+  .notice:has(> .notice-actions > .icon-btn) { position: relative; }
+  .notice:has(> .notice-actions > .icon-btn) > .notice-body { padding-inline-end: 34px; }
+  .notice:has(> .notice-actions > .btn ~ .icon-btn) > .notice-actions { flex: 1 1 100%; }
+  .notice-actions > .icon-btn { position: absolute; top: 0; right: 0; }
   /* A title and the actions beside it: the actions have a row of their own (a long description is not squeezed into half a screen by a button). */
   .profile-head > .head-actions { flex: 1 1 100%; }
   /* The product's name over every tab page's own title says nothing on a phone (the tab bar is the place). */

@@ -4,13 +4,16 @@
 // Every sentence names the Agents: never 「它」 or 「它们」.
 import "./markdown-ready.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, screen, within } from "@testing-library/react";
-import { A1, AG1, ANN, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, syncOf, usageOf, wire } from "./fixtures.js";
+import React from "react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { A1, AG1, AG2, ANN, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, fakeTimers, fakeTransport, syncOf, usageOf, wire } from "./fixtures.js";
 import { PEOPLE, click, elapse, flush, inMain, inSide, installBrowser, openApp, push, sideText, toastText } from "./harness.jsx";
 import { socialErrorText } from "../src/data/errorTexts.js";
 import { noticeText } from "../src/data/viewmodel.js";
 import * as copy from "../src/data/friendCopy.js";
 import { COARSE_QUERY, PHONE_QUERY } from "../src/ui/pointer.js";
+import { StoreProvider, createDataLayer, emptyState } from "../src/data/store.jsx";
+import { FriendOffer } from "../src/pages/AgentFriends.jsx";
 
 beforeEach(installBrowser);
 afterEach(() => {
@@ -765,6 +768,26 @@ describe("the words", () => {
     expect(copy.friendSpentText("今天 09:00")).not.toMatch(/\d+\s*点/);
     const said = Object.values(copy).flatMap((v) => (typeof v === "string" ? [v] : typeof v === "function" ? [String(v("朵朵", "团子", "阿哲"))] : []));
     expect(said.filter((s) => /它/.test(s))).toEqual([]);
+  });
+});
+
+describe("which of my Agents is to be its friend", () => {
+  const AG3 = "00000000-0000-4000-8000-0000000000b3";
+  const namesOffered = async (...mine) => {
+    const agents = Object.fromEntries(mine.map(([id, name, handle], i) => [id, { id, name, handle, mine: true, createdAt: `2026-12-0${i + 1}T00:00:00Z` }]));
+    const state = { ...emptyState(), account: { id: ME_OWNER }, social: { enabled: true }, agentContacts: { mine: [], waiting: [] }, agents };
+    const layer = createDataLayer({ transport: fakeTransport({ sync: () => syncOf([], []) }), api: { listAgentFriends: async () => friendsOf({ friends: [] }) }, timers: fakeTimers() });
+    render(
+      <StoreProvider initialState={state} dataLayer={layer}>
+        <FriendOffer agent={{ id: TUAN, handle: "azhe.tuan", displayName: "团子", ownerId: BO_OWNER, ownerName: "阿哲" }} owner="阿哲" />
+      </StoreProvider>,
+    );
+    await flush();
+    return screen.getAllByRole("option").map((o) => o.textContent);
+  };
+
+  it("two of one name show their account names beside it, any other its name alone", async () => {
+    expect(await namesOffered([AG1, "小助手", "@me.helper"], [AG2, "小助手", "@me.second"], [AG3, "朵朵", "@me.duo"])).toEqual(["小助手（@me.helper）", "小助手（@me.second）", "朵朵"]);
   });
 });
 

@@ -240,7 +240,7 @@ export async function renameInNotices(t: Tx, ids: readonly string[]): Promise<vo
  * it (`noticeText`). A block and its lifting are told to whoever did it alone (messages/read.ts).
  */
 export const BETWEEN_TWO: Readonly<Record<"friendship_ended" | "friendship_restored" | "blocked" | "unblocked", (who: string, whom: string) => string>> = {
-  friendship_ended: (who, whom) => `${who}解除了与${whom}的好友关系，双方不能再发送新消息，已有历史不受影响`,
+  friendship_ended: (who, whom) => `${who}解除了与${whom}的好友关系`,
   friendship_restored: (who, whom) => `${who}和${whom}重新成为好友，可以继续发送消息`,
   blocked: (who, whom) => `${who}拉黑了${whom}。双方不能再发送新消息，已有历史不受影响`,
   unblocked: (who, whom) => `${who}解除了对${whom}的拉黑`,

@@ -1490,15 +1490,17 @@ export async function recordRefusal(t: Tx, conversationId: string, seqs: readonl
 }
 
 /**
- * Those of `agentIds` that cannot answer now, their owner having paused them or chosen no model: whoever wrote the message at `seq` is told
- * so on it, as a mention in a group is (`callInGroup`). For the chats where people write to Agents without a call of the site's own.
+ * Those of `agentIds` that cannot answer now, their owner having paused them (everywhere, or in this group alone) or chosen no model: whoever
+ * wrote the message at `seq` is told so on it, as a mention in a group is (`callInGroup`). For the chats where people write to Agents without a call of the site's own.
  */
 async function refuseSilent(t: Tx, conversationId: string, seq: number, agentIds: readonly string[]): Promise<Refused[]> {
   if (agentIds.length === 0) return [];
   const { rows } = await t.query<{ id: string; paused: boolean }>(
-    `select principal_id as id, paused from agents
-      where principal_id = any($1::uuid[]) and deleted_at is null and (paused or (producer <> 'external' and model_source is null)) order by principal_id`,
-    [[...agentIds]],
+    `select a.principal_id as id, a.paused or m.group_stopped as paused
+       from agents a join memberships m on m.conversation_id = $2 and m.principal_id = a.principal_id and m.left_seq is null
+      where a.principal_id = any($1::uuid[]) and a.deleted_at is null
+        and (a.paused or m.group_stopped or (a.producer <> 'external' and a.model_source is null)) order by a.principal_id`,
+    [[...agentIds], conversationId],
   );
   const refused: Refused[] = [];
   for (const a of rows) refused.push(...(await recordRefusal(t, conversationId, [seq], a.id, a.paused ? "paused" : "unavailable")));
