@@ -22,7 +22,7 @@ import { closeAllSockets, connect, type TestSocket } from "./helpers/ws.ts";
  * and closed by X's final to A, ended by A, declined by P, expired with no reply, unreachable, consulting set or cleared — tells the members
  * of S who have it open (A, the observer, and P) that S changed: S's conversation update (`{type: "conversation", id: S}`), after the
  * commit, so that their card (「2 天内可以回答」, the chip, A's bar 「对话进行中」) is drawn anew without a reload. Published where every such
- * change already passes — the cards drawn again (deliver.ts `pushCards`) — and never for an Agent errand.
+ * change already passes — the cards drawn again (deliver.ts `pushCards`) —, and so for an errand between two Agents, to its two owners.
  * Synthetic data.
  */
 const JUDGE = { model: "jev-1", channels: [{ url: "https://judge-a.example.test/v1/systemone", apiKeyEnv: "UPSTREAM_TEST_KEY" }], timeoutMs: 2000, dailyLimit: 100_000 };
@@ -260,12 +260,43 @@ describe("the publish itself (deliver.ts `pushCards`)", () => {
     expect(published).toEqual([{ messages: [], conversations: [{ conversationId: s, principalIds: [a.id, zhou.id] }] }]);
   });
 
-  test("an Agent errand's: no publish (as before)", async () => {
-    const b = await signUp(app, "p7bob");
-    await befriend(app, a, b);
-    const seeded = await seedErrand(app, { a, b, state: "open", opened: true, nextSide: "target" });
+  test("an errand between two of A's own Agents: S's update to A, once", async () => {
+    const seeded = await seedErrand(app, { a, state: "open", opened: true, nextSide: "target" });
     const { published, deps } = spies();
     expect(await republishCards(deps, seeded.errand.id)).toBe(true);
-    expect(published).toEqual([]);
+    expect(published).toEqual([{ messages: [], conversations: [{ conversationId: seeded.s, principalIds: [a.id] }] }]);
   });
+});
+
+describe("an Agent errand's end, however it came: both owners, who may have S open, are told S changed", () => {
+  const endings: Record<string, (e: Awaited<ReturnType<typeof seedErrand>>, b: Actor) => Promise<unknown>> = {
+    "ended by the asking owner": (e) => api(app, a, "POST", `/api/errands/${e.errand.id}/end`, {}),
+    "ended by the other owner": (e, b) => api(app, b, "POST", `/api/errands/${e.errand.id}/end`, {}),
+    "the asking Agent deleted": (e) => api(app, a, "DELETE", `/api/agents/${e.x}`),
+    "the asked Agent deleted": (e, b) => api(app, b, "DELETE", `/api/agents/${e.y}`),
+    "one owner blocks the other": (_, b) => api(app, b, "PUT", `/api/blocks/${a.id}`),
+    "the other owner's account closed": (_, b) => api(app, b, "POST", "/api/me/delete", { password: b.password }),
+    "its time is up (the sweep)": async (e) => {
+      await db.query("update errands set opened_at = $2 where id = $1", [e.errand.id, new Date(Date.now() - app.deps.config.errands.lifetimeHours * 3_600_000 - 1_000)]);
+      await app.deps.errands.sweep();
+    },
+  };
+  for (const [name, end] of Object.entries(endings)) {
+    test(name, async () => {
+      const b = await signUp(app, "p7bob");
+      await befriend(app, a, b);
+      const e = await seedErrand(app, { a, b, state: "open", nextSide: "target" });
+      const other = await connect(app, b);
+      await idle();
+      const from = { a: sockets.a.events.length, b: other.events.length };
+      await end(e, b);
+      await idle();
+      expect(["ended", "done"]).toContain((await errandRow(e.errand.id)).state);
+      // Told once the end can be read: what an open page asks for then says so.
+      await sockets.a.waitFor(isS(e.s!), { from: from.a, timeoutMs: 3000 });
+      expect((await api(app, a, "GET", `/api/conversations/${e.s}`)).json).toMatchObject({ errand: { id: e.errand.id, state: expect.stringMatching(/^(ended|done)$/) } });
+      // (Who closed their account is signed out everywhere.)
+      if (!name.includes("account closed")) await other.waitFor(isS(e.s!), { from: from.b, timeoutMs: 3000 });
+    });
+  }
 });

@@ -658,32 +658,29 @@ async function pushMarked(deps: DeliverDeps, errandId: string, republished: bool
 
 /**
  * The pushes of `republishCards`, each as `pushNoticeAgain` returned it (its completion); null when nothing was pushed (no realtime, errands off).
- * An errand to a PERSON (P7b): S's own card is no delivery — the opening in S and S's `errand` in sync are read anew from the errand — so
- * besides A's cards, S's conversation update goes to the members who have it open, A (the observer) and P (`conversations.publish`, no
- * message; the way opening.ts announces S at the post): every change of a person errand that draws the cards again — an ending, a
- * settling, `consulting` set or cleared — reaches them after its commit, with or without a post in S. Read in the same statement (no
- * statement more); an Agent errand's publish is as it was (none here).
+ * What S says of its errand (sync's `errand`: whose turn, 结束, and to a person its card) is no delivery either, so S's conversation update
+ * goes with the cards to its two owners, who may have it open (`conversations.publish`, no message; the way opening.ts announces S at the
+ * post): every change that draws the cards again — an ending however it came, a settling, `consulting` set or cleared — reaches them after
+ * its commit, with or without a post in S. (An errand to a person: A and P, its target owner.)
  */
 async function pushCards(deps: Pick<DeliverDeps, "db" | "realtime" | "config" | "conversations" | "log">, errandId: string): Promise<Array<void | Promise<boolean>> | null> {
   if (!deps.realtime || !switchedOn(deps)) return null;
-  const { rows } = await deps.db.query<{ conversation_id: string | null; seq: string | null; owner_id: string | null; s: string | null; a: string; p: string; person: boolean }>(
-    `select m.conversation_id, m.seq::text as seq, d.owner_id, e.conversation_id as s, e.owner_id as a, e.target_id as p, ${personSql("e")} as person
+  const { rows } = await deps.db.query<{ conversation_id: string | null; seq: string | null; owner_id: string | null; s: string | null; a: string; b: string }>(
+    `select m.conversation_id, m.seq::text as seq, d.owner_id, e.conversation_id as s, e.owner_id as a, e.target_owner_id as b
        from errands e
        left join (errand_deliveries d join messages m on m.id = d.message_id) on d.errand_id = e.id and d.kind in ('card', 'received', 'vault')
       where e.id = $1`,
     [errandId],
   );
   const head = rows[0];
-  if (head?.person === true && head.s !== null && deps.conversations) {
-    deps.conversations.publish({ messages: [], conversations: [{ conversationId: head.s, principalIds: [head.a, head.p] }] }, deps.log);
-  }
+  if (head && head.s !== null) deps.conversations?.publish({ messages: [], conversations: [{ conversationId: head.s, principalIds: [...new Set([head.a, head.b])] }] }, deps.log);
   return rows.flatMap((r) => (r.conversation_id === null || r.owner_id === null || r.seq === null ? [] : [deps.realtime!.pushNoticeAgain(r.conversation_id, r.owner_id, Number(r.seq))]));
 }
 
 /**
  * The errand's cards that are delivered already (A's `card`, B's `received`), pushed to their owners again (`realtime.pushNoticeAgain`):
  * the card is one message through its states, whose live part is read anew at every read (X17). Whether they were pushed (false: no
- * realtime, or errands switched off) — handed to the hub, not waited for (`pushMarked` waits). A person errand's S announced with them.
+ * realtime, or errands switched off) — handed to the hub, not waited for (`pushMarked` waits). S is announced with them.
  */
 export async function republishCards(deps: Pick<DeliverDeps, "db" | "realtime" | "config" | "conversations" | "log">, errandId: string): Promise<boolean> {
   return (await pushCards(deps, errandId)) !== null;

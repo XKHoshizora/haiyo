@@ -748,6 +748,9 @@ export async function interruptRuns(
   // open thread while the switch is off). A caller that passes no `config` is taken to have errands on.
   // One life (H1): every live card of this Agent to a PERSON is selected too (`target_id = target_owner_id`), an idle one included — P
   // could still answer it; it is halted below and closed after commit through person-close.ts `closePerson`.
+  // A deleted Agent's live errands all end now, the ones where the other side writes too: it takes no further turn, and who has the
+  // conversation open would read 「正在回复」 until that side's reply came to nothing.
+  const waits = reason === "agent_deleted" ? "true" : "(e.initiator_id = $1 and e.target_id = e.target_owner_id)";
   const errands =
     config !== undefined && !config.errands.enabled
       ? { rows: [] as Array<{ id: string; side: "initiator" | "target"; state: string }> }
@@ -758,7 +761,7 @@ export async function interruptRuns(
               and ((e.state in ('drafting', 'holding', 'open')
                     and ((e.initiator_id = $1 and ${owedSql("initiator")} is not null) or (e.target_id = $1 and ${owedSql("target")} is not null)
                          or exists (select 1 from agent_runs x where x.errand_id = e.id and x.agent_id = $1 and x.status in ('queued', 'running'))
-                         or (e.initiator_id = $1 and e.target_id = e.target_owner_id)))
+                         or ${waits}))
                 or (e.state = 'done'
                     and ((e.initiator_id = $1 and ${owedSql("initiator")} in ('final', 'late')) or (e.target_id = $1 and ${owedSql("target")} in ('final', 'late'))
                          or exists (select 1 from agent_runs x where x.errand_id = e.id and x.agent_id = $1 and x.status in ('queued', 'running')))))${endedToo}
