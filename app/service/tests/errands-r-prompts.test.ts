@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { describe, expect, test } from "vitest";
 import * as prompt from "../src/agents/runtime/prompt.ts";
 import {
@@ -20,7 +19,7 @@ import { errandsNotBuilt } from "../src/errands/seams.ts";
  * An errand to a person, task R (etp-R-prompt.md): R4 — who is who, one data block on every run of X's on a person thread (opening, step,
  * supplement, report) and in X's ask-tool answer to its own owner: X's own name, its owner's name, whom it writes to, who reads THIS
  * message; R5 — the person prompts' passages (conditional instructions held back, the question's subject kept, a report of only what was
- * said with no commitment added, one acknowledgement and the one next thing). The Agent errand's system texts keep their pinned hashes.
+ * said with no commitment added, one acknowledgement and the one next thing). The Agent errand's system texts are pinned in errands-p4-person.test.ts.
  * Pure: no database, no model. Synthetic names.
  */
 const now = new Date("2026-12-05T04:00:00Z");
@@ -234,24 +233,5 @@ describe("an errand is written in its reader's language, not in that of the rule
     expect(step("3", "")).toContain("用对方说话的语言写");
     const added = extensionSystemText(agent, owner, { to: friend, opening: null, instructions: [], notes: [], thread: [{ from: "them", text: "金曜なら大丈夫です" }], instruction: "好" }, now, TZ).text;
     expect(added).toContain("这一条全程用日语写");
-  });
-});
-
-describe("the Agent errand's prompts keep their pinned hashes (errands-p4-person.test.ts AGENT_PROMPT_HASHES)", () => {
-  // Without CARE, which care-prompt.test.ts reads: these pins say that nothing else has moved.
-  const sha = (s: string) => createHash("sha256").update(s.replace(`\n\n${prompt.CARE}`, "")).digest("hex").slice(0, 16);
-  test("opening, opening with tools, step, extension, report", () => {
-    const a = { name: "小助", persona: "我是小助。" };
-    const o = { displayName: "阿丽" };
-    const to = { name: "阿默", handle: "amo" };
-    const th = [{ from: "you", text: "你好" }, { from: "them", text: "周六可以" }];
-    const got = {
-      opening: sha(openingSystemText(a, o, { to: { ...to, owner: "小周" }, notes: ["喜欢川菜"], history: [{ role: "user", text: "早" }], answering: "汇报" }, now, TZ).text),
-      openingTools: sha(openingSystemText(a, o, { to, notes: [] }, now, TZ, "工具").text),
-      step: sha(stepSystemText(a, o, { to, opening: "开场", instructions: ["补充"], notes: ["笔记"], thread: th }, now, TZ, true).text),
-      extension: sha(extensionSystemText(a, o, { to, opening: "开场", instructions: [], notes: [], thread: th, instruction: "周日也行" }, now, TZ).text),
-      report: sha(reportSystemText(a, o, { kind: "final", to, opening: "开场", instructions: [], notes: [], thread: th }, now, TZ).text),
-    };
-    expect(got).toEqual({ opening: "300d8327fadbbe05", openingTools: "fb41198ab322780d", step: "82cf08e7f383a2ac", extension: "789f5c88a95fa111", report: "51e091b971b98c2d" });
   });
 });

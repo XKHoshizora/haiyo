@@ -4738,7 +4738,8 @@ thinking had come carries, with the switch on, the usage the vendor reported in 
 which the reply is charged. One that breaks before that, with nothing or with a tool call opened or half written, costs its person
 nothing, however often it is tried again (Metering, Forgiveness): what the vendor said it read is the site's cost. The same two cases
 hold for what a vendor counts as it breaks off (an OpenAI-compatible stream that ends without its finish).
-Reasoning, tools and everything after work as above. Judgements, summaries, memory and errand steps never ask for a cache.
+Reasoning, tools and everything after work as above. Judgements, summaries, memory and errands never ask for a cache. An errand's texts are in
+the same order all the same, whatever the switch says (`prompt.ts` `errandText`), so that the vendors that reuse a start by themselves can.
 
 What follows for a person choosing a model and a level:
 

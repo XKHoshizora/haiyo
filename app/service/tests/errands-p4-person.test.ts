@@ -256,11 +256,11 @@ describe("an Agent errand's prompts with person errands enabled", () => {
 
 /** The Agent system texts above, without CARE (care-prompt.test.ts reads it). */
 const AGENT_PROMPT_HASHES = {
-  opening: "300d8327fadbbe05",
-  openingTools: "fb41198ab322780d",
-  step: "82cf08e7f383a2ac",
-  extension: "789f5c88a95fa111",
-  report: "51e091b971b98c2d",
+  opening: "8e6902ee52497ddf",
+  openingTools: "37654da949e16dad",
+  step: "a47f7a51f7c80290",
+  extension: "43d3f5633c84e9a8",
+  report: "0e48d9738b439955",
 };
 
 describe("the walk: ask, hold, opening, P replies, X answers, P replies, X settles, A's final", () => {

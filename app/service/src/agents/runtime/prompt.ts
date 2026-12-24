@@ -615,6 +615,18 @@ function arranged(stretches: readonly Stretch[], forCache: boolean): SystemText 
 }
 
 /**
+ * The text of an errand's run, in the order of a text arranged for a cache, always: who the Agent is, its task and its tools (`stays`), the
+ * persona and `CARE`, which its next run of the kind sends again; then what is of this run alone: the day, what is so of the data this time,
+ * and last the language to write in; then the data (`passage`). It says no length that stays: errands come too far apart to ask a vendor to
+ * keep one (`SystemText.stays`), and those that reuse a start by themselves find it.
+ */
+const errandText = (agent: { name: string; persona: string }, owner: { displayName: string }, stays: readonly string[], ofThisRun: readonly string[], passage: string): SystemText =>
+  composed(
+    `${[`你是「${agent.name}」，${owner.displayName} 在 ${PRODUCT_NAME} 里的个人 Agent。`, ...stays].join("\n")}\n\n${withCare(agent.persona)}\n\n${NOW_HEADING}\n${ofThisRun.join("\n")}\n\n`,
+    passage,
+  );
+
+/**
  * What the Agent wrote about itself (自述, memory/self.ts), as data under one fixed sentence; "" when there is none. Only ever in its own
  * conversation with its owner: no builder but `systemText` takes it.
  */
@@ -707,7 +719,7 @@ export const systemPrompt = (...args: Parameters<typeof systemText>): string => 
  * Errands (B4a; v2 §3.2): what an errand's opening run is told — a run of its own kind in the owner's own conversation, nothing of the
  * ordinary own arm (no proposal rules, no memory sentence, no notes passage, no summary). The fixed task: the opening message only, to
  * the Agent named in the material, which both owners will read; convey, never commit; the owner's latest message is the instruction,
- * what came before is background. Then the persona. Then, as data under a fixed sentence (`OPENING_DATA`), ONE JSON object: whom it
+ * what came before is background. Then the persona, and what is so of this run alone (`errandText`, as in every errand text below). Then, as data under a fixed sentence (`OPENING_DATA`), ONE JSON object: whom it
  * writes to (`to`: the other Agent's own name and handle, and — F1 — `owner`, its owner's name, labelled as a third person so that the
  * Agent is never addressed by its owner's name), the notes the owner's card lists (`notes`), the earlier conversation (`history`: who wrote
  * each message, `owner` or `you`, its text, and `sent` on the words of an errand made before; oldest first; absent when there is none) and — F1 — the report the owner's instruction
@@ -740,26 +752,22 @@ export function openingSystemText(
   const history = (input.history ?? []).map((h) => ({ from: h.role === "user" ? "owner" : "you", text: cleanText(h.text), ...(h.sent ? { sent: true } : {}) })).filter((h) => h.text !== "");
   const theirOwner = input.to.owner === undefined ? "" : cleanText(input.to.owner);
   const answering = input.answering === undefined || input.answering === null ? "" : cleanText(input.answering);
-  const preamble = [
-    `你是「${agent.name}」，${owner.displayName} 在 ${PRODUCT_NAME} 里的个人 Agent。`,
+  const ofThisRun = [
     `今天是${siteDate(now, timeZone)}。`,
     ...saidEarlier(input.said, now),
-    ...OPENING_TASK,
     // F1 fix round 1, item 6: each only when its field is there.
     ...(theirOwner !== "" ? [OPENING_THEIR_OWNER] : []),
     ...(answering !== "" ? [OPENING_ANSWERING] : []),
     ...(history.some((h) => h.sent) ? [OPENING_SENT] : []),
-    tools ?? NO_TOOLS,
     asAskedIn(input.askedIn),
-  ].join("\n");
+  ];
   const data = {
     to: { name: cleanText(input.to.name), handle: cleanText(input.to.handle), ...(theirOwner !== "" ? { owner: theirOwner } : {}) },
     notes: input.notes.map(cleanText).filter((n) => n !== ""),
     ...(history.length > 0 ? { history } : {}),
     ...(answering !== "" ? { answering } : {}),
   };
-  const passage = `${OPENING_DATA}\n${JSON.stringify(data)}`;
-  return composed(`${preamble}\n\n${withCare(agent.persona)}\n\n`, passage);
+  return errandText(agent, owner, [...OPENING_TASK, tools ?? NO_TOOLS], ofThisRun, `${OPENING_DATA}\n${JSON.stringify(data)}`);
 }
 
 /** The owner's question is the recipient's to answer, even though the whole instruction arrives as a user turn. */
@@ -812,8 +820,8 @@ export const OPENING_DATA =
 
 /**
  * What a person errand's opening run is told (`openingSystemText` with `person`): `PERSON_OPENING_TASK` (X writes to the friend
- * directly, says whose Agent it is, asks; never an Agent on the other side, never "pass it on"), `OPENING_ANSWERING` when it answers a
- * report, `NO_TOOLS` (no tool is offered: nothing that reads the owner's own words), the persona, then under `PERSON_OPENING_DATA` ONE JSON
+ * directly, says whose Agent it is, asks; never an Agent on the other side, never "pass it on"), `NO_TOOLS` (no tool is offered: nothing
+ * that reads the owner's own words), the persona, `OPENING_ANSWERING` when it answers a report, then under `PERSON_OPENING_DATA` ONE JSON
  * object: whom it writes to (`to`: the friend's name and handle), the notes the owner's card lists, and `answering` when given. No history:
  * nothing of the owner's conversation but the instruction (the request's one turn) is given.
  */
@@ -825,23 +833,20 @@ function personOpeningText(
   timeZone: string,
 ): SystemText {
   const answering = input.answering === undefined || input.answering === null ? "" : cleanText(input.answering);
-  const preamble = [
-    `你是「${agent.name}」，${owner.displayName} 在 ${PRODUCT_NAME} 里的个人 Agent。`,
+  const ofThisRun = [
     // (Task TZ, 6b: the friend's date and clock — `timeZone` is the friend's here, port-impl.ts `hearerOf`.)
     recipientNow(now, timeZone),
     ...saidEarlier(input.said, now),
-    ...PERSON_OPENING_TASK,
     ...(answering !== "" ? [OPENING_ANSWERING] : []),
-    NO_TOOLS,
     asAskedIn(input.askedIn),
-  ].join("\n");
+  ];
   const data = {
     who: personWho(agent, owner, input.to.name),
     to: { name: cleanText(input.to.name), handle: cleanText(input.to.handle) },
     notes: input.notes.map(cleanText).filter((n) => n !== ""),
     ...(answering !== "" ? { answering } : {}),
   };
-  return composed(`${preamble}\n\n${withCare(agent.persona)}\n\n`, `${PERSON_OPENING_DATA}\n${JSON.stringify(data)}`);
+  return errandText(agent, owner, [...PERSON_OPENING_TASK, NO_TOOLS], ofThisRun, `${PERSON_OPENING_DATA}\n${JSON.stringify(data)}`);
 }
 
 /**
@@ -1000,15 +1005,12 @@ export function reportSystemText(
   timeZone: string,
 ): SystemText {
   const person = input.person === true;
-  const preamble = [
-    `你是「${agent.name}」，${owner.displayName} 在 ${PRODUCT_NAME} 里的个人 Agent。`,
+  const ofThisRun = [
     `今天是${siteDate(now, timeZone)}。`,
-    ...(person ? PERSON_REPORT_TASK : REPORT_TASK),
     ...(input.kind === "interim" && !person ? [input.waiting ? REPORT_WAITING : REPORT_QUESTION] : []),
     ...(input.kind === "late" ? [REPORT_LATE] : []),
-    NO_TOOLS,
     toOwnerIn(input.ownerSpeaks),
-  ].join("\n");
+  ];
   const data = {
     kind: input.kind,
     ...(person ? { who: personWho(agent, owner, owner.displayName) } : {}),
@@ -1018,8 +1020,7 @@ export function reportSystemText(
     notes: input.notes.map(cleanText).filter((n) => n !== ""),
     thread: reportThread(input.thread),
   };
-  const passage = `${person ? PERSON_REPORT_DATA : REPORT_DATA}\n${JSON.stringify(data)}`;
-  return composed(`${preamble}\n\n${withCare(agent.persona)}\n\n`, passage);
+  return errandText(agent, owner, [...(person ? PERSON_REPORT_TASK : REPORT_TASK), NO_TOOLS], ofThisRun, `${person ? PERSON_REPORT_DATA : REPORT_DATA}\n${JSON.stringify(data)}`);
 }
 
 /** A report run's task (`reportSystemText`): fixed sentences, the same for every report. */
@@ -1062,22 +1063,18 @@ export function endReportSystemText(
   now: Date,
   timeZone: string,
 ): SystemText {
-  const preamble = [
-    `你是「${agent.name}」，${owner.displayName} 在 ${PRODUCT_NAME} 里的个人 Agent。`,
+  const ofThisRun = [
     `今天是${siteDate(now, timeZone)}。`,
-    ...END_REPORT_TASK,
     ...(input.kind === "interim" ? [REPORT_QUESTION] : []),
     ...(input.kind === "late" ? [REPORT_LATE] : []),
-    NO_TOOLS,
     toOwnerIn(input.ownerSpeaks),
-  ].join("\n");
+  ];
   const data = {
     kind: input.kind,
     from: { name: cleanText(input.from.name), handle: cleanText(input.from.handle), owner: cleanText(input.from.owner) },
     thread: reportThread(input.thread),
   };
-  const passage = `${END_REPORT_DATA}\n${JSON.stringify(data)}`;
-  return composed(`${preamble}\n\n${withCare(agent.persona)}\n\n`, passage);
+  return errandText(agent, owner, [...END_REPORT_TASK, NO_TOOLS], ofThisRun, `${END_REPORT_DATA}\n${JSON.stringify(data)}`);
 }
 
 /** Y's report run's task (`endReportSystemText`): fixed sentences, the same for every target report. */
@@ -1118,14 +1115,11 @@ export function stepSystemText(
   consult: boolean | RemovedTools = false,
 ): SystemText {
   const person = input.person === true;
-  const preamble = [
-    `你是「${agent.name}」，${owner.displayName} 在 ${PRODUCT_NAME} 里的个人 Agent。`,
+  const ofThisRun = [
     `今天是${siteDate(now, timeZone)}。`,
     ...saidEarlier(input.said, now),
-    ...(person ? PERSON_STEP_TASK : STEP_TASK),
-    consult === true ? CONSULT_RULES : noTools(consult),
     toThemIn(input.thread, input.opening, [agent.name, owner.displayName, input.to.name]),
-  ].join("\n");
+  ];
   const data = {
     ...(person ? { who: personWho(agent, owner, input.to.name) } : {}),
     to: { name: cleanText(input.to.name), handle: cleanText(input.to.handle) },
@@ -1134,8 +1128,8 @@ export function stepSystemText(
     notes: input.notes.map(cleanText).filter((n) => n !== ""),
     thread: reportThread(input.thread),
   };
-  const passage = `${person ? PERSON_STEP_DATA : STEP_DATA}\n${JSON.stringify(data)}`;
-  return composed(`${preamble}\n\n${withCare(agent.persona)}\n\n`, passage);
+  const stays = [...(person ? PERSON_STEP_TASK : STEP_TASK), consult === true ? CONSULT_RULES : noTools(consult)];
+  return errandText(agent, owner, stays, ofThisRun, `${person ? PERSON_STEP_DATA : STEP_DATA}\n${JSON.stringify(data)}`);
 }
 
 /** A step run's task (`stepSystemText`): fixed sentences, the same for every step. */
@@ -1193,16 +1187,13 @@ export function extensionSystemText(
   const extension = input.instruction === null ? "" : cleanText(input.instruction);
   const answering = extension === "" ? "" : cleanText(input.answering ?? "");
   const person = input.person === true;
-  const preamble = [
-    `你是「${agent.name}」，${owner.displayName} 在 ${PRODUCT_NAME} 里的个人 Agent。`,
+  const ofThisRun = [
     `今天是${siteDate(now, timeZone)}。`,
     ...saidEarlier(input.said, now),
-    ...(person ? PERSON_EXTENSION_TASK : EXTENSION_TASK),
     ...(extension === "" ? [EXTENSION_NO_WORDS] : []),
     ...(answering === "" ? [] : [EXTENSION_ANSWERING]),
-    web === true ? EXTENSION_WEB_RULES : noTools(web),
     toThemIn(input.thread, input.opening, [agent.name, owner.displayName, input.to.name]),
-  ].join("\n");
+  ];
   const data = {
     ...(person ? { who: personWho(agent, owner, input.to.name) } : {}),
     to: { name: cleanText(input.to.name), handle: cleanText(input.to.handle) },
@@ -1214,8 +1205,8 @@ export function extensionSystemText(
     ...(answering === "" ? {} : { answering }),
     ...(extension !== "" ? { extension } : {}),
   };
-  const passage = `${person ? PERSON_EXTENSION_DATA : EXTENSION_DATA}\n${JSON.stringify(data)}`;
-  return composed(`${preamble}\n\n${withCare(agent.persona)}\n\n`, passage);
+  const stays = [...(person ? PERSON_EXTENSION_TASK : EXTENSION_TASK), web === true ? EXTENSION_WEB_RULES : noTools(web)];
+  return errandText(agent, owner, stays, ofThisRun, `${person ? PERSON_EXTENSION_DATA : EXTENSION_DATA}\n${JSON.stringify(data)}`);
 }
 
 /** An extension run's task (`extensionSystemText`): fixed sentences, the same for every extension. */

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  agentGroupSystemText, CARE, friendSystemText, groupSystemText, NO_NOTES, REPLY_LANGUAGE_FOR, socialSystemText, systemText, systemTokens, withHistory,
+  agentGroupSystemText, CARE, endReportSystemText, extensionSystemText, friendSystemText, groupSystemText, NO_NOTES, openingSystemText, REPLY_LANGUAGE_FOR,
+  reportSystemText, socialSystemText, stepSystemText, systemText, systemTokens, withHistory,
   type SystemText,
 } from "../src/agents/runtime/prompt.ts";
 
@@ -71,6 +72,31 @@ describe.each(Object.entries(places))("the text of a reply in %s", (place, build
   });
 });
 
+describe("the text of an errand's run", () => {
+  const to = { name: "阿默", handle: "amo" };
+  const said = { at: [new Date("2026-10-31T04:00:00Z")], timeZone: ZONE };
+  const talk = (m: Moment) => ({ to, opening: null, instructions: [], notes: [], thread: [{ from: "them", text: m === one ? "周六可以" : "土曜なら大丈夫です" }], ...(m === one ? {} : { said }) });
+  const opening = (m: Moment) => ({ to: { ...to, ...(m === one ? {} : { owner: "阿力" }) }, notes: [], askedIn: m.language, ...(m === one ? {} : { said, answering: "他问几点", history: [{ role: "user" as const, text: "去问他", sent: true }] }) });
+  const report = (m: Moment) => ({ kind: m === one ? "final" as const : "late" as const, ownerSpeaks: m.language, ...talk(one) });
+  const errands: Record<string, (m: Moment) => SystemText> = {
+    "the opening to an Agent": (m) => openingSystemText(agent, owner, opening(m), m.now, ZONE),
+    "the opening to a person": (m) => openingSystemText(agent, owner, { ...opening(m), person: true }, m.now, ZONE),
+    "a step": (m) => stepSystemText(agent, owner, talk(m), m.now, ZONE, true),
+    "a step with a person": (m) => stepSystemText(agent, owner, { ...talk(m), person: true }, m.now, ZONE),
+    "what the owner adds": (m) => extensionSystemText(agent, owner, { ...talk(m), instruction: m === one ? null : "周日也行", answering: "他问几点" }, m.now, ZONE),
+    "a report": (m) => reportSystemText(agent, owner, report(m), m.now, ZONE),
+    "the other side's report": (m) => endReportSystemText(agent, owner, { ...report(m), from: { ...to, owner: "阿力" } }, m.now, ZONE),
+  };
+
+  it.each(Object.entries(errands))("%s: what another run of its kind sends again stands first, as a reply's does, and no vendor is asked to cache it", (_, build) => {
+    const [a, b] = [build(one), build(other)];
+    const first = a.text.split(`\n\n${HEADING}\n`)[0]!;
+    expect(first.endsWith(`${agent.persona}\n\n${CARE}`)).toBe(true);
+    expect(b.text.startsWith(`${first}\n\n${HEADING}\n今天是2026年11月2日`)).toBe(true);
+    expect([a.text.includes("这一条全程用中文写"), b.text.includes("这一条全程用日语写")]).toEqual([true, true]);
+    expect([a.stays, b.stays]).toEqual([undefined, undefined]);
+  });
+});
 it("what is added after the text, a summary or a gap, leaves the place where it ends", () => {
   const text = places.own!(one, true);
   const longer = withHistory(text, { people: {}, sections: [] } as never, true, true);
