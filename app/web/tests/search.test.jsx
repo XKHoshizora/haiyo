@@ -706,11 +706,15 @@ describe("search inside a conversation", () => {
 });
 
 describe("a detached window", () => {
-  /** Opens the group and jumps to message 50 (the window holds 25..74). */
+  /** Opens the group and jumps to message 50 (the window holds 25..74). `late`: scrolled to the top first, whose older page is this promise. */
   async function detached(options = {}) {
     const listMessages = history();
     const app = await openApp({ sync: baseSync(options.conv), api: { listMessages, searchConversation: vi.fn(async () => page([hit(50, "周末聚餐")])), searchAll: vi.fn(async () => page([hit(120, "另一处聚餐")])) } });
     await openGroup();
+    if (options.late) {
+      listMessages.mockImplementationOnce(() => options.late.promise);
+      fireEvent.scroll(tallList(0));
+    }
     await openChatSearch();
     typeInChat("聚餐");
     await elapse(300);
@@ -874,6 +878,53 @@ describe("a detached window", () => {
     await flush();
     expect(listMessages).toHaveBeenLastCalledWith(G1, { before: 195, limit: 50 });
     expect(hasMessage("m194")).toBe(true);
+  });
+
+  describe("a page still on its way for the place a jump left", () => {
+    /** The reader stands around m50, the page after it (or above the newest ones, `above`) held back, and goes on to m120. */
+    async function goneOn({ above = false } = {}) {
+      const late = deferred();
+      const app = await detached({ late: above ? late : null });
+      if (!above) {
+        app.listMessages.mockImplementationOnce(() => late.promise);
+        fireEvent.scroll(tallList(2400));
+        await flush();
+        typeInList("另一处");
+        await elapse(300);
+        await click(document.querySelector(".list-col .row-preview mark").closest("button"));
+      }
+      return { ...app, late };
+    }
+    const lose = (late) => act(async () => late.reject(apiError(0, "network_error")));
+
+    it("查看更新的消息 goes on in the new place at once", async () => {
+      const { listMessages, late } = await goneOn();
+      await click(button("查看更新的消息"));
+      expect(listMessages).toHaveBeenLastCalledWith(G1, { before: 195, limit: 50 });
+      expect(hasMessage("m194")).toBe(true);
+      await lose(late);
+      expect(toastText()).toBeNull();
+    });
+
+    it("that it does not come is nobody's failure: nothing is said, and a scroll in the new place asks at once", async () => {
+      const { listMessages, late } = await goneOn();
+      await lose(late);
+      expect(toastText()).toBeNull();
+      fireEvent.scroll(tallList(2400));
+      await flush();
+      expect(listMessages).toHaveBeenLastCalledWith(G1, { before: 195, limit: 50 });
+    });
+
+    it("the same above: the new place's older messages do not wait for those of the newest ones", async () => {
+      const { listMessages, late } = await goneOn({ above: true });
+      expect(listMessages.mock.calls.map(([, o]) => o.before)).toEqual([171, 75]);
+      fireEvent.scroll(tallList(0));
+      await flush();
+      expect(listMessages).toHaveBeenLastCalledWith(G1, { before: 25, limit: 50 });
+      expect(hasMessage("m1")).toBe(true);
+      await lose(late);
+      expect(toastText()).toBeNull();
+    });
   });
 
   it("newer messages that did not come: said once, and asked for again by a scroll after a pause, by the button at once", async () => {

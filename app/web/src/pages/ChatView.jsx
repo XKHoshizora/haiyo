@@ -252,14 +252,17 @@ export function ChatView({ conv, covered = false, shown = true }) {
    * lines were asked for.
    */
   const anchor = useRef({ firstId: null, place: null });
-  /** The conversation whose older page is loading, and when loading failed per conversation. */
-  const older = useRef({ busy: null, failedAt: new Map() });
+  /**
+   * The lists shown here (`listNo`) whose page of older messages is on its way, and when one last failed to come. Each list by itself: a page still
+   * on its way for the one left by a jump holds up nothing in the new place.
+   */
+  const older = useRef({ busy: new Set(), failedAt: new Map() });
   /** How many times in a row it did not come. */
   const [missed, setMissed] = useState(0);
-  /** How many came for what was shown no longer (a window opened or closed meanwhile): no failure, and what is shown now may need its own. */
+  /** How many came for what was shown no longer (a window opened or closed meanwhile, or I left and came back): no failure, and what is shown now may need its own. */
   const [dropped, setDropped] = useState(0);
   /** The same for the messages after a detached window's newest one. */
-  const newer = useRef({ busy: null, failedAt: new Map() });
+  const newer = useRef({ busy: new Set(), failedAt: new Map() });
   const readFailed = useRef(null);
   /** The seq of the message just jumped to, highlighted for FLASH_MS. */
   const [flash, setFlash] = useState(null);
@@ -284,6 +287,8 @@ export function ChatView({ conv, covered = false, shown = true }) {
   const q = query.trim();
   // A detached window (around a search hit) is shown instead of the newest messages while it exists.
   const detached = Boolean(conv.detached);
+  /** Which list that is: the window's number, 0 the newest messages (data/actions.js counts the pages asked for the same way). */
+  const listNo = conv.window?.n ?? 0;
   const messages = conv.window ? conv.window.messages : conv.messages;
   const hasOlder = conv.window ? conv.window.hasOlder : conv.hasOlder;
   /** Opened for the first time: only what its row in the list showed is here, and the lines before it are on their way. */
@@ -564,11 +569,10 @@ export function ChatView({ conv, covered = false, shown = true }) {
     }
   }, [conv.id, newestReply?.seq]);
 
-  // A chat opens at its newest message. Opening it is also the person asking again for history that failed.
+  // A chat opens at its newest message.
   useLayoutEffect(() => {
     atBottom.current = true;
     readFailed.current = null;
-    older.current.failedAt.delete(conv.id);
     const list = listRef.current;
     if (list) list.scrollTop = list.scrollHeight;
   }, [conv.id]);
@@ -739,34 +743,33 @@ export function ChatView({ conv, covered = false, shown = true }) {
   }, [flash]);
 
   /**
-   * The answer to a page asked for above or below (`side`: `older`, `newer`). One that came for what is shown no longer (a window opened or
-   * closed meanwhile) is no failure: what is shown now is asked for at once. → whether it failed.
+   * The answer to a page asked for above or below (`side`: `older`, `newer`) list `of`. One that came for what is shown no longer (a window
+   * opened or closed meanwhile) is no failure. → whether it failed.
    */
-  function pageFailed(side, convId, res) {
-    if (side.current.busy === convId) side.current.busy = null;
+  function pageFailed(side, of, res) {
+    side.current.busy.delete(of);
     const stale = res.error?.code === "stale";
     if (stale) setDropped((n) => n + 1);
-    if (res.ok || stale) side.current.failedAt.delete(convId);
-    else side.current.failedAt.set(convId, Date.now());
+    if (res.ok || stale) side.current.failedAt.delete(of);
+    else side.current.failedAt.set(of, Date.now());
     return !res.ok && !stale;
   }
 
   /**
    * Loads the page before the oldest held message. `byScroll`: the person scrolled to the top — after a failure
    * that asks again once OLDER_RETRY_MS has passed. Otherwise (a history too short to scroll) a failure stops the
-   * automatic path for this conversation until the person scrolls or opens the chat again, so nothing repeats on
+   * automatic path for this list until the person scrolls or opens the chat again, so nothing repeats on
    * its own while the service is unreachable (but for a chat's first page: `missed`). `again`: that one, asked for once more by itself; what
    * was said of the failure is not said twice.
    */
   function loadOlder({ byScroll, again = false }) {
     const list = listRef.current;
-    const convId = conv.id;
     const { busy, failedAt } = older.current;
-    if (!list || q || !hasOlder || busy === convId) return;
-    if (failedAt.has(convId) && !again && (!byScroll || Date.now() - failedAt.get(convId) < OLDER_RETRY_MS)) return;
-    older.current.busy = convId;
-    actions.loadOlder(convId).then((res) => {
-      const failed = pageFailed(older, convId, res);
+    if (!list || q || !hasOlder || busy.has(listNo)) return;
+    if (failedAt.has(listNo) && !again && (!byScroll || Date.now() - failedAt.get(listNo) < OLDER_RETRY_MS)) return;
+    busy.add(listNo);
+    actions.loadOlder(conv.id).then((res) => {
+      const failed = pageFailed(older, listNo, res);
       if (!failed) setMissed(0);
       else if (![401, 404].includes(res.error?.status)) setMissed((n) => n + 1);
       if (failed && !hushed(res.error) && !again) dispatch({ type: "toast", text: "更早的消息加载失败，请稍后再试" });
@@ -778,7 +781,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
   useEffect(() => {
     const list = listRef.current;
     if (list && hasOlder && list.clientHeight > 0 && (firstRead || list.scrollHeight <= list.clientHeight)) loadOlder({ byScroll: false });
-  }, [conv.id, hasOlder, messages.length, q, firstRead, shown, dropped]);
+  }, [conv.id, listNo, hasOlder, messages.length, q, firstRead, shown, dropped]);
 
   // Without that first page a chat is one line nobody can scroll: while there is a connection it is asked for until it comes, each time after
   // a longer wait (a short one again once the connection is back) — but not where the service says that there is no such chat for me.
@@ -796,13 +799,12 @@ export function ChatView({ conv, covered = false, shown = true }) {
    * `byScroll`: the person scrolled to the end — after a failure that asks again once OLDER_RETRY_MS has passed.
    */
   function loadNewer({ byScroll }) {
-    const convId = conv.id;
     const { busy, failedAt } = newer.current;
-    if (!detached || q || busy === convId) return;
-    if (byScroll && Date.now() - (failedAt.get(convId) ?? 0) < OLDER_RETRY_MS) return;
-    newer.current.busy = convId;
-    actions.loadNewer(convId).then((res) => {
-      if (pageFailed(newer, convId, res) && !hushed(res.error)) dispatch({ type: "toast", text: "更新的消息加载失败，请稍后再试" });
+    if (!detached || q || busy.has(listNo)) return;
+    if (byScroll && Date.now() - (failedAt.get(listNo) ?? 0) < OLDER_RETRY_MS) return;
+    busy.add(listNo);
+    actions.loadNewer(conv.id).then((res) => {
+      if (pageFailed(newer, listNo, res) && !hushed(res.error)) dispatch({ type: "toast", text: "更新的消息加载失败，请稍后再试" });
     });
   }
 

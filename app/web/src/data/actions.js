@@ -1005,11 +1005,15 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     }
   }
 
-  function historyFailure(err, token, conversationId) {
+  /** Whether window `n` of the conversation (0: the held messages) is no longer what is shown: a page asked for it is nobody's then, nor is its failure. */
+  const replaced = (conversationId, n) => (getModel().windows[conversationId]?.n ?? 0) !== n;
+
+  /** `n`: the window the page was asked for, where it was asked for one. */
+  function historyFailure(err, token, conversationId, n = null) {
     const error = errorOf(err);
     if (token.epoch === epoch() && error.status === 401) signedOut();
     if (!staleness(token) && error.status === 404) request({ conversation: conversationId });
-    return { ok: false, error };
+    return { ok: false, error: n !== null && replaced(conversationId, n) ? dropped("stale") : error };
   }
 
   /** `conversation id#window number` → {promise} of the older-history request in flight (window 0: the held messages). */
@@ -1017,7 +1021,8 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
   /** Loads the page before the oldest message shown (the window's, when one is open); one request at a time per list. */
   function loadOlder(conversationId, { limit = 50 } = {}) {
     const win = getModel().windows[conversationId] ?? null;
-    const key = `${conversationId}#${win?.n ?? 0}`;
+    const n = win?.n ?? 0;
+    const key = `${conversationId}#${n}`;
     const inFlight = olderInFlight.get(key);
     if (inFlight) return inFlight.promise;
     const conv = getModel().conversations[conversationId];
@@ -1034,17 +1039,17 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
         const whispers = staleness(token) ? [] : await whispersBefore(conversationId, before, page.messages?.[0]?.seq ?? 0, token);
         const why = staleness(token);
         if (why) return { ok: false, error: dropped(why) };
-        if ((getModel().windows[conversationId]?.n ?? 0) !== (win?.n ?? 0)) return { ok: false, error: dropped("stale") };
+        if (replaced(conversationId, n)) return { ok: false, error: dropped("stale") };
         // (A sync began the list anew meanwhile, from a newer line: this page above it would leave out what lies between.)
         if (!win && (getModel().messages[conversationId]?.[0]?.seq ?? before) > before) {
           olderInFlight.delete(key);
           return loadOlder(conversationId, { limit });
         }
-        const next = win ? applyOlderInWindow(getModel(), conversationId, page, win.n) : applyOlder(getModel(), conversationId, page);
+        const next = win ? applyOlderInWindow(getModel(), conversationId, page, n) : applyOlder(getModel(), conversationId, page);
         setModel(applyWhispers(next, whispers));
         return { ok: true, loaded: page.messages.length, hasOlder: page.nextBefore !== null };
       } catch (err) {
-        return historyFailure(err, token, conversationId);
+        return historyFailure(err, token, conversationId, n);
       } finally {
         if (olderInFlight.get(key) === entry) olderInFlight.delete(key);
       }
@@ -1075,13 +1080,13 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
         const whispers = staleness(token) ? [] : await whispersBefore(conversationId, newest + 1 + limit, page.messages?.[0]?.seq ?? 0, token);
         const why = staleness(token);
         if (why) return { ok: false, error: dropped(why) };
-        if (getModel().windows[conversationId]?.n !== win.n) return { ok: false, error: dropped("stale") };
+        if (replaced(conversationId, win.n)) return { ok: false, error: dropped("stale") };
         const had = getModel().windows[conversationId].messages.length;
         setModel(applyWhispers(applyNewerInWindow(getModel(), conversationId, page, win.n), whispers));
         const now = getModel().windows[conversationId];
         return { ok: true, loaded: now ? now.messages.length - had : page.messages.length, attached: !now };
       } catch (err) {
-        return historyFailure(err, token, conversationId);
+        return historyFailure(err, token, conversationId, win.n);
       } finally {
         if (newerInFlight.get(key) === entry) newerInFlight.delete(key);
       }
