@@ -73,7 +73,7 @@ export const queueMethods = {
           `select r.id, r.agent_id, r.errand_id, r.errand_step, r.errand_report from agent_runs r where r.id = any($1::uuid[]) and r.errand_id = any($2::uuid[]) and r.status = 'queued'`,
           [ids, settled],
         );
-        await endCancelled(t, cancelling.rows, "switch", { withSide: false, lateReports: this.deps.config.errands.lateReports });
+        await endCancelled(t, cancelling.rows, "switch", { withSide: false });
         for (const id of new Set(cancelling.rows.map((c) => c.errand_id!))) errands.push({ errandId: id });
       }
       // The run's own social conversation qualifies it for cancellation. Only a participant's run needs

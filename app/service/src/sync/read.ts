@@ -157,6 +157,11 @@ export interface CatchUp {
   gone: string[];
   /** The 500-message cap cut the response short: ask again with the advanced positions. */
   more: boolean;
+  /**
+   * How far each conversation was read (its last seq), for src/mydata/; the route's answer leaves it out. The last of `messages` does not
+   * say it: a row this reader is sent nothing of (somebody else's card) was read too.
+   */
+  readTo?: ReadonlyMap<string, number>;
   /** The caller's own whispers in the conversations caught up: the open ones and those at or after the position; only when there are any. */
   whispers?: WireWhisper[];
 }
@@ -621,6 +626,7 @@ export async function catchUp(db: Db, me: string, positions: ReadonlyMap<string,
         order by p.ord, m.seq`,
       [me, wanted.map((b) => b.id), wanted.map((b) => positions.get(b.id)!), wanted.map((b) => take.get(b.id)!)],
     );
-    return { messages: await toWireFor(t, me, rows.map(toStored), config), gone, more, ...whispers };
+    const readTo = new Map(rows.map((r) => [r.conversation_id, Number(r.seq)]));
+    return { messages: await toWireFor(t, me, rows.map(toStored), config), gone, more, readTo, ...whispers };
   });
 }

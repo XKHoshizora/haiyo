@@ -1,0 +1,143 @@
+import type { FastifyInstance } from "fastify";
+import { principalsOf, type SyncPrincipal } from "../messages/principals.ts";
+import { liveSessions, type Principal } from "../session.ts";
+import { catchUp } from "../sync/read.ts";
+import { whisperPage, type WireWhisper } from "../whispers/wire.ts";
+import { readChats, readFacts, type Chat } from "./facts.ts";
+import { lineOf, whisperLine, whoIs, type Line, type Names } from "./lines.ts";
+import { ABOUT_PAGE, aboutPage, agentPage, agentPageOf, chatGone, chatHead, chatPage, clockOf, dayLine, FIRST_PAGE, firstPage, FOOT, lineHtml, NOTHING_SAID, plain } from "./pages.ts";
+
+/**
+ * A person's own data, file after file (docs/design/2026-12-24-my-data.md). Everything is asked for only when what came before it was
+ * taken: in memory are what the person has set and one page of a chat, and between two pages no database connection is held.
+ */
+interface DataFile {
+  name: string;
+  text: AsyncIterable<string>;
+}
+
+/** The person signed out, or their account was closed, while their data was on its way. */
+class SignedOut extends Error {
+  constructor() {
+    super("the session of a download of one's own data ended");
+  }
+}
+
+type Deps = FastifyInstance["deps"];
+
+/** Asked before every file, before every page of a chat, and once more before the end. */
+async function stillSignedIn({ db }: Deps, me: Principal): Promise<void> {
+  if (!(await liveSessions(db, [me.sessionId])).has(me.sessionId)) throw new SignedOut();
+}
+
+/** The person's whispers of `chat` that follow a message from `from` on, and before `to` when there is one; the oldest first. */
+async function whispersOf(deps: Deps, me: Principal, chat: Chat, from: number, to?: number): Promise<WireWhisper[]> {
+  const { db, config } = deps;
+  const found: WireWhisper[] = [];
+  for (let before = to; ; ) {
+    await stillSignedIn(deps, me);
+    const page = await whisperPage(db, me.id, chat.id, { before, limit: 100 }, { elsewhereTtlHours: config.whispers.elsewhereTtlHours });
+    found.push(...(page?.whispers ?? []));
+    if (!page || page.nextBefore === null || page.nextBefore <= from) break;
+    before = page.nextBefore;
+  }
+  return found.filter((w) => w.afterSeq >= from).reverse();
+}
+
+/** The lines of `chat`, a page at a time, as far as the person may read it at that moment; `gone`, once they may not. */
+async function* linesOf(deps: Deps, me: Principal, chat: Chat, names: Names): AsyncGenerator<Line[] | "gone"> {
+  // (A poll with everybody who voted, as the app opens it: messages/routes.ts, `?voters=all`.)
+  const config = { ...deps.config, fullVoters: true };
+  const people = new Map<string, SyncPrincipal>();
+  const named: Names = (id) => (id && people.has(id) ? whoIs(people.get(id)!) : names(id));
+  let after = 0;
+  for (;;) {
+    await stillSignedIn(deps, me);
+    const page = await catchUp(deps.db, me.id, new Map([[chat.id, after]]), config);
+    if (page.gone.length > 0) {
+      yield "gone";
+      return;
+    }
+    for (const [id, p] of Object.entries(await principalsOf(deps.db, page.messages, { id: me.id, config }))) people.set(id, p);
+    const last = page.readTo?.get(chat.id) ?? after;
+    const more = page.more && last > after;
+    // A whisper stands after the message it follows. One after this page's last message is the next page's, which is read from there.
+    const whispers = await whispersOf(deps, me, chat, after, more ? last : undefined);
+    const lines: Line[] = [];
+    let k = 0;
+    for (const m of page.messages) {
+      while (k < whispers.length && whispers[k]!.afterSeq < m.seq) lines.push(whisperLine(whispers[k++]!, named));
+      const line = lineOf(m, me.id, named, chat.place);
+      if (line !== null) lines.push(line);
+    }
+    while (k < whispers.length) lines.push(whisperLine(whispers[k++]!, named));
+    yield lines;
+    if (!more) return;
+    after = last;
+  }
+}
+
+const json = (value: unknown): string => JSON.stringify(value, (_, v: unknown) => (typeof v === "string" ? plain(v) : v));
+
+export async function* myData(deps: Deps, me: Principal): AsyncGenerator<DataFile> {
+  async function* one(text: string): AsyncGenerator<string> {
+    await stillSignedIn(deps, me);
+    yield text;
+  }
+  const facts = await readFacts(deps, me);
+  const { chats, names } = await readChats(deps, me.id);
+  const clock = clockOf(facts.timeZone);
+
+  yield { name: FIRST_PAGE, text: one(firstPage(facts, chats, clock)) };
+  yield { name: ABOUT_PAGE, text: one(aboutPage(facts, clock)) };
+  for (const [i, a] of facts.agents.entries()) yield { name: agentPage(i), text: one(agentPageOf(a, clock)) };
+
+  async function* page(chat: Chat): AsyncGenerator<string> {
+    yield chatHead(chat);
+    let day = "";
+    let empty = true;
+    for await (const lines of linesOf(deps, me, chat, names)) {
+      if (lines === "gone") {
+        empty = false;
+        yield chatGone;
+        break;
+      }
+      let out = "";
+      for (const l of lines) {
+        const its = clock.day(l.at);
+        if (its !== day) out += dayLine((day = its));
+        out += lineHtml(l, clock);
+      }
+      if (out !== "") empty = false;
+      yield out;
+    }
+    yield `${empty ? NOTHING_SAID : ""}${FOOT}`;
+  }
+  for (const [i, chat] of chats.entries()) yield { name: chatPage(i), text: page(chat) };
+
+  // The same once more for a program. A zip holds one file after another: it cannot grow beside the pages, and it is too large to be kept
+  // meanwhile, so the chats are read a second time.
+  async function* data(): AsyncGenerator<string> {
+    await stillSignedIn(deps, me);
+    yield `${json(facts).slice(0, -1)},"chats":[`;
+    for (const [i, chat] of chats.entries()) {
+      const { title, kind, members, made, last } = chat;
+      yield `${i === 0 ? "" : ","}\n${json({ title, kind, members, made, last, page: chatPage(i) }).slice(0, -1)},"lines":[`;
+      let first = true;
+      let gone = false;
+      for await (const lines of linesOf(deps, me, chat, names)) {
+        if (lines === "gone") {
+          gone = true;
+          break;
+        }
+        if (lines.length === 0) continue;
+        yield `${first ? "" : ","}\n${lines.map(json).join(",\n")}`;
+        first = false;
+      }
+      yield gone ? '],"gone":true}' : "]}";
+    }
+    await stillSignedIn(deps, me);
+    yield "]}\n";
+  }
+  yield { name: "data.json", text: data() };
+}

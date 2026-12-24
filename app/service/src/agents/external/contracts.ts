@@ -14,7 +14,7 @@ import type { Envelope, Rendered } from "./view.ts";
  * | contract | made by | read by |
  * |---|---|---|
  * | `pairingCheck`, `pairClaim`, `pairStatus`, `pairingStatusMessage`, the paths, the answers | here | P1 (routes), C1 (connector), `app/connector-stub`, W1 (the six digits) |
- * | `OwnerPairing*`, `ExternalAgentCreate`, `TestTurn` (the owner's side of the card) | here | P1, W1 |
+ * | `OwnerPairing*`, `externalAgentCreate`, `TestTurn` (the owner's side of the card) | here | P1, W1 |
  * | `RunOfferFrame`, `CancelReason` | here | H1 (hub), C1 |
  * | `RenderRun`, `IssueToken`, `HubControl` | here | H1 implements; X2 (`wire.ts`), P1 (revoke on 断开 / re-pair), E1 (`cancel {interjection}`) call |
  * | `EXTERNAL_MIGRATIONS` | here | H1 (106), P1 (107) |
@@ -130,7 +130,7 @@ export interface OwnerPairingMade {
 export interface OwnerPairingView {
   state: "open" | "claimed" | "confirmed" | "void" | "expired";
   claim: { machine: string; os: (typeof CONNECTOR_OS)[number]; products: Product[]; check: string } | null;
-  /** Once confirmed: the connection made (what `ExternalAgentCreate` names). */
+  /** Once confirmed: the connection made (what `externalAgentCreate` names). */
   connectionId: string | null;
 }
 /**
@@ -169,7 +169,7 @@ export const externalAgentCreate = z.strictObject({
 /** `POST /api/external/agents/:id/test` → `{runId}`; `GET …/test/:runId` → this. The answer is never posted, never returned: status only. */
 export interface TestTurn {
   state: "waiting" | "answered" | "failed";
-  /** Why it failed, as the card says it (a code of `RUN_FAILURES`' kind; never the product's words). */
+  /** Why it failed, as the card says it (the run's `error`, a code; never the product's words). */
   code: string | null;
 }
 /**

@@ -2019,6 +2019,8 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
      */
     deleteAccount: (password) =>
       attempt(() => api.deleteAccount(password), { map: (res) => (typeof res?.finalAt === "string" ? res.finalAt : null), text: (error) => profileErrorText("delete", error) }),
+    /** Whether 下载我的数据 may start now; a refusal's text is `profileErrorText("data")`'s. */
+    mayDownloadMyData: () => attempt(() => api.mayDownloadMyData(), { text: (error) => profileErrorText("data", error) }),
     /** Uploads my new avatar; on success every URL of it gets a new version. */
     uploadAvatar: (file) => call(() => api.uploadAvatar(file), () => setModel(bumpAvatar(getModel(), uuid()))),
     // social

@@ -3,7 +3,7 @@ import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { personZone } from "../../accounts/zone.ts";
 import { currentMembership } from "../../conversations/store.ts";
-import type { Tx } from "../../db.ts";
+import type { Db, Tx } from "../../db.ts";
 import { AppError, notFound } from "../../errors.ts";
 import { LEFT_GROUP_TITLE } from "../../memory/passage.ts";
 import { uuidParam } from "../../schemas.ts";
@@ -129,6 +129,19 @@ function changedRule(row: TimerRow, body: z.infer<typeof change>, zone: string):
   return { repeat: "once", at: new Date(instantOf(day.y, day.m, day.d, time, zone)).toISOString() };
 }
 
+/** The timers of `ownerId`'s Agent `agentId` as its page lists them: `GET /api/agents/:id/timers`, and the file of their own data (src/mydata/). */
+export async function timersOfAgent(db: Db, ownerId: string, agentId: string): Promise<TimerView[]> {
+  const zone = await personZone(db, ownerId);
+  // What is on or paused, the next one due first, then the latest of what ended (a short memory of it) — in the rooms its
+  // Agent is still in.
+  const { rows } = await db.query<ViewRow>(
+    `${VIEW_SQL} where t.agent_id = $1 and t.owner_id = $2
+      order by (t.state in ('on', 'paused')) desc, case when t.state in ('on', 'paused') then t.next_at end, t.changed_at desc, t.n desc limit 60`,
+    [agentId, ownerId],
+  );
+  return rows.filter((r) => r.staying).map((r) => toView(r, zone, ownerId, null));
+}
+
 export function registerTimerRoutes(app: FastifyInstance, { now = () => new Date() }: { now?: () => Date } = {}): void {
   const { db } = app.deps;
   const api = app.withTypeProvider<ZodTypeProvider>();
@@ -138,15 +151,7 @@ export function registerTimerRoutes(app: FastifyInstance, { now = () => new Date
     const me = await requirePrincipal(req);
     const agent = await readOwnedAgent(db, me.id, req.params.id);
     if (!agent || agent.deleted) throw notFound();
-    const zone = await personZone(db, me.id);
-    // What is on or paused, the next one due first, then the latest of what ended (a short memory of it: the page is a list of what is
-    // set) — in the rooms its Agent is still in.
-    const { rows } = await db.query<ViewRow>(
-      `${VIEW_SQL} where t.agent_id = $1 and t.owner_id = $2
-        order by (t.state in ('on', 'paused')) desc, case when t.state in ('on', 'paused') then t.next_at end, t.changed_at desc, t.n desc limit 60`,
-      [agent.id, me.id],
-    );
-    return { timers: rows.filter((r) => r.staying).map((r) => toView(r, zone, me.id, null)) };
+    return { timers: await timersOfAgent(db, me.id, agent.id) };
   });
 
   api.get("/api/conversations/:id/timers", { schema: { params: idParams, response: { 200: timersPage } } }, async (req) => {

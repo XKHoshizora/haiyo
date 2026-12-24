@@ -175,8 +175,7 @@ async function postLedger(
 
 /**
  * Appends a ledger row and moves the balance (`postLedger`). Returns the new balance. Callers that decide on the balance first take
- * `lockAccount` before this. `audit`: a manual entry's audit row (and the entry it reverses) — the back office's entries come through
- * `applyManualLedger`, which requires it.
+ * `lockAccount` before this. The back office's entries come through `applyManualLedger`, which requires their audit row.
  */
 export async function applyLedger(
   t: Tx,
@@ -185,9 +184,8 @@ export async function applyLedger(
   reason: LedgerReason,
   note: string | null,
   usageId?: string,
-  audit?: LedgerAudit,
 ): Promise<bigint> {
-  return (await postLedger(t, ownerId, deltaMicro, reason, note, usageId ?? null, audit ?? null)).balanceMicro;
+  return (await postLedger(t, ownerId, deltaMicro, reason, note, usageId ?? null, null)).balanceMicro;
 }
 
 /**

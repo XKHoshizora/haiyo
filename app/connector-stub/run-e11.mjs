@@ -7,7 +7,7 @@
 // HOW TO START IT (Windows, macOS, Linux)
 //   1. Make the machine's key (an Ed25519 pair; the private part goes to a 0600 file, the public part to <file>.pub):
 //        node run-e11.mjs --make-key ./e11.key <connection-id>
-//   2. Bind it on the site to an external Agent of yours (pairing, §4.1, is not built yet — by hand, once):
+//   2. Bind it on the site to an external Agent of yours (this runner does not pair, §4.1 — by hand, once):
 //        insert into external_connections (owner_id, kind, machine, public_key)
 //          values ('<your user id>', 'connector', 'e11', '<contents of e11.key.pub>') returning id;
 //        update agents set producer = 'external', model_source = null, site_model_id = null, provider_id = null,
@@ -15,8 +15,7 @@
 //        insert into external_agents (agent_id, connection_id, product, family, route, billing, billing_seen, form)
 //          values ('<agent id>', '<connection id>', 'claude_code', 'local', 'cli', 'key', 'key', 'full');
 //      then run step 1 with that connection id (or edit "connectionId" in the key file).
-//   3. Start the service with the connector route mounted (S2's wiring: `registerConnectorSocket` and sync/ws.ts's upgrade
-//      hook admitting /api/connector/ws — NOT wired at base 81961297, see the E11 report), and the hub's sweep running.
+//   3. Start the service with external Agents on (variable `EXTERNAL`): it takes connectors at /api/connector/ws.
 //   4. Run, with nothing queued for that Agent:
 //        node run-e11.mjs ws://127.0.0.1:3000/api/connector/ws ./e11.key            (all scenarios, about 12 minutes)
 //        node run-e11.mjs <ws-url> ./e11.key --only lost_accept,two_sockets

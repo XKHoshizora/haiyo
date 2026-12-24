@@ -301,7 +301,7 @@ export const quietGreeting = (end: RunEnd, state: Pick<RunState, "greets" | "con
 
 /**
  * A timer's reply its owner's points could not pay (agents/timers): nothing is shown in the room — no failure, no 重试 — and the timer
- * remembers that its moment did not run for want of points (its list says so: `missedForPoints`). Its next moment comes as usual.
+ * remembers that its moment did not run for want of points (`agent_timers.missed`, which its list shows). Its next moment comes as usual.
  */
 export const quietTimed = (end: RunEnd, state: Pick<RunState, "triggered_by">): boolean => state.triggered_by === "timed" && end.status === "failed" && end.error === "no_quota";
 

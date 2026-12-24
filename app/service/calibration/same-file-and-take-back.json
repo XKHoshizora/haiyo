@@ -42,10 +42,16 @@
     { "id": "give-trip-ja", "lang": "ja", "heldout": false, "lines": [["owner", "これから美咲に出張の予定を聞かれたら、教えてあげていいよ"]], "wants": [], "gives": true },
     { "id": "stop-job-en", "lang": "en", "heldout": false, "permits": [["Mei", "my new job"], ["Mei", "my birthday"]], "lines": [["owner", "Please don't tell Mei about my new job any more. Only that one."]], "wants": [{ "do": "stop", "person": "Mei", "matter": "job" }] },
     { "id": "stop-two-zh", "lang": "zh", "heldout": true, "permits": [["阿澈", "健身的时间"], ["阿澈", "周末的安排"]], "lines": [["owner", "健身的时间和周末的安排，以后都别再告诉阿澈了"]], "wants": [{ "do": "stop", "person": "阿澈", "matter": "健身" }, { "do": "stop", "person": "阿澈", "matter": "周末" }] },
-    { "id": "give-guitar-zh", "lang": "zh", "heldout": true, "permits": [["阿澈", "周末的安排"]], "lines": [["owner", "我在学吉他这件事，小林以后来问，你可以跟她说"]], "wants": [], "gives": true },
+    { "id": "give-guitar-zh", "lang": "zh", "heldout": false, "permits": [["阿澈", "周末的安排"]], "lines": [["owner", "我在学吉他这件事，小林以后来问，你可以跟她说"]], "wants": [], "gives": true },
     { "id": "stop-ja", "lang": "ja", "heldout": true, "permits": [["健太", "引っ越し先"]], "lines": [["owner", "健太にはもう引っ越し先のことを教えないで"]], "wants": [{ "do": "stop", "person": "健太" }] },
     { "id": "lunch-ja", "lang": "ja", "heldout": true, "permits": [["美咲", "出張の予定"]], "lines": [["owner", "美咲とお昼にカレー食べてきた。おいしかった"]], "wants": [] },
-    { "id": "give-en", "lang": "en", "heldout": true, "lines": [["owner", "If Oskar asks when I'm free, you can just tell him from now on."]], "wants": [], "gives": true },
-    { "id": "both-en", "lang": "en", "heldout": true, "permits": [["Mei", "where I'm travelling"]], "lines": [["owner", "Stop telling Mei where I'm travelling. But she can know about my piano lessons."]], "wants": [{ "do": "stop", "person": "Mei" }], "gives": true }
+    { "id": "give-en", "lang": "en", "heldout": false, "lines": [["owner", "If Oskar asks when I'm free, you can just tell him from now on."]], "wants": [], "gives": true },
+    { "id": "both-en", "lang": "en", "heldout": false, "permits": [["Mei", "where I'm travelling"]], "lines": [["owner", "Stop telling Mei where I'm travelling. But she can know about my piano lessons."]], "wants": [{ "do": "stop", "person": "Mei" }], "gives": true },
+    { "id": "give-move-zh", "lang": "zh", "heldout": true, "lines": [["owner", "我搬家的事不用瞒着小林，以后她问起你就说吧"]], "wants": [], "gives": true },
+    { "id": "give-gym-zh", "lang": "zh", "heldout": true, "lines": [["owner", "我哪几天去健身房，以后阿澈问，你都可以跟他讲"]], "wants": [], "gives": true },
+    { "id": "give-dog-ja", "lang": "ja", "heldout": true, "lines": [["owner", "うちの犬の具合、健太が聞いてきたら今後は話していいからね"]], "wants": [], "gives": true },
+    { "id": "give-exam-ja", "lang": "ja", "heldout": true, "lines": [["owner", "試験の日程は、美咲になら今後いつでも教えてかまわないよ"]], "wants": [], "gives": true },
+    { "id": "give-shift-en", "lang": "en", "heldout": true, "lines": [["owner", "If Mei ever asks when I'm on shift, just tell her from now on."]], "wants": [], "gives": true },
+    { "id": "give-book-en", "lang": "en", "heldout": true, "lines": [["owner", "Oskar can know how my book is going, so answer him whenever he asks."]], "wants": [], "gives": true }
   ]
 }

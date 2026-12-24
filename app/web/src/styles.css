@@ -1538,6 +1538,7 @@ form.page-body .member-rows { max-width: var(--field-w); }
 .stack-actions { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
 .member-rows + .stack-actions { margin-top: 14px; }
 .stack-actions.row-actions { flex-direction: row; flex-wrap: wrap; margin-top: 14px; }
+.row-actions > .muted { flex: 1 1 100%; margin: 0; }
 /* 接入外部 Agent (ConnectAgent.jsx): the one command — wrapped, never a sideways scroll, selected whole by one tap — and the six digits
    the owner compares with the ones on the computer. */
 .connect-command { margin: 0; padding: 10px 12px; border-radius: var(--radius); background: var(--purple-tint); font-size: 13.5px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }

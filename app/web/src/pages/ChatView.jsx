@@ -554,6 +554,8 @@ export function ChatView({ conv, covered = false, shown = true }) {
     const end = list.scrollHeight;
     list.scrollTop = keep ? Math.min(end, list.scrollTop + Math.max(0, keep.getBoundingClientRect().top - list.getBoundingClientRect().top)) : end;
     lastTop.current = list.scrollTop;
+    // (Stopped short of the end for what is being read: it is read from here now, and the next change of the list leaves it alone.)
+    if (keep && list.scrollTop + list.clientHeight < end - 1) atBottom.current = false;
     return true;
   };
 
@@ -611,7 +613,15 @@ export function ChatView({ conv, covered = false, shown = true }) {
     // (A card an earlier jump marked is not this jump's: its mark goes first, whatever this jump opens.)
     citedCard.current?.removeAttribute("data-cited");
     citedCard.current = null;
-    node.scrollIntoView({ block: "center" });
+    const land = (at) => {
+      at.scrollIntoView({ block: "center" });
+      // The list is read from there from now on, not from its next scroll event on: a message that changes meanwhile (they come at any moment)
+      // must not take it back to its end.
+      const list = listRef.current;
+      lastTop.current = list.scrollTop;
+      atBottom.current = !detached && list.scrollHeight - list.scrollTop - list.clientHeight <= BOTTOM_SLACK_PX;
+    };
+    land(node);
     setFlash(focus.seq);
     const msg = focus.attachmentId ? messages.find((m) => m.seq === focus.seq && m.kind === "album") : null;
     const item = msg?.attachments.find((a) => a.id === focus.attachmentId) ?? null;
@@ -625,7 +635,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
     if (!card) return;
     card.setAttribute("data-cited", "");
     citedCard.current = card;
-    card.scrollIntoView({ block: "center" });
+    land(card);
   }, [focus, conv.id, messages, dispatch]);
 
   useEffect(() => {

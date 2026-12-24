@@ -4,7 +4,7 @@
 import "./markdown-ready.js";
 import { SITE_FREE, openCardChat } from "./message-chat.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, screen, within } from "@testing-library/react";
+import { cleanup, within } from "@testing-library/react";
 import { A1, AG1, BO, ME_ID, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, notice, syncOf, wire } from "./fixtures.js";
 import { click, installBrowser, openApp, push } from "./harness.jsx";
 import { parseCss, read, rulesFor } from "./css-rules.js";

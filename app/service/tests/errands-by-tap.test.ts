@@ -73,7 +73,11 @@ const say = async (text: string): Promise<number> => {
   return r.json.message.seq;
 };
 const tap = (seq: number, option: number, clientTxn = `tap${++n}`) => post(`messages/${seq}/card`, { option, clientTxn });
-const run = async () => { expect(await app.agentWorker.runOnce()).toBe(true); };
+/** The next reply, and what follows it on its own: an asking is ready to be written once its notes have been looked through. */
+const run = async () => {
+  expect(await app.agentWorker.runOnce()).toBe(true);
+  await app.deps.errands.idle();
+};
 const messages = async (): Promise<Shown[]> => (await api(app, a, "GET", `/api/conversations/${x.own}/messages?limit=50`)).json.messages;
 const at = async (seq: number): Promise<Shown> => (await messages()).find((m) => m.seq === seq)!;
 /** Everything a request says to the model. */

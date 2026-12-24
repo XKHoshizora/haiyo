@@ -8,9 +8,8 @@ import { perPrincipalLimit } from "../limits.ts";
 import { positiveIntString, uuidParam } from "../schemas.ts";
 import { requirePrincipal } from "../session.ts";
 import type { Hub } from "../sync/hub.ts";
-import { onSnapshot } from "../db.ts";
-import { listWhispers, resolveWhisper, type Whisper, type WhisperAnswer, type WhisperKind } from "./store.ts";
-import { wireWhispers, wireWhisperSchema, type WireOptions } from "./wire.ts";
+import { resolveWhisper, type Whisper, type WhisperAnswer, type WhisperKind } from "./store.ts";
+import { whisperPage, wireWhispers, wireWhisperSchema, type WireOptions } from "./wire.ts";
 
 /**
  * What answering a whisper of a kind does besides its status: run in the answer's transaction, after the status is written
@@ -63,11 +62,7 @@ export function registerWhisperRoutes(app: FastifyInstance): void {
     async (req) => {
       const me = await requirePrincipal(req);
       await readLimit(req, me.id);
-      // The page and all its copies are derived from: one snapshot.
-      const page = await onSnapshot(db, async (t) => {
-        const found = await listWhispers(t, me.id, req.params.id, { before: req.query.before, limit: req.query.limit ?? 50 });
-        return found && { whispers: await wireWhispers(t, found.whispers, wire), nextBefore: found.nextBefore };
-      });
+      const page = await whisperPage(db, me.id, req.params.id, { before: req.query.before, limit: req.query.limit ?? 50 }, wire);
       if (!page) throw notFound();
       return page;
     },

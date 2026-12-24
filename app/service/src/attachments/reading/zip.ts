@@ -138,8 +138,8 @@ export async function* inflated(zip: Zip, entry: ZipEntry): AsyncGenerator<Buffe
 }
 
 /**
- * A zip of `entries`, stored (not compressed), in their order: what the start-up check's known-good .docx is made of. Nothing
- * else in the service writes zips.
+ * A zip of `entries`, stored (not compressed), in their order: what the start-up check's known-good .docx is made of.
+ * (What the service makes for people: making/zip.ts.)
  */
 export function storedZip(entries: ReadonlyArray<{ name: string; data: Uint8Array }>): Buffer {
   const locals: Buffer[] = [];

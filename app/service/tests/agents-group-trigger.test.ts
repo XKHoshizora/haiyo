@@ -198,7 +198,7 @@ describe("a person's message in a group", () => {
     const fake = { query } as unknown as Tx;
     const lock = {
       conversation: { id: w.g, type: "group", title: "team", creatorId: w.owner.id, seq: 3, closedAt: null },
-      membership: { id: RANDOM, conversationId: w.g, principalId: w.member.id, role: "speaker", joinedSeq: 0, leftSeq: null, readSeq: 0 },
+      membership: { id: RANDOM, conversationId: w.g, principalId: w.member.id, role: "speaker", joinedSeq: 0, readSeq: 0 },
       peerId: null,
     } as WriteLock;
     const message = (body: StoredMessage["body"], kind: StoredMessage["kind"] = "text"): StoredMessage => ({

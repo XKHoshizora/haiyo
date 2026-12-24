@@ -23,9 +23,9 @@ import { lockAgent } from "../store.ts";
 export async function tellFriendSpent(
   deps: { db: Db; config: Pick<Config, "siteTimezone">; conversations: ConversationEvents; log: Pick<FastifyBaseLogger, "error" | "info"> },
   spent: { ownerId: string; agentId: string; conversationId: string },
-  now: Date = new Date(),
 ): Promise<void> {
   const { db, config, log } = deps;
+  const now = new Date();
   const day = siteDayStart(now, config.siteTimezone, 0);
   const publish = (notice: StoredMessage | null): void => {
     if (notice) deps.conversations.publish({ messages: [notice], conversations: [] }, log);

@@ -6,11 +6,6 @@
 // (scripted) is routed done, X's report reaches A in A–X; P's card reads ended; A's card links to S, where A reads the thread with no chip.
 // Then: 不回答 (and 撤销), the chip (off, an ordinary message, 回复这个问题, a draft kept across conversations), a reply to a card A has
 // ended (refused, the words back), A's answer to X's report, an unreachable P, and the 360px measures with keyboard reach.
-//
-// BUILT.toPerson: an errand to a person is a build constant (app/service/src/errands/built.ts `TO_PERSON_BUILT`, false until its flip
-// commit), not configuration; the e2e service (app/service/tests/helpers/e2e-server.ts) passes no `built`, and system.mjs's ADJUSTABLE has
-// no variable for it. So this spec assumes the flip: it runs as written only on a tree where `TO_PERSON_BUILT = true` (steps and extensions
-// are on in the e2e service the same way: their constants are true). Written by reading; its first run is the controller's.
 import { test, expect } from "./support/fixtures.mjs";
 import { befriend, grantPoints } from "./support/accounts.mjs";
 import { chatPane, composer, expectStored, listRow, goTo, messageList, messagesWith, openChat, sendText } from "./support/app.mjs";

@@ -1,5 +1,9 @@
 import { afterEach } from "vitest";
-import { cleanup } from "@testing-library/react";
+import { cleanup, configure } from "@testing-library/react";
+
+// What a test waits for is there once the page shows it, on a busy machine too: how long that may take is said once, by the test's own limit
+// (vite.config.mjs testTimeout), and this gives up just before it, so that the message still says what was looked for.
+configure({ asyncUtilTimeout: 15_000 });
 
 // What jsdom lacks and antd asks for: media queries (Grid, Sider breakpoints) and the resize observer (Table, Tabs, Input). The width
 // queries answer for `window.innerWidth` — a desktop's unless a test sets a phone's — as a browser would.

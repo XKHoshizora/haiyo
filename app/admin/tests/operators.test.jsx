@@ -20,7 +20,7 @@ function openPage(command) {
 it("lists administrators and offers actions by state, with none for me", async () => {
   openPage();
   // (The first test of the file also loads the page's code: on a busy machine that takes longer than the default second.)
-  await screen.findByText(operators[0].email, {}, { timeout: 5000 });
+  await screen.findByText(operators[0].email);
   expect(screen.getByRole("menuitem", { name: "管理员" })).toBeTruthy();
   expect(screen.getByText("目前只有所有者可以使用后台功能")).toBeTruthy();
   expect(screen.getByRole("columnheader", { name: "添加时间" })).toBeTruthy();

@@ -11,7 +11,7 @@ import type { MadeFile, MakeAnswer, MakeJob, MakeQuestion, MakeReply } from "./w
 /**
  * Making a file, from the service's side (design 2026-12-16 §3): one fresh worker thread per file (worker.ts), its V8 heap held to
  * `MAKE_HEAP_MB` (`resourceLimits`; it does not bound Buffers — what goes in is our own small layout), killed at `MAKE_DEADLINE_MS`
- * or when the reply's call is aborted. One is made at a time in a process; `MAKE_WAITING_MAX` calls may wait, and one more is
+ * or when the reply's call is aborted. One is made at a time in a process; `MAKING_WAITING_MAX` calls may wait, and one more is
  * answered busy at once — as reading a file is (attachments/reading/launch.ts). Nothing the worker says is trusted beyond its shape.
  */
 

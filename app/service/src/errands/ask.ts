@@ -18,7 +18,7 @@ import type { SocialEvents } from "../social/events.ts";
 import { orderedPair, lockPairs } from "../social/pair.ts";
 import type { Judge } from "../judge/client.ts";
 import { handleOf } from "../principals/store.ts";
-import { remarksGiven } from "../principals/remarks.ts";
+import { remarksGiven, withRemarks } from "../principals/remarks.ts";
 import { closedBySubject, discoverable, discoverableSql, reach } from "../social/reach.ts";
 import { type AskedAgent, type AskRecord, forgetRecord, type KeyVerdict, readRecord, saidSha256, storeRecord, storeRetryChoices } from "./askback.ts";
 import { intentScored, reserveContinues, reserveIntent, saysNothing, saysWhat } from "./judge.ts";
@@ -525,14 +525,11 @@ async function typedBy(deps: AskDeps, conversationId: string, ownerId: string, s
 }
 
 /**
- * What the tool answers: the seam's states (types.ts `ToolState`) and `with_files` (design 2026-12-01 §7.2) — the asking run's calls hold
- * the owner's messages with files and no text message: nothing is read, decided or stored (a 重试 answers it again). `with_files` belongs
- * in `ToolState` (types.ts, not this file's: the T6 report's written need); until it is there, `createAskTool` hands it through the seam's
- * narrower type. `person` (user test 2026-12-04, person.ts): no Agent was read and the words name the owner's friend, a person — stored
- * as a `not_named` row with the record's reason `person` (079's outcome check is frozen), answered `person` with `handles` (at most
- * `PERSON_HANDLES_MAX` of that friend's Agents the asking Agent could be sent to).
+ * What the tool answers: the seam's states (types.ts `ToolState`), and two of an errand to a person (`personAnswered`): `unreachable`, a
+ * friend no way leads to (stored as `not_named`, the record's reason `unreachable`: 079's outcome check is frozen), and `held`, the card
+ * to them waiting for the owner's look (not stored).
  */
-export type AskState = ToolState | "with_files" | "unreachable" | "held";
+export type AskState = ToolState | "unreachable" | "held";
 
 /**
  * An errand to a person, P1: who an answer is about, for the Agent to tell its owner — every choice of an
@@ -603,8 +600,7 @@ export function createAskTool(deps: AskToolDeps): AskTool {
     const answer = { ...decided, ...(pointed ? { buttons: pointed } : {}) };
     deps.log.info({ metric: "errand_gate", state: answer.state, ...(reason ? { reason } : {}) }, "an errand was asked for");
     // R-a: a first contact reaches the asking Agent as such, so that it asks in its own words whether to contact that Agent (the seam's
-    // `AskTool` type has no field for it yet — the lane report's need; the object carries it). (`with_files` is not in the seam's
-    // `ToolState` yet: `AskState`.)
+    // `AskTool` type has no field for it: the object carries it).
     // P1: several recipients named (`several`) reach it as such too: it is told one
     // at a time.
     // P1 fix round 1, F: `not_named` with cross-owner errands off reaches it as `own_only` — it can
@@ -1144,7 +1140,7 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[], until
   /**
    * Stores a terminal outcome for this instruction, with its record, under its lock (`lockInstruction`) — the copy whose insert wins keeps
    * its outcome (the unique row decides) — and answers what is stored, whole. `outcome`: what the row stores, when the answer's state is
-   * not one (`person` is stored `not_named`, its record saying `person`). Recalled while it was being understood: nothing is stored, as
+   * not one (`unreachable` is stored `not_named`, its record saying `unreachable`). Recalled while it was being understood: nothing is stored, as
    * `askForAgent` asks of nobody. A recall forgets the names typed in a message only from the records it finds (askback.ts `forgetAskedFrom`),
    * so one stored after it would keep them.
    */
@@ -1249,8 +1245,7 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[], until
     const rows = people ? [...agents, ...(await friendRows(q, run.ownerId, stored))] : agents;
     // 备注名, slice 2: the names A gave these candidates are names of theirs here — this is A's own conversation (the tool is offered
     // nowhere else). Read through the same reader as the rows (`redecide`'s transaction sees an edit made meanwhile).
-    const remarks = await remarksGiven(q, run.ownerId, rows.map((r) => r.id));
-    return remarks.size === 0 ? rows : rows.map((r) => (remarks.has(r.id) ? { ...r, remark: remarks.get(r.id)! } : r));
+    return withRemarks(q, run.ownerId, rows);
   };
   const back = await askBackFor(deps, run, seqs);
   if (back === "unreadable") {

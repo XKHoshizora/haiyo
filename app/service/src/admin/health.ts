@@ -18,7 +18,7 @@ import { mailOwners } from "./owners.ts";
  * to be unknown rather than left out, so silence is never read as "fine".
  *
  * Asked once a site day per process, at the first sweep after the day begins (`checked`): the numbers are of a closed day, so asking
- * again would say the same; after a restart it is asked again, and the day's mail, if one went out, is not sent twice (`alreadySent`).
+ * again would say the same; after a restart it is asked again, and the day's mail, if one went out, is not sent twice (the outbox is asked).
  */
 
 /** A reply still queued this long after it could start: the worker is stuck or overwhelmed. */

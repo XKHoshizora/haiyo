@@ -496,6 +496,23 @@ describe("timeline", () => {
     expect(quotes).toEqual(["引用的消息不在你的可见范围内", "小安行程.pdf", "阿波这个文件"]);
   });
 
+  it("a jump to an earlier message stays there though the last one changes before the list's next scroll event", async () => {
+    const sync = () => syncOf([group(G1, { lastSeq: 12, readSeq: 12 })], [wire(G1, 11, BO, "这个文件"), wire(G1, 12, ANN, "好", { replyTo: { seq: 11, visible: true, senderId: BO, text: "这个文件", kind: "text" } })]);
+    const { transport } = await openApp({ sync });
+    await openChat("周末小组");
+    const list = tallList(2400);
+    fireEvent.scroll(list);
+    const into = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => {
+      list.scrollTop = 700;
+    });
+    fireEvent.click(timeline().querySelector(".bubble > blockquote button"));
+    await flush();
+    into.mockRestore();
+    await push(transport, { type: "message", cardUpdate: true, message: wire(G1, 12, ANN, "好的") });
+    expect(mainText()).toContain("好的");
+    expect(list.scrollTop).toBe(700);
+  });
+
   it("a group, as WeChat (version B): each speaker but me is named over their messages, never with a time; mine carry nothing over them", async () => {
     const sync = () => syncOf([group(G1, { lastSeq: 41, readSeq: 41 })], [...range(G1, 12, 40, [ANN, BO]), wire(G1, 41, ME_ID, "我也去")]);
     await openApp({ sync });
