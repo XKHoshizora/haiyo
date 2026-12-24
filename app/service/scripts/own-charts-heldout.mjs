@@ -84,4 +84,31 @@ export const OWN_HELDOUT = [
     by: "month",
     shows: sums(LONG, [1, 2, 3, 4]),
   },
+  {
+    id: "spent-en",
+    lang: "en",
+    files: [{ name: "Shop book.xlsx", pages: [{ name: "Book", rows: [["Date", "In / Out", "What", "Amount"], ["2026-07-03", "In", "Sales", 5200], ["2026-07-15", "Out", "Flour", 640], ["2026-07-28", "Out", "Rent", 1500], ["2026-08-02", "In", "Sales", 4870], ["2026-08-11", "Out", "Oven repair", 910], ["2026-08-28", "Out", "Rent", 1500]] }] }],
+    ask: "Draw what went out each month",
+    then: [],
+    expects: [["bar", "line"]],
+    by: "month",
+    shows: [2140, 2410],
+  },
+  {
+    id: "october-zh",
+    lang: "zh",
+    files: [
+      {
+        name: "奶茶店.xlsx",
+        pages: [
+          { name: "2026-09", rows: [["品名", "杯数"], ["四季春", 412], ["乌龙奶", 388], ["芋泥", 205]] },
+          { name: "2026-10", rows: [["品名", "杯数"], ["四季春", 367], ["乌龙奶", 451], ["芋泥", 298]] },
+        ],
+      },
+    ],
+    ask: "画一下十月每种卖了多少杯",
+    then: [],
+    expects: [["bar", "pie"]],
+    shows: [367, 451, 298],
+  },
 ];

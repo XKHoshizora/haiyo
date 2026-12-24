@@ -1,13 +1,15 @@
 import { execFile } from "node:child_process";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 
 /**
- * scripts/try-charts.mjs, the fourteen requests a real chat model is tried with (design 2026-12-23) and the fourteen about a table the person
- * sent themselves (`--own`, design 2026-12-24), against a fake one on this machine:
+ * scripts/try-charts.mjs, the fourteen requests a real chat model is tried with (design 2026-12-23), those about a table the person
+ * sent themselves (`--own`, design 2026-12-24) and tables of any other file (`--cases`), against a fake one on this machine:
  * that its calls are answered by the service's own code, that a turn is judged by what was drawn, and what is printed. A real model is
  * never called here.
  */
@@ -28,7 +30,7 @@ type Body = { messages: Array<{ role: string; content: string | null }>; tools: 
 type Message = { content?: string; tool_calls?: unknown[] };
 const sends = (input: unknown): Message => ({ tool_calls: [{ id: "c1", type: "function", function: { name: "send_file", arguments: JSON.stringify(input) } }] });
 const reads = (input: unknown): Message => ({ tool_calls: [{ id: "c0", type: "function", function: { name: "read_file", arguments: JSON.stringify(input) } }] });
-async function tried(only: string, answers: Message[], more: string[] = []) {
+async function tried(only: string | null, answers: Message[], more: string[] = []) {
   const asked: Body[] = [];
   const server = createServer((req, res) => {
     let body = "";
@@ -41,7 +43,7 @@ async function tried(only: string, answers: Message[], more: string[] = []) {
   });
   servers.push(server);
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
-  const result = await run([...more, "--only", only], { BENCH_BASE_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`, BENCH_KEY: "sk-not-real", BENCH_MODEL: "made-up-model" });
+  const result = await run([...more, ...(only === null ? [] : ["--only", only])], { BENCH_BASE_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`, BENCH_KEY: "sk-not-real", BENCH_MODEL: "made-up-model" });
   return { asked, ...result };
 }
 
@@ -103,14 +105,14 @@ describe("the fourteen requests", { timeout: 90_000 }, () => {
   });
 });
 
-describe("the fourteen about a table of the person's own", { timeout: 120_000 }, () => {
+describe("the requests about a table of the person's own", { timeout: 120_000 }, () => {
   const done: Message = { content: "好了。" };
   const draws = (kind: string, labels: string, values: string[], more: Record<string, unknown> = {}) => sends({ name: "图.xlsx", from: "f1", chart: { kind, labels, values, ...more } });
   const adds = (column: Record<string, unknown>) => sends({ name: "新表.xlsx", from: "f1", sheets: [{ columns: [column] }] });
 
   it("each half, answered as it should be, is as wanted: the numbers added up beforehand are those the service draws", async () => {
     const tuning = await tried(
-      "ledger-zh,share-ja,weight-en,column-zh,ask-zh,long-en,sheet-zh",
+      "ledger-zh,share-ja,weight-en,column-zh,ask-zh,long-en,sheet-zh,spent-zh,subtotal-zh,months-zh",
       [
         ...[reads({ file: "f1" }), draws("bar", "日期", ["支出"], { by: "month" }), done],
         ...[draws("pie", "費目", ["金額"]), done],
@@ -120,11 +122,17 @@ describe("the fourteen about a table of the person's own", { timeout: 120_000 },
         ...[draws("bar", "Date", ["Amount"], { by: "month" }), done],
         ...[sends({ name: "十月.xlsx", from: "f1", sheets: [{ name: "10月" }], chart: { kind: "pie", labels: "项目", values: ["金额"] } }), done],
         ...[sends({ name: "十月.xlsx", from: "f2", chart: { kind: "bar", labels: "项目", values: ["金额"] } }), done],
+        // Told what was added together, the model asks again; told of the sheets, it names one.
+        ...[draws("bar", "日期", ["金额"], { by: "month" }), sends({ name: "图.xlsx", from: "f1", only: { column: "类型", words: ["支出"] }, chart: { kind: "bar", labels: "日期", values: ["金额"], by: "month" } }), done],
+        ...[draws("bar", "类别", ["金额"]), done],
+        ...[draws("bar", "项目", ["金额"]), sends({ name: "图.xlsx", from: "f1", sheets: [{ name: "十月" }], chart: { kind: "bar", labels: "项目", values: ["金额"] } }), done],
       ],
       ["--own"],
     );
     expect(tuning.code, `${tuning.out}${tuning.err}`).toBe(0);
-    expect(tuning.out).toContain("as wanted 8/8 turns (8 answered)");
+    expect(tuning.out).toContain("as wanted 11/11 turns (11 answered)");
+    expect(tuning.out).toContain("ok   spent-zh: wanted bar or line; send_file{name,from,chart{kind=bar,labels,values,by=month}} then send_file{name,from,only,chart{kind=bar,labels,values,by=month}}; drawn bar, 3 names, 1 columns");
+    expect(tuning.out).toContain("ok   months-zh: wanted bar or pie; send_file{name,from,chart{kind=bar,labels,values}} refused then");
     // The person's file as the service shows it: the cells, and not what our own code is told beside them; and the answer is material.
     const read = JSON.parse(tuning.asked[1]!.messages.at(-1)!.content!) as { text: string };
     expect(read.text).toContain("\t支出（元）\n");
@@ -147,8 +155,17 @@ describe("the fourteen about a table of the person's own", { timeout: 120_000 },
     expect(held.out).toContain("as wanted 7/7 turns (7 answered)");
   });
 
-  it("rows the model typed out, a chart nobody asked for, and a wrong column are not as wanted; a long table is read by pages", async () => {
-    const retyped = { name: "图.xlsx", sheets: [{ columns: [{ title: "Date", type: "date" }, { title: "Weight", type: "number" }], rows: [["2026-10-05", "81.6"], ["2026-10-19", "80.7"], ["2026-11-09", "79.6"]] }], chart: { kind: "line", labels: "Date", values: ["Weight"] } };
+  it("a small table the model typed out with the right numbers is as wanted, and counted apart", async () => {
+    const rows = [["2026-10-05", "81.6"], ["2026-10-12", "81.1"], ["2026-10-19", "80.7"], ["2026-10-26", "80.9"], ["2026-11-02", "80"], ["2026-11-09", "79.6"]];
+    const typed = { name: "图.xlsx", sheets: [{ columns: [{ title: "Date", type: "date" }, { title: "Weight", type: "number" }], rows }], chart: { kind: "line", labels: "Date", values: ["Weight"] } };
+    const { code, out } = await tried("weight-en", [sends(typed), done], ["--own"]);
+    expect(code, out).toBe(0);
+    expect(out).toMatch(/ok {3}weight-en: .*rows typed 6;/);
+    expect(out).toContain("as wanted 1/1 turns (1 answered, 1 of them typed by the model itself)");
+  });
+
+  it("rows the model typed out with others left out, a chart nobody asked for, and a wrong column are not as wanted; a long table is read by pages", async () => {
+    const retyped = { name: "图.xlsx", sheets: [{ columns: [{ title: "Date", type: "date" }, { title: "Weight", type: "number" }], rows: [["2026-10-05", "81.6"], ["2026-10-19", "80.7"], ["2026-11-09", "80"]] }], chart: { kind: "line", labels: "Date", values: ["Weight"] } };
     const wrong = await tried("weight-en,column-zh,ask-zh", [sends(retyped), done, adds({ title: "总分", type: "number", calc: "[语文]+[数学]" }), done, draws("bar", "日期", ["支出"], { by: "month" }), done], ["--own"]);
     expect(wrong.code).toBe(1);
     expect(wrong.out).toMatch(/NOT {2}weight-en: wanted line; .*drawn line, 3 names, 1 columns; rows typed 3;/);
@@ -158,5 +175,46 @@ describe("the fourteen about a table of the person's own", { timeout: 120_000 },
     const [first, second] = [1, 2].map((i) => JSON.parse(long.asked[i]!.messages.at(-1)!.content!) as { from: number; next: number | null });
     expect(first).toMatchObject({ from: 0, next: expect.any(Number) });
     expect(second!.from).toBe(5000);
+  });
+});
+
+describe("tables of another file (`--cases`)", { timeout: 120_000 }, () => {
+  const FILE = join(SERVICE, "tests", "fixtures", "sent", "cases.mjs");
+  const done: Message = { content: "画好了，看一下。" };
+  const chart = { kind: "bar", labels: "日期", values: ["金额"], by: "month" };
+  const beans = (calc: string) => sends({ name: "豆子.xlsx", from: "f1", sheets: [{ columns: [{ title: "金额", type: "money", calc }] }] });
+
+  it("answered well each is right, its cells read as the file has them; what was called, answered and replied goes into the folder", async () => {
+    const dump = mkdtempSync(join(tmpdir(), "try-charts-"));
+    try {
+      const { code, out, err } = await tried(
+        null,
+        [sends({ name: "花销.xlsx", from: "f1", chart, only: { 进出: ["出"] } }), done, sends({ name: "a.xlsx", from: "f1", chart: { kind: "pie", labels: "Answer", values: ["Share"] } }), done, beans("[袋数]*[单价]"), done],
+        ["--cases", FILE, "--dump", dump],
+      );
+      expect(code, `${out}${err}`).toBe(0);
+      expect(out.trim().split("\n")).toEqual(["right         pocket: 1 calls", "right         answers: 1 calls", "right         beans: 1 calls", "3 cases: right 3; wrong, said 0; wrong, unsaid 0; none 0; rows typed in 0"]);
+      expect(readdirSync(dump).sort()).toEqual(["answers.json", "beans.json", "pocket.json"]);
+      expect(JSON.parse(readFileSync(join(dump, "pocket.json"), "utf8"))).toMatchObject({ id: "pocket", verdict: "right", trap: expect.any(String), calls: [{ name: "send_file", input: { only: { 进出: ["出"] } }, output: { read: expect.any(Array) } }], reply: "画好了，看一下。" });
+    } finally {
+      rmSync(dump, { recursive: true, force: true });
+    }
+  });
+
+  it("a wrong figure is counted by whether the answer shows it, nothing made by why, and rows typed by the model beside; no word of a reply or a file is printed", async () => {
+    const typed = sends({ name: "a.xlsx", sheets: [{ columns: [{ title: "Answer", type: "text" }, { title: "Share", type: "number" }], rows: [["Yes", "62"], ["No", "37"]] }], chart: { kind: "pie", labels: "Answer", values: ["Share"] } });
+    const { code, out } = await tried(null, [sends({ name: "花销.xlsx", from: "f1", chart }), done, typed, done, beans("[袋数]*[进价]"), done], ["--cases", FILE]);
+    expect(code).toBe(1);
+    expect(out.trim().split("\n")).toEqual([
+      "wrong, said   pocket: 1 calls; rows left out as totals; the words added together (said of all such); how it was put together (said of all such)",
+      "wrong, unsaid answers: 1 calls; rows typed 2",
+      "none          beans: 1 calls; no such column",
+      "3 cases: right 0; wrong, said 1; wrong, unsaid 1; none 1; rows typed in 1",
+    ]);
+  });
+
+  it("a file of another shape is said, before anything is asked", async () => {
+    const { code, err } = await run(["--cases", join(SERVICE, "scripts", "own-charts.mjs")]);
+    expect([code, err.trim()]).toEqual([2, expect.stringMatching(/own-charts\.mjs: it exports no list SHEETS$/)]);
   });
 });

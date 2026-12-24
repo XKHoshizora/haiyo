@@ -9304,7 +9304,8 @@ Words that stand on several sheets, none of them named, draw nothing. What was u
 `read`, behind `TOOL_MATERIAL`, as every answer about such a file is, the later record of the reply included (`made.sent`). Above `SENT_CELLS_MAX` cells only what the
 picture is made of goes into the new file. Theirs is never changed. Only a reply offered `chart` is
 told to put real numbers into one (`DIAGRAM_LINE_CHART`, `offersChart`). `node scripts/try-charts.mjs` asks a real model fourteen invented
-requests, five of which must not become a chart, and with `--own` (`--heldout`: the other half) seven about a table the person sent (`BENCH_BASE_URL`, `BENCH_KEY`, `BENCH_MODEL`; `--dry-run` without a network). A change is a new structure with
+requests, five of which must not become a chart, with `--own` ten about a table the person sent (`--heldout`: nine others nobody tuned by), and with `--cases <file.mjs>` those of another file (`scripts/own-cases.mjs`: right; wrong and said; wrong and unsaid; none), whose calls
+and answers `--dump <folder>` writes down (`BENCH_BASE_URL`, `BENCH_KEY`, `BENCH_MODEL`; `--dry-run` without a network). A change is a new structure with
 `from`: a new file beside the earlier one (the same name gets the next number), and the answer says what changed, counted by us per
 sheet (`changesSince`: every row added, removed and changed, by name), so that a row dropped without being asked is the model's to see. While the
 model writes the call the status says 正在做表格… (`activity` `table`, from the gateway's `tool_input`: `ToolRun.statusOf`). Counted,

@@ -1,9 +1,10 @@
-// Seven invented requests about a table the person sent themselves (docs/design/2026-12-24-own-chart.md), for `try-charts.mjs --own`: the
+// Ten invented requests about a table the person sent themselves (docs/design/2026-12-24-own-chart.md), for `try-charts.mjs --own`: the
 // half to tune by. The other half is own-charts-heldout.mjs, which nobody opens while a word of the tool is being changed.
 //
 // `files`: what the person sent: a workbook's pages as tests/fixtures/sent/book.ts takes them, or a delimited text. `expects`: the kinds of
 // chart a turn may end with, or null for none. `shows`: numbers the picture has to print, each added up here by hand and not by the
-// service. `column`: the numbers of the column asked for, in the order of the rows, which the new file has to hold.
+// service. `showsOr`: the numbers of another answer that is right too. `column`: the numbers of the column asked for, in the order of the rows,
+// which the new file has to hold.
 
 const day = (d) => ({ day: d });
 const cash = (n) => ({ n, as: "#,##0.00" });
@@ -82,5 +83,53 @@ export const OWN = [
     then: ["换成柱状图"],
     expects: [["pie"], ["bar"]],
     shows: [15120, 910, 450],
+  },
+  {
+    id: "spent-zh",
+    lang: "zh",
+    files: [text("流水.csv", ["日期,类型,说明,金额", "2026-08-05,收入,工资,12800", "2026-08-09,支出,房租,3600", "2026-08-21,支出,体检,540", "2026-09-05,收入,工资,12800", "2026-09-09,支出,房租,3600", "2026-09-18,支出,自行车,1260", "2026-10-05,收入,工资,12800", "2026-10-09,支出,房租,3600", "2026-10-30,支出,电影票,96"])],
+    ask: "把每个月的支出画成图",
+    then: [],
+    expects: [["bar", "line"]],
+    by: "month",
+    shows: [4140, 4860, 3696],
+  },
+  {
+    id: "subtotal-zh",
+    lang: "zh",
+    files: [
+      {
+        name: "采购.xlsx",
+        pages: [
+          {
+            name: "采购",
+            rows: [["类别", "品名", "金额"], ["文具", "打印纸", 260], ["文具", "白板笔", 48], ["文具", "小计", 308], ["清洁", "垃圾袋", 75], ["清洁", "洗手液", 132], ["清洁", "小计", 207], ["零食", "坚果", 390], ["零食", "小计", 390]],
+          },
+        ],
+      },
+    ],
+    ask: "画张图看看每个类别花了多少",
+    then: [],
+    expects: [["bar", "pie"]],
+    shows: [308, 207, 390],
+  },
+  {
+    // No sheet is named, and one picture cannot say which it is of: either month alone is right, the two together are not.
+    id: "months-zh",
+    lang: "zh",
+    files: [
+      {
+        name: "两个月.xlsx",
+        pages: [
+          { name: "九月", rows: [["项目", "金额"], ["房租", 4300], ["买菜", 1180], ["交通", 265]] },
+          { name: "十月", rows: [["项目", "金额"], ["房租", 4300], ["买菜", 1475], ["交通", 310], ["搬家", 800]] },
+        ],
+      },
+    ],
+    ask: "把这个表按项目画成图",
+    then: [],
+    expects: [["bar", "pie"]],
+    shows: [1180, 265],
+    showsOr: [[1475, 310, 800]],
   },
 ];
