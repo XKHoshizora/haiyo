@@ -7526,6 +7526,12 @@ can arrive out of order (two marks close together are announced in the order the
 need not be the order of their seqs), and a marker never moves backwards. `/api/sync`'s `readSeq` /
 `peerReadSeq` are the stored values at that moment; take the max with what you have too.
 
+**What is unread between two syncs.** After a `read` of your own and after a `removed`, count again: the lines you hold after your marker,
+if you hold them all (nothing older than your first held line is above the marker); otherwise take `unread` from
+`GET /api/conversations/:id`. Never subtract: neither event says how many lines it covers, and a removal can already be in the number you
+have (`/api/sync` lists the recent ones in `removed` for the copies you hold; its numbers know of them). A new `message` adds one, unless
+the number you have was read at its seq or later.
+
 **Leaving and coming back.** `gone` says "not a member now", decided when it is delivered, so it can
 arrive more than once for one departure (a change announced just before you left is delivered after it);
 ignore a `gone` for a conversation you no longer hold. After `gone` nothing of that conversation reaches
@@ -7595,7 +7601,7 @@ app sets it from sync), corrected soon after a read elsewhere, nothing more:
   most `BADGE_TIMERS_MAX` (10 000) people are held; past that a read asks for nothing (`badge_dropped_cap`). Nothing is
   persisted (a restart forgets what waits) and no "last number sent" is kept: the next alert or the next open corrects the icon.
 - **After a recall**: with the line that takes the banner's place (A recalled message, below).
-- Not corrected: a request withdrawn or decided, a member removed, a block — the next alert or open does it. A phone that
+- Not corrected: a request withdrawn or decided, a member removed, a block, an operator's removal of a message — the next alert or open does it. A phone that
   changes account between a send and its delivery can show the previous account's number (never a name or a text); the app
   clears the icon at sign-out and sets it from sync at sign-in.
 
