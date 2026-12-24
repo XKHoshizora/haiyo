@@ -174,7 +174,7 @@ describe("the add dialog searches as I type: my circle only", () => {
 });
 
 describe("the explicit step (查找, Enter): the exact account name", () => {
-  it("a person's exact name: their row with 发送好友申请, and 「{name}的 Agent」 after my circle; their Agent opens the card", async () => {
+  it("a person's exact name: their row with 发送好友申请, and 「{name}的 Agent」; their Agent opens the card", async () => {
     const api = routes({ searchPrincipals: vi.fn(async (q, { exact } = {}) => (exact ? { circle: [], exact: STRANGER } : { circle: [] })) });
     await open({ api });
     await openAdd();
@@ -269,7 +269,24 @@ describe("the explicit step (查找, Enter): the exact account name", () => {
     await click(inDialog().getByRole("button", { name: "查找" }));
     expect(inDialog().getAllByText("小安", { selector: "strong" })).toHaveLength(1);
     expect(inDialog().getAllByText("安安")).toHaveLength(1);
-    expect(headings()).toEqual(["同群的 Agent", "已添加的 Agent", "小安的 Agent"]);
+    expect(headings()).toEqual(["小安的 Agent", "同群的 Agent", "已添加的 Agent"]);
+  });
+
+  it("who was asked for by the exact name comes first, above everybody whose name holds it: a person, and an Agent", async () => {
+    const lists = () => [...dialog().querySelectorAll(".member-rows")].map((list) => list.getAttribute("aria-label"));
+    const mine = ["好友", "好友的 Agent", "同群的 Agent", "已添加的 Agent"];
+    let exact = STRANGER;
+    const api = routes({ searchPrincipals: vi.fn(async (q, { exact: asked } = {}) => (asked ? { circle: CIRCLE, exact } : { circle: CIRCLE })) });
+    await open({ api });
+    await openAdd();
+    type("stranger");
+    await click(inDialog().getByRole("button", { name: "查找" }));
+    expect(lists()).toEqual(["查找结果", "陌生人的 Agent", ...mine]);
+    exact = { agent: STRANGER.agents[0] };
+    type("stranger.guide");
+    await click(inDialog().getByRole("button", { name: "查找" }));
+    const card = inDialog().getByRole("button", { name: "添加向导" });
+    expect(card.compareDocumentPosition(inDialog().getByRole("list", { name: "好友" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });
 

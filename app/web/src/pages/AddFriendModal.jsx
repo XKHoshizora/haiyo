@@ -220,6 +220,21 @@ function FindModal({ onClose, returnTo }) {
               {finding ? "查找中…" : "查找"}
             </Btn>
           </form>
+          {/* (Who was asked for by the exact name comes first, not under all whose names hold it.) */}
+          {person && (
+            <>
+              <ul className="member-rows" aria-label="查找结果">
+                <PersonRow person={person} onOpen={(who) => setOpen({ person: who, agents: theirs })}>
+                  <div className="member-actions">
+                    <FriendRequestButton person={person} action={action} />
+                  </div>
+                </PersonRow>
+              </ul>
+              <Reason>{whyNot(state, person)}</Reason>
+              <PersonAgents person={{ ...person, displayName: shownNameOf(state, person) }} agents={theirs} onLive={onClose} />
+            </>
+          )}
+          {agent && <AgentCard key={agent.id} agent={agent} label="查找结果" onLive={onClose} onBusy={onBusy} />}
           {sections.map(
             ([title, entries]) =>
               entries.length > 0 && (
@@ -237,20 +252,6 @@ function FindModal({ onClose, returnTo }) {
                 </React.Fragment>
               ),
           )}
-          {person && (
-            <>
-              <ul className="member-rows" aria-label="查找结果">
-                <PersonRow person={person} onOpen={(who) => setOpen({ person: who, agents: theirs })}>
-                  <div className="member-actions">
-                    <FriendRequestButton person={person} action={action} />
-                  </div>
-                </PersonRow>
-              </ul>
-              <Reason>{whyNot(state, person)}</Reason>
-              <PersonAgents person={{ ...person, displayName: shownNameOf(state, person) }} agents={theirs} onLive={onClose} />
-            </>
-          )}
-          {agent && <AgentCard key={agent.id} agent={agent} label="查找结果" onLive={onClose} onBusy={onBusy} />}
           {nothing && <p className="muted found-nothing">没有找到。找不认识的人，要输入对方完整的账号名，例如 ann_li。</p>}
         </div>
         {open?.agent && <AgentSheet agentId={open.agent.id} profile={open.agent} onClose={() => setOpen(null)} onLive={onClose} />}
