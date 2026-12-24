@@ -1753,7 +1753,7 @@ free-plus-balance figure (`via.points`, Wire shapes).
 - `memory`: the memory allowance the site pays (Metering, "The memory allowance"): `allowance` is `MEMORY.freeDailyPoints`,
   `used` what today's site day has used of it, `resetsAt` the next midnight in `SITE_TIMEZONE`.
 - `recent`: the last 7 site-days (today included) summed per Agent, purpose, model and source. For a withdrawn
-  site model, `label` gives its last published label when available. `purpose` is `reply`, `draft`
+  site model, `label` gives its last published label, else what the model catalogue calls it, when either is known. `purpose` is `reply`, `draft`
   (persona drafts) or `memory` (an Agent's background memory calls, below), each apart; `model` is the site model's `id`
   or the provider model's name, `points` what you were charged for those calls — taken from the free allowance and the
   balance; what was forgiven is not in it, so it is not the true cost (`"0"` for `provider`, and for site calls that were
@@ -3549,7 +3549,9 @@ friend's Agent, and nowhere else: not to another person, not in a group with tha
   that friend (their id: who takes the name later has nothing), the matter, a piece of what the owner typed, and the lines the question was
   asked about, whole, at most 400 characters; it dates from the last of them. 「行程可以告诉小林，工资可以告诉阿澈」 is two, and each ends alone;
   the same matter said again in other words takes the earlier one's place. The tool answers `kept`, `ambiguous`, `not_named`, `unsure`,
-  `unchecked`, `stopped`, `which` or `none`. `stop` asks nobody.
+  `unchecked`, `stopped`, `which` or `none`. `stop` asks nobody, and is there on a site without a decision model too: such a site offers
+  the tool with `stop` alone (`takeBackSpec`), so nothing new is allowed there and what was allowed can be taken back in the chat
+  (asked of a real chat model by `scripts/try-same-file-and-take-back.ts`, with a file sent twice).
 - *Taking it back without the tool* (`src/agents/tell/untell.ts`): an Agent may answer 「好，不说了」 and call nothing. So after a reply in
   the owner's own chat where their latest lines name a friend, the decision model is asked, for each permission that friend has and over
   what the owner typed since they gave it, whether they say there that this matter is not to be told any more (`untell`: part of it, or not
@@ -3559,7 +3561,8 @@ friend's Agent, and nowhere else: not to another person, not in a group with tha
   it fall within what the owner allowed this person about this matter (`covered`), would the owner say that it had slipped out (`slip`), does
   it speak of the very person who may be told (`about`). The rule over the three is `mayBeTold`: `about` below 0.5, and `covered` and no `slip`
   together 0.85 or more. The answer counts for that version of the note alone. A note it gave no answer about is not told, and is asked
-  about again by the pass that judges waiting notes. A message, a visitor or an errand asks nothing.
+  about again by the pass that judges waiting notes. The question of now and that pass take turns for each owner, so neither asks what the other
+  is asking. A message, a visitor or an errand asks nothing.
 - *The later word counts*: 以后别说, a lock or 「这条别跟别人说」 sets the note's `kept_at`, and a permission from before it does not reach the
   note; a merge and a split carry the latest one of their sources, so does what is written while the same review removes such a note, and an undo
   puts it back. The end of a friendship ends its permissions,
@@ -3775,7 +3778,7 @@ outward result is the line of the person the call is for (the sender; for an Age
   them, oldest dropped first, within that cap, as in its own conversation (What the model is shown): the cap replaces
   the model's context as the budget when the context would hold more. It is the service's estimate — text in weight,
   times the model's learned ratio when it is above 1 (Metering, Token estimates), labels and quotes included, 1 500 an
-  image, 300 per KB of PDF — so a provider may bill an
+  image, 3 000 a page of PDF — so a provider may bill an
   image or a PDF at more. The system text, the roster included, comes on top of it. Its own conversation has no such cap.
   Every call of its assignment is shown, whatever the 80 and the cap leave out (a call older than the latest 80 is read by its
   seq; past the cap, cut from the front to what is left): when it answers two or more, each one's label says so,
@@ -4662,6 +4665,16 @@ lowered to the turns as they were, which a call without it always gets byte for 
 sent it, before anything streamed, is asked once more with it lowered (before the refusal of tools is looked for; it is
 remembered nowhere and marks nothing), and that request is then handled as any call is; the stream says so first
 (`replay_lowered`).
+
+**A refused PDF** (`withoutPdfs`, `src/models/gateway.ts`). A vendor refuses a whole request for one PDF it cannot open or finds too long, and
+the file is in every later reply's context too. So a request that carried PDFs and is refused as it was sent (400, 413 or 422; not for its
+content) is made once more without them, each with its line in its place, which says that the file could not be opened this time
+(`（未展示：这个 PDF 这次没能打开）`): at once when the refusal speaks of a file, a document, its pages or a length, or is a 413; otherwise
+after the fields and the replayed tool use above were tried, or together with them in the last request the call may make when the refusal
+named nothing. The tools and
+everything else stay. The answer's later rounds go without the files too, its input is counted without them (Metering), and the run's
+record says they could not be read, unless an earlier round was answered with them. A refused request is billed by nobody, and nothing had
+been posted. It is not remembered: the next reply sends the file again (`tests/gateway-protocols.test.ts` "a PDF the upstream refuses").
 
 **Prompt caching** (`REPLY.promptCache`, on by default since 2026-12-21; `prompt.ts` `arranged`, `gateway.ts` `PromptCaches`). Vendors reuse only
 the start of a request that did not change since the last one. With the switch on, the system text of a reply puts what stays (who
@@ -6408,6 +6421,9 @@ calls), so that its owner's answer to a report starts the next errand, as an in-
 - `stepThreadWeight` (6000; 1–200 000), `stepOutputTokens` (600; 1–100 000): a step's thread weight and output tokens.
 - `stepSearches` (1; 0–10), `threadSearchesPerSide` (10; 0–20): web searches in one step, and in a whole thread for one side.
 - `reportOutputTokens` (600; 1–100 000), `endReportOutputTokens` (300; 1–100 000): output tokens of a report and of an end report.
+  (These four output limits are the answer's. No thinking is asked for, but a model that may think can do it all the same, inside the
+  output limit: such a one gets the thinking allowance of `low`, `REASONING_ALLOWANCE_TOKENS`, on top, as a reply at that level does. It is held for too.
+  Where an errand's words do not fit beside it, half of it is tried, then a quarter, then none: `models/resolve.ts` `heldToAnswer`.)
 - `interimReports` (3; 0–20), `lateReports` (2; 0–20): interim and late reports a side, at most.
 - `holdSeconds` (10; 0–600): how long the opening is held on the owner's card before it is sent.
 - `pushQuietMinutes` (10; 0–1440): the quiet window of a phone's errand pushes.
@@ -7292,7 +7308,8 @@ member of the group, the owner of another Agent there, anybody — gets the mess
 `{}`). It is read from the run that posted the reply (the message's `client_txn` is the run's id):
 
 - `model`: what the run was admitted on. A site model is `{"source": "site", "id", "label"}`, `label` its label in
-  the current catalogue or its latest published label after withdrawal, falling back to its `id` when neither is known. Never its upstream model name,
+  the current catalogue or its latest published label after withdrawal, else what the model catalogue calls it (`catalogueName`: a model
+  taken out of `SITE_MODELS` was perhaps never named by a version), falling back to its `id` when none is known. Never its upstream model name,
   address, key variable or prices. A provider model is `{"source": "provider", "model"}`: the model name you saved (no
   provider id, no address).
 - `reasoning`: the level the call was sent at — the Agent's effective level: its saved one when the model listed it,
@@ -8237,7 +8254,10 @@ releases a run and after a persona draft ends, and also looks every 2 s (another
 - Attachments, read only through the download's own permission with the Agent as reader, and only after their stored
   size passed the limit: a PNG, JPEG or WebP image (what all four protocols take) of at most 5 MB as the image when the
   model sees images, else `[图片：name]` (a GIF always; at most 10 images a call, the newest); a PDF of at most 10 MB as the file when the model reads PDFs,
-  else `[文件：name]`; audio as below, any other file as `[文件：name]` followed by its text when its bytes are text — valid UTF-8, no
+  else `[文件：name]` (a PDF locked by encryption is no file a model can open: it is not sent, and its line says so, `（未展示：这个 PDF 是加密的，打不开）`,
+  alone or in an album; one PDF sent several times, told by its bytes, goes once a call, at its newest place; each other place has its label
+  followed by `（和下面的[文件：name]是同一份文件，内容只在那里）` (上面 for a second copy in one album), from what the budget has left, and
+  counts as shown: `ContextPlan.sameAs`); audio as below, any other file as `[文件：name]` followed by its text when its bytes are text — valid UTF-8, no
   NUL, at most 1 in 100 characters a control character other than tab, line breaks and form feed; decided by the bytes,
   not the name or type — at most 100 000 characters a file and 200 000 a call (newest first), cut with `…（已截断）`, a
   byte-order mark dropped and what message text may not hold removed (bidi controls, noncharacters, control characters); else
@@ -8249,7 +8269,9 @@ releases a run and after a persona draft ends, and also looks every 2 s (another
   an album, a file out of the tool's reach is marked `（未展示：…）` with why. A file is read at most 4 bytes per character it may still
   show, and its first 4 KB decide whether the rest is read. A message with only an attachment is a turn like any other. At most 20 MiB of attachments are
   held for one call, whatever their kind (four images of 5 MiB, or two PDFs of 10 MiB, fill it; an attachment that would
-  pass it is named), each checked on its stored size before a byte is read. **Memory:** the worst case for one reply is
+  pass it is named), each checked on its stored size before a byte is read (a PDF's pages, whether it is locked and a digest of its bytes are
+  read off it once and remembered in the process: one too long for the call, a locked one and a copy of one that is shown are not fetched
+  for every reply after it). **Memory:** the worst case for one reply is
   20 MiB of attachment bytes, held in up to about five copies at its peak (the bytes, the model library's base64 text of
   them, a third larger, the request body holding that text, and its encoded bytes), and at most
   `AGENT_MAX_RUNS_IN_FLIGHT` (16) replies run at once: about 16 × 20 MiB × 5 = 1.6 GiB for the whole service at the
@@ -8287,7 +8309,7 @@ releases a run and after a persona draft ends, and also looks every 2 s (another
   and the system text (and, for a reply offered tools, their reservation: Tools in a reply), less a tenth of what that
   leaves (kept free for what the estimate may be short by), counted in the
   service's one measure (text in weight, `ceil(utf-8 bytes / 3)`, times the model's learned ratio when it is above 1;
-  1 500 an image, 300 per KB of PDF; Metering, Token estimates) — the system text, every message, the notes passage's
+  1 500 an image, 3 000 a page of PDF; Metering, Token estimates) — the system text, every message, the notes passage's
   share and the cut of the newest message alike. What fits, in this order: the current turn (the owner's messages after
   the Agent's last) by name only, newest first — the owner's newest message is always there, cut from the front (`…`
   then as much of its end as the budget holds, in weight) when it alone is over the budget (which then holds at least 200 tokens: with less the run fails
@@ -8884,8 +8906,11 @@ counts from then on; an acknowledgement that becomes the reply is held to all th
 nothing else decides either:
 - **Links.** In such a run an address of the reply stays a link only when that exact address stood in what the run was given: that
   file, that page's text, the chat. Any other is shown as text, whole, so that a person sees what it carries and can still copy it
-  (Wire shapes, `plainLinks` and `givenLinks`). Pictures by address are links in a client, so the same holds for them; an errand's
-  card and its texts carry no address. A reply with no such text in sight keeps its links.
+  (Wire shapes, `plainLinks` and `givenLinks`). What an address written in a text is, with its scheme or without (`example.org/books`, `www.example.org`), and
+  where it ends when Chinese, Japanese or Korean touches it, the web client and the service read by one rule (`app/shared/addresses.mjs`;
+  both suites assert `app/shared/written-address-cases.json`), so the service holds the very address the page would open; the target of a
+  Markdown link is taken whole. Pictures by address are links in a client, so the same holds for them;
+  an errand's card and its texts carry no address. A reply with no such text in sight keeps its links.
 - **Web queries.** In such a run a query is also held against the small pieces of the notes shown (Web search, step 2). Without
   such text the owner's own wish stands. A tool that opens a page would pass the same guard; the service has none.
 For an external Agent's run the condition is kept in the run's own ledger (`agents/external/tokens.ts`: `foreign`, and a short
@@ -9963,7 +9988,12 @@ usage, memory's sizes — is one measure, *weight*: `ceil(utf-8 bytes / 3)` (How
 for is a bound, not an estimate: Admission). A
 Chinese, Japanese or Korean character weighs 1 and a Latin letter a third, so 3 000 English letters are 1 000 tokens, as
 1 000 Chinese characters are (until this, a token was a character, three times too many for Latin text). Images (1 500)
-and PDFs (300 per KB) keep their constants. What one model really counts for a weight is its own, so a call's input
+and PDFs (3 000 a page) keep their constants. A PDF's pages are counted from its bytes (`src/attachments/pdf-pages.ts`: the biggest `/Count` of
+its page tree, or its page objects where it has none, those packed in object streams included; `tests/pdf-pages.test.ts`), and one whose
+pages cannot be told is counted at 300 per KB. Vendors bill pages (`docs/research/2026-12-09-model-file-support.md`): Anthropic, the dearest, 1 500 to 3 000
+for a page's text and at most 1 568 for its picture; Gemini about 560 in all; OpenAI both without a number. 3 000 is a page of ordinary text
+with its picture at the dearest. By its size alone (every PDF until 2026-12-24) a one-page list of 90 KB was planned at 27 153, and a scan of
+2 MB fitted no call. What one model really counts for a weight is its own, so a call's input
 estimate is corrected by its model's *ratio*, learned from replies: admission records on a reply's run its estimate at
 ratio 1 (`agent_runs.input_estimate`, only when the call showed text alone: an image's or a PDF's real tokens are not
 text's) and the key of its model's ratio (`ratio_key`: `site:<id>` for a site model, shared by every owner's calls of
@@ -9998,7 +10028,7 @@ exactly what was sent. A reply offered tools (Agents and runs, Tools in a reply)
 **Admission** decides, once, the one source the call is charged to, and holds against that source the most the call can
 cost until it is settled — a bound, not an estimate: its input's text at its utf-8 bytes, since no tokenizer counts more
 than one token a byte, but never more than the model's context leaves beside the call's output limit, since no request
-carries more input (`holdTokens`; whatever the model's ratio: Token estimates), plus 1 500 per image and 300 per KB of
+carries more input (`holdTokens`; whatever the model's ratio: Token estimates), plus 1 500 per image and 3 000 per page of
 PDF, plus the call's whole output limit (at a reasoning level, its thinking allowance included: Calling a
 model), at the model's prices. So text an upstream counts at up to a token a byte never costs more than was held. A hold larger than
 the call's cost takes nothing from the owner: the call is charged what it cost, and a larger hold only makes other

@@ -15,9 +15,9 @@ function* files(dir) {
 
 /**
  * Anchors that are deliberately not text links: a file card that is one link that downloads, an inline media box, the links of
- * rendered Markdown (styled by `.md a`), and the public pages' own text (their links styled by `.legal-doc a`, and their name at the top).
+ * rendered Markdown (styled by `.md a`) and of a person's words (`.said-link`, the same look), and the public pages' own text (their links styled by `.legal-doc a`, and their name at the top).
  */
-const OWN_STYLE = new Set(["ui/FileCard.jsx", "ui/MediaBody.jsx", "ui/Markdown.jsx", "legal/LegalPage.jsx", "legal/HelpLines.jsx"]);
+const OWN_STYLE = new Set(["ui/FileCard.jsx", "ui/MediaBody.jsx", "ui/Markdown.jsx", "ui/MentionText.jsx", "legal/LegalPage.jsx", "legal/HelpLines.jsx"]);
 
 describe("text links share one style", () => {
   it("every anchor in the app is the shared text link or a button, or is on the short list of own-style ones", () => {

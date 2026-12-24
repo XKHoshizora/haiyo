@@ -866,6 +866,7 @@ const COVERAGE_PHRASES = {
   no_vision: "图片当前模型看不了",
   pdf_size: "PDF 超过 10 MB",
   no_pdf: "PDF 当前模型读不了",
+  pdf_locked: "PDF 是加密的，打不开",
   no_audio: "音频当前模型听不了",
   audio_format: "音频格式不支持",
   audio_size: "音频超过本次附件大小上限",

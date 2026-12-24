@@ -450,6 +450,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
             },
             {
               "data": "<bytes 77 56c2ac043c28d354>",
+              "instead": "[文件 〔f3〕：合同.pdf]（未展示：这个 PDF 这次没能打开）",
               "mime": "application/pdf",
               "name": "合同.pdf",
               "type": "file",
@@ -573,6 +574,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
             },
             {
               "data": "<bytes 77 56c2ac043c28d354>",
+              "instead": "[文件 〔f3〕：合同.pdf]（未展示：这个 PDF 这次没能打开）",
               "mime": "application/pdf",
               "name": "合同.pdf",
               "type": "file",

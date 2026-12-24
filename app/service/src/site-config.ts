@@ -3,6 +3,7 @@ import { PROTOCOLS, REASONING_LEVELS, type Config, type Protocol, type Reasoning
 import type { Queryable } from "./db.ts";
 import { costsNothing } from "./metering/prices.ts";
 import { mayTakeOver } from "./site-takeovers.ts";
+import { catalogueName } from "./providers/hints.ts";
 import { keyMaySend } from "./providers/interfaces.ts";
 
 /**
@@ -309,7 +310,8 @@ const toConnection = (r: ConnectionRow): SiteConnection => ({
 const noTable = (err: unknown): boolean => (err as { code?: string }).code === "42P01";
 
 /** A withdrawal can leave replies and charges behind. Look up only the missing ids on this page,
- * in one read, without bringing a route back into the catalogue. */
+ * in one read, without bringing a route back into the catalogue. A model taken out of the deployment's own
+ * list was perhaps never named by a version: then what the public catalogue calls that model, when it knows it. */
 export async function withdrawnLabels(q: Queryable, config: Pick<Config, "siteModels">, ids: string[]) {
   const missing = new Set(ids);
   for (const m of config.siteModels) missing.delete(m.id);
@@ -329,6 +331,10 @@ export async function withdrawnLabels(q: Queryable, config: Pick<Config, "siteMo
     }
   } catch (err) {
     if (!noTable(err)) throw err;
+  }
+  for (const id of missing) {
+    const name = labels.has(id) ? undefined : catalogueName(id);
+    if (name !== undefined) labels.set(id, name);
   }
   return labels;
 }

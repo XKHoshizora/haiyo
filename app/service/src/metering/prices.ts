@@ -28,12 +28,19 @@ export const AUDIO: Record<Protocol, { window: number; billable: number; formats
   gemini: { window: 32, billable: 32, formats: clips, seconds: Infinity, listMicro: 4_000 },
 };
 
-/** Tokens counted per kilobyte (1 000 bytes) of a PDF shown to a model. */
+/**
+ * Tokens counted per page of a PDF shown to a model. Vendors bill pages, not bytes (docs/research/2026-12-09-model-file-support.md):
+ * Anthropic, the dearest, each page's text (1 500 to 3 000 as a rule) and the page as a picture (at most 1 568); OpenAI both as well,
+ * without a number; Gemini about 560 in all. This is a page of ordinary text and its picture (`IMAGE_TOKENS`) at the dearest. Its very
+ * densest page may be half as much again; counting every page so would keep a three-page file out of a group's 12 000 tokens.
+ */
+export const PDF_TOKENS_PER_PAGE = 3000;
+/** Tokens counted per kilobyte (1 000 bytes) of a PDF whose pages cannot be told. */
 export const PDF_TOKENS_PER_KB = 300;
 
-/** Tokens counted for a PDF of `bytes` bytes shown to a model: `PDF_TOKENS_PER_KB` per 1 000 bytes, rounded up. */
-export function pdfTokens(bytes: number): number {
-  return Math.ceil((bytes * PDF_TOKENS_PER_KB) / 1000);
+/** Tokens counted for a PDF shown to a model: by its `pages` where they are known (attachments/pdf-pages.ts), else by its `bytes`, rounded up. */
+export function pdfTokens(bytes: number, pages: number | null = null): number {
+  return pages === null ? Math.ceil((bytes * PDF_TOKENS_PER_KB) / 1000) : pages * PDF_TOKENS_PER_PAGE;
 }
 
 /** A whole number of 0 or more that a JS number holds exactly: what every token or character count is. */

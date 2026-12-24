@@ -10,14 +10,14 @@ import type { ExternalProfile } from "../external/profile.ts";
 import { canReply } from "../external/kind.ts";
 import type { ContextEntry } from "../runtime/context.ts";
 import { finalLineTokens } from "../runtime/loop.ts";
-import type { RunTicket } from "../runtime/port.ts";
+import type { RunEnd, RunTicket } from "../runtime/port.ts";
 import { lookPassage, type PromptNotes, type RemovedTools } from "../runtime/prompt.ts";
 import type { Lane } from "../runs.ts";
 import type { AgentRow } from "../store.ts";
 import { isPerson } from "../../errands/store.ts";
 import type { ErrandRow, ErrandStep } from "../../errands/types.ts";
 import type { Offer, PlanBasis, Plannable, PlanSource } from "./types.ts";
-import type { RunState } from "./state.ts";
+import { TOO_SMALL, type RunState } from "./state.ts";
 
 /** Remember the offer before discarding it. The prompt and the record must agree even after replanning. */
 export const removedForRoom = (offer: Offer | null): RemovedTools | undefined => offer === null ? undefined : offer.draw ? "drawing_removed_for_room" : "removed_for_room";
@@ -46,6 +46,18 @@ export const toolReserve = (definitions: number, ratio: number, resultMaxWeight:
 export function nextPageWeight(weight: number): number | null {
   return weight <= 0 ? null : Math.floor(weight / 2);
 }
+/**
+ * The plan at the first of `sizes` it fits in (models/resolve.ts `heldToAnswer`: an errand's model, with less and less room to think):
+ * only what does not fit without any ends `context_too_small`.
+ */
+export async function fitting<M, P extends object>(sizes: readonly M[], plan: (resolved: M) => Promise<{ end: RunEnd } | P>): Promise<{ end: RunEnd } | P> {
+  for (const resolved of sizes) {
+    const made = await plan(resolved);
+    if (!("end" in made) || made.end !== TOO_SMALL) return made;
+  }
+  return { end: TOO_SMALL };
+}
+
 export const basisOf = (state: Pick<RunState, "call_seqs">, agent: AgentRow, level: AgentRow["reasoning"]): PlanBasis => ({
   asked: level,
   calls: (state.call_seqs ?? []).map(Number).sort((a, b) => a - b).join(","),
