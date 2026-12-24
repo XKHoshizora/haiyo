@@ -322,11 +322,11 @@ export const postingMethods = {
   /**
    * `post` and `acknowledge`: `postAsAgent` with the run's mark and, for a reply offered tools, its numbers — the port's
    * own copies, kept from `begin` (`RunFlags`), never what the worker could hand it: its text and reasoning lose their
-   * run's tokens, its text's kept beside it as citations — announced after commit, its refusals told apart. `given`: an external
-   * run's, read from its row by `postExternal`; otherwise the flags of this process, as always.
+   * run's tokens, its text's kept beside it as citations — announced after commit, its refusals told apart. (An external run's
+   * reply goes by `postExternal`.)
    */
-  async posting(run: RunTicket, said: Reply, as: "reply" | "ack", given?: RunFlags): Promise<"posted" | "refused" | "empty"> {
-    const flags = given ?? this.flags.get(run.id);
+  async posting(run: RunTicket, said: Reply, as: "reply" | "ack"): Promise<"posted" | "refused" | "empty"> {
+    const flags = this.flags.get(run.id);
     let errand = flags?.errand ?? null;
     let errandId = flags?.errandId;
     // (S2 fix round 1, K4) Without local flags (e.g., an in-site run posted without `begin` in this process), read `errand_id` and
