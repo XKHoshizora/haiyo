@@ -335,7 +335,7 @@ function outputAtLevel(replyLimit: number, contextTokens: number, level: Reasoni
  * nothing stops from it is called at its lowest level all the same (`sendableLevels`, `callLevel`), and one that may think
  * (`ModelCall.thinks`) can do it unasked, inside the output limit, and would stop in the middle of a sentence: it has the allowance of the
  * level it is called at on top, or of the lowest there is, as a reply at that level has. The sum is what is sent, and what admission holds for.
- * The first is the whole allowance, the next ones less of it and the last none: the first an errand's words fit beside is taken
+ * The first is the whole allowance, each next one half of it, down to what the lowest level would come to, and the last none: the first an errand's words fit beside is taken
  * (agents/port/planning.ts `fitting`), so that no room to think ever costs the errand itself.
  */
 export function heldToAnswer<M extends { contextTokens: number; reasoning?: ReasoningLevel; call: { maxOutputTokens: number; thinks?: boolean } }>(config: Pick<Config, "reasoningAllowanceTokens">, model: M, reply: number): [M, ...M[]] {
@@ -343,7 +343,10 @@ export function heldToAnswer<M extends { contextTokens: number; reasoning?: Reas
   const asked = model.reasoning ?? "none";
   const { thinkingAllowance } = outputAtLevel(limit, model.contextTokens, asked === "none" && model.call.thinks === true ? "low" : asked, config.reasoningAllowanceTokens);
   const held = (extra: number): M => ({ ...model, call: { ...model.call, maxOutputTokens: limit + extra } });
-  return thinkingAllowance === 0 ? [held(0)] : [held(thinkingAllowance), held(Math.floor(thinkingAllowance / 2)), held(Math.floor(thinkingAllowance / 4)), held(0)];
+  const least = Math.floor(Math.min(thinkingAllowance, config.reasoningAllowanceTokens.low) / 4);
+  const less: number[] = [];
+  for (let extra = Math.floor(thinkingAllowance / 2); extra > 0 && extra >= least; extra = Math.floor(extra / 2)) less.push(extra);
+  return thinkingAllowance === 0 ? [held(0)] : [held(thinkingAllowance), ...less.map((extra) => held(extra)), held(0)];
 }
 
 export interface ResolvedRun extends Resolved {

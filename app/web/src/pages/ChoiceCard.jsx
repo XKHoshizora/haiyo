@@ -143,7 +143,8 @@ export function ChoiceCard({ card, mine, maker, asked, gone = false, onPick, onN
           </button>
         ))}
       </div>
-      <div className="errand-who-2" aria-live="polite">{selected !== null ? hint : notice || hint}</div>
+      {/* (Once it is over, what a tap came to before says nothing any more, but that it had just ended.) */}
+      <div className="errand-who-2" aria-live="polite">{(ended || expired) && notice !== "刚刚结束了" ? hint : selected !== null ? hint : notice || hint}</div>
     </div>
   );
 }

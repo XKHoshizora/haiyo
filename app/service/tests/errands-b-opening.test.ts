@@ -9,6 +9,7 @@ import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
 import { endErrand, owedSql, queueTurn } from "../src/errands/store.ts";
 import { insertMessage, type MessageBody } from "../src/messages/model.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
+import { heldToAnswer } from "../src/models/resolve.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
 import { type SeededErrand, seedErrand, setOwed } from "./helpers/errands.ts";
@@ -289,6 +290,18 @@ describe("the room a model that may think has for its opening", () => {
       expect([call.reasoning, call.maxOutputTokens]).toEqual([reasoning[0], 800 + c.reasoningAllowanceTokens[reasoning[0]]]);
     }
   });
+});
+
+it("less and less room to think is tried down to what the lowest level would come to, whatever the level (`heldToAnswer`)", () => {
+  const { reasoningAllowanceTokens } = configWith();
+  const extras = (contextTokens: number, reasoning: "low" | "high") => heldToAnswer({ reasoningAllowanceTokens }, { contextTokens, reasoning, call: { maxOutputTokens: 4096 } }, 800).map((m) => m.call.maxOutputTokens - 800);
+  const { low, high } = reasoningAllowanceTokens;
+  expect(extras(1_000_000, "low")).toEqual([low, low / 2, low / 4, 0]);
+  const tried = extras(1_000_000, "high");
+  expect(tried[0]).toBe(high);
+  expect(tried.at(-1)).toBe(0);
+  expect(tried.at(-2)).toBeGreaterThanOrEqual(low / 4);
+  expect(tried.at(-2)).toBeLessThan(low / 2);
 });
 
 describe("a small window and a long persona", () => {

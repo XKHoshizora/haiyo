@@ -57,6 +57,16 @@ it("a tap that a paused Agent did not take says so and leaves the buttons to be 
   fireEvent.click(screen.getByRole("button", { name: "周日" }));
   await screen.findByText("已选：周日");
 });
+it("once the card is over, the line no longer asks to tap when the Agent is back", async () => {
+  const pick = vi.fn().mockResolvedValue({ ok: false, code: "agent_paused" });
+  const draw = (closed) => <ChoiceCard card={{ ...card, closed, selected: null }} mine maker="小记" onPick={pick} />;
+  const { rerender } = render(draw(null));
+  fireEvent.click(screen.getByRole("button", { name: "周日" }));
+  await screen.findByText("小记已暂停，恢复后再点");
+  rerender(draw("moved_on"));
+  expect(screen.queryByText("小记已暂停，恢复后再点")).toBeNull();
+  expect(screen.getByText("已结束")).toBeTruthy();
+});
 it("a textless tap has plain words in the chat list and search", () => {
   const tap = wire(G1, 1, ME_ID, "", { kind: "tap", tap: { card: 0, option: 1, label: "周日", preview: "[选项] 周日" } });
   delete tap.text;
