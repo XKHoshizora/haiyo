@@ -234,6 +234,17 @@ export async function renameInNotices(t: Tx, ids: readonly string[]): Promise<vo
   }
 }
 
+/**
+ * What one person did about another, by whoever did it and to whom: as each is called, 你 for the reader (mydata/lines.ts), as the web tells
+ * it (`noticeText`). A block and its lifting are told to whoever did it alone (messages/read.ts).
+ */
+export const BETWEEN_TWO: Readonly<Record<"friendship_ended" | "friendship_restored" | "blocked" | "unblocked", (who: string, whom: string) => string>> = {
+  friendship_ended: (who, whom) => `${who}解除了与${whom}的好友关系，双方不能再发送新消息，已有历史不受影响`,
+  friendship_restored: (who, whom) => `${who}和${whom}重新成为好友，可以继续发送消息`,
+  blocked: (who, whom) => `${who}拉黑了${whom}。双方不能再发送新消息，已有历史不受影响`,
+  unblocked: (who, whom) => `${who}解除了对${whom}的拉黑`,
+};
+
 /** Internal renderer returning both the Chinese sentence and any `system.external` metadata (for `appendSystem`). */
 async function renderNoticeDetail(
   q: Queryable,
@@ -289,13 +300,10 @@ async function renderNoticeDetail(
     case "group_renamed":
       return { text: `${n(e.actorId)}将群名改为「${e.title}」` };
     case "friendship_ended":
-      return { text: `${n(e.actorId)}解除了与${n(e.principalId)}的好友关系，双方不能再发送新消息，已有历史不受影响` };
     case "friendship_restored":
-      return { text: `${n(e.actorId)}和${n(e.principalId)}重新成为好友，可以继续发送消息` };
     case "blocked":
-      return { text: `${n(e.actorId)}拉黑了${n(e.principalId)}，只能由对方解除。双方不能再发送新消息，已有历史不受影响` };
     case "unblocked":
-      return { text: `${n(e.actorId)}解除了对${n(e.principalId)}的拉黑` };
+      return { text: BETWEEN_TWO[e.event](n(e.actorId), n(e.principalId)) };
     case "topic_reset": {
       // The Agent is the conversation's: its name as it is now.
       const agent = await q.query<{ display_name: string }>(

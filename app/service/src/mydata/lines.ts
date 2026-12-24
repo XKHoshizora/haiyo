@@ -1,4 +1,5 @@
 import type { ElsewhereHit } from "../agents/tools/elsewhere.ts";
+import { BETWEEN_TWO } from "../conversations/system.ts";
 import type { Unkept, WireMessage } from "../messages/model.ts";
 import type { SyncPrincipal } from "../messages/principals.ts";
 import type { WireWhisper } from "../whispers/wire.ts";
@@ -164,6 +165,13 @@ export function errandFor(m: WireMessage, names: Names): [string, string] | null
   return typeof errandId === "string" && name !== null ? [errandId, name] : null;
 }
 
+/** What one of us did about the other, told to me: the stored sentence names us both, as anybody would read it. Null for any other notice. */
+function betweenTwo(system: Notice, me: string, names: Names): string | null {
+  const tell = Object.hasOwn(BETWEEN_TWO, system.event) ? BETWEEN_TWO[system.event as keyof typeof BETWEEN_TWO] : undefined;
+  const called = (key: string): string => (wordsAt(system, key) === me ? "你" : (names(wordsAt(system, key))?.name ?? LEFT));
+  return tell ? tell(called("actorId"), called("principalId")) : null;
+}
+
 /** What a notice shows besides its sentence: an errand's card, what was written to the notes, what a week taught. */
 function onCard(system: Notice, names: Names, at: Place): More {
   const { card, lines, notKept } = system as Record<string, unknown>;
@@ -233,7 +241,7 @@ export function lineOf(m: WireMessage, me: string, names: Names, at: Place): Lin
       const text = wordsAt(m.system.card, "text") ?? "";
       return text === "" && more.length === 0 ? null : { ...base, kind: "message", who: names(wordsAt(m.system, "actorId")) ?? who, text, ...(more.length > 0 ? { more } : {}) };
     }
-    const text = m.text ?? "";
+    const text = betweenTwo(m.system, me, names) ?? m.text ?? "";
     return text === "" && more.length === 0 ? null : { ...base, kind: "notice", text, ...(more.length > 0 ? { more } : {}) };
   }
   // An album's `text` ends with a hint for old clients; its caption is what was written.

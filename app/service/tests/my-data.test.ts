@@ -616,6 +616,25 @@ describe("each thing as the app shows it today", () => {
     expect(DRAFT_STATE).toEqual(Object.fromEntries([...states.matchAll(/(\w+): \["([^"]+)"/g)].map((m) => [m[1], m[2]])));
   });
 
+  it("what one of us did about the other is told to me, as the page tells it", async () => {
+    const [me, friend] = [await person("mina"), await person("friend")];
+    const { conversationId } = await befriend(app, me, friend);
+    await db.query("insert into contact_remarks (owner_id, target_id, remark) values ($1, $2, '老同学')", [me.id, friend.id]);
+    for (const [who, method, path] of [[friend, "DELETE", `/api/friends/${me.id}`], [me, "PUT", `/api/blocks/${friend.id}`], [me, "DELETE", `/api/blocks/${friend.id}`]] as const) {
+      expect((await api(app, who, method, path)).status).toBe(200);
+    }
+    await befriend(app, me, friend);
+    const { lines } = chat(await download(me), "老同学");
+    const told = lines.filter((l) => l.kind === "notice").map((l) => l.text);
+    const { noticeText } = await import(new URL("../../web/src/data/viewmodel.js", import.meta.url).href);
+    // (The page calls its reader "me".)
+    const alias = (x: string) => (x === me.id ? "me" : x);
+    const systems = (await api(app, me, "GET", `/api/conversations/${conversationId}/messages`)).json.messages.flatMap((m: { system?: { event: string; actorId: string; principalId: string } }) => (m.system ? [m.system] : []));
+    expect(systems.map((s: { event: string }) => s.event)).toEqual(["friendship_ended", "blocked", "unblocked", "friendship_restored"]);
+    expect(told).toEqual(systems.map((s: { actorId: string; principalId: string }) => noticeText({ ...s, actorId: alias(s.actorId), principalId: alias(s.principalId) }, "", (x: string) => (x === "me" ? "你" : "老同学"))));
+    expect(told.slice(0, 2)).toEqual(["老同学解除了与你的好友关系，双方不能再发送新消息，已有历史不受影响", "你拉黑了老同学。双方不能再发送新消息，已有历史不受影响"]);
+  });
+
   it("a notice is there only where the app shows it, and the list of them is the web's", () => {
     const web = readFileSync(new URL("../../web/src/data/viewmodel.js", import.meta.url), "utf8");
     const said = web.slice(web.indexOf("export function noticeText("), web.indexOf("\n}\n", web.indexOf("export function noticeText(")));
