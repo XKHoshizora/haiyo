@@ -23,8 +23,8 @@ export const CHANGE_SWEEP_BATCHES = 20;
  *
  * With them, what is over of the mentions of what an Agent learned (memory/digest.ts), whether or not that is switched on now: the words
  * of one that no longer hold are cleared (they were already sent to nobody), and a try that said nothing goes once its day is past in
- * every time zone. At most one row a day an Agent is ever written: one statement each is bounded work. And the sentences an Agent wrote
- * about itself whose line, room or note is gone (self.ts `clearSelf`): two a week an Agent at most.
+ * every time zone. At most one row a day an Agent is ever written: one statement each is bounded work. And the sentences of
+ * an Agent that is gone, or a line of which is (self.ts `clearSelf`): two a week an Agent at most.
  */
 export async function sweepMemoryChanges(
   q: Queryable,

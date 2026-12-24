@@ -36,7 +36,7 @@ describe("the shape of the code", () => {
     expect(codeOf("agents/port-impl.ts").match(/.*\bselfFor\(.*/g)).toEqual(["      const self = activity ? await selfFor(t, config, agent) : [];"]);
     expect(naming(/\bselfPassage\b/)).toEqual(["agents/runtime/prompt.ts"]);
     expect(naming(/\bselfPage\b/)).toEqual(["memory/routes.ts", "memory/self.ts"]);
-    // The writer reads what it is to change, and nothing else does.
+    // The writer reads what it is to add to, and nothing else does.
     expect(naming(/\breadSelf\b/)).toEqual(["memory/self-writer.ts", "memory/self.ts"]);
     expect(naming(/from "(?:\.\.?\/)+(?:memory\/)?self\.ts"/)).toEqual([
       "accounts/erase.ts",

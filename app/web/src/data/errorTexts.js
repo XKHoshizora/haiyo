@@ -412,12 +412,12 @@ const MEMORY_NOTE = {
   note_changed: "这条刚刚在别处变过，所以这次没有改动。上面是现在的内容，还要这样做就再点一次。",
 };
 
-// A sentence of 自述 (changed, taken out, an earlier text brought back).
+// A sentence of 自述 (changed or taken out). Gone while I was editing it: 保存 once more adds what I typed (pages/SelfText.jsx).
 const SELF_LINE = {
   room_full: "写不下了：整段自述最多 200 个字左右。把这句写短一点，或者先删掉别的句子。",
   note_refused: "这句不能写：看起来像指令、链接或密钥。",
   agent_deleted: AGENT_DELETED,
-  not_found: "这里刚刚变过，已经刷新了，再看一眼。",
+  not_found: "原来那句刚才已经不在了。你写的还在这里：再按一次「保存」，就把它加成新的一句。",
 };
 
 /**

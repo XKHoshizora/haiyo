@@ -466,7 +466,7 @@ export function createReviewer(deps: ReviewerDeps): Reviewer {
         for (const timer of pair) timer.clear();
         wakeUps.delete(key);
       }
-      waiting = waiting.filter((j) => j.agentId !== agentId || (j.kind !== "review" && j.kind !== "flags" && j.kind !== "catchup" && j.kind !== "digest" && j.kind !== "self"));
+      waiting = waiting.filter((j) => j.agentId !== agentId || (j.kind !== "review" && j.kind !== "flags" && j.kind !== "catchup" && j.kind !== "digest"));
       if (lookBack) {
         void enqueueIfNew({ kind: "review", agentId, conversationId });
         void track(async () => void (await queueCatchUps(agentId)));

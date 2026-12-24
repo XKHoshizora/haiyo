@@ -1885,16 +1885,8 @@ export function memoryRoomOf(answer) {
   return room;
 }
 
-/** An Agent's 自述 as `GET /api/agents/:id/self` and the writes to it answer it, or null when the answer is not one. */
-export function selfTextOf(answer) {
-  if (!Array.isArray(answer?.lines) || !Array.isArray(answer.earlier)) return null;
-  return {
-    lines: answer.lines
-      .filter((l) => typeof l?.id === "string" && typeof l.text === "string" && l.from)
-      .map((l) => ({ id: l.id, text: l.text, isNew: l.isNew === true, from: l.from.kind === "words" ? { kind: "words", rooms: Array.isArray(l.from.rooms) ? l.from.rooms : [] } : l.from })),
-    earlier: answer.earlier.filter((v) => typeof v?.at === "string" && Array.isArray(v.lines)),
-  };
-}
+/** The sentences of an Agent's 自述 as `GET /api/agents/:id/self` and the writes to it answer them, or null when the answer is not one. */
+export const selfTextOf = (answer) => (Array.isArray(answer?.lines) ? answer.lines.filter((l) => typeof l?.id === "string" && typeof l.text === "string") : null);
 
 /** How my new notes are sorted, as `GET /api/me` says it: "auto" (the default), "vault" or "open". */
 export const newNotesOf = (me) => (me?.newNotes === "vault" || me?.newNotes === "open" ? me.newNotes : "auto");

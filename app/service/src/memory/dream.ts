@@ -13,7 +13,7 @@ import { hasExactly, operationList, parseAnswer } from "./ops.ts";
 import { dreamLines } from "./lines.ts";
 import { announce, errInfo, inLockedAgent, memoryNotice, reviewableAgent, type PipelineDeps, type ReviewContext } from "./pipeline.ts";
 import { todayIn } from "./review.ts";
-import { dueSelf, selfWritten } from "./self.ts";
+import { dueSelf } from "./self.ts";
 import { selfJob, type SelfJob } from "./self-writer.ts";
 import { addsNothing, judgeConfigured, resortNote, sortNote, type SortDeps } from "./sort.ts";
 import { count, countDreamOps } from "./stats.ts";
@@ -357,8 +357,8 @@ async function dueOwners(db: Db, config: Pick<Config, "memory">, now: number, on
 }
 
 /**
- * One job per owner who dreams now, unless that owner's dream calls have failed three times in the day; one per Agent whose week to write
- * about itself it is (self.ts `dueSelf`); then the notes that wait for their judgement.
+ * One job per owner who dreams now, unless that owner's dream calls have failed three times in the day; one per Agent that is
+ * due to write about itself (self.ts `dueSelf`); then the notes that wait for their judgement.
  */
 async function sweep(deps: PipelineDeps, ctx: DreamContext): Promise<void> {
   const now = deps.now();
@@ -371,7 +371,7 @@ async function sweep(deps: PipelineDeps, ctx: DreamContext): Promise<void> {
     if (failed.length >= TRIES_A_DAY || waitsForAllowance(ctx.dream, r.owner_id, now)) continue;
     ctx.enqueue({ kind: "dream", agentId: r.agent_id, conversationId: "dream", ownerId: r.owner_id, scope: "all" });
   }
-  if (selfWritten(deps.config) && judgeConfigured(deps)) for (const due of await dueSelf(deps.db, new Date(now))) ctx.enqueue(selfJob(due.agentId));
+  if (judgeConfigured(deps)) for (const agentId of await dueSelf(deps.db, deps.config, new Date(now))) ctx.enqueue(selfJob(agentId));
   // Last: after an outage it may take minutes, and the dreams, queued by now, do not wait for it.
   await sortWaiting(deps, ctx.closing, ctx.dream.unanswered);
   await coverWaiting(deps, ctx.closing, ctx.dream.uncovered);

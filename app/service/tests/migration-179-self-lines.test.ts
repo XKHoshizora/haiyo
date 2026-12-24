@@ -7,8 +7,8 @@ import { useApp } from "./helpers/harness.ts";
 import { lastMigration, migrationBefore, undoAfter } from "./helpers/migrations.ts";
 
 /**
- * Migration 179 (自述): `agent_self_lines` — the sentences an Agent wrote about itself, each with the time it came and went — and when it
- * last tried to write. Nothing in it outlives the Agent. Through the real runner on this database; whatever happens the last step puts
+ * Migration 179 (自述): `agent_self_lines` — the sentences an Agent wrote about itself — and up to when its words were read for it and when
+ * it may try next. Nothing in it outlives the Agent. Through the real runner on this database; whatever happens the last step puts
  * every migration back.
  */
 const { app, db } = useApp({ env: SITE_ENV, agentWorker: false });
@@ -23,9 +23,9 @@ afterAll(async () => {
 const last = async () => (await db.query<{ name: string }>("select name from pgmigrations order by run_on desc, id desc limit 1")).rows[0]!.name;
 const there = async () => (await db.query<{ t: string | null }>("select to_regclass('public.agent_self_lines')::text as t")).rows[0]!.t !== null;
 const n = async (agent: string) => (await db.query("select 1 from agent_self_lines where agent_id = $1", [agent])).rowCount;
-const tried = async (agent: string) => (await db.query<{ at: Date | null }>("select self_tried_at as at from agents where principal_id = $1", [agent])).rows[0]!.at;
+const read = async (agent: string) => (await db.query<{ at: Date | null }>("select self_read_at as at from agents where principal_id = $1", [agent])).rows[0]!.at;
 const line = (agent: string, more: Record<string, string> = {}) => {
-  const row = { agent_id: "$1", text: "'我喜欢下雨天。'", pos: "1", persona_version: "1", ...more };
+  const row = { agent_id: "$1", text: "'我喜欢下雨天。'", persona_version: "1", ...more };
   return db.query(`insert into agent_self_lines (${Object.keys(row).join()}) values (${Object.values(row).join()})`, [agent]);
 };
 
@@ -35,12 +35,10 @@ async function agentOf(tag: string): Promise<string> {
 }
 
 describe("179: what an Agent wrote about itself", () => {
-  it("is applied: a sentence with words in it, gone only after it came, taken out only once gone; its Down is declared", async () => {
+  it("is applied: a sentence has words in it; its Down is declared", async () => {
     expect(await last()).toBe(lastMigration());
     const agent = await agentOf("shape");
     await line(agent);
-    await expect(line(agent, { gone_at: "now() - interval '1 day'" })).rejects.toThrow(/check/);
-    await expect(line(agent, { taken_out: "true" })).rejects.toThrow(/check/);
     await expect(line(agent, { text: "''" })).rejects.toThrow(/text_check/);
     expect(await n(agent)).toBe(1);
     expect(DOWN_REMOVES[NAME] ?? "").toMatch(/agent_self_lines/);
@@ -51,10 +49,10 @@ describe("179: what an Agent wrote about itself", () => {
     expect(rules.rows.map((r) => r.rule)).toEqual(["c"]);
   });
 
-  it("Down drops the table and the column and touches nothing else; Up puts them back, empty, and an Agent of before begins now while a new one has not tried", async () => {
+  it("Down drops the table and the columns and touches nothing else; Up puts them back, empty, and an Agent of before begins now while a new one's words are all to be read", async () => {
     const agent = await agentOf("down");
     await line(agent);
-    expect(await tried(agent)).toBeNull();
+    expect(await read(agent)).toBeNull();
     try {
       await undoAfter(url, NAME);
       await undoMigration(url, NAME, { quiet: true, confirmed: true });
@@ -62,8 +60,8 @@ describe("179: what an Agent wrote about itself", () => {
       expect((await db.query("select 1 from agents where principal_id = $1", [agent])).rowCount).toBe(1);
       await runMigrations(url, { quiet: true });
       expect([await last(), await there(), await n(agent)]).toEqual([lastMigration(), true, 0]);
-      expect(Math.abs((await tried(agent))!.getTime() - Date.now())).toBeLessThan(300_000);
-      expect(await tried(await agentOf("after"))).toBeNull();
+      expect(Math.abs((await read(agent))!.getTime() - Date.now())).toBeLessThan(300_000);
+      expect(await read(await agentOf("after"))).toBeNull();
     } finally {
       await runMigrations(url, { quiet: true });
     }

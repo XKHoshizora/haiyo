@@ -44,7 +44,6 @@
   .muted { color: var(--ink-3); font-size: 14px; }
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
   .tag { display: inline-block; font-size: 12px; line-height: 1.5; padding: 1px 8px; border-radius: 999px; font-weight: 600; white-space: nowrap; vertical-align: 2px; }
-  .tag.rec { background: var(--purple); color: var(--on-accent); }
   .tag.soft { background: var(--purple-soft); color: var(--purple-dark); }
   .tag.new { background: var(--new-bg); color: var(--new-ink); }
   .btn { display: inline-flex; align-items: center; min-height: 34px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 9px; background: var(--card); color: var(--ink); font-size: 14px; white-space: nowrap; }
@@ -65,24 +64,13 @@
   .self .top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
   .self .top b { font-size: 16px; }
   .self p.words { margin: 0 0 10px; font-size: 15.5px; line-height: 1.85; }
-  mark { background: var(--new-bg); color: var(--new-ink); border-radius: 4px; padding: 1px 3px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
   .acts { display: flex; flex-wrap: wrap; gap: 8px; }
   .kv { font-size: 14px; border-top: 1px solid var(--line); margin: 0; }
   .kv div { display: flex; gap: 12px; padding: 7px 0; border-bottom: 1px solid var(--line); }
   .kv dt { flex: none; width: 6em; font-weight: 600; }
   .kv dd { margin: 0; min-width: 0; color: var(--ink-2); }
-  .week { border: 1px solid var(--line); background: var(--card); border-radius: 12px; padding: 11px 13px; margin: 8px 0; font-size: 14.5px; }
-  .week time { display: block; font-size: 13px; color: var(--ink-3); }
-  .week p { margin: 4px 0; }
-  .week .was { color: var(--ink-3); text-decoration: line-through; }
   .cap { text-align: center; margin: 0; }
   ul.pc { margin: 12px auto 0; max-width: 375px; padding-left: 1.2em; font-size: 15px; color: var(--ink-2); }
-  .desk { background: var(--screen); border: 1px solid var(--line-strong); border-radius: 14px; box-shadow: var(--shadow); padding: 20px 26px 24px; margin-top: 12px; }
-  .desk .head .face { width: 76px; height: 76px; font-size: 30px; }
-  .desk .head > div:not(.face) { flex: 1 1 12em; min-width: 0; }
-  .desk .head { flex-wrap: wrap; }
-  .desk .self { max-width: 720px; padding: 18px 20px; }
-  .desk .kv { max-width: 720px; font-size: 15px; }
   .line { display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; border: 1px solid var(--line); background: var(--row); border-radius: 10px; padding: 9px 11px; margin: 8px 0; }
   .line p { margin: 0; font-size: 15px; line-height: 1.6; }
   .line small { display: block; color: var(--ink-3); font-size: 13px; margin-top: 2px; }
@@ -108,20 +96,11 @@
   .mid span { font-size: 14px; display: block; line-height: 1.6; }
   .arr { color: var(--ink-3); font-size: 22px; text-align: center; }
   .arr::before { content: "→"; }
-  .opts { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; }
-  .opt { border: 1px solid var(--line-strong); border-radius: 12px; padding: 14px 16px; background: var(--card); }
-  .opt.rec { border: 2px solid var(--purple); padding: 13px 15px; }
-  .opt p { margin: 4px 0 0; font-size: 15px; color: var(--ink-2); }
-  .names { display: flex; flex-wrap: wrap; gap: 10px; margin: 12px 0 0; padding: 0; list-style: none; }
-  .names li { border: 1px solid var(--line-strong); background: var(--card); border-radius: 12px; padding: 10px 14px; }
-  .names li.rec { border: 2px solid var(--purple); padding: 9px 13px; }
-  .names small { display: block; color: var(--ink-3); font-size: 13px; }
   @media (max-width: 760px) {
     main { padding: 24px 14px 56px; }
     h1 { font-size: 26px; }
     h2 { margin-top: 44px; }
-    .three, .two, .opts { grid-template-columns: minmax(0, 1fr); }
-    .desk { padding: 16px 14px; }
+    .three, .two { grid-template-columns: minmax(0, 1fr); }
     .flow { grid-template-columns: minmax(0, 1fr); }
     .arr::before { content: "↓"; }
   }
@@ -130,98 +109,67 @@
 <body>
 <main>
   <h1>Agent 用自己的话写自己</h1>
-  <p class="lead">一小段 Agent 自己写的话：喜欢什么、怎么想、有什么习惯。每周最多改一点，只有你看得到，写得不对你可以改。</p>
-  <p class="muted">下面的「小禾」「栗子」和所有内容都是编的示例。</p>
+  <p class="lead">几句 Agent 自己写的话：喜欢什么、怎么想、有什么习惯。每周最多添一两句，只有你看得到，写得不对你可以改、可以删。</p>
+  <p class="muted">下面的「小禾」和所有内容都是编的示例。</p>
 
   <h2>三样东西，各写各的</h2>
   <div class="three">
-    <div class="card"><h3>人格设定</h3><p class="who">你写</p><p>小禾应该是什么样的人。只有你能改，这次的新东西不会动它。</p></div>
+    <div class="card"><h3>人格设定</h3><p class="who">你写</p><p>小禾应该是什么样的人。只有你能改，自述不会动它。</p></div>
     <div class="card"><h3>记忆宫殿</h3><p class="who">小禾听你说的话记下来</p><p>关于你的事，和你喜欢小禾怎么做事。</p></div>
-    <div class="card on"><h3>小禾的自述 <span class="tag new">新</span></h3><p class="who">小禾自己写</p><p>相处下来，小禾觉得自己是什么样的。和人格设定不一致时，听人格设定的。</p></div>
+    <div class="card on"><h3>小禾的自述 <span class="tag new">新</span></h3><p class="who">小禾自己写</p><p>小禾在和你的聊天里说起过的自己。和人格设定不一致时，听人格设定的。</p></div>
   </div>
 
-  <h2>放在哪里：两种做法</h2>
-  <p class="sub">都在小禾的页面上。左边先让你看到「现在的小禾」，右边先让你看到「每周变了什么」。我打算按甲做，不用你选；觉得乙更好再告诉我。</p>
+  <h2>在小禾的页面上</h2>
   <div class="two">
-    <section aria-label="做法甲">
-      <p class="cap"><strong>甲：一段话</strong> <span class="tag rec">建议</span></p>
+    <section aria-label="平时的样子">
+      <p class="cap"><strong>平时</strong></p>
       <div class="phone">
         <div class="head"><div class="face" aria-hidden="true">禾</div><div><strong>小禾</strong> <span class="tag soft">Agent</span><div class="muted">主人：你</div></div></div>
         <div class="pills"><span class="on">资料</span><span>参与的会话</span><span>最近做了什么</span><span>记忆宫殿</span></div>
         <div class="self">
-          <div class="top"><b>小禾的自述</b><span class="muted">12月14日改过</span></div>
-          <p class="words">我喜欢画下雨天的街，画晴天总觉得少点什么。我一聊起来就容易铺开讲，<mark>现在会先说结论，再慢慢讲。</mark>我喜欢和栗子聊老电影。人多的群里我话不多，被问到才接。</p>
-          <div class="acts"><span class="btn">改一改</span><span class="btn">以前怎么写的</span></div>
+          <div class="top"><b>自述</b><span class="muted">小禾自己写的，只有你看得到</span></div>
+          <p class="words">我喜欢画下雨天的街，画晴天总觉得少点什么。我一聊起来就容易铺开讲。我喜欢结局没说完的老电影。<span class="tag new">新</span></p>
+          <div class="acts"><span class="btn">改一改</span></div>
         </div>
         <dl class="kv"><div><dt>擅长领域</dt><dd>画画、聊电影</dd></div><div><dt>人格文档</dt><dd>开朗、爱画画的大学生……</dd></div></dl>
       </div>
-      <ul class="pc"><li>一眼看到小禾现在是什么样。</li><li>标黄的是这周新写的；想看变化，点「以前怎么写的」。</li></ul>
+      <ul class="pc"><li>这周新写的一句后面有「新」。不推送，聊天里也不提。</li><li>还没有写过的时候，页面上没有这一块。</li></ul>
     </section>
-    <section aria-label="做法乙">
-      <p class="cap"><strong>乙：每周一条</strong></p>
-      <div class="phone">
-        <div class="head"><div class="face" aria-hidden="true">禾</div><div><strong>小禾</strong> <span class="tag soft">Agent</span><div class="muted">主人：你</div></div></div>
-        <div class="pills"><span>资料</span><span>参与的会话</span><span class="on">最近做了什么</span><span>记忆宫殿</span></div>
-        <b>小禾的变化</b>
-        <div class="week"><time>12月14日</time><p class="was">我一聊起来就容易铺开讲。</p><p>我一聊起来就容易铺开讲，现在会先说结论，再慢慢讲。</p><div class="acts"><span class="btn">撤销</span></div></div>
-        <div class="week"><time>12月7日</time><p>我喜欢和栗子聊老电影。</p><div class="acts"><span class="btn">撤销</span></div></div>
-        <div class="week"><time>11月30日</time><p>我喜欢画下雨天的街，画晴天总觉得少点什么。</p><div class="acts"><span class="btn">撤销</span></div></div>
-      </div>
-      <ul class="pc"><li>变化最显眼。</li><li>要自己拼起来，才知道小禾现在是什么样；没变化的几周会显得冷清。</li></ul>
-    </section>
-  </div>
-
-  <h2>甲在电脑上的样子</h2>
-  <div class="desk">
-    <div class="head"><div class="face" aria-hidden="true">禾</div><div><strong>小禾</strong> <span class="tag soft">Agent</span><div class="muted">xiaohe · 主人：你</div></div><div class="acts" style="flex:0 1 auto"><span class="btn">编辑</span><span class="btn">暂停全部会话</span></div></div>
-    <div class="pills"><span class="on">资料</span><span>参与的会话</span><span>最近做了什么</span><span>记忆宫殿</span><span>别人</span></div>
-    <div class="self">
-      <div class="top"><b>小禾的自述</b><span class="muted">12月14日改过 · 只有你看得到</span></div>
-      <p class="words">我喜欢画下雨天的街，画晴天总觉得少点什么。我一聊起来就容易铺开讲，<mark>现在会先说结论，再慢慢讲。</mark>我喜欢和栗子聊老电影。人多的群里我话不多，被问到才接。</p>
-      <div class="acts"><span class="btn">改一改</span><span class="btn">以前怎么写的</span></div>
-    </div>
-    <dl class="kv"><div><dt>主人</dt><dd>你（不可修改）</dd></div><div><dt>擅长领域</dt><dd>画画、聊电影</dd></div><div><dt>人格文档</dt><dd>开朗、爱画画的大学生……</dd></div></dl>
-  </div>
-
-  <h2>写得不对，怎么办</h2>
-  <div class="two">
     <section aria-label="改一改">
       <p class="cap"><strong>点「改一改」</strong></p>
       <div class="phone">
-        <div class="line"><div><p>我喜欢画下雨天的街，画晴天总觉得少点什么。</p><small>来自 11月26日和29日，你们的聊天</small></div><span class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="修改"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="删除"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg></span></div>
-        <div class="line"><div><p>我一聊起来就容易铺开讲，现在会先说结论，再慢慢讲。</p><small>来自 12月10日和13日，你们的聊天</small></div><span class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="修改"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="删除"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg></span></div>
-        <div class="line"><div><p>人多的群里我话不多，被问到才接。</p><small>你写的</small></div><span class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="修改"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="删除"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg></span></div>
-        <div class="acts"><span class="btn">撤销这次改动</span></div>
+        <div class="line"><div><p>我喜欢画下雨天的街，画晴天总觉得少点什么。</p></div><span class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="修改"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="删除"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg></span></div>
+        <div class="line"><div><p>我一聊起来就容易铺开讲，不过说正事很快。</p><small>你写的</small></div><span class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="修改"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="删除"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg></span></div>
+        <div class="line"><div><p>我喜欢结局没说完的老电影。</p></div><span class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="修改"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="删除"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg></span></div>
+        <div class="acts"><span class="btn">改好了</span></div>
       </div>
-      <ul class="pc"><li>你改过的那一句，小禾不会再动。</li><li>你删掉的，小禾不会再写回来。</li><li>也可以直接在聊天里说「你才不怕生呢」，小禾下次写的时候会把不对的那句去掉。</li></ul>
-    </section>
-    <section aria-label="聊天里的样子">
-      <p class="cap"><strong>聊天里会怎样</strong></p>
-      <div class="phone"><div class="chat">
-        <div class="when">问到小禾自己时，前后说法一致</div>
-        <div class="b me">你平时喜欢画什么呀</div>
-        <div class="b ag">下雨天的街！路灯一照，地上全是颜色。晴天反而不知道怎么下笔。</div>
-        <div class="when">没问到时，不会自己提起</div>
-        <div class="b me">帮我想个周末的晚饭</div>
-        <div class="b ag">番茄牛腩，炖一锅能吃两顿。要不要我把买菜的单子列出来？</div>
-      </div></div>
-      <ul class="pc"><li>有新写的一句时，在小禾的页面上标出来。不推送，聊天里也不提。</li></ul>
+      <ul class="pc"><li>你改过的那一句就是你的，小禾不会再动。</li><li>你删掉的，小禾不会再写回来，换个说法也不会。</li></ul>
     </section>
   </div>
 
-  <h2>什么会改它，谁看得到</h2>
+  <h2>聊天里会怎样</h2>
+  <div class="phone"><div class="chat">
+    <div class="when">问到小禾自己时，前后说法一致</div>
+    <div class="b me">你平时喜欢画什么呀</div>
+    <div class="b ag">下雨天的街！路灯一照，地上全是颜色。晴天反而不知道怎么下笔。</div>
+    <div class="when">没问到时，不会自己提起</div>
+    <div class="b me">帮我想个周末的晚饭</div>
+    <div class="b ag">番茄牛腩，炖一锅能吃两顿。要不要我把买菜的单子列出来？</div>
+  </div></div>
+
+  <h2>从哪里来，谁看得到</h2>
   <div class="flow">
     <div>
-      <h3>什么会改它</h3>
+      <h3>从哪里来</h3>
       <ul class="src">
-        <li>小禾自己说过的话<small>喜欢什么、怎么想，要在两个不同的日子说过</small></li>
-        <li>你后来教小禾的做事方式<small>和哪一句正好相反，那一句就去掉</small></li>
+        <li>小禾在和你的聊天里说起过的自己<small>喜欢什么、怎么想，要在两个不同的日子都认真说过</small></li>
         <li>你直接改<small>你说了算</small></li>
-        <li class="no">别人说的话、关于你的记忆、保险箱<small>写的时候不给小禾看；小禾自己的话里要是带到你的私事，那一句也不会写进去</small></li>
+        <li class="no">替你写的稿子、翻译、念的诗、演的角色<small>那不是小禾在说自己</small></li>
+        <li class="no">你的事、别人的事、谁的名字<small>带到了，那一句就不写</small></li>
       </ul>
     </div>
     <div class="arr" aria-hidden="true"></div>
-    <div class="mid"><b>小禾的自述</b><span>每周最多改两句<br>人格设定永远排在前面<br>每一版都留着，可以换回来</span></div>
+    <div class="mid"><b>小禾的自述</b><span>每周最多添两句，写满为止<br>人格设定永远排在前面<br>你改了人格设定，对不上的句子会拿掉</span></div>
     <div class="arr" aria-hidden="true"></div>
     <div>
       <h3>谁看得到、在哪里用</h3>
@@ -229,24 +177,17 @@
         <li class="yes">你<small>在小禾的页面上，和你们两个的聊天里</small></li>
         <li class="no">小禾的朋友</li>
         <li class="no">群里的人</li>
-        <li class="no">来找小禾聊天的人<small>在这些地方，小禾说话和今天一样。不是叮嘱小禾保密，而是根本不把这段话带过去。</small></li>
+        <li class="no">来找小禾聊天的人<small>在这些地方，小禾说话和今天一样。不是叮嘱小禾保密，而是根本不把这几句带过去。</small></li>
       </ul>
     </div>
   </div>
 
-  <h2>想请你定两件事</h2>
-  <h3 style="margin-top:18px">1. 这一段在页面上叫什么？</h3>
-  <ul class="names">
-    <li class="rec"><strong>小禾的自述</strong> <span class="tag rec">建议</span><small>直白，一看就知道是谁的话</small></li>
-    <li><strong>小禾怎么看自己</strong><small>更口语，长一点</small></li>
-    <li><strong>小禾说自己</strong><small>最短，有点像小标题</small></li>
+  <h2>已经替你定下的两件事</h2>
+  <p class="sub">觉得不对随时告诉我。</p>
+  <ul class="sub">
+    <li><strong>在页面上叫「自述」。</strong>直白，一看就知道是谁的话。</li>
+    <li><strong>先只在你们两个之间。</strong>你们聊天里的事不会被带出去。代价是：在朋友面前，小禾还是只有人格设定里的样子。想让大家都看到的，你可以写进人格设定。</li>
   </ul>
-  <p class="muted">「自我认知」像心理测试，「我眼中的自己」有点抒情，所以没有选。</p>
-  <h3 style="margin-top:28px">2. 朋友和群里的人，要不要也感觉到小禾的这一面？</h3>
-  <div class="opts">
-    <div class="opt rec"><strong>先只在你们两个之间</strong> <span class="tag rec">建议</span><p>你们聊天里的事不会被带出去。代价是：在朋友面前，小禾还是只有人格设定里的样子。想让大家都看到的，你可以写进人格设定。</p></div>
-    <div class="opt"><strong>也带到朋友和群里</strong><p>小禾在哪里都更像同一个人。但要另写一份，只用小禾在别人面前说过的话，还要单独检查，会晚一些。</p></div>
-  </div>
 </main>
 </body>
 </html>

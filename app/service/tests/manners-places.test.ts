@@ -38,7 +38,6 @@ const READS_NOTES: Readonly<Record<string, string>> = {
   "memory/permits.ts": "which of the owner's notes a friend may be told, by their ids: no text",
   "memory/persona-aid.ts": "the persona's cards",
   "memory/pipeline.ts": "a review's changes",
-  "memory/self-writer.ts": "自述: how the owner wants things done, outside the vault: one can end a sentence",
   "memory/store.ts": "the reads themselves",
   "memory/used.ts": "用上了",
   "memory/waiting.ts": "nobody but the judgement model: a note that waits for its judgement, by itself",

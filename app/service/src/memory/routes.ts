@@ -25,7 +25,7 @@ import { endPermit, listPermits, toldOf } from "./permits.ts";
 import { CHANGE_KEEP_DAYS } from "./sweep.ts";
 import { ownerNote } from "./clean.ts";
 import { keptOrigin } from "./origin.ts";
-import { dropSelf, restoreSelf, rewriteSelf, selfPage, selfShown } from "./self.ts";
+import { dropSelf, saveSelf, selfOn, selfPage } from "./self.ts";
 import { sortNote } from "./sort.ts";
 import { changeKind, count, countDecision } from "./stats.ts";
 import { getMemoryLanguage, getNewNotes, hearsayUsed, listHearsay, roomOf, type Note, type Sorted } from "./store.ts";
@@ -47,21 +47,8 @@ const noteParams = z.object({ id: uuidParam });
 const changeParams = z.object({ id: uuidParam, changeId: uuidParam });
 const mannerParams = z.object({ id: uuidParam, mannerId: uuidParam });
 const selfParams = z.object({ id: uuidParam, lineId: uuidParam });
-/** 自述 as its owner is shown it (self.ts `SelfPage`): the text, where each sentence comes from, and how it read before, the latest first. */
-const selfView = z.object({
-  lines: z.array(
-    z.object({
-      id: z.string(),
-      text: z.string(),
-      isNew: z.boolean(),
-      from: z.union([
-        z.object({ kind: z.literal("words"), rooms: z.array(z.object({ room: z.enum(["own", "group", "friend"]), name: z.string().nullable() })) }),
-        z.object({ kind: z.literal("owner") }),
-      ]),
-    }),
-  ),
-  earlier: z.array(z.object({ at: z.string(), lines: z.array(z.string()) })),
-});
+/** 自述 as its owner is shown it (self.ts `SelfPage`). */
+const selfView = z.object({ lines: z.array(z.object({ id: z.string(), text: z.string(), isNew: z.boolean(), byOwner: z.boolean() })) });
 const mannerView = z.object({ id: z.string(), text: z.string(), said: z.array(z.string()) });
 /** How a decision on a change ended; `dropped` (a confirmation only, when any): how many of its in-place ops were left out, their note having changed since. */
 const changeStatus = z.object({ status: z.enum(["applied", "undone", "discarded"]), dropped: z.number().int().positive().optional() });
@@ -594,8 +581,8 @@ export function registerMemoryRoutes(app: FastifyInstance, { readLimit }: { read
   );
 
   // 自述 (self.ts): the few sentences the Agent wrote about itself, for its owner alone (anyone else: the same 404); empty while there is
-  // none, the setting does not show it to them, or the Agent's memory is off. What the owner does with it holds at once and asks no model;
-  // each answers with the text as it stands then. Not one of them while it is not shown: 404, as for a sentence that is gone.
+  // none, or the setting has none for them. What the owner does with it holds at once and asks no model; each answers with the text as it
+  // stands then. Their own words take the place of a sentence, or (POST) none: what they wrote over one that was gone by then (404).
   api.get("/api/agents/:id/self", { schema: { params: agentParams, querystring: empty, response: { 200: selfView } } }, async (req) => {
     const me = await requirePrincipal(req);
     await readLimit(req, me.id);
@@ -605,35 +592,31 @@ export function registerMemoryRoutes(app: FastifyInstance, { readLimit }: { read
     const me = await requirePrincipal(req);
     await writeLimit(req, me.id);
     const agent = await ownAgent(me.id, id);
-    if (!selfShown(config, me.id)) throw notFound();
-    await db.tx(async (t) => {
+    if (!selfOn(config, me.id)) throw notFound();
+    const changed = await db.tx(async (t) => {
       const locked = await lockAgent(t, agent.id);
-      if (locked.deleted || !locked.memory || !(await work(t, locked))) throw notFound();
+      if (locked.deleted) throw notFound();
+      return work(t, locked);
     });
-    count(db, counter);
+    if (changed) count(db, counter);
     return selfPage(db, config, agent, new Date());
   }
-  api.patch(
-    "/api/agents/:id/self/:lineId",
-    { schema: { params: selfParams, querystring: empty, body: z.strictObject({ text: textField }), response: { 200: selfView } } },
-    (req) =>
-      changeSelf(req, req.params.id, "self_owner_edited", async (t, agent) => {
-        const text = ownerNote(req.body.text);
-        if (text === null) throw refused();
-        const done = await rewriteSelf(t, agent, req.params.lineId, text);
-        if (typeof done === "object") throw roomFull(done.left);
-        return done === "done";
-      }),
+  const saveOwn = (req: FastifyRequest<{ Body: { text: string } }>, id: string, lineId: string | null) =>
+    changeSelf(req, id, "self_owner_edited", async (t, agent) => {
+      const text = ownerNote(req.body.text);
+      if (text === null) throw refused();
+      const done = await saveSelf(t, agent, lineId, text);
+      if (done === "gone") throw notFound();
+      if (done !== "done") throw roomFull(done.left);
+      return true;
+    });
+  const ownWords = z.strictObject({ text: textField });
+  api.patch("/api/agents/:id/self/:lineId", { schema: { params: selfParams, querystring: empty, body: ownWords, response: { 200: selfView } } }, (req) =>
+    saveOwn(req, req.params.id, req.params.lineId),
   );
-  api.delete(
-    "/api/agents/:id/self/:lineId",
-    { schema: { params: selfParams, querystring: empty, body: empty.nullish(), response: { 200: selfView } } },
-    (req) => changeSelf(req, req.params.id, "self_owner_deleted", (t, agent) => dropSelf(t, agent.id, req.params.lineId)),
-  );
-  api.post(
-    "/api/agents/:id/self/restore",
-    { schema: { params: agentParams, querystring: empty, body: z.strictObject({ at: z.string().max(40) }), response: { 200: selfView } } },
-    (req) => changeSelf(req, req.params.id, "self_owner_restored", (t, agent) => restoreSelf(t, agent, req.body.at)),
+  api.post("/api/agents/:id/self", { schema: { params: agentParams, querystring: empty, body: ownWords, response: { 200: selfView } } }, (req) => saveOwn(req, req.params.id, null));
+  api.delete("/api/agents/:id/self/:lineId", { schema: { params: selfParams, querystring: empty, body: empty.nullish(), response: { 200: selfView } } }, (req) =>
+    changeSelf(req, req.params.id, "self_owner_deleted", (t, agent) => dropSelf(t, agent.id, req.params.lineId)),
   );
 
   api.post(

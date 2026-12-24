@@ -200,8 +200,8 @@ it.each(kinds)("builds the declared prompt and offer for %s", async kind => {
     values ($1, 'shorter', 'MannerFixture', now(), 0.9) returning id)
     insert into agent_manner_lines (manner_id, message_id, score)
     select a.id, m.id, 0.9 from a, messages m where m.conversation_id = $2 and m.seq = $3`, source);
-  await db.query(`insert into agent_self_lines (agent_id, text, pos, persona_version)
-    select principal_id, 'SelfLineFixture', 1, persona_version from agents where principal_id = $1`, [w.x.id]);
+  await db.query(`insert into agent_self_lines (agent_id, text, persona_version)
+    select principal_id, 'SelfLineFixture', persona_version from agents where principal_id = $1`, [w.x.id]);
   const learn = app.deps.config.memory.learn;
   const was = { manner: learn.manner, mannerAt: learn.mannerAt, self: learn.self };
   const judged = await w.call();

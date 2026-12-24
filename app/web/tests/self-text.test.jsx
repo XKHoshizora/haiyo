@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 // 自述 at the top of an Agent's 资料 tab (docs/design/2026-12-16-agent-in-its-own-words.md): what the Agent wrote about itself as one
-// paragraph, 改一改 with a row a sentence, and 以前怎么写的 with every earlier text to go back to; nothing drawn until there is a text.
+// paragraph, and 改一改 with a row a sentence; nothing drawn until there is a text, and nothing I typed lost to a save that failed.
 import "./markdown-ready.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { AG1, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, syncOf } from "./fixtures.js";
 import { click, flush, inMain, installBrowser, openApp } from "./harness.jsx";
-import { asSentence, fromLine, NONE_NOW, SELF_TITLE, TAKEN_OUT } from "../src/pages/SelfText.jsx";
+import { asSentence, NONE_NOW, SELF_TITLE, selfAsleep, selfUnread } from "../src/pages/SelfText.jsx";
 
 beforeEach(() => installBrowser());
 afterEach(() => {
@@ -17,44 +17,37 @@ afterEach(() => {
 
 const rail = (name) => within(screen.getByRole("navigation", { name: "主导航" })).getByRole("button", { name });
 const AGENT = agentOf(AG1, { model: { source: "site", id: "free-1" }, memory: true });
-const at = (day) => new Date(2026, 9, day, 12, 0).toISOString();
-const words = (id, text, over = {}) => ({ id, text, isNew: false, from: { kind: "words", rooms: [{ room: "own", name: null }] }, ...over });
+const its = (id, text, over = {}) => ({ id, text, isNew: false, byOwner: false, ...over });
 
 /** A fake service: the Agent's text, and the three writes as the real one makes them (each answers with the text as it is then). */
-function service(lines, earlier = [], over = {}) {
-  const s = { lines: [...lines], earlier: [...earlier], n: 0 };
-  const page = () => structuredClone({ lines: s.lines, earlier: s.earlier });
-  const keep = () => s.earlier.unshift({ at: at(20 + ++s.n), lines: s.lines.map((l) => l.text) });
+function service(lines, over = {}) {
+  const s = { lines: [...lines] };
+  const page = () => structuredClone({ lines: s.lines });
   s.api = {
     getModels: vi.fn(async () => MODELS),
     listProviders: vi.fn(async () => ({ providers: [] })),
     listAgents: vi.fn(() => new Promise(() => {})),
     getAgentSelf: vi.fn(async () => page()),
     patchSelfLine: vi.fn(async (_agent, id, text) => {
-      keep();
-      s.lines = s.lines.map((l) => (l.id === id ? { id: `${id}x`, text, isNew: false, from: { kind: "owner" } } : l));
+      s.lines = s.lines.map((l) => (l.id === id ? its(`${id}x`, text, { byOwner: true }) : l));
+      return page();
+    }),
+    addSelfLine: vi.fn(async (_agent, text) => {
+      s.lines.push(its("added", text, { byOwner: true }));
       return page();
     }),
     deleteSelfLine: vi.fn(async (_agent, id) => {
-      keep();
       s.lines = s.lines.filter((l) => l.id !== id);
-      return page();
-    }),
-    restoreSelf: vi.fn(async (_agent, when) => {
-      const then = s.earlier.find((v) => v.at === when);
-      if (s.lines.length > 0) keep();
-      s.earlier = s.earlier.filter((v) => v !== then);
-      s.lines = then.lines.map((text, i) => words(`r${i}`, text));
       return page();
     }),
     ...over,
   };
   return s;
 }
-async function openProfile(svc) {
-  const principals = [...PRINCIPALS, agentPrincipal(AGENT.id, AGENT.handle, AGENT.name)];
-  const sync = () => syncOf([agentConv(AGENT.conversationId, AGENT.id, { agent: { paused: false, deleted: false } })], [], principals);
-  await openApp({ sync, api: svc.api, handlers: { agents: () => ({ agents: [AGENT] }), agent: () => AGENT, models: () => MODELS } });
+async function openProfile(svc, agent = AGENT) {
+  const principals = [...PRINCIPALS, agentPrincipal(agent.id, agent.handle, agent.name)];
+  const sync = () => syncOf([agentConv(agent.conversationId, agent.id, { agent: { paused: false, deleted: false } })], [], principals);
+  await openApp({ sync, api: svc.api, handlers: { agents: () => ({ agents: [agent] }), agent: () => agent, models: () => MODELS } });
   fireEvent.click(rail(/^Agent/));
   await flush();
   await click(screen.getByText("小助手", { selector: ".list-col .row-name" }));
@@ -62,9 +55,15 @@ async function openProfile(svc) {
 }
 const block = () => document.querySelector(`section[aria-label="${SELF_TITLE}"]`);
 const rows = () => [...block().querySelectorAll(".self-lines li.memory-row")];
-const rowWith = (text) => rows().find((li) => li.textContent.includes(text));
-const earlierRows = () => [...block().querySelectorAll('ul[aria-label="以前怎么写的"] li')];
+const texts = () => rows().map((r) => r.querySelector(".memory-text")?.textContent ?? null);
 const button = (name, within_ = block()) => within(within_).getByRole("button", { name });
+const box = () => within(block()).getByRole("textbox", { name: "改这一句" });
+/** 改一改, the pencil of row `i`, and `text` typed over it. */
+async function editing(i, text) {
+  if (rows().length === 0) await click(button("改一改"));
+  await click(button("编辑", rows()[i]));
+  fireEvent.change(box(), { target: { value: text } });
+}
 
 describe("自述", () => {
   it("is not there until there is a text", async () => {
@@ -75,90 +74,109 @@ describe("自述", () => {
     expect(inMain().getByText("主人")).toBeTruthy();
   });
 
-  it("stands at the top of the tab as one paragraph, the new sentence marked, saying whose words they are and who sees them; nothing to go back to, nothing offered", async () => {
-    await openProfile(service([words("a", "我喜欢下雨天"), words("b", "I like tea."), words("c", "我喜欢和团子聊星星。", { isNew: true })]));
+  it("one that could not be read says so, and is read again on asking", async () => {
+    const svc = service([its("a", "我喜欢下雨天。")]);
+    const read = svc.api.getAgentSelf.getMockImplementation();
+    svc.api.getAgentSelf.mockImplementation(async () => { throw apiError(500, "internal"); });
+    await openProfile(svc);
+    expect(block().textContent).toContain(selfUnread("小助手"));
+    svc.api.getAgentSelf.mockImplementation(read);
+    await click(button("重试"));
+    expect(block().querySelector(".self-text").textContent).toBe("我喜欢下雨天。");
+  });
+
+  it("stands at the top of the tab as one paragraph, the new sentence marked, saying whose words they are and who sees them", async () => {
+    await openProfile(service([its("a", "我喜欢下雨天"), its("b", "I like tea."), its("c", "我爱看星星。", { isNew: true })]));
     expect(block().querySelector("h3").textContent).toBe("自述");
     expect(block().querySelector(".memory-head .muted").textContent).toBe("小助手自己写的，只有你看得到");
-    expect(block().querySelector(".self-text").textContent).toBe("我喜欢下雨天。I like tea. 我喜欢和团子聊星星。新");
+    expect(block().querySelector(".self-text").textContent).toBe("我喜欢下雨天。I like tea. 我爱看星星。新");
     expect(block().compareDocumentPosition(document.querySelector(".kv")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect([...block().querySelectorAll("button")].map((b) => b.textContent)).toEqual(["改一改"]);
     expect(block().textContent).not.toContain("它");
   });
 
-  it("改一改 is a row a sentence with where it comes from; the pencil writes my own words in its place, and the focus stays in the row", async () => {
-    const svc = service([
-      words("a", "我喜欢下雨天。", { from: { kind: "words", rooms: [{ room: "own", name: null }, { room: "group", name: "饭搭子" }, { room: "friend", name: "团子" }] } }),
-      { id: "b", text: "我说话慢。", isNew: false, from: { kind: "owner" } },
-    ]);
+  it("with the Agent's memory off it is still there, and says that it is not used", async () => {
+    await openProfile(service([its("a", "我喜欢下雨天。")]), { ...AGENT, memory: false });
+    expect(block().textContent).toContain(selfAsleep("小助手"));
+    expect(block().querySelector(".self-text").textContent).toBe("我喜欢下雨天。");
+  });
+
+  it("the pencil writes my own words in a sentence's place; meanwhile nothing else can be pressed; and the focus stays in the row", async () => {
+    const svc = service([its("a", "我喜欢下雨天。"), its("b", "我说话慢。", { byOwner: true })]);
     await openProfile(svc);
     await click(button("改一改"));
     expect(block().querySelector(".self-text")).toBeNull();
-    expect(rows().map((r) => [r.querySelector(".memory-text").textContent, r.querySelector(".memory-source").textContent])).toEqual([
-      ["我喜欢下雨天。", "来自小助手说过的话：和你的聊天、群「饭搭子」、和团子的聊天"],
-      ["我说话慢。", "你写的"],
-    ]);
-    await click(button("编辑", rowWith("我喜欢下雨天")));
-    const box = within(rows()[0]).getByRole("textbox", { name: "改这一句" });
-    fireEvent.change(box, { target: { value: " 我喜欢下雨天，也怕打雷。 " } });
-    await click(button("保存", rows()[0]));
+    expect(rows().map((r) => r.querySelector(".memory-source")?.textContent)).toEqual([undefined, "你写的"]);
+    await editing(0, " 我喜欢下雨天，也怕打雷。 ");
+    expect(within(block()).queryByRole("button", { name: "改好了" })).toBeNull();
+    expect([...rows()[1].querySelectorAll("button")].every((b) => b.disabled)).toBe(true);
+    await click(button("保存"));
     expect(svc.api.patchSelfLine).toHaveBeenCalledWith(AG1, "a", "我喜欢下雨天，也怕打雷。");
-    expect(rows().map((r) => r.querySelector(".memory-source").textContent)[0]).toBe("你写的");
+    expect(rows().map((r) => r.querySelector(".memory-source")?.textContent)).toEqual(["你写的", "你写的"]);
     expect(rows()[0].contains(document.activeElement)).toBe(true);
     await click(button("改好了"));
     expect(block().querySelector(".self-text").textContent).toBe("我喜欢下雨天，也怕打雷。我说话慢。");
     // The same words again are no change.
-    await click(button("改一改"));
-    await click(button("编辑", rows()[1]));
-    await click(button("保存", rows()[1]));
+    await editing(1, "我说话慢。");
+    await click(button("保存"));
     expect(svc.api.patchSelfLine).toHaveBeenCalledTimes(1);
+    expect(button("改好了")).toBeTruthy();
   });
 
-  it("the bin takes a sentence out at once and says how to get it back; the last one gone, the earlier texts are still there, and one press brings one back", async () => {
-    const svc = service([words("a", "我喜欢下雨天。"), words("b", "我慢慢说话。")]);
+  it("the bin asks once more, in place, for a sentence taken out is gone; and the last one gone, the block says so until I am done", async () => {
+    const svc = service([its("a", "我喜欢下雨天。"), its("b", "我慢慢说话。")]);
     await openProfile(svc);
     await click(button("改一改"));
-    await click(button("删除", rowWith("我喜欢下雨天")));
+    await click(button("删除", rows()[0]));
+    expect(svc.api.deleteSelfLine).not.toHaveBeenCalled();
+    await click(button("确定删除", rows()[0]));
     expect(svc.api.deleteSelfLine).toHaveBeenCalledWith(AG1, "a");
-    expect(within(block()).getByRole("status").textContent).toBe(TAKEN_OUT);
-    expect(rows().map((r) => r.querySelector(".memory-text").textContent)).toEqual(["我慢慢说话。"]);
+    expect(texts()).toEqual(["我慢慢说话。"]);
     expect(rows()[0].contains(document.activeElement)).toBe(true);
     await click(button("删除", rows()[0]));
+    await click(button("确定删除", rows()[0]));
     expect(block().textContent).toContain(NONE_NOW);
-    expect([...block().querySelectorAll("button")].map((b) => b.textContent)).toEqual(["以前怎么写的"]);
-    expect(document.activeElement).toBe(button("以前怎么写的"));
-
-    await click(button("以前怎么写的"));
-    expect(earlierRows().map((r) => [r.querySelector(".memory-text").textContent, r.querySelector(".memory-source").textContent])).toEqual([
-      ["我慢慢说话。", "10月22日"],
-      ["我喜欢下雨天。我慢慢说话。", "10月21日"],
-    ]);
-    await click(button("换回这一版", earlierRows()[1]));
-    expect(svc.api.restoreSelf).toHaveBeenCalledWith(AG1, at(21));
-    expect(block().querySelector(".self-text").textContent).toBe("我喜欢下雨天。我慢慢说话。");
-    expect(within(block()).getByRole("status").textContent).toBe("换回来了。");
+    expect(document.activeElement).toBe(button("改好了"));
+    await click(button("改好了"));
+    expect(block()).toBeNull();
   });
 
-  it("refused, it says why on the row, keeps what was typed and reads the text again", async () => {
-    const refuse = vi.fn(async () => { throw apiError(409, "room_full", null, { left: 12 }); });
-    const svc = service([words("a", "我喜欢下雨天。")], [], { patchSelfLine: refuse, deleteSelfLine: vi.fn(async () => { throw apiError(404, "not_found"); }) });
+  it("a save that fails, for whatever reason, keeps the row, what I typed and why", async () => {
+    let wrong = apiError(409, "room_full", null, { left: 12 });
+    const svc = service([its("a", "我喜欢下雨天。")], { patchSelfLine: vi.fn(async () => { throw wrong; }) });
     await openProfile(svc);
-    await click(button("改一改"));
-    await click(button("编辑", rows()[0]));
-    fireEvent.change(within(rows()[0]).getByRole("textbox"), { target: { value: "长".repeat(300) } });
-    const reads = svc.api.getAgentSelf.mock.calls.length;
-    await click(button("保存", rows()[0]));
+    await editing(0, "长".repeat(300));
+    await click(button("保存"));
     expect(within(rows()[0]).getByRole("alert").textContent).toBe("写不下了：整段自述最多 200 个字左右。把这句写短一点，或者先删掉别的句子。");
-    expect(within(rows()[0]).getByRole("textbox").value).toBe("长".repeat(300));
-    expect(svc.api.getAgentSelf.mock.calls.length).toBe(reads + 1);
-    await click(button("取消", rows()[0]));
-    await click(button("删除", rows()[0]));
-    expect(within(rows()[0]).getByRole("alert").textContent).toBe("这里刚刚变过，已经刷新了，再看一眼。");
-    expect(within(block()).getByRole("status").textContent).toBe("");
+    wrong = apiError(500, "internal");
+    await click(button("保存"));
+    expect(within(rows()[0]).getByRole("alert").textContent).not.toBe("");
+    expect(box().value).toBe("长".repeat(300));
+    await click(button("取消"));
+    expect([texts(), within(block()).queryByRole("alert")]).toEqual([["我喜欢下雨天。"], null]);
   });
 
-  it("each sentence is closed as its own writing closes one, and where it comes from is said plainly whatever is missing", () => {
+  it("the sentence gone meanwhile, it says so and keeps my words: saved once more they are one of their own, and let go the row goes", async () => {
+    const gone = { patchSelfLine: vi.fn(async () => { throw apiError(404, "not_found"); }) };
+    const svc = service([its("a", "我喜欢下雨天。"), its("b", "我慢慢说话。")], gone);
+    await openProfile(svc);
+    svc.lines.shift();
+    await editing(0, "我怕打雷。");
+    await click(button("保存"));
+    expect(within(rows()[0]).getByRole("alert").textContent).toBe("原来那句刚才已经不在了。你写的还在这里：再按一次「保存」，就把它加成新的一句。");
+    expect(box().value).toBe("我怕打雷。");
+    await click(button("保存"));
+    expect(svc.api.addSelfLine).toHaveBeenCalledWith(AG1, "我怕打雷。");
+    expect(texts()).toEqual(["我慢慢说话。", "我怕打雷。"]);
+
+    svc.lines.shift();
+    await editing(0, "我说话快。");
+    await click(button("保存"));
+    await click(button("取消"));
+    expect(texts()).toEqual(["我怕打雷。"]);
+  });
+
+  it("each sentence is closed as its own writing closes one", () => {
     expect(["雨天好", "雨天好！", "Rain is good", "Rain is good!", "雨が好き", "“雨天好”"].map(asSentence)).toEqual(["雨天好。", "雨天好！", "Rain is good. ", "Rain is good! ", "雨が好き。", "“雨天好”"]);
-    expect(fromLine("小满", { kind: "words", rooms: [] })).toBe("来自小满说过的话");
-    expect(fromLine("小满", { kind: "words", rooms: [{ room: "group", name: null }, { room: "friend", name: null }] })).toBe("来自小满说过的话：一个群、和朋友的聊天");
   });
 });
