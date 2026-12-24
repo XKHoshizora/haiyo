@@ -103,7 +103,7 @@ describe("the question", () => {
     expect(lane.putContactPolicy).toHaveBeenNthCalledWith(2, AG1, { policy: "ask", picked: false, picks: [] });
   });
 
-  it("under 「我的好友可以直接添加」, 「只让其中几位好友」 opens the checklist of my friends; the picks are sent", async () => {
+  it("under 「我的好友可以直接添加」, 「只让其中几位好友」 opens the checklist of my friends, as 通讯录 orders them; the picks are sent", async () => {
     const friends = [
       { id: ANN, handle: "ann", displayName: "小安", avatarVersion: 0 },
       { id: BO, handle: "bob", displayName: "阿波", avatarVersion: 0 },
@@ -116,7 +116,7 @@ describe("the question", () => {
     await flush();
     const list = screen.getByRole("list", { name: "可以直接添加的好友" });
     // (With the account name, as in every list one of my friends is picked from: two of them may bear one name.)
-    expect([...list.querySelectorAll("small")].map((x) => x.textContent)).toEqual(["@ann", "@bo"]);
+    expect([...list.querySelectorAll("small")].map((x) => x.textContent)).toEqual(["@bo", "@ann"]);
     fireEvent.click(within(list).getByLabelText(/^小安/));
     await flush();
     await click(button("保存"));

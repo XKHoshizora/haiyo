@@ -7,7 +7,7 @@ import { isPast } from "../data/deadline.js";
 import { socialErrorText } from "../data/errorTexts.js";
 import { untilText } from "./untilText.js";
 import { entity, lastPreview, nameOf, shownNameOf } from "../state/selectors.js";
-import { friendIds, isObserved, socialOn } from "../state/social.js";
+import { friendsByName, isObserved, socialOn } from "../state/social.js";
 import { ReadFailure } from "./ReadFailure.jsx";
 import { Avatar, Btn, Modal, Tag } from "../ui/primitives.jsx";
 import { socialAction, useAction, useNow } from "./useAction.js";
@@ -130,7 +130,7 @@ export function AgentOthersTab({ agent }) {
     };
   }, [on, actions, agent.id, stamp, attempt]);
 
-  const friends = useMemo(() => friendIds(state).filter((id) => state.people[id]), [state]);
+  const friends = useMemo(() => friendsByName(state), [state]);
   if (!on) return null;
   if (held === "failed") return <ReadFailure retry={() => { setHeld(null); setAttempt((n) => n + 1); }} />;
   if (held === null || form === null) return <p className="muted">正在读取…</p>;

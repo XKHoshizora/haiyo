@@ -2,6 +2,7 @@
 import { namedIn } from "../../../shared/plain-name.mjs";
 import { isPast } from "../data/deadline.js";
 import { ME } from "../data/identities.js";
+import { byShownName } from "./nameOrder.js";
 import { nameOf } from "./selectors.js";
 import { questionIsOpen } from "./questionOpen.js";
 import { serverNow } from "../api/serverClock.js";
@@ -60,9 +61,11 @@ export const groupTakesChanges = (state, conv) => conv.social?.kind !== "group" 
 /** Whether my friends are known: they come a moment after the first sync (/api/social). Until then nobody is said to be missing. */
 export const friendsRead = (state) => state.loaded && state.socialLoaded;
 
-/** My friends who can be put in a group: known by name, not blocked by me, not in `exclude`. */
-export const eligibleFriends = (state, exclude = []) =>
-  friendIds(state).filter((id) => state.people[id] && !iBlocked(state, id) && !exclude.includes(id));
+/** My friends as a list to choose from has them: those known by name, in 通讯录's order. */
+export const friendsByName = (state) => byShownName(state, friendIds(state).filter((id) => state.people[id]));
+
+/** My friends who can be put in a group: not blocked by me, not in `exclude`. */
+export const eligibleFriends = (state, exclude = []) => friendsByName(state).filter((id) => !iBlocked(state, id) && !exclude.includes(id));
 
 /** Local filter by name — the one I am shown (my 备注名 for them) or their own — or account name (@handle). */
 export const matchesPerson = (person, query) => {

@@ -6,6 +6,7 @@ import { groupErrorText, socialErrorText } from "../data/errorTexts.js";
 import { groupTitle } from "../auth/validation.js";
 import { ME } from "../data/identities.js";
 import { convTitle, entity, isAgent, myAgents, nameOf, ownerOf, shownNameOf } from "../state/selectors.js";
+import { rowsByName } from "../state/nameOrder.js";
 import { eligibleFriends, friendsRead, groupFull, iBlocked, matchesPerson, myOwnAgentRows } from "../state/social.js";
 import { Avatar, Btn, Field, IdentityLine, Modal, Notice, Tag, focusInvalid } from "../ui/primitives.jsx";
 import { useMounted } from "../ui/lifecycle.js";
@@ -22,6 +23,10 @@ function SearchField({ value, onChange, label = "搜索好友" }) {
     </Field>
   );
 }
+
+/** The Agents mine are friends with (`held`: useFriends), to choose from: named as I name them, in 通讯录's order. */
+export const othersByName = (state, held) =>
+  rowsByName((held?.friends ?? []).map(({ friend }) => ({ ...friend, name: shownNameOf(state, friend), handle: `@${friend.handle}` })));
 
 /**
  * Both entrances meet here. An Agent friendship gives me a choice in this list, never a private chat with that
@@ -40,12 +45,12 @@ export function NewGroupModal({ initialAgent, onClose }) {
   const [error, setError] = useState("");
   const options = new Map();
   for (const id of eligibleFriends(state)) options.set(id, state.people[id]);
-  for (const a of myAgents(state)) {
+  for (const a of rowsByName(myAgents(state))) {
     if (!a.deleted) options.set(a.id, { ...a, agent: true });
   }
-  for (const { friend } of held?.friends ?? []) {
+  for (const friend of othersByName(state, held)) {
     if (options.has(friend.id) || iBlocked(state, friend.id) || iBlocked(state, friend.ownerId)) continue;
-    options.set(friend.id, { ...friend, agent: true, name: shownNameOf(state, friend), handle: `@${friend.handle}` });
+    options.set(friend.id, { ...friend, agent: true });
   }
   const shown = [...options.values()].filter((p) => matchesPerson(p, query));
   const chosen = picked.map((id) => options.get(id)).filter(Boolean);
@@ -158,7 +163,7 @@ export function AddMemberModal({ conv, onClose }) {
   const friendsOnly = conv.social?.kind === "group";
   const offered = eligibleFriends(state, conv.members);
   const shown = offered.filter((id) => matchesPerson(state.people[id], query));
-  const agents = friendsOnly ? [] : myAgents(state).filter((a) => !a.deleted && !conv.members.includes(a.id));
+  const agents = friendsOnly ? [] : rowsByName(myAgents(state).filter((a) => !a.deleted && !conv.members.includes(a.id)));
   const shownAgents = agents.filter((a) => matchesPerson(a, query));
   // (The service refuses the 501st without a reason. The page sees it coming: the last place may have been taken while this list was open.)
   const full = groupFull(conv.members.length);

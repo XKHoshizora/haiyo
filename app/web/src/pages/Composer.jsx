@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import { namedIn } from "../../../shared/plain-name.mjs";
 import { useStore } from "../data/store.jsx";
 import { ME } from "../data/identities.js";
+import { byShownName } from "../state/nameOrder.js";
 import { entity, isAgent, nameOf, ownerOf, senderName } from "../state/selectors.js";
 import { externalOf } from "../data/viewmodel.js";
 import { Avatar, Btn, ExternalMark, IconBtn } from "../ui/primitives.jsx";
@@ -157,7 +158,7 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
   const invisible = text.trim() !== "" && !hasVisibleText(body);
   // @ suggestions: the conversation's current members, nobody else — none once the message holds as many as it may. Each listed by the
   // name I am shown (my 备注名 for them when I gave one), found by that, by their own name or by their account name: first whoever is
-  // called exactly what is typed, then those whose name begins with it.
+  // called exactly what is typed, then those whose name begins with it; among equals as 通讯录 orders them.
   const people = conv.members.filter(id => id !== ME);
   const full = tags.length >= MENTION_LIMIT;
   const typed = mention?.query.toLowerCase();
@@ -166,7 +167,8 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     if (names.includes(typed) || entity(state,id)?.handle?.toLowerCase() === `@${typed}`) return 2;
     return names.some(name => name.startsWith(typed)) ? 1 : 0;
   };
-  const matches = mention && !full ? people.filter(id => namedIn(`${nameOf(state,id)} ${entity(state,id)?.displayName || ""} ${entity(state,id)?.handle || ""}`.toLowerCase(), typed)).sort((a,b) => fits(b) - fits(a)) : [];
+  const named = mention && !full ? people.filter(id => namedIn(`${nameOf(state,id)} ${entity(state,id)?.displayName || ""} ${entity(state,id)?.handle || ""}`.toLowerCase(), typed)) : [];
+  const matches = byShownName(state, named).sort((a,b) => fits(b) - fits(a));
   const selected = Math.min(active, Math.max(0, matches.length - 1));
   const maxHeight = () => Math.max(64, Math.min(360, Math.floor(window.innerHeight * 0.42)));
   const clampHeight = value => Math.max(56, Math.min(maxHeight(), value));

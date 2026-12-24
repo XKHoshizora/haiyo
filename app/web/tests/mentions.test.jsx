@@ -129,17 +129,21 @@ describe("the @ list tells its people apart", () => {
     await openApp();
     await openChat("周末小组");
     edit("@");
-    expect(screen.getAllByRole("option").map((o) => [o.querySelector("strong").textContent, o.querySelector("small").textContent])).toEqual([["小安", "@ann"], ["阿波", "@bo"]]);
+    expect(screen.getAllByRole("option").map((o) => [o.querySelector("strong").textContent, o.querySelector("small").textContent])).toEqual([["阿波", "@bo"], ["小安", "@ann"]]);
   });
 
-  it("whose name begins with what is typed comes before whoever only has it somewhere, else the members' own order", async () => {
-    await openApp({ principals: PRINCIPALS.map((p) => (p.id === ANN ? { ...p, remark: "大阿姨" } : p)) });
+  it("whose name begins with what is typed comes before whoever only has it somewhere, else 通讯录's order", async () => {
+    const remarks = { [ANN]: "小阿姨", [BO]: "王阿波" };
+    await openApp({ principals: PRINCIPALS.map((p) => (remarks[p.id] ? { ...p, remark: remarks[p.id] } : p)) });
     await openChat("周末小组");
     const names = () => screen.getAllByRole("option").map((o) => o.querySelector("strong").textContent);
+    // (小安 came in first; 王 is filed before 小.)
     edit("@");
-    expect(names()).toEqual(["大阿姨", "阿波"]);
+    expect(names()).toEqual(["王阿波", "小阿姨"]);
     edit("@阿");
-    expect(names()).toEqual(["阿波", "大阿姨"]);
+    expect(names()).toEqual(["王阿波", "小阿姨"]);
+    edit("@小");
+    expect(names()).toEqual(["小阿姨"]);
   });
 
   it.each([
