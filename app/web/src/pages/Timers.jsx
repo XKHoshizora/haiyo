@@ -172,7 +172,7 @@ function ChangeTime({ timer, onDone }) {
  * could not see it asked for is sent no label (`what` null): the line says when alone.
  */
 export function TimerLine({ timer, page = false, onChanged }) {
-  const { actions } = useStore();
+  const { actions, dispatch } = useStore();
   const [changing, setChanging] = useState(false);
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState(null);
@@ -202,6 +202,21 @@ export function TimerLine({ timer, page = false, onChanged }) {
     const r = await fn();
     setBusy(false);
     done(r.ok ? r.value : null, r.ok ? null : r.text);
+    return r.ok;
+  };
+  // (撤销 is pressed on the toast: by then a member's line of it is gone, so what goes wrong is said there too.)
+  const takeBack = async () => {
+    const r = await actions.resumeTimer(timer.id);
+    if (r.ok) done(r.value, null, true);
+    else dispatch({ type: "toast", text: r.text });
+  };
+  // (Taken back it runs. One that had paused did not: nothing to take back there.)
+  const stop = async () => {
+    if (await act(() => actions.stopTimer(timer.id))) dispatch({ type: "toast", text: "已停掉", ...(on ? { undo: takeBack } : {}) });
+  };
+  const timeChanged = (next, error, gone) => {
+    done(next, error, gone);
+    if (next?.id) dispatch({ type: "toast", text: `已改为${ruleText(next.rule)}` });
   };
   const on = timer.state === "on";
   const paused = timer.state === "paused";
@@ -220,7 +235,7 @@ export function TimerLine({ timer, page = false, onChanged }) {
       {!on && !paused && <span className="muted">{endedText(timer)}</span>}
       {page && on && timer.missed && <span className="muted">{`上次没做 · ${WHY_NOT[timer.missed]}`}</span>}
       {changing ? (
-        <ChangeTime timer={timer} onDone={done} />
+        <ChangeTime timer={timer} onDone={timeChanged} />
       ) : (
         (on || paused) && (
           <span className="timer-acts">
@@ -234,7 +249,7 @@ export function TimerLine({ timer, page = false, onChanged }) {
                 改
               </Btn>
             )}
-            <Btn small disabled={busy} onClick={() => act(() => actions.stopTimer(timer.id))}>
+            <Btn small disabled={busy} onClick={stop}>
               停掉
             </Btn>
           </span>

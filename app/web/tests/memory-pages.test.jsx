@@ -8,6 +8,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { A1, A2, AG1, AG2, MODELS, P1, PRINCIPALS, ME, agentConv, agentOf, agentPrincipal, apiError, deferred, providerOf, syncOf } from "./fixtures.js";
+import { rulesFor, stylesheet } from "./css-rules.js";
 import { click, elapse, flush, inMain, installBrowser, mainText, openApp, push } from "./harness.jsx";
 import { optionsOf, pickOption } from "./select-helpers.js";
 import { checkedRow, pickerButton, pickerList, pickerPanel, pickerRow, pickerTabs, pickerTabsShown, rowName, rowNote, rowText, showTab } from "./model-select-helpers.js";
@@ -54,7 +55,7 @@ function service({ notes = [], hearsay = [], permits = [], limit = 100, hearsayL
   });
   const add = (body) => {
     const made = note(`n${(n += 1)}`, body.text, { vault: body.vault === true });
-    s.notes.unshift(made);
+    s.notes.push(made);
     return made;
   };
   // A write carries the version of the note the page shows: another one is refused, as the real service does.
@@ -102,7 +103,7 @@ function service({ notes = [], hearsay = [], permits = [], limit = 100, hearsayL
     confirmHearsay: vi.fn(async (_agent, id) => {
       const heard = s.hearsay.find((x) => x.id === id);
       s.hearsay = s.hearsay.filter((x) => x.id !== id);
-      s.notes.unshift(note(`n${(n += 1)}`, heard.text, { origin: "hearsay" }));
+      s.notes.push(note(`n${(n += 1)}`, heard.text, { origin: "hearsay" }));
       return {};
     }),
     ...over,
@@ -209,6 +210,38 @@ describe("the 关于我 room on the Settings page", () => {
     expect(within(row).queryByRole("button", { name: "放进保险箱" })).toBeNull();
     // The open entry is not in the vault block.
     expect(rowWith(vault, "我不吃辣")).toBeUndefined();
+  });
+
+  it("the newest stands first, in the vault too: what I add is right under the box I wrote it in", async () => {
+    await openPalace(service({ notes: [note("a", "旧的"), note("b", "锁着的旧的", { vault: true }), note("c", "新的"), note("d", "锁着的新的", { vault: true })] }));
+    const texts = (list) => rowsOf(room("关于我").querySelector(list)).map((li) => li.querySelector(".memory-text").textContent);
+    expect(texts(".memory-open")).toEqual(["新的", "旧的"]);
+    expect(texts(".memory-vault")).toEqual(["锁着的新的", "锁着的旧的"]);
+    typeInto(inRoom("关于我").getByLabelText("新的笔记"), "刚写的");
+    await click(inRoom("关于我").getByRole("button", { name: "添加" }));
+    expect(texts(".memory-open")).toEqual(["刚写的", "新的", "旧的"]);
+  });
+
+  it("many notes can be searched, the vault's too; few have no box for it", async () => {
+    const many = Array.from({ length: 11 }, (_, i) => note(`n${i}`, `第 ${i} 条`, { vault: i % 2 === 1 }));
+    await openPalace(service({ notes: many, limit: 1000 }));
+    const box = () => inRoom("关于我").queryByRole("searchbox", { name: "搜索记下的内容" });
+    typeInto(box(), "第 1");
+    expect(rowsOf(room("关于我")).map((li) => li.querySelector(".memory-text").textContent)).toEqual(["第 10 条", "第 1 条"]);
+    // Found in the vault alone: nothing above it says that there is none.
+    typeInto(box(), "第 3");
+    expect(rowsOf(room("关于我"))).toHaveLength(1);
+    expect(inRoom("关于我").queryByText("没有找到")).toBeNull();
+    typeInto(box(), "没有这句");
+    expect(rowsOf(room("关于我"))).toHaveLength(0);
+    expect(inRoom("关于我").getByText("没有找到")).toBeTruthy();
+    typeInto(box(), "");
+    expect(rowsOf(room("关于我"))).toHaveLength(11);
+    // As wide as the notes under it: the lists' own margins at its sides are not kept here.
+    expect(rulesFor(stylesheet(), ".memory-room .search", null)[0]?.decl.margin).toBe("0 0 12px");
+    cleanup();
+    await openPalace(service({ notes: many.slice(0, 10), limit: 1000 }));
+    expect(box()).toBeNull();
   });
 
   it("an empty vault still says 保险箱 · 0 条", async () => {
@@ -515,7 +548,7 @@ describe("the 关于我 room on the Settings page", () => {
       await save();
       expect(inRoom("关于我").getByRole("status").textContent).toContain("刚才在改的那条已经不在了。你写的是：「住在北京朝阳」");
       await click(inRoom("关于我").getByRole("button", { name: "加成新的一条" }));
-      expect(svc.notes.map((x) => x.text)).toEqual(["住在北京朝阳", "喜欢喝茶"]);
+      expect(svc.notes.map((x) => x.text)).toEqual(["喜欢喝茶", "住在北京朝阳"]);
       expect(inRoom("关于我").queryByRole("status")).toBeNull();
       await edit("喜欢喝茶", "喜欢喝红茶");
       svc.notes = [];
@@ -574,6 +607,8 @@ describe("可以告诉谁", () => {
     const scope = room("关于我");
     const list = scope.querySelector(".memory-permits");
     expect(within(list).getByRole("heading").textContent).toBe("可以告诉谁");
+    // Above the notes: with hundreds of them it is still found at once.
+    expect(list.compareDocumentPosition(scope.querySelector(".memory-open")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(rowsOf(list)).toHaveLength(1);
     expect(rowsOf(list)[0].textContent).toMatch(/^小林：行程你说的是：以后小林问我的行程，直接告诉她就好@lin · /);
     expect(rowWith(scope, "下周在成都出差").textContent).toContain("可以告诉 小林");

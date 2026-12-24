@@ -176,12 +176,19 @@ export function registerTimerRoutes(app: FastifyInstance, { now = () => new Date
       if (row === null) throw notFound();
       const clock = await ownerClock(t, row.owner_id);
       const after = await fn(t, row, clock);
-      const stay = row.owner_id === meId ? null : await currentMembership(t, row.conversation_id, meId);
-      return { row: after ?? row, zone: clock.zone, changed: after !== null, seesFrom: stay?.joinedSeq ?? null };
+      // (Taken out of the group meanwhile: nothing there is theirs to read.)
+      const seesFrom = row.owner_id === meId ? null : ((await currentMembership(t, row.conversation_id, meId))?.joinedSeq ?? Infinity);
+      return { row: after ?? row, zone: clock.zone, changed: after !== null, seesFrom };
     });
     if (done.changed) changed(done.row.conversation_id);
     const { rows } = await db.query<ViewRow>(`${VIEW_SQL} where t.id = $1`, [id]);
     return toView(rows[0]!, done.zone, meId, done.seesFrom);
+  };
+
+  /** Whether somebody who is not its owner may stop `row`: a current member of its group. */
+  const stopsHere = async (t: Tx, row: TimerRow, meId: string): Promise<boolean> => {
+    const own = await t.query("select 1 from agent_conversations where conversation_id = $1", [row.conversation_id]);
+    return own.rowCount === 0 && (await currentMembership(t, row.conversation_id, meId)) !== null;
   };
 
   // 停掉: its owner anywhere; any current member of its group, there. Stopped already: as it is.
@@ -189,24 +196,26 @@ export function registerTimerRoutes(app: FastifyInstance, { now = () => new Date
     const me = await requirePrincipal(req);
     return act(me.id, req.params.id, async (t, row) => {
       const owner = row.owner_id === me.id;
-      if (!owner) {
-        const own = await t.query("select 1 from agent_conversations where conversation_id = $1", [row.conversation_id]);
-        if (own.rowCount !== 0 || !(await currentMembership(t, row.conversation_id, me.id))) throw notFound();
-      }
+      if (!owner && !(await stopsHere(t, row, me.id))) throw notFound();
       if (row.state === "stopped" || row.state === "done") return null;
       return stopTimer(t, row.id, owner ? "owner" : "member");
     });
   });
 
-  // 继续: its owner, after it paused because nobody read it. On again from now.
+  // 继续: its owner, after it paused because nobody read it. On again from now. And 撤销 beside 「已停掉」: whoever may stop it takes back a
+  // stop of a moment ago — the owner anybody's, a member a member's —, never an old one, nor one whose words were taken back since.
   api.post("/api/timers/:id/resume", { schema: { params: idParams, response: { 200: timerView } } }, async (req) => {
     const me = await requirePrincipal(req);
     return act(me.id, req.params.id, async (t, row, clock) => {
-      if (row.owner_id !== me.id) throw notFound();
+      const owner = row.owner_id === me.id;
+      const undo = row.just_stopped && row.said !== "" && (row.why === "member" || (owner && row.why === "owner"));
+      if (!owner && !(undo && (await stopsHere(t, row, me.id)))) throw notFound();
       if (row.state === "on") return null;
-      if (row.state !== "paused") throw new AppError(409, "timer_ended");
+      if (row.state !== "paused" && !undo) throw new AppError(409, "timer_ended");
       const count = countFrom(row, clock, now());
       if (count === null) throw new AppError(409, "timer_past");
+      // (The same one asked for again since the stop runs already: not that one twice.)
+      if (undo && "same" in (await changeTimer(t, row, ruleOf(row.rule)!, count))) throw new AppError(409, "timer_same");
       return resumeTimer(t, row.id, count);
     });
   });

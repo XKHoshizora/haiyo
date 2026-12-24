@@ -5,6 +5,7 @@ import type { Activity, Delta } from "../agents/runtime/port.ts";
 import type { Config } from "../config.ts";
 import type { ConversationEvents } from "../conversations/events.ts";
 import { currentMemberIds, currentMembership, peekConversation } from "../conversations/store.ts";
+import { takenOutOf } from "../conversations/taken-out.ts";
 import type { Db, Queryable } from "../db.ts";
 import type { LookState } from "../agents/look-store.ts";
 import { closePolls } from "../messages/polls.ts";
@@ -77,7 +78,8 @@ type GistActivity = { activity: "gist" | null; gistAt: number | null };
 export type PushEvent =
   | { type: "message"; message: WireMessage; cardUpdate?: true }
   | { type: "conversation"; id: string }
-  | { type: "gone"; id: string }
+  // `takenOut`: somebody else took you out and you have not said 知道了 yet (conversations/taken-out.ts). Without it there is nothing to say.
+  | { type: "gone"; id: string; takenOut?: { title: string | null } }
   | { type: "social" }
   | { type: "agent"; id: string }
   // `lookRevision`: the revision of an Agent's look this recipient may see. On an avatar or handle change only when > 0 (absent: 0);
@@ -992,7 +994,11 @@ export class Hub {
     if (affected.length === 0) return;
     const current = new Set(await currentMemberIds(this.deps.db, conversationId));
     for (const id of affected) {
-      this.push(id, current.has(id) ? { type: "conversation", id: conversationId } : { type: "gone", id: conversationId });
+      if (current.has(id)) this.push(id, { type: "conversation", id: conversationId });
+      else {
+        const out = await takenOutOf(this.deps.db, id, conversationId);
+        this.push(id, { type: "gone", id: conversationId, ...(out ? { takenOut: { title: out.title } } : {}) });
+      }
     }
   }
 

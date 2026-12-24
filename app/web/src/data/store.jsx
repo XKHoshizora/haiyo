@@ -372,7 +372,8 @@ export function StoreProvider({ children, initialState, dataLayer }) {
   useEffect(() => {
     if (!state.toast) return undefined;
     const id = state.toast.id;
-    const handle = window.setTimeout(() => dispatch({ type: "toast/clear", id }), 4200);
+    // (One that can be taken back stays long enough to be read and pressed.)
+    const handle = window.setTimeout(() => dispatch({ type: "toast/clear", id }), state.toast.undo ? 8000 : 4200);
     return () => window.clearTimeout(handle);
   }, [state.toast]);
 

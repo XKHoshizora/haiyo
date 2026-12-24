@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The toast: its live region is on the page before any message is put in it (a region inserted together with its text is often
 // not announced, notably by VoiceOver), it stays live while a dialog makes the rest inert, a message that repeats is read again,
-// and it never takes a tap, keeps inside the safe areas, and stands at the top, clear of the end of every page (the newest
+// and it never takes a tap (but on its 撤销), keeps inside the safe areas, and stands at the top, clear of the end of every page (the newest
 // message, the composer, a form's last line) and above every dialog. How it looks is the stylesheet's (pinned below).
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -56,6 +56,32 @@ describe("the toast's live region", () => {
     expect(region()).toBeTruthy();
   });
 
+  it("one that can be taken back carries 撤销: pressed, it does so once and the toast goes; left alone it stays longer than the others", async () => {
+    const { store } = await openWithStore();
+    const undo = vi.fn();
+    act(() => store.dispatch({ type: "toast", text: "已停掉", undo }));
+    await act(async () => vi.advanceTimersByTimeAsync(7000));
+    fireEvent.click(screen.getByRole("button", { name: "撤销" }));
+    expect(undo).toHaveBeenCalledTimes(1);
+    expect(region().querySelector(".toast")).toBeNull();
+    act(() => store.dispatch({ type: "toast", text: "已停掉", undo }));
+    await act(async () => vi.advanceTimersByTimeAsync(8100));
+    expect(region().querySelector(".toast")).toBeNull();
+    expect(undo).toHaveBeenCalledTimes(1);
+  });
+
+  it("says that a chat I asked for is on its way until it is there, under anything else there is to say", async () => {
+    const { store } = await openWithStore();
+    act(() => store.dispatch({ type: "nav", patch: { opening: { convId: "c-new" } } }));
+    expect(region().textContent).toBe("正在打开…");
+    act(() => store.dispatch({ type: "toast", text: "已复制" }));
+    expect(region().textContent).toBe("已复制");
+    await act(async () => vi.advanceTimersByTimeAsync(4300));
+    expect(region().textContent).toBe("正在打开…");
+    act(() => store.dispatch({ type: "nav", patch: { opening: null } }));
+    expect(region().textContent).toBe("");
+  });
+
   it("says what the sign-in that opened the app has to say: a deletion taken back, at the top, once", async () => {
     window.history.replaceState(null, "", "/signin");
     let signedIn = false;
@@ -82,9 +108,10 @@ describe("where it stands (the stylesheet)", () => {
   const rules = parseCss(read("src/styles.css"));
   const all = (selector) => Object.assign({}, ...rulesFor(rules, selector).map((r) => r.decl));
 
-  it("never takes a tap: the composer and anything under it get the press", () => {
+  it("never takes a tap but on 撤销: the composer and anything under it get the press", () => {
     expect(all(".toast-region")["pointer-events"]).toBe("none");
     expect(all(".toast")["pointer-events"] ?? "none").toBe("none");
+    expect(all(".toast-undo")["pointer-events"]).toBe("auto");
   });
 
   it("stands at the top, inside the safe areas on every side, clear of the end of a page", () => {

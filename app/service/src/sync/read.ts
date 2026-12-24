@@ -10,6 +10,7 @@ import { friendChatShapes, type FriendChatShape } from "../social/friend-chat.ts
 import { directRefusal, directStandingSql, toldRefusal, type DirectStanding } from "../social/relations.ts";
 import { waitingSql, whispersFrom } from "../whispers/store.ts";
 import { attentionAfterSql, mutedSql, removedSql } from "../conversations/attention.ts";
+import { takenOutSql, type TakenOut } from "../conversations/taken-out.ts";
 import { readingSql, unreadTotalSql, type Reading } from "./unread.ts";
 import { wireWhispers, type WireOptions, type WireWhisper } from "../whispers/wire.ts";
 
@@ -148,6 +149,8 @@ export interface SyncView {
    * away when the removal was pushed drops the copy it holds, however old (`messages` only carries the newest of each conversation).
    */
   removed?: Array<{ conversationId: string; seq: number; recalled?: true }>;
+  /** The groups somebody took the caller out of and they have not said 知道了 to (conversations/taken-out.ts), newest first; only when there are any. */
+  takenOut?: TakenOut[];
 }
 
 export interface CatchUp {
@@ -223,6 +226,7 @@ interface Mine {
   whispered: boolean;
   /** `accounts.time_zone` as stored. */
   timeZone: string | null;
+  takenOut: TakenOut[];
 }
 
 /**
@@ -243,6 +247,7 @@ async function readMine(t: Tx, me: string, config: Pick<Config, "whispers" | "so
     total?: string;
     whispered?: boolean;
     time_zone?: string | null;
+    taken_out?: TakenOut[] | null;
     id: string | null;
     type: ConversationType;
     title: string | null;
@@ -326,7 +331,8 @@ async function readMine(t: Tx, me: string, config: Pick<Config, "whispers" | "so
             ${
               all
                 ? `, unread.total, unread.counts -> mine.id::text as reading, exists (select 1 from whispers w where w.owner_id = $1) as whispered,
-            (select to_jsonb(a) ->> 'time_zone' from accounts a where a.principal_id = $1) as time_zone`
+            (select to_jsonb(a) ->> 'time_zone' from accounts a where a.principal_id = $1) as time_zone,
+            ${takenOutSql("$1::uuid")} as taken_out`
                 : ""
             }
        from ${all ? "unread left join mine on true" : "mine"} ${config.errands.enabled ? "left join own on own.own_conversation_id = mine.id" : ""}
@@ -388,7 +394,7 @@ async function readMine(t: Tx, me: string, config: Pick<Config, "whispers" | "so
     .sort((a, b) => b.at - a.at)
     .slice(0, REMOVED_REPLAY_MAX)
     .map((r) => r.entry);
-  return { entries, removed, unreadTotal: Number(rows[0]?.total ?? 0), whispered: rows[0]?.whispered === true, timeZone: rows[0]?.time_zone ?? null };
+  return { entries, removed, unreadTotal: Number(rows[0]?.total ?? 0), whispered: rows[0]?.whispered === true, timeZone: rows[0]?.time_zone ?? null, takenOut: rows[0]?.taken_out ?? [] };
 }
 
 /**
@@ -549,6 +555,7 @@ export async function syncView(db: Db, me: string, config: SyncConfig, held?: re
       ...(short.length > 0 ? { short } : {}),
       ...(whispers.length > 0 ? { whispers: await wireWhispers(t, whispers, wireOptions(config)) } : {}),
       ...(mine.removed.length > 0 ? { removed: mine.removed } : {}),
+      ...(mine.takenOut.length > 0 ? { takenOut: mine.takenOut } : {}),
       timeZone: mine.timeZone,
     };
   });

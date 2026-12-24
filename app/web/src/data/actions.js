@@ -35,6 +35,7 @@ import {
   unstageItem,
   applyExternal,
   applyGone,
+  applyTakenOut,
   searchedEntries,
   applyGroupRun,
   applyModels,
@@ -86,6 +87,7 @@ import {
   setDraft,
   setMemoryChangeStatus,
   memoryRoomOf,
+  selfTextOf,
   memorySettingsOf,
   notificationDetailOf,
   setProposalStatus,
@@ -1423,6 +1425,8 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       if (agentId && error.code === "agent_deleted") request({ agent: agentId });
     },
   });
+  /** A write to an Agent's 自述: it answers with the whole text. */
+  const selfWrite = (agentId) => ({ ...memoryWrite(agentId), text: agentText("selfLine"), map: selfTextOf });
 
   const agentActions = {
     /** The list of my Agents read again: held for every Agent no later answer is held of (data/order.js). */
@@ -1579,6 +1583,10 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
             : null,
         text: commonErrorText,
       }),
+    /** 自述 of my Agent (pages/SelfText.jsx), and what I change in it → value: its sentences as they are now (`selfTextOf`), or null when the answer was not one. */
+    loadSelf: (agentId) => attempt(() => api.getAgentSelf(agentId), { map: selfTextOf, text: commonErrorText }),
+    rewriteSelfLine: (agentId, lineId, text) => attempt(() => api.patchSelfLine(agentId, lineId, text), selfWrite(agentId)),
+    dropSelfLine: (agentId, lineId) => attempt(() => api.deleteSelfLine(agentId, lineId), selfWrite(agentId)),
     /**
      * Timers (pages/Timers.jsx): a conversation's (the lines under its answers) and an Agent's (its page) → value: the list; 停掉, 继续 and
      * 改 → value: the timer as it is now. 改 to a moment already past says so.
@@ -1587,7 +1595,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       attempt(() => api.getConversationTimers(conversationId), { map: (answer) => (Array.isArray(answer?.timers) ? answer.timers : []), text: commonErrorText }),
     loadAgentTimers: (agentId) => attempt(() => api.getAgentTimers(agentId), { map: (answer) => (Array.isArray(answer?.timers) ? answer.timers : []), text: commonErrorText }),
     stopTimer: (timerId) => attempt(() => api.stopTimer(timerId), { text: commonErrorText }),
-    resumeTimer: (timerId) => attempt(() => api.resumeTimer(timerId), { text: commonErrorText }),
+    resumeTimer: (timerId) => attempt(() => api.resumeTimer(timerId), { text: (error) => (error.code === "timer_past" ? "这个时间已经过了" : commonErrorText(error)) }),
     changeTimer: (timerId, body) =>
       attempt(() => api.changeTimer(timerId, body), { text: (error) => (error.code === "timer_past" ? "这个时间已经过了，换一个吧" : error.code === "timer_same" ? "这个时间已经有同样的一件了" : commonErrorText(error)) }),
     confirmManner: (agentId, mannerId) => attempt(() => api.confirmManner(agentId, mannerId), memoryWrite(agentId)),
@@ -2197,6 +2205,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     },
     setMute: (conversationId, muted) =>
       call(() => api.setMute(conversationId, muted), () => request({ conversation: conversationId }), staleConversation(conversationId)),
+    seenTakenOut: (conversationId) => call(() => api.seenTakenOut(conversationId), () => setModel(applyTakenOut(getModel(), conversationId))),
     renameGroup: (conversationId, title) =>
       call(() => api.renameGroup(conversationId, title), () => request({ conversation: conversationId }), staleConversation(conversationId)),
     /** The group's new avatar (the creator): the conversation is fetched again, with its new avatar version. */

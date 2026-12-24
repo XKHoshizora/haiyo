@@ -108,7 +108,7 @@ export const APP_CLASSES = new Set(
   avatar-adjust avatar-dot avatar-editor avatar-fallback avatar-frame avatar-img avatar-stage avatar-stage-note avatar-stage-picture avatar-zoom back badge blocker blocks-rows boxed brand-mark brand-name btn btn-danger cite
   btn-primary btn-sm btn-text bubble card card-actions card-head card-title chat chat-head chat-head-actions chat-search
   chat-title check checks compact composer composer-hint composer-input composer-resize composer-row composer-tools
-  current desk-line device-rows device-static disc-actions disc-bar disc-text document-address document-label document-preview
+  current taken-out toast-undo toast-waiting leave-choices desk-line device-rows device-static disc-actions disc-bar disc-text document-address document-label document-preview
   document-tools done dots dropping emoji-grid emoji-heading emoji-picker emoji-tabs empty-main exp-block exp-candidate
   exp-footer exp-meta exp-new eyebrow failed field field-error field-hint field-label field-msg file-card first-read flash footnotes
   form-actions form-first form-later form-more net-line password-input form-status agent-form form-columns form-col form-card form-card-title form-card-icon form-card-sub form-card-head

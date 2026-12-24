@@ -92,6 +92,7 @@ const syncResponse = z.object({
   conversations: z.array(conversationEntrySchema),
   principals: z.array(syncPrincipalSchema),
   removed: z.array(z.object({ conversationId: z.string(), seq: z.number().int().positive(), recalled: z.literal(true).optional() })).optional(),
+  takenOut: z.array(z.object({ conversationId: z.string(), title: z.string().nullable() })).optional(),
   messages: z.array(wireMessageSchema),
   short: z.array(z.string()).optional(),
   whispers: z.array(wireWhisperSchema).optional(),

@@ -8,6 +8,7 @@ import { readReview } from "../../src/memory/review.ts";
 import type { Reviewer } from "../../src/memory/reviewer.ts";
 import { SITE_ENV } from "../helpers/agents.ts";
 import { useApp } from "../helpers/harness.ts";
+import { plantedSelf, SELF_CANARY } from "../helpers/planted-self.ts";
 import { ownerChatKit, type Paired } from "../helpers/owner-chat.ts";
 
 /**
@@ -24,6 +25,7 @@ import { ownerChatKit, type Paired } from "../helpers/owner-chat.ts";
  */
 const lines: string[] = [];
 const { app, db } = useApp({ env: { ...SITE_ENV, EXTERNAL: JSON.stringify({ enabled: true }) }, agentWorker: false, logStream: { write: (l: string) => void lines.push(l) } });
+plantedSelf({ app, db });
 const { call, person, pair, agentOn, body, raw, signed, put } = ownerChatKit(app, db, "dk");
 
 const SELF = "/api/connector/chat/self";
@@ -100,6 +102,8 @@ describe("/chat/self: who the Agent is, for the desk session, read in one snapsh
     );
     expect(r.json.notes).toBe(passage);
     expect(r.json.notes).not.toContain("成都");
+    // Nor what the Agent wrote about itself: that is for the owner's own chat on the site.
+    expect([JSON.stringify(r.json).includes(SELF_CANARY), (await db.query("select 1 from agent_self_lines where agent_id = $1", [x.id])).rowCount]).toEqual([false, 1]);
     expect(r.json.notes).not.toContain('"heard":');
   });
 

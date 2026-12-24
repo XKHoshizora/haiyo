@@ -80,11 +80,17 @@ test("a removed member's open page drops the conversation at once", async ({ peo
   await expectStored(boChat, line);
 
   await removeMemberUi(ann.page, title, bo.displayName);
-  await expect(bo.page.getByRole("status").filter({ hasText: "你已不在该会话中" })).toBeVisible();
+  const told = bo.page.locator(".rows .taken-out");
+  await expect(told).toContainText(`你被移出了「${title}」`);
   await expect(chatPane(bo.page, title)).toBeHidden();
   await expect(bo.page.getByText("选择一个会话开始聊天")).toBeVisible();
   await expect(listRow(bo.page, title)).toHaveCount(0);
   await expect(messageList(diChat).getByRole("listitem").last()).toContainText(`移出了群聊`);
+  // It is there after a reload too, until 知道了.
+  await bo.page.reload();
+  await expect(told).toContainText(`你被移出了「${title}」`);
+  await told.getByRole("button", { name: "知道了" }).click();
+  await expect(told).toHaveCount(0);
 
   // Nothing of it in Bo's search; the members still find the line.
   await searchEverywhere(bo.page, `周六早上八点集合${tag}`);

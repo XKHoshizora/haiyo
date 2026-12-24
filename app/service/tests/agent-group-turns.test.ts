@@ -8,6 +8,7 @@ import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { hermetic } from "./errands-b-config.ts";
 import { useApp } from "./helpers/harness.ts";
+import { plantedSelf } from "./helpers/planted-self.ts";
 import { scriptedJudge } from "./helpers/judge.ts";
 import { scriptedGateway } from "./helpers/models.ts";
 import { paidReply } from "./helpers/metering.ts";
@@ -26,6 +27,7 @@ const { app, db } = useApp({
   } },
   webEngine: { name: "fake", async searchWeb() { searches++; return { results: [] }; } },
 });
+plantedSelf({ app, db });
 let n = 0;
 async function group(paid = false) {
   const a = await signUp(app, `gma${++n}`), b = await signUp(app, `gmb${++n}`);

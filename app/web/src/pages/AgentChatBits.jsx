@@ -8,6 +8,7 @@ import { useMounted } from "../ui/lifecycle.js";
 import React, { useEffect, useReducer, useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { ANOTHER_MODEL_HELPS, MODEL_GONE, noQuotaText, runFailureText } from "../data/errorTexts.js";
+import { isPast } from "../data/deadline.js";
 import { providerAbilities } from "../data/model.js";
 import { ENDED_IN_GROUP, externalFailureText, retryOffered } from "../data/viewmodel.js";
 import { ACTIVITY_ASK } from "../data/errandCopy.js";
@@ -569,6 +570,12 @@ export function NoModelNotice({ agent }) {
   );
 }
 
+/**
+ * Whether what is left of my points (`usage`, as just read) pays for a reply of a site model of `tier` now. (Not by `canStartFreeReply`: that
+ * is true as well where some other model costs nothing.)
+ */
+const paysFor = (tier, usage) => tier === "none" || hasBalance(usage?.balance) || (tier === "free" && usage?.free?.usedUp === false);
+
 function QuotaAction({ agent }) {
   const { state, dispatch } = useStore();
   const model = state.agents[agent]?.model;
@@ -595,12 +602,23 @@ export function RunStatusLine({ conv, run, agentId = null }) {
   const model = state.agents[agent]?.model;
   const source = model?.source ?? null;
   const quota = run.error === "no_quota";
-  useEffect(() => {
-    if (quota && source === "site" && !run.resetsAt) actions.loadUsage();
-  }, [actions, quota, source, run.resetsAt, run.id]);
   const mounted = useMounted();
   // (A reset time reads 今天 / 明天 from now: kept current while the line is shown.)
   const now = useNow();
+  // Points used up: 重试 comes when there are points for it again, by the service's own count, read as the line is shown (I may have been
+  // at 用量与余额 meanwhile), when another model is chosen and once the day has turned. Until it is read, none.
+  const short = quota && source === "site";
+  const [counted, setCounted] = useState(false);
+  const turned = isPast(run.resetsAt, now);
+  useEffect(() => {
+    if (!short) return undefined;
+    let here = true;
+    actions.loadUsage().then((res) => here && setCounted(res.ok));
+    return () => {
+      here = false;
+    };
+  }, [actions, short, model?.id, turned, run.id]);
+  const payable = !short || (counted && paysFor(siteModelOf(state, model.id)?.tier, state.usage));
   const [busy, setBusy] = useState(null);
   const [note, setNote] = useState(null);
   const [topicOpen, setTopicOpen] = useState(false);
@@ -614,7 +632,7 @@ export function RunStatusLine({ conv, run, agentId = null }) {
     if (!res.ok && !quiet(res.error)) setNote(res.text);
   };
   // The failure this line rendered, by its id; refused because a reply is going, or because nothing of it is left to answer: quiet.
-  const offered = retryOffered(conv, state.agents[agent], run) && !ENDED_IN_GROUP.has(run.error);
+  const offered = retryOffered(conv, state.agents[agent], run) && !ENDED_IN_GROUP.has(run.error) && payable;
   const retry = () =>
     act("retry", () => actions.retryRun(conv.id, agentId, run.id), (error) => error?.code === "busy_run" || error?.code === "nothing_to_retry");
   const dismiss = () => act("dismiss", () => (agentId ? actions.dismissRun(conv.id, agentId) : actions.dismissRun(conv.id)));

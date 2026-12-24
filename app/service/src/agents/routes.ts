@@ -9,6 +9,7 @@ import type { Tx } from "../db.ts";
 import { AppError, notFound } from "../errors.ts";
 import { perPrincipalLimit, type PrincipalLimit } from "../limits.ts";
 import { discardPendingOf } from "../memory/apply.ts";
+import { forgetSelf } from "../memory/self.ts";
 import { lockSwitchGroups, memorySwitched, SwitchAgain } from "../memory/pipeline.ts";
 import { count } from "../memory/stats.ts";
 import { chosenModel } from "../models/choice.ts";
@@ -716,6 +717,8 @@ export function registerAgentRoutes(
           if ("deleted" in change) await discardPendingOf(t, me.id, current.id);
           // Its appellations go with it: what it called anyone is not kept (rows naming it, another Agent's, stay).
           if ("deleted" in change) await t.query("delete from agent_appellations where agent_id = $1", [current.id]);
+          // And so does everything it wrote about itself.
+          if ("deleted" in change) await forgetSelf(t, current.id);
           // So are its open whispers, everywhere (src/whispers/): none is left with buttons that lead nowhere.
           const whispers = "deleted" in change ? await expireOfAgent(t, current.id) : [];
           return { agent: { ...current, ...("deleted" in change ? { deleted: true } : change) }, external, changed, interrupted, whispers, friends, groups };

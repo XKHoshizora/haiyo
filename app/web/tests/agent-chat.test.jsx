@@ -1442,6 +1442,60 @@ describe("the status line of a failed reply", () => {
     expect(rowName(pickerRows()[0])).toBe("本地模型");
   });
 
+  describe("points used up on a site model", () => {
+    const RESETS = "2099-11-17T16:00:00.000Z";
+    const spent = { free: { allowance: "10", used: "10", resetsAt: RESETS }, canStartFreeReply: false };
+    const short = (extra = {}) => runOf(R1, "failed", { error: "no_quota", retryable: true, ...extra });
+    const retry = () => within(statusLine()).queryByRole("button", { name: "重试" });
+    const whisper = (id, detail, text = "额度用完了。") => ({ id, conversationId: A1, agentId: AG1, afterSeq: 2, kind: "allowance", text, actions: [], detail, status: "open", createdAt: "2026-11-16T04:03:00.000Z", revision: 1 });
+
+    it("offers no 重试 that cannot work, only 查看用量与余额; it is there once there are points again", async () => {
+      let usage = usageOf(spent);
+      const { transport } = await openAgentChat({ api: { getUsage: vi.fn(async () => usage) } });
+      await runPush(transport, short({ resetsAt: RESETS }));
+      expect(retry()).toBeNull();
+      expect(within(statusLine()).getByRole("button", { name: "查看用量与余额" })).toBeTruthy();
+      // I look there, points were granted, and I come back.
+      await click(within(statusLine()).getByRole("button", { name: "查看用量与余额" }));
+      usage = usageOf({ ...spent, balance: "5", canStartFreeReply: true });
+      await click(screen.getByRole("button", { name: /^消息/ }));
+      await click(screen.getByText("小助手", { selector: ".list-col .row-name" }));
+      expect(retry()).toBeTruthy();
+    });
+
+    it("a model that takes the balance only: what is left of the free allowance does not bring 重试", async () => {
+      const { transport } = await openAgentChat({ agent: { model: SITE_PAID }, api: { getUsage: vi.fn(async () => usageOf()) } });
+      await runPush(transport, short());
+      expect(retry()).toBeNull();
+    });
+
+    it("nor does another model that costs nothing bring it for the one that is chosen", async () => {
+      const { transport } = await openAgentChat({ api: { getUsage: vi.fn(async () => usageOf({ ...spent, canStartFreeReply: true })) } });
+      await runPush(transport, short({ resetsAt: RESETS }));
+      expect(retry()).toBeNull();
+    });
+
+    it("not while it is not known yet, nor when it could not be read", async () => {
+      const { transport } = await openAgentChat({ api: { getUsage: vi.fn(async () => Promise.reject(apiError(500, "internal"))) } });
+      await runPush(transport, short({ resetsAt: RESETS }));
+      expect(retry()).toBeNull();
+    });
+
+    it("is said once: the whisper that says the same is not shown beside the notice, and is back when the notice is put away; another day's stays", async () => {
+      const { transport } = await openAgentChat({ api: { getUsage: vi.fn(async () => usageOf(spent)), dismissRun: vi.fn(async () => ({ run: null })) } });
+      await push(transport, { type: "whisper", whisper: whisper("w-old", { resetsAt: "2026-11-01T16:00:00.000Z" }) });
+      await push(transport, { type: "whisper", whisper: whisper("w-now", { resetsAt: RESETS }) });
+      const said = () => mainText().match(/额度用完了/g)?.length ?? 0;
+      expect(said()).toBe(2);
+      await runPush(transport, short({ resetsAt: RESETS }));
+      expect(said()).toBe(1);
+      expect(statusLine().textContent).toContain("今天的免费额度和余额都已用完");
+      await click(within(statusLine()).getByRole("button", { name: "关闭提示" }));
+      expect(statusLines()).toHaveLength(0);
+      expect(said()).toBe(2);
+    });
+  });
+
   it("no_quota links to Settings → 用量与余额", async () => {
     const { transport } = await openAgentChat({ api: { getUsage: vi.fn(() => new Promise(() => {})) } });
     await runPush(transport, runOf(R1, "failed", { error: "no_quota", retryable: true }));

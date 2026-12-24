@@ -116,8 +116,8 @@ function GroupSettings({ conv }) {
   // belongs here in either group. Only my Agents actually here give me a choice.
   const creator = conv.admin === ME && conv.social?.kind !== "group";
   const mineHere = conv.social?.kind === "group"
-    ? conv.social.agents.some((m) => m.ownerId === state.account.id)
-    : conv.members.some((id) => isMyAgent(state, id));
+    ? conv.social.agents.filter((m) => m.ownerId === state.account.id).map((m) => m.id)
+    : conv.members.filter((id) => isMyAgent(state, id));
 
   // Navigate away first: the conversation leaves the state when the service answers, and by then nothing of it
   // is on screen, so the "no longer in this conversation" notice (for removals) does not fire for my own action.
@@ -169,7 +169,7 @@ function GroupSettings({ conv }) {
           <div className="stack-actions">
             <Btn variant="danger" disabled={busy !== null} onClick={() => setLeaving(true)}>退出群聊</Btn>
           </div>
-          {leaving && <LeaveModal conv={conv} withAgents={mineHere} busy={busy !== null} onLeave={leave} onClose={() => setLeaving(false)} />}
+          {leaving && <LeaveModal conv={conv} agents={mineHere} busy={busy !== null} onLeave={leave} onClose={() => setLeaving(false)} />}
         </>
       )}
     </>

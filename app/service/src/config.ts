@@ -1336,6 +1336,18 @@ export interface MemoryConfig {
      * - `persona` 0.8: it turns round what the persona sets, at this or more, and never starts by itself (held out: 0 missed of 35).
      */
     mannerAt: { complaint: number | null; wish: number | null; form: number | null; persona: number | null };
+    /**
+     * 自述, the few sentences an Agent writes about itself (memory/self.ts; docs/design/2026-12-16-agent-in-its-own-words.md): "on" — once a
+     * week it is written, its owner sees it on the Agent's page and can change it, and is answered with it in their own conversation (nobody
+     * else ever is); "off" (default) — nothing is written, shown, used or spent, and what was written stays.
+     *
+     * off → `selfTesters` → "on" by `scripts/calibrate-self.ts` (its bars are written there): `--mode write`, `--mode use` and
+     * `--mode months`, run on both halves, read and accepted on 2026-12-24 (the design's "Measured before it is on"); and with testers, no
+     * more than one sentence in five edited or taken out (`self_owner_*` to `self_written`).
+     */
+    self: "off" | "on";
+    /** The owners (principal ids) for whom `self: "off"` is "on". */
+    selfTesters: string[];
   };
 }
 
@@ -1412,6 +1424,8 @@ const memorySchema = z.preprocess(renamedReviewWeight, z.strictObject({
     // "off" until the review bench has run with it (above): observing already changes the review's request.
     manner: z.enum(["off", "observe", "on"]).default("off"),
     mannerAt: defaulted({ complaint: surely(0.7), wish: surely(0.85), form: surely(0.4), persona: surely(0.8) }),
+    self: z.enum(["off", "on"]).default("off"),
+    selfTesters: z.array(z.uuid()).max(100).default([]),
   }),
 }).transform((m) => ({ ...m, summaryMinFoldWeight: m.summaryMinFoldWeight ?? Math.floor(m.summaryMaxWeight / 2) })));
 

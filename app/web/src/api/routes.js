@@ -133,6 +133,8 @@ export const sentByTxn = (conversationId, clientTxn) => request("GET", `/api/con
 export const listMessages = (conversationId, { before, limit } = {}) =>
   request("GET", withQuery(`/api/conversations/${seg(conversationId)}/messages`, { before, limit }));
 export const getMessage = (conversationId, seq, { voters } = {}) => request("GET", `/api/conversations/${seg(conversationId)}/messages/${seg(seq)}${voters === "all" ? "?voters=all" : ""}`);
+/** 知道了 to 「你被移出了…」 (the sync's `takenOut`). */
+export const seenTakenOut = (conversationId) => request("POST", `/api/conversations/${seg(conversationId)}/taken-out/seen`);
 export const setMute = (conversationId, muted) => request("PUT", `/api/conversations/${seg(conversationId)}/mute`, { muted });
 export const markRead = (conversationId, seq) => request("POST", `/api/conversations/${seg(conversationId)}/read`, { seq });
 
@@ -269,6 +271,10 @@ export const getAgentMemory = (agentId) => request("GET", `/api/agents/${seg(age
  * `manners` (怎么跟你说话; absent while the service only observes it): {active, watching}, each [{id, text, said: [my own words]}].
  */
 export const getAgentLearned = (agentId) => request("GET", `/api/agents/${seg(agentId)}/learned`);
+/** 自述 → {lines: [{id, text, isNew, byOwner}]}; the two writes answer the same. A PATCH is 404 once the sentence is gone. */
+export const getAgentSelf = (agentId) => request("GET", `/api/agents/${seg(agentId)}/self`);
+export const patchSelfLine = (agentId, lineId, text) => request("PATCH", `/api/agents/${seg(agentId)}/self/${seg(lineId)}`, { text });
+export const deleteSelfLine = (agentId, lineId) => request("DELETE", `/api/agents/${seg(agentId)}/self/${seg(lineId)}`);
 /** 对，就这样 → {ok}; 404 once it is gone. */
 export const confirmManner = (agentId, mannerId) => request("POST", `/api/agents/${seg(agentId)}/manners/${seg(mannerId)}/confirm`);
 /** 不是, or 撤销 of one the Agent speaks by → {ok}; 404 once it is gone. */

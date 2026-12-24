@@ -46,7 +46,7 @@ const asked = (o) => ({ limit: 20, before: null, signal: expect.any(AbortSignal)
 const full = (first, seq) => [hit(seq, first), ...Array.from({ length: 19 }, (_, i) => hit(seq - 1 - i, `其他${i}`))];
 const looking = () => screen.queryByText(/^正在往前找/)?.textContent ?? null;
 
-const listBox = () => screen.getByLabelText("搜索联系人、群聊");
+const listBox = () => screen.getByLabelText("搜索联系人、群聊、聊天记录");
 const typeInList = (value) => fireEvent.change(listBox(), { target: { value } });
 const openGroup = () => click(screen.getByText("周末小组", { selector: ".list-col .row-name" }));
 const openChatSearch = () => click(button("搜索本会话"));

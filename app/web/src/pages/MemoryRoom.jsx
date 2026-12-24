@@ -10,6 +10,7 @@ import { formatAt } from "../data/viewmodel.js";
 import { Lock, Pencil, Trash2 } from "../icons.js";
 import { Btn, IconBtn, Tag } from "../ui/primitives.jsx";
 import { useConfirmClick } from "../ui/useConfirmClick.js";
+import { SearchBox } from "./ChatList.jsx";
 import { useRowWrite } from "./useAction.js";
 
 /** `已用 N%` of a room: rounded, never above 100. */
@@ -344,6 +345,9 @@ function PermitRow({ permit, memory, leaving }) {
   );
 }
 
+/** With more notes than fit on a screen the room has a search box over them. */
+const SEARCH_FROM = 10;
+
 /**
  * One room. `agentId` null is 关于我 (shared by all my Agents); an Agent's id is its own notes. `memory` is
  * `useMemoryRoom`'s answer (the Agent's page reads both its rooms in one request); its room must be there.
@@ -370,8 +374,13 @@ export function MemoryRoom({ agentId = null, agentName, title, helper, memory })
   }, [room, drafts]);
   const setDraftOf = (id) => (draft) => setDrafts(({ [id]: _was, ...rest }) => (draft === null ? rest : { ...rest, [id]: draft }));
   const left = room.limit - room.used;
-  const open = room.notes.filter((n) => !n.vault);
-  const vault = room.notes.filter((n) => n.vault);
+  // The newest first: what was just added stands under the box it was added in, what an Agent just learned at the top.
+  const [query, setQuery] = useState("");
+  const many = room.notes.length > SEARCH_FROM;
+  const q = many ? query.trim().toLowerCase() : "";
+  const notes = room.notes.filter((n) => n.text.toLowerCase().includes(q)).reverse();
+  const open = notes.filter((n) => !n.vault);
+  const vault = notes.filter((n) => n.vault);
   const leaving = (note) =>
     refocus(note ? firstActionOf(section, neighbourOf(note.vault ? vault : open, note), () => addBox.current) : null);
   // Whom each note may be told to, by the name I know them by: only a note in the vault says so, everyone may be told of the others.
@@ -390,16 +399,7 @@ export function MemoryRoom({ agentId = null, agentName, title, helper, memory })
       <StaleLine memory={memory} />
       <AddRow agentId={agentId} left={left} full={room.maxNotes !== undefined && room.notes.length >= room.maxNotes} memory={memory} inputRef={addBox} />
       {orphans.map((o) => <OrphanRow key={o.id} agentId={agentId} text={o.text} memory={memory} onDone={() => setOrphans((held) => held.filter((x) => x !== o))} />)}
-      <ul className="memory-rows memory-open">
-        {open.map(row)}
-        {open.length === 0 && <li className="rows-empty">还没有记下的内容</li>}
-      </ul>
-      <div className="memory-vault">
-        <h4>保险箱 · {vault.length} 条</h4>
-        {/* What the vault is for, as it really is (ring 1b): a group may still use a note in the group it began in. */}
-        <p className="muted">{vaultScope(agentId !== null && agentName ? agentName : null, vault.some((n) => toldOf(n) !== ""))}</p>
-        <ul className="memory-rows">{vault.map(row)}</ul>
-      </div>
+      {/* Above the notes, which may be many: what I allowed is found without scrolling through them. */}
       {room.permits.length > 0 && (
         <div className="memory-permits">
           <h4>可以告诉谁</h4>
@@ -408,6 +408,17 @@ export function MemoryRoom({ agentId = null, agentName, title, helper, memory })
           </ul>
         </div>
       )}
+      {many && <SearchBox value={query} onChange={setQuery} placeholder="搜索记下的内容" />}
+      <ul className="memory-rows memory-open">
+        {open.map(row)}
+        {open.length === 0 && !(q && vault.length > 0) && <li className="rows-empty">{q ? "没有找到" : "还没有记下的内容"}</li>}
+      </ul>
+      <div className="memory-vault">
+        <h4>保险箱 · {vault.length} 条</h4>
+        {/* What the vault is for, as it really is (ring 1b): a group may still use a note in the group it began in. */}
+        <p className="muted">{vaultScope(agentId !== null && agentName ? agentName : null, vault.some((n) => toldOf(n) !== ""))}</p>
+        <ul className="memory-rows">{vault.map(row)}</ul>
+      </div>
     </section>
   );
 }

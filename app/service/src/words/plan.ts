@@ -151,6 +151,7 @@ export const WORDS_PLAN: readonly WordsEntry[] = [
   { table: "owner_notes", columns: ["text"], act: "whole", lock: "locked", why: "what their Agents remember of them, the vault included" },
   { table: "agent_notes", columns: ["text"], act: "whole", lock: "locked", why: "what an Agent remembers for itself" },
   { table: "agent_manners", columns: ["text"], act: "whole", lock: "locked", why: "how they want to be spoken to" },
+  { table: "agent_self_lines", columns: ["text"], act: "whole", lock: "locked", why: "what an Agent says of itself, to its owner alone" },
   { table: "lesson_digests", columns: ["text"], act: "whole", lock: "locked", why: "what an Agent learned in a week" },
   { table: "memory_changes", columns: ["ops"], act: "whole", lock: "locked", why: "each change of a note, its words before and after" },
   { table: "conversation_summaries", columns: ["text", "items"], act: "whole", lock: "locked", why: "what an Agent keeps of a long conversation" },

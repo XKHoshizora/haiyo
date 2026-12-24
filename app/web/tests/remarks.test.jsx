@@ -220,7 +220,7 @@ describe("wherever a name is drawn", () => {
     expect(rowNames().sort()).toEqual(["周末小组", "阿安"].sort());
     const preview = (name) => screen.getByText(name, { selector: ".list-col .row-name" }).closest("button").querySelector(".row-preview").textContent;
     expect(preview("周末小组")).toBe("阿安：大家好");
-    const box = screen.getByLabelText("搜索联系人、群聊");
+    const box = screen.getByLabelText("搜索联系人、群聊、聊天记录");
     fireEvent.change(box, { target: { value: "小安" } });
     expect(rowNames()).toContain("阿安");
     fireEvent.change(box, { target: { value: "阿安" } });

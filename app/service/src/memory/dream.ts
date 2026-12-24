@@ -13,7 +13,9 @@ import { hasExactly, operationList, parseAnswer } from "./ops.ts";
 import { dreamLines } from "./lines.ts";
 import { announce, errInfo, inLockedAgent, memoryNotice, reviewableAgent, type PipelineDeps, type ReviewContext } from "./pipeline.ts";
 import { todayIn } from "./review.ts";
-import { addsNothing, resortNote, sortNote, type SortDeps } from "./sort.ts";
+import { dueSelf } from "./self.ts";
+import { selfJob, type SelfJob } from "./self-writer.ts";
+import { addsNothing, judgeConfigured, resortNote, sortNote, type SortDeps } from "./sort.ts";
 import { count, countDreamOps } from "./stats.ts";
 import { getMemoryLanguage, getMemoryModel, getNewNotes, listAgentNotes, listOwnerNotes, roomOf, type NoteKind, type Sorted } from "./store.ts";
 import { coverWaiting } from "./coverage.ts";
@@ -279,8 +281,8 @@ export { dreamLines } from "./lines.ts";
 /** What the scheduler hands over for the three job kinds of this file (the scheduler's runner passes it on). */
 export interface DreamContext extends ReviewContext {
   dream: DreamState;
-  /** Asks the scheduler to run another job (a sweep asks for dreams, a nap for one). */
-  enqueue(job: DreamJob): void;
+  /** Asks the scheduler to run another job (a sweep asks for dreams and for what Agents write about themselves, a nap for a dream). */
+  enqueue(job: DreamJob | SelfJob): void;
 }
 
 export async function runDreamJob(deps: PipelineDeps, job: DreamJob | NapJob | SweepJob | ConvertJob, ctx: DreamContext): Promise<void> {
@@ -354,7 +356,10 @@ async function dueOwners(db: Db, config: Pick<Config, "memory">, now: number, on
   return rows;
 }
 
-/** One job per owner who dreams now, unless that owner's dream calls have failed three times in the day; then the notes that wait for their judgement. */
+/**
+ * One job per owner who dreams now, unless that owner's dream calls have failed three times in the day; one per Agent that is
+ * due to write about itself (self.ts `dueSelf`); then the notes that wait for their judgement.
+ */
 async function sweep(deps: PipelineDeps, ctx: DreamContext): Promise<void> {
   const now = deps.now();
   for (const r of await dueOwners(deps.db, deps.config, now, null)) {
@@ -366,6 +371,7 @@ async function sweep(deps: PipelineDeps, ctx: DreamContext): Promise<void> {
     if (failed.length >= TRIES_A_DAY || waitsForAllowance(ctx.dream, r.owner_id, now)) continue;
     ctx.enqueue({ kind: "dream", agentId: r.agent_id, conversationId: "dream", ownerId: r.owner_id, scope: "all" });
   }
+  if (judgeConfigured(deps)) for (const agentId of await dueSelf(deps.db, deps.config, new Date(now))) ctx.enqueue(selfJob(agentId));
   // Last: after an outage it may take minutes, and the dreams, queued by now, do not wait for it.
   await sortWaiting(deps, ctx.closing, ctx.dream.unanswered);
   await coverWaiting(deps, ctx.closing, ctx.dream.uncovered);

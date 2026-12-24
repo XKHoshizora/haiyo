@@ -379,11 +379,22 @@ export function dateTimeText(at, timeZone) {
 export function noQuotaText(details, now = Date.now()) {
   const free = details?.reason === "free_and_balance" || (details?.reason !== "balance" && Boolean(details?.resetsAt));
   if (!free) return "余额不足：这个模型需要余额才能使用。";
-  const when = details?.resetsAt ? resetTimeText(details.resetsAt, now) : null;
+  return `今天的免费额度和余额都已用完，${freeAgainText(details?.resetsAt, now)}`;
+}
+
+/** When the free allowance comes back: 「免费额度将在明天 00:00 重置。」 */
+function freeAgainText(resetsAt, now) {
+  const when = resetsAt ? resetTimeText(resetsAt, now) : null;
   // No time to show: the day it resets on is the site's accounting day, not the viewer's midnight, so no clock time is named.
-  if (!when) return "今天的免费额度和余额都已用完，免费额度会在每天重置。";
+  if (!when) return "免费额度会在每天重置。";
   // A date (it starts with a digit) is set apart from the words before it, as a time is.
-  return `今天的免费额度和余额都已用完，免费额度将在${/^\d/.test(when) ? " " : ""}${when} 重置。`;
+  return `免费额度将在${/^\d/.test(when) ? " " : ""}${when} 重置。`;
+}
+
+/** 用量与余额, once today's free allowance is used up: what pays now (`balance`: there is one), and when the allowance is back. */
+export function freeUsedUpText(resetsAt, balance, now = Date.now()) {
+  if (!balance) return noQuotaText({ reason: "free_and_balance", resetsAt }, now);
+  return `今天的免费额度已用完，现在从余额扣点。${freeAgainText(resetsAt, now)}`;
 }
 
 const AGENT_DELETED = "这个 Agent 已删除。";
@@ -414,6 +425,14 @@ const MEMORY_NOTE = {
   agent_deleted: AGENT_DELETED,
   not_found: "这条已经不存在了，已刷新。",
   note_changed: "这条刚刚在别处变过，所以这次没有改动。上面是现在的内容，还要这样做就再点一次。",
+};
+
+// A sentence of 自述 (changed or taken out). Gone while I was editing it: said under the sentences as they are now (pages/SelfText.jsx).
+const SELF_LINE = {
+  room_full: "写不下了：整段自述最多 200 个字左右。把这句写短一点，或者先删掉别的句子。",
+  note_refused: "这句不能写：看起来像指令、链接或密钥。",
+  agent_deleted: AGENT_DELETED,
+  not_found: "原来那句刚才已经不在了，所以没有改成。上面是现在的自述。",
 };
 
 /**
@@ -523,11 +542,12 @@ const AGENT = {
   memoryConfirm: MEMORY_CHANGE,
   memoryDiscard: MEMORY_CHANGE,
   memoryNote: MEMORY_NOTE,
+  selfLine: SELF_LINE,
 };
 
 /**
  * Why an Agent action was refused. action: create | edit | appellation | pause | resume | delete | avatar | look | lookFromMessage | lookRemove | lookDraft |
- * draft | confirm | discard | memoryUndo | memoryConfirm | memoryDiscard | memoryNote. `now` places a `no_quota` reset time.
+ * draft | confirm | discard | memoryUndo | memoryConfirm | memoryDiscard | memoryNote | selfLine. `now` places a `no_quota` reset time.
  */
 export function agentErrorText(action, error, now = Date.now()) {
   if (error?.code === "no_quota" && action in AGENT) return noQuotaText(error, now);

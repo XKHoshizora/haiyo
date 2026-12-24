@@ -6,7 +6,9 @@ name: Verify
 
 on:
   push:
-    branches: ["**"]
+    # (Not master: it only ever moves on to a commit that has just passed here on its branch, and a second run of it takes the runners
+    # from the branches that wait.)
+    branches: ["**", "!master"]
     paths:
       - "**"
       - "!docs/**"
