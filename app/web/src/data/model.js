@@ -121,6 +121,8 @@ export function initial() {
     agentContacts: null,
     /** conversation id → how many times I left it (see `stayOf`). */
     stays: {},
+    /** The groups somebody took me out of that I have not said 知道了 to, the last one first: [{conversationId, title (null: not known any more)}]. */
+    takenOut: [],
     /** conversation id → detached window {n, messages, hasOlder, focusSeq} (see the header). */
     windows: {},
     /** principal id → the version in its avatar URL (see the header). */
@@ -974,6 +976,7 @@ export function applySync(state, sync) {
     recalls: sameOwner ? filterValues(state.recalls ?? {}, (_set, id) => id in conversations) : {},
     hiddenByOperator: sameOwner ? filterValues(state.hiddenByOperator ?? {}, (_set, id) => id in conversations) : {},
     stays: bumpStays(state.stays, dropped),
+    takenOut: sync.takenOut ?? [],
     runs,
     streams,
     dismissed: filterValues(state.dismissed, (_runId, id) => id in conversations),
@@ -1122,6 +1125,14 @@ export function applyGone(state, conversationId) {
     groupRuns: without(state.groupRuns, conversationId),
     whispers: without(state.whispers ?? {}, conversationId),
   };
+}
+
+/** What a `gone` says of it: somebody took me out (`takenOut`: {title}), which I am told until I say 知道了 — or, without it, nothing (any more). */
+export function applyTakenOut(state, conversationId, takenOut = null) {
+  const held = state.takenOut ?? [];
+  const rest = held.filter((t) => t.conversationId !== conversationId);
+  if (!takenOut) return rest.length === held.length ? state : { ...state, takenOut: rest };
+  return { ...state, takenOut: [{ conversationId, title: takenOut.title ?? null }, ...rest] };
 }
 
 /**

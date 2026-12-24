@@ -548,7 +548,7 @@ describe("the note list", () => {
 });
 
 describe("the one-time hint (design A: off the card's face, once per person per browser)", () => {
-  const LINE = "小助手只会说卡片上给你看过的内容；保险箱里没被你点到的，会先问你。";
+  const LINE = "小助手只会说卡片上给你看过的内容；要保密的事，会先问你。";
   const hint = (seq) => li(seq).querySelector(".errand-hint");
   const KEY = `agent-family:errand-hint:${ME_ID}`;
 

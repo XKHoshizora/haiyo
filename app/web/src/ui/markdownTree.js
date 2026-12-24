@@ -6,6 +6,7 @@
 // whole text is shown plain. A string holding a bidirectional control is not trusted either: it is cleaned, in place,
 // and a link's text is put through the worker's own rule again (one line, 200 characters). And where a link goes:
 // the host shown after every link's text (`shownHost`).
+import { mailOf } from "../../../shared/addresses.mjs";
 import { diagramKind } from "./diagramSource.js";
 import { extraCardElements } from "./displayCards.js";
 import { withoutMarks } from "./mentionMarks.js";
@@ -57,7 +58,7 @@ function propsOk(tag, props, katex) {
       if (name !== "style" && hasBidiControls(value)) props[name] = withoutBidiControls(value);
     } else if (!ELEMENTS.get(tag).includes(name)) {
       return false;
-    } else if (name === "href" ? safeHref(value) !== value : name === "align" ? !ALIGN.has(value) : name === "start" ? !Number.isSafeInteger(value) : true) {
+    } else if (name === "href" ? safeHref(value) !== value && mailOf(value) === null : name === "align" ? !ALIGN.has(value) : name === "start" ? !Number.isSafeInteger(value) : true) {
       return false;
     }
   }

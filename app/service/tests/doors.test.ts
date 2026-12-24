@@ -233,6 +233,7 @@ const DOORS: Record<string, Row> = {
   "POST /api/sync/catchup": [200, { positions: new Map([[the.conversation, 0]]) }, A_MEMBERS_TOO],
   "PUT /api/conversations/:id/mute": [200, { muted: true }, A_MEMBERS_TOO],
   "PUT /api/conversations/:id/pin": [200, { pinned: true }, A_MEMBERS_TOO],
+  "POST /api/conversations/:id/taken-out/seen": [200, {}, { but: { member: [200, "it is said of one's own stay that ended, and theirs has not"] }, same: "having read of a removal that is not there is no news to anybody" }],
   "PATCH /api/conversations/:id": [200, { title: "x" }, { but: { member: [403, NOT_THE_CREATOR] } }],
   "PUT /api/conversations/:id/avatar": [200, {}, { raw: picture, but: { member: [403, NOT_THE_CREATOR] } }],
   "DELETE /api/conversations/:id/avatar": [200, {}, { but: { member: [403, NOT_THE_CREATOR] }, last: true }],

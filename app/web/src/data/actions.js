@@ -35,6 +35,7 @@ import {
   unstageItem,
   applyExternal,
   applyGone,
+  applyTakenOut,
   searchedEntries,
   applyGroupRun,
   applyModels,
@@ -1663,7 +1664,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       attempt(() => api.getConversationTimers(conversationId), { map: (answer) => (Array.isArray(answer?.timers) ? answer.timers : []), text: commonErrorText }),
     loadAgentTimers: (agentId) => attempt(() => api.getAgentTimers(agentId), { map: (answer) => (Array.isArray(answer?.timers) ? answer.timers : []), text: commonErrorText }),
     stopTimer: (timerId) => attempt(() => api.stopTimer(timerId), { text: commonErrorText }),
-    resumeTimer: (timerId) => attempt(() => api.resumeTimer(timerId), { text: commonErrorText }),
+    resumeTimer: (timerId) => attempt(() => api.resumeTimer(timerId), { text: (error) => (error.code === "timer_past" ? "这个时间已经过了" : commonErrorText(error)) }),
     changeTimer: (timerId, body) =>
       attempt(() => api.changeTimer(timerId, body), { text: (error) => (error.code === "timer_past" ? "这个时间已经过了，换一个吧" : error.code === "timer_same" ? "这个时间已经有同样的一件了" : commonErrorText(error)) }),
     confirmManner: (agentId, mannerId) => attempt(() => api.confirmManner(agentId, mannerId), memoryWrite(agentId)),
@@ -2278,6 +2279,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       call(() => api.setMute(conversationId, muted), () => request({ conversation: conversationId }), staleConversation(conversationId)),
     setPin: (conversationId, pinned) =>
       call(() => api.setPin(conversationId, pinned), () => request({ conversation: conversationId }), staleConversation(conversationId)),
+    seenTakenOut: (conversationId) => call(() => api.seenTakenOut(conversationId), () => setModel(applyTakenOut(getModel(), conversationId))),
     renameGroup: (conversationId, title) =>
       call(() => api.renameGroup(conversationId, title), () => request({ conversation: conversationId }), staleConversation(conversationId)),
     /** The group's new avatar (the creator): the conversation is fetched again, with its new avatar version. */

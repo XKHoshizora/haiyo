@@ -343,6 +343,50 @@ describe("who", () => {
     expect((await api(app, g.owner, "GET", `/api/conversations/${g.conv}/timers`)).json.timers).toEqual([expect.objectContaining({ state: "stopped" })]);
   });
 
+  it("撤销 after 停掉: whoever may stop it takes a member's stop back; the owner's own stop only the owner; nobody from outside", async () => {
+    const g = await grouped("tm_undo", "tmundo");
+    await sets(g, "@tmundo 每晚九点提醒大家打卡", { do: "set", repeat: "daily", time: "21:00", what: "提醒大家打卡" }, "好，每晚九点。");
+    const { id } = (await timersOf(g.agent.id))[0]!;
+    const press = async (who: Actor, what: "stop" | "resume") => api(app, who, "POST", `/api/timers/${id}/${what}`, {});
+    const stranger = await signUp(app, "tm_undo_x");
+    // A running one is no business of a member's 继续.
+    expect((await press(g.member, "resume")).status).toBe(404);
+    await press(g.member, "stop");
+    expect((await press(stranger, "resume")).status).toBe(404);
+    expect((await press(g.member, "resume")).json).toMatchObject({ state: "on", why: null, next: "2026-12-16T13:00:00.000Z" });
+    await press(g.member, "stop");
+    expect((await press(g.owner, "resume")).json).toMatchObject({ state: "on" });
+    await press(g.owner, "stop");
+    expect((await press(g.member, "resume")).status).toBe(404);
+    expect((await press(g.owner, "resume")).json).toMatchObject({ state: "on" });
+  });
+
+  it("撤销 is for the stop of a moment ago: not an old one, not one whose message was taken back, not beside the same one set again", async () => {
+    const w = await owned("tm_undo_not");
+    const first = await say(w.owner, w.conv, "每周一早上八点告诉我这周的天气");
+    gateway.callTools([{ name: TIMER, input: WEEKLY }]).reply("好。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    const { id } = (await timersOf(w.agent.id))[0]!;
+    const press = async (what: "stop" | "resume") => api(app, w.owner, "POST", `/api/timers/${id}/${what}`, {});
+    await press("stop");
+    await db.query("update agent_timers set changed_at = now() - interval '11 minutes' where id = $1", [id]);
+    expect((await press("resume")).json).toMatchObject({ error: "timer_ended" });
+    await db.query("update agent_timers set changed_at = now() where id = $1", [id]);
+    // The same thing at the same time, from the same words, running beside it.
+    const { rows } = await db.query<{ id: string }>(
+      `insert into agent_timers (agent_id, owner_id, conversation_id, n, rule, what, said, said_seq, said_seqs, next_at, zone, from_at, what_mac)
+       select agent_id, owner_id, conversation_id, n + 1, rule, what, said, said_seq, said_seqs, now() + interval '1 day', zone, from_at, what_mac from agent_timers where id = $1 returning id`,
+      [id],
+    );
+    expect((await press("resume")).json).toMatchObject({ error: "timer_same" });
+    await db.query("delete from agent_timers where id = $1", [rows[0]!.id]);
+    expect((await press("resume")).json).toMatchObject({ state: "on" });
+    // The words it was made from are gone: it stopped with them, and stays so.
+    expect((await api(app, w.owner, "POST", `/api/conversations/${w.conv}/messages/${first}/recall`, {})).status).toBe(200);
+    expect((await timersOf(w.agent.id))[0]).toMatchObject({ state: "stopped", why: "owner", said: "" });
+    expect((await press("resume")).json).toMatchObject({ error: "timer_ended" });
+  });
+
   it("someone who joined a group after the owner's words is never shown them: the fact before a timer's answer leaves the sentence out", async () => {
     const g = await grouped("tm_late", "tmlate");
     await sets(g, "@tmlate 每晚九点提醒大家打卡", { do: "set", repeat: "daily", time: "21:00", what: "提醒大家打卡" }, "好。");

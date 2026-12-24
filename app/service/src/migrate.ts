@@ -197,7 +197,9 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
     "178's Down REFUSES, saying how many and changing nothing, while any stored words are locked, as 177's does. Otherwise it drops the index a search goes back through a chat by and makes the four indexes over words again, and it writes the words of every question with buttons beside its message once more (message_cards.search_text), for the search from before it. Until it is undone that search finds no such question and reads slowly. No message is changed. It must be undone before 177.",
   "177_words_locked":
     "177's Down REFUSES, saying how many and changing nothing, while any stored words are locked: the code before 177 cannot open them. Otherwise it drops text_keys (the known word of each key in TEXT_KEYS, and how far the locking had come), words_found_open, the indexes and functions that find open words, and puts the lengths of thirteen text columns and the size of one JSON column back. No message or note is changed. Undo before 176.",
-  "182_membership_pinned": "182's Down drops memberships.pinned. Which chats each person keeps at the top of their list is forgotten. Nothing else changes. Undo before 181.",
+  "183_membership_pinned": "183's Down drops memberships.pinned. Which chats each person keeps at the top of their list is forgotten. Nothing else changes. Undo before 182.",
+  "182_taken_out":
+    "182's Down drops the index a sync finds the groups by that somebody took its person out of. Every such line that waited when 182 was applied stays said; none is brought back. Undo before 181.",
   "181_self_lines":
     "181's Down drops the table agent_self_lines (every sentence an Agent wrote about itself, with those its owner wrote or took out: lost for good), agents.self_from and agents.self_next_at (from when on each Agent's words are read for it, and when it may try next). The code before it reads none of them. No message or note is changed. Undo before 180.",
   "180_audit_restores":

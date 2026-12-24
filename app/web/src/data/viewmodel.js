@@ -1215,6 +1215,17 @@ export function whisperText(w, timeZone) {
   return when === null ? w.text : `额度用完了，${when} 恢复。`;
 }
 
+/**
+ * My whispers of a chat without the one that its failed reply's notice (`run`) says too: that the points are used up. The notice stays,
+ * for it is near the box and has the way out; the whisper is there again once the notice is put away. (The same one: the newest that tells
+ * of the same allowance, or, like the notice, of the balance alone.)
+ */
+export function whispersBeside(whispers, run) {
+  if (run?.error !== "no_quota") return whispers;
+  const said = whispers.findLast((w) => w.kind === "allowance" && (w.resetsAt ?? null) === (run.resetsAt ?? null));
+  return said ? whispers.filter((w) => w !== said) : whispers;
+}
+
 /** Every such moment the held model knows of, as ms (offers still made), for the store's one timer. */
 export function deadlinesOf(model) {
   const out = [];
@@ -1771,13 +1782,19 @@ function othersAgentView(p, version, ownerId) {
   };
 }
 
+/** Whether nothing is left of an allowance (a site that gives none has none to use up). */
+function allUsed({ used, allowance }) {
+  const [spent, all] = [microPoints(used), microPoints(allowance)];
+  return spent !== null && all !== null && all > 0n && spent >= all;
+}
+
 /** Usage with every amount of points also as display text (`formatPoints`). */
 function usageView(u) {
   if (!u) return null;
   return {
     ...u,
     balanceText: balancePoints(u.balance),
-    free: u.free ? { ...u.free, allowanceText: displayPoints(u.free.allowance), usedText: displayPoints(u.free.used) } : null,
+    free: u.free ? { ...u.free, allowanceText: displayPoints(u.free.allowance), usedText: displayPoints(u.free.used), usedUp: allUsed(u.free) } : null,
     memory: u.memory ? { ...u.memory, allowanceText: displayPoints(u.memory.allowance), usedText: displayPoints(u.memory.used) } : null,
     recent: (Array.isArray(u.recent) ? u.recent : []).map((r) => ({ ...r, pointsText: displayPoints(r.points) })),
     // Web searches, a line of their own per Agent (lane websearch2): only entries with a count above 0.
@@ -2018,6 +2035,7 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
     attachmentsPerMessage: perMessage,
     account: model.me,
     loaded: model.synced,
+    takenOut: model.takenOut ?? [],
     agentListFailed: model.agentListFailed === true,
     /** Whether `/api/social` (friends, requests, blocks) has answered: it comes after the sync, so a list of friends waits for it too. */
     socialLoaded: Boolean(social),

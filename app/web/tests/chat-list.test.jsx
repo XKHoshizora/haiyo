@@ -41,9 +41,9 @@ describe("[草稿]", () => {
     expect(row("小安").querySelector(".row-draft").textContent).toBe("[草稿]");
     expect(rowNames()).toEqual(["阿波", "周末小组", "小安"]);
     // (The list's own search finds it by them.)
-    fireEvent.change(screen.getByLabelText("搜索联系人、群聊"), { target: { value: "周末的事" } });
+    fireEvent.change(screen.getByLabelText("搜索联系人、群聊、聊天记录"), { target: { value: "周末的事" } });
     expect(rowNames()).toEqual(["小安"]);
-    fireEvent.change(screen.getByLabelText("搜索联系人、群聊"), { target: { value: "" } });
+    fireEvent.change(screen.getByLabelText("搜索联系人、群聊、聊天记录"), { target: { value: "" } });
 
     await open("小安");
     await type("");

@@ -578,7 +578,7 @@ describe("a reply's citations are beside its text: wherever its text is shown bu
       principals: {},
     }));
     await openChats({ groupMessages: [wire(G1, 2, ANN, TYPED)], api: { searchAll } });
-    fireEvent.change(screen.getByLabelText("搜索联系人、群聊"), { target: { value: "春熙路" } });
+    fireEvent.change(screen.getByLabelText("搜索联系人、群聊、聊天记录"), { target: { value: "春熙路" } });
     await elapse(300);
     const rows = [...document.querySelectorAll(".list-col .row-preview mark")].map((m) => m.closest("button").querySelector(".row-preview").textContent);
     expect(rows.sort()).toEqual([`安的助手：${STORED}`, `小安：${TYPED}`].sort());

@@ -105,14 +105,16 @@ files have one each and `image-viewer.spec.mjs` has two. Registration defaults t
   own chunk, with KaTeX's styles) turns it into React elements. `src/ui/AgentText.jsx` shows the plain text until the
   tree has come; `src/ui/markdownView.jsx` renders only texts near the visible part of a conversation, within 30 000
   elements per conversation, and turns texts rich at most 3 000 elements per animation frame (also when the tree was
-  already kept: a conversation opened again). No raw HTML, http(s) links only, images as links, nothing fetched; maths
-  is `$$…$$` only. A link's content is one plain text, always followed by one space and its real host in ASCII brackets
+  already kept: a conversation opened again). No raw HTML, http(s) links only (and an
+  e-mail address that is itself the text), images as links, nothing fetched; maths is `$$…$$` only. A link's content is one plain text, always followed by one space and its real host in ASCII brackets
   (`文档 (docs.example)`); bidirectional controls are removed from everything shown. Which addresses written in a text are links is
   the one rule of `../shared/addresses.mjs`, which the service reads as well: with `https://` or without (`example.org/books`,
   `www.example.org`: a real ending, never a file's name, a version, a name in code or an e-mail address). Nobody puts a space between
   Chinese or Japanese and an address, so a full-width mark ends it, and a letter that is not ASCII belongs to it only where a word begins in
   its path or query (`…/wiki/北京`, `?q=北京&x=1`; not `https://example.com看看`); a host written with such letters is no link. In a person's
-  message, which is no Markdown, the same rule makes its addresses links (`src/ui/MentionText.jsx`). A reply being written keeps and
+  message, which is no Markdown, the same rule makes its addresses links (`src/ui/MentionText.jsx`). An e-mail address written out is a link of the
+  page alone (`writtenLinks`, `mailOf` there): it begins a letter to exactly the address that is read, with no subject or words, and no other
+  text can stand for it; in a reply whose links are held it is text. A reply being written keeps and
   shows its first 20 000 characters
   (`src/data/model.js` `STREAM_CHARS`). The chat list's preview of an Agent's message has its Markdown markers taken
   out by `src/ui/markdownPreview.js` (no library).

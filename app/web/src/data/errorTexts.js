@@ -379,11 +379,22 @@ export function dateTimeText(at, timeZone) {
 export function noQuotaText(details, now = Date.now()) {
   const free = details?.reason === "free_and_balance" || (details?.reason !== "balance" && Boolean(details?.resetsAt));
   if (!free) return "余额不足：这个模型需要余额才能使用。";
-  const when = details?.resetsAt ? resetTimeText(details.resetsAt, now) : null;
+  return `今天的免费额度和余额都已用完，${freeAgainText(details?.resetsAt, now)}`;
+}
+
+/** When the free allowance comes back: 「免费额度将在明天 00:00 重置。」 */
+function freeAgainText(resetsAt, now) {
+  const when = resetsAt ? resetTimeText(resetsAt, now) : null;
   // No time to show: the day it resets on is the site's accounting day, not the viewer's midnight, so no clock time is named.
-  if (!when) return "今天的免费额度和余额都已用完，免费额度会在每天重置。";
+  if (!when) return "免费额度会在每天重置。";
   // A date (it starts with a digit) is set apart from the words before it, as a time is.
-  return `今天的免费额度和余额都已用完，免费额度将在${/^\d/.test(when) ? " " : ""}${when} 重置。`;
+  return `免费额度将在${/^\d/.test(when) ? " " : ""}${when} 重置。`;
+}
+
+/** 用量与余额, once today's free allowance is used up: what pays now (`balance`: there is one), and when the allowance is back. */
+export function freeUsedUpText(resetsAt, balance, now = Date.now()) {
+  if (!balance) return noQuotaText({ reason: "free_and_balance", resetsAt }, now);
+  return `今天的免费额度已用完，现在从余额扣点。${freeAgainText(resetsAt, now)}`;
 }
 
 const AGENT_DELETED = "这个 Agent 已删除。";

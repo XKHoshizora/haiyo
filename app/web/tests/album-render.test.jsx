@@ -356,7 +356,7 @@ describe("a caption's mentions in a pending reply's quote and in search hits", (
   it("the global search's row: the matched file first, then the caption with its mention as @name", async () => {
     installBrowser();
     await openApp({ sync: IN_CHAT([]), api: { searchAll: vi.fn(async () => ({ messages: [hitOf()], nextBefore: null, principals: {} })) } });
-    fireEvent.change(screen.getByLabelText("搜索联系人、群聊"), { target: { value: "photo" } });
+    fireEvent.change(screen.getByLabelText("搜索联系人、群聊、聊天记录"), { target: { value: "photo" } });
     await act(async () => vi.advanceTimersByTimeAsync(300));
     await flush();
     const row = document.querySelector(".list-col .row-preview mark").closest("button");
@@ -380,7 +380,7 @@ describe("a caption's mentions in a pending reply's quote and in search hits", (
   it("a hit whose caption matched: the first file stands for the files", async () => {
     installBrowser();
     await openApp({ sync: IN_CHAT([]), api: { searchAll: vi.fn(async () => ({ messages: [hitOf()], nextBefore: null, principals: {} })) } });
-    fireEvent.change(screen.getByLabelText("搜索联系人、群聊"), { target: { value: "这些" } });
+    fireEvent.change(screen.getByLabelText("搜索联系人、群聊、聊天记录"), { target: { value: "这些" } });
     await act(async () => vi.advanceTimersByTimeAsync(300));
     await flush();
     expect(document.querySelector(".list-col .row-preview mark").closest(".row-preview").textContent).toBe("小安：合同.pdf 等 3 个附件 · @阿波 这些");

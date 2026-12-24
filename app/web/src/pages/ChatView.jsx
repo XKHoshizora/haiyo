@@ -44,7 +44,7 @@ import { forgetSourcesChoices } from "./WebSources.jsx";
 import { ChatHitRow, SearchFooter } from "./SearchHits.jsx";
 import { useJumpTo } from "./useJumpTo.js";
 import { useMessageSearch } from "./useMessageSearch.js";
-import { externalRunLine, isReplying, placeWhispers, searchHitView } from "../data/viewmodel.js";
+import { externalRunLine, isReplying, placeWhispers, searchHitView, whispersBeside } from "../data/viewmodel.js";
 import { Whisper } from "./Whisper.jsx";
 import { LookAvatarButton, lookAgentOf } from "./LookPicture.jsx";
 import { Search, Menu, ChevronLeft, ChevronsUp, X, Users } from "../icons.js";
@@ -414,7 +414,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
   }, [finish]);
   // My whispers (悄悄话) among the messages, each after the message it follows, and the reply's bubble: at the end while it is
   // written, in its stored message's place while it finishes — so a whisper after that message is below it, and stays (`placeWhispers`).
-  const whispers = conv.whispers ?? [];
+  const whispers = whispersBeside(conv.whispers ?? [], failedRun);
   const rows = placeWhispers(messages, whispers, { complete: !hasOlder, toEnd: !detached, bubble: finishing ? finishing.messageId : replying ? true : null });
   // The time, as a centred line of its own (the owner's choice, 2026-12-16: version B, as WeChat), before the first message shown and
   // before one after a pause (ui/timeLines.js) — no longer over each message. A line belongs to its message (its key), so loading older

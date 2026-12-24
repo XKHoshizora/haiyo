@@ -3183,8 +3183,10 @@ already is answered as it is → 200 Timer. 404 for anyone else (and for an Agen
 
 #### `POST /api/timers/:id/resume`
 
-*Session: required.* 继续: its owner, for a paused timer — on again at its next moment from now (on already: as it is) → 200 Timer. 409
-`timer_ended` for one stopped or done, `timer_past` for a once whose moment has passed. 404 for anyone else.
+*Session: required.* 继续: its owner, for a paused timer — on again at its next moment from now (on already: as it is) → 200 Timer. The same
+is 撤销 after 停掉, within ten minutes of it: its owner takes back their own stop or a member's, a current member of its group a member's; not
+when the message it was set from is gone. 409 `timer_ended` for one stopped longer ago or done, `timer_past` for a once whose moment has
+passed, `timer_same` when the same was set again since. 404 for anyone else.
 
 #### `PATCH /api/timers/:id`
 
@@ -5925,7 +5927,14 @@ unread, the chat keeps the whole `unread` number. A new stay starts unmuted (mig
 *Session: required.* Set 置顶聊天 for your own current membership in any conversation, by the same rule as the mute above. Body `{"pinned": boolean}`.
 Returns 200 `{"ok": true}`, or 404 `not_found` without a current seat. Only your sessions get the conversation refresh: nobody else is told.
 When on, only your own sync and single-conversation entry add `pinned: true`, and the web client lists the chat above those that are not pinned.
-A new stay starts unpinned (migration `182_membership_pinned`). Its Down forgets only which chats were pinned.
+A new stay starts unpinned (migration `183_membership_pinned`). Its Down forgets only which chats were pinned.
+
+#### `POST /api/conversations/:id/taken-out/seen`
+
+*Session: required.* 知道了 to 「你被移出了…」. No body. → 200 `{"ok": true}`, also when nothing waited or there is no such conversation. Nothing
+is stored for the line but the stay that ended: its notice of the removal ended it past what you had read, and this moves the marker of that
+stay to its end (`src/conversations/taken-out.ts`; migration `182_taken_out` has the index, and tells nobody of a removal from before it).
+Leaving by yourself is never listed, nor a group you are in again. Your other sessions get a `gone` without `takenOut`: they drop the line.
 
 #### `POST /api/conversations/:id/read`
 
@@ -6036,11 +6045,13 @@ How they work together is under Sync and realtime below.
 #### `GET /api/sync`
 
 *Session: required.* Everything a client loads at start → 200 `{"me", "social", "unreadTotal", "conversations", "principals",
-"messages", "whispers"?}` (shape under Wire shapes). `unreadTotal` is the number on the app icon (Push notifications, The number). `social` is `{"enabled": boolean}`: the site's Agent social switch
+"messages", "whispers"?, "takenOut"?}` (shape under Wire shapes). `unreadTotal` is the number on the app icon (Push notifications, The number). `social` is `{"enabled": boolean}`: the site's Agent social switch
 (`SOCIAL.enabled`); a client shows nothing of Agent social while it is false. `whispers` (only when there are any): your own whispers (Whispers)
 — every open one, and the answered or expired ones that follow a message `messages` holds (all of a conversation whose
 messages are all there) —, at most 500 (every open one first, then the newest answered or expired ones), ascending by
-`afterSeq`, then `createdAt`, per conversation in `conversations` order. Limit: 60 per minute.
+`afterSeq`, then `createdAt`, per conversation in `conversations` order. `takenOut` (only when there are any): the groups somebody
+took you out of, newest first, `{"conversationId", "title": string | null}`, until you say so (`POST …/taken-out/seen`); `title` is null
+once the group was renamed after you were gone. Limit: 60 per minute.
 
 #### `POST /api/sync/catchup`
 
@@ -7428,7 +7439,8 @@ Clients must ignore fields and events they do not know: later batches add more.
 { "type": "message", "message": WireMessage }   // rendered for you (your Agent's reply comes once more when its run is
                                                 //  charged, with `via`: Wire shapes)
 { "type": "conversation", "id": "…" }   // title, members, creator, closed, or a direct chat's canSend changed: GET /api/conversations/:id
-{ "type": "gone", "id": "…" }           // you are not a member now (left or removed): drop the conversation
+{ "type": "gone", "id": "…" }           // you are not a member now (left or removed): drop the conversation. With
+                                        // `"takenOut": {"title"}` somebody took you out: say so until `POST …/taken-out/seen`
 { "type": "social" }                    // your friends, requests or blocks changed: GET /api/social
 { "type": "agent", "id": "…" }          // one of your Agents changed (edit, pause, resume, delete, avatar), or one of its
                                         // persona proposals was made, confirmed or discarded: GET /api/agents/:id, and
@@ -7540,6 +7552,7 @@ downloads.
   "conversations": [ /* Conversation, see Wire shapes; the ones you are a current member of */ ],
   "principals": [{ "id": "…", "handle": "bob", "displayName": "Bob", "avatarVersion": 0, "kind": "human" | "agent" }],   // Principal, by handle; an Agent adds "ownerId", "intro", "field", and "lookRevision" when it has a look you may see
   "messages": [ /* WireMessage: per conversation its newest 30 visible messages, ascending by seq */ ]
+  // "takenOut": [{ "conversationId", "title": string | null }] only when somebody took you out of a group and you have not said 知道了
 }
 ```
 
@@ -7618,7 +7631,7 @@ the number you have was read at its seq or later.
 
 **Leaving and coming back.** `gone` says "not a member now", decided when it is delivered, so it can
 arrive more than once for one departure (a change announced just before you left is delivered after it);
-ignore a `gone` for a conversation you no longer hold. After `gone` nothing of that conversation reaches
+ignore a `gone` for a conversation you no longer hold, but for what it says of `takenOut` (its absence too: read elsewhere). After `gone` nothing of that conversation reaches
 you — unless you are added again: then it reappears with a `conversation` event (fetch it; your new stay
 starts at the join notice, nothing from before it or from your earlier stay is shown).
 

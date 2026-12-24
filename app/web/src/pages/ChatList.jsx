@@ -16,6 +16,7 @@ import { useJumpTo } from "./useJumpTo.js";
 import { useMessageSearch } from "./useMessageSearch.js";
 import { searchHitView } from "../data/viewmodel.js";
 import { StartHere } from "./StartHere.jsx";
+import { TakenOutLines } from "./TakenOut.jsx";
 
 const FILTERS = [
   ["all", "全部"],
@@ -114,9 +115,10 @@ export function ChatList({ shown = true }) {
           </div>
         }
       />
-      <SearchBox value={query} onChange={setQuery} placeholder="搜索联系人、群聊" />
+      <SearchBox value={query} onChange={setQuery} placeholder="搜索联系人、群聊、聊天记录" />
       <Pills options={FILTERS} value={filter} onChange={setFilter} label="会话筛选" />
       <ul className="rows">
+        {!q && <TakenOutLines />}
         {rows.map((c) => (
           <li key={c.id}>
             <button

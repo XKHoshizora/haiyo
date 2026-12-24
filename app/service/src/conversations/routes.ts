@@ -12,6 +12,7 @@ import { requirePrincipal } from "../session.ts";
 import type { Change } from "./events.ts";
 import { addMember, assertMayChangeAvatar, createGroup, groupAvatarKey, joinGroup, removeMember, renameGroup, swapGroupAvatar } from "./groups.ts";
 import { groupsOn, listMembers } from "./store.ts";
+import { seenTakenOut } from "./taken-out.ts";
 import { pushWhispers } from "../whispers/routes.ts";
 
 const empty = z.object({});
@@ -79,6 +80,19 @@ export function registerConversationRoutes(app: FastifyInstance, agentGroupChang
     { schema: { params: idParams, querystring: empty, body: z.object({ pinned: z.boolean() }).strict(), response: { 200: ok } } },
     async (req) => {
       await choose(req, req.params.id, "pinned", req.body.pinned);
+      return { ok: true as const };
+    },
+  );
+
+  // 知道了 to 「你被移出了…」. Mine alone, and my other pages drop the line too. Nothing waiting there (said on another device, never a
+  // member, no such group) is the same answer: there is nothing left to say, and nothing is told of the group.
+  api.post(
+    "/api/conversations/:id/taken-out/seen",
+    { schema: { params: idParams, querystring: empty, response: { 200: ok } } },
+    async (req) => {
+      const me = await requirePrincipal(req);
+      const id = req.params.id;
+      if (await seenTakenOut(db, me.id, id)) conversations.publish({ messages: [], conversations: [{ conversationId: id, principalIds: [me.id] }] }, req.log);
       return { ok: true as const };
     },
   );

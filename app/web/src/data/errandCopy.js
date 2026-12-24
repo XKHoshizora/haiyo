@@ -134,7 +134,7 @@ export const VAULT_LAPSED = "这次已经结束，不用选了。";
 /** A report's label (above X's text, drawn plain). */
 export const reportLabel = (n) => `转述 · 和${n.y}的对话 ›`;
 /** Shown once, at the first errand. */
-export const firstErrandText = (n) => `${n.x}只会说卡片上给你看过的内容；保险箱里没被你点到的，会先问你。`;
+export const firstErrandText = (n) => `${n.x}只会说卡片上给你看过的内容；要保密的事，会先问你。`;
 
 // ── B's own conversation with Y
 /** The received card once the opening is posted (beside it, `VIEW_THREAD`). */

@@ -135,7 +135,7 @@ describe("conversation list", () => {
 
   it("the search box filters conversations locally by name, handle and last message", async () => {
     await openApp();
-    const box = screen.getByLabelText("搜索联系人、群聊");
+    const box = screen.getByLabelText("搜索联系人、群聊、聊天记录");
     fireEvent.change(box, { target: { value: "@ann" } });
     expect(rowNames()).toEqual(["小安"]);
     fireEvent.change(box, { target: { value: "周末" } });

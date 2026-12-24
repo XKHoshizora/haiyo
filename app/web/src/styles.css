@@ -446,6 +446,10 @@ html[data-kbd="plain"][data-shell] .app { height: 100%; }
 .row-more[aria-expanded="false"]::after { content: " ▸"; }
 .rows-label { padding: 8px 20px 4px; font-size: 12px; color: var(--ink-3); }
 .rows-note { padding: 10px 20px; font-size: 13px; line-height: 1.5; color: var(--ink-3); }
+/* 「你被移出了…」 (pages/TakenOut.jsx): one quiet line over the chats, its 知道了 at the end of it. */
+.taken-out { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-block: 4px; color: var(--ink-2); }
+.taken-out span { min-width: 0; overflow-wrap: anywhere; }
+.taken-out .btn { flex: none; }
 /* A setting asked in the list itself (通知里显示什么): its answers each a 44 px target, wrapping at 360 px. */
 .rows-setting { padding: 2px 20px 10px; }
 .rows-setting .checks { margin: 0; gap: 0; }
@@ -1026,7 +1030,9 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 .memory-vault h4 { margin: 0 0 8px; font-size: 14px; color: var(--ink-2); }
 .memory-vault .memory-row { background: rgba(var(--glass-rgb), 0.7); }
 .memory-vault .memory-rows:empty { display: none; }
-.memory-permits { margin-top: 18px; }
+.memory-permits { margin: 18px 0; }
+/* Its search is as wide as the notes under it (in the lists it keeps their margins). */
+.memory-room .search { margin: 0 0 12px; }
 .memory-permits h4 { margin: 0 0 8px; font-size: 14px; color: var(--ink-2); }
 /* What I said over two messages stands on two lines. */
 .memory-permits .memory-said { margin: 2px 0 0; white-space: pre-line; overflow-wrap: anywhere; }
@@ -1542,6 +1548,9 @@ form.page-body .member-rows { max-width: var(--field-w); }
 .check input, .checks input { width: 18px; height: 18px; accent-color: var(--purple); flex: none; }
 .stack-actions { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
 .member-rows + .stack-actions { margin-top: 14px; }
+/* What a button does stands right under it, the next button further off. */
+.leave-choices > p { margin: -4px 0 0; }
+.leave-choices > .btn:not(:first-child) { margin-top: 10px; }
 .stack-actions.row-actions { flex-direction: row; flex-wrap: wrap; margin-top: 14px; }
 .row-actions > .muted { flex: 1 1 100%; margin: 0; }
 /* 接入外部 Agent (ConnectAgent.jsx): the one command — wrapped, never a sideways scroll, selected whole by one tap — and the six digits
@@ -1763,6 +1772,10 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
 .toast {
   max-width: 560px; margin: 0; padding: 10px 18px; border-radius: 12px; background: var(--toast-bg); color: var(--toast-ink); font-size: 14px; box-shadow: var(--shadow-toast);
 }
+/* 撤销: the one part of it that takes a tap, a finger's size without making the toast taller. */
+.toast-undo { pointer-events: auto; margin: -12px -14px -12px 8px; padding: 12px 14px; border: 0; background: none; color: inherit; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+/* 正在打开…: not for a chat that is there within a blink. */
+.toast-waiting { animation: model-fade 0.15s 0.35s backwards; }
 
 /* ───────── 会话资料 beside the chat in a window not much wider than the columns: the chat's header keeps who it is with. 群资料 gives way (the panel has
    打开群资料), and so does what stands before the model, as on a phone. */
@@ -2035,7 +2048,7 @@ button.viewer-original-btn { background: none; }
 .group-picture .avatar-fallback img { border-radius: 50%; }
 
 /* A touch screen or a narrow one: the buttons of a dialog's foot, of a panel's action stack, of a notice, of the persona card and of the blocks page's rows, and a dialog form's own button (the add dialog's 查找), are 44px targets (shared; first asked by Agent social's screens). */
-@media (pointer: coarse), (max-width: 480px) { .modal-foot .btn, .stack-actions .btn, .notice .btn, .modal-body form > .btn, .persona-card .card-actions .btn, :is(.blocks-rows, .people-rows, .rel-rows) .member-actions .btn { min-height: 44px; } }
+@media (pointer: coarse), (max-width: 480px) { .modal-foot .btn, .stack-actions .btn, .notice .btn, .taken-out .btn, .modal-body form > .btn, .persona-card .card-actions .btn, :is(.blocks-rows, .people-rows, .rel-rows) .member-actions .btn { min-height: 44px; } }
 
 /* On a short screen the profile and tabs alone may already fill the viewport. */
 @media (max-height: 480px) {

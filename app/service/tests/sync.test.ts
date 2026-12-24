@@ -457,7 +457,7 @@ describe("websocket pushes", () => {
 
     expect((await remove(a, g, c)).status).toBe(200);
     const goneAt = await sc.waitFor((e) => e.type === "gone" && e.id === g);
-    expect(sc.events[goneAt]).toEqual({ type: "gone", id: g });
+    expect(sc.events[goneAt]).toEqual({ type: "gone", id: g, takenOut: { title: "team" } });
     await sb.next((e) => e.type === "message" && e.message.system?.event === "member_removed");
     await sb.next((e) => e.type === "conversation" && e.id === g);
 

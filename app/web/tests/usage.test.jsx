@@ -61,6 +61,20 @@ describe("usage and balance", () => {
     expect(kv("下次重置")).toBe("11月17日 00:00（本地时间）");
   });
 
+  it("used up, it says what happens now: the balance pays, or nothing does, and when the allowance is back; before that nothing is said", async () => {
+    const resetsAt = new Date(2099, 10, 17, 0, 0).toISOString();
+    const at = async (used, balance, allowance = "1") => {
+      cleanup();
+      await openUsage({ getUsage: vi.fn(async () => usageOf({ balance, free: { allowance, used, resetsAt } })) });
+      return mainText();
+    };
+    expect(await at("1", "3")).toContain("今天的免费额度已用完，现在从余额扣点。免费额度将在 11月17日 00:00 重置。");
+    expect(await at("1.2", "0")).toContain("今天的免费额度和余额都已用完，免费额度将在 11月17日 00:00 重置。");
+    expect(await at("0.999999", "3")).not.toContain("已用完");
+    // A site that gives no free points has none to use up.
+    expect(await at("0", "3", "0")).not.toContain("已用完");
+  });
+
   it("shows points at a sensible precision, one rule everywhere: two decimals from 1 up, four below it, a trace as <0.0001; digits grouped", async () => {
     const usage = usageOf({
       balance: "1234567.000001",

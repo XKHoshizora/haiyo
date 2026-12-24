@@ -38,7 +38,7 @@ async function quoteOfPendingReplyTo(m) {
 async function globalHitRow(m, q) {
   installBrowser();
   await openApp({ sync: IN_CHAT([]), api: { searchAll: vi.fn(async () => ({ messages: [m], nextBefore: null, principals: {} })) } });
-  fireEvent.change(screen.getByLabelText("搜索联系人、群聊"), { target: { value: q } });
+  fireEvent.change(screen.getByLabelText("搜索联系人、群聊、聊天记录"), { target: { value: q } });
   await act(async () => vi.advanceTimersByTimeAsync(300));
   await flush();
   return document.querySelector(".list-col .row-preview mark").closest(".row-preview").innerHTML;
