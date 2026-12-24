@@ -7,6 +7,7 @@ import { AG1, ANN, BO, D1, G1, ME_ID, agentPrincipal, apiError, at, deferred, di
 import { NOW, button, click, elapse, flush, installBrowser, openApp, push, toastText } from "./harness.jsx";
 import { BOX, layOutList } from "./list-layout.js";
 import { Highlight, excerpt, fromMatch } from "../src/pages/SearchHits.jsx";
+import { previewOfMarkdown } from "../src/ui/markdownPreview.js";
 import { searchHitView } from "../src/data/viewmodel.js";
 import { READ_DELAY_MS } from "../src/pages/ChatView.jsx";
 import { useMessageSearch } from "../src/pages/useMessageSearch.js";
@@ -138,6 +139,28 @@ describe("text of a hit", () => {
     expect(excerpt("短", "短")).toBe("短");
   });
 
+  it("never cuts the words found, however long they are", () => {
+    for (const length of [90, 97, 100]) {
+      const words = "找".repeat(length - 1) + "到";
+      const cut = excerpt(`${"前".repeat(200)}${words}${"后".repeat(200)}`, words);
+      expect(cut).toContain(words);
+      expect([...cut].length).toBeLessThanOrEqual(122);
+      expect(fromMatch(cut, words)).toContain(words);
+    }
+  });
+
+  it("never parts an emoji from its skin tone, nor a family, at either end", () => {
+    const whole = (text, emoji) => expect(text.replaceAll(emoji, "").replace(/[…甲目标]/gu, "")).toBe("");
+    for (const emoji of ["👍🏽", "👨‍👩‍👧"]) {
+      for (const pad of [0, 1, 2, 3, 4]) {
+        const text = `${emoji.repeat(60)}${"甲".repeat(pad)}目标${"甲".repeat(pad)}${emoji.repeat(100)}`;
+        whole(excerpt(text, "目标"), emoji);
+        whole(fromMatch(text, "目标"), emoji);
+        whole(previewOfMarkdown("甲".repeat(pad) + emoji.repeat(100)), emoji);
+      }
+    }
+  });
+
   it("begins a line a little before its first match (nine Chinese characters, or twice as many letters, the sender's name among them), and keeps all that follows", () => {
     const said = "记下啦，小星：你想要小店招牌橘底蓝字，编号是 qge，编号不改";
     expect(fromMatch(said, "编号")).toBe("…小店招牌橘底蓝字，编号是 qge，编号不改");
@@ -145,6 +168,9 @@ describe("text of a hit", () => {
     // (A long name is cut short after five characters, and takes no more.)
     expect(fromMatch(said, "编号", "欧阳上官慕容司马诸葛东方")).toBe("…底蓝字，编号是 qge，编号不改");
     expect(fromMatch("please remember to buy the milk", "MILK")).toBe("…member to buy the milk");
+    // Long words found have less before them, or nothing: the list column's line is no longer than eighteen characters.
+    expect(fromMatch("你想要小店招牌橘底蓝字，周末一起去看海边的灯塔吧", "周末一起去看海边的灯塔吧")).toBe("…底蓝字，周末一起去看海边的灯塔吧");
+    expect(fromMatch("你想要小店招牌橘底蓝字，周末一起去看海边的灯塔吧", "周末一起去看海边的灯塔吧", "欧阳上官慕容")).toBe("…周末一起去看海边的灯塔吧");
     // A start one character short would save nothing; nor has a line without the match, or one that opens with it, anything to leave out.
     expect(fromMatch("我们明天晚上一起去看编号", "编号")).toBe("我们明天晚上一起去看编号");
     expect([fromMatch("编号是 qge", "编号"), fromMatch("没有这个词的一行文字放在这里", "编号"), fromMatch("随便", " ")]).toEqual(["编号是 qge", "没有这个词的一行文字放在这里", "随便"]);

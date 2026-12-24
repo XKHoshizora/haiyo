@@ -23,6 +23,7 @@ import { MemoryRoom, useMemoryRoom } from "./MemoryRoom.jsx";
 import { MemoryHearsay } from "./MemoryHearsay.jsx";
 import { LearnedStrip } from "./LearnedStrip.jsx";
 import { SelfText } from "./SelfText.jsx";
+import { firstChars } from "../ui/graphemes.js";
 import { AgentActivity } from "./AgentActivity.jsx";
 import { AgentTimers } from "./Timers.jsx";
 import { AgentOthersChats, AgentOthersTab } from "./AgentOthers.jsx";
@@ -548,9 +549,9 @@ export function WaitingList({ agent, routes = WAITING_ROUTES }) {
 }
 
 /** The first characters of a long text, for a summary line. */
-const excerpt = (text, max = 200) => {
-  const chars = [...text];
-  return chars.length > max ? `${chars.slice(0, max).join("")}…` : text;
+const excerpt = (text) => {
+  const head = firstChars(text, 200);
+  return head === text ? text : `${head}…`;
 };
 
 /**

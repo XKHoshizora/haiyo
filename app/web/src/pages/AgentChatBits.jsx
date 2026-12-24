@@ -20,6 +20,7 @@ import { CitesContext } from "../ui/cites.jsx";
 import { PictureWaitBox } from "../ui/PictureWait.jsx";
 import { TypingStatus } from "../ui/AiTypingIndicator.jsx";
 import { DRAWING_LINE, PICTURE_BOX_AFTER_MS, PICTURE_USUAL_MS, pictureArrives, pictureStage } from "../ui/pictureTiming.js";
+import { firstChars } from "../ui/graphemes.js";
 import { REVEAL_END_MS, REVEAL_FINISH_MS } from "../ui/reveal.js";
 import { Avatar, Btn, Field, IconBtn, Modal, Notice, Reason, Tag, focusInvalid } from "../ui/primitives.jsx";
 import { refusalText, settled, useAction, useNow } from "./useAction.js";
@@ -795,7 +796,7 @@ const FOLD_CHARS = 240;
 /** The first lines of a long persona (null when it is short enough to show whole). */
 function foldedText(text) {
   let head = text.split("\n").slice(0, FOLD_LINES).join("\n");
-  if (chars(head) > FOLD_CHARS) head = [...head].slice(0, FOLD_CHARS).join("");
+  head = firstChars(head, FOLD_CHARS);
   return head === text ? null : `${head}…`;
 }
 

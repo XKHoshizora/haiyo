@@ -93,6 +93,15 @@ describe("splitFileName: the middle goes, the end stays", () => {
     expect(head.startsWith("2026年")).toBe(true);
   });
 
+  it("an emoji keeps its skin tone, in the tail and where the head is cut", () => {
+    const { head, tail } = splitFileName(`${"👍🏽".repeat(4)}五个字在后.pdf`);
+    expect([head, tail]).toEqual(["👍🏽".repeat(4), "五个字在后.pdf"]);
+    for (let width = 8; width < 20; width += 1) {
+      const cut = elideHead({ head: "👍🏽".repeat(8), tail: ".pdf", width, measure: (text) => Array.from(text).length });
+      expect(cut.replaceAll("👍🏽", "")).toBe("…");
+    }
+  });
+
   it("works on code points: a character outside the BMP is never cut in two", () => {
     const name = `${"😀".repeat(30)}.txt`;
     const { head, tail } = whole(name);

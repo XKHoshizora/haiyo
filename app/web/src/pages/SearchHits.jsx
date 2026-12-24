@@ -6,44 +6,52 @@ import { isPairChat } from "../state/social.js";
 import { useStore } from "../data/store.jsx";
 import { formatDay, hitText, withPictureLabel } from "../data/viewmodel.js";
 import { PREVIEW_CHARS, previewOfMarkdown } from "../ui/markdownPreview.js";
+import { firstChars, graphemeEnd } from "../ui/graphemes.js";
 import { Avatar, Btn, ConvAvatar, Tag } from "../ui/primitives.jsx";
 
 const escapePattern = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** Where the first match of `q` in `text` begins (ignoring case), or -1. */
+/** Where the first match of `q` in `text` begins (ignoring case), and what stands there; the beginning, and nothing, where there is none. */
 const firstMatch = (text, q) => {
   const term = q.trim();
-  return term ? text.search(new RegExp(escapePattern(term), "iu")) : -1;
+  const match = term ? new RegExp(escapePattern(term), "iu").exec(text) : null;
+  return { at: match?.index ?? 0, found: match?.[0] ?? "" };
 };
 
-/** A hit's text shortened around its first match. */
+/**
+ * A hit's text shortened around its first match, which stays whole: a long one has less before it. The cut goes in no character a person
+ * sees as one (ui/graphemes.js).
+ */
 export function excerpt(text, q, max = 120) {
-  const chars = [...text];
-  if (chars.length <= max) return text;
-  const at = firstMatch(text, q);
-  const lead = at < 0 ? 0 : [...text.slice(0, at)].length;
-  const start = Math.max(0, Math.min(lead - 24, chars.length - max));
-  const end = Math.min(chars.length, start + max);
-  return `${start > 0 ? "…" : ""}${chars.slice(start, end).join("")}${end < chars.length ? "…" : ""}`;
+  const length = [...text].length;
+  if (length <= max) return text;
+  const { at, found } = firstMatch(text, q);
+  const before = [...text.slice(0, at)];
+  const start = Math.max(0, Math.min(before.length - Math.max(0, Math.min(24, max - [...found].length)), length - max));
+  const from = start > 0 ? graphemeEnd(text, 0, before.slice(0, start).join("").length, at) : 0;
+  const shown = firstChars(text.slice(from), max);
+  return `${from > 0 ? "…" : ""}${shown}${from + shown.length < text.length ? "…" : ""}`;
 }
 
 /**
  * What stands before a match in its row at most, in letters (a Chinese character is as wide as two): nine Chinese characters, five of them the
  * sender's name where one is said (styles.css `.hit-sender` cuts it there). A phone's line holds some twenty, the list column's of a wide window
- * eighteen.
+ * eighteen: LINE is that without the 「…」 at both its ends, and a long match has less before it, so that its own end is seen.
  */
 const LEAD = 18;
 const SENDER = 10;
+const LINE = 32;
 const width = (char) => (char.codePointAt(0) < 0x2e80 ? 1 : 2);
+const widthOf = (text) => [...text].reduce((sum, char) => sum + width(char), 0);
 
 /** A hit's line begun a little before its first match, so that the match is on screen in one line, however narrow; `sender`: the name said before it. */
 export function fromMatch(text, q, sender = "") {
-  const at = Math.max(0, firstMatch(text, q));
+  const { at, found } = firstMatch(text, q);
   const before = [...text.slice(0, at)];
   let from = before.length;
-  for (let room = LEAD - Math.min(SENDER, [...sender].reduce((sum, char) => sum + width(char), 0)); from > 0 && room >= width(before[from - 1]); from -= 1) room -= width(before[from - 1]);
+  for (let room = Math.min(LEAD, LINE - widthOf(found)) - Math.min(SENDER, widthOf(sender)); from > 0 && room >= width(before[from - 1]); from -= 1) room -= width(before[from - 1]);
   // (The 「…」 takes the place of more than one character, or it saves nothing.)
-  return from > 1 ? `…${before.slice(from).join("")}${text.slice(at)}` : text;
+  return from > 1 ? `…${text.slice(graphemeEnd(text, 0, before.slice(0, from).join("").length, at))}` : text;
 }
 
 /** `text` with every match of `q` (ignoring case) in a `<mark>`; built from text nodes, never from HTML. */

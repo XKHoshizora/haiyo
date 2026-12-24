@@ -21,8 +21,8 @@ import {
   revealBoundary,
   revealStart,
   setRevealFrames,
-  setRevealGraphemes,
 } from "../src/ui/reveal.js";
+import { setGraphemes } from "../src/ui/graphemes.js";
 import { SilentWorker, settle, useWorkers } from "./markdown-worker.js";
 
 await loadMarkdown();
@@ -244,8 +244,8 @@ describe.each([
   ["by Intl.Segmenter's graphemes", undefined],
   ["by the rules, where there is no Intl.Segmenter", null],
 ])("where a prefix may end, %s", (_how, graphemes) => {
-  beforeEach(() => setRevealGraphemes(graphemes));
-  afterEach(() => setRevealGraphemes(undefined));
+  beforeEach(() => setGraphemes(graphemes));
+  afterEach(() => setGraphemes(undefined));
 
   /** Every prefix end the frames choose for this text arriving whole. */
   const ends = (text) => [...new Set(simulate({ arrivals: [[0, text.length]], until: 1500, text }).map((f) => f.revealed))];
