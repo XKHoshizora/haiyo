@@ -126,8 +126,6 @@ export const WORDS_PLAN: readonly WordsEntry[] = [
   { table: "messages", columns: ["body"], act: "step", lock: "locked", why: "in their own chats the content goes (step: own chats); what was said where others are stays theirs to read, and a notice there names 已注销用户 (step: names)" },
   { table: "messages", columns: ["mentions"], act: "step", lock: "stays, because it is who is called and where in the text, by numbers", why: "as the body" },
   { table: "messages", columns: ["client_fingerprint"], act: "step", lock: HASH, why: "as the body" },
-  // (Part 2 of the locking deletes the column.)
-  { table: "message_cards", columns: ["search_text"], act: "step", lock: "stays, because the column goes: its card has the words", why: "goes with its message's words (161's trigger); a group's question stays with its message" },
   { table: "attachments", columns: ["name", "made", "preview"], act: "step", lock: "locked", why: "a file of their own chats goes, row and bytes (step: own chats); one sent where others are stays for them" },
   { table: "attachments", columns: ["blob_key", "original_key"], act: "step", lock: FILE_KEY, why: "as its name" },
   { table: "conversations", columns: ["title"], act: "step", lock: "locked", why: "of their own chats: cleared (step: own chats); a group others are in keeps its name" },
