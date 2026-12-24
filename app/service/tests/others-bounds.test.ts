@@ -41,13 +41,12 @@ const maxPoints = (points: number): Config => ({ ...app.deps.config, tools: { ..
 
 describe("an others' reply's tools", () => {
   it("every call of it is made at the Agent's level for others with the model's own output limit, as the owner's own is at the owner's level", async () => {
-    const k = await othersKitchen(app, db, { box: boxOf(), agent: { model: BIG_MODEL, reasoning: "low" } });
+    const k = await othersKitchen(app, db, { box: boxOf(), agent: { model: BIG_MODEL, reasoning: "low", othersReasoning: "none" } });
     k.gateway.reply("好。").reply("好。");
     await k.ask();
     expect(await k.worker.runOnce()).toBe(true);
     await k.askAsOwner();
     expect(await k.worker.runOnce()).toBe(true);
-    // (A new Agent's level for others is 不思考.)
     expect(k.gateway.calls[0]).toMatchObject({ maxOutputTokens: 4096, reasoning: "none" });
     expect(k.gateway.calls[1]!.reasoning).toBe("low");
     expect(k.gateway.calls[1]!.maxOutputTokens).toBeGreaterThan(4096);

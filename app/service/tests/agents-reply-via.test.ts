@@ -75,10 +75,10 @@ function keysOf(value: unknown, out = new Set<string>()): Set<string> {
   return out;
 }
 
-// Both replies were called for by mia, who is not their Agents' owner: an others' reply is called at reasoning `none` (plan B2a), whatever
-// level its Agent is set to, and `via` says what was called.
-const SOL_VIA = { model: { source: "site", id: SOL.id, label: SOL.label }, reasoning: "none", points: "1.6" };
-const PROV_VIA = { model: { source: "provider", model: PROV.model }, reasoning: "none", points: "0" };
+// Both replies were called for by mia, who is not their Agents' owner: with no level set for others, each is called at the level its Agent is
+// set to, and `via` says what was called.
+const SOL_VIA = { model: { source: "site", id: SOL.id, label: SOL.label }, reasoning: "medium", points: "1.6" };
+const PROV_VIA = { model: { source: "provider", model: PROV.model }, reasoning: "high", points: "0" };
 
 /**
  * mia's group with owen (his Agent `sol_bot`, on the site model SOL at medium) and ned (his Agent `prov_bot`, on his own
@@ -235,8 +235,8 @@ describe("which model and thinking level a reply used: its Agent's owner's only"
     const w = await viaWorld();
     const calls = gateway.calls.slice(-2);
     expect(calls.map((c) => [c.model, c.reasoning])).toEqual([
-      [SOL.model, "none"],
-      [PROV.model, "none"],
+      [SOL.model, "medium"],
+      [PROV.model, "high"],
     ]);
     const patched = await api(app, w.owen, "PATCH", `/api/agents/${w.sol.id}`, { model: { source: "site", id: "fast" }, reasoning: "none" });
     expect(patched.status).toBe(200);
@@ -427,7 +427,7 @@ describe("the second push, on the paths a normal reply does not take", () => {
     await owen.waitFor(ended);
     const frames = framesOf(owen, w.g, seq);
     // The released run was charged nothing: its copy says so.
-    expect(frames.map(({ e }) => ("via" in e.message ? e.message.via : "absent"))).toEqual(["absent", { model: { source: "site", id: SOL.id, label: SOL.label }, reasoning: "none", points: "0" }]);
+    expect(frames.map(({ e }) => ("via" in e.message ? e.message.via : "absent"))).toEqual(["absent", { model: { source: "site", id: SOL.id, label: SOL.label }, reasoning: "medium", points: "0" }]);
     expect(frames[1]!.at).toBeLessThan(owen.events.findIndex(ended));
     // Nobody else gets the reply twice or with a via.
     const marker = await say(w.mia, w.g, "好");
