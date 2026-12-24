@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useLayoutEffect, useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { groupErrorText } from "../data/errorTexts.js";
 import { pauseLabel, resumeLabel } from "../data/friendCopy.js";
@@ -30,8 +30,8 @@ const begunWithAgents = (conv) => conv.social?.kind === "group";
 /** Whether those controls are here: the site's switch for groups of Agents. */
 const agentControls = (state, conv) => begunWithAgents(conv) && Boolean(state.social?.groups);
 
-/** With more members than FOLD_OVER the list shows the first FOLD_TO and my own Agents (they have controls here), and one button shows everybody:
- * what stands under the list stays within reach. */
+/** With more members than FOLD_OVER the list shows the first FOLD_TO and my own Agents (they have controls here), and one button shows everybody,
+ * and folds them again: what stands under the list stays within reach. */
 const FOLD_OVER = 12;
 const FOLD_TO = 10;
 
@@ -66,8 +66,16 @@ function Members({ conv }) {
   const close = () => setDialog(null);
   // (Me first, then the creator, then the people by the name shown, each Agent after its owner: state/nameOrder.js.)
   const ids = groupMembers(state, conv);
-  const folded = !all && ids.length > FOLD_OVER;
+  const long = ids.length > FOLD_OVER;
+  const folded = long && !all;
   const shown = folded ? ids.filter((id, i) => i < FOLD_TO || isMyAgent(state, id)) : ids;
+  // (Folded again: the rows over the button are gone, and the page with them. The button that was pressed stays in sight.)
+  const fold = useRef(null);
+  const wasAll = useRef(false);
+  useLayoutEffect(() => {
+    if (wasAll.current && !all) fold.current?.scrollIntoView({ block: "nearest" });
+    wasAll.current = all;
+  }, [all]);
   return (
     <>
       <h3>群成员</h3>
@@ -108,7 +116,7 @@ function Members({ conv }) {
         })}
       </ul>
       <div className="stack-actions">
-        {folded && <Btn onClick={() => setAll(true)}>查看全部 {ids.length} 位成员</Btn>}
+        {long && <Btn ref={fold} aria-expanded={all} onClick={() => setAll(!all)}>{all ? "收起成员" : `查看全部 ${ids.length} 位成员`}</Btn>}
         {agentControls(state, conv) && !groupFull(ids.length) && <Btn onClick={() => setDialog({ kind: "pull" })}>拉 Agent 进群</Btn>}
         <Btn variant="primary" onClick={() => setDialog({ kind: "add" })}>添加成员</Btn>
         {!begunWithAgents(conv) && <Reason>只能添加你的好友和你自己的 Agent，群里最多 500 人。</Reason>}

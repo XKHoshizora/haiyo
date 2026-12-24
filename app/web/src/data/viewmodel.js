@@ -2008,8 +2008,8 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
       hasOlder: conv.hasOlder,
       /** Only its newest line or few came with the list: the others are read when it is opened. */
       tail: isTail(conv, held),
-      /** A detached window around a search hit, shown instead of `messages` (the newest ones) while it exists: {messages, hasOlder, focusSeq} or null. */
-      window: win ? { messages: win.messages.map(viewOf), hasOlder: win.hasOlder, focusSeq: win.focusSeq } : null,
+      /** A detached window around a search hit, shown instead of `messages` (the newest ones) while it exists: {n, messages, hasOlder, focusSeq} or null (`n`: its number, model.js). */
+      window: win ? { n: win.n, messages: win.messages.map(viewOf), hasOlder: win.hasOlder, focusSeq: win.focusSeq } : null,
       detached: Boolean(win),
       rowMessage: last,
       at: formatAt(activity || null, now),
