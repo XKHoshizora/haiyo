@@ -220,10 +220,17 @@ export function renderProposalBlock(p: ProposedPersona): string {
 }
 
 /**
+ * The 称呼 an Agent suggests for its owner, or null when it is the Agent's own name: a model told 「你叫小春」 sometimes writes that name
+ * there too, and the Agent would call its owner by it. Asked as the card is made and again as it is confirmed untouched: its owner may
+ * give the Agent that name in between. What its owner writes on the card is theirs, and is not asked about.
+ */
+const suggestedAppellation = (agent: Pick<AgentRow, "name">, suggested: string | null | undefined): string | null =>
+  suggested === undefined || suggested === agent.name ? null : suggested;
+
+/**
  * In `postAsAgent`'s transaction, under its `lockAgent`, right after the reply `messageId` was stored: the proposal it
  * carried becomes the row `id` (the id the message's body names), made against the persona version read under that
- * lock; the Agent's earlier `open` proposals are `superseded`. A 称呼 that is the Agent's own name is no 称呼 of its owner's: a model
- * told 「你叫小春」 sometimes writes that name there too, and the Agent would call its owner by it.
+ * lock; the Agent's earlier `open` proposals are `superseded`. Its 称呼 as `suggestedAppellation` lets it through.
  */
 export async function storeProposal(t: Tx, agent: AgentRow, id: string, messageId: string, proposal: ProposedPersona): Promise<void> {
   await t.query("update persona_proposals set status = 'superseded' where agent_id = $1 and status = 'open'", [agent.id]);
@@ -238,7 +245,7 @@ export async function storeProposal(t: Tx, agent: AgentRow, id: string, messageI
       proposal.persona,
       proposal.intro,
       proposal.field,
-      proposal.appellation === undefined || proposal.appellation === agent.name ? null : proposal.appellation,
+      suggestedAppellation(agent, proposal.appellation),
       proposal.about && proposal.about.length > 0 ? JSON.stringify(proposal.about) : null,
     ],
   );
@@ -358,7 +365,7 @@ export async function confirmProposal(t: Tx, ownerId: string, agentId: string, p
   const persona = proposedPersona.safeParse(edit.persona ?? proposal.persona);
   const intro = agentIntro.safeParse(edit.intro ?? proposal.intro ?? agent.intro);
   const field = agentField.safeParse(edit.field ?? proposal.field ?? agent.field);
-  const called = edit.appellation === undefined ? proposal.appellation : edit.appellation;
+  const called = edit.appellation === undefined ? suggestedAppellation(agent, proposal.appellation) : edit.appellation;
   const appellation = called === null ? null : proposedAppellation.safeParse(called);
   const about = (edit.about ?? proposal.about ?? []).map((item) => aboutItem.safeParse(item));
   if (!persona.success || !intro.success || !field.success || appellation?.success === false || about.some((a) => !a.success) || about.length > ABOUT_MAX) {
