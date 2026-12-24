@@ -606,6 +606,137 @@ describe("several lines the network kept back", () => {
     expect(api.sendMessage).not.toHaveBeenCalled();
   });
 
+  /** The next call of `fn` waits for the word given here: `answer()` lets it through, `fail(error)` ends it without an answer. */
+  const hold = (fn) => {
+    const word = deferred();
+    const through = fn.getMockImplementation();
+    fn.mockImplementationOnce(async (...args) => (await word.promise, through(...args)));
+    return { answer: async () => (word.resolve(), await settle(), await settle()), fail: async (error) => (word.reject(error), await settle(), await settle()) };
+  };
+
+  it.each([
+    ["it is stored", (held) => held.answer(), ["一", "二"]],
+    ["it is refused", (held, net) => ((net.refuses = (body) => body.text === "一"), held.answer()), ["二"]],
+  ])("while the first of a chat is on its way again, a line written now waits behind it; %s: that one goes at once", async (_how, end, all) => {
+    const net = { up: false };
+    const { api, words } = service(net);
+    const env = await loaded({ api });
+    await write(env, D1, "一");
+    net.up = true;
+    const held = hold(api.sendMessage);
+    await env.online();
+    expect(env.last()).toMatchObject({ text: "一", status: "sending" });
+    await write(env, D1, "二");
+    expect(env.last()).toMatchObject({ text: "二", waits: true });
+    // (Nothing waits in another chat: a line there is sent as ever.)
+    await write(env, G1, "群里");
+    expect(words()).toEqual(["群里"]);
+    await end(held, net);
+    expect(words()).toEqual(["群里", ...all]);
+  });
+
+  it("it gets no answer again: the line written meanwhile still goes after it", async () => {
+    const net = { up: false };
+    const { api, words } = service(net);
+    const env = await loaded({ api });
+    await write(env, D1, "一");
+    net.up = true;
+    const held = hold(api.sendMessage);
+    await env.online();
+    await write(env, D1, "二");
+    await held.fail(lost());
+    env.timers.advance(60_000);
+    await settle();
+    await settle();
+    expect(words()).toEqual(["一", "二"]);
+  });
+
+  it("the browser is wrong about being offline: once the service answers, they go out all the same", async () => {
+    const { api, words } = service({ up: true });
+    const env = await loaded({ api, navigator: { onLine: false } });
+    await write(env, D1, "一", "二");
+    expect(words()).toEqual([]);
+    env.timers.advance(5_000);
+    await settle();
+    await settle();
+    expect(words()).toEqual(["一", "二"]);
+  });
+
+  it("deleted while it is being asked about: the next one goes at once", async () => {
+    const net = { up: false };
+    const { api, words } = service(net);
+    const env = await loaded({ api });
+    await write(env, D1, "一", "二");
+    net.up = true;
+    const asked = hold(api.sentByTxn);
+    await env.online();
+    env.actions.discardFailed("tx-1");
+    await asked.answer();
+    expect(words()).toEqual(["二"]);
+  });
+
+  describe("改一下 on one that may have arrived", () => {
+    const pressed = async () => {
+      const net = { up: false };
+      const { api, words } = service(net);
+      const env = await loaded({ api });
+      await write(env, D1, "一", "二");
+      net.up = true;
+      api.sendMessage.mockClear();
+      return { env, api, words };
+    };
+    const box = (env) => env.view().refills[D1]?.text;
+
+    it("the network comes back while the service is asked: it is left alone, its words come back, and the next one goes", async () => {
+      const { env, api, words } = await pressed();
+      const asked = hold(api.sentByTxn);
+      const edit = env.actions.reviseFailed("tx-1");
+      await env.online();
+      expect(api.sendMessage).not.toHaveBeenCalled();
+      await asked.answer();
+      await expect(edit).resolves.toEqual({ ok: true });
+      expect(box(env)).toBe("一");
+      expect(words()).toEqual(["二"]);
+      expect(env.model().pending).toEqual({});
+    });
+
+    it("pressed while the site asks about it, before sending it: it is not sent, its words come back", async () => {
+      const { env, api, words } = await pressed();
+      const asked = hold(api.sentByTxn);
+      await env.online();
+      const edit = env.actions.reviseFailed("tx-1");
+      await asked.answer();
+      await expect(edit).resolves.toEqual({ ok: true });
+      expect(box(env)).toBe("一");
+      expect(words()).toEqual(["二"]);
+    });
+
+    it("pressed as it goes out: it is sent, and nothing comes back into the box", async () => {
+      const { env, api, words } = await pressed();
+      const held = hold(api.sendMessage);
+      await env.online();
+      expect(env.model().pending["tx-1"].status).toBe("sending");
+      const edit = env.actions.reviseFailed("tx-1");
+      await held.answer();
+      await expect(edit).resolves.toMatchObject({ ok: false, error: { code: "stale" } });
+      expect(box(env)).toBeUndefined();
+      expect(words()).toEqual(["一", "二"]);
+      expect(env.model().pending).toEqual({});
+    });
+
+    it("the service cannot be asked after all: it waits again, and goes out by itself in its turn", async () => {
+      const { env, api, words } = await pressed();
+      const asked = hold(api.sentByTxn);
+      const edit = env.actions.reviseFailed("tx-1");
+      await env.online();
+      await asked.fail(lost());
+      await expect(edit).resolves.toMatchObject({ ok: false, error: { code: "network_error" } });
+      expect(box(env)).toBeUndefined();
+      await settle();
+      expect(words()).toEqual(["一", "二"]);
+    });
+  });
+
   it("taken back or changed meanwhile, it does not go; signed out, none does", async () => {
     const net = { up: false };
     const { api, words } = service(net);

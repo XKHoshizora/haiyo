@@ -287,17 +287,24 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
 
   // ───────── what waits for the network goes out by itself (design 2026-12-24 C)
 
+  /** The waiting line `settleLine` has in hand, and the end of that: `{clientTxn, done}`. It reads as being sent while its request is out. */
+  let going = null;
+  /** The lines 改一下 was pressed on and is asking about (`reviseAsking`): they are the edit's, and do not go out by themselves. */
+  const editing = new Set();
+  /** Whether `p` holds up what was written after it in its chat: it waits for the network, or is on its way after having waited. */
+  const holdsUp = (p) => waitsForNetwork(p, now()) || going?.clientTxn === p.clientTxn;
+
   /**
    * The lines `unsure` settles, as they were written: those nobody knows the fate of, and of those that wait for the network each chat's
    * first. The next one has its turn when that one is gone: a chat's lines go out in the order they were written.
    */
   function linesToSettle() {
-    const waiting = new Set();
+    const heldUp = new Set();
     return Object.values(getModel().pending).filter((p) => {
-      if (!waitsForNetwork(p, now())) return isUnsure(p);
-      const first = !waiting.has(p.conversationId);
-      waiting.add(p.conversationId);
-      return first;
+      if (!holdsUp(p)) return isUnsure(p);
+      const first = !heldUp.has(p.conversationId);
+      heldUp.add(p.conversationId);
+      return first && waitsForNetwork(p, now()) && !editing.has(p.clientTxn);
     });
   }
 
@@ -307,11 +314,23 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
    * the same key: the service stores it once, whatever became of the attempts before. A refusal is the line's own from then on.
    */
   async function settleLine(line) {
-    if ((isUnsure(line) || offline()) && !(await askAbout(line))) return false;
-    const held = () => getModel().pending[line.clientTxn];
+    const { clientTxn } = line;
+    const held = () => getModel().pending[clientTxn];
     const waits = () => Boolean(held()) && waitsForNetwork(held(), now());
-    if (waits() && !isUnsure(held())) await retrySend(line.clientTxn);
-    return !waits();
+    const settle = async () => {
+      if ((isUnsure(line) || offline()) && !(await askAbout(line))) return false;
+      if (editing.has(clientTxn)) return true;
+      if (waits() && !isUnsure(held())) await retrySend(clientTxn);
+      return !waits();
+    };
+    if (!waits()) return settle();
+    const mine = { clientTxn, done: settle() };
+    going = mine;
+    try {
+      return await mine.done;
+    } finally {
+      if (going === mine) going = null;
+    }
   }
 
   /**
@@ -320,7 +339,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
    */
   function sendOrWait(clientTxn, attempt) {
     const { conversationId } = getModel().pending[clientTxn];
-    const behind = Object.values(getModel().pending).some((p) => p.conversationId === conversationId && waitsForNetwork(p, now()));
+    const behind = Object.values(getModel().pending).some((p) => p.conversationId === conversationId && holdsUp(p));
     if (!offline() && !behind) return attempt();
     const error = dropped("network_error");
     setModel(markFailed(getModel(), clientTxn, error));
@@ -888,12 +907,33 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     return sendOrWait(clientTxn, () => deliverAlbum(clientTxn));
   }
 
-  /** Check the server first. A failed send may have arrived, and must not go back into the composer twice. */
+  /**
+   * Check the server first. A failed send may have arrived, and must not go back into the composer twice. From the press on the line is the
+   * edit's: it does not go out by itself meanwhile — and where that had begun, what becomes of it is what the edit goes by, asked anew.
+   */
   async function reviseAsking(clientTxn) {
     const p = getModel().pending[clientTxn];
-    const waits = p !== undefined && waitsForNetwork(p, now());
-    if (p?.status !== "failed" || (p.file && !p.attachment && !waits && !messageOffers(p.error).includes("revise"))) return { ok: false, error: dropped("not_found") };
+    if (!p) return { ok: false, error: dropped("not_found") };
+    if (editing.has(clientTxn)) return { ok: false, error: dropped("stale") };
     const token = tokenFor(p.conversationId);
+    editing.add(clientTxn);
+    try {
+      if (going?.clientTxn === clientTxn && (p.lost || p.status !== "failed")) {
+        await going.done;
+        if (staleness(token) || getModel().pending[clientTxn]?.status !== "failed") return { ok: false, error: dropped("stale") };
+      }
+      return await takeBack(clientTxn, token);
+    } finally {
+      editing.delete(clientTxn);
+      // (It, or what was written after it, has its turn again.)
+      if (token.epoch === epoch() && Object.values(getModel().pending).some((q) => q.conversationId === p.conversationId && waitsForNetwork(q, now()))) unsure.wake();
+    }
+  }
+
+  async function takeBack(clientTxn, token) {
+    const p = getModel().pending[clientTxn];
+    const waits = waitsForNetwork(p, now());
+    if (p.status !== "failed" || (p.file && !p.attachment && !waits && !messageOffers(p.error).includes("revise"))) return { ok: false, error: dropped("not_found") };
     // (One that waits and never left this page cannot have arrived: it comes back without a network too.)
     const found = waits && !p.lost ? {} : await lookup(p.conversationId, clientTxn, token);
     if (staleness(token) || getModel().pending[clientTxn]?.status !== "failed") return { ok: false, error: dropped("stale") };
@@ -2061,7 +2101,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
      */
     reviseFailed: (clientTxn) => {
       const p = getModel().pending[clientTxn];
-      if (p?.attachments || p?.file || p?.lost === "unknown") return reviseAsking(clientTxn);
+      if (p?.attachments || p?.file || p?.lost === "unknown" || (p?.status === "sending" && going?.clientTxn === clientTxn)) return reviseAsking(clientTxn);
       return setModel(refillComposer(getModel(), clientTxn));
     },
     // Several files in one message (design 2026-12-01 §5; the composer is T8's).
@@ -2308,6 +2348,8 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       newerInFlight.clear();
       jumps.clear();
       unsure.stop();
+      going = null;
+      editing.clear();
       // Uploads stop; their entries become failed (the model's reset) and can be retried from the files kept here.
       for (const [clientTxn, job] of jobs) {
         job.counted = false;
