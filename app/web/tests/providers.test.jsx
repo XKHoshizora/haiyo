@@ -1901,6 +1901,10 @@ describe("the add and edit forms are pages with addresses", () => {
     expect(JSON.stringify(window.history.state)).not.toContain("sk-draft");
     expect(JSON.stringify({ ...localStorage })).not.toContain("sk-draft");
     expect(JSON.stringify({ ...sessionStorage })).not.toContain("sk-draft");
+    // Looked at and left again without a word typed: the key is still missing, and still asked for.
+    await stepHistory(() => window.history.back());
+    await stepHistory(() => window.history.forward());
+    expect(keptLine()).toBe("上次没保存的内容还在这里。密钥要重新填。不要了");
   });
 
   it("添加供应商 again after 返回, Back or a reload: what was typed is there, with one line that says so; 不要了 empties the form, 撤销 puts it back", async () => {

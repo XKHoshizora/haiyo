@@ -1247,7 +1247,7 @@ function ProviderFields({ provider = null, created = false, draftKey, onBack, on
     if (JSON.stringify(f.own) !== JSON.stringify(savedOwn)) typed.own = Object.fromEntries(Object.entries(f.own).map(([p, own]) => [p, withoutSecrets(own)]));
     const list = listChanged(models.map(wireModel), provider?.models ?? []);
     if (Object.keys(typed).length === 0 && !list && !revDone && newModel === "") forgetDraft(keptAs);
-    else saveDraft(keptAs, { f: typed, ...(list ? { models } : {}), pendingRev, revDone, newModel, key: key.given });
+    else saveDraft(keptAs, { f: typed, ...(list ? { models } : {}), pendingRev, revDone, newModel, key: key.given || draft?.key === true });
   }, [f, models, pendingRev, revDone, newModel, key.given, provider]);
   const onKey = (event) => {
     const value = event.target.value;

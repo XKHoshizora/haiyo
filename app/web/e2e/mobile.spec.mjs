@@ -888,7 +888,7 @@ test("an avatar on a phone (390): the picker offers every picture; a GIF opens t
   expect(await noSideways(page)).toBe(true);
 });
 
-test("N2 at 375: the add form of the providers is a page: Back is the list, Forward the typed form (the key never in the address), a fresh Add is empty", async ({ people }) => {
+test("N2 at 375: the add form of the providers is a page: Back is the list, Forward or another Add the typed form without its key, 不要了 an empty one", async ({ people }) => {
   const ann = await people.member("Ann", { contextOptions: PHONE });
   const page = ann.page;
   await bar(page).getByRole("button", { name: "设置" }).click();
@@ -902,12 +902,17 @@ test("N2 at 375: the add form of the providers is a page: Back is the list, Forw
   await expect(page.getByRole("button", { name: /添加供应商/ })).toBeVisible();
   await page.goForward();
   await expect(page.getByLabel("名称")).toHaveValue("草稿供应商");
-  await expect(page.getByLabel("密钥")).toHaveValue("sk-draft-secret-1234567890");
+  await expect(page.getByLabel("密钥")).toHaveValue("");
+  const line = page.getByRole("status").filter({ hasText: "上次没保存的内容还在这里。密钥要重新填。" });
+  await expect(line).toBeVisible();
   expect(page.url()).not.toContain("sk-draft");
   expect(await page.evaluate(() => JSON.stringify(history.state) + JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage }))).not.toContain("sk-draft");
   await page.goBack();
   await page.getByRole("button", { name: /添加供应商/ }).click();
+  await expect(page.getByLabel("名称")).toHaveValue("草稿供应商");
+  await line.getByRole("button", { name: "不要了" }).click();
   await expect(page.getByLabel("名称")).toHaveValue("");
+  await expect(line).toBeHidden();
 });
 
 test("profile-style headers at 320 and 375: the title keeps a sensible width (a long Latin name, a long CJK name), the actions wrap to a row of their own", async ({ people }) => {
