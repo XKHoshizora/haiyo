@@ -209,7 +209,8 @@ export function takeVerifiedEmail() {
 /**
  * A phone loads the page again while one fetches a password elsewhere, and the link still works then: its token is kept for this tab alone
  * (sessionStorage), never in the address, the history or a request other than the reset's own. It goes once it is used or refused
- * (`clearResetToken`), and when it is an hour old, which is as long as a link works.
+ * (`clearResetToken`), and is given to no page once it is an hour old, which is as long as a link works. The history's entry of its page says when it came
+ * (`resetAt`): going Back to the page of an older link, for another account perhaps, does not take this one's.
  */
 const RESET_KEY = "haiyo.resetToken";
 const RESET_KEPT_MS = 60 * 60 * 1000;
@@ -225,15 +226,16 @@ export function captureResetToken() {
   const { pathname, search } = globalThis.location;
   if (cleanPath(pathname) === RESET_PATH && search) {
     const token = new URLSearchParams(search).get("token");
+    const resetAt = Date.now();
     if (token) {
       captured = token;
       try {
-        globalThis.sessionStorage.setItem(RESET_KEY, JSON.stringify({ token, at: Date.now() }));
+        globalThis.sessionStorage.setItem(RESET_KEY, JSON.stringify({ token, at: resetAt }));
       } catch {
         // (No storage here: this page's memory keeps it.)
       }
     }
-    globalThis.history.replaceState(globalThis.history.state, "", pathname);
+    globalThis.history.replaceState({ ...globalThis.history.state, ...(token ? { resetAt } : {}) }, "", pathname);
   }
   return takeResetToken();
 }
@@ -245,7 +247,7 @@ export function takeResetToken() {
   } catch {
     // nothing kept, or nowhere to keep it
   }
-  if (!kept) return captured;
+  if (!kept || kept.at !== globalThis.history.state?.resetAt) return captured;
   const age = Date.now() - kept.at;
   if (typeof kept.token === "string" && age > -60_000 && age < RESET_KEPT_MS) return kept.token;
   clearResetToken();

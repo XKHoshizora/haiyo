@@ -1027,11 +1027,12 @@ describe("forgot and reset password", () => {
     await screen.findByRole("button", { name: "重置密码" });
     expect(place()).toBe("/reset-password");
     // (Left for the sign-in by mistake, and back: the link still works too.)
+    const entry = window.history.state;
     fireEvent.click(screen.getByRole("link", { name: "回到登录" }));
     await screen.findByRole("button", { name: "登录" });
     act(() => {
-      at("/reset-password");
-      window.dispatchEvent(new PopStateEvent("popstate"));
+      window.history.replaceState(entry, "", "/reset-password");
+      window.dispatchEvent(new PopStateEvent("popstate", { state: entry }));
     });
     await screen.findByRole("button", { name: "重置密码" });
     typeInto("新密码", "a-long-new-password");
@@ -1039,6 +1040,25 @@ describe("forgot and reset password", () => {
     await screen.findByText("密码已重置，请用新密码登录。");
     expect(api.resetPassword).toHaveBeenCalledWith({ newPassword: "a-long-new-password", token: "tok-123" });
     await loadedAgain(outApi());
+    await screen.findByText("链接无效或已过期，请重新申请。");
+  });
+
+  it("reset: back on the page of an older link and loaded again, it never takes the token of the newer one", async () => {
+    at("/reset-password?token=tok-of-ann");
+    mount(outApi());
+    await screen.findByRole("button", { name: "重置密码" });
+    const older = window.history.state;
+    cleanup();
+    vi.resetModules();
+    const { captureResetToken } = await import("../src/auth/router.js");
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 5_000);
+    at("/reset-password?token=tok-of-bo");
+    expect(captureResetToken()).toBe("tok-of-bo");
+    Date.now.mockRestore();
+    vi.resetModules();
+    const { AuthRoot: Again } = await import("../src/auth/AuthRoot.jsx");
+    window.history.replaceState(older, "", "/reset-password");
+    render(<Again api={outApi()} createLayer={() => fakeLayer()}>{() => <p data-testid="app" />}</Again>);
     await screen.findByText("链接无效或已过期，请重新申请。");
   });
 
