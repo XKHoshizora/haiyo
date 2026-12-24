@@ -1256,7 +1256,7 @@ its Agent. A new table and columns the code before it never reads: it needs no s
 **Migration 178 (`178_search_by_time.sql`).** It adds the index a search goes back by, `messages_by_time` on `messages`
 `(conversation_id, created_at, seq)`, and drops the four trigram indexes the search in the database stood on (messages' text, one file's
 name, every file's names, `message_cards.search_text`): on locked words they find nothing. `message_cards.search_text` is no longer written
-and is emptied; migration NNN (`187_open_copies.sql`), one release later, drops its column. It makes the index without
+and is emptied; migration 187 (`187_open_copies.sql`), one release later, drops its column. It makes the index without
 `concurrently`, so messages wait to be written meanwhile (1.2 s for 300 000 of them on a small machine): run it with the service stopped,
 also because a search of the version before it has no index left. `pg_trgm` stays: its Down needs it, which refuses while anything is locked, as 177's does, and otherwise fills `search_text` from the
 questions again and rebuilds the four indexes (`tests/migration-178.test.ts`):
