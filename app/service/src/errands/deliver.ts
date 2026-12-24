@@ -3,7 +3,7 @@ import { lockAgents } from "../agents/store.ts";
 import type { Config } from "../config.ts";
 import type { ConversationEvents } from "../conversations/events.ts";
 import { lockConversation } from "../conversations/store.ts";
-import { discloseErrandReceived, ERRAND_LINE_OTHER, ERRAND_LINES, renderNotice, type ExternalNoticeMeta } from "../conversations/system.ts";
+import { discloseErrandReceived, errandTemplate, renderNotice, type ErrandEvent, type ExternalNoticeMeta } from "../conversations/system.ts";
 import type { Db, Queryable, Tx } from "../db.ts";
 import { exactTs } from "../memory/write.ts";
 import { insertMessage, MESSAGE_COLUMNS, toStored, type MessageBody, type MessageRow, type StoredMessage, type SystemEvent } from "../messages/model.ts";
@@ -249,14 +249,12 @@ export async function storeAskNames(t: Queryable, errandId: string): Promise<voi
   );
 }
 
-type ErrandNoticeEvent = Extract<SystemEvent, { event: "errand" | "errand_received" | "errand_vault" | "errand_line" }>;
-
 /**
  * The ask-time sentence and what B's card says of an external initiator or recipient (EI-6, design §3.5 ruling I): its sentence through
  * conversations/system.ts's ONE formatter `discloseErrandReceived`, with the names saved at the ask (a deleted Agent: no line), which also
  * gives the card's `system.external`. With S8's switch off the formatter adds no statement and the text is the sentence alone.
  */
-export async function noticeDetailWithAskNames(t: Queryable, e: ErrandNoticeEvent): Promise<{ text: string; external?: ExternalNoticeMeta | ExternalNoticeMeta[] } | null> {
+export async function noticeDetailWithAskNames(t: Queryable, e: ErrandEvent): Promise<{ text: string; external?: ExternalNoticeMeta | ExternalNoticeMeta[] } | null> {
   const asked = await askedSentence(t, e);
   if (asked === null) return null;
   if (e.event !== "errand_received") return { text: asked.sentence };
@@ -264,7 +262,7 @@ export async function noticeDetailWithAskNames(t: Queryable, e: ErrandNoticeEven
 }
 
 /** The sentence with the saved names, and X's and Y's as the card names them (null once deleted). Null when the errand has none stored. */
-async function askedSentence(t: Queryable, e: ErrandNoticeEvent): Promise<{ sentence: string; x: string | null; y: string | null } | null> {
+async function askedSentence(t: Queryable, e: ErrandEvent): Promise<{ sentence: string; x: string | null; y: string | null } | null> {
   const { rows } = await t.query<{ a: string | null; b: string | null; x: string | null; y: string | null; x_gone: boolean; y_gone: boolean }>(
     `select e.owner_name as a, e.target_owner_name as b, e.initiator_name as x, e.target_name as y,
             exists (select 1 from agents d where d.principal_id = e.initiator_id and d.deleted_at is not null) as x_gone,
@@ -275,19 +273,9 @@ async function askedSentence(t: Queryable, e: ErrandNoticeEvent): Promise<{ sent
   );
   const names = rows[0];
   if (!names || names.a === null) return null;
-  const template =
-    e.event === "errand"
-      ? "托办：{X}去找{Y}"
-      : e.event === "errand_received"
-        ? "{A}的{X}替{A}来找{Y}谈一件事"
-        : e.event === "errand_vault"
-          ? "保险箱里有几条这次可能用得上"
-          : Object.hasOwn(ERRAND_LINES, e.code)
-            ? ERRAND_LINES[e.code]!
-            : ERRAND_LINE_OTHER;
   const shown: Record<string, string> = { A: names.a, B: names.b!, X: names.x_gone ? "某人" : names.x!, Y: names.y_gone ? "某人" : names.y! };
   return {
-    sentence: template.replace(/\{([ABXY])\}/g, (_, k: string) => shown[k]!),
+    sentence: errandTemplate(e).replace(/\{([ABXY])\}/g, (_, k: string) => shown[k]!),
     x: names.x_gone ? null : names.x,
     y: names.y_gone ? null : names.y,
   };
