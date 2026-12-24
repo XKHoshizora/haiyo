@@ -18,7 +18,7 @@
 6. **备份和恢复** S🔑 + M 必须 — 恢复只在 2026-11-16 演练过一次，当时库 74 KB、在一百多个迁移之前（`docs/acceptance/batch1/README.md:88-102`），之后没重做（`docs/acceptance/batch2a/README.md:139`）。定时备份是否打开：仓库里看不出。要：主人在 Railway 打开数据库定时备份、存储桶留版本；`PROVIDER_KEY_SECRET` 和 `AUTH_SECRET` 抄进密码管理器；我们在临时服务上用当前结构再恢复一次（登录、读消息、读一张图、打开一个供应商密钥）。
 7. **出问题先知道** S🔑 + M 必须 — 只有镜像的健康检查（`app/deploy/Dockerfile:55`）让平台重启，和运营后台的每日核对信（`app/service/src/admin/audit.ts:316`，只发后台的所有者）。站点整个挂了没人通知。要：主人开一个外部在线检查（每分钟查 `/api/health`，失败发邮件或推送）；每日健康信**本批已做**（`app/service/src/admin/health.ts`：有问题或周一才发，只有数字）。
 8. **钱：上限和第一周盯数** 🔑 S 必须 — 见下面 B。
-9. **iOS 审核件** M 必须 — 年龄信号（Declared Age Range）没做；隐私清单少「音频数据」；年龄分级、隐私标签、审核备注、演示账号在 App Store Connect 里由主人填。见 I。
+9. **iOS 审核件** M 必须 — 年龄信号（Declared Age Range）没做；年龄分级、隐私标签、审核备注、演示账号在 App Store Connect 里由主人填。见 I。
 10. **日本：电气通信事业法申报、个人信息出境同意** 🔑 必须（需律师） — 见 J。
 
 本批已做（不需要别人）：每日健康信（有问题或周一）；应用里删除账号（14 天可恢复，之后彻底删除；账号名永不再用，只留哈希）；举报人、群和消息，运营移除消息；条款、隐私政策、联系页按 12-16 的事实改正并升版；选模型和供应商处写明录音；同意框旁写明交给 AI 服务商（5.1.2(i)）；**新举报立刻发信给后台所有者**（以前没有任何通知，「24 小时内处理」只能靠人去刷后台）。
@@ -121,7 +121,7 @@
 | 4.5.4 推送 | 不是使用前提；无营销推送；默认显示发件人和开头（可改，`push/detail.ts`） | 够用 | — |
 | 4.2 最低功能（网页壳） | 推送、角标、存相册、分享、断网页、通用链接已做（iOS README） | 🔑 审核备注逐条写出 | 必须 |
 | 权限说明 https://developer.apple.com/documentation/uikit/requesting-access-to-protected-resources | 相机、麦克风（录像）、存相册已写（`app/ios/Support/Info.plist`） | 以后做「按住说话」时改麦克风说明 | 可以等 |
-| 隐私标签 https://developer.apple.com/app-store/app-privacy-details/ | 隐私清单有邮箱、用户 ID、设备 ID、消息、照片、其他内容；**少音频数据**（录音） | 补「音频数据」；🔑 标签照填 | 必须 |
+| 隐私标签 https://developer.apple.com/app-store/app-privacy-details/ | 隐私清单已照代码补齐，15 类（2026-12-24） | 🔑 标签照 `docs/design/2026-12-16-app-store-readiness.md` 第 3 节的表填 | 必须 |
 | 年龄分级 https://developer.apple.com/help/app-store-connect/reference/app-information/age-ratings-values-and-definitions | 未填 | 🔑 选 18+，AI 聊天算进去；新问题 2027-01-12 前答完 | 必须 |
 | 2.1 演示账号 | `demo:seed` 已有（`app/service/README.md`「Demo account」） | 🔑 正式站点上跑 | 必须 |
 

@@ -416,6 +416,7 @@ The App Store build is an Archive of the scheme (Store) once the production host
 - `Support/Info.plist`, `Support/NotificationService-Info.plist`, `Support/Haiyo.entitlements` (device),
   `Support/Haiyo-Simulator.entitlements` (simulator: Communication Notifications and the APNs sandbox only) — read through build settings,
   not copied into the bundle.
-- `Haiyo/PrivacyInfo.xcprivacy` — no tracking; collected data types as in the App Privacy answers; of the APIs that
+- `Haiyo/PrivacyInfo.xcprivacy` — no tracking; the collected data types are the table in
+  `docs/design/2026-12-16-app-store-readiness.md`, section 3, which the App Privacy answers follow too; of the APIs that
   need a reason only UserDefaults (CA92.1: `PushStatus` keeps the last notification-permission answer).
 - `Haiyo/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png` — a plain placeholder until the owner picks the icon.
