@@ -45,8 +45,9 @@ export type Part =
   // somebody's words (agents/runtime/beside.ts); never sent, only read by the guard on the answer.
   | { type: "text"; text: string; whenLowered?: string; whenNoTools?: string; note?: true }
   | { type: "image"; mime: string; data: Uint8Array }
-  // `pages`: what it is counted by (metering/prices.ts `pdfTokens`), where they could be told; never sent.
-  | { type: "file"; mime: "application/pdf"; name: string; data: Uint8Array; pages?: number };
+  // `pages`: what it is counted by (metering/prices.ts `pdfTokens`), where they could be told; never sent. `instead`: the line that is
+  // sent in its place once the upstream refused a request that carried it (`withoutPdfs`).
+  | { type: "file"; mime: "application/pdf"; name: string; data: Uint8Array; pages?: number; instead?: string };
 
 /**
  * A tool call an earlier reply of this conversation made, returned in its history (README "Agents and runs", Earlier tool
@@ -176,6 +177,11 @@ export interface ModelCall {
    */
   /** A retry without audio must carry through to this reply's later rounds and its coverage. */
   onAudioOmitted?: (reason: AudioOmission) => void;
+  /**
+   * The same for its PDFs: the upstream refused a request that carried them, and it is made again with a line in each one's place.
+   * `seen`: an earlier round of this answer carried them and was answered.
+   */
+  onPdfsOmitted?: (seen: boolean) => void;
   /**
    * Told when a request of the call that asked for a thinking level answers without it: the upstream refused that level (now,
    * or within the hour: `Refusals`), so the model thought as it does by default. What the reply's line then names.
@@ -1350,6 +1356,24 @@ export function withoutAudio(messages: ModelCall["messages"]): ModelCall["messag
   return messages.map((m) => ({ ...m, parts: m.parts.map((p) => p.type === "audio" ? { type: "text" as const, text: p.label } : p) }));
 }
 
+const hasPdf = (call: ModelCall) => call.messages.some((m) => m.role === "user" && m.parts.some((p) => p.type === "file"));
+
+export function withoutPdfs(messages: ModelCall["messages"]): ModelCall["messages"] {
+  return messages.map((m) => ({ ...m, parts: m.parts.map((p) => p.type === "file" ? { type: "text" as const, text: p.instead ?? `[文件：${p.name}]` } : p) }));
+}
+
+/** What an upstream calls a PDF it cannot read, or a request one made too long. */
+const PDF_WORDS = /pdf|\b(?:documents?|pages?|files?)\b|文件|文档/i;
+
+/** Whether `err` refuses the request as it was sent (400, 413 or 422): `pdf`, in words a PDF in it would explain; `maybe`, in any others. */
+function refusedWithPdf(err: unknown): "pdf" | "maybe" | null {
+  const e = apiFailure(err);
+  if (e?.statusCode === 413) return "pdf";
+  if (e?.statusCode !== 400 && e?.statusCode !== 422) return null;
+  const words = (e.responseBody ?? "").slice(0, REFUSAL_CHARS);
+  return PDF_WORDS.test(words) || TOO_LONG.test(words) ? "pdf" : "maybe";
+}
+
 // Relays put the modality on either side of the refusal, sometimes after a list heading.
 // The words must belong to the same assertion. A mere mention of audio elsewhere in an
 // error about a field is no reason to take the clip out of the request.
@@ -1501,6 +1525,10 @@ const sendsReplay = (call: ModelCall, sent: readonly OptionalField[], lowered: b
  * interface (`refusalOf`) ends the call `model_refused` at once: nothing is lowered, left out or remembered — but words rejecting an
  * optional field (`FIELD_REJECTED`) are about that field, and handled as they always were.
  *
+ * A request that carried PDFs and is refused as it was sent (400, 413 or 422, before anything came back) is made once more with a line in
+ * each one's place (`withoutPdfs`): one damaged file, or one too long after all, must not end every reply after it. At once when the refusal
+ * speaks of a file or of the length; one that says neither goes through the rules below first, and the PDFs go with the last send left.
+ *
  * Next, a request that sent an earlier reply's tool use in its own form (`sendsReplay`) and was answered 400 or
  * 422 before anything came back is made once more with that replay lowered (`replay_lowered`, counted by the caller):
  * that is the request the conversation makes with no replay, and it gets all of the above as any call does — its own
@@ -1546,6 +1574,8 @@ async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refu
     let lowered = false;
     let retry = false;
     let omitted: AudioOmission | null = null;
+    /** The PDFs were taken out of the call. */
+    let pdfsOut = false;
     let hints = call.protocol === "anthropic" && !caches.refuses(modelId) ? call.cachePrefix : undefined;
     /** This request is the one made in place of a hinted one that failed: the same in everything but the hints. */
     let unhinted = false;
@@ -1565,7 +1595,7 @@ async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refu
     };
     for (;;) {
       const sent = optionalFields(call, left);
-      if (!retry && !lowered && !omitted && !unhinted) opening?.(sent.includes("tools"));
+      if (!retry && !lowered && !omitted && !unhinted && !pdfsOut) opening?.(sent.includes("tools"));
       const toolsRefused = offersTools(call) && !sent.includes("tools");
       const native = sendsReplay(call, sent, lowered);
       let started = false;
@@ -1639,13 +1669,21 @@ async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refu
         if (content !== null) throw new ModelError(content.code, content.status);
         /** Another request may still be sent for this call: not after it was stopped, and `MAX_SENDS` at most in all. */
         const another = !call.signal.aborted && budget.left > 0;
+        const dropPdfs = (): void => {
+          pdfsOut = true;
+          call = { ...call, messages: withoutPdfs(call.messages) };
+          call.onPdfsOmitted?.(laterRound(call));
+        };
         /**
          * A recording goes to the upstream once per plan: a request made again in place of one that carried it carries its name
          * alone (`read_failed`: the model did not hear it this time). Such a request changes more than its own fallback, so no
-         * answer to it teaches anything. True when the recording did not go, and the fallback is the request's one change.
+         * answer to it teaches anything. True when the recording did not go, and the fallback is the request's one change. On the last
+         * send left a PDF goes the same way, when the refusal named nothing that explains it (`guess`).
          */
-        const alone = (): boolean => {
-          if (!audioSent || !hasAudio(call)) return true;
+        const alone = (guess = false): boolean => {
+          const last = guess && budget.left === 1 && hasPdf(call);
+          if (last) dropPdfs();
+          if (!audioSent || !hasAudio(call)) return !last;
           omitted = "read_failed";
           call = { ...call, messages: withoutAudio(call.messages) };
           call.onAudioOmitted?.("read_failed");
@@ -1689,19 +1727,28 @@ async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refu
         if (refusal !== null) throw new ModelError("model_refused", refusal.status);
         // Each attempt starts its own stream. After lowering replay or dropping a field, even an
         // empty stream is no longer the first request on which the worker can change the window.
-        if (call.resizeOnRefusal && !started && !call.signal.aborted && !retry && !lowered && !laterRound(call)) {
+        if (call.resizeOnRefusal && !started && !call.signal.aborted && !retry && !lowered && !pdfsOut && !laterRound(call)) {
           const status = inputRefusal(err);
           if (status !== null) throw new InputTooLong(status);
+        }
+        const withPdf = !started && !begun && another && hasPdf(call) ? refusedWithPdf(err) : null;
+        if (withPdf === "pdf") {
+          dropPdfs();
+          alone();
+          changed = null;
+          continue;
         }
         // An explicit refusal of the effort needs the same request without that field. Lowering a
         // replay first would spend a request on unrelated history and leave the refused value in it.
         if (native && !started && another && rejected(err) && !refuses(err, "effort")) {
           lowered = true;
-          changed = alone() ? "replay" : null;
+          changed = alone(true) ? "replay" : null;
           yield { type: "replay_lowered" };
           continue;
         }
         let refused = started || retry || call.signal.aborted ? undefined : sent.find((field) => droppable(field) && refuses(err, field));
+        /** What is left out was named by nobody. */
+        let guessed = false;
         // A relay can refuse the disabled VALUE in the spelling of the switch itself. A bare
         // "unknown parameter thinking" says nothing about whether the model needs a positive level.
         if (!started && !retry && !call.signal.aborted && call.reasoning === "none" && sent.includes("effort") && refuses(err, "thinking")) {
@@ -1714,10 +1761,17 @@ async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refu
         // After a recording was replaced it is not tried: that request already changed something else.
         if (refused === undefined && !started && !retry && omitted === null && !call.signal.aborted && offSent(sent) && !refusals.tookOff(effortId) && namesNothing(err, call.model)) {
           refused = "effort";
+          guessed = true;
+        }
+        if (refused === undefined && withPdf !== null) {
+          dropPdfs();
+          alone();
+          changed = null;
+          continue;
         }
         if (refused === undefined || !another) throw err;
         left.add(refused);
-        changed = alone() ? refused : null;
+        changed = alone(guessed) ? refused : null;
         retry = true;
       }
     }

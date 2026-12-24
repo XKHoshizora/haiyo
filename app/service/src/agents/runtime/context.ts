@@ -171,6 +171,7 @@ const NOT_SHOWN: Readonly<Record<CoverageReason, string>> = {
   no_vision: "当前模型看不了图片",
   pdf_size: "PDF 超过 10 MB",
   no_pdf: "当前模型读不了 PDF",
+  pdf_locked: "这个 PDF 是加密的，打不开",
   no_audio: "本轮未附上这段录音",
   audio_format: "不支持这种音频格式",
   audio_size: "音频超过本次附件大小上限",
@@ -205,6 +206,9 @@ export const NOT_SHOWN_MARK = "（未展示）";
 export const OPEN_FIRST = "（这里只有文件名，先用 read_file 读内容）";
 export const OPEN_WANTED = "（这里只有文件名，要看内容就用 read_file 读）";
 type OpenNote = typeof OPEN_FIRST | typeof OPEN_WANTED;
+
+/** What stands in a PDF's place in a request made again without it, after the vendor refused the one that carried it (models/gateway.ts `instead`). */
+export const PDF_NOT_OPENED = "（未展示：这个 PDF 这次没能打开）";
 
 /** After a file whose very content the call shows once already, at `label`: `where` it is from here (`ContextPlan.sameAs`). */
 export const sameFileNote = (where: "上面" | "下面", label: string): string => `（和${where}的${label}是同一份文件，内容只在那里）`;
@@ -317,7 +321,7 @@ function attachmentPart(a: ContextAttachment, content: AttachmentContent): Part 
     case "image":
       return { type: "image", mime: content.mime, data: content.data };
     case "pdf":
-      return { type: "file", mime: "application/pdf", name: a.name, data: content.data, ...(content.pages === undefined ? {} : { pages: content.pages }) };
+      return { type: "file", mime: "application/pdf", name: a.name, instead: attachmentLabel(a) + PDF_NOT_OPENED, data: content.data, ...(content.pages === undefined ? {} : { pages: content.pages }) };
     case "text":
       return { type: "text", text: `${attachmentLabel(a)}\n${content.text}` };
   }
@@ -353,7 +357,9 @@ function albumFileParts(a: ContextAttachment, content: AttachmentContent | null,
   if (content === null) return [namePart(a, note, NOT_SHOWN_MARK)];
   const label = attachmentLabel(a);
   if (content.type === "audio") return [{ type: "text", text: label }, { ...content, label: AUDIO_LABEL.omitted }];
-  return [{ type: "text", text: label }, content.type === "text" ? { type: "text", text: content.text } : attachmentPart(a, content)];
+  const part = content.type === "text" ? { type: "text" as const, text: content.text } : attachmentPart(a, content);
+  // (Its label stands before it already.)
+  return [{ type: "text", text: label }, part.type === "file" ? { ...part, instead: PDF_NOT_OPENED } : part];
 }
 
 /**
@@ -918,7 +924,7 @@ export class ContextPlan {
    * Once every content is placed, what is left is spent on an album's files not shown — the newest message first, within an album
    * first to last: first each one's mark (`NOT_SHOWN_MARK`) where it holds it, then, where it holds that too, why instead
    * (`notShownSuffix`; the budget's when nothing was found out), or how to open it (`toOpen`: a message's one file too, which has no
-   * mark). Their labels were planned alone (`nameText`): each step is charged to what is left, so the call stays within the budget; a file
+   * mark; so is a locked one's reason said: its sender can do something about it). Their labels were planned alone (`nameText`): each step is charged to what is left, so the call stays within the budget; a file
    * it holds no mark for is its label alone.
    */
   private noteNotShown(): void {
@@ -932,7 +938,8 @@ export class ContextPlan {
         const copy = this.shownCopy(k, at);
         if (copy) return [{ k, a, at, mark: "", whole: sameFileNote(copy.where, attachmentLabel(copy.file)) }];
         const mark = isAlbumEntry(k.entry) ? NOT_SHOWN_MARK : "";
-        return [{ k, a, at, mark, whole: k.opens[at] ?? (mark && notShownSuffix(k.reasons[at] ?? "budget")) }];
+        const why = k.reasons[at] ?? "budget";
+        return [{ k, a, at, mark, whole: k.opens[at] ?? (mark !== "" || why === "pdf_locked" ? notShownSuffix(why) : "") }];
       });
     });
     for (const step of ["mark", "whole"] as const) {

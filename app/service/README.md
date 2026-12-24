@@ -4641,6 +4641,16 @@ sent it, before anything streamed, is asked once more with it lowered (before th
 remembered nowhere and marks nothing), and that request is then handled as any call is; the stream says so first
 (`replay_lowered`).
 
+**A refused PDF** (`withoutPdfs`, `src/models/gateway.ts`). A vendor refuses a whole request for one PDF it cannot open or finds too long, and
+the file is in every later reply's context too. So a request that carried PDFs and is refused as it was sent (400, 413 or 422; not for its
+content) is made once more without them, each with its line in its place, which says that the file could not be opened this time
+(`（未展示：这个 PDF 这次没能打开）`): at once when the refusal speaks of a file, a document, its pages or a length, or is a 413; otherwise
+after the fields and the replayed tool use above were tried, or together with them in the last request the call may make when the refusal
+named nothing. The tools and
+everything else stay. The answer's later rounds go without the files too, its input is counted without them (Metering), and the run's
+record says they could not be read, unless an earlier round was answered with them. A refused request is billed by nobody, and nothing had
+been posted. It is not remembered: the next reply sends the file again (`tests/gateway-protocols.test.ts` "a PDF the upstream refuses").
+
 **Prompt caching** (`REPLY.promptCache`, on by default since 2026-12-21; `prompt.ts` `arranged`, `gateway.ts` `PromptCaches`). Vendors reuse only
 the start of a request that did not change since the last one. With the switch on, the system text of a reply puts what stays (who
 the Agent is, its tools' rules, its persona) before what is of this reply alone (the day, the language of the message it answers, a
@@ -8193,7 +8203,8 @@ releases a run and after a persona draft ends, and also looks every 2 s (another
 - Attachments, read only through the download's own permission with the Agent as reader, and only after their stored
   size passed the limit: a PNG, JPEG or WebP image (what all four protocols take) of at most 5 MB as the image when the
   model sees images, else `[图片：name]` (a GIF always; at most 10 images a call, the newest); a PDF of at most 10 MB as the file when the model reads PDFs,
-  else `[文件：name]` (one PDF sent several times, told by its bytes, goes once a call, at its newest place; each other place has its label
+  else `[文件：name]` (a PDF locked by encryption is no file a model can open: it is not sent, and its line says so, `（未展示：这个 PDF 是加密的，打不开）`,
+  alone or in an album; one PDF sent several times, told by its bytes, goes once a call, at its newest place; each other place has its label
   followed by `（和下面的[文件：name]是同一份文件，内容只在那里）` (上面 for a second copy in one album), from what the budget has left, and
   counts as shown: `ContextPlan.sameAs`); audio as below, any other file as `[文件：name]` followed by its text when its bytes are text — valid UTF-8, no
   NUL, at most 1 in 100 characters a control character other than tab, line breaks and form feed; decided by the bytes,
@@ -8207,8 +8218,9 @@ releases a run and after a persona draft ends, and also looks every 2 s (another
   an album, a file out of the tool's reach is marked `（未展示：…）` with why. A file is read at most 4 bytes per character it may still
   show, and its first 4 KB decide whether the rest is read. A message with only an attachment is a turn like any other. At most 20 MiB of attachments are
   held for one call, whatever their kind (four images of 5 MiB, or two PDFs of 10 MiB, fill it; an attachment that would
-  pass it is named), each checked on its stored size before a byte is read (a PDF's pages are counted once it is read, and remembered in the
-  process: one too long for the call is not read for every reply after it). **Memory:** the worst case for one reply is
+  pass it is named), each checked on its stored size before a byte is read (a PDF's pages, whether it is locked and a digest of its bytes are
+  read off it once and remembered in the process: one too long for the call, a locked one and a copy of one that is shown are not fetched
+  for every reply after it). **Memory:** the worst case for one reply is
   20 MiB of attachment bytes, held in up to about five copies at its peak (the bytes, the model library's base64 text of
   them, a third larger, the request body holding that text, and its encoded bytes), and at most
   `AGENT_MAX_RUNS_IN_FLIGHT` (16) replies run at once: about 16 × 20 MiB × 5 = 1.6 GiB for the whole service at the
@@ -9923,9 +9935,9 @@ usage, memory's sizes — is one measure, *weight*: `ceil(utf-8 bytes / 3)` (How
 for is a bound, not an estimate: Admission). A
 Chinese, Japanese or Korean character weighs 1 and a Latin letter a third, so 3 000 English letters are 1 000 tokens, as
 1 000 Chinese characters are (until this, a token was a character, three times too many for Latin text). Images (1 500)
-and PDFs (3 000 a page) keep their constants. A PDF's pages are counted from its bytes (`src/attachments/pdf-pages.ts`: its page objects,
-those packed in object streams included; `tests/pdf-pages.test.ts`), and one whose pages cannot be told — encrypted, or packed another
-way — is counted at 300 per KB. Vendors bill pages (`docs/research/2026-12-09-model-file-support.md`): Anthropic, the dearest, 1 500 to 3 000
+and PDFs (3 000 a page) keep their constants. A PDF's pages are counted from its bytes (`src/attachments/pdf-pages.ts`: the biggest `/Count` of
+its page tree, or its page objects where it has none, those packed in object streams included; `tests/pdf-pages.test.ts`), and one whose
+pages cannot be told is counted at 300 per KB. Vendors bill pages (`docs/research/2026-12-09-model-file-support.md`): Anthropic, the dearest, 1 500 to 3 000
 for a page's text and at most 1 568 for its picture; Gemini about 560 in all; OpenAI both without a number. 3 000 is a page of ordinary text
 with its picture at the dearest. By its size alone (every PDF until 2026-12-24) a one-page list of 90 KB was planned at 27 153, and a scan of
 2 MB fitted no call. What one model really counts for a weight is its own, so a call's input

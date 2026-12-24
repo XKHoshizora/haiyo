@@ -444,7 +444,7 @@ export const postingMethods = {
         }
         // The final reply (never the acknowledgement) finalises the run's record in its own transaction (design 2026-12-01 §6.4): what
         // `read_file` reached in this run folded in (`withReads`). Only a run that read a file of it pays the statement.
-        if (as === "reply" && done !== null && !("refused" in done) && flags?.coverage && (flags.audioOmitted || flags.filesRead?.size)) {
+        if (as === "reply" && done !== null && !("refused" in done) && flags?.coverage && (flags.contentsOmitted || flags.filesRead?.size)) {
           await t.query("update agent_runs set attachment_coverage = $2::jsonb where id = $1", [run.id, JSON.stringify(flags.filesRead ? withReads(flags.coverage, flags.filesRead, flags.shownChars) : flags.coverage)]);
         }
         // The level admission recorded was not sent (the upstream refused it): the reply's line names what was used instead.

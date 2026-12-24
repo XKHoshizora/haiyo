@@ -9,6 +9,7 @@ import {
   minimalTokens,
   MIN_CONVERSATION_TOKENS,
   notShownSuffix,
+  PDF_NOT_OPENED,
   type ContextAttachment,
   type ContextEntry,
 } from "../src/agents/runtime/context.ts";
@@ -66,7 +67,7 @@ describe("an album in the plan", () => {
       { type: "text", text: "[图片 f1：a.png]" },
       PIXEL,
       { type: "text", text: "[文件 f2：b.pdf]" },
-      { type: "file", mime: "application/pdf", name: "b.pdf", data: PDF_BYTES.data },
+      { type: "file", mime: "application/pdf", name: "b.pdf", instead: PDF_NOT_OPENED, data: PDF_BYTES.data },
       { type: "text", text: `[文件 f3：c.bin]${notShownSuffix("not_text")}` },
       { type: "text", text: "[文件 f4：d.txt]" },
       { type: "text", text: "第一行" },
@@ -444,7 +445,7 @@ describe("an album, on the real port", () => {
           { type: "text", text: "[图片：a.png]" },
           { type: "image", mime: "image/png", data: PNG },
           { type: "text", text: "[文件：b.pdf]" },
-          { type: "file", mime: "application/pdf", name: "b.pdf", data: PDF },
+          { type: "file", mime: "application/pdf", name: "b.pdf", instead: PDF_NOT_OPENED, data: PDF },
           { type: "text", text: "[文件：c.txt]" },
           { type: "text", text: "第一行\n第二行" },
           { type: "text", text: `[文件：d.bin]${notShownSuffix("not_text")}` },
@@ -591,7 +592,7 @@ describe("albums as stored, through the readers", () => {
     const parts = lastCall().messages.flatMap((m) => m.parts);
     const expected = files.flatMap(([name, data]) => {
       if (name.endsWith(".png")) return [{ type: "text", text: `[图片：${name}]` }, { type: "image", mime: "image/png", data: PNG }];
-      if (name.endsWith(".pdf")) return [{ type: "text", text: `[文件：${name}]` }, { type: "file", mime: "application/pdf", name, data: data as typeof PDF }];
+      if (name.endsWith(".pdf")) return [{ type: "text", text: `[文件：${name}]` }, { type: "file", mime: "application/pdf", name, instead: PDF_NOT_OPENED, data: data as typeof PDF }];
       if (name.endsWith(".txt")) return [{ type: "text", text: `[文件：${name}]` }, { type: "text", text: data as string }];
       return [{ type: "text", text: `[文件：${name}]${notShownSuffix("not_text")}` }];
     });

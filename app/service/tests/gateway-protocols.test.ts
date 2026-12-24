@@ -87,6 +87,82 @@ const KEY_HEADERS: Record<Protocol, Record<string, string>> = {
   gemini: { "x-goog-api-key": KEY },
 };
 
+describe("a PDF the upstream refuses", () => {
+  const line = "[文件：a.pdf]（没打开）";
+  const pdf = { type: "file" as const, mime: "application/pdf" as const, name: "a.pdf", data: Buffer.from("%PDF-1.7 broken"), pages: 1, instead: line };
+  const messages: ModelCall["messages"] = [{ role: "user", parts: [{ type: "text", text: "看看" }, pdf] }];
+  const tools = [{ name: "search", description: "lookup", parameters: { type: "object", properties: {} } }];
+  /** Whether a request carried the file, and whether the line in its place. */
+  const carried = () => stub.requests.map((r) => [r.raw.includes(b64(pdf.data)), r.raw.includes("没打开")]);
+  /** Refuses the first `times` requests so; the rest are answered. */
+  const refuse = (times: number, status: number, error: unknown) =>
+    stub.answer((req, res) => {
+      if (stub.requests.length > times) return answerCanned(req, res);
+      res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify({ error }));
+    });
+  const asked = async (request: ModelCall) => {
+    const seen: boolean[] = [];
+    const events = await collect(gateway.stream({ ...request, onPdfsOmitted: (before) => seen.push(before) }));
+    return { seen, end: events.at(-1) };
+  };
+
+  it.each([
+    ["openai_chat", 400, { message: "Failed to extract text from file", type: "invalid_request_error" }],
+    ["openai_responses", 413, { message: "Request Entity Too Large" }],
+    ["anthropic", 400, { type: "invalid_request_error", message: "The PDF specified was not valid." }],
+    ["anthropic", 400, { type: "invalid_request_error", message: "prompt is too long: 210000 tokens > 200000 maximum" }],
+    ["gemini", 400, { code: 400, status: "INVALID_ARGUMENT", message: "The document has no pages." }],
+    // A relay that hides why.
+    ["openai_chat", 422, { message: "the upstream provider rejected the request" }],
+  ] as const)("is asked for once more without it, its line in its place, with the same tools (%s %i %j)", async (protocol, status, error) => {
+    refuse(1, status, error);
+    const { seen, end } = await asked(call(protocol, { upstreamId: `pdf ${protocol} ${error.message}`, messages, tools }));
+    expect(end).toMatchObject({ type: "finish", truncated: false });
+    expect(end).not.toHaveProperty("toolsRefused");
+    expect(carried()).toEqual([[true, false], [false, true]]);
+    expect(seen).toEqual([false]);
+  });
+
+  it("is not asked for a third time, and a failure that is no refusal of the request is not asked for again without it", async () => {
+    refuse(9, 400, { message: "Invalid PDF" });
+    await expect(asked(call("openai_chat", { upstreamId: "pdf-twice", messages }))).rejects.toMatchObject({ name: "ModelError" });
+    expect(carried()).toEqual([[true, false], [false, true]]);
+    for (const status of [401, 429, 500]) {
+      stub.reset();
+      refuse(9, status, { message: "Invalid PDF" });
+      await expect(asked(call("openai_chat", { upstreamId: `pdf-${status}`, messages }))).rejects.toMatchObject({ name: "ModelError" });
+      expect(carried()).toEqual([[true, false]]);
+    }
+    // What the vendor refuses for its content is refused without the file too.
+    stub.reset();
+    refuse(9, 400, { code: "data_inspection_failed", message: "Input data may contain inappropriate content." });
+    await expect(asked(call("openai_chat", { upstreamId: "pdf-content", messages }))).rejects.toMatchObject({ code: "content_refused" });
+    expect(carried()).toEqual([[true, false]]);
+  });
+
+  it("leaves with the last request when nothing said what was refused, after an earlier reply's tool use was; a later round says it was seen", async () => {
+    const id = "0123456789abcdef012345";
+    const replayed: ModelCall["messages"] = [
+      { role: "user", parts: [{ type: "text", text: "Hi" }] },
+      { role: "assistant", parts: [{ type: "tool-call", id, name: "search", input: {} }] },
+      { role: "tool", parts: [{ type: "tool-result", id, name: "search", output: { note: "seen" } }] },
+      { role: "assistant", parts: [{ type: "text", text: "Done." }] },
+      ...messages,
+    ];
+    const vague = { message: "the upstream provider rejected the request" };
+    refuse(2, 400, vague);
+    const hinted = call("anthropic", { upstreamId: "pdf-last", messages: replayed, tools, system: "stays, moves", cachePrefix: { system: 5, turns: 4 } });
+    expect((await asked(hinted)).end).toMatchObject({ type: "finish" });
+    expect(stub.requests.map((r) => r.raw.includes("tool_result"))).toEqual([true, true, false]);
+    expect(carried()).toEqual([[true, false], [true, false], [false, true]]);
+    stub.reset();
+    refuse(1, 400, { message: "prompt is too long" });
+    const steps = [{ assistant: [{ role: "assistant", content: [{ type: "tool-call", toolCallId: "c1", toolName: "search", input: {} }] }], results: [{ id: "c1", name: "search", output: "ok" }] }];
+    expect(await asked(call("openai_chat", { upstreamId: "pdf-round", messages, tools, steps }))).toMatchObject({ seen: [true], end: { type: "finish" } });
+    expect(carried()).toEqual([[true, false], [false, true]]);
+  });
+});
+
 describe("audio on the wire", () => {
   const data = Buffer.from([0, 251, 255, 1]);
   const clip = (mime: string) => ({ type: "audio" as const, mime, data, label: "〔文件〕（仅收到文件名）", windowTokens: 10, billableTokens: 20 });

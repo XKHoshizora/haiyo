@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { memo, wave } from "./helpers/audio.ts";
 import { pick } from "./helpers/catalog.ts";
 import { readPrefix } from "../src/agents/context.ts";
-import { CALL_ATTACHMENT_MAX_BYTES, ContextPlan, CUT_MARK, fileText, sameFileNote, type ContextEntry } from "../src/agents/runtime/context.ts";
+import { CALL_ATTACHMENT_MAX_BYTES, ContextPlan, CUT_MARK, fileText, notShownSuffix, PDF_NOT_OPENED, sameFileNote, type ContextEntry } from "../src/agents/runtime/context.ts";
 import type { BlobStore } from "../src/attachments/blob.ts";
 import { IMAGE_TOKENS, PDF_TOKENS_PER_PAGE } from "../src/metering/prices.ts";
 import { estimateTokens } from "../src/metering/tokens.ts";
@@ -714,7 +714,7 @@ describe("attachments", () => {
         role: "user",
         parts: [
           { type: "text", text: "总结" },
-          { type: "file", mime: "application/pdf", name: "doc.pdf", data: pdf },
+          { type: "file", mime: "application/pdf", name: "doc.pdf", instead: `[文件：doc.pdf]${PDF_NOT_OPENED}`, data: pdf },
         ],
       },
     ]);
@@ -757,6 +757,61 @@ describe("attachments", () => {
     expect(store.probe.gets).toEqual([]);
   });
 
+  it("one as large as another that is shown is read once to tell whether it is the same file, and not again for the next reply", async () => {
+    const { owner, conv } = await owned("samesize");
+    const thick = pdfOf(400, 0, "size");
+    const thin = pdfOf(1, thick.length - pdfOf(1, 0, "size").length, "size");
+    expect(thin.length).toBe(thick.length);
+    const ids = [await sendFile(owner, conv, "thick.pdf", thick), await sendFile(owner, conv, "thin.pdf", thin)];
+    store.probe.gets = [];
+    await answer("一份看不下。");
+    expect(files(lastCall())).toEqual(["thin.pdf"]);
+    expect(store.probe.gets).toEqual([await blobKeyOf(ids[1]!), await blobKeyOf(ids[0]!)]);
+    store.probe.gets = [];
+    await say(owner, conv, "那算了");
+    await answer("好。");
+    expect(files(lastCall())).toEqual(["thin.pdf"]);
+    expect(store.probe.gets).toEqual([await blobKeyOf(ids[1]!)]);
+  });
+
+  it("a locked PDF is not sent: its line says why, alone or in an album, its sender's line too, and it is read once", async () => {
+    const { owner, conv } = await owned("locked");
+    const locked = Buffer.from(`${pdfOf(2, 0, "locked").toString("latin1")}trailer\n<< /Root 1 0 R /Encrypt 9 0 R >>\n%%EOF\n`, "latin1");
+    await sendFile(owner, conv, "bill.pdf", locked, "看看");
+    await answer("打不开。");
+    expect(files(lastCall())).toEqual([]);
+    expect(textsOf(lastCall())).toEqual(["看看", `[文件：bill.pdf]${notShownSuffix("pdf_locked")}`]);
+    const covered = async () => (await db.query("select attachment_coverage from agent_runs where id = $1", [await latestRunId(db, conv)])).rows[0].attachment_coverage;
+    expect((await covered())[0].items).toMatchObject([{ state: "omitted", reason: "pdf_locked" }]);
+    store.probe.gets = [];
+    await say(owner, conv, "为什么？");
+    await answer("它是加密的。");
+    expect(store.probe.gets).toEqual([]);
+    const attachmentIds = [await upload(owner, conv, "bill.pdf", locked), await upload(owner, conv, "open.pdf", pdfOf(1, 0, "open"))];
+    expect((await api(app, owner, "POST", `/api/conversations/${conv}/albums`, { attachmentIds, clientTxn: `c${++txn}` })).status).toBe(201);
+    await answer("看了一份。");
+    expect(textsOf(lastCall()).slice(-2)).toEqual([`[文件：bill.pdf]${notShownSuffix("pdf_locked")}`, "[文件：open.pdf]"]);
+    expect((await covered())[0].items).toMatchObject([{ state: "omitted", reason: "pdf_locked" }, { state: "shown" }]);
+  });
+
+  it("a PDF the vendor refused: the request made again says so in its place, the record says it was not read, and it is settled on what went through", async () => {
+    const { owner, conv } = await owned("refused");
+    await sendFile(owner, conv, "broken.pdf", pdfOf(5, 0, "broken"), "看看");
+    const hold = gateway.hang();
+    const running = app.agentWorker.runOnce();
+    const call = await hold.reached;
+    expect(files(call)).toEqual(["broken.pdf"]);
+    // (The gateway: tests/gateway-protocols.test.ts "a PDF the upstream refuses".)
+    call.onPdfsOmitted!(false);
+    hold.release("这份打不开。");
+    await running;
+    // The call's own turns, which every later round is sent.
+    expect(call.messages).toEqual([{ role: "user", parts: [{ type: "text", text: "看看" }, { type: "text", text: `[文件：broken.pdf]${PDF_NOT_OPENED}` }] }]);
+    const run = await latestRunId(db, conv);
+    expect((await db.query("select attachment_coverage from agent_runs where id = $1", [run])).rows[0].attachment_coverage[0].items).toMatchObject([{ state: "omitted", reason: "read_failed" }]);
+    expect((await usageInput(run))?.input).toBe([call.system, "看看", `[文件：broken.pdf]${PDF_NOT_OPENED}`].reduce((n, t) => n + estimateTokens(t), 0));
+  });
+
   it("one file sent again and again goes once, at its newest place; the older places say which it is the same as", async () => {
     const { owner, agent, conv } = await owned("again");
     const list = pdfOf(1, 2000, "list");
@@ -776,6 +831,12 @@ describe("attachments", () => {
     expect(textsOf(call)).toEqual(["第一版", `[文件：list.pdf]${as("list (2).pdf")}`, "收到。", `[文件：list (1).pdf]${as("list (2).pdf")}`, "有什么不同？"]);
     const estimate = estimateTokens(call.system) + textsOf(call).reduce((n, t) => n + estimateTokens(t), 0) + 2 * PDF_TOKENS_PER_PAGE;
     expect(await usageInput((await latestRun(owner, conv)).id)).toEqual({ input: estimate, estimated: true });
+    // Known for copies by now, the older ones are not read again to say so.
+    store.probe.gets = [];
+    await say(owner, conv, "好的");
+    await answer("嗯。");
+    expect(files(lastCall())).toEqual(["other.pdf", "list (2).pdf"]);
+    expect(store.probe.gets).toHaveLength(2);
   });
 });
 

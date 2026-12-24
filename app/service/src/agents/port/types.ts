@@ -296,7 +296,8 @@ export interface RunFlags {
    * keep nothing).
    */
   filesRead: Map<string, FileReads> | null;
-  audioOmitted?: true;
+  /** The gateway took recordings or PDFs out of the call (`onAudioOmitted`, `onPdfsOmitted`): the record is written again with the post. */
+  contentsOmitted?: true;
   /** A request of the reply answered without its thinking level (gateway.ts `onEffortLeftOut`): its post says so (`reasoning`). */
   effortLeftOut?: true;
   /** When none of this assignment's recordings fitted, keep why while planning the ordinary request. */
