@@ -104,6 +104,18 @@ describe.each(KINDS)("%s", (_name, id, senders, entryOf) => {
     expect(asked()).toBe(1);
   });
 
+  it("a page the service sent short of a notice nobody is shown any more is not taken for all there is", async () => {
+    const chat = made({ said: 60, read: 10 });
+    const { t, timers, shown } = await opened(chat);
+    t.socket.drop(1006);
+    const whole = chat.sync;
+    chat.sync = () => ({ ...whole(), messages: whole().messages.filter((m) => m.seq !== 45) });
+    timers.advance(timers.delays()[0]);
+    await settle();
+    t.socket.emit(chat.takeBack(50));
+    await settle();
+    expect(shown(id)).toBe(49);
+  });
   it("several come while the page is hidden and one is taken back before anybody looks: the others are counted", async () => {
     const chat = made({ said: 40, read: 40 });
     const { t, shown, asked } = await opened(chat);

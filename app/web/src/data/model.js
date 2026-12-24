@@ -410,8 +410,11 @@ const asksForAttention = (conv, m, state, read) =>
 // Like the service, count a message only once.
 const callsMe = (m, state) => m.mentions?.some((call) => call.id === state.me?.id);
 
-/** Whether every line after `seq` that there is to count is among those held. */
-const holdsAfter = (conv, list, seq) => conv.position >= (conv.countedThrough ?? 0) && (!conv.hasOlder || (list.length > 0 && list[0].seq <= seq + 1));
+/**
+ * Whether every line after `seq` that there is to count is among those held. (Not by `hasOlder`: a sync's page can be short of a notice nobody
+ * is shown any more, and is then no whole history.)
+ */
+const holdsAfter = (conv, list, seq) => conv.position >= (conv.countedThrough ?? 0) && list.length > 0 && list[0].seq <= seq + 1;
 
 /**
  * The number on a chat is the number of lines in it I have not read (of a muted one, also of those that call me). Where all of them are
