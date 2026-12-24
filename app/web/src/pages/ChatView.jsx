@@ -28,6 +28,7 @@ import {
   EmptyAgentHint,
   GroupReplying,
   GroupUnavailable,
+  NoModelNotice,
   HaltBar,
   IMAGE_HINT,
   RunStatusLine,
@@ -516,7 +517,8 @@ export function ChatView({ conv, covered = false }) {
 
   // After the list changed: an older page keeps what was on screen where it was; otherwise a list that was at
   // the newest message stays there, and so does one where I just sent something. Scrolled up: no jump. (The end of
-  // the list also changes while an Agent's reply streams in, or its status line comes or goes: the same rule.)
+  // the list also changes while an Agent's reply streams in, or its status line comes or goes, or a message changes where it stands — an
+  // errand's card written out with its buttons: the same rule.)
   useLayoutEffect(() => {
     const list = listRef.current;
     if (!list) return;
@@ -535,7 +537,7 @@ export function ChatView({ conv, covered = false }) {
       lastTop.current = list.scrollTop;
       atBottom.current = true;
     }
-  }, [conv.id, firstId, last?.id, messages.length, detached, tail]);
+  }, [conv.id, firstId, last?.id, messages, detached, tail]);
 
   // An Agent's text shown rich once its tree has come (or plain again), and a reply being revealed at every frame,
   // change its height: a list that was at the newest message stays there — one read of its height, then the scroll (its
@@ -962,6 +964,7 @@ export function ChatView({ conv, covered = false }) {
       {watchingGroup && <AgentGroupBar key={`agent-group:${conv.id}`} conv={conv} />}
       {isObserved(conv) && conv.social?.kind === "friends" && <FriendChatBar key={`friends:${conv.id}`} conv={conv} />}
       {paused && <Notice tone="pause">{AGENT_PAUSED_TEXT}</Notice>}
+      {agentChat && !block && !paused && agent && <NoModelNotice agent={agent} />}
       {group && conv.agentsTalking && <HaltBar key={conv.id} conv={conv} />}
       {block?.reason === "no_access" && state.social?.groups && headAgentId && state.nav.visit?.id === headAgentId
         ? <VisitApproval key={conv.id} id={headAgentId} name={nameOf(state, headAgentId)} inChat />

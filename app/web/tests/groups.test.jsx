@@ -605,7 +605,7 @@ describe("Agents in a group (batch 2C)", () => {
     await openApp({ sync: withAgents(CREATED), social: social(), api: { removePerson, removeMember }, handlers });
     await openProfile();
     await click(within(memberRow("小安")).getByRole("button", { name: "移除" }));
-    expect(dialog().textContent).toContain("小安的 Agent（安的助手）也在群里，要一起移出吗？");
+    expect(dialog().textContent).toContain("小安（@ann）的 Agent（安的助手）也在群里，要一起移出吗？");
     // Taking them all is the first answer, and nothing is sent before one of the two is picked.
     expect([...dialog().querySelectorAll(".stack-actions button")].map((b) => b.textContent)).toEqual(["连同 Agent 一起移出", "只移出小安，Agent 留下"]);
     expect(within(dialog()).queryByRole("button", { name: "确认移除" })).toBeNull();

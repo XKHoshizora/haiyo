@@ -1625,6 +1625,28 @@ describe("the status line of a failed reply", () => {
   });
 });
 
+describe("an Agent without a model", () => {
+  const NOTICE = "还没有给小助手选模型，现在收到消息不会回复。";
+
+  it("says over the box that no reply will come, with the way to choose one right there", async () => {
+    await openAgentChat({ agent: { model: null } });
+    const notice = screen.getByText(NOTICE).closest(".notice");
+    expect(notice.compareDocumentPosition(document.querySelector(".composer")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(input().disabled).toBe(false);
+    await click(within(notice).getByRole("button", { name: "选一个模型" }));
+    expect(screen.getAllByText("小模型").length).toBeGreaterThan(0);
+  });
+
+  it("says nothing of one that has a model, nor of a paused one: that notice is said instead", async () => {
+    await openAgentChat();
+    expect(mainText()).not.toContain("选模型，");
+    cleanup();
+    await openAgentChat({ agent: { model: null, paused: true } });
+    expect(screen.getByText(PAUSE_TEXT)).toBeTruthy();
+    expect(mainText()).not.toContain(NOTICE);
+  });
+});
+
 describe("a paused or deleted Agent", () => {
   it("paused: the pause notice sits above a composer that still sends", async () => {
     const { api } = await openAgentChat({ agent: { paused: true } });

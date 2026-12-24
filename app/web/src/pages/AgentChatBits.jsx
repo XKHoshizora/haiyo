@@ -560,6 +560,15 @@ export function EmptyAgentHint({ conv, title }) {
   return <li className="msg-system"><span>{`和 ${title} 说点什么吧。`}</span></li>;
 }
 
+/** Over the box of my Agent that has no model yet: what I write is stored and nothing answers it, so it says so, with the way out. */
+export function NoModelNotice({ agent }) {
+  const { dispatch } = useStore();
+  if (!agent.loaded || agent.model || agent.external) return null;
+  return (
+    <Notice tone="warn" action={<Btn small onClick={() => openModelChoice(dispatch, agent.id)}>选一个模型</Btn>}>{`还没有给${agent.name}选模型，现在收到消息不会回复。`}</Notice>
+  );
+}
+
 function QuotaAction({ agent }) {
   const { state, dispatch } = useStore();
   const model = state.agents[agent]?.model;
