@@ -1594,7 +1594,9 @@ export function setStagedItem(state, conversationId, key, patch) {
 export function unstageItem(state, conversationId, key) {
   const held = stagedOf(state, conversationId);
   if (!held.items.some((i) => i.key === key)) return state;
-  return putStaged(state, conversationId, { ...held, items: held.items.filter((i) => i.key !== key) });
+  const items = held.items.filter((i) => i.key !== key);
+  // (The last one gone, a line that said how many were left out is about nothing.)
+  return putStaged(state, conversationId, { ...held, items, notice: items.length === 0 ? null : held.notice });
 }
 
 /** The message the next one replies to (its seq), or null: kept with the conversation, through a switch to another. */
@@ -1613,11 +1615,8 @@ export function setStagedNotice(state, conversationId, text) {
   return putStaged(state, conversationId, { ...held, notice: { n: (held.notice?.n ?? 0) + 1, text } });
 }
 
-/** 发送 took the chips and the quote (the composer clears at once); a notice stays until it is read. */
-export function clearStaged(state, conversationId) {
-  const held = stagedOf(state, conversationId);
-  return putStaged(state, conversationId, { ...held, items: [], quote: null });
-}
+/** 发送 took the chips and the quote (the composer clears at once), and what a notice said was said of that message. */
+export const clearStaged = (state, conversationId) => putStaged(state, conversationId, NO_STAGED);
 
 /** Whether nothing waits in the composer: no chip, no quote, no text draft (what a refused album may come back into). */
 export function composerEmpty(state, conversationId) {

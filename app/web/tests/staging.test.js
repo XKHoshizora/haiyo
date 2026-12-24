@@ -187,6 +187,26 @@ describe("stage: pick, paste and drop", () => {
     expect(env.staged(D1).notice).toBeNull();
   });
 
+  it("what was said of the files left out goes with the message it was about: sent, or its last file taken away", async () => {
+    const env = await loaded();
+    const eleven = Array.from({ length: 11 }, (_, i) => `f${i}`);
+    env.actions.stage(D1, eleven.map((n) => fakeFile(n)));
+    for (let i = 0; i < 10; i += 1) {
+      env.up.finish(i);
+      await settle();
+    }
+    expect(env.staged(D1)).toMatchObject({ ready: true, notice: { text: "一条消息最多 10 个附件，已忽略 1 个" } });
+    void env.actions.sendStaged(D1, "");
+    expect(env.staged(D1)).toBeNull();
+
+    env.actions.stage(G1, eleven.map((n) => fakeFile(n)));
+    const { items } = env.staged(G1);
+    for (const { key } of items.slice(1)) env.actions.unstage(G1, key);
+    expect(env.staged(G1).notice).not.toBeNull();
+    env.actions.unstage(G1, items[0].key);
+    expect(env.staged(G1)).toBeNull();
+  });
+
   it("uses the site's file size for both staging and the refusal", async () => {
     const max = 200 * 1024 ** 2;
     const env = await loaded({ attachmentMaxBytes: max });
