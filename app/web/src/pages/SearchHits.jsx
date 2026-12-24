@@ -1,8 +1,9 @@
 import React from "react";
 import { searchErrorText } from "../data/errorTexts.js";
-import { convTitle, drawnTextOf, senderName } from "../state/selectors.js";
+import { convTitle, drawnTextOf, isAgent, senderName } from "../state/selectors.js";
 import { useStore } from "../data/store.jsx";
 import { formatDay, hitText, withPictureLabel } from "../data/viewmodel.js";
+import { previewOfMarkdown } from "../ui/markdownPreview.js";
 import { Avatar, Btn, ConvAvatar, Tag } from "../ui/primitives.jsx";
 
 const escapePattern = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -69,6 +70,15 @@ function hitLine(state, hit, q) {
   return hit.picture ? withPictureLabel(line) : line;
 }
 
+/** What a hit's row shows of its line: around the match, and an Agent's without its Markdown markers, as the chat list's preview is — as written where the match is among them (an address). */
+function shownLine(state, hit, q) {
+  const line = excerpt(hitLine(state, hit, q), q);
+  if (!hit.from || !isAgent(state, hit.from)) return line;
+  const plain = previewOfMarkdown(line);
+  const found = (text) => text.search(new RegExp(escapePattern(q.trim()), "iu")) >= 0;
+  return found(plain) || !found(line) ? plain : line;
+}
+
 /** Under a name another chat of mine bears too: the account name (state/selectors.js `accountNames`); nothing under any other. */
 export function AccountLine({ name }) {
   return name ? <span className="row-sub"><span className="row-account">{name}</span></span> : null;
@@ -86,7 +96,7 @@ function HitBody({ state, hit, q, title, account = null, count = null, showSende
       <span className="row-sub">
         <span className="row-preview">
           {showSender && hit.from ? `${senderName(state, hit.from)}：` : ""}
-          <Highlight text={excerpt(hitLine(state, hit, q), q)} q={q} />
+          <Highlight text={shownLine(state, hit, q)} q={q} />
         </span>
       </span>
     </span>

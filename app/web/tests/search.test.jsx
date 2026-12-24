@@ -3,7 +3,7 @@
 import React from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
-import { ANN, BO, D1, G1, ME_ID, apiError, at, deferred, direct, group, range, syncOf, wire } from "./fixtures.js";
+import { AG1, ANN, BO, D1, G1, ME_ID, agentPrincipal, apiError, at, deferred, direct, group, range, syncOf, wire } from "./fixtures.js";
 import { NOW, button, click, elapse, flush, installBrowser, openApp, push, toastText } from "./harness.jsx";
 import { BOX, layOutList } from "./list-layout.js";
 import { Highlight, excerpt } from "../src/pages/SearchHits.jsx";
@@ -521,6 +521,22 @@ describe("search inside a conversation", () => {
     const preview = document.querySelector(".search-hits .row-preview").textContent;
     expect(preview).toBe("聚餐 @阿波 来");
     expect(preview).not.toContain("@bo");
+  });
+
+  it("an Agent's hit is shown without its Markdown markers, as the chat list shows it; a person's as typed; one found among the markers as written", async () => {
+    const said = (seq, text) => wire(G1, seq, AG1, text);
+    const searchConversation = vi.fn(async (_id, { q }) => ({
+      ...page(q === "编号" ? [said(150, "记下啦，**编号**是 **qge**。"), said(149, "## 编号\n- `A1`"), hit(148, "编号 *别动*")] : [said(150, "看[官网](https://haiyo.example/menu)")]),
+      principals: { [AG1]: agentPrincipal(AG1) },
+    }));
+    await inChat({ searchConversation });
+    const shown = async (q) => {
+      typeInChat(q);
+      await elapse(300);
+      return [...document.querySelectorAll(".search-hits .row-preview")].map((x) => [x.textContent, x.querySelector("mark")?.textContent]);
+    };
+    expect(await shown("编号")).toEqual([["记下啦，编号是 qge。", "编号"], ["编号 A1", "编号"], ["编号 *别动*", "编号"]]);
+    expect(await shown("haiyo.example")).toEqual([["看[官网](https://haiyo.example/menu)", "haiyo.example"]]);
   });
 
   it("r7: a hit is highlighted on the text as drawn: a query that matches only a handle (the service matched the stored text) highlights nothing and the hit is shown from its start", async () => {
