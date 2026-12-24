@@ -2118,6 +2118,28 @@ describe("redesign B, fix round 3", () => {
     expect([together.n, weight(together.texts[0]!)]).toEqual([7, memory.reviewMessageWeight]);
   });
 
+  it("many long texts are folded in as few jobs as if each were cut short, each as long as that allows; one or two jobs' worth is read as before", () => {
+    const { memory } = app.deps.config;
+    const most = memory.reviewMessages * memory.reviewMessageWeight;
+    const texts = (...lengths: number[]) => lengths.map((n, i) => ({ at: i + 1, text: "合".repeat(n), attachments: [] }) as unknown as summaryStore.PlacedMessage);
+    /** The weights each job is shown, one job after another until nothing waits. */
+    const jobs = (waiting: summaryStore.PlacedMessage[]): number[][] => {
+      const { texts: shown, n } = foldWindow(waiting.slice(0, 201), 200, memory);
+      expect(n).toBeGreaterThan(0);
+      const taken = shown.slice(0, n).map(weight);
+      expect(taken.reduce((sum, w) => sum + w, 0)).toBeLessThanOrEqual(most);
+      return n < waiting.length ? [taken, ...jobs(waiting.slice(n))] : [taken];
+    };
+    const times = (n: number, length: number): number[] => Array<number>(n).fill(length);
+    expect(jobs(texts(...times(8, 5_000)))).toEqual([times(5, 4_000), times(3, 4_000)]);
+    expect(jobs(texts(...times(40, 5_000)))).toEqual([times(40, 500)]);
+    // What is short stays whole, and the long share what is left.
+    expect(jobs(texts(100, ...times(19, 5_000), 900))).toEqual([[100, ...times(19, 1_000), 900]]);
+    expect(jobs(texts(...times(200, 5_000)))).toHaveLength(5);
+    // A few long texts among many lines that take several jobs anyway: nothing is cut for them.
+    expect(jobs(texts(5_000, ...times(180, 300)))[0]!.slice(0, 2)).toEqual([4_000, 300]);
+  });
+
   it("a window taken again because it was too much is really less: a few long texts are cut as a review cuts them, and none is set aside", async () => {
     const w = await own("pc");
     const seqs = await seed(w.conv, [w.owner.id, w.agent.id], Array.from({ length: 4 }, () => "合".repeat(4_000)));

@@ -8604,7 +8604,9 @@ fixed greeting, a quote, a file's content or what a reply looked up — each its
 `[图片：name]`, and its caption),
 cleaned as a review's are (`cleanText`) and cut at a weight of 4 000 (`FOLD_MESSAGE_WEIGHT`: the summary is all that is left of a long
 text somebody pasted); at most 200 messages and at most a review's input
-(`reviewMessages` × `reviewMessageWeight`) a job, cut between places — the rest waits for the next job. Only where the messages of the
+(`reviewMessages` × `reviewMessageWeight`) a job, cut between places — the rest waits for the next job. Where what waits is more than two
+such jobs, the longer texts are cut evenly shorter, to what makes it as few jobs as if each were cut at `reviewMessageWeight` (forty long
+texts: one, not eight). Only where the messages of the
 very first place are together over that input is each cut at `reviewMessageWeight` instead (`foldWindow`), or the pair would never get past them;
 and in a window taken again at a halved size (below), since a few long texts are no fewer by half of 200 messages. *When a call is
 made, and what after one that wrote nothing*, is the pair's attempt state, kept in the database
@@ -9874,7 +9876,7 @@ milliseconds.
 | `modelEntryMax` | 200 (1–200) | The longest an entry a model wrote is, in weight (every model-written note, in a review, a dream, hearsay and a conversion, and every item of a rolling summary, is held to it; the database guard of 600 characters on hearsay covers 200 weight) |
 | `quietMs`, `maxReplies` | 600 000 (1–86 400 000), 8 (1–1 000) | A review of an Agent's own conversation runs after this much quiet, or this many replies since the last |
 | `groupQuietMs`, `groupMaxWaitMs` | 120 000, 900 000 (1–86 400 000) | A pair of Agent and group is acted on (Acting on flags) after this much quiet since its latest flag, at most this long after the first flagged message |
-| `reviewMessages`, `reviewMessageWeight` | 40 (1–500), 500 (1–20 000) | A review is shown at most this many messages, each cut to this much weight (`reviewMessageChars`, the field's name before weight, is still read when `reviewMessageWeight` is absent); a rolling-summary job reads at most this much in weight (`reviewMessages` × `reviewMessageWeight`), which so always holds its minimum, each message cut at 4 000 and at this only in a window taken again smaller, or when its first place alone is too much (The rolling summary) |
+| `reviewMessages`, `reviewMessageWeight` | 40 (1–500), 500 (1–20 000) | A review is shown at most this many messages, each cut to this much weight (`reviewMessageChars`, the field's name before weight, is still read when `reviewMessageWeight` is absent); a rolling-summary job reads at most this much in weight (`reviewMessages` × `reviewMessageWeight`), which so always holds its minimum, each message cut at 4 000, or shorter where many long ones wait, and at this only in a window taken again smaller, or when its first place alone is too much (The rolling summary) |
 | `reviewMaxOutputTokens` | 2000 (1–100 000) | The most a review, a hearsay call or a dream may answer (or the model's own limit, when lower): an answer cut at it is charged and unusable, so it is generous |
 | `shareAt`, `sameAt`, `hearsayAt`, `ownAt` | 0.8, 0.8, 0.65, 0.6 (0–1) | The judgement thresholds: out of the vault, the same note, hearsay worth flagging, the owner's own remark worth flagging. `sameAt` is 0.8 because the single-request duplicate check, measured on the real judgement model, made false "same" verdicts below it (2 at 0.5, 1 at 0.55–0.75, none from 0.8 up) |
 | `flaggedMax`, `flaggedContext` | 20 (1–500), 3 (0–50) | At most this many flagged messages are reviewed together, each with this many messages of context |
