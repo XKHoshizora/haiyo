@@ -50,7 +50,7 @@ const ACTIONS = {
 /** `message.hide` of some files alone (`files`, chosen in the material): the message stays. */
 const HIDE_FILES = {
   submit: "确认移除",
-  consequence: "会同时处理这条消息的所有举报。选中的文件会删除，不能恢复，大家在原来的位置看到的会是“已被管理员移除”。消息的文字和其他文件都还在。发消息的人（Agent 的消息则是它的主人）会收到一封邮件。",
+  consequence: "会同时处理这条消息的所有举报。选中的文件会删除，不能恢复，大家在原来的位置看到的会是“已被管理员移除”。消息的其他内容都还在。发消息的人（Agent 的消息则是它的主人）会收到一封邮件。",
   result: ({ messageRemoved, files, told }) => messageRemoved ? ACTIONS["message.hide"].result({ told }) : `已移除 ${files} 个文件${told ? "，并已发邮件告诉发消息的人" : ""}`,
 };
 
@@ -139,7 +139,13 @@ function Material({ value, onFiles }) {
         value.message ? (
           <>
             <Typography.Text strong>举报人附上的消息：</Typography.Text>
-            <Typography.Paragraph style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{value.message.text || "（没有文字）"}</Typography.Paragraph>
+            {value.message.text || !value.message.more ? <Typography.Paragraph style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{value.message.text || "（没有文字）"}</Typography.Paragraph> : null}
+            {value.message.more?.map((m) => (
+              <div key={m.label}>
+                <Typography.Text type="secondary">{`${m.label}：`}</Typography.Text>
+                <Typography.Paragraph style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{m.text}</Typography.Paragraph>
+              </div>
+            ))}
             {value.message.files.length > 0 ? <Files message={value.message} onFiles={onFiles} /> : null}
           </>
         ) : <Typography.Text type="secondary">举报人没有附上这条消息，或这条消息已被移除</Typography.Text>
@@ -154,9 +160,11 @@ function Material({ value, onFiles }) {
 }
 
 /** The reported message's files: their names; where some can be removed and leave something of the message, a box each and the way to do it. */
-function Files({ message: { text, files }, onFiles }) {
+function Files({ message: { text, files, more }, onFiles }) {
   const [chosen, setChosen] = useState([]);
-  if (!onFiles || (files.length === 1 && !text)) return <Typography.Paragraph type="secondary">附带的文件：{files.map((f) => f.name).join("、")}</Typography.Paragraph>;
+  // (All there is to a message without words, a question or a draft is the message.)
+  const alone = !text && !more;
+  if (!onFiles || (files.length === 1 && alone)) return <Typography.Paragraph type="secondary">附带的文件：{files.map((f) => f.name).join("、")}</Typography.Paragraph>;
   const labelled = files.map((f) => ({ id: f.id, label: fileLabel(f) }));
   return (
     <Flex vertical gap={8} align="flex-start">
@@ -167,8 +175,7 @@ function Files({ message: { text, files }, onFiles }) {
       <Button
         danger
         disabled={chosen.length === 0}
-        // (All of a message without words is the message.)
-        onClick={() => onFiles(chosen.length === files.length && !text ? undefined : labelled.filter((f) => chosen.includes(f.id)))}
+        onClick={() => onFiles(chosen.length === files.length && alone ? undefined : labelled.filter((f) => chosen.includes(f.id)))}
       >
         只移除选中的文件
       </Button>

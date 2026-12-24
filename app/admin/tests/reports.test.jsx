@@ -408,6 +408,19 @@ describe("a person's, a group's and a message's report (migration 150)", () => {
     expect(screen.queryByRole("checkbox")).toBeNull();
   });
 
+  it("a message that asks something or offers a draft: what its card says stands under its words, as text", async () => {
+    const more = [{ label: "选项", text: "<i>选哪个</i>\n○ 甲\n○ 乙" }, { label: "人设草稿（待你确认）", text: "爽快" }];
+    const server = reports({
+      [`GET ${BASE}`]: () => page([message]),
+      "POST /api/admin/commands/report.material": ({ body }) => receipt(body, "report.material", { reportId: ROW.id, agentId: PERSON, kind: "message", hasNote: false, hasPicture: false, hasMessage: true }),
+      [`GET ${MATERIAL}`]: () => ({ json: { kind: "message", note: "", hasPicture: false, message: { text: "", files: [], more } } }),
+    }, ["reports.read", "reports.material"]);
+    await confirm(server, await open("查看举报材料"), "确认查看", "report.material");
+    expect((await screen.findByText(/选哪个/)).textContent).toBe(more[0].text);
+    for (const words of ["选项：", "人设草稿（待你确认）：", "爽快"]) expect(screen.getByText(words)).toBeTruthy();
+    expect(screen.queryByText("（没有文字）")).toBeNull();
+  });
+
   describe("one file of a message, chosen in its material", () => {
     const server = (message_, result, rows = [message]) => reports({
       [`GET ${BASE}`]: () => page(rows),
@@ -427,7 +440,7 @@ describe("a person's, a group's and a message's report (migration 150)", () => {
       fireEvent.click(button);
       const dialog = within(await screen.findByRole("dialog", { name: /移除 1 个文件/ }));
       expect(dialog.getByText("第 2 个：图2.png（图片）")).toBeTruthy();
-      expect(dialog.getByText(/消息的文字和其他文件都还在/).textContent).toContain("不能恢复");
+      expect(dialog.getByText(/消息的其他内容都还在/).textContent).toContain("不能恢复");
       fireEvent.click(dialog.getByRole("button", { name: "确认移除" }));
       expect(await screen.findByText(/已移除 1 个文件，并已发邮件告诉发消息的人 · 操作号/)).toBeTruthy();
       expect(sent(s)).toEqual({ reportId: ROW.id, files: [FILES[1].id] });
@@ -442,6 +455,17 @@ describe("a person's, a group's and a message's report (migration 150)", () => {
       fireEvent.click(dialog.getByRole("button", { name: "确认移除" }));
       expect(await screen.findByText(/已移除这条消息，并已发邮件/)).toBeTruthy();
       expect(sent(s)).toEqual({ reportId: ROW.id });
+    });
+
+    it("the one file of a message without words that asks something can go alone", async () => {
+      const s = server({ text: "", files: [FILES[0]], more: [{ label: "选项", text: "选哪个\n○ 甲" }] }, { messageRemoved: false, files: 1, told: true });
+      await read(s);
+      fireEvent.click(await screen.findByRole("checkbox"));
+      click("只移除选中的文件");
+      const dialog = within(await screen.findByRole("dialog", { name: /移除 1 个文件/ }));
+      fireEvent.click(dialog.getByRole("button", { name: "确认移除" }));
+      expect(await screen.findByText(/已移除 1 个文件/)).toBeTruthy();
+      expect(sent(s)).toEqual({ reportId: ROW.id, files: [FILES[0].id] });
     });
 
     it("no choice for a message that is one file, nor on a report already handled, which says 已移除文件", async () => {

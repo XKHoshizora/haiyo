@@ -169,6 +169,21 @@ describe("message.hide {reportId, files}", () => {
     }
   }, 120_000);
 
+  it("a message without words that asks something, or offers a draft, stays when its last file goes", async () => {
+    const owner = await enrolledOwner(app, db);
+    const w = await world();
+    const x = (await mustCreateAgent(people, w.a, { handle: `hy${w.tag}` })) as { id: string };
+    expect((await api(people, w.a, "POST", `/api/conversations/${w.g}/members`, { principalId: x.id })).status).toBe(201);
+    for (const more of [{ card: { askedId: w.b.id, sourceSeq: 1, question: "选哪个", options: ["甲", "乙"] } }, { proposalId: randomUUID() }]) {
+      const { seq, ids } = await send(w.c, w.g, ["图.png"]);
+      await db.query("update messages set sender_id = $3, kind = 'text', body = body || $4::jsonb where conversation_id = $1 and seq = $2", [w.g, seq, x.id, JSON.stringify(more)]);
+      const done = await command(owner, "message.hide", { reportId: await report(w.b, w.g, seq), files: ids });
+      expect(done.json.receipt.result).toMatchObject({ messageRemoved: false, files: 1 });
+      expect((await db.query("select body from messages where conversation_id = $1 and seq = $2", [w.g, seq])).rows[0].body).toMatchObject(more);
+      expect(await read(w.b, w.g, seq)).toMatchObject({ kind: "text", text: "", removedFiles: [{ id: ids[0], index: 1, inline: true }] });
+    }
+  }, 120_000);
+
   it("an id that is no file of the message: 400, nothing changed", async () => {
     const owner = await enrolledOwner(app, db);
     const w = await world();

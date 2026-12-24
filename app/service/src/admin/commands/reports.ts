@@ -3,8 +3,11 @@ import { endWaitingWhere } from "../../agents/external/waiting.ts";
 import { announceEnded } from "../../agents/group-leave.ts";
 import { sendMail } from "../../auth/mailer.ts";
 import type { Queryable } from "../../db.ts";
-import { ATTACHMENTS_MAX, attachmentsSql, MESSAGE_COLUMNS, toStored, type AttachmentRef, type MessageRow } from "../../messages/model.ts";
+import type { Choice } from "../../messages/choices.ts";
+import { ATTACHMENTS_MAX, attachmentsOf, MESSAGE_COLUMNS, toStored, type MessageRow } from "../../messages/model.ts";
+import { proposalFor } from "../../messages/read.ts";
 import { forgetRemovedContext, removeAttachments, takeOutFiles } from "../../messages/removed.ts";
+import { onChoice, onDraft, type More } from "../../mydata/lines.ts";
 import { closeReport, enableAgent } from "../../social/reports.ts";
 import { contentRemovedMail } from "../mail.ts";
 import { CommandRefused, type Command } from "../registry.ts";
@@ -266,27 +269,49 @@ export async function materialGrant(q: Queryable, operatorId: string, operationI
   return rows[0]!.ok;
 }
 
+/** The one message a reporter attached, as `GET /api/admin/reports/:id/material` gives it. */
+export interface MaterialMessage {
+  text: string;
+  /** Each with the id `message.hide` takes and the place it was sent at, from 1: the reader's own count, whatever was taken out since. */
+  files: Array<{ id: string; name: string; inline: boolean; index: number }>;
+  /** What stands on its card: a question with what could be chosen, a draft of a persona. */
+  more?: More;
+}
+
+/**
+ * Message `messageId` while it is still there: its words, its files' names and what its card says, by the readers the download of one's own
+ * data has (mydata/lines.ts). Nothing around it: of a question neither whom it was for nor who chose what; a draft only when the reporter is
+ * the Agent's owner (nobody else was shown it), without the name and the notes of theirs that were kept in its place.
+ */
+async function attachedMessage(q: Queryable, messageId: string, reporterId: string): Promise<MaterialMessage | null> {
+  const { rows } = await q.query<MessageRow>(`select ${MESSAGE_COLUMNS} from messages m where m.id = $1 and m.removed_at is null`, [messageId]);
+  if (!rows[0]) return null;
+  const m = toStored(rows[0]);
+  const { attachments: places, card } = m.body as { attachments?: unknown[]; card?: Choice };
+  const text = typeof m.body.text === "string" ? m.body.text : "";
+  const files = attachmentsOf(m.body).map((f) => ({ id: f.id, name: f.name, inline: f.inline, index: places ? places.indexOf(f) + 1 : 1 }));
+  const draft = await proposalFor(q, m, reporterId);
+  const more = [
+    ...(card ? onChoice({ question: card.question, options: card.options }, text) : []),
+    ...(draft ? onDraft({ ...draft, keptAppellation: undefined, notKept: undefined }) : []),
+  ];
+  return { text, files, ...(more.length > 0 ? { more } : {}) };
+}
+
 /**
  * The report's note ('' for none); for a look report, the reported picture's file key while it is still current; for a message report the
- * reporter attached the message to, that message's words and its files' names (each with the id `message.hide` takes and the place it was
- * sent at, from 1: the reader's own count, whatever was taken out since) while it is still there — the one message, nothing around it. Null for no report.
+ * reporter attached the message to, that message (`attachedMessage`) while it is still there. Null for no report.
  */
-export async function reportMaterialOf(
-  q: Queryable,
-  reportId: string,
-): Promise<{ kind: MaterialKind; note: string; pictureKey: string | null; message: { text: string; files: Array<{ id: string; name: string; inline: boolean; index: number }> } | null } | null> {
-  const { rows } = await q.query<{ kind: MaterialKind; note: string | null; picture_key: string | null; message_text: string | null; files: AttachmentRef[] | null; places: Array<{ id: string }> | null; attached: boolean }>(
-    `select r.target_kind as kind, r.note, null::text as picture_key, ${ATTACHED} as attached,
-            m.body ->> 'text' as message_text,
-            ${attachmentsSql("m")} as files, case when jsonb_typeof(m.body -> 'attachments') = 'array' then m.body -> 'attachments' end as places
-       from agent_reports r left join messages m on m.id = r.message_id where r.id = $1
+export async function reportMaterialOf(q: Queryable, reportId: string): Promise<{ kind: MaterialKind; note: string; pictureKey: string | null; message: MaterialMessage | null } | null> {
+  const { rows } = await q.query<{ kind: MaterialKind; note: string | null; picture_key: string | null; message_id: string | null; reporter_id: string }>(
+    `select r.target_kind as kind, r.note, null::text as picture_key, case when ${ATTACHED} then r.message_id end as message_id, r.reporter_id
+       from agent_reports r where r.id = $1
      union all
-     select 'look', r.note, case when lk.revision = r.revision and lk.state <> 'none' then lk.full_key end, false, null, null, null
+     select 'look', r.note, case when lk.revision = r.revision and lk.state <> 'none' then lk.full_key end, null, r.reporter_id
        from look_reports r left join agent_looks lk on lk.agent_id = r.agent_id where r.id = $1`,
     [reportId],
   );
   const r = rows[0];
   if (!r) return null;
-  const files = (r.files ?? []).map(({ id, name, inline }) => ({ id, name, inline, index: r.places ? r.places.findIndex((f) => f?.id === id) + 1 : 1 }));
-  return { kind: r.kind, note: r.note ?? "", pictureKey: r.picture_key, message: r.attached ? { text: r.message_text ?? "", files } : null };
+  return { kind: r.kind, note: r.note ?? "", pictureKey: r.picture_key, message: r.message_id === null ? null : await attachedMessage(q, r.message_id, r.reporter_id) };
 }

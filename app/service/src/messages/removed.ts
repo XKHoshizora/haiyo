@@ -27,8 +27,8 @@ export async function discardRemovedFiles(deps: { db: Queryable; blobs: BlobStor
  * The files `ids` leave the message `messageId`, which stays with its words and its other files (`message.hide {files}`): the message as it
  * is then. A mark stands in the place of each (model.ts `removedFilesOf`); one with no file left is a message of words. An Agent's own
  * reply also loses what its tools were given and gave, which may hold the file it wrote, and the summaries of it are made again: they may
- * name the file. What came of its words stands, as they do. `whole`: those files are all there is to it, or it is gone already, so the
- * whole message is to go. `unknown`: one of `ids` is no file of it; nothing changed.
+ * name the file. What came of its words stands, as they do. `whole`: those files are all there is to it (no words, no question, no draft
+ * of a persona), or it is gone already, so the whole message is to go. `unknown`: one of `ids` is no file of it; nothing changed.
  */
 export async function takeOutFiles(t: Tx, messageId: string, ids: readonly string[]): Promise<StoredMessage | "whole" | "unknown"> {
   const read = await t.query<MessageRow>(`select ${MESSAGE_COLUMNS} from messages m where m.id = $1 for update`, [messageId]);
@@ -37,8 +37,8 @@ export async function takeOutFiles(t: Tx, messageId: string, ids: readonly strin
   const files = attachmentsOf(m.body);
   if (ids.some((id) => !files.some((f) => f.id === id))) return "unknown";
   const left = files.filter((f) => !ids.includes(f.id));
-  if (left.length === 0 && (typeof m.body.text !== "string" || m.body.text.trim() === "")) return "whole";
-  const several = (m.body as { attachments?: unknown }).attachments;
+  const { attachments: several, card, proposalId } = m.body as { attachments?: unknown; card?: unknown; proposalId?: unknown };
+  if (left.length === 0 && (typeof m.body.text !== "string" || m.body.text.trim() === "") && card === undefined && proposalId === undefined) return "whole";
   for (const f of files.filter((x) => ids.includes(x.id))) {
     const mark = JSON.stringify({ id: f.id, inline: f.inline, removed: true });
     if (Array.isArray(several)) await t.query("update messages set body = jsonb_set(body, array['attachments', $2::int::text], $3::jsonb) where id = $1", [messageId, several.indexOf(f), mark]);

@@ -386,8 +386,14 @@ export function registerCommandRoutes(app: FastifyInstance, op: OperatorAuth, su
             kind: z.enum(["agent", "look", "person", "group", "message"]),
             note: z.string(),
             hasPicture: z.boolean(),
-            // A message report the reporter attached the message to: that one message, its words and its files' names.
-            message: z.object({ text: z.string(), files: z.array(z.object({ id: z.string(), name: z.string(), inline: z.boolean(), index: z.number().int() })) }).optional(),
+            // A message report the reporter attached the message to: that one message, its words, its files' names and what its card says.
+            message: z
+              .object({
+                text: z.string(),
+                files: z.array(z.object({ id: z.string(), name: z.string(), inline: z.boolean(), index: z.number().int() })),
+                more: z.array(z.object({ label: z.string(), text: z.string() })).optional(),
+              })
+              .optional(),
           }),
         },
       },

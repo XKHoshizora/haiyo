@@ -626,7 +626,7 @@ file (`takeOutFiles`, `removedFilesOf`); the wire says the place in `removedFile
 blob sweep and no address serves them, every open report of the message closes `hidden` (the queue's list says `outcome: "files"` while the message stands), the
 writer gets the same mail, which says how many files went and that the rest stands, and the pushed event carries `files`, their ids. The
 conversation's summaries that cover it are made again and an Agent's own reply loses what its tools were given and gave, either of which may name or hold the
-file. All the files of a message without words are the whole message. An id that is no file of it: 400 `invalid_input`, nothing changed.
+file. All the files of a message with nothing else to see (no words, no question, no draft of a persona) are the whole message. An id that is no file of it: 400 `invalid_input`, nothing changed.
 Receipt `{reportId, messageRemoved, files, told}`. Neither form can be undone: the words and the files are gone. (`tests/hide-file.test.ts`.) A person's report is acted on from their page (停用账号); any
 report is closed by `report.dismiss`. `agent.disable` refuses a report that is not of an Agent (400 `not_an_agent_report`).
 `agent.disable {reportId}` closes that Agent report
@@ -637,8 +637,9 @@ agentGone, wasDisabled, ended: {queued, running}}`. `report.dismiss {reportId}` 
 The report's outcome stays. A look row (`reason: "look"`) offers material alone.
 **查看举报材料**: `report.material {reportId}` (an Agent report or a look report) writes its audit row `{kind, hasNote,
 hasPicture}` and hands out nothing; for 5 minutes after it committed, that operator alone reads the note
-(`…/material?operation=<id>`), with it the reported message when the reporter attached it (`message: {text, files: [{id, name, inline, index}]}`: its
-files' names and the places they were sent at, never the files), and a look report's reported picture (`…/picture?operation=<id>`). No word of a note is in
+(`…/material?operation=<id>`), with it the reported message when the reporter attached it (`message: {text, files: [{id, name, inline, index}], more?: [{label, text}]}`: its
+files' names and the places they were sent at, never the files; `more` is what its card says, by the words of the download of one's own data: a
+question with what could be chosen, never who chose what, and to the Agent's owner's report the draft of a persona), and a look report's reported picture (`…/picture?operation=<id>`). No word of a note is in
 a receipt, an audit row or a log line.
 
 **Money** (task B1, `src/admin/commands/accounts.ts`, `ceilings.ts`, `copy.ts`; `src/accounts/store.ts` `applyManualLedger`).

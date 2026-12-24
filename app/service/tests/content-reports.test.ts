@@ -177,6 +177,62 @@ describe("what one's own Agent said", () => {
   }, 120_000);
 });
 
+describe("what a card says is of the message too", () => {
+  const post = (conv: string, agent: string, body: Record<string, unknown>) =>
+    db.tx(async (t) => {
+      await lockConversation(t, conv);
+      return insertMessage(t, conv, agent, "text", body as { text: string }, randomUUID());
+    });
+  const material = async (owner: Owner, who: Actor, conversationId: string, seq: number) => {
+    const reportId = (await reportContent(who, { kind: "message", conversationId, seq, attach: true })).json.id as string;
+    const op = randomUUID();
+    await proven(owner, "report.material", { reportId }, op);
+    return (await owner.b.call("GET", `/api/admin/reports/${reportId}/material?operation=${op}`)).json.message;
+  };
+
+  it("a question with buttons and a vote: the operator reads the question and what could be chosen, and of nobody what they chose", async () => {
+    const owner = await enrolledOwner(app, db);
+    const w = await world();
+    const agent = await mustCreateAgent(people, w.a, { model: { source: "site", id: "fast" } });
+    expect((await api(people, w.a, "POST", `/api/conversations/${w.g}/members`, { principalId: agent.id })).status).toBe(201);
+    for (const [text, mode] of [["请选", undefined], ["", "vote"]] as const) {
+      const card = { ...(mode ? { mode } : {}), askedId: w.c.id, sourceSeq: 1, question: "BAD_QUESTION", options: ["甲", "BAD_OPTION"], ask: "77", who: [w.c.id, w.b.id] };
+      const m = await post(w.g, agent.id, { text, card });
+      await db.query("insert into message_cards (message_id, conversation_id, agent_id, asked_id, source_seq, kind, closes_at) values ($1, $2, $3, $4, 1, $5, now() + interval '1 day')", [m.id, w.g, agent.id, w.c.id, mode ?? "choices"]);
+      if (mode) await db.query("insert into card_answers (message_id, person_id, options) values ($1, $2, '{0}')", [m.id, w.a.id]);
+      expect(await material(owner, w.b, w.g, m.seq)).toEqual({ text, files: [], more: [{ label: "选项", text: "BAD_QUESTION\n○ 甲\n○ BAD_OPTION" }] });
+    }
+  }, 120_000);
+
+  it("a draft of its persona is there for its owner's report, as only they were shown it, without what their own profile and memory say", async () => {
+    const owner = await enrolledOwner(app, db);
+    const w = await world();
+    const agent = await mustCreateAgent(people, w.a, { model: { source: "site", id: "fast" } });
+    expect((await api(people, w.a, "POST", `/api/conversations/${w.g}/members`, { principalId: agent.id })).status).toBe(201);
+    for (const conv of [agent.conversationId, w.g]) {
+      const draft = randomUUID();
+      const m = await post(conv, agent.id, { text: "", proposalId: draft });
+      await db.query(
+        `insert into persona_proposals (id, agent_id, message_id, base_persona_version, persona, intro, field, appellation, about, status, kept_appellation, not_kept)
+         values ($1, $2, $3, 1, 'BAD_PERSONA', '简介', '旅行', '老板', $4::jsonb, 'confirmed', 'MY_NAME', $5::jsonb)`,
+        [draft, agent.id, m.id, JSON.stringify(["喜欢爬山"]), JSON.stringify([{ text: "MY_NOTE", why: "full" }])],
+      );
+      expect(await material(owner, w.a, conv, m.seq)).toEqual({
+        text: "",
+        files: [],
+        more: [
+          { label: "人设草稿（已采用）", text: "BAD_PERSONA" },
+          { label: "简介", text: "简介" },
+          { label: "擅长领域", text: "旅行" },
+          { label: "怎么称呼你", text: "老板" },
+          { label: "关于你", text: "喜欢爬山" },
+        ],
+      });
+      if (conv === w.g) expect(await material(owner, w.b, conv, m.seq)).toEqual({ text: "", files: [] });
+    }
+  }, 120_000);
+});
+
 describe("message.hide {reportId}", () => {
   it("hiding a reported attachment discards its bytes after commit", async () => {
     const owner = await enrolledOwner(app, db);
