@@ -8,7 +8,7 @@
 // ended (refused, the words back), A's answer to X's report, an unreachable P, and the 360px measures with keyboard reach.
 import { test, expect } from "./support/fixtures.mjs";
 import { befriend, grantPoints } from "./support/accounts.mjs";
-import { chatPane, composer, expectStored, listRow, goTo, messageList, messagesWith, openChat, sendText } from "./support/app.mjs";
+import { chatPane, composer, expectStored, listRow, goTo, messageList, messagesWith, openChat, sendText, toList } from "./support/app.mjs";
 import { canControlService, restartService } from "./support/control.mjs";
 import { settleNames } from "./support/db.mjs";
 import { ERRAND_SETTLED, judgeStub } from "./support/judge-stub.mjs";
@@ -146,12 +146,6 @@ async function sendNow(card) {
 /** With E2E_SHOTS set (a folder), the walk saves what each person sees — for the owner to look at; never in CI. */
 async function shot(page, size, name) {
   if (process.env.E2E_SHOTS) await page.screenshot({ path: `${process.env.E2E_SHOTS}/${size}-${name}.png` });
-}
-
-/** On a phone one pane shows: from an open conversation the list is behind 「返回列表」 (in-app, no reload). */
-async function toList(page) {
-  const up = page.getByRole("button", { name: "返回列表" });
-  if (await up.isVisible().catch(() => false)) await up.click();
 }
 
 async function openQuestion(pat, aName = A_NAME) {
