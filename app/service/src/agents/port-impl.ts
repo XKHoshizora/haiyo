@@ -956,7 +956,7 @@ export class DbAgentPort implements AgentPort {
         // Without the names in it, as far as this reply has read them for something else: whoever is here, and in the Agent's own
         // conversation its owner's friends and whomever they gave a name. Nobody is read for this alone.
         replyLanguage = detectLanguage(answered?.text ?? "", [
-          agent.name, displayName, ...[...(scene?.agents ?? []), ...(scene?.members ?? [])].map((m) => m.name), socialScene?.other.name ?? null,
+          agent.name, displayName, ...(groupScene?.names ?? []), socialScene?.other.name ?? null,
           ...(remarkedRead?.names ?? []).flatMap((n) => [n.remark, n.name]), ...(friendsRead?.names.flat() ?? []),
         ]) ?? undefined;
       }
