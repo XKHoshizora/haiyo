@@ -38,6 +38,8 @@ const rail = (name) => within(screen.getByRole("navigation", { name: "主导航"
 const inList = () => within(document.querySelector(".list-col"));
 const box = (label) => inMain().queryByLabelText(label);
 const levels = (label) => optionsOf(box(label)).map(([, text]) => text);
+/** The model's levels a select offers: the proactive one's first choice, 跟平时一样, names none. */
+const ofModel = (label) => levels(label).filter((text) => !text.startsWith("跟平时一样"));
 const hintOf = (label) => box(label).closest(".field").querySelector(".field-hint")?.textContent ?? null;
 
 async function openAgents({ agents = [], api = {}, models = PRICED } = {}) {
@@ -104,7 +106,11 @@ describe("creating", () => {
     // The proactive one only while proactive replies are on, beside 话多话少.
     expect(box(PROACTIVE)).toBeNull();
     fireEvent.click(inMain().getByLabelText("主动参与群聊"));
-    expect(levels(PROACTIVE)).toEqual(["不思考", "低", "高"]);
+    expect(levels(PROACTIVE)).toEqual(["跟平时一样（不思考）", "不思考", "低", "高"]);
+    expect(box(PROACTIVE).value).toBe("as_ever");
+    pickOption(box("思考程度"), "high");
+    expect(levels(PROACTIVE)[0]).toBe("跟平时一样（高）");
+    pickOption(box("思考程度"), "none");
     pickOption(box(OTHERS), "high");
     pickOption(box(PROACTIVE), "low");
     await click(inMain().getByRole("button", { name: /^创建 Agent$/ }));
@@ -268,7 +274,7 @@ describe("fix round 3, ruling 5: no level is offered or shown that no reply runs
     expect(page).toContain("主动回复时思考：很高");
     expect(page).not.toContain("最高");
     for (const label of ["思考程度", OTHERS, PROACTIVE]) {
-      expect([label, levels(label)]).toEqual([label, UP_TO_XHIGH]);
+      expect([label, ofModel(label)]).toEqual([label, UP_TO_XHIGH]);
       expect([label, box(label).value]).toEqual([label, "xhigh"]);
     }
   });
@@ -277,25 +283,25 @@ describe("fix round 3, ruling 5: no level is offered or shown that no reply runs
     const page = await edit(providerOf(P1, { models: [{ name: "gpt-x", vision: false, pdf: false, reasoning: true, contextTokens: 64000, reasoningLevels: ["low", "medium", "high", "xhigh", "max"] }] }));
     expect(page).toContain("回应别人时思考：最高");
     for (const label of ["思考程度", OTHERS, PROACTIVE]) {
-      expect([label, levels(label)]).toEqual([label, [...UP_TO_XHIGH, "最高"]]);
+      expect([label, ofModel(label)]).toEqual([label, [...UP_TO_XHIGH, "最高"]]);
       expect([label, box(label).value]).toEqual([label, "max"]);
     }
     cleanup();
     installBrowser();
     await edit(providerOf(P1, { models: [{ name: "gpt-x", vision: false, pdf: false, reasoning: true, contextTokens: 64000, reasoningLevels: ["high", "max"] }] }));
-    for (const label of ["思考程度", OTHERS, PROACTIVE]) expect([label, levels(label)]).toEqual([label, ["不思考", "高", "最高"]]);
+    for (const label of ["思考程度", OTHERS, PROACTIVE]) expect([label, ofModel(label)]).toEqual([label, ["不思考", "高", "最高"]]);
   });
 
   it("a Gemini model that lists 高 and 最高 is offered 不思考, 高 and 很高 (最高 is sent as 很高 there)", async () => {
     await edit(providerOf(P1, { protocol: "gemini", models: [{ name: "gpt-x", vision: false, pdf: false, reasoning: true, contextTokens: 64000, reasoningLevels: ["high", "max"] }] }));
-    for (const label of ["思考程度", OTHERS, PROACTIVE]) expect([label, levels(label)]).toEqual([label, ["不思考", "高", "很高"]]);
+    for (const label of ["思考程度", OTHERS, PROACTIVE]) expect([label, ofModel(label)]).toEqual([label, ["不思考", "高", "很高"]]);
   });
 
   it.each([["anthropic"], ["openai_responses"]])("a model of a %s provider keeps 最高: it is sent as it is", async (protocol) => {
     const page = await edit(providerOf(P1, { protocol }));
     expect(page).toContain("回应别人时思考：最高");
     for (const label of ["思考程度", OTHERS, PROACTIVE]) {
-      expect([label, levels(label)]).toEqual([label, [...UP_TO_XHIGH, "最高"]]);
+      expect([label, ofModel(label)]).toEqual([label, [...UP_TO_XHIGH, "最高"]]);
       expect([label, box(label).value]).toEqual([label, "max"]);
     }
   });

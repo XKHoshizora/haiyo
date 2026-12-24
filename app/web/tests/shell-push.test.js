@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // Push registration in the iOS shell (src/shell/push.js): after sign-in `push.register`, then `POST /api/push/devices`; on sign-out
-// `DELETE /api/push/devices/current`, then `badge.set { n: 0 }`. The shell's README ("What the web side still has to do", 2) and the
+// `DELETE /api/push/devices/current`, then `badge.set { n: 0 }`. The shell's README ("What the web side does with it") and the
 // service's README ("Push devices (the iOS app)") are the contract.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HELLO, fakePushApi, installShell } from "./shell-fake.js";

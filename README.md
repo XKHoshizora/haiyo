@@ -24,7 +24,7 @@
 
 ## 正在做
 
-- **iOS 应用**：一个加载线上站点的原生壳，在另一条分支（`lane/mac-app-shell`）上做，正在内部 TestFlight 测试，还没有合并进这条分支。服务端的推送通知已经做好，配置好 Apple 推送密钥之前不发送。
+- **iOS 应用**：一个加载线上站点的原生壳（`app/ios`），正在内部 TestFlight 测试。服务端的推送通知已经做好，配置好 Apple 推送密钥之前不发送。
 
 哪些功能开着、哪些只在验收站点开、接下来做什么，见 [功能总表](docs/status/2026-12-19-features.md)。
 
@@ -39,6 +39,7 @@
 | `app/service` | 服务端（Fastify、PostgreSQL、TypeScript）。运行、配置和每一块的规则见 [app/service/README.md](app/service/README.md) |
 | `app/web` | 网页端（React） |
 | `app/admin` | 运营后台的页面（React） |
+| `app/ios` | iPhone 和 iPad 的原生壳（Swift）。只能在 Mac 上构建和测试，云端不跑，见 [app/ios/README.md](app/ios/README.md) |
 | `app/connector`、`app/dsh-plugin` | 外部 Agent 的连接程序、DeepSeek Harness 插件 |
 | `app/shared` | 服务端和网页端共用的代码 |
 | `app/deploy` | 部署说明，见 [app/deploy/README.md](app/deploy/README.md) |

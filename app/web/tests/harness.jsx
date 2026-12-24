@@ -115,5 +115,8 @@ export const inMain = () => within(document.querySelector(".main-col"));
 export const dialog = () => document.querySelector('[role="dialog"]');
 export const rowNames = () => [...document.querySelectorAll(".list-col .row-name")].map((x) => x.textContent);
 export const mainText = () => document.querySelector(".main-col").textContent;
+/** The panel about the open chat: 会话资料, or a group's 群资料. */
+export const inSide = () => within(document.querySelector(".side-col"));
+export const sideText = () => document.querySelector(".side-col").textContent;
 
 export { ANN, BO, ME, ME_ID, at, principal };

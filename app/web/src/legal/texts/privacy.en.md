@@ -46,6 +46,7 @@ Today the operator's back office shows your e-mail address, display name, handle
 - Counting usage and points, and preventing abuse (for example, limiting how often requests can be made).
 - Account e-mails: verifying your address, resetting your password, telling you when someone tries to sign up with your address, when your account is disabled, until when you can cancel after you ask to delete your account, and when an administrator removes a message of yours.
 - Answering your mail and handling reports.
+- Counting how features are used, to improve Haiyo: for example how many of the notes written automatically are confirmed, changed or deleted, and how many new accounts there are each day. These are numbers only; they do not say who.
 
 We do not sell your information, use it for advertising, or track you across apps.
 

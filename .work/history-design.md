@@ -9,8 +9,8 @@
 |---|---|---|
 | chat list | `/` | |
 | a conversation | `/chat/<id>` | |
-| its info page (group info) | `/chat/<id>/info` | |
-| its details panel (会话资料, a full page on a phone) | `/chat/<id>` | `details` |
+| a group's one page (群资料: beside the chat or over it, a full page on a phone) | `/chat/<id>/info` | |
+| the same panel of a chat of two (会话资料) | `/chat/<id>` | `details` |
 | the image viewer | the entry's own path | state `viewer: <message id>` |
 | contacts, a contact card | `/contacts`, `/contacts/<id>` | |
 | Agents, an Agent, its form, create | `/agents`, `/agents/<id>`, `/agents/<id>/edit`, `/agents/new` | |
@@ -28,7 +28,7 @@ disagree.
 
 Each entry's state is `{af: 1, index, prev, path, overlay, viewer, nav}`: `index` counts the app's own entries from the first
 (0 for a cold start), `prev` is the key (`path#overlay`) of the entry below, `nav` a snapshot of the page keys and the soft keys
-(agentTab, profileTab) for Forward.
+(agentTab) for Forward.
 
 1. **Navigate** (a page changes the store's navigation, or opens the viewer): if the new address differs from the entry's,
    `pushState` a new entry (`index + 1`, `prev` = the key left). Always a push when the address differs: no "replace because

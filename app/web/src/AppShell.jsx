@@ -1,7 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useStore } from "./data/store.jsx";
 import { entity, isMyAgent, unreadTotal, waitingForMe } from "./state/selectors.js";
-import { lapsedRequests } from "./state/social.js";
+import { isGroupConv, lapsedRequests } from "./state/social.js";
 import { readOthersUse, storeOf } from "./data/othersUseCache.js";
 import { ME } from "./data/identities.js";
 import { Avatar, BrandMark, IconBtn, LoadingRow } from "./ui/primitives.jsx";
@@ -16,7 +16,7 @@ import { usePlainShell } from "./ui/plainShell.js";
 import { ToastRegion } from "./ui/Toast.jsx";
 import { useSession } from "./auth/AuthRoot.jsx";
 import { pageTitle } from "./state/pageTitle.js";
-import { addressOf, keyOf } from "./state/location.js";
+import { addressOf, keyOf, parentOf } from "./state/location.js";
 import { alive, lastPageOf, sectionRoot, useAppHistory, useUp } from "./state/appHistory.js";
 import { useShellOpen } from "./shell/useShell.js";
 import { MessageCircle, Users, Bot, Settings, ChevronLeft } from "./icons.js";
@@ -314,7 +314,9 @@ export default function Shell() {
       dispatch({ type: "nav", replace: true, patch });
       if (text) dispatch({ type: "toast", text });
     };
-    if (nav.section === "chat" && nav.view === "profile" && conv && conv.type !== "group") fall({ view: "chat" }, null);
+    if (nav.section === "chat" && nav.view === "profile" && conv && !isGroupConv(conv)) fall({ view: "chat" }, null);
+    // (An entry made before a group had one page: its 会话资料 is 群资料 now.)
+    else if (nav.section === "chat" && nav.detailsOpen && conv && isGroupConv(conv)) fall({ view: "profile", detailsOpen: false }, null);
     else if (nav.section === "contacts" && nav.contactId && !entity(state, nav.contactId)) {
       // A person this client has not heard of may be one my use page lists (someone who called my Agent, someone I stopped: their profile is
       // where 停止往来 and 恢复往来 live). That list is read once for the address before it is given up, whatever the switch says: the read
@@ -330,10 +332,10 @@ export default function Shell() {
       } else if (asked.done) fall({ contactId: null, pane: "list" }, was ? null : "找不到这位联系人");
     }
     else if (nav.section === "agents" && nav.agentView !== "create" && nav.agentId && !isMyAgent(state, nav.agentId)) fall({ agentId: null, agentView: "detail", pane: "list" }, was ? null : "找不到这个 Agent");
-  }, [state.loaded, state.convs, state.agents, state.people, conv, nav.section, nav.pane, nav.convId, nav.view, nav.contactId, nav.agentId, nav.agentView, nav.opening, dispatch, actions, peopleRead]);
+  }, [state.loaded, state.convs, state.agents, state.people, conv, nav.section, nav.pane, nav.convId, nav.view, nav.detailsOpen, nav.contactId, nav.agentId, nav.agentView, nav.opening, dispatch, actions, peopleRead]);
   const noteScroll = useKeepListScroll(pane, nav.section);
   const oneColumn = useOneColumn();
-  // The details panel lies over the conversation instead of beside it: what is under it cannot be used, nor counts as seen.
+  // The chat's panel (会话资料, a group's 群资料) lies over the conversation instead of beside it: what is under it cannot be used, nor counts as seen.
   const sideOver = useMediaQuery(`(max-width: ${SIDE_OVER_MAX}px)`);
   let list = null;
   let main = null;
@@ -347,10 +349,10 @@ export default function Shell() {
       main = nav.convId && !state.loaded ? <PendingChat /> : state.loaded && state.order.length === 0 ? <StartHere line="还没有会话" /> : <div className="empty-main">选择一个会话开始聊天</div>;
     // (Keyed by the conversation: every chat counts its messages from 1, so without it the rows of one became the rows of the next, with
     // what was open or under way in them — a message's menu, whose 撤回 then took back a message of the chat before.)
-    else if (nav.view === "profile") main = <GroupProfile key={conv.id} conv={conv} />;
     else {
-      main = <ChatView key={conv.id} conv={conv} covered={sideOver && nav.detailsOpen} shown={!oneColumn || pane === "main"} />;
-      if (nav.detailsOpen) side = <DetailsPanel conv={conv} />;
+      if (isGroupConv(conv)) side = nav.view === "profile" ? <GroupProfile key={conv.id} conv={conv} /> : null;
+      else if (nav.detailsOpen) side = <DetailsPanel conv={conv} />;
+      main = <ChatView key={conv.id} conv={conv} covered={sideOver && side !== null} shown={!oneColumn || pane === "main"} />;
     }
   } else if (nav.section === "contacts") {
     list = <ContactsList />;
@@ -364,12 +366,13 @@ export default function Shell() {
   }
 
   // A change of page moves the focus somewhere sensible and names the page (ui/routeFocus.js); the tab's title is the page's.
-  const address = addressOf(nav);
+  // (A chat's panel is a view over the chat's own page, whether it has an address of its own, 群资料, or not, 会话资料.)
+  const { path } = side ? parentOf(addressOf(nav)) : addressOf(nav);
   const overlay = side && pane === "main" ? "details" : null;
   const { label, title } = pageTitle(state);
   // (What is drawn decides, not the address: an address of a page that is not here draws the list, and that is no change.)
-  const drawn = pane === "main" ? keyOf({ path: address.path, overlay }) : `${nav.section}:list`;
-  const announcer = useRouteFocus({ where: { key: drawn, path: address.path, pane, overlay }, label, title });
+  const drawn = pane === "main" ? keyOf({ path, overlay }) : `${nav.section}:list`;
+  const announcer = useRouteFocus({ where: { key: drawn, path, pane, overlay }, label, title });
   const covered = Boolean(overlay) && sideOver;
   // With the on-screen keyboard up a chat's header stays on screen and its list is what gets shorter. By the keyboard mode (ui/kbdFlags.js): "old" the
   // shell is the visible part (ui/visualViewport.js `screenFrameFor`) for every field; "design3" (iOS Safari; ui/composerKeyboard.js `useShellFrame`) while

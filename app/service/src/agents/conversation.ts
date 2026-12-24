@@ -127,9 +127,9 @@ export interface NewAgent {
   webSearch?: boolean;
   ownerAppellation: string | null;
   reasoning: ReasoningLevel;
-  /** The levels of its replies for others and of its proactive replies (migration 076); absent: `none`. */
+  /** The levels of its replies for others (absent: `none`) and of its proactive replies (absent or null: as its other replies). */
   othersReasoning?: ReasoningLevel;
-  proactiveReasoning?: ReasoningLevel;
+  proactiveReasoning?: ReasoningLevel | null;
   model: AgentModel;
 }
 
@@ -162,7 +162,7 @@ export async function createAgent(
   const initial = (level: ReasoningLevel = "none") => level === "none" ? lowest : level;
   const reasoning = initial(input.reasoning);
   const othersReasoning = initial(input.othersReasoning);
-  const proactiveReasoning = initial(input.proactiveReasoning);
+  const proactiveReasoning = input.proactiveReasoning == null ? null : initial(input.proactiveReasoning);
 
   const named = await t.query<{ owner_handle: string; taken: boolean }>(
     `select o.handle::text as owner_handle,
@@ -182,8 +182,8 @@ export async function createAgent(
     `insert into agents (principal_id, intro, field, persona, persona_version, reply_mode, group_mentions, reasoning,
                          model_source, site_model_id, provider_id, provider_model, chain_budget_micro, owner_appellation,
                          proactive, proactive_level, memory, memory_ask, shared_notes, whisper_elsewhere, web_search,
-                         others_reasoning, proactive_reasoning, contact_policy, contact_picked)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, false) returning created_at`,
+                         others_reasoning, contact_policy, contact_picked, proactive_reasoning)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, false, ${proactiveReasoning === null ? "default" : "$24"}) returning created_at`,
     [
       id,
       input.intro,
@@ -204,9 +204,10 @@ export async function createAgent(
       input.whisperElsewhere,
       input.webSearch ?? true,
       othersReasoning,
-      proactiveReasoning,
       // Who may add it: the owner's friends directly, no picks (the column's default since 083, written here so neither can drift).
       DEFAULT_CONTACT_POLICY,
+      // (None of its own: the column's default.)
+      ...(proactiveReasoning === null ? [] : [proactiveReasoning]),
     ],
   );
   const conversation = await t.query<{ id: string }>("insert into conversations (type, creator_id) values ('agent', $1) returning id", [ownerId]);

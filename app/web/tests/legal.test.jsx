@@ -162,9 +162,20 @@ describe("the texts", () => {
     for (const term of ERRAND_NOT[lang]) expect([lang, term, text.includes(term)]).toEqual([lang, term, false]);
     // The use is listed among what content is used for, and the judgement among what the site's models do.
     const uses = parseLegal(text).blocks.filter((b) => b.type === "ul").map((b) => b.items.map((parts) => parts.map((p) => p.text).join("")));
-    expect([lang, uses.some((items) => items.length === 6 && items.some((item) => item.includes("托办")))]).toEqual([lang, true]);
+    expect([lang, uses.some((items) => items.length === 7 && items.some((item) => item.includes("托办")))]).toEqual([lang, true]);
     const siteModels = { zh: "站点提供的模型", en: "The site's models", ja: "本サービスのモデル" }[lang];
     expect([lang, uses.flat().some((item) => item.startsWith(siteModels) && item.includes("托办"))]).toEqual([lang, true]);
+  });
+
+  // The site's own counts (the service's src/memory/stats.ts and the health mail's new accounts): the App Store's label calls it analytics
+  // (app/ios/Haiyo/PrivacyInfo.xcprivacy), so the policy names it among the uses. It stays true that no statistics service is used.
+  const COUNTED = {
+    zh: ["数一数功能用得怎么样", "只记数字，不记是谁", "没有接入任何广告或统计服务"],
+    en: ["Counting how features are used", "they do not say who", "advertising or analytics service"],
+    ja: ["機能がどのように使われているかを数え", "誰のものかは記録しません", "広告や分析のサービスは利用していません"],
+  };
+  it.each(LANGS)("the privacy policy (%s) says that the use of features is counted, in numbers only", (lang) => {
+    for (const term of COUNTED[lang]) expect([lang, term, privacyText(lang).includes(term)]).toEqual([lang, term, true]);
   });
 
   // What changed since the texts of 2026-12-07 (the facts of 2026-12-16): who else receives what people send — a model that can listen

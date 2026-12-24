@@ -29,6 +29,13 @@ describe("what stands under a message that was not sent", () => {
   });
 });
 
+describe("the first steps of a new account", () => {
+  it("a label that has no room on one line goes on to the next inside its button, which grows with it", () => {
+    const button = plain(".start-here .start-actions .btn");
+    expect([button["white-space"], button.height, px(button["min-height"])]).toEqual(["normal", "auto", 44]);
+  });
+});
+
 describe("the Agent form's model is a field among fields", () => {
   it("its button is as wide, as high and as framed as the plain Select's", () => {
     const model = plain(".field > .model-select .ams-trigger");

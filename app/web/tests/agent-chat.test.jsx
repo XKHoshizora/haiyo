@@ -398,6 +398,12 @@ describe("which model and level a reply of mine used (via)", () => {
     ]);
   });
 
+  it("a reply asked not to think whose thinking stands above it is not called 不思考", async () => {
+    const via = { ...SOL, reasoning: "none" };
+    await openAgentChat({ messages: [...BASE, wire(A1, 3, AG1, "想过", { via, reasoning: "先看看天气。" }), wire(A1, 4, AG1, "没想", { via })] });
+    expect([viaLine(3).textContent, viaLine(4).textContent]).toEqual(["GPT-6 Sol · 思考：模型默认", "GPT-6 Sol · 不思考"]);
+  });
+
   it("a site reply that took nothing says 0: what its model was offered at is not known here", async () => {
     const zero = { ...SOL, points: "0" };
     await openAgentChat({ messages: [...BASE, wire(A1, 3, AG1, "好的", { via: SOL }), wire(A1, 4, AG1, "嗯", { via: zero })] });
@@ -2775,14 +2781,14 @@ describe("Agents in a group (batch 2C)", () => {
     }
   };
 
-  it("a group's header has no model picker; its details panel has one at the right of each Agent of mine, and of nobody else, saying the change is everywhere", async () => {
+  it("a group's header has no model picker; 群资料 has one at the right of each Agent of mine, and of nobody else, saying the change is everywhere", async () => {
     const patchAgent = vi.fn(keepAgent);
     await openGroup([], { api: { patchAgent } });
     expect(document.querySelector(".chat-head").querySelector('[aria-haspopup="dialog"]')).toBeNull();
-    await click(screen.getByRole("button", { name: "会话资料" }));
+    await click(screen.getByRole("button", { name: "群资料" }));
     const side = document.querySelector(".side-col");
     expect([...side.querySelectorAll(".kv-row dt")].map((dt) => dt.textContent)).not.toContain("模型");
-    const rows = () => [...side.querySelectorAll(".side-list li")];
+    const rows = () => [...side.querySelectorAll(".member-rows li")];
     const rowOf = (name) => rows().find((li) => li.querySelector(".identity-line strong").textContent === name);
     // 安的助手 is 小安's Agent; the people have no model.
     for (const li of rows().filter((li) => li !== rowOf("小助手"))) expect(li.querySelector('[aria-haspopup="dialog"]')).toBeNull();

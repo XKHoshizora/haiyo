@@ -91,7 +91,7 @@ describe("StoreProvider", () => {
           <ChatList />
           <ChatView conv={state.convs[D1]} />
           <ChatView conv={state.convs[G1]} />
-          <DetailsPanel conv={state.convs[G1]} />
+          <DetailsPanel conv={state.convs[D1]} />
           <GroupProfile conv={state.convs[G1]} />
           <ContactsList />
         </>
@@ -111,7 +111,7 @@ describe("StoreProvider", () => {
     expect(screen.getByText("你创建了群聊「周末小组」，并邀请小安、阿波加入")).toBeTruthy();
     expect(screen.getAllByLabelText("3 人").length).toBeGreaterThan(0);
     expect(screen.queryByText(/真人/)).toBeNull();
-    // 会话资料 > 发言成员 (the side panel) says it of nobody either.
+    // 会话资料 and 群资料 say it of nobody either.
     expect(document.body.textContent).not.toContain("真人");
     expect(screen.getAllByRole("button", { name: "群资料" }).length).toBe(1);
     expect(screen.getByText("阿波：周六可以吗")).toBeTruthy();

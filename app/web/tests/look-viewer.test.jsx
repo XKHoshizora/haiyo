@@ -329,7 +329,7 @@ describe("an Agent's look from a group's member row", () => {
       handlers: { agents: () => ({ agents: [] }), models: () => MODELS },
     });
     await click(screen.getByText("周末小组", { selector: ".list-col .row-name" }));
-    await click(within(header()).getByRole("button", { name: "会话资料" }));
+    await click(within(header()).getByRole("button", { name: "群资料" }));
     return app;
   }
   const side = () => within(document.querySelector(".side-col"));
@@ -379,7 +379,7 @@ describe("an Agent's look from a group's member row", () => {
     });
     expect(app).toBeTruthy();
     await click(screen.getByText("周末小组", { selector: ".list-col .row-name" }));
-    await click(within(header()).getByRole("button", { name: "会话资料" }));
+    await click(within(header()).getByRole("button", { name: "群资料" }));
     expect(side().queryByRole("button", { name: /小帮手/ })).toBeNull();
   });
 });

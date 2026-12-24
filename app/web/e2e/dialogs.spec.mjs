@@ -120,7 +120,6 @@ test("the chats', contacts' and groups' dialogs at 402 px: inert page, focus in 
   await contract(page, { open: () => addMember.click(), dialog: page.getByRole("dialog", { name: "添加成员" }), opener: addMember, shot: "dialog-add-member-402" });
   const remove = profile.getByRole("listitem").filter({ hasText: cy.displayName }).getByRole("button", { name: "移除" });
   await contract(page, { open: () => remove.click(), dialog: page.getByRole("dialog", { name: `移除${cy.displayName}` }), opener: remove, shot: "dialog-remove-member-402" });
-  await profile.getByRole("tab", { name: "群设置" }).click();
   const leave = profile.getByRole("button", { name: "退出群聊", exact: true });
   await contract(page, { open: () => leave.click(), dialog: page.getByRole("dialog", { name: `退出群聊「${title}」` }), opener: leave, shot: "dialog-leave-402" });
 
@@ -160,7 +159,6 @@ test("a dialog's own action never leaves the focus on <body>; Forward onto a clo
   expect(await onBody(), "移除: the focus is not on <body>").toBe(false);
 
   // 退出群聊, asked once, takes a member to the list, with focus on it.
-  await profile.getByRole("tab", { name: "群设置" }).click();
   await profile.getByRole("button", { name: "退出群聊", exact: true }).click();
   await page.getByRole("dialog", { name: `退出群聊「${title}」` }).getByRole("button", { name: "确认退出" }).click();
   await expect(listRow(page, title)).toHaveCount(0);
@@ -194,7 +192,6 @@ test("a tab that starts on group info: 退出群聊 makes that first entry the l
   const profile = page.getByRole("region", { name: "群资料" });
   await expect(profile).toBeVisible();
   expect(await page.evaluate(() => [history.length, history.state?.index])).toEqual([1, 0]);
-  await profile.getByRole("tab", { name: "群设置" }).click();
   await profile.getByRole("button", { name: "退出群聊", exact: true }).click();
   await page.getByRole("dialog", { name: `退出群聊「${title}」` }).getByRole("button", { name: "确认退出" }).click();
   const list = page.getByRole("heading", { name: "消息", level: 1 });

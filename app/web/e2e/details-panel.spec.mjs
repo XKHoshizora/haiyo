@@ -69,7 +69,7 @@ test("from 1100 px 会话资料 stands beside the chat and 发送 stays free; be
   await expect(composer(chat)).toHaveValue("写到一半");
 });
 
-test("in the narrowest window that shows both, the chat still says which group it is; 群资料 is in the panel meanwhile", async ({ people }) => {
+test("in the narrowest window that shows both, the chat beside 群资料 still says which group it is, and its button closes the panel again", async ({ people }) => {
   const ann = await people.member("Ann");
   const others = [await people.member("Bo", { open: false }), await people.member("Cy", { open: false })];
   for (const other of others) await befriend(ann, other);
@@ -78,10 +78,11 @@ test("in the narrowest window that shows both, the chat still says which group i
   await page.setViewportSize({ width: 1100, height: 800 });
   const chat = await openChat(page, group.title);
   const info = chat.getByRole("button", { name: "群资料" });
-  await expect(info).toBeVisible();
-  await chat.getByRole("button", { name: "会话资料" }).click();
-  await expect(page.locator(".side-col").getByRole("button", { name: "打开群资料" })).toBeVisible();
-  await expect(info).toBeHidden();
+  await info.click();
+  await expect(page.locator(".side-col").getByRole("heading", { name: "群资料" })).toBeFocused();
   const title = chat.getByRole("heading", { level: 2 });
   expect(await title.evaluate((el) => el.scrollWidth - el.clientWidth), "what is cut off the group's name").toBeLessThanOrEqual(0);
+  await info.click();
+  await expect(page.locator(".side-col")).toHaveCount(0);
+  await expect(info).toBeFocused();
 });

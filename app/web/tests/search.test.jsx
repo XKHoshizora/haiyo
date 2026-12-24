@@ -336,14 +336,23 @@ describe("global search in the conversation list", () => {
       expect([looking(), screen.queryByText("没有找到相关聊天记录") !== null]).toEqual([null, true]);
     });
 
-    it("until it has found twenty more; then the button asks for the next twenty", async () => {
-      const searchAll = vi.fn(async ({ before }) => page(full(`第${before ?? 0}页`, 190 - 30 * (before ?? 0)).slice(0, 12), (before ?? 0) + 1, day(1).toISOString()));
+    it("until it has found twenty; then the button goes on, saying so, until there is another chat to show, or to the beginning", async () => {
+      const later = deferred();
+      const answers = [...[190, 178, 160, 140].map((seq, i) => page(full(`第${i}页`, seq).slice(0, i < 2 ? 12 : 20), `c${i + 1}`, day(i + 1).toISOString())), later.promise];
+      const searchAll = vi.fn(async () => (searchAll.mock.calls.length <= answers.length ? answers[searchAll.mock.calls.length - 1] : page([hit(3, "最早的一页")])));
       await openApp({ sync: baseSync(), api: { searchAll } });
       typeInList("页");
       await elapse(300);
       expect([searchAll.mock.calls.length, looking()]).toEqual([2, null]);
+      // Forty more in the chat that stands there already are nothing new on the screen: it goes on.
       await click(button("继续向更早的记录搜索"));
-      expect(searchAll).toHaveBeenCalledTimes(4);
+      expect([searchAll.mock.calls.length, looking()]).toEqual([5, `正在往前找，已找到 ${text(day(4))}`]);
+      expect(screen.queryByRole("button", { name: "继续向更早的记录搜索" })).toBeNull();
+      await act(async () => later.resolve(page([hit(90, "第四页"), wire(D1, 2, ANN, "另一页")], "c5", day(5).toISOString())));
+      expect([searchAll.mock.calls.length, looking(), words()]).toEqual([5, null, ["小安：第0页", "小安：另一页"]]);
+      // No further chat: the next press comes to the beginning, and the numbers stand there.
+      await click(button("继续向更早的记录搜索"));
+      expect([searchAll.mock.calls.length, looking(), found()[0][1]]).toEqual([6, null, "66 条"]);
     });
 
     it("no longer than it is on screen: another query, a closed box or a hidden tab ends the request under way, and the tab back in front goes on from there", async () => {
@@ -408,6 +417,22 @@ describe("global search in the conversation list", () => {
     expect(hasMessage("m50")).toBe(true);
     expect(bar()).toBeTruthy();
     expect(document.querySelector(".msg.flash").textContent).toContain("m50");
+  });
+
+  it("a hit in the chat that is open with its own results takes their place", async () => {
+    const searchAll = vi.fn(async () => page([hit(190, "最近的聚餐")]));
+    const searchConversation = vi.fn(async () => page([hit(180, "说说电影"), hit(175, "电影票")]));
+    await openApp({ sync: baseSync(), api: { searchAll, searchConversation } });
+    await openGroup();
+    await openChatSearch();
+    typeInChat("电影");
+    await elapse(300);
+    expect(document.querySelectorAll(".search-hits .row")).toHaveLength(2);
+    typeInList("聚餐");
+    await elapse(300);
+    await click(document.querySelector(".list-col .row-preview mark").closest("button"));
+    expect([screen.queryByLabelText("在本会话中搜索") === null, document.querySelector(".search-hits") === null, listEl().style.display]).toEqual([true, true, ""]);
+    expect(document.querySelector(".msg.flash").textContent).toContain("m190");
   });
 
   it("a jump that finishes after I moved on to another chat scrolls nothing, there or when I come back", async () => {
