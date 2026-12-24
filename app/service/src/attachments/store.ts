@@ -92,8 +92,7 @@ export interface Downloadable {
 /**
  * The attachment, if and only if the message that carries it (in the attachment's own conversation) is
  * visible to `readerId` right now under the visibility rule. One statement: lookup and permission come
- * from the same snapshot. Null for every other case alike — unknown id, never sent (also for the
- * uploader), another conversation, a late joiner's pre-join message, a member who left or was removed. `within`: also
+ * from the same snapshot. Null for every other case alike — unknown id, never sent (the uploader's own: `findUnsent`), another conversation, a late joiner's pre-join message, a member who left or was removed. `within`: also
  * only when its message is in that conversation, after seq `after` and at most `upTo` (what a group reply's file tool may
  * read: agents/tools/file.ts). `notSocial`: and never one in a social conversation (`agent_social`) unless `within` names that
  * conversation: what an Agent's tool may read in its own conversation (the same one statement, so the tool has no access rule of its own).
@@ -124,6 +123,16 @@ export async function findDownloadable(
   const found: Downloadable = { blobKey: r.blob_key, name: r.name, size: Number(r.size), mime: r.mime, inline: r.inline };
   if (withOriginal) found.original = r.original_key && r.original_mime ? { key: r.original_key, size: Number(r.original_size), mime: r.original_mime } : null;
   return found;
+}
+
+/** The person's own upload that no message carries yet, until the sweep takes it: what their composer shows of it. Null to everybody else. */
+export async function findUnsent(q: Queryable, uploaderId: string, attachmentId: string): Promise<Downloadable | null> {
+  const { rows } = await q.query<{ blob_key: string; name: string; size: string; mime: string; inline: boolean }>(
+    "select blob_key, name, size, mime, inline from attachments where id = $1 and uploader_id = $2 and message_id is null",
+    [attachmentId, uploaderId],
+  );
+  const r = rows[0];
+  return r ? { blobKey: r.blob_key, name: r.name, size: Number(r.size), mime: r.mime, inline: r.inline } : null;
 }
 
 /**

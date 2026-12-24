@@ -1646,6 +1646,13 @@ export function unstageItem(state, conversationId, key) {
   return putStaged(state, conversationId, { ...held, items, notice: items.length === 0 ? null : held.notice });
 }
 
+/** Staged files that are gone at the service, whose File is not here either: they go too, and the composer's line says how many must be picked again. */
+export function unstageLost(state, conversationId, keys) {
+  const lost = keys.length + (stagedOf(state, conversationId).notice?.lost ?? 0);
+  const left = keys.reduce((next, key) => unstageItem(next, conversationId, key), state);
+  return setStagedNotice(left, conversationId, lostFilesText(lost), lost);
+}
+
 /** The message the next one replies to (its seq), or null: kept with the conversation, through a switch to another. */
 export function setStagedQuote(state, conversationId, seq) {
   if (!state.conversations[conversationId]) return state;

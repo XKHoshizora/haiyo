@@ -341,10 +341,12 @@ describe("upload, send, download", () => {
     expect(probe.gets).toHaveLength(1); // the GET's only
 
     probe.gets = [];
-    for (const [who, attachmentId] of [[c, id], [b, unsent], [a, unsent], [b, RANDOM_ID]] as const) {
+    for (const [who, attachmentId] of [[c, id], [b, unsent], [c, unsent], [b, RANDOM_ID]] as const) {
       expect((await head(who, attachmentId)).statusCode).toBe(404);
     }
     expect((await head(null, id)).statusCode).toBe(401);
+    // (Not sent yet: its uploader alone, whose composer asks whether it is still there.)
+    expect((await head(a, unsent)).statusCode).toBe(200);
     expect(probe.gets).toEqual([]);
   });
 
@@ -491,7 +493,7 @@ describe("who can download", () => {
     expect(late.rawPayload.length).toBe(112);
   });
 
-  it("every refusal is the same 404, byte for byte: unknown id, other conversation, unsent (even for the uploader), late joiner, removed member, non-member", async () => {
+  it("every refusal is the same 404, byte for byte: unknown id, other conversation, unsent (but for the uploader), late joiner, removed member, non-member", async () => {
     const [a, b, c, d, o] = await people("alice", "bob", "carol", "dave", "oscar");
     const { conversationId: ab } = await befriend(app, a, b);
     const g = await group(app, a, "team", [b, c]);
@@ -509,9 +511,9 @@ describe("who can download", () => {
     expect(reference.body).toBe(NOT_FOUND_BODY);
     const cases: Array<[string, Actor, string]> = [
       ["unknown id", o, RANDOM_ID],
-      ["unsent, uploader", a, unsent],
       ["unsent, member", b, unsent],
-      ["unsent, upper-cased", a, unsent.toUpperCase()],
+      ["unsent, upper-cased", b, unsent.toUpperCase()],
+      ["unsent, non-member", o, unsent],
       ["late joiner, pre-join", d, sentPre],
       ["removed member", c, sentPre],
       ["non-member", o, sentPre],
@@ -533,7 +535,7 @@ describe("who can download", () => {
     expect((await download(a, "not-a-uuid")).statusCode).toBe(400);
   });
 
-  it("uploaded but never sent → nobody can fetch it, including the uploader; sweep deletes row and blob", async () => {
+  it("uploaded but never sent → its uploader alone can fetch it; sweep deletes row and blob, and then nobody can", async () => {
     const [a, b] = await people("alice", "bob");
     const { conversationId: dm } = await befriend(app, a, b);
     const orphan = (await upload(a, dm, opaque(50))).json.id;
@@ -542,12 +544,14 @@ describe("who can download", () => {
     await sendFile(a, dm, sent);
     expect(blobFiles()).toHaveLength(3);
 
-    for (const who of [a, b]) expect((await download(who, orphan)).body).toBe(NOT_FOUND_BODY);
+    expect((await download(b, orphan)).body).toBe(NOT_FOUND_BODY);
+    expect((await download(a, orphan)).rawPayload.length).toBe(62);
 
     expect(await sweepOrphans({ db, blobs }, 60)).toBe(0); // nothing is old enough yet
     await backdate(orphan, 61);
     await backdate(sent, 120);
     expect(await sweepOrphans({ db, blobs }, 60)).toBe(1);
+    expect((await download(a, orphan)).body).toBe(NOT_FOUND_BODY);
     expect((await db.query("select id from attachments order by created_at")).rows.map((r) => r.id).sort()).toEqual(
       [fresh, sent].sort(),
     );

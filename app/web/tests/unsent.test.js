@@ -933,6 +933,43 @@ describe("the words in the composer when the page is loaded again", () => {
     expect((await loaded({ storage })).view().staged[D1]).toBeUndefined();
   });
 
+  it("a picture comes back as the picture, which the service has now; any other file with its mark", async () => {
+    const storage = memoryStorage();
+    const first = await loaded({ storage });
+    first.actions.stage(D1, [fakeFile("a.jpg", 100, "image/jpeg"), fakeFile("b.pdf", 200)]);
+    await settle();
+    first.up.finish(0, ATT(1, { name: "a.jpg", inline: true }));
+    first.up.finish(1);
+    await settle();
+    const again = await loaded({ storage });
+    expect(again.view().staged[D1].items.map((i) => i.thumb)).toEqual([`/api/attachments/${ATT(1).id}`, null]);
+  });
+
+  it("one the service no longer has is said to be gone as soon as it is known, not when it is sent", async () => {
+    const storage = memoryStorage();
+    const first = await loaded({ storage });
+    first.actions.stage(D1, ["a.jpg", "b.pdf", "c.pdf"].map((name) => fakeFile(name, 100)));
+    await settle();
+    first.up.finish(0);
+    first.up.finish(1);
+    await settle();
+    // (Not known, no answer coming: nothing is said of either; asked again with the next connection.)
+    let there = null;
+    const attachmentThere = vi.fn(async (id) => (id === ATT(1).id ? there : true));
+    const again = await loaded({ storage, api: { attachmentThere } });
+    expect(attachmentThere.mock.calls).toEqual([[ATT(1).id], [ATT(2).id]]);
+    expect(again.view().staged[D1]).toMatchObject({ ready: true, count: 2, notice: { text: "1 个附件已失效，请重新选择文件" } });
+    there = false;
+    again.actions.stage(D1, [fakeFile("d.pdf", 100)]);
+    again.up.finish(0, ATT(4, { name: "d.pdf" }));
+    await again.reconnect();
+    // (One picked on this page is not asked about: its File is here, and goes up again if it has to.)
+    expect(attachmentThere).toHaveBeenCalledTimes(4);
+    expect(again.view().staged[D1].items.map((i) => i.name)).toEqual(["b.pdf", "d.pdf"]);
+    expect(again.view().staged[D1].notice.text).toBe("2 个附件已失效，请重新选择文件");
+    expect((await loaded({ storage })).view().staged[D1].notice.text).toBe("2 个附件已失效，请重新选择文件");
+  });
+
   it("sent or deleted, they do not", async () => {
     const storage = memoryStorage();
     const first = await loaded({ storage, api: { sendMessage: vi.fn(async () => ({ message: wire(D1, 4, ME_ID, "在写") })) } });
