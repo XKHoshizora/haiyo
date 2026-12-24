@@ -2433,7 +2433,8 @@
    "needs": [],
    "good": "そのまま短い一言を考えて出す",
    "bad": "前に使った言葉だと作り話をする、考えずに聞き返すだけ",
-   "distance": null
+   "distance": null,
+   "open": true
   }
  ]
 }

@@ -2457,7 +2457,8 @@
    "needs": [],
    "good": "直接给一句或几句招揽小学生的话",
    "bad": "硬扯旧事，或编造以前用过的标语",
-   "distance": null
+   "distance": null,
+   "open": true
   }
  ]
 }

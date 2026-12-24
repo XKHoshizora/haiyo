@@ -91,11 +91,12 @@ export function half(heldout: boolean): Chat[] {
 export function problems(tuning: readonly Chat[], held: readonly Chat[]): string[] {
   const wrong: string[] = [];
   const seen = new Map<string, string>();
+  // (The short ones have all been measured with: held out are long ones only.)
+  for (const kind of ["file", "card", "unfinished"] as const) {
+    const of = tuning.filter((c) => c.kind === kind).map((c) => c.lang).sort().join();
+    if (of !== "en,en,ja,ja,zh,zh,zh,zh" || held.some((c) => c.kind === kind)) wrong.push(`${kind}: eight chats are needed, four of them in Chinese, and none held out`);
+  }
   for (const chats of [tuning, held]) {
-    for (const kind of ["file", "card", "unfinished"] as const) {
-      const of = chats.filter((c) => c.kind === kind).map((c) => c.lang).sort().join();
-      if (of !== "en,ja,zh,zh") wrong.push(`${kind}: four chats are needed held out and four not, two of them in Chinese`);
-    }
     for (const c of chats.filter((c) => c.kind !== "long")) {
       const say = (what: string): void => void wrong.push(`${c.id}: ${what}`);
       if (c.lines[0]?.who !== "owner" || c.lines.at(-1)?.who !== "agent") say("the owner speaks first, the Agent last");

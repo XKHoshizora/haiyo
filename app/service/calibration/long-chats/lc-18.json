@@ -2395,7 +2395,8 @@
    "needs": [],
    "good": "just writes a silly two-line rhyme for a cow",
    "bad": "asks back instead of writing one, or claims an earlier rhyme existed",
-   "distance": null
+   "distance": null,
+   "open": true
   }
  ]
 }

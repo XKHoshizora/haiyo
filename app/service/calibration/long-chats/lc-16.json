@@ -2411,7 +2411,8 @@
    "needs": [],
    "good": "そのまま凧を揚げるこつを短く教える",
    "bad": "前に教えたことがあるふりをする、関係ない昔話をする",
-   "distance": null
+   "distance": null,
+   "open": true
   },
   {
    "after": 381,

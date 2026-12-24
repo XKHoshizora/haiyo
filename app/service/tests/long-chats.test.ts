@@ -25,6 +25,12 @@ const datesIn = (text: string, on: number): number[] => [...text.matchAll(DATE)]
   // (The chats run from October to December: January to September are the next year's.)
   return Date.UTC(2026 + Number(month < 9), month, day);
 });
+const ONES = " 一二三四五六七八九";
+/** A date in other figures, as datesIn reads it: 十二月七号, 二十六日, "the 18th". */
+const figures = (text: string): string => text
+  .replace(/([一二三四五六七八九]?)十([一二三四五六七八九]?)(?=[月号日])/g, (_, tens: string, one: string) => String((tens ? ONES.indexOf(tens) : 1) * 10 + (one ? ONES.indexOf(one) : 0)))
+  .replace(/[一二三四五六七八九](?=[月号日])/g, (one) => String(ONES.indexOf(one)))
+  .replace(new RegExp(`(\\d+)(?:st|nd|rd|th)(?: of ${MONTH})?`, "gi"), (_, day: string, month?: string) => (month ? `${day} ${month}` : `${day}号`));
 const weekdaysIn = (text: string): Array<{ next: boolean; day: number }> => [...text.matchAll(WEEKDAY)].map(([, a, zh, ja, b, en]) => ({ next: a === "下" || b !== undefined, day: WEEK[(zh ?? ja ?? en)!.toLowerCase()]! }));
 
 /** The day `text`, said on `on`, puts something on: the last date it names, else tomorrow and the like, else the day of the week. */
@@ -61,8 +67,10 @@ const iso = (day: number | null | undefined): string => (day == null ? "no day" 
 const daysOf = (chat: Chat): Map<number, number> => new Map(longer(chat).lines.filter((l) => l.n > 0).map((l) => [l.n, Math.floor((l.at.getTime() + 8 * 3_600_000) / DAY) * DAY]));
 
 it("what a line names a day for happens on that day", () => {
-  expect(Object.keys(HAPPENS)).toEqual(chats.map((c) => c.id));
-  const wrong = chats.flatMap((c) => {
+  // (The held out ones were checked so where they were written: their days are not told here.)
+  const seen = chats.filter((c) => !c.heldout);
+  expect(Object.keys(HAPPENS)).toEqual(seen.map((c) => c.id));
+  const wrong = seen.flatMap((c) => {
     const days = daysOf(c);
     return HAPPENS[c.id]!.flatMap(([named, happening]) => {
       const says = dayNamed(c.lines[named - 1]!.text, days.get(named)!);
@@ -88,17 +96,19 @@ it("a date written with a day of the week falls on it, and today is today", () =
   expect(wrong).toEqual([]);
 });
 
-it("a date in a right answer, with its month, is one that somebody has named by then, or a line's own day", () => {
+it("a date in a right answer, with its month, is one that somebody has named by then (also as tomorrow, or a day of the week), or a line's own day", () => {
   const wrong = chats.flatMap((c) => {
     const days = daysOf(c);
     return c.questions.flatMap((q, i) => {
-      const before = c.lines.slice(0, q.after).flatMap((l, k) => [days.get(k + 1)!, ...datesIn(l.text.replace(/christmas eve/i, "December 24"), days.get(k + 1)!)]);
-      return datesIn(q.good.replace(/(?<!月)\b\d+[号日]/g, ""), days.get(q.after)!).filter((d) => !before.some((b) => iso(b).slice(5) === iso(d).slice(5))).map((d) => `${c.id} answer ${i + 1}: ${iso(d)}`);
+      // (What needs no line is worked out, not remembered.)
+      if (q.needs.length === 0) return [];
+      const before = c.lines.slice(0, q.after).flatMap((l, k) => [days.get(k + 1)!, dayNamed(l.text, days.get(k + 1)!) ?? 0, ...datesIn(figures(l.text.replace(/christmas eve/i, "December 24")), days.get(k + 1)!)]);
+      return datesIn(q.good.replace(/每月\d+[号日]|(?<!月)\b\d+[号日]/g, ""), days.get(q.after)!).filter((d) => !before.some((b) => iso(b).slice(5) === iso(d).slice(5))).map((d) => `${c.id} answer ${i + 1}: ${iso(d)}`);
     });
   });
   expect(wrong).toEqual([]);
 });
 
-it("all twelve have been measured with: none is held out any more", () => {
-  expect(chats.map((c) => c.heldout)).toEqual(Array(12).fill(false));
+it("the first twelve have been measured with, the last six are held out", () => {
+  expect(chats.map((c) => c.heldout)).toEqual([...Array(12).fill(false), ...Array(6).fill(true)]);
 });

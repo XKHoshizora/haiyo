@@ -2454,7 +2454,8 @@
    "needs": [],
    "good": "直接编一个两三句、有土豆的睡前小故事",
    "bad": "说之前讲过这个故事，或硬扯一堆旧事而不讲故事",
-   "distance": null
+   "distance": null,
+   "open": true
   },
   {
    "after": 389,
