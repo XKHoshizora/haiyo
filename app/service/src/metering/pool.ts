@@ -179,6 +179,18 @@ export function tool(pots: Pots, parts: readonly Part[], o: { run: string; cls: 
   return left > 0n || o.x === 0n ? { run: o.run, cls: o.cls, promised: min(o.x, left > 0n ? left : 0n), over: 0n } : null;
 }
 
+/**
+ * A search a reply makes (docs/design/2026-12-24-last-points-rounds.md): `tool`, but what the reply's own model part (`model`, one of
+ * `parts`; null: a provider's model, which costs nothing) holds beyond what its calls have `spent` is a guess of what comes, and refuses
+ * nothing. `yielded`: what the search takes of that guess — from then on held over, no longer promised, so that every other run's promise
+ * stands as it was.
+ */
+export function toolInReply(pots: Pots, parts: readonly Part[], o: { run: string; x: bigint; model: Part | null; spent: bigint }): { part: Part; yielded: bigint } | null {
+  const spentOnly = parts.map((p) => (p === o.model ? { ...p, promised: min(p.promised, o.spent) } : p));
+  const part = tool(pots, spentOnly, { run: o.run, cls: "AB", x: o.x });
+  return part && { part, yielded: max(0n, part.promised - max(0n, room(pots, parts, "AB"))) };
+}
+
 /** What becomes of a charge above its promise (v3 §4): forgiven by the site, or a debt on the balance. */
 export type ExcessRule = "forgive" | "debt";
 

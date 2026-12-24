@@ -10174,7 +10174,8 @@ row becomes parts; checks keep the three in bounds). A new part is promised at m
 an `AB` part needs A + B⁺ to cover every promise, a `B` part B⁺ the `B` ones too (`pool.ts` `room`; the single-pot sums
 capped at their pot). A priced tool call (a web search, a picture) is promised its price when that fits, else the last of
 that room, and refused only when none is left (`pool.ts` `tool`; the owner's ruling of 2026-12-12: while anything is left the
-next spend goes through — never over). *At settlement*, per class within the run, what the run used up to its promise of that class is
+next spend goes through — never over). For a reply's own search the room is reckoned without what that reply's calls hold beyond what
+they have spent (`toolInReply`): what it takes of their promise they hold over from then on. *At settlement*, per class within the run, what the run used up to its promise of that class is
 charged — `B` from the balance, `AB` the allowance first (what of A the old code's open rows do not hold), then the
 balance — and what passed its promise is the tier's: a free-tier over is forgiven — *what could not be reserved at the
 time is the site's*, even when the pots have points again by the time it settles (Q2) —, a paid-tier over is the paid
@@ -10356,7 +10357,8 @@ row every pre-hold shares, never held while an account is waited for):
    while anything is left the search is made and may carry the day past the number — beside others' use today and what the
    owner's other replies for others hold (`others.ts` `othersRoomFor`, admission's measure, under the owner's account lock: what
    is settled, the nominal points of the owner's own key, and those holds); and on the pool, class `AB` whatever the model's
-   tier, beside every promise (`pool.ts` `tool`), the price held whole when it fits, else the last of what the pots leave —
+   tier, beside the other replies' promises and what this one's own calls have spent — not what they hold for calls to come (`pool.ts`
+   `toolInReply`) —, the price held whole when it fits, else the last of what the pots leave —
    the owner's ruling of 2026-12-12: while anything is left the next spend goes through and may cost more than is left (the
    rest of its price is the site's: charged to no one and recorded nowhere, not even as forgiven), so no remainder is left
    that nothing can use, and afterwards the owner sees 0 —;
@@ -10368,7 +10370,8 @@ row every pre-hold shares, never held while an account is waited for):
    past `siteUsdPerDay` is refused (one statement; two connections racing for its last search are put in order by the
    row's lock); the metric `web_site_fuse` (`share: 80`) says it once a site day when 80 % of it is first reached
    (`warned_80`). This is the operator's cost insurance, not a rule for users: a user's bound is their points;
-4. `agent_runs.web_micro` and `hold_micro` each + what was held (the price, or the last of the pots), in one statement. Held is not
+4. `agent_runs.web_micro` and `hold_micro` each + what was held (the price, or the last of the pots), and `hold_over_micro` + what the
+   reply's own calls yielded of their promise, in one statement. Held is not
    charged: `web_searches` and `web_charge_micro` stay as they were until the engine answers. The rest of a price held short is
    recorded nowhere on the run (the site's fuse counts the search's real cost).
 *What came of it* (`hold.ts` `recordSearch`): a person pays for a search that answered, "nothing found" included, and for no other.
@@ -10376,7 +10379,8 @@ row every pre-hold shares, never held while an account is waited for):
   actual when there is one (so a run's `web_charge_micro` never passes its `web_micro`: migration 066's check).
 - It did not — refused, busy, failed, not reached, timed out, answered in words without searching, or cut off as the reply was stopped:
   0 points, and the search is not
-  one the reply counts (`via.webSearches`, `recentWeb`). What was held is given back at once, so the last of the owner's points can
+  one the reply counts (`via.webSearches`, `recentWeb`). What was held is given back at once (what the reply's own calls yielded, to
+  them), so the last of the owner's points can
   pay for the next try. The site's fuse keeps its estimate: the vendor may bill the call.
 - The run was settled first (a stop, the service closing, a lost process): it stays as settled, with nothing charged for that search.
 - An answer reaches the model only together with its charge: when what came of it cannot be written (the database gone for a moment) or

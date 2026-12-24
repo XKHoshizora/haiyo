@@ -8,7 +8,6 @@ import { lockAgent } from "../src/agents/store.ts";
 import { createToolbox, SEARCH_WEB } from "../src/agents/tools/index.ts";
 import type { WebEngine, WebResult } from "../src/agents/tools/web/engine.ts";
 import { holdSearch, recordSearch, SearchRefused } from "../src/agents/tools/web/hold.ts";
-import { WEB_NO_MONEY } from "../src/agents/tools/web/words.ts";
 import type { Config } from "../src/config.ts";
 import { AppError } from "../src/errors.ts";
 import { insertMessage } from "../src/messages/model.ts";
@@ -302,6 +301,22 @@ describe("the queue's prediction is admission's own class rule (V3.6, review M1)
     }
     // (36 sign-ups, each with a password hash: about 15 s on the development machine, the suite's default limit.)
   }, 45_000);
+});
+
+describe("a call the reply could do without", () => {
+  it("is made while the pots hold more than the reply has spent, whatever the owner's other replies were promised; with nothing left it is not", async () => {
+    const owner = await signUp(app, "optionalcall");
+    const config = allowance(30n);
+    const [other, run] = [await admittedReply(owner, await meteredAgent(app, db, owner, FREE), config), await admittedReply(owner, await meteredAgent(app, db, owner, FREE), config)];
+    await db.query("update agent_runs set hold_micro = $2 where id = $1", [other, (27n * POINT).toString()]);
+    const optional = (spent: bigint) =>
+      db.tx(async (t) => {
+        await t.query("select 1 from agent_runs where id = $1 for update", [run]);
+        return raiseHold(t, config, { id: run, ownerId: owner.id, chargeTo: "free" }, { spent: { model: spent, tools: 0n }, ok: 4n * POINT, final: 4n * POINT }, false, new Date(), true);
+      });
+    expect(await optional(3n * POINT)).toBe("final");
+    expect(await optional(30n * POINT)).toBe("stop");
+  });
 });
 
 describe("two connections (V3.6)", () => {
@@ -850,7 +865,7 @@ describe("end to end through the worker (V3.6)", () => {
     }
   });
 
-  it("a reply whose own hold has all that both pots have left (V2-M2): it goes on — its search refused before the engine, its next round an ordinary one, since something is left of what it has spent — charged what it cost, the balance untouched", async () => {
+  it("a reply whose own hold has all that both pots have left (V2-M2): it goes on — its search has what its first call did not spend, its next call is the last, and what that passes them by is forgiven", async () => {
     const gateway = scriptedGateway();
     const engine = engineSaying();
     const { worker } = webWorker(gateway, engine, 3n);
@@ -858,11 +873,11 @@ describe("end to end through the worker (V3.6)", () => {
     const fast = await meteredAgent(app, db, owner, FREE);
     const { runId, outputs } = await searchingReply(owner, fast, worker, gateway);
     // Alone on the 3 points with a hold of its first call and room for its last: all 3 promised, the rest over.
-    expect(outputs).toEqual([{ error: WEB_NO_MONEY }]);
-    expect(engine.queries).toEqual([]);
-    expect(gateway.calls[1]!.toolChoice).toBeUndefined();
-    const rec = (await recordOf(runId))[0]!;
-    expect(rec).toMatchObject({ free: rec.cost, balance: "0", forgiven: "0", web: "0", rule: 1 });
+    // The first call spent 0.12 of them; the search, dearer than the rest, has the 2.88 left.
+    expect(outputs).toMatchObject([{ results: expect.any(Array) }]);
+    expect(engine.queries).toHaveLength(1);
+    expect(gateway.calls[1]!.toolChoice).toBe("none");
+    expect((await recordOf(runId))[0]).toMatchObject({ cost: "3180000", free: "3000000", balance: "0", forgiven: "180000", web: "2880000", rule: 1 });
     expect(await balanceOf(owner.id)).toBe(0n);
     expect(BigInt((await runOf(runId)).over)).toBeGreaterThan(0n);
   });

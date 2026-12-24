@@ -15,6 +15,7 @@ import {
   split,
   start,
   tool,
+  toolInReply,
   type Charge,
   type Part,
   type PayClass,
@@ -112,6 +113,21 @@ describe("the check for a new part (v3 §2)", () => {
     // A balance below zero leaves the allowance alone to the search.
     expect(tool(pots(3, -4), [], { run: "s", cls: "AB", x: P(13) })).toEqual(part("s", "AB", 3));
     expect(tool(pots(0, -4), [], { run: "s", cls: "AB", x: P(13) })).toBeNull();
+  });
+
+  it("a reply's own search counts what its calls have spent, never what they hold for calls to come: 40 left and 30 held after 3 spent, a search of 13 is held whole, 3 of it from the calls' promise; then 13 more; refused with nothing left, as beside another's promise", () => {
+    const at = pots(40, 0);
+    const model = part("f", "AB", 30);
+    expect(toolInReply(at, [model], { run: "f", x: P(13), model, spent: P(3) })).toEqual({ part: part("f", "AB", 13), yielded: P(3) });
+    const after = part("f", "AB", 27, 3);
+    expect(toolInReply(at, [after, part("f", "AB", 13)], { run: "f", x: P(13), model: after, spent: P(4) })).toEqual({ part: part("f", "AB", 13), yielded: P(13) });
+    // What its calls have spent is theirs, what another reply was promised is that one's.
+    expect(toolInReply(at, [model, part("g", "AB", 5)], { run: "f", x: P(13), model, spent: P(30) })).toEqual({ part: part("f", "AB", 5), yielded: 0n });
+    expect(toolInReply(at, [model, part("g", "AB", 10)], { run: "f", x: P(13), model, spent: P(30) })).toBeNull();
+    // A paid reply's promise on the balance yields too, the allowance used up; a provider's model has none.
+    const paid = part("p", "B", 6);
+    expect(toolInReply(pots(0, 6), [paid], { run: "p", x: P(13), model: paid, spent: P(1) })).toEqual({ part: part("p", "AB", 5), yielded: P(5) });
+    expect(toolInReply(at, [], { run: "s", x: P(13), model: null, spent: 0n })).toEqual({ part: part("s", "AB", 13), yielded: 0n });
   });
 
   it("the share scales the capacities at a start, never the cap; later rounds and tools use the real pots", () => {
@@ -388,7 +404,7 @@ describe("the invariants, over random sequences (third attack V3.3)", () => {
     const rand = mulberry32(20261122);
     const n = (top: number): bigint => BigInt(Math.floor(rand() * top));
     const pick = <T,>(xs: readonly T[]): T => xs[Math.floor(rand() * xs.length)]!;
-    const seen = { lonely: 0, paidBeside: 0, overStarts: 0, roundsOnOver: 0, debts: 0, deficitUp: 0, old: 0, oldRaised: 0, resets: 0, adjustments: 0, orders: 0, toolsLast: 0, toolsRefused: 0, okPastRoom: 0 };
+    const seen = { lonely: 0, paidBeside: 0, overStarts: 0, roundsOnOver: 0, debts: 0, deficitUp: 0, old: 0, oldRaised: 0, resets: 0, adjustments: 0, orders: 0, toolsLast: 0, toolsRefused: 0, yielded: 0, okPastRoom: 0 };
     for (let seq = 0; seq < SEQUENCES; seq++) {
       const overlap = seq % 3 === 0; // old code still running beside the new: it admits, raises and settles rows of its own
       const A0 = n(30);
@@ -521,26 +537,41 @@ describe("the invariants, over random sequences (third attack V3.3)", () => {
           // A priced tool of a new-code run (a provider model's too), as the owner ruled 2026-12-12 — while anything is left the
           // next spend goes through: refused exactly when not one micro-point more keeps the pots covering every promise as they
           // did; else promised its price whole when that fits, or the most that fits (one micro-point more would not), never over.
+          // A search of a site model's reply: its model part counts at what it has spent, half the time all it holds, and yields the rest.
           const run = pick(newRuns);
           const x = 1n + n(13);
-          const held = tool(at, parts, { run, cls: "AB", x });
-          const anyFits = deficit(at, [...parts, { run, cls: "AB", promised: 1n, over: 0n }]) === before;
+          const model = modelClass(runs.get(run)!.kind) === null ? null : parts.find((p) => p.run === run)!;
+          const holds = model === null ? 0n : model.promised + model.over;
+          const spent = rand() < 0.5 ? holds : n(Number(holds) + 1);
+          const beside = parts.map((p) => (p === model ? { ...p, promised: small(p.promised, spent) } : p));
+          const short = deficit(at, beside);
+          const search = toolInReply(at, parts, { run, x, model, spent });
+          const held = search?.part ?? null;
+          const anyFits = deficit(at, [...beside, { run, cls: "AB", promised: 1n, over: 0n }]) === short;
           expect([where, held !== null]).toEqual([where, anyFits]);
           if (held === null) {
             seen.toolsRefused++;
           } else {
             expect([where, held.run, held.cls, held.over, held.promised > 0n && held.promised <= x]).toEqual([where, run, "AB", 0n, true]);
-            const whole = deficit(at, [...parts, { run, cls: "AB", promised: x, over: 0n }]) === before;
+            const whole = deficit(at, [...beside, { run, cls: "AB", promised: x, over: 0n }]) === short;
             expect([where, held.promised === x]).toEqual([where, whole]);
-            expect([where, deficit(at, [...parts, held])]).toEqual([where, before]);
             if (!whole) {
-              expect([where, deficit(at, [...parts, { ...held, promised: held.promised + 1n }]) > before]).toEqual([where, true]);
+              expect([where, deficit(at, [...beside, { ...held, promised: held.promised + 1n }]) > short]).toEqual([where, true]);
               seen.toolsLast++;
             }
+            const { yielded } = search!;
+            if (yielded > 0n) {
+              // Never what its calls have spent, nor more than the search has; the model holds as much as it did.
+              expect([where, yielded <= held.promised, model!.promised - yielded >= small(model!.promised, spent)]).toEqual([where, true, true]);
+              parts = parts.map((p) => (p === model ? { ...p, promised: p.promised - yielded, over: p.over + yielded } : p));
+              expect([where, deficit(at, [...parts, held]) <= before]).toEqual([where, true]);
+              seen.yielded++;
+            }
             // Promises never exceed the pots: a split of every promise that existed before still exists with it.
-            if (split(at, parts) !== null) expect([where, split(at, [...parts, held]) !== null]).toEqual([where, true]);
+            if (splitBefore) expect([where, split(at, [...parts, held]) !== null]).toEqual([where, true]);
             parts.push(held);
-            promise = true;
+            // (What a paid reply yields of the balance the allowance may cover: the promises then fall short by less.)
+            promise = yielded === 0n;
           }
         } else if (roll < 0.82) {
           const run = pick(live);
@@ -639,6 +670,7 @@ describe("the invariants, over random sequences (third attack V3.3)", () => {
     expect(seen.orders).toBeGreaterThan(500);
     expect(seen.toolsLast).toBeGreaterThan(800);
     expect(seen.toolsRefused).toBeGreaterThan(1000);
+    expect(seen.yielded).toBeGreaterThan(500);
   });
 });
 

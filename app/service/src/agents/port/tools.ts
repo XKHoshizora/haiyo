@@ -448,8 +448,8 @@ export const toolsMethods = {
         const spentOfBound = chargeable + searchesAgainstBound(config, Number(row.searches), searchedCharge);
         let tools = spentOfBound < BigInt(config.tools.maxPoints) * MICRO_PER_POINT && !(await budgetReachedWith(t, lane, agent, chargeable + searchedCharge));
         // Everything the reply has spent or spoken for, as it will be charged: its model's calls, its searches, and a picture it drew that
-        // its post will charge (images/records.ts `capture`).
-        const drawn = ledgerForMoney(config) ? await openPictureMicroOfRun(t, run.id) : 0n;
+        // its post will charge (images/records.ts `capture`; before a call the reply could do without it is asked whatever the settings say).
+        const drawn = draft === "optional" || ledgerForMoney(config) ? await openPictureMicroOfRun(t, run.id) : 0n;
         const wanted = { spent: { model: chargeable, tools: searchedCharge + drawn }, ok: sofar + next + renewed, final: sofar + next };
         // What it has spent so far only (owner's ruling 2026-12-12): the next call may pass the number (and, in an Agent group, the friend
         // share), never be refused for what it might cost.

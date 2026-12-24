@@ -55,7 +55,9 @@ const PRICEY = {
   pdf: false,
   reasoning: [],
 };
-const ENV = { ...METER_ENV, SITE_MODELS: JSON.stringify([...JSON.parse(METER_ENV.SITE_MODELS), PRICEY]) };
+/** The same for free: what a call of it may cost, and the room kept for a last one, are most of a day's points. */
+const PRICEY_FREE = { ...PRICEY, id: "pricey_free", label: "Pricey free", tier: "free", model: "pricey-2" };
+const ENV = { ...METER_ENV, SITE_MODELS: JSON.stringify([...JSON.parse(METER_ENV.SITE_MODELS), PRICEY, PRICEY_FREE]) };
 
 const { app, db } = useApp({ env: ENV, agentWorker: false });
 
@@ -66,6 +68,7 @@ afterEach(async () => {
 const FREE = { source: "site", id: "meter_free" } as const;
 const PAID = { source: "site", id: "meter_paid" } as const;
 const DEAR = { source: "site", id: "pricey" } as const;
+const DEAR_FREE = { source: "site", id: "pricey_free" } as const;
 const POINT = 1_000_000n;
 /** The meter models' output limit and context. */
 const MAX_OUT = 1000;
@@ -131,7 +134,7 @@ const say = async (who: Actor, conv: string, text: string) => {
 
 async function owned(
   name: string,
-  model: typeof FREE | typeof PAID | typeof DEAR | { source: "provider"; providerId: string; model: string } = FREE,
+  model: typeof FREE | typeof PAID | typeof DEAR | typeof DEAR_FREE | { source: "provider"; providerId: string; model: string } = FREE,
   over: Record<string, unknown> = {},
 ) {
   const owner = await signUp(app, name);
@@ -447,6 +450,66 @@ describe("the money of a reply that offers tools", () => {
     expect(await toolWorker(gateway).worker.runOnce()).toBe(true);
     expect(gateway.calls).toHaveLength(4);
     expect(await runOf(owner.id)).toMatchObject({ status: "failed", error: "no_quota" });
+  });
+
+  it("the last points of a day: a reply searches the web while it has anything left, whatever its own next calls hold of the day; each search is charged from what is really left", async () => {
+    const cities = ["北京", "上海"];
+    // What is left, the price of a search, the searches: a dear model whose calls may cost some 15 points each and a search at 13, then
+    // two searches at 1, the second of which has only the last of 2 points.
+    let i = 0;
+    for (const [model, left, price, searches] of [[DEAR_FREE, 40n, 13n, 2], [DEAR_FREE, 20n, 13n, 1], [DEAR, 40n, 13n, 2], [FREE, 2n, 1n, 2], [PAID, 2n, 1n, 2]] as const) {
+      const where = `${model.id}, ${left} left`;
+      const { owner, conv } = await owned(`lastsearch${i++}`, model);
+      const config: Config = { ...withTools({ maxPoints: 1000, web: { ...app.deps.config.tools.web, enabled: true, pointsMicroPerSearch: Number(price * POINT) } }), freeDailyMicro: 100n * POINT };
+      const free = model === FREE || model === DEAR_FREE;
+      const dear = model === DEAR || model === DEAR_FREE;
+      await setFreeUsed(owner.id, free ? (100n - left) * POINT : 100n * POINT);
+      if (!free) await grant(db, owner.id, left * POINT);
+      const told: unknown[] = [];
+      const box = webBox();
+      const listening: Toolbox = { ...box, run: async (...args) => {
+        const out = await box.run(...args);
+        told.push(out.output);
+        return out;
+      } };
+      const gateway = cities.slice(0, searches).reduce((g, city) => g.callTools([{ name: SEARCH_WEB, input: { query: `${city} 天气` } }], { usage: U(1000, 300) }), scriptedGateway()).reply("都是晴天。", { usage: U(1000, 300) });
+      await say(owner, conv, `北京和上海天气怎么样？${"想问问你。".repeat(dear ? 1500 : 1)}`);
+      expect(await toolWorker(gateway, listening, config).worker.runOnce()).toBe(true);
+      expect([where, told]).toEqual([where, Array(searches).fill({ held: true })]);
+      // A call costs 1.3 of the dear model and 0.4 of the others: with 2 left the second search has the last 0.2, and only the last call
+      // passes them.
+      const cost = dear ? BigInt(searches + 1) * 1_300_000n + BigInt(searches) * 13n * POINT : 2_400_000n;
+      const passed = dear ? 0n : 400_000n;
+      expect([where, await recordsOf((await runOf(owner.id)).id)]).toMatchObject([where, [
+        free ? { cost: `${cost}`, free: `${cost - passed}`, balance: "0", forgiven: `${passed}` } : { cost: `${cost}`, free: "0", balance: `${cost}`, forgiven: "0" },
+      ]]);
+    }
+  });
+
+  it("a search the engine does not answer gives back what it took of the reply's own hold", async () => {
+    const { owner, conv } = await owned("searchback");
+    await setFreeUsed(owner.id, POINT);
+    const config = withTools({ maxPoints: 100, web: { ...app.deps.config.tools.web, enabled: true, pointsMicroPerSearch: Number(POINT) } });
+    const row = async (id: string) =>
+      (await db.query<Record<"hold" | "over" | "web", string>>("select hold_micro::text as hold, hold_over_micro::text as over, web_micro::text as web from agent_runs where id = $1", [id])).rows[0]!;
+    let during: Awaited<ReturnType<typeof row>> | undefined;
+    const { port } = toolWorker(scriptedGateway(), { ...webBox(), run: async (scope) => {
+      const pre = await scope.holdSearch!();
+      if (typeof pre === "string") return { output: { refused: pre } };
+      during = await row(scope.id);
+      await recordSearch(db, pre, { answered: false }, 1_000_000_000n);
+      return { output: { held: true } };
+    } }, config);
+    await say(owner, conv, "北京天气怎么样？");
+    const ticket = (await port.claimNext())!;
+    expect(isRunEnd(await port.begin(ticket))).toBe(false);
+    const before = await row(ticket.id);
+    // More than the 2 points left is held for its calls: all of them promised, the rest over.
+    expect([BigInt(before.over) > 0n, BigInt(before.hold) - BigInt(before.over)]).toEqual([true, 2n * POINT]);
+    const spent = { usage: U(1000, 300), estimated: { inputChars: 0, outputChars: 0 } };
+    expect((await port.tool(ticket, { id: "s1", name: SEARCH_WEB, input: { query: "北京 天气" } }, new AbortController().signal, undefined, spent)).output).toEqual({ held: true });
+    expect(during).toEqual({ hold: `${BigInt(before.hold) + POINT}`, over: `${BigInt(before.over) + POINT}`, web: `${POINT}` });
+    expect(await row(ticket.id)).toEqual(before);
   });
 
   it("the review's case: 6 points of balance, six searches of 3 000 weight each — the next call is held at its own most, every step it carries, above what is left, and may call tools again: something is left; the reply is charged in full, nothing forgiven", async () => {

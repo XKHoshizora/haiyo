@@ -354,7 +354,8 @@ export async function admitRun(
  * - "final": else — the next call is the reply's last, the hold `wanted.final`: a reply that has started is never refused
  *   for money (Task H, rule 1); it only stops calling tools.
  * Either way promised what fits and over the rest, also past what is left and below zero.
- * - "stop", for a call the reply could do without (`optional`): nothing is left of what it may use. Nothing is raised.
+ * - "stop", for a call the reply could do without (`optional`): it has spent all the pots hold for its model (what the owner's other
+ *   replies were promised of them does not count here). Nothing is raised.
  * A memory call makes one call and is never extended (it would be refused here). Under the owner's account lock (lock
  * order: the run's row, then the account), so two runs of one owner raise their holds one after the other, each seeing
  * the other's.
@@ -373,7 +374,7 @@ export async function raiseHold(
   const parts = await readParts(t, run.ownerId, null, ledgerForMoney(config));
   const cls = classOf(run.chargeTo);
   // (Calls that cost nothing need nothing left.)
-  if (optional && wanted.final > 0n && !anyLeft(pots, parts, { run: run.id, cls, spent: wanted.spent })) return "stop";
+  if (optional && wanted.final > 0n && !anyLeft(pots, [], { run: run.id, cls, spent: wanted.spent })) return "stop";
   // The model part's size as the pool reads it (wallet.ts, the one mapping), from the run's row the caller has locked.
   const { rows } = await t.query<PoolColumns>(`select ${POOL_COLUMNS} from agent_runs where id = $1`, [run.id]);
   const model = rows[0] ? modelPartOf(rowOf(rows[0])) : null;
