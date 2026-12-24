@@ -251,6 +251,20 @@ describe("what is in the zip", () => {
     expect(data(files).chats.find((c: { title: string }) => c.title === "说过的话").lines.filter((l: { kind: string }) => l.kind === "removed")).toHaveLength(2);
   });
 
+  it("a file an operator took out of a message that stays is said where it stood, beside the words and the other files", async () => {
+    const [me, friend] = [await person("mina"), await person("friend")];
+    const room = await groupOf(me, "发过的文件", [friend]);
+    const seq = await say(friend, room, "三个文件");
+    const file = (name: string) => ({ id: randomUUID(), name, size: 12, inline: false });
+    const body = { text: "三个文件", caption: "三个文件", attachments: [file("第一个.txt"), { id: randomUUID(), inline: true, removed: true }, file("第三个.txt")] };
+    await db.query("update messages set kind = 'file', body = $3::jsonb where conversation_id = $1 and seq = $2", [room, seq, JSON.stringify(body)]);
+
+    const files = await download(me);
+    const line = data(files).chats.find((c: { title: string }) => c.title === "发过的文件").lines.find((l: { n?: number }) => l.n === seq);
+    expect(line).toMatchObject({ kind: "message", files: [{ name: "第一个.txt", size: 12 }, { removed: true }, { name: "第三个.txt", size: 12 }] });
+    expect(page(files, "发过的文件")).toMatch(/三个文件[\s\S]*第一个\.txt[\s\S]*已被管理员移除[\s\S]*第三个\.txt/);
+  });
+
   it("names and words shaped like paths and like HTML stay words", async () => {
     const [me, friend] = [await person("mina"), await person("friend")];
     const room = await groupOf(me, "../../<script>alert(1)</script>", [friend]);

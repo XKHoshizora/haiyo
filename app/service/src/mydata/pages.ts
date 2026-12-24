@@ -3,7 +3,7 @@ import { escapeHtml } from "../auth/mail-html.ts";
 import { PRODUCT_NAME } from "../brand.ts";
 import { UNOPENED_MARK } from "../words/lock.ts";
 import type { Chat, Facts } from "./facts.ts";
-import type { Line, Who } from "./lines.ts";
+import { REMOVED, type Line, type Who } from "./lines.ts";
 
 /**
  * The pages of a person's own data (docs/design/2026-12-24-my-data.md): plain HTML that opens anywhere, without a network and without a
@@ -248,6 +248,6 @@ const folded = (more: Line["more"]): string => (more ?? []).map((m) => `<details
 export function lineHtml(l: Line, clock: Clock): string {
   if (l.kind === "notice" || l.kind === "removed") return `<div class="n">${esc(l.text)} <time>${clock.time(l.at)}</time>${folded(l.more)}</div>\n`;
   const quote = l.quote === undefined ? "" : `<blockquote>${l.quote.who === undefined ? "" : `<bdi>${esc(l.quote.who)}</bdi>：`}${esc(l.quote.text)}</blockquote>`;
-  const files = (l.files ?? []).map((f) => `<span class="file">文件：<bdi>${esc(f.name)}</bdi>（${sizeWords(f.size)}）</span>`).join("");
+  const files = (l.files ?? []).map((f) => ("removed" in f ? `<span class="file">${REMOVED}</span>` : `<span class="file">文件：<bdi>${esc(f.name)}</bdi>（${sizeWords(f.size)}）</span>`)).join("");
   return `<div class="m${l.mine ? " mine" : ""}${l.kind === "whisper" ? " whisper" : ""}"><p class="soft"><bdi>${esc(l.who?.name ?? "")}</bdi> <time>${clock.time(l.at)}</time>${l.mark === undefined ? "" : tag(l.mark)}</p><div class="b" dir="auto">${quote}${esc(l.text)}${files}</div>${folded(l.more)}</div>\n`;
 }

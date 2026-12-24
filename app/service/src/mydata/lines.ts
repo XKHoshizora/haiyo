@@ -20,7 +20,8 @@ export interface Line {
   mark?: string;
   quote?: { who?: string; text: string };
   text: string;
-  files?: Array<{ name: string; size: number }>;
+  /** In the order they were sent; `removed`: an operator took this one out and the message stays. */
+  files?: Array<{ name: string; size: number } | { removed: true }>;
   /** What the app shows folded or on a card. */
   more?: Array<{ label: string; text: string }>;
 }
@@ -38,7 +39,7 @@ export type Names = (id: string | null | undefined) => Who | undefined;
 
 /** As the web says them (web/src/data/viewmodel.js, pages/Messages.jsx, pages/Whisper.jsx, pages/AgentChatBits.jsx, data/errandCopy.js, data/memoryPhrases.js). */
 export const LEFT = "已退出的成员";
-const REMOVED = "已被管理员移除";
+export const REMOVED = "已被管理员移除";
 const RECALLED = "撤回了一条消息";
 const ONLY_YOU = "只有你能看到";
 /** What came of a draft of an Agent's persona. */
@@ -227,7 +228,8 @@ export function lineOf(m: WireMessage, me: string, names: Names, at: Place): Lin
   }
   // An album's `text` ends with a hint for old clients; its caption is what was written.
   const text = m.tap?.label ?? calledNow(m.caption ?? m.text ?? "", relayed(m, me, at) ? [] : m.mentions, names);
-  const files = [...(m.attachments ?? (m.attachment ? [m.attachment] : [])), ...(m.files ?? [])].map(({ name, size }) => ({ name, size }));
+  const files: NonNullable<Line["files"]> = [...(m.attachments ?? (m.attachment ? [m.attachment] : [])), ...(m.files ?? [])].map(({ name, size }) => ({ name, size }));
+  for (const { index } of m.removedFiles ?? []) files.splice(index - 1, 0, { removed: true });
   const p = m.proposal;
   const more: More = [
     ...block("思考过程", [m.reasoning ?? null]),
