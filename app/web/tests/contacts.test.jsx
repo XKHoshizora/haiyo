@@ -226,14 +226,15 @@ describe("adding a friend", () => {
     expect(dialogButton("发送好友申请").disabled).toBe(true);
   });
 
-  it("a person I already befriended or blocked cannot be sent a request; one who blocked me can, and the refusal says it was turned away", async () => {
+  it("a friend is offered 发消息 and one I blocked no request; one who blocked me can, and the refusal says it was turned away", async () => {
     const social = { ...emptySocial(), friends: [PEOPLE[ANN]], blocked: [PEOPLE[DORA]] };
     const sendFriendRequest = vi.fn(async () => Promise.reject(apiError(403, "refused")));
     await openApp({ sync: baseSync, social, api: { sendFriendRequest } });
     await goContacts();
     await openAdd();
     await lookup("ann");
-    expect(dialog().textContent).toContain("你们已经是好友了。");
+    expect(within(dialog()).queryByRole("button", { name: "发送好友申请" })).toBeNull();
+    expect(dialogButton("发消息").disabled).toBe(false);
     await lookup("dora");
     expect(dialog().textContent).toContain("你已拉黑对方，需先解除拉黑。");
     expect(dialogButton("发送好友申请").disabled).toBe(true);

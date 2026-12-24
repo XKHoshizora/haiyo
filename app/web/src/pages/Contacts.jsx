@@ -33,7 +33,7 @@ import { openAgentChat } from "./AgentForm.jsx";
 import { FriendshipRequests } from "./AgentFriends.jsx";
 import { AgentContactRows, agentContactRowsFor } from "./AgentContactRows.jsx";
 import { DealingsSection } from "./AgentDealings.jsx";
-import { PersonAgents } from "./PersonProfile.jsx";
+import { PersonAgents, openPersonChat } from "./PersonProfile.jsx";
 import { ChevronLeft, MessageCircle, UserPlus } from "../icons.js";
 
 const REL = {
@@ -211,16 +211,6 @@ export function ContactCard() {
     const res = await run(key, work, (e) => friendErrorText(action, e));
     if (res.ok && done) dispatch({ type: "toast", text: done });
   };
-  const openChat = () => {
-    const conv = directConvWith(state, id);
-    if (conv) {
-      dispatch({ type: "nav/openConv", convId: conv.id });
-      return;
-    }
-    // The chat exists once you are friends; this client has not heard of it yet: fetch, then open it when it arrives.
-    dispatch({ type: "nav", patch: { opening: { peerId: id } } });
-    actions.syncNow();
-  };
 
   return (
     <section className="page" aria-label="联系人卡片">
@@ -252,7 +242,7 @@ export function ContactCard() {
                 </Btn>
               </>
             ) : (
-              <Btn variant="primary" className="contact-go" onClick={openChat}>
+              <Btn variant="primary" className="contact-go" onClick={() => openPersonChat(state, dispatch, actions, id)}>
                 <MessageCircle size={18} aria-hidden="true" /> 发消息
               </Btn>
             )}

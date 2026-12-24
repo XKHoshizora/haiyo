@@ -6,10 +6,11 @@ import { groupErrorText, socialErrorText } from "../data/errorTexts.js";
 import { groupTitle } from "../auth/validation.js";
 import { ME } from "../data/identities.js";
 import { convTitle, entity, isAgent, myAgents, nameOf, ownerOf, shownNameOf } from "../state/selectors.js";
-import { directConvWith, eligibleFriends, groupFull, iBlocked, matchesPerson, myOwnAgentRows } from "../state/social.js";
+import { eligibleFriends, groupFull, iBlocked, matchesPerson, myOwnAgentRows } from "../state/social.js";
 import { Avatar, Btn, Field, IdentityLine, Modal, Notice, Tag, focusInvalid } from "../ui/primitives.jsx";
 import { useMounted } from "../ui/lifecycle.js";
 import { openAgentChat } from "./AgentForm.jsx";
+import { openPersonChat } from "./PersonProfile.jsx";
 import { ReadFailure } from "./ReadFailure.jsx";
 import { useFriends } from "./useFriends.js";
 import { useAction } from "./useAction.js";
@@ -69,12 +70,7 @@ export function NewGroupModal({ initialAgent, onClose }) {
   };
   const open = async (one) => {
     if (!one.agent) {
-      const chat = directConvWith(state, one.id);
-      if (chat) dispatch({ type: "nav/openConv", convId: chat.id });
-      else {
-        dispatch({ type: "nav", patch: { opening: { peerId: one.id } } });
-        actions.syncNow();
-      }
+      openPersonChat(state, dispatch, actions, one.id);
     } else if (one.mine) {
       openAgentChat(state, dispatch, actions, one.conversationId);
     } else {

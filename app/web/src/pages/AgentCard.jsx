@@ -272,7 +272,7 @@ export function AgentRow({ agent, onOpen }) {
  * service's answer in hand already (a search's row); else the card is asked by `agentId` (a group's member) — and until it answers, or when
  * the service says it is not to be found by me, only what the member list had (`name`, the picture, the Agent tag) is shown: no button, no
  * owner, no reason (D1); a temporary refusal keeps the card open for another try. My own Agent:
- * its face, nothing asked. `onLive()`: as the card's (this sheet closes first on a let-in). It shares the marks of the dialog it was opened
+ * its face and 发消息, nothing asked. `onLive()`: as the card's (this sheet closes first on a let-in). It shares the marks of the dialog it was opened
  * from, else keeps its own (`OfferedScope`); a fresh card answer offers the Agent again. The site's switch turned off closes the sheet (G5).
  */
 export function AgentSheet({ agentId, profile = null, name = "", onClose, onLive, returnTo = null, shared = false }) {
@@ -332,6 +332,14 @@ export function AgentSheet({ agentId, profile = null, name = "", onClose, onLive
             </WithLook>
             {/* (A member of mine to see, its card not to be found by me: still mine to name — the service lets me, as I see it there.) */}
             {card?.face && <RemarkRow id={agentId} />}
+            {mine && !state.agents[agentId].deleted && (
+              <div className="agent-found-actions">
+                <Btn variant="primary" onClick={() => {
+                  live();
+                  openAgentChat(state, dispatch, actions, state.agents[agentId].conversationId);
+                }}>发消息</Btn>
+              </div>
+            )}
           </>
         )}
         {card === null && (

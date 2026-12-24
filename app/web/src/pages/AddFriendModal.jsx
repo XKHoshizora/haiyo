@@ -7,7 +7,7 @@ import { shownNameOf } from "../state/selectors.js";
 import { socialOn } from "../state/social.js";
 import { useAction } from "./useAction.js";
 import { AgentCard, AgentRow, AgentSheet, OfferedScope, agentIdsOf, useOfferedAgents, usePendingAdds } from "./AgentCard.jsx";
-import { FriendRequestButton, PersonAgents, PersonProfile, PersonRow, whyNot } from "./PersonProfile.jsx";
+import { PersonAgents, PersonButton, PersonProfile, PersonRow, whyNot } from "./PersonProfile.jsx";
 
 /**
  * 添加好友: while the site's Agent social switch is on, finding people and Agents (find-agent D6): my circle as I type, an exact account name
@@ -71,7 +71,7 @@ function LookupModal({ onClose, returnTo }) {
               <p className="muted">@{found.handle}</p>
             </div>
             <div className="member-actions">
-              <FriendRequestButton person={found} action={action} />
+              <PersonButton person={found} action={action} onOpen={onClose} />
             </div>
           </li>
         </ul>
@@ -242,7 +242,7 @@ function FindModal({ onClose, returnTo }) {
               <ul className="member-rows" aria-label="查找结果">
                 <PersonRow person={person} onOpen={(who) => setOpen({ person: who, agents: theirs })}>
                   <div className="member-actions">
-                    <FriendRequestButton person={person} action={action} />
+                    <PersonButton person={person} action={action} onOpen={onClose} />
                   </div>
                 </PersonRow>
               </ul>
