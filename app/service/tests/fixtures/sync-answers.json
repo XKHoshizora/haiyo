@@ -944,7 +944,7 @@
      "seq": 2,
      "senderId": null,
      "kind": "system",
-     "text": "mia拉黑了cid，只能由对方解除。双方不能再发送新消息，已有历史不受影响",
+     "text": "mia拉黑了cid。双方不能再发送新消息，已有历史不受影响",
      "system": {
       "event": "blocked",
       "actorId": "mia",
@@ -995,7 +995,7 @@
      "seq": 2,
      "senderId": null,
      "kind": "system",
-     "text": "mia拉黑了ivy，只能由对方解除。双方不能再发送新消息，已有历史不受影响",
+     "text": "mia拉黑了ivy。双方不能再发送新消息，已有历史不受影响",
      "system": {
       "event": "blocked",
       "actorId": "mia",
@@ -1466,7 +1466,7 @@
      "seq": 2,
      "senderId": null,
      "kind": "system",
-     "text": "mia拉黑了cid，只能由对方解除。双方不能再发送新消息，已有历史不受影响",
+     "text": "mia拉黑了cid。双方不能再发送新消息，已有历史不受影响",
      "system": {
       "event": "blocked",
       "actorId": "mia",
@@ -1517,7 +1517,7 @@
      "seq": 2,
      "senderId": null,
      "kind": "system",
-     "text": "mia拉黑了ivy，只能由对方解除。双方不能再发送新消息，已有历史不受影响",
+     "text": "mia拉黑了ivy。双方不能再发送新消息，已有历史不受影响",
      "system": {
       "event": "blocked",
       "actorId": "mia",
@@ -2099,7 +2099,7 @@
      "seq": 2,
      "senderId": null,
      "kind": "system",
-     "text": "mia拉黑了cid，只能由对方解除。双方不能再发送新消息，已有历史不受影响",
+     "text": "mia拉黑了cid。双方不能再发送新消息，已有历史不受影响",
      "system": {
       "event": "blocked",
       "actorId": "mia",
@@ -2150,7 +2150,7 @@
      "seq": 2,
      "senderId": null,
      "kind": "system",
-     "text": "mia拉黑了ivy，只能由对方解除。双方不能再发送新消息，已有历史不受影响",
+     "text": "mia拉黑了ivy。双方不能再发送新消息，已有历史不受影响",
      "system": {
       "event": "blocked",
       "actorId": "mia",
@@ -8129,7 +8129,7 @@
      "seq": 1,
      "senderId": null,
      "kind": "system",
-     "text": "hal拉黑了mia，只能由对方解除。双方不能再发送新消息，已有历史不受影响",
+     "text": "hal拉黑了mia。双方不能再发送新消息，已有历史不受影响",
      "system": {
       "event": "blocked",
       "actorId": "hal",
@@ -8147,7 +8147,7 @@
      "seq": 1,
      "senderId": null,
      "kind": "system",
-     "text": "hal拉黑了mia，只能由对方解除。双方不能再发送新消息，已有历史不受影响",
+     "text": "hal拉黑了mia。双方不能再发送新消息，已有历史不受影响",
      "system": {
       "event": "blocked",
       "actorId": "hal",
@@ -8187,7 +8187,7 @@
      "seq": 1,
      "senderId": null,
      "kind": "system",
-     "text": "hal拉黑了mia，只能由对方解除。双方不能再发送新消息，已有历史不受影响",
+     "text": "hal拉黑了mia。双方不能再发送新消息，已有历史不受影响",
      "system": {
       "event": "blocked",
       "actorId": "hal",
