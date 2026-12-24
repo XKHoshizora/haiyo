@@ -152,7 +152,7 @@ it("newer unaddressed words invalidate every continuation without lending their 
   expect(offered).not.toContain("ask_agent");
 });
 
-it("the label is plain in a push and quote, searchable with the question only here", async () => {
+it("the label is plain in a push and quote, and found with the question alike in the chat and over all chats", async () => {
   const { room, seq, owner } = await offer();
   const r = await tap(owner, room, seq);
   const line = messageLine(r.json.message, { fromAgent: false, known: () => null });
@@ -164,9 +164,8 @@ it("the label is plain in a push and quote, searchable with the question only he
     if (lock) await lockMessages(db);
     const local = await api(app, owner, "GET", "/api/conversations/" + room + search);
     expect(local.json.messages.map((x: {seq: number}) => x.seq)).toEqual([seq + 1, seq]);
-    expect((await api(app, owner, "GET", "/api" + search)).json.messages).toHaveLength(0);
-    const across = await api(app, owner, "GET", "/api/search?q=" + encodeURIComponent("你喜欢"));
-    expect(across.json.messages[0].card).toBeUndefined();
+    // (The list of chats says how many there are, and a tap there opens the chat's own: the same ones, drawn from the same.)
+    expect((await api(app, owner, "GET", "/api" + search)).json.messages).toEqual(local.json.messages);
   }
 });
 
@@ -262,8 +261,11 @@ it("later members cannot read a pre-join question through a tap, its quote or it
   await after.waitFor(f => f.type === "message" && f.message?.seq === quote.seq);
   expect(after.events.some(f => f.type === "message" && f.message?.seq === seq)).toBe(false);
   expect((await read(late, room, quote.seq)).replyTo.visible).toBe(false);
-  const page = await api(app, late, "GET", "/api/conversations/" + room + "/search?q=" + encodeURIComponent("典雅"));
-  expect(page.json.messages).toHaveLength(0);
+  const finds = async () => {
+    const pages = await Promise.all(["/api", "/api/conversations/" + room].map((prefix) => api(app, late, "GET", prefix + "/search?q=" + encodeURIComponent("典雅"))));
+    return pages.map((page) => page.json.messages.length);
+  };
+  expect(await finds()).toEqual([0, 0]);
   const id = await latestRunId(db, room);
   const look = async (where: string) => searchMessages({ ...app.deps, log: app.log }, {
     id, agentId: agent.id, conversationId: where, ownerId: owner.id, place: where === room ? "group" : "own",
@@ -273,7 +275,7 @@ it("later members cannot read a pre-join question through a tap, its quote or it
   expect((await look(agent.conversationId)).found).toBeUndefined();
   // The same once every word is locked.
   await lockMessages(db);
-  expect((await api(app, late, "GET", "/api/conversations/" + room + "/search?q=" + encodeURIComponent("典雅"))).json.messages).toHaveLength(0);
+  expect(await finds()).toEqual([0, 0]);
   expect((await look(room)).found?.length).toBe(1);
   expect((await look(agent.conversationId)).found).toBeUndefined();
 });
