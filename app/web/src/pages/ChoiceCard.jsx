@@ -1,5 +1,7 @@
 import React, { useEffect, useEffectEvent, useState } from "react";
 import { Avatar } from "../ui/primitives.jsx";
+import { cardWhose } from "../data/errandCopy.js";
+import { ErrandHead } from "./ErrandCard.jsx";
 
 function PollNames({ count, index, version, onNames }) {
   const [open, setOpen] = useState(false);
@@ -22,6 +24,17 @@ function PollNames({ count, index, version, onNames }) {
       {open && (result?.version === version ? result.names || "没能加载，请收起再试" : "正在加载…")}
     </details>
   );
+}
+
+/**
+ * One of those an errand may be for, on its button: the picture, the name (the remark given, when there is one), then whose it is and its
+ * handle, which tell two of one name apart: whole, never cut. One who can no longer be found (`who` null) is the words it was shown with.
+ */
+function WhoFor({ who, label }) {
+  if (!who) return <ErrandHead name={label} line1={label} wrap />;
+  const name = who.remark ?? who.name;
+  const whose = who.type === "Agent" ? cardWhose({ b: who.owner }, !who.owner) : who.type;
+  return <ErrandHead agentId={who.id} name={name} line1={name} line2={`${whose} · ${who.handle}`} wrap />;
 }
 
 export function ChoiceCard({ card, mine, maker, asked, gone = false, onPick, onNames }) {
@@ -108,20 +121,23 @@ export function ChoiceCard({ card, mine, maker, asked, gone = false, onPick, onN
 
   return (
     <div className="choice-card errand-face" role="group" aria-label={card.question}>
-      <div className="errand-who-2">{maker}发起 · Agent</div>
-      <div className="errand-who-1">{card.question}</div>
-      <div className="choice-buttons">
+      {/* (Whom an errand is for: the question is the reply itself, right above.) */}
+      {!card.who && <div className="errand-who-2">{maker}发起 · Agent</div>}
+      {!card.who && <div className="errand-who-1">{card.question}</div>}
+      <div className={card.who ? "choice-who" : "choice-buttons"}>
         {card.options.map((label, index) => (
           <button
             key={index}
             type="button"
-            className="btn"
+            className={card.who ? "btn poll-button" : "btn"}
+            aria-label={card.who ? label : undefined}
             aria-pressed={index === selected}
             disabled={!mine || Boolean(ended) || expired || pending}
             onClick={() => choose(index)}
           >
+            {card.who && <WhoFor who={card.who[index]} label={label} />}
             {index === selected && <span aria-hidden="true">✓</span>}
-            {label}
+            {!card.who && label}
           </button>
         ))}
       </div>

@@ -2680,7 +2680,8 @@ notice (Agents and runs). History, search and unread counts are unchanged; two i
 `{"reason": "agent_deleted"}` once it is deleted. It starts no reply, and a reply already under way goes on with what it
 was given (the old topic); a reply still queued is given the new topic, so one with nothing after the notice to answer
 ends `cancelled` with no error. The Agent's rolling summary of the conversation (Agents and runs, The rolling summary) is
-deleted in the same transaction: it was of the old topic. Limit: 30 per minute with the Agent writes.
+deleted in the same transaction: it was of the old topic. Choices still open in the conversation close with it (`moved_on`, pushed to
+the open pages): the Agent no longer remembers what it asked. Limit: 30 per minute with the Agent writes.
 
 ### External Agents' 留言
 
@@ -5731,7 +5732,16 @@ For a choice only the person the Agent answered may send `{option, clientTxn}` f
 The option is the zero-based index in the question message's `card.options`. The normal send limit and retry key apply.
 201 returns `{message, duplicate:false}`. An identical retry returns 200 with `duplicate:true`.
 A late, unavailable or already answered choice returns 409 `closed`. A different request under one key returns 409 `client_txn_reused`.
-People may always type instead. Choices close on the next answer to that person or after 24 hours.
+People may always type instead. Choices close on the next answer to that person, with a new topic (`closeChoices`) or after 24
+hours. Those that say whom an errand is for (`card.who`) are over as soon as the person asked has sent a text or a file after
+them that still stands: a tap answers 409 `closed`, and the page shows them so when the line is sent.
+
+A choice is the model's own (`offer_choices`) or the service's: where `ask_agent` found several an errand may be for, the
+service hangs those under the Agent's question (`card.who`, "Errands"), and the tap sends the errand. `who` holds, for
+each option in order, `{id, name, handle, type, owner?, remark?}` as the owner may see that one now, or null once they may
+not; it is absent on every other card. The words in `options`, the tap's `label` and a quote of the tap are then made of the
+same: name and handle as they are now, and the words of then where `who` is null. They stand alone: a screen reader's name of
+the button, the tap's own bubble, an older page.
 
 An Agent's words can carry `card: {question, options, askedId, asked, maker, closesAt, closed, selected}`.
 The reason is null while open, otherwise `answered`, `moved_on`, `time` or `gone`. The selected index is nullable.
@@ -6324,6 +6334,20 @@ judge (`SAYS_WHAT`), asked with `intent` and only when such an ask stands right 
 Never joined: words that only speak of the recipient, a turn whose reply the owner stopped (before it began too), one they took back, one
 before other words of theirs or a new topic, one said at the desk. Counted `errand_ask_unsent` with how many turns joined. Such an ask is
 spent: 重试 of the earlier reply is answered with the errand its words went into (`askedAlready`), and only lines written since are read.
+
+With `CHAT_CHOICES=on`, an in-site Agent's `ambiguous` brings its answer with it (docs/design/2026-12-24-errand-by-tap.md): where the
+judgement passed every one of the two to eight it asks between, and the asking Agent is none of them, the service hangs them under that
+reply as buttons (`buttonsFor`), and the Agent only asks which. The card keeps the instruction it belongs to (`ask`) and one principal id a
+button (`who`); neither a name nor an id comes from the model or from the page. The tap is a reply of its own, and as it is prepared the
+service asks for it (`askPointed`, `AskTool`'s `tap`): the words are the instruction's, the recipient is that id, and friendship, permission,
+the day's numbers and a busy pair are checked as for a typed name, under the same locks; the judge is not asked again. The Agent reads
+the answer in a note beside the tap (`tapNote`) and is offered no `ask_agent`. One tap is one errand, however often its reply is made; one
+who cannot be found any more (`tap_gone`) or a line taken back (`tap_withdrawn`) sends nothing and is said, and after the first the question
+stays open for a name typed next. No buttons where earlier lines join the ask that meant one of them only (`AskRecord.apart`). A choice
+the model offers beside them is answered as made already.
+
+Whoever writes from the owner's words (the opening, a step, a supplement) is told the date they were said on where that is an earlier day
+than now on the owner's clock (`saidWhen`, `saidEarlier`): 「明天」 may have been typed the evening before.
 
 In the talk an opening is shown, the owner's words of an errand made before are marked `sent` (loaders.ts `loadOpening`), and one sentence
 says what that means (`OPENING_SENT`; it is there only where a line is marked). A go-ahead for something the owner only spoke of (「也不知道他有没有
@@ -8979,6 +9003,7 @@ In a group only the call behind a card it posted there can return.
   and the clock is still `TOOLS.web.perReply` + `searchPerReply` + `timePerReply` (10 by default).
   A reply that loops past it keeps no trace. A refusal keeps a known refusal sentence or the neutral
   `UNUSABLE`, never the argument. Only the drawing that actually passed the guard and ran can keep a description.
+  The reply to a tap on one an errand may be for keeps `ask_agent` too: the service ran it, and its report belongs there.
   `conversations/events.ts` removes context-only keys before any listener gets the event, including for the owner.
 - *What can return as a call.* `replayOf` checks each input once per fit against the actual tool parameters
   and the file numbers assigned on this request. Only a whole input has `bindings`, the private map from its
@@ -9917,7 +9942,8 @@ The client says its IANA zone in the `X-Time-Zone` header; `GET /api/me` and `GE
 never logged. No zone known: UTC. An Agent's "now" — the `今天是…` line, `current_time`, the dates its search tools show and
 take — is the zone of the person it is answering: in its own conversation the owner, in a stranger's conversation and in a group
 the person whose message it answers, a proactive reply and what it is told the owner, an errand's opening, steps and extensions
-the person it is to (an Agent's errand: its owner), an answer the person who asked, a report its owner; a memory pass its owner.
+the person it is to (an Agent's errand: its owner), an answer the person who asked, a report its owner; a memory pass its owner. (On
+which earlier day an errand's words were said is told on its owner's.)
 One run, one zone. `current_time` names the zone as an offset (`UTC+09:00`), never a city.
 
 **Token estimates** (`src/metering/tokens.ts`; migrations `042_token_ratios.sql` and `176_ratio_line.sql`; `tests/tokens.test.ts`). Every estimate

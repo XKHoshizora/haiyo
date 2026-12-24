@@ -12,6 +12,7 @@ import {
   PERSON_STEP_TASK,
   REPORT_TASK,
   reportSystemText,
+  siteDate,
   STEP_TASK,
   stepSystemText,
 } from "../src/agents/runtime/prompt.ts";
@@ -351,6 +352,24 @@ describe("the owner route and consulting; the supplement", () => {
     expect((await xPosts(s)).at(-1)).toEqual({ text: "阿丽说油钱她出一半，周六见？", tag: id });
     expect((await runsOf(id)).filter((r) => r.status === "queued")).toEqual([]);
     await nothingForP(id);
+  });
+
+  test("words of yesterday: the step and the supplement are told the day they were said on, and those of today add nothing", async () => {
+    const SAID = "主人的话";
+    const { id, s } = await openCard();
+    await reply(id, s, "明天几点？");
+    expect(await runWith("早上八点，可以吗？")).toBe(true);
+    expect(lastRequest().system).not.toContain(`${SAID}是在`);
+    await db.query("update messages set created_at = created_at - interval '1 day' where conversation_id = $1 and sender_id = $2", [x.own, a.id]);
+    const { at } = (await db.query<{ at: Date }>("select max(created_at) as at from messages where conversation_id = $1 and sender_id = $2", [x.own, a.id])).rows[0]!;
+    const day = siteDate(at, app.deps.config.siteTimezone);
+    await reply(id, s, "可以，在哪见？");
+    expect(await runWith("山脚见。")).toBe(true);
+    expect(lastRequest().system).toContain(`${SAID}是在${day}说的`);
+    // The supplement is of today, the ask it adds to of yesterday: each has its day.
+    expect((await ask("跟小周说也可以周日")).state).toBe("extended");
+    expect(await runWith("阿丽说周日也可以。")).toBe(true);
+    expect(lastRequest().system).toContain(`${SAID}依次是在${day}、`);
   });
 
   test("the supplement's admission: through personReach — a healthy errand is never closed as if P were an Agent", async () => {

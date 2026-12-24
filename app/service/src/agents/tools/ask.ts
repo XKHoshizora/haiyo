@@ -5,7 +5,7 @@ import type { AskState } from "../../errands/ask.ts";
 import type { ErrandsDeps } from "../../errands/seams.ts";
 import type { ToolSpec } from "../../models/gateway.ts";
 import { UNUSABLE } from "../runtime/loop.ts";
-import type { ToolOutcome } from "../runtime/port.ts";
+import type { RunTicket, ToolOutcome } from "../runtime/port.ts";
 import { zoneOf } from "./clock.ts";
 import type { RunScope } from "./index.ts";
 
@@ -131,6 +131,25 @@ export const ASK_SEVERAL =
   "主人这次提到了不止一个要找的对象，named 里是每一个的名字和是谁。一次只能替主人去找一个，这次什么都还没发。用你自己的话告诉主人这一点，把 named 里的每一个说出来，问主人先找哪一个；其余的之后可以再让你去找。";
 
 /**
+ * The choices hang under this reply as buttons that the service made (docs/design/2026-12-24-errand-by-tap.md): the Agent asks which one,
+ * and says the names no second time. `several`: they are more than one the owner asked for, one of them first.
+ */
+export const ASK_BUTTONS =
+  "主人说的对得上不止一个，named 里是每一个的名字和是谁。系统会把这几个做成按钮，放在你这条回复的下方，带着头像、名字和是谁；主人点一个，就会直接去找那一个，不用再说一遍。所以这条回复只用你自己的话问要找哪一个，一句话就够：名字和是谁，按钮上都有，不要再说一遍，也不要用 offer_choices。";
+export const ASK_BUTTONS_SEVERAL =
+  "主人这次提到了不止一个要找的对象，named 里是每一个的名字和是谁。一次只能替主人去找一个，这次什么都还没发。系统会把这几个做成按钮，放在你这条回复的下方，带着头像、名字和是谁；主人点一个，就会直接去找那一个，其余的之后可以再让你去找。所以这条回复只用你自己的话告诉主人一次只能找一个，问先找哪一个，一两句话就够：名字和是谁，按钮上都有，不要再说一遍，也不要用 offer_choices。";
+
+/** A tap on such a button came to nobody: that one cannot be found any more; or the words it was about were taken back. */
+export const ASK_TAP_GONE =
+  "主人点的那一个现在找不到了，所以什么都没有发。用你自己的话如实告诉主人这次没办成，不要猜原因；主人想找别人，或者想再试一次，直接说出名字就行。";
+export const ASK_TAP_WITHDRAWN =
+  "主人已经把原来让你去问的那句话撤回了，所以什么都没有发。用你自己的话告诉主人这一点；主人还想问，就把要问的话再说一次。";
+
+/** What stands before the answer to a tap (`tapNote`): what was tapped is told in the tap's own line. */
+export const ASK_TAPPED =
+  "主人点的那个按钮，就是在回答你刚才问的「要找哪一个」。系统已经照这一点处理过了，要问的还是主人原来说的那件事；你不用再调用什么，也不用再问主人。结果：";
+
+/**
  * P1: what `started` and `extended` mean when they went to a person (one `好友` in `named`). P2: `busy` — another of the owner's Agents
  * (the `Agent` in `named`) is asking that friend already; nothing was sent, and the owner can add to it there.
  */
@@ -153,6 +172,9 @@ export const ASK_NOTES_PERSON: Readonly<Record<"started" | "extended" | "busy", 
 export const ASK_WHO =
   "who 说清了谁是谁：you 是你自己的名字，your_owner 是你主人的名字，reading 是读这条回复的人，就是主人。称呼主人时用 your_owner 的名字或直接用你，不要用你自己的名字称呼主人；named、handles 和 peer 里的都是别人，不是主人。";
 
+/** What an ask reads of its reply's scope: also the service's own, for a tap, before there is a call (port/begin.ts `askPointed`). */
+export type AskScope = RunTicket & Pick<RunScope, "timeZone" | "roundsWithResults" | "buttons" | "tap">;
+
 /** Who X and its owner are, by name (task R4; task R2 C: read for every answer the Agent words for its owner). Null: not known. */
 export type WhoOf = () => Promise<{ you: string; your_owner: string } | null>;
 
@@ -166,19 +188,23 @@ type Named = { name: string; handle: string; type: "好友" | "Agent"; owner?: s
  * day), written on the clock of whom the run answers (`zoneOf(scope)`, task TZ). With no errands (none built into the toolbox) the call
  * cannot be run.
  */
-export async function askAgentTool(errands: ErrandsDeps | undefined, scope: RunScope, whoOf?: WhoOf, resetsAt?: Date): Promise<ToolOutcome> {
+export async function askAgentTool(errands: ErrandsDeps | undefined, scope: AskScope, whoOf?: WhoOf, resetsAt?: Date): Promise<ToolOutcome> {
   if (!errands) return { output: { error: UNUSABLE } };
-  const answer = (scope.roundsWithResults ?? 0) > 0 ? null : await errands.ask({ runId: scope.id, agentId: scope.agentId, ownerId: scope.ownerId, conversationId: scope.conversationId });
+  const answer = (scope.roundsWithResults ?? 0) > 0 ? null : await errands.ask({ runId: scope.id, agentId: scope.agentId, ownerId: scope.ownerId, conversationId: scope.conversationId, ...(scope.tap === undefined ? {} : { tap: scope.tap }), ...(scope.buttons ? { buttons: true } : {}) });
+  const buttons = answer?.buttons;
   const out =
     answer === null
       ? shown({ state: "not_now" })
-      : { ...shown(answer), ...(answer.state === "limit" && resetsAt !== undefined ? { again: dateWords(resetsAt, zoneOf(scope)) } : {}) };
+      : { ...shown(answer, buttons !== undefined), ...(answer.state === "limit" && resetsAt !== undefined ? { again: dateWords(resetsAt, zoneOf(scope)) } : {}) };
   // Task R4, task R2 C: every answer the Agent words for its owner names who is who (X, its owner, the reader: the owner) — a person's
   // and an Agent errand's alike (an acceptance run showed X call its owner by X's own name after `several`).
   const who = whoOf ? await whoOf() : null;
   // (Somebody was asked, or more was added to what they were asked: only then has the call changed anything.)
   const was: { state: AskState; reason?: string } = answer ?? { state: "not_now" };
-  const did = was.state === "started" || (was.state === "extended" && was.reason !== "unsent") ? { changed: true as const } : {};
+  const did = {
+    ...(was.state === "started" || (was.state === "extended" && was.reason !== "unsent") ? { changed: true as const } : {}),
+    ...(buttons === undefined ? {} : { buttons }),
+  };
   if (who === null) return { output: out, ...did };
   return { ...did, output: { ...out, note: `${String(out.note)}${ASK_WHO}`, who: { you: who.you, your_owner: who.your_owner, reading: who.your_owner } } };
 }
@@ -190,7 +216,7 @@ export async function askAgentTool(errands: ErrandsDeps | undefined, scope: RunS
  */
 export function runAskAgent(
   deps: { db: Pick<Db, "query">; errands: ErrandsDeps | undefined; siteTimezone: string; now?: (() => Date) | undefined },
-  scope: RunScope,
+  scope: AskScope,
 ): Promise<ToolOutcome> {
   return askAgentTool(
     deps.errands,
@@ -206,8 +232,14 @@ export function runAskAgent(
   );
 }
 
-function noteOf(answer: { state: AskState; reason?: string; named?: Named[] }, listed: boolean): string {
+/** The service's word beside a tap it has asked for: what the ask came to, as `ask_agent` answers it (`runAskAgent`). */
+export const tapNote = (outputs: readonly unknown[]): string => [ASK_TAPPED, ...outputs.map((o) => JSON.stringify(o))].join("\n");
+
+function noteOf(answer: { state: AskState; reason?: string; named?: Named[] }, listed: boolean, buttons: boolean): string {
   const choices = answer.named?.length ?? 0;
+  if (buttons) return answer.reason === "several" ? ASK_BUTTONS_SEVERAL : ASK_BUTTONS;
+  if (answer.reason === "tap_gone") return ASK_TAP_GONE;
+  if (answer.reason === "tap_withdrawn") return ASK_TAP_WITHDRAWN;
   // (P1 fix round 1, A: a list is answered as the number it holds — several only while two or more are left to name.)
   if (answer.state === "ambiguous" && answer.reason === "several" && choices >= 2) return ASK_SEVERAL;
   // (One life, §4: a person's `extended` / `held` comes with what is true of the supplement now — the note is chosen by the pair.)
@@ -225,14 +257,14 @@ function noteOf(answer: { state: AskState; reason?: string; named?: Named[] }, l
   return ASK_NOTES[answer.state];
 }
 
-function shown(answer: { state: AskState; handles?: string[]; peer?: string; named?: Named[]; reason?: string }): Record<string, unknown> {
+function shown(answer: { state: AskState; handles?: string[]; peer?: string; named?: Named[]; reason?: string }, buttons = false): Record<string, unknown> {
   const hasHandles = answer.handles !== undefined && answer.handles.length > 0;
   const hasNamed = answer.named !== undefined && answer.named.length > 0;
   return {
     about: ASK_MATERIAL,
     state: answer.state,
     // (The service's `reason` is read only to choose the note — `several` — and never shown.)
-    note: noteOf(answer, hasHandles || hasNamed),
+    note: noteOf(answer, hasHandles || hasNamed, buttons),
     ...(hasHandles ? { handles: [...answer.handles!] } : {}),
     ...(hasNamed ? { named: answer.named!.map((n) => ({ name: n.name, handle: n.handle, type: n.type, ...(n.owner !== undefined ? { owner: n.owner } : {}), ...(n.remark !== undefined ? { remark: n.remark } : {}) })) } : {}),
     ...(answer.peer !== undefined ? { peer: answer.peer } : {}),

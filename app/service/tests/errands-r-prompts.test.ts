@@ -68,6 +68,43 @@ describe("R4: who is who, in every person run's data", () => {
   });
 });
 
+describe("the day the owner said it", () => {
+  // 23:30 in Shanghai on 4 December, and 11:00 there on the 5th: `now` is noon of the 5th.
+  const night = new Date("2026-12-04T15:30:00Z");
+  const morning = new Date("2026-12-05T03:00:00Z");
+  const all = (said?: prompt.Said, zone = TZ) => {
+    const extra = said ? { said } : {};
+    return [true, false].flatMap((person) => {
+      const who = person ? { person: true as const } : {};
+      const base = { to: friend, opening: "开场", instructions: [], notes: [], thread, ...who, ...extra };
+      return [
+        openingSystemText(agent, owner, { to: friend, notes: [], ...who, ...extra }, now, zone).text,
+        stepSystemText(agent, owner, base, now, zone).text,
+        extensionSystemText(agent, owner, { ...base, instruction: "周日也行" }, now, zone).text,
+      ];
+    });
+  };
+
+  test("words of an earlier day: one sentence with the date, in the opening, the step and the supplement alike", () => {
+    for (const t of all({ at: [night], timeZone: TZ })) expect(t.split("主人的话是在2026年12月4日").length, t.slice(0, 200)).toBe(2);
+  });
+
+  test("words of today, and none given: no word more than before", () => {
+    expect(all({ at: [morning], timeZone: TZ })).toEqual(all());
+  });
+
+  test("the day is the owner's, whatever clock the other side reads", () => {
+    // In Tokyo it was already the 5th when it was said: today on that owner's clock.
+    expect(all({ at: [night], timeZone: "Asia/Tokyo" })).toEqual(all());
+    // The friend's own clock (New York, still the 4th) changes nothing of the owner's yesterday.
+    for (const t of all({ at: [night], timeZone: TZ }, "America/New_York")) expect(t).toContain("主人的话是在2026年12月4日");
+  });
+
+  test("several lines of several days: each its own, in order", () => {
+    for (const t of all({ at: [night, morning], timeZone: TZ })) expect(t).toMatch(/主人的话依次是在2026年12月4日[^、]*、2026年12月5日[^、]*说的/);
+  });
+});
+
 describe("R4: X's ask-tool answer to its own owner names who is who", () => {
   const scope = { id: "r1", agentId: "x1", ownerId: "a1", conversationId: "c1" } as unknown as RunScope;
   const zhe = { name: "阿哲", handle: "@azhe", type: "好友" as const };
