@@ -5859,7 +5859,7 @@ A departing member's answers remain. An erased member appears under the tombston
 leaves the poll running. The hub heartbeat records expired polls even without readers. No closing turn is scheduled.
 Migration 162 adds these polls and answers. Roll back the service binary before undoing 162, then undo 161 if needed. Operator removal deletes the answers and retry keys
 with the question even when the switch is off.
-Only a search inside this conversation matches the question, options and tapped label.
+A person's search matches the question, its options and a tapped label, in this conversation and over all of them alike.
 
 #### `POST /api/conversations/:id/albums`
 
@@ -10785,8 +10785,8 @@ hits in one conversation you are currently in, newest first. Any conversation yo
 
 `q` is 1–100 characters after trimming, one line, matched as a substring (`%`, `_` and `\` are ordinary
 characters) of a message's text (captions included) or of any of a file message's names (an album's every file:
-`message_file_names`, migration 081); in one conversation also of what a question with buttons, or a tap on one, says (read from the
-question itself). System notices never match, and an Agent's reasoning is never looked at (whoever may read it), so a word only in it
+`message_file_names`, migration 081), or of what a question with buttons, or a tap on one, says (read from the
+question itself). Both routes match the same: the list of chats says how many there are in one, and that chat's own search shows them. System notices never match, and an Agent's reasoning is never looked at (whoever may read it), so a word only in it
 finds nothing. Bidi overrides and isolates and noncharacters are removed from `q` as they are from stored text, so a term copied with
 them still matches (a term of nothing else is 400).
 You only get messages you could read anyway (the same visibility rule), quotes resolved for you. `limit`
