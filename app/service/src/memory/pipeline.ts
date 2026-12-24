@@ -708,7 +708,10 @@ async function review(deps: PipelineDeps, job: ReviewJob, ctx: ReviewContext): P
   }, group ? conversationId : undefined);
   announce(deps, notices, agentId);
   if (notices !== null) {
-    for (const change of closed) await showAgain(deps, agent.ownerId, change);
+    // What was asked for is done and said: a card that could not be shown anew is no failure of it (it reads right when next opened).
+    for (const change of closed) {
+      await showAgain(deps, agent.ownerId, change).catch((err: unknown) => log.error({ ...errInfo(err), agentId }, "a memory card that was closed could not be shown again"));
+    }
     countNoteOps(db, made);
     count(db, "strength_bump", strengthened);
     // Every lock a review applies is one nobody was asked about.
@@ -731,6 +734,8 @@ async function review(deps: PipelineDeps, job: ReviewJob, ctx: ReviewContext): P
   // A new topic's words were left for a review of their own: it follows this one.
   if (notices !== null && input.more) ctx.more?.();
   log.info({ metric: "memory_review", agentId, conversationId, ops: ops.length, notices: notices?.length ?? 0 }, "a memory review ended");
+  // They asked in so many words, and the answer had nothing at all for them: neither to be done, nor known already, nor said to be undone.
+  if (asks && notices !== null && notices.length === 0 && answered.length === 0 && repeats.length === 0) count(db, "review_asked_nothing");
   if (moved) count(db, "review_failed");
   return gone || moved ? "failed" : undefined;
 }

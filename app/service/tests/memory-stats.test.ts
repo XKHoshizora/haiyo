@@ -259,7 +259,7 @@ describe("a review", () => {
 
   it("a review that is not started because the memory allowance is empty is counted as refused by the allowance, not as a failure", async () => {
     const w = await owned("st4b");
-    await db.query("insert into memory_usage (owner_id, day, used_micro) values ($1, $2::date, 900000000000) on conflict (owner_id, day) do update set used_micro = 900000000000", [w.owner.id, siteDay(new Date(), app.deps.config.siteTimezone)]);
+    await db.query("insert into memory_usage (owner_id, day, used_micro) select $1, d::date, 900000000000 from generate_series($2::date, $2::date + 1, interval '1 day') d on conflict (owner_id, day) do update set used_micro = 900000000000", [w.owner.id, siteDay(new Date(), app.deps.config.siteTimezone)]);
     await say(w.owner, w.conv, "请记住我不吃香菜");
     gateway.reply("好的。");
     expect(await app.agentWorker.runOnce()).toBe(true);
@@ -592,7 +592,7 @@ describe("a dream", () => {
     const w = await owned("d5");
     const before = gateway.calls.length;
     await seeded(w.owner, "喜欢喝茶", false);
-    await db.query("insert into memory_usage (owner_id, day, used_micro) values ($1, $2::date, 900000000000) on conflict (owner_id, day) do update set used_micro = 900000000000", [w.owner.id, today()]);
+    await db.query("insert into memory_usage (owner_id, day, used_micro) select $1, d::date, 900000000000 from generate_series($2::date, $2::date + 1, interval '1 day') d on conflict (owner_id, day) do update set used_micro = 900000000000", [w.owner.id, today()]);
     await night();
     // Sweeps go on every quarter of an hour: the refused owner is not asked again before the allowance is back.
     for (let i = 0; i < 4; i++) await night(16 * MIN);
