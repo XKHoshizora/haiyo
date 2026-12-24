@@ -143,7 +143,7 @@ export function NewGroupModal({ initialAgent, onClose }) {
             <label key={p.id}>
               <input type="checkbox" checked={picked.includes(p.id)} onChange={() => toggle(p.id)} />
               <Avatar id={p.id} size={28} name={p.name} />
-              <span>{p.name}{p.agent && <> <Tag>Agent</Tag></>}<small>{p.handle}</small></span>
+              <span>{p.name}{p.agent && <> <Tag>Agent</Tag></>} <small>{p.handle}</small></span>
             </label>
           ))}
         </fieldset>

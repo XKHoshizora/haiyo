@@ -84,7 +84,7 @@ export function AgentPicker({ conv, onClose }) {
               <input type="checkbox" checked={checked} disabled={!checked && full}
                 onChange={() => setPicked(checked ? chosen.filter((id) => id !== a.id) : [...chosen, a.id])} />
               <Avatar id={a.id} size={28} name={a.name} />
-              <span>{a.name}<small>{a.owner}的 Agent · {a.handle}</small></span>
+              <span>{a.name} <small>{a.owner}的 Agent · {a.handle}</small></span>
             </label>
           );
         })}

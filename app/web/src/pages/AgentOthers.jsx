@@ -199,7 +199,7 @@ export function AgentOthersTab({ agent }) {
                         <label className="social-option">
                           <input type="checkbox" checked={form.picks.includes(id)} onChange={() => pick(id)} />
                           <Avatar id={id} size={28} />
-                          <span>{nameOf(state, id)}<small>{entity(state, id)?.handle}</small></span>
+                          <span>{nameOf(state, id)} <small>{entity(state, id)?.handle}</small></span>
                         </label>
                       </li>
                     ))}

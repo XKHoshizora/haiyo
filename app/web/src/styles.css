@@ -1722,9 +1722,8 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
 .checks { border: 0; padding: 0; margin: 8px 0; display: flex; flex-direction: column; gap: 8px; }
 .checks legend { font-weight: 600; margin-bottom: 6px; padding: 0; }
 .checks label { display: flex; align-items: center; gap: 10px; font-size: 15px; overflow-wrap: anywhere; }
-.checks small, .social-checklist small { color: var(--ink-3); margin-left: 6px; }
-.checks[role="radiogroup"] > small { margin-left: 0; }
-.checks.level-checks > small { margin-left: 0; }
+/* (A plain space parts it from the name before it, so that on a line of its own it stands under the name.) */
+.checks small, .social-checklist small { color: var(--ink-3); }
 /* The five level boxes: one row that wraps, each a 44 px target. */
 .level-boxes { display: flex; flex-wrap: wrap; gap: 0 14px; }
 .level-boxes label { min-width: 44px; min-height: 44px; white-space: nowrap; }
