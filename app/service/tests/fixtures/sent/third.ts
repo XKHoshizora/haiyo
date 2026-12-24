@@ -50,7 +50,7 @@ export const ORDER: Sample[] = [
     file: "门店,营收,客数\n,含税和运费在内,按票\n甲,12.5,300\n乙,9,210\n",
     chart: bar("门店", ["营收"]),
     drawn: { labels: ["甲", "乙"], values: [["12.5", "9.0"]] },
-    says: ["第 2 行是小标题或备注（如「含税和运费在内」）"],
+    says: ["第 2 行是小标题或备注（「含税和运费在内」）"],
   },
   {
     name: "a year beside a month makes one name of the two",
@@ -91,7 +91,7 @@ export const ORDER: Sample[] = [
     chart: bar("项目", ["支出"]),
     only: { 日期: ["9月"] },
     drawn: { labels: ["买菜", "打车"], values: [["400", "20"]] },
-    says: ["这些行有 2025、2026 年的", "日期：2026年 2 行、2025年 1 行"],
+    says: ["取到的写法：2025-09-03 1 行、2026-09-05 1 行、2026-09-06 1 行", "日期：2026年 2 行、2025年 1 行"],
   },
   {
     name: "two years added together because nobody said which: the years are named",
@@ -111,7 +111,7 @@ export const ORDER: Sample[] = [
     chart: bar("日期", ["金额"]),
     drawn: { labels: ["9月1日", "9月2日"], values: [["930", "5"]] },
     says: ["类型：支出 2 行、收入 1 行", "「方式」也不全一样"],
-    never: ["日常", "人民币 "],
+    never: ["日常 3 行", "人民币"],
   },
   {
     name: "`only` and `without` with nothing in them are not there",

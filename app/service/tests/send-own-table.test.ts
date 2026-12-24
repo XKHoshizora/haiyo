@@ -170,7 +170,7 @@ describe("which rows count is the model's to say", () => {
       .reply("九月最多。");
     expect(await app.agentWorker.runOnce()).toBe(true);
     const first = resultsOf(gateway.calls[1]!)[0]!;
-    expect(first.read.join("\n")).toContain("类型：支出 2 行、收入 1 行");
+    expect(first.read.join("\n")).toContain("算在一起的有 3 行：「收入」「支出」「支出」。");
     const second = resultsOf(gateway.calls[2]!)[0]!;
     expect(second).toMatchObject({ file: first.file, name: "支出.xlsx", changes: `${sentUntouched("f1")}${fileReplaced("f2")}` });
     expect(second.read.join("\n")).toContain("只用了「类型」是「支出」的 2 行。");

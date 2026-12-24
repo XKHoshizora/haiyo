@@ -158,7 +158,7 @@ export const RIGHT: Sample[] = [
   { name: "O3: dollars and k", file: 'Deal,Value\nA,$12.5k\nB,$900\nC,$1.2k\n', chart: bar("Deal", ["Value"]), drawn: { labels: ["A", "B", "C"], values: [["12,500", "900", "1,200"]] } },
   { name: "O3: $1.2M alone, and 1.2万 beside 8000", file: "Firm,Value\nA,$1.2M\nB,$3M\n", chart: bar("Firm", ["Value"]), drawn: { labels: ["A", "B"], values: [["1,200,000", "3,000,000"]] } },
   { name: "O3: lamps all in W are watts", file: "灯,功率\n客厅,60W\n书房,40W\n", chart: bar("灯", ["功率"]), drawn: { labels: ["客厅", "书房"], values: [["60", "40"]] }, columns: ["灯", "功率"] },
-  { name: "O4: 预算 and 剩余 below the total are none of September", file: BUDGET, chart: monthly("日期", "金额"), drawn: { labels: ["8月", "9月"], values: [["100", "2000"]] }, says: ["第 5、6 行在最后的合计下面"] },
+  { name: "O4: 预算 and 剩余 below the total are counted, and named with the total they make wrong", file: BUDGET, chart: monthly("日期", "金额"), drawn: { labels: ["8月", "9月"], values: [["100", "9900"]] }, says: ["「金额」写的是 2,100，一行一行加起来是 10,000", "「预算」「剩余」"] },
   {
     name: "O4: a summary below an empty row",
     file: "日期,项目,收入,支出\n2026-08-03,工资,9000,\n2026-08-20,房租,,3000\n2026-09-03,工资,7900,\n2026-09-20,房租,,3000\n\n,总收入,16900,\n,总支出,,6000\n,结余,10900,\n",
@@ -172,10 +172,11 @@ export const RIGHT: Sample[] = [
     drawn: { labels: ["小川", "阿离", "团子"], values: [["88", "95", "60"]] },
   },
   {
-    name: "O5: Class average, Highest, Max and Std dev below the pupils",
+    name: "O5: Class average, Highest and Max below the pupils; Std dev is no total's word, and named",
     file: "Name,Score\nAnn,88\nBob,95\nMax,60\nClass average,81\nHighest,95\nMax,95\nStd dev,18.5\n",
     chart: bar("Name", ["Score"]),
-    drawn: { labels: ["Ann", "Bob", "Max"], values: [["88", "95", "60"]] },
+    drawn: { labels: ["Ann", "Bob", "Max", "Std dev"], values: [["88.00", "95.00", "60.00", "18.50"]] },
+    says: ["第 5、6、7 行是合计或平均", "「Ann」「Bob」「Max」「Std dev」"],
   },
   {
     name: "O5: 平均点 and 最高点",
@@ -192,9 +193,17 @@ export const RIGHT: Sample[] = [
   },
   { name: "O5: Total hours", file: "Day,Hours\n2026-08-03,3\n2026-08-04,5\nTotal hours,8\n", chart: monthly("Day", "Hours"), drawn: { labels: ["Aug"], values: [["8"]] } },
   {
-    name: "O5: 总收入, 总支出 and 结余 are the rows of a table of nothing else",
+    name: "O5: 总收入 and 总支出 above 结余 are left out as totals, and that is told; the model may want them",
     file: "项目,金额\n总收入,9000\n总支出,7000\n结余,2000\n",
     chart: bar("项目", ["金额"]),
+    drawn: { labels: ["结余"], values: [["2000"]] },
+    says: ["第 2、3 行是合计或平均（「总收入」「总支出」）"],
+  },
+  {
+    name: "O5: the same, wanted",
+    file: "项目,金额\n总收入,9000\n总支出,7000\n结余,2000\n",
+    chart: bar("项目", ["金额"]),
+    only: { 项目: ["总收入", "总支出", "结余"] },
     drawn: { labels: ["总收入", "总支出", "结余"], values: [["9000", "7000", "2000"]] },
   },
   { name: "O6: 8/3/26 under Chinese titles", file: "日期,金额\n8/3/26,10\n8/9/26,20\n9/2/26,5\n", chart: monthly("日期", "金额"), drawn: { labels: ["8月", "9月"], values: [["30", "5"]] }, says: ["8/3/26 是按 2026-08-03 读的"] },
@@ -238,7 +247,7 @@ export const TOLD: Sample[] = [
     file: "九月,\n项目,金额\n房租,3000\n买菜,900\n合计,3900\n,\n十月,\n项目,金额\n房租,3000\n买菜,1100\n合计,4100\n",
     chart: bar("项目", ["金额"]),
     drawn: { labels: ["房租", "买菜"], values: [["6000", "2000"]] },
-    says: ["第 7、8 行是小标题或备注（如「十月」）", "名字相同的行合在一起了"],
+    says: ["第 7 行是小标题或备注（「十月」）、第 8 行又是一遍列名（「项目」），下面算进去 2 行", "名字相同的行合在一起了"],
   },
   {
     name: "the last row has no name: it is nobody else's, and that it adds up is told",
@@ -265,7 +274,7 @@ export const TOLD: Sample[] = [
     file: BOTH,
     chart: monthly("日期", "金额"),
     drawn: { labels: ["8月", "9月"], values: [["12000", "400"]] },
-    says: ["类型：支出 3 行、收入 1 行", "只留要的", "without", '"avg"'],
+    says: ["算在一起的有 4 行：「收入」「支出」「支出」「支出」", "只留要的", "without", '"avg"'],
   },
   { name: "O2: the spending alone", file: BOTH, only: { column: "类型", words: ["支出"] }, chart: monthly("日期", "金额"), drawn: { labels: ["8月", "9月"], values: [["3000", "400"]] }, says: ["「类型」是「支出」的 3 行"] },
   { name: "O2: the same as a column and its words", file: BOTH, only: { 类型: ["支出"] }, chart: monthly("日期", "金额"), drawn: { labels: ["8月", "9月"], values: [["3000", "400"]] } },
@@ -278,7 +287,7 @@ export const TOLD: Sample[] = [
     drawn: { labels: ["9月"], values: [["28.50"]] },
     says: ["去掉了 1 行（第 5 行）"],
   },
-  { name: "O2: 種別", file: "日付,種別,金額\n2026-08-01,収入,9000\n2026-08-05,支出,2000\n", chart: monthly("日付", "金額"), says: ["種別：収入 1 行、支出 1 行"] },
+  { name: "O2: 種別", file: "日付,種別,金額\n2026-08-01,収入,9000\n2026-08-05,支出,2000\n", chart: monthly("日付", "金額"), says: ["算在一起的有 2 行：「収入」「支出」"] },
   {
     name: "O2: a word the column does not have: nothing is drawn, and its words are told",
     file: BOTH,

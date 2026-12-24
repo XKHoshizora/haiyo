@@ -273,23 +273,38 @@ function plain(written: string, mark: "," | "."): { digits: string; grouped: boo
 }
 
 /** What a cell's text is compared and taken apart by: full-width signs and digits as plain ones. */
-const folded = (text: string): string => text.normalize("NFKC").trim();
+export const folded = (text: string): string => text.normalize("NFKC").trim();
 const parted = (text: string): RegExpExecArray | null => (text.length > 60 ? null : AMOUNT.exec(folded(text).replace(/\s+(?=[^\d\s])|(?<=[^\d\s])\s+/g, "")));
 
+/** The numbers among `cells` that have a `,` or a `.` in them: which cell, its digits, and which of the two begins its decimals (null: it may be either). */
+function* marked(cells: Iterable<SentCell>): Generator<{ i: number; digits: string; mark: "," | "." | null }> {
+  let i = -1;
+  for (const cell of cells) {
+    i++;
+    if (cell.raw !== undefined || !/[.,．，]/.test(cell.text)) continue;
+    const digits = parted(cell.text)?.[5]?.trim();
+    // (A day written 01.09.2026 has points too, and is no number.)
+    if (digits !== undefined && /[.,]/.test(digits) && plain(digits, ".") !== null) yield { i, digits, mark: decimalMark(digits) };
+  }
+}
 /** Whether what these cells show is written with a decimal comma, by the cells that say so; undefined when none does. (A comma before three digits, in every cell that has one, marks thousands.) */
 export function commaDecimals(cells: Iterable<SentCell>): boolean | undefined {
   let [commas, points, thousands] = [0, 0, 0];
-  for (const cell of cells) {
-    if (cell.raw !== undefined || !/[.,]/.test(cell.text)) continue;
-    const digits = parted(cell.text)?.[5];
-    // (A day written 01.09.2026 has points too, and is no number.)
-    if (digits === undefined || plain(digits, ".") === null) continue;
-    const mark = decimalMark(digits.trim());
+  for (const { digits, mark } of marked(cells)) {
     if (mark === ",") commas++;
     else if (mark === ".") points++;
     else if (digits.includes(",")) thousands++;
   }
   return commas + points > 0 ? commas > points : thousands > 0 ? false : undefined;
+}
+/** The place of a number that may be read in two ways (`2.125`), where none of `cells` says in which; -1 where one does, or there is none. */
+export function undecided(cells: Iterable<SentCell>): number {
+  let first = -1;
+  for (const { i, mark } of marked(cells)) {
+    if (mark !== null) return -1;
+    if (first < 0) first = i;
+  }
+  return first;
 }
 
 const placesOf = (n: string): number => (n.split(".")[1] ?? "").length;
@@ -510,8 +525,8 @@ export function dayWaysOf(cells: Iterable<SentCell>, eastern: boolean): DayWays 
   return days + months === 0 ? {} : { dayFirst: days > months };
 }
 
-/** A year, a month or a day, as far as a cell or a word says it. */
-export type Time = { year?: number; month?: number; date?: number };
+/** A year, a month, a day or an hour of it, as far as a cell or a word says it. */
+export type Time = { year?: number; month?: number; date?: number; clock?: string };
 /** A name that is a month and nothing smaller: 「9月」, `2026-09`, `Sep 2026`, `Sep-26`. */
 export function monthSaid(text: string): Time | null {
   const s = folded(text);
@@ -524,6 +539,8 @@ export function monthSaid(text: string): Time | null {
 export const isYear = (text: string): boolean => /^(?:19|20)\d{2}\s*(?:年|年度|年份)?$/.test(folded(text));
 /** What `text` says of when it was; `day`: what it says as a day, as its column writes them. */
 export const timeSaid = (text: string, day: Day | null): Time | null =>
-  day !== null ? { month: day.month, date: day.date, ...(day.day === null ? {} : { year: Number(day.day.slice(0, 4)) }) } : (monthSaid(text) ?? (isYear(text) ? { year: Number(folded(text).slice(0, 4)) } : null));
+  day !== null ? { month: day.month, date: day.date, ...(day.day === null ? {} : { year: Number(day.day.slice(0, 4)) }), ...(day.timed ? { clock: day.clock } : {}) } : (monthSaid(text) ?? (isYear(text) ? { year: Number(folded(text).slice(0, 4)) } : null));
+export const isWords = (cell: SentCell): boolean => !isEmpty(cell) && cell.raw === undefined && amountOf(cell) === null && dayOf(cell) === null;
+export const isDay = (cell: SentCell): boolean => !isEmpty(cell) && dayOf(cell, { digits: true }) !== null;
 /** A cell's words as they stand in a column of words: a day with its time as people write it. */
 export const wordsOfCell = (cell: SentCell): string => (/^\d{4}-\d{2}-\d{2}T\d/.test(cell.text) ? cell.text.replace("T", " ") : cell.text);

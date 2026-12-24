@@ -165,7 +165,7 @@ describe("which rows are data", () => {
     const file = "项目,金额,经手\n一、办公,,\n纸,20,小川\n笔,5,阿离\n\n项目,金额,经手\n二、差旅,,\n车票,130,团子\n注：都已报销,,\n\n姓名,部门,电话\n小川,销售,1380000\n";
     const got = await told(file, { chart: bar("项目", "金额") });
     expect(got.drawn).toEqual({ labels: ["纸", "笔", "车票"], values: [["20", "5", "130"]] });
-    expect(got.read).toContain("第 2、6、7、9 行是小标题或备注");
+    expect(got.read).toContain("第 2 行是小标题或备注（「一、办公」），下面算进去 2 行；第 6 行又是一遍列名（「项目」）、第 7 行是小标题或备注（「二、差旅」），下面算进去 1 行；第 9 行是小标题或备注（「注：都已报销」），下面算进去 0 行。");
     expect(got.read).toContain("第 11 行起是另一张表");
   });
   it("a merged amount counts once, a date written once is every row's below it", async () => {
@@ -422,6 +422,54 @@ describe("which rows count is the model's to say", () => {
     const own = { name: "笔记", columns: [{ title: "项目", type: "text" }, { title: "数", type: "number", total: "sum" }], rows: [["甲", 1], ["合计", 1]] };
     const got = await told("项目,金额\n甲,10\n合计,35\n", { sheets: [{}, own] });
     expect(got.why).toMatch(/合计/);
+  });
+});
+
+describe("the receipt of a figure made of more than one row", () => {
+  const total = (title: string) => [{ columns: [{ title, type: "number", total: "sum" }] }];
+  /** `n` rows, the first of them 1, the next 2. */
+  const rows = (n: number, name: (i: number) => string, how = ["现金", "刷卡"]) => `日期,项目,方式,金额\n${Array.from({ length: n }, (_, i) => `2026-09-${String(1 + i).padStart(2, "0")},${name(i)},${how[i % 2]},${i + 1}`).join("\n")}\n`;
+  it("names twenty rows one by one; of more the words and how many each; of too many the largest and the last", async () => {
+    const ask = { sheets: total("金额") };
+    expect((await told(rows(20, (i) => `甲${i}`), ask)).read).toContain(`算在一起的有 20 行：${Array.from({ length: 20 }, (_, i) => `「甲${i}」`).join("")}。`);
+    const few = await told(rows(30, (i) => ["饭", "茶", "车"][i % 3]!), ask);
+    expect(few.read).toContain("算在一起的有 30 行，项目：饭 10 行、茶 10 行、车 10 行。");
+    expect(few.read).toContain("这些行里，方式：现金 15 行、刷卡 15 行。「日期」也不全一样。");
+    const many = await told(rows(30, (i) => `甲${i}`), ask);
+    expect(many.read).toContain("最大的几行：第 31 行「甲29」30、第 30 行「甲28」29、");
+    expect(many.read).toContain("最后几行：第 29 行「甲27」28、第 30 行「甲28」29、第 31 行「甲29」30。");
+  });
+  it("has fewer examples where they are long, and every kind of line", async () => {
+    const long = "这一列的词都写得特别特别长长长长长长长";
+    const words = (i: number) => `${i}${long}`;
+    const file = `甲,乙,丙,丁,戊,额,备注\n${Array.from({ length: 20 }, (_, i) => `${words(i)},${[0, 1, 2, 3].map((c) => words(c * 10 + (i % 8))).join(",")},${(i % 2 === 0 ? 1 : -1) * (i + 1.125)},${words(50 + i)}`).join("\n")}\n`;
+    const read = (await told(file, { sheets: total("额") })).read ?? "";
+    expect(read.length).toBeLessThan(1_550);
+    expect(read).toContain("算在一起的有 20 行。最大的几行：第 21 行");
+    for (const kind of ["算在一起的有 20 行", "这些行里，乙：", "丙：", "丁：", "戊：", "行是正数、", "算作 1.125", "看一下："]) expect(read).toContain(kind);
+  });
+  it("says how a mark before three digits was read, in full-width digits too", async () => {
+    const got = await told("品,重\n甲,２．１２５\n乙,１０．３７５\n", { sheets: total("重") });
+    expect(got.sheet?.totals).toEqual({ 重: 12.5 });
+    expect(got.read).toContain("「重」里的「２．１２５」算作 2.125。");
+  });
+  it("goes with a table made here that is drawn again, whoever its numbers are from; words like 1.0 stay words in it", async () => {
+    const again = async (table: Table, asked: object) => {
+      const out = await make({ kind: "xlsx", sheets: undefined, ...asked, earlier: null, again: table, name: "x.xlsx", maxBytes: 1e7, mark: null, notes: [] }, async () => ({ kind: "table", names: {}, read: {} }));
+      if (!out.ok) throw new Error(JSON.stringify(out));
+      return { sheet: (out.made as Table).sheets[0]!, read: (out.said.read as string[]).join("\n") };
+    };
+    const grades = await told("班,评级,人数\n赤,1,7\n青,1.0,14\n緑,1,3\n", { sheets: [{}] });
+    expect(grades.sheet?.rows).toEqual([["赤", "1", 7], ["青", "1.0", 14], ["緑", "1", 3]]);
+    const ones = await again(grades.table!, { sheets: total("人数"), only: { 评级: ["1"] } });
+    expect(ones.sheet.totals).toEqual({ 人数: 10 });
+    expect(ones.read).toContain("「评级」另外还有（第 2 行）：1.0 1 行。");
+    const own = await make({ kind: "xlsx", sheets: [{ name: "账", columns: [{ title: "项目", type: "text" }, { title: "金额", type: "money", total: "sum" }], rows: [["饭", "3"], ["茶", "5"], ["饭", "4"]] }], earlier: null, name: "x.xlsx", maxBytes: 1e7, mark: null, notes: [] }, async () => ({ kind: "table", names: {}, read: {} }));
+    expect(own.ok && (await again(own.made as Table, { chart: bar("项目", "金额") })).read).toContain("算在一起的有 3 行：「饭」「茶」「饭」。");
+  });
+  it("`without` holds for the rows `only` brought back as well", async () => {
+    const got = await told("赛区,队名,票数\n北,松,7\n北,小计,7\n南,梅,19\n南,小计,19\n", { sheets: total("票数"), only: { 队名: ["小计"] }, without: ["北"] });
+    expect(got.sheet?.rows).toEqual([["南", "小计", 19]]);
   });
 });
 

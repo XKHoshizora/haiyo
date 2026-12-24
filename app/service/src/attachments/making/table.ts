@@ -232,8 +232,17 @@ class UnknownTitle extends Error {
 
 /** A running total in a calc, as people of three languages write it. */
 const RUNNING = /^(?:累[计計]|cumulative|cumsum|running)(?=\s*[(（])/i;
-/** Whether a column is one: neither its total nor an average of it says anything. */
-export const isRunning = ({ calc }: Column): boolean => calc !== undefined && /(?:累[计計]|cumulative|cumsum|running)\s*[(（]/i.test(calc.replace(/[[［][^\]］]*[\]］]/g, ""));
+export const calcOf = (column: { calc?: unknown }): string => (typeof column.calc === "string" ? column.calc.trim() : "");
+/** The titles a calc names. */
+export const titlesIn = (calc: string): string[] => [...calc.matchAll(/[[［]([^\]］]*)[\]］]/g)].map((m) => m[1]!.trim());
+/** Whether a column has one in it, as the calc is read (one that cannot be read is refused): neither its total nor an average of it says anything. */
+export function isRunning({ calc }: Pick<Column, "calc">): boolean {
+  try {
+    return calc !== undefined && within(parseCalc(calc, titlesIn(calc).map(key)), (e) => e.k === "run");
+  } catch {
+    return false;
+  }
+}
 
 /** Parses a calc against `titles` (each column's `key`): plain numbers, `[title]`, `+ - * / ( )` (`×` `÷` and full-width signs too), `累计([title])`. */
 export function parseCalc(source: string, titles: readonly string[], clean: (text: string) => string = (text) => text): Expr {

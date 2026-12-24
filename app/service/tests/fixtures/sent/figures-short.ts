@@ -122,7 +122,7 @@ drawn("C23 dates DMY", [["Date","Sales"], ["05.04.2026", 12], ["23.04.2026", 17]
 drawn("C24 date-like SKU", [["SKU","Qty"], ["01-02", 10], ["1-2", 3], ["03-04", 20]],"SKU","Qty", [["01-02", 10], ["1-2", 3], ["03-04", 20]], comma)
 drawn("C25 no-year JP", [["日付","客数"], ["9月2日", 50], ["9月9日", 12], ["10月12日", 5]],"日付","客数", [["9月", 50], ["9月", 12], ["10月", 5]], {}, {}, true)
 drawn("C26 month order", [["Year","Month","Sales"], [2025,"Mar", 60], [2026,"Mar", 30], [2026,"May", 90]],"Month","Sales", [["Mar 2025", 60], ["Mar 2026", 30], ["May 2026", 90]], {}, {}, true)
-total("C27 date in without", [["Date","Fare"], ["2026-01-01", 45], ["2026-10-01", 47], ["2026-11-01", 31]],"Fare", [45], comma, wo("2026-1"))
+total("C27 date in without", [["Date","Fare"], ["2026-01-01", 45], ["2026-10-01", 47], ["2026-11-01", 31]],"Fare", [47, 31], comma, wo("2026-1"))
 total("C28 GB total ID", [["Order","Charge","Type"], ["T-01", 60,"Sale"], ["T-02", 40,"Sale"], [null, 100,"Total"]],"Charge", [60, 40])
 drawn("C29 pivot group", [["Region","Store","Revenue"], ["West","A", 100], [null,"B", 80], ["West Total", null, 180], ["East","C", 20], ["East Total", null, 20], ["Grand Total", null, 200]],"Region","Revenue", [["West", 100], ["West", 80], ["East", 20]])
 total("C30 separate totals", [["区分","売上"], ["第1課", 120], ["第2課", 180], ["合計", 300], ["平均", 150]],"売上", [120, 180])
