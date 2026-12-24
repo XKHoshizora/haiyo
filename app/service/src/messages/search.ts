@@ -718,7 +718,8 @@ export async function searchRows(deps: SearchDeps, readerId: string, o: SearchRo
  */
 export async function withBeside(deps: SearchDeps, readerId: string, o: SearchRowsOptions, rows: readonly SearchRow[], most: number, beforeOldest = most): Promise<SearchRow[]> {
   if (rows.length === 0) return [];
-  const oldest = rows.reduce((a, b) => ((b.conversation_id === a.conversation_id ? Number(b.seq) < Number(a.seq) : b.created_at < a.created_at) ? b : a));
+  // (By when it was sent, as everything here is searched; of two at the very same moment the later in the list is the older.)
+  const oldest = rows.reduce((a, b) => (b.created_at <= a.created_at ? b : a));
   const r = agentRange(readerId, { ...o, from: null, before: null, after: null });
   const n = r.values.length;
   const card = `jsonb_build_object('question', question.body->'card'->>'question', 'picked',
