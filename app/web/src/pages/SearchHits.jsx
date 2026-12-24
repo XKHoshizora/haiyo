@@ -69,7 +69,12 @@ function hitLine(state, hit, q) {
   return hit.picture ? withPictureLabel(line) : line;
 }
 
-function HitBody({ state, hit, q, title, count = null, showSender = false }) {
+/** Under a name another chat of mine bears too: the account name (state/selectors.js `accountNames`); nothing under any other. */
+export function AccountLine({ name }) {
+  return name ? <span className="row-sub"><span className="row-account">{name}</span></span> : null;
+}
+
+function HitBody({ state, hit, q, title, account = null, count = null, showSender = false }) {
   return (
     <span className="row-body">
       <span className="row-top">
@@ -77,6 +82,7 @@ function HitBody({ state, hit, q, title, count = null, showSender = false }) {
         {count !== null && <Tag>{count} 条</Tag>}
         <time>{hit.at}</time>
       </span>
+      <AccountLine name={account} />
       <span className="row-sub">
         <span className="row-preview">
           {showSender && hit.from ? `${senderName(state, hit.from)}：` : ""}
@@ -97,9 +103,10 @@ export function hitsByChat(hits) {
 /**
  * What the global search found in one chat (`hits`, newest first): the chat, how many lines, and the newest of them — its sender and its text
  * with the match emphasised (an album's: the files it matched first). `all`: everything has been looked at; until then nobody knows how many
- * there are, and no number is said. The only one there is opens at its message, more than one open that chat's own results.
+ * there are, and no number is said. The only one there is opens at its message, more than one open that chat's own results. `account`: the
+ * account name, where another chat of mine has the same name.
  */
-export function ChatHitsRow({ hits, all, q, onMessage, onChat }) {
+export function ChatHitsRow({ hits, account, all, q, onMessage, onChat }) {
   const { state } = useStore();
   const [newest] = hits;
   const conv = state.convs[newest.conversationId];
@@ -109,7 +116,7 @@ export function ChatHitsRow({ hits, all, q, onMessage, onChat }) {
     <li>
       <button type="button" className="row" onClick={() => (only ? onMessage(newest) : onChat(conv.id))}>
         <ConvAvatar conv={conv} size={48} />
-        <HitBody state={state} hit={newest} q={q} title={convTitle(state, conv)} count={all && !only ? hits.length : null} showSender />
+        <HitBody state={state} hit={newest} q={q} title={convTitle(state, conv)} account={account} count={all && !only ? hits.length : null} showSender />
       </button>
     </li>
   );

@@ -5,7 +5,7 @@ import { keptDrafts } from "../data/model.js";
 import { previewOfMarkdown } from "../ui/markdownPreview.js";
 import { drawnText } from "../ui/drawnText.js";
 import { PROPOSAL_ONLY, withPictureLabel } from "../data/viewmodel.js";
-import { agentContactsOf, blockedHere, errandBanner, friendChatOf, incomingRequests, isObserved, socialEnds } from "./social.js";
+import { agentContactsOf, blockedHere, errandBanner, friendChatOf, incomingRequests, isObserved, pictureConv, socialEnds } from "./social.js";
 import { notFriendsText, READD_HINT } from "../data/friendCopy.js";
 import { remarkOf } from "../data/remarks.js";
 import { QUESTION_ENDED } from "../data/errandCopy.js";
@@ -69,6 +69,18 @@ export function convTitle(state, conv) {
     return nameOf(state, agentId ?? otherId);
   }
   return nameOf(state, otherMember(conv));
+}
+
+/**
+ * The account names that tell my chats apart where their names do not (several friends may bear one): `{conversationId: "@account"}`, for
+ * each chat with one person or Agent whose name another chat of mine is shown by too. A search's rows say it under the name.
+ */
+export function accountNames(state) {
+  const convs = listedConvs(state).map((conv) => pictureConv(state, conv));
+  const times = {};
+  for (const conv of convs) times[convTitle(state, conv)] = (times[convTitle(state, conv)] ?? 0) + 1;
+  const alike = convs.filter((conv) => conv.type !== "group" && times[convTitle(state, conv)] > 1);
+  return Object.fromEntries(alike.map((conv) => [conv.id, entity(state, otherMember(conv))?.handle]));
 }
 
 /**

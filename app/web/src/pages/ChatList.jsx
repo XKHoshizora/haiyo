@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { namedIn } from "../../../shared/plain-name.mjs";
 import { PRODUCT_NAME } from "../brand.js";
 import { useStore } from "../data/store.jsx";
-import { agentPaused, quiet, convTitle, draftLines, entity, lastPreview, listedConvs, listUnread, TYPE_LABEL, otherMember } from "../state/selectors.js";
+import { accountNames, agentPaused, quiet, convTitle, draftLines, entity, lastPreview, listedConvs, listUnread, TYPE_LABEL, otherMember } from "../state/selectors.js";
 import { writingHeld } from "../state/question.js";
 import { isGroupConv, isSocialConv, pictureConv } from "../state/social.js";
 import { ConvAvatar, IconBtn, LoadingRow, Tag } from "../ui/primitives.jsx";
@@ -13,7 +13,7 @@ import { Pills } from "../ui/Pills.jsx";
 import { BellOff, Plus, Search, UserPlus, Users } from "../icons.js";
 import { NewGroupModal } from "./GroupModals.jsx";
 import { AddFriendModal } from "./AddFriendModal.jsx";
-import { ChatHitsRow, hitsByChat, SearchFooter } from "./SearchHits.jsx";
+import { AccountLine, ChatHitsRow, hitsByChat, SearchFooter } from "./SearchHits.jsx";
 import { useJumpTo } from "./useJumpTo.js";
 import { useMessageSearch } from "./useMessageSearch.js";
 import { searchHitView } from "../data/viewmodel.js";
@@ -96,6 +96,8 @@ export function ChatList({ shown = true }) {
   const rows = listedConvs(state)
     .filter((c) => (filter === "unread" ? listUnread(state, c) > 0 : filter === "group" ? isGroupConv(c) : true))
     .filter((c) => matches(state, c, q, drafts[c.id]));
+  // (Only among what a search found: that is where one of several is looked for by a name.)
+  const accounts = q ? accountNames(state) : {};
 
   return (
     <>
@@ -143,6 +145,7 @@ export function ChatList({ shown = true }) {
                   {c.muted && <BellOff size={14} role="img" aria-label="消息免打扰" />}
                   <time>{c.at}</time>
                 </span>
+                <AccountLine name={accounts[c.id]} />
                 <span className="row-sub">
                   <span className="row-preview">{draftOn(c) ? <><span className="row-draft">[草稿]</span> {draftOn(c)}</> : lastPreview(state, c)}</span>
                   {listUnread(state, c) > 0 && (c.muted
@@ -167,6 +170,7 @@ export function ChatList({ shown = true }) {
               <ChatHitsRow
                 key={found[0].conversationId}
                 hits={found}
+                account={accounts[found[0].conversationId]}
                 all={!search.more}
                 q={search.q}
                 onMessage={(h) => jumpTo(h.conversationId, h.seq)}

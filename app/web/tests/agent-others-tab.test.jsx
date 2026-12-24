@@ -114,7 +114,9 @@ describe("the question", () => {
     fireEvent.click(screen.getByLabelText("只让其中几位好友"));
     await flush();
     const list = screen.getByRole("list", { name: "可以直接添加的好友" });
-    fireEvent.click(within(list).getByLabelText("小安"));
+    // (With the account name, as in every list one of my friends is picked from: two of them may bear one name.)
+    expect([...list.querySelectorAll("small")].map((x) => x.textContent)).toEqual(["@ann", "@bo"]);
+    fireEvent.click(within(list).getByLabelText(/^小安/));
     await flush();
     await click(button("保存"));
     expect(lane.putContactPolicy).toHaveBeenNthCalledWith(1, AG1, { policy: "contacts", picked: true, picks: [ANN], dryRun: true });
