@@ -277,6 +277,18 @@ describe("the room a model that may think has for its opening", () => {
     // Two micro-points a token of output; the inputs are alike to a few bytes.
     expect(held[1]! - held[0]!).toBeGreaterThan(2 * app.deps.config.reasoningAllowanceTokens.low - 200);
   });
+
+  it("a model that nothing stops from thinking has the room of the level it is called at, as a reply at that level has", async () => {
+    // (The catalogue's own: neither can be asked not to think, and the least each takes is its first.)
+    for (const [name, model, reasoning] of [["Kg", "gpt-5.5-pro", ["medium", "high"]], ["Kh", "fugu", ["high", "xhigh"]], ["Ki", "gpt-6.2-sol", ["low", "medium"]]] as const) {
+      const c = configWith();
+      const r = rig(undefined, { ...c, siteModels: c.siteModels.map((m) => (m.id === "fast" ? { ...m, model, contextTokens: 1_000_000, reasoning: [...reasoning] } : m)) });
+      const e = await drafting(await signUp(app, name));
+      await instruct(e, "告诉对方周六见。");
+      const call = await runOpening(r);
+      expect([call.reasoning, call.maxOutputTokens]).toEqual([reasoning[0], 800 + c.reasoningAllowanceTokens[reasoning[0]]]);
+    }
+  });
 });
 
 describe("a small window and a long persona", () => {

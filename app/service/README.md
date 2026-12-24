@@ -6535,7 +6535,8 @@ calls), so that its owner's answer to a report starts the next errand, as an in-
 - `stepSearches` (1; 0–10), `threadSearchesPerSide` (10; 0–20): web searches in one step, and in a whole thread for one side.
 - `reportOutputTokens` (600; 1–100 000), `endReportOutputTokens` (300; 1–100 000): output tokens of a report and of an end report.
   (These four output limits are the answer's. No thinking is asked for, but a model that may think can do it all the same, inside the
-  output limit: such a one gets the thinking allowance of `low`, `REASONING_ALLOWANCE_TOKENS`, on top, as a reply at that level does. It is held for too.
+  output limit: such a one gets the thinking allowance of `low`, `REASONING_ALLOWANCE_TOKENS`, on top, as a reply at that level does; one that
+  nothing stops from thinking (`alwaysThinks`) is called at its lowest level and gets the allowance of that one. It is held for too.
   Where an errand's words do not fit beside it, half of it is tried, then a quarter, then none: `models/resolve.ts` `heldToAnswer`.)
 - `lateReports` (2; 0–20): late reports a side, at most.
 - `interimReports`: retired (2026-12-24): it said how many interim reports a side, and limited nothing. A setting that still names the
