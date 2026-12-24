@@ -76,6 +76,7 @@ describe("the erasure completes whatever the person did", () => {
     await eraseDue(deps());
     expect(await erased(p.id)).toBe(true);
     expect((await db.query("select kind, notice_key from mail_outbox where lower(recipient) = lower($1) order by kind", [p.email])).rows).toEqual([
+      { kind: "account_erased", notice_key: null },
       { kind: "operator_action", notice_key: null },
       { kind: "site_alert", notice_key: "spend:2026-12-18:80" },
     ]);
@@ -231,6 +232,64 @@ describe("the list of erased accounts outside the database (BLOCK 7)", () => {
     } finally {
       await second.close();
     }
+  });
+});
+
+describe("the last letter: a person is told once that their account is gone", () => {
+  const letters = async (email: string) => (await db.query<{ subject: string; body: string; html: string | null }>("select subject, body, html from mail_outbox where recipient = $1 and kind = 'account_erased'", [email])).rows;
+  /** What a backup from before the erasure brings back: the row and its login, as they were. */
+  async function restored(id: string, email: string) {
+    const login = randomUUID();
+    await db.query(`insert into "user" (id, email, name, "emailVerified", "createdAt", "updatedAt") values ($1, $2, 'x', true, now(), now())`, [login, email]);
+    await db.query("update principals set auth_user_id = $2, erased_at = null where id = $1", [id, login]);
+    await db.query("delete from erasures where principal_id = $1", [id]);
+    await db.query("delete from mail_outbox where recipient = $1", [email]);
+  }
+
+  it("written in the erasure's own transaction, after every other mail of theirs went: what is gone, what stays, nothing to do; no name in it", async () => {
+    const p = await person();
+    expect((await del(p)).status).toBe(200);
+    expect(await letters(p.email)).toEqual([]);
+    await due(p.id);
+    await eraseDue(deps());
+    const [mail, more] = await letters(p.email);
+    expect(more).toBeUndefined();
+    expect(mail!.subject).toBe("你的 Haiyo 账号已删除");
+    for (const copy of [mail!.body, mail!.html!]) {
+      for (const words of ["已经彻底删除", "已注销用户", "不需要再做什么"]) expect([words, copy.includes(words)]).toEqual([words, true]);
+      expect(copy.includes(p.handle)).toBe(false);
+    }
+    expect((await db.query("select kind from mail_outbox where recipient = $1", [p.email])).rows).toEqual([{ kind: "account_erased" }]);
+  });
+
+  it("an erasure that fails writes none, and the one that then succeeds writes it, also when the server was started again in between", async () => {
+    const p = await person();
+    expect((await del(p)).status).toBe(200);
+    await due(p.id);
+    const broken = { ...deps(), db: { ...db, query: db.query.bind(db), tx: async <T>(fn: Parameters<typeof db.tx>[0]) => {
+      return db.tx(async (t) => {
+        const out = await fn(t);
+        if ((await t.query("select 1 from principals where id = $1 and erased_at is not null", [p.id])).rowCount) throw new Error("simulated failure");
+        return out;
+      }) as Promise<T>;
+    } } } as unknown as Parameters<typeof eraseDue>[0];
+    await eraseDue(broken);
+    expect([await erased(p.id), (await letters(p.email)).length]).toEqual([false, 0]);
+    await reapplyErasureList(deps());
+    await eraseDue(deps());
+    expect([await erased(p.id), (await letters(p.email)).length]).toEqual([true, 1]);
+  });
+
+  it("erased again after a restored backup: no second letter", async () => {
+    const p = await person();
+    expect((await del(p)).status).toBe(200);
+    await due(p.id);
+    await eraseDue(deps());
+    expect(await letters(p.email)).toHaveLength(1);
+    await restored(p.id, p.email);
+    expect(await reapplyErasureList(deps())).toBe(1);
+    await eraseDue(deps());
+    expect([await erased(p.id), (await letters(p.email)).length]).toEqual([true, 0]);
   });
 });
 

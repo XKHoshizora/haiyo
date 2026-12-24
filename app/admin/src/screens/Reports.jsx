@@ -81,11 +81,17 @@ const kindOf = (row) => row.kind ?? "agent";
 /**
  * 「举报对象」: an Agent's report, a look's and an Agent's message as the Agent (AgentCell); a person's and a person's message as that
  * person (their name, their page, their handle); a group as its title. A message's words are never here: only 查看举报材料 opens them,
- * and only when the reporter attached the message.
+ * and only when the reporter attached the message. What the reporter's own Agent said is marked so (`ownAgent`; the dialogs say what can
+ * be done then).
  */
 function SubjectCell({ row, link }) {
   const kind = kindOf(row);
-  const tag = kind === "agent" || kind === "look" ? null : <Tag style={{ alignSelf: "flex-start" }}>{KINDS[kind]}{kind === "message" && row.attached ? " · 附消息" : ""}</Tag>;
+  const tag = kind === "agent" || kind === "look" ? null : (
+    <Flex wrap gap={4}>
+      <Tag>{KINDS[kind]}{kind === "message" && row.attached ? " · 附消息" : ""}</Tag>
+      {row.ownAgent ? <Tag color="blue">举报人自己的 Agent</Tag> : null}
+    </Flex>
+  );
   if (row.agentId) return tag ? <Stack>{tag}<AgentCell row={row} link={link} /></Stack> : <AgentCell row={row} link={link} />;
   if (kind === "group") {
     return (
@@ -124,7 +130,7 @@ function ReporterCell({ row, link }) {
  * Two facts, each in its own words: what was decided on the report then (处理结果), and how the Agent is now (Agent 现状) — after
  * 恢复 Agent a report decided 「已停用 Agent」 shows the Agent 「已恢复」.
  */
-const OUTCOMES = { disabled: "已停用 Agent", dismissed: "已驳回", hidden: "已移除消息" };
+const OUTCOMES = { disabled: "已停用 Agent", dismissed: "已驳回", hidden: "已移除消息", files: "已移除文件" };
 function agentNow(r) {
   // (A person's or a group's report, or a person's message, names no Agent: a person is handled on their page, 找人.)
   if (!r.agentId) return null;
@@ -136,13 +142,24 @@ function agentNow(r) {
 export function ReportsScreen() {
   const qc = useQueryClient();
   const [dialog, setDialog] = useState(null);
-  const open = (command, row) => setDialog({ command, row });
+  // (`choose`: files of the message can be removed from its material, which then asks for those, `files`.)
+  const open = (command, row, more = {}) => setDialog({ command, row, ...more });
   const items = QUEUES.map(({ key, label, empty }) => ({ key, label, children: <Queue queue={key} empty={empty} open={open} /> }));
   return (
     <div>
       <Typography.Title level={4} style={{ margin: "16px 0" }}>举报</Typography.Title>
       <Tabs destroyOnHidden items={items} />
-      {dialog ? <ReportDialog {...dialog} onReceipt={() => qc.invalidateQueries({ queryKey: ["reports"] })} onClose={() => setDialog(null)} /> : null}
+      {dialog ? (
+        <ReportDialog
+          key={dialog.command}
+          command={dialog.command}
+          row={dialog.row}
+          files={dialog.files}
+          onFiles={dialog.choose ? (files) => open("message.hide", dialog.row, { files }) : null}
+          onReceipt={() => qc.invalidateQueries({ queryKey: ["reports"] })}
+          onClose={() => setDialog(null)}
+        />
+      ) : null}
     </div>
   );
 }
@@ -184,7 +201,7 @@ function Queue({ queue, empty, open }) {
       const kind = kindOf(row);
       return (
         <Flex wrap gap={8} justify="center">
-          {material ? <Button size="small" onClick={() => open("report.material", row)}>查看举报材料</Button> : null}
+          {material ? <Button size="small" onClick={() => open("report.material", row, { choose: decide && kind === "message" })}>查看举报材料</Button> : null}
           {decide && kind === "agent" && !row.agentGone ? (
             <Button size="small" danger={!row.disabled} onClick={() => open("agent.disable", row)}>{row.disabled ? "记为已停用" : "停用这个 Agent"}</Button>
           ) : null}

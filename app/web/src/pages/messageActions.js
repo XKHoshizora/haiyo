@@ -1,5 +1,5 @@
 // What a message's menu offers (ui/BubbleMenu.jsx): only what the app already does, plus copy. Each action is `{id, label, icon, run}`.
-import { agentDeleted, copiedTextOf, drawnTextOf, isMyAgent } from "../state/selectors.js";
+import { agentDeleted, copiedTextOf, drawnTextOf } from "../state/selectors.js";
 import { PROPOSAL_ONLY, albumWords, withPictureLabel } from "../data/viewmodel.js";
 import { ME } from "../data/identities.js";
 import { serverNow } from "../api/serverClock.js";
@@ -149,9 +149,9 @@ export function messageActions({ state, dispatch, actions, msg, conv, onReply, l
       },
     });
   }
-  // 举报 (migration 150): someone else's stored message, a person's or an Agent's, not one already removed — the store's report dialog
-  // (pages/ReportModal.jsx `ReportHost`), which offers blocking its writer once it is reported.
-  if (canReport(state, msg, conv)) {
+  // 举报 (migration 150): any stored message but my own words, my own Agent's too, not one already removed — the store's report dialog
+  // (pages/ReportModal.jsx `ReportHost`), which offers blocking the person who wrote it once it is reported.
+  if (canReport(msg, conv)) {
     out.push({
       id: "report",
       label: "举报",
@@ -163,8 +163,8 @@ export function messageActions({ state, dispatch, actions, msg, conv, onReply, l
 }
 
 /**
- * Whether 举报 is offered for `msg` in `conv`: someone else's (not mine, not my own Agent's) stored message, not removed — never in my own
- * Agent's conversation, where nobody else writes.
+ * Whether 举报 is offered for `msg` in `conv`: a stored message somebody else wrote, not removed — my own Agent's as well, here and in my
+ * own conversation with it: an AI's bad answer is reported where it stands.
  */
-export const canReport = (state, msg, conv) =>
-  Boolean(conv?.id) && conv.type !== "agent" && MESSAGE_KINDS.has(msg.kind) && msg.tap === undefined && Number.isSafeInteger(msg.seq) && !msg.removed && typeof msg.from === "string" && msg.from !== ME && !isMyAgent(state, msg.from);
+export const canReport = (msg, conv) =>
+  Boolean(conv?.id) && MESSAGE_KINDS.has(msg.kind) && msg.tap === undefined && Number.isSafeInteger(msg.seq) && !msg.removed && typeof msg.from === "string" && msg.from !== ME;

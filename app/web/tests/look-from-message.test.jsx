@@ -37,9 +37,10 @@ describe("where 设为形象 is offered", () => {
     const view = viewOf([agentConv(A1, AG1, { lastSeq: 3, readSeq: 3 })], [drawn(1, "画好了", 1), drawn(2, "", 2), drawn(3, "原图也在", 3, { attachment: { ...still(3), original: ORIGINAL } })]);
     const conv = view.convs[A1];
     const [a, b, c] = conv.messages;
-    expect(ids(STATE, conv, a)).toEqual(["reply", "copy", "save", "look"]);
-    expect(ids(STATE, conv, b)).toEqual(["reply", "save", "look"]);
-    expect(ids(STATE, conv, c)).toEqual(["reply", "copy", "save", "look", "original"]);
+    // (举报 ends the menu, as it does on anybody else's message.)
+    expect(ids(STATE, conv, a)).toEqual(["reply", "copy", "save", "look", "report"]);
+    expect(ids(STATE, conv, b)).toEqual(["reply", "save", "look", "report"]);
+    expect(ids(STATE, conv, c)).toEqual(["reply", "copy", "save", "look", "original", "report"]);
     const look = messageActions({ state: STATE, dispatch: noop, actions: store, msg: a, conv, onReply: noop }).find((x) => x.id === "look");
     expect(look.label).toBe("设为形象");
     expect(lookFromMessageAgent(STATE, conv, a)).toBe(STATE.agents[AG1]);
@@ -61,7 +62,7 @@ describe("where 设为形象 is offered", () => {
     expect(ids(STATE, own, mine)).not.toContain("look");
     const [inGroup] = view.convs[G1].messages;
     expect(inGroup.picture).toBeTruthy();
-    expect(ids(STATE, view.convs[G1], inGroup)).toEqual(["reply", "copy", "save"]);
+    expect(ids(STATE, view.convs[G1], inGroup)).toEqual(["reply", "copy", "save", "report"]);
     // Deleted: nothing to set.
     expect(ids({ ...STATE, agents: { [AG1]: { name: "小助手", deleted: true, mine: true } } }, own, picture)).not.toContain("look");
     // Without the conversation (a caller that does not say where the message is): not offered.
@@ -117,7 +118,7 @@ describe("设为形象 in the chat", () => {
     const answer = deferred();
     const setAgentLookFromMessage = vi.fn(() => answer.promise);
     await openChat([wire(A1, 1, ME_ID, "画一张你自己"), drawn(2, "画好了。", 1)], setAgentLookFromMessage);
-    expect(await menuOf(2)).toEqual(["回复", "复制", "保存图片", "设为形象"]);
+    expect(await menuOf(2)).toEqual(["回复", "复制", "保存图片", "设为形象", "举报"]);
     fireEvent.click(screen.getByRole("menuitem", { name: "设为形象" }));
     await flush();
     expect(setAgentLookFromMessage).toHaveBeenCalledTimes(1);
@@ -143,7 +144,7 @@ describe("设为形象 in the chat", () => {
     await openChat([wire(A1, 1, ME_ID, "你好"), wire(A1, 2, AG1, "你好。")], vi.fn());
     fireEvent.contextMenu(row(2).querySelector(".bubble"));
     await flush();
-    expect(within(screen.getByRole("menu")).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["回复", "复制"]);
+    expect(within(screen.getByRole("menu")).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["回复", "复制", "举报"]);
   });
 });
 

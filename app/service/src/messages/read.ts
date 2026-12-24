@@ -33,6 +33,7 @@ import {
   MESSAGE_COLUMNS,
   pictureNoteSchema,
   postingRun,
+  removedFilesOf,
   replyFilesOf,
   replyPictureOf,
   toStored,
@@ -191,6 +192,19 @@ function toWireProposal(r: ProposalRow): WireProposal {
     ...(r.kept_appellation === null ? {} : { keptAppellation: r.kept_appellation }),
     ...(r.not_kept === null || r.not_kept.length === 0 ? {} : { notKept: r.not_kept }),
   };
+}
+
+/** The proposal `m` made, of those `proposalsOf` read, when `reader` owns the Agent that made it: nobody else is shown it. */
+const proposalShown = (proposals: ReadonlyMap<string, ProposalRow>, m: StoredMessage, reader: string): ProposalRow | null => {
+  const id = proposalIdOf(m);
+  const p = id === null ? undefined : proposals.get(id);
+  return p && p.message_id === m.id && p.owner_id === reader ? p : null;
+};
+
+/** The same, of one message, as the wire says it. */
+export async function proposalFor(q: Queryable, m: StoredMessage, reader: string): Promise<WireProposal | null> {
+  const p = proposalShown(await proposalsOf(q, [m]), m, reader);
+  return p && toWireProposal(p);
 }
 
 type WireVia = NonNullable<WireMessage["via"]>;
@@ -440,6 +454,9 @@ function toWire(
   } else if (one) {
     wire.attachment = wireFile(one);
   }
+  // The files an operator took out of it: which places they had, to every reader.
+  const gone = removedFilesOf(msg.body);
+  if (gone.length > 0) wire.removedFiles = gone;
   const replyToSeq = msg.body.replyToSeq;
   if (typeof replyToSeq === "number") {
     // (A quoted message an operator removed is quoted as one this reader cannot see: none of its words are left.)
@@ -765,12 +782,6 @@ export async function toWireForReaders(
   });
 
   const proposals = await proposalsOf(q, msgs.filter((m) => shownToAnyone.has(m.id)));
-  /** The proposal `m` made, when `reader` owns the Agent that made it. */
-  const proposalFor = (reader: string, m: StoredMessage): ProposalRow | null => {
-    const id = proposalIdOf(m);
-    const p = id === null ? undefined : proposals.get(id);
-    return p && p.message_id === m.id && p.owner_id === reader ? p : null;
-  };
 
   const { changes, owners } = await memoryChangesOf(q, msgs.filter((m) => shownToAnyone.has(m.id)));
   const personaCards = await personaCardsOf(q, msgs.filter((m) => shownToAnyone.has(m.id)));
@@ -890,7 +901,7 @@ export async function toWireForReaders(
       const quoted = quotes.get(`${reader}|${m.conversationId}|${m.body.replyToSeq}`) ?? null;
       const quotedReport = quoted !== null && isReport(quoted) ? errands.get(quoted.id) : undefined;
       const quote = quoted !== null && isReport(quoted) && quotedReport?.ownerId !== reader ? null : quoted;
-      const wire = toWire(m, quote, proposalFor(reader, m), reasoningFor.has(key), viaFor.get(key) ?? null, lookedFor(reader, m, key));
+      const wire = toWire(m, quote, proposalShown(proposals, m, reader), reasoningFor.has(key), viaFor.get(key) ?? null, lookedFor(reader, m, key));
       if (wire.removed) {
         list.push(wire);
         continue;

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { Db } from "../db.ts";
 import { keyNow, type KeySource } from "../site-keys.ts";
 import { didOpen } from "../words/lock.ts";
+import { forgetErasedRecipient } from "./mailer.ts";
 
 /** Resend's send endpoint (https://resend.com/docs/api-reference/emails/send-email). Tests point the sender elsewhere (`BuildOptions.mail`). */
 export const RESEND_API_URL = "https://api.resend.com/emails";
@@ -164,7 +165,7 @@ export function createMailSender(opts: { db: Db; settings: MailSettings | undefi
     let calls = 0;
     try {
       const closed = await db.query(
-        `update mail_outbox set status = 'expired', last_error = 'expired'
+        `update mail_outbox set status = 'expired', last_error = 'expired', ${forgetErasedRecipient}
           where status = 'queued' and deliver and expires_at <= now() and next_attempt_at <= now()`,
       );
       if (closed.rowCount) log.warn({ expired: closed.rowCount }, "mail went past its expiry without being sent");
@@ -209,7 +210,7 @@ export function createMailSender(opts: { db: Db; settings: MailSettings | undefi
   async function record(row: Claimed, outcome: Outcome, apiKey: string): Promise<void> {
     if (outcome.ok) {
       await db.query(
-        "update mail_outbox set status = 'sent', sent_at = now(), last_error = null, provider_id = $2 where id = $1 and status = 'queued'",
+        `update mail_outbox set status = 'sent', sent_at = now(), last_error = null, provider_id = $2, ${forgetErasedRecipient} where id = $1 and status = 'queued'`,
         [row.id, outcome.providerId],
       );
       if (refusedUntil !== undefined) {
@@ -238,7 +239,7 @@ export function createMailSender(opts: { db: Db; settings: MailSettings | undefi
       log.info({ id: row.id, code: outcome.code, attempts: row.attempts }, "a mail will be tried again");
       return;
     }
-    await db.query("update mail_outbox set status = 'failed', last_error = $2 where id = $1 and status = 'queued'", [row.id, outcome.code]);
+    await db.query(`update mail_outbox set status = 'failed', last_error = $2, ${forgetErasedRecipient} where id = $1 and status = 'queued'`, [row.id, outcome.code]);
     log.warn({ id: row.id, code: outcome.code, attempts: row.attempts }, "a mail could not be sent");
   }
 

@@ -92,7 +92,7 @@ const syncResponse = z.object({
   social: z.object({ enabled: z.boolean(), groups: z.literal(true).optional() }),
   conversations: z.array(conversationEntrySchema),
   principals: z.array(syncPrincipalSchema),
-  removed: z.array(z.object({ conversationId: z.string(), seq: z.number().int().positive(), recalled: z.literal(true).optional() })).optional(),
+  removed: z.array(z.object({ conversationId: z.string(), seq: z.number().int().positive(), recalled: z.literal(true).optional(), files: z.array(z.string()).optional() })).optional(),
   takenOut: z.array(z.object({ conversationId: z.string(), title: z.string().nullable() })).optional(),
   messages: z.array(wireMessageSchema),
   short: z.array(z.string()).optional(),

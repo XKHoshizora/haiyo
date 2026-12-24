@@ -151,7 +151,8 @@ describe("after 14 days: erased for good", () => {
     expect(tomb.auth_user_id).toBeNull();
     expect(tomb.erased_at).not.toBeNull();
     expect((await db.query(`select count(*)::int as n from "user" where email = $1`, [w.p.email])).rows[0].n).toBe(0);
-    expect((await db.query("select count(*)::int as n from mail_outbox where recipient = $1", [w.p.email])).rows[0].n).toBe(0);
+    // Of their mails only the last letter is there (tests/account-erasure.test.ts).
+    expect((await db.query("select kind from mail_outbox where recipient = $1", [w.p.email])).rows).toEqual([{ kind: "account_erased" }]);
     expect((await db.query("select count(*)::int as n from erasures where principal_id = $1", [w.p.id])).rows[0].n).toBe(1);
     // Gone: notes, friendships, blocks, the account row; the Agent deleted and named 已注销用户; their own chat empty.
     for (const [sql, param] of [
