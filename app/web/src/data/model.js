@@ -1221,13 +1221,41 @@ export function applyPrincipals(state, principals) {
   return applyLooks({ ...state, principals: next, avatarVersions: raiseVersionsOf(state.avatarVersions, valid) }, valid);
 }
 
-/** Prepends an older page (`GET /api/conversations/:id/messages?before=`) and the people it names. (A message of mine may be in it: `settleUnsent`.) */
-export function applyOlder(state, conversationId, page) {
+/** The seq a list of this conversation's messages begins with; nothing held begins after the position. */
+const beginsAt = (conv, list) => list[0]?.seq ?? conv.position + 1;
+
+/** The first seq shown: of the detached window, else of the messages held. An older page is asked for before it. */
+export function shownFrom(state, conversationId) {
+  const conv = state.conversations[conversationId];
+  return conv ? beginsAt(conv, state.windows[conversationId]?.messages ?? state.messages[conversationId] ?? []) : null;
+}
+
+/**
+ * Prepends the page of messages before `before` (`GET /api/conversations/:id/messages?before=`; not given: before the first one held) and adds
+ * the people it names. Whose page it is, is told by where it lies, not by what was shown when it was asked for: it goes to each list it
+ * touches, the messages held and the detached window, and where it touches both they are one from then on. A page that touches neither is
+ * nobody's: the same state. (A message of mine may be in it: `settleUnsent`.)
+ */
+export function applyOlder(state, conversationId, page, before) {
   const conv = state.conversations[conversationId];
   if (!conv) return state;
-  const named = applyPrincipals(state, page.principals);
-  const list = mergeBySeq(state.messages[conversationId] ?? [], withoutOthersPrivate(named, conv.type, page.messages ?? []));
-  const next = putConversation(named, { ...conv, hasOlder: page.nextBefore !== null && page.nextBefore !== undefined }, list);
+  const held = state.messages[conversationId] ?? [];
+  const win = state.windows[conversationId];
+  const upTo = before ?? beginsAt(conv, held);
+  /** All there is before `upTo` down to here is in the page. */
+  const from = page.nextBefore ?? 0;
+  const touches = (list) => beginsAt(conv, list) <= upTo && (list.at(-1)?.seq ?? conv.position) >= from - 1;
+  const mine = { held: touches(held), win: Boolean(win) && touches(win.messages) };
+  if (!mine.held && !mine.win) return state;
+  let next = applyPrincipals(state, page.principals);
+  const lines = withoutOthersPrivate(next, conv.type, page.messages ?? []);
+  // (A list may reach further back by now than the page does: whether more is left above it is not the page's to say then.)
+  const joined = (list, hasOlder) => ({ messages: mergeBySeq(list, lines), hasOlder: from < beginsAt(conv, list) ? from > 0 : hasOlder });
+  if (mine.held) {
+    const { messages, hasOlder } = joined(held, conv.hasOlder);
+    next = putConversation(next, { ...conv, hasOlder }, messages);
+  }
+  if (mine.win) next = settleWindow(next, next.conversations[conversationId], { ...win, ...joined(win.messages, win.hasOlder) });
   return settleUnsent(notePosted(next, conversationId, page.messages ?? [], false), conversationId);
 }
 
@@ -1272,29 +1300,20 @@ export function openWindow(state, conversationId, page, { focusSeq, n }) {
   return notePosted(next, conversationId, messages, false);
 }
 
-/** An older page for window `n`: prepended to it. An answer for another window, or none, changes nothing. */
-export function applyOlderInWindow(state, conversationId, page, n) {
-  const win = state.windows[conversationId];
-  if (!win || win.n !== n) return state;
-  const named = applyPrincipals(state, page.principals);
-  const messages = mergeBySeq(win.messages, withoutOthersPrivate(named, state.conversations[conversationId]?.type, page.messages ?? []));
-  const hasOlder = page.nextBefore !== null && page.nextBefore !== undefined;
-  const next = { ...named, windows: { ...named.windows, [conversationId]: { ...win, messages, hasOlder } } };
-  return notePosted(next, conversationId, page.messages ?? [], false);
-}
-
 /**
- * A newer page for window `n` (the messages after its newest one). The window joins the held messages once it reaches
- * them, or when the page holds nothing new (what lies between is then not visible to me).
+ * A newer page for window `n`: the messages after `after`, which was its newest one when the page was asked for (not given: is now). The window
+ * joins the held messages once it reaches them, or when the page holds nothing after that one (what lies between is then not visible to me).
+ * The window may have grown meanwhile (`applyOlder`): that the page adds nothing to it then says nothing of what lies beyond.
  */
-export function applyNewerInWindow(state, conversationId, page, n) {
+export function applyNewerInWindow(state, conversationId, page, n, after) {
   const win = state.windows[conversationId];
   const conv = state.conversations[conversationId];
   if (!win || !conv || win.n !== n) return state;
   const named = applyPrincipals(state, page.principals);
-  const messages = mergeBySeq(win.messages, withoutOthersPrivate(named, conv.type, page.messages ?? []));
-  const next = { ...win, messages };
-  const settled = messages.length > win.messages.length ? settleWindow(named, conv, next) : attachWindow(named, conv, next);
+  const lines = withoutOthersPrivate(named, conv.type, page.messages ?? []);
+  const next = { ...win, messages: mergeBySeq(win.messages, lines) };
+  const from = after ?? win.messages.at(-1)?.seq ?? win.focusSeq;
+  const settled = lines.some((m) => m.seq > from) ? settleWindow(named, conv, next) : attachWindow(named, conv, next);
   return notePosted(settled, conversationId, page.messages ?? [], false);
 }
 

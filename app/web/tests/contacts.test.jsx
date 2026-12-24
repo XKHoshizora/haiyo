@@ -122,6 +122,21 @@ describe("contacts list", () => {
     expect(rowNames()).toEqual(["小安", "小助手"]);
   });
 
+  it("searched before my friends have come, it says it is reading, never that somebody is not there", async () => {
+    const friends = deferred();
+    await openApp({ sync: baseSync, handlers: { social: () => friends.promise } });
+    await goContacts();
+    fireEvent.change(screen.getByLabelText("搜索联系人的名字或账号"), { target: { value: "小安" } });
+    const list = document.querySelector(".list-col .rows");
+    expect(list.textContent).toBe("正在读取…");
+    await act(async () => friends.resolve(socialWith()));
+    await flush();
+    expect(rowNames()).toEqual(["小安"]);
+    expect(list.textContent).not.toContain("正在读取…");
+    fireEvent.change(screen.getByLabelText("搜索联系人的名字或账号"), { target: { value: "没有这个人" } });
+    expect(list.textContent).toBe("没有找到匹配的联系人");
+  });
+
   it("request expiry counts down while the page is shown (at least every minute)", async () => {
     const social = socialWith({ incoming: [request("r1", PEOPLE[CY], { expiresAt: new Date(NOW + 62 * 60 * 1000).toISOString() })] });
     await openApp({ sync: baseSync, social });

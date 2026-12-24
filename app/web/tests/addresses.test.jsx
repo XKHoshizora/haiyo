@@ -161,6 +161,20 @@ describe("an Agent's reply", () => {
     }
   });
 
+  it.each(["运行 git clone git@github.com:a/b.git 就行", "**git@github.com:a/b.git**", "scp a.txt me@example.org:docs/", "me@example.org/x"])(
+    "what only begins as an e-mail address does is none, as in a person's message: %s", async (text) => {
+      const shown = await reply(text);
+      expect(links(shown)).toEqual([]);
+      expect(shown.textContent).toBe(text.replaceAll("**", ""));
+    });
+
+  it("an e-mail address ends where the sentence goes on", async () => {
+    for (const text of ["写到 me@example.org：谢谢", "me@example.org, 或 you@example.org.", "me@example.org\n下一行"]) {
+      expect(links(await reply(text)).map((l) => l[0]), text).toEqual(text.match(/[a-z]+@example\.org/g));
+      cleanup();
+    }
+  });
+
   it("with somebody else's text in sight an e-mail address is text, as any address the run was not given", async () => {
     const shown = await reply("写到 me@example.org", { cites: [], onJump: null, plainLinks: true, givenLinks: [] });
     expect(links(shown)).toEqual([]);

@@ -44,6 +44,13 @@ export const dealtWith = (state, id) => relationOf(state, id) !== null || Object
 /** Whether a group of `count` speakers holds all it may (service: conversations/groups.ts `MAX_GROUP_MEMBERS`). */
 export const groupFull = (count) => count >= 500;
 
+/** Whether who is in a group can be changed now: one begun with Agents takes nobody in, and is renamed by nobody, while the site has such
+ * groups off (the service answers 404 to everything but leaving). */
+export const groupTakesChanges = (state, conv) => conv.social?.kind !== "group" || Boolean(state.social?.groups);
+
+/** Whether my friends are known: they come a moment after the first sync (/api/social). Until then nobody is said to be missing. */
+export const friendsRead = (state) => state.loaded && state.socialLoaded;
+
 /** My friends who can be put in a group: known by name, not blocked by me, not in `exclude`. */
 export const eligibleFriends = (state, exclude = []) =>
   friendIds(state).filter((id) => state.people[id] && !iBlocked(state, id) && !exclude.includes(id));
@@ -170,7 +177,7 @@ export function supervisionText(state, conv) {
     // The list of owners is a disclosure. The full roster is one tap away even in a large group.
     const owners = socialOwners(state, conv);
     const list = owners.slice(0, 5).map((id) => nameOf(state, id)).join("、") + (owners.length > 5 ? `等 ${owners.length} 位` : "");
-    return `群里 Agent 的主人${list ? `（${list}）` : ""}都能看到对话，你可以直接发言，也可以加入群聊。`;
+    return `群里 Agent 的主人${list ? `（${list}）` : ""}都能看到对话，你可以直接发言${groupTakesChanges(state, conv) ? "，也可以加入群聊" : ""}。`;
   }
   const friends = friendChatOf(state, conv);
   if (friends) return friendBanner(nameOf(state, friends.mineId), nameOf(state, friends.theirsId), nameOf(state, friends.theirOwnerId));

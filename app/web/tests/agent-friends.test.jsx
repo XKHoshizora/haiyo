@@ -227,6 +227,16 @@ describe("Agent groups", () => {
     expect(addMember).toHaveBeenCalledWith(CHAT, ANN);
   });
 
+  it("while the site has groups of Agents off, one that stands offers neither a way in nor its maker's changes: only what still works", async () => {
+    await open({ chat: group() });
+    await click(within(document.querySelector(".list-col")).getByText("大家聊聊"));
+    expect(screen.getByTestId("social-note").textContent).not.toContain("加入群聊");
+    expect(inMain().queryByRole("button", { name: "加入群聊" })).toBeNull();
+    await click(screen.getByRole("button", { name: "群资料" }));
+    for (const name of ["添加成员", "拉 Agent 进群", "保存"]) expect(inSide().queryByRole("button", { name })).toBeNull();
+    expect(inSide().getByText("共 2 位成员")).toBeTruthy();
+  });
+
   it("the maker of a group of Agents takes a guest out with one confirmation and an owner with one question", async () => {
     const chat = { ...group(), myRole: "speaker" };
     chat.members = [...chat.members.map((m) => ({ ...m, role: "speaker" })), { id: ANN, role: "speaker", isCreator: false }];

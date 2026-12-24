@@ -231,7 +231,7 @@ function OrphanRow({ agentId, text, memory, onDone }) {
  * (`setDraft`), for the row may move into the vault meanwhile. Every write carries the version of the note that is shown: in the box's row
  * too, which says what the note reads now once it is another version than I began from.
  */
-function NoteRow({ agentId, agentName, note, draft, setDraft, told, left, memory, leaving }) {
+function NoteRow({ hidden, agentId, agentName, note, draft, setDraft, told, left, memory, leaving }) {
   const { actions } = useStore();
   const { pending, error, setError, write } = useNoteWrite(memory);
   const editing = draft !== null;
@@ -245,11 +245,11 @@ function NoteRow({ agentId, agentName, note, draft, setDraft, told, left, memory
   // Its own weight is the room it may use again.
   const over = tooLong(typed, left + weight(note.text));
 
-  // Back from the box: the focus is on this row's 编辑 again.
+  // Back from the box: the focus is on this row's 编辑 again, unless it has gone elsewhere while the note was being saved.
   useEffect(() => {
     if (!editing && returnFocus.current) {
       returnFocus.current = false;
-      editButton.current?.focus();
+      if (document.activeElement === document.body) editButton.current?.focus();
     }
   }, [editing]);
   const closeEdit = () => {
@@ -274,7 +274,7 @@ function NoteRow({ agentId, agentName, note, draft, setDraft, told, left, memory
   };
 
   return (
-    <li className="memory-row" data-memory-id={note.id}>
+    <li className="memory-row" data-memory-id={note.id} hidden={hidden}>
       <div className="memory-body">
         {movedOn && <p className="memory-text">刚刚在别处变过，现在是：{note.text}</p>}
         {editing ? (
@@ -378,16 +378,23 @@ export function MemoryRoom({ agentId = null, agentName, title, helper, memory })
   const [query, setQuery] = useState("");
   const many = room.notes.length > SEARCH_FROM;
   const q = many ? query.trim().toLowerCase() : "";
-  const notes = room.notes.filter((n) => n.text.toLowerCase().includes(q)).reverse();
-  const open = notes.filter((n) => !n.vault);
-  const vault = notes.filter((n) => n.vault);
+  const found = (note) => note.text.toLowerCase().includes(q);
+  const open = room.notes.filter((n) => !n.vault && found(n)).reverse();
+  const vault = room.notes.filter((n) => n.vault && found(n)).reverse();
   const leaving = (note) =>
     refocus(note ? firstActionOf(section, neighbourOf(note.vault ? vault : open, note), () => addBox.current) : null);
   // Whom each note may be told to, by the name I know them by: only a note in the vault says so, everyone may be told of the others.
   const people = new Map(room.permits.map((p) => [p.person.id, calledOf(p.person)]));
   const toldOf = (note) => (note.vault && Array.isArray(note.toldTo) ? note.toldTo.filter((id) => people.has(id)).map((id) => people.get(id)).join("、") : "");
   const leavingPermit = (permit) => refocus(permit ? firstActionOf(section, neighbourOf(room.permits, permit), () => addBox.current) : null);
-  const row = (note) => <NoteRow key={note.id} agentId={agentId} agentName={agentName} note={note} draft={drafts[note.id] ?? null} setDraft={setDraftOf(note.id)} told={toldOf(note)} left={left} memory={memory} leaving={leaving} />;
+  // (A note the search does not find is hidden, never taken off the page: a write of it that is on its way, and why one was refused, are its row's own.)
+  const rowsOf = (vaulted) =>
+    room.notes
+      .filter((n) => Boolean(n.vault) === vaulted)
+      .reverse()
+      .map((note) => (
+        <NoteRow key={note.id} hidden={!found(note)} agentId={agentId} agentName={agentName} note={note} draft={drafts[note.id] ?? null} setDraft={setDraftOf(note.id)} told={toldOf(note)} left={left} memory={memory} leaving={leaving} />
+      ));
   return (
     <section className="memory-room" aria-label={title} ref={section}>
       <header className="memory-head">
@@ -410,14 +417,14 @@ export function MemoryRoom({ agentId = null, agentName, title, helper, memory })
       )}
       {many && <SearchBox value={query} onChange={setQuery} placeholder="搜索记下的内容" />}
       <ul className="memory-rows memory-open">
-        {open.map(row)}
+        {rowsOf(false)}
         {open.length === 0 && !(q && vault.length > 0) && <li className="rows-empty">{q ? "没有找到" : "还没有记下的内容"}</li>}
       </ul>
       <div className="memory-vault">
         <h4>保险箱 · {vault.length} 条</h4>
         {/* What the vault is for, as it really is (ring 1b): a group may still use a note in the group it began in. */}
         <p className="muted">{vaultScope(agentId !== null && agentName ? agentName : null, vault.some((n) => toldOf(n) !== ""))}</p>
-        <ul className="memory-rows">{vault.map(row)}</ul>
+        <ul className="memory-rows">{rowsOf(true)}</ul>
       </div>
     </section>
   );

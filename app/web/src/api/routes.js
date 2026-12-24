@@ -16,7 +16,7 @@ function withQuery(path, query = {}) {
 }
 
 // ───────── auth
-export const register = (body) => request("POST", "/api/register", body); // {inviteCode?, email, password, displayName, handle, termsVersion, privacyVersion, adult: true}
+export const register = (body) => request("POST", "/api/register", body); // {inviteCode?, email, password, displayName, handle, termsVersion, privacyVersion, adult: true, replaces?}
 /** The signed-in person accepts the terms and the privacy policy in force, 18+ declared → {termsAccepted: true}; 409 terms_outdated. */
 export const acceptTerms = (body) => request("POST", "/api/me/terms", body); // {termsVersion, privacyVersion, adult: true}
 export const signIn = (body) => request("POST", "/api/auth/sign-in/email", body); // {email, password, rememberMe?}

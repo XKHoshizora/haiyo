@@ -10,6 +10,8 @@ import { Highlight, excerpt } from "../src/pages/SearchHits.jsx";
 import { searchHitView } from "../src/data/viewmodel.js";
 import { READ_DELAY_MS } from "../src/pages/ChatView.jsx";
 import { useMessageSearch } from "../src/pages/useMessageSearch.js";
+import { startShell, stopShell } from "../src/shell/bridge.js";
+import { HELLO, installShell } from "./shell-fake.js";
 
 beforeAll(() => {
   Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
@@ -550,6 +552,26 @@ describe("search inside a conversation", () => {
     expect(list.scrollTop).toBe(500);
   });
 
+  it.each([["the chat", false], ["its 群资料", true]])("a tapped notification of the chat searched in, %s on screen, shows its messages, not the old results", async (_what, profile) => {
+    const shell = installShell({ hello: { ...HELLO, push: "denied" } });
+    await startShell();
+    try {
+      await inChat({ searchConversation: vi.fn(async () => page([hit(5, "旧的计划")])) });
+      typeInChat("计划");
+      await elapse(300);
+      expect(document.querySelector(".chat mark").textContent).toBe("计划");
+      if (profile) await click(button("群资料"));
+      act(() => shell.emit("open", { path: `/chat/${G1}` }));
+      await flush();
+      expect(document.querySelector(".chat mark")).toBeNull();
+      expect(screen.queryByLabelText("在本会话中搜索")).toBeNull();
+      expect(hasMessage("m200")).toBe(true);
+    } finally {
+      stopShell();
+      delete window.webkit;
+    }
+  });
+
   describe("older messages that come while the results cover the list", () => {
     const row = (seq) => listEl().querySelector(`[data-msg="m${seq}"]`);
     const under = (seq) => row(seq).getBoundingClientRect().top;
@@ -757,11 +779,11 @@ describe("search inside a conversation", () => {
 describe("a detached window", () => {
   /**
    * Opens the group and jumps to message 50 (the window holds 25..74). `late`: scrolled to the top first, whose older page is this promise.
-   * `first`: done before the jump. `sync`, `listMessages`: other than the usual ones.
+   * `first`: done before the jump. `sync`, `listMessages`: other than the usual ones. `hit`: the message jumped to, for another than 50.
    */
   async function detached(options = {}) {
     const listMessages = options.listMessages ?? history();
-    const app = await openApp({ sync: options.sync ?? baseSync(options.conv), api: { listMessages, searchConversation: vi.fn(async () => page([hit(50, "周末聚餐")])), searchAll: vi.fn(async () => page([hit(120, "另一处聚餐")])) } });
+    const app = await openApp({ sync: options.sync ?? baseSync(options.conv), api: { listMessages, searchConversation: vi.fn(async () => page([hit(options.hit ?? 50, "周末聚餐")])), searchAll: vi.fn(async () => page([hit(120, "另一处聚餐")])) } });
     await openGroup();
     if (options.late) {
       listMessages.mockImplementationOnce(() => options.late.promise);
@@ -1049,6 +1071,30 @@ describe("a detached window", () => {
       fireEvent.scroll(tallList(2400));
       await flush();
       expect(listMessages).toHaveBeenLastCalledWith(G1, { before: 195, limit: 50 });
+    });
+
+    it("a line found right above the newest ones, whose older messages are still on their way: reading on up from it waits for nothing", async () => {
+      const late = deferred();
+      const { listMessages } = await detached({ late, hit: 150 });
+      expect(listMessages.mock.calls.map(([, o]) => o.before)).toEqual([171, 175]);
+      expect([bar(), hasMessage("m125"), hasMessage("m200")]).toEqual([null, true, true]);
+      fireEvent.scroll(tallList(0));
+      await flush();
+      expect(listMessages).toHaveBeenLastCalledWith(G1, { before: 125, limit: 50 });
+      expect(hasMessage("m75")).toBe(true);
+    });
+
+    it("the window joined the newest messages while its older ones were on their way: they are there when they come", async () => {
+      const late = deferred();
+      const { listMessages } = await detached({ hit: 130 });
+      listMessages.mockImplementationOnce(() => late.promise);
+      fireEvent.scroll(tallList(0));
+      await flush();
+      await click(button("查看更新的消息"));
+      expect([bar(), hasMessage("m104")]).toEqual([null, false]);
+      await act(async () => late.resolve(await history()(G1, { before: 105 })));
+      expect(hasMessage("m55")).toBe(true);
+      expect(toastText()).toBeNull();
     });
 
     it("the same above: the new place's older messages do not wait for those of the newest ones", async () => {

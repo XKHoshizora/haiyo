@@ -269,6 +269,8 @@ export function SignIn({ api, onSignedIn, expired, deletion, verified = false, e
 export function Register({ api, signedIn }) {
   /** What the registration was taken with, once it was: `{to, code}`. */
   const [sent, setSent] = useState(null);
+  /** The address the registration before went to, which was wrong: the next one takes its place at the service (`replaces`). */
+  const [wrong, setWrong] = useState(null);
   const site = useSite(api);
   const mailDelivered = site.mailDelivered;
   // The service decides whether the two boxes are asked (`LEGAL.required`). The page shows them once it knows: the site said
@@ -288,7 +290,7 @@ export function Register({ api, signedIn }) {
     submit: async (v) => {
       const [code, to] = [v.inviteCode.trim(), v.email.trim()];
       try {
-        await api.register({ inviteCode: code, email: to, password: v.password, displayName: v.displayName.trim(), handle: v.handle, ...(asksTerms ? acceptance() : {}) });
+        await api.register({ inviteCode: code, email: to, password: v.password, displayName: v.displayName.trim(), handle: v.handle, ...(asksTerms ? acceptance() : {}), ...(wrong ? { replaces: wrong } : {}) });
       } catch (err) {
         if (err?.code === "terms_required") setRefusedWithout(true);
         if (err?.code === "invalid_invite") setRefusedCode(invitation);
@@ -305,6 +307,14 @@ export function Register({ api, signedIn }) {
   useEffect(() => {
     if (sent) hideInvitation(sent.code);
   }, [sent]);
+  const editAddress = () => {
+    form.set("password", ""); // (Everything else is as it was typed.)
+    setWrong(sent.to);
+    setSent(null);
+  };
+  useLayoutEffect(() => {
+    if (wrong && !sent) form.formRef.current.elements.email.focus();
+  }, [wrong, sent]);
 
   if (sent) {
     // Registration answers alike for new and existing accounts, including when no mail was queued.
@@ -321,6 +331,7 @@ export function Register({ api, signedIn }) {
         ) : (
           <Notice>新账号请到 {sent.to} 查收验证邮件，点击链接完成验证。没收到？先看看垃圾邮件；还是没有，就登录一次申请新链接。</Notice>
         )}
+        <Btn className="auth-submit" onClick={editAddress}>邮箱写错了？改一下</Btn>
         <p className="muted">已经注册过？直接登录就行。</p>
       </AuthCard>
     );

@@ -5,10 +5,11 @@ import { VERIFY_EMAIL_TTL_SECONDS } from "./mail-copy.ts";
 
 /**
  * The browser a sign-up was made in, so that the link of its verification mail lets the person in there without asking for the password
- * they have just chosen. The browser keeps a random secret (a cookie no script reads, sent to the link's path alone); the unverified
+ * they have just chosen. The browser keeps a random secret (a cookie no script reads); the unverified
  * account keeps its hash. The link proves the mailbox and the secret proves the browser: with both, `GET /api/auth/verify-email` opens a
  * session (auth.ts). Any other browser is sent to the sign-in: somebody else may have registered with this address and know the
  * password, and whoever owns the mailbox must not be led into an account of that person's making without noticing.
+ * The secret alone proves one thing more: that a sign-up at a mistyped address was this browser's own (`madeInBrowser`).
  */
 const COOKIE = "signup_browser";
 /**
@@ -19,9 +20,9 @@ const COOKIE = "signup_browser";
 const NOTE = "signup-browser:";
 const noteOf = (secret: string) => NOTE + createHash("sha256").update(secret).digest("hex");
 
-/** The browser's cookie: `secret` for `seconds`. */
+/** The browser's cookie: `secret` for `seconds`. For `/api`: the link and `POST /api/register` have no longer path in common. */
 const cookieOf = (appOrigin: string, secret: string, seconds: number): string =>
-  `${COOKIE}=${secret}; Path=/api/auth/verify-email; Max-Age=${seconds}; HttpOnly; SameSite=Lax${new URL(appOrigin).protocol === "https:" ? "; Secure" : ""}`;
+  `${COOKIE}=${secret}; Path=/api; Max-Age=${seconds}; HttpOnly; SameSite=Lax${new URL(appOrigin).protocol === "https:" ? "; Secure" : ""}`;
 
 /**
  * A new secret and the `set-cookie` that leaves it in the browser. EVERY accepted registration sets one, also for an address that has an
@@ -41,6 +42,21 @@ export async function rememberSignupBrowser(q: Queryable, secret: string, userId
     `insert into verification (id, identifier, value, "expiresAt") values (gen_random_uuid()::text, $1, $2, now() + make_interval(secs => $3))`,
     [noteOf(secret), userId, VERIFY_EMAIL_TTL_SECONDS],
   );
+}
+
+/**
+ * The address of the unverified account made in the browser with these cookies, when it is `email`; else null. Its address is named by the
+ * page and not taken from the secret alone: somebody else may have registered in this browser since, and theirs must stay.
+ */
+export async function madeInBrowser(q: Queryable, cookies: string | undefined, email: string): Promise<string | null> {
+  const secret = parseCookies(cookies ?? "").get(COOKIE);
+  if (!secret) return null;
+  const { rows } = await q.query<{ email: string }>(
+    `select u.email from verification v join public."user" u on u.id = v.value
+      where v.identifier = $1 and v."expiresAt" > now() and u.email = $2 and not u."emailVerified"`,
+    [noteOf(secret), email.toLowerCase()],
+  );
+  return rows[0]?.email ?? null;
 }
 
 /** Whether the request's cookies hold the secret `userId` was registered with. It counts once: the note is gone afterwards. */

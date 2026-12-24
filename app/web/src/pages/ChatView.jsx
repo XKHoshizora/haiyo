@@ -253,15 +253,15 @@ export function ChatView({ conv, covered = false, shown = true }) {
    */
   const anchor = useRef({ firstId: null, place: null });
   /**
-   * The lists shown here (`listNo`) whose page of older messages is on its way, and when one last failed to come. Each list by itself: a page still
-   * on its way for the one left by a jump holds up nothing in the new place.
+   * The lines (`topSeq`) whose page of older messages is on its way, and when one last failed to come. Each by itself: a page still on its way
+   * for a place left by a jump, or for the line this list began with before one, holds up nothing above the line it begins with now.
    */
   const older = useRef({ busy: new Set(), failedAt: new Map() });
   /** How many times in a row it did not come: until one of the chat's own list does, for no other brings the chat's first page. */
   const [missed, setMissed] = useState(0);
   /** How many came for what was shown no longer (a window opened or closed meanwhile, or I left and came back): no failure, and what is shown now may need its own. */
   const [dropped, setDropped] = useState(0);
-  /** The same for the messages after a detached window's newest one. */
+  /** The same for the messages after a detached window's newest one, by the window (`listNo`). */
   const newer = useRef({ busy: new Set(), failedAt: new Map() });
   const readFailed = useRef(null);
   /** The seq of the message just jumped to, highlighted for FLASH_MS. */
@@ -294,6 +294,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
   /** Opened for the first time: only what its row in the list showed is here, and the lines before it are on their way. */
   const firstRead = conv.tail && !detached;
   const firstId = messages[0]?.id ?? null;
+  const topSeq = messages[0]?.seq ?? null;
   const showHits = searching && q !== "";
   const wasShowingHits = useRef(false);
   // (Here, while the list is drawn as it was. At its newest message there is no place to keep: it stays there. Under the results nothing is drawn:
@@ -547,11 +548,11 @@ export function ChatView({ conv, covered = false, shown = true }) {
     setSearching(false);
     setQuery("");
   }, [conv.id]);
-  // Opened for what the list's search found here: with those words already looked for (nav.find, asked for once).
+  // Opened for what the list's search found here: with those words already looked for (nav.find, asked for once); without words, for its messages.
   const find = state.nav.find;
   useEffect(() => {
     if (find?.convId !== conv.id) return;
-    setSearching(true);
+    setSearching(find.q !== "");
     setQuery(find.q);
     dispatch({ type: "nav", patch: { find: null } });
   }, [find, conv.id, dispatch]);
@@ -758,7 +759,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
   }, [flash]);
 
   /**
-   * The answer to a page asked for above or below (`side`: `older`, `newer`) list `of`. One that came for what is shown no longer (a window
+   * The answer to a page asked for above or below (`side`: `older`, `newer`) `of`. One that came for what is shown no longer (a window
    * opened or closed meanwhile) is no failure. → whether it failed.
    */
   function pageFailed(side, of, res) {
@@ -780,11 +781,11 @@ export function ChatView({ conv, covered = false, shown = true }) {
   function loadOlder({ byScroll, again = false }) {
     const list = listRef.current;
     const { busy, failedAt } = older.current;
-    if (!list || q || !hasOlder || busy.has(listNo)) return;
-    if (failedAt.has(listNo) && !again && (!byScroll || Date.now() - failedAt.get(listNo) < OLDER_RETRY_MS)) return;
-    busy.add(listNo);
+    if (!list || q || !hasOlder || busy.has(topSeq)) return;
+    if (failedAt.has(topSeq) && !again && (!byScroll || Date.now() - failedAt.get(topSeq) < OLDER_RETRY_MS)) return;
+    busy.add(topSeq);
     actions.loadOlder(conv.id).then((res) => {
-      const failed = pageFailed(older, listNo, res);
+      const failed = pageFailed(older, topSeq, res);
       if (res.ok && listNo === 0) setMissed(0);
       else if (failed && ![401, 404].includes(res.error?.status)) setMissed((n) => n + 1);
       if (failed && !hushed(res.error) && !again) dispatch({ type: "toast", text: "更早的消息加载失败，请稍后再试" });

@@ -5,7 +5,7 @@
 import "./markdown-ready.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
-import { A1, AG1, ANN, BO, D1, G1, ME_ID, agentConv, agentPrincipal, apiError, direct, emptySocial, group, syncOf, wire } from "./fixtures.js";
+import { A1, AG1, ANN, BO, D1, G1, ME_ID, agentConv, agentPrincipal, apiError, deferred, direct, emptySocial, group, syncOf, wire } from "./fixtures.js";
 import { PEOPLE, click, flush, goContacts, installBrowser, openApp, push, toastText } from "./harness.jsx";
 import { canReport } from "../src/pages/messageActions.js";
 
@@ -141,6 +141,59 @@ describe("a person's report from 会话资料, a group's from 群资料", () => 
     await click(inDialog().getByRole("button", { name: "提交举报" }));
     expect(toastText()).toBe("举报没有提交成功，可能已经看不到了。");
     expect(inDialog().getByRole("button", { name: "提交举报" })).toBeTruthy();
+  });
+});
+
+describe("what is reported goes while its report is open", () => {
+  const openGroupReport = async (api = routes()) => {
+    const { transport } = await openChat("周末小组", groupSync([wire(G1, 1, ANN, "过分的话")]), api);
+    await click(screen.getByRole("button", { name: "群资料" }));
+    await click(screen.getByRole("button", { name: "举报" }));
+    expect(inDialog().getByRole("heading", { name: "举报群“周末小组”" })).toBeTruthy();
+    return transport;
+  };
+  const openMessageReport = async (api = routes()) => {
+    const { transport } = await openChat("周末小组", groupSync([wire(G1, 1, ANN, "过分的话")]), api);
+    await rightClick(document.querySelector("li[data-msg] .bubble"));
+    await click(screen.getByRole("menuitem", { name: "举报" }));
+    expect(inDialog().getByRole("heading", { name: "举报这条消息" })).toBeTruthy();
+    return transport;
+  };
+
+  it("a group I am out of: it says so and cannot be sent", async () => {
+    const transport = await openGroupReport();
+    await push(transport, { type: "gone", id: G1 });
+    await flush();
+    expect(inDialog().getByText("你已不在这个群里，不能再举报。")).toBeTruthy();
+    expect(inDialog().getByRole("button", { name: "提交举报" }).disabled).toBe(true);
+  });
+
+  it("a message taken back: it says so and cannot be sent, and what I have written stays; another message going changes nothing", async () => {
+    const transport = await openMessageReport();
+    await push(transport, { type: "message", message: wire(G1, 2, BO, "回一句") });
+    await push(transport, { type: "removed", conversationId: G1, seq: 2, recalled: true });
+    await flush();
+    const note = () => inDialog().getByRole("textbox");
+    fireEvent.change(note(), { target: { value: "他骂了人" } });
+    expect(inDialog().getByRole("button", { name: "提交举报" }).disabled).toBe(false);
+    await push(transport, { type: "removed", conversationId: G1, seq: 1, recalled: true });
+    await flush();
+    expect(inDialog().getByText("这条消息已经看不到了，不能再举报。")).toBeTruthy();
+    expect(inDialog().getByRole("button", { name: "提交举报" }).disabled).toBe(true);
+    expect(note().value).toBe("他骂了人");
+  });
+
+  it("not while my report is on its way: its answer says how it went, and blocking is offered as ever", async () => {
+    const answer = deferred();
+    const transport = await openMessageReport(routes({ reportContent: vi.fn(() => answer.promise) }));
+    await click(inDialog().getByRole("button", { name: "提交举报" }));
+    await push(transport, { type: "removed", conversationId: G1, seq: 1 });
+    await flush();
+    expect(dialog()).toBeTruthy();
+    await act(async () => answer.resolve({ id: "r1" }));
+    await flush();
+    expect(toastText()).toBe("已提交举报");
+    expect(inDialog().getByRole("heading", { name: "要拉黑小安吗？" })).toBeTruthy();
   });
 });
 

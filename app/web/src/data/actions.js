@@ -43,7 +43,6 @@ import {
   applyMyName,
   applyNewerInWindow,
   applyOlder,
-  applyOlderInWindow,
   applyPosted,
   applyMessageUpdate,
   applyPrincipals,
@@ -96,6 +95,7 @@ import {
   setProposalStatus,
   setUploaded,
   setUploadProgress,
+  shownFrom,
   stayOf,
 } from "./model.js";
 
@@ -287,12 +287,12 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
 
   // ───────── what waits for the network goes out by itself (design 2026-12-24 C)
 
-  /** The waiting line `settleLine` has in hand, and the end of that: `{clientTxn, done}`. It reads as being sent while its request is out. */
-  let going = null;
+  /** clientTxn → the end of that, for each waiting line `settleLine` has in hand (one in a chat). It reads as being sent while its request is out. */
+  const going = new Map();
   /** The lines 改一下 was pressed on and is asking about (`reviseAsking`): they are the edit's, and do not go out by themselves. */
   const editing = new Set();
   /** Whether `p` holds up what was written after it in its chat: it waits for the network, or is on its way after having waited. */
-  const holdsUp = (p) => waitsForNetwork(p, now()) || going?.clientTxn === p.clientTxn;
+  const holdsUp = (p) => waitsForNetwork(p, now()) || going.has(p.clientTxn);
 
   /**
    * The lines `unsure` settles, as they were written: those nobody knows the fate of, and of those that wait for the network each chat's
@@ -324,12 +324,12 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       return !waits();
     };
     if (!waits()) return settle();
-    const mine = { clientTxn, done: settle() };
-    going = mine;
+    const done = settle();
+    going.set(clientTxn, done);
     try {
-      return await mine.done;
+      return await done;
     } finally {
-      if (going === mine) going = null;
+      if (going.get(clientTxn) === done) going.delete(clientTxn);
     }
   }
 
@@ -918,8 +918,8 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     const token = tokenFor(p.conversationId);
     editing.add(clientTxn);
     try {
-      if (going?.clientTxn === clientTxn && (p.lost || p.status !== "failed")) {
-        await going.done;
+      if (going.has(clientTxn) && (p.lost || p.status !== "failed")) {
+        await going.get(clientTxn);
         if (staleness(token) || getModel().pending[clientTxn]?.status !== "failed") return { ok: false, error: dropped("stale") };
       }
       return await takeBack(clientTxn, token);
@@ -1005,51 +1005,61 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     }
   }
 
-  /** Whether window `n` of the conversation (0: the held messages) is no longer what is shown: a page asked for it is nobody's then, nor is its failure. */
-  const replaced = (conversationId, n) => (getModel().windows[conversationId]?.n ?? 0) !== n;
-
-  /** `n`: the window the page was asked for, where it was asked for one. */
-  function historyFailure(err, token, conversationId, n = null) {
+  /** `gone`: the place the page was asked for is no longer shown, and that it did not come is nobody's failure. */
+  function historyFailure(err, token, conversationId, gone = false) {
     const error = errorOf(err);
     if (token.epoch === epoch() && error.status === 401) signedOut();
     if (!staleness(token) && error.status === 404) request({ conversation: conversationId });
-    return { ok: false, error: n !== null && replaced(conversationId, n) ? dropped("stale") : error };
+    return { ok: false, error: gone ? dropped("stale") : error };
   }
 
-  /** `conversation id#window number` → {promise} of the older-history request in flight (window 0: the held messages). */
+  /** What was asked for and is on its way, by the page it is: a scroll and a jump that want the same one share it. */
+  const pagesInFlight = new Map();
+  function pageBefore(conversationId, before, limit) {
+    const key = `${conversationId}#${stayOf(getModel(), conversationId)}#${before}#${limit}`;
+    const asked = pagesInFlight.get(key) ?? api.listMessages(conversationId, { before, limit });
+    pagesInFlight.set(key, asked);
+    const done = () => {
+      if (pagesInFlight.get(key) === asked) pagesInFlight.delete(key);
+    };
+    asked.then(done, done);
+    return asked;
+  }
+
+  /** `conversation id#seq` → {promise} of the request in flight for the messages before that one. */
   const olderInFlight = new Map();
-  /** Loads the page before the oldest message shown (the window's, when one is open); one request at a time per list. */
+  /**
+   * Loads the page before the oldest message shown (the window's, when one is open); one request at a time for a place. What is shown may be
+   * another list by the time it comes, or the same one reaching further: whose page it is then, model.js `applyOlder` says.
+   */
   function loadOlder(conversationId, { limit = 50 } = {}) {
     const win = getModel().windows[conversationId] ?? null;
-    const n = win?.n ?? 0;
-    const key = `${conversationId}#${n}`;
+    const conv = getModel().conversations[conversationId];
+    if (!conv || !(win ?? conv).hasOlder) return Promise.resolve({ ok: true, loaded: 0, hasOlder: false });
+    const before = shownFrom(getModel(), conversationId);
+    const key = `${conversationId}#${before}`;
     const inFlight = olderInFlight.get(key);
     if (inFlight) return inFlight.promise;
-    const conv = getModel().conversations[conversationId];
-    if (!conv || !(win ? win.hasOlder : conv.hasOlder)) return Promise.resolve({ ok: true, loaded: 0, hasOlder: false });
-    const held = win ? win.messages : getModel().messages[conversationId] ?? [];
-    const before = held.length > 0 ? held[0].seq : conv.position + 1;
     const token = tokenFor(conversationId);
     const entry = { promise: null };
     olderInFlight.set(key, entry);
     entry.promise = (async () => {
       try {
-        const page = await api.listMessages(conversationId, { before, limit });
+        const page = await pageBefore(conversationId, before, limit);
         // My whispers that follow these messages come with them (one update: nothing moves under the place kept).
         const whispers = staleness(token) ? [] : await whispersBefore(conversationId, before, page.messages?.[0]?.seq ?? 0, token);
         const why = staleness(token);
         if (why) return { ok: false, error: dropped(why) };
-        if (replaced(conversationId, n)) return { ok: false, error: dropped("stale") };
-        // (A sync began the list anew meanwhile, from a newer line: this page above it would leave out what lies between.)
-        if (!win && (getModel().messages[conversationId]?.[0]?.seq ?? before) > before) {
-          olderInFlight.delete(key);
-          return loadOlder(conversationId, { limit });
+        const next = applyOlder(getModel(), conversationId, page, before);
+        if (next === getModel()) {
+          // (A sync began the list anew meanwhile, from a newer line: this page above it would leave out what lies between.)
+          if (!win && !getModel().windows[conversationId]) return loadOlder(conversationId, { limit });
+          return { ok: false, error: dropped("stale") };
         }
-        const next = win ? applyOlderInWindow(getModel(), conversationId, page, n) : applyOlder(getModel(), conversationId, page);
         setModel(applyWhispers(next, whispers));
         return { ok: true, loaded: page.messages.length, hasOlder: page.nextBefore !== null };
       } catch (err) {
-        return historyFailure(err, token, conversationId, n);
+        return historyFailure(err, token, conversationId, shownFrom(getModel(), conversationId) !== before);
       } finally {
         if (olderInFlight.get(key) === entry) olderInFlight.delete(key);
       }
@@ -1073,20 +1083,22 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     const token = tokenFor(conversationId);
     const entry = { promise: null };
     newerInFlight.set(key, entry);
+    /** Whether the window is no longer what is shown: a page of what follows it is nobody's then. */
+    const replaced = () => getModel().windows[conversationId]?.n !== win.n;
     entry.promise = (async () => {
       try {
         // The service pages backwards only: the page below `newest + 1 + limit` holds the messages after `newest`.
-        const page = await api.listMessages(conversationId, { before: newest + 1 + limit, limit });
+        const page = await pageBefore(conversationId, newest + 1 + limit, limit);
         const whispers = staleness(token) ? [] : await whispersBefore(conversationId, newest + 1 + limit, page.messages?.[0]?.seq ?? 0, token);
         const why = staleness(token);
         if (why) return { ok: false, error: dropped(why) };
-        if (replaced(conversationId, win.n)) return { ok: false, error: dropped("stale") };
+        if (replaced()) return { ok: false, error: dropped("stale") };
         const had = getModel().windows[conversationId].messages.length;
-        setModel(applyWhispers(applyNewerInWindow(getModel(), conversationId, page, win.n), whispers));
+        setModel(applyWhispers(applyNewerInWindow(getModel(), conversationId, page, win.n, newest), whispers));
         const now = getModel().windows[conversationId];
         return { ok: true, loaded: now ? now.messages.length - had : page.messages.length, attached: !now };
       } catch (err) {
-        return historyFailure(err, token, conversationId, win.n);
+        return historyFailure(err, token, conversationId, replaced());
       } finally {
         if (newerInFlight.get(key) === entry) newerInFlight.delete(key);
       }
@@ -1169,29 +1181,36 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
 
   /**
    * Makes the first unread line after `after` (a read mark) shown, as `jumpToMessage` does a line whose seq is known: when it is not held, the
-   * window around that mark is loaded. Resolves {ok: true, seq}: that line (model.js `firstUnread`), or the last of the lines just
-   * after the mark when none of those counts.
+   * window around that mark is loaded, and what follows it until a line counts (a group may have taken in thirty people meanwhile, a notice
+   * each). Resolves {ok: true, seq}: that line (model.js `firstUnread`), or the last of the lines just after the mark when none counts.
    */
   async function jumpToUnread(conversationId, after) {
     const conv = getModel().conversations[conversationId];
     if (!conv) return { ok: false, error: dropped("not_found") };
     const n = ++windowCounter;
     jumps.set(conversationId, n);
-    const held = firstUnread(getModel(), conversationId, after);
-    if (held !== null) return { ok: true, seq: held };
+    let first = firstUnread(getModel(), conversationId, after);
+    if (first !== null) return { ok: true, seq: first };
     let near = null;
-    const res = await loadAround(conversationId, Math.max(after, attentionAfter(conv)) + 1, n, (messages) => {
+    let res = await loadAround(conversationId, Math.max(after, attentionAfter(conv)) + 1, n, (messages) => {
       near = messages.at(-1)?.seq ?? null;
       return near !== null;
     });
-    return res.ok ? { ok: true, seq: firstUnread(getModel(), conversationId, after) ?? near } : res;
+    first = firstUnread(getModel(), conversationId, after);
+    while (res.ok && first === null && getModel().windows[conversationId]?.n === n) {
+      res = await loadNewer(conversationId);
+      if (jumps.get(conversationId) !== n) return { ok: false, error: dropped("superseded") };
+      first = firstUnread(getModel(), conversationId, after);
+    }
+    // (Found all the same where the last page came too late: an older one may have joined the window to the newest messages meanwhile.)
+    return res.ok || first !== null ? { ok: true, seq: first ?? near } : res;
   }
 
   /** Loads the window around `seq` for jump `n` and shows it, when `has` finds in it what the jump is for. */
   async function loadAround(conversationId, seq, n, has) {
     const token = tokenFor(conversationId);
     try {
-      const page = await api.listMessages(conversationId, { before: seq + JUMP_AFTER, limit: JUMP_WINDOW });
+      const page = await pageBefore(conversationId, seq + JUMP_AFTER, JUMP_WINDOW);
       const found = !staleness(token) && has(page.messages ?? []);
       const whispers = found ? await whispersBefore(conversationId, seq + JUMP_AFTER, page.messages[0].seq, token) : [];
       const why = staleness(token);
@@ -2111,7 +2130,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
      */
     reviseFailed: (clientTxn) => {
       const p = getModel().pending[clientTxn];
-      if (p?.attachments || p?.file || p?.lost === "unknown" || (p?.status === "sending" && going?.clientTxn === clientTxn)) return reviseAsking(clientTxn);
+      if (p?.attachments || p?.file || p?.lost === "unknown" || (p?.status === "sending" && going.has(clientTxn))) return reviseAsking(clientTxn);
       return setModel(refillComposer(getModel(), clientTxn));
     },
     // Several files in one message (design 2026-12-01 §5; the composer is T8's).
@@ -2354,11 +2373,12 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     reset() {
       // (A 不回答 still in its 撤销 window was P's decision: it goes now, never lost with the page's state.)
       declineNow();
+      pagesInFlight.clear();
       olderInFlight.clear();
       newerInFlight.clear();
       jumps.clear();
       unsure.stop();
-      going = null;
+      going.clear();
       editing.clear();
       // Uploads stop; their entries become failed (the model's reset) and can be retried from the files kept here.
       for (const [clientTxn, job] of jobs) {

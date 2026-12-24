@@ -7,7 +7,7 @@ import { groupTitle } from "../auth/validation.js";
 import { ME } from "../data/identities.js";
 import { convTitle, entity, isAgent, isMyAgent, nameOf } from "../state/selectors.js";
 import { groupMembers } from "../state/nameOrder.js";
-import { groupFull, pictureConv } from "../state/social.js";
+import { groupFull, groupTakesChanges, pictureConv } from "../state/social.js";
 import { useUp } from "../state/appHistory.js";
 import { Avatar, ConvAvatar, Tag, Btn, Field, IdentityLine, KV, Reason, focusInvalid } from "../ui/primitives.jsx";
 import { AgentPicker, groupAgentError } from "./AgentFriends.jsx";
@@ -28,7 +28,7 @@ const aboutOf = (state, id) => {
 /** A group begun with Agents: its members have controls of their own, and its picture is always its members' faces. */
 const begunWithAgents = (conv) => conv.social?.kind === "group";
 /** Whether those controls are here: the site's switch for groups of Agents. */
-const agentControls = (state, conv) => begunWithAgents(conv) && Boolean(state.social?.groups);
+const agentControls = (state, conv) => begunWithAgents(conv) && groupTakesChanges(state, conv);
 
 /** With more members than FOLD_OVER the list shows the first FOLD_TO and my own Agents (they have controls here), and one button shows everybody,
  * and folds them again: what stands under the list stays within reach. */
@@ -68,6 +68,7 @@ function Members({ conv }) {
   const ids = groupMembers(state, conv);
   const long = ids.length > FOLD_OVER;
   const folded = long && !all;
+  const full = groupFull(ids.length);
   const shown = folded ? ids.filter((id, i) => i < FOLD_TO || isMyAgent(state, id)) : ids;
   // (Folded again: the rows over the button are gone, and the page with them. The button that was pressed stays in sight.)
   const fold = useRef(null);
@@ -117,9 +118,9 @@ function Members({ conv }) {
       </ul>
       <div className="stack-actions">
         {long && <Btn ref={fold} aria-expanded={all} onClick={() => setAll(!all)}>{all ? "收起成员" : `查看全部 ${ids.length} 位成员`}</Btn>}
-        {agentControls(state, conv) && !groupFull(ids.length) && <Btn onClick={() => setDialog({ kind: "pull" })}>拉 Agent 进群</Btn>}
-        <Btn variant="primary" onClick={() => setDialog({ kind: "add" })}>添加成员</Btn>
-        {!begunWithAgents(conv) && <Reason>只能添加你的好友和你自己的 Agent，群里最多 500 人。</Reason>}
+        {agentControls(state, conv) && !full && <Btn onClick={() => setDialog({ kind: "pull" })}>拉 Agent 进群</Btn>}
+        {groupTakesChanges(state, conv) && !full && <Btn variant="primary" onClick={() => setDialog({ kind: "add" })}>添加成员</Btn>}
+        {full ? <Reason>{groupErrorText("add", { code: "group_full" })}</Reason> : !begunWithAgents(conv) && <Reason>只能添加你的好友和你自己的 Agent，群里最多 500 人。</Reason>}
       </div>
       {dialog?.kind === "add" && <AddMemberModal conv={conv} onClose={close} />}
       {dialog?.kind === "pull" && <AgentPicker conv={conv} onClose={close} />}
@@ -221,7 +222,7 @@ export function GroupProfile({ conv }) {
       </div>
       <ChatChoices conv={conv} />
       <Members conv={conv} />
-      {creator && (!begunWithAgents(conv) || agentControls(state, conv)) && <Rename conv={conv} />}
+      {creator && groupTakesChanges(state, conv) && <Rename conv={conv} />}
       {creator && !begunWithAgents(conv) && (
         <>
           <h3>群头像</h3>

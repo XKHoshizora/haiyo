@@ -28,6 +28,16 @@ export const ATTACH_LINE = "附上这条消息（管理员会看到这条消息�
 const titleOf = (target, name) =>
   target.kind === "message" ? "举报这条消息" : target.kind === "group" ? `举报群“${name}”` : `举报${name}`;
 
+/** What there is no longer to report, in a sentence, or "": a group I am not in, a message taken back or removed or out of my sight (the
+ * service takes a report of neither: social/content-reports.ts). A person can be reported after we parted. */
+function goneText(state, target) {
+  if (target.kind !== "group" && target.kind !== "message") return "";
+  const conv = state.convs[target.conversationId];
+  if (target.kind === "group") return conv ? "" : "你已不在这个群里，不能再举报。";
+  const held = conv && [...conv.messages, ...(conv.window?.messages ?? [])].find((m) => m.seq === target.seq);
+  return !conv || held?.removed ? "这条消息已经看不到了，不能再举报。" : "";
+}
+
 /**
  * `target`: `{kind: "agent", agentId}` | `{kind: "person", personId}` | `{kind: "group", conversationId, title}` |
  * `{kind: "message", conversationId, seq, senderId}`; `agentId` alone is the Agent kind (the social chat's own entry, DetailsPanel.jsx).
@@ -49,28 +59,29 @@ export function ReportModal({ target: given, agentId, onClose, returnTo }) {
   const writer = target.kind === "person" ? target.personId : target.kind === "message" ? ownerOf(state, target.senderId) : null;
   const blockable = writer && writer !== ME && !iBlocked(state, writer) ? writer : null;
 
-  const submit = async () => {
+  // What is reported went while this was open: 提交举报 could only fail. What I have written stays, to be used elsewhere. (Not while my report
+  // is on its way, whose answer says how that went.)
+  const gone = busy === null ? goneText(state, target) : "";
+
+  const send = () => {
     const extra = note.trim() ? { note: note.trim() } : {};
-    let res;
-    if (target.kind === "agent") {
-      const text = (e) => (e?.code === "not_found" ? "举报没有提交成功，这个 Agent 可能已被删除。" : socialErrorText(e));
-      res = await run("report", () => actions.reportAgent({ agentId: target.agentId, reason, ...extra }), text);
-    } else {
-      const body =
-        target.kind === "person"
-          ? { kind: "person", personId: target.personId }
-          : target.kind === "group"
-            ? { kind: "group", conversationId: target.conversationId }
-            : { kind: "message", conversationId: target.conversationId, seq: target.seq, attach };
-      const text = (e) => (e?.code === "not_found" ? "举报没有提交成功，可能已经看不到了。" : socialErrorText(e));
-      res = await run("report", () => actions.reportContent({ ...body, reason, ...extra }), text);
-    }
-    if (!res.ok) return;
-    const notice = reportNotice(res.value);
+    if (target.kind === "agent") return actions.reportAgent({ agentId: target.agentId, reason, ...extra });
+    const body =
+      target.kind === "person"
+        ? { kind: "person", personId: target.personId }
+        : target.kind === "group"
+          ? { kind: "group", conversationId: target.conversationId }
+          : { kind: "message", conversationId: target.conversationId, seq: target.seq, attach };
+    return actions.reportContent({ ...body, reason, ...extra });
+  };
+  const refused = (e) =>
+    e?.code !== "not_found" ? socialErrorText(e) : target.kind === "agent" ? "举报没有提交成功，这个 Agent 可能已被删除。" : "举报没有提交成功，可能已经看不到了。";
+  const submit = () => run("report", async () => {
+    const notice = reportNotice(await send());
     dispatch({ type: "toast", text: notice });
     if (blockable) setOffer({ id: blockable, notice });
     else onClose();
-  };
+  }, refused);
 
   const block = async () => {
     const res = await run("block", () => actions.blockPrincipal(offer.id), (e) => friendErrorText("block", e));
@@ -108,7 +119,7 @@ export function ReportModal({ target: given, agentId, onClose, returnTo }) {
       footer={
         <>
           <Btn data-autofocus disabled={busy !== null} onClick={onClose}>取消</Btn>
-          <Btn variant="primary" disabled={busy !== null} onClick={submit}>
+          <Btn variant="primary" disabled={busy !== null || gone !== ""} onClick={submit}>
             {busy !== null ? "提交中…" : "提交举报"}
           </Btn>
         </>
@@ -136,7 +147,7 @@ export function ReportModal({ target: given, agentId, onClose, returnTo }) {
           {ATTACH_LINE}
         </label>
       )}
-      <p className="muted">{ownAgent ? "管理员看不到这个聊天里的其他内容。" : "被举报的人不会知道是谁举报的。"}</p>
+      <p className="muted" aria-live="polite">{gone ? gone : ownAgent ? "管理员看不到这个聊天里的其他内容。" : "被举报的人不会知道是谁举报的。"}</p>
     </Modal>
   );
 }
