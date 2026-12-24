@@ -264,14 +264,18 @@ jobs:
         run: npm test
       - run: npm run build
 
+  # Chromium on every push. WebKit (Safari's engine) only by hand: Actions tab > Verify > Run workflow > tick "webkit".
   e2e:
-    name: browser suite (Chromium, part ${{ matrix.shard }}/4)
+    name: browser suite (${{ matrix.browser.name }}, part ${{ matrix.shard }}/4)
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
+        browser: ${{ fromJSON(inputs.webkit && '[{"id":"chromium","name":"Chromium"},{"id":"webkit","name":"WebKit"}]' || '[{"id":"chromium","name":"Chromium"}]') }}
         shard: [1, 2, 3, 4]
+    env:
+      E2E_WEBKIT: ${{ matrix.browser.id == 'webkit' && '1' || '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -301,9 +305,9 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-chromium-${{ runner.os }}-${{ steps.pw.outputs.version }}
+          key: playwright-${{ matrix.browser.id }}-${{ runner.os }}-${{ steps.pw.outputs.version }}
       # Downloads the browser only when the cache did not hold it; always adds the system libraries it needs.
-      - run: npx playwright install --with-deps chromium
+      - run: npx playwright install --with-deps ${{ matrix.browser.id }}
         working-directory: app/web
       # Each part has its own Postgres and its own service; Playwright takes every 4th share of the spec files.
       - run: npm run e2e -- --shard=${{ matrix.shard }}/4
@@ -312,59 +316,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-report-chromium-${{ matrix.shard }}
-          path: |
-            app/web/playwright-report
-            app/web/e2e/playwright-report
-            app/web/e2e/test-results
-          retention-days: 7
-          if-no-files-found: ignore
-
-  # Opt-in: Actions tab > Verify > Run workflow > tick "webkit". Never runs on a push.
-  e2e-webkit:
-    name: browser suite (WebKit)
-    if: github.event_name == 'workflow_dispatch' && inputs.webkit
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    env:
-      E2E_WEBKIT: "1"
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: |
-            app/service/package-lock.json
-            app/web/package-lock.json
-      - name: Start Postgres
-        run: |
-          docker run -d --name pg -p 5432:5432 --tmpfs /var/lib/postgresql \
-            -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=af_test \
-            postgres:18 -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_connections=200
-          for i in $(seq 1 60); do docker exec pg pg_isready -h 127.0.0.1 -U postgres -d af_test && exit 0; sleep 1; done
-          docker logs pg; exit 1
-      - run: npm ci
-        working-directory: app/service
-      - run: npm ci
-        working-directory: app/web
-      - name: Playwright version
-        id: pw
-        working-directory: app/web
-        run: echo "version=$(node -p "require('./node_modules/@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@v4
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-webkit-${{ runner.os }}-${{ steps.pw.outputs.version }}
-      - run: npx playwright install --with-deps webkit
-        working-directory: app/web
-      - run: npm run e2e
-        working-directory: app/web
-      - name: Keep the report
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: playwright-report-webkit
+          name: playwright-report-${{ matrix.browser.id }}-${{ matrix.shard }}
           path: |
             app/web/playwright-report
             app/web/e2e/playwright-report

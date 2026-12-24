@@ -1,6 +1,6 @@
 // A video or an audio file plays in the chat (item Q), in a real browser against the real service: the player shows the first frame (metadata loaded, not
 // the whole file), plays inline through byte ranges (the service answers 206), the card with its download stays under it; a file this browser cannot play
-// (a QuickTime .mov: Chromium does not claim it) stays the file card; a portrait clip growing the list (its metadata arrives after it was laid out as 16:9) does
+// (a QuickTime .mov: Chromium does not claim it) stays the file card, and in one that can (Safari's engine: an iPhone's own recordings) it is a player too; a portrait clip growing the list (its metadata arrives after it was laid out as 16:9) does
 // not push the newest message under the composer. The media are small checked-in files (e2e/fixtures/media: clip.webm and portrait.webm are VP8, memo.mp3,
 // clip.mov is MPEG-4 in a QuickTime box), made with `ffmpeg -f lavfi -i testsrc=size=WxH:rate=10 -t 2 -c:v libvpx`, `-i sine=frequency=440:duration=2 -c:a libmp3lame`
 // and `-c:v mpeg4 -f mov`.
@@ -34,7 +34,7 @@ test("a video plays in its bubble through byte ranges, an audio file has its pla
   await sendFile(page, bo.displayName, { name: "clip.mov", mimeType: "video/quicktime", buffer: fixture("clip.mov") });
 
   // The video: a player with controls that loaded its metadata (the first frame), paused, inside the column, a download link beneath.
-  const figure = chat.locator("figure.attachment-media.attachment-video");
+  const figure = chat.locator("figure.attachment-media.attachment-video").filter({ hasText: "clip.webm" });
   await expect(figure).toHaveCount(1);
   const video = figure.locator("video");
   await expect.poll(() => video.evaluate((v) => v.readyState)).toBeGreaterThanOrEqual(1);
@@ -60,10 +60,17 @@ test("a video plays in its bubble through byte ranges, an audio file has its pla
   await expect(audio).toHaveCount(1);
   expect(await audio.evaluate((a) => [a.controls, a.autoplay, a.preload])).toEqual([true, false, "metadata"]);
   await expect(chat.getByRole("link", { name: /下载 memo\.mp3/ })).toBeVisible();
-  // The file Chromium does not claim: the card, with its download.
+  // The file Chromium does not claim: the card, with its download. Where the browser claims it: a player, with its first frame and its download.
+  const claimed = await page.evaluate(() => document.createElement("video").canPlayType("video/quicktime") !== "");
   const card = chat.locator(".file-card", { hasText: "clip.mov" });
-  await expect(card).toHaveCount(1);
+  const player = chat.locator("figure.attachment-media.attachment-video").filter({ hasText: "clip.mov" });
+  await expect(card).toHaveCount(claimed ? 0 : 1);
+  await expect(player).toHaveCount(claimed ? 1 : 0);
   await expect(card.locator("video")).toHaveCount(0);
+  if (claimed) {
+    await expect.poll(() => player.locator("video").evaluate((v) => v.videoWidth)).toBeGreaterThan(0);
+    await expect(player.getByRole("link", { name: /下载 clip\.mov/ })).toBeVisible();
+  }
   await polishShot(page, "ui2-media-fallback");
   // The column did not widen for any of it.
   expect(await page.evaluate(() => document.querySelector("ol.messages").scrollWidth <= document.querySelector("ol.messages").clientWidth)).toBe(true);

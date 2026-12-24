@@ -201,7 +201,8 @@ test("a tapped link to a public page or a reset mail loads that page, the query 
   await page.waitForTimeout(300);
   expect(new URL(page.url()).pathname).toBe("/");
   await emit(page, "open", { path: "/terms" });
-  await expect(page).toHaveURL(/\/terms$/);
+  // (Loaded, not only its address there: WebKit takes the next address for an interruption of a page still loading.)
+  await page.waitForURL(/\/terms$/);
   await page.goto("/");
   await expect(rail(page)).toBeVisible();
   const requested = [];

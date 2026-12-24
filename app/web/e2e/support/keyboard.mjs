@@ -1,6 +1,6 @@
-// An on-screen keyboard as iOS has it, for Chromium: the window (the layout viewport) keeps its height, the visual viewport shrinks by the keyboard and
+// An on-screen keyboard as iOS has it, for the suite's browsers: the window (the layout viewport) keeps its height, the visual viewport shrinks by the keyboard and
 // may be panned down (`offsetTop`) to the focused field. The page's own `window.visualViewport` is kept (the app subscribed to it at mount): its `height`
-// and `offsetTop` read an emulated state (`window.__kbd`) and its `resize` and `scroll` events are fired. Chromium still paints the whole window — this
+// and `offsetTop` read an emulated state (`window.__kbd`) and its `resize` and `scroll` events are fired. The browser still paints the whole window — this
 // guards the layout arithmetic (where the app puts its boxes for a given visual viewport), not what iOS paints or how Safari pans.
 //
 // Two ways to drive it:
@@ -10,6 +10,7 @@
 //   will be (WebKit's reveal rule, as measured in the simulator); the focus leaving every text field closes it. `window.scrollTo(0, 0)` pans the visible
 //   part back (what the platform does with a document scroll), so the app's safety net can be seen working.
 import { expect } from "@playwright/test";
+import { engineOf, finger } from "./touch.mjs";
 
 /** Installs the emulated visual viewport once per page (its state: `window.__kbd`). */
 function install(page) {
@@ -152,20 +153,33 @@ export async function recordFrames(page) {
 /** The shell's safety-net count (ui/composerKeyboard.js: a reveal scrolled back). */
 export const revealResets = (page) => page.evaluate(() => Number(document.querySelector(".app").getAttribute("data-reveal-resets") ?? 0));
 
-/** A touch that starts on `locator`'s centre and moves `dy` px (a scroll or a drag, not a tap), through the DevTools protocol. */
+/** A touch that starts on `locator`'s centre and moves `dy` px up (a scroll or a drag, not a tap). */
 export async function dragOn(page, locator, dy = 40) {
   const box = await locator.boundingBox();
   const x = box.x + box.width / 2;
   const y = box.y + box.height / 2;
-  const cdp = await page.context().newCDPSession(page);
-  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
-  for (let i = 1; i <= 4; i += 1) await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y - (dy * i) / 4 }] });
-  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-  await cdp.detach();
+  await finger(page, { x, y }, { path: [1, 2, 3, 4].map((i) => ({ x, y: y - (dy * i) / 4 })) });
 }
 
-/** An iPhone's safe-area insets (the notch's 47px on top, the home indicator's 34px below): `env(safe-area-inset-*)` reads them (Chromium's emulation). */
+/**
+ * An iPhone's safe-area insets (the notch's 47px on top, the home indicator's 34px below), as `env(safe-area-inset-*)` reads them: Chromium's emulation. WebKit
+ * has none off a phone: there every rule of the page that asks for an inset is put anew with its number in it.
+ */
 export async function safeAreaInsets(page, { top = 47, bottom = 34 } = {}) {
+  if (engineOf(page) === "webkit") {
+    await page.evaluate((insets) => {
+      const asked = /env\(\s*safe-area-inset-(top|right|bottom|left)\s*\)/g;
+      for (const sheet of document.styleSheets) {
+        [...sheet.cssRules].forEach((rule, i) => {
+          const css = rule.cssText.replace(asked, (_, side) => `${insets[side]}px`);
+          if (css === rule.cssText) return;
+          sheet.deleteRule(i);
+          sheet.insertRule(css, i);
+        });
+      }
+    }, { top, right: 0, bottom, left: 0 });
+    return null;
+  }
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: { top, topMax: top, left: 0, leftMax: 0, bottom, bottomMax: bottom, right: 0, rightMax: 0 } });
   return cdp;
