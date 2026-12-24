@@ -4,7 +4,7 @@
 import { test, expect } from "./support/fixtures.mjs";
 import { befriend, createGroupApi, sendApi, uniq } from "./support/accounts.mjs";
 import { agentApi } from "./support/tools.mjs";
-import { chatPane, chooseModelUi, composer, createAgentUi, expectStored, goTo, listRow, messageList, openAgentDetail, openChat, pickAvatarUi, sendFile } from "./support/app.mjs";
+import { chatPane, chooseModelUi, composer, createAgentUi, expectStored, goTo, listRow, messageList, openAgentDetail, openChat, openGroupProfile, pickAvatarUi, sendFile } from "./support/app.mjs";
 import { canControlService } from "./support/control.mjs";
 import { modelStub } from "./support/model-stub.mjs";
 import { png } from "./support/files.mjs";
@@ -123,7 +123,7 @@ test("nothing scrolls sideways from 320 to 430", async ({ people }) => {
   }
 });
 
-test("a phone of 360 at 200 %: a group's messages keep their room, and what can be done with an unsent one stands inside the page", async ({ people }) => {
+test("a phone of 360 at 200 %: a group's messages keep their room, and what can be done with an unsent one, or on the group's page, stands inside the page", async ({ people }) => {
   // (The browser's own zoom, not a pinch: the page is laid out in half the pixels.)
   const ann = await people.member("Ann", { contextOptions: { viewport: { width: 180, height: 390 }, hasTouch: true, deviceScaleFactor: 4 } });
   const others = [await people.member("Bo", { open: false }), await people.member("Cy", { open: false })];
@@ -142,6 +142,12 @@ test("a phone of 360 at 200 %: a group's messages keep their room, and what can 
   const away = await messageList(chat).getByRole("button", { name: "删除" }).boundingBox();
   for (const box of [again, away]) expect(box.x + box.width).toBeLessThanOrEqual(180);
   expect(away.y).toBeGreaterThanOrEqual(again.y + again.height);
+  const about = await openGroupProfile(page, title);
+  for (const button of await about.getByRole("button").all()) {
+    const box = await button.boundingBox();
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(180);
+  }
 });
 
 test("every field is 16px or more on a touch screen, so iOS does not zoom in; and a tap leaves no hover behind", async ({ people }) => {
