@@ -531,13 +531,15 @@ export function helloLine(ownerAppellation: string | null): string {
   ].join("\n");
 }
 
+/** What is never kept (memory/clean.ts `holdsSecret`): so that it does not say it has kept a password while the line under its answer says it was not. */
+export const NEVER_KEPT = "只有密码、密钥和卡号，系统从来不记：主人要你记这些时，照实说不会记下来。";
+
 /**
  * What an Agent with memory on is told in its own conversation (in onboarding too, where reviews run as well; not in a group), notes or
- * not: that it has memory, so that it never tells its owner it cannot keep anything; and what is never
- * kept (memory/clean.ts `holdsSecret`), so that it does not say it has kept a password while the line under its answer says it was not.
+ * not: that it has memory, so that it never tells its owner it cannot keep anything.
  */
 const MEMORY_ON =
-  "你有记忆：每次聊完，系统会把值得长期记住的事整理成笔记，以后的对话里会交给你。主人让你记住或忘掉什么时，自然地答应就行，不要说自己没有记忆、记不住或没法保存，也不要逐条复述你的笔记来证明。只有密码、密钥和卡号，系统从来不记：主人要你记这些时，照实说不会记下来。";
+  `你有记忆：每次聊完，系统会把值得长期记住的事整理成笔记，以后的对话里会交给你。主人让你记住或忘掉什么时，自然地答应就行，不要说自己没有记忆、记不住或没法保存，也不要逐条复述你的笔记来证明。${NEVER_KEPT}`;
 
 /**
  * A system text as it was composed: the whole `text`, and its notes passage (`notesPassage`; "" when there is none) apart from the

@@ -9,7 +9,7 @@ import { insertMessage } from "../src/messages/model.ts";
 import { contextBudget } from "../src/agents/runtime/context.ts";
 import { FINAL_LINES, LONGEST_FINAL_LINE } from "../src/agents/runtime/loop.ts";
 import { isRunEnd, type Prepared, type ToolOutcome } from "../src/agents/runtime/port.ts";
-import { CARE, DIAGRAM_LINE, NO_TOOLS, noTools, REPLY_LANGUAGE_FOR, systemPrompt, toolsPassage, withHistory } from "../src/agents/runtime/prompt.ts";
+import { CARE, DIAGRAM_LINE, NEVER_KEPT, NO_TOOLS, noTools, REPLY_LANGUAGE_FOR, systemPrompt, toolsPassage, withHistory } from "../src/agents/runtime/prompt.ts";
 import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worker.ts";
 import type { Config } from "../src/config.ts";
 import { CONTEXT_HEADROOM, estimateTokens, holdTokens, TOOL_PREAMBLE_TOKENS, TOOL_TEXT_FACTOR } from "../src/metering/tokens.ts";
@@ -955,7 +955,7 @@ const SETUP_GROWTH = (() => {
     "<af-persona>完整的人格设定正文</af-persona>",
     "主人会看到一张卡片。只有主人点了确认，这份设定才会生效；在那之前，不要说你的设定已经改好或已经生效。\n\n",
   ].join("\n");
-  return estimateTokens(text.slice(from, text.indexOf("你有记忆："))) - estimateTokens(was) + estimateTokens(`\n\n${CARE}`) + estimateTokens("只有密码、密钥和卡号，系统从来不记：主人要你记这些时，照实说不会记下来。");
+  return estimateTokens(text.slice(from, text.indexOf("你有记忆："))) - estimateTokens(was) + estimateTokens(`\n\n${CARE}`) + estimateTokens(NEVER_KEPT);
 })();
 
 describe("the tools' definitions, and room for what they bring back, in the context plan", () => {
