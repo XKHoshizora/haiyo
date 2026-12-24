@@ -137,7 +137,7 @@ const versionOf = async (errandId: string): Promise<number> => Number((await db.
 const FAR = 4_000_000_000_000_000;
 
 describe("K2: a refresh is never scheduled at the old version", () => {
-  test("bumpCard raises the version exactly once, at every call (and marks the push)", async () => {
+  test("bumpCard raises the version exactly once in a transaction (and marks the push)", async () => {
     const s = await delivered();
     await db.query("update errands set version = $2 where id = $1", [s.errand.id, FAR]);
     await db.tx((t) => bumpCard(t, s.errand.id));
