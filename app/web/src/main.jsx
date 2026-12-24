@@ -17,6 +17,7 @@ import { startShell } from "./shell/bridge.js";
 import { startKbdFlags } from "./ui/kbdFlags.js";
 import { startKbdDebug } from "./ui/kbdDebug.js";
 import { startTheme } from "./ui/theme.js";
+import { whenStyled } from "./ui/whenStyled.js";
 
 installStaleChunkReload();
 startTheme(); // (外观: what public/theme.js applied before the first paint, kept and followed from here on.)
@@ -26,8 +27,10 @@ startShell(); // (The iOS app's shell, when this page is in it: `hello` and its 
 const kbd = startKbdFlags();
 if (kbd.debug) startKbdDebug();
 
-createRoot(document.getElementById("root")).render(
-  <React.StrictMode>
-    <App />
-  </React.StrictMode>,
+whenStyled(() =>
+  createRoot(document.getElementById("root")).render(
+    <React.StrictMode>
+      <App />
+    </React.StrictMode>,
+  ),
 );
