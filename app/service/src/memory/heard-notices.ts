@@ -71,7 +71,7 @@ async function rewriteNotices(
       if (!linked) continue;
       const next = givenUp(o.rewrite(line));
       if (next === line) continue;
-      await t.query("update messages set body = jsonb_set(body, array['lines', $3::int::text], to_jsonb($2::text)) where id = $1", [r.id, next, i]);
+      await t.query("update messages set body = jsonb_set(body, array['lines', $3::int::text], $2::jsonb) where id = $1", [r.id, JSON.stringify(next), i]);
       written = true;
     }
     if (written && r.owner_id) changed.push({ conversationId: r.conversation_id, seq: Number(r.seq), ownerId: r.owner_id });

@@ -131,6 +131,7 @@ describe("the erasure completes whatever the person did", () => {
 
 it("a receipt of which a part did not open keeps its ids and loses that part: it may be about them", async () => {
   const o = await enrolledOwner(app, db);
+  await db.query("update operators set linked_principal_id = $2, link_confirmed_at = now() where id = $1", [o.operatorId, (await makePerson(db, `me_${randomUUID().slice(0, 6)}`)).id]);
   await setCeiling(db, "owner", 10_000n * 1_000_000n);
   const [p, other] = [await person(), await person()];
   const granted = async (id: string) => {

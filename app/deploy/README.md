@@ -319,7 +319,9 @@ open what the database holds.
      of an object. Stop the service, take a dump, restore it into a **new** database (Backup and restore, above), point the service at that one and
      start it. (It is stopped meanwhile because what is written after the dump would be lost.) When it has started and you have looked round, delete the
      old database with its backups, the dump of step 2 and the store's old versions. Until this is done a backup from before can be read by anybody
-     who has it, and the privacy policy says that none can.
+     who has it, and the privacy policy says that none can. (Rehearsed on 2026-12-24 with a small database on Postgres 16: dumped before and after the
+     locking, both restored without an error, the service started on the second and showed everything, and refused to start with another key. The
+     tools must be as new as the server: a `pg_dump` of 16 refuses a server of 18.)
   7. Look for yourself: `node scripts/dev/words-in-dump.mjs --words <a list> --dump <af.sql> --files <a folder>` counts how many of the words you know
      somebody wrote (a line each) lie open in a dump written out as plain SQL (`pg_restore -f af.sql af.dump`), and in a folder with a copy of the files and a
      day of logs. It prints numbers and tables' names, never a word.
