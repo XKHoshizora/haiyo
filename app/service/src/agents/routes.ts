@@ -143,7 +143,7 @@ const agentSettings = {
   reasoning: reasoning.optional(),
   /** The level of its replies for others, and of its proactive replies (Owner decision 2026-11-26): any level; the effective one runs. */
   othersReasoning: reasoning.optional(),
-  proactiveReasoning: reasoning.optional(),
+  proactiveReasoning: reasoning.nullable().optional(),
   model: model.optional(),
 };
 
@@ -200,7 +200,7 @@ const agentView = z.object({
   reasoning,
   /** The owner's view only: the saved levels for others' replies and for proactive ones (the effective level is what runs). */
   othersReasoning: reasoning,
-  proactiveReasoning: reasoning,
+  proactiveReasoning: reasoning.nullable(),
   model: modelChoice(z.string()),
   modelUsable: z.boolean(),
   paused: z.boolean(),
@@ -483,7 +483,7 @@ export function registerAgentRoutes(
         ownerAppellation: b.ownerAppellation ?? null,
         reasoning: b.reasoning ?? "none",
         othersReasoning: b.othersReasoning ?? "none",
-        proactiveReasoning: b.proactiveReasoning ?? "none",
+        proactiveReasoning: b.proactiveReasoning ?? null,
         model: b.model ?? null,
       };
       // 按档案生成: remember the press with the greeting, before the worker can claim it. No call to either model here.
@@ -634,7 +634,10 @@ export function registerAgentRoutes(
         const sameModel = JSON.stringify(next.model) === JSON.stringify(current.model);
         const asked: LevelAsked[] = [
           ...("model" in patch || "reasoning" in patch ? [{ level: next.reasoning, ...(sameModel ? { saved: current.reasoning } : {}) }] : []),
-          ...(["othersReasoning", "proactiveReasoning"] as const).flatMap((key) => (key in patch ? [{ level: next[key], forOthers: true, ...(sameModel ? { saved: current[key] } : {}) }] : [])),
+          ...(["othersReasoning", "proactiveReasoning"] as const).flatMap((key) => {
+            const level = key in patch ? next[key] : null;
+            return level === null ? [] : [{ level, forOthers: true, ...(sameModel && current[key] !== null ? { saved: current[key] } : {}) }];
+          }),
         ];
         if (asked.length > 0) await assertModelChoice(t, me.id, next.model, asked, config, sameModel);
         const updated = await updateAgent(t, current, patch);

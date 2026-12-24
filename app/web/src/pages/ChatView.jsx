@@ -687,6 +687,12 @@ export function ChatView({ conv, covered = false, shown = true }) {
   const citedCard = useRef(null);
   useLayoutEffect(() => {
     if (!focus || focus.convId !== conv.id) return;
+    // (The chat's own results would lie over the message: they close, and the jump is made once the messages are back.)
+    if (showHits) {
+      setSearching(false);
+      setQuery("");
+      return;
+    }
     const seq = drawnFrom(focus.seq)?.seq;
     const node = [...(listRef.current?.children ?? [])].find((li) => li.dataset.msg === `m${seq}`);
     if (!node) return;
@@ -717,7 +723,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
     card.setAttribute("data-cited", "");
     citedCard.current = card;
     land(card);
-  }, [focus, conv.id, messages, dispatch]);
+  }, [focus, conv.id, messages, showHits, dispatch]);
 
   useEffect(() => {
     if (flash === null) return undefined;

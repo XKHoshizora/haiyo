@@ -6,13 +6,14 @@ import { NO_GROUP_TITLE } from "../agents/runtime/prompt.ts";
 import { timersOfAgent } from "../agents/timers/routes.ts";
 import { agentRoom, learnedView, ownerRoom } from "../memory/routes.ts";
 import { selfPage } from "../memory/self.ts";
+import { listMessages } from "../messages/read.ts";
 import { listProviders } from "../providers/store.ts";
 import { accountView, type Principal } from "../session.ts";
 import { contactsOfAgent } from "../social/agent-contacts.ts";
 import { socialView } from "../social/friends.ts";
 import { friendsOf } from "../social/friendships.ts";
 import { socialIsOn } from "../social/require-social.ts";
-import { syncView, type SyncConversation } from "../sync/read.ts";
+import { SYNC_MESSAGES_PER_CONVERSATION, syncView, type SyncConversation } from "../sync/read.ts";
 import { LEFT, lineOf, whoIs, type Names, type Place, type Who } from "./lines.ts";
 
 /**
@@ -165,6 +166,16 @@ export async function readChats(deps: FastifyInstance["deps"], me: string): Prom
   for (const m of view.messages) {
     const chat = chatOf.get(m.conversationId);
     if (chat && lineOf(m, me, names, chat.place) !== null) chat.last = m.createdAt;
+  }
+  // (The newest of each chat came with it. Where all of them were notices the app hides, what was said before them is looked for.)
+  for (const c of view.conversations) {
+    const chat = chatOf.get(c.id);
+    let before = c.lastSeq > SYNC_MESSAGES_PER_CONVERSATION ? c.lastSeq + 1 : null;
+    while (chat?.last === null && before !== null) {
+      const page = await listMessages(deps.db, me, c.id, { before, limit: 100 }, deps.config);
+      chat.last = page?.messages.findLast((m) => lineOf(m, me, names, chat.place) !== null)?.createdAt ?? null;
+      before = page?.nextBefore ?? null;
+    }
   }
   return { chats: chats.sort((a, b) => Date.parse(b.last ?? b.made) - Date.parse(a.last ?? a.made)), names };
 }

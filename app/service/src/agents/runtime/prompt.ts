@@ -7,7 +7,7 @@ import type { Place } from "../../social/place.ts";
 import { siteDateTime } from "../tools/clock.ts";
 import { INSIDE_MAX, pendingStart, tokenRef } from "../tools/tokens.ts";
 import { besideNote } from "./beside.ts";
-import { detectLanguage, type ReplyLanguage } from "./language.ts";
+import { spokenIn, type ReplyLanguage } from "./language.ts";
 
 /**
  * The system text of a reply (spec 6.5 "发给模型的内容"). In the Agent's own conversation (`systemPrompt`): the site's
@@ -80,10 +80,10 @@ function writtenIn(language: ReplyLanguage | null, whose: string, reader: string
 const toOwnerIn = (language: ReplyLanguage | null | undefined): string => writtenIn(language ?? null, "主人平时和你说话的语言", "主人跟你说的就是这种语言");
 /** The line for the first message to the other side: nothing of theirs is known, so it is in the language the owner asked in. */
 const asAskedIn = (language: ReplyLanguage | null | undefined): string => writtenIn(language ?? null, "主人这次说话的语言", "主人托付你时说的就是这种语言");
-/** The line for a text to the other side of `thread`. */
-function toThemIn(thread: ReadonlyArray<{ from: string; text: string }>, opening: string | null): string {
+/** The line for a text to the other side of `thread`; `names`: those in it, which say nothing of its language. */
+function toThemIn(thread: ReadonlyArray<{ from: string; text: string }>, opening: string | null, names: readonly string[]): string {
   const said = [opening ?? "", ...thread.filter((m) => m.from === "them" || m.from === "their_owner").map((m) => m.text)];
-  const language = said.reduceRight<ReplyLanguage | null>((known, text) => known ?? detectLanguage(text), null);
+  const language = said.reduceRight<ReplyLanguage | null>((known, text) => known ?? spokenIn(text, names), null);
   return writtenIn(language, "对方说话的语言", "对方跟你说的就是这种语言");
 }
 
@@ -1124,7 +1124,7 @@ export function stepSystemText(
     ...saidEarlier(input.said, now),
     ...(person ? PERSON_STEP_TASK : STEP_TASK),
     consult === true ? CONSULT_RULES : noTools(consult),
-    toThemIn(input.thread, input.opening),
+    toThemIn(input.thread, input.opening, [agent.name, owner.displayName, input.to.name]),
   ].join("\n");
   const data = {
     ...(person ? { who: personWho(agent, owner, input.to.name) } : {}),
@@ -1201,7 +1201,7 @@ export function extensionSystemText(
     ...(extension === "" ? [EXTENSION_NO_WORDS] : []),
     ...(answering === "" ? [] : [EXTENSION_ANSWERING]),
     web === true ? EXTENSION_WEB_RULES : noTools(web),
-    toThemIn(input.thread, input.opening),
+    toThemIn(input.thread, input.opening, [agent.name, owner.displayName, input.to.name]),
   ].join("\n");
   const data = {
     ...(person ? { who: personWho(agent, owner, input.to.name) } : {}),
@@ -1229,7 +1229,11 @@ export const EXTENSION_TASK = [
 export const EXTENSION_NO_WORDS =
   "这次主人没有写新的话，只是同意你多用上几条笔记；那些笔记从你下一条消息起才交给你，这条消息里还没有。不要编它们的内容：简短地接着谈就行。";
 /** What `answering` is, for an extension whose words answer a report: the other side sees neither the report nor the owner's 「好」. */
-export const EXTENSION_ANSWERING = `${OPENING_ANSWERING}对方看不到那条汇报，也看不到主人这句话：汇报里问了主人什么，就明明白白告诉对方主人答的是什么（可以还是不行、哪一天、哪一个），不要只应一声；有空、要去、想要的是主人，不是你，别写成「我」。`;
+export const EXTENSION_ANSWERING = [
+  "资料里的 answering 是你最近给主人的那条汇报，主人的话多半是在回应它；对方看不到这条汇报，也看不到主人这句话。",
+  "主人答的是汇报里问的事，就明明白白告诉对方答的是什么（可以还是不行、哪一天、哪一个），不要只应一声。主人说的是别的事，就只说那件事，汇报里的问题不要替主人答。",
+  "说的是主人，或者主人讲到的人，不是你，别写成「我」。",
+].join("");
 /** What an extension offered the web search is told of it (`extensionSystemText`), in place of `NO_TOOLS`. */
 export const EXTENSION_WEB_RULES = [
   "你只有一个工具 search_web：上网搜索公开的、最新的信息（搜索词会发给外部的搜索服务）。只有转达主人的话需要查公开信息时才用；搜索词里不要写主人或任何人的私事。",

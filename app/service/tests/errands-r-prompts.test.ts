@@ -11,6 +11,7 @@ import {
   reportSystemText,
   stepSystemText,
 } from "../src/agents/runtime/prompt.ts";
+import { spokenIn } from "../src/agents/runtime/language.ts";
 import * as askTool from "../src/agents/tools/ask.ts";
 import { askAgentTool } from "../src/agents/tools/ask.ts";
 import type { RunScope } from "../src/agents/tools/index.ts";
@@ -212,6 +213,14 @@ describe("an errand is written in its reader's language, not in that of the rule
       expect(text("zh")).toContain("全角标点");
       expect(text("en")).not.toContain("全角标点");
     }
+  });
+
+  test("a name in kana in a Chinese line makes it no Japanese line", () => {
+    expect(spokenIn("请问ミナ周日能来吗？", ["ミナ"])).toBe("zh");
+    expect(spokenIn("ミナに日曜のことを聞いて", ["ミナ"])).toBe("ja");
+    const to = { name: "ミナ", handle: "mina" };
+    const text = stepSystemText(agent, owner, { to, opening: null, instructions: [], notes: [], thread: [{ from: "them", text: "我是ミナ，周日可以" }] }, now, TZ).text;
+    expect(text).toContain("这一条全程用中文写");
   });
 
   test("the first message to the other side in the language the owner asked in", () => {
