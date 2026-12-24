@@ -180,12 +180,18 @@ export interface RunState {
   look?: { state: "private" | "shown"; description: string; readers: boolean } | null;
   first_look?: FirstLook | null;
   tap_only?: boolean | null;
+  /** Its owner's taps on whom an errand is for (choices.ts `Choice.who`), by their seqs (`POINTED`). */
+  pointed?: string[] | null;
 }
 // A queued call survives a switch change. Read its kind under the existing run lock,
 // including on a retry. A relay does not turn a tap into a typed human instruction.
 export const TAP_ONLY = `, (select bool_and(m.kind = 'tap') from messages m join principals p on p.id = m.sender_id
   where m.conversation_id = agent_runs.conversation_id and m.seq = any(coalesce(agent_runs.call_seqs, array[agent_runs.covers_seq]))
     and p.kind = 'human') as tap_only`;
+/** Its owner's taps on whom an errand is for (`RunState.pointed`): read where buttons are on, in the Agent's own conversation alone. */
+export const POINTED = `, (select array_agg(m.seq::text order by m.seq) from messages m join message_cards c on c.answer_id = m.id join messages q on q.id = c.message_id
+    where m.conversation_id = agent_runs.conversation_id and m.seq = any(agent_runs.call_seqs) and m.kind = 'tap'
+      and m.sender_id = agent_runs.owner_id and c.agent_id = agent_runs.agent_id and q.body -> 'card' ? 'who') as pointed`;
 export const RUN_STATE =
   "status, covers_seq::text, interrupted, lane, call_seqs::text[] as call_seqs, origin_seq::text as origin_seq, held_back_by is not null as marked, stop_asked, whisper_id is not null as told, triggered_by, caller_id, greets, confirms, retry_of, follow_up_of, auto_attempt, progressed, " +
   "errand_id, errand_step, errand_report, errand_turn, errand_revision, errand_thread_seq::text as errand_thread_seq, " +

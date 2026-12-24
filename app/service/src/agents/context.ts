@@ -806,7 +806,8 @@ async function askFacts(q: Queryable, run: ContextRun, rows: readonly MessageRow
   // the calls the reply answered: its posting run's `call_seqs`), unique in `errand_instructions` — never by which run asked: a reply
   // retried (重试, a new run for the same calls) after its ask succeeded is posted under another run's id and is the same instruction.
   // A retried reply whose words had gone out with its owner's next line has none of its own: it was answered with that errand
-  // (errands/ask.ts `askedAlready`), and its call is of that one.
+  // (errands/ask.ts `askedAlready`), and its call is of that one. A tap and a line typed after it can be answered in one reply: what the
+  // tap sent is an instruction at the tap's own seq, not at the last.
   const { rows: found } = await q.query<AskRow>(
     `select r.id::text as run_id, e.id::text as errand_id, i.outcome, e.state, e.end_reason, e.end_side, ${handleOf("tp")} as to_handle,
             e.id is not null and not exists (select 1 from errand_instructions j
@@ -817,7 +818,7 @@ async function askFacts(q: Queryable, run: ContextRun, rows: readonly MessageRow
        from agent_runs r
        cross join lateral (select max(s) as last from unnest(r.call_seqs) as s) c
        join lateral (select n.* from errand_instructions n
-                      where n.own_conversation_id = r.conversation_id and (n.max_seq = c.last or n.errand_id is not null and c.last = any(n.call_seqs))
+                      where n.own_conversation_id = r.conversation_id and (n.max_seq = any(r.call_seqs) or n.errand_id is not null and c.last = any(n.call_seqs))
                       order by n.max_seq = c.last desc, n.max_seq desc limit 1) i on true
        left join errands e on e.id = i.errand_id and e.initiator_id = $2 and e.own_conversation_id = $3
        left join principals tp on tp.id = e.target_id
