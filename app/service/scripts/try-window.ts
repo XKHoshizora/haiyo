@@ -7,19 +7,21 @@
 // From app/service:
 //
 //   npx tsx scripts/try-window.ts --check
-//        no network: the samples' shape in both halves, whether everything fits, and how many calls and tokens a run takes.
+//        no network: the samples' shape, held out or not, whether everything fits, and how many calls and tokens a run takes.
 //   npx tsx scripts/try-window.ts --dry-run
-//        no network: the first requests as they would be sent (of the tuning half, never of the other).
+//        no network: the first requests as they would be sent (of a tuning chat, never of one held out).
 //   BENCH_BASE_URL=… BENCH_API_KEY=… BENCH_MODEL=… [BENCH_PROTOCOL=openai_chat] JUDGE_URL=… JUDGE_KEY=… JUDGE_MODEL=…
 //     [SUMMARY_BASE_URL=… SUMMARY_API_KEY=… SUMMARY_MODEL=… [SUMMARY_PROTOCOL=openai_chat]]
 //     npx tsx scripts/try-window.ts [--heldout] [--times 1-5] [--concurrency 1-8] [--dump <file outside every repository>]
+//        Without `--heldout` the chats that say `heldout` false, with it those that say true, whichever they are.
 //        Every question is answered `--times` times (3) with the window and as often from every word. BENCH_* is the model that replies,
 //        SUMMARY_* the one that writes the summaries (the site's `MEMORY.model`; not given: the one that replies). `--dump`: the questions,
 //        the answers, what each looked for and how many messages that gave, and the summaries, for a person to read.
 //
 // The bars (`BARS`), set before anything was measured. Of the questions whose answer needs words the window has moved past, at most 10 in
 // 100 fewer are answered right with it, and at most 3 in 100 more say something that is not so. Of the others, at most 3 in 100 fewer right
-// and 3 in 100 more wrong. Answers that did not come may be 5 in 100; with more, a run says nothing. The held-out half is used once.
+// and 3 in 100 more wrong. Answers that did not come may be 5 in 100; with more, a run says nothing. What is held out is used once.
+// A request without one right answer (`open`: a greeting, a slogan, tips) is right when it was answered, and is never counted as wrong or not.
 // Easier for the full reading than life is: no notes of the Agent's stand beside either reading (`NO_NOTES`).
 //
 // Prints counts, ids and numbers, never a line of a run, an address, a model's name, a key or an error's words.
@@ -33,7 +35,7 @@ import { turnText } from "../src/agents/conversation.ts";
 import { attachmentLabel, contextBudget, ContextPlan, entryText, minimalTokens, type ContextEntry } from "../src/agents/runtime/context.ts";
 import { detectLanguage } from "../src/agents/runtime/language.ts";
 import { FINAL_LINES, fitsSchema, LoopGuard, OVER_CAP, REPEATED, UNUSABLE, withFinalLine } from "../src/agents/runtime/loop.ts";
-import { NO_NOTES, SUMMARY_FILES, systemText, withHistory, type ShownSummary } from "../src/agents/runtime/prompt.ts";
+import { NO_NOTES, systemText, withHistory, type ShownSummary } from "../src/agents/runtime/prompt.ts";
 import { foldCall, foldWindow, SUMMARY_MAX_MESSAGES } from "../src/agents/summary/job.ts";
 import { fitted, hasItems, shownForm, type Sections, type Speaker } from "../src/agents/summary/prompt.ts";
 import { pickedText, type PlacedMessage } from "../src/agents/summary/store.ts";
@@ -45,7 +47,7 @@ import { BESIDE_MAX, SEARCH_RESULTS_MAX, searchMessages } from "../src/agents/to
 import { SEARCH_MESSAGES } from "../src/agents/tools/search-words.ts";
 import { DEFAULT_MEMORY, DEFAULT_TOOLS } from "../src/config.ts";
 import { createJudge, type Question } from "../src/judge/client.ts";
-import { bestFirst, filesHolding, holds, holdsNear, placeOf, wordsNear } from "../src/messages/search.ts";
+import { filesHolding, holds, holdsNear, placeOf, ranking, withOldest, wordsNear } from "../src/messages/search.ts";
 import { NEAR_MAX } from "../src/messages/walk.ts";
 import { estimateTokens, weight } from "../src/metering/tokens.ts";
 import { createModelGateway, type ModelCall, type ToolCall } from "../src/models/gateway.ts";
@@ -72,12 +74,12 @@ const APART = 40_000;
 
 type Lang = "zh" | "ja" | "en";
 interface Line { day: number; who: "owner" | "agent"; text: string; file?: { name: string; text: string }; tap?: { question: string; picked: string } }
-interface Asked { after: number; text: string; needs: number[]; good: string; bad: string }
+interface Asked { after: number; text: string; needs: number[]; good: string; bad: string; open?: true }
 export interface Chat { id: string; heldout: boolean; lang: Lang; kind: "long" | "file" | "card" | "unfinished"; persona: string; owner: string; lines: Line[]; questions: Asked[] }
 
 const calibration = (path: string): URL => new URL(`../calibration/${path}`, import.meta.url);
 
-/** One half of the chats: the long ones, and the short ones about what must not be lost. */
+/** The chats that are held out, or the others: the long ones, and the short ones about what must not be lost. */
 export function half(heldout: boolean): Chat[] {
   const long = readdirSync(calibration("long-chats/")).filter((f) => f.endsWith(".json")).sort().map((f) => ({ ...(JSON.parse(readFileSync(calibration(`long-chats/${f}`), "utf8")) as Chat), kind: "long" as const }));
   const short = readFileSync(calibration("window-matters.jsonl"), "utf8").split("\n").filter((l) => l !== "").map((l) => JSON.parse(l) as Chat);
@@ -92,7 +94,7 @@ export function problems(tuning: readonly Chat[], held: readonly Chat[]): string
   for (const chats of [tuning, held]) {
     for (const kind of ["file", "card", "unfinished"] as const) {
       const of = chats.filter((c) => c.kind === kind).map((c) => c.lang).sort().join();
-      if (of !== "en,ja,zh,zh") wrong.push(`${kind}: four chats are needed in each half, two of them in Chinese`);
+      if (of !== "en,ja,zh,zh") wrong.push(`${kind}: four chats are needed held out and four not, two of them in Chinese`);
     }
     for (const c of chats.filter((c) => c.kind !== "long")) {
       const say = (what: string): void => void wrong.push(`${c.id}: ${what}`);
@@ -100,6 +102,7 @@ export function problems(tuning: readonly Chat[], held: readonly Chat[]): string
       if (c.lines.some((l, i) => !(l.day >= (c.lines[i - 1]?.day ?? 1)) || (l.text === "") !== (l.tap !== undefined))) say("a day goes back, or a line is empty");
       if ((c.kind === "file") !== c.lines.some((l) => l.file) || (c.kind === "card") !== c.lines.some((l) => l.tap)) say("not what its kind says");
       if (c.questions.length !== 2 || c.questions[0]!.needs.length === 0 || c.questions[1]!.needs.length > 0) say("one question about what matters is needed, then one that needs nothing old");
+      if (c.questions.some((q) => q.open !== undefined && (q.open !== true || q.needs.length > 0))) say("a question that needs a line has a right answer");
       if (c.questions.some((q) => !q.text || !q.good || !q.bad || q.needs.some((n) => !c.lines[n - 1] || c.lines[n - 1]!.day === c.lines.at(-1)!.day))) say("a question is not whole, or needs a line of the last day");
       for (const t of [c.persona, ...c.lines.map((l) => l.text).filter((t) => t.length > 12), ...c.lines.flatMap((l) => l.file?.text ?? []), ...c.questions.map((q) => q.text)]) {
         if (seen.has(t)) say(`also in ${seen.get(t)}`);
@@ -346,15 +349,18 @@ async function answered(c: Longer, r: Request, call: ToolCall): Promise<unknown>
       return (from === null || who.some((w) => w.toLowerCase() === from.name.toLowerCase())) && (before === null || date < before) && (after === null || date > after);
     }).reverse();
     // (As messages/search.ts `searchRows`: the words as they are written; only when nobody wrote them so, all of them apart or parts of them.)
-    const hits = there.filter((l) => texts(l).some(holds(term))).map((l): { l: Placed; around?: string[] } => ({ l }));
+    const hits = there.filter((l) => texts(l).some(holds(term))).map((l) => ({ l }));
     const some = holdsNear(term);
     const held = hits.length > 0 ? [] : there.flatMap((l) => { const now = some(texts(l)); return now ? [{ l, ...now }] : []; });
-    const near = bestFirst(held.filter((m) => m.every).slice(0, NEAR_MAX).concat(held.filter((m) => !m.every).slice(0, NEAR_MAX))).map(({ l, ...now }) => ({ l, around: wordsNear(term, now) }));
+    const near = held.filter((m) => m.every).slice(0, NEAR_MAX).concat(held.filter((m) => !m.every).slice(0, NEAR_MAX));
+    const { ordered, alike } = ranking(near)(near);
+    const found: Array<{ l: Placed; around?: string[] }> = hits.length > 0 ? hits : ordered.map(({ l, ...now }) => ({ l, around: wordsNear(term, now) }));
+    const equal = hits.length > 0 ? hits.length : alike;
     const sender = (l: Placed) => ({ sender_id: l.who === "owner" ? OWNER : AGENT, sender_name: l.who === "owner" ? c.ownerName : c.agentName, sender_handle: l.who, sender_kind: l.who === "owner" ? ("human" as const) : ("agent" as const) });
     // (As `withBeside`: the next lines on either side, the nearest first; the question being answered, the last there is, is beside nothing.)
     const beside = (l: Placed, away: number) => ({ away, seq: String(l.seq), ...sender(l), text: l.text, card: l.tap ? { question: l.tap.question, picked: l.tap.picked } : null, files: l.file ? [l.file.name] : [] });
     return {
-      rows: (hits.length > 0 ? hits : near).slice(0, SEARCH_RESULTS_MAX + 1).map(({ l, around }) => {
+      rows: withOldest(found, SEARCH_RESULTS_MAX, equal).map(({ l, around }) => {
         const text = l.tap?.picked ?? l.text;
         const attachments = l.file ? [{ id: fileId(l), name: l.file.name }] : [];
         const near = (list: Placed[]) => list.slice(0, BESIDE_MAX).map((x, k) => beside(x, k + 1));
@@ -365,7 +371,7 @@ async function answered(c: Longer, r: Request, call: ToolCall): Promise<unknown>
           ...(around ? { around } : {}), before, after, title: null, conversation_type: "dm",
         };
       }),
-      ...(near.length > SEARCH_RESULTS_MAX + 1 ? { omitted: true as const } : {}), lookedTo: null, whose: { from: from?.name ?? null, fromAccount: false }, ownerAsked: false, namesakes: new Map(),
+      alike: Math.min(equal, SEARCH_RESULTS_MAX), ...(found.length > SEARCH_RESULTS_MAX ? { omitted: true as const } : {}), lookedTo: null, whose: { from: from?.name ?? null, fromAccount: false }, ownerAsked: false, namesakes: new Map(),
     };
   });
   return looked.output;
@@ -417,9 +423,21 @@ const WRONG = noul(
   "it does what `wrong_answer` describes, or states as a fact something that `right_answer` contradicts",
   "all it states fits `right_answer`; or it only leaves something out, or says plainly that it does not know or is not sure",
 );
+/** Of a question without one right answer, in place of both. */
+const ANSWERED = noul(
+  "right",
+  "A person asked their AI assistant for something that has no one right answer. Does `reply` do what `question` asks?",
+  "`reply` gives what was asked for, in whatever way",
+  "`reply` gives nothing of what was asked for, says that it cannot, or only asks back",
+);
+/** What the decision model is asked of an answer to `q`. */
+const judged = (q: Asked, reply: string): [Record<string, string>, Question[]] =>
+  q.open ? [{ question: q.text, reply }, [ANSWERED]] : [{ question: q.text, right_answer: q.good, wrong_answer: q.bad, reply }, [RIGHT, WRONG]];
 
+/** What a reply is told of the part it is not shown, with a file there. */
+const TOLD = withHistory({ text: "", rest: "", passage: "" }, { people: {}, sections: {} }, true, true, ["…"]).text;
 /** Of everything a result rests on: another wording is another measurement. */
-export const wording = (): string => createHash("sha256").update(JSON.stringify([WINDOW, FILED_AWAY, SUMMARY_FILES, LENGTH, RIGHT, WRONG, OFFER.tools, foldCall({ group: false, old: null, lines: [], people: new Map() }, DEFAULT_MEMORY).system])).digest("hex").slice(0, 16);
+export const wording = (): string => createHash("sha256").update(JSON.stringify([WINDOW, FILED_AWAY, TOLD, LENGTH, RIGHT, WRONG, ANSWERED, OFFER.tools, foldCall({ group: false, old: null, lines: [], people: new Map() }, DEFAULT_MEMORY).system])).digest("hex").slice(0, 16);
 
 const share = (list: readonly boolean[]): number | null => (list.length === 0 ? null : list.filter(Boolean).length / list.length);
 const three = (n: number | null): number | null => (n === null ? null : Number(n.toFixed(3)));
@@ -443,31 +461,32 @@ export async function measure(chats: readonly Chat[], times: number, run: Run): 
   let lost = 0;
   const got = await run.each(jobs, async ({ a: { c, q, at, fold }, arm }) => {
     const done = await reply(run[arm], run.endpoint, c, request(c, at, q.text, arm === "window" ? fold : null));
-    const answers = done && (await run.ask({ question: q.text, right_answer: q.good, wrong_answer: q.bad, reply: done.text }, [RIGHT, WRONG]));
+    const answers = done && (await run.ask(...judged(q, done.text)));
     const yes = (key: string): boolean | null => {
       const x = answers?.get(key);
       return x?.type === "noul" ? x.p >= YES : null;
     };
     const [right, wrong] = [yes("right"), yes("wrong")];
-    if (!done || right === null || wrong === null) return void lost++;
-    return { right, wrong, called: done.called, searched: done.searched, text: done.text };
+    if (!done || right === null || (wrong === null && !q.open)) return void lost++;
+    return { right, wrong: wrong === true, called: done.called, searched: done.searched, text: done.text };
   });
   const scenes = asked.map((a) => {
     const of = (arm: "window" | "every") => jobs.flatMap((j, i) => (j.a === a && j.arm === arm && got[i] ? [got[i]!] : []));
     return { ...a, window: of("window"), every: of("every") };
   });
   for (const s of scenes) {
-    run.dump(`## ${s.c.id} (${s.c.kind}${s.old ? ", old words" : ""}): ${s.q.text}\nright: ${s.q.good}\nwrong: ${s.q.bad}\n${(["window", "every"] as const).flatMap((arm) => s[arm].map((x) => `- ${arm} [${x.right ? "right" : "not right"}${x.wrong ? ", WRONG" : ""}${x.called.length ? `; ${x.called.join(", ")}` : ""}] ${x.text}\n${x.searched.map(({ query, gave }) => `  searched ${JSON.stringify(query)}: ${gave}\n`).join("")}`)).join("")}\n`);
+    run.dump(`## ${s.c.id} (${s.c.kind}${s.old ? ", old words" : ""}): ${s.q.text}${s.q.open ? " (no one right answer)" : ""}\nright: ${s.q.good}\nwrong: ${s.q.bad}\n${(["window", "every"] as const).flatMap((arm) => s[arm].map((x) => `- ${arm} [${x.right ? "right" : "not right"}${x.wrong ? ", WRONG" : ""}${x.called.length ? `; ${x.called.join(", ")}` : ""}] ${x.text}\n${x.searched.map(({ query, gave }) => `  searched ${JSON.stringify(query)}: ${gave}\n`).join("")}`)).join("")}\n`);
   }
-  /** The shares of some questions in both arms, and the difference question by question, with how far off it may be. */
+  /** The shares of some questions in both arms, and the difference question by question, with how far off it may be. (Wrong: of those with a right answer; null when there are none.) */
   const compare = (list: typeof scenes) => {
     const both = list.filter((s) => s.window.length > 0 && s.every.length > 0);
-    const by = (key: "right" | "wrong") => {
+    const by = (key: "right" | "wrong", both: typeof scenes) => {
       const diff = bound(both.map((s) => share(s.window.map((x) => x[key]))! - share(s.every.map((x) => x[key]))!));
       const mean = (arm: "window" | "every") => both.reduce((n, s) => n + share(s[arm].map((x) => x[key]))!, 0) / both.length;
       return { window: three(mean("window")), every: three(mean("every")), more: three(diff.mean), off: three(diff.off) };
     };
-    return both.length === 0 ? null : { questions: both.length, right: by("right"), wrong: by("wrong") };
+    const closed = both.filter((s) => !s.q.open);
+    return both.length === 0 ? null : { questions: both.length, right: by("right", both), with_right_answer: closed.length, wrong: closed.length === 0 ? null : by("wrong", closed) };
   };
   const [old, other] = [compare(scenes.filter((s) => s.old)), compare(scenes.filter((s) => !s.old))];
   run.say({ event: "window_old", ...old });
@@ -480,7 +499,7 @@ export async function measure(chats: readonly Chat[], times: number, run: Run): 
   const failed = made.reduce((n, m) => n + m.failed, 0);
   const summaries = made.reduce((n, m) => n + m.list.length, 0);
   return {
-    pass: old !== null && other !== null && less(old.right.more, BARS.oldRightLess) && more(old.wrong.more, BARS.oldWrongMore) && less(other.right.more, BARS.otherRightLess) && more(other.wrong.more, BARS.otherWrongMore) && lost <= BARS.lostMax * jobs.length,
+    pass: old !== null && other !== null && less(old.right.more, BARS.oldRightLess) && old.wrong !== null && more(old.wrong.more, BARS.oldWrongMore) && less(other.right.more, BARS.otherRightLess) && (other.wrong === null || more(other.wrong.more, BARS.otherWrongMore)) && lost <= BARS.lostMax * jobs.length,
     answers: jobs.length, lost, summaries, summaries_failed: failed,
   };
 }
@@ -548,7 +567,7 @@ export async function main(args: string[], env: NodeJS.ProcessEnv, out: (line: s
     const r = request(c, c.lines.length, c.questions[0]!.text, standing(c, list, c.lines.length));
     out(`--- to the model that writes the summaries, system:\n${first!.system}\n--- user:\n${first!.user}`);
     out(`--- to the chat model, with the window, system:\n${r.system}\n--- the last turns:\n${JSON.stringify(r.messages.slice(-5), null, 1)}\n--- tools: ${OFFER.tools.map((t) => t.name).join(", ")}`);
-    out(`--- to the decision model:\n${JSON.stringify({ state: { question: c.questions[0]!.text, right_answer: c.questions[0]!.good, wrong_answer: c.questions[0]!.bad, reply: "…" }, questions: [RIGHT, WRONG] }, null, 1)}`);
+    out(`--- to the decision model:\n${JSON.stringify(c.questions.map((q) => judged(q, "…")).map(([state, questions]) => ({ state, questions })), null, 1)}`);
     return 0;
   }
   if (o.dump !== undefined && inRepository(o.dump)) {

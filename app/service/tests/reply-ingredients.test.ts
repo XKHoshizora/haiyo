@@ -149,7 +149,7 @@ const rows: Row[] = [
   ["remarksPassage", "备注名", Y, O, O, O, O],
   ["summaryPassage withSummary SUMMARY_HEADING SUMMARY_SAID_BY SHOWN_ROLE", SUMMARY_SAID_BY, "no: short chat", "no: short chat", S, S, S],
   ["SUMMARY_FILES", SUMMARY_FILES, "no: short chat", "no: own chat only", "no: own chat only", S, S],
-  ["withHistory", "有些较早的消息没有展示", "no: no gap", "no: no gap", "no: no gap", S, S],
+  ["withHistory FROM_BEFORE", "有些较早的消息没有展示", "no: no gap", "no: no gap", "no: no gap", S, S],
   ["OWNER_NO_GENDER OWNER_NO_PRONOUN", OWNER_NO_PRONOUN, Y, O, O, O, O],
   ["NORMAL rules", "修改人格设定", Y, O, O, O, O],
   ["proposalFormat format call PROPOSAL_HEAD PROPOSAL_INTRO PROPOSAL_FIELD PROPOSAL_PERSONA PROPOSAL_CALL PROPOSAL_ABOUT PERSONA_ONLY_AGENT ABOUT_WHERE ABOUT_WHERE_OWN ABOUT_NONE PROPOSAL_SAY", "<af-persona>", Y, O, O, O, O],

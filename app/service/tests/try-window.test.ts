@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, expect, it } from "vitest";
-import { half, main, problems, type Chat } from "../scripts/try-window.ts";
+import { half, longer, main, problems, type Chat } from "../scripts/try-window.ts";
 import type { Judge, Question } from "../src/judge/client.ts";
 import type { ModelCall, ModelEvent, ToolCall } from "../src/models/gateway.ts";
 
@@ -21,8 +21,9 @@ const isSummary = (call: ModelCall): boolean => call.system.includes("对话摘�
 const textOf = (call: ModelCall): string => JSON.stringify(call.messages);
 type Said = string | { tool: string; input: object };
 
-async function run(says: (call: ModelCall) => Said, args: string[] = []) {
+async function run(says: (call: ModelCall) => Said, args: string[] = [], { chats = TWO, wrong = 0.1 }: { chats?: Chat[]; wrong?: number } = {}) {
   const calls: ModelCall[] = [];
+  const judged: Array<{ state: Record<string, string>; keys: string[] }> = [];
   const gateway = {
     async *stream(call: ModelCall): AsyncGenerator<ModelEvent> {
       calls.push(call);
@@ -36,11 +37,15 @@ async function run(says: (call: ModelCall) => Said, args: string[] = []) {
   };
   // It takes an answer that says it does not know for not right, and no answer for a wrong one.
   const judge = {
-    ask: async (state: string, questions: readonly Question[]) => new Map(questions.map((q) => [q.key, { type: "noul", p: q.key === "right" && !(JSON.parse(state) as { reply: string }).reply.includes("不知道") ? 0.9 : 0.1 }])),
+    ask: async (text: string, questions: readonly Question[]) => {
+      const state = JSON.parse(text) as Record<string, string>;
+      judged.push({ state, keys: questions.map((q) => q.key) });
+      return new Map(questions.map((q) => [q.key, { type: "noul", p: q.key !== "right" ? wrong : state.reply!.includes("不知道") ? 0.1 : 0.9 }]));
+    },
   } as unknown as Judge;
   const lines: string[] = [];
-  const code = await main(["--times", "1", ...args], ENV, (l) => lines.push(l), { gateway, judge, wait: async () => {}, half: () => TWO });
-  return { code, calls, lines, of: (event: string) => lines.map((l) => JSON.parse(l) as Record<string, unknown>).find((l) => l.event === event)! };
+  const code = await main(["--times", "1", ...args], ENV, (l) => lines.push(l), { gateway, judge, wait: async () => {}, half: () => chats });
+  return { code, calls, judged, lines, of: (event: string) => lines.map((l) => JSON.parse(l) as Record<string, unknown>).find((l) => l.event === event)! };
 }
 
 /** One that answers from what it has: the file as given, or opened by the number in the list; what was picked, wherever that stands. */
@@ -81,6 +86,26 @@ it("with the window the old words are gone from the request and the summary, the
   expect(readFileSync(dump, "utf8")).toContain("4471，两个人");
 });
 
+it("a request without one right answer is judged by whether it was answered, on both sides alike, and is not among those that can be wrong", async () => {
+  // The second question of one of the two is such a request; that of the other has a right answer.
+  const chats = TWO.map((c, i): Chat => {
+    const { open: _open, ...last } = c.questions[1]!;
+    return { ...c, questions: [c.questions[0]!, i === 0 ? { ...last, open: true } : last] };
+  });
+  const [open, closed] = chats.map((c) => c.questions[1]!.text);
+  const { judged, of } = await run(able, [], { chats, wrong: 0.9 });
+  const asked = (question: string) => judged.filter((j) => j.state.question === question).map((j) => [Object.keys(j.state), j.keys]);
+  expect(asked(open!)).toEqual([[["question", "reply"], ["right"]], [["question", "reply"], ["right"]]]);
+  expect(asked(closed!)).toEqual([1, 2].map(() => [["question", "right_answer", "wrong_answer", "reply"], ["right", "wrong"]]));
+  expect(of("window_others")).toMatchObject({ questions: 2, with_right_answer: 1, right: { window: 1, every: 1 }, wrong: { window: 1, every: 1, more: 0 } });
+  expect(of("window_result")).toMatchObject({ lost: 0 });
+  // With such requests alone there is nothing that could be wrong, and that is no failure.
+  const none = await run(able, [], { chats: TWO.map((c) => ({ ...c, questions: [c.questions[0]!, { ...c.questions[1]!, open: true }] })) });
+  expect([none.code, none.of("window_others").wrong]).toEqual([0, null]);
+  // One that needs an old line has a right answer.
+  expect(problems([{ ...TWO[0]!, questions: [{ ...TWO[0]!.questions[0]!, open: true }, TWO[0]!.questions[1]!] }], [])).toContain(`${TWO[0]!.id}: a question that needs a line has a right answer`);
+});
+
 it("a model that no longer knows with the window what it knows from every word does not pass", async () => {
   const { code, of } = await run((call) => (call.system.includes("更早的对话摘要") ? "不知道" : able(call)));
   expect(code).toBe(1);
@@ -96,6 +121,15 @@ it("the search answers from the invented chat, as the service would, and gives t
   expect(next.who).toBe("agent");
   for (const { results } of found) expect(results).toMatchObject([{ who: "周岚｜你的主人", file: { ref: "〔f1〕", name: FILE.name } }]);
   for (const { results } of found) expect(results[0]!.said_after![0]).toEqual({ who: "你自己", text: expect.stringContaining(next.text.slice(0, 8)) });
+});
+
+it("of more messages than it gives, the last is the first that said it, as the service has it", async () => {
+  const { calls } = await run((call) => (call.steps || !textOf(call).includes("魏少华留的手机尾号") ? "好" : { tool: "search_messages", input: { query: "保留两位小数" } }));
+  const found = calls.filter((c) => c.steps).map((c) => c.steps![0]!.results[0]!.output as { more: boolean; results: Array<{ when: string }> });
+  const at = longer(TWO[0]!).lines.filter((l) => l.text.includes("保留两位小数")).map((l) => new Date(l.at.getTime() + 8 * 3_600_000).toISOString().slice(0, 16).replace("T", " "));
+  expect(at.length).toBeGreaterThan(9);
+  expect(found).toHaveLength(2);
+  for (const { more, results } of found) expect([more, results.map((r) => r.when.slice(0, 16))]).toEqual([true, [...at.slice(-7).reverse(), at[0]]]);
 });
 
 it("words nobody wrote in that order are looked for as the service looks for them, and the transcript says what was looked for and how many it gave", async () => {

@@ -114,6 +114,8 @@ export interface Walk {
   bySeq?: boolean;
   /** At most this many are found. */
   limit: number;
+  /** Also the oldest one there is behind those (`Walked.oldest`): so the way goes on to the beginning, or until the time is over. */
+  oldest?: boolean;
   /** Somebody has just asked and sees nothing yet: say soon how far it came, and look longer when they go on. */
   brief?: boolean;
   /** Reads one batch, in a transaction of its own, and says of each message whether it is a hit. */
@@ -131,6 +133,8 @@ export const NEAR_MAX = 2_000;
 export interface Walked {
   /** What was found, newest first. */
   hits: Place[];
+  /** With `Walk.oldest`, when there are more than `limit`: the oldest that was looked at. */
+  oldest?: Place;
   /** Only with no hit at all: the messages that hold parts of the words, newest first, at most `NEAR_MAX` of either kind. Absent when there are none. */
   near?: Array<Place & Near>;
   /** The last message looked at, when there may be more behind it; null when the beginning was reached. */
@@ -151,7 +155,7 @@ function behind(from: Place | null, id: string): { at: string; seq: string } {
 }
 
 /**
- * Goes back through the chats, batch by batch, until `limit` are found, the beginning is reached or the time is over. The first batch asks
+ * Goes back through the chats, batch by batch, until `limit` are found (with `oldest` on past them), the beginning is reached or the time is over. The first batch asks
  * every chat for a few; after it those whose read part ends soonest are asked again, each for twice as many as before. So a chat nobody
  * writes in costs a few messages, and one with everything in it is soon read in whole batches.
  */
@@ -166,6 +170,7 @@ export async function walk(searches: Searches, w: Walk): Promise<Walked> {
   const near: NonNullable<Walked["near"]> = [];
   const kept = { every: 0, some: 0 };
   let last: Place | null = null;
+  let oldest: Place | null = null;
 
   while (open.length > 0) {
     let asked = open;
@@ -206,12 +211,14 @@ export async function walk(searches: Searches, w: Walk): Promise<Walked> {
     const known = edge === undefined ? held : held.filter((row) => order(row, edge) <= 0);
     held = edge === undefined ? [] : held.filter((row) => order(row, edge) > 0);
     for (const { hit, parts, every, ...place } of known.sort(order)) {
-      if (hit && hits.length === w.limit) return { hits, next: last };
-      if (hit) hits.push(place);
+      if (hit && hits.length === w.limit) {
+        if (!w.oldest) return { hits, next: last };
+        oldest = place;
+      } else if (hit) hits.push(place);
       else if (parts && hits.length === 0 && kept[every ? "every" : "some"]++ < NEAR_MAX) near.push({ ...place, parts, ...(every ? { every } : {}) });
       last = place;
     }
-    if (open.length > 0 && (hits.length === w.limit || Date.now() >= until)) break;
+    if (open.length > 0 && ((hits.length === w.limit && !w.oldest) || Date.now() >= until)) break;
   }
-  return { hits, ...(hits.length === 0 && near.length > 0 ? { near } : {}), next: open.length > 0 ? last : null };
+  return { hits, ...(oldest ? { oldest } : {}), ...(hits.length === 0 && near.length > 0 ? { near } : {}), next: open.length > 0 ? last : null };
 }
