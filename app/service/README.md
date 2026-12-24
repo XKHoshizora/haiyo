@@ -259,7 +259,8 @@ announced is, and gets the same turn. `promptCache` is
 of replies so that vendors can reuse the start of it, and tells Anthropic where to (Calling a model, Prompt caching).
 `window` is `off` by default. With `on`, an Agent on a site model that is not a paid one is given the latest stretch of its
 owner's own chat word for word and what is older as the rolling summary (Agents and runs, The rolling summary, *The window*).
-`observe` makes that summary and counts it, and gives every word all the same. Back on `off`, whatever fits is read word for word again.
+`observe` makes that summary and counts it, and gives every word all the same: it is the way back from `on`. On `off` nothing is folded early, and a
+summary once there stands for what it covers, as it did before there was a window.
 `TOOLS` (what bounds a reply's tools, JSON, every field optional; Agents and runs, Tools in a reply: `enabled` (default
 true; false: no reply is offered any tool), `maxRounds` (rounds of one reply that may call tools, 1–50, default 8),
 `maxPoints` (whole points one reply may have spent when another round of tools starts; the round that reaches it may pass it;
@@ -8486,8 +8487,8 @@ releases a run and after a persona draft ends, and also looks every 2 s (another
   never shown, also should one be left in the table) — and, in a group, after the reply's asker's line (`askerLine`: it is
   text about those messages, so a reply a newcomer asked for is shown nothing derived from what was said before they
   joined), and when it leaves the reply something to answer; otherwise the conversation part is read as if there were no
-  summary. An in-site reply in its owner's own chat without a window reads what the summary covers as it was said while all of it
-  fits, and shows no summary then (`ContextRun.originals`): a summary is no model's own, and one made for a model with less room
+  summary. Unless `REPLY.window` is `off`, an in-site reply in its owner's own chat without a window reads what the summary covers as it
+  was said while all of it fits, and shows no summary then (`ContextRun.originals`): a summary is no model's own, and one made for a model with less room
   takes no words from the next. Should the turn's files need that room after all, the reply is planned once more with the
   summary (`RunFlags.bySummary`). With it, when the
   newest message would no longer fit whole, the passage is dropped first (the conversation part still starts after what it

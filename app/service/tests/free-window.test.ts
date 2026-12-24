@@ -242,7 +242,7 @@ describe("a model that is not a paid one, in its owner's own chat", () => {
     expect(summaryCalls()).toHaveLength(1);
   });
 
-  it("observe: the summary is made as the window would have it, and every word is still given; on, then off again: the start moves, and comes back", async () => {
+  it("observe: the summary is made as the window would have it, and every word is still given; on: the start moves; back on observe: it comes back; off: a summary once there stands for what it covers, as before there was a window", async () => {
     windowed("observe");
     const w = await folded("watch");
     expect(w.edge).toBe([...w.seeded.values()][21]);
@@ -257,11 +257,17 @@ describe("a model that is not a paid one, in its owner's own chat", () => {
     expect(shown(call, w.seeded)).toEqual([...w.seeded.values()].slice(22));
     expect(call.system).toContain(HEADING);
 
-    windowed("off");
+    windowed("observe");
     await say(w.owner, w.conv, "三");
     call = await reply();
     expect(shown(call, w.seeded)).toEqual([...w.seeded.values()]);
     expect(call.system).not.toContain(HEADING);
+
+    windowed("off");
+    await say(w.owner, w.conv, "四");
+    call = await reply();
+    expect(shown(call, w.seeded)).toEqual([...w.seeded.values()].slice(22));
+    expect(call.system).toContain(HEADING);
   });
 
   it("off, as shipped: nothing is folded while every word fits", async () => {
