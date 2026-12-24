@@ -43,6 +43,10 @@ describe("[草稿]", () => {
     // (The list's own search finds it by them.)
     fireEvent.change(screen.getByLabelText("搜索联系人、群聊、聊天记录"), { target: { value: "周末的事" } });
     expect(rowNames()).toEqual(["小安"]);
+    // (Opened from there it stays among the results, though its row shows its last message again.)
+    await open("小安");
+    expect(rowNames()).toEqual(["小安"]);
+    expect(preview("小安")).toBe("早上说的");
     fireEvent.change(screen.getByLabelText("搜索联系人、群聊、聊天记录"), { target: { value: "" } });
 
     await open("小安");

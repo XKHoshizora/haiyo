@@ -89,7 +89,7 @@ export function ChatList({ shown = true }) {
   // from a pair chat, which never belongs under 群聊 however many of their owners can read it.
   const rows = listedConvs(state)
     .filter((c) => (filter === "unread" ? listUnread(state, c) > 0 : filter === "group" ? c.type === "group" || c.social?.kind === "group" : true))
-    .filter((c) => matches(state, c, q, draftOn(c)));
+    .filter((c) => matches(state, c, q, drafts[c.id]));
 
   return (
     <>
