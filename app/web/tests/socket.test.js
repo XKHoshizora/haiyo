@@ -23,8 +23,8 @@ class FakeWebSocket {
   serverSend(data) {
     this.onmessage?.({ data });
   }
-  serverClose(code) {
-    this.onclose?.({ code });
+  serverClose(code, reason = "") {
+    this.onclose?.({ code, reason });
   }
 }
 
@@ -87,21 +87,21 @@ describe("openSocket", () => {
     expect(ws.sent).toHaveLength(2);
     expect(onClose).not.toHaveBeenCalled();
     timers.advance(PING_MS); // no answer to the second ping
-    expect(onClose).toHaveBeenCalledWith(CLOSE_STALE);
+    expect(onClose).toHaveBeenCalledWith(CLOSE_STALE, "");
     expect(ws.closedWith).toBe(1000);
     expect(timers.pending()).toBe(0);
     ws.serverClose(1006); // the late close event is not reported again
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("reports the close code once and stops pinging", async () => {
+  it("reports the close code and its reason once and stops pinging", async () => {
     const { opening, timers, onClose } = setup();
     await settle();
     const ws = FakeWebSocket.instances[0];
     ws.serverOpen();
     await opening;
-    ws.serverClose(4002);
-    expect(onClose).toHaveBeenCalledWith(4002);
+    ws.serverClose(1012, "15000");
+    expect(onClose).toHaveBeenCalledWith(1012, "15000");
     expect(timers.pending()).toBe(0);
   });
 

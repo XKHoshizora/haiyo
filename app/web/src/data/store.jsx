@@ -124,6 +124,7 @@ export function createDataLayer({
     if (keeping && model.synced && ["owner", "pending", "drafts", "refills", "staged", "replyTo"].some((k) => model[k] !== before[k])) unsent.save(model);
     emit();
   };
+  const hidden = () => page?.document?.visibilityState === "hidden";
   const forgetLost = () => {
     if (lostTimer !== null) timers.clearTimeout(lostTimer);
     lostTimer = null;
@@ -133,7 +134,7 @@ export function createDataLayer({
     lostTimer = timers.setTimeout(() => {
       lostTimer = null;
       // (Nobody is looking — or a phone has just let go of the page it froze, and this timer is long over: `seenAgain` counts anew.)
-      if (page?.document?.visibilityState === "hidden") return;
+      if (hidden()) return;
       lost = true;
       emit();
     }, LOST_SAID_AFTER_MS);
@@ -158,20 +159,32 @@ export function createDataLayer({
     if (engine && !dead) engine.request({ retryNow: true });
     backAgain();
   };
-  /** The page is looked at again: what was true while it was away is not what it opens with, so the wait before the network is said to be gone starts over. */
+  /** The person is at this page: a return that was to wait its turn (sync.js `wake`) does not wait any longer. */
+  const here = () => engine?.wake();
+  /**
+   * The page is looked at again: what was true while it was away is not what it opens with, so the wait before the network is said to be
+   * gone starts over. (Coming to the front does not always bring a `focus` with it.)
+   */
   const seenAgain = () => {
-    if (!failed || connection === "signedOut" || page.document.visibilityState === "hidden") return;
+    if (hidden()) return;
+    here();
+    if (!failed || connection === "signedOut") return;
     forgetLost();
     countLost();
     emit();
   };
   /** The browser says the network is gone: a socket notices only after a whole ping interval (api/socket.js), so it is given up now. */
   const offline = () => engine?.drop();
-  const watchNetwork = (on) => {
+  /** What a person does in a page: heard on its way down, so that nothing in the page that stops it hides it, and never holding it up. */
+  const HERE = ["pointerdown", "keydown", "wheel", "focus"];
+  const HEARD = { capture: true, passive: true };
+  /** Starts or stops hearing the page. */
+  const watchPage = (on) => {
     const set = on ? "addEventListener" : "removeEventListener";
     page?.[set]?.("online", online);
     page?.[set]?.("offline", offline);
     page?.document?.[set]?.("visibilitychange", seenAgain);
+    for (const event of HERE) page?.[set]?.(event, here, HEARD);
   };
 
   function notifySignedOut() {
@@ -203,7 +216,7 @@ export function createDataLayer({
     const running = engine;
     engine = null;
     running?.stop();
-    watchNetwork(false);
+    watchPage(false);
   }
 
   /** The order of answers about records (data/order.js): one for this layer, the actions' and every sync engine's alike. */
@@ -262,8 +275,8 @@ export function createDataLayer({
           }
         }
       };
-      engine = startSync(tx, { getModel, setModel, timers, now, random, onSignedOut: notifySignedOut, onStatus: setConnection, paused, accountId, onAccountChanged, order });
-      watchNetwork(true);
+      engine = startSync(tx, { getModel, setModel, timers, now, random, inFront: () => !hidden(), onSignedOut: notifySignedOut, onStatus: setConnection, paused, accountId, onAccountChanged, order });
+      watchPage(true);
     },
     retire,
     /**
@@ -286,7 +299,7 @@ export function createDataLayer({
       const running = engine;
       engine = null;
       running?.stop();
-      watchNetwork(false);
+      watchPage(false);
       model = resetKeepingDrafts(model);
       connection = "idle";
       emit();

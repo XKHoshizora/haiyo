@@ -18,7 +18,8 @@ import type { Tx } from "../db.ts";
 import { accountEligible, requirePrincipal } from "../session.ts";
 import { ALBUM_MIN, ATTACHMENTS_MAX, wireMessageSchema, type StoredMessage, type WireMessage } from "./model.ts";
 import { principalMapSchema, principalsOf } from "./principals.ts";
-import { getMessage, getSentByTxn, listMessages, markRead, toWireFor } from "./read.ts";
+import { ReadMarkers } from "./read-markers.ts";
+import { getMessage, getSentByTxn, listMessages, toWireFor } from "./read.ts";
 import { recallMessage } from "./recall.ts";
 import { discardRemovedFiles } from "./removed.ts";
 import { decodeSearchCursor, searchAll, searchConversation, type SearchDeps } from "./search.ts";
@@ -137,6 +138,10 @@ export const accountIneligible = (): AppError => new AppError(403, "account_inel
 export function registerMessageRoutes(app: FastifyInstance, hub?: HubControl | null): MessageOperations {
   const { db, config, conversations, reads, searches, proactive } = app.deps;
   const api = app.withTypeProvider<ZodTypeProvider>();
+
+  // (Closed once no request is on its way any more, and before the pool: hooks run last-in first-out.)
+  const markers = new ReadMarkers(db);
+  app.addHook("onClose", () => markers.close());
 
   const sendLimit = perPrincipalLimit(app, 120);
   /** What closing a person errand's card needs (errands/person-close.ts `closePersonNow`), from the app. */
@@ -453,7 +458,7 @@ export function registerMessageRoutes(app: FastifyInstance, hub?: HubControl | n
     },
     async (req) => {
       const me = await requirePrincipal(req);
-      const marked = await markRead(db, me.id, req.params.id, req.body.seq);
+      const marked = await markers.mark({ readerId: me.id, conversationId: req.params.id, seq: req.body.seq });
       if (!marked) throw notFound();
       // Reading on one screen clears the reader's others too, even for a chat nobody else gets a receipt in. The hub
       // decides who may hear of the move when it delivers it, under the membership then in force.

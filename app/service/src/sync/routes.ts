@@ -119,9 +119,9 @@ function registerSyncRoutes(app: FastifyInstance, tickets: TicketStore): void {
     async (req) => {
       const me = await requirePrincipal(req);
       await syncLimit(req, me.id);
+      const { timeZone, ...view } = await syncView(db, me.id, config);
       // Each (re)connection says the client's zone again (`X-Time-Zone`): a traveller's new one is kept (accounts/zone.ts).
-      await noteTimeZone(db, req, me.id);
-      const view = await syncView(db, me.id, config);
+      await noteTimeZone(db, req, me.id, timeZone);
       return { me: { id: me.id, handle: me.handle, displayName: me.displayName, avatarVersion: me.avatarVersion, email: me.email }, ...view };
     },
   );

@@ -338,8 +338,10 @@ export const toolsMethods = {
    * what settlement would charge now, before its cap — and the most the next call can cost is `nextInputTokens` (the
    * worker's bound of everything that call sends — the last call's line, every step and the tools' definitions included —
    * whichever call it is: tool round or last) and the whole output limit. In this order:
-   * 1. so far and the next call's most (its searches at what they are charged) past `TOOLS.maxPoints`, the chain budget
-   *    reached by what the reply has cost so far (runs.ts `budgetReachedWith`), or — for a reply somebody other than its
+   * 1. `TOOLS.maxPoints` reached by what the reply has cost so far (its searches at what they are charged) — never by what the next
+   *    call might cost: that is a bound counted in bytes, and in a long chat it alone came near the number, so that every reply there had
+   *    one round of tools (owner's ruling 2026-12-12: only what is spent counts, the last may pass it) —, the chain budget
+   *    reached by the same (runs.ts `budgetReachedWith`), or — for a reply somebody other than its
    *    owner caused (lanes `others`, `proactive`: every reply admission holds to the owner's number) — the owner's number for
    *    others' use reached by admission's own measure with so far and the next call's most in it (metering/others.ts
    *    `othersRoomFor`, under the owner's account lock), makes the answer at most "final" — the owner's own reply and one for
@@ -437,13 +439,13 @@ export const toolsMethods = {
         // round can add, at most the whole of a call (`roomGrowth`); short of it on `AB`, the next call is the last.
         const renewed =
           reserve === 0n ? 0n : costMicro(price, Math.min(nextInputTokens + money.growthTokens, money.roomCapTokens), money.maxOutputTokens);
-        // Another tool round within the reply's own bound and its chain budget — and, for a reply for others, while the owner's number
-        // is not reached by what it has spent so far, read under the account's lock (the one `raiseHold` takes next,
+        // Another tool round while neither the reply's own bound nor its chain budget is reached by what it has spent so far — and, for a
+        // reply for others, the owner's number neither, read under the account's lock (the one `raiseHold` takes next,
         // in the same order), so two of the owner's replies between rounds at once each see the other's hold.
         // (Its searches take of the bound what they were charged, at most the deployment's price each: the search price changes no
         // ceiling, site-numbers.ts `searchesAgainstBound`.)
-        const throughNext = chargeable + searchesAgainstBound(config, Number(row.searches), searchedCharge) + next;
-        let tools = throughNext <= BigInt(config.tools.maxPoints) * MICRO_PER_POINT && !(await budgetReachedWith(t, lane, agent, chargeable + searchedCharge));
+        const spentOfBound = chargeable + searchesAgainstBound(config, Number(row.searches), searchedCharge);
+        let tools = spentOfBound < BigInt(config.tools.maxPoints) * MICRO_PER_POINT && !(await budgetReachedWith(t, lane, agent, chargeable + searchedCharge));
         const wanted = { ok: sofar + next + renewed, final: sofar + next };
         if (draft === "optional" && row.charge_to !== "memory" && !costsNothing(price)) {
           const { pots } = await lockPots(t, config, run.ownerId, new Date());

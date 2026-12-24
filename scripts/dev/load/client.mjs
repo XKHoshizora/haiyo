@@ -8,6 +8,7 @@ import { performance } from "node:perf_hooks";
 import { openSocket } from "../../../app/web/src/api/socket.js";
 import { applyOlder, applyPosted, initial, setRead } from "../../../app/web/src/data/model.js";
 import { start } from "../../../app/web/src/data/sync.js";
+import { ASKED } from "./counts.mjs";
 import { serviceRequire } from "./database.mjs";
 
 const { WebSocket } = serviceRequire("ws");
@@ -54,7 +55,8 @@ export class Person {
     this.connecting = null;
   }
 
-  request(label, method, path, body) {
+  /** `asked`: what the service counts its statements under (counts.mjs). */
+  request(label, method, path, body, asked = label) {
     const from = performance.now();
     const raw = Buffer.isBuffer(body?.bytes);
     const payload = body === undefined ? null : raw ? body.bytes : Buffer.from(JSON.stringify(body));
@@ -62,7 +64,7 @@ export class Person {
       const req = http.request(this.origin + path, {
         method,
         agent,
-        headers: { ...this.headers, ...(payload ? { "content-type": raw ? body.type : "application/json", "content-length": payload.length } : {}) },
+        headers: { ...this.headers, [ASKED]: asked, ...(payload ? { "content-type": raw ? body.type : "application/json", "content-length": payload.length } : {}) },
       });
       req.on("error", (err) => {
         this.ledger.refused(label, err.code ?? "network");
@@ -172,6 +174,11 @@ export class Person {
     });
   }
 
+  /** They do something in the page: after a goodbye it waits no longer for its turn to come back (data/store.jsx). */
+  touch() {
+    this.engine?.wake();
+  }
+
   closeApp() {
     this.leaveChat();
     this.engine?.stop();
@@ -247,7 +254,9 @@ export class Person {
   /** Sends into the open chat: `mention` {id, handle} calls an Agent there, `photo` {bytes, type} goes with it. */
   async send({ mention = null, photo = null } = {}) {
     const id = this.open;
-    const own = this.model.conversations[id].type === "agent";
+    const chat = this.model.conversations[id];
+    const own = chat.type === "agent";
+    const asked = own || mention ? "a message to an Agent" : photo ? "a message with a photo" : chat.type === "direct" ? "a message in a chat of 2" : Math.abs(chat.members.length - 20) <= 5 ? "a message in a group of about 20" : "a message in another group";
     let attachmentId;
     if (photo) attachmentId = (await this.request("photo sent", "POST", `/api/conversations/${id}/attachments`, photo)).id;
     const at = mention ? `@${mention.handle}` : "";
@@ -263,7 +272,7 @@ export class Person {
         ...(own ? { fresh: true } : {}),
         ...(attachmentId ? { attachmentId } : {}),
         ...(mention ? { mentions: [{ id: mention.id, start: 0, length: at.length }] } : {}),
-      });
+      }, asked);
     } catch (err) {
       this.ledger.notCalled(this.id, id);
       throw err;

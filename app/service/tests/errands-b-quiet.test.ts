@@ -10,6 +10,7 @@ import { unaskedSql } from "../src/agents/origin.ts";
 import { createAgentPort } from "../src/agents/port-impl.ts";
 import { callsForRecall, interruptRuns } from "../src/agents/runs.ts";
 import { lockAgent } from "../src/agents/store.ts";
+import { attentionAfterSql } from "../src/conversations/attention.ts";
 import { VISIBLE_JOIN, visibleJoin } from "../src/conversations/store.ts";
 import { attachmentsSql, notReport } from "../src/messages/model.ts";
 import { postingRun } from "../src/messages/read.ts";
@@ -275,6 +276,29 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
   // 2026-12-23: the rows of conversations, Agents and errands are locked `for no key update` (conversations/store.ts `lockConversation`): the
   // same locks, as many. (First: an entry below may spell the end of a statement that takes one.)
   ["for no key update", "for update", "a lock no longer holds back whoever only checks a foreign key to the row"],
+  // 2026-12-24: a read marker is written by the statement that writes several people's at once (messages/read.ts `markReads`), of one here.
+  [
+    shapeOf(`with prev as (
+       select a.n, a.seq, ms.id, ms.read_seq, ms.role, ${attentionAfterSql("ms")} as attention_after_seq
+         from unnest($1::uuid[], $2::uuid[], $3::bigint[]) with ordinality as a (conversation_id, reader_id, seq, n)
+         join memberships ms on ms.conversation_id = a.conversation_id and ms.principal_id = a.reader_id and ms.left_seq is null
+        for update of ms
+     )
+     update memberships ms set read_seq = greatest(prev.read_seq, least(prev.seq, c.seq))
+       from prev, conversations c
+      where ms.id = prev.id and c.id = ms.conversation_id
+      returning prev.n, ms.read_seq, prev.read_seq as previous, c.type, prev.role, prev.attention_after_seq`),
+    shapeOf(`with prev as (
+       select ms.id, ms.read_seq, ms.role, ${attentionAfterSql("ms")} as attention_after_seq from memberships ms
+        where ms.conversation_id = $1 and ms.principal_id = $2 and ms.left_seq is null
+        for update
+     )
+     update memberships ms set read_seq = greatest(prev.read_seq, least($3::bigint, c.seq))
+       from prev, conversations c
+      where ms.id = prev.id and c.id = ms.conversation_id
+      returning ms.read_seq, prev.read_seq as previous, c.type, prev.role, prev.attention_after_seq`),
+    "the same row by the same predicate under the same lock — no statement more, no lock more",
+  ],
   // (Before the rest: the entries below spell what follows this column of the page's read.)
   [
     " as text, m.mentions, ",

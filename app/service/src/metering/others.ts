@@ -423,9 +423,9 @@ export const othersWanted = (agent: { othersReasoning: ReasoningLevel; proactive
 /**
  * The most one reply to somebody other than the owner can cost on site model `site` at `level` (its effective level there): what the
  * owner's page says under each of the two level selects. One call at its most — the whole context beside the level's output limit in,
- * that limit out, at the model's prices — when it may not be offered tools. Offered them, what its rounds may spend as port-impl.ts
- * `extend` holds them — no round after its first is started that could take it past `TOOLS.maxPoints`, its web searches counted at no
- * more than the deployment's price each, so its rounds come to at most that bound, or to its first call when that alone is more —, the
+ * that limit out, at the model's prices — when it may not be offered tools. Offered them, what its rounds may spend as port/tools.ts
+ * `extend` lets them — no round after its first is started once it has spent `TOOLS.maxPoints`, its web searches counted at no
+ * more than the deployment's price each, so its rounds come to at most that bound and the one call that reached it —, the
  * searches it may make (site-numbers.ts `searchRoom`) at what one costs now, and one last call at its most, which a reply that has
  * started always makes. Shown, never reserved: no reply is held to it.
  */
@@ -446,5 +446,5 @@ export function othersReplyCeilingMicro(
   const room = Math.min(searchRoom(config), config.tools.web.perReply);
   const searches = config.tools.web.enabled ? BigInt(room) * siteNumber(config, "searchPrice") : 0n;
   if (nominal > 0n) return nominal + searches;
-  return (call > bound ? call : bound) + searches + call;
+  return bound + call + searches + call;
 }
