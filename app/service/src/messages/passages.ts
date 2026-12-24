@@ -28,11 +28,14 @@ export function passagesOf(lines: readonly Said[], question: string): number[][]
   const held = holdsParts(parts);
   const holds = lines.map((l) => held(l.texts).map((part) => part.text));
   const stretches: Array<{ from: number; to: number; parts: Set<string>; weight: number }> = [];
-  for (let from = 0; from < lines.length; from += PASSAGES.step) {
-    let to = from;
-    while (to + 1 < lines.length && to + 1 < from + PASSAGES.size && lines[to + 1]!.day === lines[from]!.day) to++;
-    const at = lines.slice(from, to + 1);
-    stretches.push({ from, to, parts: new Set(holds.slice(from, to + 1).flat()), weight: at.reduce((n, l) => n + l.weight, 0) });
+  for (let first = 0, last = 0; first < lines.length; first = last + 1) {
+    // (Counted anew each day, so that the day's first message is in one.)
+    last = first;
+    while (last + 1 < lines.length && lines[last + 1]!.day === lines[first]!.day) last++;
+    for (let from = first; from <= last; from += PASSAGES.step) {
+      const to = Math.min(last, from + PASSAGES.size - 1);
+      stretches.push({ from, to, parts: new Set(holds.slice(from, to + 1).flat()), weight: lines.slice(from, to + 1).reduce((n, l) => n + l.weight, 0) });
+    }
   }
   const among = new Map<string, number>();
   for (const s of stretches) for (const part of s.parts) among.set(part, (among.get(part) ?? 0) + 1);
@@ -79,9 +82,9 @@ export function passagesFor(older: readonly Older[], question: string, timeZone:
   const cut = (s: string): string => (weight(s) <= PASSAGES.line ? s : `${cutToWeight(s, PASSAGES.line - 1)}…`);
   const says = older.map(({ at, who, texts }) => {
     const { date, time } = siteDateTime(at, timeZone);
-    return { day: date, time, who, text: cut(oneLine(texts.filter((s) => s !== "").join(" "))) };
+    return { day: date, time, who, text: oneLine(texts.filter((s) => s !== "").join(" ")) };
   });
-  // (6: about what the name and the line break take.)
-  const runs = passagesOf(older.map(({ texts }, i) => ({ day: says[i]!.day, texts, weight: weight(says[i]!.text) + 6 })), question);
-  return passagesText(runs.map((run) => run.map((i) => says[i]!)));
+  // (6: about what the name and the line break take. Only what is given is cut: that takes longer than all the rest.)
+  const runs = passagesOf(older.map(({ texts }, i) => ({ day: says[i]!.day, texts, weight: Math.min(PASSAGES.line, weight(says[i]!.text)) + 6 })), question);
+  return passagesText(runs.map((run) => run.map((i) => ({ ...says[i]!, text: cut(says[i]!.text) }))));
 }

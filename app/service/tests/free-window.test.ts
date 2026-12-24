@@ -462,6 +462,28 @@ describe("the older words that share the most with the message being answered", 
     expect(partOf(await ask(w, filed), filed)).toContain("：先放这里 账本.txt\n");
   });
 
+  it("a card the vendor would not take does not come back with the tap on it", async () => {
+    const w = await past("owcardno", async (w) => {
+      await say(w.owner, w.conv, "帮我选个封面");
+      gateway.callTools([{ name: "offer_choices", input: { question: "哪种样式？", options: ["典雅", "素朴"] } }, { name: "search_messages", input: { query: "封面" } }]).reply("你喜欢哪种？");
+      expect(await app.agentWorker.runOnce()).toBe(true);
+      // Refused twice in a row: the trouble is in a line since the last answer, the card's among them.
+      for (const text of ["第一句", "第二句"]) {
+        await say(w.owner, w.conv, text);
+        gateway.fail("content_refused", { status: 400 });
+        expect(await app.agentWorker.runOnce()).toBe(true);
+      }
+      const { rows } = await db.query<{ seq: string }>("select seq::text from messages where conversation_id = $1 and body ? 'card'", [w.conv]);
+      expect((await api(app, w.owner, "POST", `/api/conversations/${w.conv}/messages/${rows[0]!.seq}/card`, { option: 1, clientTxn: "owcardno" })).status).toBe(201);
+      await reply();
+      await put(w.conv, w.owner.id, "素朴一点也好看");
+    });
+    const tapped = "当时点的素朴那个还能改吗";
+    const part = partOf(await ask(w, tapped), tapped);
+    expect(part).toContain("素朴一点也好看");
+    expect(part).not.toContain("哪种样式");
+  });
+
   it("a tap is looked for by what was picked", async () => {
     const w = await past("owtap", dish);
     await say(w.owner, w.conv, "晚上吃什么");

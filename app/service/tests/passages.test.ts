@@ -80,6 +80,12 @@ describe("what the reply is given of them", () => {
   });
 });
 
+it("a day's first message is in a stretch wherever the day begins, so that it can be found", () => {
+  const said = (day: string, text: string) => ({ day, texts: [text], weight: 10 });
+  const lines = [said("2026-12-01", "早"), said("2026-12-02", "招牌要红底黄字"), said("2026-12-02", "好，记下了")];
+  expect(passagesOf(lines, "招牌是什么颜色")).toEqual([[1, 2]]);
+});
+
 describe("the older words put before a message (runtime/context.ts `ContextEntry.before`)", () => {
   const before = "更早的话。".repeat(40);
   const entry = (over: Partial<ContextEntry> = {}): ContextEntry => ({ role: "user", text: "那个账本还在吗", attachments: [], ...over });

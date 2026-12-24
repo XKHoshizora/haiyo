@@ -1579,7 +1579,9 @@ async function olderWords(q: Queryable, run: ContextRun, log: Pick<FastifyBaseLo
          join principals sp on sp.id = m.sender_id
          left join agent_runs r on m.sender_id = $1 and ${postingRun("m", "r")}
          left join message_cards mc on m.kind = 'tap' and mc.answer_id = m.id
-         left join messages asked on asked.id = mc.message_id and asked.conversation_id = m.conversation_id and asked.seq > $3 and asked.removed_at is null
+         left join messages asked on asked.id = mc.message_id and asked.conversation_id = m.conversation_id and asked.seq > $3 and asked.removed_at is null${
+            run.route === undefined ? "" : ` and not asked.seq <@ ${refusedThere("$7")}`
+          }
         where m.conversation_id = $2 and m.removed_at is null and m.kind in ('text', 'file'${run.choices ? ", 'tap'" : ""})
           and (m.body -> 'fixed') is distinct from 'true'::jsonb and ${notReport("m")} and m.sender_id in ($1, $5)
           and m.seq > $3 and coalesce(r.covers_seq, m.seq) > $3 and coalesce(r.covers_seq, m.seq) <= $4${
