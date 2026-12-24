@@ -156,6 +156,19 @@ describe("a group's 群资料 is that same panel, with an address of its own", (
     expect(window.location.pathname).toBe(`/chat/${G1}/info`);
     expect(within(document.querySelector(".side-col")).getByRole("heading", { name: "群资料" })).toBeTruthy();
   });
+
+  it("an entry from when 群资料 had tabs opens the page, at the start and by Back", async () => {
+    windowOf(1280);
+    window.history.replaceState({ af: 1, index: 0, prev: null, path: `/chat/${G1}/info`, overlay: null, layers: [], nav: { agentTab: null, profileTab: "settings" } }, "", `/chat/${G1}/info`);
+    await openApp({ sync, social: social() });
+    const heading = () => within(document.querySelector(".side-col")).getByRole("heading", { name: "群资料" });
+    expect(heading()).toBeTruthy();
+    await press(row("小安"));
+    expect(document.querySelector(".side-col")).toBeNull();
+    await back();
+    expect(window.location.pathname).toBe(`/chat/${G1}/info`);
+    expect(heading()).toBeTruthy();
+  });
 });
 
 describe("会话资料 beside the chat, or over it", () => {

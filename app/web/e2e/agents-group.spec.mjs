@@ -909,4 +909,33 @@ test.describe("a group of Agents", () => {
     await expect(annChat.getByRole("button", { name: "群成员（2）" })).toBeVisible();
     await expect(boChat).toHaveCount(0);
   });
+
+  test("the longest name an Agent can have: what can be done with it stands inside 群资料, on a phone and beside the chat", async ({ people }) => {
+    const [ann, bo] = await people.friendsOf(["Ann", "Bo"]);
+    const long = (first) => `${first}爱写长长的诗也爱讲很久很久以前的旧故事`;
+    const mine = await agentApi(ann, { name: long("甲"), persona: "你是测试用的助手。" });
+    const other = await agentApi(ann, { name: long("乙"), persona: "你是测试用的助手。" });
+    const his = await agentApi(bo, { name: long("丙"), persona: "你是测试用的助手。" });
+    const title = `茶话会${uniq(4)}`;
+    const made = await ann.request.post("/api/conversations", { data: { title, memberIds: [], agentIds: [mine.id, other.id] } });
+    expect(made.status(), await made.text()).toBe(201);
+    const { id } = await made.json();
+    expect((await ann.request.post(`/api/conversations/${id}/members`, { data: { principalId: bo.id } })).status()).toBe(201);
+    const pulled = await bo.request.post(`/api/agent-groups/${id}/members`, { data: { memberIds: [his.id] } });
+    expect(pulled.ok(), await pulled.text()).toBe(true);
+    await openChat(ann.page, title);
+    const about = await openGroupProfile(ann.page, title);
+    for (const [width, height] of [[1280, 860], [390, 844], [320, 640]]) {
+      await ann.page.setViewportSize({ width, height });
+      for (const name of [`让${mine.name}先停下`, `让${mine.name}退出`, `移出${his.name}`]) {
+        const within = await about.getByRole("button", { name, exact: true }).evaluate((button) => {
+          const [box, side] = [button, button.closest(".side")].map((el) => el.getBoundingClientRect());
+          return { left: box.left - side.left, right: side.right - box.right, words: button.scrollWidth - button.clientWidth };
+        });
+        expect(within.left, `${name} at ${width}`).toBeGreaterThanOrEqual(0);
+        expect(within.right, `${name} at ${width}`).toBeGreaterThanOrEqual(0);
+        expect(within.words, `the words of ${name} at ${width}`).toBeLessThanOrEqual(0);
+      }
+    }
+  });
 });

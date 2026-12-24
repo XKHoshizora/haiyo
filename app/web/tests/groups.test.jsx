@@ -836,6 +836,32 @@ describe("renaming", () => {
     expect(rowNames()).toContain("下周也去");
   });
 
+  it("renamed elsewhere while the page is open: a box nobody typed in has the new name and nothing to save; what somebody typed stays, until it is the name", async () => {
+    let title = "周末小组";
+    const renameGroup = vi.fn(async (id, name) => ({ id, title: (title = name) }));
+    const { transport } = await openApp({ sync: baseSync, social: social(), api: { renameGroup } });
+    transport.handlers.conversation = () => group(G1, { title, lastSeq: 2, readSeq: 1 });
+    const renamedElsewhere = async (name) => {
+      title = name;
+      await push(transport, { type: "conversation", id: G1 });
+      await flush();
+    };
+    await openProfile();
+    const input = () => screen.getByLabelText("群名称");
+    await renamedElsewhere("下周也去");
+    expect(document.querySelector(".side-hero strong").textContent).toBe("下周也去");
+    expect(input().value).toBe("下周也去");
+    expect(button("保存").disabled).toBe(true);
+    fireEvent.change(input(), { target: { value: "周日小组 " } });
+    await renamedElsewhere("下个月再去");
+    expect(input().value).toBe("周日小组 ");
+    await click(button("保存"));
+    expect(renameGroup).toHaveBeenCalledWith(G1, "周日小组");
+    await renamedElsewhere("明年再去");
+    expect(input().value).toBe("明年再去");
+    expect(button("保存").disabled).toBe(true);
+  });
+
   it.each([
     ["forbidden", 403, "只有群的创建者可以修改群名称。"],
     ["not_found", 404, "你已不在这个群聊中。"],

@@ -571,7 +571,6 @@ html[data-kbd="3"] .btn-primary[aria-disabled="true"] { background: var(--disabl
 .icon-btn:disabled { opacity: 0.4; }
 .boxed { background: rgba(var(--glass-rgb), 0.7); border: 1px solid var(--line); box-shadow: var(--shadow-boxed); }
 .icon-btn.boxed { width: 44px; height: 44px; border: 1px solid var(--line); }
-.btn.boxed { height: 44px; font-size: 16px; }
 .icon-btn[aria-pressed="true"] { background: var(--purple-soft); }
 
 .menu-anchor { position: relative; display: inline-block; }
@@ -1734,6 +1733,8 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
 .side .member-actions:has(> :nth-child(2)) { flex: 1 1 100%; padding-left: 54px; }
 .side .member-actions:has(> :nth-child(3)) > .model-select { flex: 1 1 100%; }
 .side .member-actions > .model-select { margin-left: -10px; }
+/* (A button with a long name in it goes on to a second line, inside the panel.) */
+.side .member-actions > .btn { height: auto; min-height: 30px; max-width: 100%; padding-top: 4px; padding-bottom: 4px; white-space: normal; overflow-wrap: anywhere; }
 .side .kv + .stack-actions { margin-top: 18px; }
 .side .kv-row { flex-direction: column; gap: 2px; font-size: 14px; }
 .side .kv-row dt { width: auto; color: var(--ink-3); font-weight: 500; font-size: 13px; }
@@ -1821,7 +1822,7 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
   /* One row: back, picture, title (cut with an ellipsis), then search and menu at the right; every control a 44px target. */
   .chat-head { padding: 10px 12px; gap: 8px; flex-wrap: nowrap; }
   .chat-head .icon-btn { width: 44px; height: 44px; flex: none; }
-  /* The three controls keep their 44px targets but are drawn bare and touching, so the title gets the room (and two lines before an ellipsis). */
+  /* The controls keep their 44px targets but are drawn bare and touching, so the title gets the room (and two lines before an ellipsis). */
   .chat-head-actions { flex: none; justify-content: flex-end; gap: 0; }
   .chat-head-actions .icon-btn.boxed { background: none; border-color: transparent; box-shadow: none; }
   .chat-head-actions .icon-btn.boxed[aria-pressed="true"] { background: var(--purple-soft); }
@@ -1829,7 +1830,6 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
   /* The whole picture is scaled as one box (direct children only: a composite's members must keep the places its own rules give them). */
   .chat-head > .avatar, .chat-head > .group-avatar { transform: scale(0.8); margin: -6px; }
   .chat-title h2 { font-size: 18px; white-space: normal; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; }
-  .btn.boxed { font-size: 14px; padding: 0 10px; height: 40px; }
   .icon-btn.boxed { width: 44px; height: 44px; }
   .messages { padding: 8px 12px; }
   .msg-main { max-width: 82%; }

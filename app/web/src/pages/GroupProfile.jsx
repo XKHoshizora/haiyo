@@ -8,6 +8,7 @@ import { ME } from "../data/identities.js";
 import { convTitle, entity, isAgent, isMyAgent, nameOf } from "../state/selectors.js";
 import { groupMembers } from "../state/nameOrder.js";
 import { groupFull, pictureConv } from "../state/social.js";
+import { useUp } from "../state/appHistory.js";
 import { Avatar, ConvAvatar, Tag, Btn, Field, IdentityLine, KV, Reason, focusInvalid } from "../ui/primitives.jsx";
 import { AgentPicker, groupAgentError } from "./AgentFriends.jsx";
 import { AvatarEditor } from "./AvatarEditor.jsx";
@@ -123,9 +124,17 @@ function Members({ conv }) {
 function Rename({ conv }) {
   const { actions, dispatch } = useStore();
   const { busy, run } = useAction();
-  const [title, setTitle] = useState(conv.title ?? "");
+  const current = conv.title ?? "";
+  const [title, setTitle] = useState(current);
   const [error, setError] = useState("");
-  const unchanged = title.trim() === (conv.title ?? "");
+  // The group's name the box was last in step with. Renamed since: a box nobody typed in has the new name, and so has one that holds just
+  // that (what I saved); anything else in it was typed and stays.
+  const [known, setKnown] = useState(current);
+  if (current !== known) {
+    setKnown(current);
+    if (title === known || title.trim() === current) setTitle(current);
+  }
+  const unchanged = title.trim() === current;
   const rename = begunWithAgents(conv) ? actions.renameAgentGroup : actions.renameGroup;
   const save = async (event) => {
     event.preventDefault();
@@ -156,6 +165,7 @@ function Leave({ conv }) {
   const { state, dispatch, actions } = useStore();
   const { busy, run } = useAction();
   const [leaving, setLeaving] = useState(false);
+  const up = useUp();
 
   // Navigate away first: the conversation leaves the state when the service answers, and by then nothing of it
   // is on screen, so the "no longer in this conversation" notice (for removals) does not fire for my own action.
@@ -167,7 +177,7 @@ function Leave({ conv }) {
       const res = await run("leave", () => actions.leaveGroup(id, true), (e) => groupErrorText("leave", e));
       if (res.ok) {
         setLeaving(false);
-        dispatch({ type: "nav", replace: true, patch: { view: "chat" } });
+        up(`/chat/${id}/info`);
       }
       return;
     }

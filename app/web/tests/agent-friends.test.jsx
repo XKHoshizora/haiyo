@@ -313,6 +313,17 @@ describe("Agent groups", () => {
     expect(row().querySelector(".badge")).toBeNull();
   });
 
+  it("after leaving just my seat the chat is there once: the next Back is the list", async () => {
+    await leaving("group");
+    await click(within(screen.getByRole("dialog")).getByRole("button", { name: "只有我退出，Agent 留下" }));
+    await elapse(60);
+    expect(window.location.pathname).toBe(`/chat/${CHAT}`);
+    expect(document.querySelector(".side-col")).toBeNull();
+    window.history.back();
+    await elapse(60);
+    expect(window.location.pathname).toBe("/");
+  });
+
   it.each(["group", "agent_social"])("the one sheet in %s lets me cancel or leave together in one action", async (kind) => {
     const { leaveGroup, row } = await leaving(kind);
     await click(within(screen.getByRole("dialog")).getByRole("button", { name: "取消" }));

@@ -73,8 +73,14 @@ export function navOfAddress({ path, overlay = null }) {
   return base;
 }
 
-/** Our history entry (the one the app wrote), or null: a page the browser opened by itself has none. */
-export const readEntry = () => (window.history.state?.af ? window.history.state : null);
+/**
+ * Our history entry (the one the app wrote), or null: a page the browser opened by itself has none. A tab keeps its entries over a change of
+ * the app: of the state of a page one of them kept, what the app still has.
+ */
+export function readEntry() {
+  const st = window.history.state;
+  return st?.af ? { ...st, nav: Object.fromEntries(Object.entries(st.nav ?? {}).filter(([key]) => SOFT_KEYS.includes(key))) } : null;
+}
 /** The address the browser is at: the path and the overlay of our entry. */
 export const hereNow = () => ({ path: window.location.pathname, overlay: readEntry()?.overlay ?? null });
 const SHARE_LINK = /^\/a\/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\/?$/;

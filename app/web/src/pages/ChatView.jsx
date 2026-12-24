@@ -49,7 +49,7 @@ import { Whisper } from "./Whisper.jsx";
 import { LookAvatarButton, lookAgentOf } from "./LookPicture.jsx";
 import { Search, Menu, ChevronLeft, ChevronsUp, X } from "../icons.js";
 import { NetLine } from "../ui/NetLine.jsx";
-import { useOneColumn, usePhone } from "../ui/pointer.js";
+import { useOneColumn } from "../ui/pointer.js";
 import { afterListResize, listGeometry } from "../ui/listFollow.js";
 import { PICTURE_FAILED_LINE } from "../ui/pictureTiming.js";
 
@@ -238,7 +238,6 @@ function useRoomForGroupName(head, title, picture) {
 /** `covered`: the chat's panel (会话资料, a group's 群资料) lies over it (AppShell.jsx `sideOver`); `shown`: on screen, not behind a phone's list. */
 export function ChatView({ conv, covered = false, shown = true }) {
   const { state, dispatch, actions } = useStore();
-  const phone = usePhone();
   const oneColumn = useOneColumn();
   const up = useUp();
   const [searching, setSearching] = useState(false);
