@@ -7,7 +7,7 @@ import * as routes from "../src/api/routes.js";
 import { createDataLayer } from "../src/data/store.jsx";
 import { STAGE_MAX, BUSY_RETRY_MS, BUSY_RETRIES } from "../src/data/actions.js";
 import { toView } from "../src/data/viewmodel.js";
-import { albumRefusalText, chipFailureText, failureText } from "../src/data/uploadErrors.js";
+import { UPLOADS_AGAIN, albumRefusalText, chipFailureText, failureText } from "../src/data/uploadErrors.js";
 import { ANN, ATT, D1, G1, ME_ID, apiError, deferred, direct, fakeFile, fakeTimers, fakeTransport, fakeUploads, group, range, settle, syncOf, wire } from "./fixtures.js";
 import { album } from "./albums.js";
 
@@ -134,6 +134,8 @@ describe("what a chip and a refused album say", () => {
     expect(chipFailureText({ code: "rate_limited", reason: "busy" })).toBe("同时上传的文件太多，稍后重试");
     expect(chipFailureText({ code: "expired" })).toBe("这个附件已失效，重试会重新上传");
     expect(chipFailureText({ code: "network_error" })).toBe("等网络恢复后自动上传");
+    expect(chipFailureText({ code: "network_error" }, null, UPLOADS_AGAIN)).toBe("等网络恢复后自动上传");
+    expect(chipFailureText({ code: "network_error" }, null, UPLOADS_AGAIN + 1)).toBe("网络不通，连上后点重试");
   });
 
   it("a refused album counts its files by state, in the order sent, expired, not yours", () => {
@@ -330,22 +332,40 @@ describe("a chip's upload", () => {
     await settle();
     expect([sent(), states()]).toEqual([["a", "b", "c", "d", "a", "b"], ["uploading", "uploading", "failed"]]);
 
-    // One that fails once more though the service answers is not sent over and over; the network back, it goes again.
+    // One the line breaks again and again goes a few times in all, not over and over.
     env.up.finish(4);
     env.up.fail(5, lost());
     await settle();
+    env.actions.unstage(D1, env.staged(D1).items[2].key);
+    expect(env.staged(D1).block).toBe("网络恢复后会自动上传 1 个附件，传完就能发送");
+    for (let i = 6; i < 4 + UPLOADS_AGAIN + 1; i += 1) {
+      env.timers.advance(60_000);
+      await settle();
+      expect(sent().slice(6)).toEqual(Array(i - 5).fill("b"));
+      env.up.fail(i, lost());
+      await settle();
+    }
+    const gone = sent().length;
+    expect(sent().filter((name) => name === "b")).toHaveLength(1 + UPLOADS_AGAIN);
+    // Then it says so and is 重试's: nor does the connection that comes back send it, however often.
+    for (let i = 0; i < 5; i += 1) {
+      env.transport.socket.drop(1006);
+      env.timers.advance(60_000);
+      await settle();
+    }
     env.timers.advance(600_000);
     await settle();
-    expect([sent().length, states()]).toEqual([6, ["done", "failed", "failed"]]);
-    // (Nor is it said that it goes by itself: it is 重试's now.)
-    expect(env.staged(D1).items[1].text).not.toContain("自动");
-    env.actions.unstage(D1, env.staged(D1).items[2].key);
+    expect(sent()).toHaveLength(gone);
+    expect(env.staged(D1).items[1].text).toBe("网络不通，连上后点重试");
     expect(env.staged(D1).block).toBe("有 1 个附件上传失败：重试或移除后再发送");
-    env.transport.socket.drop(1006);
+    // Pressed, it goes, and what the line breaks then goes by itself again.
+    env.actions.retryStaged(D1, env.staged(D1).items[1].key);
+    env.up.fail(gone, lost());
+    await settle();
+    expect(env.staged(D1).items[1].text).toBe("等网络恢复后自动上传");
     env.timers.advance(60_000);
     await settle();
-    expect(sent().slice(6)).toEqual(["b"]);
-    env.up.finish(6);
+    env.up.finish(gone + 1);
     await settle();
     expect(env.staged(D1).ready).toBe(true);
   });
@@ -710,6 +730,37 @@ describe("an album whose answer is lost, or refused", () => {
     await expect(sent).resolves.toMatchObject({ ok: false, error: { code: "attachment_unavailable" } });
     expect(env.up.calls).toHaveLength(3);
     expect(env.last(D1)).toMatchObject({ status: "failed", error: { code: "attachment_unavailable", ids: [{ id: ATT(9).id, state: "expired" }] } });
+  });
+
+  it("the line breaks the re-upload every time: it goes a few times by itself, each once the service has answered, then the album waits for 重试", async () => {
+    const env = await loaded({ sendAlbum: vi.fn() });
+    const files = await stagedDone(env, D1, ["a", "b"]);
+    env.api.sendAlbum.mockImplementation(async () => Promise.reject(apiError(400, "attachment_unavailable", null, { ids: [{ id: files[0].id, state: "expired" }] })));
+    void env.actions.sendStaged(D1, "");
+    await settle();
+    for (let i = 0; i <= UPLOADS_AGAIN; i += 1) {
+      expect(env.up.calls).toHaveLength(3 + i);
+      env.up.fail(2 + i, lost());
+      await settle();
+      expect(env.last(D1).waits ?? false).toBe(i < UPLOADS_AGAIN);
+      // (Nobody answers: no try is spent on that.)
+      env.api.sentByTxn.mockRejectedValueOnce(lost());
+      env.timers.advance(60_000);
+      await settle();
+      expect(env.up.calls).toHaveLength(3 + i);
+      env.timers.advance(60_000);
+      await settle();
+    }
+    env.transport.socket.drop(1006);
+    env.timers.advance(600_000);
+    await settle();
+    expect(env.up.calls).toHaveLength(3 + UPLOADS_AGAIN);
+    expect(env.last(D1)).toMatchObject({ status: "failed", failure: "网络不通，连上后点重试", offers: ["retry", "discard"] });
+    void env.actions.retrySend("tx-1");
+    await settle();
+    env.up.fail(3 + UPLOADS_AGAIN, lost());
+    await settle();
+    expect(env.last(D1).waits).toBe(true);
   });
 
   it("attachment_unavailable with a sent file: failed and told; the refusal's ids are kept; 编辑 returns the rest; 删除 removes it", async () => {

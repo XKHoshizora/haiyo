@@ -49,11 +49,16 @@ export const retryHopeless = (error) => error?.code === "too_large" || error?.st
 
 // ───────── staged files and albums (design 2026-12-01 §5)
 
-/** Only the network kept this staged file back, and it goes up again by itself (data/actions.js): once, until the network is said to be back. */
-export const goesAgain = ({ error, again }) => error?.code === "network_error" && !again;
+/** A file whose upload the line breaks goes up again by itself this often, then waits for 重试: every try may store a copy whose answer is lost, out of the day's room. */
+export const UPLOADS_AGAIN = 3;
+/**
+ * Only the network kept it back, and it goes by itself once there is one (data/actions.js): a staged file, a message. `cut`: how many
+ * uploads of its file the line has broken since the person last had a hand in it; a text has none.
+ */
+export const goesAgain = ({ error, cut = 0 }) => error?.code === "network_error" && cut <= UPLOADS_AGAIN;
 
-/** Why a staged file's chip failed, short, under its name. `again`: it has gone up again by itself since, for nothing. */
-export function chipFailureText(error, limit, again = false) {
+/** Why a staged file's chip failed, short, under its name. `cut`: as `goesAgain` counts it. */
+export function chipFailureText(error, limit, cut = 0) {
   const code = error?.code;
   if (retryHopeless(error)) return limit && error?.reason !== "quota" ? `超过 ${limit}` : failureText(error);
   if (code === "unreadable") return "读不出这个文件（是文件夹吗？）";
@@ -62,7 +67,7 @@ export function chipFailureText(error, limit, again = false) {
   if (code === "rate_limited") return "上传太频繁，稍后重试";
   // A file of a refused album whose upload the service swept: its kept bytes go up again on 重试.
   if (code === "expired") return "这个附件已失效，重试会重新上传";
-  if (goesAgain({ error, again })) return "等网络恢复后自动上传";
+  if (goesAgain({ error, cut })) return "等网络恢复后自动上传";
   return failureText(error);
 }
 

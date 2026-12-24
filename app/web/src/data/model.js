@@ -63,7 +63,7 @@ import { mentionsIn } from "./mentions.js";
 import { openingOf, personErrandFields } from "./personErrand.js";
 import { STREAM_CHARS } from "../../../shared/stream.mjs";
 import { reportedOf } from "./reported.js";
-import { lostFilesText, retryHopeless } from "./uploadErrors.js";
+import { goesAgain, lostFilesText, retryHopeless } from "./uploadErrors.js";
 
 /**
  * Conversations whose Agents' replies are held per Agent (`groupRuns`) and whose others' Agents lose their private fields: a group, and a
@@ -270,12 +270,15 @@ function startNewStay(state, conversationId) {
  * `lost`: the answer of an attempt never came, so failing says nothing of whether the message is stored. "unknown" until the sender's
  * lookup can say; "absent" once it found nothing (the attempt may still land after that: `settleUnsent`). It stays through every later
  * attempt, whatever that one is told; an entry whose every attempt was answered has no such key.
+ *
+ * `cut`: it was an upload of its file that failed: counted, for those that go by themselves (`goesAgain`).
  */
-const failedEntry = (p, error, lost = p.lost) => ({
+const failedEntry = (p, error, lost = p.lost, cut = false) => ({
   ...p,
   status: "failed",
   upload: null,
   ...(lost ? { lost } : {}),
+  ...(cut ? { cut: (p.cut ?? 0) + 1 } : {}),
   error: {
     code: error?.code ?? "unknown",
     reason: error?.reason ?? null,
@@ -287,7 +290,7 @@ const failedEntry = (p, error, lost = p.lost) => ({
 /** A line only the network kept back goes out by itself for this long after it was written; what is older waits for the person's own word. */
 const WAITS_FOR_MS = 86_400_000;
 /** Until when the unsent entry `p` waits for the network to go out by itself (data/actions.js); null: it does not, whatever else became of it. */
-export const waitsUntil = (p) => (p.error?.code === "network_error" ? p.at + WAITS_FOR_MS : null);
+export const waitsUntil = (p) => (goesAgain(p) ? p.at + WAITS_FOR_MS : null);
 export const waitsForNetwork = (p, now) => now < (waitsUntil(p) ?? -Infinity);
 
 /** Whether nobody knows what became of the unsent entry `p`, and no attempt or lookup of its own is under way: data/unsure.js asks. */
@@ -1481,15 +1484,21 @@ export function applyPosted(state, wire) {
 }
 
 /**
- * The entry failed. `lost` as `failedEntry` keeps it. `askedAt`: the lookup found nothing when the conversation stood at this seq, so no
- * message up to there is this one: only a later one can be, which may have come while the lookup was asked.
+ * The entry failed. `lost` and `cut` as `failedEntry` keeps them. `askedAt`: the lookup found nothing when the conversation stood at this
+ * seq, so no message up to there is this one: only a later one can be, which may have come while the lookup was asked.
  */
-export function markFailed(state, clientTxn, error, { lost, askedAt } = {}) {
+export function markFailed(state, clientTxn, error, { lost, askedAt, cut } = {}) {
   const p = state.pending[clientTxn];
   if (!p) return state;
-  const entry = failedEntry(p, error, lost);
+  const entry = failedEntry(p, error, lost, cut);
   if (askedAt === undefined) return { ...state, pending: { ...state.pending, [clientTxn]: entry } };
   return settleUnsent({ ...state, pending: { ...state.pending, [clientTxn]: { ...entry, afterSeq: Math.max(p.afterSeq, askedAt) } } }, p.conversationId);
+}
+
+/** The person sends it again themselves: what the line broke of its uploads before that counts no more. */
+export function forgetCuts(state, clientTxn) {
+  const p = state.pending[clientTxn];
+  return p?.cut ? { ...state, pending: { ...state.pending, [clientTxn]: { ...p, cut: 0 } } } : state;
 }
 
 /**
@@ -1626,13 +1635,6 @@ export function setStagedItem(state, conversationId, key, patch) {
   const items = [...held.items];
   items[at] = { ...items[at], ...patch };
   return putStaged(state, conversationId, { ...held, items });
-}
-
-/** The way to the service is there again: each staged file may go up by itself once more (`again`: it has, and is 重试's if it fails). */
-export function chipsMayGoAgain(state) {
-  let next = state;
-  for (const [id, { items }] of Object.entries(state.staged ?? {})) for (const i of items) if (i.again) next = setStagedItem(next, id, i.key, { again: false });
-  return next;
 }
 
 /** One chip taken away (×). */
