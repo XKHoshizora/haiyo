@@ -124,6 +124,15 @@ describe("Excel's own formats, by their numbers (1 to 49)", () => {
       [13, "1.25", "1.25"],
     ]));
 
+  it("a cell shown as a month alone is its day, not a time; minutes stay minutes", () =>
+    same([
+      ['m"月"', "46266", "2026-09-01"],
+      ["mmm", "46266", "2026-09-01"],
+      ["mmmm", "46266", "2026-09-01"],
+      ["mm:ss", "0.0104166666666667", "00:15:00"],
+      ["h:mm", "0.75", "18:00:00"],
+    ]));
+
   it("every number from 1 to 49 shows something, and none the digits a double adds", async () => {
     const got = await shown(Array.from({ length: 49 }, (_, k) => [k + 1, "19.989999999999998"]));
     expect(got).toHaveLength(49);
