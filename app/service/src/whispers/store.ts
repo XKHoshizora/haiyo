@@ -5,6 +5,7 @@ import { lockConversation, visibleJoin } from "../conversations/store.ts";
 import { handleOf } from "../principals/store.ts";
 import { attachmentsSql, notReport, type Mention } from "../messages/model.ts";
 import type { Queryable, Tx } from "../db.ts";
+import { exactTs } from "../memory/write.ts";
 import { weight } from "../metering/tokens.ts";
 import { socialPlaceSql } from "../social/place.ts";
 
@@ -664,6 +665,37 @@ export async function listWhispers(
   );
   const rows = [...page.rows.filter((r) => r.after_seq !== place), ...rest.rows];
   return { whispers: rows.map(toWhisper), nextBefore: older.rows[0]?.more ? Number(place) : null };
+}
+
+/** Where one whisper stands among its owner's in a conversation (`at`: when it was made, to the microsecond, as `exactTs` prints it). */
+export interface WhisperPlace {
+  afterSeq: number;
+  at: string;
+  id: string;
+}
+
+/**
+ * `ownerId`'s whispers in `conversationId` from the oldest on, of their current stay as everywhere here: the next `limit` behind the
+ * whisper at `behind` (null: from the first) that follow a message before `before` (null: to the last), and where the last of them stands
+ * (null: there are none). Whisper by whisper, where a page of the list keeps a place whole and so has to end somewhere: a reader that wants
+ * every one loses none, however many stand after one message.
+ */
+export async function whispersBehind(
+  q: Queryable,
+  ownerId: string,
+  conversationId: string,
+  { behind, before, limit }: { behind: WhisperPlace | null; before: number | null; limit: number },
+): Promise<{ whispers: Whisper[]; last: WhisperPlace | null }> {
+  const { rows } = await q.query<WhisperRow & { made: string }>(
+    `select ${columns("w")}, ${exactTs("w.created_at")} as made
+       from memberships me join whispers w on w.owner_id = $1 and w.conversation_id = $2 and w.after_seq >= me.joined_seq
+      where me.conversation_id = $2 and me.principal_id = $1 and me.left_seq is null and ($3::bigint is null or w.after_seq < $3::bigint)
+        and ($4::bigint is null or (w.after_seq, w.created_at, w.id) > ($4::bigint, $5::timestamptz, $6::uuid))
+      order by w.after_seq, w.created_at, w.id limit $7`,
+    [ownerId, conversationId, before, behind?.afterSeq ?? null, behind?.at ?? null, behind?.id ?? null, limit],
+  );
+  const last = rows.at(-1);
+  return { whispers: rows.map(toWhisper), last: last ? { afterSeq: Number(last.after_seq), at: last.made, id: last.id } : null };
 }
 
 /**
