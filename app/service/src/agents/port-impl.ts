@@ -118,7 +118,7 @@ import { exactTs } from "../memory/write.ts";
 import { guardState } from "../errands/guard.ts";
 import { friendChatOf } from "../social/friend-chat.ts";
 import { askedOf, groupPeople, groupRoster, quietHours, seqsOf, turnSpeaks, type FriendTurn, type GroupCause } from "./friends/groups.ts";
-import { saidOnce } from "./friends/said-before.ts";
+import { saidOnce, spokenSince, yourTurn } from "./friends/said-before.ts";
 import { besideNote } from "./runtime/beside.ts";
 import { tapNote } from "./tools/ask.ts";
 import { siteDateTime } from "./tools/clock.ts";
@@ -812,8 +812,10 @@ export class DbAgentPort implements AgentPort {
         ? await invitationAt(t, run.conversationId, Number(state.origin_seq), config, true)
         : null;
       if (away && calls.length === 0 && told === null && !invitation && timed === null) return { end: NOTHING_LEFT };
+      // Not for a reply nobody asked for, one that tells or does something it was given, or one that owes several calls an answer.
+      const turn = calls.length === 1 && !unasked && told === null && timed === null && !state.follow_up_of ? { turn: calls[0]! } : {};
       const cap = group
-        ? { maxTokens: config.agentGroupContextTokens, maxMessages: GROUP_CONTEXT_MESSAGES, after: invitation ? covers : line, calls, namesakes: scene?.namesakes }
+        ? { maxTokens: config.agentGroupContextTokens, maxMessages: GROUP_CONTEXT_MESSAGES, after: invitation ? covers : line, calls, namesakes: scene?.namesakes, ...turn }
         : social
           ? { maxTokens: config.agentGroupContextTokens, maxMessages: GROUP_CONTEXT_MESSAGES, after: 0, calls, place: "social" as const, namesakes: socialScene?.namesakes }
           : null;
@@ -1175,6 +1177,9 @@ export class DbAgentPort implements AgentPort {
     if (friend && row.redraft) entries.push({ role: "user", text: FRIEND_REDRAFT_TURN, attachments: [], created: true });
     // Nothing to answer: the chat is empty and this is no opener, or its last word is the Agent's own (it has said what it wanted).
     if (entries.at(-1)?.role !== "user") return { end: NOTHING_LEFT };
+    // An answer to one line, no redraft and nothing it announced: what other Agents have just said is no news to anybody.
+    if (cause && answer && !row.redraft && !state.follow_up_of && seqsOf(cause).length === 1)
+      entries.push(...yourTurn(spokenSince(lines.map((l) => ({ seq: l.seq, agent: l.agent, as: l.senderId === agent.id ? null : l.as })), cause.seq)));
     const covers = lines.at(-1)?.seq ?? Number(state.covers_seq ?? 0);
     // A group turn has text alone, so the cost of each labelled line is known here. Set aside the
     // lines it answers BEFORE the newest replies spend the budget. A pin alone could be left with no

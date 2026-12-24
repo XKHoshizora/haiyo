@@ -52,6 +52,7 @@ it("an Agent called after another has answered is sent what the bench sends; two
   expect(plain(mine.system, mine.mark)).toBe(plain(theirs.system, markOf(theirs)));
   expect(plain(JSON.stringify(mine.messages), mine.mark)).toBe(plain(JSON.stringify(theirs.messages), markOf(theirs)));
   expect(JSON.stringify(theirs.messages)).toContain("清一下出风口的灰");
+  expect(JSON.stringify(theirs.messages)).toContain("（系统：轮到你说了，只回答眼前这句话。大家都看到了青柠刚说的");
 
   await says(ned, "@qingning @zhenzi 换个硅脂有用吗？");
   await answers("用了三年以上就有用。");

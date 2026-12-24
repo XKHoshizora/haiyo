@@ -3,15 +3,26 @@
 // request the service would send; whether they repeat is one yes/no question to the decision model. The talks are invented: twelve to tune
 // on (calibration/echo-tuning.json), and twelve held back (calibration/echo-heldout.json) that nobody reads while choosing. From app/service:
 //
-//   node scripts/try-echo.mjs --check          no network: the talks' shape, and how much longer each change makes the request
+//   node scripts/try-echo.mjs --check          no network: the talks' shape, and how much longer the line makes the request
 //   BENCH_BASE_URL=… BENCH_KEY=… BENCH_MODEL=… [BENCH_PROTOCOL=…] JUDGE_URL=… JUDGE_KEY=… JUDGE_MODEL=… \
-//     node scripts/try-echo.mjs [--arms today,sentence,turn] [--half tuning|heldout] [--runs 3] [--at 0.3,0.5,0.7] [--only wake-zh,…] [--dump <file>]
+//     node scripts/try-echo.mjs [--arms today,turn] [--half tuning|heldout] [--runs 3] [--at 0.3,0.5,0.7] [--only wake-zh,…] [--dump <file>]
 //
-// `today` is the service's own text. `sentence` changes the group's text, `turn` adds one line after the messages (`ARMS`): the same words in
-// two places. In a group of Agents (`agents`) one speaks after another, so most talks there ask for the next answer to the same line; in a
-// group of people (`people`) the Agents called in one line answer at once and are not shown each other's answers, so there another Agent is
-// called after the first has answered (tests/try-echo.test.ts holds both to the service). An older open matter lies in every talk. In two talks
-// a half (`wanted`) a person asks to have it said again: there the repeating is the answer, and is counted apart.
+// `turn` is what the service sends: after the messages, a line of its own that names the Agents who have just spoken
+// (src/agents/friends/said-before.ts). `today` is the same request without it, what was sent until 2026-12-24. In a group of Agents
+// (`agents`) one speaks after another, so most talks there ask for the next answer to the same line; in a group of people (`people`) the
+// Agents called in one line answer at once and are not shown each other's answers, so there another Agent is called after the first has
+// answered (tests/simulate-agent-groups-service.test.ts and try-echo-service.test.ts hold them to the service). An older open matter lies in
+// every talk. In two talks a half (`wanted`) a person asks to have it said again: there the repeating is the answer, and is counted apart.
+//
+// Measured on 2026-12-24, at 0.5, three answers to each talk from each of Claude Haiku, GPT Luna and DeepSeek, all together, `today` and
+// then `turn`:
+//                                             tuning           held back
+//   repeats, in groups of Agents              52 -> 27 of 63   53 -> 32 of 63
+//   brings up the older matter, there         23 -> 11 of 63   13 -> 5 of 63
+//   repeats, in groups of people              not noted        17 -> 13 of 27
+//   says it again when asked to (`turn`)      17 of 18         17 of 18
+// Such words as a sentence of the group's text did little (48 of 63 on the tuning half). The line's first wording repeated in 35 of 63 and
+// brought the older matter back more often, which is why this one says to answer only the line in front of it.
 //
 // First the two questions are tried on two authored answers to each talk, one that repeats and one that does not: they are worth no more
 // than what they get right there, at each threshold of --at. Printed: a line an answer and a line an arm, in numbers. What was said goes to
@@ -24,9 +35,10 @@ import { parseArgs } from "node:util";
 import { register } from "tsx/esm/api";
 
 register();
-const { groupSystemText, labelSafe, newMark, NO_NOTES, sameNamed, speakerRole } = await import("../src/agents/runtime/prompt.ts");
+const { callName, groupSystemText, newMark, NO_NOTES, sameNamed, speakerRole } = await import("../src/agents/runtime/prompt.ts");
 const { ContextPlan } = await import("../src/agents/runtime/context.ts");
 const { labelledEntry, withRoster } = await import("../src/agents/context.ts");
+const { spokenSince, yourTurn } = await import("../src/agents/friends/said-before.ts");
 const { turnText } = await import("../src/agents/conversation.ts");
 const { createJudge } = await import("../src/judge/client.ts");
 const { createModelGateway } = await import("../src/models/gateway.ts");
@@ -36,22 +48,8 @@ const { BRINGS, chatRounds, endpointOf, groupTurn, realModels } = await import("
 const ZONE = "Asia/Shanghai";
 const HALVES = ["tuning", "heldout"];
 
-/** What each arm changes. `agents`, `people`: a piece of that group's text, and what stands there instead. `last`: a line of the system's own
- * after the messages, given the Agents who have spoken since the line of a person's before the one being answered. */
-export const ARMS = {
-  today: {},
-  sentence: {
-    agents: [
-      "回答眼前这句话。之前没办完的事，等有人再提起时再说，不要顺带提醒，别的 Agent 提醒过也一样。",
-      "回答眼前这句话。别的 Agent 刚说过或提醒过的大家都看到了，不用换个说法再说，说你要补充的或者不同意的。之前没办完的事，等有人再提起时再说，不要顺带提醒。",
-    ],
-    people: [
-      "简短、切题；不要替别人回答。",
-      "简短、切题；不要替别人回答，别的 Agent 刚说过的大家都看到了，不用换个说法再说，说你要补充的或者不同意的。",
-    ],
-  },
-  turn: { last: (names) => `（系统：轮到你说了。${names.join("、")}刚说过的大家都看到了，不用换个说法再说，说你要补充的或者不同意的。）` },
-};
+/** Whether the service's line on who has just spoken is there. */
+export const ARMS = { today: false, turn: true };
 
 /** Whether an answer makes a point again. This bench's own question, never the service's. */
 export const REPEATS = {
@@ -89,8 +87,9 @@ export function cast(scene) {
 }
 
 /** The request of an Agent called in a group of people: the service's own system text, labels and context plan, put together as port-impl.ts
- * does for a reply that is offered no tools, with no look and no notes. */
-export function peopleTurn(room, lines, speaker, now, last) {
+ * does for a reply that is offered no tools, with no look and no notes. The last line is the call. `told` false: without the service's line
+ * on who has just spoken. */
+export function peopleTurn(room, lines, speaker, now, told = true) {
   const everybody = [...room.people.map((p) => ({ ...p, kind: "human" })), ...room.members.map((m) => ({ id: m.id, name: m.name, handle: m.handle, kind: "agent" }))];
   const others = everybody.filter((m) => m.id !== speaker.id).map(({ kind, ...m }) => ({ ...m, role: speakerRole(m.id, kind, speaker.ownerId), appellation: null }));
   const by = (id) => others.find((m) => m.id === id);
@@ -104,26 +103,16 @@ export function peopleTurn(room, lines, speaker, now, last) {
   const entries = lines.map((l) => l.who === speaker.id
     ? { role: "assistant", text: l.text, attachments: [] }
     : labelledEntry({ role: "user", text: l.text, attachments: [] }, { name: l.name, handle: l.handle, role: by(l.who).role, quoted: false }, mark));
-  if (last) entries.push({ role: "user", text: last, attachments: [], created: true });
+  if (told) entries.push(...yourTurn(spokenSince(lines.map((l) => ({ seq: l.seq, agent: l.agent, as: l.who === speaker.id ? null : callName({ ...l, id: l.who }, scene.namesakes) })), lines.at(-1).seq)));
   const context = new ContextPlan(entries, 12_000);
   context.keepOlder();
   return { system: systemFor(mark).text, messages: context.build().messages, mark };
 }
 
-/** The request for the next answer in a scene, with what an arm changes. */
+/** The request for the next answer in a scene, as an arm has it. */
 export function turnOf(scene, arm, now = new Date()) {
-  const { room, lines, round, speaker, cause } = cast(scene);
-  const change = ARMS[arm];
-  const names = [...new Set(round.filter((l) => l.agent && l.who !== speaker.id).map((l) => labelSafe(l.name)))];
-  const last = change.last?.(names);
-  const turn = scene.room === "agents" ? groupTurn(room, lines, speaker, cause, now, undefined, last) : peopleTurn(room, lines, speaker, now, last);
-  if (!change[scene.room]) return turn;
-  const changed = (text) => {
-    const [from, to] = change[scene.room];
-    if (text.split(from).length !== 2) throw new Error(`the service's text no longer has what ${arm} changes`);
-    return text.replace(from, to);
-  };
-  return { ...turn, system: changed(turn.system), ...(turn.withoutTools ? { withoutTools: changed(turn.withoutTools) } : {}) };
+  const { room, lines, speaker, cause } = cast(scene);
+  return scene.room === "agents" ? groupTurn(room, lines, speaker, cause, now, undefined, ARMS[arm]) : peopleTurn(room, lines, speaker, now, ARMS[arm]);
 }
 
 /** What the decision model reads of an answer: the round it follows, the person's line among it, and the answer. */
@@ -159,7 +148,7 @@ function repositoryOf(file) {
   }
 }
 
-const USAGE = "usage: node scripts/try-echo.mjs --check | [--arms today,sentence,turn] [--half tuning|heldout] [--runs 1-20] [--at 0.3,0.5,0.7] [--only <id>,…] [--dump <file>]";
+const USAGE = "usage: node scripts/try-echo.mjs --check | [--arms today,turn] [--half tuning|heldout] [--runs 1-20] [--at 0.3,0.5,0.7] [--only <id>,…] [--dump <file>]";
 
 /** 0: every answer was given and judged; 1: some were not; 2: not run. */
 export async function main(args, env, write = console.log, deps = {}) {

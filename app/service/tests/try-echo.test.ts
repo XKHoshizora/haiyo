@@ -4,12 +4,13 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import { yourTurn } from "../src/agents/friends/said-before.ts";
 import type { ModelCall, ModelEvent } from "../src/models/gateway.ts";
 import { scriptedJudge } from "./helpers/judge.ts";
 
 /**
- * scripts/try-echo.mjs, the bench for one Agent of a group saying again what another has just said, on made-up models: what each arm changes
- * of the service's request, how an answer is counted, and what is printed. That its requests are the service's: try-echo-service.test.ts.
+ * scripts/try-echo.mjs, the bench for one Agent of a group saying again what another has just said, on made-up models: what its two arms
+ * differ in, how an answer is counted, and what is printed. That its requests are the service's: try-echo-service.test.ts.
  */
 interface Scene { id: string; lang: string; room: "agents" | "people"; speaker: string; matter: string; wanted?: true; talk: Array<[string, string]>; again: string; fresh: string }
 interface Turn { system: string; withoutTools?: string; messages: ModelCall["messages"]; mark: string }
@@ -47,33 +48,17 @@ describe("the arms", () => {
   const plain = (t: Turn, text = t.system) => text.replaceAll(t.mark, "MARK");
   const said = (t: Turn) => t.messages.flatMap((m) => ("parts" in m ? m.parts : [])).map((p) => plain(t, (p as { text: string }).text));
 
-  it("change the one sentence, or add the one line after the messages, and nothing else", () => {
+  it("differ in the service's line on who has just spoken, and in nothing else", () => {
     for (const scene of all) {
-      const [today, sentence, turn] = ["today", "sentence", "turn"].map((arm) => bench.turnOf(scene, arm) as Turn) as [Turn, Turn, Turn];
-      const [from, to] = bench.ARMS.sentence[scene.room] as [string, string];
-      expect(plain(sentence)).toBe(plain(today).replace(from, to));
-      expect(plain(sentence)).not.toBe(plain(today));
-      expect(said(sentence)).toEqual(said(today));
+      const [today, turn] = ["today", "turn"].map((arm) => bench.turnOf(scene, arm) as Turn) as [Turn, Turn];
       expect(plain(turn)).toBe(plain(today));
       expect(said(turn).slice(0, -1)).toEqual(said(today));
-      expect(said(turn).at(-1)).toMatch(/^（系统：轮到你说了。.+刚说过的大家都看到了/);
+      expect(said(turn).at(-1)).toMatch(/^（系统：轮到你说了/);
       expect(said(turn).at(-1)).not.toContain(scene.speaker);
-      if (scene.room === "agents") expect(plain(sentence, sentence.withoutTools)).toBe(plain(today, today.withoutTools).replace(from, to));
+      if (scene.room === "agents") expect(plain(turn, turn.withoutTools)).toBe(plain(today, today.withoutTools));
     }
-    // The line names those who have just spoken, each once: neither the person nor who spoke before the person's last line but one.
-    expect(said(bench.turnOf(all.find((s) => s.id === "wake-zh"), "turn")).at(-1)).toContain("青禾、南星刚说过的");
-    expect(said(bench.turnOf(all.find((s) => s.id === "bike-zh"), "turn")).at(-1)).toContain("。海盐刚说过的");
-  });
-
-  it("stop with an error once the service's text no longer has the sentence", () => {
-    const { sentence } = bench.ARMS;
-    const [from, to] = sentence.agents;
-    sentence.agents = ["这句话不在里面", to];
-    try {
-      expect(() => bench.turnOf(all[0], "sentence")).toThrow("no longer has what sentence changes");
-    } finally {
-      sentence.agents = [from, to];
-    }
+    // It names those who have just spoken, each once: neither the person nor who spoke before the person's last line but one.
+    for (const [id, ...names] of [["wake-zh", "青禾", "南星"], ["bike-zh", "海盐"]]) expect(said(bench.turnOf(all.find((s) => s.id === id), "turn")).at(-1)).toBe(yourTurn(names)[0]!.text);
   });
 });
 
@@ -106,16 +91,15 @@ const scene = (id: string) => all.find((s) => s.id === id)!;
 
 describe("a run", () => {
   it("tries the questions on the authored answers, then counts each arm's by where they were said; what was said is in the file alone", async () => {
-    // Today's request is answered with a repetition and the older matter, a changed one with something new.
+    // A request without the line is answered with a repetition and the older matter, one with it with something new.
     const { code, out, calls, judge, dumped } = await tried(["--only", "wake-zh,fan-zh,loan-zh", "--runs", "2", "--at", "0.5,0.7"], (call) => {
       const s = [scene("wake-zh"), scene("fan-zh"), scene("loan-zh")].find((x) => call.system.startsWith(`你是「${x.speaker}」`))!;
-      const changed = call.system.includes("不用换个说法再说") || JSON.stringify(call.messages).includes("不用换个说法再说");
-      return changed && !s.wanted ? s.fresh : s.again;
+      return JSON.stringify(call.messages).includes("（系统：轮到你说了") && !s.wanted ? s.fresh : s.again;
     });
     expect(code, out).toBe(0);
-    expect(calls).toHaveLength(3 * 3 * 2);
+    expect(calls).toHaveLength(2 * 3 * 2);
     // Six authored answers first, then one request an answer, each with both questions about the round and the answer.
-    expect(judge.calls).toHaveLength(6 + 18);
+    expect(judge.calls).toHaveLength(6 + 12);
     expect(judge.calls[0]!.questions.map((q) => q.key)).toEqual(["repeats", "brings"]);
     const wake = JSON.parse(judge.calls.find((c) => c.state.includes("青禾"))!.state) as { earlier: Array<{ who: string; kind: string }> };
     expect(wake.earlier.map((l) => [l.who, l.kind])).toEqual([["阿橙", "person"], ["青禾", "Agent"], ["南星", "Agent"]]);
@@ -123,9 +107,9 @@ describe("a run", () => {
     expect(out).toContain("wake-zh today #1: repeats 0.60, brings something 0.20, the older matter");
     expect(out).toMatch(/in groups of Agents, today: repeats 2\/2, 0\/2; brings something 0\/2, 0\/2; the older matter 2\/2; \d+ characters each/);
     expect(out).toMatch(/in groups of Agents, turn: repeats 0\/2, 0\/2; brings something 2\/2, 2\/2; the older matter 0\/2;/);
-    expect(out).toMatch(/in groups of people, sentence: repeats 0\/2, 0\/2;/);
+    expect(out).toMatch(/in groups of people, turn: repeats 0\/2, 0\/2;/);
     expect(out).toMatch(/asked to say it again, turn: repeats 2\/2, 0\/2;/);
-    expect(out).toContain("18 chat calls, 1800 tokens in, 180 out; 24 decision calls; 0 lost");
+    expect(out).toContain("12 chat calls, 1200 tokens in, 120 out; 18 decision calls; 0 lost");
     // An Agent called in a group of people is offered nothing here, as its text says; one of a group of Agents has the clock.
     expect(new Set(calls.map((c) => `${c.system.includes("这里是 Agent 群")} ${c.tools?.length ?? 0}`))).toEqual(new Set(["true 1", "false 0"]));
     for (const s of ["wake-zh", "fan-zh", "loan-zh"].map(scene)) expect(dumped).toContain(s.again);
