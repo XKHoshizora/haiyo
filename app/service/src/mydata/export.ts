@@ -72,6 +72,7 @@ export async function* myData(deps: Reading, me: Principal): AsyncGenerator<Data
     let empty = true;
     for await (const lines of linesOf(deps, me, chat, names)) {
       if (lines === "gone") {
+        empty = false;
         yield chatGone;
         break;
       }

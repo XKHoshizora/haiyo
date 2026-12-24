@@ -384,15 +384,20 @@ describe("while it is on its way", () => {
 
   it("a group I am taken out of meanwhile ends with a line that says so", async () => {
     const { me, room } = await talker("mina");
+    // (A second one, whose turn has not come by then.)
+    const quiet = await groupOf(me, "安静", [await person("quinn")]);
+    await db.query("update messages set created_at = created_at - interval '1 day' where conversation_id = $1", [quiet]);
     const d = await begin(me);
     await until("it is under way", () => app.myData.inProgress(me.id) === 1);
-    await db.query("update memberships set left_seq = (select seq from conversations where id = $1) where conversation_id = $1 and principal_id = $2", [room, me.id]);
+    await db.query("update memberships m set left_seq = c.seq from conversations c where c.id = m.conversation_id and c.id = any($1::uuid[]) and m.principal_id = $2", [[room, quiet], me.id]);
     const got: Buffer[] = [];
     d.res.on("data", (c: Buffer) => got.push(c));
     await until("it ended", () => d.res.closed);
     const files: Files = new Map([...unzip(Buffer.concat(got))].map(([name, bytes]) => [name, Buffer.from(bytes).toString("utf8")]));
     expect(page(files, "说个不停")).toContain("你已经不在这个聊天里了，后面的没有写进来。");
     expect(data(files).chats[0].lines.length).toBeLessThan(6000);
+    expect(page(files, "安静")).toContain("你已经不在这个聊天里了");
+    expect(page(files, "安静")).not.toContain("还没有说过什么");
     d.leave();
   }, 180_000);
 });
