@@ -37,7 +37,7 @@ function LearnedRow({ agentId, item, together, memory }) {
         <p className="memory-source muted">
           {formatAt(Date.parse(item.at), Date.now())}
           <Tag tone="muted">{HOW[item.how] ?? HOW.add}</Tag>
-          {item.kind === "owner" ? <MemoryLink kind="owner" agentId={agentId}>{inAbout(item.vault)}</MemoryLink> : item.vault && <Tag tone="muted">在保险箱里</Tag>}
+          {item.kind === "owner" ? <> <MemoryLink kind="owner" agentId={agentId}>{inAbout(item.vault)}</MemoryLink></> : item.vault && <Tag tone="muted">在保险箱里</Tag>}
         </p>
         {error && <p className="field-msg" role="alert">{error}</p>}
       </div>
