@@ -3,8 +3,8 @@ import { friendRows } from "../../errands/person.ts";
 import { foldKey, judged, keysOf, onlyNames, read, type KeyRead, type Row } from "../../errands/resolve.ts";
 import { saidSo, saidState, SAID_QUESTIONS } from "../../memory/permit-questions.ts";
 import { endPermit, givePermit, listPermits } from "../../memory/permits.ts";
-import { askAllOutcome, type SortDeps } from "../../memory/sort.ts";
-import { remarksGiven } from "../../principals/remarks.ts";
+import { askAllOutcome, judgeConfigured, type SortDeps } from "../../memory/sort.ts";
+import { withRemarks } from "../../principals/remarks.ts";
 import { ownerExchange, stillStands, type OwnerExchange } from "../exchange.ts";
 import { UNUSABLE } from "../runtime/loop.ts";
 import type { ToolOutcome } from "../runtime/port.ts";
@@ -46,9 +46,7 @@ type OwnLine = OwnerExchange["own"][number];
 
 /** The owner's friends as the errands read them, each with the name the owner gave them (the memory page names them so too). */
 export async function friendsOf(q: Queryable, ownerId: string): Promise<Row[]> {
-  const rows = await friendRows(q, ownerId);
-  const remarks = await remarksGiven(q, ownerId, rows.map((r) => r.id));
-  return rows.map((r) => (remarks.has(r.id) ? { ...r, remark: remarks.get(r.id)! } : r));
+  return withRemarks(q, ownerId, await friendRows(q, ownerId));
 }
 
 /** The friends who go by `person`: a name of theirs, the name the owner gave them, or a handle with or without its `@`. */
@@ -156,6 +154,8 @@ export async function mayTellTool(deps: MayTellDeps, scope: MayTellScope, input:
   const call = await ownerExchange(db, scope.runId);
   // (Nothing of the owner's is being answered: there is nobody to take it from.)
   if (call === null) return answer("unsure");
+  // (A site without a decision model: said before anything is asked back about whom or what.)
+  if (act === "allow" && !judgeConfigured(deps)) return answer("unchecked");
   const rows = await friendsOf(db, ownerId);
 
   if (act === "stop") {

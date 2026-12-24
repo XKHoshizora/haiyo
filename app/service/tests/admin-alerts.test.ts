@@ -61,6 +61,37 @@ it("three failures without a success name the model and the commonest cause once
   expect(await models(new Date(now.getTime() + 86_400_000))).toBe(0);
 });
 
+it("content refused is one person's matter; three people in three places with no answer in between is the vendor's", async () => {
+  const people = [ownerId, (await makePerson(db, "second_person")).id, (await makePerson(db, "third_person")).id];
+  const agent = (await db.query("insert into principals (kind, handle, display_name, owner_id) values ('agent', 'refused_bot', 'A', $1) returning id", [ownerId])).rows[0].id;
+  await db.query("insert into agents (principal_id, model_source, site_model_id) values ($1, 'site', 'fast')", [agent]);
+  const group = async () => (await db.query("insert into conversations (type, creator_id, title) values ('group', $1, 'G') returning id", [ownerId])).rows[0].id as string;
+  let seq = 0;
+  /** A call of `person`'s to that Agent (whoever owns it) that ended so. */
+  const reply = (person: string, place: string, error: string | null, model = "fast") =>
+    db.query(
+      `insert into agent_runs (purpose, owner_id, caller_id, lane, agent_id, conversation_id, status, source, model, charge_to, error, covers_seq, finished_at)
+       values ('reply', $1, nullif($2::uuid, $1), case when $2::uuid = $1 then 'own' else 'others' end, $3, $4, $5, 'site', $6, 'balance', $7, $8, $9)`,
+      [ownerId, person, agent, place, error ? "failed" : "done", model, error, ++seq, now],
+    );
+  // One person who tries again and again; and one line in a group that has everyone's calls there refused.
+  await run("fast", "content_refused", 5);
+  const same = await group();
+  for (const person of people) await reply(person, same, "content_refused", "thinker");
+  expect(await models()).toBe(0);
+  await reply(people[1]!, await group(), "answer_refused");
+  expect(await models()).toBe(0);
+  await reply(people[2]!, await group(), "content_refused");
+  expect(await models()).toBe(1);
+  const rows = await alerts();
+  expect(rows.map((r) => r.notice_key)).toEqual(["model:fast:2026-12-18"]);
+  expect(["fast", "15 分钟", "7 条", "3 个人", "对方"].every((word) => rows[0]!.body.includes(word))).toBe(true);
+  // One answer in between: the vendor takes what others send.
+  await db.query("delete from mail_outbox where kind = 'site_alert'");
+  await reply(people[0]!, await group(), null);
+  expect(await models()).toBe(0);
+});
+
 it("address and model failures count, while a done run on another model cannot hide them", async () => {
   await run("fast", null, 1);
   await run("thinker", "address_not_allowed", 1);

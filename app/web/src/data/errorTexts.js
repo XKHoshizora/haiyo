@@ -204,8 +204,12 @@ const PROFILE = {
   delete: {
     wrong_password: "密码不对，请再试一次。",
   },
+  data: {
+    download_running: "上一次的还在下载，等它下完再点",
+    busy: "现在有别人在下载，过一两分钟再点",
+  },
 };
-/** action: name | handle | avatar */
+/** action: name | handle | avatar | delete | data */
 export function profileErrorText(action, error) {
   if (action === "handle" && error?.code === "handle_change_too_soon") {
     const day = dayText(error.availableAt);

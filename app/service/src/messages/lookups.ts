@@ -206,11 +206,10 @@ export function webCitesOf(value: unknown, sources: readonly WebSource[], length
 
 /**
  * The citations `value` holds (a stored body's `cites`): the first `CITES_MAX` of its entries, in order, those well formed
- * — a place no further than `length` (the text's) and no earlier than the one before, a kind, a message — and then of
- * those the ones `keep` (default all) lets a reader be pointed at. Anything else (a body from before citations were kept
- * beside the text holds an object here) is none.
+ * — a place no further than `length` (the text's) and no earlier than the one before, a kind, a message. Anything else
+ * (a body from before citations were kept beside the text holds an object here) is none.
  */
-export function citesOf(value: unknown, keep: (r: MessageRef) => boolean = () => true, length = Number.POSITIVE_INFINITY): Cite[] {
+export function citesOf(value: unknown, length = Number.POSITIVE_INFINITY): Cite[] {
   if (!Array.isArray(value)) return [];
   const out: Cite[] = [];
   let last = 0;
@@ -220,7 +219,7 @@ export function citesOf(value: unknown, keep: (r: MessageRef) => boolean = () =>
     last = at!;
     // A file's citation keeps the cited file's `attachmentId` when it is one (a lower-case uuid); a message's never has one.
     const file = kind === "f" && typeof ref.attachmentId === "string" && UUID.test(ref.attachmentId) ? { attachmentId: ref.attachmentId } : {};
-    if (keep(ref)) out.push({ at: at!, kind, ref: { conversationId: ref.conversationId, seq: ref.seq, ...file } });
+    out.push({ at: at!, kind, ref: { conversationId: ref.conversationId, seq: ref.seq, ...file } });
   }
   return out;
 }

@@ -13,7 +13,7 @@ import { mailOwners } from "./owners.ts";
 /**
  * The gateway's ModelErrorCode set: the failures that are the model's side. A stop, a person's limits and the worker's own deadline are
  * not evidence against the provider. A reply that never reached a model (no key: `model_gone`, with no model recorded on the run) is not
- * counted: the page shows a missing key, and clearing one mails its own notice. Nor is content its vendor refused: the model is well.
+ * counted: the page shows a missing key, and clearing one mails its own notice. Content its vendor refused is counted by people (`REFUSALS`).
  */
 export const MODEL_FAILURES = {
   provider_rejected: TRIAL_LINES.key_refused,
@@ -24,23 +24,41 @@ export const MODEL_FAILURES = {
   thinking_exhausted: "模型把可用的篇幅都用在了思考上，没能给出回答",
 } satisfies Record<Exclude<ModelErrorCode, "content_refused" | "answer_refused">, string>;
 
+/** Content the vendor refused, sent or written: one person's matter, until it meets several (`mailModelAlerts`). */
+const REFUSALS: readonly ModelErrorCode[] = ["content_refused", "answer_refused"];
+/** From how many it is no longer chance: failed replies of a model in a row, or people its vendor refused. */
+const ALERT_FROM = 3;
+
+/**
+ * Mails the operators, once a site day for each site model, when nothing on it has succeeded for a quarter of an hour and either its last
+ * replies failed by the model's side, or its vendor refused what several people sent: a filter gone wrong meets everybody. People are
+ * counted by whose calls they were, and no more of them than places: one line in a group can have everyone's calls there refused.
+ */
 export async function mailModelAlerts(q: Queryable, config: Config, policy: MailPolicy, now?: Date): Promise<number> {
   // Use the clock that writes finished_at for both ends of the window and for the notice's day. A failed reply whose automatic retry
   // was answered (by a stand-in, or by the model itself a moment later) or is still on its way failed nobody, and is not counted.
-  const { rows } = await q.query<{ id: string; observed_at: Date; failed: number; reason: keyof typeof MODEL_FAILURES }>(
-    `select r.model as id, observed_at, count(*)::int as failed, mode() within group (order by r.error) as reason
+  const { rows } = await q.query<{ id: string; observed_at: Date; failed: number; reason: keyof typeof MODEL_FAILURES; refused: number; people: number }>(
+    `select * from (select r.model as id, observed_at, bool_or(r.status = 'done') as answered,
+            count(*) filter (where r.error = any($2::text[]))::int as failed,
+            mode() within group (order by r.error) filter (where r.error = any($2::text[])) as reason,
+            count(*) filter (where r.error = any($3::text[]))::int as refused,
+            least(count(distinct coalesce(r.caller_id, r.owner_id)) filter (where r.error = any($3::text[])),
+                  count(distinct coalesce(r.conversation_id, r.id)) filter (where r.error = any($3::text[])))::int as people
        from agent_runs r cross join (select coalesce($1::timestamptz, now()) as observed_at) sweep
       where r.finished_at > observed_at - interval '15 minutes' and r.finished_at <= observed_at
         and r.source = 'site' and r.model is not null
-        and (r.status = 'done' or (r.status = 'failed' and r.error = any($2::text[])
+        and (r.status = 'done' or (r.status = 'failed' and r.error = any($2::text[] || $3::text[])
              and not exists (select 1 from agent_runs n where n.retry_of = r.id and n.status <> 'failed')))
-      group by 1, observed_at having count(*) >= 3 and not bool_or(r.status = 'done')`,
-    [now ?? null, Object.keys(MODEL_FAILURES)],
+      group by 1, observed_at) m where not answered and (failed >= $4 or people >= $4)`,
+    [now ?? null, Object.keys(MODEL_FAILURES), REFUSALS, ALERT_FROM],
   );
   let written = 0;
-  for (const { id, failed, reason, observed_at } of rows) {
+  for (const { id, failed, reason, refused, people, observed_at } of rows) {
     const day = siteDay(observed_at, config.siteTimezone);
-    written += await mailOwners(q, "site_alert", modelAlertMail(id, failed, MODEL_FAILURES[reason]), { ...policy, day }, `model:${id}:${day}`);
+    const mail = failed >= ALERT_FROM
+      ? modelAlertMail(id, failed, MODEL_FAILURES[reason])
+      : modelAlertMail(id, refused, `对方以内容为由，拒绝了 ${people} 个人，多半是对方的内容过滤出了问题，不是谁写了什么`);
+    written += await mailOwners(q, "site_alert", mail, { ...policy, day }, `model:${id}:${day}`);
   }
   return written;
 }

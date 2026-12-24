@@ -42,7 +42,7 @@ function plan(entries: Array<[ContextEntry["role"], string, number]>, system = S
     places: entries.map(([, , place]) => place),
     attachments: new Map(),
   } as unknown as LoadedContext;
-  return { system, messages, mark: null, loaded, context: { stamps }, place: "own", mayAsk: false };
+  return { system, messages, mark: null, loaded, context: { stamps }, place: "own" };
 }
 
 /** The run posted `text` exactly as the product wrote it, every file inline. */

@@ -794,7 +794,7 @@ describe("attachments", () => {
     expect((await covered())[0].items).toMatchObject([{ state: "omitted", reason: "pdf_locked" }, { state: "shown" }]);
   });
 
-  it("a PDF the vendor refused: the request made again says so in its place, the record says it was not read, and it is settled on what went through", async () => {
+  it("a PDF the vendor refused: the request made again says so in its place, the record says it was refused, and it is settled on what went through", async () => {
     const { owner, conv } = await owned("refused");
     await sendFile(owner, conv, "broken.pdf", pdfOf(5, 0, "broken"), "看看");
     const hold = gateway.hang();
@@ -808,8 +808,63 @@ describe("attachments", () => {
     // The call's own turns, which every later round is sent.
     expect(call.messages).toEqual([{ role: "user", parts: [{ type: "text", text: "看看" }, { type: "text", text: `[文件：broken.pdf]${PDF_NOT_OPENED}` }] }]);
     const run = await latestRunId(db, conv);
-    expect((await db.query("select attachment_coverage from agent_runs where id = $1", [run])).rows[0].attachment_coverage[0].items).toMatchObject([{ state: "omitted", reason: "read_failed" }]);
+    expect((await db.query("select attachment_coverage from agent_runs where id = $1", [run])).rows[0].attachment_coverage[0].items).toMatchObject([{ state: "omitted", reason: "pdf_refused" }]);
     expect((await usageInput(run))?.input).toBe([call.system, "看看", `[文件：broken.pdf]${PDF_NOT_OPENED}`].reduce((n, t) => n + estimateTokens(t), 0));
+  });
+
+  /** The queued reply, whose vendor refuses the PDFs it is sent: the gateway makes the request again without them (tests/gateway-protocols.test.ts). */
+  async function refused(names: string[], reply: string) {
+    const hold = gateway.hang();
+    const running = app.agentWorker.runOnce();
+    const call = await hold.reached;
+    expect(files(call)).toEqual(names);
+    call.onPdfsOmitted!(false);
+    hold.release(reply);
+    await running;
+  }
+
+  it("a PDF the vendor refused is not sent to it again in the conversation: every later request says so at once; sent again, or to another model, it is tried", async () => {
+    const { owner, agent, conv } = await owned("refusedonce");
+    const line = `[文件：broken.pdf]${PDF_NOT_OPENED}`;
+    const broken = pdfOf(5, 0, "once");
+    await sendFile(owner, conv, "broken.pdf", broken, "看看");
+    await refused(["broken.pdf"], "这份打不开。");
+    store.probe.gets = [];
+    for (const text of ["那先聊别的", "再说一件事"]) {
+      await say(owner, conv, text);
+      await answer("好。");
+      expect(files(lastCall())).toEqual([]);
+      expect(textsOf(lastCall()).slice(0, 2)).toEqual(["看看", line]);
+    }
+    expect(store.probe.gets).toEqual([]);
+    // Another vendor may well open it.
+    const use = async (id: string) => expect((await api(app, owner, "PATCH", `/api/agents/${agent.id}`, { model: { source: "site", id } })).status).toBe(200);
+    await use("listens");
+    await say(owner, conv, "换个模型看看");
+    await answer("看到了。");
+    expect(files(lastCall())).toEqual(["broken.pdf"]);
+    await use("eyes");
+    await say(owner, conv, "换回来");
+    await answer("好。");
+    expect(files(lastCall())).toEqual([]);
+    // The person sends it once more: asked for, so tried.
+    await sendFile(owner, conv, "broken.pdf", broken, "重新发一次");
+    await answer("这次看到了。");
+    expect(files(lastCall())).toEqual(["broken.pdf"]);
+  });
+
+  it("of several PDFs in a refused request nobody knows which it was: none is held back from the next one", async () => {
+    const { owner, conv } = await owned("refusedtwo");
+    const attachmentIds = [await upload(owner, conv, "one.pdf", pdfOf(1, 0, "one")), await upload(owner, conv, "two.pdf", pdfOf(2, 0, "two"))];
+    expect((await api(app, owner, "POST", `/api/conversations/${conv}/albums`, { attachmentIds, clientTxn: `c${++txn}` })).status).toBe(201);
+    await refused(["one.pdf", "two.pdf"], "打不开。");
+    expect((await db.query("select attachment_coverage from agent_runs where id = $1", [await latestRunId(db, conv)])).rows[0].attachment_coverage[0].items).toMatchObject([
+      { state: "omitted", reason: "read_failed" },
+      { state: "omitted", reason: "read_failed" },
+    ]);
+    await say(owner, conv, "再试试");
+    await answer("好。");
+    expect(files(lastCall())).toEqual(["one.pdf", "two.pdf"]);
   });
 
   it("one file sent again and again goes once, at its newest place; the older places say which it is the same as", async () => {

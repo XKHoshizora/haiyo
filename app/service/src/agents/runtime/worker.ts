@@ -1,4 +1,3 @@
-import type { RunDiagnostics } from "../diagnostics.ts";
 import { untilAborted } from "../../until-aborted.ts";
 import { DEFAULT_TOOLS, IMAGE_SETTLE_MS, type ToolsConfig } from "../../config.ts";
 import { isCard, OFFER_CHOICES } from "../../messages/card-label.ts";
@@ -206,6 +205,9 @@ const CUT_SHORT: Finished = { usage: null, truncated: true, toolCalls: [], assis
  * its last ("final").
  */
 const ENDED_ELSEWHERE: RunEnd = { status: "cancelled" };
+
+/** `extend` allowed no further call: what was written stands, as cut; nothing written, the run ended elsewhere ("stop") or the trouble is ours ("busy"). */
+const noNextCall = (said: "stop" | "busy") => ({ last: { finished: CUT_SHORT, failure: null, why: null }, noAnswer: said === "stop" ? ENDED_ELSEWHERE : BUSY });
 
 /** The sum of `rounds`: of what they read from a prompt cache and wrote to one, over those that said — absent when none did. */
 function sumOf(rounds: readonly Usage[]): Usage {
@@ -1289,7 +1291,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
         if (steps.length > 0 && !plain && (round.failure === "content_refused" || (round.failure === "provider_unavailable" && (round.status === 400 || round.status === 422)))) {
           const next = await extend(holdTokens([ordinary.system, ...texts], bounds.contextTokens, prepared.call.maxOutputTokens));
           if (next === "stop" || next === "busy") {
-            ending = { last: { finished: CUT_SHORT, failure: null, why: null }, noAnswer: next === "stop" ? ENDED_ELSEWHERE : BUSY };
+            ending = noNextCall(next);
             break;
           }
           plain = true;
@@ -1341,7 +1343,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
         carrying === false && !invoked.has(GENERATE_IMAGE) && !hasVisibleText(out.words())) {
         const next = await extend(lastCallTokens());
         if (next === "stop" || next === "busy") {
-          ending = { last: { finished: CUT_SHORT, failure: null, why: null }, noAnswer: next === "stop" ? ENDED_ELSEWHERE : BUSY };
+          ending = noNextCall(next);
           break;
         }
         forced = "silent";
@@ -1551,7 +1553,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       // wrote stands, as cut.
       const next = await extend(lastCallTokens());
       if (next === "stop" || next === "busy") {
-        ending = { last: { finished: CUT_SHORT, failure: null, why: null }, noAnswer: next === "stop" ? ENDED_ELSEWHERE : BUSY };
+        ending = noNextCall(next);
         break;
       }
       // The first test that ends tool use, in the same short-circuit order. This is only a decision so far.
@@ -1619,7 +1621,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     const stepText = JSON.stringify(corrected);
     const next = await extend(holdTokens([system, ...texts, toolsText, stepText], bounds.contextTokens, prepared.call.maxOutputTokens) + TOOL_PREAMBLE_TOKENS);
     if (next === "stop" || next === "busy") {
-      ending = { last: { finished: CUT_SHORT, failure: null, why: null }, noAnswer: next === "stop" ? ENDED_ELSEWHERE : BUSY };
+      ending = noNextCall(next);
       return settle();
     }
     const last = await call(run, { ...prepared.call, system, tools, steps: corrected, toolChoice: "none" },

@@ -92,7 +92,7 @@ export function deploymentRoutes(config: Pick<Config, "siteModels">, body: SiteB
 }
 
 /** A model as its route entry copies it (everything a call and admission read of it, nothing learned), at the connection `connection`. */
-export function routeOf(m: SiteModel, connection: string, official?: RouteEntry["official"]): RouteEntry {
+export function routeOf(m: SiteModel, connection: string): RouteEntry {
   return {
     connection,
     model: m.model,
@@ -103,7 +103,6 @@ export function routeOf(m: SiteModel, connection: string, official?: RouteEntry[
     reasoning: [...m.reasoning],
     ...(m.thinkingSwitch === undefined ? {} : { thinkingSwitch: m.thinkingSwitch }),
     tools: m.tools,
-    ...(official === undefined ? {} : { official }),
   };
 }
 

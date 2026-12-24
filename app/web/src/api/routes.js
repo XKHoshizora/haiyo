@@ -26,6 +26,10 @@ export const signOut = () => request("POST", "/api/auth/sign-out");
  * brings it back); every session of mine ends with it. 403 wrong_password.
  */
 export const deleteAccount = (password) => request("POST", "/api/me/delete", { password });
+/** Whether my own data may be downloaded now → {ok: true}; 409 download_running (my last one still is), 503 busy (others are). */
+export const mayDownloadMyData = () => request("GET", "/api/me/data");
+/** The zip itself, made while it is sent: for the browser to save, never for `request`. */
+export const MY_DATA_URL = "/api/me/data.zip";
 export const verifyEmail = (token) => request("GET", withQuery("/api/auth/verify-email", { token }));
 export const requestPasswordReset = (body) => request("POST", "/api/auth/request-password-reset", body); // {email, redirectTo?}
 export const resetPassword = (body) => request("POST", "/api/auth/reset-password", body); // {newPassword, token} → {status, disconnected?}

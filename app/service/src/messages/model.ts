@@ -333,6 +333,9 @@ export const COVERAGE_REASONS = [
   "pdf_size",
   "no_pdf",
   "pdf_locked",
+  // The vendor refused the request that carried it, and answered the one without it: never sent to that vendor again in this conversation
+  // (agents/context.ts `refusedPdfs`).
+  "pdf_refused",
   "no_audio",
   "audio_format",
   "audio_size",

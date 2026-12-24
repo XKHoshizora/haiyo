@@ -312,7 +312,12 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     selection.current = {start,end};
     // (A tag's own @ opens nothing: the caret is only at the end of a tag.)
     const typed = start === end ? typedAt(value, start, held) : null;
-    if (typed) { setMention({start:typed.start,end:start,query:typed.query}); setActive(0); setEmojiOpen(false); }
+    if (typed) {
+      setMention({start:typed.start,end:start,query:typed.query});
+      // (The key that chose another row comes up here too: the same words keep the row chosen.)
+      if (mention?.start !== typed.start || mention.query !== typed.query) setActive(0);
+      setEmojiOpen(false);
+    }
     else setMention(null);
   };
 
@@ -524,7 +529,7 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
           <div className="mention-heading">提及会话中的成员 {!onScreen && <small>↑↓ 选择 · Enter 确认</small>}</div>
           {full ? <p className="mention-empty">{MENTIONS_FULL_TEXT}</p> : !matches.length && <p className="mention-empty">没有匹配的成员</p>}
           {matches.map((id,i)=><button key={id} id={`mention-${id}`} role="option" aria-selected={i===selected} type="button" onMouseDown={e=>e.preventDefault()} onClick={()=>chooseMention(id)}>
-            <Avatar id={id} size={28}/><span><strong>{nameOf(state,id)}</strong><small>{isAgent(state,id)?<>{`${entity(state,id).handle} · Agent`}{externalOf(state,id)&&<>{" · "}<ExternalMark id={id}/></>}{` · 主人：${nameOf(state,ownerOf(state,id))}${state.agents[id].paused?" · 已暂停":""}`}</>:entity(state,id).handle}</small></span>
+            <Avatar id={id} size={28}/><span><strong>{nameOf(state,id)}</strong><small>{isAgent(state,id)?<>{`${entity(state,id).handle} · Agent`}{externalOf(state,id)&&<>{" · "}<ExternalMark id={id}/></>}{` · 主人：${nameOf(state,ownerOf(state,id))}${state.agents[id].paused?" · 已暂停":""}`}</>:entity(state,id)?.handle}</small></span>
           </button>)}
         </div>}
         <div className={`composer-field${disabled ? " composer-field-off" : ""}`}>

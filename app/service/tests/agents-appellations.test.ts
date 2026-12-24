@@ -228,22 +228,21 @@ describe("PUT and DELETE /api/agents/:id/appellations/:principalId", () => {
 
   it("holds at most 100 targets: the 101st is 409 too_many, replacing one at the cap is fine, removing one makes room", async () => {
     const w = await world();
-    const ids: string[] = [];
-    for (let i = 0; i < 100; i++) {
-      const { rows } = await db.query<{ id: string }>(
-        "insert into principals (kind, handle, display_name, owner_id) values ('agent', $1, $2, $3) returning id",
-        [`fill_${String(i).padStart(3, "0")}`, `Fill ${i}`, w.eve.id],
-      );
-      ids.push(rows[0]!.id);
-      await seat(w.g, rows[0]!.id);
-    }
-    for (const id of ids) expect((await put(w.owner, w.agent.id, id, "称")).status).toBe(200);
+    // (99 names are there already, written at once: what is asked of the route is the hundredth and what comes after it.)
+    const { rows } = await db.query<{ id: string }>(
+      `insert into principals (kind, handle, display_name, owner_id) select 'agent', 'fill_' || lpad(i::text, 3, '0'), 'Fill ' || i, $1 from generate_series(0, 99) i returning id`,
+      [w.eve.id],
+    );
+    const ids = rows.map((r) => r.id);
+    await db.query("insert into memberships (conversation_id, principal_id, role, joined_seq) select c.id, p, 'speaker', c.seq from conversations c, unnest($2::uuid[]) p where c.id = $1", [w.g, ids]);
+    await db.query("insert into agent_appellations (agent_id, principal_id, appellation) select $1, p, '称' from unnest($2::uuid[]) p", [w.agent.id, ids.slice(0, 99)]);
+    expect((await put(w.owner, w.agent.id, ids[99]!, "称")).status).toBe(200);
     expect(await put(w.owner, w.agent.id, w.mia.id, "米亚")).toEqual({ status: 409, json: { error: "too_many" } });
     expect((await put(w.owner, w.agent.id, ids[0]!, "改")).status).toBe(200);
     expect(targetsOf(await view(w.owner, w.agent.id))).toHaveLength(100);
     await remove(w.owner, w.agent.id, ids[1]!);
     expect((await put(w.owner, w.agent.id, w.mia.id, "米亚")).status).toBe(200);
-  }, 60_000);
+  });
 
   it("shows its owner's own other Agent by name and handle with no group in common, until it is deleted; someone else's Agent out of every shared group is blanked", async () => {
     const w = await world();

@@ -52,13 +52,13 @@ export interface Permit extends Allowed {
   createdAt: Date;
 }
 
-/** The owner's permissions that count now, the newest first; those for one person only with `personId`. */
-export async function listPermits(q: Queryable, ownerId: string, personId?: string): Promise<Permit[]> {
+/** The owner's permissions that count now, the newest first. */
+export async function listPermits(q: Queryable, ownerId: string): Promise<Permit[]> {
   const { rows } = await q.query<Allowed & { id: string; person_id: string; created_at: Date }>(
     `select tp.id, tp.person_id, tp.called, tp.matter, tp.words, tp.created_at from tell_permits tp
-      where tp.owner_id = $1 and ($2::uuid is null or tp.person_id = $2) and ${permitStandsSql("tp")}
+      where tp.owner_id = $1 and ${permitStandsSql("tp")}
       order by tp.created_at desc, tp.id`,
-    [ownerId, personId ?? null],
+    [ownerId],
   );
   return rows.map(({ id, person_id, created_at, ...allowed }) => ({ id, personId: person_id, ...allowed, createdAt: created_at }));
 }

@@ -1874,9 +1874,9 @@ picked from the @ list mean anyone but the one picked.
   says so under the box). A scheme counts only where a run of its characters (`A–Z a–z 0–9 + . -`) begins, as GFM's
   autolinks have it (`1http://x` is no URL; it was one before fix round 2). A picked tag's own text is never read as an
   address — the tag is decided by its id, so a person named `www.anna` or `a://b` is picked like anyone — while an
-  address that runs into a tag (`https://x.example?n=@anna`) still holds it. The pattern (`ADDRESS_PATTERN`,
-  `src/agents/mentions.ts`) and the test (`addressRanges`, `inAddress`) are the web's (`app/web/src/data/mentions.js`)
-  character for character: both test suites assert the shared table `app/shared/address-cases.json`. The addresses are
+  address that runs into a tag (`https://x.example?n=@anna`) still holds it. The pattern (`ADDRESS_PATTERN`)
+  and the test (`addressRanges`, `inAddress`) are one file for the service and the web, `app/shared/mention-addresses.mjs`:
+  both test suites assert the shared table `app/shared/address-cases.json`. The addresses are
   found once per text (not at all in a text without an `@`); the whole reading at send (code, addresses, `@…`) is linear
   in the text, whatever it holds, tested at the longest a message's text may be in UTF-16 code units (`MESSAGE_TEXT_MAX`
   is 8 000 code points, `src/messages/send.ts`: up to 16 000 units) against a quarter of it.
@@ -3554,8 +3554,8 @@ friend's Agent, and nowhere else: not to another person, not in a group with tha
   that friend (their id: who takes the name later has nothing), the matter, a piece of what the owner typed, and the lines the question was
   asked about, whole, at most 400 characters; it dates from the last of them. 「行程可以告诉小林，工资可以告诉阿澈」 is two, and each ends alone;
   the same matter said again in other words takes the earlier one's place. The tool answers `kept`, `ambiguous`, `not_named`, `unsure`,
-  `unchecked`, `stopped`, `which` or `none`. `stop` asks nobody, and is there on a site without a decision model too: such a site offers
-  the tool with `stop` alone (`takeBackSpec`), so nothing new is allowed there and what was allowed can be taken back in the chat
+  `unchecked`, `stopped`, `which` or `none`. `stop` asks nobody, and works on a site without a decision model too; there `allow` answers
+  `unchecked` at once, as it does while the decision model gives no answer: it cannot be noted now, and the Agent says so
   (asked of a real chat model by `scripts/try-same-file-and-take-back.ts`, with a file sent twice).
 - *Taking it back without the tool* (`src/agents/tell/untell.ts`): an Agent may answer 「好，不说了」 and call nothing. So after a reply in
   the owner's own chat where their latest lines name a friend, the decision model is asked, for each permission that friend has and over
@@ -4679,7 +4679,11 @@ after the fields and the replayed tool use above were tried, or together with th
 named nothing. The tools and
 everything else stay. The answer's later rounds go without the files too, its input is counted without them (Metering), and the run's
 record says they could not be read, unless an earlier round was answered with them. A refused request is billed by nobody, and nothing had
-been posted. It is not remembered: the next reply sends the file again (`tests/gateway-protocols.test.ts` "a PDF the upstream refuses").
+been posted (`tests/gateway-protocols.test.ts` "a PDF the upstream refuses"). When the request carried one PDF, that record says it was
+refused (`pdf_refused` in `agent_runs.attachment_coverage`), and the Agent's later replies in that conversation on the same vendor and model
+go without it at once, with the same line in its place (`refusedPdfs`, `src/agents/context.ts`; `tests/context.test.ts`). The same file sent
+again is tried, and so is another model. Not remembered, so that each later reply asks once more: several PDFs in one request, of which nobody
+says which was refused, and one first refused when it no longer belonged to the messages being answered (the record names only theirs).
 
 **Prompt caching** (`REPLY.promptCache`, on by default since 2026-12-21; `prompt.ts` `arranged`, `gateway.ts` `PromptCaches`). Vendors reuse only
 the start of a request that did not change since the last one. With the switch on, the system text of a reply puts what stays (who
@@ -5181,6 +5185,19 @@ themselves are the web app's (the site serves `index.html` for them): they need 
 signed-in person accepts the documents in force (Terms, above); accepting them again changes nothing. → 200
 `{"termsAccepted": true}`. Errors: 409 `terms_outdated` (a version that is not the one in force), 400 `invalid_request`
 (`adult` not `true`, a field missing). Limit: 10 per minute per person.
+
+#### `GET /api/me/data`
+
+*Session: required.* → 200 `{"ok": true}`: a download of one's own data may start now. Errors: 409 `download_running` (one of this
+person's is still under way), 503 `busy` (two are, which is all the site makes at once). The page asks this first, because a refusal of
+the file itself is a page the browser cannot show.
+
+#### `GET /api/me/data.zip`
+
+*Session: required.* 下载我的数据 (`src/mydata/`; what is in it, and how it streams: docs/design/2026-12-24-my-data.md): one zip with
+everything of the caller's that the app shows them at that moment — `打开我.html` and the pages it leads to, one a chat and one an Agent, which
+need neither a network nor a script, and `data.json` for a program. The answer has no length; one that was cut short (the session ended, the
+service stopped) is no zip that opens. Errors, before the first byte: those of `GET /api/me/data`.
 
 #### `POST /api/me/delete`
 

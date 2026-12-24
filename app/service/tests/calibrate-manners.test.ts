@@ -33,7 +33,6 @@ function folder(files: Record<string, Sample[]>): string {
   return dir;
 }
 type Body = { state: Record<string, string>; questions: Record<string, { instructions: string; criteria: { true: string } }>; messages: Array<{ role: string; content: string | Array<{ type: string; text: string }> }> };
-const systemOf = (body: Body): string => body.messages[0]!.content as string;
 const partsOf = (body: Body): string[] => { const { content } = body.messages.at(-1)!; return typeof content === "string" ? [content] : (content as Array<{ text: string }>).map((part) => part.text); };
 /** How the model was told to speak, beside the message it answers; "" for not at all. */
 const besideOf = (body: Body): string => partsOf(body).find((text) => text.startsWith(`${NOTE}\n${MANNERS_HEADING}`)) ?? "";

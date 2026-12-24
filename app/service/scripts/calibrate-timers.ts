@@ -22,7 +22,6 @@ import { parseArgs } from "node:util";
 import { askFriendJudge, type FriendJudgeDeps } from "../src/agents/friends/judge.ts";
 import { back, hollow, pick, stateOf as replyState, unkept } from "../src/agents/promise.ts";
 import { calendarDate, clockTime, instantOf, ruleOf, type Rule } from "../src/agents/timers/when.ts";
-import type { Exchange } from "../src/agents/exchange.ts";
 import { CLAIM, CLAIM_AT, CLAIM_KNOWN, claimQuestions, KNOWN_AT, LINE_YES, lineKey, lineQuestions, MOVE_YES, moveKey, moveQuestions, TIMER_QUESTION, TIMER_YES, timerAsked } from "../src/agents/timers/words.ts";
 import { createJudge, type Judge } from "../src/judge/client.ts";
 import { estimateTokens } from "../src/metering/tokens.ts";

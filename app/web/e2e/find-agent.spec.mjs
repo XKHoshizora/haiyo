@@ -6,7 +6,7 @@
 import { test, expect } from "./support/fixtures.mjs";
 import { befriend, mailLink, mintInvite, newIdentity } from "./support/accounts.mjs";
 import { addApi, agentApi, groupApi, hanTag } from "./support/tools.mjs";
-import { chatPane, goTo, listRow, openAgentDetail, rail, signInUi } from "./support/app.mjs";
+import { chatPane, goTo, listRow, openAgentDetail, rail } from "./support/app.mjs";
 import { canControlService, restartService } from "./support/control.mjs";
 import { judgeStub } from "./support/judge-stub.mjs";
 import { integShot as shot } from "./support/shots.mjs";

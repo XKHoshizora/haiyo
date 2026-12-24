@@ -60,7 +60,6 @@ export interface Membership {
   principalId: string;
   role: "speaker" | "observer";
   joinedSeq: number;
-  leftSeq: number | null;
   readSeq: number;
 }
 
@@ -79,7 +78,6 @@ interface MembershipDbRow {
   principal_id: string;
   role: "speaker" | "observer";
   joined_seq: string;
-  left_seq: string | null;
   read_seq: string;
 }
 
@@ -98,7 +96,6 @@ const toMembership = (r: MembershipDbRow): Membership => ({
   principalId: r.principal_id,
   role: r.role,
   joinedSeq: Number(r.joined_seq),
-  leftSeq: r.left_seq === null ? null : Number(r.left_seq),
   readSeq: Number(r.read_seq),
 });
 
@@ -163,7 +160,7 @@ export async function lockConversation(t: Tx, conversationId: string): Promise<C
 /** The principal's current membership (`left_seq is null`), or null. */
 export async function currentMembership(q: Queryable, conversationId: string, principalId: string): Promise<Membership | null> {
   const { rows } = await q.query<MembershipDbRow>(
-    `select id, conversation_id, principal_id, role, joined_seq, left_seq, read_seq
+    `select id, conversation_id, principal_id, role, joined_seq, read_seq
        from memberships where conversation_id = $1 and principal_id = $2 and left_seq is null`,
     [conversationId, principalId],
   );

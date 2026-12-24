@@ -389,7 +389,7 @@ describe("R7 fix round 1 (errm2-R7-review-codex.md)", () => {
     await dropQueued(r.errand.id);
   });
 
-  // ---- Real, in lane S's files (written needs 1, 2, 5 and 6 of the fix round): shown here, registered expected-fail until lane S lands them.
+  // ---- In errands/extension.ts and its neighbours (written needs 1, 2, 5 and 6 of the fix round).
 
   test("finding 2: a listed note A deletes while the extension's text is written is never posted to Y — the run is regenerated free, as a step's", async () => {
     const r = await extensionReady("moved");

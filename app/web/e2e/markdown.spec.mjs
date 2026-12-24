@@ -230,13 +230,16 @@ test("a reply the worker is too slow for: the worker is ended and made again, th
   const chat = await createAgentUi(ann.page, { name, persona: "你回答。" });
   await startHeartbeat(ann.page);
 
-  await modelStub.reply(SETEXT, { chunkSize: 1500, delayMs: 250 });
+  // The reply stays open until the note is seen: between the two late answers a new worker is loaded, which may take longer than the text.
+  await modelStub.hangAfter(SETEXT, { chunkSize: 1500, delayMs: 250 });
   await sendText(ann.page, name, `慢一点 ${uniq(4)}`);
   // While it streams, two answers in a row come too late: the rest of this reply is plain, with the note.
   // (SETEXT is longer than STREAM_CHARS, so StreamCutNote — a distinct .md-note — may also be in the bubble by then.)
   await expect(streamingBubble(chat).locator(".md-note", { hasText: NOTE })).toHaveText(NOTE, { timeout: 30_000 });
   // (The first worker rendered the Agent's greeting; each late answer ended one, and the next text got a new one.)
   expect(workers.length, "workers made").toBeGreaterThanOrEqual(2);
+  await modelStub.holding();
+  await modelStub.release();
   await expect(streamingBubble(chat)).toHaveCount(0, { timeout: 30_000 });
   await ann.page.waitForTimeout(1000);
   const beat = await heartbeat(ann.page, "slow reply");

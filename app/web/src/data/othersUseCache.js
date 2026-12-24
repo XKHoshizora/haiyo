@@ -63,6 +63,14 @@ export function readOthersUse(actions, store, { afterWrite = false } = {}) {
   return mine;
 }
 
+/**
+ * The read (`readOthersUse`), over once every read asked for after a write meanwhile is over too: what the store holds then is never older
+ * than the last write. For whoever keeps a part of the answer of their own (a profile's 停止往来); the others are told by the store.
+ */
+export function readLatestOthersUse(actions, store) {
+  const over = (read) => read.then(() => (store.pending && store.pending !== read ? over(store.pending) : undefined));
+  return over(readOthersUse(actions, store));
+}
 
 /**
  * A newer answer of the same shape than any read can bring (a save's own answer, a dismissed notice): a read still in flight does not

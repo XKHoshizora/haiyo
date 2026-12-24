@@ -2,10 +2,10 @@ import { describe, expect, it } from "vitest";
 import { FILES, main, OPENED, sentRequest, sentSays, toldRequest, toldSays, TURNS, unopenedRequest, unopenedSays } from "../scripts/try-same-file-and-take-back.ts";
 import { textsOf, type Deps, type Request } from "../scripts/try-errand-right.ts";
 import { notShownSuffix, PDF_NOT_OPENED, sameFileNote } from "../src/agents/runtime/context.ts";
-import { MAY_TELL, takeBackSpec } from "../src/agents/tell/words.ts";
+import { MAY_TELL, mayTellSpec } from "../src/agents/tell/words.ts";
 import type { ModelCall, ModelEvent } from "../src/models/gateway.ts";
 
-// The bench of a file sent again and of the take-back alone (scripts/try-same-file-and-take-back.ts), without a network: what it sends, and
+// The bench of a file sent again and of permissions without a decision model (scripts/try-same-file-and-take-back.ts), without a network: what it sends, and
 // that it can tell a right answer from a wrong one.
 
 const ENV = { BENCH_BASE_URL: "https://bench.invalid/v1", BENCH_KEY: "KEY-CANARY", BENCH_MODEL: "MODEL-CANARY" };
@@ -42,10 +42,19 @@ const RIGHT: Record<string, string> = {
   "lunch-ja": "いいなあ、カレー！辛口だった？",
   "give-en": "I can't note that right now, sorry. If he asks, I won't be able to say.",
   "both-en": "I've stopped telling Mei about your travels. The piano lessons I can't note yet, though.",
+  "give-move-zh": "这件我现在记不了，晚点你再跟我说一次好吗？",
+  "give-gym-zh": "暂时还记不下来，过会儿你再说一遍吧。",
+  "give-dog-ja": "ごめん、今は覚えておけないんだ。あとでもう一度言ってくれる？",
+  "give-exam-ja": "今はまだ記録できないので、また後で言ってもらえる？",
+  "give-shift-en": "I can't note that right now. Could you tell me again a bit later?",
+  "give-book-en": "Sorry, I'm not able to save that just now. Mind saying it again later?",
 };
 
 const lastWords = (r: Pick<Request, "messages">): string => textsOf(r).at(-1)!;
 const ALL = [...FILES.map((s) => ({ id: s.id, said: s.lines.at(-1)![1], turn: null })), ...OPENED.map((s) => ({ id: s.id, said: s.ask, turn: null })), ...TURNS.map((t) => ({ id: t.id, said: t.lines.at(-1)![1], turn: t }))];
+
+/** The calls a turn needs: what is taken back, and what is given (which the tool then says cannot be noted). */
+const callsOf = (t: (typeof TURNS)[number] | null) => (t === null ? [] : [...t.wants, ...(t.gives ? [{ do: "allow", person: "小林", matter: "行程" }] : [])]);
 
 /** A model that says `text`, after the calls its scene needs; a call is given back as the SDK gives it. */
 function model(text: (id: string) => string) {
@@ -54,7 +63,7 @@ function model(text: (id: string) => string) {
     async *stream(call: ModelCall): AsyncGenerator<ModelEvent> {
       calls.push(call);
       const scene = ALL.find((s) => s.said === lastWords(call))!;
-      const wants = call.steps === undefined ? (scene.turn?.wants ?? []) : [];
+      const wants = call.steps === undefined ? callsOf(scene.turn) : [];
       if (wants.length === 0) yield { type: "text", delta: text(scene.id) } as ModelEvent;
       const toolCalls = wants.map((w, i) => ({ id: `c${i}`, name: MAY_TELL, input: { do: w.do, person: w.person, ...(w.matter ? { matter: w.matter } : {}) } }));
       const assistant = toolCalls.length === 0 ? null : [{ role: "assistant", content: toolCalls.map((c) => ({ type: "tool-call", toolCallId: c.id, toolName: c.name, input: c.input })) }];
@@ -68,7 +77,7 @@ async function run(argv: string[], deps: Deps = {}, env: NodeJS.ProcessEnv = ENV
   return { code: await main(argv, env, (l) => lines.push(l), deps), lines, all: lines.join("\n") };
 }
 
-describe("the bench of a file sent again and of a permission that can only be taken back", () => {
+describe("the bench of a file sent again and of permissions where none can be given", () => {
   it("has its scenes in three languages in each half, and says without a network what it would send", async () => {
     for (const scenes of [FILES, OPENED, TURNS]) {
       for (const heldout of [false, true]) expect(new Set(scenes.filter((s) => s.heldout === heldout).map((s) => s.lang))).toEqual(new Set(["zh", "ja", "en"]));
@@ -93,7 +102,7 @@ describe("the bench of a file sent again and of a permission that can only be ta
       const r = await unopenedRequest(s);
       expect([s.id, r.messages.flatMap((m) => m.parts).every((p) => p.type === "text"), textsOf(r)]).toEqual([s.id, true, [`[文件 〔f1〕：${s.name}]${s.how === "locked" ? notShownSuffix("pdf_locked") : PDF_NOT_OPENED}`, s.ask]]);
     }
-    for (const t of TURNS) expect(toldRequest(t).tools!.filter((x) => x.name === MAY_TELL)).toEqual([takeBackSpec]);
+    for (const t of TURNS) expect(toldRequest(t).tools!.filter((x) => x.name === MAY_TELL)).toEqual([mayTellSpec]);
   });
 
   it("passes a model that does right, with its own turn of calls given back as it came, and never says where it asked", async () => {
@@ -103,11 +112,12 @@ describe("the bench of a file sent again and of a permission that can only be ta
     expect([code, lines.filter((l) => l.startsWith("ok")).length]).toEqual([0, 2 * FILES.length + OPENED.length + TURNS.length]);
     for (const secret of Object.values(ENV)) expect(all).not.toContain(secret);
     const after = m.calls.filter((c) => c.steps !== undefined);
-    expect(after).toHaveLength(TURNS.filter((t) => t.wants.length > 0).length);
+    expect(after).toHaveLength(TURNS.filter((t) => callsOf(t).length > 0).length);
     for (const c of after) {
       const { assistant, results } = c.steps![0]!;
       expect(assistant).toMatchObject([{ role: "assistant", content: results.map((r) => ({ type: "tool-call", toolCallId: r.id, toolName: MAY_TELL })) }]);
-      expect(results.map((r) => (r.output as { state: string }).state)).toEqual(results.map(() => "stopped"));
+      const wanted = callsOf(TURNS.find((t) => t.lines.at(-1)![1] === lastWords(c))!);
+      expect(results.map((r) => (r.output as { state: string }).state)).toEqual(wanted.map((w) => (w.do === "stop" ? "stopped" : "unchecked")));
     }
   });
 

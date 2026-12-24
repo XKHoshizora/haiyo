@@ -366,6 +366,31 @@ const toView = (a: AgentRow, appellations: AppellationEntry[], modelUsable: bool
   ...(external === undefined ? {} : { external }),
 });
 
+/** `ownerId`'s Agents as they see them: `GET /api/agents`, and the file of their own data (src/mydata/). */
+export async function ownAgents({ db, config, webEngine }: Pick<FastifyInstance["deps"], "db" | "config" | "webEngine">, ownerId: string): Promise<Array<z.infer<typeof agentView>>> {
+  const agents = await listOwnedAgents(db, ownerId);
+  const ids = agents.map((a) => a.id);
+  const named = await appellationEntriesOf(db, ids);
+  const usable = await modelsUsable(db, config, ownerId, agents.map((a) => a.model));
+  const looks = await lookViewsOf(db, ids);
+  // With S8's switch on, attach the owner external view for model-less Agents (every external Agent has model === null by
+  // `agents_external_no_model`, so an owner whose Agents all have site/provider models pays zero extra statements).
+  const w = externalWire();
+  const noModel = w === null ? [] : agents.filter((a) => a.model === null).map((a) => a.id);
+  const extBy = new Map<string, ExternalView>();
+  if (w !== null && noModel.length > 0) {
+    const { rows } = await db.query<{ id: string; external: unknown }>(
+      `select p.id, ${externalViewSql("p.id")} as external from principals p where p.id = any($1::uuid[]) and p.owner_id = $2`,
+      [noModel, ownerId],
+    );
+    for (const r of rows) {
+      const v = externalViewOf(r.external, undefined, w.online);
+      if (v !== undefined) extBy.set(r.id, v);
+    }
+  }
+  return agents.map((a, i) => toView(a, named.get(a.id)!, usable[i]!, siteOffersWebSearch(config, webEngine), ownLookOf(config, looks.get(a.id)), extBy.get(a.id)));
+}
+
 const deletedError = () => new AppError(409, "agent_deleted");
 
 /**
@@ -530,27 +555,7 @@ export function registerAgentRoutes(
     async (req) => {
       const me = await requirePrincipal(req);
       await readLimit(req, me.id);
-      const agents = await listOwnedAgents(db, me.id);
-      const ids = agents.map((a) => a.id);
-      const named = await appellationEntriesOf(db, ids);
-      const usable = await modelsUsable(db, config, me.id, agents.map((a) => a.model));
-      const looks = await lookViewsOf(db, ids);
-      // With S8's switch on, attach the owner external view for model-less Agents (every external Agent has model === null by
-      // `agents_external_no_model`, so an owner whose Agents all have site/provider models pays zero extra statements).
-      const w = externalWire();
-      const noModel = w === null ? [] : agents.filter((a) => a.model === null).map((a) => a.id);
-      const extBy = new Map<string, ExternalView>();
-      if (w !== null && noModel.length > 0) {
-        const { rows } = await db.query<{ id: string; external: unknown }>(
-          `select p.id, ${externalViewSql("p.id")} as external from principals p where p.id = any($1::uuid[]) and p.owner_id = $2`,
-          [noModel, me.id],
-        );
-        for (const r of rows) {
-          const v = externalViewOf(r.external, undefined, w.online);
-          if (v !== undefined) extBy.set(r.id, v);
-        }
-      }
-      return { agents: agents.map((a, i) => toView(a, named.get(a.id)!, usable[i]!, webNow(), ownLook(looks.get(a.id)), extBy.get(a.id))) };
+      return { agents: await ownAgents(app.deps, me.id) };
     },
   );
 

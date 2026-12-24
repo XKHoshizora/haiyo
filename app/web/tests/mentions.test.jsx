@@ -111,6 +111,20 @@ describe("the @ list opens where the service would read an @ as a mention", () =
 });
 
 describe("the @ list tells its people apart", () => {
+  it("the arrow keys choose a row, and letting the key go does not go back to the first", async () => {
+    await openApp();
+    await openChat("周末小组");
+    edit("@");
+    const box = screen.getByLabelText("消息内容");
+    const chosen = () => screen.getAllByRole("option").findIndex((o) => o.getAttribute("aria-selected") === "true");
+    fireEvent.keyDown(box, { key: "ArrowDown" });
+    fireEvent.keyUp(box, { key: "ArrowDown" });
+    expect(chosen()).toBe(1);
+    // Other words: the first of what they find.
+    edit("@阿");
+    expect(chosen()).toBe(0);
+  });
+
   it("a person is listed with their account name: two of one name are not the same row", async () => {
     await openApp();
     await openChat("周末小组");

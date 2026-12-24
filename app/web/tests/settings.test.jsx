@@ -644,6 +644,53 @@ describe("the adjust dialog and the page it belongs to", () => {
   });
 });
 
+describe("下载我的数据 (the profile page)", () => {
+  const open = async (mayDownloadMyData) => {
+    const pressed = [];
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function () {
+      pressed.push([this.getAttribute("href"), this.getAttribute("download")]);
+    });
+    await openApp({ sync: baseSync, api: { mayDownloadMyData } });
+    await goSettings();
+    return pressed;
+  };
+  const tap = () => click(inMain().getByRole("button", { name: "下载我的数据" }));
+
+  it("one tap: asked whether it may start, then saved under the name the service gives it; nothing is asked of the person", async () => {
+    const pressed = await open(async () => ({ ok: true }));
+    expect(mainText()).toContain("你的资料、记忆和聊天都在一个文件里，解开后不联网也能看。图片和文件只列名字，已经退出的群不在里面。");
+    await tap();
+    expect(dialog()).toBeNull();
+    expect(pressed).toEqual([["/api/me/data.zip", ""]]);
+    expect(toastText()).toBe("开始下载了，聊天多的话要等一会儿");
+  });
+
+  it("where it may not start, nothing is saved and the reason says when to tap again", async () => {
+    let refusal = apiError(409, "download_running");
+    const pressed = await open(async () => { throw refusal; });
+    await tap();
+    expect(toastText()).toBe("上一次的还在下载，等它下完再点");
+    refusal = apiError(503, "busy");
+    await tap();
+    expect(toastText()).toBe("现在有别人在下载，过一两分钟再点");
+    expect(pressed).toEqual([]);
+  });
+
+  it("while it is being asked a second tap asks nothing", async () => {
+    const pending = deferred();
+    const ask = vi.fn(() => pending.promise);
+    const pressed = await open(ask);
+    await tap();
+    const waiting = inMain().getByRole("button", { name: "准备中…" });
+    expect(waiting.disabled).toBe(true);
+    fireEvent.click(waiting);
+    await act(async () => pending.resolve({ ok: true }));
+    await flush();
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(pressed).toHaveLength(1);
+  });
+});
+
 describe("删除账号 (the profile page)", () => {
   const open = async (deleteAccount) => {
     const { transport } = await openApp({ sync: baseSync, api: { deleteAccount } });

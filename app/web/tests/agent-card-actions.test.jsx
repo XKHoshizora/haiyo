@@ -315,6 +315,29 @@ describe("停止往来 and 恢复往来 on a person's profile", () => {
     });
   });
 
+  it.each([["as it was before it", [BO]], ["as it is", []]])("a list asked for before the resume and answered after it (%s) does not bring the stop back", async (_, late) => {
+    const held = [];
+    const getOthersUse = vi.fn(() => (getOthersUse.mock.calls.length === 1 ? Promise.resolve(useOf([BO])) : new Promise((resolve) => held.push(resolve))));
+    const { env, layer } = await openCard({ on: false, api: routes({ getOthersUse }) });
+    // The profile was open before the page knew that the switch is on; now it does, and the list is asked for again.
+    const before = env.sync;
+    env.sync = () => ({ ...before(), social: { enabled: true } });
+    await act(async () => void layer.actions.syncNow());
+    await flush();
+    expect(held).toHaveLength(1);
+    await click(inMain().getByRole("button", { name: "恢复往来" }));
+    expect(inMain().getByRole("button", { name: "停止往来" })).toBeTruthy();
+    const lifted = () => {
+      expect(inMain().getByRole("button", { name: "停止往来" })).toBeTruthy();
+      expect(inMain().queryByRole("button", { name: "恢复往来" })).toBeNull();
+    };
+    await act(async () => held[0](useOf(late)));
+    lifted();
+    // (The read asked for after the write.)
+    await act(async () => held[1](useOf([])));
+    lifted();
+  });
+
   it("恢复往来 when there is nothing to lift says so plainly, and the card then offers 停止往来", async () => {
     const stale = routes({
       getOthersUse: vi.fn(async () => useOf([BO])),

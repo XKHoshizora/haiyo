@@ -12,7 +12,7 @@ import { AG1, ANN, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiEr
 import { click, flush, inMain, installBrowser, mainText, openApp, toastText } from "./harness.jsx";
 import { OTHERS_NOTICE_LINK, OTHERS_STATES, othersNoticeText, othersResetHint, othersStateOf, othersStateText } from "../src/data/othersCopy.js";
 import { sinceText } from "../src/pages/OthersUse.jsx";
-import { forgetOthersUse, readOthersUse, storeOf } from "../src/data/othersUseCache.js";
+import { forgetOthersUse, readLatestOthersUse, readOthersUse, storeOf } from "../src/data/othersUseCache.js";
 
 beforeEach(() => installBrowser());
 afterEach(() => {
@@ -418,6 +418,26 @@ describe("the settings row and the page", () => {
     expect(storeOf(app.layer.actions).use).toBeNull();
     // (and the function itself)
     forgetOthersUse(app.layer.actions);
+  });
+
+  it("whoever waits for a read sent before a write is answered once the read after the write has come, however often that happens", async () => {
+    const held = [];
+    const actions = { getOthersUse: () => new Promise((resolve) => held.push(resolve)) };
+    const store = storeOf(actions);
+    const seen = [];
+    const early = readLatestOthersUse(actions, store).then(() => seen.push(store.use.stopped));
+    const first = readOthersUse(actions, store, { afterWrite: true });
+    held[0](useOf({ stopped: ["before"] }));
+    await flush();
+    expect([seen, held.length]).toEqual([[], 2]);
+    const second = readOthersUse(actions, store, { afterWrite: true });
+    held[1](useOf({ stopped: ["between"] }));
+    await flush();
+    expect([seen, held.length]).toEqual([[], 3]);
+    held[2](useOf({ stopped: ["after"] }));
+    await flush();
+    await Promise.all([early, first, second]);
+    expect(seen).toEqual([["after"]]);
   });
 
   it("the page's save asks for its reload AFTER anything in flight: what the save changed is what is shown", async () => {

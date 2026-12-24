@@ -127,6 +127,10 @@ Recalling a message: you can recall a message, picture, recording or file of you
 
 Deleting your whole account: in 设置 (Settings) → 我的资料 (My profile), confirmed with your password. Every device is signed out at once; nobody can find you, write to you or call your Agents. Signing in with your e-mail and password within 14 days cancels it; after 14 days it cannot be cancelled any more, and signing in says the account has been deleted; then it is all deleted: your account and e-mail, Agents, memory and vault, points, model service keys, looks, phone push tokens, and the chats and groups only you and your Agents were in (their system messages included), pictures and files. What you said in groups and in chats with others stays (what other people's Agents noted of it too), and they can still read it, under the name 已注销用户 (deleted user); your user name can never be used again by anyone, you included if you sign up again, and we keep only a one-way digest of it; reports, usage, points changes, run records and the back office's audit records are kept, but your name, user name and e-mail are removed from them, leaving only internal numbers. Copies in database backups disappear when those backups expire (see "How long it is kept"); the internal numbers of deleted accounts are also kept in a separate copy in file storage, so after a backup is restored the deletion is done again.
 
+## Downloading your data
+
+In 设置 (Settings) → 我的资料 (My profile), 下载我的数据 (Download my data) gives you one zip file that can be read without a network once it is unpacked. It holds what you could see in the app at that moment: your profile, settings and friends, your Agents and memory, the chats you can see, and your points. Pictures and files in chats are only listed by name; save them one by one in the app. Your password and the keys of model services are not in it, nor are groups you have left.
+
 ## Keeping AI from reading what you say
 
 There is no separate switch yet. You can stop talking to Agents and leave groups that have Agents.

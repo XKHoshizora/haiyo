@@ -144,6 +144,80 @@ const toNoteView = (n: Note, sources: Map<string, Source>): z.infer<typeof noteV
   seenAt: n.seenAt.toISOString(),
 });
 
+/** What the readers below read with: they are the routes', and the file of a person's own data (src/mydata/) calls them too. */
+type Reading = Pick<FastifyInstance["deps"], "db" | "config">;
+
+/** What the room holds, with the notes as the owner sees them. */
+async function roomShown({ db, config }: Reading, room: Room): Promise<z.infer<typeof roomView>> {
+  const limits = roomOf(config);
+  const notes = await listRoom(db, room);
+  const sources = await sourcesOf(db, notes, room);
+  return { notes: notes.map((n) => toNoteView(n, sources)), used: weightOf(notes), limit: roomLimit(limits, room.kind), maxNotes: limits.notes! };
+}
+
+/** The owner's own room, with their permissions; while they have none, exactly the room (`GET /api/memory/notes`; src/mydata/). */
+export async function ownerRoom(deps: Reading, ownerId: string): Promise<z.infer<typeof ownerRoomView>> {
+  const { db } = deps;
+  const room = await roomShown(deps, { kind: "owner", ownerId });
+  const permits = await listPermits(db, ownerId);
+  if (permits.length === 0) return room;
+  const told = await toldOf(db, ownerId);
+  const people = new Map((await friendsOf(db, ownerId)).map((p) => [p.id, { id: p.id, displayName: p.name, ...(p.remark ? { remark: p.remark } : {}), handle: p.handle }]));
+  return {
+    ...room,
+    notes: room.notes.map((n) => (told.has(n.id) ? { ...n, toldTo: told.get(n.id)! } : n)),
+    // (One whose friendship ended between the two reads is not there any more.)
+    permits: permits.flatMap((p) => (people.has(p.personId) ? [{ id: p.id, matter: p.matter, words: p.words, person: people.get(p.personId)!, createdAt: p.createdAt.toISOString() }] : [])),
+  };
+}
+
+/** What Agent `agentId` keeps for itself and what it heard, for its owner (the caller has asked whose it is): `GET /api/agents/:id/memory`. */
+export async function agentRoom(deps: Reading, agentId: string) {
+  const { db } = deps;
+  const [room, heard, groups, speakers] = await Promise.all([
+    roomShown(deps, { kind: "self", agentId }),
+    listHearsay(db, agentId),
+    // The groups the Agent is in now: once it has left one, what it heard there no longer says which.
+    // (Note for the controller: the notes page and the passage go by the owner's membership, as Task R asks; this, by the Agent's.)
+    db.query<{ id: string; title: string | null }>(
+      `select c.id, c.title from memberships m join conversations c on c.id = m.conversation_id
+        where m.principal_id = $1 and m.left_seq is null and ${groupPlaceSql("c")}`,
+      [agentId],
+    ),
+    db.query<{ id: string; handle: string }>("select id, handle::text as handle from principals where id in (select speaker_id from agent_hearsay where agent_id = $1)", [agentId]),
+  ]);
+  const titles = new Map(groups.rows.map((g) => [g.id, g.title]));
+  const handles = new Map(speakers.rows.map((s) => [s.id, s.handle]));
+  return {
+    ...room,
+    hearsay: heard.map((h) => ({
+      id: h.id,
+      text: h.text,
+      speakerName: h.speakerName,
+      speakerHandle: (h.speakerId === null ? undefined : handles.get(h.speakerId)) ?? null,
+      group: titles.has(h.conversationId) ? { id: h.conversationId, title: titles.get(h.conversationId)! } : null,
+      saidAt: h.saidAt.toISOString(),
+    })),
+    hearsayUsed: hearsayUsed(heard),
+    hearsayLimit: roomOf(deps.config).hearsay,
+  };
+}
+
+/** What `agent` learned lately, for its owner (the caller has asked whose it is): `GET /api/agents/:id/learned`. */
+export async function learnedView({ db, config }: Reading, agent: Pick<AgentRow, "id" | "ownerId" | "memory" | "sharedNotes">) {
+  const learned = await recentLearned(db, agent, new Date());
+  // 怎么跟你说话 (slice 1): only once it has an effect. While it is being observed nothing says it exists: a 对，就这样 that changed nothing
+  // would be a lie.
+  const { manner, mannerAt } = config.memory.learn;
+  const noticed = manner === "on" && agent.memory ? await mannersShown(db, agent.id, mannerAt) : null;
+  return {
+    items: learned.items.map((i) => ({ ...i, at: i.at.toISOString(), updatedAt: i.updatedAt.toISOString() })),
+    week: learned.week,
+    keepDays: CHANGE_KEEP_DAYS,
+    ...(noticed ? { manners: noticed } : {}),
+  };
+}
+
 export function registerMemoryRoutes(app: FastifyInstance, { readLimit }: { readLimit: PrincipalLimit }): void {
   const { db, config, judge } = app.deps;
   const api = app.withTypeProvider<ZodTypeProvider>();
@@ -162,28 +236,6 @@ export function registerMemoryRoutes(app: FastifyInstance, { readLimit }: { read
   const mustBeAsShown = (note: Note, updatedAt: string | undefined): void => {
     if (updatedAt !== undefined && note.updatedAt.toISOString() !== updatedAt) throw new AppError(409, "note_changed");
   };
-
-  /** What the room holds, with the notes as the owner sees them. */
-  async function view(room: Room): Promise<z.infer<typeof roomView>> {
-    const notes = await listRoom(db, room);
-    const sources = await sourcesOf(db, notes, room);
-    return { notes: notes.map((n) => toNoteView(n, sources)), used: weightOf(notes), limit: limitOf(room), maxNotes: limits.notes! };
-  }
-
-  /** The owner's own room, with their permissions; while they have none, exactly the room. */
-  async function ownerView(ownerId: string): Promise<z.infer<typeof ownerRoomView>> {
-    const room = await view({ kind: "owner", ownerId });
-    const permits = await listPermits(db, ownerId);
-    if (permits.length === 0) return room;
-    const told = await toldOf(db, ownerId);
-    const people = new Map((await friendsOf(db, ownerId)).map((p) => [p.id, { id: p.id, displayName: p.name, ...(p.remark ? { remark: p.remark } : {}), handle: p.handle }]));
-    return {
-      ...room,
-      notes: room.notes.map((n) => (told.has(n.id) ? { ...n, toldTo: told.get(n.id)! } : n)),
-      // (One whose friendship ended between the two reads is not there any more.)
-      permits: permits.flatMap((p) => (people.has(p.personId) ? [{ id: p.id, matter: p.matter, words: p.words, person: people.get(p.personId)!, createdAt: p.createdAt.toISOString() }] : [])),
-    };
-  }
 
   async function noteOf(q: Queryable, room: Room, id: string): Promise<z.infer<typeof noteView>> {
     const note = await readNote(q, room, id);
@@ -380,7 +432,7 @@ export function registerMemoryRoutes(app: FastifyInstance, { readLimit }: { read
   api.get("/api/memory/notes", { schema: { params: empty, querystring: empty, response: { 200: ownerRoomView } } }, async (req) => {
     const me = await requirePrincipal(req);
     await readLimit(req, me.id);
-    return ownerView(me.id);
+    return ownerRoom(app.deps, me.id);
   });
 
   // Taken back on the memory page: from the next reply on, whoever it is asking. Saying it to the Agent does the same (agents/tell/tool.ts).
@@ -465,32 +517,8 @@ export function registerMemoryRoutes(app: FastifyInstance, { readLimit }: { read
       const me = await requirePrincipal(req);
       await readLimit(req, me.id);
       const agent = await ownAgent(me.id, req.params.id);
-      const [room, heard, groups, speakers] = await Promise.all([
-        view({ kind: "self", agentId: agent.id }),
-        listHearsay(db, agent.id),
-        // The groups the Agent is in now: once it has left one, what it heard there no longer says which.
-        // (Note for the controller: the notes page and the passage go by the owner's membership, as Task R asks; this, by the Agent's.)
-        db.query<{ id: string; title: string | null }>(
-          `select c.id, c.title from memberships m join conversations c on c.id = m.conversation_id
-            where m.principal_id = $1 and m.left_seq is null and ${groupPlaceSql("c")}`,
-          [agent.id],
-        ),
-        db.query<{ id: string; handle: string }>("select id, handle::text as handle from principals where id in (select speaker_id from agent_hearsay where agent_id = $1)", [agent.id]),
-      ]);
-      const titles = new Map(groups.rows.map((g) => [g.id, g.title]));
-      const handles = new Map(speakers.rows.map((s) => [s.id, s.handle]));
       return {
-        ...room,
-        hearsay: heard.map((h) => ({
-          id: h.id,
-          text: h.text,
-          speakerName: h.speakerName,
-          speakerHandle: (h.speakerId === null ? undefined : handles.get(h.speakerId)) ?? null,
-          group: titles.has(h.conversationId) ? { id: h.conversationId, title: titles.get(h.conversationId)! } : null,
-          saidAt: h.saidAt.toISOString(),
-        })),
-        hearsayUsed: hearsayUsed(heard),
-        hearsayLimit: limits.hearsay,
+        ...(await agentRoom(app.deps, agent.id)),
         fits: await palaceFits(agent, me.displayName),
       };
     },
@@ -529,17 +557,7 @@ export function registerMemoryRoutes(app: FastifyInstance, { readLimit }: { read
       const me = await requirePrincipal(req);
       await readLimit(req, me.id);
       const agent = await ownAgent(me.id, req.params.id);
-      const learned = await recentLearned(db, agent, new Date());
-      // 怎么跟你说话 (slice 1): only once it has an effect. While it is being observed nothing says it exists: a 对，就这样 that changed nothing
-      // would be a lie.
-      const { manner, mannerAt } = config.memory.learn;
-      const noticed = manner === "on" && agent.memory ? await mannersShown(db, agent.id, mannerAt) : null;
-      return {
-        items: learned.items.map((i) => ({ ...i, at: i.at.toISOString(), updatedAt: i.updatedAt.toISOString() })),
-        week: learned.week,
-        keepDays: CHANGE_KEEP_DAYS,
-        ...(noticed ? { manners: noticed } : {}),
-      };
+      return learnedView(app.deps, agent);
     },
   );
 

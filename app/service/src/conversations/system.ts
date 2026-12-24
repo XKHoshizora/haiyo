@@ -423,25 +423,28 @@ export const ERRAND_LINES: Readonly<Record<string, string>> = {
   unsettled_b: "先谈到这里，还有没定的。",
 };
 /** What a line whose code is not in `ERRAND_LINES` says. */
-export const ERRAND_LINE_OTHER = "托办有了新进展";
+const ERRAND_LINE_OTHER = "托办有了新进展";
 
-type ErrandEvent = Extract<SystemEvent, { event: "errand" | "errand_received" | "errand_vault" | "errand_line" }>;
+export type ErrandEvent = Extract<SystemEvent, { event: "errand" | "errand_received" | "errand_vault" | "errand_line" }>;
+
+/** What an errand's notice says, {A}, {B}, {X} and {Y} where its names go: those of now (below), or those of the ask (errands/deliver.ts). */
+export const errandTemplate = (e: ErrandEvent): string =>
+  e.event === "errand"
+    ? "托办：{X}去找{Y}"
+    : e.event === "errand_received"
+      ? "{A}的{X}替{A}来找{Y}谈一件事"
+      : e.event === "errand_vault"
+        ? "保险箱里有几条这次可能用得上"
+        : Object.hasOwn(ERRAND_LINES, e.code)
+          ? ERRAND_LINES[e.code]!
+          : ERRAND_LINE_OTHER;
 
 /**
  * The sentence of an errand's notice: the four display names now, read by `errandId` in one statement; `某人` for one that is gone (no
  * such errand, or a deleted Agent).
  */
 async function errandNoticeDetail(q: Queryable, e: ErrandEvent): Promise<{ text: string; external?: ExternalNoticeMeta | ExternalNoticeMeta[] }> {
-  const template =
-    e.event === "errand"
-      ? "托办：{X}去找{Y}"
-      : e.event === "errand_received"
-        ? "{A}的{X}替{A}来找{Y}谈一件事"
-        : e.event === "errand_vault"
-          ? "保险箱里有几条这次可能用得上"
-          : Object.hasOwn(ERRAND_LINES, e.code)
-            ? ERRAND_LINES[e.code]!
-            : ERRAND_LINE_OTHER;
+  const template = errandTemplate(e);
   if (!/\{[ABXY]\}/.test(template)) return { text: template };
   // S8 (its switch on): B's card says what an external initiator or recipient is (§3.5), the line beside each — read by the same statement.
   const lined = e.event === "errand_received" && externalWire() !== null;

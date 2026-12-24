@@ -128,7 +128,7 @@ export const beginMethods = {
    *    model may be shown is read, up to its assignment's last call (`covers_seq`, `ContextRun.upTo`), and so is what its tools
    *    reach (`RunScope.heardTo`): the
    *    system text — its own conversation's (`systemPrompt`, with what the Agent calls its owner), or the group's
-   *    (`groupSystemPrompt`, with the group's title, other Agents and roster, `loadGroupScene`; the roster's speakers
+   *    (the same, with the group's title, other Agents and roster, `loadGroupScene`; the roster's speakers
    *    are those of what `loadContext` read, `withRoster`; and, last, the pair's rolling summary when it may be shown,
    *    context.ts `loadContext`) — and the conversation (`loadContext`, SQL only; in a group at
    *    most `agentGroupContextTokens` tokens of its latest `GROUP_CONTEXT_MESSAGES` messages, nothing at or before the
@@ -952,9 +952,11 @@ export const beginMethods = {
       sending.splice(0, sending.length, ...withoutPdfs(sending));
       recount(pdfParts.reduce((n, p) => n + partTokens(p), 0), pdfParts.map((p) => p.instead ?? ""));
       if (seen || !flags.coverage) return;
+      // The only one there was is what was refused, and is not sent to this vendor again. Of several nobody says which.
+      const reason = pdfParts.length === 1 ? "pdf_refused" : "read_failed";
       flags.coverage = flags.coverage.map((entry) => ({
         ...entry,
-        items: entry.items.map((item) => item.state === "shown" && loaded.attachments.get(fileKey(entry.seq, item.id))?.mime === "application/pdf" ? { ...item, state: "omitted", reason: "read_failed" } : item),
+        items: entry.items.map((item) => item.state === "shown" && loaded.attachments.get(fileKey(entry.seq, item.id))?.mime === "application/pdf" ? { ...item, state: "omitted", reason } : item),
       }));
       flags.contentsOmitted = true;
     };

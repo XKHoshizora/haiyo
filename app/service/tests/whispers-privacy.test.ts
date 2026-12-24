@@ -78,28 +78,33 @@ async function whisper(w: World, conversationId = w.g, kind: "found_elsewhere" |
 /** Everything `who` can read about the group (and the whisper id `id`, when there is one), by label. */
 async function reads(w: World, who: Actor, id: string): Promise<Array<[string, number, unknown]>> {
   const seq = Number((await db.query("select seq from conversations where id = $1", [w.g])).rows[0].seq);
-  const out: Array<[string, number, unknown]> = [];
-  const read = async (label: string, method: "GET" | "POST", url: string, body?: unknown) => {
+  const read = async (label: string, method: "GET" | "POST", url: string, body?: unknown): Promise<[string, number, unknown]> => {
     const res = await api(app, who, method, url, body);
-    out.push([label, res.status, res.json]);
+    return [label, res.status, res.json];
   };
-  await read("sync", "GET", "/api/sync");
-  await read("one conversation", "GET", `/api/conversations/${w.g}`);
-  await read("members", "GET", `/api/conversations/${w.g}/members`);
-  await read("history", "GET", `/api/conversations/${w.g}/messages`);
-  await read("history page", "GET", `/api/conversations/${w.g}/messages?limit=1&before=${seq + 1}`);
-  await read("the last message", "GET", `/api/conversations/${w.g}/messages/${seq}`);
-  await read("search", "GET", `/api/conversations/${w.g}/search?q=${encodeURIComponent("WHISPER-zq9")}`);
-  await read("search 2", "GET", `/api/conversations/${w.g}/search?q=${encodeURIComponent("悄悄话")}`);
-  await read("global search", "GET", `/api/search?q=${encodeURIComponent("WHISPER-zq9")}`);
-  await read("catch-up", "POST", "/api/sync/catchup", { positions: { [w.g]: 0 } });
-  await read("catch-up at the end", "POST", "/api/sync/catchup", { positions: { [w.g]: seq } });
-  await read("group replies", "GET", `/api/conversations/${w.g}/runs`);
-  await read("whispers", "GET", `/api/conversations/${w.g}/whispers`);
-  await read("whispers page", "GET", `/api/conversations/${w.g}/whispers?before=${seq + 1}&limit=5`);
-  await read("accept", "POST", `/api/whispers/${id}/accept`);
-  await read("decline", "POST", `/api/whispers/${id}/decline`);
-  return out;
+  // (Asked at once, for there are 336 of them in the first test; the searches in turn, for a person has one at a time.)
+  const searches = async () => [
+    await read("search", "GET", `/api/conversations/${w.g}/search?q=${encodeURIComponent("WHISPER-zq9")}`),
+    await read("search 2", "GET", `/api/conversations/${w.g}/search?q=${encodeURIComponent("悄悄话")}`),
+    await read("global search", "GET", `/api/search?q=${encodeURIComponent("WHISPER-zq9")}`),
+  ];
+  const [found, ...rest] = await Promise.all([
+    searches(),
+    read("sync", "GET", "/api/sync"),
+    read("one conversation", "GET", `/api/conversations/${w.g}`),
+    read("members", "GET", `/api/conversations/${w.g}/members`),
+    read("history", "GET", `/api/conversations/${w.g}/messages`),
+    read("history page", "GET", `/api/conversations/${w.g}/messages?limit=1&before=${seq + 1}`),
+    read("the last message", "GET", `/api/conversations/${w.g}/messages/${seq}`),
+    read("catch-up", "POST", "/api/sync/catchup", { positions: { [w.g]: 0 } }),
+    read("catch-up at the end", "POST", "/api/sync/catchup", { positions: { [w.g]: seq } }),
+    read("group replies", "GET", `/api/conversations/${w.g}/runs`),
+    read("whispers", "GET", `/api/conversations/${w.g}/whispers`),
+    read("whispers page", "GET", `/api/conversations/${w.g}/whispers?before=${seq + 1}&limit=5`),
+    read("accept", "POST", `/api/whispers/${id}/accept`),
+    read("decline", "POST", `/api/whispers/${id}/decline`),
+  ]);
+  return [...found, ...rest];
 }
 
 /** Nothing of a whisper in `bodies`: no key of one, its text or its id. */
@@ -114,7 +119,7 @@ function nothingOf(bodies: Array<[string, unknown]>, ids: string[]): void {
 }
 
 describe("a whisper's whole life, as everyone but its owner sees it", () => {
-  it("a fellow member, the owner of another Agent there and a stranger: every read route the same before, during and after; no frame; the owner meanwhile gets everything", { timeout: 60_000 }, async () => {
+  it("a fellow member, the owner of another Agent there and a stranger: every read route the same before, during and after; no frame; the owner meanwhile gets everything", async () => {
     const w = await world();
     const [miaSocket, nedSocket, samSocket, ownerSocket] = [await connect(app, w.mia), await connect(app, w.ned), await connect(app, w.sam), await connect(app, w.owner)];
     const others: Array<[string, Actor, TestSocket]> = [

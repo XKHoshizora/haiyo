@@ -3,6 +3,7 @@ import { personZones, UNKNOWN_ZONE } from "../accounts/zone.ts";
 import { hitOf, type ElsewhereHit } from "../agents/tools/elsewhere.ts";
 import { onSnapshot, type Db, type Queryable } from "../db.ts";
 import {
+  listWhispers,
   NO_TELL,
   readableHits,
   readWhispers,
@@ -177,6 +178,17 @@ export async function wireWhispers(q: Queryable, whispers: readonly Whisper[], {
     const hits = hitsOf.get(w.id) ?? [];
     const view = foundView(w, tells.get(w.id) ?? NO_TELL, hits.length);
     return toWireWhisper(w, { ...view, hits: view.status === "open" || view.status === "telling" ? hits : null });
+  });
+}
+
+/**
+ * A page of `ownerId`'s whispers of a conversation as she receives them now (`listWhispers`), and all they are derived from, read on one
+ * snapshot; null when it has none for her: the list route, and the file of her own data (src/mydata/).
+ */
+export function whisperPage(db: Db, ownerId: string, conversationId: string, at: Parameters<typeof listWhispers>[3], options: WireOptions) {
+  return onSnapshot(db, async (t) => {
+    const found = await listWhispers(t, ownerId, conversationId, at);
+    return found && { whispers: await wireWhispers(t, found.whispers, options), nextBefore: found.nextBefore };
   });
 }
 

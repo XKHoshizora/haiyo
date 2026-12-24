@@ -393,25 +393,44 @@ function blockedUntilReleased() {
   return { promise, release };
 }
 
+/**
+ * The next wait of a reply's length (`agentRunTimeoutMs`) in the test's hand: it is over when the test says so (`up`), not after so many
+ * milliseconds, in which a busy machine may not even have come to what is to be cut short.
+ */
+function clockInHand() {
+  const over = new AbortController();
+  const real = AbortSignal.timeout.bind(AbortSignal);
+  let taken = false;
+  const waits = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+    if (taken || ms !== app.deps.config.agentRunTimeoutMs) return real(ms);
+    taken = true;
+    return over.signal;
+  });
+  return { up: () => over.abort(new DOMException("over", "TimeoutError")), restore: () => waits.mockRestore() };
+}
+
 it("the reply clock for the writer starts before the reviewer begins and a late result cannot hold the reply", async () => {
   const w = await own("gistlate");
   await longConversation(w, 60);
   await say(w.owner, w.conv, "好");
-  const before = app.deps.config.agentRunTimeoutMs;
+  const clock = clockInHand();
+  const entered = blockedUntilReleased();
   const blocked = blockedUntilReleased();
-  const writer = vi.spyOn(memory(), "tidy").mockImplementationOnce(async () => { await blocked.promise; return null; });
-  app.deps.config.agentRunTimeoutMs = 200;
+  const writer = vi.spyOn(memory(), "tidy").mockImplementationOnce(async () => { entered.release(); await blocked.promise; return null; });
   gateway.reply("好");
   const working = app.agentWorker.runOnce();
   try {
-    await vi.waitFor(() => expect(replyCalls().length).toBe(1), { timeout: 3000 });
+    await entered.promise;
+    expect(replyCalls()).toHaveLength(0);
+    clock.up();
+    // (The writer is still at work: only the clock ended the wait.)
     await working;
     await checkGap(w, "timeout");
   } finally {
     blocked.release();
     await working;
     writer.mockRestore();
-    app.deps.config.agentRunTimeoutMs = before;
+    clock.restore();
   }
 });
 
@@ -445,15 +464,19 @@ it("uses the memory call's own timeout and still sends the reply", async () => {
   const w = await own("gisttime");
   await longConversation(w, 60);
   await say(w.owner, w.conv, "一");
-  const before = app.deps.config.agentRunTimeoutMs;
-  app.deps.config.agentRunTimeoutMs = 150;
+  const clock = clockInHand();
   try {
-    gateway.hang();
-    await reply("二");
+    const held = gateway.hang();
+    gateway.reply("二");
+    const working = app.agentWorker.runOnce();
+    await held.reached;
+    clock.up();
+    expect(await working).toBe(true);
+    await memory().idle();
     await checkGap(w, "timeout");
     expect(summaryCalls()).toHaveLength(1);
   } finally {
-    app.deps.config.agentRunTimeoutMs = before;
+    clock.restore();
   }
 });
 

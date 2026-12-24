@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { standingSql } from "../../src/agents/external/kind.ts";
-import { DOWN_REMOVES, runMigrations, undoMigration } from "../../src/migrate.ts";
+import { DOWN_REMOVES, runMigrations } from "../../src/migrate.ts";
 import { signUp, type Actor } from "../helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "../helpers/agents.ts";
 import { testDatabaseUrl } from "../helpers/env.ts";
@@ -15,7 +15,6 @@ import { lastMigration, undoFrom } from "../helpers/migrations.ts";
  */
 const { app, db } = useApp({ env: SITE_ENV, agentWorker: false });
 const url = testDatabaseUrl();
-const sure = { quiet: true, confirmed: true } as const;
 afterAll(async () => {
   await runMigrations(url, { quiet: true });
 });
