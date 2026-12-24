@@ -106,6 +106,9 @@ async function expectMenuRowsFit(page) {
         inside: box.left >= list.left - 0.5 && box.right <= list.right + 0.5,
         nameInside: name.getBoundingClientRect().right <= box.right + 0.5 && (!o.querySelector(".model-marks") || o.querySelector(".model-marks").getBoundingClientRect().right <= box.right + 0.5),
         underInside: !under || under.getBoundingClientRect().right <= box.right + 0.5,
+        // (The radio stands last in the row; of the level's button the words come before its arrow, and are what is cut first.)
+        endInside: [...o.children].every((c) => c.getBoundingClientRect().right <= box.right + 0.5),
+        level: o.querySelector(".ams-pill") && { words: o.querySelector(".ams-pill").firstChild.textContent, cut: o.querySelector(".ams-pill").firstChild.scrollWidth > o.querySelector(".ams-pill").firstChild.clientWidth },
         cut: name.scrollWidth > name.clientWidth,
         // (On a phone's sheet a name may take two lines, clamped: the selector's own rule.)
         lines: Math.round(name.getBoundingClientRect().height / parseFloat(getComputedStyle(name).lineHeight)),
@@ -118,6 +121,8 @@ async function expectMenuRowsFit(page) {
   for (const r of rows) {
     expect(r.inside, `${r.name}: inside the list`).toBe(true);
     expect(r.nameInside && r.underInside, `${r.name}: its name, its marks and the words under it inside the row`).toBe(true);
+    expect(r.endInside, `${r.name}: everything in the row is inside it, the radio too`).toBe(true);
+    if (r.level) expect(r.level, `${r.name}: the level's button shows its words`).toEqual({ words: expect.stringMatching(/\S/), cut: false });
     expect(r.ellipsis, `${r.name}: a long name is cut with an ellipsis`).toBe("ellipsis");
   }
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);

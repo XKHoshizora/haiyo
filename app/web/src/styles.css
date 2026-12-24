@@ -609,7 +609,7 @@ svg.model-brand { color: var(--ink-3); }
    under the list; a disabled row's reason in full; a thin thumb at the list's right while it can scroll; the gear. */
 .model-select .ams-popup.ams-multi:not(.ams-sheet) { width: 400px; }
 .model-select .ams-list { container: model-list / inline-size; }
-.model-select .ams-row:has(.model-marks) .ams-text { min-width: min(10em, 50%); }
+.model-select .ams-row:has(.model-marks) .ams-text { min-width: 10em; }
 /* The level's words are what its button is for: the name gives way to them, never they to the name. */
 .model-select .ams-row > .ams-pill { flex: none; }
 .model-select .model-marks { flex: none; display: grid; justify-items: center; }
@@ -617,10 +617,10 @@ svg.model-brand { color: var(--ink-3); }
 .model-select .model-mark-ability { padding: 0 5px; }
 .model-select .model-mark-ability .model-mark-icon { display: var(--mark-icon, block); }
 .model-select .model-mark-ability .model-mark-text { display: var(--mark-word, none); }
-/* The selector's pane can be much narrower than the screen. Below the name floor the marks get
+/* The selector's pane can be much narrower than the screen. Where a row cannot hold the name floor, the widest level and every mark, the marks get
    their own line, with the radio and effort control staying beside the name. In a wide pane each
    extra column needs another word's width on both halves before we switch from icons to words. */
-@container model-list (max-width: 359px) {
+@container model-list (max-width: 459px) {
   .model-select .ams-row:has(.model-marks) {
     display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; row-gap: 4px;
   }
