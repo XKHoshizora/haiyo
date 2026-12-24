@@ -958,8 +958,8 @@ describe("composer", () => {
     await openChat("周末小组");
     type("@");
     const options = screen.getAllByRole("option").map((o) => o.querySelector("strong").textContent);
-    expect(options).toEqual(["小安", "阿波"]);
-    fireEvent.click(screen.getAllByRole("option")[1]);
+    expect(options).toEqual(["阿波", "小安"]);
+    fireEvent.click(screen.getAllByRole("option")[0]);
     expect(input().value).toBe("@阿波 ");
   });
 

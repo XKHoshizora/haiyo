@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { ANN, BO, D1, G1, direct, emptySocial, group, syncOf, wire } from "./fixtures.js";
 import { PEOPLE, flush, installBrowser, openApp } from "./harness.jsx";
+import { installShell } from "./shell-fake.js";
 import { COARSE_QUERY } from "../src/ui/pointer.js";
 import { AuthRoot } from "../src/auth/AuthRoot.jsx";
 import { ApiError } from "../src/api/http.js";
@@ -141,6 +142,18 @@ describe("two columns (1280 px)", () => {
     fireEvent.keyDown(box(), { key: "Enter" });
     await flush();
     expect(api.sendMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it("nor in our phone app on a wide tablet, whose web view may report no coarse pointer: the keyboard does not come up unasked", async () => {
+    const shell = installShell();
+    try {
+      await openApp({ sync, social: social() });
+      await press(row("小安"));
+      expect(document.activeElement).toBe(row("小安"));
+      expect(announced()).toBe("小安 · 消息");
+    } finally {
+      shell.remove();
+    }
   });
 
   it("the focus stays where it is: on a touch screen, by Back, at a message a search found, in a chat with no box to write in, while something is being typed elsewhere", async () => {

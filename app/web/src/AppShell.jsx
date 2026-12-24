@@ -5,7 +5,7 @@ import { isGroupConv, lapsedRequests } from "./state/social.js";
 import { readOthersUse, storeOf } from "./data/othersUseCache.js";
 import { ME } from "./data/identities.js";
 import { Avatar, BrandMark, IconBtn, LoadingRow } from "./ui/primitives.jsx";
-import { useCoarsePointer, useMediaQuery, useOneColumn, usePhone } from "./ui/pointer.js";
+import { useMediaQuery, useOneColumn, usePhone, useTouchScreen } from "./ui/pointer.js";
 import { SIDE_OVER_MAX } from "./ui/breakpoints.js";
 import { useRouteFocus } from "./ui/routeFocus.js";
 import { useShellFrame } from "./ui/composerKeyboard.js";
@@ -371,8 +371,8 @@ export default function Shell() {
   const { label, title } = pageTitle(state);
   // (What is drawn decides, not the address: an address of a page that is not here draws the list, and that is no change.)
   const drawn = pane === "main" ? keyOf({ path, overlay }) : `${nav.section}:list`;
-  const coarse = useCoarsePointer();
-  const announcer = useRouteFocus({ where: { key: drawn, path, pane, overlay, toWrite: nav.toWrite }, label, title, toBox: !oneColumn && !coarse });
+  const touch = useTouchScreen();
+  const announcer = useRouteFocus({ where: { key: drawn, path, pane, overlay, toWrite: nav.toWrite }, label, title, toBox: !oneColumn && !touch });
   const covered = Boolean(overlay) && sideOver;
   // With the on-screen keyboard up a chat's header stays on screen and its list is what gets shorter. By the keyboard mode (ui/kbdFlags.js): "old" the
   // shell is the visible part (ui/visualViewport.js `screenFrameFor`) for every field; "design3" (iOS Safari; ui/composerKeyboard.js `useShellFrame`) while

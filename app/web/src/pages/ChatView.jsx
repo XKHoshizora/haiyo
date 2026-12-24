@@ -1167,7 +1167,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
               ),
             )}
             {/* (What is asked of an Agent on my computer has a line of its own, on the message: Desk.jsx.) */}
-            {!detached && !remote && conv.stopped.map((id) => <ReplyStopped key={`${id}:stopped`} agentId={id} />)}
+            {!detached && !remote && conv.stopped?.map((id) => <ReplyStopped key={`${id}:stopped`} agentId={id} />)}
             <li aria-hidden="true" />
           </ol>
         </MarkdownView>

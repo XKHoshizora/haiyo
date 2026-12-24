@@ -238,9 +238,10 @@ describe("the title of a profile-style page keeps a minimum and the actions wrap
     const rule = plain(".profile-head > div:not(.head-actions)");
     expect(rule.flex).toBe("1 1 12em");
     expect(rule["min-width"]).toBe("min(12em, 100%)");
-    // No narrow rule takes the minimum away again, and a long word is not broken per letter.
+    // No narrow rule takes the minimum away again: with it a long word is not broken per letter, though the title, a row of its own, has to say
+    // `anywhere` for a name of forty letters to break at all (e2e/chat-width.spec.mjs measures it on a phone).
     expect(rules.filter((r) => r.selectors.some((x) => /\.profile-head > div(?!:not)/.test(x)) && r.decl["min-width"] === "0")).toEqual([]);
-    for (const r of rules.filter((x) => x.selectors.includes(".profile-head h2"))) expect(r.decl["overflow-wrap"] ?? "normal").not.toBe("anywhere");
+    expect(rules.filter((x) => x.selectors.includes(".profile-head h2")).map((r) => r.decl["overflow-wrap"]).filter(Boolean)).toEqual(["anywhere"]);
     expect(plain(".profile-head")["flex-wrap"]).toBe("wrap");
   });
 });

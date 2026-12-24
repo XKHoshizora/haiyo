@@ -496,8 +496,11 @@ test("every reserved mark turned on, on a page's row: each word stays inside its
     const width = Number(key.slice(0, 3));
     const stress = key === "620-wide-price" ? await page.addStyleTag({ content: WIDE_PRICE }) : null;
     await page.setViewportSize({ width: 1280, height: 800 });
+    // (In place of the app, not of the whole body: the page's stylesheet stands there too.)
     await page.evaluate(({ w, marks }) => {
-      document.body.innerHTML = `<div id="row" style="position:fixed;left:0;top:0;width:${w}px;padding:8px;box-sizing:border-box">${marks}</div>`;
+      document.getElementById("root").style.display = "none";
+      document.getElementById("row")?.remove();
+      document.body.insertAdjacentHTML("beforeend", `<div id="row" style="position:fixed;left:0;top:0;width:${w}px;padding:8px;box-sizing:border-box">${marks}</div>`);
     }, { w: width, marks: markup });
     await page.evaluate(defineMarkDrawn);
     const chips = await page.locator("#row .model-mark").evaluateAll((els) =>
