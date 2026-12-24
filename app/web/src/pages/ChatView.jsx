@@ -716,10 +716,14 @@ export function ChatView({ conv, covered = false, shown = true }) {
     citedCard.current?.removeAttribute("data-cited");
     citedCard.current = null;
     const land = (at) => {
+      const list = listRef.current;
       at.scrollIntoView({ block: "center" });
+      // One with no room for its beginning then (a long reply on a phone) is shown from there, under the lines that stand over it: its time, 「以下是新消息」.
+      let head = at;
+      while (at === node && head.previousElementSibling && !head.previousElementSibling.dataset.msg) head = head.previousElementSibling;
+      if (topWithin(head, list) < 0) head.scrollIntoView({ block: "start" });
       // The list is read from there from now on, not from its next scroll event on: a message that changes meanwhile (they come at any moment)
       // must not take it back to its end.
-      const list = listRef.current;
       lastTop.current = list.scrollTop;
       atBottom.current = !detached && list.scrollHeight - list.scrollTop - list.clientHeight <= BOTTOM_SLACK_PX;
     };

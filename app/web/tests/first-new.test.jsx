@@ -276,6 +276,17 @@ describe("where the unread begins", () => {
     expect(under()).toBe("m101");
   });
 
+  it("a first new line taller than the list is shown from its beginning, under the divider", async () => {
+    layOutList({ m21: 1500 });
+    await openApp(longGroup(20));
+    await openChat("周末小组");
+    await click(upButton());
+    await flush();
+    expect(under()).toBe("m21");
+    expect(dividers()[0].closest("li").getBoundingClientRect().top).toBeGreaterThanOrEqual(0);
+    expect(line(21).getBoundingClientRect().top).toBeLessThan(BOX / 2);
+  });
+
   it("the jump fails: it says so, and the button stays to be pressed again", async () => {
     const { api } = await openApp({ ...longGroup(20), api: { listMessages: vi.fn(async () => Promise.reject(new Error("offline"))) } });
     await openChat("周末小组");
