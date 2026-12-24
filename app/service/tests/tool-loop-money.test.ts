@@ -945,7 +945,7 @@ describe("the money of a reply that offers tools", () => {
  * rule, the proposal's 称呼 and 关于你 lines, the persona about the Agent alone, the card never bare), in tokens, for these Agents
  * (memory on, no 称呼): the personas below were measured before it, so each is that much shorter now and leaves the conversation what it
  * left then. Measured on the text itself: the part between the proposal rule and the memory sentence, against what it was. And what goes
- * before any persona (CARE), which came after them all.
+ * before any persona (CARE), which came after them all, and what the memory sentence says of the things that are never kept.
  */
 const SETUP_GROWTH = (() => {
   const text = systemPrompt({ name: "小", persona: "", ownerAppellation: null, memory: true }, { displayName: "x" }, new Date(), "normal", "UTC");
@@ -957,7 +957,8 @@ const SETUP_GROWTH = (() => {
     "<af-persona>完整的人格设定正文</af-persona>",
     "主人会看到一张卡片。只有主人点了确认，这份设定才会生效；在那之前，不要说你的设定已经改好或已经生效。\n\n",
   ].join("\n");
-  return estimateTokens(text.slice(from, text.indexOf("你有记忆："))) - estimateTokens(was) + estimateTokens(`\n\n${CARE}`);
+  const neverKept = /只有密码、密钥和卡号.*/.exec(text)![0];
+  return estimateTokens(text.slice(from, text.indexOf("你有记忆："))) - estimateTokens(was) + estimateTokens(`\n\n${CARE}`) + estimateTokens(neverKept);
 })();
 
 describe("the tools' definitions, and room for what they bring back, in the context plan", () => {

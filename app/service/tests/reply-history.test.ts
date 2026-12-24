@@ -287,7 +287,9 @@ describe("a model that cannot use tools is shown exactly what eee4a70 showed it 
   // tools or none, by the owner's decision: one question a message, the 称呼, never 他/她 for the owner, the persona about the Agent alone
   // with 关于你 apart, the card never bare (eee4a70's were 1025 / 27733cd7… and 577 / c3f37d22…). The group texts are eee4a70's.
   // The passage for somebody who wants to die (CARE, care-prompt.test.ts) came into every one of them on 2026-12-23: it is taken out
-  // before the text is measured, so that these pins go on saying that nothing else has moved.
+  // before the text is measured, so that these pins go on saying that nothing else has moved. So is what the memory sentence says since
+  // 2026-12-24 of the things that are never kept (own conversations alone).
+  const NEVER_KEPT = "只有密码、密钥和卡号，系统从来不记：主人要你记这些时，照实说不会记下来。";
   const pinned: Record<string, [string, number, string]> = {
     ownNormal: [
       systemText({ name: "小帮手", persona: "你说话简短。", ownerAppellation: "老板", memory: true }, { displayName: "主人甲" }, NOW, "normal", TZ, notes, false).text,
@@ -306,7 +308,8 @@ describe("a model that cannot use tools is shown exactly what eee4a70 showed it 
   for (const [name, [whole, length, sha]] of Object.entries(pinned)) {
     it(`${name}: byte for byte`, () => {
       expect(whole.split(`\n\n${CARE}`)).toHaveLength(2);
-      const text = whole.replace(`\n\n${CARE}`, "");
+      expect(whole.split(NEVER_KEPT)).toHaveLength(name.startsWith("own") ? 2 : 1);
+      const text = whole.replace(`\n\n${CARE}`, "").replace(NEVER_KEPT, "");
       expect([name, text.length, createHash("sha256").update(text).digest("hex")]).toEqual([name, length, sha]);
     });
   }
