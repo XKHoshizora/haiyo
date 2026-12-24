@@ -64,7 +64,7 @@ it("the samples are whole and of the shape they need, in both halves", () => {
   expect(problems(tuning, half(true))).toEqual([]);
 });
 
-it("with the window the old words are gone from the request and the summary, the file's number and the tools stand for them; every word is the other reading", async () => {
+it("with the window the old words are gone from the request but for those the question finds; the summary, the file's number and the tools stand for them; every word is the other reading", async () => {
   const dump = join(dir, "dump.txt");
   const { code, calls, of, lines } = await run(able, ["--dump", dump]);
   expect(code).toBe(0);
@@ -72,7 +72,8 @@ it("with the window the old words are gone from the request and the summary, the
   const asked = replies.filter((c) => textOf(c).includes("魏少华留的手机尾号"));
   expect(asked).toHaveLength(2);
   const [window, every] = [asked.find((c) => c.system.includes("更早的对话摘要"))!, asked.find((c) => !c.system.includes("更早的对话摘要"))!];
-  expect(textOf(window)).not.toContain(FILE.name);
+  // Of the old words only the lines the question's own words find, before the question (messages/passages.ts): a file by its name alone.
+  expect(textOf(window)).not.toContain("魏少华,2,4471");
   expect(window.system).toContain(`〔f1〕：${FILE.name}`);
   expect(window.systemWithoutTools).not.toContain(FILE.name);
   expect(textOf(every)).toContain("魏少华,2,4471");

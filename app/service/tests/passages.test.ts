@@ -94,8 +94,10 @@ describe("the older words put before a message (runtime/context.ts `ContextEntry
   it("stand before an album's words and before a tap too", () => {
     const files = ["a.txt", "b.txt"].map((name, i) => ({ id: String(i), name, image: false }));
     expect(new ContextPlan([entry({ before, attachments: files })], 10_000).build().messages[0]!.parts.at(-1)).toEqual({ type: "text", text: `${before}那个账本还在吗` });
-    const asked: ContextEntry = { role: "assistant", text: "选一个", replay: [{ calls: [], results: [], cardSeq: 3 }] };
+    const asked: ContextEntry = { role: "assistant", text: "选一个", replay: [{ calls: [{ type: "tool-call", id: "c1", name: "ask", input: {} }], results: [{ type: "tool-result", id: "c1", name: "ask", output: "ok" }], cardSeq: 3 }] };
     const tap = entry({ before, text: "全部", cardFact: { seq: 3, brief: "点了" } });
-    expect(new ContextPlan([entry(), asked, tap], 10_000).build().messages.at(-1)!.parts).toEqual([{ type: "text", text: `${before}点了`, whenLowered: `${before}全部` }]);
+    const plan = new ContextPlan([entry(), asked, tap], 10_000);
+    plan.keepOlder();
+    expect(plan.build().messages.at(-1)!.parts).toEqual([{ type: "text", text: `${before}点了`, whenLowered: `${before}全部` }]);
   });
 });
