@@ -1,28 +1,31 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeEach, expect, it } from "vitest";
 import { ERASURE_LIST_KEY, fsBlobStore, newBlobKey } from "../src/attachments/blob.ts";
 import { discardBlob, holdBlob, sweepPendingBlobs } from "../src/attachments/pending.ts";
 import { lockedFiles, type WordsFiles } from "../src/words/files.ts";
-import { foundOpen, forgetLocked, lockOldFiles, lockOpenWords, lockWhatIsOpen, openPlaces } from "../src/words/job.ts";
+import { foundOpen, forgetLocked, keyOldHashes, lockOldFiles, lockOpenWords, lockWhatIsOpen, openPlaces } from "../src/words/job.ts";
+import { buildApp } from "../src/app.ts";
+import type { Db } from "../src/db.ts";
+import { sendFingerprint } from "../src/messages/send.ts";
 import { checkTextKeys } from "../src/words/known.ts";
-import { parseTextKeys, seal, useTextKeys } from "../src/words/lock.ts";
+import { isKeyed, keyed, lockNewWords, parseTextKeys, seal, useTextKeys } from "../src/words/lock.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
-import { useApp } from "./helpers/harness.ts";
+import { NO_ANSWER_FLOOR, useApp } from "./helpers/harness.ts";
 import { holdLocks, someoneWaits } from "./helpers/locks.ts";
 import { MULTIPART, multipart } from "./helpers/multipart.ts";
 import { TEST_TEXT_KEYS } from "./helpers/text-keys.ts";
 
 /**
- * The job that locks what is open (src/words/job.ts), on a site whose words and files are all from before: everything the service writes
- * is still open in this part. What people see is the same before and after.
+ * The job that locks what is open (src/words/job.ts), on a site whose words and files are all from before: while a test runs, the service
+ * writes them open, as with `TEXT_SEAL=read`. What people see is the same before and after.
  */
 const dir = mkdtempSync(path.join(tmpdir(), "af-job-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 const files = lockedFiles(fsBlobStore(dir), { lock: false, readable: [ERASURE_LIST_KEY] });
-const { app, db } = useApp({ blobs: files, env: { ...SITE_ENV, RATE_LIMIT_SCALE: "1000" }, agentWorker: false });
+const { app, db } = useApp({ blobs: files, env: { ...SITE_ENV, RATE_LIMIT_SCALE: "1000" }, agentWorker: false, openWords: true });
 
 const said: Array<Record<string, unknown> & { level: string }> = [];
 const log = { info: (o: object) => void said.push({ level: "info", ...o }), error: (o: object) => void said.push({ level: "error", ...o }) };
@@ -31,9 +34,11 @@ const keys = async () => (await db.query("select number, words_done_at is not nu
 
 beforeEach(async () => {
   said.length = 0;
+  lockNewWords(false);
   await checkTextKeys(db, true);
 });
 afterEach(async () => {
+  lockNewWords(true);
   useTextKeys(parseTextKeys(TEST_TEXT_KEYS));
   // (The next file starts its service on this very database: a record of another key would stop it.)
   await db.query("delete from text_keys");
@@ -57,6 +62,18 @@ const upload = async (who: Actor, conv: string, name: string, data: Buffer): Pro
 const download = async (who: Actor, id: string) => (await app.inject({ method: "GET", url: `/api/attachments/${id}`, headers: { cookie: who.cookie } })).rawPayload;
 const note = (owner: Actor, text: string) => db.query("insert into owner_notes (owner_id, text) values ($1, $2)", [owner.id, text]);
 const notes = async () => (await db.query<{ text: string }>("select text from owner_notes order by id")).rows.map((r) => r.text);
+/** The database, but for every statement with `part` in it: as where a page of it is damaged. */
+function damaged(part: string): Db {
+  type Asked = string | { text: string };
+  const refuse = (q: Asked): void => {
+    if ((typeof q === "string" ? q : q.text).includes(part)) throw Object.assign(new Error("canary page"), { code: "XX001" });
+  };
+  return Object.assign(Object.create(db), {
+    query: async (q: Asked, values?: unknown[]) => (refuse(q), db.query(q as string, values)),
+    tx: (work: Parameters<Db["tx"]>[0]) => db.tx((t) => work({ query: async (q: Asked, values?: unknown[]) => (refuse(q), t.query(q as string, values)) } as never)),
+  }) as Db;
+}
+const errors = () => said.splice(0).filter((l) => l.level === "error");
 
 it("a site from before: every open word is locked where it lies, nobody reads anything else than before, and only then is the site called converted", async () => {
   const [a, b, c] = [await signUp(app, "joba"), await signUp(app, "jobb"), await signUp(app, "jobc")];
@@ -156,6 +173,98 @@ it("a row that cannot be locked is passed over and counted: the rest are locked,
   expect(await words()).toEqual({ "owner_notes.text": 1 });
   await words();
   expect(await keys()).toMatchObject([{ words: true }]);
+});
+
+it("a column, the hashes or the files that fail for any reason keep nothing else from being locked, and are said by an error's code alone", async () => {
+  const [a, b, c] = [await signUp(app, "jobza1"), await signUp(app, "jobza2"), await signUp(app, "jobza3")];
+  await note(a, "canaryleft");
+  const conv = await group(app, a, "canaryafter", [b, c]);
+  await api(app, a, "POST", `/api/conversations/${conv}/messages`, { text: "canarysaid", clientTxn: "x1" });
+  await upload(a, conv, "one.bin", Buffer.from("canarybytes"));
+  await db.query("update messages set client_fingerprint = $1 where client_fingerprint is not null", ["a".repeat(64)]);
+  said.length = 0;
+  const first = await lockWhatIsOpen({ db: damaged("from owner_notes where public.words_open(text) and"), blobs: files, log });
+  expect(errors()).toEqual([{ level: "error", metric: "words_not_locked", column: "owner_notes.text", rows: 0, code: "XX001" }]);
+  expect([first!.words["conversations.title"], first!.words["owner_notes.text"], first!.files]).toEqual([1, undefined, 1]);
+  expect(first!.hashes).toBeGreaterThan(0);
+  expect(await openPlaces(db)).toEqual(["owner_notes.text"]);
+
+  await db.query("update messages set client_fingerprint = $1 where client_fingerprint is not null", ["a".repeat(64)]);
+  await upload(a, conv, "two.bin", Buffer.from("canarybytes"));
+  expect(await lockWhatIsOpen({ db: damaged("as whose, client_fingerprint"), blobs: files, log })).toMatchObject({ words: { "owner_notes.text": 1 }, hashes: 0, files: 1 });
+  expect(errors()).toEqual([{ level: "error", metric: "words_job_failed", part: "hashes", code: "XX001" }]);
+});
+
+it("a failed look at all columns, a failed count and a failed hash each keep nothing else from being done, and nothing is called done after one", async () => {
+  const [a, b, c] = [await signUp(app, "jobzo1"), await signUp(app, "jobzo2"), await signUp(app, "jobzo3")];
+  const conv = await group(app, a, "canaryafter", [b, c]);
+  await api(app, a, "POST", `/api/conversations/${conv}/messages`, { text: "canarysaid", clientTxn: "x1" });
+  await note(a, "canaryleft");
+  const both = { "owner_notes.text": 1, "conversations.title": 1 };
+  said.length = 0;
+  const unseen = damaged("exists (select 1 from owner_notes where public.words_open(text))");
+  const look = [{ level: "error", metric: "words_job_failed", part: "look", code: "XX001" }];
+  expect(await lockOpenWords({ db: unseen, log })).toMatchObject(both);
+  expect(errors()).toEqual(look);
+  expect(await openPlaces(db)).toEqual([]);
+
+  // Of two hashes the first fails: the second is made again all the same.
+  const plainOne = "a".repeat(64);
+  const agent = await mustCreateAgent(app, a);
+  const { rows } = await db.query<{ id: string }>("insert into external_connections (owner_id, kind, machine, public_key) values ($1, 'plugin', 'laptop', 'pk') returning id", [a.id]);
+  await db.query("insert into external_desk_turns (connection_id, agent_id, turn, more, session, hash, seqs, ended_at) values ($1, $2, 's1/t1', 0, 's1', $3, '{1,2}', now())", [rows[0]!.id, agent.id, plainOne]);
+  await db.query("update messages set client_fingerprint = $1 where client_fingerprint is not null", [plainOne]);
+  expect(await keyOldHashes({ db: damaged("as whose, client_fingerprint"), log })).toBe(1);
+  expect(errors()).toEqual([{ level: "error", metric: "words_job_failed", part: "hashes", code: "XX001" }]);
+  expect((await db.query<{ hash: string }>("select hash from external_desk_turns")).rows).toEqual([{ hash: keyed(agent.id, plainOne) }]);
+  await keyOldHashes({ db, log });
+
+  // Nothing is open any more, but the look failed: that is not known.
+  await words();
+  await db.query("update text_keys set words_done_at = null");
+  said.length = 0;
+  expect(await lockOpenWords({ db: unseen, log })).toEqual({});
+  expect([said.splice(0), (await keys())[0].words]).toEqual([look, false]);
+  await words();
+  expect((await keys())[0].words).toBe(true);
+
+  // What was forgotten is locked in every column, also when it cannot be counted for the operators' page.
+  await note(a, "canaryforgotten");
+  await db.query("update conversations set title = $2 where id = $1", [conv, "canaryagain"]);
+  expect(await lockOpenWords({ db: damaged("insert into words_found_open"), log })).toEqual(both);
+  expect(errors().map((l) => l.column ?? l.part).sort()).toEqual(["conversations.title", "count", "count", "owner_notes.text"]);
+  expect(await openPlaces(db)).toEqual([]);
+}, 60_000);
+
+it("words are not called locked while a plain hash of them is left", async () => {
+  const a = await signUp(app, "jobzh");
+  const conv = await group(app, a, "hashes", [await signUp(app, "jobzi"), await signUp(app, "jobzj")]);
+  await api(app, a, "POST", `/api/conversations/${conv}/messages`, { text: "hello", clientTxn: "p1" });
+  await db.query("update messages set client_fingerprint = $1 where client_fingerprint is not null", ["b".repeat(64)]);
+  await words();
+  expect(await openPlaces(db)).toEqual([]);
+  await words();
+  expect([(await keys())[0].words, said.some((l) => l.metric === "words_all_locked")]).toEqual([false, false]);
+  await keyOldHashes({ db, log });
+  await words();
+  expect([(await keys())[0].words, said.some((l) => l.metric === "words_all_locked")]).toEqual([true, true]);
+});
+
+it("a file that is not in the store and is still named is counted as missing: it does not hold the job up, and nobody takes it for locked", async () => {
+  const [a, b, c] = [await signUp(app, "jobzk"), await signUp(app, "jobzl"), await signUp(app, "jobzm")];
+  const conv = await group(app, a, "missing", [b, c]);
+  for (const name of ["one.bin", "two.bin"]) await upload(a, conv, name, Buffer.from(name));
+  const [lost] = await storedKeys();
+  unlinkSync(path.join(dir, lost!));
+  // (A picture too: a row that does not say when it was stored.)
+  const avatar = newBlobKey("avatar");
+  await db.query("update principals set avatar_key = $2 where id = $1", [a.id, avatar]);
+  expect(await lockOldFiles({ db, blobs: files, log })).toBe(1);
+  expect(said.filter((l) => String(l.metric).startsWith("files_"))).toEqual([
+    { level: "info", metric: "files_locked", files: 1 },
+    { level: "info", metric: "files_all_locked", missing: 2 },
+  ]);
+  expect(await keys()).toMatchObject([{ after: "", files: true }]);
 });
 
 it("every file is written again under its lock; people download the same bytes, and a new key does it once more", async () => {
@@ -328,6 +437,75 @@ it("one copy of the service at a time does both; another that finds it at work g
   await other.done;
   expect(await lockWhatIsOpen({ db, blobs: files, log })).toMatchObject({ words: { "owner_notes.text": 1 }, files: 0 });
   // (The lock is let go of with the pass, also with one that fails.)
-  await expect(lockWhatIsOpen({ db, blobs: files, log: { ...log, info: () => { throw new Error("no log"); } } })).rejects.toThrow("no log");
-  expect(await lockWhatIsOpen({ db, blobs: files, log })).toEqual({ words: {}, files: 0 });
+  const noLog = () => { throw new Error("no log"); };
+  await expect(lockWhatIsOpen({ db, blobs: files, log: { info: noLog, error: noLog } })).rejects.toThrow("no log");
+  expect(await lockWhatIsOpen({ db, blobs: files, log })).toEqual({ words: {}, hashes: 0, files: 0 });
 });
+
+it("plain hashes of words are hashed once more with the service's key, and what was sent before is still known when it is sent again", async () => {
+  const [a, b, c] = [await signUp(app, "jobya"), await signUp(app, "jobyb"), await signUp(app, "jobyc")];
+  const conv = await group(app, a, "again", [b, c]);
+  const send = (who: Actor, text: string, clientTxn: string) => api(app, who, "POST", `/api/conversations/${conv}/messages`, { text, clientTxn });
+  const first = await send(a, "canaryhash", "h1");
+  for (const [who, txn] of [[b, "h2"], [c, "h3"]] as const) await send(who, "canaryhash", txn);
+  const plain = sendFingerprint({ text: "canaryhash" });
+  const lie = async () => (await db.query<{ who: string; f: string }>("select sender_id as who, client_fingerprint as f from messages where client_fingerprint is not null order by seq")).rows;
+  // (With a key of its own for each person: that two of them wrote the same is not to be seen.)
+  expect(new Set((await lie()).map((r) => r.f)).size).toBe(3);
+  await db.query("update messages set client_fingerprint = $1 where client_fingerprint is not null", [plain]);
+
+  // The plain one is known too, as is another text under the same `clientTxn`.
+  const same = async () => [(await send(a, "canaryhash", "h1")).json.message.seq, (await send(a, "another", "h1")).status];
+  expect(await same()).toEqual([first.json.message.seq, 409]);
+  expect(await keyOldHashes({ db, log }, 2)).toBe(3);
+  for (const { who, f } of await lie()) expect([f === plain, isKeyed(f, who, plain), f === keyed(who, plain)]).toEqual([false, true, true]);
+  expect(await same()).toEqual([first.json.message.seq, 409]);
+  expect(await keyOldHashes({ db, log })).toBe(0);
+
+  // With a new key the hashes of the one before are still known; without that one nothing is.
+  const second = `2:${Buffer.alloc(32, "second").toString("base64")}`;
+  useTextKeys(parseTextKeys(`${TEST_TEXT_KEYS},${second}`));
+  expect((await lie()).map(({ who, f }) => isKeyed(f, who, plain))).toEqual([true, true, true]);
+  useTextKeys(parseTextKeys(second));
+  expect((await lie()).map(({ who, f }) => isKeyed(f, who, plain))).toEqual([false, false, false]);
+});
+
+it("a job told to stop ends between two batches and between two files, and the next one goes on", async () => {
+  const [a, b, c] = [await signUp(app, "jobza"), await signUp(app, "jobzb"), await signUp(app, "jobzc")];
+  const conv = await group(app, a, "stop", [b, c]);
+  for (const name of ["one.bin", "two.bin"]) await upload(a, conv, name, Buffer.from(name));
+  for (let i = 0; i < 4; i++) await note(a, `note ${i}`);
+  const stop = new AbortController();
+  const blobs: WordsFiles = { ...files, relock: async (key) => (stop.abort(), files.relock(key)) };
+  expect(await lockOldFiles({ db, blobs, log, stop: stop.signal })).toBe(1);
+  expect(await keys()).toMatchObject([{ after: "", files: false }]);
+  expect(await lockWhatIsOpen({ db, blobs, log, stop: stop.signal })).toEqual({ words: {}, hashes: 0, files: 0 });
+  expect(await openPlaces(db)).toContain("owner_notes.text");
+  expect(await lockWhatIsOpen({ db, blobs: files, log })).toMatchObject({ words: { "owner_notes.text": 4 }, files: 1 });
+});
+
+it("the service runs it by itself, and not while TEXT_SEAL=read: then it forgets that it was ever done", async () => {
+  const a = await signUp(app, "jobzz");
+  await note(a, "canaryitself");
+  const build = async (sealWords: boolean) => {
+    const built = await buildApp({ config: { ...app.deps.config, sealWords }, db, blobs: files }, { answerFloor: NO_ANSWER_FLOOR, staleRunSweep: false, proactive: false, memory: false, agentWorker: false, wordsJob: { initialDelayMs: 1, intervalMs: 20 } });
+    await built.ready();
+    return built;
+  };
+  const running = await build(true);
+  try {
+    await expect.poll(async () => (await keys())[0]?.words, { timeout: 20_000 }).toBe(true);
+    expect(await holding("canaryitself")).toEqual([]);
+  } finally {
+    await running.close();
+  }
+  const resting = await build(false);
+  try {
+    expect(await keys()).toMatchObject([{ words: false, files: false, after: "" }]);
+    await note(a, "open again");
+    await new Promise((r) => setTimeout(r, 100));
+    expect(await openPlaces(db)).toEqual(["owner_notes.text"]);
+  } finally {
+    await resting.close();
+  }
+}, 60_000);

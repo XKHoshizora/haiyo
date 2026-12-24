@@ -7,6 +7,7 @@ import { settled } from "../src/memory/stats.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
+import { saying } from "./helpers/holding.ts";
 import { scriptedJudge, type ScriptedAnswers } from "./helpers/judge.ts";
 import { FAST, flagHelpers, JUDGE, MIN, PERSONA, textOf } from "./helpers/memory-flags.ts";
 import { scriptedGateway } from "./helpers/models.ts";
@@ -147,7 +148,8 @@ describe("two complaints on two days", () => {
   it("two in one evening are one day, also when the site's midnight falls between them: the day is the owner's own", async () => {
     const w = await owned("mn_day");
     await db.query("insert into accounts (principal_id, time_zone) values ($1, 'America/New_York') on conflict (principal_id) do update set time_zone = excluded.time_zone", [w.owner.id]);
-    const at = async (text: string, when: string) => db.query("update messages set created_at = $3::timestamptz where conversation_id = $1 and body ->> 'text' = $2", [w.conv, text, when]);
+    const at = async (text: string, when: string) =>
+      db.query("update messages set created_at = $2::timestamptz where id = any($1::bigint[])", [await saying(db, text, "select id, body ->> 'text' as words from messages where conversation_id = $1", [w.conv]), when]);
     await tooLong(w);
     await at("太长了", "2026-12-10T23:50:00Z");
     await exchange(w, "说重点嘛");

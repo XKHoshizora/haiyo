@@ -1,7 +1,8 @@
 import type { FastifyBaseLogger } from "fastify";
 import type { Config } from "../../config.ts";
 import type { Db, Queryable, Tx } from "../../db.ts";
-import { inSearchBudget, searchRows, type MatchedSearchRow } from "../../messages/search.ts";
+import { searchRows, type SearchRow } from "../../messages/search.ts";
+import type { Searches } from "../../messages/walk.ts";
 import type { Hub } from "../../sync/hub.ts";
 import { createWhisper, foundElsewhereAbout, mayTell, readableHits, roomForFoundElsewhere, whisperOfRun, type HitRow, type Whisper } from "../../whispers/store.ts";
 import { ownOrGroupPlaceSql } from "../../social/memory-places.ts";
@@ -82,6 +83,7 @@ export interface HitRef {
 
 export interface ElsewhereDeps {
   db: Db;
+  searches: Searches;
   config: Pick<Config, "searchStatementTimeoutMs" | "whispers">;
   realtime: Pick<Hub, "pushWhisper">;
   log: Pick<FastifyBaseLogger, "warn" | "error" | "info">;
@@ -91,9 +93,8 @@ export interface ElsewhereDeps {
 export type ElsewhereHook = ((scope: RunScope, ask: ElsewhereAsk) => Promise<void>) & { idle(): Promise<void> };
 
 /**
- * The hook (`ToolDeps.elsewhere`). At most `atOnce` lookups at a time (default `ELSEWHERE_AT_ONCE`; a bound of its own,
- * apart from the search slots, which are the model's): one more while they run is skipped — nobody is told either way;
- * it is counted (`elsewhere_skipped`, one log line, nothing of what was asked).
+ * The hook (`ToolDeps.elsewhere`). At most `atOnce` lookups at a time (default `ELSEWHERE_AT_ONCE`): one more while they run is skipped —
+ * nobody is told either way; it is counted (`elsewhere_skipped`, one log line, nothing of what was asked).
  */
 export function createElsewhere(deps: ElsewhereDeps, { atOnce = ELSEWHERE_AT_ONCE }: { atOnce?: number } = {}): ElsewhereHook {
   const running = new Set<Promise<void>>();
@@ -134,32 +135,27 @@ async function lookFor(deps: ElsewhereDeps, scope: RunScope, ask: ElsewhereAsk):
   const room = { ownerId: scope.ownerId, conversationId: scope.conversationId, agentId: scope.agentId, runId: scope.id };
   const ttlHours = config.whispers.elsewhereTtlHours;
   if (!(await roomForFoundElsewhere(db, room, ELSEWHERE_OPEN_MAX, ttlHours))) return;
-  const rows = await inSearchBudget(db, config.searchStatementTimeoutMs, async (t) => {
-    const { rows: places } = await t.query<{ id: string }>(
-      `select am.conversation_id as id from memberships am join conversations ac on ac.id = am.conversation_id
-        where am.principal_id = $1 and am.left_seq is null and am.conversation_id <> $2 and ${ownOrGroupPlaceSql("ac")}
-          and exists (select 1 from memberships om where om.conversation_id = am.conversation_id and om.principal_id = $3 and om.left_seq is null)
-        order by am.conversation_id`,
-      [scope.agentId, scope.conversationId, scope.ownerId],
-    );
-    if (places.length === 0) return [];
-    return searchRows(t, scope.agentId, {
-      conversationIds: places.map((p) => p.id),
-      term: ask.term,
-      from: ask.from,
-      fromAccount: ask.fromAccount,
-      before: ask.before,
-      after: ask.after,
-      // (Task TZ: the day filters the model gave the group's search, in the zone that search read them in.)
-      timeZone: zoneOf(scope),
-      window: null,
-      alsoVisibleTo: scope.ownerId,
-      // Never an errand's report: a report is in no Agent search, nor in what one finds elsewhere (errands B3, T9).
-      withoutReports: true,
-      // What the statement matched decides which album file is the hit (`refOf`).
-      matched: true,
-      limit: ELSEWHERE_HITS_MAX,
-    });
+  const { rows: places } = await db.query<{ id: string }>(
+    `select am.conversation_id as id from memberships am join conversations ac on ac.id = am.conversation_id
+      where am.principal_id = $1 and am.left_seq is null and am.conversation_id <> $2 and ${ownOrGroupPlaceSql("ac")}
+        and exists (select 1 from memberships om where om.conversation_id = am.conversation_id and om.principal_id = $3 and om.left_seq is null)
+      order by am.conversation_id`,
+    [scope.agentId, scope.conversationId, scope.ownerId],
+  );
+  const { rows } = await searchRows(deps, scope.agentId, {
+    conversationIds: places.map((p) => p.id),
+    term: ask.term,
+    from: ask.from,
+    fromAccount: ask.fromAccount,
+    before: ask.before,
+    after: ask.after,
+    // (Task TZ: the day filters the model gave the group's search, in the zone that search read them in.)
+    timeZone: zoneOf(scope),
+    window: null,
+    alsoVisibleTo: scope.ownerId,
+    // Never an errand's report: a report is in no Agent search, nor in what one finds elsewhere (errands B3, T9).
+    withoutReports: true,
+    limit: ELSEWHERE_HITS_MAX,
   });
   if (rows.length === 0) return;
   const made = await db.tx((t) => whisperHits(t, scope, rows.map((row) => refOf(row, ask.term)), ttlHours, deps.log));
@@ -180,14 +176,13 @@ const hitLine = (text: string | null): string => text ?? "";
  * does not hold them, the first of its files (sender's order) whose name does (`HitRef.file`).
  */
 export function refOf(
-  row: Pick<MatchedSearchRow, "conversation_id" | "seq" | "text" | "attachments" | "text_matched" | "matched_files">,
+  row: Pick<SearchRow, "conversation_id" | "seq" | "text" | "attachments" | "text_matched" | "matched_files">,
   term: string,
 ): HitRef {
   const at = matchAt(hitLine(row.text), term);
   const ref: HitRef = { conversationId: row.conversation_id, seq: Number(row.seq), at: Math.max(0, at) };
-  // Whether the caption holds the words, and which file's name does, is what the search itself matched (`searchRows` `matched`: the
-  // statement's own `ilike`) — never decided again here: neither on the text's one-line form (`matchAt`, for the excerpt only:
-  // `spring\nbudget` does not hold `spring budget`) nor by JavaScript's case folding (ſ is s to it, not to PostgreSQL).
+  // Whether the caption holds the words, and which file's name does, is what the search itself matched (`SearchRow.text_matched`) — never
+  // decided again here on the text's one-line form (`matchAt`, for the excerpt only: `spring\nbudget` does not hold `spring budget`).
   const named = !row.text_matched && row.attachments.length > 1 ? row.attachments.find((f) => row.matched_files.includes(f.id)) : undefined;
   return named ? { ...ref, file: named.id } : ref;
 }

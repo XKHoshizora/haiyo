@@ -10,6 +10,7 @@ import { against, sentenceQuestions, sentenceState } from "../src/memory/self-qu
 import { bothEnds, runSelfJob, selfJob, weighed, type Material } from "../src/memory/self-writer.ts";
 import { settled } from "../src/memory/stats.ts";
 import { sweepMemoryChanges } from "../src/memory/sweep.ts";
+import { UNOPENED } from "../src/words/lock.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
@@ -17,6 +18,7 @@ import { scriptedJudge, type ScriptedAnswers } from "./helpers/judge.ts";
 import { FAST, flagHelpers, JUDGE, textOf } from "./helpers/memory-flags.ts";
 import { scriptedGateway } from "./helpers/models.ts";
 import { seedSocial, seedSocialAgents, SOCIAL_ON } from "./helpers/social.ts";
+import { loseKey } from "./helpers/unopened.ts";
 import { closeAllSockets } from "./helpers/ws.ts";
 
 /**
@@ -74,8 +76,8 @@ async function posted(conv: string, sender: { id: string; ownerId?: string }, te
                    where $3::uuid is not null returning id),
           moved as (update conversations set seq = seq + 1 where id = $1 returning seq)
      insert into messages (conversation_id, seq, sender_id, kind, body, client_txn, created_at)
-       select $1, moved.seq, $2, 'text', jsonb_build_object('text', $4::text) || $8::jsonb, (select id::text from run), now() - $5::float8 * interval '1 day' from moved returning id::text`,
-    [conv, sender.id, sender.ownerId ?? null, text, days, by, calls ?? null, JSON.stringify(more)],
+       select $1, moved.seq, $2, 'text', $4::jsonb, (select id::text from run), now() - $5::float8 * interval '1 day' from moved returning id::text`,
+    [conv, sender.id, sender.ownerId ?? null, JSON.stringify({ text, ...more }), days, by, calls ?? null],
   );
   return rows[0]!.id;
 }
@@ -181,21 +183,21 @@ describe("when it writes", () => {
     const w = await world("slf_not");
     expect(await due(w)).toBe(true);
     const id = { agents: "principal_id", principals: "id" };
-    for (const [table, set, back] of [
-      ["agents", "paused = true", "paused = false"],
-      ["agents", "memory = false", "memory = true"],
-      ["agents", "persona = ''", "persona = 'x'"],
-      ["agents", "disabled_at = now()", "disabled_at = null"],
-      ["agents", "deleted_at = now()", "deleted_at = null"],
-      ["principals", "disabled_at = now()", "disabled_at = null"],
-      ["principals", "deletion_requested_at = now()", "deletion_requested_at = null"],
+    for (const [table, column, value, back] of [
+      ["agents", "paused", true, false],
+      ["agents", "memory", false, true],
+      ["agents", "persona", "", PERSONA],
+      ["agents", "disabled_at", new Date(), null],
+      ["agents", "deleted_at", new Date(), null],
+      ["principals", "disabled_at", new Date(), null],
+      ["principals", "deletion_requested_at", new Date(), null],
     ] as const) {
-      const whose = table === "agents" ? w.agent.id : w.owner.id;
-      await db.query(`update ${table} set ${set} where ${id[table]} = $1`, [whose]);
-      expect([set, await due(w)]).toEqual([set, false]);
+      const set = (to: unknown) => db.query(`update ${table} set ${column} = $2 where ${id[table]} = $1`, [table === "agents" ? w.agent.id : w.owner.id, to]);
+      await set(value);
+      expect([table, column, await due(w)]).toEqual([table, column, false]);
       await run(w);
-      await db.query(`update ${table} set ${back} where ${id[table]} = $1`, [whose]);
-      expect([back, await due(w)]).toEqual([back, true]);
+      await set(back);
+      expect([table, column, await due(w)]).toEqual([table, column, true]);
     }
     await db.query("update messages set created_at = now() - interval '8 days' where sender_id = $1", [w.owner.id]);
     expect([await due(w), calls().length]).toEqual([false, 0]);
@@ -480,6 +482,44 @@ describe("who has it", () => {
     ];
     expect(got.map((r) => r.status)).toEqual([404, 404, 404]);
     expect(await shownTo(w)).toEqual([RAIN.text]);
+  });
+});
+
+describe("its sentences lie locked", () => {
+  it("one that does not open is shown as every such text is, used by no reply, asked about by nobody and kept for the key: only its owner puts words of theirs in its place", async () => {
+    const w = await world("slf_locked");
+    await writes(w, adds(RAIN, SLOW));
+    const { rows } = await db.query("select public.words_open(text) as open, strpos(text, '我') as found from agent_self_lines where agent_id = $1", [w.agent.id]);
+    expect(rows).toEqual([{ open: false, found: 0 }, { open: false, found: 0 }]);
+
+    const id = (await page(w))[0]!.id;
+    const back = await loseKey(db, "agent_self_lines.text", "id = $1", [id]);
+    expect(await shownTo(w)).toEqual([UNOPENED, SLOW.text]);
+    const sent = await replyTo(w, "在吗？");
+    expect([sent.includes(SLOW.text), sent.includes("打不开")]).toEqual([true, false]);
+    // A form that is sent back as it was shown changes nothing.
+    expect(await api(app, w.owner, "PATCH", url(w, `/${id}`), { text: UNOPENED.slice(0, -1) })).toEqual({ status: 422, json: { error: "note_refused" } });
+    // Beside another persona the other one is asked about, and whatever clashes goes.
+    judge.calls.splice(0);
+    judge.answer(() => ({ ...FINE, "against*": 0.95 }));
+    expect((await api(app, w.owner, "PATCH", `/api/agents/${w.agent.id}`, { persona: "你叫小满，说话很快。" })).status).toBe(200);
+    await again(w);
+    await writes(w, adds());
+    expect(asked().map((a) => a.keys)).toEqual([["against1"]]);
+    await back();
+    expect(await shownTo(w)).toEqual([RAIN.text]);
+    // Nor is anything asked beside a persona that nobody can read.
+    const persona = await loseKey(db, "agents.persona", "principal_id = $1", [w.agent.id]);
+    judge.calls.splice(0);
+    await again(w);
+    const before = calls().length;
+    await run(w);
+    expect([judge.calls.length, calls().length - before]).toEqual([0, 0]);
+    await persona();
+
+    await loseKey(db, "agent_self_lines.text", "id = $1", [id]);
+    expect((await api(app, w.owner, "PATCH", url(w, `/${id}`), { text: "我喜欢下雨。" })).status).toBe(200);
+    expect(await page(w)).toEqual([{ id: expect.any(String), text: "我喜欢下雨。", isNew: false, byOwner: true }]);
   });
 });
 

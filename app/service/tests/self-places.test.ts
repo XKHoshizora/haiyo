@@ -24,11 +24,10 @@ import { closeAllSockets } from "./helpers/ws.ts";
  */
 describe("the shape of the code", () => {
   it("one file names the table, beside the two lists every table is in", () => {
-    expect(naming(/agent_self_lines/)).toEqual(["accounts/erase.ts", "memory/self.ts", "migrate.ts"]);
-    expect(codeOf("accounts/erase.ts").match(/.*agent_self_lines.*/g)).toEqual([
-      expect.stringMatching(/^\s*\{ column: "agent_self_lines\.agent_id", act: "delete", /),
-      expect.stringMatching(/^\s*\{ table: "agent_self_lines", columns: \["text"\], act: "whole", lock: "locked", /),
-    ]);
+    expect(naming(/agent_self_lines/)).toEqual(["accounts/erase.ts", "memory/self.ts", "migrate.ts", "words/plan.ts"]);
+    const lines = (file: string) => codeOf(file).match(/.*agent_self_lines.*/g);
+    expect(lines("accounts/erase.ts")).toEqual([expect.stringMatching(/^\s*\{ column: "agent_self_lines\.agent_id", act: "delete", /)]);
+    expect(lines("words/plan.ts")).toEqual([expect.stringMatching(/^\s*\{ table: "agent_self_lines", columns: \["text"\], act: "whole", lock: "locked", /)]);
   });
 
   it("one reader for replies, called in one place and only for the owner's own turn there; one for the owner's page", () => {

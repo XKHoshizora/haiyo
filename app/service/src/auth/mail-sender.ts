@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { Db } from "../db.ts";
 import { keyNow, type KeySource } from "../site-keys.ts";
+import { didOpen } from "../words/lock.ts";
 
 /** Resend's send endpoint (https://resend.com/docs/api-reference/emails/send-email). Tests point the sender elsewhere (`BuildOptions.mail`). */
 export const RESEND_API_URL = "https://api.resend.com/emails";
@@ -179,6 +180,11 @@ export function createMailSender(opts: { db: Db; settings: MailSettings | undefi
         if (refusedUntil !== undefined && Date.now() < refusedUntil) break;
         const row = await claim();
         if (!row) break;
+        // (A mail whose words did not open would reach somebody as the sentence that says so: it is not sent.)
+        if (!didOpen([row.subject, row.body, row.html])) {
+          await record(row, { ok: false, code: "words_unopened", retry: false }, apiKey);
+          continue;
+        }
         calls++;
         const outcome = await call(fetchFn, url, { ...settings, apiKey }, row, AbortSignal.any([AbortSignal.timeout(timeoutMs), closing.signal]));
         // Stopping abandons a call that has not answered (the row stays leased and is tried again, same key, after the lease), but

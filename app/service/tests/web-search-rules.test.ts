@@ -540,7 +540,7 @@ describe("each lane's own budget sees the search: before it is spent, and after"
     expect(outputs(gateway.calls[1]!).length).toBe(1);
     const first = await db.query("select 1 from agent_runs where conversation_id = $1 and lane = 'proactive' and status = 'done' and hold_micro = 0 and web_searches = 1", [g]);
     expect(first.rowCount).toBe(1);
-    expect((await db.query("select 1 from messages where conversation_id = $1 and sender_id = $2 and body ->> 'text' = $3", [g, agent.id, "明天还会降温。"])).rowCount).toBe(1);
+    expect((await db.query("select body ->> 'text' as text from messages where conversation_id = $1 and sender_id = $2", [g, agent.id])).rows.filter((m) => m.text === "明天还会降温。").length).toBe(1);
     await proactiveRun(agent.id, owner.id, g, mia);
     expect((await lastRun(agent.id)).status).toBe("queued");
     expect(await worker.runOnce()).toBe(true);

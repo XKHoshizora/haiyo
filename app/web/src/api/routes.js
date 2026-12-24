@@ -459,9 +459,10 @@ export const denyConnect = (handle) => request("POST", "/api/external/grants/den
 export const disconnectExternal = (agentId) => request("POST", `/api/agents/${seg(agentId)}/external/disconnect`, {});
 
 // ───────── search
-export const searchConversation = (conversationId, { q, before, limit }) =>
-  request("GET", withQuery(`/api/conversations/${seg(conversationId)}/search`, { q, before, limit }));
-export const searchAll = ({ q, before, limit }) => request("GET", withQuery("/api/search", { q, before, limit }));
+// (`signal` ends a search nobody is waiting for any more, here and at the service.)
+export const searchConversation = (conversationId, { q, before, limit, signal }) =>
+  request("GET", withQuery(`/api/conversations/${seg(conversationId)}/search`, { q, before, limit }), undefined, signal ? { signal } : undefined);
+export const searchAll = ({ q, before, limit, signal }) => request("GET", withQuery("/api/search", { q, before, limit }), undefined, signal ? { signal } : undefined);
 
 // ───────── attachment and avatar URLs (uploads and image/file bytes are not JSON, so no request() here)
 export const attachmentUploadUrl = (conversationId) => `/api/conversations/${seg(conversationId)}/attachments`;

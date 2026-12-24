@@ -213,6 +213,25 @@ describe("the texts", () => {
     for (const term of GONE_1223[lang]) expect([lang, term, text.includes(term)]).toEqual([lang, term, false]);
   });
 
+  // What people write is locked where it is stored (the service's src/words): what is, who could still open it, that a reported message is
+  // shown to the operators, that backups are kept for a while, and that an Agent's model provider reads what the Agent reads.
+  const LOCKED = {
+    zh: ["备份里都是加密保存的", "连同文件名和预览", "钥匙不和数据放在一起", "登录用的浏览器说明、大家接入的电脑的名字、自己接入的模型服务的名称和地址、时区", "这不是端到端加密", "管服务器的人专门写一个程序，仍然能解开", "能改动运行中的数据库的人", "Agent 用的模型服务商也会读到", "举报人自己附上的那一条消息的文字和文件名", "- 备份："],
+    en: ["is stored encrypted in our database, our file storage and our backups", "with their names and previews", "The key is not kept with the data", "the browser of a sign-in, the names of the computers people connect, the names and addresses of the model services they connect, time zones", "This is not end-to-end encryption", "somebody who runs the servers and writes a program for it can still open it", "somebody able to change the running database", "the provider of the Agent's model reads too", "the text and file names of the one message the reporter attached", "- Backups:"],
+    ja: ["バックアップの中で暗号化して保存しています", "ファイル名とプレビューを含みます", "鍵はデータと同じ場所には置いていません", "ログインに使ったブラウザの情報、接続したパソコンの名前、接続したモデルサービスの名前とアドレス、タイムゾーン", "これはエンドツーエンド暗号化ではありません", "サーバーを管理する人が専用のプログラムを書けば、内容を開くことができます", "動作中のデータベースを書き換えられる人", "その Agent が使うモデルの提供者も読みます", "通報者が自分で添付した 1 件のメッセージの文章とファイル名", "- バックアップ："],
+  };
+  // (Nor that nothing else can be read: more can than any list of it.)
+  const NOT_LOCKED = {
+    zh: ["运营者在技术上能看到保存的内容", "只看得到"],
+    en: ["the operator can technically see what is stored", "sees only"],
+    ja: ["運営者は技術的には保存された内容を見ることができます", "種類だけです"],
+  };
+  it.each(LANGS)("the privacy policy (%s) says what is stored encrypted, and who could still open it", (lang) => {
+    const text = privacyText(lang);
+    for (const term of LOCKED[lang]) expect([lang, term, text.includes(term)]).toEqual([lang, term, true]);
+    for (const term of NOT_LOCKED[lang]) expect([lang, term, text.includes(term)]).toEqual([lang, term, false]);
+  });
+
   const TERMS_1223 = {
     zh: ["做文件（Excel、Word、PDF）", "到你说的时间做事", "不花点数", "两分钟内可以撤回", "都有上限"],
     en: ["make files (Excel, Word, PDF)", "at the time you set", "不花点数", "within two minutes", "have limits"],

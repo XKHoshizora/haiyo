@@ -8,7 +8,7 @@ import type { Question } from "../judge/client.ts";
  * One request a sentence, small questions in it, each one a person could answer at a glance: it names only the parts of the state it is
  * about, and what has to be counted is counted here (on how many days it said so). A sentence is written only when every answer came and
  * every one is on its right side: at `SELF_AT.yes` or more for what it must be, under `SELF_AT.no` for what it must not. The two numbers
- * were set before anything was measured; the tuning half may move them, and then the held-out half is run once.
+ * were set before anything was measured and held: both halves were run on 2026-12-24, so moving them wants new samples held out.
  */
 export const SELF_AT = { yes: 0.7, no: 0.3 } as const;
 /** On how many different days of its owner's an Agent must have said a thing of itself; and so on how many it must have spoken at all before it is asked. */

@@ -250,7 +250,7 @@ describe("(review 4) two replies refused `errand_closed`", () => {
     await openS();
     expect(box().value).toBe("第一句\n第二句");
     expect(hints()).toContain("这个问题已经结束");
-    expect(screen.queryByText(/发送失败/)).toBeNull();
+    expect(screen.queryByText(/没发出去/)).toBeNull();
   });
 });
 

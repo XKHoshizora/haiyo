@@ -26,6 +26,7 @@ import { count, countNoteOps } from "./stats.ts";
 import { getMemoryLanguage, getNewNotes, listAgentNotes, listOwnerNotes, roomOf, type NoteKind, type Sorted } from "./store.ts";
 import { markUsed, type UseClaim } from "./used.ts";
 import { cutToWeight, weight } from "./weight.ts";
+import { UNOPENED_MARK } from "../words/lock.ts";
 import { bumpNotes, keepFromOthers, stampsOf } from "./write.ts";
 
 /**
@@ -781,8 +782,12 @@ function byTheirWord(
   return { standing: changes.filter((op) => !out.has(op)), leftOut: rewrites.filter((op) => out.has(op) && !again.includes(op)) };
 }
 
-/** A text as a notice repeats it, at most an entry long; null when it holds a secret (`said`: the owner's lines), whoever wrote it down. */
-const repeated = (text: string, said: readonly string[]): string | null => (holdsSecret(text, said) ? null : cutToWeight(cleanText(text), modelEntryMax()));
+/**
+ * A text as a notice repeats it, at most an entry long; null when it holds a secret (`said`: the owner's lines), whoever wrote it down. Of a
+ * note that did not open it quotes the sentence that says so, without the mark no words are stored with (words/lock.ts).
+ */
+const repeated = (text: string, said: readonly string[]): string | null =>
+  holdsSecret(text, said) ? null : cutToWeight(cleanText(text.replaceAll(UNOPENED_MARK, "")), modelEntryMax());
 
 /** The notice's word for an op that is not done: what it was to write, or else the note it leaves as it is (`now`: that note's text; null: there is none, and nothing to say). */
 function unkeptOf(op: Op, why: "full" | "failed", now: string | null, input: Pick<ReviewInput, "refs" | "said">): Unkept[] {

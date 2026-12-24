@@ -1,4 +1,5 @@
 import { bigrams, overlap } from "../../memory/sort.ts";
+import type { ContextEntry } from "../runtime/context.ts";
 
 /**
  * In a group of Agents, what several of them have said is not put before the next one again and again. A model writes on in the manner of
@@ -49,3 +50,25 @@ export function saidOnce(lines: ReadonlyArray<{ agent: boolean; text: string }>)
     return again === 0 || again > A_REMINDER || text.includes("```") || lettersOf(rest) === 0 ? text : rest;
   });
 }
+
+/**
+ * The other Agents who have spoken since the line of a person's before the one being answered (seq `answered`), each once, by the names the
+ * messages' labels show. `lines`: what the reply is shown, oldest first; `as` null: nobody else's (its own line, a fact of the system's).
+ */
+export function spokenSince(lines: ReadonlyArray<{ seq: number; agent: boolean; as: string | null }>, answered: number): string[] {
+  const at = lines.findIndex((l) => l.seq === answered);
+  const from = lines.slice(0, Math.max(at, 0)).findLastIndex((l) => !l.agent);
+  return at < 0 ? [] : [...new Set(lines.slice(from + 1).flatMap((l) => (l.agent && l.as !== null ? [l.as] : [])))];
+}
+
+/**
+ * The last thing a reply that answers one line of a group reads when other Agents (`names`: `spokenSince`) have just spoken: everybody has
+ * read them. Without it an Agent gives the advice it has just read once more in words of its own, which no comparing of words finds
+ * (measured: scripts/try-echo.mjs). The system's own voice and nobody's message (`created`). Said here and not in the system text, where
+ * the same words did next to nothing. None when nobody else has spoken.
+ */
+export const yourTurn = (names: readonly string[]): ContextEntry[] =>
+  names.length === 0 ? [] : [{
+    role: "user", attachments: [], created: true, closes: true,
+    text: `（系统：轮到你说了，只回答眼前这句话。大家都看到了${names.join("、")}刚说的：要是这句话没让你再说一遍，就只说不一样的，没有不一样的就一句话带过。）`,
+  }];

@@ -15,5 +15,5 @@ it.each(["agent_reports", "look_reports"])("168 refuses to truncate combined evi
     ? "insert into agent_reports (reporter_id, target_kind, agent_id, reason, note) values ($1, 'agent', $2, 'other', $3)"
     : "insert into look_reports (reporter_id, agent_id, revision, note) values ($1, $2, 1, $3)", [owner.id, agent.id, note]);
   await expect(db.tx((t) => t.query(down))).rejects.toMatchObject({ code: "23514", constraint: table + "_note_check" });
-  expect((await db.query(`select char_length(note) as n from ${table} where reporter_id = $1`, [owner.id])).rows).toEqual([{ n: note.length }]);
+  expect((await db.query(`select note from ${table} where reporter_id = $1`, [owner.id])).rows).toEqual([{ note }]);
 });

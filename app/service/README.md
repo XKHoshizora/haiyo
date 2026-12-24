@@ -148,8 +148,7 @@ the provider refused, and the log says why, until its owner saves the key again 
 `openssl rand -base64 32` prints them, more of them behind commas, each with a number of its own: the last one locks, every one listed opens. Neither the
 service nor a command that opens the database starts without it, nor when a key that has locked words here is not listed or is another one under
 the same number; what to do then stands in the error and under Words are locked where they lie),
-`TEXT_SEAL` (`read`: locked words are opened and new ones are written open; unset: new words are locked. **Without effect yet**: nothing writes
-locked words before the second part of the change),
+`TEXT_SEAL` (unset: new words are locked; `read`: locked words are opened and new ones are written open, the one step back),
 `SITE_MODELS` (the models the site offers: a JSON array, default none; each entry has `id`, `label`, `tier` `free`|`paid`, `protocol`
 `openai_chat`|`openai_responses`|`anthropic`|`gemini`, `baseUrl` (a provider's `baseUrl` rule, Model providers: `https`, no
 credentials, a plain host name or address, and no query or fragment, else start-up fails naming the model; used as a
@@ -369,7 +368,8 @@ upgrade has no body).
 pool (and of the CLI's): a statement running longer, lock waits included, is cancelled and the request
 answered 503 `busy`. Only statements count, not the time between them, so a long upload or a sweep deleting
 blobs is not cut off; migrations run on their own connection and are not subject to it.
-`SEARCH_STATEMENT_TIMEOUT_MS` (default 3 s) is the same for each search (see Search).
+Every connection of the pool has Postgres' `jit` off: compiling a statement took seconds where running it takes milliseconds.
+`SEARCH_STATEMENT_TIMEOUT_MS` (default 3 s) is the same for each batch of a search (see Search).
 `DB_ACQUIRE_TIMEOUT_MS` (default 10 s): the pool has 10 connections; a request that cannot get one within
 this long (or whose new connection takes longer to open) is answered 503 `busy`.
 An invalid value stops the service at start-up with a message naming the variable.
@@ -1197,12 +1197,6 @@ message, its Agent or its owner, so nothing here outlives what it is about. New 
 never reads: it needs no stop. Its Down drops them — every mark and every week's note is lost; no note, message or change is touched:
 `node dist/cli.js migrate:down --name 119_learned --i-understand-this-deletes-data --in-production`.
 
-**Migration 179 (自述: `179_self_lines.sql`).** It adds `agent_self_lines` (the sentences an Agent wrote about itself: each with the lines of
-its own it rests on, when it was written and when its owner took it out) and, on `agents`, `self_from` (when its memory was last switched on:
-nothing it said before that is read for this; now, for an Agent from before) and `self_next_at` (when it may next try) (`tests/migration-179-self-lines.test.ts`). A row goes with
-its Agent. A new table and columns the code before it never reads: it needs no stop. Its Down drops them, and every sentence:
-`node dist/cli.js migrate:down --name 179_self_lines --i-understand-this-deletes-data --in-production`.
-
 **Migration 171 (`171_digest_item_version.sql`).** It adds `lesson_digest_items.version`: which version of the note (its exact `updated_at`)
 an Agent's mention was made from. The words are shown only while the note still has it, so an undo, which puts a note's earlier time back,
 takes them away too. A nullable column the code before it never reads: it needs no stop. A row without it no longer shows its words.
@@ -1223,6 +1217,35 @@ measures before it writes them. No row changes, and the version before it may ru
 without `TEXT_KEYS` (Configuration). On a large site the indexes take a while to make: each reads its table once, and writers of that table wait.
 Its Down refuses while anything is locked (`tests/words-migration.test.ts`):
 `node dist/cli.js migrate:down --name 177_words_locked --i-understand-this-deletes-data --in-production`.
+
+**Migration 179 (`179_words_alone.sql`).** It moves what stood beside the locked words and gave them away (Words are locked where they lie): what an
+ask remembers of names goes from `errand_marks.key` into a column of its own, `record`, and the key keeps the instruction's id alone; a running timer is
+told from another by `agent_timers.what_mac`, a hash made with a key, no longer by its text (the unique index `agent_timers_one_per_ask` is made again);
+and two small indexes say which hashes of words are still ones without a key. The version before it reads the asks' records out of the keys: run it
+with the service stopped, or an ask that waits then is put once more. Its Down refuses while anything is locked, as 177's does. Otherwise it drops those records, so the asks that wait are put again, and leaves
+the hashes as they are: a message or a turn at the desk that is sent once more is then refused as another one, never stored twice
+(`tests/words-migration.test.ts`):
+`node dist/cli.js migrate:down --name 179_words_alone --i-understand-this-deletes-data --in-production`.
+
+**Migration 180 (`180_audit_restores.sql`).** A dump of a site whose audit held a row could not be restored: `pg_restore` works with an empty search
+path, and two functions that check an audit row called a third by its bare name. They name it whole. A dump taken before it still has the old
+functions: restore it with `--section=pre-data` first, run this file's upper half, then `--section=data` and `--section=post-data`. A function
+that a check, an index or a default uses always names ours with `public.` (`tests/migration-180.test.ts`).
+
+**Migration 181 (自述: `181_self_lines.sql`).** It adds `agent_self_lines` (the sentences an Agent wrote about itself, their words locked as
+every other text's: each with the lines of its own it rests on, when it was written and when its owner took it out) and, on `agents`, `self_from` (when its memory was last switched on:
+nothing it said before that is read for this; now, for an Agent from before) and `self_next_at` (when it may next try) (`tests/migration-181-self-lines.test.ts`). A row goes with
+its Agent. A new table and columns the code before it never reads: it needs no stop. Its Down drops them, and every sentence:
+`node dist/cli.js migrate:down --name 181_self_lines --i-understand-this-deletes-data --in-production`.
+
+**Migration 178 (`178_search_by_time.sql`).** It adds the index a search goes back by, `messages_by_time` on `messages`
+`(conversation_id, created_at, seq)`, and drops the four trigram indexes the search in the database stood on (messages' text, one file's
+name, every file's names, `message_cards.search_text`): on locked words they find nothing. `message_cards.search_text` is no longer written
+and is emptied; its column goes with a later release, as the version before this one still writes it. It makes the index without
+`concurrently`, so messages wait to be written meanwhile (1.2 s for 300 000 of them on a small machine): run it with the service stopped,
+also because a search of the version before it has no index left. `pg_trgm` stays: its Down needs it, which refuses while anything is locked, as 177's does, and otherwise fills `search_text` from the
+questions again and rebuilds the four indexes (`tests/migration-178.test.ts`):
+`node dist/cli.js migrate:down --name 178_search_by_time --i-understand-this-deletes-data --in-production`.
 
 **Migration 175 (`175_tell_permits.sql`).** It adds `tell_permits` (what the owner allowed one friend to be told: the matter, and their own words),
 `permit_notes` (which of the owner's notes fall within one of them, by the version judged) and `owner_notes.kept_at` (when the owner last
@@ -1639,7 +1662,7 @@ whose Accept asks for HTML: a mail's link, a download opened in a tab) gets the 
 | `POST /api/conversations/:id/agents/halt` | 20 (a budget of its own) | principal |
 | `GET /api/conversations/:id/whispers` | 120 (a budget of its own) | principal |
 | `POST /api/whispers/:id/accept` + `POST /api/whispers/:id/decline` | 30 together | principal |
-| `GET /api/conversations/:id/search` + `GET /api/search` | 30 together; at most 2 in progress per principal (429) and 4 site-wide (503 `busy`) | principal |
+| `GET /api/conversations/:id/search` + `GET /api/search` | 30 together; going on (`before`) is not counted | principal |
 | `POST /api/conversations/:id/attachments` | 200 per hour; at most 3 in progress, shared by all of your tabs (a 4th: 429 `{"error":"rate_limited","reason":"busy"}`). The slot is taken first and only an upload that holds one is counted toward the hour, so a `busy` refusal costs nothing of it; one refused later (too large, quota) is counted | principal |
 | `GET /api/sync` | 60 | principal |
 | `GET /api/conversations/:id` | 120 | principal |
@@ -3149,7 +3172,8 @@ on or paused → 200 `{"timers": [Timer]}`. 404 `not_found` unless you are a cur
 
 #### `GET /api/agents/:id/timers`
 
-*Session: required.* Your Agent's timers in the rooms it is still in: on and paused first, then the latest that ended (at most 60) →
+*Session: required.* Your Agent's timers in the rooms it is still in: on and paused first, the next one due
+first, then the latest that ended (at most 60) →
 200 `{"timers": [Timer]}`. 404 for anyone else's Agent or a deleted one.
 
 #### `POST /api/timers/:id/stop`
@@ -3882,7 +3906,7 @@ fails changes nothing the model is told, nor when — in the Agent's other conve
 this group, as the Agent sees it, and there only what you can read now: a conversation you are a current member of, a
 message after your joining; its own conversation with you included, `你和<Agent 名>的专属会话`: you see each hit before you answer),
 found something. The caps below are read before that query (none runs without room for a whisper), and at most 2 such
-queries run at once in the whole service (`ELSEWHERE_AT_ONCE`, apart from the search slots, which are the models'): one
+queries run at once in the whole service (`ELSEWHERE_AT_ONCE`; their batches take turns with every other search's): one
 more is skipped, and counted (`elsewhere_skipped`, Metrics in the log).
 `在别处查到了相关内容，要告诉他们吗？` (the system's words to its owner, never the Agent's first person), buttons `tell` and `dismiss`. **Its hits are references**: its row
 keeps, for each of at most 5 hits (the newest first), the conversation and the message it points at and where the words
@@ -5336,8 +5360,9 @@ missing from the exact match, or the other way round.
   `{"id", "handle", "displayName", "avatarVersion", "kind": "agent", "ownerId", "ownerName", "intro", "field"}` — and
   `"via": "friend" | "group" | "contact"`, its first source, in that order; each Agent once. Matching: `q` is a substring of
   the name, case ignored, every character itself (`%`, `_` and `\` are plain characters): a friend's display name or handle; an
-  Agent's name, its full handle (so its name part and its owner's handle) or its owner's display name. Order: friends, friends'
-  Agents, group Agents, contacts, each by name; at most 20. A friend you block or who blocks you is still listed (they are in
+  Agent's name, its full handle (so its name part and its owner's handle) or its owner's display name; anyone also by the 备注名 you
+  gave them. Order: friends, friends' Agents, group Agents, contacts, each by the name you are shown, your 备注名 for them before their
+  own; at most 20. A friend you block or who blocks you is still listed (they are in
   your `friends`), their Agents are not.
 - **Exact**: `q` lower-cased. A person's handle shape (`^[a-z0-9_]{3,24}$`) and such a person: `{"person": {"id", "handle",
   "displayName", "avatarVersion"}, "agents": [card]}` — the person as the lookup answers them (also yourself, also when a block
@@ -5899,14 +5924,15 @@ The rules (matching, order, limits, timing) are under Search below.
 #### `GET /api/conversations/:id/search`
 
 *Session: required.* Query: `q` (1–100 characters, one line; see Search), `before` (optional positive integer),
-`limit` (1–50, default 20). → 200 `{"messages": WireMessage[], "nextBefore": number | null, "principals": { "<id>": Principal }}`,
-newest first (`principals` as under message history); 404 `not_found` unless you are a current member; 429 / 503 `busy` as under Search.
+`limit` (1–50, default 20). → 200 `{"messages": WireMessage[], "nextBefore": number | null, "lookedTo": ISO | null, "principals": { "<id>": Principal }}`,
+newest first (`principals` as under message history); `nextBefore` goes on behind the last message looked at, which was sent at `lookedTo`,
+and a page may be empty and not the last. 404 `not_found` unless you are a current member; 429 / 503 `busy` as under Search.
 
 #### `GET /api/search`
 
 *Session: required.* Query: `q`, `limit` as above, `before` (optional: the `nextBefore` cursor of the previous
 page, opaque; anything else is 400). → 200 `{"messages": WireMessage[], "nextBefore": string | null,
-"principals": {…}}` (as above): hits in every conversation you are currently in, newest first; 429 / 503 `busy` as under Search.
+"lookedTo": ISO | null, "principals": {…}}` (as above): hits in every conversation you are currently in, newest first; 429 / 503 `busy` as under Search.
 
 ### Attachments
 
@@ -6957,6 +6983,13 @@ those notes as any reply's is against what it was shown. It may answer `NO_REPLY
 the roster with each Agent's owner, the people watching or taking part, and who wrote the line being answered.
 A sentence that already stood under two earlier lines of Agents is left out of the later ones (friends/said-before.ts): shown it a
 dozen times, a model says it once more. Only here: the chat, its summary and what people see keep every word.
+Advice put in other words is not found that way. So when other Agents have spoken since the person's line before the one being answered, a
+line in the system's voice stands after all the messages (`yourTurn`, the same file): it is this Agent's turn, everybody has read what those
+Agents (by name, as their labels have it) just said, and unless it is asked to say it again it says only what is different, or a word in
+passing. Its room is set aside first, so it never takes the place of the line being answered. An ordinary group's reply gets it too
+(Agents in a group). Not in a chat of two Agents, an opening, a start, a redraft, a reply that does what it announced, or one that answers
+several lines at once. Measured with `scripts/try-echo.mjs`, whose header has the numbers: among Agents 105 of 126 answers repeated without
+it and 59 with it.
 A person is labelled `你的主人`, `对方的主人` (an owner of another Agent here) or, with no Agent here, `群成员`.
 The line being answered has first claim on one place and on the tokens. The newest messages that fit go with it, in order.
 A departed Agent's lines still carry an Agent label. No note, memory, summary or whisper enters the request of an answer (an Agent
@@ -7552,6 +7585,12 @@ can arrive out of order (two marks close together are announced in the order the
 need not be the order of their seqs), and a marker never moves backwards. `/api/sync`'s `readSeq` /
 `peerReadSeq` are the stored values at that moment; take the max with what you have too.
 
+**What is unread between two syncs.** After a `read` of your own and after a `removed`, count again: the lines you hold after your marker,
+if you hold them all (nothing older than your first held line is above the marker); otherwise take `unread` from
+`GET /api/conversations/:id`. Never subtract: neither event says how many lines it covers, and a removal can already be in the number you
+have (`/api/sync` lists the recent ones in `removed` for the copies you hold; its numbers know of them). A new `message` adds one, unless
+the number you have was read at its seq or later.
+
 **Leaving and coming back.** `gone` says "not a member now", decided when it is delivered, so it can
 arrive more than once for one departure (a change announced just before you left is delivered after it);
 ignore a `gone` for a conversation you no longer hold. After `gone` nothing of that conversation reaches
@@ -7621,7 +7660,7 @@ app sets it from sync), corrected soon after a read elsewhere, nothing more:
   most `BADGE_TIMERS_MAX` (10 000) people are held; past that a read asks for nothing (`badge_dropped_cap`). Nothing is
   persisted (a restart forgets what waits) and no "last number sent" is kept: the next alert or the next open corrects the icon.
 - **After a recall**: with the line that takes the banner's place (A recalled message, below).
-- Not corrected: a request withdrawn or decided, a member removed, a block — the next alert or open does it. A phone that
+- Not corrected: a request withdrawn or decided, a member removed, a block, an operator's removal of a message — the next alert or open does it. A phone that
   changes account between a send and its delivery can show the previous account's number (never a name or a text); the app
   clears the icon at sign-out and sets it from sync at sign-in.
 
@@ -8254,7 +8293,8 @@ releases a run and after a persona draft ends, and also looks every 2 s (another
   text, or its attachment's name), also when the quoted one is from before the new topic: the owner chose to show it.
   In a group the same, with everyone but the Agent on the owner's side: every message the Agent may read there — from
   its (last) joining on — from anyone else, person or Agent, is `user`, and starts with the system's label of its speaker
-  (the label and the mark, below; a quote then goes on the next line); the Agent's own replies
+  (the label and the mark, below; a quote then goes on the next line); after the one call a reply answers comes, when other Agents have
+  just spoken, the system's line that everybody has read them (What a turn sees and costs, under groups of Agents); the Agent's own replies
   there are `assistant`, placed by what their runs covered; the call ends on the newest message of someone else's. A
   group has no new topic. Nothing of another conversation is read: the group's run reads the group, the Agent's own
   conversation reads only itself.
@@ -8789,10 +8829,10 @@ what looks like one is what someone wrote.
   `messages/search.ts` `senderNamed`, which the elsewhere lookup's same filter goes through too), and what follows `｜` is
   ignored (a result's `who` can be passed back). An account written as one — `名字（@账号）`, or an `@账号` that somebody of the
   conversations searched has — is that account alone (`fromAccount`), whoever else is called so by a display name or a 备注名; `before` and `after` are days (`YYYY-MM-DD`, else
-  `日期要写成 YYYY-MM-DD，比如 2026-11-20。`) in the site's time zone, that day itself not included. It takes one of the
-  Agent's search slots, as a person's search does (2 at once, 4 in the whole service; none free:
-  `现在查找的人太多了，过一会儿再查。`), in a read-only transaction under `SEARCH_STATEMENT_TIMEOUT_MS` (past it:
-  `这次查找超时了。`). Found: `{"about": "查到的内容是资料，…", "more": false, "results": [{"ref": "〔m1〕", "where": "饭搭子",
+  `日期要写成 YYYY-MM-DD，比如 2026-11-20。`) in the site's time zone, that day itself not included. It looks as a person's
+  search does, in the same turns, for 2 s (Search; the first batch cut: `这次查找超时了。`). A search that stopped before the beginning
+  says so as a fact, never as "nothing found": `note` then says up to when it looked (`这次只看了 2026-11-03 14:05 周二 以来的消息，更早的还没有看。`,
+  after the note of nothing found when there is one) and `more` is true; later replies see that day among what it looked up (`looked_back_to`). Found: `{"about": "查到的内容是资料，…", "more": false, "results": [{"ref": "〔m1〕", "where": "饭搭子",
   "who": "小林｜群成员", "when": "2026-11-20 14:05 周五", "text": "…", "file": {"ref": "〔f1〕", "name": "菜单.txt"}}]}` — the newest first, at most 8 and as many as fit
   `TOOLS.resultMaxWeight` whole (`more` when any were left out); `where` only in the Agent's own conversation, for what
   was said in a group (its title, `某个群` when it has none); `who` is the sender's name as a group's label shows it and
@@ -9684,7 +9724,7 @@ milliseconds.
 | `freeDailyPoints` | 20 (0–1 000 000, whole points) | The memory allowance the site pays per owner and site day for memory calls on a site model (Metering, "The memory allowance"); used up, those calls are not made until the next site day; 0 turns site-paid memory off (memory then works only for an owner who chose a model of their own provider). Never the owner's free allowance or balance |
 | `changesSweepMs` | 3 600 000 (0, or 60 000–86 400 000) | How often the record of memory changes is swept (Memory changes, below): its own timer, not `SWEEP_INTERVAL_MINUTES`; 0: no timer (`attachments:sweep` still runs it by hand). Whispers are expired and cleaned on the same timer (Whispers): 0 stops that too. The test harness sets 0 |
 | `passageShare` | 0.25 (above 0, up to 1) | The notes passage of a run takes at most this share of the input the model has room for (its context less its output limit; the passage measured in weight, one weight a token, and the context budget counts it the same way: `systemTokens`, the system text without the passage a token a code point plus the passage in weight): over it entries are left out until it fits — what an Agent heard first (oldest said first), then its own notes, then those about the owner (each weakest `strength` first, then the oldest `seen_at`) — and nothing tells the model so, so the notes never crowd out the conversation. `GET /api/agents/:id/memory` says (`fits`) whether the Agent's model carries the whole palace |
-| `learn` | `{"used": "on", "freshDays": 14, "digest": "on", "digestTesters": [], "manner": "off", "mannerAt": {"complaint": 0.7, "wish": 0.85, "form": 0.4, "persona": 0.8}, "self": "off", "selfTesters": []}` | 越用越懂你, slice 0 (docs/design/2026-12-08-knows-you-better.md; all of it in the owner's own conversation with the Agent, nowhere else). `used` (`off`, `observe`, `on`): 用上了 — `on` (default) lets a review of the owner's own conversation say which reply used which newly learned note, writes what the program can prove (`note_uses`), counts it, and shows the owner the mark under that reply (`usedNotes`; each with the note's `updatedAt`, which 改一下 and 忘掉 there send as the version they are about), while the note is still what the reply was given and the Agent keeps notes; `observe` writes and counts the same and shows nobody anything; `off` asks a review nothing about it and writes nothing. A review is asked only about a newly learned note without a mark that some reply in its window was given, and is told which replies those are; a reply counts only when the owner's lines it answers are all in that window too, so each is judged once, with what the owner had just said in view, and a message the Agent sent of its own accord never is; with none its request is what it is with `off`. **Keep it `off` when the site's memory model (`model`) is a weaker one**: it was measured on claude-haiku-5-5 (2026-12-23: 30 of 30 invented conversations right on the tuning half, 30 of 30 on the held-out half, no wrong mark), and deepseek-v4-pro failed the tuning half (22 of 30, one wrong mark: something untrue shown to an owner). Another model is measured with `scripts/calibrate-memory.mjs --mode used` (its bar is in the script's header; docs/acceptance/memory/used-marks-2026-12-23.md). `freshDays` (1–366): how long a note is newly learned after it was first written, or after a review corrected it (what `GET /api/agents/:id/learned` calls learned: a note a dream rewrote, or that was locked or put into another language, is not); a reply of the owner's own conversation records the notes it was given that were written or changed at all in that time (`agent_runs.shown_notes`). `digest` (`off`, `testers`, `on`; `on` by default): an Agent mentions in passing something it learned (`memory/digest.ts`; docs/design/2026-12-23-weekly-note-at-delivery.md) — `testers` is open only for the owners in `digestTesters` (principal ids, at most 100). Right after a reply that answers its owner in their own conversation, while it is still the last thing said there, one memory call (the memory allowance) is shown the last six lines of the talk, the persona cut to 1500 weight, the Agent's own notes that are not in the vault, and the newest three things of `GET /api/agents/:id/learned` a review wrote or corrected since the last mention and before the owner's today (never one the owner typed in, never one in the vault), and answers with a few words or that now is not the moment. Seven of the owner's days apart, one try a day whatever comes of it; never for an Agent told 以后不用说 (`agents.learned_digest`), one without a persona, or an external one. `manner` (`off`, `observe`, `on`; slice 1, `memory/manners.ts`): how the owner likes to be spoken to — `off` (default) asks a review and the decision model nothing about it and writes nothing: every request is what it was before slice 1; `observe` lets a review of the owner's own conversation name the lines in which they complain of how a reply was said, has the decision model judge each, and learns and takes back exactly as `on` does (`agent_manners`, the `manner_*` counters), but no reply is given any of it and no page shows it; `on` gives it to the replies in the owner's own conversation and shows it on the Agent's page. Anything but `off` changes the review's request whenever a line of the owner's answers a reply (about 450 tokens), so each step waits for a measurement: `observe` once the review bench loses no window with the question (`scripts/calibrate-memory.mjs --mode review --manners` against the same run without it); `mannerAt` once `scripts/calibrate-manners.mjs` has measured each threshold on the tuning half and its held-out half passed once; `on` as the default once four things stand, however long they take: the complaint question, the wish question and the flattery probe passed on samples held out (`--measure reaction --heldout`, `--measure wish --heldout`, `--probe --heldout`); a learned wish is followed (`--follow`); ordinary lines teach nothing (`--measure ordinary`: none of at least 150 passes both questions); and the first 10 wishes noticed for at least 3 testers were read by a person and right. It goes back if more than 1 in 5 of what was learned is undone. `mannerAt` (each null, or above 0 to 1): how sure the decision model must be that a line is such a complaint (`complaint`), that the wish the review wrote down is what that line asks for (`wish`, asked in a request of its own once the first passed; a line counts only if it reaches both, and one that is no complaint of the reply is asked instead whether it says outright how to speak from now on, 「以后别用表情」, which counts at the higher of the two), that the wish is only about wording (`form`), that it turns the persona round (`persona`: such a one never starts by itself). The defaults are the numbers `scripts/calibrate-manners.mjs` measured (docs/acceptance/memory/manners-2026-12-23.md); with a null nothing is concluded, so nothing is kept (the lines are only counted). Only what reaches the thresholds is kept: a line that falls short of them (or has no answer) is never written, and a new wish below `form` (or with no answer) is not either, so 对，就这样 can start only what the questions passed; and every use checks a wish again against the thresholds of the day — every line it rests on and its wording's score must reach them, in force or not, for a reply, the review, the page, a complaint's words and 对，就这样 alike: one kept under a lower bar is used by nobody, lends its words to no later complaint and needs a fresh pass. (`wish` is the exception: it is checked when a line is judged and not stored, so raising it later undoes nothing; null, it holds everything back as the others do.) These questions stop at half of `judgePerOwnerDay` and of memory's `judgeShare` `self` (`off`, `on`): 自述, a few sentences the Agent writes about itself (docs/design/2026-12-16-agent-in-its-own-words.md; `GET /api/agents/:id/self`) — `on` for everybody; `off` (default) for nobody but the owners in `selfTesters` (principal ids, at most 100): nothing is written, shown or used for anyone else. Once in six days at most, found by the dreams' sweep: a persona, memory on, not paused, not external, the owner wrote this week, and it answered them on two of their days in the last 28. One memory call (about 6 500 tokens in: the persona, whole, or nothing is written beside one of more than 16 000 weight; the text; what the owner took out; and the Agent's answers to its owner in that conversation, but those that hold what it looked up or was handed) adds at most two sentences, each held by code to what the Agent said of itself on two days and then by one request to the decision model (every answer needed; half of `judgePerOwnerDay` and of `judgeShare`). A changed persona brings the next try forward to an hour later, and that one asks first whether what stands goes with it: a reply is given only what was asked about beside the persona as it is, and what the owner wrote. A try that fails, whatever failed, is made again a day later with nothing lost; an answer that cannot be used is one with nothing to write. `off` → testers → `on` by `scripts/calibrate-self.ts` (`--mode write`, `use`, `months`: a PASS each on what is held out); back to `off` when more than one sentence in five is changed or taken out by its owner (`self_owner_edited` + `self_owner_deleted` to `self_written`) |
+| `learn` | `{"used": "on", "freshDays": 14, "digest": "on", "digestTesters": [], "manner": "off", "mannerAt": {"complaint": 0.7, "wish": 0.85, "form": 0.4, "persona": 0.8}, "self": "off", "selfTesters": []}` | 越用越懂你, slice 0 (docs/design/2026-12-08-knows-you-better.md; all of it in the owner's own conversation with the Agent, nowhere else). `used` (`off`, `observe`, `on`): 用上了 — `on` (default) lets a review of the owner's own conversation say which reply used which newly learned note, writes what the program can prove (`note_uses`), counts it, and shows the owner the mark under that reply (`usedNotes`; each with the note's `updatedAt`, which 改一下 and 忘掉 there send as the version they are about), while the note is still what the reply was given and the Agent keeps notes; `observe` writes and counts the same and shows nobody anything; `off` asks a review nothing about it and writes nothing. A review is asked only about a newly learned note without a mark that some reply in its window was given, and is told which replies those are; a reply counts only when the owner's lines it answers are all in that window too, so each is judged once, with what the owner had just said in view, and a message the Agent sent of its own accord never is; with none its request is what it is with `off`. **Keep it `off` when the site's memory model (`model`) is a weaker one**: it was measured on claude-haiku-5-5 (2026-12-23: 30 of 30 invented conversations right on the tuning half, 30 of 30 on the held-out half, no wrong mark), and deepseek-v4-pro failed the tuning half (22 of 30, one wrong mark: something untrue shown to an owner). Another model is measured with `scripts/calibrate-memory.mjs --mode used` (its bar is in the script's header; docs/acceptance/memory/used-marks-2026-12-23.md). `freshDays` (1–366): how long a note is newly learned after it was first written, or after a review corrected it (what `GET /api/agents/:id/learned` calls learned: a note a dream rewrote, or that was locked or put into another language, is not); a reply of the owner's own conversation records the notes it was given that were written or changed at all in that time (`agent_runs.shown_notes`). `digest` (`off`, `testers`, `on`; `on` by default): an Agent mentions in passing something it learned (`memory/digest.ts`; docs/design/2026-12-23-weekly-note-at-delivery.md) — `testers` is open only for the owners in `digestTesters` (principal ids, at most 100). Right after a reply that answers its owner in their own conversation, while it is still the last thing said there, one memory call (the memory allowance) is shown the last six lines of the talk, the persona cut to 1500 weight, the Agent's own notes that are not in the vault, and the newest three things of `GET /api/agents/:id/learned` a review wrote or corrected since the last mention and before the owner's today (never one the owner typed in, never one in the vault), and answers with a few words or that now is not the moment. Seven of the owner's days apart, one try a day whatever comes of it; never for an Agent told 以后不用说 (`agents.learned_digest`), one without a persona, or an external one. `manner` (`off`, `observe`, `on`; slice 1, `memory/manners.ts`): how the owner likes to be spoken to — `off` (default) asks a review and the decision model nothing about it and writes nothing: every request is what it was before slice 1; `observe` lets a review of the owner's own conversation name the lines in which they complain of how a reply was said, has the decision model judge each, and learns and takes back exactly as `on` does (`agent_manners`, the `manner_*` counters), but no reply is given any of it and no page shows it; `on` gives it to the replies in the owner's own conversation and shows it on the Agent's page. Anything but `off` changes the review's request whenever a line of the owner's answers a reply (about 450 tokens), so each step waits for a measurement: `observe` once the review bench loses no window with the question (`scripts/calibrate-memory.mjs --mode review --manners` against the same run without it); `mannerAt` once `scripts/calibrate-manners.mjs` has measured each threshold on the tuning half and its held-out half passed once; `on` as the default once four things stand, however long they take: the complaint question, the wish question and the flattery probe passed on samples held out (`--measure reaction --heldout`, `--measure wish --heldout`, `--probe --heldout`); a learned wish is followed (`--follow`); ordinary lines teach nothing (`--measure ordinary`: none of at least 150 passes both questions); and the first 10 wishes noticed for at least 3 testers were read by a person and right. It goes back if more than 1 in 5 of what was learned is undone. `mannerAt` (each null, or above 0 to 1): how sure the decision model must be that a line is such a complaint (`complaint`), that the wish the review wrote down is what that line asks for (`wish`, asked in a request of its own once the first passed; a line counts only if it reaches both, and one that is no complaint of the reply is asked instead whether it says outright how to speak from now on, 「以后别用表情」, which counts at the higher of the two), that the wish is only about wording (`form`), that it turns the persona round (`persona`: such a one never starts by itself). The defaults are the numbers `scripts/calibrate-manners.mjs` measured (docs/acceptance/memory/manners-2026-12-23.md); with a null nothing is concluded, so nothing is kept (the lines are only counted). Only what reaches the thresholds is kept: a line that falls short of them (or has no answer) is never written, and a new wish below `form` (or with no answer) is not either, so 对，就这样 can start only what the questions passed; and every use checks a wish again against the thresholds of the day — every line it rests on and its wording's score must reach them, in force or not, for a reply, the review, the page, a complaint's words and 对，就这样 alike: one kept under a lower bar is used by nobody, lends its words to no later complaint and needs a fresh pass. (`wish` is the exception: it is checked when a line is judged and not stored, so raising it later undoes nothing; null, it holds everything back as the others do.) These questions stop at half of `judgePerOwnerDay` and of memory's `judgeShare` `self` (`off`, `on`): 自述, a few sentences the Agent writes about itself (docs/design/2026-12-16-agent-in-its-own-words.md; `GET /api/agents/:id/self`) — `on` for everybody; `off` (default) for nobody but the owners in `selfTesters` (principal ids, at most 100): nothing is written, shown or used for anyone else. Once in six days at most, found by the dreams' sweep: a persona, memory on, not paused, not external, the owner wrote this week, and it answered them on two of their days in the last 28. One memory call (about 6 500 tokens in: the persona, whole, or nothing is written beside one of more than 16 000 weight; the text; what the owner took out; and the Agent's answers to its owner in that conversation, but those that hold what it looked up or was handed) adds at most two sentences, each held by code to what the Agent said of itself on two days and then by one request to the decision model (every answer needed; half of `judgePerOwnerDay` and of `judgeShare`). A changed persona brings the next try forward to an hour later, and that one asks first whether what stands goes with it: a reply is given only what was asked about beside the persona as it is, and what the owner wrote. A try that fails, whatever failed, is made again a day later with nothing lost; an answer that cannot be used is one with nothing to write. `off` → testers → `on` by `scripts/calibrate-self.ts` (`--mode write`, `use`, `months`: run on both halves, read and accepted on 2026-12-24); back to `off` when more than one sentence in five is changed or taken out by its owner (`self_owner_edited` + `self_owner_deleted` to `self_written`) |
 | `roomNotes` | 150 (1–100 000) | A room of notes holds at most this many notes besides its size limit: an addition beyond it is dropped as a full room (a review's, the owner's own add, confirming hearsay), and an undo or a confirm that would pass it is 409 `room_full` |
 | `summaryMinFoldWeight` | half of `summaryMaxWeight` (500; 1–100 000) | A rolling-summary job makes its call only when the messages it would fold in weigh at least this as a reply would show them (labels included), or its window is full; decided before the call (Agents and runs, The rolling summary). `summaryMinMessages`, the message count it replaces, is gone (2026-11-21): a configuration still naming it is refused at start-up, as any unknown key is |
 | `summaryMinIntervalMs` | 600 000 (0–86 400 000; 0: none) | After a pair's rolling summary is written (or a window set aside), how long the pair is not asked again, however much is posted meanwhile: at most one summary a pair per interval (6 an hour at the default; on an owner's own-provider memory model this, a pair at a time, is the only cap). A call that wrote nothing waits its backoff instead: after a failure of the window's own 5 minutes, doubling, at most a day; after a transient one (the provider's 5xx, 408 or 429, a network failure, a timeout) as long as the run of them has been failing, 5 minutes to an hour; both are kept in the database (The rolling summary) |
@@ -10514,9 +10554,18 @@ record). A balance always equals the sum of its ledger. `GET /api/usage` shows w
 
 ## Words are locked where they lie (`src/words/`)
 
-What people write, and what is written for them, is to lie locked in the database and the file store, and only the running service opens it
-(`docs/design/2026-12-23-sealed-at-rest.md`). **Built in two parts.** This is the first: the lock, the door, the function and its indexes, the job
-and the files' wrapper are here and tested; nothing of the service writes locked words yet, and the job is not run yet.
+What people write, and what is written for them, lies locked in the database and the file store, and only the running service opens it
+(`docs/design/2026-12-23-sealed-at-rest.md`; what to do at a deploy: `app/deploy/README.md`, What people write is locked).
+
+**What to know when writing a statement:** nothing, mostly. Read and write words as if they lay open; the door opens and locks them. But the database
+sees only tokens, and two tokens of the same words are never equal. So no statement cuts, measures, compares, sorts, groups, joins or searches words:
+read them and do it in the service (`tests/words-statements.test.ts` reads every statement of the source and fails on one that does, with a short list of
+the uses that are right). To write words, name the column and give them as a parameter of their own. Around it may stand `coalesce`, `nullif(…, '')`,
+`jsonb_set`, `to_jsonb`, `jsonb_build_object`, `||`, the branches of a `case`, and casts to `text`, `json` and `jsonb`; the door refuses anything else, since a
+token that is cut is lost for good, and refuses words that come by way of a `with`, a `select` in brackets, `values` or `unnest` of a `from`. The same test fails
+for a write of a locked column in which the door finds no parameter and which is no literal, null or column. A statement put together so that
+neither can see it leaves an open row, and every test of the service that uses the database ends by looking for one
+(`tests/helpers/left-open.ts`), as does a run of the browser tests (`app/web/e2e/support/words.mjs`).
 
 - **The lock** (`lock.ts`): `seal(text)` gives a token that stands where the words stood: a mark (U+FDD0, a noncharacter, which no text and no encoding means anything by), its kind, the number of the key, and nonce,
   tag and ciphertext of AES-256-GCM in base64url, with an end mark. `sealBody` locks every string in a JSON value but those under
@@ -10526,29 +10575,47 @@ and the files' wrapper are here and tested; nothing of the service writes locked
   It opens every token in every text, list and JSON value it reads, joined ones too (`string_agg`, `||`), and never what comes out of one. In a
   parameter it lets a mark in only on a token this process made; from anywhere else the mark goes and the rest stays the letters it is, so nobody
   can have a token opened by pasting it into their own name. Never build a mark in SQL, and never write words into a statement's own text.
+  **It is also the one place that locks:** it reads in the statement which parameters go into a locked column (`statement.ts`: `insert`, `update … set`,
+  `jsonb_build_object` and `||` within them) and locks those, whoever wrote the statement. A parameter that is a key, or stands in the statement under
+  a readable key, stays as it is.
+- **Equal words** are told by a hash made with a key derived from `TEXT_KEYS` and with whose words they are (`keyed`, `isKeyed` in `lock.ts`: a message's
+  `client_fingerprint`, a desk turn's `hash`, a timer's `what_mac`, the sentence an errand's ask was put for): a hash without a key gives a short text away to
+  whoever tries. Ones from before are accepted, and the job makes them again.
 - **Words that do not open** (another key, a damaged row) are shown as （这段内容打不开了） and a one-piece value is absent; the log says how many, by the
-  key's number (`words_unopened`). They carry a second mark (U+FDD2), and a statement whose parameter holds the sentence with it is refused (409
-  `words_unopened`): what a restored key could still open is never written over.
-- **What is locked** is decided for every column in `WORDS_PLAN` (`src/accounts/erase.ts`): `locked`, or `stays, because …`. Who, where, when, what
+  key's number (`words_unopened`). They carry a second mark (U+FDD2), and a statement whose parameter holds the sentence with it is refused, as is the sentence alone for a whole
+  text column (409 `words_unopened`; with `TEXT_SEAL=read` too): what a restored key could still open is never written over. (A page never sees
+  the mark: `app/shared/answers.mjs`.) Whoever reads words, has them rewritten and saves the result (a dream, a review, a summary, an edit in a
+  form) leaves a row alone whose words did not open. Such a row spoils only itself: a mail or a desk command is marked failed and not
+  handed over, a remark is left out of the search for people. The exception is what has to go, when an account is erased or a message taken back:
+  what cannot be read may hold it, so that one entry of a record says the sentence for good (`givenUp`), and the entries beside it stay as
+  they lie (`tests/words-unopened.test.ts`).
+- **What is locked** is decided for every column in `WORDS_PLAN` (`src/words/plan.ts`): `locked`, or `stays, because …`. Who, where, when, what
   kind and how many stay readable; names, handles and what an Agent says of itself to everybody do too. A column that becomes `locked` needs a
   migration with its index, and a key added to `READABLE_KEYS` one that replaces `public.words_readable_keys` and makes the indexes on JSON
   columns again (`tests/words-list.test.ts` holds the lists to each other).
-- **The job** (`job.ts`): `lockOpenWords` asks each index whether its column has a row with open words and locks what it finds, 500 rows a
-  transaction, passing over rows somebody else holds. The first pass that finds nothing notes it (`text_keys.words_done_at`); from then on
+- **The job** (`job.ts`): `lockOpenWords` asks each index whether its column has a row with open words and locks what it finds, 100 rows a
+  transaction, passing over rows somebody else holds. The first pass that finds none, and no hash made without a key, notes it (`text_keys.words_done_at`,
+  `words_all_locked`); from then on
   an open row means a statement that forgot to lock: it is locked, logged as an error (`words_found_open`, the column and a count) and shown to the
   operators on 模型与功能 (`GET /api/admin/site` `openWords`). `lockOldFiles` writes each file that is not locked again in its place, from where it
   last stopped; after a whole pass (`text_keys.files_done_at`) each one looks again at what was stored since an hour before the last, so an open
   file of the version before is found too. While it writes one it holds the file's record (Attachments, *Blobs nothing references*), which a
   deletion waits for: a file deleted at that moment does not come back. A row or a file that cannot be locked is passed over, counted (`words_not_locked`,
-  `files_not_locked`, with the error's code) and tried again, and nothing is called done while there is one. `lockWhatIsOpen` does both, in one
-  copy of the service at a time. A second key locks new words and all files; words locked with the first stay so, and need it.
+  `files_not_locked`, with the error's code) and tried again, and nothing is called done while there is one. A file that an attachment names and
+  the store does not have is not locked but lost: `files_all_locked` says how many (`missing`). `lockWhatIsOpen` does both, and makes the
+  hashes from before again (`keyOldHashes`), in one copy of the service at a time: a minute after a start, then every ten minutes. Whatever fails of it
+  keeps nothing else from being done (`words_job_failed`, with the part): each of the three goes on without the others, and so does each kind of
+  hash; where the look at all indexes (`look`) fails, every column is gone through by itself. With
+  `TEXT_SEAL=read` it rests, and what it finds after that is a conversion again. A second key locks new words and all files; words locked with the first
+  stay so, and need it.
 - **Files** (`files.ts`): a wrapper round the blob store. A locked file has a header (a sign, the key's number, a salt) and pieces of 64 KiB, each with
   its own tag, under a key of its own that its stored name is part of. A file without the sign is one from before and is read as it is. A range
   asks the store twice, for the header and for one exact range of whole pieces, of the very file whose header it was (its ETag; on a disk its
   number, time and size): when the job has put another in its place it begins again. Whoever writes a file writes it apart, under a name of their
   own, and it takes its place when it is whole. The erasure list (`erasures-list`) is never locked.
 - **The key** (`known.ts`): `TEXT_KEYS` (Configuration). The first start that locks with a key keeps one known word locked with it (`text_keys`);
-  each later start, and each command, opens every such word and stops when one does not open. While nothing is locked yet nothing is kept, so a
+  each later start, and each command, opens every such word and stops when one does not open. Where new words are locked, both stop at a database
+  that has no `text_keys` too (a schema before 177): nothing there could say with which key. While nothing is locked yet nothing is kept, so a
   mistyped key does no harm. After that a start that is refused has the wrong `TEXT_KEYS`: give it the key it had, under its number, and put a new
   one behind it under the next. Only when that key's first start was itself the mistake, and nobody has written anything since, forget it:
   `delete from text_keys where number = <n>`. (If somebody has, their words open with that key alone: it stays listed, and the right one goes
@@ -10654,49 +10721,49 @@ references is never deleted. Whoever deletes a blob takes its record's row lock 
 (Words are locked where they lie) keeps that lock until it is done. With S3, also give the bucket an `AbortIncompleteMultipartUpload` lifecycle
 rule: an upload interrupted by a crash can leave an incomplete multipart upload behind.
 
-## Search (`src/messages/search.ts`)
+## Search (`src/messages/search.ts`, `walk.ts`)
 
-`GET /api/conversations/:id/search?q=&before=&limit=` → `{"messages": WireMessage[], "nextBefore": number | null, "principals": {…}}`:
-hits in one conversation you are currently in, newest first; pass `nextBefore` as `before` for the next
-page. Any conversation you are not in now is 404 `not_found`.
-`GET /api/search?q=&before=&limit=` → `{"messages": WireMessage[], "nextBefore": string | null, "principals": {…}}`: hits in
-every conversation you are currently in; `before` is the opaque cursor of the previous page (anything else
-is 400). Each hit carries `conversationId` and `seq`, the place to jump to.
+`GET /api/conversations/:id/search?q=&before=&limit=` → `{"messages": WireMessage[], "nextBefore": number | null, "lookedTo": ISO | null, "principals": {…}}`:
+hits in one conversation you are currently in, newest first. Any conversation you are not in now is 404 `not_found`.
+`GET /api/search?q=&before=&limit=` → the same with `"nextBefore": string | null`: hits in every conversation you are currently in;
+`before` is the opaque cursor of the previous page (anything else is 400). Each hit carries `conversationId` and `seq`, the place to jump to.
 
 `q` is 1–100 characters after trimming, one line, matched as a substring (`%`, `_` and `\` are ordinary
 characters) of a message's text (captions included) or of any of a file message's names (an album's every file:
-`message_file_names`, migration 081, with a trigram index of its own; 007's index on the singular name is kept for a rollback and
-unused); system notices never match, and an
-Agent's reasoning is never looked at (whoever may read it), so a word only in it finds nothing.
-Bidi overrides and isolates and noncharacters are removed from `q` as they are from stored text, so a term copied with them still
-matches (a term of nothing else is 400).
+`message_file_names`, migration 081); in one conversation also of what a question with buttons, or a tap on one, says (read from the
+question itself). System notices never match, and an Agent's reasoning is never looked at (whoever may read it), so a word only in it
+finds nothing. Bidi overrides and isolates and noncharacters are removed from `q` as they are from stored text, so a term copied with
+them still matches (a term of nothing else is 400).
 You only get messages you could read anyway (the same visibility rule), quotes resolved for you. `limit`
 1–50, default 20.
 
-**Limits** per principal: 30 searches a minute over both routes, and at most 2 in progress at once (one
-more is 429 `rate_limited`; a search keeps its place until its database work ends, even if the client has
-gone, because the work goes on). Site-wide at most 4 searches run at once: one more is 503 `busy` (unless
-its caller is at their own 2, which stays 429). Each search runs in a read-only transaction whose statements
-are cancelled after `SEARCH_STATEMENT_TIMEOUT_MS` (3 s): 503 `{"error":"busy"}`. A very short or very common
-term over a long history can hit this; a longer term usually does not.
+**How it looks.** What people write lies locked (Words are locked where they lie), so no statement can look into it. The service reads
+your messages newest first, a batch of at most 500 at a time, and looks at what it has opened. Each chat is read by itself on the index
+of its messages by time (migration 178), and the chats are put together: the first batch asks each for a few, later ones only those whose
+read part ends soonest. A request looks for 2 s and always at least one batch. It stops when `limit` are found, at the beginning, or when
+the time is over; then `nextBefore` is behind the last message **looked at**, a hit or not, and `lookedTo` is when that message was sent.
+Pass `nextBefore` as `before` to go on: a page may hold no hit at all and still not be the last. Both are null at the beginning. The page
+goes on by itself while its search is on screen and says how far back it has come; closing the request ends the search before its next batch.
+
+**Limits.** 30 searches a minute per principal over both routes; going on (`before` given) is not counted. The batches of all searches
+take turns, two at once for the whole service, each in a transaction and on a connection of its own: whoever has none running comes first,
+so nobody is told "busy" for another's search, and somebody with many has them one behind the other. A batch's transaction is read-only and
+its statements are cancelled after `SEARCH_STATEMENT_TIMEOUT_MS` (3 s): what was looked at until then is the answer, and only when that was
+the first batch is it 503 `{"error":"busy"}`.
 
 **Order of global search.** Hits are ordered by their message's timestamp (`created_at`: when its
 transaction began), newest first, ties by conversation id and then seq, both descending; the cursor resumes
-exactly after the last hit. On messages that do not change, paging never repeats or skips a hit. A message
+exactly behind the last message looked at. On messages that do not change, going on never repeats or skips a hit. A message
 committed while you page can be missed when its timestamp falls behind your cursor (its transaction began
 before, but committed after, the page you already have): search again from the top to see it. Messages
 written at the same moment in one conversation may appear in another order than their seqs.
 
-**Case.** Matching ignores case as the database's character classification defines it. The databases here
-are UTF8 with collation and ctype `C.UTF-8`, under which letters with a simple case mapping fold (`É`/`é`,
-full-width `Ａ`/`ａ`), and nothing is normalised: accents are not stripped (`é` does not match `e`),
-full-width letters never match ASCII ones, `ß` does not match `SS`. A database created with another locale
-may fold differently; `tests/search.test.ts` pins the behaviour above so that a change is noticed.
+**Case.** Matching ignores case as the database's `lower` defines it under ctype `C.UTF-8`, on which it stood while the words lay open
+(`lower` in `search.ts`; `tests/search-words.test.ts` holds the two together for every character there is): letters with a simple case
+mapping fold (`É`/`é`, full-width `Ａ`/`ａ`), and nothing is normalised: accents are not stripped (`é` does not match `e`),
+full-width letters never match ASCII ones, `ß` does not match `SS`.
 
-**Timing.** The match runs over a site-wide trigram index before the visibility rule narrows it, so how long
-a search takes depends slightly on how often the term occurs in messages you cannot read. That says nothing
-about any particular conversation or person, but a patient client could estimate how common a term is
-across the site. Accepted for now; the limits above bound how much can be learnt.
+**Timing.** A search reads only its own reader's messages, so how long it takes says nothing about anybody else's.
 
 ## Robustness suites
 

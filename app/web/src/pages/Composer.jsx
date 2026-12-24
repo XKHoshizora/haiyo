@@ -155,10 +155,13 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
   const tooLong = length > TEXT_LIMIT;
   const invisible = text.trim() !== "" && !hasVisibleText(body);
   // @ suggestions: the conversation's current members, nobody else — none once the message holds as many as it may. Each listed by the
-  // name I am shown (my 备注名 for them when I gave one), found by that, by their own name or by their account name.
+  // name I am shown (my 备注名 for them when I gave one), found by that, by their own name or by their account name; those whose name begins
+  // with what is typed come first.
   const people = conv.members.filter(id => id !== ME);
   const full = tags.length >= MENTION_LIMIT;
-  const matches = mention && !full ? people.filter(id => `${nameOf(state,id)} ${entity(state,id)?.displayName || ""} ${entity(state,id)?.handle || ""}`.toLowerCase().includes(mention.query.toLowerCase())) : [];
+  const typed = mention?.query.toLowerCase();
+  const begins = id => [nameOf(state,id), entity(state,id)?.displayName || ""].some(name => name.toLowerCase().startsWith(typed));
+  const matches = mention && !full ? people.filter(id => `${nameOf(state,id)} ${entity(state,id)?.displayName || ""} ${entity(state,id)?.handle || ""}`.toLowerCase().includes(typed)).sort((a,b) => begins(b) - begins(a)) : [];
   const selected = Math.min(active, Math.max(0, matches.length - 1));
   const maxHeight = () => Math.max(64, Math.min(360, Math.floor(window.innerHeight * 0.42)));
   const clampHeight = value => Math.max(56, Math.min(maxHeight(), value));
@@ -521,7 +524,7 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
           <div className="mention-heading">提及会话中的成员 {!onScreen && <small>↑↓ 选择 · Enter 确认</small>}</div>
           {full ? <p className="mention-empty">{MENTIONS_FULL_TEXT}</p> : !matches.length && <p className="mention-empty">没有匹配的成员</p>}
           {matches.map((id,i)=><button key={id} id={`mention-${id}`} role="option" aria-selected={i===selected} type="button" onMouseDown={e=>e.preventDefault()} onClick={()=>chooseMention(id)}>
-            <Avatar id={id} size={28}/><span><strong>{nameOf(state,id)}</strong><small>{isAgent(state,id)?<>{`${entity(state,id).handle} · Agent`}{externalOf(state,id)&&<>{" · "}<ExternalMark id={id}/></>}{` · 主人：${nameOf(state,ownerOf(state,id))}${state.agents[id].paused?" · 已暂停":""}`}</>:"会话成员"}</small></span>
+            <Avatar id={id} size={28}/><span><strong>{nameOf(state,id)}</strong><small>{isAgent(state,id)?<>{`${entity(state,id).handle} · Agent`}{externalOf(state,id)&&<>{" · "}<ExternalMark id={id}/></>}{` · 主人：${nameOf(state,ownerOf(state,id))}${state.agents[id].paused?" · 已暂停":""}`}</>:entity(state,id).handle}</small></span>
           </button>)}
         </div>}
         <div className={`composer-field${disabled ? " composer-field-off" : ""}`}>

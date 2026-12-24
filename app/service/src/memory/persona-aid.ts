@@ -13,6 +13,7 @@ import { askAllOutcome, judgeConfigured, type NoAnswer, type SortDeps } from "./
 import { roomOf } from "./store.ts";
 import { weight, weightOf } from "./weight.ts";
 import { insertNote, listRoom, lockRoom, roomLimit, fits, type Room } from "./write.ts";
+import { didOpen } from "../words/lock.ts";
 
 // The persona aid (plan A8b; design §4; v2 of 2026-11-28), the one check on owner facts written into a persona: ring 1a sends the
 // persona whole to a visitor's reply, so each new persona version is read once for sentences that tell a stranger a fact of the owner's
@@ -188,7 +189,7 @@ interface Candidate {
  */
 export async function runPersonaAid(deps: PersonaAidDeps, agent: Claimed, closing: AbortSignal): Promise<number> {
   const { db, config, log } = deps;
-  if (agent.persona.trim() === "") return 0;
+  if (agent.persona.trim() === "" || !didOpen(agent.persona)) return 0;
   if (closing.aborted) {
     await releasePersona(db, agent);
     return 0;
@@ -232,7 +233,7 @@ export async function runPersonaAid(deps: PersonaAidDeps, agent: Claimed, closin
     // A sentence the owner answered 不用, or whose card still waits, is not asked again (A-4 review m6): left out BEFORE the highest are
     // taken (round 1, A6), so a fact behind three asked ones still gets its card.
     const asked = await t.query<{ sentence: string }>(
-      `select distinct m.body ->> 'sentence' as sentence
+      `select m.body ->> 'sentence' as sentence
          from messages m left join social_card_answers a on a.message_id = m.id
         where m.conversation_id = $1 and m.kind = 'system' and m.body ->> 'event' = 'persona_fact' and m.body ->> 'agentId' = $2
           and (a.answer = 'kept' or (a.message_id is null and (m.body ->> 'expiresAt')::timestamptz > now()))`,

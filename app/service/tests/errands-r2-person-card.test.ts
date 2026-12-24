@@ -277,7 +277,7 @@ describe("one life: the wire A reads of a person card — open until its one clo
     const { id, s } = await answeredByX();
     expect(await aSend(s, "带两顶吧")).toBe(201);
     await idle();
-    expect((await db.query("select errand_reply_of as tag from messages where conversation_id = $1 and sender_id = $2 and body ->> 'text' = '带两顶吧'", [s, a.id])).rows).toEqual([{ tag: id }]);
+    expect((await db.query("select errand_reply_of as tag, body ->> 'text' as text from messages where conversation_id = $1 and sender_id = $2", [s, a.id])).rows.filter((m) => m.text === "带两顶吧")).toEqual([{ tag: id, text: "带两顶吧" }]);
     expect((await errandRow(id)).state).toBe("open");
     await db.query("update agent_runs set status = 'cancelled', finished_at = now() where conversation_id = $1 and status = 'queued'", [s]);
   });

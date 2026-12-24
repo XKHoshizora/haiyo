@@ -283,7 +283,7 @@ describe("in a group", () => {
     // The reply whose search finds nothing in G: the whisper (a worker with the elsewhere hook, as whisper-elsewhere.test.ts builds it).
     await say(mia, g, `@${agent.handle} 上次说的那个计划在哪？`);
     const { config, searches, blobs, conversations, reads } = app.deps;
-    const hook = createElsewhere({ db, config, realtime: app.realtime, log: app.log });
+    const hook = createElsewhere({ db, searches: app.deps.searches, config, realtime: app.realtime, log: app.log });
     const toolbox = createToolbox({ db, blobs, searches, config, log: app.log, elsewhere: hook });
     const port = createAgentPort({ db, config, blobs, realtime: app.realtime, conversations, reads, log: app.log, toolbox });
     const worker = createAgentWorker({ port, models: gateway, runTimeoutMs: config.agentRunTimeoutMs, maxRunsInFlight: 1, background: false, log: app.log, tools: config.tools });

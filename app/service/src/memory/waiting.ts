@@ -4,6 +4,7 @@ import { judgeConfigured, lateVerdict } from "./sort.ts";
 import { count } from "./stats.ts";
 import { WAITING, type NoteKind } from "./store.ts";
 import { lockRoom, settleWaiting, waitingNote, type Room } from "./write.ts";
+import { didOpen } from "../words/lock.ts";
 
 /**
  * A note nobody could judge is not a note judged private. While the judgement model does not answer (it is away, or a day's limit is
@@ -81,7 +82,8 @@ export async function sortWaiting(deps: Pick<PipelineDeps, "db" | "judge" | "con
       const room: Room = w.kind === "owner" ? { kind: "owner", ownerId: w.room } : { kind: "self", agentId: w.room };
       // As it is now: it may have been deleted, locked or written again while the ones before it were asked about.
       const note = await waitingNote(db, room, w.id);
-      if (note === null) continue;
+      // (One whose words did not open waits on: a judgement of the sentence that stands for them says nothing of them.)
+      if (note === null || !didOpen(note.text)) continue;
       const got = await lateVerdict({ db, judge, config, log, ownerId: w.owner_id }, note.text, w.kind, closing);
       if (got.verdict === null) {
         if (got.why === "owner_limit") {

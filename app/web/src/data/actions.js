@@ -894,16 +894,21 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     if (!Number.isSafeInteger(target) || target < 1 || target <= conv.readSeq) return { ok: true, readSeq: conv.readSeq };
     const token = tokenFor(conversationId);
     setModel(markReading(getModel(), conversationId, target));
+    // (Where the lines after the marker are not all held, the service says how many they are: model.js `countUnread`.)
+    const answered = (confirmed) => {
+      setModel(markReadDone(getModel(), conversationId, confirmed));
+      if (getModel().conversations[conversationId]?.recount) request({ conversation: conversationId });
+    };
     try {
       const res = await api.markRead(conversationId, target);
       const confirmed = Number.isSafeInteger(res?.readSeq) ? res.readSeq : target;
-      if (!staleness(token)) setModel(markReadDone(getModel(), conversationId, confirmed));
+      if (!staleness(token)) answered(confirmed);
       return { ok: true, readSeq: confirmed };
     } catch (err) {
       const error = errorOf(err);
       if (token.epoch === epoch() && error.status === 401) signedOut();
       if (!staleness(token)) {
-        setModel(markReadDone(getModel(), conversationId, null));
+        answered(null);
         if (error.status === 404) request({ conversation: conversationId });
       }
       return { ok: false, error };
@@ -1096,7 +1101,8 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
 
   /**
    * One search request: the people it names join the model (so hits show names and avatars); the hits themselves are
-   * not kept here (they may lie far from the loaded messages). Resolves {ok, hits, nextBefore} or {ok: false, error}.
+   * not kept here (they may lie far from the loaded messages). Resolves {ok, hits, nextBefore, lookedTo} or {ok: false, error}:
+   * `nextBefore` goes on from where it stopped, `lookedTo` is when the last message it looked at was sent; both null at the beginning.
    */
   async function runSearch(run, conversationId = null) {
     const token = epoch();
@@ -1104,7 +1110,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       const page = await run();
       if (token !== epoch()) return { ok: false, error: dropped("stopped") };
       setModel(applyPrincipals(getModel(), page.principals));
-      return { ok: true, hits: page.messages ?? [], nextBefore: page.nextBefore ?? null };
+      return { ok: true, hits: page.messages ?? [], nextBefore: page.nextBefore ?? null, lookedTo: page.lookedTo ?? null };
     } catch (err) {
       const error = errorOf(err);
       if (token === epoch()) {
@@ -1965,10 +1971,10 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     foundMessage,
     closeWindow: closeWindowOf,
     /** `before`: the previous page's `nextBefore` (a seq here). */
-    searchConversation: (conversationId, { q, before } = {}) =>
-      runSearch(() => api.searchConversation(conversationId, { q, before, limit: SEARCH_PAGE }), conversationId),
+    searchConversation: (conversationId, { q, before, signal } = {}) =>
+      runSearch(() => api.searchConversation(conversationId, { q, before, limit: SEARCH_PAGE, signal }), conversationId),
     /** `before`: the previous page's `nextBefore` (an opaque cursor). */
-    searchAll: ({ q, before } = {}) => runSearch(() => api.searchAll({ q, before, limit: SEARCH_PAGE })),
+    searchAll: ({ q, before, signal } = {}) => runSearch(() => api.searchAll({ q, before, limit: SEARCH_PAGE, signal })),
     setDraft: saveDraft,
     /**
      * A failed text message back into its composer, text and mentions (model.js `refillComposer`; 改一下). Failed files (编辑) are

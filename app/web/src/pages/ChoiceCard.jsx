@@ -55,7 +55,7 @@ export function ChoiceCard({ card, mine, maker, asked, gone = false, onPick, onN
     const result = card.mode ? await onPick(index, chosen) : await onPick(index);
     if (result?.ok) {
       const action = !card.mode ? "已选" : !result.picks.includes(index) ? "已撤回" : card.mode === "signup" ? "已认领" : "已投";
-      setNotice(action + card.options[index]);
+      setNotice(`${action}：${card.options[index]}`);
     } else if (result?.code === "closed") {
       setExpired(true);
       setNotice("刚刚结束了");
@@ -80,7 +80,8 @@ export function ChoiceCard({ card, mine, maker, asked, gone = false, onPick, onN
           const total = card.counts[index];
           const count = total + (signup ? " 人" : " 票");
           const picked = card.picks?.includes(index) ?? false;
-          const action = signup && (!closed || picked) ? "我带" : "";
+          // (What a row says when it is mine, and what a tap on any other does.)
+          const action = !signup ? "" : picked ? "我带" : closed ? "" : "认领";
           return (
             <div className="poll-option" key={index}>
               <button type="button" className="btn poll-button" disabled={closed || pending} aria-pressed={picked}
@@ -115,7 +116,7 @@ export function ChoiceCard({ card, mine, maker, asked, gone = false, onPick, onN
     );
   }
   let hint = mine ? "也可以直接打字回复" : "问的是" + asked;
-  if (selected !== null) hint = "已选" + card.options[selected];
+  if (selected !== null) hint = `已选：${card.options[selected]}`;
   else if (gone || card.closed === "gone") hint = maker + "已经不在这里了";
   else if (card.closed || expired) hint = "已结束";
 

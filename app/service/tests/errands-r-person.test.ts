@@ -281,7 +281,7 @@ describe("R2: A's side of S while A's card is open there — the wire the web re
     expect(await aSend(s, "油钱我来出")).toBe(201);
     await idle();
     // (A's word is of the thread — what X's next run reads; A's supplement, said to X, is what clears the mark: R1a.)
-    expect((await db.query("select errand_reply_of as tag from messages where conversation_id = $1 and sender_id = $2 and body ->> 'text' = '油钱我来出'", [s, a.id])).rows).toEqual([{ tag: id }]);
+    expect((await db.query("select errand_reply_of as tag, body ->> 'text' as text from messages where conversation_id = $1 and sender_id = $2", [s, a.id])).rows.filter((m) => m.text === "油钱我来出")).toEqual([{ tag: id, text: "油钱我来出" }]);
     await db.query("update agent_runs set status = 'cancelled', finished_at = now() where conversation_id = $1 and status = 'queued'", [s]);
   });
 

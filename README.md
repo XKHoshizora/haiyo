@@ -55,7 +55,6 @@
 
 - 联系：support@haiyo.org
 - [安全边界](SECURITY.md)
-- [许可证](LICENSE)
 - [开源组件与许可](THIRD-PARTY-NOTICES.md)
 
 项目名称：Haiyo（代号 Agent Family）。更早的第一版（网页加 LINE、Matrix 方案）已在 2026-12-19 从仓库移除，留在标签 `legacy-root-app` 里。

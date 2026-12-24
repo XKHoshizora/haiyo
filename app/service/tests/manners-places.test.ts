@@ -5,6 +5,7 @@ import { fitNotes, MANNERS_HEADING, notesPassage, type PromptNotes } from "../sr
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
+import { saying } from "./helpers/holding.ts";
 import { scriptedGateway } from "./helpers/models.ts";
 import { SOCIAL_ON, seedSocial } from "./helpers/social.ts";
 import { codeOf, naming } from "./helpers/sources.ts";
@@ -46,6 +47,7 @@ const READS_NOTES: Readonly<Record<string, string>> = {
   "agents/external/chat.ts": "the owner's own desk session",
   "migrate.ts": "nobody: it only names the two tables, in what 172's Down drops",
   "accounts/erase.ts": "nobody: an erased account's notes are deleted by the erasure plan, which names their tables and reads no row",
+  "words/plan.ts": "nobody: the list of what people write, by which its columns are locked, which names their tables and reads no row",
   // These three know of manners:
   "memory/passage.ts": "the passage of every reply: manners in the owner's own place alone",
   "memory/review.ts": "a review: manners in the owner's own conversation alone",
@@ -59,13 +61,12 @@ describe("the shape of the code", () => {
   });
 
   it("one file names the two tables (and the migrations' own list); one thing of it is for a model, and one place puts that in a statement", () => {
-    expect(naming(/agent_manner/)).toEqual(["accounts/erase.ts", "memory/manners.ts", "migrate.ts"]);
+    expect(naming(/agent_manner/)).toEqual(["accounts/erase.ts", "memory/manners.ts", "migrate.ts", "words/plan.ts"]);
     // (Two lists that every such table must be in name one of them once each, and read nothing of it: the erasure plan, by which its rows
     // are deleted, and the plan of what people write, by which its text is locked where it lies.)
-    expect(codeOf("accounts/erase.ts").match(/.*agent_manner.*/g)).toEqual([
-      expect.stringMatching(/^\s*\{ column: "agent_manners\.agent_id", act: "delete", /),
-      expect.stringMatching(/^\s*\{ table: "agent_manners", columns: \["text"\], act: "whole", lock: "locked", /),
-    ]);
+    const lines = (file: string) => codeOf(file).match(/.*agent_manner.*/g);
+    expect(lines("accounts/erase.ts")).toEqual([expect.stringMatching(/^\s*\{ column: "agent_manners\.agent_id", act: "delete", /)]);
+    expect(lines("words/plan.ts")).toEqual([expect.stringMatching(/^\s*\{ table: "agent_manners", columns: \["text"\], act: "whole", lock: "locked", /)]);
     expect(naming(/\bmannersSql\b/)).toEqual(["memory/manners.ts", "memory/passage.ts"]);
     expect(codeOf("memory/passage.ts").match(/mannersSql\(/g)).toHaveLength(1);
     // The rows with the owner's lines: the review that counts them, and the owner's own page (both through manners.ts itself).
@@ -131,7 +132,7 @@ async function asked(who: Actor, conv: string, text: string): Promise<string> {
 describe("what an owner said about whom to tell what", () => {
   it("is read by their own chat, the look at what they said there, their memory page and the question it is asked with, and by nothing else", () => {
     // (docs/design/2026-12-23-who-may-be-told.md: a table of its own, so that no place that reads notes meets it by accident.)
-    expect(naming(/\btell_permits\b/)).toEqual(["accounts/erase.ts", "memory/coverage.ts", "memory/permits.ts", "migrate.ts"]);
+    expect(naming(/\btell_permits\b/)).toEqual(["accounts/erase.ts", "memory/coverage.ts", "memory/permits.ts", "migrate.ts", "words/plan.ts"]);
     expect(naming(/\blistPermits\b/)).toEqual(["agents/tell/tool.ts", "agents/tell/untell.ts", "memory/permits.ts", "memory/routes.ts"]);
     expect(naming(/\bunaskedOf\b/)).toEqual(["memory/coverage.ts", "memory/permits.ts"]);
   });
@@ -177,11 +178,12 @@ describe("what each room's reply is really sent", () => {
     const agent = (await mustCreateAgent(app, owner, { handle: "mnp_bot", name: "小满", model: { source: "site", id: "fast" }, persona: "简短地回答。" })) as { id: string; handle: string; conversationId: string };
     // Each resting on a complaint of the owner's in their own conversation, at a score and a wording that count.
     await asked(owner, agent.conversationId, "别那么客气");
+    const [complaint] = await saying(db, "别那么客气", "select id, body ->> 'text' as words from messages where conversation_id = $1", [agent.conversationId]);
     const put = (text: string, active: boolean) =>
       db.query(
         `with a as (insert into agent_manners (agent_id, direction, text, active_since, form) values ($1, 'tone', $2, ${active ? "now()" : "null"}, 0.9) returning id)
-         insert into agent_manner_lines (manner_id, message_id, score) select a.id, m.id, 0.9 from a, messages m where m.conversation_id = $3 and m.body ->> 'text' = '别那么客气'`,
-        [agent.id, text, agent.conversationId],
+         insert into agent_manner_lines (manner_id, message_id, score) select a.id, $3::bigint, 0.9 from a`,
+        [agent.id, text, complaint],
       );
     await put("MANNER-CANARY 说话直接些", true);
     await put("NOTICED-CANARY 活泼些", false);

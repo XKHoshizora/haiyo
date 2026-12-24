@@ -17,6 +17,7 @@ import { useProbeBlobs } from "./helpers/blobs.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedGateway } from "./helpers/models.ts";
 import { MULTIPART, multipart } from "./helpers/multipart.ts";
+import { chatsOf, looks } from "./helpers/searches.ts";
 import { SOCIAL_ON, seedSocial } from "./helpers/social.ts";
 import { docx } from "./fixtures/reading/make.ts";
 
@@ -71,7 +72,7 @@ function spyDb(real: Db): { db: Db; sent: Sent[] } {
   return { sent, db: { pool: real.pool, query: spied(real).query, tx: (fn) => real.tx((client) => fn(spied(client))), close: () => real.close() } as Db };
 }
 /** The statements that searched messages (`messages/search.ts` `searchRows`). */
-const searches = (sent: Sent[]) => sent.filter((q) => /ilike/i.test(q.sql));
+const searches = (sent: Sent[]) => sent.filter((q) => looks(q.sql));
 
 let txn = 0;
 const say = async (who: Actor, conv: string, text: string): Promise<number> => {
@@ -131,7 +132,7 @@ describe("a tool call in a social run names only that conversation", () => {
     const sent = searches(spy.sent);
     expect(sent).toHaveLength(1);
     expect(sent[0]!.params[0]).toBe(x.agent.id);
-    expect(sent[0]!.params[1]).toEqual([x.s1]);
+    expect(chatsOf(sent[0]!)).toEqual([x.s1]);
     const named = JSON.stringify(spy.sent.flatMap((q) => q.params.filter((p) => Array.isArray(p) || (typeof p === "string" && /^[0-9a-f-]{36}$/.test(p)))));
     for (const other of [x.s2, x.g, x.own]) expect(named).not.toContain(other);
   });
@@ -213,8 +214,7 @@ describe("the own conversation's tools never see a social conversation (the quer
     // The statement was given the Agent's own conversation and its groups, never a social conversation.
     const sent = searches(spy.sent);
     expect(sent).toHaveLength(1);
-    const asked = (sent[0]!.params[1] as string[]).sort();
-    expect(asked).toEqual([x.own, x.g].sort());
+    expect(chatsOf(sent[0]!)).toEqual([x.own, x.g].sort());
     // The other canaries: the group's is found, from where it was said.
     await say(x.owner, x.own, "再查查");
     gateway.callTools([{ name: SEARCH_MESSAGES, input: { query: "GROUP-CANARY" } }]).reply("在群里。");

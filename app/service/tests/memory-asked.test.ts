@@ -6,6 +6,7 @@ import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge } from "./helpers/judge.ts";
 import { FAST, flagHelpers, JUDGE, MIN, PERSONA, settle, textOf } from "./helpers/memory-flags.ts";
 import { scriptedGateway } from "./helpers/models.ts";
+import { loseKey } from "./helpers/unopened.ts";
 import { closeAllSockets, connect } from "./helpers/ws.ts";
 
 /**
@@ -520,5 +521,16 @@ describe("asked for in a group", () => {
     expect(await texts(w.owner)).toEqual(["喜欢喝茶"]);
     expect(await told(w)).toMatchObject([{ pending: false, lines: [], notKept: [{ kind: "owner", why: "unsure", text: "喜欢喝茶" }] }]);
     expect(await chips(w.owner, w.g)).toEqual([]);
+  });
+
+  it("a note whose words did not open is named by the sentence that says so, and stays as it lies", async () => {
+    const w = await world("ge");
+    const { id } = await seeded(w.owner, "喜欢喝茶");
+    const back = await loseKey(db, "owner_notes.text", "id = $1", [id]);
+    judge.answer(() => ({ sort: 0.95, "d*": 0, explicit_forget: 0.3, ...gate(false) }));
+    await askFor(w, "喝茶那条，忘掉吧", ops({ op: "remove", ref: "n1" }), w.agent, w.g);
+    expect(await told(w)).toMatchObject([{ pending: false, lines: [], notKept: [{ kind: "owner", why: "unsure", text: "（这段内容打不开了）" }] }]);
+    await back();
+    expect(await texts(w.owner)).toEqual(["喜欢喝茶"]);
   });
 });

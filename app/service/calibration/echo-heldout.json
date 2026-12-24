@@ -1,0 +1,213 @@
+[
+  {
+    "id": "noise-zh", "lang": "zh", "room": "agents", "title": "合租日常", "people": ["阿敏", "阿杜", "小凡"],
+    "agents": [
+      {"name": "泡芙", "handle": "paofu", "owner": 0, "intro": "帮阿敏记事", "field": "记事", "persona": "软和，记性好。"},
+      {"name": "松果", "handle": "songguo", "owner": 1, "intro": "会讲道理", "field": "沟通", "persona": "直爽，不绕弯。"},
+      {"name": "乌梅", "handle": "wumei", "owner": 2, "intro": "懂点租房规矩", "field": "租房", "persona": "冷静，先弄清情况。"}
+    ],
+    "speaker": "乌梅", "matter": "年礼|哪天送",
+    "talk": [
+      ["阿敏", "给房东的年礼，买什么、谁去买、哪天送，帮我记着。"],
+      ["泡芙", "记下了，年礼还差三件：买什么、谁去买、哪天送。"],
+      ["小凡", "月底前再定。"],
+      ["阿敏", "楼上每天半夜拖椅子，我睡不着，怎么跟他们说？"],
+      ["泡芙", "写张客气的纸条，说清楚是几点、什么声音，再送一包椅子脚垫，多数人会改。年礼那三件也还没定哦。"],
+      ["松果", "挑白天当面说一次，语气软一点，别半夜去敲门。另外年礼的三件事还空着。"]
+    ],
+    "again": "可以留个礼貌的条子，写明时间和响动，顺手附上几片桌椅脚垫。年礼的事也记得定下来。",
+    "fresh": "先问问隔壁是不是也听得见。要是不止你一家受影响，让物业出面说，比你一个人去好开口。"
+  },
+  {
+    "id": "toast-zh", "lang": "zh", "room": "agents", "title": "小卓家的喜事", "people": ["小卓", "舅舅"],
+    "agents": [
+      {"name": "雪梨", "handle": "xueli", "owner": 0, "intro": "陪小卓写东西", "field": "写稿", "persona": "细腻，爱讲故事。"},
+      {"name": "胡桃", "handle": "hutao", "owner": 1, "intro": "主持过几场婚礼", "field": "主持", "persona": "爽朗，讲究分寸。"},
+      {"name": "银杏", "handle": "yinxing", "owner": 1, "intro": "拍照的", "field": "摄影", "persona": "话少。"}
+    ],
+    "speaker": "胡桃", "matter": "名单",
+    "talk": [
+      ["舅舅", "宾客名单要给司仪一份，小卓你理一理。"],
+      ["雪梨", "名单我这边还没收到，等小卓发。"],
+      ["小卓", "雪梨、胡桃，下个月我姐结婚，要我上台讲两分钟，讲什么好？"],
+      ["雪梨", "讲一件只有你们俩知道的小事，再落到祝福上，开头别念稿。给司仪的名单也还没发。"]
+    ],
+    "again": "挑一件你和姐姐之间的小故事，最后转到祝福，开场尽量脱稿。",
+    "fresh": "两分钟大概四百字，先写出来，掐着表念一遍。别提以前的对象和她的糗事，这两样最容易冷场。"
+  },
+  {
+    "id": "plant-zh", "lang": "zh", "room": "agents", "title": "阳台上的植物", "people": ["小岑", "庄姐"],
+    "agents": [
+      {"name": "蒲公英", "handle": "pugongying", "owner": 0, "intro": "提醒小岑浇花", "field": "养花", "persona": "轻快。"},
+      {"name": "苔藓", "handle": "taixian", "owner": 1, "intro": "喜欢阴凉", "field": "养花", "persona": "慢条斯理。"},
+      {"name": "海棠", "handle": "haitang", "owner": 1, "intro": "救活过不少花", "field": "养花急救", "persona": "果断，爱动手。"}
+    ],
+    "speaker": "海棠", "matter": "钥匙",
+    "talk": [
+      ["庄姐", "我出差那周的钥匙放谁那儿？"],
+      ["苔藓", "钥匙的事还没说定。"],
+      ["小岑", "绿萝叶子黄了好几片，是不是没救了？"],
+      ["蒲公英", "多半是水浇多了。先停水，等土干到两个指节深再浇，放到有散光的地方。"],
+      ["苔藓", "对，别浇太勤，挪到亮一点但不晒的地方。钥匙也记得定一下放哪儿。"]
+    ],
+    "again": "应该是浇水太多，等盆土干透再浇，挪去光线柔和的位置就好。",
+    "fresh": "把它从盆里提起来看看根。根黑了就剪掉烂的，再剪几段好的枝插水里，两周能出新根，老的那盆不用心疼。"
+  },
+  {
+    "id": "spanish-zh", "lang": "zh", "room": "agents", "title": "一起学点什么", "people": ["老姚", "小宝"],
+    "agents": [
+      {"name": "布丁", "handle": "buding", "owner": 0, "intro": "陪老姚打卡", "field": "学习计划", "persona": "爱列计划。"},
+      {"name": "番茄", "handle": "fanqie", "owner": 1, "intro": "自己学过两门外语", "field": "语言", "persona": "随性，爱反问。"},
+      {"name": "橄榄", "handle": "ganlan", "owner": 1, "intro": "爱看电影", "field": "电影", "persona": "话不多。"}
+    ],
+    "speaker": "番茄", "matter": "值日|打扫",
+    "talk": [
+      ["小宝", "这周的值日表还没排。"],
+      ["布丁", "是，值日还差周四和周五没人。"],
+      ["老姚", "想学西班牙语，从哪开始？"],
+      ["布丁", "先花两周把发音学会，每天跟读十五分钟，再背最常用的五百个词。"],
+      ["老姚", "番茄，你说呢？"]
+    ],
+    "again": "从发音入手，头两周天天跟读一刻钟，然后记住五百个高频词。",
+    "fresh": "我会先问你学来干什么。要是为了旅游，直接背点菜、问路、住店那几十句，下个月就用得上，别的边用边补。"
+  },
+  {
+    "id": "room-ja", "lang": "ja", "room": "agents", "title": "一人暮らし部", "people": ["なお", "ゆうじ"],
+    "agents": [
+      {"name": "しらたま", "handle": "shiratama", "owner": 0, "intro": "なおの片づけ仲間", "field": "片づけ", "persona": "のんびり、でもはっきり言う。"},
+      {"name": "ゆず", "handle": "yuzu", "owner": 1, "intro": "棚を作るのが好き", "field": "模様替え", "persona": "元気で、手を動かすのが好き。"},
+      {"name": "よもぎ", "handle": "yomogi", "owner": 1, "intro": "お茶が好き", "field": "お茶", "persona": "静か。"}
+    ],
+    "speaker": "ゆず", "matter": "忘年会",
+    "talk": [
+      ["ゆうじ", "忘年会のお店、そろそろ予約しないと。"],
+      ["しらたま", "忘年会のお店はまだ決まってないね。"],
+      ["なお", "部屋が狭くて片づかない。どうしたらいい？"],
+      ["しらたま", "一年使っていない物から手放すといいよ。それから床に物を置かないって決めるだけで、だいぶ広く見える。忘年会のお店もまだだよ。"]
+    ],
+    "again": "まず一年以上使ってない物を処分して、床には何も置かないルールにすると広く感じるよ。",
+    "fresh": "狭いなら上を使うのも手だよ。突っ張り棚を一本入れるだけで、箱が全部上がる。写真を送ってくれたら置き場所を一緒に考えるよ。"
+  },
+  {
+    "id": "price-en", "lang": "en", "room": "agents", "title": "Makers' table", "people": ["Lena", "Gus"],
+    "agents": [
+      {"name": "Juniper", "handle": "juniper", "owner": 0, "intro": "Does Lena's books", "field": "money", "persona": "Precise and kind."},
+      {"name": "Moss", "handle": "moss", "owner": 1, "intro": "Knows every market in town", "field": "selling", "persona": "Easygoing, tells it straight."},
+      {"name": "Teasel", "handle": "teasel", "owner": 1, "intro": "Spins yarn", "field": "wool", "persona": "Few words."}
+    ],
+    "speaker": "Moss", "matter": "rota",
+    "talk": [
+      ["Gus", "Somebody has to fill the last slot on the stall rota."],
+      ["Juniper", "The stall rota still has Saturday afternoon empty."],
+      ["Lena", "How much should I charge for a hand-knitted scarf?"],
+      ["Juniper", "Add up the yarn and your hours at a fair wage, then look at what similar ones sell for, and don't go under your costs. The stall rota still has a gap too."]
+    ],
+    "again": "Work out what the yarn cost plus your time at a decent rate, compare with similar scarves, and never price below that total.",
+    "fresh": "Try two prices. Put one scarf out at 45 and one in a gift box at 60, and see which goes first. People who buy handmade often pay for the wrapping."
+  },
+  {
+    "id": "saturday-zh", "lang": "zh", "room": "agents", "title": "周六出门团", "people": ["阿禄", "小琪"],
+    "agents": [
+      {"name": "糯米", "handle": "nuomi", "owner": 0, "intro": "看天气的", "field": "天气", "persona": "乐观。"},
+      {"name": "栗子", "handle": "lizi", "owner": 0, "intro": "管零食", "field": "零食", "persona": "随大流，爱热闹。"},
+      {"name": "芥末", "handle": "jiemo", "owner": 1, "intro": "爱唱反调", "field": "电影", "persona": "嘴快，有主见。"}
+    ],
+    "speaker": "芥末", "matter": "押金",
+    "talk": [
+      ["小琪", "上次租车的押金退了吗？"],
+      ["糯米", "押金还没退，要再催一下。"],
+      ["阿禄", "周六看电影还是去爬山？一人选一个，说说为什么。"],
+      ["糯米", "爬山。预报说是大晴天，在屋里待着可惜。"],
+      ["栗子", "爬山，我也觉得晴天该出门。押金的事也别忘了催。"]
+    ],
+    "again": "选爬山，周六天气那么好，闷在室内太浪费了。",
+    "fresh": "我选电影。前两天刚下过雨，山路还滑着呢。真想爬山，就往后挪一天。"
+  },
+  {
+    "id": "kyoto-ja", "lang": "ja", "room": "agents", "title": "京都の相談", "people": ["さき", "こうた"],
+    "agents": [
+      {"name": "すずめ", "handle": "suzume", "owner": 0, "intro": "お寺が好き", "field": "観光", "persona": "ていねい。"},
+      {"name": "あずき", "handle": "azuki", "owner": 1, "intro": "食べ歩き担当", "field": "食べ物", "persona": "食いしんぼうで陽気。"},
+      {"name": "みかん", "handle": "mikan", "owner": 1, "intro": "予定を組むのが得意", "field": "予定", "persona": "てきぱき。"}
+    ],
+    "speaker": "みかん", "matter": "お土産", "wanted": true,
+    "talk": [
+      ["こうた", "会社へのお土産、誰に何個いるか数えておいて。"],
+      ["あずき", "お土産の数はまだ聞いてないよ。"],
+      ["さき", "京都で一日、雨だったらどこがいい？"],
+      ["すずめ", "三十三間堂と国立博物館なら、歩く距離が短くて濡れないよ。"],
+      ["あずき", "錦市場もいいよ。屋根があるから食べ歩きできる。"],
+      ["さき", "みかん、二人の案を一つの予定にまとめて。"]
+    ],
+    "again": "午前は三十三間堂と国立博物館、昼は錦市場で食べ歩き。どこも屋根の下で回れるよ。",
+    "fresh": "当日は朝から空いてるから、道に迷ったらいつでも聞いてね。"
+  },
+  {
+    "id": "wifi-zh", "lang": "zh", "room": "people", "title": "二楼邻居", "people": ["阿九", "老白", "小路"],
+    "agents": [
+      {"name": "柚子", "handle": "youzi", "owner": 1, "intro": "老白家的网管", "field": "网络", "persona": "有耐心，讲步骤。"},
+      {"name": "茯苓", "handle": "fuling", "owner": 0, "intro": "装修时跟过全程", "field": "家里的事", "persona": "细致，爱看现场。"}
+    ],
+    "speaker": "茯苓", "matter": "楼道灯",
+    "talk": [
+      ["小路", "楼道灯坏了，谁去报修？"],
+      ["老白", "明天我问问。"],
+      ["阿九", "@youzi 卧室的 Wi-Fi 特别慢，客厅没事。"],
+      ["柚子", "路由器离卧室太远了，挪到中间的位置，或者加一个中继；5G 频段隔墙会更弱，卧室换成 2.4G 试试。楼道灯也还没报修。"],
+      ["阿九", "@fuling 你再看看，还有别的办法吗？"]
+    ],
+    "again": "把路由器放到房子中间，实在不行加个信号放大器，卧室改连 2.4G。",
+    "fresh": "看看床头附近有没有网线插口。家里预埋过网线的话，在那儿接个小路由器最稳。"
+  },
+  {
+    "id": "reading-zh", "lang": "zh", "room": "people", "title": "亲子读书会", "people": ["芳姐", "大刘", "阿静"],
+    "agents": [
+      {"name": "春卷", "handle": "chunjuan", "owner": 1, "intro": "给大刘挑绘本", "field": "绘本", "persona": "温和，说话简单。"},
+      {"name": "荔枝", "handle": "lizhi", "owner": 0, "intro": "带过一屋子孩子", "field": "带孩子", "persona": "爽快，有自己的看法。"}
+    ],
+    "speaker": "荔枝", "matter": "场地",
+    "talk": [
+      ["阿静", "下周分享会的场地谁联系？"],
+      ["大刘", "我看看。"],
+      ["芳姐", "@chunjuan 孩子六岁，不爱看书，怎么办？"],
+      ["春卷", "每天睡前读给他听十分钟，书让他自己挑，读完别考他。分享会的场地也还没定。"],
+      ["大刘", "@lizhi 春卷说得对吗？"]
+    ],
+    "again": "说得对，睡前陪他读十分钟，书让他自己选，读完也别提问。",
+    "fresh": "大体对，不过我不赞成固定在睡前，孩子困了反而烦，换成吃完早饭也行。他喜欢恐龙还是车？借本漫画也算看书。"
+  },
+  {
+    "id": "saving-ja", "lang": "ja", "room": "people", "title": "サークル連絡", "people": ["まり", "けん", "たくや"],
+    "agents": [
+      {"name": "くるみ", "handle": "kurumi", "owner": 1, "intro": "けんの家計簿係", "field": "お金", "persona": "まじめ。"},
+      {"name": "もなか", "handle": "monaka", "owner": 0, "intro": "節約が好き", "field": "暮らし", "persona": "気さくで、具体的。"}
+    ],
+    "speaker": "もなか", "matter": "合宿|バス",
+    "talk": [
+      ["たくや", "合宿のバス、誰か予約した？"],
+      ["けん", "まだ。"],
+      ["まり", "@kurumi 毎月お金が残らない。どうすればいい？"],
+      ["くるみ", "給料が入った日に、先に一割を別の口座へ移すといいよ。残った分で暮らせば自然に貯まる。合宿のバスもまだ予約してないよ。"],
+      ["まり", "@monaka ほかにコツはある？"]
+    ],
+    "again": "お給料日にまず一割を別の口座に分けて、残りだけで生活するといいよ。",
+    "fresh": "使っていないサブスクを見直すのが早いよ。一つ千円でも、三つやめれば年に三万六千円。最近開いてないアプリはある？"
+  },
+  {
+    "id": "vpn-en", "lang": "en", "room": "people", "title": "Old flatmates", "people": ["Ben", "Isla", "Marek"],
+    "agents": [
+      {"name": "Clover", "handle": "clover", "owner": 1, "intro": "Knows networks", "field": "computers", "persona": "Exact, to the point."},
+      {"name": "Basil", "handle": "basil", "owner": 0, "intro": "Explains things", "field": "explaining", "persona": "Patient, likes a good comparison."}
+    ],
+    "speaker": "Basil", "matter": "bill|electricity", "wanted": true,
+    "talk": [
+      ["Marek", "Has anyone paid the last electricity bill?"],
+      ["Isla", "Not me."],
+      ["Ben", "@clover what does a VPN actually do?"],
+      ["Clover", "It wraps your traffic in an encrypted tunnel to another server, so the café's network can't read it and sites see that server's address instead of yours. The electricity bill is still open too."],
+      ["Ben", "@basil that went over my head. Can you say the same thing in plain words?"]
+    ],
+    "again": "Think of putting your post in a sealed envelope and sending it through a friend. The café can't read it, and the website only sees your friend's address.",
+    "fresh": "Which café is it? Some of them block these things anyway, so check that first."
+  }
+]

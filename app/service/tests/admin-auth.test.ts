@@ -12,6 +12,7 @@ import { COMMANDS } from "../src/admin/commands.ts";
 import { PERMISSIONS } from "../src/admin/permissions.ts";
 import { testDatabaseUrl } from "./helpers/env.ts";
 import { NO_ANSWER_FLOOR, useApp } from "./helpers/harness.ts";
+import { holding } from "./helpers/holding.ts";
 import { someoneWaits } from "./helpers/locks.ts";
 import { totpCode } from "./helpers/totp.ts";
 
@@ -371,7 +372,7 @@ describe("recovery", () => {
     expect((await db.query(`select count(*)::int as n from operator_auth."twoFactor"`)).rows[0].n).toBe(0);
     expect((await signIn(new Browser())).status).toBe(401);
     expect((await db.query("select count(*)::int as n from mail_outbox where recipient = $1 and kind = 'operator_setup'", [EMAIL])).rows[0].n).toBe(2);
-    expect((await db.query("select count(*)::int as n from mail_outbox where recipient = $1 and kind = 'operator_notice' and body like '%恢复流程%'", [EMAIL])).rows[0].n).toBe(1);
+    expect(await holding(db, "恢复流程", "select body as words from mail_outbox where recipient = $1 and kind = 'operator_notice'", [EMAIL])).toBe(1);
     // The new link works, and the operator enrols again from scratch.
     const c = new Browser();
     expect((await c.call("POST", "/api/admin/auth/reset-password", { token: await setupToken(), newPassword: "new-owner-password-2" })).status).toBe(200);

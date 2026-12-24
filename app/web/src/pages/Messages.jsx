@@ -726,24 +726,26 @@ export function MessageItem({ msg, fresh = false, conv, onReply, onJump, onOpenM
             // it would be refused the same way, and 删除.
             <>
               <span className="failed">
-                <CircleAlert size={14} aria-hidden="true" /> {msg.unsure ? UNSURE_TEXT : msg.turnedAway ? TURNED_AWAY_TEXT : "发送失败，未发布"}
+                <CircleAlert size={14} aria-hidden="true" /> {msg.unsure ? UNSURE_TEXT : msg.turnedAway ? TURNED_AWAY_TEXT : "没发出去"}
               </span>
               {!msg.turnedAway && <span className="muted">{msg.unsure ? UNSURE_NOTE : msg.failure}</span>}
-              {msg.offers.includes("retry") && (
-                <Btn small onClick={retry}>
-                  <RotateCw size={14} aria-hidden="true" /> 重试
-                </Btn>
-              )}
-              {msg.offers.includes("revise") && (
-                <Btn small disabled={!msg.reviseReady} reason={REVISE_WAITS_TEXT} onClick={revise}>
-                  {msg.kind === "text" ? "改一下" : "编辑"}
-                </Btn>
-              )}
-              {msg.offers.includes("discard") && (
-                <Btn small onClick={() => actions.discardFailed(msg.clientTxn)}>
-                  删除
-                </Btn>
-              )}
+              <span className="msg-offers">
+                {msg.offers.includes("retry") && (
+                  <Btn small onClick={retry}>
+                    <RotateCw size={14} aria-hidden="true" /> 重试
+                  </Btn>
+                )}
+                {msg.offers.includes("revise") && (
+                  <Btn small disabled={!msg.reviseReady} reason={REVISE_WAITS_TEXT} onClick={revise}>
+                    {msg.kind === "text" ? "改一下" : "编辑"}
+                  </Btn>
+                )}
+                {msg.offers.includes("discard") && (
+                  <Btn small onClick={() => actions.discardFailed(msg.clientTxn)}>
+                    删除
+                  </Btn>
+                )}
+              </span>
               {!msg.reviseReady && msg.offers.includes("revise") && <span className="muted">{REVISE_WAITS_TEXT}</span>}
             </>
           ) : msg.upload ? (

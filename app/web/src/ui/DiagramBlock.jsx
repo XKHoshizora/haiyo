@@ -19,6 +19,7 @@ import { MentionText } from "./MentionText.jsx";
 import { useTapToOpen } from "./tapOpen.js";
 import { useTheme } from "./theme.js";
 import { useGrowOnSize } from "./useGrowOnSize.js";
+import { WideTable } from "./WideTable.jsx";
 import { DIAGRAM_BOX, SVG_MAX_BYTES, WAITING_BOX, diagramBox, diagramParts, isSvgName, svgPicture } from "./diagramSource.js";
 import { peekMermaid, renderMermaid } from "./mermaidRender.js";
 import { formatSize } from "../data/viewmodel.js";
@@ -109,7 +110,7 @@ function DiagramPicture({ picture, source, alt, name, named = false, saveUrl = n
           <code>{source}</code>
         </CodeBlock>
       ) : (
-        <div data-diagram-scroll="" style={{ maxHeight: DIAGRAM_BOX.maxHeight }}>
+        <WideTable data-diagram-scroll="" style={{ maxHeight: DIAGRAM_BOX.maxHeight }}>
           <button
             type="button"
             className="diagram-open"
@@ -123,7 +124,7 @@ function DiagramPicture({ picture, source, alt, name, named = false, saveUrl = n
           >
             {url && <img src={url} alt={alt} draggable={false} onLoad={(e) => measure(e.currentTarget)} onError={() => setBroken(picture.svg)} />}
           </button>
-        </div>
+        </WideTable>
       )}
       <div className="diagram-tools">
         {named && <span className="diagram-name">{name}</span>}

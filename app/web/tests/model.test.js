@@ -331,11 +331,13 @@ describe("other updates", () => {
     expect(M.applyPrincipals(s, [departed]).principals[GONE]).toEqual(departed);
   });
 
-  it("applyConversation refreshes metadata but keeps position and unread", () => {
+  it("applyConversation refreshes metadata and the number but keeps the position: the lines it is ahead of are not counted again as they come", () => {
     let s = loaded();
-    s = M.applyConversation(s, group(G1, { title: "新名字", lastSeq: 9, unread: 7, members: [{ id: ME_ID, role: "speaker", isCreator: false }, { id: ANN, role: "speaker", isCreator: true }], creatorId: ANN }));
-    expect(s.conversations[G1]).toMatchObject({ title: "新名字", creatorId: ANN, position: 5, unread: 0, lastSeq: 9 });
+    s = M.applyConversation(s, group(G1, { title: "新名字", lastSeq: 9, readSeq: 5, unread: 4, members: [{ id: ME_ID, role: "speaker", isCreator: false }, { id: ANN, role: "speaker", isCreator: true }], creatorId: ANN }));
+    expect(s.conversations[G1]).toMatchObject({ title: "新名字", creatorId: ANN, position: 5, unread: 4, lastSeq: 9 });
     expect(s.conversations[G1].members.map((m) => m.id)).toEqual([ME_ID, ANN]);
+    for (const m of range(G1, 6, 10)) s = M.applyMessage(s, m).state;
+    expect(s.conversations[G1]).toMatchObject({ position: 10, unread: 5 });
   });
 
   it("resetKeepingDrafts clears everything from the server and keeps drafts and unsent messages", () => {

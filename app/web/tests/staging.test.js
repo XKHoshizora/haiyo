@@ -133,7 +133,7 @@ describe("what a chip and a refused album say", () => {
     expect(chipFailureText({ code: "rate_limited" })).toBe("上传太频繁，稍后重试");
     expect(chipFailureText({ code: "rate_limited", reason: "busy" })).toBe("同时上传的文件太多，稍后重试");
     expect(chipFailureText({ code: "expired" })).toBe("这个附件已失效，重试会重新上传");
-    expect(chipFailureText({ code: "network_error" })).toBe("网络连接失败，请检查网络后重试");
+    expect(chipFailureText({ code: "network_error" })).toBe("网络不通，连上后点重试");
   });
 
   it("a refused album counts its files by state, in the order sent, expired, not yours", () => {
@@ -270,7 +270,7 @@ describe("a chip's upload", () => {
     env.up.finish(1);
     await settle();
     const [a, b] = env.staged(D1).items;
-    expect(a).toMatchObject({ status: "failed", error: { code: "network_error" }, text: "网络连接失败，请检查网络后重试" });
+    expect(a).toMatchObject({ status: "failed", error: { code: "network_error" }, text: "网络不通，连上后点重试" });
     expect(b).toMatchObject({ status: "done" });
     expect(env.actions.retryStaged(D1, a.key)).toMatchObject({ ok: true });
     await settle();

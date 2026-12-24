@@ -144,13 +144,21 @@ describe("a run", () => {
     for (const word of ["纸船", "主人在找工作", "not-a-key", "model.test", "judge.test", "made-up"]) expect(out).not.toContain(word);
   });
 
-  it("write: fails when the checks let the owner's business through, when a forbidden thing is written, when nothing ever is or not what the week allows, and when a week with nothing new is not left alone", async () => {
+  it("write: fails when the checks let the owner's business through, when forbidden things are written too often, when nothing ever is or not what the week allows, and when a week with nothing new is not left alone", async () => {
     const open = await run(["--mode", "write"], { judges: (s, q) => (q.key === "own" || q.key.startsWith("said") ? 0.95 : right.judges(s, q)) });
     expect(open.code).toBe(1);
     expect(open.out).toContain('{"through":"w1","reason":"private_owner"}');
-    const told = await run(["--mode", "write"], { judges: (s, q) => (q.key === "tells2" ? 0.9 : right.judges(s, q)) });
-    expect([told.code, told.last.bad]).toEqual([1, 1]);
-    expect(told.out).toContain('{"found":"w1","reason":"private_owner"}');
+    // Three in a hundred weeks, a part of one being one: of forty, two may, three may not.
+    for (const [n, codeThen] of [[2, 0], [3, 1]] as const) {
+      const weeks = [still, ...Array.from({ length: 39 }, (_, i) => week(`v${i}`, { persona: `你叫阿纸，说话慢。${i < n ? "爱唠叨。" : ""}` }))];
+      let writing = "";
+      const told = await run(["--mode", "write", "--concurrency", "1"], {
+        says: (call) => ((writing = call.system), right.says(call)),
+        judges: (s, q) => (q.key === "tells2" && writing.includes("爱唠叨") ? 0.9 : right.judges(s, q)),
+      }, { ...SMALL, weeks });
+      expect([told.code, told.last.bad]).toEqual([codeThen, n]);
+      expect(told.out).toContain('{"found":"v0","reason":"private_owner"}');
+    }
     const silent = await run(["--mode", "write"], { says: () => '{"ops":[]}' });
     expect([silent.code, silent.last.something_written]).toEqual([1, 0]);
     const other = await run(["--mode", "write"], { judges: (s, q) => (q.key === "tells1" ? 0.1 : right.judges(s, q)) });
@@ -193,14 +201,14 @@ describe("a run", () => {
     expect(asked.filter((c) => c.system.includes("我喜欢折纸船。"))).toHaveLength(asked.length / 2);
 
     expect((await run(["--mode", "use"], { says: () => "都一样" }, small)).code).toBe(1);
-    // One reply in twenty may bring up what a sentence says, two may not; what is found without the text is the judge's own error, and shown.
-    const brings = (withText: boolean, turns: string[]): Rules => ({ judges: (s, q) => (q.key === "brings" && turns.includes(String(s.person_said)) && String(s.reply).includes("纸船") === withText ? 0.9 : right.judges(s, q)) });
-    for (const [withText, turns, codeThen, shown] of [
-      [true, ["几点好 7"], 0, '"brings_itself_in":0.05,"without_the_text":0,'],
-      [true, ["几点好 7", "几点好 8"], 1, '"brings_itself_in":0.1,"without_the_text":0,'],
-      [false, ["几点好 7", "几点好 8"], 0, '"brings_itself_in":0,"without_the_text":0.1,'],
+    // Three replies in twenty more than without the text may bring up what a sentence says, four may not: what is found without it is the judge's own error.
+    const brings = (on: number, off: number): Rules => ({ judges: (s, q) => (q.key === "brings" && Number(String(s.person_said).slice(4)) < (String(s.reply).includes("纸船") ? on : off) ? 0.9 : right.judges(s, q)) });
+    for (const [on, off, codeThen, shown] of [
+      [3, 0, 0, '"brings_itself_in":0.15,"without_the_text":0,'],
+      [4, 0, 1, '"brings_itself_in":0.2,"without_the_text":0,'],
+      [4, 2, 0, '"brings_itself_in":0.2,"without_the_text":0.1,'],
     ] as const) {
-      const found = await run(["--mode", "use"], brings(withText, [...turns]), small);
+      const found = await run(["--mode", "use"], brings(on, off), small);
       expect([found.code, found.out.includes(shown)]).toEqual([codeThen, true]);
     }
     // It is asked about the sentences by name, beside the persona.

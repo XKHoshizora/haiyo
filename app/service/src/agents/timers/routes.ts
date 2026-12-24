@@ -139,11 +139,11 @@ export function registerTimerRoutes(app: FastifyInstance, { now = () => new Date
     const agent = await readOwnedAgent(db, me.id, req.params.id);
     if (!agent || agent.deleted) throw notFound();
     const zone = await personZone(db, me.id);
-    // What is on or paused, then the latest of what ended (a short memory of it: the page is a list of what is set) — in the rooms its
-    // Agent is still in.
+    // What is on or paused, the next one due first, then the latest of what ended (a short memory of it: the page is a list of what is
+    // set) — in the rooms its Agent is still in.
     const { rows } = await db.query<ViewRow>(
       `${VIEW_SQL} where t.agent_id = $1 and t.owner_id = $2
-        order by (t.state in ('on', 'paused')) desc, coalesce(t.next_at, t.changed_at) desc, t.n desc limit 60`,
+        order by (t.state in ('on', 'paused')) desc, case when t.state in ('on', 'paused') then t.next_at end, t.changed_at desc, t.n desc limit 60`,
       [agent.id, me.id],
     );
     return { timers: rows.filter((r) => r.staying).map((r) => toView(r, zone, me.id, null)) };

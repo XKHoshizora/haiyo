@@ -298,13 +298,15 @@ const ERRAND_CARDS = new Set(["errand", "errand_received"]);
 /** The cards that carry the errand's `version` (README "Errands"). */
 const ERRAND_VERSIONED = new Set(["errand", "errand_received", "errand_vault"]);
 /**
- * Whether `incoming` (the same seq as `held`) is an earlier copy of an errand's card than the one held: then the held one stays. When both
+ * Whether `incoming` (the same seq as `held`) is an earlier copy than the one held: then the held one stays. So is one from before the message
+ * was taken back, and one from before what an Agent said ahead of its tools turned out to be its answer. Of an errand's card: when both
  * carry the service's card `version` (integration part 2: monotonic, the errand's), it alone decides — an older version never replaces a
  * newer one, the same version or a newer one always does (re-review M3: a late `holding` copy no longer overwrites a newer `drafting`).
  * Without it, by the states' order; a lapsed vault card (`open: false`) stays lapsed.
  */
-export function staleErrandCopy(held, incoming) {
+function staleCopy(held, incoming) {
   if (held?.removed && !incoming?.removed) return true;
+  if (incoming?.ack === true && held && held.ack !== true) return true;
   if (held?.card?.closed && incoming?.card?.closed === null) return true;
   if (held?.card?.mode && incoming?.card?.mode && incoming.card.version < held.card.version) return true;
   const was = held?.system;
@@ -324,7 +326,7 @@ export function staleErrandCopy(held, incoming) {
 
 /**
  * Merges ascending, seq-unique lists; on equal seqs the incoming copy wins but keeps what this page knows (`LOCAL_KEYS`) and the
- * refusals held (`refusedOf`) — unless it is an earlier copy of an errand's card (`staleErrandCopy`).
+ * refusals held (`refusedOf`) — unless it is an earlier copy than the one held (`staleCopy`).
  */
 function mergeBySeq(held, incoming) {
   if (incoming.length === 0) return held;
@@ -332,7 +334,7 @@ function mergeBySeq(held, incoming) {
   const bySeq = new Map(held.map((m) => [m.seq, m]));
   for (const m of incoming) {
     const old = bySeq.get(m.seq);
-    if (old && staleErrandCopy(old, m)) continue;
+    if (old && staleCopy(old, m)) continue;
     const kept = old ? LOCAL_KEYS.filter((key) => m[key] == null && old[key] != null) : [];
     const merged = old ? refusedOf(old, m) : m;
     bySeq.set(m.seq, kept.length > 0 ? { ...merged, ...Object.fromEntries(kept.map((key) => [key, old[key]])) } : merged);
@@ -388,7 +390,7 @@ function advance(list, seq) {
  * (`persona_fact` with the `card` only its Agent's owner is sent), a question that waits for me, while the site's Agent social switch is on
  * (`social`; off, the card is not drawn); and an errand's notices for their owner (托办: B's card, an errand's line, the vault card, each
  * with the `card` only its owner is sent; plan A8b). Never what was said at the desk (`desk`: a turn of my DeepSeek Harness session with
- * my Agent, recorded in its conversation — I was there). The service counts by the same rule (sync/read.ts).
+ * my Agent, recorded in its conversation — I was there), nor one taken back. The service counts by the same rule (sync/unread.ts).
  */
 export const ERRAND_UNREAD = new Set(["errand_received", "errand_line", "errand_vault"]);
 const countsAsUnread = (m, meId, social, groups) =>
@@ -407,16 +409,30 @@ const asksForAttention = (conv, m, state, read) =>
   m.seq > Math.max(read, attentionAfter(conv)) && countsAsUnread(m, state.me?.id, state.socialOn, state.agentGroups);
 
 // Re-reading the words here would let a change of handle move a call from one person to another.
-// Like the service, count a message only once. Retain the confirmed numbers during an optimistic
-// read: a failed read may have covered more messages than this device holds, including an old call.
+// Like the service, count a message only once.
 const callsMe = (m, state) => m.mentions?.some((call) => call.id === state.me?.id);
-function afterRead(conv, list, state, oldRead, newRead) {
-  const clear = watchesGroup(conv) || newRead >= Math.max(conv.position, conv.countedThrough ?? 0);
-  const read = clear ? [] : list.filter((m) => m.seq <= newRead && asksForAttention(conv, m, state, oldRead));
-  return {
-    unread: clear ? 0 : Math.max(0, conv.unread - read.length),
-    ...(conv.muted ? { unreadMentions: clear ? 0 : Math.max(0, conv.unreadMentions - read.filter((m) => callsMe(m, state)).length) } : {}),
-  };
+
+/**
+ * Whether every line after `seq` that there is to count is among those held. (Not by `hasOlder`: a sync's page can be short of a notice nobody
+ * is shown any more, and is then no whole history.)
+ */
+const holdsAfter = (conv, list, seq) => conv.position >= (conv.countedThrough ?? 0) && list.length > 0 && list[0].seq <= seq + 1;
+
+/**
+ * The number on a chat is the number of lines in it I have not read (of a muted one, also of those that call me). Where all of them are
+ * held here they are counted, each time from the list itself: a line taken back or read elsewhere, told once or twice, before or after an
+ * answer that knew of it, leaves the same number. Where I stopped reading above the oldest line held, only the service can say: it is asked
+ * for that conversation (`recount`: data/sync.js `needsCount`), and the number stands until it answers, never under what is held.
+ */
+function countUnread(conv, list, state) {
+  const read = Math.max(conv.readSeq, attentionAfter(conv));
+  const nothing = read >= Math.max(conv.position, conv.countedThrough ?? 0);
+  const lines = nothing ? [] : list.filter((m) => m.seq <= conv.position && asksForAttention(conv, m, state, read));
+  const calls = conv.muted ? lines.filter((m) => callsMe(m, state)).length : 0;
+  if (nothing || holdsAfter(conv, list, read)) {
+    Object.assign(conv, { unread: lines.length, unreadMentions: calls });
+    delete conv.recount;
+  } else Object.assign(conv, { unread: Math.max(conv.unread, lines.length), unreadMentions: Math.max(conv.unreadMentions ?? 0, calls), recount: true });
 }
 
 /**
@@ -451,9 +467,9 @@ function countOne(conv, m, state) {
   if (conv.muted && callsMe(m, state)) conv.unreadMentions++;
 }
 
-/** Fill a fresh conversation from the snapshot, allowing for a read or live messages already ahead
- * of it on this device. Full sync and a seat change both keep those messages in the history, so they
- * must both include them in the reading too: a second push for one will be discarded as a duplicate. */
+/** Fill a fresh conversation from the service's answer, allowing for a read or live messages already ahead
+ * of it on this device. Every answer keeps those messages in the history, so it
+ * must include them in the reading too: a second push for one will be discarded as a duplicate. */
 function takeReading(conv, entry, list, state) {
   // An older sync gave a watcher a count. It can still say that something changed, never how many.
   const watching = watchesGroup(conv);
@@ -461,10 +477,9 @@ function takeReading(conv, entry, list, state) {
   conv.unreadMentions = conv.muted && !watching ? entry.unreadMentions ?? 0 : 0;
   conv.watchSeq = watching ? entry.watchSeq ?? (entry.unread > 0 ? entry.lastSeq : 0) : 0;
   conv.countedThrough = entry.lastSeq;
-  conv.hiddenUnread = null;
   delete conv.recount;
-  if (conv.readSeq > entry.readSeq) moveReading(conv, list, state, entry.readSeq, conv.readSeq);
   countArrivals(conv, list, state, entry.lastSeq);
+  if (!watching && conv.readSeq > entry.readSeq) countUnread(conv, list, state);
 }
 
 function metadata(entry) {
@@ -837,6 +852,10 @@ function putConversation(state, conv, list) {
 export function applySync(state, sync) {
   const meId = sync.me.id;
   const sameOwner = state.owner === null || state.owner === meId;
+  // What was removed while this client was away (a recall, an operator's removal) is not among the newest messages it just read: the
+  // service lists the recent removals, and a copy held anywhere, however old, loses its words like on the live push — before anything
+  // held is counted below.
+  for (const r of sync.removed ?? []) state = withoutWords(state, r.conversationId, r.seq, r.recalled === true);
   // A reconnect can miss both gone and the next invitation. A new join loses the old windows,
   // pending reads and private material just as gone would. A different seat on the same stay keeps them.
   for (const entry of sync.conversations) {
@@ -946,12 +965,12 @@ export function applySync(state, sync) {
   };
   // Reconnecting also updates detached history and search results outside the latest page.
   for (const m of sync.messages) {
-    if (m.removed) next = applyRemoved(next, m.conversationId, m.seq, m.recalled === true);
+    if (m.removed) next = withoutWords(next, m.conversationId, m.seq, m.recalled === true);
     // The snapshot can include the drawing without the older source. Its detached copy needs the fresh source list too.
     else if (m.kind === "text" && m.attachment && next.windows[m.conversationId]?.messages.some(row => row.seq === m.seq && row.attachment?.from)) {
       next = applyMessageUpdate(next, m);
     }
-    if (m.replyTo?.recalled) next = applyRemoved(next, m.conversationId, m.replyTo.seq, true);
+    if (m.replyTo?.recalled) next = withoutWords(next, m.conversationId, m.replyTo.seq, true);
   }
   next = applyLooks(next, sync.principals);
   next = putWhispers(next, sync.whispers);
@@ -1045,7 +1064,7 @@ export function applyCatchup(state, response) {
       const later = (next.messages[conv.id] ?? []).filter((m) => m.seq >= wire.seq);
       const from = wire.seq - 1;
       const fresh = groupSeat(conv) ? {
-        attentionAfterSeq: from, seatVersion: 1, readSeq: 0, serverReadSeq: 0, unread: 0, muted: false, unreadMentions: 0, hiddenUnread: null, watchSeq: 0, countedThrough: 0,
+        attentionAfterSeq: from, seatVersion: 1, readSeq: 0, serverReadSeq: 0, unread: 0, muted: false, unreadMentions: 0, watchSeq: 0, countedThrough: 0,
       } : {};
       next = startNewStay(putConversation(next, { ...conv, ...fresh, position: from, hasOlder: false }, later), conv.id);
     }
@@ -1085,9 +1104,7 @@ export function applyGone(state, conversationId) {
 }
 
 /**
- * Refreshes one held conversation's metadata (from `GET /api/conversations/:id`). Within a seat, pushes
- * own the count. A different seat replaces it, even when no message accompanied the change, and so does one asked for the
- * number itself (`recount`). The answer
+ * Refreshes one held conversation (from `GET /api/conversations/:id`), its number too. The answer
  * can be ahead of the pushes (countedThrough prevents counting those twice), or behind (include the
  * messages already here beyond that answer). Neither is a reason to move the history position.
  */
@@ -1107,11 +1124,9 @@ export function applyConversation(state, entry) {
     serverReadSeq: Math.max(prev.serverReadSeq, entry.readSeq ?? 0),
     peerReadSeq,
   };
-  if (prev.recount || conv.muted !== prev.muted || conv.seatVersion !== prev.seatVersion || conv.myRole !== prev.myRole || conv.attentionAfterSeq !== prev.attentionAfterSeq) {
-    takeReading(conv, entry, list, state);
-  } else if (readSeq > prev.readSeq) {
-    moveReading(conv, list, state, prev.readSeq, readSeq);
-  }
+  takeReading(conv, entry, list, state);
+  // The answer can be from before a removal this device was told of: where every line is held, the lines say it.
+  if (!watchesGroup(conv) && holdsAfter(conv, list, Math.max(conv.readSeq, attentionAfter(conv)))) countUnread(conv, list, state);
   const next = putConversation(state, conv);
   // An Agent no longer among the members has no reply here any more. (S's word on its errand: no opening waits for it now.)
   return noneAwaiting(pruneGroupSlots(next, entry.id), entry.id);
@@ -1685,30 +1700,12 @@ export function setCanSend(state, conversationId, canSend) {
 
 // ───────── read markers and drafts
 
-/** Remember only the part temporarily hidden by this device. New arrivals add to the shown count
- * as usual, and are still there whether the read succeeds or fails. A newer confirmation supersedes
- * this saved difference; any remaining stretch can then be read from the messages here. */
-function moveReading(conv, list, state, from, to) {
-  const next = afterRead(conv, list, state, from, to);
-  if (conv.muted && to > conv.serverReadSeq) {
-    const held = conv.hiddenUnread;
-    conv.hiddenUnread = {
-      since: held?.since ?? from,
-      unread: (held?.unread ?? 0) + conv.unread - next.unread,
-      mentions: (held?.mentions ?? 0) + conv.unreadMentions - next.unreadMentions,
-    };
-  }
-  Object.assign(conv, next);
-}
-
-/** Moves the shown marker forward to `seq` (never back) and recomputes unread. */
+/** Moves the shown marker forward to `seq` (never back) and counts what is left after it. */
 function showRead(state, conv, seq, fields = {}) {
-  const forward = seq > conv.readSeq;
   const next = { ...conv, ...fields };
-  if (next.serverReadSeq > conv.serverReadSeq) next.hiddenUnread = null;
-  if (forward) {
-    moveReading(next, state.messages[conv.id] ?? [], state, conv.readSeq, seq);
+  if (seq > conv.readSeq) {
     next.readSeq = seq;
+    if (!watchesGroup(next)) countUnread(next, state.messages[conv.id] ?? [], state);
   }
   return putConversation(state, next);
 }
@@ -1761,12 +1758,9 @@ function backToConfirmedRead(conv, state) {
     }
     return { ...conv, readSeq: conv.serverReadSeq, watchSeq };
   }
-  const held = conv.hiddenUnread?.since === conv.serverReadSeq ? conv.hiddenUnread : null;
-  const again = held ? [] : list.filter((m) => m.seq <= conv.readSeq && asksForAttention(conv, m, state, conv.serverReadSeq));
-  return {
-    ...conv, readSeq: conv.serverReadSeq, unread: conv.unread + (held?.unread ?? again.length),
-    ...(conv.muted ? { hiddenUnread: null, unreadMentions: conv.unreadMentions + (held?.mentions ?? again.filter((m) => callsMe(m, state)).length) } : {}),
-  };
+  const next = { ...conv, readSeq: conv.serverReadSeq };
+  countUnread(next, list, state);
+  return next;
 }
 
 /** The other side's read marker in a direct chat: max(current, seq). */
@@ -1985,7 +1979,7 @@ export function openProposals(state, agentId) {
 /** Replaces `list`'s message with `wire`'s seq (keeping a known clientTxn); the same list when there is none. */
 function replaceBySeq(list, wire) {
   const at = list.findIndex((m) => m.seq === wire.seq);
-  if (at < 0 || staleErrandCopy(list[at], wire)) return list;
+  if (at < 0 || staleCopy(list[at], wire)) return list;
   const next = [...list];
   const merged = refusedOf(list[at], wire);
   next[at] = list[at].clientTxn ? { ...merged, clientTxn: list[at].clientTxn } : merged;
@@ -2018,17 +2012,14 @@ function chargedCopy(state, conv, wire) {
   return again ? applyMessageUpdate(state, kept) : state;
 }
 
-/**
- * `kept` took the place of `was`. An acknowledgement that turned out to be the answer was not counted when it came, and is now. But a
- * number read since it came (`countedThrough`) may have it already or be from just before, and nothing here says which: then it is left
- * as it is and the service is asked for it (`recount`: sync.js fetches the conversation, `applyConversation` takes its number).
- */
+/** `kept` took the place of `was`: an acknowledgement that turned out to be the answer was not counted when it came, and is now. */
 function countAnswered(state, was, kept) {
   if (was?.ack !== true || kept.ack === true) return state;
   const conv = { ...state.conversations[kept.conversationId] };
-  if (!asksForAttention(conv, kept, state, watchesGroup(conv) ? conv.serverReadSeq : conv.readSeq)) return state;
-  if (kept.seq <= (conv.countedThrough ?? 0)) conv.recount = true;
-  else countOne(conv, kept, state);
+  const watching = watchesGroup(conv);
+  if (!asksForAttention(conv, kept, state, watching ? conv.serverReadSeq : conv.readSeq)) return state;
+  if (watching) countOne(conv, kept, state);
+  else countUnread(conv, state.messages[conv.id] ?? [], state);
   return putConversation(state, conv);
 }
 
@@ -2079,10 +2070,26 @@ function withoutRemovedSources(m, removed) {
   return { ...m, attachment };
 }
 
+/** A removal told on its own (a push, a message read again): the copies held lose their words, and it is no line to count any more. */
+export function applyRemoved(state, conversationId, seq, recalled = false) {
+  const known = state.recalls?.[conversationId]?.has(seq) || state.hiddenByOperator?.[conversationId]?.has(seq);
+  const next = withoutWords(state, conversationId, seq, recalled);
+  if (known || !next.conversations[conversationId]) return next;
+  const conv = { ...next.conversations[conversationId] };
+  const list = next.messages[conversationId] ?? [];
+  if (watchesGroup(conv)) {
+    if (conv.watchSeq !== seq) return next;
+    conv.watchSeq = list.findLast((m) => asksForAttention(conv, m, state, conv.serverReadSeq))?.seq ?? 0;
+    if (conv.watchSeq === 0 && !holdsAfter(conv, list, Math.max(conv.serverReadSeq, attentionAfter(conv)))) conv.recount = true;
+  } else if (seq > Math.max(conv.readSeq, attentionAfter(conv))) countUnread(conv, list, state);
+  else return next;
+  return putConversation(next, conv);
+}
+
 /**
  * A removal keeps the message's place and sender in both windows. Only a sender's recall is identified in a quote.
  */
-export function applyRemoved(state, conversationId, seq, recalled = false) {
+function withoutWords(state, conversationId, seq, recalled) {
   if (!state.conversations[conversationId] || !Number.isSafeInteger(seq)) return state;
   const reason = recalled ? { recalled: true } : {};
   const hidden = new Set([seq]);
@@ -2124,17 +2131,9 @@ export function applyRemoved(state, conversationId, seq, recalled = false) {
   const win = state.windows?.[conversationId];
   const shown = win ? strip(win.messages) : null;
   let next = state;
-  const conv = state.conversations[conversationId];
   const key = recalled ? "recalls" : "hiddenByOperator";
   const known = state[key]?.[conversationId];
   if (!known?.has(seq)) next = { ...state, [key]: { ...state[key], [conversationId]: new Set(known).add(seq) } };
-  const old = held.find(m => m.seq === seq);
-  if (old && asksForAttention(conv, old, state, conv.readSeq) && seq <= Math.max(conv.position, conv.countedThrough ?? 0)) {
-    const updated = { ...conv, unread: Math.max(0, conv.unread - 1) };
-    if (conv.muted && callsMe(old, state)) updated.unreadMentions = Math.max(0, conv.unreadMentions - 1);
-    if (conv.watchSeq === seq) updated.watchSeq = list.findLast(m => asksForAttention(conv, m, state, conv.readSeq))?.seq ?? 0;
-    next = { ...next, conversations: { ...state.conversations, [conversationId]: updated } };
-  }
   if (list !== held) next = { ...next, messages: { ...next.messages, [conversationId]: list } };
   if (win && shown !== win.messages) next = { ...next, windows: { ...next.windows, [conversationId]: { ...win, messages: shown } } };
   return next;

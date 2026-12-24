@@ -7,13 +7,13 @@ import { useApp } from "./helpers/harness.ts";
 import { lastMigration, migrationBefore, undoAfter } from "./helpers/migrations.ts";
 
 /**
- * Migration 179 (自述): `agent_self_lines` — the sentences an Agent wrote about itself — and from when on its words are read for it and when
+ * Migration 181 (自述): `agent_self_lines` — the sentences an Agent wrote about itself — and from when on its words are read for it and when
  * it may try next. Nothing in it outlives the Agent. Through the real runner on this database; whatever happens the last step puts
  * every migration back.
  */
 const { app, db } = useApp({ env: SITE_ENV, agentWorker: false });
 const url = testDatabaseUrl();
-const NAME = "179_self_lines";
+const NAME = "181_self_lines";
 const BEFORE = migrationBefore(NAME);
 
 afterAll(async () => {
@@ -24,22 +24,19 @@ const last = async () => (await db.query<{ name: string }>("select name from pgm
 const there = async () => (await db.query<{ t: string | null }>("select to_regclass('public.agent_self_lines')::text as t")).rows[0]!.t !== null;
 const n = async (agent: string) => (await db.query("select 1 from agent_self_lines where agent_id = $1", [agent])).rowCount;
 const read = async (agent: string) => (await db.query<{ at: Date | null }>("select self_from as at from agents where principal_id = $1", [agent])).rows[0]!.at;
-const line = (agent: string, more: Record<string, string> = {}) => {
-  const row = { agent_id: "$1", text: "'我喜欢下雨天。'", persona_version: "1", ...more };
-  return db.query(`insert into agent_self_lines (${Object.keys(row).join()}) values (${Object.values(row).join()})`, [agent]);
-};
+const line = (agent: string, text = "我喜欢下雨天。") => db.query("insert into agent_self_lines (agent_id, text, persona_version) values ($1, $2, 1)", [agent, text]);
 
 async function agentOf(tag: string): Promise<string> {
-  const owner = await signUp(app, `m179_${tag}`);
+  const owner = await signUp(app, `m181_${tag}`);
   return ((await mustCreateAgent(app, owner, { model: { source: "site", id: "fast" }, persona: "简短。" })) as { id: string }).id;
 }
 
-describe("179: what an Agent wrote about itself", () => {
+describe("181: what an Agent wrote about itself", () => {
   it("is applied: a sentence has words in it; its Down is declared", async () => {
     expect(await last()).toBe(lastMigration());
     const agent = await agentOf("shape");
     await line(agent);
-    await expect(line(agent, { text: "''" })).rejects.toThrow(/text_check/);
+    await expect(line(agent, "")).rejects.toThrow(/text_check/);
     expect(await n(agent)).toBe(1);
     expect(DOWN_REMOVES[NAME] ?? "").toMatch(/agent_self_lines/);
   });

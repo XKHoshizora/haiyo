@@ -8,8 +8,10 @@ import { agentModelOf, lockAgents } from "../agents/store.ts";
 import type { Config } from "../config.ts";
 import { lockConversation, lockConversationKeys, takenBack } from "../conversations/store.ts";
 import type { Db, Queryable, Tx } from "../db.ts";
+import type { Choice } from "../messages/choices.ts";
 import { notDesk } from "../messages/model.ts";
 import { modelUsable } from "../models/resolve.ts";
+import { didOpen, keyed } from "../words/lock.ts";
 import type { Notifier } from "../push/notify.ts";
 import { addContact } from "../social/agent-contacts.ts";
 import type { SocialEvents } from "../social/events.ts";
@@ -18,7 +20,7 @@ import type { Judge } from "../judge/client.ts";
 import { handleOf } from "../principals/store.ts";
 import { remarksGiven } from "../principals/remarks.ts";
 import { closedBySubject, discoverable, discoverableSql, reach } from "../social/reach.ts";
-import { type AskedAgent, type AskRecord, type KeyVerdict, readRecord, saidSha256, storeRecord, storeRetryChoices } from "./askback.ts";
+import { type AskedAgent, type AskRecord, forgetRecord, type KeyVerdict, readRecord, saidSha256, storeRecord, storeRetryChoices } from "./askback.ts";
 import { intentScored, reserveContinues, reserveIntent, saysNothing, saysWhat } from "./judge.ts";
 import { askerAdmissible, threadsReached } from "./limits.ts";
 import { ownerMayErrand } from "./owners.ts";
@@ -629,17 +631,23 @@ interface Tapped {
 }
 
 async function tappedOf(q: Queryable, run: Run, seq: number): Promise<Tapped | null> {
-  const { rows } = await q.query<{ id: string; kind: string; ask: string; call_seqs: string[] }>(
-    `select p.id, p.kind, i.id as ask, i.call_seqs::text[] as call_seqs
+  const { rows: [tap] } = await q.query<{ card: Pick<Choice, "ask" | "who"> | null; option: number | null }>(
+    `select q.body -> 'card' as card, (a.body ->> 'option')::int as option
        from messages a
        join message_cards c on c.answer_id = a.id and c.conversation_id = a.conversation_id and c.agent_id = $3 and c.asked_id = $4
        join messages q on q.id = c.message_id
-       join errand_instructions i on i.id::text = q.body -> 'card' ->> 'ask' and i.own_conversation_id = a.conversation_id and i.outcome = 'ambiguous'
-       join principals p on p.id::text = q.body -> 'card' -> 'who' ->> (a.body ->> 'option')::int
       where a.conversation_id = $1 and a.seq = $2 and a.kind = 'tap' and a.sender_id = $4`,
     [run.conversationId, seq, run.agentId, run.ownerId],
   );
-  const r = rows[0];
+  const who = tap?.card?.who?.[tap.option ?? -1];
+  if (!tap?.card?.ask || !who || !didOpen([tap.card.ask, who])) return null;
+  // (By the card as it was read: what a card keeps is locked in the database, and no statement can join by it.)
+  const { rows: [r] } = await q.query<{ id: string; kind: string; ask: string; call_seqs: string[] }>(
+    `select p.id, p.kind, i.id as ask, i.call_seqs::text[] as call_seqs
+       from errand_instructions i join principals p on p.id = $3
+      where i.id = $1 and i.own_conversation_id = $2 and i.outcome = 'ambiguous'`,
+    [tap.card.ask, run.conversationId, who],
+  );
   if (r === undefined) return null;
   return { id: r.id, person: r.kind === "human", callSeqs: r.call_seqs.map(Number), turns: (await readRecord(q, r.ask))?.turns ?? 1 };
 }
@@ -876,7 +884,7 @@ async function dropInterim(deps: AskDeps, run: Run, row: StoredRow, maxSeq: numb
   await deps.db.tx(async (t) => {
     await lockInstruction(t, run.conversationId, maxSeq);
     const gone = await t.query("delete from errand_instructions where id = $1 and outcome = 'not_named' returning id", [row.id]);
-    if (gone.rows.length > 0) await t.query("delete from errand_marks where key like $1", [`errand-ask:${row.id}:%`]);
+    if (gone.rows.length > 0) await forgetRecord(t, row.id);
   });
 }
 
@@ -1090,7 +1098,7 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[], until
   let whole: string | null = null;
   /** An earlier turn it joins was meant for one of those it now fits only (`AskRecord.apart`). */
   let apart = false;
-  const digest = (): string => saidSha256(whole ?? said);
+  const digest = (): string => keyed(run.conversationId, saidSha256(whole ?? said));
   let reading: Reading;
   let clarify: Clarify | undefined;
   /** R-f: the ask-back's mapping — every Agent it holds with its keys as shown — when this turn answers it. */

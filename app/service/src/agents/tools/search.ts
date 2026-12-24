@@ -1,7 +1,6 @@
 import { cleanToolText } from "./clean.ts";
-import type { Tx } from "../../db.ts";
 import type { MessageRef } from "../../messages/lookups.ts";
-import { inSearchBudget, isAccountIn, searchRows, type MatchedSearchRow } from "../../messages/search.ts";
+import { isAccountIn, searchRows, type FoundRows } from "../../messages/search.ts";
 import { cutToWeight, lastToWeight, weight } from "../../metering/tokens.ts";
 import type { ToolSpec } from "../../models/gateway.ts";
 import { askerLine } from "../context.ts";
@@ -12,7 +11,7 @@ import { groupPlaceSql, type Place } from "../../social/place.ts";
 import { handleByRemark } from "../../principals/remarks.ts";
 import { siteDateTime, siteWeekday, zoneOf } from "./clock.ts";
 import type { ElsewhereAsk, RunScope, ToolDeps } from "./index.ts";
-import { BAD_DATE, QUERY_TOO_LONG, QUERY_TOO_SHORT, SEARCH_BUSY, SEARCH_MESSAGES, SEARCH_TIMEOUT } from "./search-words.ts";
+import { BAD_DATE, QUERY_TOO_LONG, QUERY_TOO_SHORT, SEARCH_MESSAGES, SEARCH_TIMEOUT } from "./search-words.ts";
 
 export * from "./search-words.ts";
 
@@ -203,9 +202,8 @@ interface Result {
 }
 
 /**
- * An album's files as a result lists them: those whose name the search matched first (`matched`: their ids, the statement's
- * `matched_files` — never JavaScript's case folding; T4 part 3, item 6), so the one a search by a file's name found leads; then the
- * others, each group in the sender's order; at most `RESULT_FILES_MAX`, and how many are left out.
+ * An album's files as a result lists them: those whose name the search matched first (`matched`: their ids, `matched_files`; T4
+ * part 3, item 6), so the one a search by a file's name found leads; then the others, each group in the sender's order; at most `RESULT_FILES_MAX`, and how many are left out.
  */
 export function listedFiles<F extends { id: string }>(files: readonly F[], matched: readonly string[]): { listed: F[]; more: number } {
   const hit = files.filter((f) => matched.includes(f.id));
@@ -213,10 +211,8 @@ export function listedFiles<F extends { id: string }>(files: readonly F[], match
   return { listed, more: files.length - listed.length };
 }
 
-/** What the search read in its transaction. */
-interface Found {
-  /** With what the statement matched of each (`matched_files`), so an album's matched files lead (`listedFiles`). */
-  rows: MatchedSearchRow[];
+/** What the search read. (`rows` with what matched of each, so an album's matched files lead: `listedFiles`.) */
+interface Found extends FoundRows {
   /** Whose words it looked for (`from`, `fromAccount`: messages/search.ts), as it came to understand `Asked.from`: what is looked for elsewhere too. */
   whose: { from: string | null; fromAccount: boolean };
   /** In a group: whether everyone the reply answers is the Agent's owner (rule 3's hint). */
@@ -226,17 +222,26 @@ interface Found {
 }
 
 /** Whether `err` is Postgres cancelling a statement past its time (`statement_timeout`). */
-const timedOut = (err: unknown): boolean => (err as { code?: unknown } | null)?.code === "57014";
+export const timedOut = (err: unknown): boolean => (err as { code?: unknown } | null)?.code === "57014";
+
+/**
+ * What a search says that did not come to the beginning (messages/walk.ts): since when it has looked, so that nobody takes "nothing found"
+ * for more than that. The moment is the last message's it looked at, as a result's `when` is written.
+ */
+export function onlySince(lookedTo: Date, timeZone: string): string {
+  const { date, time } = siteDateTime(lookedTo, timeZone);
+  return `这次只看了 ${date} ${time} ${siteWeekday(lookedTo, timeZone)} 以来的消息，更早的还没有看。`;
+}
 
 /**
  * Runs one search for `scope`'s reply: refuses words too short or too heavy and dates not written as days without
- * touching the database; then, holding one of the Agent's search slots (as a person's search holds theirs: two at once,
- * four in the whole service; none free: `SEARCH_BUSY`), one read-only transaction under the search timeout
- * (`inSearchBudget`; past it: `SEARCH_TIMEOUT`). It never finds the messages the run answers (`answering`, item E: the
- * question is in the model's context already, and would otherwise match itself), so "nothing found" — and the elsewhere
+ * touching the database; then goes back through the messages, batch by batch, its batches taking turns with everybody's
+ * (messages/walk.ts; the first batch past the search timeout: `SEARCH_TIMEOUT`). It never finds the messages the run answers
+ * (`answering`, item E: the question is in the model's context already, and would otherwise match itself), so "nothing found" — and the elsewhere
  * hook with it — is decided without them. The output is `{about, more, results}` — `TOOL_MATERIAL`, then the
  * paging flag before the results (so a cut of the result, runtime/loop.ts, keeps it), the newest `SEARCH_RESULTS_MAX`
- * at most, as many as fit `TOOLS.resultMaxWeight` — or, with nothing found, `{results: [], note}`. In a group nothing
+ * at most, as many as fit `TOOLS.resultMaxWeight` — or, with nothing found, `{results: [], note}`. A search that stopped before the
+ * beginning says since when it has looked (`onlySince`: in `note`, and `more` is true). In a group nothing
  * found also starts the elsewhere hook (`ToolDeps.elsewhere`, Task 8) on its own, never awaited (`lookElsewhere`): what
  * it does or how long it takes changes nothing the model is told, nor when. A result's numbers are minted for what is
  * handed over only; what it found (`found`) and the words (`query`) go with the outcome.
@@ -250,27 +255,25 @@ export async function searchMessages(deps: ToolDeps, scope: RunScope, input: Sea
   if ((input.before !== undefined && before === null) || (input.after !== undefined && after === null)) return { output: { error: BAD_DATE } };
   const from = sender(input.from);
 
-  const taken = deps.searches.take(scope.agentId);
-  if (taken !== "taken") return { output: { error: SEARCH_BUSY } };
+  signal.throwIfAborted();
   let found: Found;
   try {
-    signal.throwIfAborted();
-    found = await inSearchBudget(deps.db, deps.config.searchStatementTimeoutMs, (t) => look(t, deps, scope, { term, from, before, after }));
+    found = await look(deps, scope, { term, from, before, after }, signal);
   } catch (err) {
     if (timedOut(err)) return { output: { error: SEARCH_TIMEOUT } };
     throw err;
-  } finally {
-    deps.searches.release(scope.agentId);
   }
+  const since = found.lookedTo && onlySince(found.lookedTo, zoneOf(scope));
+  const lookedTo = found.lookedTo ? { lookedTo: siteDateTime(found.lookedTo, zoneOf(scope)).date } : {};
 
   if (found.rows.length === 0) {
     // Only a group's nothing starts the elsewhere hook (a social conversation never looks anywhere else).
     if (scope.place === "group") lookElsewhere(deps, scope, { term, ...found.whose, before, after });
     const note = scope.place === "social" ? NOT_FOUND_HERE : scope.place === "group" ? NOT_FOUND_IN_GROUP + (found.ownerAsked ? ASK_ME_AT_HOME : "") : NOT_FOUND;
-    return { output: { results: [], note }, query: term };
+    return { output: since ? { more: true, results: [], note: note + since } : { results: [], note }, query: term, ...lookedTo };
   }
-  const { results, refs, more } = fit(found, deps, scope, term);
-  return { output: { about: TOOL_MATERIAL, more, results }, found: refs, query: term };
+  const { results, refs, more } = fit(found, deps, scope, term, since);
+  return { output: { about: TOOL_MATERIAL, more, ...(since ? { note: since } : {}), results }, found: refs, query: term, ...lookedTo };
 }
 
 /**
@@ -286,8 +289,8 @@ function lookElsewhere(deps: ToolDeps, scope: RunScope, ask: ElsewhereAsk): void
     .catch((err: unknown) => deps.log.warn({ runId: scope.id, kind: (err as { name?: unknown } | null)?.name ?? typeof err }, "agent tool: the elsewhere hook failed"));
 }
 
-/** The search's one transaction: where it may look, then the rows; in a group with nothing found, who asked. */
-async function look(t: Tx, deps: ToolDeps, scope: RunScope, o: Asked): Promise<Found> {
+/** Where the search may look, then the rows; in a group with nothing found, who asked. */
+async function look({ db, searches, config }: ToolDeps, scope: RunScope, o: Asked, signal: AbortSignal): Promise<Found> {
   let conversationIds: string[];
   let window = null;
   let line = 0;
@@ -295,12 +298,12 @@ async function look(t: Tx, deps: ToolDeps, scope: RunScope, o: Asked): Promise<F
     // A group or a social conversation: exactly this one, up to what the reply had heard — in a group also after its asker's line; a
     // social reply is shown the whole conversation it can see (no asker's line), as its context is (agents/context.ts).
     conversationIds = [scope.conversationId];
-    line = scope.place === "group" ? await askerLine(t, scope.id) : 0;
+    line = scope.place === "group" ? await askerLine(db, scope.id) : 0;
     window = { conversationId: scope.conversationId, after: line, upTo: scope.heardTo };
   } else {
     // The Agent's own conversation and its groups; never a social conversation, enforced HERE, in the statement that lists where to
     // look (a stranger's words must not enter the context that holds the owner's notes and full tools): `groupPlaceSql` or its own.
-    const { rows } = await t.query<{ id: string }>(
+    const { rows } = await db.query<{ id: string }>(
       `select m.conversation_id as id
          from memberships m join conversations c on c.id = m.conversation_id
         where m.principal_id = $1 and m.left_seq is null and (m.conversation_id = $2 or ${groupPlaceSql("c")})
@@ -314,24 +317,24 @@ async function look(t: Tx, deps: ToolDeps, scope: RunScope, o: Asked): Promise<F
   }
   let from = o.from?.name ?? null, fromAccount = o.from?.account === true;
   // An `@…` that is somebody's account in these conversations is that account, whatever anybody is called; else it is a name after an `@`.
-  if (o.from?.account === "maybe") fromAccount = await isAccountIn(t, conversationIds, o.from.name);
+  if (o.from?.account === "maybe") fromAccount = await isAccountIn(db, conversationIds, o.from.name);
   // 备注名, slice 2: here — the owner's own conversation, and nowhere else — a `from` that is the name the owner gave someone means
   // that one (their handle is what the statement matches, and nobody else's name).
   if (scope.place === "own" && from !== null && !fromAccount) {
-    const called = await handleByRemark(t, scope.ownerId, from);
+    const called = await handleByRemark(db, scope.ownerId, from);
     if (called !== null) [from, fromAccount] = [called, true];
   }
   // Never what this run answers and is shown (in a group its calls and the latest message it covers; in its own
   // conversation the owner's messages its call shows, from `shownFrom`): its model has them already, and a question would
-  // match itself (item E). Left out in the same statement, so the page and `more` count what is left.
+  // match itself (item E). Left out by the search itself, so the page and `more` count what is left.
   const answering = { runId: scope.id, conversationId: scope.conversationId, shownFrom: scope.shownFrom ?? null };
   // Never an errand's report (`withoutReports`): a report is inert and in no Agent search (errands B3, T9).
   // An errand to a person (the integrated fix round, G): in a social conversation never a message of a person thread (`withoutThreads`,
   // open or closed card), as no ordinary run's context holds one (agents/context.ts `notThread`). No errand run of a person thread is
   // offered this tool: its thread is its loader's (errands/loaders.ts). Until errands to a person are built, the statement is as it was.
   // (P7b: and only with errands on, as the context's page — with errands off the statement is as it was.)
-  const withoutThreads = scope.place === "social" && deps.config.errands.enabled ? { withoutThreads: true } : {};
-  const rows = await searchRows(t, scope.agentId, {
+  const withoutThreads = scope.place === "social" && config.errands.enabled ? { withoutThreads: true } : {};
+  const { rows, lookedTo } = await searchRows({ db, searches, config, signal }, scope.agentId, {
     conversationIds,
     ...o,
     from,
@@ -342,17 +345,16 @@ async function look(t: Tx, deps: ToolDeps, scope: RunScope, o: Asked): Promise<F
     answering,
     withoutReports: true,
     ...withoutThreads,
-    choices: deps.config.chatChoices === "on" && scope.place !== "social",
-    matched: true,
+    choices: config.chatChoices === "on" && scope.place !== "social",
     limit: SEARCH_RESULTS_MAX + 1,
   });
   let ownerAsked = false;
   if (scope.place === "group" && rows.length === 0) {
-    const asked = await t.query<{ only: boolean | null }>("select coalesce(asker_ids, '{}') = array[$2::uuid] as only from agent_runs where id = $1", [scope.id, scope.ownerId]);
+    const asked = await db.query<{ only: boolean | null }>("select coalesce(asker_ids, '{}') = array[$2::uuid] as only from agent_runs where id = $1", [scope.id, scope.ownerId]);
     ownerAsked = asked.rows[0]?.only === true;
   }
   const elsewhere = [...new Set(rows.map((r) => r.conversation_id))].filter((id) => scope.place !== "own" || id !== scope.conversationId);
-  return { rows, whose: { from, fromAccount }, ownerAsked, namesakes: await namesakesIn(t, elsewhere) };
+  return { rows, lookedTo, whose: { from, fromAccount }, ownerAsked, namesakes: await namesakesIn(db, elsewhere) };
 }
 
 /** The longest numbers a reply's search can mint (`refs.ts`: six digits), whose tokens results are measured with. */
@@ -361,7 +363,8 @@ const WIDEST_FILE = "f999999";
 
 /**
  * The results handed over: the newest first, at most `SEARCH_RESULTS_MAX`, then as many as fit `TOOLS.resultMaxWeight`
- * whole (measured with the widest numbers, then numbered); `more` when any found were left out. Who wrote each (`name｜
+ * whole (measured with the widest numbers and with `since`, `onlySince`, then numbered); `more` when any found were left out or not
+ * everything was looked at. Who wrote each (`name｜
  * role`, as a group's labels name people, `callName`: by account, never by what anyone wrote; `你自己` for the Agent), when (the
  * site's time, `YYYY-MM-DD HH:mm 周X`), what (`excerpt`), where (in the Agent's own conversation, a group's title for
  * what was said there), and a file's number and name (a call the run answers, which its model is shown as its text only
@@ -369,7 +372,7 @@ const WIDEST_FILE = "f999999";
  * stored (no stored text holds a citation: what looks like one is what someone wrote). Each message and file is named
  * by its number as the model is shown it, `〔m1〕` (`ref`, refs.ts): the only numbers it can cite.
  */
-function fit(found: Found, deps: ToolDeps, scope: RunScope, term: string): { results: Result[]; refs: MessageRef[]; more: boolean } {
+function fit(found: Found, deps: ToolDeps, scope: RunScope, term: string, since: string | null): { results: Result[]; refs: MessageRef[]; more: boolean } {
   const clean = cleanToolText(scope);
   const drafts = found.rows.slice(0, SEARCH_RESULTS_MAX).map((row) => {
     const seq = Number(row.seq);
@@ -395,9 +398,10 @@ function fit(found: Found, deps: ToolDeps, scope: RunScope, term: string): { res
     return { result, at: { conversationId: row.conversation_id, seq }, attachmentId: file?.id ?? null, albumIds: listed.map((f) => f.id) };
   });
   let kept = drafts.length;
-  let more = found.rows.length > SEARCH_RESULTS_MAX;
+  let more = found.rows.length > SEARCH_RESULTS_MAX || since !== null;
   const max = deps.config.tools.resultMaxWeight;
-  const weighs = (n: number, m: boolean) => weight(JSON.stringify({ about: TOOL_MATERIAL, more: m, results: drafts.slice(0, n).map((d) => d.result) }));
+  const note = since ? { note: since } : {};
+  const weighs = (n: number, m: boolean) => weight(JSON.stringify({ about: TOOL_MATERIAL, more: m, ...note, results: drafts.slice(0, n).map((d) => d.result) }));
   while (kept > 1 && weighs(kept, true) > max) {
     kept--;
     more = true;
@@ -409,7 +413,7 @@ function fit(found: Found, deps: ToolDeps, scope: RunScope, term: string): { res
   if (kept === 1 && weighs(1, more) > max) {
     const draft = shown[0]!;
     const first = draft.result;
-    const without = () => weight(JSON.stringify({ about: TOOL_MATERIAL, more, results: [{ ...first, text: "" }] }));
+    const without = () => weight(JSON.stringify({ about: TOOL_MATERIAL, more, ...note, results: [{ ...first, text: "" }] }));
     while (first.files !== undefined && first.files.length > 1 && without() > max) {
       first.files.pop();
       draft.albumIds.pop();

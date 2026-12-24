@@ -80,6 +80,24 @@ describe("the line under an answer", () => {
     expect([...li(2).querySelectorAll(".msg-meta .tag")].some((t) => t.textContent === "定时")).toBe(false);
   });
 
+  it("comes after the reply it stands under: a list at its newest message stays there, one scrolled up does not move", async () => {
+    const answer = deferred();
+    const { transport } = await openChat({ api: { getConversationTimers: vi.fn(() => answer.promise) } });
+    expect(lineIn(3)).toBeNull();
+    const list = document.querySelector("ol.messages");
+    let top = 0;
+    for (const [name, get] of [["scrollHeight", () => 3000], ["clientHeight", () => 600]]) Object.defineProperty(list, name, { configurable: true, get });
+    Object.defineProperty(list, "scrollTop", { configurable: true, get: () => top, set: (v) => (top = v) });
+    answer.resolve({ timers: [timer()] });
+    await flush();
+    expect(lineIn(3)).toBeTruthy();
+    expect(top).toBe(3000);
+    top = 100;
+    fireEvent.scroll(list);
+    await push(transport, { type: "timers", conversationId: A1 });
+    expect(top).toBe(100);
+  });
+
   it("停掉 stops it at once, with no question: the reply that set it says 已停掉, the reply it made shows no line any more", async () => {
     const { routes } = await openChat();
     await click(within(lineIn(3)).getByRole("button", { name: "停掉" }));

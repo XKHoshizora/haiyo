@@ -2,6 +2,7 @@ import type { AgentRow } from "../agents/store.ts";
 import type { Config } from "../config.ts";
 import type { Db, Queryable, Tx } from "../db.ts";
 import { disabledSql } from "../principals/active.ts";
+import { didOpen } from "../words/lock.ts";
 import { weight, weightOf } from "./weight.ts";
 
 /**
@@ -10,7 +11,7 @@ import { weight, weightOf } from "./weight.ts";
  * reader for replies (`selfFor`), which answers only a reply to the owner's own words in their own conversation, and one for the owner's
  * page (`selfPage`). Everything else runs as if there were no text.
  *
- * This file is the only code that names the table (migration 179; tests/self-places.test.ts holds it to that). self-writer.ts adds to it,
+ * This file is the only code that names the table (migration 181; tests/self-places.test.ts holds it to that). self-writer.ts adds to it,
  * once a week at most; nothing of the Agent's changes a sentence or takes one out, but a persona that no longer goes with it. The owner
  * may rewrite one or take it out: the Agent's stays in the table then, so that it is not written again. It is there only while the Agent's
  * own lines it rests on are (`HOLDS`); the hourly clean-up deletes what is not (`clearSelf`). Nothing of it is ever logged.
@@ -62,12 +63,12 @@ export async function readSelf(q: Queryable, agentId: string): Promise<{ now: Se
 
 /**
  * THE one way the text reaches a model that answers somebody: none unless it is there for this owner (`selfOn`) and the Agent keeps notes;
- * then the owner's own sentences, and the Agent's that were asked about beside the persona as it is now. The caller is agents/port-impl.ts,
- * for a reply to the owner's own words in their own conversation and nothing else.
+ * then the owner's own sentences, and the Agent's that were asked about beside the persona as it is now; none that did not open
+ * (words/lock.ts). The caller is agents/port-impl.ts, for a reply to the owner's own words in their own conversation and nothing else.
  */
 export async function selfFor(q: Queryable, config: LearnConfig, agent: Pick<AgentRow, "id" | "ownerId" | "memory" | "persona" | "personaVersion">): Promise<string[]> {
   if (!selfOn(config, agent.ownerId) || !agent.memory || agent.persona === "") return [];
-  return (await readSelf(q, agent.id)).now.filter((l) => l.byOwner || l.personaVersion === agent.personaVersion).map((l) => l.text);
+  return (await readSelf(q, agent.id)).now.filter((l) => (l.byOwner || l.personaVersion === agent.personaVersion) && didOpen(l.text)).map((l) => l.text);
 }
 
 export interface SelfPage {

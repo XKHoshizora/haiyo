@@ -10,6 +10,7 @@ import type { Question } from "../judge/client.ts";
 import { postingRun } from "../messages/read.ts";
 import { ownerActive } from "../principals/active.ts";
 import { guardHit, type GuardedText } from "../vault/verbatim.ts";
+import { didOpen } from "../words/lock.ts";
 import { reviewCall, type MemoryCallReport } from "./call.ts";
 import { cleanText, modelNote } from "./clean.ts";
 import { languageRule, type MemoryLanguage } from "./language.ts";
@@ -198,8 +199,8 @@ async function namesAround(q: Queryable, agent: Pick<AgentRow, "id" | "ownerId">
         union select case when f.lo_id = $1 then f.hi_id else f.lo_id end from agent_friendships f where f.state = 'live' and $1 in (f.lo_id, f.hi_id)
         union select theirs.principal_id from memberships mine join memberships theirs on theirs.conversation_id = mine.conversation_id and theirs.left_seq is null
                where mine.principal_id = $2 and mine.left_seq is null)
-     union select owner_appellation from agents where principal_id = $1
-     union select appellation from agent_appellations where agent_id = $1`,
+     union all select owner_appellation from agents where principal_id = $1
+     union all select appellation from agent_appellations where agent_id = $1`,
     [agent.id, agent.ownerId],
   );
   return rows.flatMap(({ name }) => (name !== null && [...name].length >= 2 ? [name] : []));
@@ -226,7 +227,7 @@ export async function runSelfJob(deps: PipelineDeps, job: SelfJob, ctx: Pick<Rev
   const now = new Date(deps.now());
   const taken = await claimSelf(db, config, job.agentId, now);
   const agent = await reviewableAgent(db, job.agentId);
-  if (taken === null || agent === null || weight(agent.persona) > PERSONA_FITS || (await noChecksLeft(db, config, agent.ownerId))) return;
+  if (taken === null || agent === null || weight(agent.persona) > PERSONA_FITS || !didOpen(agent.persona) || (await noChecksLeft(db, config, agent.ownerId))) return;
 
   const ask = async (questions: readonly Question[], state: object): Promise<(key: string) => number | undefined> => {
     const { answers } = await askAllOutcome({ db, judge: deps.judge, config, log, ownerId: agent.ownerId }, JSON.stringify(state), questions, "self", {
@@ -240,8 +241,9 @@ export async function runSelfJob(deps: PipelineDeps, job: SelfJob, ctx: Pick<Rev
     };
   };
 
-  // The persona was changed: what stands is asked about beside the new one, in one request. One without an answer stays, and is asked again.
-  const old = (await readSelf(db, agent.id)).now.filter((l) => !l.byOwner && l.personaVersion !== agent.personaVersion);
+  // The persona was changed: what stands is asked about beside the new one, in one request. One without an answer stays, and is asked again;
+  // so does one that did not open (words/lock.ts), of which nothing can be asked.
+  const old = (await readSelf(db, agent.id)).now.filter((l) => !l.byOwner && l.personaVersion !== agent.personaVersion && didOpen(l.text));
   if (old.length > 0) {
     const texts = old.map((l) => l.text);
     const answer = await ask(personaQuestions(texts), personaState(agent.persona, texts));

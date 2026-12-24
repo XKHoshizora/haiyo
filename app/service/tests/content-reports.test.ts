@@ -2,11 +2,13 @@ import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { lockConversation } from "../src/conversations/store.ts";
 import { insertMessage } from "../src/messages/model.ts";
+import { unreadTotal } from "../src/sync/unread.ts";
 import { COMMANDS } from "../src/admin/commands.ts";
 import { api, befriend, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useProbeBlobs } from "./helpers/blobs.ts";
 import { useApp } from "./helpers/harness.ts";
+import { holding } from "./helpers/holding.ts";
 import { scriptedGateway } from "./helpers/models.ts";
 import { MULTIPART, multipart } from "./helpers/multipart.ts";
 import { ADMIN_ENV, clearOperators, enrolledOwner, type Owner } from "./helpers/operators.ts";
@@ -159,9 +161,9 @@ describe("message.hide {reportId}", () => {
       const card = { ...(kind === "choices" ? {} : { mode: kind }), askedId: w.c.id, sourceSeq: Number(source), question: "选哪个", options: ["甲", "乙"] };
       const question = await insertMessage(t, w.g, agent.id, "text", { text: "答", card }, randomUUID());
       await t.query(
-        `insert into message_cards(message_id, conversation_id, agent_id, asked_id, source_seq, kind, closes_at, search_text)
-         values ($1,$2,$3,$4,$5,$7,now()+interval '1 day',$6)`,
-        [question.id, w.g, agent.id, w.c.id, source, [card.question, ...card.options].join(" "), kind],
+        `insert into message_cards(message_id, conversation_id, agent_id, asked_id, source_seq, kind, closes_at)
+         values ($1,$2,$3,$4,$5,$6,now()+interval '1 day')`,
+        [question.id, w.g, agent.id, w.c.id, source, kind],
       );
       if (kind !== "choices") {
         await t.query("insert into card_answers(message_id,person_id,options) values ($1,$2,'{0}')", [question.id,w.a.id]);
@@ -210,6 +212,44 @@ describe("message.hide {reportId}", () => {
     expect((await reportContent(w.a, { kind: "message", conversationId: w.g, seq: Number(seq), attach: true })).status).toBe(404);
   }, 120_000);
 
+  it("neither a recall nor a removal leaves a number behind, and a read half way leaves the lines after it: in the sync, the one chat and the phone's number alike", async () => {
+    const owner = await enrolledOwner(app, db);
+    const { a, b, g } = await world();
+    const direct = (await api(people, b, "GET", "/api/sync")).json.conversations.find((c: { peerId?: string }) => c.peerId === a.id).id as string;
+    const agent = await mustCreateAgent(people, b, { model: { source: "site", id: "fast" } });
+    for (const id of [direct, g, agent.conversationId]) {
+      const own = id === agent.conversationId;
+      const line = async () => own
+        ? (await db.tx(async (t) => { await lockConversation(t, id); return insertMessage(t, id, agent.id, "text", { text: "行" }, randomUUID()); })).seq
+        : Number(await say(a, id, "行"));
+      const seqs: number[] = [];
+      for (let i = 0; i < 5; i++) seqs.push(await line());
+      const unread = async (): Promise<number> => {
+        const { json } = await api(people, b, "GET", "/api/sync");
+        const entry = json.conversations.find((c: { id: string }) => c.id === id);
+        expect((await api(people, b, "GET", `/api/conversations/${id}`)).json).toEqual(entry);
+        expect([json.unreadTotal, (await unreadTotal(db, b.id, app.deps.config)).total]).toEqual([entry.unread, entry.unread]);
+        return entry.unread;
+      };
+      const hide = async (seq: number) => {
+        const report = await reportContent(b, { kind: "message", conversationId: id, seq, attach: false });
+        expect(report.status).toBe(201);
+        expect((await proven(owner, "message.hide", { reportId: report.json.id })).status).toBe(200);
+      };
+      const read = async (seq: number) => expect((await api(people, b, "POST", `/api/conversations/${id}/read`, { seq })).status).toBe(200);
+      expect(await unread()).toBe(5);
+      await hide(seqs[3]!);
+      expect(await unread()).toBe(4);
+      // (An Agent's line is nobody's to take back.)
+      if (own) await hide(seqs[1]!);
+      else expect((await api(people, a, "POST", `/api/conversations/${id}/messages/${seqs[1]}/recall`, {})).status).toBe(200);
+      expect(await unread()).toBe(3);
+      await read(seqs[2]!);
+      expect(await unread()).toBe(1);
+      await read(seqs[4]!);
+      expect(await unread()).toBe(0);
+    }
+  });
   it("an Agent answers nothing of a removed message: of two calls it answers the one left, and a reply being written to the only one is never posted", async () => {
     const owner = await enrolledOwner(app, db);
     const w = await world();
@@ -359,7 +399,7 @@ describe("the re-review of 2026-12-16 (round 3)", () => {
     const sock = await socketOf(w.a);
     const id = (await reportContent(w.b, { kind: "message", conversationId: w.g, seq, attach: false })).json.id as string;
     expect((await proven(owner, "message.hide", { reportId: id })).status).toBe(200);
-    expect((await db.query("select count(*)::int as n from messages where body::text like '%HEARD_CANARY%'")).rows[0].n).toBe(0);
+    expect(await holding(db, "HEARD_CANARY", "select body as words from messages")).toBe(0);
     const again = await sock.next((e) => e.type === "message" && e.message?.seq === notice.seq && e.message?.conversationId === x.conversationId);
     expect(JSON.stringify(again)).not.toContain("HEARD_CANARY");
   }, 120_000);
@@ -382,7 +422,7 @@ describe("the re-review of 2026-12-16 (round 3)", () => {
     expect((await proven(owner, "message.hide", { reportId: id })).status).toBe(200);
     // The change's record (its stable link) loses the words; the unlinked notice is left as it was.
     expect(JSON.stringify((await db.query("select ops from memory_changes where id = $1", [change])).rows[0].ops)).not.toContain("OLD_CANARY");
-    expect((await db.query("select count(*)::int as n from messages where conversation_id = $1 and body::text like '%OLD_CANARY%'", [x.conversationId])).rows[0].n).toBe(1);
+    expect(await holding(db, "OLD_CANARY", "select body as words from messages where conversation_id = $1", [x.conversationId])).toBe(1);
   }, 120_000);
 
   it("a summary covering an Agent's reply by the place of the question it answered is dropped with the reply", async () => {

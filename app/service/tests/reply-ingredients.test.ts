@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { parseSync, type ESTree } from "vite";
 import { expect, it, vi } from "vitest";
 import { groupRuns, runAudience } from "../src/agents/runs.ts";
+import { yourTurn } from "../src/agents/friends/said-before.ts";
 import { chatLines } from "../src/agents/friends/turns.ts";
 import { NOTHING, UNAVAILABLE } from "../src/agents/runtime/port.ts";
 import {
@@ -170,6 +171,8 @@ const rows: Row[] = [
   ["askRules ASK_RULES_ANSWER ASK_RULES_TO_PERSON", "ask_agent", Y, O, O, P, T],
   ["choice instruction", "只有调用 offer_choices", Y, Y, S, P, T],
   ["poll instruction", "只有调用 start_poll", G, Y, S, P, T],
+  // (Last of the messages, in both kinds of group: group-your-turn.test.ts.)
+  ["yourTurn", c => JSON.stringify(c.messages).includes(yourTurn(["同名"])[0]!.text.split("。")[0]!), G, "no: no other Agent has spoken", G, G, "no: no other Agent has spoken"],
   ["current_time", tool("current_time"), Y, Y, Y, P, Y],
   ["search_web", tool("search_web"), Y, Y, Y, P, Y],
   ["search_messages", tool("search_messages"), Y, Y, Y, P, T],

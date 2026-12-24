@@ -11,11 +11,12 @@ import { errandsNotBuilt } from "../src/errands/seams.ts";
 import { disclosedSet, takeOwed } from "../src/errands/store.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
-import { remarksSaidSql } from "../src/principals/remarks.ts";
+import { remarksSaid, remarksSaidSql, type RemarksRead } from "../src/principals/remarks.ts";
+import type { Queryable } from "../src/db.ts";
 
-/** What `remarksSaidSql` reads for `ownerId` in `conversationId` up to `upTo` (the column, asked alone). */
-const remarksSaid = async (q: { query: (text: string, values: unknown[]) => Promise<{ rows: Array<{ said: unknown }> }> }, ownerId: string, conversationId: string, upTo: number) =>
-  (await q.query(`select ${remarksSaidSql()} as said`, [ownerId, conversationId, upTo])).rows[0]!.said;
+/** What `remarksSaid` makes of what `remarksSaidSql` reads for `ownerId` in `conversationId` up to `upTo` (the column, asked alone). */
+const saidOf = async (q: Queryable, ownerId: string, conversationId: string, upTo: number) =>
+  remarksSaid((await q.query<{ said: RemarksRead }>(`select ${remarksSaidSql()} as said`, [ownerId, conversationId, upTo])).rows[0]!.said);
 import { api, befriend, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { hermetic } from "./errands-b-config.ts";
@@ -527,7 +528,7 @@ describe("the passage: whom the 备注名 the owner just used mean", () => {
     // The owner's latest messages: 小孩 still among them; 老李 now too — ordered by the 备注名.
     await say(a, x.own, "老李呢");
     expect(String((await runWith("好的。")).system)).toBe(`${plain}\n\n${passageOf(["小孩", zhou, "小周"], ["老李", li, "小李"])}`);
-    expect(await remarksSaid(db, a.id, x.own, Number.MAX_SAFE_INTEGER)).toEqual([
+    expect(await saidOf(db, a.id, x.own, Number.MAX_SAFE_INTEGER)).toEqual([
       { remark: "小孩", name: "小周", handle: zhou.handle },
       { remark: "老李", name: "小李", handle: li.handle },
     ]);

@@ -163,7 +163,7 @@ place that keeps the ledger summing to the balance.
 
 ### C.1 Candidates
 
-**1. Our own `/admin` section (React + Fastify).** License: ours ([MIT](../../LICENSE)). Attaches: `/api/admin/*` routes in the
+**1. Our own `/admin` section (React + Fastify).** License: ours. Attaches: `/api/admin/*` routes in the
 same service, a lazy-loaded section of the existing web app. Auth: our own Better Auth login plus an operator role, with 2FA
 (Better Auth's [two-factor plugin](https://www.better-auth.com/docs/plugins/2fa): TOTP, backup codes, trusted devices).
 Better Auth's [admin plugin](https://www.better-auth.com/docs/plugins/admin) (same library, [MIT](https://github.com/better-auth/better-auth/blob/main/LICENSE.md))

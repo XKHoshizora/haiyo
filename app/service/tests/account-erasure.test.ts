@@ -15,7 +15,9 @@ import { api, signIn, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { seedErrand } from "./helpers/errands.ts";
 import { NO_ANSWER_FLOOR, useApp } from "./helpers/harness.ts";
+import { holding } from "./helpers/holding.ts";
 import { ADMIN_ENV, clearOperators, enrolledOwner, makePerson } from "./helpers/operators.ts";
+import { loseKey } from "./helpers/unopened.ts";
 
 /**
  * The erasure of a deleted account, against the independent review of 2026-12-16 (its nine findings) and the owner's rulings on it: the
@@ -127,6 +129,28 @@ describe("the erasure completes whatever the person did", () => {
   });
 });
 
+it("a receipt of which a part did not open keeps its ids and loses that part: it may be about them", async () => {
+  const o = await enrolledOwner(app, db);
+  await db.query("update operators set linked_principal_id = $2, link_confirmed_at = now() where id = $1", [o.operatorId, (await makePerson(db, `me_${randomUUID().slice(0, 6)}`)).id]);
+  await setCeiling(db, "owner", 10_000n * 1_000_000n);
+  const [p, other] = [await person(), await person()];
+  const granted = async (id: string) => {
+    const b = { operationId: randomUUID(), input: { principalId: id, points: "5" }, reasonCategory: "trial", caseRef: "R-1224-1" };
+    expect((await o.b.call("POST", "/api/admin/commands/account.grant", b)).status).toBe(200);
+    return b.operationId;
+  };
+  const [lost, read, theirs] = [await granted(p.id), await granted(p.id), await granted(other.id)];
+  const back = await loseKey(db, "admin_operations.receipt", "id = any($1::uuid[])", [[lost, theirs]]);
+  expect((await del(p)).status).toBe(200);
+  await due(p.id);
+  await eraseDue(deps());
+  expect(await erased(p.id)).toBe(true);
+  await expect(back()).resolves.toBeUndefined();
+  const receipt = async (id: string) => (await db.query<{ r: string }>("select receipt::text as r from admin_operations where id = $1", [id])).rows[0]!.r;
+  for (const id of [lost, read]) expect([(await receipt(id)).includes(p.id), (await receipt(id)).includes(p.handle)]).toEqual([true, false]);
+  expect((await receipt(theirs)).includes(other.handle)).toBe(false);
+});
+
 describe("everything they owned goes", () => {
   it("their Agent's chat to the last notice (the vault's lines in it: BLOCK 3), and a group only they and their Agents were in, its files held for the sweep (BLOCK 4)", async () => {
     const p = await person();
@@ -148,7 +172,7 @@ describe("everything they owned goes", () => {
     await eraseDue(deps());
     expect(await erased(p.id)).toBe(true);
     for (const canary of ["VAULT_CANARY", "SOLO_CANARY"]) {
-      expect([canary, (await db.query("select count(*)::int as n from messages where body::text like $1", [`%${canary}%`])).rows[0].n]).toEqual([canary, 0]);
+      expect([canary, await holding(db, canary, "select body as words from messages")]).toEqual([canary, 0]);
     }
     expect((await db.query("select count(*)::int as n from attachments where conversation_id = $1", [solo])).rows[0].n).toBe(0);
     expect((await db.query("select count(*)::int as n from pending_blobs where key = $1", [key])).rows[0].n).toBe(1);

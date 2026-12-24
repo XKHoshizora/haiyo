@@ -55,7 +55,7 @@ import { firstLookFailed, firstLookSql, firstLookTurn, lookPrice, type Portrait 
 import { ledgerOn } from "../images/settings.ts";
 import { timedToAnswer } from "./timers/store.ts";
 import { ownerExchange } from "./exchange.ts";
-import { friendNamedSql } from "./tell/tool.ts";
+import { friendNamed, friendNamedSql, type FriendsRead } from "./tell/tool.ts";
 import { saidShown, timedTurn } from "./timers/words.ts";
 import { loadExtension, loadStep, saidWhen } from "../errands/loaders.ts";
 import { finalLineTokens } from "./runtime/loop.ts";
@@ -110,7 +110,7 @@ import {
   agentGroupSystemText,
   groupStartTurn,
 } from "./runtime/prompt.ts";
-import { outwardSql, type OutwardWords, remarksSaidSql, saidOutward } from "../principals/remarks.ts";
+import { outwardSql, type OutwardWords, type RemarksRead, remarksSaid, remarksSaidSql, saidOutward } from "../principals/remarks.ts";
 import { dropRefusedCalls, ownerCallOf, ownerWroteACall, type Announced } from "./runs.ts";
 import { originOnly } from "./origin.ts";
 import { lockAgent, type AgentRow } from "./store.ts";
@@ -119,7 +119,7 @@ import { exactTs } from "../memory/write.ts";
 import { guardState } from "../errands/guard.ts";
 import { friendChatOf } from "../social/friend-chat.ts";
 import { askedOf, groupPeople, groupRoster, quietHours, seqsOf, turnSpeaks, type FriendTurn, type GroupCause } from "./friends/groups.ts";
-import { saidOnce } from "./friends/said-before.ts";
+import { saidOnce, spokenSince, yourTurn } from "./friends/said-before.ts";
 import { besideNote } from "./runtime/beside.ts";
 import { tapNote } from "./tools/ask.ts";
 import { siteDateTime } from "./tools/clock.ts";
@@ -612,8 +612,8 @@ export class DbAgentPort implements AgentPort {
       const column = readRecent ? (remarks ? recentSql("$4", "$2") : recentSql("$2", "$3")) : "";
       const owner = await t.query<{
         display_name: string;
-        remarked?: Array<{ remark: string; name: string; handle: string }>;
-        named?: boolean;
+        remarked?: RemarksRead;
+        named?: FriendsRead;
         recent?: RecentActivity;
       }>(
         `select display_name${remarks ? `, ${remarksSaidSql()} as remarked` : ""}${mayTell ? `, ${friendNamedSql()} as named` : ""}${column} from principals where id = $1`,
@@ -623,7 +623,9 @@ export class DbAgentPort implements AgentPort {
         const budget = Math.min(900, Math.floor(resolved.contextTokens / (12 * planned)));
         flagsOf().recent = { facts: await recentActivity(t, agent, owner.rows[0]!.recent!, config.errands.enabled), budget };
       }
-      if (owner.rows[0]!.named === true) flagsOf().named = true;
+      const [remarkedRead, friendsRead] = [owner.rows[0]!.remarked, owner.rows[0]!.named];
+      const namesFriend = friendsRead !== undefined && friendNamed(friendsRead);
+      if (namesFriend) flagsOf().named = true;
       const recent = activity ? flagsOf().recent : undefined;
       const displayName = owner.rows[0]!.display_name;
       // What its Agent may be shown of its memory here (`notesFor`'s rules), read once with the rest, under the same locks.
@@ -744,7 +746,7 @@ export class DbAgentPort implements AgentPort {
       const { look, groupLook } = replyLook(state, place, told !== null, socialScene?.other.kind ?? null);
       // 备注名, slice 2: in the Agent's own conversation with its owner — an ordinary reply there, never an errand's run (those returned
       // above) — whom the names its owner gave people mean, for the ones its owner's latest messages hold; last in its system text.
-      const remarked = remarksPassage(owner.rows[0]!.remarked ?? []);
+      const remarked = remarksPassage(remarkedRead === undefined ? [] : remarksSaid(remarkedRead));
       // One extra fact for ONE reply in the owner's conversation. It travels in the measured part of both plans, disappearing
       // with the tool if the model cannot take it. The invitation itself asks nothing of a tool, as a confirmation never does.
       let lookOffer: { points: string; ordinary: boolean } | undefined;
@@ -816,8 +818,10 @@ export class DbAgentPort implements AgentPort {
         ? await invitationAt(t, run.conversationId, Number(state.origin_seq), config, true)
         : null;
       if (away && calls.length === 0 && told === null && !invitation && timed === null) return { end: NOTHING_LEFT };
+      // Not for a reply nobody asked for, one that tells or does something it was given, or one that owes several calls an answer.
+      const turn = calls.length === 1 && !unasked && told === null && timed === null && !state.follow_up_of ? { turn: calls[0]! } : {};
       const cap = group
-        ? { maxTokens: config.agentGroupContextTokens, maxMessages: GROUP_CONTEXT_MESSAGES, after: invitation ? covers : line, calls, namesakes: scene?.namesakes }
+        ? { maxTokens: config.agentGroupContextTokens, maxMessages: GROUP_CONTEXT_MESSAGES, after: invitation ? covers : line, calls, namesakes: scene?.namesakes, ...turn }
         : social
           ? { maxTokens: config.agentGroupContextTokens, maxMessages: GROUP_CONTEXT_MESSAGES, after: 0, calls, place: "social" as const, namesakes: socialScene?.namesakes }
           : null;
@@ -905,7 +909,7 @@ export class DbAgentPort implements AgentPort {
               ...(target ? { choices: true, poll: !!poll } : {}),
               ...tapped,
               ...(activity ? { activity: true as const } : {}),
-              ...(owner.rows[0]!.named === true ? { tell: true as const } : {}),
+              ...(namesFriend ? { tell: true as const } : {}),
               ...(drawFor !== null ? { draw: true } : {}),
               ...(mayWeb ? { web: true } : {}),
               ...(ask ? { ask: true } : {}),
@@ -1179,13 +1183,17 @@ export class DbAgentPort implements AgentPort {
     if (friend && row.redraft) entries.push({ role: "user", text: FRIEND_REDRAFT_TURN, attachments: [], created: true });
     // Nothing to answer: the chat is empty and this is no opener, or its last word is the Agent's own (it has said what it wanted).
     if (entries.at(-1)?.role !== "user") return { end: NOTHING_LEFT };
+    // An answer to one line, no redraft and nothing it announced: what other Agents have just said is no news to anybody.
+    if (cause && answer && !row.redraft && !state.follow_up_of && seqsOf(cause).length === 1)
+      entries.push(...yourTurn(spokenSince(lines.map((l) => ({ seq: l.seq, agent: l.agent, as: l.senderId === agent.id ? null : l.as })), cause.seq)));
     const covers = lines.at(-1)?.seq ?? Number(state.covers_seq ?? 0);
     // A group turn has text alone, so the cost of each labelled line is known here. Set aside the
     // lines it answers BEFORE the newest replies spend the budget. A pin alone could be left with no
     // words at all. Keep the newest suffix that fits after them, once and in order. If even those
     // alone are too long they get the usual treatment of the newest messages, including the minimum.
     const answered = new Set(answer ? seqsOf(cause) : []);
-    const pins = places.flatMap((seq, i) => (answered.has(seq) ? [i] : []));
+    // The line that closes the turn is set aside with them: it goes with whatever is left of what it answers.
+    const pins = entries.flatMap((e, i) => (e.closes || answered.has(places[i]!) ? [i] : []));
     const history = (budget: number) => {
       let room = pins.reduce((left, i) => left - minimalTokens(entries[i]!, planned), budget);
       for (let i = entries.length - 1; i > (pins[0] ?? i); i--) {

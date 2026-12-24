@@ -45,10 +45,10 @@ async function say(owner: { cookie: string }, id: string) {
 type Row = Record<string, unknown>;
 
 async function lastReply(own: string, agent: string) {
-  return (await db.query<{ material: boolean; searches: number }>(
-    `select body @> '{"material":true}' as material, coalesce((body #>> '{lookups,search}')::int, 0) as searches
-       from messages where conversation_id = $1 and sender_id = $2 and kind = 'text' order by seq desc limit 1`, [own, agent],
+  const { body } = (await db.query<{ body: { material?: unknown; lookups?: { search?: number } } }>(
+    "select body from messages where conversation_id = $1 and sender_id = $2 and kind = 'text' order by seq desc limit 1", [own, agent],
   )).rows[0]!;
+  return { material: body.material === true, searches: body.lookups?.search ?? 0 };
 }
 
 async function room(creator: string) {
@@ -91,12 +91,13 @@ describe("what an Agent did", () => {
     const { b, agent, y } = await consult();
     const own = agent.conversationId;
     // Neither a receipt nor an interim report after the question is the ordinary answer that starts a new interval.
+    const answered = (await db.query<{ id: string }>(
+      `insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, caller_id, covers_seq)
+       values ('reply', $1, $2, $3, 'done', $3, 1) returning id`, [own, y, b.id],
+    )).rows[0]!.id;
     await db.query(
-      `with r as (insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, caller_id, covers_seq)
-                  values ('reply', $1, $2, $3, 'done', $3, 1) returning id)
-       insert into messages (conversation_id, seq, sender_id, kind, body, client_txn)
-       select $1, 10, $2, 'text', '{"text":"ok"}'::jsonb, 'ack:' || id from r
-       union all select $1, 11, $2, 'text', '{"text":"PRIVATE_INTERIM","report":true}'::jsonb, id::text from r`, [own, y, b.id],
+      `insert into messages (conversation_id, seq, sender_id, kind, body, client_txn)
+       values ($1, 10, $2, 'text', '{"text":"ok"}', $3), ($1, 11, $2, 'text', '{"text":"PRIVATE_INTERIM","report":true}', $4)`, [own, y, "ack:" + answered, answered],
     );
     await db.query("update conversations set seq = 11 where id = $1", [own]);
     const n = gateway.calls.length;
@@ -179,7 +180,8 @@ describe("what an Agent did", () => {
     const tools = replay.flatMap((m) => m.parts.flatMap((p) => p.type === "tool-result" ? [p.name] : []));
     expect(tools).toEqual(["my_activity", "current_time"]);
     const calls = replay.flatMap((m) => m.parts.flatMap((p) => p.type === "tool-call" ? [p.input] : []));
-    expect(JSON.stringify(calls) === JSON.stringify([{ from: "2020-01-01T00:00:00Z", kind: "errand" }, {}])).toBe(true);
+    // (As the model wrote them, keys in its order: the trace is stored as one locked piece, which the database does not sort.)
+    expect(JSON.stringify(calls) === JSON.stringify([{ kind: "errand", from: "2020-01-01T00:00:00Z" }, {}])).toBe(true);
     expect(JSON.stringify(replay).includes("askOwner")).toBe(false);
   });
 
@@ -204,12 +206,13 @@ describe("what an Agent did", () => {
     const { b, y } = await visit(false);
     const id = await room(b.id);
     for (const [i, lane] of ["proactive", "own"].entries()) {
+      const run = (await db.query<{ id: string }>(
+        `insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, lane, triggered_by, origin_seq, call_seqs)
+         values ('reply', $1, $2, $3, 'done', $4, 'human', $5, '{}') returning id`, [id, y, b.id, lane, 3 * i + 1],
+      )).rows[0]!.id;
       await db.query(
-        `with r as (insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, lane, triggered_by, origin_seq, call_seqs)
-                    values ('reply', $1, $2, $3, 'done', $4, 'human', $5, '{}') returning id)
-         insert into messages (conversation_id, seq, sender_id, kind, body, client_txn)
-         select $1, $5::bigint + 1, $2, 'text', '{}'::jsonb, 'ack:' || id from r
-         union all select $1, $5::bigint + 2, $2, 'text', '{}'::jsonb, id::text from r`, [id, y, b.id, lane, 3 * i + 1],
+        `insert into messages (conversation_id, seq, sender_id, kind, body, client_txn)
+         values ($1, $3, $2, 'text', '{}', $4), ($1, $5, $2, 'text', '{}', $6)`, [id, y, 3 * i + 2, "ack:" + run, 3 * i + 3, run],
       );
     }
     const items = (await api(app, b, "GET", page(y))).json.items;

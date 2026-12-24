@@ -343,6 +343,13 @@ describe("what it returns as (replayOf)", () => {
     for (const real of [false, true]) expect([real, replayOf(stored, facts(), ALL, CAP, real)![0]!.results[0]!.output]).toEqual([real, { messages_found_then: 12, text_kept_here: false, note: MESSAGES_NOTE, date: DAY }]);
   });
 
+  it("a messages search that did not look at everything: also the day it came back to, as a day or not at all", () => {
+    const stored = storedToolCalls([{ name: SEARCH_MESSAGES, round: 1, outcome: "ok", input: { query: "川菜" }, found: 0, lookedTo: "2026-11-04" }], null)!;
+    expect(replayOf(stored, facts(), ALL)![0]!.results[0]!.output).toEqual({ messages_found_then: 0, looked_back_to: "2026-11-04", text_kept_here: false, note: MESSAGES_NOTE, date: DAY });
+    expect(toolCallsOf(stored)).toEqual(stored);
+    for (const lookedTo of ["昨天", 20261104, "2026-11-04T00:00:00Z", null]) expect([lookedTo, toolCallsOf([{ ...stored[0], lookedTo }])]).toEqual([lookedTo, null]);
+  });
+
   it("a recent reply (`real`): a web search shows the excerpt it kept — the material sentence, how many came back, each page's site, title and snippet, that only an excerpt is here; with none kept, the placeholder", () => {
     const stored = storedToolCalls([web("上海 今天 天气", [1, 2, 3], 1, EXCERPTS), refused(WEB_WORDS.WEB_NO_MONEY, SEARCH_WEB, 2)], null);
     const [real, refusal] = replayOf(stored, facts(), ALL, CAP, true)!.flatMap((r) => r.results.map((x) => x.output));

@@ -528,7 +528,9 @@ button.tag { font-family: inherit; line-height: inherit; cursor: pointer; }
 @media (pointer: coarse), (max-width: 480px) {
   .btn, .memory-chip, .ams-trigger { position: relative; }
   .btn::after, .memory-chip::after, .ams-trigger::after { content: ""; position: absolute; inset: min(0px, calc(50% - 22px)); }
-  .btn:not(.btn-sm), .menu button { min-height: 40px; }
+  .btn:not(.btn-sm) { min-height: 40px; }
+  /* (Entries touching one another have no room for a reach round them: each is a finger tall itself.) */
+  .menu button { min-height: 44px; }
   .memory-actions .icon-btn { min-width: 44px; min-height: 44px; }
   .memory-add-vault { min-height: 44px; }
   .form-more > summary { min-height: 44px; min-width: 44px; padding: 0; line-height: 44px; }
@@ -821,6 +823,8 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 .msg-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 18px; font-size: 12.5px; color: var(--ink-3); }
 .receipt, .failed { display: inline-flex; align-items: center; gap: 3px; }
 .failed { color: var(--danger); font-weight: 600; }
+/* What can be done with a message not sent goes on to the next line together, never one button of it alone. */
+.msg-offers { display: inline-flex; gap: 10px; }
 .desk-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; font-size: 12px; }
 .desk-line button { color: var(--purple-text); padding: 6px 8px; font: inherit; background: none; border: none; cursor: pointer; }
 .desk-line button:disabled { opacity: .55; cursor: wait; }
@@ -1232,6 +1236,14 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 .diagram { margin: 6px 0; white-space: normal; }
 .diagram .md-code { margin: 0; }
 .diagram [data-diagram-scroll] { max-width: 100%; overflow: auto; }
+/* One taller than its box fades where it goes on, above and below, as a wide one does at its sides (ui/WideTable.jsx). */
+.diagram [data-cut-y] {
+  -webkit-mask-image: linear-gradient(to right, transparent, black var(--cut-before, 0px), black calc(100% - var(--cut-after, 0px)), transparent), linear-gradient(transparent, black var(--cut-above, 0px), black calc(100% - var(--cut-below, 0px)), transparent);
+  mask-image: linear-gradient(to right, transparent, black var(--cut-before, 0px), black calc(100% - var(--cut-after, 0px)), transparent), linear-gradient(transparent, black var(--cut-above, 0px), black calc(100% - var(--cut-below, 0px)), transparent);
+  -webkit-mask-composite: source-in; mask-composite: intersect;
+}
+.diagram :is([data-cut-y="before"], [data-cut-y="both"]) { --cut-above: 28px; }
+.diagram :is([data-cut-y="after"], [data-cut-y="both"]) { --cut-below: 28px; }
 .diagram-open { position: relative; display: block; padding: 0; border: 0; border-radius: 8px; background: none; cursor: zoom-in; }
 .diagram-open:focus-visible { outline-offset: -2px; }
 .diagram-open[data-waiting] { background: rgba(var(--mist-rgb), 0.07); cursor: default; }
@@ -1810,6 +1822,19 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
 
 /* Under 340px (a small phone) the subtitle gives its room to the title. */
 @media (max-width: 339px) { .chat-title p { display: none; } }
+/* A phone's page made larger (its browser's zoom at 150 % leaves 260px of 390, at 200 % 195px): who a chat is with, and whose row it is, is what
+   must stay — the name takes a line of its own instead of being squeezed out by the controls, the tag and the time beside it. */
+@media (max-width: 279px) {
+  .chat-head { flex-wrap: wrap; }
+  .chat-head .chat-title { order: 1; flex: 1 0 100%; }
+  .chat-head-actions { margin-left: auto; }
+}
+@media (max-width: 239px) {
+  .row-top { flex-wrap: wrap; }
+  .row-top .row-name { flex: 1 0 100%; }
+}
+/* A phone on its side has no height for the mark over the rail: without it the last entry (设置) is whole. */
+@media (min-width: 641px) and (max-height: 430px) { .rail .brand-mark { display: none; } }
 
 /* ───────── a phone: the rail becomes the tab bar along the bottom (AppShell.jsx shows it on the top-level lists only) */
 @media (max-width: 640px) {

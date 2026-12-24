@@ -110,6 +110,25 @@ describe("the @ list opens where the service would read an @ as a mention", () =
   });
 });
 
+describe("the @ list tells its people apart", () => {
+  it("a person is listed with their account name: two of one name are not the same row", async () => {
+    await openApp();
+    await openChat("周末小组");
+    edit("@");
+    expect(screen.getAllByRole("option").map((o) => [o.querySelector("strong").textContent, o.querySelector("small").textContent])).toEqual([["小安", "@ann"], ["阿波", "@bo"]]);
+  });
+
+  it("whose name begins with what is typed comes before whoever only has it somewhere, else the members' own order", async () => {
+    await openApp({ principals: PRINCIPALS.map((p) => (p.id === ANN ? { ...p, remark: "大阿姨" } : p)) });
+    await openChat("周末小组");
+    const names = () => screen.getAllByRole("option").map((o) => o.querySelector("strong").textContent);
+    edit("@");
+    expect(names()).toEqual(["大阿姨", "阿波"]);
+    edit("@阿");
+    expect(names()).toEqual(["阿波", "大阿姨"]);
+  });
+});
+
 describe("the composer: a mention picked from the @ list is a tag meaning the one picked", () => {
   it("Enter sends a typed mention followed by Chinese punctuation when the picker has no match", async () => {
     const { api } = await openApp();

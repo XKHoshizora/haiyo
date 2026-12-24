@@ -3,6 +3,7 @@ import type { Db, Queryable, Tx } from "../db.ts";
 import { exactTs } from "../memory/write.ts";
 import { insertMessage, type StoredMessage, type SystemEvent } from "../messages/model.ts";
 import { externalWire, PRODUCT_NAMES } from "../messages/principals.ts";
+import { givenUp } from "../words/lock.ts";
 import { lockConversation } from "./store.ts";
 
 const LISTED_NAMES = 10;
@@ -214,7 +215,8 @@ export async function renderNotice(q: Queryable, conversationId: string, e: Syst
 /**
  * The stored sentences of the notices that name one of `ids` (an erased account: accounts/erase.ts, after its tombstones are written), made
  * again from their events with the names of now. A reader's client draws a notice from its event; the sentence is what is left where it
- * cannot, and it keeps no name of someone who is gone. By the ids in the event, never by a name found in the words.
+ * cannot, and it keeps no name of someone who is gone. By the ids in the event, never by a name found in the words: so also where the
+ * sentence itself did not open. (Another word of the event that did not, a group's title, is quoted as the sentence for that.)
  */
 export async function renameInNotices(t: Tx, ids: readonly string[]): Promise<void> {
   const { rows } = await t.query<{ id: string; conversation_id: string; body: SystemEvent & { text: string } }>(
@@ -228,7 +230,7 @@ export async function renameInNotices(t: Tx, ids: readonly string[]): Promise<vo
   for (const r of rows) {
     // (An event no code writes any more has no sentence to be made again: left as it is.)
     const text = ((await renderNoticeDetail(t, r.conversation_id, r.body)) as { text?: string } | undefined)?.text;
-    if (text !== undefined && text !== r.body.text) await t.query("update messages set body = jsonb_set(body, '{text}', to_jsonb($2::text)) where id = $1", [r.id, text]);
+    if (text !== undefined && text !== r.body.text) await t.query("update messages set body = jsonb_set(body, '{text}', to_jsonb($2::text)) where id = $1", [r.id, givenUp(text)]);
   }
 }
 
