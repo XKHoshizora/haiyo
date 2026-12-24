@@ -1,4 +1,4 @@
-// The one-time hint under A's first errand card (design A, 2026-11-30): 「{X} 只会说卡片上给你看过的内容；保险箱里没被你点到的，会先问你。」
+// The one-time hint under A's first errand card (design A, 2026-11-30): 「{X} 只会说卡片上给你看过的内容；要保密的事，会先问你。」
 // is shown once per person per browser, under the first errand card that person sees while it is held, until it is closed. What this
 // browser remembers of it (localStorage, per account): which errand's card it went under, and whether it was closed. Nothing is sent to
 // the service. A storage that cannot be read or written keeps it in this page's memory only: then it shows under the first such card of

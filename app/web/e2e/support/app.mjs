@@ -179,7 +179,7 @@ export async function removeMemberUi(page, title, name) {
 /** Types `term` into the list's search box (contacts, conversations and, below them, 聊天记录). */
 export async function searchEverywhere(page, term) {
   await goTo(page, "消息");
-  await page.getByRole("searchbox", { name: "搜索联系人、群聊" }).fill(term);
+  await page.getByRole("searchbox", { name: "搜索联系人、群聊、聊天记录" }).fill(term);
 }
 
 /** A search hit (global, or in-chat with `scope` the chat) whose highlighted match is exactly `term`. */

@@ -123,7 +123,7 @@ it("a recall removes an already open search hit outside the loaded history", asy
   const searchAll = async () => ({ messages: [wire(G1, 5, ANN, "recallneedle")], nextBefore: null, principals: {} });
   const sync = () => syncOf([group(G1, { lastSeq: 80, readSeq: 80 })], [wire(G1, 80, ANN)]);
   const { transport } = await openApp({ sync, api: { searchAll } });
-  fireEvent.change(screen.getByLabelText("搜索联系人、群聊"), { target: { value: "needle" } });
+  fireEvent.change(screen.getByLabelText("搜索联系人、群聊、聊天记录"), { target: { value: "needle" } });
   await elapse(500);
   expect(document.body.textContent).toContain("recallneedle");
   await push(transport, { type: "removed", conversationId: G1, seq: 5, recalled: true });

@@ -298,6 +298,11 @@ describe("Agent groups", () => {
     const sheet = within(screen.getByRole("dialog"));
     expect(sheet.getByRole("button", { name: "我和我的 Agent 一起退出" })).toBeTruthy();
     expect(sheet.queryByRole("button", { name: "确认退出" })).toBeNull();
+    // Under each button what that one does, and nothing beside: with the Agent's name, never 「你的 Agent」 alone.
+    const under = (name) => sheet.getByRole("button", { name }).nextElementSibling.textContent;
+    expect(under("我和我的 Agent 一起退出")).toBe("你和小助手都离开这个群，以后看不到群里的消息。");
+    expect(under("只有我退出，Agent 留下")).toBe("你改为旁观：不再是群成员，但还能看到群里的消息，也能发言，因为小助手还在群里。");
+    expect(screen.getByRole("dialog").textContent).not.toContain("重新加入");
     expect(leaveGroup).not.toHaveBeenCalled();
     await click(sheet.getByRole("button", { name: "只有我退出，Agent 留下" }));
     expect(leaveGroup).toHaveBeenCalledTimes(1);

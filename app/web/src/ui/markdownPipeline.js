@@ -6,7 +6,7 @@
 //   1. No raw HTML is parsed: it is shown as text.
 //   2. Only the elements the Markdown pipeline makes are kept, each with only its own props: nothing gets an id, a
 //      name, a handler or a style from the text (KaTeX's own layout styles, inside KaTeX's output only).
-//   3. Every href goes through `safeHref`: an absolute http(s) URL, or the link is shown as its text.
+//   3. Every href goes through `safeHref`: an absolute http(s) URL, or the link is shown as its text (or an e-mail address, `mailOf`).
 //   4. An image is never an <img>: its alt text (or its URL) is a link to it, by rule 3. Nothing is ever fetched.
 // And the work a text can cause is bounded: linear checks on the raw text before parsing (markdownLimits.js), table
 // cells, formulas and their output, highlighted code and its output, and a final count of the tree. What is not
@@ -35,7 +35,7 @@ import shell from "highlight.js/lib/languages/shell";
 import sql from "highlight.js/lib/languages/sql";
 import typescript from "highlight.js/lib/languages/typescript";
 import yaml from "highlight.js/lib/languages/yaml";
-import { writtenAddresses } from "../../../shared/addresses.mjs";
+import { mailOf, writtenLinks } from "../../../shared/addresses.mjs";
 import { fitsMarkdown } from "./markdownLimits.js";
 import {
   ALIGN, APP_CLASSES, CLASS, ELEMENTS, KATEX_CLASS, KATEX_ELEMENTS, KATEX_PROPS, TREE_DEPTH, TREE_ELEMENTS, isKatexRootClass,
@@ -171,14 +171,20 @@ function withBreaks(text) {
  * Chinese right after an address into it, and knows none without a scheme: these are read again by the rule all addresses are read by.
  */
 const isWrittenOut = (node) =>
-  node?.type === "link" && node.children.length === 1 && [node.url, node.url.replace("http://", "")].includes(node.children[0].value) &&
+  node?.type === "link" && node.children.length === 1 && [node.url, node.url.replace(/^(?:http:\/\/|mailto:)/, "")].includes(node.children[0].value) &&
   (node.position === undefined || !/[[<]/.test(current.source[node.position.start.offset]));
 
-/** A text with the addresses written in it as links (app/shared/addresses.mjs), read on into an address GFM has found right after it. */
-function withAddresses({ value }, next) {
+/**
+ * A text with the addresses written in it as links (app/shared/addresses.mjs), read on into an address GFM has found right after it.
+ * `before`: the text right before an e-mail address GFM has found, which may be the part of it that GFM leaves out (`o'brien@…`).
+ */
+function withAddresses({ value }, next, before = "") {
   const out = [];
   let from = 0;
-  for (const { at, length, href } of writtenAddresses(isWrittenOut(next) ? value + next.children[0].value : value)) {
+  for (const found of writtenLinks(before + value + (isWrittenOut(next) ? next.children[0].value : ""))) {
+    const { length, href } = found;
+    const at = found.at - before.length;
+    if (at < 0) continue;
     if (at + length > value.length) break;
     if (at > from) out.push({ type: "text", value: value.slice(from, at) });
     out.push({ type: "link", url: href, children: [{ type: "text", value: value.slice(at, at + length) }] });
@@ -207,7 +213,8 @@ function remarkLimits() {
       if (!Array.isArray(node.children)) return;
       node.children = node.children.flatMap((child, i, all) => {
         const written = isWrittenOut(child) ? child.children[0] : child.type === "text" && !inLink ? child : null;
-        if (written) return withAddresses(written, all[i + 1]).flatMap((part) => (part.type === "text" ? withBreaks(part) : [part]));
+        const before = written !== child && mailOf(child.url) && all[i - 1]?.type === "text" ? all[i - 1].value : "";
+        if (written) return withAddresses(written, all[i + 1], before).flatMap((part) => (part.type === "text" ? withBreaks(part) : [part]));
         if (child.type === "text") return withBreaks(child);
         const block = child.type === "math" || (child.type === "code" && child.lang === "math");
         if (child.type === "code" && !block) return [closed(child, source) ? child : { ...child, lang: null, meta: null }];
@@ -474,7 +481,10 @@ const withoutMarksIn = (href) => (typeof href === "string" ? href.replace(/[\uFD
  */
 function link(node, within) {
   if (node.properties?.dataFootnoteBackref !== undefined) return [];
-  const href = within.link ? null : safeHref(withoutMarksIn(node.properties?.href));
+  const to = withoutMarksIn(node.properties?.href);
+  const href = within.link ? null : safeHref(to);
+  // (An e-mail address only where it is itself the text: what is read is whom the letter goes to.)
+  if (!within.link && mailOf(to) !== null && linkText(node, "") === mailOf(to)) return [element("a", { href: to }, [mailOf(to)])];
   if (!href) return cleanChildren(node.children, { ...within, link: true });
   return [element("a", { href }, [linkText(node, href)])];
 }

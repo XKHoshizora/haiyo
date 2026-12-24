@@ -43,10 +43,12 @@ export interface TimerRow {
   created_at: Date;
   /** Its answers left unread are counted from here (its making, or the owner's 继续). */
   unread_from: Date;
+  /** Stopped within the last ten minutes: 撤销 may still take that back (routes.ts). */
+  just_stopped: boolean;
 }
 
 export const TIMER_COLUMNS =
-  "t.id, t.agent_id, t.owner_id, t.conversation_id, t.n, t.rule, t.what, t.said, t.said_seq::text as said_seq, coalesce(t.said_seqs, array_remove(array[t.said_seq], null))::int[] as said_seqs, t.state, t.why, t.next_at, t.zone, t.from_at, t.last_on::text as last_on, t.last_at, t.missed, t.created_at, t.unread_from";
+  "t.id, t.agent_id, t.owner_id, t.conversation_id, t.n, t.rule, t.what, t.said, t.said_seq::text as said_seq, coalesce(t.said_seqs, array_remove(array[t.said_seq], null))::int[] as said_seqs, t.state, t.why, t.next_at, t.zone, t.from_at, t.last_on::text as last_on, t.last_at, t.missed, t.created_at, t.unread_from, (t.state = 'stopped' and t.changed_at > now() - interval '10 minutes') as just_stopped";
 
 /**
  * The owner's clock as a timer counts by it: `zone`, the zone to count in (accounts/zone.ts: UTC when none is known), and `held`, what the

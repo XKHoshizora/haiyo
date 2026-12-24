@@ -2,9 +2,9 @@
 // display name of whom it means (`@小助`, follows a rename) on a light tint, with a card on hover or focus (ui/MentionCard.jsx).
 // Who a tag means is the stored id; nothing here reads the text to decide it. A screen reader reads a tag as 提到 and
 // that name. A mention of someone no longer here keeps the name it was sent with, muted, and has no card.
-// In a person's own words the web addresses are links too (`links`, app/shared/addresses.mjs).
+// In a person's own words the web and e-mail addresses are links too (`links`, app/shared/addresses.mjs).
 import React, { Fragment } from "react";
-import { writtenAddresses } from "../../../shared/addresses.mjs";
+import { mailOf, writtenLinks } from "../../../shared/addresses.mjs";
 import { Cite, textPieces } from "./cites.jsx";
 import { mentionName, mentionsIn } from "../data/mentions.js";
 import { shownName } from "../data/remarks.js";
@@ -35,18 +35,19 @@ export function MentionTag({ text, id }) {
 }
 
 /**
- * A person's words with every web address in them, `https://` before it or not, as a link in a new tab. The words stay as they were
- * typed and no host is written beside them as in an Agent's reply: a host is ASCII (app/shared/addresses.mjs), what is read is where it goes.
+ * A person's words with every web address in them, `https://` before it or not, as a link in a new tab, and every e-mail address as one
+ * that begins a letter to it. The words stay as they were typed and no host is written beside them as in an Agent's reply: a host is ASCII
+ * (app/shared/addresses.mjs), what is read is where it goes.
  */
 function linked(text) {
-  const found = writtenAddresses(text);
+  const found = writtenLinks(text);
   if (found.length === 0) return text;
   return [
     ...found.flatMap(({ at, length, href }, i) => {
       const before = i === 0 ? 0 : found[i - 1].at + found[i - 1].length;
       return [
         text.slice(before, at),
-        <a key={at} className="said-link" href={href} title={href} target="_blank" rel="noopener noreferrer nofollow" dir="ltr">
+        <a key={at} className="said-link" href={href} title={mailOf(href) ?? href} target={mailOf(href) ? undefined : "_blank"} rel="noopener noreferrer nofollow" dir="ltr">
           {text.slice(at, at + length)}
         </a>,
       ];

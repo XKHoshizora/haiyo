@@ -133,6 +133,8 @@ export const sentByTxn = (conversationId, clientTxn) => request("GET", `/api/con
 export const listMessages = (conversationId, { before, limit } = {}) =>
   request("GET", withQuery(`/api/conversations/${seg(conversationId)}/messages`, { before, limit }));
 export const getMessage = (conversationId, seq, { voters } = {}) => request("GET", `/api/conversations/${seg(conversationId)}/messages/${seg(seq)}${voters === "all" ? "?voters=all" : ""}`);
+/** 知道了 to 「你被移出了…」 (the sync's `takenOut`). */
+export const seenTakenOut = (conversationId) => request("POST", `/api/conversations/${seg(conversationId)}/taken-out/seen`);
 export const setMute = (conversationId, muted) => request("PUT", `/api/conversations/${seg(conversationId)}/mute`, { muted });
 export const markRead = (conversationId, seq) => request("POST", `/api/conversations/${seg(conversationId)}/read`, { seq });
 

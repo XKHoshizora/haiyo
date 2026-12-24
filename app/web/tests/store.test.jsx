@@ -37,7 +37,7 @@ describe("UI reducer", () => {
     s = reducer(s, { type: "nav/openConv", convId: D1 });
     expect(s.nav).toMatchObject({ section: "chat", convId: D1, view: "chat", pane: "main" });
     s = reducer(s, { type: "toast", text: "好" });
-    expect(s.toast).toEqual({ id: 1, text: "好" });
+    expect(s.toast).toEqual({ id: 1, text: "好", undo: null });
     expect(reducer(s, { type: "toast/clear", id: 2 })).toBe(s);
     expect(reducer(s, { type: "toast/clear", id: 1 }).toast).toBeNull();
     expect(reducer(s, { type: "unknown" })).toBe(s);

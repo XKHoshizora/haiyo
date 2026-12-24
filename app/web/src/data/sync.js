@@ -33,6 +33,7 @@ import {
   applyConversation,
   applyDelta,
   applyGone,
+  applyTakenOut,
   applyGroupRun,
   applyGroupRuns,
   applyMessage,
@@ -831,7 +832,7 @@ export function start(
         } else need.sync = true; // added (again)
         return;
       case "gone":
-        setModel(applyGone(model, event.id));
+        setModel(applyTakenOut(applyGone(model, event.id), event.id, event.takenOut));
         need.catchup.delete(event.id);
         need.convs.delete(event.id);
         agentNeed.batch.delete(event.id);

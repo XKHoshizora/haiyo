@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import React from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, render } from "@testing-library/react";
-import { writtenAddresses } from "../../shared/addresses.mjs";
+import { mailOf, writtenAddresses, writtenLinks } from "../../shared/addresses.mjs";
 import { AgentText } from "../src/ui/AgentText.jsx";
 import { CitesContext } from "../src/ui/cites.jsx";
 import { TextWithDiagrams } from "../src/ui/DiagramBlock.jsx";
@@ -22,6 +22,8 @@ afterEach(() => {
 const TABLE = JSON.parse(readFileSync("../shared/written-address-cases.json", "utf8"));
 const read = (text) => writtenAddresses(text).map((a) => [text.slice(a.at, a.at + a.length), a.href]);
 const links = (root) => [...root.querySelectorAll("a")].map((a) => [a.textContent, a.getAttribute("href")]);
+/** The table is of the web addresses alone, which the service judges. */
+const webLinks = (root) => links(root).filter(([, href]) => !href.startsWith("mailto:"));
 
 describe("what is an address", () => {
   it.each([
@@ -53,7 +55,47 @@ describe("what is an address", () => {
   });
 });
 
+describe("what is an e-mail address", () => {
+  const mails = (text) => writtenLinks(text).filter((a) => a.href.startsWith("mailto:")).map((a) => [text.slice(a.at, a.at + a.length), a.href]);
+  it.each([
+    ["me@example.org", "me@example.org"],
+    ["发到me@example.org就行", "me@example.org"],
+    ["邮箱:first.last+tag@mail.example.co.jp。", "first.last+tag@mail.example.co.jp"],
+    ["<me_1@example.org>, 或者电话", "me_1@example.org"],
+    ["Write to Me@Example.ORG.", "Me@Example.ORG"],
+    ["me@example.org?subject=x&body=y", "me@example.org"],
+  ])("%s", (text, shown) => expect(mails(text)).toEqual([[shown, `mailto:${shown}`]]));
+
+  it.each([
+    "@example.org", "me@", "me@example", "me@例.org", "me@1.2.3", "git@github.com:a/b.git", "a@b@example.org", "o'brien@example.org", "josé@example.org", "me@example.org/x", "me@example.org_x",
+    "https://me:secret@example.org", "https://me@example.org/", "ftp://me@example.org", "example.org/@me@example.net", "example.com/?to=me@example.org", `${"a".repeat(70)}@example.org`, "\u017fme@example.org",
+  ])("not %s", (text) => expect(mails(text)).toEqual([]));
+
+  it("beside web addresses, each in its place", () => {
+    const text = "看 example.org/a 或写信 me@example.org，再看 https://b.example/";
+    expect(writtenLinks(text).map((a) => text.slice(a.at, a.at + a.length))).toEqual(["example.org/a", "me@example.org", "https://b.example/"]);
+  });
+
+  it("a link's target is one plain address and nothing after it", () => {
+    expect(mailOf("mailto:me@example.org")).toBe("me@example.org");
+    for (const to of ["mailto:me@example.org?subject=x", "mailto:me@example.org,you@example.org", "MAILTO:me@example.org", "mailto:", "me@example.org", "https://example.org", null]) expect(mailOf(to)).toBeNull();
+  });
+
+  it("a text made to be slow is read in no time", () => {
+    const started = performance.now();
+    for (const piece of ["a@", "a@a.", "a@b.co ", "a@b.co https://a.example/ ", "a.", "-", "a'", "@", "https://a@"]) writtenLinks(piece.repeat(20000));
+    expect(performance.now() - started).toBeLessThan(5000);
+  });
+});
+
 describe("a person's message", () => {
+  it("an e-mail address in it begins a letter: no new tab, the words as they were typed", () => {
+    const { container } = render(<TextWithDiagrams text="写信到 me@example.org，谢谢" mentions={[]} />);
+    expect(container.textContent).toBe("写信到 me@example.org，谢谢");
+    expect(links(container)).toEqual([["me@example.org", "mailto:me@example.org"]]);
+    expect(container.querySelector("a").hasAttribute("target")).toBe(false);
+  });
+
   it("its addresses open in a new tab, the words as they were typed", () => {
     const text = "书单在example.org/books，也看 https://a.example/b。\n附件是 report.md";
     const { container } = render(<TextWithDiagrams text={text} mentions={[]} />);
@@ -65,7 +107,7 @@ describe("a person's message", () => {
   it.each(TABLE.written)("the same addresses, the words untouched: $text", ({ text, links: wanted }) => {
     const { container } = render(<TextWithDiagrams text={text} mentions={[]} />);
     expect(container.textContent).toBe(text);
-    expect(links(container)).toEqual(wanted);
+    expect(webLinks(container)).toEqual(wanted);
   });
 
   it("beside a mention too, which stays a tag", () => {
@@ -99,10 +141,30 @@ describe("an Agent's reply", () => {
   });
 
   it.each([...TABLE.written.map((c) => ({ text: c.text, opens: c.links.map((l) => l[1]) })), ...TABLE.markdown])("opens what the table says: $text", async ({ text, opens }) => {
-    expect(links(await reply(text)).map((l) => l[1])).toEqual(opens);
+    expect(webLinks(await reply(text)).map((l) => l[1])).toEqual(opens);
     cleanup();
     // The run was given those very addresses: every link stays one, so the page has asked for the same ones.
     expect(links(await reply(text, { cites: [], onJump: null, plainLinks: true, givenLinks: opens })).map((l) => l[1])).toEqual(opens);
+  });
+
+  it("an e-mail address is a link when it is itself what is read, however it was written; under other words it is none, nor in code", async () => {
+    const mail = ["me@example.org", "mailto:me@example.org"];
+    for (const text of ["写到 me@example.org，谢谢", "发到me@example.org就行", "**me@example.org**", "<me@example.org>", "[me@example.org](mailto:me@example.org)"]) {
+      const shown = await reply(text);
+      expect(links(shown), text).toEqual([mail]);
+      expect(shown.querySelector(".md-host"), text).toBeNull();
+      cleanup();
+    }
+    for (const text of ["`me@example.org`", "[写信](mailto:me@example.org)", "[you@example.org](mailto:me@example.org)", "[me@example.org](mailto:me@example.org?body=x)", "o'brien@example.org"]) {
+      expect(links(await reply(text)), text).toEqual([]);
+      cleanup();
+    }
+  });
+
+  it("with somebody else's text in sight an e-mail address is text, as any address the run was not given", async () => {
+    const shown = await reply("写到 me@example.org", { cites: [], onJump: null, plainLinks: true, givenLinks: [] });
+    expect(links(shown)).toEqual([]);
+    expect(shown.textContent).toBe("写到 me@example.org");
   });
 
   it("not in code, not a file's name, not the text of a link, not the beginning of an address that goes on", async () => {

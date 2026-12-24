@@ -143,10 +143,14 @@ describe("enumeration: an existing id that is not yours is answered like a rando
       expect([kind, got]).toEqual([kind, reference]);
       expect(JSON.parse(reference.body)).toEqual({ messages: [], gone: ["<id>"], more: false });
     }
-    // And none of them appears anywhere in /api/sync or a global search.
-    const sync = (await api(app, eve, "GET", "/api/sync")).json;
+    // And none of them appears anywhere in /api/sync or a global search, but the one she was taken out of: in the line that tells her so.
+    const { takenOut, ...sync } = (await api(app, eve, "GET", "/api/sync")).json;
+    expect(takenOut).toEqual([{ conversationId: removed, title: "removed" }]);
     expect(JSON.stringify(sync)).not.toMatch(new RegExp([neverIn, left, removed, direct, closed].join("|")));
     expect((await api(app, eve, "GET", "/api/search?q=secret")).json).toEqual({ messages: [], nextBefore: null, lookedTo: null, principals: {} });
+    // 知道了 to such a line is answered alike for every id, and her line is gone after it.
+    for (const id of [...Object.values(existing), RANDOM]) expect(await observe(eve, json("POST", `/api/conversations/${id}/taken-out/seen`))).toMatchObject({ status: 200, body: '{"ok":true}' });
+    expect((await api(app, eve, "GET", "/api/sync")).json).not.toHaveProperty("takenOut");
     // Nothing she sent got in anywhere (her own leave notices aside).
     const hers = await db.query("select count(*) n from messages where sender_id = $1 and kind <> 'system'", [eve.id]);
     expect(Number(hers.rows[0].n)).toBe(0);
