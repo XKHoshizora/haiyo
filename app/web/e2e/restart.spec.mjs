@@ -34,8 +34,7 @@ test("spec §7.19: after a service restart the clients reconnect and continue; n
   try {
     await composer(annChat).fill(during);
     await composer(annChat).press("Enter");
-    // (While the service is down nobody can say whether it was stored.)
-    await expect(messagesWith(annChat, during).getByText("还不确定有没有发出")).toBeVisible();
+    await expect(messagesWith(annChat, during).getByText("等网络恢复后自动发送")).toBeVisible();
   } finally {
     await startService(); // also when the test fails here: the specs after it need the service
   }
@@ -45,13 +44,10 @@ test("spec §7.19: after a service restart the clients reconnect and continue; n
   await reconnected;
   await expect(messagesWith(annChat, meanwhile)).toHaveCount(1, { timeout: RECONNECT_MS });
 
-  // Live again both ways, and the failed send goes through once on retry.
+  // Live again both ways, and what was written meanwhile goes out by itself, once.
   const after = `重启之后 ${tag}`;
   await sendText(bo.page, ann.displayName, after);
   await expectStored(annChat, after);
-  // (Asked about by itself once the service answered again: not stored.)
-  await expect(messagesWith(annChat, during).getByText("没发出去")).toBeVisible({ timeout: RECONNECT_MS });
-  await messagesWith(annChat, during).getByRole("button", { name: "重试" }).click();
   await expectStored(annChat, during);
   await expectStored(boChat, during);
 

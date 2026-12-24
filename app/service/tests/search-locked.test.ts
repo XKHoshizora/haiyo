@@ -143,6 +143,23 @@ describe("what a person may find", () => {
     });
   });
 
+  it("the first answer of a search comes soon, however far back the word is; only the first", async () => {
+    const [a, b] = [await signUp(app, "alice"), await signUp(app, "bob")];
+    const { conversationId: dm } = await befriend(app, a, b);
+    const seq = await say(a, dm, "needle");
+    for (let i = 0; i < 20; i++) await say(a, dm, `other ${i}`);
+    const deps: SearchDeps = { ...app.deps, searches: createSearches({ firstLookMs: 0, batch: 5 }) };
+    const o = { q: "needle", limit: 5 };
+    const first = (await searchConversation(deps, b.id, dm, o, app.deps.config))!;
+    expect([first.messages, first.nextBefore]).toEqual([[], seq + 16]);
+    const rest = (await searchConversation(deps, b.id, dm, { ...o, before: first.nextBefore! }, app.deps.config))!;
+    expect([rest.messages.map((m) => m.seq), rest.nextBefore]).toEqual([[seq], null]);
+    const firstOfAll = await searchAll(deps, b.id, o, app.deps.config);
+    expect([firstOfAll.messages, firstOfAll.nextBefore === null]).toEqual([[], false]);
+    const restOfAll = await searchAll(deps, b.id, { ...o, before: decodeSearchCursor(firstOfAll.nextBefore!)! }, app.deps.config);
+    expect([restOfAll.messages.map((m) => m.seq), restOfAll.nextBefore]).toEqual([[seq], null]);
+  });
+
   it("words changed between the looking and the showing are not shown", async () => {
     const [a, b] = [await signUp(app, "alice"), await signUp(app, "bob")];
     const { conversationId: dm } = await befriend(app, a, b);
@@ -270,6 +287,14 @@ describe("what an Agent may find", () => {
       const whole = await searchRows(app.deps, w.agent.id, base([w.own]));
       expect([whole.rows.map((r) => Number(r.seq)), whole.lookedTo]).toEqual([[newest, first], null]);
     });
+  });
+
+  it("is looked for the whole time at once: a model asks once and does not go on", async () => {
+    const w = await places();
+    const first = await store(w.own, w.owner.id, { text: "needle" });
+    for (let i = 0; i < 12; i++) await store(w.own, w.owner.id, { text: `other ${i}` });
+    const { rows, lookedTo } = await searchRows({ ...app.deps, searches: createSearches({ firstLookMs: 0, batch: 4 }) }, w.agent.id, base([w.own]));
+    expect([rows.map((r) => Number(r.seq)), lookedTo]).toEqual([[first], null]);
   });
 
   it("a search that had found enough says there is more, also when one of them was gone before it was read again", async () => {

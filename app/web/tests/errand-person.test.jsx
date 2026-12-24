@@ -188,7 +188,7 @@ describe("the chip 「回复 {A} 的问题」 (R2-1)", () => {
     let n = 0;
     const sendMessage = vi.fn(async () => {
       n += 1;
-      throw n === 1 ? apiError(0, "network_error") : apiError(409, "errand_closed");
+      throw n === 1 ? apiError(502, "unknown") : apiError(409, "errand_closed");
     });
     const { env, transport } = await openAsP(sOf(), [opening()], { api: { sendMessage } });
     type("周六可以");

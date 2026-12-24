@@ -529,7 +529,7 @@ describe("a failed album's foot: why, and what it offers (design §5)", () => {
   });
 
   it("a lost answer the lookup did not find: 重试 (the same album again) and 删除, no 编辑", async () => {
-    const sendAlbum = vi.fn().mockRejectedValueOnce(apiError(0, "network_error")).mockImplementation(() => new Promise(() => {}));
+    const sendAlbum = vi.fn().mockRejectedValueOnce(apiError(502, "unknown")).mockImplementation(() => new Promise(() => {}));
     const { uploads } = await openApp({ perMessage: 10, api: { sendAlbum } });
     await sendTwo(uploads);
     expect(footButton("编辑")).toBeNull();
@@ -583,7 +583,7 @@ describe("a failed album found stored after signing in again", () => {
       if (lookupFinds) return { message: stored };
       throw apiError(0, "network_error");
     });
-    const { layer, uploads } = await openApp({ perMessage: 10, api: { sendAlbum: vi.fn(async () => Promise.reject(apiError(0, "network_error"))), sentByTxn } });
+    const { layer, uploads } = await openApp({ perMessage: 10, api: { sendAlbum: vi.fn(async () => Promise.reject(apiError(502, "unknown"))), sentByTxn } });
     await openChat("小安");
     await pick([fakeFile("a.txt", 5), fakeFile("b.txt", 5)]);
     await act(async () => (uploads.finish(0), uploads.finish(1)));

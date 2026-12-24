@@ -302,9 +302,9 @@ export function fakeTransport(handlers = {}) {
       if (t.autoOpen) socket.open();
       return opening.promise;
     },
-    getSync() {
+    getSync(held) {
       t.log.push("sync");
-      return Promise.resolve().then(() => t.handlers.sync()).then((res) => (snapshot = res));
+      return Promise.resolve().then(() => t.handlers.sync(held)).then((res) => (snapshot = res));
     },
     catchUp(positions) {
       t.log.push(["catchup", { ...positions }]);

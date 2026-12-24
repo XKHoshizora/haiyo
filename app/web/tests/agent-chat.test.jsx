@@ -652,6 +652,18 @@ describe("the streaming bubble", () => {
     expect(live.textContent).toBe("小助手：完整的回复");
   });
 
+  it("a reply that comes with the older lines of a chat just opened is not announced as a new one", async () => {
+    const listMessages = vi.fn(async () => ({ messages: [BASE[0]], nextBefore: null }));
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(function height() {
+      return this.matches("ol.messages") ? 600 : 0;
+    });
+    const sync = () => ({ ...syncOf([agentConv(A1, AG1, { lastSeq: 2, readSeq: 2 })], [BASE[1]], [...PRINCIPALS, agentPrincipal()]), short: [A1] });
+    await openApp({ sync, api: { listMessages, getModels: vi.fn(async () => MODELS) }, handlers: { agents: () => ({ agents: [agentOf(AG1, { model: SITE_FREE })] }), models: () => MODELS } });
+    await click(screen.getByText("小助手", { selector: ".list-col .row-name" }));
+    expect(storedLi(1)).not.toBeNull();
+    expect(document.querySelector('.chat > [aria-live="polite"]').textContent).toBe("");
+  });
+
   // The service's pushes of one reply, and every order Task 1's model is tested with (deltas keep their order), each
   // with a stray delta of an unknown run at every position and a late delta after the end.
   const STEPS = {

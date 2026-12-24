@@ -256,6 +256,122 @@ describe("GET /api/sync", () => {
     expect(s.conversations[0]).toMatchObject({ lastSeq: 115, unread: 115 });
     expect(s.unreadTotal).toBe(115);
   });
+
+  describe("a short one (`held`)", () => {
+    const short = (who: Actor, held: string[] = []) => api(app, who, "GET", `/api/sync?held=${held.join(",")}`);
+    const seqsOf = (s: any, conv: string): number[] => s.messages.filter((m: any) => m.conversationId === conv).map((m: any) => m.seq);
+    const thirty = (last: number) => Array.from({ length: 30 }, (_, i) => last - 29 + i);
+
+    it("brings the last 30 messages of the 20 newest conversations and of those held, and of any other its row: back to what was last said", async () => {
+      const [a, b, c] = await people("alice", "bob", "carol");
+      const chats: string[] = [];
+      for (let i = 0; i < 24; i++) chats.push(await group(app, a, `team ${i}`, [b, c]));
+      const [onlyNotices, said, thenNotices, asked, ...newest] = chats as [string, string, string, string, ...string[]];
+      expect((await rename(a, onlyNotices, "nobody wrote here")).status).toBe(200);
+      for (const conv of [said, thenNotices, asked]) await bulk(conv, a.id, 35);
+      for (const title of ["one name", "another"]) expect((await rename(a, thenNotices, title)).status).toBe(200);
+      for (const conv of newest) await bulk(conv, a.id, 35);
+      const last = await lastSeq(newest[0]!);
+
+      const full = (await sync(b)).json;
+      const s = (await short(b, [asked])).json;
+      for (const conv of [asked, ...newest]) expect(seqsOf(s, conv)).toEqual(thirty(last));
+      expect(seqsOf(s, said)).toEqual([last]);
+      expect(seqsOf(s, thenNotices)).toEqual([last, last + 1, last + 2]);
+      expect(seqsOf(s, onlyNotices)).toEqual(seqsOf(full, onlyNotices));
+      // Only those that have more are named: of any other a client may take what came for all there is.
+      expect([...s.short].sort()).toEqual([said, thenNotices].sort());
+      expect((await short(b)).json.short.sort()).toEqual([said, thenNotices, asked].sort());
+
+      // The entries, with their unread numbers, are the same; and nobody who does not ask is sent a short one.
+      expect(s.conversations).toEqual(full.conversations);
+      expect(s.unreadTotal).toBe(full.unreadTotal);
+      expect("short" in full).toBe(false);
+      for (const conv of [said, thenNotices, asked]) expect(seqsOf(full, conv)).toHaveLength(30);
+    });
+
+    it("a pinned conversation is one of the twenty, however long ago the last word in it was", async () => {
+      const [a, b, c] = await people("alice", "bob", "carol");
+      const chats: string[] = [];
+      for (let i = 0; i < 21; i++) {
+        chats.push(await group(app, a, `team ${i}`, [b, c]));
+        await bulk(chats[i]!, a.id, 35);
+      }
+      const [pinned, second, third] = chats as [string, string, string, ...string[]];
+      expect((await short(b)).json.short).toEqual([pinned]);
+      expect((await api(app, b, "PUT", `/api/conversations/${pinned}/pin`, { pinned: true })).status).toBe(200);
+      const s = (await short(b)).json;
+      expect(seqsOf(s, pinned)).toHaveLength(30);
+      expect([s.short, seqsOf(s, third).length]).toEqual([[second], 30]);
+      // (Nobody else's twenty.)
+      expect((await short(c)).json.short).toEqual([pinned]);
+    });
+
+    it("is the same as any other for somebody with few conversations, one of long ago included", async () => {
+      const [a, b, c] = await people("alice", "bob", "carol");
+      const { conversationId: dm } = await befriend(app, a, b);
+      const g = await group(app, a, "team", [b, c]);
+      await bulk(dm, a.id, 40);
+      await say(a, g, "hello");
+      expect((await short(b)).json).toEqual((await sync(b)).json);
+    });
+
+    it("brings the whispers that follow what it brings, and of a conversation that is whole all of them", async () => {
+      const [a, b, c] = await people("alice", "bob", "carol");
+      const agent = await mustCreateAgent(app, b, { handle: "helper", name: "helper" });
+      const old = await group(app, a, "long ago", [b, c]);
+      await bulk(old, a.id, 10);
+      const last = await lastSeq(old);
+      for (const after of [last - 1, last]) {
+        await db.query(
+          `insert into whispers (conversation_id, owner_id, agent_id, after_seq, kind, body, status, resolved_at) values ($1, $2, $3, $4, 'memory', $5::jsonb, 'expired', now())`,
+          [old, b.id, agent.id, after, JSON.stringify({ text: `after ${after}`, actions: ["tell", "dismiss"] })],
+        );
+      }
+      for (let i = 0; i < 20; i++) await say(a, await group(app, a, `newer ${i}`, [b, c]), "hello");
+      const told = (s: any): number[] => (s.whispers ?? []).map((w: any) => w.afterSeq);
+      expect(told((await short(b)).json)).toEqual([last]);
+      expect(told((await short(b, [old])).json)).toEqual([last - 1, last]);
+    });
+
+    it("says so when fewer than 30 came for a notice nobody is sent any more, asked for a short one or not: older messages are not lost with it", async () => {
+      const [a] = await people("alice");
+      const agent = await mustCreateAgent(app, a, { handle: "helper", name: "helper" });
+      const conv = agent.conversationId as string;
+      const gone = async () => {
+        const body = JSON.stringify({ event: "learned_week", actorId: agent.id, digestId: RANDOM_ID, text: "this week" });
+        await db.query(
+          `with c as (update conversations set seq = seq + 1 where id = $1 returning seq) insert into messages (conversation_id, seq, sender_id, kind, body) select $1, c.seq, $2, 'system', $3::jsonb from c`,
+          [conv, agent.id, body],
+        );
+      };
+      const start = await lastSeq(conv);
+      await gone();
+      await bulk(conv, a.id, 28 - start);
+      // Twenty-nine there are, twenty-eight are sent, and that is all of them.
+      for (const s of [await sync(a), await short(a)]) {
+        expect(seqsOf(s.json, conv)).toHaveLength(28);
+        expect("short" in s.json).toBe(false);
+      }
+
+      await bulk(conv, a.id, 10);
+      await gone();
+      const last = await lastSeq(conv);
+      for (const s of [await sync(a), await short(a), await short(a, [conv])]) {
+        expect(seqsOf(s.json, conv)).toEqual(thirty(last).slice(0, -1));
+        expect(s.json.short).toEqual([conv]);
+      }
+    });
+
+    it("names nobody's conversation but the caller's own, and refuses what is no list of ids", async () => {
+      const [a, b, c] = await people("alice", "bob", "carol");
+      const { conversationId: dm } = await befriend(app, a, b);
+      await say(a, dm, "for bob");
+      expect((await short(c, [dm, RANDOM_ID])).json).toMatchObject({ conversations: [], messages: [] });
+      expect((await api(app, a, "GET", "/api/sync?held=nobody")).status).toBe(400);
+      expect((await short(a, Array.from({ length: 101 }, () => RANDOM_ID))).status).toBe(400);
+    });
+  });
 });
 
 describe("GET /api/conversations/:id", () => {

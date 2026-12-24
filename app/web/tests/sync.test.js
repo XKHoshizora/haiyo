@@ -330,6 +330,18 @@ describe("reconnect", () => {
     expect([box.model.me.id, Object.keys(box.model.conversations)]).toEqual([ME_ID, [D1, G1]]);
   });
 
+  it("the sync is told whose lines are here, and asked for the others' newest alone", async () => {
+    const asked = [];
+    const t = fakeTransport({ sync: (held) => (asked.push(held), { ...syncOf([direct(D1, ANN, { lastSeq: 40 }), group(G1, { lastSeq: 5 })], [...range(D1, 40, 40), ...range(G1, 1, 5)]), short: [D1] }) });
+    const { box, timers } = run(t);
+    await settle();
+    t.socket.drop(1006);
+    timers.advance(timers.delays()[0]);
+    await settle();
+    expect(asked).toEqual([[], [G1]]);
+    expect(box.model.conversations[D1].hasOlder).toBe(true);
+  });
+
   it("a chat is behind only when a full window of the same stay starts after what is held", async () => {
     const t = fakeTransport({ sync: twoChats });
     const { box } = run(t);

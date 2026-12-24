@@ -136,6 +136,7 @@ export const getMessage = (conversationId, seq, { voters } = {}) => request("GET
 /** 知道了 to 「你被移出了…」 (the sync's `takenOut`). */
 export const seenTakenOut = (conversationId) => request("POST", `/api/conversations/${seg(conversationId)}/taken-out/seen`);
 export const setMute = (conversationId, muted) => request("PUT", `/api/conversations/${seg(conversationId)}/mute`, { muted });
+export const setPin = (conversationId, pinned) => request("PUT", `/api/conversations/${seg(conversationId)}/pin`, { pinned });
 export const markRead = (conversationId, seq) => request("POST", `/api/conversations/${seg(conversationId)}/read`, { seq });
 
 // ───────── push devices (the iOS app's shell: shell/push.js)
@@ -146,7 +147,11 @@ export const registerPushDevice = (body) => request("POST", "/api/push/devices",
 export const removePushDevice = (options) => request("DELETE", "/api/push/devices/current", undefined, options);
 
 // ───────── sync, catch-up and the socket
-export const getSync = () => request("GET", "/api/sync");
+/**
+ * `held`: the ids of the conversations whose messages are here (data/model.js `heldIds`): of others the newest lines alone may come. Null: too
+ * many to name, so the newest messages of every conversation come.
+ */
+export const getSync = (held = []) => request("GET", withQuery("/api/sync", { held: held?.join(",") }));
 /** positions: {[conversationId]: last seq held}. */
 export const catchUp = (positions) => request("POST", "/api/sync/catchup", { positions });
 export const requestWsTicket = () => request("POST", "/api/ws-ticket");

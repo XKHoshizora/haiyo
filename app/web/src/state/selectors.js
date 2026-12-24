@@ -1,6 +1,7 @@
 import { displayFences, displayPreview } from "../../../shared/display-fences.mjs";
 import { isPast } from "../data/deadline.js";
 import { ME } from "../data/identities.js";
+import { keptDrafts } from "../data/model.js";
 import { previewOfMarkdown } from "../ui/markdownPreview.js";
 import { drawnText } from "../ui/drawnText.js";
 import { PROPOSAL_ONLY, withPictureLabel } from "../data/viewmodel.js";
@@ -68,6 +69,19 @@ export function convTitle(state, conv) {
     return nameOf(state, agentId ?? otherId);
   }
   return nameOf(state, otherMember(conv));
+}
+
+/**
+ * What I typed in each chat and have not sent (its composer's draft, and the words put back for a composer not opened since), on one line as
+ * it is drawn: `{conversationId: text}`, only where there are words. It is on this device alone.
+ */
+export function draftLines(state) {
+  const lines = {};
+  for (const [id, draft] of Object.entries(keptDrafts(state))) {
+    const line = drawnTextOf(state, { ...(typeof draft === "string" ? { text: draft } : draft), from: ME }).trim();
+    if (line) lines[id] = line;
+  }
+  return lines;
 }
 
 /** The chat header's line: an Agent conversation says what it is; any other has none (null). */

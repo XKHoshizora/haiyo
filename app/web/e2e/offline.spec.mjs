@@ -1,6 +1,6 @@
-// spec §7.5: the network goes away and comes back. What the peer sent meanwhile arrives exactly once (catch-up),
-// and a send that failed is stored exactly once after the retry — also when the service stored it and only its
-// answer was lost.
+// spec §7.5: the network goes away and comes back. What the peer sent meanwhile arrives exactly once (catch-up), and what was
+// written meanwhile goes out by itself, once (docs/design/2026-12-24-chat-list.md, C) — also when the service stored it and
+// only its answer was lost.
 import { test, expect } from "./support/fixtures.mjs";
 import { uniq } from "./support/accounts.mjs";
 import { composer, expectStored, messageList, messagesWith, openChat, sendText } from "./support/app.mjs";
@@ -8,7 +8,7 @@ import { composer, expectStored, messageList, messagesWith, openChat, sendText }
 /** Waits long enough for the client's reconnect backoff (up to 8 s after a short outage) and its catch-up. */
 const RECONNECT_MS = 45_000;
 
-test("spec §7.5: offline, the peer's five messages arrive once; the failed send, retried, is stored once", async ({ people }) => {
+test("spec §7.5: offline, the peer's five messages arrive once; what was written meanwhile goes out by itself, once", async ({ people }) => {
   const [ann, bo] = await people.friendsOf(["Ann", "Bo"]);
   const annChat = await openChat(ann.page, bo.displayName);
   const boChat = await openChat(bo.page, ann.displayName);
@@ -22,9 +22,7 @@ test("spec §7.5: offline, the peer's five messages arrive once; the failed send
   const mine = `我断网时发的 ${tag}`;
   await composer(annChat).fill(mine);
   await composer(annChat).press("Enter");
-  const failed = messagesWith(annChat, mine);
-  // Nobody can be asked whether it was stored while offline: it is not called unsent yet.
-  await expect(failed.getByText("还不确定有没有发出")).toBeVisible();
+  await expect(messagesWith(annChat, mine).getByText("等网络恢复后自动发送")).toBeVisible();
   await expect(messagesWith(annChat, "离线期间")).toHaveCount(0);
 
   await ann.context.setOffline(false);
@@ -32,9 +30,7 @@ test("spec §7.5: offline, the peer's five messages arrive once; the failed send
   const order = (await messageList(annChat).getByRole("listitem").allInnerTexts()).filter((t) => t.includes("离线期间"));
   expect(order.map((t) => burst.findIndex((b) => t.includes(b)))).toEqual([0, 1, 2, 3, 4]);
 
-  // Back online it was asked about by itself: it never left this browser.
-  await expect(failed.getByText("没发出去")).toBeVisible({ timeout: RECONNECT_MS });
-  await failed.getByRole("button", { name: "重试" }).click();
+  // Back online it went by itself.
   await expectStored(annChat, mine);
   await expectStored(boChat, mine);
 
