@@ -220,7 +220,10 @@ export class Evening {
       await sleep(-Math.log(1 - random() * 0.99) * PAUSE_MS);
       if (this.over) return;
       // (Nor does anybody leave who is just being cut off: their coming back is what is watched then.)
-      if (person.status !== "live" || this.ledger.awaits(person.id)) continue;
+      if (person.status !== "live" || this.ledger.awaits(person.id)) {
+        person.touch();
+        continue;
+      }
       let at = random();
       const [what] = WHAT.find(([, share]) => (at -= share) < 0) ?? WHAT[0];
       try {

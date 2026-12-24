@@ -178,12 +178,8 @@ describe("right-click and the keyboard", () => {
     expect(menu()).not.toBeNull();
   });
 
-  it("a right-click on a link, or with text selected, is left to the browser", () => {
+  it("a right-click with text selected is left to the browser", () => {
     render(<Item />);
-    const onLink = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
-    act(() => void document.querySelector(".bubble a").dispatchEvent(onLink));
-    expect(onLink.defaultPrevented).toBe(false);
-    expect(menu()).toBeNull();
     vi.spyOn(window, "getSelection").mockReturnValue({ toString: () => "你好" });
     const selected = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
     act(() => void bubble().dispatchEvent(selected));
@@ -405,6 +401,44 @@ const hold = async (el) => {
 
 // (Intended change, migration 150: someone else's message ends its menu with 举报 — tests/content-report.test.jsx.)
 describe("a message's menu in a conversation", () => {
+  // 撤回 is in this menu alone, and a message may be nothing but a link.
+  it("on a link in a message, held or right-clicked, it is this menu too, with 复制链接 in it; a tap still opens the link", async () => {
+    installBrowser();
+    const link = "https://example.org/books";
+    const mine = wire(G1, 2, ME_ID, link, { createdAt: new Date().toISOString() });
+    await openApp({ sync: () => syncOf([group(G1, { lastSeq: 2, readSeq: 2 })], [wire(G1, 1, ANN, "大家好"), mine]) });
+    fireEvent.click(screen.getByText("周末小组", { selector: ".list-col .row-name" }));
+    await flush();
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    const a = document.querySelector(".bubble a.said-link");
+    const labels = () => within(screen.getByRole("menu")).getAllByRole("menuitem").map((i) => i.textContent);
+    await hold(a);
+    expect(labels()).toEqual(["回复", "复制", "复制链接", "撤回"]);
+    // (The release of the hold opens nothing.)
+    expect(fireEvent.click(a)).toBe(false);
+    fireEvent.click(screen.getByRole("menuitem", { name: "复制链接" }));
+    await flush();
+    expect(writeText).toHaveBeenCalledWith(link);
+    expect(document.querySelector(".toast").textContent).toBe("已复制");
+    await act(async () => vi.advanceTimersByTimeAsync(1100));
+
+    fireEvent.pointerDown(a, { pointerId: 2, pointerType: "mouse", button: 2 });
+    const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+    act(() => void a.dispatchEvent(event));
+    expect([event.defaultPrevented, labels()]).toEqual([true, ["回复", "复制", "复制链接", "撤回"]]);
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    // Beside the link it is the message's menu as it was.
+    await act(async () => vi.advanceTimersByTimeAsync(1100));
+    await hold(a.closest(".bubble"));
+    expect(labels()).toEqual(["回复", "复制", "撤回"]);
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+
+    fireEvent.pointerDown(a, { pointerId: 3, pointerType: "touch", isPrimary: true });
+    fireEvent.pointerUp(a, { pointerId: 3, pointerType: "touch", isPrimary: true });
+    expect(fireEvent.click(a)).toBe(true);
+  });
+
   it("long-press: 回复 puts the quote in the composer; 复制 copies the plain text, a mention as @name, no hidden words, and says so", async () => {
     await openGroup();
     const writeText = vi.fn(async () => {});

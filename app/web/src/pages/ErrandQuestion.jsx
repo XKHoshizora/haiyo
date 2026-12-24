@@ -37,7 +37,7 @@ export function ErrandQuestion({ msg, conv }) {
   const { state, dispatch, actions } = useStore();
   // Its menu, as a message's (long-press, right-click): 复制 its words, under its time in full (回复 is the card's own button).
   const menu = useBubbleMenu(
-    () => messageActions({ state, dispatch, actions, msg, conv, onReply: null }).filter((item) => item.id !== "reply"),
+    (link) => messageActions({ state, dispatch, actions, msg, conv, onReply: null, link }).filter((item) => item.id !== "reply"),
     () => msg.atTitle || null,
   );
   const errand = personErrandOf(conv);

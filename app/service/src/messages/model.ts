@@ -332,6 +332,7 @@ export const COVERAGE_REASONS = [
   "no_vision",
   "pdf_size",
   "no_pdf",
+  "pdf_locked",
   "no_audio",
   "audio_format",
   "audio_size",

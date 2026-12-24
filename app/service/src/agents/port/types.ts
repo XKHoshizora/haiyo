@@ -300,7 +300,8 @@ export interface RunFlags {
    * keep nothing).
    */
   filesRead: Map<string, FileReads> | null;
-  audioOmitted?: true;
+  /** The gateway took recordings or PDFs out of the call (`onAudioOmitted`, `onPdfsOmitted`): the record is written again with the post. */
+  contentsOmitted?: true;
   /** A request of the reply answered without its thinking level (gateway.ts `onEffortLeftOut`): its post says so (`reasoning`). */
   effortLeftOut?: true;
   /** When none of this assignment's recordings fitted, keep why while planning the ordinary request. */
@@ -459,14 +460,14 @@ export type ExternalOffer<O> = (
 ) => Promise<O>;
 /**
  * External Agents (S1, design §3.2): what the plan reads of the model it is planned for — its room (`contextTokens`), its output limit
- * (`call.maxOutputTokens`) and whether it is shown images and PDFs (`vision`, `pdf`). A site model (`Resolved`) and an external Agent's
+ * (`call.maxOutputTokens`), whether it may think unasked (`call.thinks`) and whether it is shown images and PDFs (`vision`, `pdf`). A site model (`Resolved`) and an external Agent's
  * product profile (agents/external/profile.ts `ExternalProfile`) both are.
  */
 export interface Plannable {
   contextTokens: number;
   vision: boolean;
   pdf: boolean;
-  call: { maxOutputTokens: number };
+  call: { maxOutputTokens: number; thinks?: boolean };
 }
 /**
  * Where `planIn` (and an errand's `openingPlan` and `reportPlan`) reads its model: `resolve` it (null: none — `model_gone`), its learned
@@ -551,7 +552,8 @@ export interface PlanRetry {
  */
 export interface StepPending {
   basis: PlanBasis;
-  resolved: ResolvedRun;
+  /** The model, with less and less room to think (models/resolve.ts `heldToAnswer`): the first the step's words fit beside. */
+  sizes: readonly ResolvedRun[];
   key: string;
   learned: Learned;
   covers: number;

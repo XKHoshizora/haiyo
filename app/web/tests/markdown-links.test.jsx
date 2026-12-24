@@ -58,7 +58,9 @@ describe("every link shows its real host, whatever its text says", () => {
     const errors = vi.spyOn(console, "error");
     const bubble = await show(text);
     const links = [...bubble.querySelectorAll("a")];
-    expect(links.length).toBeGreaterThan(0);
+    // (An address only written out is a link by the rule every address is read by, app/shared/addresses.mjs: its host is ASCII or it is none.)
+    if (label.startsWith("autolink literal")) expect([links.length, bubble.textContent]).toEqual([0, text]);
+    else expect(links.length).toBeGreaterThan(0);
     for (const a of links) {
       const href = a.getAttribute("href");
       const host = a.nextElementSibling?.matches(".md-host") ? a.nextElementSibling.textContent : null;
@@ -79,7 +81,7 @@ describe("every link shows its real host, whatever its text says", () => {
   });
 
   it("the homograph cases show the target's Punycode host", async () => {
-    const bubble = await show("[bank.example](https://bаnk.example/) https://аррlе.com/login");
+    const bubble = await show("[bank.example](https://bаnk.example/) <https://аррlе.com/login>");
     const punycode = ["https://bаnk.example/", "https://аррlе.com/"].map((url) => new URL(url).host);
     expect(punycode.every((host) => host.startsWith("xn--"))).toBe(true);
     expect([...bubble.querySelectorAll(".md-host")].map((el) => el.textContent)).toEqual(punycode.map((host) => `(${host})`));

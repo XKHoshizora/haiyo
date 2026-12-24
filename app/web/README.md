@@ -77,9 +77,10 @@ files have one each and `image-viewer.spec.mjs` has two. Registration defaults t
 
 - `src/api/http.js` - `request`, `ApiError`, `setUnauthenticatedHandler`.
 - `src/api/routes.js` - one function per service endpoint, plus attachment/avatar URL builders and `socketUrl`.
-- `src/api/socket.js` - ticket → WebSocket, ping every 25 s, `onEvent` / `onClose(code)`.
+- `src/api/socket.js` - ticket → WebSocket, ping every 25 s, `onEvent` / `onClose(code, reason)`.
 - `src/data/model.js` - the client's copy of the service's data as pure functions (seq rule, catch-up, optimistic sends).
-- `src/data/sync.js` - first load, push buffering, gap repair, reconnect with backoff (1 s → 30 s).
+- `src/data/sync.js` - first load, push buffering, gap repair, reconnect with backoff (1 s → 30 s), or after a service that said goodbye in
+  this page's turn (`returnDelay`; over as soon as the person does something in the page or looks at it again).
 - `src/data/actions.js` - async actions (send, retry, read, older history, social and group routes).
 - `src/data/viewmodel.js` - model → the prototype's state shape (signed-in user under the alias id `"me"`).
 - `src/data/store.jsx` - `createDataLayer()`, store provider and `useStore()` → `{state, dispatch, actions, start, stop, onSignedOut}`.
@@ -106,7 +107,12 @@ files have one each and `image-viewer.spec.mjs` has two. Registration defaults t
   elements per conversation, and turns texts rich at most 3 000 elements per animation frame (also when the tree was
   already kept: a conversation opened again). No raw HTML, http(s) links only, images as links, nothing fetched; maths
   is `$$…$$` only. A link's content is one plain text, always followed by one space and its real host in ASCII brackets
-  (`文档 (docs.example)`); bidirectional controls are removed from everything shown. A reply being written keeps and
+  (`文档 (docs.example)`); bidirectional controls are removed from everything shown. Which addresses written in a text are links is
+  the one rule of `../shared/addresses.mjs`, which the service reads as well: with `https://` or without (`example.org/books`,
+  `www.example.org`: a real ending, never a file's name, a version, a name in code or an e-mail address). Nobody puts a space between
+  Chinese or Japanese and an address, so a full-width mark ends it, and a letter that is not ASCII belongs to it only where a word begins in
+  its path or query (`…/wiki/北京`, `?q=北京&x=1`; not `https://example.com看看`); a host written with such letters is no link. In a person's
+  message, which is no Markdown, the same rule makes its addresses links (`src/ui/MentionText.jsx`). A reply being written keeps and
   shows its first 20 000 characters
   (`src/data/model.js` `STREAM_CHARS`). The chat list's preview of an Agent's message has its Markdown markers taken
   out by `src/ui/markdownPreview.js` (no library).

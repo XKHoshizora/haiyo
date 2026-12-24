@@ -1,4 +1,5 @@
 import { picturesByAttachment } from "../images/records.ts";
+import { createHash } from "node:crypto";
 import type { FastifyBaseLogger } from "fastify";
 import type { Readable } from "node:stream";
 import { isMissingBlob, type BlobStore } from "../attachments/blob.ts";
@@ -6,7 +7,8 @@ import { findDownloadable, type Downloadable } from "../attachments/store.ts";
 import { currentMembership, VISIBLE_JOIN } from "../conversations/store.ts";
 import type { Queryable } from "../db.ts";
 import { audioSeconds } from "../attachments/audio.ts";
-import { AUDIO, IMAGE_TOKENS, pdfTokens } from "../metering/prices.ts";
+import { pdfLocked, pdfPages } from "../attachments/pdf-pages.ts";
+import { AUDIO, IMAGE_TOKENS, PDF_TOKENS_PER_PAGE, pdfTokens } from "../metering/prices.ts";
 import { attachmentCoverageSchema, attachmentsSql, notAcknowledgement, notReport, type AttachmentCoverage, type AttachmentRef, type CoverageReason, type Mention } from "../messages/model.ts";
 import { postingRun } from "../messages/read.ts";
 import type { ModelCall } from "../models/gateway.ts";
@@ -76,6 +78,7 @@ import {
   PDF_MAX_BYTES,
   startsLikeText,
   UTF8_MAX_BYTES_PER_CHAR,
+  type AttachmentContent,
   type ConversationFloor,
   type ContextAttachment,
   type ContextEntry,
@@ -1979,9 +1982,29 @@ export function withRoster(scene: LoadedScene, speakers: readonly Speaker[]): Gr
 }
 
 /**
+ * What was learned of the PDFs read lately, by their blobs' keys (a blob never changes): one that did not fit, that is locked or that is a
+ * copy of another (`digest`) is not read again for every reply after it only to find that out.
+ */
+interface PdfRead {
+  pages: number | null;
+  locked: boolean;
+  digest: string;
+}
+const pdfsRead = new Map<string, PdfRead>();
+const PDFS_KEPT = 1000;
+function learnPdf(blobKey: string, data: Uint8Array): PdfRead {
+  const locked = pdfLocked(data);
+  const read = { pages: locked ? null : pdfPages(data), locked, digest: createHash("sha256").update(data).digest("base64") };
+  pdfsRead.set(blobKey, read);
+  if (pdfsRead.size > PDFS_KEPT) pdfsRead.delete(pdfsRead.keys().next().value!);
+  return read;
+}
+
+/**
  * Step two, with no transaction open: the call's turns, chosen by `ContextPlan` from `loaded`, with the contents of
  * attachments when the model can take them and they fit — checked on their stored size before a byte is read: a PNG,
- * JPEG or WebP image (a GIF is named) up to 5 MB when the model sees images; a PDF up to 10 MB when it reads PDFs; any
+ * JPEG or WebP image (a GIF is named) up to 5 MB when the model sees images; a PDF up to 10 MB when it reads PDFs (counted
+ * by its pages, and one file's copies sent once: the newest; never a locked one, which its line says); any
  * other file as text when its bytes are text (`fileText`), read at most 4 bytes per character it may still show; never
  * more than the call's `bytesLeft`. In a group a file's text loses the run's mark (`withoutMark`): files are read after
  * the mark is drawn, so this is how a file filled with guessed labels can never carry the real one. An image's or a
@@ -2004,6 +2027,8 @@ export async function buildContext(
   /** Whether a read of this build has succeeded (the store answered), and how many have failed. */
   let served = false;
   let failed = 0;
+  /** The PDFs the call shows, each once (`ContextPlan.sameAs`), by their digests. */
+  const pdfs = new Map<string, Extract<AttachmentContent, { type: "pdf" }>>();
 
   async function read(attachmentId: string, key: string, max: number, probe?: (head: Uint8Array) => boolean) {
     let got: { data: Buffer; complete: boolean } | null;
@@ -2072,11 +2097,23 @@ export async function buildContext(
     } else if (found.mime === "application/pdf") {
       if (!resolved.pdf) return omit("no_pdf");
       if (found.size > PDF_MAX_BYTES) return omit("pdf_size");
-      if (found.size > plan.bytesLeft) return omit("call_bytes");
-      if (room < pdfTokens(found.size)) return omit("budget");
+      const known = pdfsRead.get(found.blobKey);
+      const twin = known && pdfs.get(known.digest);
+      if (twin) return plan.sameAs(slot, index, twin);
+      if (known?.locked) return omit("pdf_locked");
+      // One never read, as large as one shown already, may be that very file, which costs nothing more: only its bytes tell.
+      if (known || ![...pdfs.values()].some((p) => p.data.length === found.size)) {
+        if (found.size > plan.bytesLeft) return omit("call_bytes");
+        if (room < (known ? pdfTokens(found.size, known.pages) : Math.min(pdfTokens(found.size), PDF_TOKENS_PER_PAGE))) return omit("budget");
+      }
       const got = await read(attachment.id, found.blobKey, found.size);
-      if (got?.complete) plan.offer(slot, { type: "pdf", data: got.data }, index);
-      else omit("read_failed");
+      if (!got?.complete) return omit("read_failed");
+      const { pages, locked, digest } = known ?? learnPdf(found.blobKey, got.data);
+      const same = pdfs.get(digest);
+      if (same) return plan.sameAs(slot, index, same);
+      if (locked) return omit("pdf_locked");
+      const pdf = { type: "pdf" as const, data: got.data, ...(pages === null ? {} : { pages }) };
+      if (plan.offer(slot, pdf, index)) pdfs.set(digest, pdf);
     } else {
       // Left out here, it is not out of the Agent's reach: `read_file` takes it by its number, and its label says so. To be read first when
       // it was sent to the Agent just now (the messages the record names); any other, when it is wanted.

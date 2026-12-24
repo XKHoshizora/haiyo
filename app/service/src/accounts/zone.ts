@@ -96,12 +96,12 @@ export async function personZone(q: Queryable, id: string): Promise<string> {
  * start never waits on a transaction holding the account row (a settlement's). (An upsert's `on conflict do update … where` locks the row
  * even when its condition fails.) Best effort: a client that said nothing or something invalid changes nothing, a settings row made by
  * another between the read and the insert leaves the zone to the next start, and a failure here never fails the request it rides on (it is
- * not logged: nothing of it may name the zone).
+ * not logged: nothing of it may name the zone). A caller that has read what is stored gives it (`stored`): the same again asks nothing.
  */
-export async function noteTimeZone(q: Queryable, req: FastifyRequest, principalId: string): Promise<void> {
+export async function noteTimeZone(q: Queryable, req: FastifyRequest, principalId: string, stored: string | null = null): Promise<void> {
   const said = req.headers[TIME_ZONE_HEADER];
   const zone = ianaZone(Array.isArray(said) ? said[0] : said);
-  if (zone === null) return;
+  if (zone === null || zone === stored) return;
   try {
     await q.query(
       `with changed as (update accounts set time_zone = $2::text where principal_id = $1::uuid and time_zone is distinct from $2::text returning 1)

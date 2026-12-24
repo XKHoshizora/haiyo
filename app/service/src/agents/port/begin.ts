@@ -10,7 +10,7 @@ import { correctedEstimate, estimateTokens, holdTokens, planRatio, TOOL_PREAMBLE
 import { choiceCalls, OFFER_CHOICES } from "../../messages/choices.ts";
 import { markRead } from "../../messages/read.ts";
 import { refusedAudio } from "../../models/audio.ts";
-import { withoutAudio } from "../../models/gateway.ts";
+import { withoutAudio, withoutPdfs } from "../../models/gateway.ts";
 import { currentSitePlan, halfWindow, routeOf } from "../../models/resolve.ts";
 import { diagnosticsOf, type RunDiagnostics } from "../diagnostics.ts";
 import { canCheck } from "../promise.ts";
@@ -26,6 +26,7 @@ import {
   withAlbumNote,
   BlobStoreDown,
   buildContext,
+  fileKey,
   SummaryReadFailed,
   historySystem,
   type BuiltContext,
@@ -78,7 +79,7 @@ import {
   runAccess,
   keptAction,
 } from "./state.ts";
-import { basisOf, sameBasis, levelOf } from "./planning.ts";
+import { basisOf, fitting, sameBasis, levelOf } from "./planning.ts";
 import { givenOf } from "../given.ts";
 import type { PortContext } from "./methods.ts";
 
@@ -410,7 +411,8 @@ export const beginMethods = {
     // A lifted step: its input and the guard state read now, in ONE snapshot (D6); a request that cannot fit ends `context_too_small`.
     let first: FirstPlan;
     if ("pending" in opened) {
-      const planned = await this.stepSnapshot(opened.pending);
+      const { pending } = opened;
+      const planned = await fitting(pending.sizes, (resolved) => this.stepSnapshot(pending, resolved));
       if ("end" in planned) return planned.end;
       first = planned;
     } else first = opened;
@@ -899,7 +901,7 @@ export const beginMethods = {
     flags.shownNotes = first.social?.shown.length ?? 0;
     // Its record, and — when a file of it was not shown — what its `read_file` calls reach, to finalise it at the post.
     flags.coverage = result.coverage;
-    delete flags.audioOmitted;
+    delete flags.contentsOmitted;
     delete flags.effortLeftOut;
     // The upstream refused the level and the reply was made without it: the line under the reply says the model's own default.
     result.prepared.call.onEffortLeftOut = () => {
@@ -931,17 +933,37 @@ export const beginMethods = {
       }
       return outcomes.length ? outcomes : null;
     };
-    if (sounds.length) result.prepared.call.onAudioOmitted = (reason) => {
-      // The ordinary fallback and each tool round share these messages. Replace the parts once,
-      // leaving the other files and all tool state in place. Finalise the record with the post.
-      const messages = result.prepared.call.messages;
-      messages.splice(0, messages.length, ...withoutAudio(messages));
+    /** What the call's text and its files are counted as now, once the gateway put lines in the place of `parts` (`instead`). */
+    const counted = { input: context.inputTokensEstimate, fixed: context.fixedTokens, extra, lines: 0 };
+    const recount = (tokens: number, lines: readonly string[]): void => {
       // The worker has already taken the texts for future holds. Add the replacement labels at
       // their bytes there. The estimate used only in the absence of reported usage takes their
       // ordinary text weight instead. Earlier rounds keep the estimates they already recorded.
-      const fixed = context.fixedTokens - audioWindow;
-      roundFixed = fixed + sounds.reduce((n, p) => n + Buffer.byteLength(p.label), 0);
-      inputChars = correctedEstimate(context.inputTokensEstimate - audioWindow + sounds.reduce((n, p) => n + estimateTokens(p.label), 0), fixed, learned.ratio, learned.added);
+      counted.fixed -= tokens;
+      counted.input += lines.reduce((n, line) => n + estimateTokens(line), -tokens);
+      counted.lines += lines.reduce((n, line) => n + Buffer.byteLength(line), 0);
+      roundFixed = counted.fixed + counted.extra + counted.lines;
+      inputChars = correctedEstimate(counted.input, counted.fixed, learned.ratio, learned.added) + counted.extra;
+    };
+    const { messages: sending } = result.prepared.call;
+    const pdfParts = sending.flatMap((m) => m.parts.filter((p) => p.type === "file"));
+    if (pdfParts.length) result.prepared.call.onPdfsOmitted = (seen) => {
+      // (As a recording's below: every later round goes without them too, and the record says they were not read, if no round had them.)
+      sending.splice(0, sending.length, ...withoutPdfs(sending));
+      recount(pdfParts.reduce((n, p) => n + partTokens(p), 0), pdfParts.map((p) => p.instead ?? ""));
+      if (seen || !flags.coverage) return;
+      flags.coverage = flags.coverage.map((entry) => ({
+        ...entry,
+        items: entry.items.map((item) => item.state === "shown" && loaded.attachments.get(fileKey(entry.seq, item.id))?.mime === "application/pdf" ? { ...item, state: "omitted", reason: "read_failed" } : item),
+      }));
+      flags.contentsOmitted = true;
+    };
+    if (sounds.length) result.prepared.call.onAudioOmitted = (reason) => {
+      // The ordinary fallback and each tool round share these messages. Replace the parts once,
+      // leaving the other files and all tool state in place. Finalise the record with the post.
+      sending.splice(0, sending.length, ...withoutAudio(sending));
+      counted.extra = 0;
+      recount(audioWindow, sounds.map((p) => p.label));
       delete flags.clipMicro;
       // An earlier call of this reply already carried them and was answered: the vendor heard them. Only the later calls go without.
       if (flags.clipsDelivered) return;
@@ -951,7 +973,7 @@ export const beginMethods = {
         ...entry,
         items: entry.items.map((item) => item.state === "shown" && clips.has(item.id) ? { ...item, state: "omitted", reason } : item),
       }));
-      flags.audioOmitted = true;
+      flags.contentsOmitted = true;
       if (diagnostics.shown_entries !== null) diagnostics.audio = audio();
     };
     flags.filesRead = result.coverage?.some((e) => e.items.some((it) => it.state !== "shown")) ? new Map() : null;
