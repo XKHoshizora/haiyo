@@ -1,5 +1,5 @@
 import { personZone } from "../accounts/zone.ts";
-import { detectLanguage, type ReplyLanguage } from "../agents/runtime/language.ts";
+import { spokenIn, type ReplyLanguage } from "../agents/runtime/language.ts";
 import { stayOf } from "../agents/summary/store.ts";
 import type { Queryable } from "../db.ts";
 import { attachmentsSql, notDesk } from "../messages/model.ts";
@@ -366,15 +366,17 @@ export async function loadEndReport(q: Queryable, o: EndReportRange): Promise<En
  */
 async function ownerSpeaks(q: Queryable, errandId: string, side: Side): Promise<ReplyLanguage | null> {
   const [owner, agent] = side === "initiator" ? ["e.owner_id", "e.initiator_id"] : ["e.target_owner_id", "e.target_id"];
-  const { rows } = await q.query<{ text: string | null }>(
-    `select m.body ->> 'text' as text
+  // (Looked for among the chat's last 200 messages only: an owner who has written nothing there for so long is not read back to.)
+  const { rows } = await q.query<{ text: string | null; names: string[] }>(
+    `select m.text, array[coalesce(e.initiator_name, ''), coalesce(e.target_name, '')] as names
        from errands e join agent_conversations a on a.agent_id = ${agent}
-       join messages m on m.conversation_id = a.conversation_id and m.sender_id = ${owner} and m.kind = 'text'
-      where e.id = $1 order by m.seq desc limit 12`,
+      cross join lateral (select l.seq, l.sender_id, l.kind, l.body ->> 'text' as text from messages l
+                           where l.conversation_id = a.conversation_id order by l.seq desc limit 200) m
+      where e.id = $1 and m.sender_id = ${owner} and m.kind in ('text', 'file') order by m.seq desc limit 12`,
     [errandId],
   );
   for (const r of rows) {
-    const language = detectLanguage(r.text ?? "");
+    const language = spokenIn(r.text ?? "", r.names);
     if (language !== null) return language;
   }
   return null;
@@ -700,6 +702,9 @@ async function recentThread(
   return { thread: thread.reverse(), leftOut };
 }
 
+/** The most of a report that stands beside the owner's answer to it (`ExtensionLoad.answering`). */
+const ANSWERING_WEIGHT = 800;
+
 /** What `loadExtension` read: X's extension's whole input (D7) — a step's at revision R, and the extension's own instruction apart. */
 export interface ExtensionLoad extends StepLoad {
   /**
@@ -707,7 +712,10 @@ export interface ExtensionLoad extends StepLoad {
    * own), joined by a line break; null when it names none (a 说 on the vault card: no words of A's).
    */
   instruction: string | null;
-  /** The report those words answer, as it was delivered to A: 「好」 says nothing without it. Null when the extension names none. */
+  /**
+   * The report those words answer, as it was delivered to A: 「好」 says nothing without it. The one they quote, else the last A had above
+   * them — never one that came after they were written. Its end when it is long: what it asks stands there. Null when they answer none.
+   */
   answering: string | null;
 }
 
@@ -729,15 +737,19 @@ export async function loadExtension(
     `select ${outwardSql("e", `(select string_agg(coalesce(m.body ->> 'text', ''), E'\\n' order by m.seq)
                from messages m
               where m.conversation_id = e.own_conversation_id and m.seq = any(x.call_seqs) and m.sender_id = e.owner_id and m.kind = 'text')`)} as text,
-            (select m.body ->> 'text' from errand_deliveries d join messages m on m.id = d.message_id
-              where d.errand_id = e.id and d.report_id = x.report_id and d.kind = 'report' and d.owner_id = e.owner_id order by m.seq limit 1) as report
+            (select m.body ->> 'text' from errand_deliveries d join messages m on m.id = d.message_id and m.conversation_id = e.own_conversation_id
+              where x.report_id is not null and d.errand_id = e.id and d.report_id is not null and d.kind = 'report' and d.owner_id = e.owner_id
+                and m.seq < (select min(s) from unnest(x.call_seqs) s)
+              order by exists (select 1 from messages o where o.conversation_id = m.conversation_id and o.seq = any(x.call_seqs) and o.sender_id = e.owner_id
+                                  and jsonb_typeof(o.body -> 'replyToSeq') = 'number' and (o.body ->> 'replyToSeq')::bigint = m.seq) desc, m.seq desc
+              limit 1) as report
        from errand_extensions x join errands e on e.id = x.errand_id
       where x.errand_id = $1 and x.revision = $2`,
     [o.errandId, o.revision],
   );
   const text = rows[0] ? saidOutward(rows[0].text) : null;
   const report = rows[0]?.report?.trim() ?? "";
-  return { ...step, instruction: text === null || text.trim() === "" ? null : text, answering: report === "" ? null : report };
+  return { ...step, instruction: text === null || text.trim() === "" ? null : text, answering: report === "" ? null : lastToWeight(report, ANSWERING_WEIGHT) };
 }
 
 /**
