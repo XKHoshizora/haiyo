@@ -63,6 +63,10 @@ describe("the one helper", () => {
     view = toView(model);
     expect(view.people[ANN]).toMatchObject({ name: "阿安", displayName: "小安", remark: "阿安" });
     expect(matchesPerson(view.people[ANN], "阿安") && matchesPerson(view.people[ANN], "小安") && matchesPerson(view.people[ANN], "@ann")).toBe(true);
+    // Signs that are no letters or digits (emoji) do not count, in the name or in what is typed.
+    const flower = { ...view.people[ANN], name: "小🌸林✨" };
+    expect(["小林", "小林✨", "小🌸林", "林"].map((q) => matchesPerson(flower, q))).toEqual([true, true, true, true]);
+    expect(["小李", "🎉", "小 林"].map((q) => matchesPerson(flower, q))).toEqual([false, false, false]);
     // Someone held only by a request of the contacts.
     model = applyRemark(model, BO, "老波");
     expect(model.social.incoming[0].principal.remark).toBe("老波");

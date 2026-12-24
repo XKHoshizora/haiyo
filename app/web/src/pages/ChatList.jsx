@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { namedIn } from "../../../shared/plain-name.mjs";
 import { PRODUCT_NAME } from "../brand.js";
 import { useStore } from "../data/store.jsx";
 import { quiet, convTitle, draftLines, entity, lastPreview, listedConvs, listUnread, TYPE_LABEL, otherMember } from "../state/selectors.js";
@@ -55,7 +56,7 @@ export function SearchBox({ value, onChange, placeholder }) {
 function matches(state, conv, q, draft = "") {
   if (!q) return true;
   const peer = conv.type === "human" ? entity(state, otherMember(conv)) : null;
-  return [convTitle(state, conv), peer?.displayName ?? "", peer?.handle ?? "", draft, TYPE_LABEL[conv.type] ?? ""].some((text) => text.toLowerCase().includes(q));
+  return [convTitle(state, conv), peer?.displayName ?? "", peer?.handle ?? "", draft, TYPE_LABEL[conv.type] ?? ""].some((text) => namedIn(text.toLowerCase(), q));
 }
 
 /** The hits of one chat stand in one row (`hitsByChat`). */

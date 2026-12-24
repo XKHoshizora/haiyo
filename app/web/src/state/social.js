@@ -1,4 +1,5 @@
 // Humans-only reads of the social state (people, relations, blocks) the contact and group pages share.
+import { namedIn } from "../../../shared/plain-name.mjs";
 import { isPast } from "../data/deadline.js";
 import { ME } from "../data/identities.js";
 import { nameOf } from "./selectors.js";
@@ -51,7 +52,7 @@ export const eligibleFriends = (state, exclude = []) =>
 /** Local filter by name — the one I am shown (my 备注名 for them) or their own — or account name (@handle). */
 export const matchesPerson = (person, query) => {
   const q = query.trim().toLowerCase().replace(/^@/, "");
-  return !q || [person.name, person.displayName ?? "", person.handle].some((text) => text.toLowerCase().includes(q));
+  return !q || [person.name, person.displayName ?? "", person.handle].some((text) => namedIn(text.toLowerCase(), q));
 };
 
 // ── Agent social (ring 1): every read below is of what the service said; none shows anything while the site's switch is off.

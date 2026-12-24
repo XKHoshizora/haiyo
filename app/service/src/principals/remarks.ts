@@ -1,3 +1,4 @@
+import { namedIn, plainName } from "../../../shared/plain-name.mjs";
 import type { Config } from "../config.ts";
 import { tableThere, type Queryable, type Tx } from "../db.ts";
 import { AppError } from "../errors.ts";
@@ -84,7 +85,7 @@ export const remarksSaidSql = (): string => `jsonb_build_object(
  * never the owner's whole list. Ordered by the 备注名 (bytes: the same on every machine).
  */
 export const remarksSaid = ({ names, said }: RemarksRead): Remarked[] =>
-  names.filter((n) => didOpen(n.remark) && said.some((s) => s?.includes(n.remark))).sort((a, b) => Buffer.compare(Buffer.from(a.remark), Buffer.from(b.remark)));
+  names.filter((n) => didOpen(n.remark) && said.some((s) => typeof s === "string" && namedIn(s, n.remark))).sort((a, b) => Buffer.compare(Buffer.from(a.remark), Buffer.from(b.remark)));
 
 export interface OutwardWords {
   text: string | null;
@@ -101,10 +102,13 @@ export const outwardSql = (e: string, text: string): string =>
 
 const words = new Intl.Segmenter("zh", { granularity: "word" });
 
-/** The owner's aliases present in this instruction, the longest first, each with the name it stands for. A shared alias belongs to the
+/** The owner's aliases present in this instruction, as given or without the signs in them, the longest first, each with the name it stands for. A shared alias belongs to the
  * recipient if possible. Otherwise (null) the whole span is kept intact, including any shorter alias inside. */
 function aliasesIn(text: string, names: NonNullable<OutwardWords["names"]>): Array<{ remark: string; name: string | null }> {
-  const present = names.filter((n) => didOpen(n.remark) && text.includes(n.remark));
+  const present = names
+    .filter((n) => didOpen(n.remark))
+    .flatMap((n) => [...new Set([n.remark, plainName(n.remark)])].map((remark) => ({ ...n, remark })))
+    .filter((n) => text.includes(n.remark));
   return [...new Set(present.map((n) => n.remark))]
     .sort((a, b) => b.length - a.length)
     .map((remark) => {

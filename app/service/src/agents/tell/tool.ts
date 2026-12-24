@@ -1,6 +1,7 @@
+import { namedIn } from "../../../../shared/plain-name.mjs";
 import type { Queryable } from "../../db.ts";
 import { friendRows } from "../../errands/person.ts";
-import { foldKey, judged, keysOf, onlyNames, read, type KeyRead, type Row } from "../../errands/resolve.ts";
+import { foldKey, judged, keysOf, nameKey, onlyNames, read, type KeyRead, type Row } from "../../errands/resolve.ts";
 import { saidSo, saidState, SAID_QUESTIONS } from "../../memory/permit-questions.ts";
 import { endPermit, givePermit, listPermits } from "../../memory/permits.ts";
 import { askAllOutcome, judgeConfigured, type SortDeps } from "../../memory/sort.ts";
@@ -51,8 +52,8 @@ export async function friendsOf(q: Queryable, ownerId: string): Promise<Row[]> {
 
 /** The friends who go by `person`: a name of theirs, the name the owner gave them, or a handle with or without its `@`. */
 function calledBy(person: string, rows: readonly Row[]): Set<string> {
-  const want = foldKey(person.trim());
-  if (want === "") return new Set();
+  const want = nameKey(person.trim());
+  if (want === null) return new Set();
   return new Set(rows.filter((r) => [keysOf(r).name, keysOf(r).remark, keysOf(r).handle, keysOf(r).handle.slice(1)].includes(want)).map((r) => r.id));
 }
 
@@ -65,7 +66,7 @@ function named(person: string, lines: readonly OwnLine[], rows: readonly Row[]):
   const by = calledBy(person, rows);
   const keys = judged(read(lines.map((l) => l.text), rows));
   // (The model may write a friend's handle where the owner typed their name: what the owner typed is what counts.)
-  const want = foldKey(person.trim());
+  const want = nameKey(person.trim());
   const exact = keys.filter((k) => k.key === want || k.key === `@${want}`);
   const mine = exact.length > 0 ? exact : keys.filter((k) => k.ids.some((id) => by.has(id)));
   if (mine.length === 0) return null;
@@ -135,7 +136,7 @@ export function friendNamed({ names, said }: FriendsRead): boolean {
   const told = said.flatMap((s) => (s ? [alike(s)] : []));
   return names.flat().some((name) => {
     const called = alike(name?.trim() ?? "");
-    return called !== "" && told.some((s) => s.includes(called));
+    return called !== "" && told.some((s) => namedIn(s, called));
   });
 }
 

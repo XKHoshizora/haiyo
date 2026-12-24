@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import { friendNamed } from "../src/agents/tell/tool.ts";
 import { type Clarify, type Decision, fold, keysOf, personRow, read, resolveText, type Row, type Verdict } from "../src/errands/resolve.ts";
 
 /**
@@ -80,6 +81,39 @@ describe("a person's keys", () => {
     const r = read("帮我问问小周", [X, P_ZHOU]);
     expect(r.keys.map((k) => [k.kind, k.key, k.ids])).toEqual([["name", "小周", ["PZ"]]]);
     expect(r.ownerOcc("PZ")).toEqual([]);
+  });
+});
+
+describe("signs in a name that are no letters or digits (2026-12-25)", () => {
+  const P_FLOWER = personRow({ id: "PF", name: "小林🌸", handle: "flower" });
+  const P_LIN = personRow({ id: "PLIN", name: "小林", handle: "lin" });
+  const P_LINZI = personRow({ id: "PLZ", name: "小林子❤️", handle: "linzi" });
+  test("count neither in the key: emoji, stars, hearts, joined and coloured ones, a flag, a wave; a name of nothing else keeps them", () => {
+    const keyOf = (name: string) => keysOf(personRow({ id: "P", name, handle: "p" })).name;
+    for (const name of ["小林🌸", "🌸 小林 🌸", "小🌸林", "小林❤️", "★小林☆", "小林👨‍👩‍👧", "小林👍🏽", "小林🇨🇳", "小林🏴󠁧󠁢󠁥󠁮󠁧󠁿", "小林～"]) expect(keyOf(name)).toBe("小林");
+    expect(keyOf("🌸🌸")).toBe("🌸🌸");
+    // What the fold writes in letters is a word of the name, and so are the marks of one: C++ is not C.
+    expect([keyOf("㊙小林"), keyOf("C++"), keyOf("A.小林"), keyOf("小林2️⃣")]).toEqual(["秘小林", "c++", "a.小林", "小林2"]);
+  });
+  table([
+    { name: "a friend with an emoji in the name, by the plain name", rows: [P_FLOWER], text: "帮我问问小林周六能不能来", expected: "person PF", judged: ["name:小林"] },
+    { name: "typed with it, or with another one", rows: [P_FLOWER], text: "帮我问问小林🎉周六能不能来", expected: "person PF", judged: ["name:小林"] },
+    { name: "a plain name typed with a sign in it", rows: [P_LIN], text: "帮我问问小✨林周六能不能来", expected: "person PLIN" },
+    { name: "two friends who are then alike: asked about, as two of one name", rows: [P_FLOWER, P_LIN], text: "帮我问问小林周六能不能来", expected: "ambiguous many [PF,PLIN]" },
+    { name: "an Agent with one, by the plain name", rows: [agent("L1", "阿默✨", "amo", LIN, { history: true })], text: "帮我问问阿默周六行吗", expected: "selected L1 by name STRONG", judged: ["name:阿默"] },
+    { name: "a longer name that ends behind its sign still covers the shorter one in it", rows: [P_FLOWER, P_LINZI], text: "帮我问问小林子❤️，周六能不能来", expected: "person PLZ", judged: ["name:小林子"] },
+    { name: "a name of signs alone is found by them", rows: [personRow({ id: "PS", name: "🌸🌸", handle: "ss" })], text: "帮我问问🌸🌸去不去", expected: "person PS" },
+    { name: "no letters run together over a sign: ann in ann🌸bob, and not in annie", rows: [personRow({ id: "PA", name: "Ann", handle: "a1" })], text: "ask ann🌸bob", expected: "person PA" },
+    { name: "a handle is read as typed", rows: [P_LIN], text: "帮我问问 @li🌸n 去不去", expected: "veto" },
+  ]);
+  test("a choice shown before (its keys kept with their signs) is still answered; what is shown of a name is what was typed", () => {
+    const shown = { ...P_FLOWER, stored: { name: "小林🌸", handle: "@flower", ownerName: null, ownerHandle: "" } };
+    expect(read("小林🌸", [shown]).keys.map((k) => k.ids)).toEqual([["PF"]]);
+    expect(read("问小✨林吧", [P_LIN]).keys[0]!.who).toBe("小✨林");
+  });
+  test("may_tell is offered for such a friend named without the sign", () => {
+    expect(friendNamed({ names: [["小林🌸", null, "@flower"]], said: ["以后可以告诉小林我几点下班"] })).toBe(true);
+    expect(friendNamed({ names: [["小林🌸", null, "@flower"]], said: ["以后可以告诉小李我几点下班"] })).toBe(false);
   });
 });
 

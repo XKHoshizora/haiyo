@@ -3592,7 +3592,8 @@ friend's Agent, and nowhere else: not to another person, not in a group with tha
 
 - *Saying it*: the tool `may_tell` (`allow`, `stop`) of the Agent's own conversation, offered only with memory and shared notes on and when
   one of the owner's friends is named, by name, 备注名 or handle, in the last five lines the owner wrote there (a column of a statement that
-  is made anyway, no request). It acts on what the owner typed since the Agent's last reply (`src/agents/exchange.ts`, as `timer`), never on
+  is made anyway, no request). (A friend or an Agent is found by a name without the signs in it that are no letters or digits, 「小林」 for
+  「小林🌸」, here, for an errand and in the page's searches: `app/shared/plain-name.mjs`.) It acts on what the owner typed since the Agent's last reply (`src/agents/exchange.ts`, as `timer`), never on
   a quote, a file, an option's words or the Agent's own; two things are asked of the decision model in one request: are they willing
   (`said`, yes from 0.75), and only for this one time (`once`, which must be below 0.5). The person is one of the owner's current friends (`errands/resolve.ts`); two who go by the name are asked about, never chosen between. A permission is
   that friend (their id: who takes the name later has nothing), the matter, a piece of what the owner typed, and the lines the question was

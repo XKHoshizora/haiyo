@@ -13,6 +13,9 @@
  *    fold, after NFC: an ignorable that blocks canonical reordering or composition has done so before it is dropped), vertical space → `\n`,
  *    other white space → U+0020 — and the folds are concatenated. Every folded character keeps its NFC code point; every NFC code point
  *    knows the typed range it came from (a normalisation segment of the typed text). Keys are folded the same way.
+ *  - SIGNS (2026-12-25): a sign of the fold that is no letter or digit (emoji, stars, hearts: app/shared/plain-name.mjs) counts neither in a
+ *    name's key nor between the characters of one that occurs: 「小林」 finds 「小林🌸」. The fold keeps it, so what stands beside an occurrence
+ *    is read as it was typed. A name of nothing else keeps its signs, and is looked for with them.
  *  - KEYS (A3, R-k): per candidate of the circle its nonempty name and remark keys, per candidate of W its handle key, per
  *    owner of an Agent of the circle (A included) its owner keys — the owner's NAME and the owner's HANDLE `@ownerhandle`, two kinds.
  *    Name, handle, owner-name and owner-handle keys are separate kinds even when their strings coincide; owner keys are never judged and
@@ -37,6 +40,8 @@
  *    in the reply, by the keys of W (the mapped Agents with their stored keys). Test nesting in the reply alone when judging its keys,
  *    in the earlier text alone on fallback. `who` is still a key's first occurrence in the joined text.
  */
+
+import { isSign } from "../../../shared/plain-name.mjs";
 
 /** The most keys judged for one decision (A6; R-k: each judged kind once). More → `ambiguous`, nothing asked. */
 export const JUDGED_MAX = 4;
@@ -104,6 +109,9 @@ export interface Folded {
   joined: string;
   /** UTF-16 offset in `joined` where a character begins → its index in `chars`. */
   index: Map<number, number>;
+  /** `joined` and `index` without the signs (SIGNS). */
+  plain: string;
+  plainIndex: Map<number, number>;
   /** The NFC code point (index into `cps`) each folded character came from. */
   cp: number[];
   /** The character is the first (`start`) / last (`end`) folded character of its NFC code point. */
@@ -188,7 +196,7 @@ export function fold(input: string | readonly string[]): Folded {
       if (p !== "") segs.push({ s: p, from: partStart[n]!, to: partStart[n]! + p.length, sep: false });
     });
   }
-  const out: Folded = { chars: [], joined: "", index: new Map(), cp: [], start: [], end: [], sep: [], cps: [], partAt: [], text };
+  const out: Folded = { chars: [], joined: "", index: new Map(), plain: "", plainIndex: new Map(), cp: [], start: [], end: [], sep: [], cps: [], partAt: [], text };
   let part = 0;
   for (const g of segs) {
     while (part < partStart.length && partStart[part]! <= g.from) {
@@ -202,6 +210,10 @@ export function fold(input: string | readonly string[]): Folded {
       folded.forEach((x, i) => {
         out.index.set(out.joined.length, out.chars.length);
         out.joined += x;
+        if (!isSign(x)) {
+          out.plainIndex.set(out.plain.length, out.chars.length);
+          out.plain += x;
+        }
         out.chars.push(x);
         out.cp.push(n);
         out.start.push(i === 0);
@@ -231,15 +243,18 @@ export interface Occurrence {
 
 const JOINERS = new Set([".", "-", "+", "="]);
 
-/** Every occurrence of `key` in `f` (A4): overlapping and nested ones included. */
+/** Every occurrence of `key` in `f` (A4, SIGNS): overlapping and nested ones included. */
 export function occurrences(f: Folded, key: string): Occurrence[] {
   const k = [...key];
   const out: Occurrence[] = [];
   if (k.length === 0) return out;
-  for (let off = f.joined.indexOf(key); off !== -1; off = f.joined.indexOf(key, off + 1)) {
-    const i = f.index.get(off);
-    if (i === undefined) continue;
-    const j = i + k.length;
+  // (A handle has no signs, and none is read into one.)
+  const [text, index] = k[0] === "@" || k.some(isSign) ? [f.joined, f.index] : [f.plain, f.plainIndex];
+  for (let off = text.indexOf(key); off !== -1; off = text.indexOf(key, off + 1)) {
+    const i = index.get(off);
+    const last = index.get(off + key.length - k[k.length - 1]!.length);
+    if (i === undefined || last === undefined) continue;
+    const j = last + 1;
     // (1) whole NFC code points.
     if (!f.start[i] || !f.end[j - 1]) continue;
     // Never across a message separator.
@@ -255,7 +270,7 @@ export function occurrences(f: Folded, key: string): Occurrence[] {
     if (a1 !== undefined && MARK.test(a1)) continue;
     const tainted =
       b1 === "@" || b1 === "/" || b1 === "\\" || a1 === "@" || (b1 !== undefined && JOINERS.has(b1) && isWord(b2)) || (a1 === "." && isWord(a2));
-    out.push({ at: i, len: k.length, tainted });
+    out.push({ at: i, len: j - i, tainted });
   }
   return out;
 }
@@ -329,8 +344,10 @@ export interface RowKeys {
   remark?: string | null;
 }
 
-const nameKey = (s: string): string | null => {
-  const k = foldKey(s);
+/** A name's key (SIGNS), or null: it folds to nothing. */
+export const nameKey = (s: string): string | null => {
+  const f = fold(s);
+  const k = f.plain.trim() || f.joined;
   // No shortest length (2026-12-10): a friend whose name is one character is found by it as any other; whether a word that occurs names
   // the recipient is the judge's to say, and a reading is made only when the Agent asks to contact someone.
   return k === "" ? null : k;
@@ -523,7 +540,8 @@ function withoutNestedNames(f: Folded, keys: KeyRead[], from = 0, to = f.chars.l
   if (names.length < 2) return keys;
   const inTurn = (o: Occurrence): boolean => o.at >= from && o.at < to;
   const closed = (o: Occurrence): boolean => {
-    const end = o.at + o.len;
+    let end = o.at + o.len;
+    while (f.chars[end] !== undefined && isSign(f.chars[end]!)) end++;
     const next = f.chars[end];
     return next === undefined || f.sep[end] === true || WHITE.test(next) || /^\p{P}$/u.test(next);
   };
