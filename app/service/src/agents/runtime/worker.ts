@@ -1,4 +1,3 @@
-import type { RunDiagnostics } from "../diagnostics.ts";
 import { untilAborted } from "../../until-aborted.ts";
 import { DEFAULT_TOOLS, IMAGE_SETTLE_MS, type ToolsConfig } from "../../config.ts";
 import { isCard, OFFER_CHOICES } from "../../messages/card-label.ts";
