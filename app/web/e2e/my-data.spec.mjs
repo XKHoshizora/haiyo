@@ -8,7 +8,7 @@ import { test, expect, HOSTILE } from "./support/fixtures.mjs";
 import { befriend, uniq } from "./support/accounts.mjs";
 import { chatPane, createGroupUi, expectStored, goTo, openChat, sendFile, sendText } from "./support/app.mjs";
 
-test("下载我的数据: one tap, and the file opens without a network: a chat of two and one of a group", async ({ people }, testInfo) => {
+test("下载我的数据: one tap, and the file opens without a network: a chat of two and one of a group", async ({ people, browserName }, testInfo) => {
   const ann = await people.member("Ann");
   const bo = await people.member("Bo", { displayName: "さくら🌸" });
   const cy = await people.member("Cy", { displayName: HOSTILE });
@@ -49,7 +49,8 @@ test("下载我的数据: one tap, and the file opens without a network: a chat 
   }
 
   // Opened from the disk by a browser with no network. (The guards watch the page as they do the app's: a script in it would be seen.)
-  const context = await people.newContext({ offline: true, viewport: { width: 390, height: 844 } });
+  // (WebKit's emulation of no network opens no file either; that nothing is asked of a network is seen below in both.)
+  const context = await people.newContext({ offline: browserName !== "webkit", viewport: { width: 390, height: 844 } });
   const page = await people.watchedPage(context, "the file");
   const asked = [];
   page.on("request", (request) => asked.push(request.url()));

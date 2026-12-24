@@ -1,4 +1,4 @@
-// The phone, in a touch Chromium (375×812 and 402×874, `pointer: coarse`, `hover: none`): the tab bar at the bottom, fields
+// The phone, in a touch browser (375×812 and 402×874, `pointer: coarse`, `hover: none`): the tab bar at the bottom, fields
 // that cannot make iOS zoom, the viewer inside the screen, a picture in its own shape, Back and reload in a conversation.
 // What only an iPhone can show (the focus zoom itself, the safe areas, the edge swipe) is listed in the lane's report.
 import { test, expect } from "./support/fixtures.mjs";
@@ -9,6 +9,7 @@ import { canControlService } from "./support/control.mjs";
 import { modelStub } from "./support/model-stub.mjs";
 import { png } from "./support/files.mjs";
 import { polishShot } from "./support/shots.mjs";
+import { finger } from "./support/touch.mjs";
 
 const PHONE = { viewport: { width: 375, height: 812 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 };
 const BIG_PHONE = { viewport: { width: 402, height: 874 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 };
@@ -329,16 +330,10 @@ test("Back: a conversation, the viewer over it, and a reload inside it", async (
   await expect(bar(page)).toBeVisible();
 });
 
-/** A finger resting on `locator` for `ms` (the DevTools touch events: a real touch, so pointerType is "touch"), then lifted. */
+/** A finger resting on `locator` for `ms`, then lifted. */
 async function press(page, locator, ms) {
   const box = await locator.boundingBox();
-  const x = box.x + Math.min(box.width / 2, 40);
-  const y = box.y + box.height / 2;
-  const cdp = await page.context().newCDPSession(page);
-  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
-  await page.waitForTimeout(ms);
-  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-  await cdp.detach();
+  await finger(page, { x: box.x + Math.min(box.width / 2, 40), y: box.y + box.height / 2 }, { holdMs: ms });
 }
 
 test("a long-press on a bubble opens its menu: 回复 quotes it, 复制 copies the text; no 回复 is drawn under a bubble on touch", async ({ people }) => {

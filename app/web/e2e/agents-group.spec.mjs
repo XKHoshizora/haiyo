@@ -749,9 +749,11 @@ function prose(n) {
   return text.slice(0, n);
 }
 
-test("a reply in an Agent's own conversation is revealed a little at every frame, ends as the stored message, and the page never stalls (6 000 characters)", async ({ people }) => {
+test("a reply in an Agent's own conversation is revealed a little at every frame, ends as the stored message, and the page never stalls (6 000 characters)", async ({ people, browserName }) => {
   test.setTimeout(180_000);
-  const ann = await people.member("Ann");
+  // In WebKit on a phone's screen. This engine draws without a graphics card here: a frame of a desktop window, whose coloured ground it draws anew
+  // for every character, takes it some 380 ms with nothing of ours running; a phone's takes 30 ms, and the page itself is what is measured again.
+  const ann = await people.member("Ann", browserName === "webkit" ? { contextOptions: { viewport: { width: 402, height: 874 }, hasTouch: true, isMobile: true } } : {});
   const agent = await agentApi(ann, { name: `长话${uniq(4)}`, persona: "你回答得很长。" });
   const chat = await openChat(ann.page, agent.name);
   const long = prose(6000);

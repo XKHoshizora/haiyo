@@ -1,4 +1,4 @@
-// Every modal surface in a real browser, on a 402 px phone (touch Chromium): the page behind is inert (`#root`), the focus is in
+// Every modal surface in a real browser, on a 402 px phone (touch): the page behind is inert (`#root`), the focus is in
 // the dialog and Tab stays there, Esc closes it and the focus is back on what opened it, and Back closes the dialog only — the
 // address and the page under it stay. One screenshot of each (E2E_DIALOG_SHOTS: the folder; else test-results/dialog-shots).
 // Then, at 375 px, the focus after opening a conversation and after Back, the tab's title, and the toast's live region and taps.

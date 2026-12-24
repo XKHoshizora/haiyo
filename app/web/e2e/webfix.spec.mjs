@@ -10,9 +10,10 @@ import { modelStub } from "./support/model-stub.mjs";
 import { addApi, agentApi, groupApi } from "./support/tools.mjs";
 import { WEB_DIR } from "./support/env.mjs";
 import { png } from "./support/files.mjs";
+import { engineOf, finger } from "./support/touch.mjs";
 
 const BIG_PHONE = { viewport: { width: 402, height: 874 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 };
-/** Phones: the owner's class (shot 86 measures as 430x932) and 402x874. Chromium with touch events: these guard layout arithmetic, not what iOS paints. */
+/** Phones: the owner's class (shot 86 measures as 430x932) and 402x874. These guard layout arithmetic, not what iOS paints. */
 const PHONES = [["402x874", { width: 402, height: 874 }], ["430x932", { width: 430, height: 932 }]];
 
 const SHOTS = process.env.WEBFIX_SHOTS ?? path.resolve(WEB_DIR, "..", "..", "..", "..", ".superpowers", "sdd", "2026-11-22-polish", "webfix-shots");
@@ -24,21 +25,20 @@ async function shot(page, name) {
   await page.screenshot({ path: path.join(SHOTS, `${name}.png`), animations: "disabled", caret: "hide" });
 }
 
-/** A touch drag that scrolls the element under (x, y) by `dy` (positive: down), as a finger does; the wheel where the protocol has no touch gesture. */
+/**
+ * Scrolls what lies under (x, y) by `dy` (positive: down), as a finger does: down, a run of small moves (the page takes them for a pan), up, nothing flung.
+ * A test's finger scrolls nothing in WebKit (support/touch.mjs): there the box itself is scrolled, which draws the same rows anew.
+ */
 async function touchScroll(page, x, y, dy) {
-  const cdp = await page.context().newCDPSession(page);
-  try {
-    // A finger: down, a run of small moves (the page takes them for a pan), up. Nothing is flung afterwards.
+  if (engineOf(page) === "webkit") {
+    await page.evaluate(({ x, y, dy }) => {
+      let box = document.elementFromPoint(x, y);
+      while (box && !(box.scrollHeight > box.clientHeight && ["auto", "scroll"].includes(getComputedStyle(box).overflowY))) box = box.parentElement;
+      box?.scrollBy(0, dy);
+    }, { x, y, dy });
+  } else {
     const steps = Math.max(4, Math.ceil(Math.abs(dy) / 25));
-    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
-    for (let i = 1; i <= steps; i += 1) {
-      await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y - (dy * i) / steps }] });
-      await page.waitForTimeout(8);
-    }
-    await page.waitForTimeout(120);
-    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-  } finally {
-    await cdp.detach();
+    await finger(page, { x, y }, { path: Array.from({ length: steps }, (_, i) => ({ x, y: y - (dy * (i + 1)) / steps })), stepMs: 8, holdMs: 120 });
   }
   await page.waitForTimeout(250);
 }
@@ -114,7 +114,7 @@ async function scrollAndCheck(page, body, label) {
 }
 
 for (const [size, viewport] of PHONES) {
-  test(`F2 (Chromium only, layout guard, not iOS painting) ${size}: a long form scrolled by touch is drawn from its top edge to its bottom, create and edit page`, async ({ people }) => {
+  test(`F2 (layout guard, not iOS painting) ${size}: a long form scrolled by touch is drawn from its top edge to its bottom, create and edit page`, async ({ people }) => {
     const ann = await people.member("Ann", { contextOptions: { ...BIG_PHONE, viewport } });
     const page = ann.page;
     await goTo(page, "Agent");
@@ -190,7 +190,7 @@ async function listState(page, lastName) {
 const SHEET_SIZES = [["360x740", { width: 360, height: 740 }], ["402x874", { width: 402, height: 874 }], ["430x932", { width: 430, height: 932 }]];
 
 for (const [size, viewport] of SHEET_SIZES) {
-  test(`F3 (Chromium only) ${size}: 6 own models, no keyboard: the last row is whole in the list, or the list scrolls to it; the sheet stays on screen`, async ({ people }) => {
+  test(`F3 ${size}: 6 own models, no keyboard: the last row is whole in the list, or the list scrolls to it; the sheet stays on screen`, async ({ people }) => {
     test.skip(!canControlService, "needs the local model stub");
     const ann = await people.member("Ann", { contextOptions: { ...BIG_PHONE, viewport } });
     const prefix = `modelx${uniq(3)}`;
@@ -205,7 +205,7 @@ for (const [size, viewport] of SHEET_SIZES) {
     expect(at.popBottom).toBeLessThanOrEqual(at.screen + 0.5);
   });
 
-  test(`F3 (Chromium only) ${size}: 12 own models: the list scrolls, and the last row comes whole into view at its end, inside the sheet`, async ({ people }) => {
+  test(`F3 ${size}: 12 own models: the list scrolls, and the last row comes whole into view at its end, inside the sheet`, async ({ people }) => {
     test.skip(!canControlService, "needs the local model stub");
     const ann = await people.member("Ann", { contextOptions: { ...BIG_PHONE, viewport } });
     const prefix = `modelx${uniq(3)}`;
@@ -225,7 +225,7 @@ for (const [size, viewport] of SHEET_SIZES) {
   });
 }
 
-test("F3 (Chromium only, layout arithmetic: the window is cut to 520 high, which is not an on-screen keyboard): the sheet stays on screen", async ({ people }) => {
+test("F3 (layout arithmetic: the window is cut to 520 high, which is not an on-screen keyboard): the sheet stays on screen", async ({ people }) => {
   test.skip(!canControlService, "needs the local model stub");
   const ann = await people.member("Ann", { contextOptions: { ...BIG_PHONE, viewport: { width: 402, height: 520 } } });
   const prefix = `modelx${uniq(3)}`;
@@ -293,7 +293,8 @@ const settledBox = (locator) =>
     return last;
   }, STILL_FRAMES);
 
-test("F3 (Chromium only, it cannot show how iOS hands a gesture on): with the model sheet open a drag on its search row and its rail does not move the page, a drag on its list scrolls the list only, and a tap on its mask closes it with the page as it was", async ({ people }) => {
+test("F3 (Chromium only, it cannot show how iOS hands a gesture on): with the model sheet open a drag on its search row and its rail does not move the page, a drag on its list scrolls the list only, and a tap on its mask closes it with the page as it was", async ({ people, browserName }) => {
+  test.skip(browserName === "webkit", "a test's finger is only events in WebKit: the browser itself never takes the drag, so it cannot hand it on to the page");
   test.skip(!canControlService, "needs the local model stub");
   const ann = await people.member("Ann", { contextOptions: { ...BIG_PHONE, viewport: { width: 430, height: 560 } } });
   const prefix = `modelx${uniq(3)}`;
@@ -447,7 +448,7 @@ for (const [size, viewport, options] of [["402x874", { width: 402, height: 874 }
   });
 }
 
-test("F3 (Chromium only): a long plain choice (the memory language) is cut at its foot with the cue, at 360x740", async ({ people }) => {
+test("F3: a long plain choice (the memory language) is cut at its foot with the cue, at 360x740", async ({ people }) => {
   const ann = await people.member("Ann", { contextOptions: { ...BIG_PHONE, viewport: { width: 360, height: 740 } } });
   const page = ann.page;
   await page.goto("/");
@@ -464,7 +465,7 @@ test("F3 (Chromium only): a long plain choice (the memory language) is cut at it
 
 const touchActionOf = (page, selector) => page.locator(selector).first().evaluate((el) => getComputedStyle(el).touchAction);
 
-test("F3 (Chromium, 402x874 touch): the only gesture a layer allows is scrolling its scroller (touch-action per part of the modal and the viewer), and the model sheet (the selector's own modal) opens without the keyboard", async ({ people }) => {
+test("F3 (402x874 touch): the only gesture a layer allows is scrolling its scroller (touch-action per part of the modal and the viewer), and the model sheet (the selector's own modal) opens without the keyboard", async ({ people }) => {
   const ann = await people.member("Ann", { contextOptions: BIG_PHONE });
   const bo = await people.member("Bo");
   await befriend(ann, bo);
