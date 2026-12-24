@@ -416,7 +416,8 @@ html[data-kbd="plain"][data-shell] .app { height: 100%; }
 .start-here { margin: auto; display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 32px 20px; text-align: center; }
 .start-here .start-line { color: var(--ink-2); font-size: 15px; }
 .start-actions { display: flex; flex-direction: column; gap: 10px; width: min(280px, 100%); }
-.start-actions .btn { height: 44px; font-size: 15px; }
+/* (Zoomed until little width is left, a label goes on to a next line and the button grows with it.) */
+.start-here .start-actions .btn { height: auto; min-height: 44px; padding-block: 8px; font-size: 15px; white-space: normal; }
 @media (min-width: 861px) { .start-here.in-list .start-actions { display: none; } }
 
 /* ───────── list column */

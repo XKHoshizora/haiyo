@@ -144,6 +144,19 @@ test("a phone of 360 at 200 %: a group's messages keep their room, and what can 
   expect(away.y).toBeGreaterThanOrEqual(again.y + again.height);
 });
 
+test("a phone of 360 at 200 %: the first steps of a new account hold their words", async ({ people }) => {
+  const ann = await people.member("Ann", { contextOptions: { viewport: { width: 180, height: 390 }, hasTouch: true, deviceScaleFactor: 4 } });
+  const button = ann.page.getByRole("button", { name: "创建我的第一个 Agent" });
+  await expect(button).toBeVisible();
+  const { words, box } = await button.evaluate((node) => {
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    const inside = ({ left, right, top, bottom }) => ({ left, right, top, bottom });
+    return { words: inside(range.getBoundingClientRect()), box: inside(node.getBoundingClientRect()) };
+  });
+  expect([words.left >= box.left, words.right <= box.right, words.top >= box.top, words.bottom <= box.bottom, box.right <= 180], JSON.stringify({ words, box })).toEqual([true, true, true, true, true]);
+});
+
 test("every field is 16px or more on a touch screen, so iOS does not zoom in; and a tap leaves no hover behind", async ({ people }) => {
   const context = await people.newContext(PHONE);
   const login = await people.watchedPage(context, "visitor");
