@@ -1,6 +1,6 @@
 # CI: what runs on GitHub for every push
 
-The workflow is `.github/workflows/ci.yml` (named "Verify"). It runs on every push to any branch and on pull requests,
+The workflow is `.github/workflows/ci.yml` (named "Verify"). It runs on every push to any branch but `master` (which only moves on to a commit that has passed on its branch) and on pull requests,
 and a newer push to the same branch cancels the run that is still going. A push that only touches `docs/`,
 `.superpowers/`, `*.md` files or `app/ios/` starts nothing, except that the root notices and the web vendor and model icon
 directories always trigger verification. It needs no secret. The only outside value is the address of
