@@ -138,7 +138,7 @@ export const reportLabel = (n) => `转述 · 和${n.y}的对话 ›`;
 /** Under A's message, an extension (M2). */
 export const extensionLead = (n) => `${n.x}说：`;
 /** Shown once, at the first errand. */
-export const firstErrandText = (n) => `${n.x}只会说卡片上给你看过的内容；保险箱里没被你点到的，会先问你。`;
+export const firstErrandText = (n) => `${n.x}只会说卡片上给你看过的内容；要保密的事，会先问你。`;
 
 // ── B's own conversation with Y
 /** The received card once the opening is posted (beside it, `VIEW_THREAD`). */

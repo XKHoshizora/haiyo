@@ -1,4 +1,5 @@
 import { PRODUCT_NAME } from "../brand.ts";
+import { titleKnownSql } from "../conversations/taken-out.ts";
 import { tableThere, type Queryable } from "../db.ts";
 import { MESSAGE_COLUMNS, toStored, type MessageRow } from "../messages/model.ts";
 import { remarkColumn, remarkSql, remarksThere } from "../principals/remarks.ts";
@@ -409,8 +410,7 @@ export async function groupAlert(q: Queryable, t: { principalId: string; actorId
   const remarks = await remarksThere(q);
   const { rows } = await q.query<{ display_name: string; handle: string; title: string | null; remark?: string | null }>(
     `select p.display_name, p.handle${remarkColumn(remarks, "p", "$4::uuid")},
-            case when not exists (select 1 from messages m where m.conversation_id = c.id and m.seq > $3
-                  and m.kind = 'system' and m.body ->> 'event' = 'group_renamed') then c.title end as title
+            ${titleKnownSql("c", "$3")} as title
        from conversations c join principals p on p.id = $2 where c.id = $1`,
     remarks ? [t.conversationId, t.actorId, t.pushSeq, t.principalId] : [t.conversationId, t.actorId, t.pushSeq],
   );

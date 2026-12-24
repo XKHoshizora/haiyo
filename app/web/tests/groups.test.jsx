@@ -881,7 +881,7 @@ describe("leaving", () => {
     expect(button("退出群聊")).toBeTruthy();
   });
 
-  it("being removed by someone else still says 你已不在该会话中", async () => {
+  it("a group I left on my other device still says 你已不在该会话中 (one somebody took me out of says so over the list: taken-out.test.jsx)", async () => {
     const { transport } = await openApp({ sync: othersGroup, social: social() });
     await openChat("周末小组");
     await push(transport, { type: "gone", id: G1 });

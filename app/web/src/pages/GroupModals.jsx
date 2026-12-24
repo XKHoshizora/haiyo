@@ -117,7 +117,7 @@ export function NewGroupModal({ initialAgent, onClose }) {
       <>
         <Btn onClick={onClose}>取消</Btn>
         <Btn variant="primary" type="submit" form="new-group-form" disabled={!chosen.length || Boolean(problem) || busy !== null}>
-          {busy === "create" ? "创建中…" : single ? "打开对话" : "发起群聊"}
+          {busy === "create" ? "创建中…" : busy === "open" ? "正在打开…" : single ? "打开对话" : "发起群聊"}
         </Btn>
       </>
     }>
@@ -217,6 +217,9 @@ export function AddMemberModal({ conv, onClose }) {
   );
 }
 
+/** Agents by name, three at most: 「小助、阿福、书记员等 5 位」. */
+const namesOf = (state, ids) => ids.slice(0, 3).map((id) => nameOf(state, id)).join("、") + (ids.length > 3 ? `等 ${ids.length} 位` : "");
+
 /** The creator removes a member, or an owner their own Agent: confirm first (an Agent in words of its own). A person whose
  * Agents are here too leaves one question, as leaving does (`LeaveModal`). Taking them all comes first: while an Agent
  * stays its owner goes on reading, which is not what taking somebody out sounds like. */
@@ -237,7 +240,7 @@ export function RemoveMemberModal({ conv, memberId, onClose }) {
   };
   const confirm = () => remove(false);
   if (theirs.length) {
-    const names = theirs.slice(0, 3).map((id) => nameOf(state, id)).join("、") + (theirs.length > 3 ? `等 ${theirs.length} 位` : "");
+    const names = namesOf(state, theirs);
     return (
       <Modal title={`移除${name}`} onClose={onClose} locked={busy !== null} footer={<Btn data-autofocus disabled={busy !== null} onClick={onClose}>取消</Btn>}>
         <p>{name}（{entity(state, memberId).handle}）的 Agent（{names}）也在群里，要一起移出吗？</p>
@@ -305,14 +308,15 @@ function LeaveNotice({ conv, together = false }) {
 }
 
 /**
- * 退出群聊 is asked once: the group's history is gone for me for good. `withAgents`: an Agent of mine is in the group, so the one
- * question is also whether it stays.
+ * 退出群聊 is asked once: the group's history is gone for me for good. `agents`: my Agents in the group; with any, the one question is
+ * also whether they stay, and under each of its two buttons stands what that one does.
  */
-export function LeaveModal({ conv, withAgents, onLeave, onClose, busy }) {
+export function LeaveModal({ conv, agents, onLeave, onClose, busy }) {
   const { state } = useStore();
+  const names = namesOf(state, agents);
   const title = `退出群聊「${convTitle(state, conv)}」`;
   const cancel = <Btn data-autofocus disabled={busy} onClick={onClose}>取消</Btn>;
-  if (!withAgents) {
+  if (agents.length === 0) {
     return (
       <Modal title={title} onClose={onClose} locked={busy} footer={<>{cancel}<Btn variant="danger" disabled={busy} onClick={() => onLeave(false)}>确认退出</Btn></>}>
         <p>退出后你不会再收到这个群的消息，也看不到群里的历史消息。</p>
@@ -322,11 +326,12 @@ export function LeaveModal({ conv, withAgents, onLeave, onClose, busy }) {
   }
   return (
     <Modal title={title} onClose={onClose} locked={busy} footer={cancel}>
-      <p>一起退出后，你将看不到群里的消息。Agent 留下，你还能旁观和发言，也可以尝试重新加入。</p>
-      <LeaveNotice conv={conv} together />
-      <div className="stack-actions">
+      <div className="stack-actions leave-choices">
         <Btn variant="danger" disabled={busy} onClick={() => onLeave(false)}>我和我的 Agent 一起退出</Btn>
+        <p className="muted">你和{names}都离开这个群，以后看不到群里的消息。</p>
+        <LeaveNotice conv={conv} together />
         <Btn disabled={busy} onClick={() => onLeave(true)}>只有我退出，Agent 留下</Btn>
+        <p className="muted">你改为旁观：不再是群成员，但还能看到群里的消息，也能发言，因为{names}还在群里。</p>
       </div>
     </Modal>
   );

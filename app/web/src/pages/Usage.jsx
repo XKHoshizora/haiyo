@@ -2,11 +2,12 @@ import { pad } from "../data/date.js";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { setShowReplyPoints, useShowReplyPoints } from "../data/prefs.js";
 import { useStore } from "../data/store.jsx";
+import { freeUsedUpText } from "../data/errorTexts.js";
 import { formatPoints } from "../data/viewmodel.js";
 import { othersStateText } from "../data/othersCopy.js";
 import { SETTINGS_PAGE_NAMES } from "../state/pageTitle.js";
 import { Btn, KV, Reason, Switch, TextLink } from "../ui/primitives.jsx";
-import { siteModelOf } from "./ModelPicker.jsx";
+import { hasBalance, siteModelOf } from "./ModelPicker.jsx";
 import { useOthersUse } from "./useOthersUse.js";
 
 /** A reply has ended (its usage is settled): `run` statuses after which nothing more is charged. */
@@ -178,6 +179,7 @@ export function UsagePage({ back }) {
             ...(usage.memory ? [["记忆今天的额度", `已用 ${usage.memory.usedText} / ${usage.memory.allowanceText} 点`]] : []),
           ]}
         />
+        {usage.free?.usedUp && <p>{freeUsedUpText(usage.free.resetsAt, hasBalance(usage.balance))}</p>}
         <p className="muted">免费模型先用今日免费额度，用完再扣余额；标着「需余额」的模型直接扣余额。</p>
         {(state.siteModels.some((m) => m.tier === "none") || recent.some((r) => r.tier === "none")) && (
           <p className="muted">标着「不花点数」的模型回复不扣点数，联网搜索和画图另计。</p>

@@ -64,6 +64,7 @@ async function openChat({ timers = [timer()], api = {} } = {}) {
 
 const li = (seq) => document.querySelector(`ol.messages li[data-msg="m${seq}"]`);
 const lineIn = (seq) => li(seq)?.querySelector(".timer-line") ?? null;
+const toast = () => document.querySelector(".toast");
 
 describe("the line under an answer", () => {
   it("under the reply that set it and under the reply it made: when and what, with 改 and 停掉; the timer's reply carries 「定时」 by its time", async () => {
@@ -106,6 +107,41 @@ describe("the line under an answer", () => {
     expect(lineIn(3)).toBeNull();
     expect(lineIn(2).textContent).toContain("已停掉");
     expect(within(lineIn(2)).queryAllByRole("button")).toEqual([]);
+  });
+
+  it("停掉 can be taken back: 撤销 on the toast sets it going again, and both replies show their line", async () => {
+    const { routes } = await openChat();
+    await click(within(lineIn(3)).getByRole("button", { name: "停掉" }));
+    expect(toast().textContent).toBe("已停掉撤销");
+    await click(within(toast()).getByRole("button", { name: "撤销" }));
+    expect(routes.resumeTimer).toHaveBeenCalledWith(T1);
+    expect(toast()).toBeNull();
+    for (const seq of [2, 3]) expect(within(lineIn(seq)).getByRole("button", { name: "停掉" })).toBeTruthy();
+  });
+
+  it("撤销 that comes too late says why; a 停掉 that did not go through offers none", async () => {
+    await openChat({ api: { resumeTimer: vi.fn(async () => Promise.reject(apiError(409, "timer_past"))) } });
+    await click(within(lineIn(3)).getByRole("button", { name: "停掉" }));
+    await click(within(toast()).getByRole("button", { name: "撤销" }));
+    expect(toast().textContent).toBe("这个时间已经过了");
+    cleanup();
+    await openChat({ api: { stopTimer: vi.fn(async () => Promise.reject(apiError(500, "internal"))) } });
+    await click(within(lineIn(3)).getByRole("button", { name: "停掉" }));
+    expect(toast()).toBeNull();
+  });
+
+  it("改 says that it was stored, and to what; given up it says nothing", async () => {
+    await openChat();
+    const field = () => within(lineIn(2)).getByLabelText("几点");
+    await click(within(lineIn(2)).getByRole("button", { name: "改" }));
+    fireEvent.keyDown(field(), { key: "Escape" });
+    await flush();
+    expect(toast()).toBeNull();
+    await click(within(lineIn(2)).getByRole("button", { name: "改" }));
+    fireEvent.change(field(), { target: { value: "07:30" } });
+    fireEvent.keyDown(field(), { key: "Enter" });
+    await flush();
+    expect(toast().textContent).toBe("已改为每周一 7:30");
   });
 
   it("改 is one time field in place: Enter applies it, Esc gives it up", async () => {
