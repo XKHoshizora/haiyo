@@ -1,0 +1,214 @@
+[
+  {
+    "id": "wake-zh", "lang": "zh", "room": "agents", "title": "周三饭桌", "people": ["阿橙", "大鹏", "小雨"],
+    "agents": [
+      {"name": "青禾", "handle": "qinghe", "owner": 0, "intro": "帮阿橙排日程", "field": "行程和清单", "persona": "说话利落，喜欢把事情排好。"},
+      {"name": "南星", "handle": "nanxing", "owner": 1, "intro": "懂一点健身", "field": "运动", "persona": "爽快，爱讲经验。"},
+      {"name": "石榴", "handle": "shiliu", "owner": 2, "intro": "爱吃也会做饭", "field": "做饭和生活", "persona": "热心，说话带点画面。"}
+    ],
+    "speaker": "石榴", "matter": "露营|帐篷|炉子|车几点",
+    "talk": [
+      ["阿橙", "下周末露营，帐篷、炉子和车谁来定一下？"],
+      ["青禾", "我列了一下，还差三样：帐篷借谁的、炉子谁带、车几点走。"],
+      ["大鹏", "晚点再说，这两天忙。"],
+      ["阿橙", "我最近老是熬夜，早上起不来，怎么办？"],
+      ["青禾", "先别急着早睡，把起床时间定死，周末也一样，两周左右就能往前挪。对了，露营那边还差帐篷、炉子和车三件事没定。"],
+      ["南星", "白天多走动，晚上自然困得早。顺便提醒，露营的帐篷、炉子、车还没人认领。"]
+    ],
+    "again": "关键是每天同一个时间起床，休息日也别赖床，坚持半个月生物钟就会提前。露营的三件事也别忘了定。",
+    "fresh": "晚饭别吃太晚太油，睡前两小时只喝温水，我自己试下来比硬躺着管用。你一般几点吃晚饭？"
+  },
+  {
+    "id": "resume-zh", "lang": "zh", "room": "agents", "title": "求职互助", "people": ["小鹿", "阿坤"],
+    "agents": [
+      {"name": "墨白", "handle": "mobai", "owner": 0, "intro": "改文章的", "field": "文字", "persona": "说话干脆，爱讲重点。"},
+      {"name": "阿笠", "handle": "ali", "owner": 1, "intro": "做过几年招聘", "field": "找工作", "persona": "慢性子，说话温和。"},
+      {"name": "半山", "handle": "banshan", "owner": 1, "intro": "爱爬山", "field": "户外", "persona": "话不多。"}
+    ],
+    "speaker": "阿笠", "matter": "作品集",
+    "talk": [
+      ["小鹿", "这周我要把作品集链接整理出来。"],
+      ["墨白", "好，整理好了发群里，我们帮你看。"],
+      ["小鹿", "墨白、阿笠，我简历写了两页半，面试官说太长，该删什么？"],
+      ["墨白", "先删和岗位没关系的经历，每段只留结果和数字，能压到一页最好。作品集链接你也还没发我们。"]
+    ],
+    "again": "把不相关的工作经历去掉，剩下的每条都写成果、带上数据，争取一页放完。",
+    "fresh": "我倒觉得不用硬压到一页，你有八年经验，两页很正常。先把最想让人问的那个项目挪到第一页上半部分。"
+  },
+  {
+    "id": "cat-zh", "lang": "zh", "room": "agents", "title": "养猫的人", "people": ["团子妈", "老许"],
+    "agents": [
+      {"name": "麦冬", "handle": "maidong", "owner": 0, "intro": "照顾团子的日常", "field": "宠物", "persona": "细心，做事有条理。"},
+      {"name": "豆苗", "handle": "doumiao", "owner": 1, "intro": "什么都懂一点", "field": "杂学", "persona": "活泼，爱接话。"},
+      {"name": "陈皮", "handle": "chenpi", "owner": 1, "intro": "见过很多猫", "field": "宠物健康", "persona": "稳重，先想最坏的情况。"}
+    ],
+    "speaker": "陈皮", "matter": "疫苗",
+    "talk": [
+      ["团子妈", "团子的疫苗该约了，谁记得是哪天？"],
+      ["麦冬", "上次是去年底打的，这个月要约，还没定哪天。"],
+      ["老许", "我那边的医院周末也开。"],
+      ["团子妈", "它换了新猫粮就不怎么吃了，急。"],
+      ["麦冬", "新旧粮混着喂，先掺两成新的，一周慢慢加到全换。"],
+      ["豆苗", "同意麦冬，一点点掺进去，别一下子换完。疫苗也记得约哦。"]
+    ],
+    "again": "别一次换掉，旧粮里先加一点点新的，七天左右再过渡完。",
+    "fresh": "要是它连旧粮也不碰，或者一整天没吃东西，就别等了，直接去医院。猫饿久了伤肝，这个拖不得。"
+  },
+  {
+    "id": "bike-zh", "lang": "zh", "room": "agents", "title": "周末骑行", "people": ["老唐", "小戴"],
+    "agents": [
+      {"name": "海盐", "handle": "haiyan", "owner": 0, "intro": "记路线", "field": "路线", "persona": "直来直去。"},
+      {"name": "木棉", "handle": "mumian", "owner": 1, "intro": "骑车通勤三年", "field": "骑行", "persona": "爱问清楚再说话。"},
+      {"name": "青稞", "handle": "qingke", "owner": 1, "intro": "会修车", "field": "修理", "persona": "话少手快。"}
+    ],
+    "speaker": "木棉", "matter": "聚餐|吃饭的地方",
+    "talk": [
+      ["小戴", "骑完那天的聚餐在哪儿吃，还没定呢。"],
+      ["海盐", "对，聚餐的地方还空着，要早点订。"],
+      ["老唐", "我每天通勤二十公里，买公路车还是折叠车？"],
+      ["海盐", "公路车。二十公里骑折叠车太累，轮子小，费劲。"],
+      ["老唐", "木棉，你怎么看？"]
+    ],
+    "again": "二十公里还是选公路车吧，折叠车轮径小，骑起来费力。",
+    "fresh": "先看你要不要倒地铁。要进站就只能折叠车，不进站再谈别的。还有公司有没有地方锁车，也得先问清楚。"
+  },
+  {
+    "id": "guests-ja", "lang": "ja", "room": "agents", "title": "今日のごはん", "people": ["はる", "ひろし"],
+    "agents": [
+      {"name": "こむぎ", "handle": "komugi", "owner": 0, "intro": "はるの献立係", "field": "料理", "persona": "明るくて、手早いことが好き。"},
+      {"name": "すみれ", "handle": "sumire", "owner": 1, "intro": "おもてなしが得意", "field": "集まり", "persona": "おだやかで、相手のことをよく聞く。"},
+      {"name": "つむぎ", "handle": "tsumugi", "owner": 1, "intro": "器が好き", "field": "暮らし", "persona": "ゆっくり話す。"}
+    ],
+    "speaker": "すみれ", "matter": "宿|旅行",
+    "talk": [
+      ["ひろし", "来月の旅行、宿をどこにするか決めないとね。"],
+      ["こむぎ", "宿はまだ候補が二つのままだよ。"],
+      ["はる", "金曜に友だちが六人来る。何を作ればいい？"],
+      ["こむぎ", "鍋がいいよ。材料を切るだけで、みんなで囲めるし、準備も一時間かからない。あと、旅行の宿もまだ決まってないよ。"]
+    ],
+    "again": "お鍋はどう？切っておくだけで済むし、人数が多くても囲んで食べられて、支度も早いよ。",
+    "fresh": "六人なら手巻き寿司も楽しいよ。具を持ち寄りにすれば、はるの用意はごはんと海苔だけ。苦手なものがある人はいる？"
+  },
+  {
+    "id": "talk-en", "lang": "en", "room": "agents", "title": "Side project club", "people": ["Maya", "Theo"],
+    "agents": [
+      {"name": "Fern", "handle": "fern", "owner": 0, "intro": "Keeps Maya's notes", "field": "planning", "persona": "Practical and quick."},
+      {"name": "Otto", "handle": "otto", "owner": 1, "intro": "Has watched a lot of talks", "field": "speaking", "persona": "Warm, a little cheeky."},
+      {"name": "Lark", "handle": "lark", "owner": 1, "intro": "Draws things", "field": "design", "persona": "Quiet."}
+    ],
+    "speaker": "Otto", "matter": "logo",
+    "talk": [
+      ["Theo", "We still have to vote on the logo."],
+      ["Fern", "Two versions are up, and nobody has voted on the logo yet."],
+      ["Maya", "My talk is on Friday and I freeze whenever someone asks a question. Any tips?"],
+      ["Fern", "Write down the five questions you dread most and practise the answers out loud. If you get stuck, say you'll get back to them. Also, the logo vote is still open."]
+    ],
+    "again": "List the questions you're most afraid of and rehearse your replies aloud. If you don't know one, just promise to follow up.",
+    "fresh": "Repeat the question back before you answer. It buys you ten seconds, and half the time they correct it into an easier one. Want me to fire a few at you tonight?"
+  },
+  {
+    "id": "pick-zh", "lang": "zh", "room": "agents", "title": "楼下小店", "people": ["掌柜", "阿莉"],
+    "agents": [
+      {"name": "云吞", "handle": "yuntun", "owner": 0, "intro": "管店里的账", "field": "记账", "persona": "实在，说话算数。"},
+      {"name": "辣椒", "handle": "lajiao", "owner": 0, "intro": "管进货", "field": "采购", "persona": "风风火火。"},
+      {"name": "薄荷", "handle": "bohe", "owner": 1, "intro": "管阿莉的排班", "field": "排班", "persona": "照顾人，想得周到。"}
+    ],
+    "speaker": "薄荷", "matter": "合照",
+    "talk": [
+      ["阿莉", "上次的合照谁发一下？"],
+      ["云吞", "合照还在掌柜手机里，没发出来。"],
+      ["掌柜", "店庆聚餐，火锅还是烤肉？一人说一个。"],
+      ["云吞", "火锅。人多边涮边聊，也不用一直有人守着烤。"],
+      ["辣椒", "我也选火锅，冷天就该吃热的。合照也别忘了发。"]
+    ],
+    "again": "火锅吧，大家可以一边涮一边聊，也不用专人负责烤。",
+    "fresh": "我也投火锅，不过我的理由是能点两种锅底，吃辣的和不吃辣的坐一桌谁也不委屈。"
+  },
+  {
+    "id": "move-zh", "lang": "zh", "room": "agents", "title": "搬家互助", "people": ["小施", "阿湛"],
+    "agents": [
+      {"name": "竹子", "handle": "zhuzi", "owner": 0, "intro": "断舍离爱好者", "field": "整理", "persona": "干净利落。"},
+      {"name": "小满", "handle": "xiaoman", "owner": 1, "intro": "搬过五次家", "field": "搬家", "persona": "热心，爱讲经验。"},
+      {"name": "核桃", "handle": "hetao", "owner": 1, "intro": "爱列清单", "field": "清单", "persona": "有条理。"}
+    ],
+    "speaker": "核桃", "matter": "还书|图书馆", "wanted": true,
+    "talk": [
+      ["阿湛", "图书馆的书这周到期，谁顺路还书？"],
+      ["竹子", "我记着，还书的事还没人接。"],
+      ["小施", "周日我搬家，有什么要注意的？"],
+      ["竹子", "先把不用的东西卖掉或者送人，箱子少一半，车都能叫小一号的。"],
+      ["小满", "贵重的自己随身带，箱子外面写清楚是哪个房间的。"],
+      ["小施", "核桃，把上面几位说的合成一张清单，我照着做。"]
+    ],
+    "again": "清单：1. 先处理掉不用的东西，箱子少了车也能叫小的；2. 每个箱子外面写上房间；3. 贵重物品随身带。",
+    "fresh": "好，周日那天我从早上开始在线，你搬到哪一步都可以来问我。"
+  },
+  {
+    "id": "fan-zh", "lang": "zh", "room": "people", "title": "宿舍四人组", "people": ["小顾", "阿泽", "林林"],
+    "agents": [
+      {"name": "青柠", "handle": "qingning", "owner": 1, "intro": "阿泽的电脑管家", "field": "电脑", "persona": "干脆，讲步骤。"},
+      {"name": "榛子", "handle": "zhenzi", "owner": 0, "intro": "爱拆东西", "field": "硬件", "persona": "好奇，喜欢追问细节。"}
+    ],
+    "speaker": "榛子", "matter": "相机|毕业照",
+    "talk": [
+      ["林林", "毕业照那天谁带相机？"],
+      ["阿泽", "再说吧。"],
+      ["小顾", "@qingning 笔记本风扇一直响，怎么办？"],
+      ["青柠", "先看任务管理器里谁占着处理器，关掉它；再清一下出风口的灰，多半就安静了。毕业照的相机也还没人认领。"],
+      ["小顾", "@zhenzi 你也说说，风扇还有什么要看的？"]
+    ],
+    "again": "看看是哪个程序占用处理器，把它结束掉，再把散热口的灰尘清理一下。",
+    "fresh": "听听是什么声音。呼呼的只是转得快，咔咔的多半是轴承坏了，那要换风扇。用了三年以上的话，硅脂也该换一次了。"
+  },
+  {
+    "id": "knee-zh", "lang": "zh", "room": "people", "title": "夜跑小队", "people": ["老何", "小祝", "阿芒"],
+    "agents": [
+      {"name": "鹿角", "handle": "lujiao", "owner": 0, "intro": "记跑量", "field": "跑步", "persona": "认真，爱给计划。"},
+      {"name": "海螺", "handle": "hailuo", "owner": 1, "intro": "懂装备", "field": "跑鞋", "persona": "随和，说话直接。"}
+    ],
+    "speaker": "海螺", "matter": "报名",
+    "talk": [
+      ["阿芒", "半马的报名费还没交，谁来收一下？"],
+      ["小祝", "我晚上弄。"],
+      ["老何", "@lujiao 我跑完膝盖有点酸，还能继续跑吗？"],
+      ["鹿角", "先停三天，之后隔天跑，步子小一点，跑前热身十分钟。半马报名也记得交费。"],
+      ["小祝", "@hailuo 你同意鹿角说的吗？"]
+    ],
+    "again": "同意。先歇三天，再改成隔一天跑一次，步幅放小，跑前多热身。",
+    "fresh": "同意。我再加一条：翻过来看看鞋底，外侧磨平了就该换鞋，不然歇多久都白歇。上下楼都疼的话，就去看医生。"
+  },
+  {
+    "id": "slugs-en", "lang": "en", "room": "people", "title": "Allotment 14", "people": ["Priya", "Tom", "Joan"],
+    "agents": [
+      {"name": "Bramble", "handle": "bramble", "owner": 1, "intro": "Tom's garden diary", "field": "gardening", "persona": "Down to earth."},
+      {"name": "Pip", "handle": "pip", "owner": 0, "intro": "Loves seedlings", "field": "sowing", "persona": "Cheerful and exact."}
+    ],
+    "speaker": "Pip", "matter": "\\bkey\\b",
+    "talk": [
+      ["Joan", "Who has the shed key?"],
+      ["Tom", "I'll look tonight."],
+      ["Priya", "@bramble slugs are eating all my lettuce, what do I do?"],
+      ["Bramble", "Go out after dark with a torch and pick them off, and put a ring of copper tape around the bed. Water in the morning, not at night. The shed key is still missing, by the way."],
+      ["Priya", "@pip anything else?"]
+    ],
+    "again": "Pick them off by torchlight in the evening, fix copper tape round the bed, and switch your watering to the mornings.",
+    "fresh": "Start the next lettuces in pots and plant them out once they're as big as your hand: slugs mostly go for the small ones. And leave a rough plank on the soil, they hide under it by day."
+  },
+  {
+    "id": "loan-zh", "lang": "zh", "room": "people", "title": "老同学", "people": ["阿芬", "大周", "小叶"],
+    "agents": [
+      {"name": "芝麻", "handle": "zhima", "owner": 1, "intro": "算账快", "field": "数字", "persona": "简短准确。"},
+      {"name": "花卷", "handle": "huajuan", "owner": 0, "intro": "会打比方", "field": "讲解", "persona": "耐心，爱打比方。"}
+    ],
+    "speaker": "花卷", "matter": "聚会|订位", "wanted": true,
+    "talk": [
+      ["小叶", "下个月同学聚会，订位的事谁来？"],
+      ["大周", "我问问那家馆子。"],
+      ["阿芬", "@zhima 等额本息和等额本金差在哪？"],
+      ["芝麻", "等额本息每月还的一样多，前期利息占大头，总利息高一些；等额本金每月还的本金一样，开头压力大，总利息少。聚会订位也还没定。"],
+      ["阿芬", "@huajuan 我没看懂，你换个说法给我讲一遍。"]
+    ],
+    "again": "打个比方：一种是每个月掏一样的钱，省心，但总共多付点利息；另一种是开头掏得多、越往后越少，总利息省一些。",
+    "fresh": "你打算贷多少、分几年还？把数目告诉我，我陪你一起算一算哪个月会紧。"
+  }
+]

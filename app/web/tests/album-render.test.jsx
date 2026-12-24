@@ -243,6 +243,13 @@ describe("AlbumBody", () => {
     expect(li.textContent).not.toContain("刷新页面查看全部");
   });
 
+  it("one picture beside a file takes the whole width: no empty cells beside it", async () => {
+    await openGroup([album(G1, 1, ANN, [png(1), pdf(2, "票.pdf")])]);
+    expect(item(1).querySelector(".album-grid").getAttribute("data-cells")).toBe("1");
+    const rules = parseCss(read("src/styles/album.css"));
+    expect(rulesFor(rules, '.album-grid[data-cells="1"]', null)[0].decl["grid-template-columns"]).toBe("minmax(0, 1fr)");
+  });
+
   it("other files are cards under the grid, each downloading under its own name; no caption, no bubble", async () => {
     await openGroup([album(G1, 1, ANN, [png(1), pdf(2, "价目.pdf"), file(3, "表.xlsx"), png(4)])]);
     const li = item(1);

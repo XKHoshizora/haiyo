@@ -13,7 +13,7 @@ import { closeAllSockets } from "./helpers/ws.ts";
  * The seam of two rules (closing step of fix round 3): "no clock cuts a call that may think" (models/gateway.ts `mayThink`, the far
  * ceiling `MODEL_CALL_CEILING_MS`) and "a reply for others is bounded, held and settled" (metering/others.ts). Whether a reply for
  * others may think is judged on the call it is actually MADE with — the owner's level for such replies as it runs on the model
- * (`boundedForOthers`), never the Agent's own level — and however such a call ends (its answer, the ceiling, a dead connection, a
+ * (`othersWanted`), never the Agent's own level — and however such a call ends (its answer, the ceiling, a dead connection, a
  * stop), the hold it was admitted with is released: settled to what it used, nothing left held. On the real port and database,
  * a scripted gateway, a worker run by hand whose own time (300 ms) is far below what each call takes.
  */

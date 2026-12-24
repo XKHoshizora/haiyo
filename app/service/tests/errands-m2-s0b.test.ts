@@ -395,7 +395,7 @@ describe("the configured turn limit", () => {
   });
 
   /**
-   * X's turn-2 step, queued (lifted) and then admitted as `ADMITTED` admits it — `running`, the thread position it read recorded — and its
+   * X's turn-2 step, queued (lifted) and then admitted as `admittedSql` admits it — `running`, the thread position it read recorded — and its
    * text handed to the post (`postAsAgent`, the port's post) and, with `checked`, its checks (R2's `StepPost`). (The post
    * is driven directly, as a run admitted before the clamp held would reach it; R2's own tests drive a lifted step through the worker.)
    */

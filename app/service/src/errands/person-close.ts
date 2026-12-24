@@ -122,7 +122,7 @@ export async function haltPerson(t: Tx, id: string, how: Pick<How, "reason" | "b
 /**
  * A close found by an act that could not close it itself (it held no S row, or it was refused and rolled back): in a transaction of its
  * own under the post's locks (pairs → S → X's row → the errand), R-open asked again — still due to close → `closePerson` with what R-open
- * says now. After commit A's card drawn again and the ending to `AfterCommit`. (Today's `endPersonUnreachable`, generalised.) Whether it closed.
+ * says now. After commit A's card drawn again and the ending to `AfterCommit`. Whether it closed.
  */
 export async function closePersonNow(deps: PostDeps, errandId: string): Promise<boolean> {
   const head = await readErrand(deps.db, errandId);

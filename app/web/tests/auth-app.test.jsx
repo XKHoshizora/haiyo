@@ -5,7 +5,6 @@ import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } f
 import { ApiError, bumpSessionEpoch, request, setUnauthenticatedHandler } from "../src/api/http.js";
 import { deferred, fakeTimers, fakeTransport, settle, syncOf } from "./fixtures.js";
 import { AuthRoot, useSession } from "../src/auth/AuthRoot.jsx";
-import { titled } from "../src/brand.js";
 import { RETURN_KEY, clearResetToken, takeReturn } from "../src/auth/router.js";
 import { signInLockedText } from "../src/auth/errors.js";
 import { LEGAL_CHANGES, LEGAL_VERSIONS } from "../src/legal/versions.js";

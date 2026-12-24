@@ -5,53 +5,16 @@
 // ranges of the mentions picked from the @ list right while the text around them is edited, and maps them onto the text
 // as it is sent.
 
+import { addressRanges, inAddress } from "../../../shared/mention-addresses.mjs";
 import { AGENT_HANDLE, MESSAGE_DROPPED } from "../auth/validation.js";
+
+export { ADDRESS_PATTERN, addressRanges, inAddress } from "../../../shared/mention-addresses.mjs";
 
 /** The most mentions one message carries (the service's `MENTION_LIMIT`). */
 export const MENTION_LIMIT = 20;
 
-/**
- * An address — a URL (a scheme and `://`, or `www.`, up to white space, `<` `>` or a Chinese or Japanese mark) or a
- * Markdown link's target (`](` up to `)` or white space): a name inside one is not someone addressed (the service's `ADDRESS_PATTERN`,
- * agents/mentions.ts; fix round 1, I-3). The same pattern, character for character: both test suites assert the shared
- * table app/shared/address-cases.json. A scheme is tried only where a run of its characters begins, so a long run of
- * letters is passed once — linear in the text (fix round 2, I-4).
- *
- * (The lookbehind needs Safari 16.4 / iOS 16.4, Chrome and Edge 62, Firefox 78; the build's target is the floor, README.)
- */
-export const ADDRESS_PATTERN = /(?:(?<![A-Za-z0-9+.-])[A-Za-z][A-Za-z0-9+.-]*:\/\/|www\.)[^\s<>\u2010-\u2027\u3001-\u3003\u3008-\u3011\u3014-\u301f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65]*|\]\([^)\s]*/g;
-
 /** `[start, end)` of each of `tags` (`{start, length}`). */
 const rangesOf = (tags) => tags.map((t) => [t.start, t.start + t.length]);
-
-/**
- * `text` with every character of `taken` (the tags' ranges, `[start, end)`) as `_`: a tag's own text is never read as an
- * address — a person named `www.anna` or `a://b` is picked like anyone, the tag is decided by its id (tidy round, m-6) —
- * while an address that runs into a tag still holds it (`_` is no scheme character, no white space, no `<` `>` `)`).
- */
-function withTagsHidden(text, taken) {
-  if (taken.length === 0) return text;
-  let out = "";
-  let at = 0;
-  for (const [a, b] of [...taken].sort((x, y) => x[0] - y[0])) {
-    const from = Math.max(a, at);
-    const to = Math.min(b, text.length);
-    if (to <= from) continue;
-    out += text.slice(at, from) + "_".repeat(to - from);
-    at = to;
-  }
-  return out + text.slice(at);
-}
-
-/** The addresses of `text` as `[start, end)`, in order; the text of `taken` (the tags' ranges) is never read as one. */
-export const addressRanges = (text, taken = []) => [...withTagsHidden(String(text ?? ""), taken).matchAll(ADDRESS_PATTERN)].map((m) => [m.index, m.index + m[0].length]);
-
-/**
- * Whether `[start, start + length)` of `text` is part of an address: right after a `/`, or overlapping one of `ranges`
- * (the text's `addressRanges`, found once by the caller for all of its mentions). The service's `inAddress` is the same
- * test (the shared table).
- */
-export const inAddress = (text, start, length, ranges = addressRanges(text)) => text[start - 1] === "/" || ranges.some(([a, b]) => start < b && start + length > a);
 
 /**
  * `mentions` (`{start, length}`, of `text`) but those in an address (`inAddress`; their own text never read as one):

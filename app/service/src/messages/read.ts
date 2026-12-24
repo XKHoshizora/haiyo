@@ -737,7 +737,7 @@ export async function toWireForReaders(
   // a conversation they are not in, or that is not there. One query for every reader and reply, both together.
   const replies = msgs.filter((m) => m.kind === "text" && shownToAnyone.has(m.id));
   const foundIn = new Map(replies.map((m) => [m.id, foundOf(m.body.found)]));
-  const citesOfReply = new Map(replies.map((m) => [m.id, citesOf(m.body.cites, undefined, wireText(m).length)]));
+  const citesOfReply = new Map(replies.map((m) => [m.id, citesOf(m.body.cites, wireText(m).length)]));
   const refs = new Map<string, MessageRef>();
   for (const list of foundIn.values()) for (const r of list) refs.set(`${r.conversationId}|${r.seq}`, r);
   for (const cited of citesOfReply.values()) for (const { ref: r } of cited) refs.set(`${r.conversationId}|${r.seq}`, r);

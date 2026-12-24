@@ -1,8 +1,7 @@
 // What the service's reader says of a file (`GET /api/attachment-text/:id`: `{kind, text, end, pictures?}`) as what the viewer draws (ui/FileViewer.jsx).
 // Pure. Its tests and the service's (reading/preview.ts, the opening under a card) read the same texts: app/shared/fixtures/reader-texts.json.
 
-/** Undoes the reader's escapes in a sheet's name or a cell, in one pass, so a real backslash before a letter stays one. */
-const unescapeCell = (value) => value.replace(/\\([tn\\])/g, (_, c) => (c === "t" ? "\t" : c === "n" ? "\n" : "\\"));
+import { unescapeCell } from "../../../shared/reader-cell.mjs";
 
 /** `## <sheet>`, then its rows: the file's own row number, a tab, the cells by tab. */
 function sheetsOf(lines) {

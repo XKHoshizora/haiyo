@@ -135,6 +135,11 @@ export interface ContextEntry {
    * message of anyone's, so never "something to answer" (`hasOwnerTurn`). Absent on every other entry.
    */
   created?: true;
+  /**
+   * The last entry, a word of the system's about the message being answered (agents/friends/said-before.ts `yourTurn`). Its room is set
+   * aside and nothing else changes: the newest message is still the one somebody wrote (`ContextPlan`, `holdsNewest`).
+   */
+  closes?: true;
 }
 
 /** What an attachment is shown as instead of its name: an image, a PDF, or the text of a file (cut already). */
@@ -379,16 +384,27 @@ export function minimalTokens(e: ContextEntry, ratio = 1): number {
   return own + (e.after ? estimateTokens(e.after, ratio) : 0) + (e.receipt ? estimateTokens(e.receipt, ratio) : 0) + replayParts(e).reduce((n, p) => n + partTokens(p, ratio), 0);
 }
 
+/** The newest message of a call, the tokens it takes whole, and those the system's last word takes beside it (`ContextEntry.closes`). */
+function newestOf(entries: readonly ContextEntry[], ratio: number): { newest: ContextEntry; whole: number; beside: number } | null {
+  const last = entries.at(-1);
+  const newest = entries.findLast((e) => e.role === "user" && e.closes !== true);
+  return newest === undefined ? null : { newest, whole: minimalTokens(newest, ratio), beside: last?.closes ? minimalTokens(last, ratio) : 0 };
+}
+
 /**
  * Whether `budget` holds what a call needs at least (`MIN_CONVERSATION_TOKENS`), planned at `ratio`; false when there is
  * no owner's message. When the newest is an album, all of its mandatory part (`minimalTokens`) and nothing less: no file's
  * label and no word of its caption is cut (design §6.2; else the run ends `context_too_small`).
  */
 export function holdsNewest(entries: readonly ContextEntry[], budget: number, ratio = 1): boolean {
-  const newest = [...entries].reverse().find((e) => e.role === "user");
-  if (newest === undefined) return false;
-  const least = minimalTokens(newest, ratio);
-  return budget >= (isAlbumEntry(newest) ? least : Math.min(MIN_CONVERSATION_TOKENS, least));
+  const n = newestOf(entries, ratio);
+  return n !== null && budget - n.beside >= (isAlbumEntry(n.newest) ? n.whole : Math.min(MIN_CONVERSATION_TOKENS, n.whole));
+}
+
+/** Whether `budget` holds the newest message whole (true when there is none). */
+export function fitsWhole(entries: readonly ContextEntry[], budget: number, ratio = 1): boolean {
+  const n = newestOf(entries, ratio);
+  return n === null || n.whole + n.beside <= budget;
 }
 
 /**
@@ -612,6 +628,8 @@ export class ContextPlan {
   private readonly kept: Kept[] = [];
   private readonly current: number;
   private readonly older: Placed[];
+  /** The system's last word (`ContextEntry.closes`), written after everything that is shown; null: none. */
+  private readonly closing: Kept | null;
   /** The current turn, newest first, every message of it whether kept or not (`coverage`). */
   private readonly turn: Placed[];
   private left: number;
@@ -630,8 +648,10 @@ export class ContextPlan {
     private readonly ratio = 1,
     private readonly floor?: ConversationFloor,
   ) {
-    this.left = budget;
-    const newestFirst = entries.flatMap((entry, at): Placed[] => (entry.text !== "" || entry.receipt || entry.replay?.length || filesOf(entry).length > 0 || (entry.lead ?? "") !== "" ? [{ entry, at }] : [])).reverse();
+    const last = entries.at(-1);
+    this.closing = last?.closes ? kept(last, entries.length - 1) : null;
+    this.left = budget - (last?.closes ? minimalTokens(last, ratio) : 0);
+    const newestFirst = entries.flatMap((entry, at): Placed[] => (!entry.closes && (entry.text !== "" || entry.receipt || entry.replay?.length || filesOf(entry).length > 0 || (entry.lead ?? "") !== "") ? [{ entry, at }] : [])).reverse();
     const newestOwn = newestFirst.findIndex((p) => p.entry.role === "user");
     const shown = newestOwn < 0 ? [] : newestFirst.slice(newestOwn);
     const agentAt = shown.findIndex((p) => p.entry.role === "assistant");
@@ -641,7 +661,7 @@ export class ContextPlan {
     // we reach it, so the order of the parts, the attachment slots and the ordinary plan are unchanged. The half-window
     // bound is on the promise only: if everything fits as before, nothing is thrown out for being over that line.
     if (floor) {
-      let room = Math.min(budget, Math.floor(floor.window / 2));
+      let room = Math.min(this.left, Math.floor(floor.window / 2));
       let reserving = true;
       const reserve = (unit: number[]) => {
         const cost = unit.reduce((n, at) => n + minimalTokens(entries[at]!, ratio), 0);
@@ -1023,6 +1043,7 @@ export class ContextPlan {
     this.noteNotShown();
     const oldestFirst = [...this.kept].reverse();
     while (oldestFirst[0]?.entry.role === "assistant") oldestFirst.shift();
+    if (this.closing) oldestFirst.push(this.closing);
     const messages: ModelCall["messages"] = [];
     let tokens = 0;
     let fixed = 0;

@@ -161,13 +161,15 @@ export function mapEndpointTypes(raw: unknown): Protocol[] {
 }
 
 /**
- * The model's family: what its listing's `owned_by` says (`anthropic` / `claude` → anthropic; `google` / `gemini` /
- * `vertex` / `vertex-ai` → google; any other name → other; `custom`, `system`, `organization-owner`, `user` and an
- * empty value name nobody — the literals of §3, matched as written), else the catalogue (`modelHints(name).family`,
- * the lab of the entry the same lookup finds), else undefined (unknown).
+ * The model's family, whatever order its listings are in: the maker their `owned_by` (`owners`) name (`anthropic` / `claude` →
+ * anthropic; `google` / `gemini` / `vertex` / `vertex-ai` → google; any other name → other; `custom`, `system`,
+ * `organization-owner`, `user` and an empty value name nobody — the literals of §3, matched as written), when they name one and
+ * the same; else — none names one, or they disagree — the catalogue's (`modelHints(name).family`, the lab of the entry the same
+ * lookup finds), else undefined (unknown).
  */
-export function familyOf(ownedBy: string | null | undefined, name: string): ModelFamily | undefined {
-  return makerFamily(ownedBy) ?? modelHints(name).family;
+export function familyOf(owners: ReadonlyArray<string | null | undefined>, name: string): ModelFamily | undefined {
+  const named = new Set(owners.map((ownedBy) => makerFamily(ownedBy)).filter((family) => family !== undefined));
+  return named.size === 1 ? [...named][0] : modelHints(name).family;
 }
 
 // --- which interface a model is called through (§3) --------------------------------------------------------------
@@ -240,18 +242,9 @@ export function declarationsOf(model: RoutableModel, provider: ProviderInterface
   return { declared: ENDPOINT_ORDER.filter((protocol) => declared.has(protocol)), usable: ENDPOINT_ORDER.filter((protocol) => usable.has(protocol)) };
 }
 
-/**
- * The model's family, whatever order its sources are in: the maker the `owned_by` of every source that still speaks
- * for it here names (`speaksHere`), when they name one and the same; else — none names one, or they disagree — the
- * catalogue's (`familyOf` without an `owned_by`). A source that does not speak here is not read.
- */
+/** The model's family (`familyOf`) by the sources that still speak for it here (`speaksHere`): one that does not is not read. */
 function familyOfModel(model: RoutableModel, provider: ProviderInterfaces): ModelFamily | undefined {
-  const named = new Set<ModelFamily>();
-  for (const source of model.sources ?? []) {
-    const family = makerFamily(source.ownedBy);
-    if (family !== undefined && speaksHere(source, provider)) named.add(family);
-  }
-  return named.size === 1 ? [...named][0] : familyOf(undefined, model.name);
+  return familyOf((model.sources ?? []).filter((source) => speaksHere(source, provider)).map((source) => source.ownedBy), model.name);
 }
 
 /**

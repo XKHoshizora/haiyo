@@ -5,7 +5,7 @@
 // (it only tells, such as a model turned to plain chat, `tools_off`) has nothing to answer: it stays that note, with its
 // text, whatever its status. An open `found_elsewhere` one is folded to one line (在别处查到了 n 条，要告诉他们吗？) that opens
 // it — what was found (`hits`: where · who · when, then the text, a long one folded with 展开), so that I see what I would
-// tell, then its buttons — and folds it again; opened stays opened for this tab's session (`openedWhispers`). Its state is
+// tell, then its buttons — and folds it again; opened stays opened for this tab's session (`openedWhisper`). Its state is
 // the service's: 正在告诉他们… while its told reply is under way, 已告诉他们 once that posted, open again — saying 刚才没发出去，
 // 可以再试一次。 above its buttons — when it posted nothing. Only a stale answer (`stale_whisper`) takes the buttons away;
 // a refusal of the reply 告诉他们 would start (it is replying, paused, has no model, too many replies a minute) says why and

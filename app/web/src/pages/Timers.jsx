@@ -14,6 +14,7 @@ import { dateTimeText } from "../data/errorTexts.js";
 import { isEnter, isEscape } from "../ui/keys.js";
 import { ReadFailure } from "./ReadFailure.jsx";
 import { Btn, LoadingRow } from "../ui/primitives.jsx";
+import { useGrowOnSize } from "../ui/useGrowOnSize.js";
 
 /** Why a moment did not run, or its reply did not come, as the line says it. */
 const WHY_NOT = { paused: "到点时暂停中", no_model: "到点时没有可用的模型", points: "到点时点数不够", failed: "到点时没能发出" };
@@ -255,9 +256,11 @@ export function TimerLine({ timer, page = false, onChanged }) {
 export function TimerLines({ ids, conv, running = false }) {
   const { state } = useStore();
   const { timers, failed, read } = useRoomTimers(conv.id, state.timersNews?.[conv.id] ?? 0);
+  const shown = ids.map((id) => timers?.find((t) => t.id === id)).filter((t) => t && (!running || t.state === "on" || t.state === "paused"));
+  // (Read after the reply is there: a list at its newest message stays there when the line comes under it.)
+  useGrowOnSize(shown.length);
   if (failed && ids.length) return <ReadFailure retry={read}>定时任务暂时无法读取。</ReadFailure>;
   if (!timers) return null;
-  const shown = ids.map((id) => timers.find((t) => t.id === id)).filter((t) => t && (!running || t.state === "on" || t.state === "paused"));
   if (shown.length === 0) return null;
   return (
     <div className="timer-lines">

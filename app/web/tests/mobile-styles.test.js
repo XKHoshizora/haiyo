@@ -403,7 +403,8 @@ describe("N: the chat header gives the title the room (the three controls stay 4
     const touch = (selector) => merged(rulesFor(rules, selector, TOUCH));
     expect(px(touch(".check-field .check")["min-height"])).toBeGreaterThanOrEqual(40);
     expect(px(touch(".btn:not(.btn-sm)")["min-height"])).toBeGreaterThanOrEqual(40);
-    expect(px(touch(".menu button")["min-height"])).toBeGreaterThanOrEqual(40);
+    // (A menu's entries touch one another: each is a finger tall itself.)
+    expect(px(touch(".menu button")["min-height"])).toBeGreaterThanOrEqual(44);
     expect(px(touch(".memory-actions .icon-btn")["min-height"])).toBeGreaterThanOrEqual(44);
     expect(px(touch(".memory-add-vault")["min-height"])).toBeGreaterThanOrEqual(44);
   });
@@ -436,6 +437,19 @@ describe("N: the chat header gives the title the room (the three controls stay 4
     const over = merged(rulesFor(rules, ".side-col", "(max-width: 1099px)"));
     expect(over.position).toBe("absolute");
     expect(over.background).toBe("var(--surface-solid)");
+  });
+
+  it("a page zoomed until little width is left: the name of a chat and of a row has a line of its own, never squeezed to nothing", () => {
+    const at = (width, selector) => merged(rulesFor(rules, selector, `(max-width: ${width}px)`));
+    expect(at(279, ".chat-head")["flex-wrap"]).toBe("wrap");
+    expect(at(279, ".chat-head .chat-title").flex).toBe("1 0 100%");
+    expect(at(239, ".row-top")["flex-wrap"]).toBe("wrap");
+    expect(at(239, ".row-top .row-name").flex).toBe("1 0 100%");
+  });
+
+  it("a phone on its side: the mark over the rail gives its height to the entries", () => {
+    const side = rules.filter((r) => r.conditions.includes("(min-width: 641px) and (max-height: 430px)") && r.selectors.includes(".rail .brand-mark"));
+    expect(side.map((r) => r.decl.display)).toEqual(["none"]);
   });
 
   it("the title wraps to two lines before it is cut with an ellipsis", () => {

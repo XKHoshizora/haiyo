@@ -5,7 +5,7 @@ import { useStore } from "../data/store.jsx";
 import { groupErrorText, socialErrorText } from "../data/errorTexts.js";
 import { groupTitle } from "../auth/validation.js";
 import { ME } from "../data/identities.js";
-import { convTitle, isAgent, myAgents, nameOf, ownerOf, shownNameOf } from "../state/selectors.js";
+import { convTitle, entity, isAgent, myAgents, nameOf, ownerOf, shownNameOf } from "../state/selectors.js";
 import { directConvWith, eligibleFriends, groupFull, iBlocked, matchesPerson, myOwnAgentRows } from "../state/social.js";
 import { Avatar, Btn, Field, IdentityLine, Modal, Notice, Tag, focusInvalid } from "../ui/primitives.jsx";
 import { useMounted } from "../ui/lifecycle.js";
@@ -224,6 +224,8 @@ export function RemoveMemberModal({ conv, memberId, onClose }) {
   const { state, dispatch, actions } = useStore();
   const { busy, run } = useAction();
   const name = nameOf(state, memberId);
+  // (Somebody who has just come in may be a name only for a moment.)
+  const handle = entity(state, memberId)?.handle ? `（${entity(state, memberId).handle}）` : "";
   const agent = isAgent(state, memberId);
   const theirs = agent ? [] : conv.members.filter((id) => isAgent(state, id) && ownerOf(state, id) === memberId);
   const started = conv.social?.kind === "group";
@@ -240,7 +242,7 @@ export function RemoveMemberModal({ conv, memberId, onClose }) {
     const names = theirs.slice(0, 3).map((id) => nameOf(state, id)).join("、") + (theirs.length > 3 ? `等 ${theirs.length} 位` : "");
     return (
       <Modal title={`移除${name}`} onClose={onClose} locked={busy !== null} footer={<Btn data-autofocus disabled={busy !== null} onClick={onClose}>取消</Btn>}>
-        <p>{name}的 Agent（{names}）也在群里，要一起移出吗？</p>
+        <p>{name}{handle}的 Agent（{names}）也在群里，要一起移出吗？</p>
         <p className="muted">一起移出后，{name}就看不到这个群了。Agent 留下的话，{name}还能旁观和发言，有人邀请才能重新加入。</p>
         <div className="stack-actions">
           <Btn variant="danger" disabled={busy !== null} onClick={confirm}>连同 Agent 一起移出</Btn>
@@ -268,7 +270,7 @@ export function RemoveMemberModal({ conv, memberId, onClose }) {
         </p>
       ) : (
         <p>
-          把 <strong>{name}</strong> 移出「{convTitle(state, conv)}」？对方会立刻失去这个群聊的全部内容，群里会留下一条提示。
+          把 <strong>{name}</strong>{handle}移出「{convTitle(state, conv)}」？对方会立刻失去这个群聊的全部内容，群里会留下一条提示。
         </p>
       )}
     </Modal>

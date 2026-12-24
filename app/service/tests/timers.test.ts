@@ -299,6 +299,21 @@ describe("understanding the time", () => {
   });
 });
 
+describe("the Agent's page", () => {
+  it("lists what is due next first, then what ended, the latest first", async () => {
+    const w = await owned("tm_order");
+    const set = (what: string, time: string) => ({ do: "set", repeat: "daily", time, what });
+    await does(w, "每天提醒我三件事", [set("吃药", "12:00"), set("喝水", "10:00"), set("散步", "18:00"), set("写日记", "21:00")], "好。");
+    const by = async (what: string) => (await timersOf(w.agent.id)).find((t) => t.what === what)!.id;
+    const hours: Record<string, number> = { 喝水: 1, 吃药: 3, 散步: 9, 写日记: 10 };
+    for (const [what, n] of Object.entries(hours)) await db.query("update agent_timers set next_at = now() + make_interval(hours => $2) where id = $1", [await by(what), n]);
+    const page = async () => (await api(app, w.owner, "GET", `/api/agents/${w.agent.id}/timers`)).json.timers.map((t: any) => t.what);
+    expect((await page()).slice(0, 2)).toEqual(["喝水", "吃药"]);
+    for (const what of ["散步", "喝水"]) expect((await api(app, w.owner, "POST", `/api/timers/${await by(what)}/stop`, {})).status).toBe(200);
+    expect(await page()).toEqual(["吃药", "写日记", "喝水", "散步"]);
+  });
+});
+
 describe("who", () => {
   it("in a group: the owner's own words set one there; a member asking is told it is the owner's alone, and nothing is set or stopped", async () => {
     const g = await grouped("tm_who", "tmwho");
@@ -570,8 +585,8 @@ describe("the line and the page", () => {
     expect((await api(app, w.owner, "PATCH", `/api/timers/${once}`, { date: "2026-12-01", time: "16:00" })).json).toMatchObject({ error: "timer_past" });
     const page = (await api(app, w.owner, "GET", `/api/agents/${w.agent.id}/timers`)).json.timers;
     expect(page.map((t: any) => [t.what, t.where.own, t.state])).toEqual([
-      ["这周的天气", true, "on"],
       ["给妈妈打电话", true, "on"],
+      ["这周的天气", true, "on"],
     ]);
     expect((await api(app, (await signUp(app, "tm_edit_x")), "GET", `/api/agents/${w.agent.id}/timers`)).status).toBe(404);
   });

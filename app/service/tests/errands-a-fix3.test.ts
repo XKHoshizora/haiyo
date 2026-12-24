@@ -249,9 +249,8 @@ describe("finding C2 (ruling 2): the owner can see the window before anything le
     expect(sb.events.filter((e) => JSON.stringify(e).includes(s.errand.id) || JSON.stringify(e).includes(s.y))).toEqual([]);
   });
 
-  // Needs lane B (src/sync/hub.ts `pushCharged`): an errand card pushed again is dropped there today. Flips to passing when it lands.
-  // (Integration part 2, seam 4: lane B's hub forwards a card pushed again (`pushNoticeAgain` → `pushCharged`), and the acceptance is given
-  // the hub as the app gives it (`createErrands`' `realtime`): a plain test now.)
+  // (Integration part 2, seam 4: the hub forwards a card pushed again (`pushNoticeAgain` → `pushCharged`), and the acceptance is given the
+  // hub as the app gives it (`createErrands`' `realtime`).)
   test("A's card delivered before is pushed again at holding on A's socket (hub.ts forwards an errand card)", async () => {
     const s = await drafting({ card: true });
     const sa = await connect(app, a);

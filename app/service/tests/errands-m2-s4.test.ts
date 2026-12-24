@@ -3,7 +3,7 @@ import type { WebSocket } from "ws";
 import { beforeEach, describe, expect, test } from "vitest";
 import type { Config } from "../src/config.ts";
 import type { Db } from "../src/db.ts";
-import { bumpCard, cardPushKey, deliver, markCardPush, ownerCardOf, type DeliverDeps } from "../src/errands/deliver.ts";
+import { bumpCard, cardPushKey, deliver, ownerCardOf, type DeliverDeps } from "../src/errands/deliver.ts";
 import type { ExtensionDeps } from "../src/errands/extension.ts";
 // (R7x, finding 2: the post compares the run's own basis; these hand-made runs record it as an admission would, just before the post.)
 import { acceptAdmitted as acceptExtension } from "./helpers/extension-basis.ts";
@@ -102,7 +102,7 @@ describe("K1: the push is complete before its mark goes", () => {
 
   test("deliver lets the mark go only after the hub completed the push: a render failure leaves it (for the sweep), a completed push clears it", async () => {
     const s = await delivered();
-    await db.tx((t) => markCardPush(t, s.errand.id));
+    await db.tx((t) => bumpCard(t, s.errand.id));
     const marked = await pushMark(s.errand.id);
     expect(marked).not.toBeNull();
     const deps = (realtime: DeliverDeps["realtime"]): DeliverDeps => ({ db, log, realtime });
@@ -114,7 +114,7 @@ describe("K1: the push is complete before its mark goes", () => {
 
   test("a realtime that only enqueues (returns no completion) is no completed push: the mark stays for the sweep; the hub's push, rendered and sent to A's socket, lets it go [fix round 1, #1]", async () => {
     const s = await delivered();
-    await db.tx((t) => markCardPush(t, s.errand.id));
+    await db.tx((t) => bumpCard(t, s.errand.id));
     const marked = await pushMark(s.errand.id);
     const pushed: number[] = [];
     await deliver({ db, log, realtime: { pushNoticeAgain: (_c, _o, seq) => void pushed.push(seq) } }, s.errand.id);
@@ -137,23 +137,23 @@ const versionOf = async (errandId: string): Promise<number> => Number((await db.
 const FAR = 4_000_000_000_000_000;
 
 describe("K2: a refresh is never scheduled at the old version", () => {
-  test("markCardPush and bumpCard each raise the version exactly once (and mark the push)", async () => {
+  test("bumpCard raises the version exactly once in a transaction (and marks the push)", async () => {
     const s = await delivered();
     await db.query("update errands set version = $2 where id = $1", [s.errand.id, FAR]);
-    await db.tx((t) => markCardPush(t, s.errand.id));
+    await db.tx((t) => bumpCard(t, s.errand.id));
     expect(await versionOf(s.errand.id)).toBe(FAR + 1);
     expect(await pushMark(s.errand.id)).not.toBeNull();
     await db.tx((t) => bumpCard(t, s.errand.id));
     expect(await versionOf(s.errand.id)).toBe(FAR + 2);
   });
 
-  test("a claim scheduled through markCardPush: a copy read before it (a delayed response) carries a strictly older version, so it can never restore the older turns", async () => {
+  test("a claim scheduled through bumpCard: a copy read before it (a delayed response) carries a strictly older version, so it can never restore the older turns", async () => {
     const s = await delivered();
     const e = (await readErrand(db, s.errand.id))!;
     const delayed = (await ownerCardOf(db, e.id, { errandsOn: true, socialOn: true }))!;
     await db.tx(async (t) => {
       expect(await claimTurn(t, { errandId: e.id, side: "target", turn: 1, revision: e.revision, threadSeq: e.threadSeq, next: "initiator", idle: false })).toBe(true);
-      await markCardPush(t, e.id);
+      await bumpCard(t, e.id);
     });
     const now = (await ownerCardOf(db, e.id, { errandsOn: true, socialOn: true }))!;
     expect(now).toMatchObject({ turns: { initiator: 0, target: 1 }, nextSide: "initiator" });

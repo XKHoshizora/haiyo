@@ -11,7 +11,7 @@ import { endWayClosed, errandReach } from "./ground.ts";
 import { closePerson, personOpen } from "./person-close.ts";
 import { personReplyNewer, tagMessage } from "./person-thread.ts";
 import { basisHash, lockContacts, lockForPost, lockMemoryOf, queueClamp } from "./basis.ts";
-import { bumpCard, markCardPush, republishCards, versionRaised, type DeliverDeps } from "./deliver.ts";
+import { bumpCard, republishCards, versionRaised, type DeliverDeps } from "./deliver.ts";
 import { guardHit, guardState, reveals, shownFields, type GuardDeps, type GuardItem } from "./guard.ts";
 import type { AfterCommit, ExtensionCited } from "./seams.ts";
 import {
@@ -262,7 +262,7 @@ async function publishExtension(
   if (!(await postExtension(t, e.id, revision + 1))) return null;
   // `postExtension` raised the card version: the mark below raises it no more (S4 fix round 1, #7: one raise a commit).
   await versionRaised(t, e.id);
-  await markCardPush(t, e.id);
+  await bumpCard(t, e.id);
   // (R7x, finding 9: with what its text cites, as a step's post stores it — agents/conversation.ts `citedFields`, the port's. Its web pages
   // as every line shown to someone else keeps them: a page that meets the errand's guard items is left out — guard.ts `shownFields`.)
   const message = await insertMessage(t, s, e.initiatorId, "text", { text, ...shownFields(cited, items) }, clientTxn, null);
@@ -418,7 +418,7 @@ async function endForPrivacy(deps: ExtensionDeps, head: ErrandRow, runId: string
  *     (`closeOpenedErrand`) → `refused`, nothing posted. The snapshot's record (`basisHash`) still what was checked (a difference → the
  *     checks once more from the new state; a second → `refused`); then the row `posted` with the revision raised to R + 1, its count and X's
  *     fuse, the unsure run and X's consultations reset and the card version raised (store.ts `postExtension`; false → `refused`) and the
- *     push marked (`markCardPush`) — so A's card lists the extension's notes from this commit, the commit that also carries the message:
+ *     push marked (`bumpCard`) — so A's card lists the extension's notes from this commit, the commit that also carries the message:
  *     X's text in S (its `client_txn` the run's id), A's line `said` (「{X} 补充了一句」, `n` = the message's seq in S, so the card links that
  *     message), and Y's turn (the extension is X's word: `next_side` the target, X's owed step dropped, Y's answer owed — one owed already at
  *     R moved to R + 1, the revision Y's admission reads (fix round 1, #6) — and queued under the clamp) → `posted`. When this post takes

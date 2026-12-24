@@ -50,7 +50,7 @@ test("spec §7.19: after a service restart the clients reconnect and continue; n
   await sendText(bo.page, ann.displayName, after);
   await expectStored(annChat, after);
   // (Asked about by itself once the service answered again: not stored.)
-  await expect(messagesWith(annChat, during).getByText("发送失败，未发布")).toBeVisible({ timeout: RECONNECT_MS });
+  await expect(messagesWith(annChat, during).getByText("没发出去")).toBeVisible({ timeout: RECONNECT_MS });
   await messagesWith(annChat, during).getByRole("button", { name: "重试" }).click();
   await expectStored(annChat, during);
   await expectStored(boChat, during);

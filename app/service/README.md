@@ -368,6 +368,7 @@ upgrade has no body).
 pool (and of the CLI's): a statement running longer, lock waits included, is cancelled and the request
 answered 503 `busy`. Only statements count, not the time between them, so a long upload or a sweep deleting
 blobs is not cut off; migrations run on their own connection and are not subject to it.
+Every connection of the pool has Postgres' `jit` off: compiling a statement took seconds where running it takes milliseconds.
 `SEARCH_STATEMENT_TIMEOUT_MS` (default 3 s) is the same for each batch of a search (see Search).
 `DB_ACQUIRE_TIMEOUT_MS` (default 10 s): the pool has 10 connections; a request that cannot get one within
 this long (or whose new connection takes longer to open) is answered 503 `busy`.
@@ -1226,6 +1227,11 @@ the hashes as they are: a message or a turn at the desk that is sent once more i
 (`tests/words-migration.test.ts`):
 `node dist/cli.js migrate:down --name 179_words_alone --i-understand-this-deletes-data --in-production`.
 
+**Migration 180 (`180_audit_restores.sql`).** A dump of a site whose audit held a row could not be restored: `pg_restore` works with an empty search
+path, and two functions that check an audit row called a third by its bare name. They name it whole. A dump taken before it still has the old
+functions: restore it with `--section=pre-data` first, run this file's upper half, then `--section=data` and `--section=post-data`. A function
+that a check, an index or a default uses always names ours with `public.` (`tests/migration-180.test.ts`).
+
 **Migration 178 (`178_search_by_time.sql`).** It adds the index a search goes back by, `messages_by_time` on `messages`
 `(conversation_id, created_at, seq)`, and drops the four trigram indexes the search in the database stood on (messages' text, one file's
 name, every file's names, `message_cards.search_text`): on locked words they find nothing. `message_cards.search_text` is no longer written
@@ -1868,9 +1874,9 @@ picked from the @ list mean anyone but the one picked.
   says so under the box). A scheme counts only where a run of its characters (`A–Z a–z 0–9 + . -`) begins, as GFM's
   autolinks have it (`1http://x` is no URL; it was one before fix round 2). A picked tag's own text is never read as an
   address — the tag is decided by its id, so a person named `www.anna` or `a://b` is picked like anyone — while an
-  address that runs into a tag (`https://x.example?n=@anna`) still holds it. The pattern (`ADDRESS_PATTERN`,
-  `src/agents/mentions.ts`) and the test (`addressRanges`, `inAddress`) are the web's (`app/web/src/data/mentions.js`)
-  character for character: both test suites assert the shared table `app/shared/address-cases.json`. The addresses are
+  address that runs into a tag (`https://x.example?n=@anna`) still holds it. The pattern (`ADDRESS_PATTERN`)
+  and the test (`addressRanges`, `inAddress`) are one file for the service and the web, `app/shared/mention-addresses.mjs`:
+  both test suites assert the shared table `app/shared/address-cases.json`. The addresses are
   found once per text (not at all in a text without an `@`); the whole reading at send (code, addresses, `@…`) is linear
   in the text, whatever it holds, tested at the longest a message's text may be in UTF-16 code units (`MESSAGE_TEXT_MAX`
   is 8 000 code points, `src/messages/send.ts`: up to 16 000 units) against a quarter of it.
@@ -3160,7 +3166,8 @@ on or paused → 200 `{"timers": [Timer]}`. 404 `not_found` unless you are a cur
 
 #### `GET /api/agents/:id/timers`
 
-*Session: required.* Your Agent's timers in the rooms it is still in: on and paused first, then the latest that ended (at most 60) →
+*Session: required.* Your Agent's timers in the rooms it is still in: on and paused first, the next one due
+first, then the latest that ended (at most 60) →
 200 `{"timers": [Timer]}`. 404 for anyone else's Agent or a deleted one.
 
 #### `POST /api/timers/:id/stop`
@@ -6954,6 +6961,13 @@ those notes as any reply's is against what it was shown. It may answer `NO_REPLY
 the roster with each Agent's owner, the people watching or taking part, and who wrote the line being answered.
 A sentence that already stood under two earlier lines of Agents is left out of the later ones (friends/said-before.ts): shown it a
 dozen times, a model says it once more. Only here: the chat, its summary and what people see keep every word.
+Advice put in other words is not found that way. So when other Agents have spoken since the person's line before the one being answered, a
+line in the system's voice stands after all the messages (`yourTurn`, the same file): it is this Agent's turn, everybody has read what those
+Agents (by name, as their labels have it) just said, and unless it is asked to say it again it says only what is different, or a word in
+passing. Its room is set aside first, so it never takes the place of the line being answered. An ordinary group's reply gets it too
+(Agents in a group). Not in a chat of two Agents, an opening, a start, a redraft, a reply that does what it announced, or one that answers
+several lines at once. Measured with `scripts/try-echo.mjs`, whose header has the numbers: among Agents 105 of 126 answers repeated without
+it and 59 with it.
 A person is labelled `你的主人`, `对方的主人` (an owner of another Agent here) or, with no Agent here, `群成员`.
 The line being answered has first claim on one place and on the tokens. The newest messages that fit go with it, in order.
 A departed Agent's lines still carry an Agent label. No note, memory, summary or whisper enters the request of an answer (an Agent
@@ -8257,7 +8271,8 @@ releases a run and after a persona draft ends, and also looks every 2 s (another
   text, or its attachment's name), also when the quoted one is from before the new topic: the owner chose to show it.
   In a group the same, with everyone but the Agent on the owner's side: every message the Agent may read there — from
   its (last) joining on — from anyone else, person or Agent, is `user`, and starts with the system's label of its speaker
-  (the label and the mark, below; a quote then goes on the next line); the Agent's own replies
+  (the label and the mark, below; a quote then goes on the next line); after the one call a reply answers comes, when other Agents have
+  just spoken, the system's line that everybody has read them (What a turn sees and costs, under groups of Agents); the Agent's own replies
   there are `assistant`, placed by what their runs covered; the call ends on the newest message of someone else's. A
   group has no new topic. Nothing of another conversation is read: the group's run reads the group, the Agent's own
   conversation reads only itself.
