@@ -257,6 +257,9 @@ those that will come (`agents/timers/words.ts` `claimQuestions`; logged as `time
 announced is, and gets the same turn. `promptCache` is
 `on` by default; `off` sends every request byte for byte as it was before there was such a thing. `on` arranges the system text
 of replies so that vendors can reuse the start of it, and tells Anthropic where to (Calling a model, Prompt caching).
+`window` is `off` by default. With `on`, an Agent on a site model that is not a paid one is given the latest stretch of its
+owner's own chat word for word and what is older as the rolling summary (Agents and runs, The rolling summary, *The window*).
+`observe` makes that summary and counts it, and gives every word all the same. Back on `off`, whatever fits is read word for word again.
 `TOOLS` (what bounds a reply's tools, JSON, every field optional; Agents and runs, Tools in a reply: `enabled` (default
 true; false: no reply is offered any tool), `maxRounds` (rounds of one reply that may call tools, 1–50, default 8),
 `maxPoints` (whole points one reply may have spent when another round of tools starts; the round that reaches it may pass it;
@@ -4715,7 +4718,8 @@ again is tried, and so is another model. Not remembered, so that each later repl
 says which was refused, and one first refused when it no longer belonged to the messages being answered (the record names only theirs).
 
 **Prompt caching** (`REPLY.promptCache`, on by default since 2026-12-21; `prompt.ts` `arranged`, `gateway.ts` `PromptCaches`). Vendors reuse only
-the start of a request that did not change since the last one. With the switch on, the system text of a reply puts what stays (who
+the start of a request that did not change since the last one (which is why the window of a free model's chat moves in jumps: The rolling
+summary). With the switch on, the system text of a reply puts what stays (who
 the Agent is, its tools' rules, its persona) before what is of this reply alone (the day, the language of the message it answers, a
 room's people and the run's mark, the notes), with one line between the two that says so. Nothing else is said, left out or said
 twice. The order is another input to the model on all four protocols, which is why the switch covers it and not the hints alone.
@@ -8433,7 +8437,8 @@ releases a run and after a persona draft ends, and also looks every 2 s (another
   system text is outside it), and the group's latest 80 messages form the ordinary page, within that cap
   (Agents in a group, A reply there) — whichever bites first bounds the window: the 80 messages, the 12 000, or the
   model's own budget when it is smaller (`tests/context-group.test.ts`); what it leaves out is reported exactly (The
-  rolling summary, `leftOut`). The Agent's own conversation has no such cap.
+  rolling summary, `leftOut`). The Agent's own conversation has no such cap, but for the window where one is on
+  (`REPLY.window`; The rolling summary, *The window*).
 - **The last exchanges** (`runtime/context.ts` `ContextPlan`, [design](../../docs/design/2026-12-13-room-for-the-conversation.md)).
   Before files take room, reserve the newest request and up to two preceding exchanges in answered order, with their
   eligible replay, within half the window. A group follows the addressed calls, their visible quotes and the calls of
@@ -8456,7 +8461,10 @@ releases a run and after a persona draft ends, and also looks every 2 s (another
   never shown, also should one be left in the table) — and, in a group, after the reply's asker's line (`askerLine`: it is
   text about those messages, so a reply a newcomer asked for is shown nothing derived from what was said before they
   joined), and when it leaves the reply something to answer; otherwise the conversation part is read as if there were no
-  summary. With it, when the
+  summary. An in-site reply in its owner's own chat without a window reads what the summary covers as it was said while all of it
+  fits, and shows no summary then (`ContextRun.originals`): a summary is no model's own, and one made for a model with less room
+  takes no words from the next. Should the turn's files need that room after all, the reply is planned once more with the
+  summary (`RunFlags.bySummary`). With it, when the
   newest message would no longer fit whole, the passage is dropped first (the conversation part still starts after what it
   covers).
 - The reasoning level is the Agent's *effective* level (`callLevel`): its saved level when the model lists it, else the
@@ -8505,6 +8513,21 @@ reply or not — and before the continuous tail the plan shows (above): in the A
 fit, in a group also because they fell before its latest 80 (the count reads nothing past that place: what was stored after
 it is counted from what the reply loaded).
 
+*The window* (`REPLY.window`, off by default; [design](../../docs/design/2026-12-24-free-window.md); `tests/free-window.test.ts`). In its
+owner's own chat, an in-site reply on a site model that is not a paid one (its tier `free` or none; the tier of the model the owner
+chose, whatever stands in for it and whichever pot pays, so the edge does not come and go with either) is given the latest stretch word
+for word: at least `WINDOW.keep` of weight and `WINDOW.exchanges` exchanges (6,000 and 10). Once what is older and in no summary weighs
+`WINDOW.step` (6,000), `loadContext` reports it as `fold` beside `leftOut`. All of it is still given to that reply, so nothing waits: only
+the job after the reply takes it (`Reviewer.summarise`), and the next reply starts after what the summary covers. The edge is `upto_seq`
+and nothing else: it only moves forward, in jumps of about 30 exchanges, and a provider's cache of the conversation lasts from one to
+the next. While no summary could be written (the allowance spent, a failure, the interval) the words are read as they were said. A file
+weighs its label only. After the summary, code lists the files whose messages it stands for by name and number, the newest first, at
+most `FILED_AWAY` (8), so that `read_file` opens one with no search before it (`filedAway`, `SUMMARY_FILES`): the summary's writer is
+not trusted with them, for a number is one reply's alone. Pictures, recordings and PDFs somebody sent are not listed, which `read_file`
+cannot open, and the text sent without tools has no list. `observe` reports `fold` and has the summary written, and the reply reads every
+word. The run's diagnostics count what would be folded as `summary_backlog`. The numbers are in code (`WINDOW`), to be changed after a
+measurement: `scripts/try-window.ts` asks the same questions of invented long chats with the window and with every word.
+
 On an in-site reply, after the preview transaction commits and before admission, `Reviewer.tidy` tries the same
 `summary` job on the memory reviewer's scheduler. It takes a free slot immediately or continues with the committed
 summary. A queued pair keeps the furthest requested place. Before the writer starts, one committed update claims
@@ -8523,7 +8546,8 @@ ends it clears the activity and sends the committed place or null on failure. Co
 The job reads
 the pair's messages placed after what its summary covers (none: after where the Agent may be shown the conversation from, its
 joining and the latest new topic) up to the last one left out, as the Agent can see them (the one visibility rule, the Agent as
-reader): in its own conversation the owner's and its own, in a group everyone's; text and file messages, never a notice, the
+reader): in its own conversation the owner's and its own, in a group everyone's; text and file messages and what somebody picked of an
+Agent's options (as the question and the option, `pickedText`), never a notice, the
 fixed greeting, a quote, a file's content or what a reply looked up — each its text (a file as `[文件：name]`, an image as
 `[图片：name]`, and its caption),
 cleaned as a review's are (`cleanText`) and cut at `reviewMessageWeight`; at most 200 messages and at most a review's input

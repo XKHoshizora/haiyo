@@ -53,7 +53,7 @@ describe("the deployment's switch", () => {
   it("is on unless the deployment turns it off, and takes nothing else", () => {
     const of = (value: object) => hermetic({ REPLY: JSON.stringify(value) }).config.reply;
     expect(hermetic({}).config.reply?.promptCache).toBe("on");
-    expect(of({ promptCache: "off" })).toEqual({ unkeptPromise: "on", unkeptPromiseAt: 0.7, promptCache: "off" });
+    expect(of({ promptCache: "off" })).toEqual({ unkeptPromise: "on", unkeptPromiseAt: 0.7, promptCache: "off", window: "off" });
     for (const other of ["observe", true, ""]) expect(() => of({ promptCache: other })).toThrow();
   });
 

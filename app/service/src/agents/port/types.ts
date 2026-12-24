@@ -220,6 +220,8 @@ export interface RunFlags {
   diagnostics?: RunDiagnostics;
   /** The optional reads failed in an earlier transaction of this plan. */
   skipSummary?: boolean;
+  /** The files of this turn took the room of words the summary covers (context.ts `ContextRun.originals`): the summary stands for them. */
+  bySummary?: true;
   /** Undefined until this reply has had its one chance. Kept across stale plans and a provider's smaller retry. */
   gist?: RunDiagnostics["gist_outcome"];
   tidying?: AbortController;
@@ -246,7 +248,7 @@ export interface RunFlags {
   money: RunMoney | null;
   /** The model the reply calls, from `begin` once the call is admitted (with `money`); null until then. */
   model: RunModel | null;
-  /** What its context left out (context.ts `LoadedContext.leftOut`), from `begin` once the call is admitted; null until then, or none. */
+  /** What the summary is to take after the reply (context.ts `LoadedContext.leftOut`, `fold`), from `begin` once the call is admitted; null until then, or nothing. */
   leftOut: LeftOut | null;
   /**
    * A reply offered tools, from `begin` once the call is admitted: the numbers it gave the model (refs.ts — its context's
@@ -481,6 +483,8 @@ export interface PlanSource<M extends Plannable> {
   tools(m: M): boolean;
   /** In-site only: the route it is called on (`routeOf`). An external Agent's own program calls its model, and what a vendor refused there is not known here. */
   route?(m: M): string;
+  /** In-site only: the window its model has in its owner's own chat (`REPLY.window`), or null: every word that fits. */
+  window?(m: M): "observe" | "on" | null;
 }
 
 /** What `begin`'s first step plans (`beginOnce`; an errand's opening: `openingPlan`), for its third to admit. */

@@ -307,6 +307,9 @@ export class DbAgentPort implements AgentPort {
       },
       tools: (m) => m.tools,
       route: (m) => routeOf(m.call),
+      // The models a person is not asked to pay for by their balance alone. By the tier of the model they chose, whichever pot pays the
+      // reply and whichever model stands in for it: the edge of what is read as it was said must not come and go with either.
+      window: (m) => (this.deps.config.reply.window !== "off" && m.source === "site" && (m.tier === "free" || m.tier === "none") ? this.deps.config.reply.window : null),
     };
   }
   private readonly siteModel = this.siteSource(this.windows);
@@ -830,6 +833,7 @@ export class DbAgentPort implements AgentPort {
       // No summary in a social conversation (none is made there: summary/job.ts): nothing of one is shown.
       const skipSummary = invitation !== null || flagsOf().skipSummary === true;
       const summary = social || skipSummary ? { stored: null, shown: null } : await readPairSummary(t, { agentId: agent.id, ownerId: agent.ownerId, conversationId: run.conversationId, group }, config.memory.summaryMaxWeight).catch(() => { throw new SummaryReadFailed(); });
+      const window = source.window?.(resolved) ?? null;
       const plan = {
         ...(choices ? { choices: true } : {}),
         agentId: agent.id,
@@ -844,6 +848,8 @@ export class DbAgentPort implements AgentPort {
         skipSummary,
         planRatio: planned,
         summary,
+        // The window (README "The rolling summary") is the owner's own chat's alone. A model without one is given every word that fits.
+        ...(inSite && place === "own" ? { ...(window === null ? {} : { window }), ...(window === "on" || flagsOf().bySummary ? {} : { originals: true as const }) } : {}),
         // Nothing after its assignment's last call (limits redesign, Part 2): what came since is another reply's.
         upTo: covers,
         // A reply nobody asked for and its retries answer no call (its origin is none): their coverage record names nobody.

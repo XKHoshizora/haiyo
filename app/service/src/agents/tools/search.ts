@@ -211,8 +211,8 @@ export function listedFiles<F extends { id: string }>(files: readonly F[], match
   return { listed, more: files.length - listed.length };
 }
 
-/** What the search read. (`rows` with what matched of each, so an album's matched files lead: `listedFiles`.) */
-interface Found extends FoundRows {
+/** What the search read. (Also what scripts/try-window.ts hands over in `look`'s place, of an invented chat.) (`rows` with what matched of each, so an album's matched files lead: `listedFiles`.) */
+export interface Found extends FoundRows {
   /** Whose words it looked for (`from`, `fromAccount`: messages/search.ts), as it came to understand `Asked.from`: what is looked for elsewhere too. */
   whose: { from: string | null; fromAccount: boolean };
   /** In a group: whether everyone the reply answers is the Agent's owner (rule 3's hint). */
@@ -246,7 +246,7 @@ export function onlySince(lookedTo: Date, timeZone: string): string {
  * it does or how long it takes changes nothing the model is told, nor when. A result's numbers are minted for what is
  * handed over only; what it found (`found`) and the words (`query`) go with the outcome.
  */
-export async function searchMessages(deps: ToolDeps, scope: RunScope, input: SearchInput, signal: AbortSignal): Promise<ToolOutcome> {
+export async function searchMessages(deps: ToolDeps, scope: RunScope, input: SearchInput, signal: AbortSignal, looking: typeof look = look): Promise<ToolOutcome> {
   const term = cleanText(input.query);
   if (Array.from(term).length < 2) return { output: { error: QUERY_TOO_SHORT } };
   if (weight(term) > QUERY_MAX_WEIGHT) return { output: { error: QUERY_TOO_LONG } };
@@ -258,7 +258,7 @@ export async function searchMessages(deps: ToolDeps, scope: RunScope, input: Sea
   signal.throwIfAborted();
   let found: Found;
   try {
-    found = await look(deps, scope, { term, from, before, after }, signal);
+    found = await looking(deps, scope, { term, from, before, after }, signal);
   } catch (err) {
     if (timedOut(err)) return { output: { error: SEARCH_TIMEOUT } };
     throw err;

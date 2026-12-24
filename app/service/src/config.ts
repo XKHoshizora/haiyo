@@ -873,10 +873,14 @@ const whole = (fallback: number, min: number, max: number) => z.number().int().m
 // stay, on every protocol, and Anthropic is told where to cache. On as shipped since 2026-12-21, by the
 // owner's decision on the acceptance site's numbers (docs/acceptance/defaults-2026-12-21.md): 21 % of a small model's
 // input read from the cache, about 29 % saved on Opus, no more failed calls; the answers were not compared.
+// `window` (docs/design/2026-12-24-free-window.md): in the owner's own chat a site model that is not a paid one is given the latest
+// stretch word for word and what is older as the rolling summary. Off until it is measured on real models; `observe` makes the summary
+// and gives every word all the same.
 const replySchema = z.strictObject({
   unkeptPromise: z.enum(["off", "observe", "on"]).default("on"),
   unkeptPromiseAt: threshold(0.7),
   promptCache: z.enum(["off", "on"]).default("on"),
+  window: z.enum(["off", "observe", "on"]).default("off"),
 });
 
 // Integration part 3, item 4 (the owner's ruling of 2026-11-29: 「应该默认打开」, 「对全站开放」): on by default for every owner — both switches on,
@@ -1427,6 +1431,7 @@ const memorySchema = z.preprocess(renamedReviewWeight, z.strictObject({
     selfTesters: z.array(z.uuid()).max(100).default([]),
   }),
 }).transform((m) => ({ ...m, summaryMinFoldWeight: m.summaryMinFoldWeight ?? Math.floor(m.summaryMaxWeight / 2) })));
+export const DEFAULT_MEMORY: Readonly<MemoryConfig> = Object.freeze(memorySchema.parse({}));
 
 const allowanceTokens = z.number().int().min(0).max(200_000);
 /** `REASONING_ALLOWANCE_TOKENS`: an object of levels (`low`..`max`), each 0–200 000; a level left out keeps its default. */
