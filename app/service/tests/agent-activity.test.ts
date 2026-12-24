@@ -256,8 +256,10 @@ describe("what an Agent did", () => {
     expect(talks[1].unasked).toBe(1);
     expect(JSON.stringify(talks).includes("PRIVATE_")).toBe(false);
     await db.query("update agents set deleted_at = now() where principal_id = $1", [x]);
-    const masked = (await api(app, b, "GET", page(y))).json.items.filter((r: Row) => r.room === "friend" || r.kind === "errand");
-    expect(masked.filter((r: Row) => (r.other ?? r.where) === "某人").length).toBe(2);
+    // (Deleted since: named as it was, in both.)
+    const named = (await api(app, b, "GET", page(y))).json.items.filter((r: Row) => r.room === "friend" || r.kind === "errand");
+    const name = (await db.query<{ name: string }>("select display_name as name from principals where id = $1", [x])).rows[0]!.name;
+    expect(named.map((r: Row) => r.other ?? r.where)).toEqual([name, name]);
   });
 
   it("says a line was unasked exactly where its owner's copy says 主动回复: an Agent group's answer to a mention is neither, though its lane is proactive", async () => {
@@ -351,7 +353,7 @@ describe("what an Agent did", () => {
     expect(JSON.stringify(items).includes("PRIVATE_")).toBe(false);
   });
 
-  it("uses the owner's current stay for every room title and masks the same departed Agent in every role", async () => {
+  it("uses the owner's current stay for every room title and names the same departed Agent in every role", async () => {
     const { a, b, x, y } = await visit(false);
     const id = await room(a.id);
     await db.query(
@@ -382,13 +384,14 @@ describe("what an Agent did", () => {
     const hidden = await items();
     expect(hidden.map((r) => r.kind).sort()).toEqual(["group", "made", "made", "memory", "talk"]);
     expect(hidden.every((r) => r.where === LEFT_GROUP_TITLE)).toBe(true);
-    expect(hidden.filter((r) => (r.by ?? r.for) === "某人").length).toBe(3);
+    const name = (await db.query<{ name: string }>("select display_name as name from principals where id = $1", [x])).rows[0]!.name;
+    expect(hidden.filter((r) => (r.by ?? r.for) === name).length).toBe(3);
     // The Agent has not rejoined. The title nevertheless belongs on its owner's page once the owner is back.
     await db.query("insert into memberships (conversation_id, principal_id, role, joined_seq) values ($1, $2, 'observer', 6)", [id, b.id]);
     expect((await items()).every((r) => r.where === "PRIVATE_ROOM")).toBe(true);
   });
 
-  it("uses the names on the two errand cards and hides a deleted Agent even when a name was saved", async () => {
+  it("uses the names on the two errand cards, also of a deleted Agent", async () => {
     const { a, b, x, y, errand } = await visit();
     await db.query(
       `update errands set owner_name = 'a', target_owner_name = 'b', initiator_name = 'x', target_name = 'y' where id = $1`,
@@ -397,7 +400,7 @@ describe("what an Agent did", () => {
     const other = async (owner: typeof a, id: string) => (await api(app, owner, "GET", page(id))).json.items[0].other;
     expect(await other(a, x) === "y" && await other(b, y) === "x").toBe(true);
     await db.query("update agents set deleted_at = now() where principal_id = $1", [y]);
-    expect(await other(a, x) === "某人").toBe(true);
+    expect(await other(a, x) === "y").toBe(true);
   });
 
   it("only shows captured pictures and files posted with a final by visible name, never the picture subject or file contents", async () => {

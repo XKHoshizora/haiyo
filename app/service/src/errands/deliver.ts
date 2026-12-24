@@ -261,7 +261,7 @@ export async function noticeDetailWithAskNames(t: Queryable, e: ErrandEvent): Pr
   return discloseErrandReceived(t, e.errandId, asked.sentence, { x: asked.x, y: asked.y });
 }
 
-/** The sentence with the saved names, and X's and Y's as the card names them (null once deleted). Null when the errand has none stored. */
+/** The sentence with the saved names, and X's and Y's for what the card says of an external Agent (null once deleted). Null when the errand has none stored. */
 async function askedSentence(t: Queryable, e: ErrandEvent): Promise<{ sentence: string; x: string | null; y: string | null } | null> {
   const { rows } = await t.query<{ a: string | null; b: string | null; x: string | null; y: string | null; x_gone: boolean; y_gone: boolean }>(
     `select e.owner_name as a, e.target_owner_name as b, e.initiator_name as x, e.target_name as y,
@@ -273,7 +273,7 @@ async function askedSentence(t: Queryable, e: ErrandEvent): Promise<{ sentence: 
   );
   const names = rows[0];
   if (!names || names.a === null) return null;
-  const shown: Record<string, string> = { A: names.a, B: names.b!, X: names.x_gone ? "某人" : names.x!, Y: names.y_gone ? "某人" : names.y! };
+  const shown: Record<string, string> = { A: names.a, B: names.b!, X: names.x!, Y: names.y! };
   return {
     sentence: errandTemplate(e).replace(/\{([ABXY])\}/g, (_, k: string) => shown[k]!),
     x: names.x_gone ? null : names.x,
@@ -791,7 +791,7 @@ export interface ErrandCardWire {
   state: ErrandState;
   reason: EndReason | null;
   target: AgentCard | PersonCard | null;
-  /** Y's display name as stored with the errand (`storeAskNames`; the name now for an errand with no record; 某人 once Y is deleted). */
+  /** Y's display name as stored with the errand (`storeAskNames`; the name now for an errand with no record), also once Y is deleted. */
   targetName: string;
   opening: string | null;
   holdUntil: string | null;
@@ -873,7 +873,6 @@ interface ErrandFacts {
   a_name: string;
   x_name: string;
   y_name: string;
-  y_gone: boolean;
   /** The names the errand was asked with (all null for none stored). */
   asked_a: string | null;
   asked_x: string | null;
@@ -987,7 +986,6 @@ export async function errandWireOf(q: Queryable, msgs: readonly StoredMessage[],
             -- The card version (seam 4; 084's column): 0 before the errand's first change.
             e.version::text as version,
             pa.display_name as a_name, px.display_name as x_name, py.display_name as y_name,
-            exists (select 1 from agents yd where yd.principal_id = e.target_id and yd.deleted_at is not null) as y_gone,
             -- The names the errand was asked with (fix round 4, A7): B's card names the asking side by them, not as it is called now.
             e.owner_name as asked_a, e.initiator_name as asked_x, e.target_name as asked_y,
             -- Y's card (handle, intro, field, read live) only while A may still find Y — or Y is A's own (fix round 3, ruling 6); else null and
@@ -1022,8 +1020,8 @@ export async function errandWireOf(q: Queryable, msgs: readonly StoredMessage[],
           state: e.state,
           reason: shownReason(e),
           target: e.person ?? (e.card ? agentCardOf(e.card) : null),
-          // Y's name as stored with the errand (seam 5; 某人 once Y is deleted): what names Y where `target` is null.
-          targetName: e.y_gone ? "某人" : (e.asked_y ?? e.y_name),
+          // Y's name as stored with the errand (seam 5): what names Y where `target` is null, a deleted Y too.
+          targetName: e.asked_y ?? e.y_name,
           opening: e.opening_text,
           holdUntil: live && e.state === "holding" && e.hold_until !== null ? e.hold_until.toISOString() : null,
           notes: notes.get(e.id) ?? [],

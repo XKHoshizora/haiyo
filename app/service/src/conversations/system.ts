@@ -118,6 +118,7 @@ const NAMES_EXTERNAL = `select p.id, p.display_name, ${externalOfSql("p")} as ex
 
 type NamedRow = { id: string; display_name: string; external?: ExternalOf | null };
 
+/** The name of an errand's Agent for its company line: null once it is deleted (its line is said no more). */
 const errandNameSql = (p: string) =>
   `(select case when exists (select 1 from agents d where d.principal_id = ${p}.id and d.deleted_at is not null) then null else ${p}.display_name end)`;
 
@@ -450,25 +451,15 @@ export const errandTemplate = (e: ErrandEvent): string =>
           : ERRAND_LINE_OTHER;
 
 /**
- * The sentence of an errand's notice: the four display names now, read by `errandId` in one statement; `某人` for one that is gone (no
- * such errand, or a deleted Agent).
+ * The sentence of an errand's notice: the four display names now, read by `errandId` in one statement; `某人` when there is no such errand.
+ * An Agent deleted since keeps the name whoever reads this knew it by. B's card also says what an external Agent is (§3.5, with S8's
+ * switch on): none for a deleted one.
  */
 async function errandNoticeDetail(q: Queryable, e: ErrandEvent): Promise<{ text: string; external?: ExternalNoticeMeta | ExternalNoticeMeta[] }> {
   const template = errandTemplate(e);
   if (!/\{[ABXY]\}/.test(template)) return { text: template };
-  // S8 (its switch on): B's card says what an external initiator or recipient is (§3.5), the line beside each — read by the same statement.
-  const lined = e.event === "errand_received" && externalWire() !== null;
-  const { rows } = await q.query<{
-    a: string | null;
-    b: string | null;
-    x: string | null;
-    y: string | null;
-    x_id?: string;
-    y_id?: string;
-    x_ext?: ExternalOf | null;
-    y_ext?: ExternalOf | null;
-  }>(
-    `select ${errandNameSql("pa")} as a, ${errandNameSql("pb")} as b, ${errandNameSql("px")} as x, ${errandNameSql("py")} as y${lined ? `, e.initiator_id as x_id, e.target_id as y_id, ${externalOfSql("px")} as x_ext, ${externalOfSql("py")} as y_ext` : ""}
+  const { rows } = await q.query<{ a: string; b: string; x: string; y: string }>(
+    `select pa.display_name as a, pb.display_name as b, px.display_name as x, py.display_name as y
        from errands e
        join principals pa on pa.id = e.owner_id
        join principals pb on pb.id = e.target_owner_id
@@ -480,21 +471,8 @@ async function errandNoticeDetail(q: Queryable, e: ErrandEvent): Promise<{ text:
   const r = rows[0];
   const names: Record<string, string> = { A: r?.a ?? "某人", B: r?.b ?? "某人", X: r?.x ?? "某人", Y: r?.y ?? "某人" };
   const sentence = template.replace(/\{([ABXY])\}/g, (_, k: string) => names[k]!);
-  if (!lined || !r) return { text: sentence };
-  const lines: string[] = [];
-  const metas: ExternalNoticeMeta[] = [];
-  if (r.x !== null && r.x_ext && r.x_id) {
-    lines.push(companyLine(r.x, r.x_ext));
-    metas.push({ agentId: r.x_id, product: r.x_ext.product, processor: processorOf(r.x_ext) });
-  }
-  if (r.y !== null && r.y_ext && r.y_id) {
-    lines.push(companyLine(r.y, r.y_ext));
-    metas.push({ agentId: r.y_id, product: r.y_ext.product, processor: processorOf(r.y_ext) });
-  }
-  const external = packExternalMeta(metas);
-  return { text: withLines(sentence, lines), ...(external === undefined ? {} : { external }) };
+  return e.event === "errand_received" ? discloseErrandReceived(q, e.errandId, sentence) : { text: sentence };
 }
-
 // ---------- External Agents: the processor notice (§3.5, event `external_processor`; S8)
 
 /**

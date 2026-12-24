@@ -385,7 +385,7 @@ describe("A7: names stored with the errand; a reciprocal ask before the post", (
     expect(wire.find((m) => m.system?.event === "errand_received")!.system!.card).toMatchObject({ askedBy: { owner: "Alice", agent: "amo" } });
   });
 
-  test("with the names unchanged, the stored-names text is system.ts's, for every event and line code (and 某人 for a deleted Agent)", async () => {
+  test("with the names unchanged, the stored-names text is system.ts's, for every event and line code (a deleted Agent keeps its name)", async () => {
     await befriend(app, a, b);
     const x = await agentOf(a, "amo");
     const y = await agentOf(b, "lin");
@@ -402,6 +402,7 @@ describe("A7: names stored with the errand; a reciprocal ask before the post", (
     await db.query("update agents set deleted_at = now() where principal_id = $1", [y.id]);
     const line = { event: "errand_line", actorId: x.id, errandId, code: "unavailable_other", n: 0 } as NoticeEvent;
     expect((await noticeDetailWithAskNames(db, line))?.text ?? null).toBe(await renderNotice(db, x.own, line));
+    expect((await noticeDetailWithAskNames(db, line))?.text).toBe("lin现在回复不了，这次已结束。");
   });
 
   test("B's reciprocal ask (Y → X) while A's errand X → Y is drafting or holding answers unavailable, as for a Y that cannot be asked now; once open, busy", async () => {

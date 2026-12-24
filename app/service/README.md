@@ -6604,12 +6604,12 @@ lane A's A8a builds it): `errand` (A's card) `{"state", "reason", "target": Agen
 alone); `errand_vault` `{"notes": [{"kind", "id", "text", "answer"}], "open", "version"}` (`kind` `owner` | `self`, as in the per-note route);
 `errand_line` `{"code"}`, `code` `done` | `withdrawn` | `ended_self` | `ended_other` | `private` | `expired` | `declined` | `needs_approval` | `unavailable_other` | `unavailable_self` | `too_long` | `said` | `asks_you`.
 The stored text is system wording (`renderNotice`, conversations/system.ts), with the names as stored with the errand (the four display
-names the errand was asked with; an Agent deleted since reads 某人), never the names now. `version` the errand's card version, a whole number that only rises:
+names the errand was asked with, also of an Agent deleted since), never the names now. `version` the errand's card version, a whole number that only rises:
 every change of what a card shows raises it (all three cards of an errand carry the same one), and a client applies a copy of a card only
 when its `version` is not below the one it holds; a card drawn again after a change is pushed again to its owner's open pages (a `message`
 push of the same seq), and A's own conversation is announced changed (`conversation`), after which the cards that still offer something are
 fetched again. With the cards, S is announced changed (`conversation`) to its two owners: whoever has it open fetches its `errand` again and
-sees the end at once, however it came. `targetName` Y's display name as stored with the errand (某人 once Y is deleted): what names Y when `target` is null.
+sees the end at once, however it came. `targetName` Y's display name as stored with the errand: what names Y when `target` is null (a deleted Y too).
 Each card is built when it is read (src/errands/deliver.ts `errandWireOf`) and sent to the owner it was delivered to alone (A's card,
 the vault card and A's lines to A; B's card to B), on every read path; anyone else is sent nothing of the message. Its values:
 `state` `drafting` | `holding` | `open` | `done` | `ended`; `reason` null, or once ended `cancelled` | `withdrawn` | `private` |
