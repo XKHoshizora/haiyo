@@ -71,7 +71,7 @@ export const EXTERNAL_MAY_ASK = false;
  * closed before, by the owner's decision of 2026-12-07, until slice A was built and checked). Open, it means what the standing says
  * (errands/ask.ts): on a subscription only its owner's own Agents' errands (each turn the owner's act, `owner_errand`), on a key any
  * owner's (`key`, a standing of its own). Read through the ask's `externalTakesErrands`, which a test may set either way; only the
- * controller flips this constant. (It replaced `EXTERNAL_SUBSCRIPTION_TAKES_ERRANDS`, which let a key standing through.)
+ * controller flips this constant.
  */
 export const EXTERNAL_TAKES_ERRANDS = true;
 

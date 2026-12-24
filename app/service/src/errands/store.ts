@@ -204,9 +204,6 @@ export async function personNews(q: Queryable, errandId: string): Promise<boolea
   return rows[0]?.news === true;
 }
 
-// (One life, §7: R1b's `reopenSettled`, `owePersonLate` and R2 B's `answeredSql`, and R3's `closeSuperseded` are gone — a person card is
-// never settled, reopened nor superseded; how it closed is `personCloseSql` below.)
-
 /**
  * One life (docs/design/2026-12-08-person-card-one-life.md §1, §6): SQL on errand row `e` (an alias) of a PERSON card — how it closed, the
  * `close` A's card and A's sync carry (P's side reads only whether it is set): null while it is not closed (`drafting`, `holding`, `open`);

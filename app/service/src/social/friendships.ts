@@ -491,7 +491,7 @@ export interface FriendsView {
 /**
  * The Agent friendships of `ownerId`'s live Agents (all of them, or only `agentId`'s): the friends (newest first), the requests sent and
  * received that still wait (a request that ran out is in nobody's list; one whose other Agent is deleted neither). Nothing of an ended
- * row: nobody is shown why, or that, a friendship ended. `dayStart`, `dayEnd`: the site day today's spend is summed over. Null when
+ * row: nobody is shown why, or that, a friendship ended. `day`: the site day today's spend is summed over. Null when
  * `agentId` is given and is not the caller's live Agent.
  */
 export async function friendsOf(q: Queryable, ownerId: string, agentId: string | null, day: { start: Date; end: Date; spent: boolean }): Promise<FriendsView | null> {

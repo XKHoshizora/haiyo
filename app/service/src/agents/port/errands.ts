@@ -265,7 +265,7 @@ const ADMITTED_BY_OBLIGATION = admittedSql(`((r.agent_id = e.initiator_id
  * - always: its caller the errand's owner, its lane the one the errand gives (`own`; `others` for the target's side across owners) — except
  *   B's press of 「让 {Y} 总结一下」 (R5, D12: target `final` across owners, caller B, lane `own`).
  * The run's own tuple is never changed to fit: a run keeps the revision it was queued for (`takeOwed`), and what the errand must be for
- * it is ONE statement on the two locked rows (`ADMITTED`, fix round 1 ruling d), which at begin's first step (`read`) also records the
+ * it is ONE statement on the two locked rows (`admittedSql`, fix round 1 ruling d), which at begin's first step (`read`) also records the
  * thread position it read, and at its admission (`read` false) holds a turn to that position too.
  * "no_access" for any of that; then "switch" when either switch is off (`ERRANDS.enabled`, `SOCIAL.enabled`) — or `ERRANDS.crossOwner`
  * for a cross-owner errand's run other than X's own reports (`crossSwitchOff`) —, and, once S exists,

@@ -65,7 +65,7 @@ import {
  * `runAudience`: the owner the run, everyone else its state). The worker's side is `port-impl.ts`. A run belongs to
  * one conversation (`conversation_id`), and everything here acts on that one: an Agent has at most one queued or
  * running run per conversation (a "pair"), whose lane and caller are fixed as its row is made and never change; a call on a
- * pair with an active run waits in `deferred_calls` (migration 078) until that run ends (`acceptCall`, `takeDeferred`). In a group
+ * pair with an active run waits in `deferred_calls` (migration 078) until that run ends (`deferCall`, `takeDeferred`). In a group
  * a message calls the Agents its stored mentions mean (`messages.mentions`, decided once when it was sent:
  * mentions.ts; `triggerInGroup`, `triggerFromAgent`), under brakes on Agents calling Agents
  * (the chain limit, the halt, the chain budget) and, on what other people's calls spend of an owner's points, the
@@ -2139,7 +2139,7 @@ async function takeHead(t: Tx, agentId: string, conversationId: string): Promise
  * is held again to what may have changed while it waited, and a call refused so leaves the assignment and changes nothing else:
  * - in a group: the access decision (`refusedInGroup`: its sender, the person behind it), and the Agent's `groupMentions` (only its
  *   owner's own message calls one only its owner may call); then each relayed call (an Agent's message) on its own, whatever else the
- *   assignment holds: the halt (`haltedSince` that call: what an Agent asked before a halt is not answered after it) and the Agent's
+ *   assignment holds: the halt (`callRefusedSql`: what an Agent asked before a halt is not answered after it) and the Agent's
  *   chain budget (`chainBudgetSpent`, settled by now: the notice into `told`) — a person's call beside it is answered all the same;
  *   in a social conversation the visitor's access (`reach`);
  * - someone else's (lane `others`): the owner's one number for others' use (`refusedByOthersLimit`: the people the calls are for told,
@@ -3109,7 +3109,7 @@ export async function scheduleAutoRetry(
  * group's latest message but answering no call (`call_seqs` empty: a zero-call run; a call meanwhile waits behind it,
  * `reachAgents`), that is shown the whisper's hits (`agent_runs.whisper_id`, read in port-impl.ts `begin`) and
  * offered no tools — none when the whisper holds no hits (nothing to tell: null). Held to what a retry by its owner is
- * held to (`retryInGroup`): 409 `agent_paused`, 400
+ * held to (`retryRun`): 409 `agent_paused`, 400
  * `invalid_request` when it has no model, 409 `busy_run` while it has a reply queued or running there, 429 `rate_limited`
  * over the owner's own replies a minute — each thrown, so the answer is rolled back and the whisper is open as before, to
  * answer again. (Its group gone, or the owner or the Agent no longer in it, or the Agent deleted: the answer is 404 before this,
