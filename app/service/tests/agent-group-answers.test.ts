@@ -1,6 +1,7 @@
 import { friendUseToday } from "../src/metering/others.ts";
 import { expect, it, vi } from "vitest";
 import { GROUP_CONTEXT_MESSAGES } from "../src/agents/context.ts";
+import { LINE_COLUMNS } from "../src/agents/friends/groups.ts";
 import { hermetic } from "./errands-b-config.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
@@ -837,6 +838,64 @@ it("without web access a reply to the owner has just the clock and observation s
   expect(reply.system.includes("current_time") && !reply.system.includes("search_web")).toBe(true);
   expect(observation(before)).toEqual({ candidates: 1, would_speak: 1, closing: false, dropped: 0 });
   expect(await app.friends.tick()).toBe(0);
+});
+
+/** The owner takes up what `speaker` said last. */
+async function quote(owner: Actor, id: string, speaker: string, text: string, mentions?: Array<{ id: string; start: number; length: number }>) {
+  const seq = Number((await db.query("select max(seq) as seq from messages where conversation_id = $1 and sender_id = $2 and kind = 'text'", [id, speaker])).rows[0].seq);
+  const sent = await api(app, owner, "POST", `/api/conversations/${id}/messages`, { text, clientTxn: `group${++n}`, replyToSeq: seq, ...(mentions ? { mentions } : {}) });
+  expect(sent.status).toBe(201);
+  await app.friends.idle();
+}
+
+it("a person who quotes an Agent's line says it to that Agent: agreement, which starts nobody in a room, is answered by the one it is for", async () => {
+  const { id, owner, members } = await makeGroup(3);
+  const [other, asked] = [members[0]!, members[1]!];
+  const quiet = { closing: 0, "adds_*": 0, "addressed_*": 0 };
+  judge.answer(() => ({ ...quiet, hush: 0, addressed_1: 1 }));
+  await say(owner, id, "谁陪我过平安夜？");
+  judge.answer(() => quiet);
+  await answer(id, asked.id, "我陪你，好不好呀？");
+  // The same words with nobody quoted end the talk.
+  const closing = { hush: 0, closing: 1, "addressed_*": 0, "adds_*": 0 };
+  judge.answer(() => closing);
+  await say(owner, id, "好啊！");
+  expect(await waiting(id)).toEqual([]);
+  await quote(owner, id, asked.id, "好啊！");
+  expect(await waiting(id)).toEqual([asked.id]);
+  judge.answer(() => quiet);
+  await answer(id, asked.id, "那就说定了。");
+  expect((await db.query("select group_cause ->> 'why' as why from agent_runs where conversation_id = $1 order by created_at desc limit 1", [id])).rows).toEqual([{ why: "called" }]);
+  // Picking somebody else, or naming them, goes before the quote; a request for quiet quiets the quoted one as well.
+  judge.answer(() => closing);
+  await quote(owner, id, asked.id, `@${other.name} 好啊！`, [{ id: other.id, start: 0, length: other.name.length + 1 }]);
+  expect(await waiting(id)).toEqual([other.id]);
+  judge.answer(() => quiet);
+  await answer(id, other.id);
+  judge.answer(() => closing);
+  await quote(owner, id, asked.id, `好啊，${other.name}上次也这么说`);
+  expect(await waiting(id)).toEqual([]);
+  judge.answer(() => ({ ...closing, hush: 1 }));
+  await quote(owner, id, asked.id, "别说了");
+  expect(await waiting(id)).toEqual([]);
+});
+
+it("quoting an Agent that only its owner may call puts nothing to it for anybody else", async () => {
+  const { id, owner, members } = await makeGroup(2);
+  const friend = await signUp(app, `talks${++n}`);
+  const asked = members[0]!;
+  judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 0, addressed_0: 1, "addressed_*": 0 }));
+  await say(owner, id, "谁先来？");
+  judge.answer(() => ({ closing: 0, "adds_*": 0, "addressed_*": 0 }));
+  await answer(id, asked.id);
+  await db.query("update agents set group_mentions = 'owner' where principal_id = $1", [asked.id]);
+  const seq = Number((await db.query("select max(seq) as seq from messages where conversation_id = $1 and sender_id = $2", [id, asked.id])).rows[0].seq);
+  const quoted = async (sender: string) => (await db.query(
+    `select ${LINE_COLUMNS} from (select $1::uuid as conversation_id, $2::uuid as sender_id, null::text as client_txn, null::jsonb as mentions, jsonb_build_object('replyToSeq', $3::int) as body) m
+       join principals p on p.id = m.sender_id`, [id, sender, seq])).rows[0].quoted;
+  expect(await quoted(owner.id)).toBe(asked.id);
+  expect(await quoted(friend.id)).toBeNull();
+  expect(await quoted(members[1]!.id)).toBeNull();
 });
 
 it("a person's thanks to everyone starts nobody", async () => {
