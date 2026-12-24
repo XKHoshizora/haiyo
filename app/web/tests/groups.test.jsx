@@ -28,7 +28,6 @@ import {
   wire,
 } from "./fixtures.js";
 import {
-  CY,
   DORA,
   EVE,
   PEOPLE,
