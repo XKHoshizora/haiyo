@@ -400,15 +400,18 @@ async function eraseRows(t: Tx, personId: string): Promise<{ erased: boolean; fi
   await t.query("update errands set target_owner_name = $2 where target_owner_id = any($1::uuid[]) and target_owner_name is not null", [ids, ERASED_NAME]);
   await t.query("update errands set initiator_name = $2 where initiator_id = any($1::uuid[]) and initiator_name is not null", [ids, ERASED_NAME]);
   await t.query("update errands set target_name = $2 where target_id = any($1::uuid[]) and target_name is not null", [ids, ERASED_NAME]);
-  // (Another owner's 留言 notice begins with who left it: agents/external/waiting.ts `WAITING_COPY.notice`, `.noticeGroup`. The fold line
-  // names nobody and is left as it is. One that did not open is said anew, without the place it may have named.)
-  const left = await t.query<{ id: string; text: string; agent: string }>(
-    "select n.id, n.text, p.display_name as agent from external_waiting_notices n join principals p on p.id = n.agent_id where n.sender_id = any($1::uuid[]) for update of n",
+  // (Another owner's 留言 notice names who left it. It is said anew: where a name in it ends cannot be told from its letters. The group it
+  // was in is named while the Agent is there, as in agents/external/waiting.ts `noticeOf`. The fold line, which is not pushed, names nobody.)
+  const left = await t.query<{ id: string; agent: string; place: string | null }>(
+    `select n.id, p.display_name as agent,
+            (select cv.title from conversations cv join memberships m on m.conversation_id = cv.id and m.principal_id = n.agent_id and m.left_seq is null
+              where cv.id = n.conversation_id and cv.type = 'group') as place
+       from external_waiting_notices n join principals p on p.id = n.agent_id where n.sender_id = any($1::uuid[]) and n.pushed for update of n`,
     [ids],
   );
-  for (const { id, text, agent } of left.rows) {
-    const renamed = didOpen(text) ? text.replace(/^[\s\S]+?( 在「| 给 你的 )/, (_, then: string) => ERASED_NAME + then) : WAITING_COPY.notice(ERASED_NAME, agent);
-    if (renamed !== text) await t.query("update external_waiting_notices set text = $2 where id = $1", [id, renamed]);
+  for (const { id, agent, place } of left.rows) {
+    const text = place !== null && didOpen(place) ? WAITING_COPY.noticeGroup(ERASED_NAME, place, agent) : WAITING_COPY.notice(ERASED_NAME, agent);
+    await t.query("update external_waiting_notices set text = $2 where id = $1", [id, text]);
   }
 
   // Step "login": the e-mail, its mails and links, the sessions and the password go; the address can make a new account.
