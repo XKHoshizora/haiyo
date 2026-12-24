@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { lockConversation } from "../src/conversations/store.ts";
 import { insertMessage } from "../src/messages/model.ts";
+import { unreadTotal } from "../src/sync/unread.ts";
 import { COMMANDS } from "../src/admin/commands.ts";
 import { api, befriend, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
@@ -210,6 +211,44 @@ describe("message.hide {reportId}", () => {
     expect((await reportContent(w.a, { kind: "message", conversationId: w.g, seq: Number(seq), attach: true })).status).toBe(404);
   }, 120_000);
 
+  it("neither a recall nor a removal leaves a number behind, and a read half way leaves the lines after it: in the sync, the one chat and the phone's number alike", async () => {
+    const owner = await enrolledOwner(app, db);
+    const { a, b, g } = await world();
+    const direct = (await api(people, b, "GET", "/api/sync")).json.conversations.find((c: { peerId?: string }) => c.peerId === a.id).id as string;
+    const agent = await mustCreateAgent(people, b, { model: { source: "site", id: "fast" } });
+    for (const id of [direct, g, agent.conversationId]) {
+      const own = id === agent.conversationId;
+      const line = async () => own
+        ? (await db.tx(async (t) => { await lockConversation(t, id); return insertMessage(t, id, agent.id, "text", { text: "行" }, randomUUID()); })).seq
+        : Number(await say(a, id, "行"));
+      const seqs: number[] = [];
+      for (let i = 0; i < 5; i++) seqs.push(await line());
+      const unread = async (): Promise<number> => {
+        const { json } = await api(people, b, "GET", "/api/sync");
+        const entry = json.conversations.find((c: { id: string }) => c.id === id);
+        expect((await api(people, b, "GET", `/api/conversations/${id}`)).json).toEqual(entry);
+        expect([json.unreadTotal, (await unreadTotal(db, b.id, app.deps.config)).total]).toEqual([entry.unread, entry.unread]);
+        return entry.unread;
+      };
+      const hide = async (seq: number) => {
+        const report = await reportContent(b, { kind: "message", conversationId: id, seq, attach: false });
+        expect(report.status).toBe(201);
+        expect((await proven(owner, "message.hide", { reportId: report.json.id })).status).toBe(200);
+      };
+      const read = async (seq: number) => expect((await api(people, b, "POST", `/api/conversations/${id}/read`, { seq })).status).toBe(200);
+      expect(await unread()).toBe(5);
+      await hide(seqs[3]!);
+      expect(await unread()).toBe(4);
+      // (An Agent's line is nobody's to take back.)
+      if (own) await hide(seqs[1]!);
+      else expect((await api(people, a, "POST", `/api/conversations/${id}/messages/${seqs[1]}/recall`, {})).status).toBe(200);
+      expect(await unread()).toBe(3);
+      await read(seqs[2]!);
+      expect(await unread()).toBe(1);
+      await read(seqs[4]!);
+      expect(await unread()).toBe(0);
+    }
+  });
   it("an Agent answers nothing of a removed message: of two calls it answers the one left, and a reply being written to the only one is never posted", async () => {
     const owner = await enrolledOwner(app, db);
     const w = await world();
