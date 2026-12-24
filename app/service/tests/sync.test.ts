@@ -290,6 +290,23 @@ describe("GET /api/sync", () => {
       for (const conv of [said, thenNotices, asked]) expect(seqsOf(full, conv)).toHaveLength(30);
     });
 
+    it("a pinned conversation is one of the twenty, however long ago the last word in it was", async () => {
+      const [a, b, c] = await people("alice", "bob", "carol");
+      const chats: string[] = [];
+      for (let i = 0; i < 21; i++) {
+        chats.push(await group(app, a, `team ${i}`, [b, c]));
+        await bulk(chats[i]!, a.id, 35);
+      }
+      const [pinned, second, third] = chats as [string, string, string, ...string[]];
+      expect((await short(b)).json.short).toEqual([pinned]);
+      expect((await api(app, b, "PUT", `/api/conversations/${pinned}/pin`, { pinned: true })).status).toBe(200);
+      const s = (await short(b)).json;
+      expect(seqsOf(s, pinned)).toHaveLength(30);
+      expect([s.short, seqsOf(s, third).length]).toEqual([[second], 30]);
+      // (Nobody else's twenty.)
+      expect((await short(c)).json.short).toEqual([pinned]);
+    });
+
     it("is the same as any other for somebody with few conversations, one of long ago included", async () => {
       const [a, b, c] = await people("alice", "bob", "carol");
       const { conversationId: dm } = await befriend(app, a, b);

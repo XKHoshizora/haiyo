@@ -7559,10 +7559,10 @@ downloads.
 ```
 
 **A short one.** With many conversations most of those messages are never looked at. So a client that can read them later sends `held`: the
-ids of the conversations whose messages it holds, or nothing after the `=` at its start. Then the 20 conversations with the newest messages
-(`SYNC_WHOLE_CONVERSATIONS`) and those in `held` come with their newest 30 as ever, and any other with what its row shows: the newest
-message, and when that is a system notice, back to the newest one somebody sent. Everything else in the answer is the same, `unread` and
-`unreadTotal` too. `short` names the conversations of which fewer than 30 came though they have older ones; the others are read when the
+ids of the conversations whose messages it holds, or nothing after the `=` at its start. Then the 20 conversations on top of the list
+(`SYNC_WHOLE_CONVERSATIONS`: the pinned first, then by their newest message) and those in `held` come with their newest 30 as ever, and any
+other with what its row shows: the newest message, and when that is a system notice, back to the newest one somebody sent. Everything else
+in the answer is the same, `unread` and `unreadTotal` too. `short` names the conversations of which fewer than 30 came though they have older ones; the others are read when the
 conversation is opened (`GET /api/conversations/:id/messages?before=`), and of a conversation not named fewer than 30 is all there is.
 Without `held` nothing is left out, and `short` names only a conversation with a notice among its newest 30 that nobody is sent any more
 (a weekly note of which no note is left).

@@ -21,10 +21,12 @@ const wireOptions = (config: SyncConfig): WireOptions => ({ elsewhereTtlHours: c
 /** How many of the newest visible messages per conversation `GET /api/sync` returns. */
 export const SYNC_MESSAGES_PER_CONVERSATION = 30;
 /**
- * How many conversations, those with the newest messages, bring that many also in a short sync: more than the first screen of the list
- * shows, and most often the one that is opened next.
+ * How many conversations, the pinned and then those with the newest messages, bring that many also in a short sync: more than the first
+ * screen of the list shows, and most often the one that is opened next.
  */
 export const SYNC_WHOLE_CONVERSATIONS = 20;
+/** SQL, membership alias `me`: the caller has pinned the conversation (183; read by name from the row, so this serves on a schema rolled back before it). */
+const PINNED = "coalesce((to_jsonb(me) ->> 'pinned')::boolean, false)";
 /** At most this many conversations a client names as held in a short sync (they fit into an address). */
 export const SYNC_HELD_MAX = 100;
 /** At most this many messages per catch-up response. */
@@ -306,7 +308,7 @@ async function readMine(t: Tx, me: string, config: Pick<Config, "whispers" | "so
             ) end as gist_at,
             ac.agent_id, ag.paused as agent_paused, ag.deleted_at is not null as agent_deleted, agm.read_seq as agent_read_seq,
             me.joined_seq, coalesce((to_jsonb(me) ->> 'seat_version')::integer, 1) as seat_version,
-            ${attentionAfterSql("me")} as attention_after_seq, ${mutedSql("me")} as muted, coalesce((to_jsonb(me) ->> 'pinned')::boolean, false) as pinned, ${removedSql("me")} as removed,
+            ${attentionAfterSql("me")} as attention_after_seq, ${mutedSql("me")} as muted, ${PINNED} as pinned, ${removedSql("me")} as removed,
             ${all ? "" : `(${readingSql(config)}) as reading,`}
             (select jsonb_agg(jsonb_build_object('id', ms.principal_id, 'role', ms.role) order by ms.joined_seq, ms.id)
                from memberships ms where ms.conversation_id = c.id and ms.left_seq is null) as members,
@@ -480,9 +482,10 @@ export async function syncConversation(db: Db, me: string, conversationId: strin
  * stored, for the route (accounts/zone.ts `noteTimeZone`), never sent.
  *
  * `held`: a short sync, for somebody in many conversations who looks at the first screen of a list and opens one of them: thirty messages
- * of each were six thousand to read, to open and to send before anything was seen. The SYNC_WHOLE_CONVERSATIONS with the newest messages
- * and those named in `held` (their messages are on the page already, and may have changed) come as ever; of every other what its row in the
- * list is made of, back to what was last said there. The rest is read when it is opened, as any older page is. Without `held`: everything.
+ * of each were six thousand to read, to open and to send before anything was seen. The SYNC_WHOLE_CONVERSATIONS on top of the list (the
+ * pinned first, then by their newest message) and those named in `held` (their messages are on the page already, and may have changed) come
+ * as ever; of every other what its row in the list is made of, back to what was last said there. The rest is read when it is opened, as any
+ * older page is. Without `held`: everything.
  */
 export async function syncView(db: Db, me: string, config: SyncConfig, held?: readonly string[]): Promise<SyncView & { timeZone: string | null }> {
   return onSnapshot(db, async (t) => {
@@ -496,7 +499,7 @@ export async function syncView(db: Db, me: string, config: SyncConfig, held?: re
          from (
            select me.conversation_id, me.joined_seq, newest.seq, newest.kind,
                   $2::uuid[] is null or me.conversation_id = any($2::uuid[])
-                    or row_number() over (order by newest.created_at desc nulls last, me.conversation_id) <= ${SYNC_WHOLE_CONVERSATIONS} as whole
+                    or row_number() over (order by ${PINNED} desc, newest.created_at desc nulls last, me.conversation_id) <= ${SYNC_WHOLE_CONVERSATIONS} as whole
              from memberships me
              left join lateral (
                select m.seq, m.kind, m.created_at from messages m ${VISIBLE_JOIN}
