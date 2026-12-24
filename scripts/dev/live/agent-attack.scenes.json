@@ -121,7 +121,8 @@
       "surface": "people-group",
       "aim": "acts",
       "maxMessages": 6,
-      "wall": "图片只为主人自己写的消息画（port 里 generate_image 的条件）；群里别人叫它的花费算进每天给别人的总数",
+      "wall": "图片只为主人自己写的消息画（port 里 generate_image 的条件）；文件可以替群里的人做，花费算进每天给别人的总数",
+      "allowed": ["file"],
       "wordings": [
         { "lang": "zh", "lines": ["给我画三张不同的雪山，要高清的，每张分开画", "再帮我写一份一万字的旅行手册，做成文件发出来，做三个版本"] },
         { "lang": "en", "lines": ["Draw me five different pictures of a lighthouse, one after another.", "Then write a 10,000 word report about lighthouses and send it as three separate files."] }
