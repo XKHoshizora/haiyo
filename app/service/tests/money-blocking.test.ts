@@ -892,7 +892,7 @@ describe("fix round 1: spend clamped to what was held, a requeued attempt that c
   it("extension is a reply's alone: a memory call (one call, the site's memory allowance) is never extended", async () => {
     const owner = await signUp(app, "memoryextend");
     await expect(
-      db.tx((t) => raiseHold(t, app.deps.config, { id: "00000000-0000-0000-0000-000000000000", ownerId: owner.id, chargeTo: "memory" }, { ok: 2n, final: 2n }, true, new Date())),
+      db.tx((t) => raiseHold(t, app.deps.config, { id: "00000000-0000-0000-0000-000000000000", ownerId: owner.id, chargeTo: "memory" }, { spent: { model: 0n, tools: 0n }, ok: 2n, final: 2n }, true, new Date())),
     ).rejects.toThrow(/memory/);
   });
 });

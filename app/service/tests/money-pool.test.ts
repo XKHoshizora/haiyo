@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   alone,
+  anyLeft,
   excessRule,
   extendRound,
   fitsAllowance,
@@ -32,6 +33,8 @@ const P = (n: number): bigint => BigInt(n) * 1_000_000n; // whole points, in mic
 const pots = (A: number, B: number): Pots => ({ A: P(A), B: P(B) });
 const part = (run: string, cls: PayClass, promised: number, over = 0): Part => ({ run, cls, promised: P(promised), over: P(over) });
 const own = (cls: PayClass) => excessRule(cls, "own", false);
+/** What a reply has itself spent, in whole points: on its model, and on its searches. */
+const spent = (model: number, tools = 0) => ({ model: P(model), tools: P(tools) });
 const pos = (b: bigint): bigint => (b > 0n ? b : 0n);
 const big = (a: bigint, b: bigint): bigint => (a > b ? a : b);
 const small = (a: bigint, b: bigint): bigint => (a < b ? a : b);
@@ -55,7 +58,7 @@ describe("the check for a new part (v3 §2)", () => {
     // Its excess is promised to nobody: a free-tier reply starts (not held back), rounds stay "ok", its search is held.
     expect(start(at, parts, { run: "f", cls: "AB", x: P(20) })).toEqual({ kind: "started", part: part("f", "AB", 20) });
     const withF = [...parts, part("f", "AB", 20)];
-    expect(extendRound(at, withF, { run: "f", cls: "AB", held: 0n, ok: P(10), final: P(10), allowed: true })).toEqual({ answer: "ok", add: part("f", "AB", 10) });
+    expect(extendRound(at, withF, { run: "f", cls: "AB", held: 0n, spent: spent(1), ok: P(10), final: P(10), allowed: true })).toEqual({ answer: "ok", add: part("f", "AB", 10) });
     expect(tool(at, [...withF, part("f", "AB", 10)], { run: "f", cls: "AB", x: P(13) })).toEqual(part("f", "AB", 13));
   });
 
@@ -118,7 +121,7 @@ describe("the check for a new part (v3 §2)", () => {
     expect(room(at, parts, "AB", half)).toBe(P(6)); // 5 + 5 − 4
     expect(start(at, parts, { run: "y", cls: "AB", x: P(7), share: half })).toEqual({ kind: "waits" });
     expect(start(at, parts, { run: "y", cls: "AB", x: P(6), share: half })).toEqual({ kind: "started", part: part("y", "AB", 6) });
-    expect(extendRound(at, parts, { run: "x", cls: "AB", held: 0n, ok: P(16), final: P(16), allowed: true })).toEqual({ answer: "ok", add: part("x", "AB", 16) });
+    expect(extendRound(at, parts, { run: "x", cls: "AB", held: 0n, spent: spent(1), ok: P(16), final: P(16), allowed: true })).toEqual({ answer: "ok", add: part("x", "AB", 16) });
   });
 });
 
@@ -142,13 +145,13 @@ describe("the start rule, the lone reply and the rounds (v3 §3; attack V2-I2, V
     expect(alone(at, [part("g", "AB", 5)], "p", "B")).toBe(false);
   });
 
-  it("both pots used up after the reply started (V2-M2): its later rounds are 'final', never refused; its tools are refused, the reply goes on", () => {
+  it("both pots used up by what the reply has spent (V2-M2): its next call is 'final', never refused; its tools are refused, the reply goes on", () => {
     const at = pots(3, 0);
     const started = start(at, [], { run: "f", cls: "AB", x: P(13) });
     expect(started).toEqual({ kind: "started", part: part("f", "AB", 3, 10) });
     const parts = [part("f", "AB", 3, 10)];
     expect(tool(at, parts, { run: "f", cls: "AB", x: P(13) })).toBeNull();
-    expect(extendRound(at, parts, { run: "f", cls: "AB", held: 0n, ok: P(5), final: P(5), allowed: true })).toEqual({ answer: "final", add: part("f", "AB", 0, 5) });
+    expect(extendRound(at, parts, { run: "f", cls: "AB", held: P(13), spent: spent(3), ok: P(18), final: P(18), allowed: true })).toEqual({ answer: "final", add: part("f", "AB", 0, 5) });
   });
 
   it("review I1 — a paid reply is alone on the balance when nobody else needs it: A 80, B 5, a free-tier reply's 13 all within the allowance, a paid hold of 8 starts (5 promised, 3 over), its over its own debt", () => {
@@ -182,32 +185,53 @@ describe("the start rule, the lone reply and the rounds (v3 §3; attack V2-I2, V
     expect(fitsAllowance(pots(10, 5), [part("g", "AB", 10)], { run: "g", x: P(10) })).toBe(true);
   });
 
-  it("V3-I1 — after a lone start past its pot (A 2, B 0, hold 13 → 2 + 11) a round asking nothing more is 'final', not 'ok'", () => {
+  it("the owner's ruling (2026-12-20) between two rounds — only what the reply has spent decides: a reply alone on the last 2 points, holding 13, goes on until it has spent them, however much its next call could cost", () => {
     const at = pots(2, 0);
     const parts = [part("f", "AB", 2, 11)];
-    expect(extendRound(at, parts, { run: "f", cls: "AB", held: 0n, ok: 0n, final: 0n, allowed: true })).toEqual({ answer: "final", add: part("f", "AB", 0) });
-    // Another run's over is not this one's: beside g's lone start, f's round that fits is "ok".
-    expect(extendRound(pots(10, 0), [part("g", "AB", 2, 11), part("f", "AB", 3)], { run: "f", cls: "AB", held: 0n, ok: P(4), final: P(4), allowed: true }).answer).toBe("ok");
+    const next = (model: bigint, tools = 0n) => extendRound(at, parts, { run: "f", cls: "AB", held: P(13), spent: { model, tools }, ok: P(30), final: P(16), allowed: true });
+    // Something left: another round, what does not fit held over (until 2026-12-24 this was its last: V3-I1).
+    expect(next(P(1))).toEqual({ answer: "ok", add: part("f", "AB", 0, 17) });
+    expect(next(P(2) - 1n).answer).toBe("ok");
+    // The last of it spent, or passed: its next call is its last.
+    expect(next(P(2))).toEqual({ answer: "final", add: part("f", "AB", 0, 3) });
+    expect(next(P(9)).answer).toBe("final");
+    // Its searches are spent points too.
+    expect(next(P(1), P(1)).answer).toBe("final");
+    expect(next(P(1), P(1) - 1n).answer).toBe("ok");
+    // A model that costs nothing asks nothing of the pots.
+    const free = { run: "f", cls: "AB" as const, held: 0n, spent: spent(0), ok: 0n, final: 0n };
+    expect(extendRound(pots(0, 0), [], { ...free, allowed: true }).answer).toBe("ok");
+    expect(extendRound(pots(0, 0), [], { ...free, allowed: false }).answer).toBe("final");
   });
 
-  it("extend's two targets onto the pool (third attack, minor 4): 'ok' — raised to ok, all promised — when tools are allowed, the raise fits whole and the class carries no over; else 'final', raised to final, promised what fits; a target at or below the hold raises nothing", () => {
+  it("beside the owner's other replies — each goes on until it has spent what they are not promised: its own promise at least; a promise of theirs is never touched", () => {
+    const at = pots(10, 0);
+    const parts = [part("g", "AB", 6), part("f", "AB", 4)];
+    const next = (model: bigint) => extendRound(at, parts, { run: "f", cls: "AB", held: P(4), spent: { model, tools: 0n }, ok: P(12), final: P(7), allowed: true });
+    expect(next(P(4) - 1n)).toEqual({ answer: "ok", add: part("f", "AB", 0, 8) });
+    expect(next(P(4))).toEqual({ answer: "final", add: part("f", "AB", 0, 3) });
+    // Another run's over is promised to nobody: it takes nothing from this one.
+    expect(anyLeft(pots(10, 0), [part("g", "AB", 2, 11)], { run: "f", cls: "AB", spent: { model: P(8) - 1n, tools: 0n } })).toBe(true);
+    expect(anyLeft(pots(10, 0), [part("g", "AB", 2, 11)], { run: "f", cls: "AB", spent: spent(8) })).toBe(false);
+    // A paid reply's searches come from the allowance first: only what they take of the balance is taken from its model.
+    expect(anyLeft(pots(5, 10), [], { run: "p", cls: "B", spent: spent(9, 5) })).toBe(true);
+    expect(anyLeft(pots(5, 10), [], { run: "p", cls: "B", spent: spent(9, 6) })).toBe(false);
+    expect(anyLeft(pots(50, 0), [], { run: "p", cls: "B", spent: spent(0) })).toBe(false);
+  });
+
+  it("extend's two targets onto the pool (third attack, minor 4): 'ok' raised to ok, 'final' raised to final, either promised what fits and over the rest; a target at or below the hold raises nothing", () => {
     const at = pots(10, 0);
     const f4 = [part("f", "AB", 4)];
     // Room 6: a raise of 5 to ok fits.
-    expect(extendRound(at, f4, { run: "f", cls: "AB", held: P(4), ok: P(9), final: P(7), allowed: true })).toEqual({ answer: "ok", add: part("f", "AB", 5) });
-    // A raise of 8 to ok does not: final, raised by 3, all of it fitting.
-    expect(extendRound(at, f4, { run: "f", cls: "AB", held: P(4), ok: P(12), final: P(7), allowed: true })).toEqual({ answer: "final", add: part("f", "AB", 3) });
+    expect(extendRound(at, f4, { run: "f", cls: "AB", held: P(4), spent: spent(1), ok: P(9), final: P(7), allowed: true })).toEqual({ answer: "ok", add: part("f", "AB", 5) });
+    // A raise of 8 does not whole: 6 promised, 2 over, and another round all the same.
+    expect(extendRound(at, f4, { run: "f", cls: "AB", held: P(4), spent: spent(1), ok: P(12), final: P(7), allowed: true })).toEqual({ answer: "ok", add: part("f", "AB", 6, 2) });
     // Final past the room: promised the room, the rest over.
-    expect(extendRound(at, f4, { run: "f", cls: "AB", held: P(4), ok: P(20), final: P(15), allowed: true })).toEqual({ answer: "final", add: part("f", "AB", 6, 5) });
-    // Tools not allowed (the cap or a lane budget): final, whatever fits.
-    expect(extendRound(at, f4, { run: "f", cls: "AB", held: P(4), ok: P(5), final: P(5), allowed: false })).toEqual({ answer: "final", add: part("f", "AB", 1) });
-    // V3-I1 through extend: the lone start's hold already covers the target, yet the class carries over: final.
-    expect(extendRound(pots(2, 0), [part("f", "AB", 2, 11)], { run: "f", cls: "AB", held: P(13), ok: P(12), final: P(12), allowed: true })).toEqual({
-      answer: "final",
-      add: part("f", "AB", 0),
-    });
+    expect(extendRound(at, f4, { run: "f", cls: "AB", held: P(4), spent: spent(10), ok: P(20), final: P(15), allowed: true })).toEqual({ answer: "final", add: part("f", "AB", 6, 5) });
+    // Tools not allowed (the cap or a lane budget): final, whatever is left.
+    expect(extendRound(at, f4, { run: "f", cls: "AB", held: P(4), spent: spent(1), ok: P(6), final: P(5), allowed: false })).toEqual({ answer: "final", add: part("f", "AB", 1) });
     // A target below what is held: nothing raised, "ok".
-    expect(extendRound(at, [part("f", "AB", 8)], { run: "f", cls: "AB", held: P(8), ok: P(6), final: P(6), allowed: true })).toEqual({ answer: "ok", add: part("f", "AB", 0) });
+    expect(extendRound(at, [part("f", "AB", 8)], { run: "f", cls: "AB", held: P(8), spent: spent(1), ok: P(6), final: P(6), allowed: true })).toEqual({ answer: "ok", add: part("f", "AB", 0) });
   });
 });
 
@@ -219,7 +243,7 @@ describe("settlement (v3 §4; attack V2-I1)", () => {
     const withP = [part("p", "B", 8)];
     const f = start(at, withP, { run: "f", cls: "AB", x: P(2) });
     expect(f).toEqual({ kind: "started", part: part("f", "AB", 2) });
-    const raised = extendRound(at, [...withP, part("f", "AB", 2)], { run: "f", cls: "AB", held: 0n, ok: P(10), final: P(10), allowed: true });
+    const raised = extendRound(at, [...withP, part("f", "AB", 2)], { run: "f", cls: "AB", held: P(2), spent: spent(2), ok: P(14), final: P(12), allowed: true });
     expect(raised).toEqual({ answer: "final", add: part("f", "AB", 0, 10) });
     const all = [...withP, part("f", "AB", 2), raised.add];
     const charges: Record<string, Charge[]> = { p: [{ cls: "B", cost: P(8) }], f: [{ cls: "AB", cost: P(12) }] };
@@ -364,7 +388,7 @@ describe("the invariants, over random sequences (third attack V3.3)", () => {
     const rand = mulberry32(20261122);
     const n = (top: number): bigint => BigInt(Math.floor(rand() * top));
     const pick = <T,>(xs: readonly T[]): T => xs[Math.floor(rand() * xs.length)]!;
-    const seen = { lonely: 0, paidBeside: 0, overStarts: 0, roundsOnOver: 0, debts: 0, deficitUp: 0, old: 0, oldRaised: 0, resets: 0, adjustments: 0, orders: 0, toolsLast: 0, toolsRefused: 0 };
+    const seen = { lonely: 0, paidBeside: 0, overStarts: 0, roundsOnOver: 0, debts: 0, deficitUp: 0, old: 0, oldRaised: 0, resets: 0, adjustments: 0, orders: 0, toolsLast: 0, toolsRefused: 0, okPastRoom: 0 };
     for (let seq = 0; seq < SEQUENCES; seq++) {
       const overlap = seq % 3 === 0; // old code still running beside the new: it admits, raises and settles rows of its own
       const A0 = n(30);
@@ -479,11 +503,15 @@ describe("the invariants, over random sequences (third attack V3.3)", () => {
           const final = held + n(12) - 3n;
           const ok = final + n(6);
           const allowed = rand() < 0.85;
-          const r = extendRound(at, parts, { run, cls, held, ok, final, allowed });
-          // "ok" exactly when tools are allowed, nothing of the class is over, and the raise to ok leaves the pots covering
-          // every promise as they did; the hold becomes the target, never lowered.
-          const okFits = deficit(at, [...parts, { run, cls, promised: pos(ok - held), over: 0n }]) === before;
-          expect([where, r.answer]).toEqual([where, allowed && !carriesOver && okFits ? "ok" : "final"]);
+          const used = { model: n(Number(held) + 1), tools: rand() < 0.3 ? n(6) : 0n };
+          const r = extendRound(at, parts, { run, cls, held, spent: used, ok, final, allowed });
+          // "ok" exactly when tools are allowed and something is left beside the others' promises and what the reply itself spent: one
+          // micro-point more than its model has spent leaves the pots covering all of them as they did. The hold becomes the target,
+          // never lowered.
+          const beside: Part[] = [...parts.filter((p) => p.run !== run), { run, cls: "AB", promised: used.tools, over: 0n }];
+          const left = deficit(at, [...beside, { run, cls, promised: used.model + 1n, over: 0n }]) === deficit(at, beside);
+          expect([where, r.answer]).toEqual([where, allowed && (final === 0n || left) ? "ok" : "final"]);
+          if (r.answer === "ok" && r.add.over > 0n) seen.okPastRoom++;
           expect([where, held + r.add.promised + r.add.over]).toEqual([where, big(held, r.answer === "ok" ? ok : final)]);
           expectMostThatFits(where, at, parts, r.add, before);
           if (carriesOver) seen.roundsOnOver++;
@@ -601,6 +629,7 @@ describe("the invariants, over random sequences (third attack V3.3)", () => {
     expect(seen.paidBeside).toBeGreaterThan(200);
     expect(seen.overStarts).toBeGreaterThan(500);
     expect(seen.roundsOnOver).toBeGreaterThan(500);
+    expect(seen.okPastRoom).toBeGreaterThan(500);
     expect(seen.debts).toBeGreaterThan(200);
     expect(seen.deficitUp).toBeGreaterThan(500);
     expect(seen.old).toBeGreaterThan(500);

@@ -350,7 +350,7 @@ describe("two connections (V3.6)", () => {
       const raise = (gate?: ReturnType<typeof gated>["gate"]) =>
         db.tx(async (t) => {
           await t.query("select 1 from agent_runs where id = $1 for update", [reply]);
-          const answer = await raiseHold(t, config, { id: reply, ownerId: owner.id, chargeTo: "free" }, { ok: 7n * POINT, final: 3n * POINT }, true, new Date());
+          const answer = await raiseHold(t, config, { id: reply, ownerId: owner.id, chargeTo: "free" }, { spent: { model: 2n * POINT, tools: 0n }, ok: 7n * POINT, final: 3n * POINT }, true, new Date());
           if (gate) {
             gate.held();
             await gate.wait;
@@ -365,7 +365,7 @@ describe("two connections (V3.6)", () => {
       release();
       const firstAnswer = await first;
       if (searchFirst) {
-        // The search took the 13: the round fits nothing more — its last, raised to its final target, 1 of it over.
+        // The search took the 13, and the reply has spent the 2 it was promised: its last, raised to its final target, 1 of it over.
         expect(await second).toBe("final");
         expect(await runOf(reply)).toMatchObject({ hold: (3n * POINT).toString(), over: POINT.toString() });
       } else {
@@ -596,13 +596,13 @@ describe("restart and the stale-run sweep, a run in each state (V3.6)", () => {
     await db.query("update agent_runs set hold_micro = 500000, web_searches = 1, web_micro = 500000, web_charge_micro = 270000 where id = $1", [corrected]);
     const rule0 = await runningRun(db, owner.id, await agent());
     await db.query("update agent_runs set source = 'site', model = 'meter_free', charge_to = 'free', hold_micro = 2500000, web_searches = 1, web_micro = 500000 where id = $1", [rule0]);
-    // Of the pots' 3 + 10, 2 + 0.5 + 0.5 + 2.5 are promised: its 2 fit; then a last round asking 18 more is promised the
-    // 5.5 left, and holds the rest over.
+    // Of the pots' 3 + 10, 2 + 0.5 + 0.5 + 2.5 are promised: its 2 fit; then a last round (it has spent more than the
+    // 7.5 the others leave it) asking 18 more is promised the 5.5 left, and holds the rest over.
     const withOver = await admittedReply(owner, await agent(), config);
     expect(
       await db.tx(async (t) => {
         await t.query("select 1 from agent_runs where id = $1 for update", [withOver]);
-        return raiseHold(t, config, { id: withOver, ownerId: owner.id, chargeTo: "free" }, { ok: 20n * POINT, final: 20n * POINT }, true, new Date());
+        return raiseHold(t, config, { id: withOver, ownerId: owner.id, chargeTo: "free" }, { spent: { model: 8n * POINT, tools: 0n }, ok: 20n * POINT, final: 20n * POINT }, true, new Date());
       }),
     ).toBe("final");
     return { owner, running: [notAdmitted, rule0, withOver, unanswered, corrected, posted], queued, posted, withOver };
@@ -717,7 +717,7 @@ describe("by lane, by tier, across the day (V3.6)", () => {
         // On the 2nd the new day's 3 and the balance's 2 are there, its own 2 counted on them: a raise of 2 to 4 fits — "ok".
         const answer = await db.tx(async (t) => {
           await t.query("select 1 from agent_runs where id = $1 for update", [run]);
-          return raiseHold(t, app.deps.config, { id: run, ownerId: owner.id, chargeTo: "free" }, { ok: 4n * POINT, final: 4n * POINT }, true, day2);
+          return raiseHold(t, app.deps.config, { id: run, ownerId: owner.id, chargeTo: "free" }, { spent: { model: POINT, tools: 0n }, ok: 4n * POINT, final: 4n * POINT }, true, day2);
         });
         expect(answer).toBe("ok");
       } else {
@@ -753,7 +753,7 @@ describe("by lane, by tier, across the day (V3.6)", () => {
       const f = await admittedReply(owner, fast, app.deps.config);
       const answer = await db.tx(async (t) => {
         await t.query("select 1 from agent_runs where id = $1 for update", [f]);
-        return raiseHold(t, app.deps.config, { id: f, ownerId: owner.id, chargeTo: "free" }, { ok: 14n * POINT, final: 12n * POINT }, true, new Date());
+        return raiseHold(t, app.deps.config, { id: f, ownerId: owner.id, chargeTo: "free" }, { spent: { model: 2n * POINT, tools: 0n }, ok: 14n * POINT, final: 12n * POINT }, true, new Date());
       });
       expect(answer).toBe("final");
       expect(await runOf(f)).toMatchObject({ hold: (12n * POINT).toString(), over: (10n * POINT).toString() });
@@ -784,7 +784,7 @@ describe("by lane, by tier, across the day (V3.6)", () => {
     expect(await admitWith(f, owner, fast, config)).toEqual({ chargeTo: "free", holdMicro: 2n * POINT });
     const round = await db.tx(async (t) => {
       await t.query("select 1 from agent_runs where id = $1 for update", [f]);
-      return raiseHold(t, config, { id: f, ownerId: owner.id, chargeTo: "free" }, { ok: 4n * POINT, final: 3n * POINT }, true, new Date());
+      return raiseHold(t, config, { id: f, ownerId: owner.id, chargeTo: "free" }, { spent: { model: POINT, tools: 0n }, ok: 4n * POINT, final: 3n * POINT }, true, new Date());
     });
     expect(round).toBe("ok");
     // (4 + 13 within TOOLS.maxPoints' 20.)
@@ -850,7 +850,7 @@ describe("end to end through the worker (V3.6)", () => {
     }
   });
 
-  it("both pots used up after the reply started (V2-M2): it goes on — its search refused before the engine, its next round the last — what it was promised charged, the rest the site's, the balance untouched", async () => {
+  it("a reply whose own hold has all that both pots have left (V2-M2): it goes on — its search refused before the engine, its next round an ordinary one, since something is left of what it has spent — charged what it cost, the balance untouched", async () => {
     const gateway = scriptedGateway();
     const engine = engineSaying();
     const { worker } = webWorker(gateway, engine, 3n);
@@ -860,7 +860,7 @@ describe("end to end through the worker (V3.6)", () => {
     // Alone on the 3 points with a hold of its first call and room for its last: all 3 promised, the rest over.
     expect(outputs).toEqual([{ error: WEB_NO_MONEY }]);
     expect(engine.queries).toEqual([]);
-    expect(gateway.calls[1]!.toolChoice).toBe("none");
+    expect(gateway.calls[1]!.toolChoice).toBeUndefined();
     const rec = (await recordOf(runId))[0]!;
     expect(rec).toMatchObject({ free: rec.cost, balance: "0", forgiven: "0", web: "0", rule: 1 });
     expect(await balanceOf(owner.id)).toBe(0n);

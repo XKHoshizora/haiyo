@@ -20,7 +20,7 @@ export interface Pots {
 
 /**
  * One part of a running run's hold: its class, what the checks promised it (the pots are guaranteed to cover it), and
- * what it took beyond them (`over`: a lone start's or a "final" round's excess — promised to nobody).
+ * what it took beyond them (`over`: a lone start's or a later round's excess — promised to nobody).
  */
 export interface Part {
   readonly run: string;
@@ -133,31 +133,38 @@ export function start(pots: Pots, parts: readonly Part[], o: { run: string; cls:
   return { kind: "waits" };
 }
 
-/** What run `run`'s parts of class `cls` hold beyond their promise (a lone start's or a "final" round's over). */
-export function classOver(parts: readonly Part[], run: string, cls: PayClass): bigint {
-  return parts.filter((p) => p.run === run && p.cls === cls).reduce((s, p) => s + p.over, 0n);
+/** What a running reply has itself spent so far, as settlement would charge it now: its model, and its tools (searches and a picture: class `AB`). */
+export interface Spent {
+  readonly model: bigint;
+  readonly tools: bigint;
 }
 
 /**
- * `extend`'s two targets for a later round (third attack V3-I1, minor 4): the run's model part of class `cls`, holding
- * `held` now (promised and over), would be raised to `ok` (another round: so far, the next call's most and the renewed
- * room for a last call) or to `final` (so far and the next call's most: the reply's last). When tools are `allowed`
- * (`TOOLS.maxPoints` and the lane budgets, the caller's), the raise to `ok` fits whole in the room and the run's class
- * carries no over: "ok", raised to `ok`, all of it promised. Otherwise "final", raised to `final`: promised what fits, the
- * rest over. A target at or below what is held raises nothing (holds are never lowered).
+ * Whether run `run` has anything left that its model part of class `cls` may use (owner's ruling 2026-12-20: what is spent counts, never
+ * what the next call might cost): what the pots leave beside the OTHER runs' promises and its own tools' charge is more than its model has
+ * spent. Its own hold, a guess of what comes, is not read.
+ */
+export function anyLeft(pots: Pots, parts: readonly Part[], o: { run: string; cls: PayClass; spent: Spent }): boolean {
+  const beside: Part[] = [...parts.filter((p) => p.run !== o.run), { run: o.run, cls: "AB", promised: o.spent.tools, over: 0n }];
+  return o.spent.model < room(pots, beside, o.cls);
+}
+
+/**
+ * A later round of a reply (docs/design/2026-12-24-last-points-rounds.md): the run's model part of class `cls`, holding `held` now (promised
+ * and over), is raised to `ok` (another round: so far, the next call's most and the renewed room for a last call) while tools are `allowed`
+ * (`TOOLS.maxPoints` and the lane budgets, the caller's) and it has something left (`anyLeft`) — or its calls cost nothing (`final` 0) —,
+ * else to `final` (so far and the next call's most: the reply's last). Promised what fits in the room, the rest over: no other run's promise
+ * is touched. A target at or below what is held raises nothing (holds are never lowered).
  */
 export function extendRound(
   pots: Pots,
   parts: readonly Part[],
-  o: { run: string; cls: PayClass; held: bigint; ok: bigint; final: bigint; allowed: boolean },
+  o: { run: string; cls: PayClass; held: bigint; spent: Spent; ok: bigint; final: bigint; allowed: boolean },
 ): { answer: "ok" | "final"; add: Part } {
-  const toOk = max(0n, o.ok - o.held);
-  if (o.allowed && toOk <= room(pots, parts, o.cls) && classOver(parts, o.run, o.cls) === 0n) {
-    return { answer: "ok", add: { run: o.run, cls: o.cls, promised: toOk, over: 0n } };
-  }
-  const toFinal = max(0n, o.final - o.held);
-  const promised = min(toFinal, room(pots, parts, o.cls));
-  return { answer: "final", add: { run: o.run, cls: o.cls, promised, over: toFinal - promised } };
+  const answer = o.allowed && (o.final === 0n || anyLeft(pots, parts, o)) ? "ok" : "final";
+  const raise = max(0n, (answer === "ok" ? o.ok : o.final) - o.held);
+  const promised = min(raise, room(pots, parts, o.cls));
+  return { answer, add: { run: o.run, cls: o.cls, promised, over: raise - promised } };
 }
 
 /**

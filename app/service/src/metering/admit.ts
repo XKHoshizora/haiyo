@@ -7,7 +7,7 @@ import { routeOf, type Resolved } from "../models/resolve.ts";
 import { runPartyDisabledSql } from "../principals/active.ts";
 import { siteNumber } from "../site-numbers.ts";
 import { othersAdmission, OthersLimit, type OthersLane } from "./others.ts";
-import { extendRound, fitsAllowance, holders, start, type PayClass } from "./pool.ts";
+import { anyLeft, extendRound, fitsAllowance, holders, start, type PayClass, type Spent } from "./pool.ts";
 import { costsNothing, maxCostMicro } from "./prices.ts";
 import { classOf, lockPots, modelPartOf, POOL_COLUMNS, readParts, rowOf, shareOf, type PoolColumns } from "./wallet.ts";
 
@@ -37,12 +37,12 @@ import { classOf, lockPots, modelPartOf, POOL_COLUMNS, readParts, rowOf, shareOf
  *   (security review S2, finding 2: past what is left only alone, as a reply).
  * A reply that offers tools makes several calls on one admission; before each after its first, extension (`raiseHold`)
  * holds what the reply has cost so far — at most what it held for its calls: an upstream that reports more is wrong and
- * the rest is forgiven — and the most of that call; where that does not fit beside the other promises, or the reply
- * already holds over, the call is the reply's last — never refused, promised what fits and over the rest. What becomes of
+ * the rest is forgiven — and the most of that call, promised what fits beside the other promises and over the rest; once
+ * what the reply has SPENT leaves nothing of what it may use, that call is its last — never refused. What becomes of
  * an over at settlement is the tier's (settle.ts): a free-tier one is forgiven (what could not be reserved at the time is
  * on the site), a paid-tier one is the reply's own debt on the balance. On `AB` a reply offered tools holds, from its
- * admission, room for its last call too (the most one call of its model can cost), and every round before the last keeps
- * it: so only a reply that started alone can pass what is left.
+ * admission, room for its last call too (the most one call of its model can cost), renewed a round at a time: so a reply
+ * passes what it may use by at most the call that used the last of it and its last call.
  * (tests/metering-concurrency.test.ts, tests/money-blocking.test.ts, tests/money-wallet.test.ts.)
  *
  * Lock order: the run row (admitRun, settle), then the `accounts` row. Neither function locks a conversation or an
@@ -348,12 +348,13 @@ export async function admitRun(
  * running, its row locked by the caller — is raised; never lowered. `wanted` are the model part's targets (its searches
  * aside: they hold apart, each its price or the last of the pots): `ok` what the reply has spent and the most of the next call, and on `AB` the
  * room kept for the last call; `final` what it has spent and the most of the next call. By the pool (pool.ts
- * `extendRound`, design-wallet-v3.md §3):
- * - "ok": `toolsAllowed` (the caller's cap and lane budgets), the raise to `wanted.ok` fits beside every promise, and the
- *   reply holds nothing over — the hold becomes `wanted.ok`, all of it promised: it overdraws nothing;
- * - "final": else — the next call is the reply's last, the hold `wanted.final`, promised what fits and over the rest, also
- *   past what is left and below zero: a reply that has started is never refused for money (Task H, rule 1); it only
- *   stops calling tools. A reply that holds over once stays "final".
+ * `extendRound`, docs/design/2026-12-24-last-points-rounds.md):
+ * - "ok": `toolsAllowed` (the caller's cap and lane budgets), and what the reply has `spent` leaves something of what it may
+ *   use beside the owner's other promises — never whether the next call fits: the hold becomes `wanted.ok`;
+ * - "final": else — the next call is the reply's last, the hold `wanted.final`: a reply that has started is never refused
+ *   for money (Task H, rule 1); it only stops calling tools.
+ * Either way promised what fits and over the rest, also past what is left and below zero.
+ * - "stop", for a call the reply could do without (`optional`): nothing is left of what it may use. Nothing is raised.
  * A memory call makes one call and is never extended (it would be refused here). Under the owner's account lock (lock
  * order: the run's row, then the account), so two runs of one owner raise their holds one after the other, each seeing
  * the other's.
@@ -362,19 +363,22 @@ export async function raiseHold(
   t: Tx,
   config: Pick<Config, "freeDailyMicro" | "siteTimezone"> & Partial<Pick<Config, "images">>,
   run: { id: string; ownerId: string; chargeTo: ChargeTo },
-  wanted: { ok: bigint; final: bigint },
+  wanted: { spent: Spent; ok: bigint; final: bigint },
   toolsAllowed: boolean,
   now: Date,
-): Promise<"ok" | "final"> {
+  optional = false,
+): Promise<"ok" | "final" | "stop"> {
   if (run.chargeTo === "memory") throw new Error("raiseHold: a memory call makes one call; it is never extended");
   const { pots } = await lockPots(t, config, run.ownerId, now);
   const parts = await readParts(t, run.ownerId, null, ledgerForMoney(config));
   const cls = classOf(run.chargeTo);
+  // (Calls that cost nothing need nothing left.)
+  if (optional && wanted.final > 0n && !anyLeft(pots, parts, { run: run.id, cls, spent: wanted.spent })) return "stop";
   // The model part's size as the pool reads it (wallet.ts, the one mapping), from the run's row the caller has locked.
   const { rows } = await t.query<PoolColumns>(`select ${POOL_COLUMNS} from agent_runs where id = $1`, [run.id]);
   const model = rows[0] ? modelPartOf(rowOf(rows[0])) : null;
   const held = model === null ? 0n : model.promised + model.over;
-  const r = extendRound(pots, parts, { run: run.id, cls, held, ok: wanted.ok, final: wanted.final, allowed: toolsAllowed });
+  const r = extendRound(pots, parts, { run: run.id, cls, held, ...wanted, allowed: toolsAllowed });
   if (r.add.promised + r.add.over > 0n) {
     await t.query("update agent_runs set hold_micro = hold_micro + $2::bigint, hold_over_micro = hold_over_micro + $3::bigint where id = $1", [
       run.id,

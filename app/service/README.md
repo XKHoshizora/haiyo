@@ -8781,7 +8781,7 @@ none. A later round the upstream refuses (400 or 422, `provider_unavailable`, or
 which nothing of ours can mend; any other failure, `model_refused` included, fails the reply as it fails one call) is
 followed, once, by the ordinary call
 — no tools, no rounds, the conversation alone, under the system text of a reply offered none, its cost held first — and its
-answer follows what the reply wrote; nothing is marked. Money never ends a reply that has started: when what is left no longer covers another round, the next
+answer follows what the reply wrote; nothing is marked. Money never ends a reply that has started: when it has spent the last of what it may use, the next
 call is its last (Metering, Extension), made also below zero. The owner's stop, the reply's time — `TOOLS.runTimeoutMs` in
 all, each call and each tool also within `AGENT_RUN_TIMEOUT_MS`; for a model that may think, `TOOLS.runTimeoutMs` for
 its tools alone (each within `AGENT_RUN_TIMEOUT_MS`) and no clock on its calls but `MODEL_CALL_CEILING_MS` over the
@@ -9086,7 +9086,7 @@ reply shown as being written: an acknowledgement is never taken for the reply), 
 its acknowledgement, the acknowledgement stays and the run ends as a stopped reply does (nothing more said: `stopped`,
 no further message); a reply that then times out or fails having written nothing after it ends as one that wrote nothing
 (`provider_unavailable`, …), and one ended elsewhere meanwhile (recovery, the stale-run sweep) is left as that recorded
-it — its acknowledgement still there either way. (Money never stops it: a further round whose cost no longer fits is not
+it — its acknowledgement still there either way. (Money never stops it: once it has spent the last of what it may use, no further round is
 offered, and the reply makes its last call all the same: Metering, Extension.)
 Some models say their sentence, call the tool, and finish the next round with nothing (`tests/tools-closing.test.ts`). What was asked
 for is done, so that is no failure: when the last thing its tools did was to change something (`ToolOutcome.changed`, said by the tool
@@ -9206,7 +9206,7 @@ In a group only the call behind a card it posted there can return.
 | The model stopped at its output limit having only thought (no visible text; reasoning came, or the upstream reported reasoning tokens) | none; the reasoning streamed meanwhile is discarded | `failed`, `thinking_exhausted`, retryable; charged what the upstream reported |
 | The reply could not be stored (or the run started) for the service's own reasons | none | `failed`, `busy`, retryable; charged nothing: the usage record keeps the true cost, all of it forgiven |
 | Nothing left to pay for it | none, no call made | `failed`, `no_quota` |
-| A reply with tools, between its rounds: what is left no longer covers another round (Metering, Extension) | the reply, its last call made without tools — also below zero | `done`; charged what its rounds and its last call used |
+| A reply with tools, between its rounds: what it has spent leaves nothing of what it may use (Metering, Extension) | the reply, its last call made without tools — also below zero | `done`; charged what its rounds and its last call used |
 | The owner had started `AGENT_RUNS_PER_MINUTE` replies in the last minute (recorded by the trigger; never queued) | none, no call made, no usage record | `failed`, `rate_limited`, retryable; charged nothing |
 | Its tools did what was asked, and the round after them finished with no words | what it said before them, which stands already, is the reply (nothing said: it is asked once more, with no tools) | `done` |
 | An empty answer (no visible text, no reasoning; in a group, no visible text) | none | `failed`, `provider_unavailable`; charged only what the upstream reported (a reply with tools: and what its rounds before it used) |
@@ -10221,19 +10221,17 @@ replies start at once (4 × 11.89 = 47.6 ≤ 50; `AGENT_MAX_CONCURRENT_RUNS` is 
 room. An ordinary one-search reply: its search reported 2 500 in and 300 out (0.28) and brought back 3 000 bytes, so its
 next call's input bound is about 9 500, its most 2.10, the room renewed 10.28, and the hold goes to 0.28 + 2.10 + 10.28 =
 12.66 — two such replies open hold 25.3 of the 50 and both keep their rounds; of four open, three can renew (3 × 12.66 +
-11.89 = 49.87) and the fourth's next call is its last (it would need 12.66 with 12.02 left) — nothing lost for a
-one-search reply, whose next call is its answer, but one that wanted a second search makes do with one. Below 23.8 left a
+11.89 = 49.87) whole, and the fourth holds what does not fit over (12.66 with 12.02 left) — it goes on all the same, until it has
+really spent the 12.02 the others leave it. Below 23.8 left a
 second reply waits for the first; below 11.89 a reply starts only alone. *Each further tool offered with a cap of its own*
 adds that cap to `k`, and every result it may bring back is counted whole: with a clock (`current_time`, 1 a reply, its
 answer some 50 bytes) `k` is 11 — `G` 126 076, the room 10.68, the hold 12.53; at 50 left three start at once (4 × 12.53 =
-50.1 > 50), and a second waits below 25.1. *The forgiven overrun* per owner and site day is still at most one reply plus
-one call per open persona draft: a reply that starts beside others fits beside their holds, and every round of it renews
-its room only while it fits (else its next call is the last, made within the room it kept), so only the reply that starts
-alone can pass what is left — by at most its hold less what was left (11.89 − L on Luna above; at worst, a first call on
-a whole context, 15.17 + 15.17 − L; realistically its real cost less L, ≈ 0.84 for one search) —, plus one call for each
-draft open beside it (on Luna ≤ 1.64 each with a 3 000-byte prompt, realistically ≈ 0.1), plus the bytes-not-tokens
-excess above (≲ 0.3 points for each reply open beside it; practically none): on Luna ≤ ≈ 16.8 points in all on a fresh
-conversation (≈ 35 with a whole-context first call), realistically under 1 point. *Worked example (the balance):* a balance of 3 points,
+50.1 > 50), and a second waits below 25.1. *The forgiven overrun*: a reply passes what it may use by at most two calls, the one that used the last of it and its last call
+(on Luna at worst 15.17 + 15.17, two whole contexts with every byte a token; realistically ≈ 0.8 for one that searches), whether it
+started alone or beside others — and to start beside others it was first promised its first and its last call (11.89 above), so a
+day of 100 points lets eight run at once; an open persona draft adds one call (on Luna ≤ 1.64 with a 3 000-byte prompt,
+realistically ≈ 0.1). Fifty replies at once, each at that worst, are 1 517 points, $1.52 of the site's money
+(`docs/design/2026-12-24-last-points-rounds.md`). *Worked example (the balance):* a balance of 3 points,
 two Agents of yours called at once on a model whose calls hold 5 each. The first starts (3 is above zero, and it is the
 only call holding against the balance). The second would make the holds 10 against 3: it waits, queued. The first costs
 4: the balance is −1, and the second, claimed again, is refused (`no_quota`) — nothing is left. Had the first cost 1, the
@@ -10251,23 +10249,24 @@ it reported none (Agents and runs, Tools in a reply) — at the model's price; *
 call can send — its text, the tools' definitions, every round so far and the last call's line at their bytes, at most what
 the context leaves beside the output limit (as Admission bounds a call), 400 for what providers add around tool
 definitions, images and PDFs at their constants — and its whole output limit, whichever call it is (the worker may make
-it the last for reasons of its own: the rounds' cap, a repeat, the context). *Left* is what the pots its class may use
-leave beside every promise (The pool), this run's own included; the model's part is what is raised (its searches hold
-apart, at their charge). In this order (`pool.ts` `extendRound`): in a group a reply in an Agents' chain whose chain budget is
+it the last for reasons of its own: the rounds' cap, a repeat, the context). *Something is left* while the reply has itself spent — its model so far, its searches at their charge, a picture it drew — less
+than what the pots its class may use leave beside the *other* runs' promises (The pool; `pool.ts` `anyLeft`): what is spent
+counts, never what the next call might cost (the owner's ruling of 2026-12-20; until 2026-12-24 the next call's most and the renewed
+room had to fit, some 30 points in a long chat, so that on the last points of a day a reply had one round). The model's part is what
+is raised (its searches hold apart, at their charge). In this order (`pool.ts` `extendRound`): in a group a reply in an Agents' chain whose chain budget is
 reached by so far counted with what is settled, and a reply for others (lanes `others` and `proactive`) whose owner's number for
 others' use is reached by admission's measure with so far in it — never the next call's most: while anything is left the next call
 may call tools and carry the day past it (`others.ts` `othersRoomFor`, under the
-account's lock; The owner's number for others' use): either allows the last call at most; else, while so far is below `TOOLS.maxPoints` and the raise fits *left* — on
-`AB` with the room for a last call after it besides, renewed from the next call's input bound (Admission, the free
-allowance's room) — and the reply holds nothing over (one that started alone past the pots, or went last once, stays
-last: third attack V3-I1), the hold becomes that, all of it promised, and another round may call tools; else the hold becomes so far and the next
-call's most — past *left* if it must be, even below zero (on the free allowance the room kept covers it, so the hold does
-not grow, unless the round passed `G` in bytes: Admission, the free allowance's room) — and the next call is the last: short of the renewed room on the free allowance a reply is never cut or
-queued, its next call is the last. *So far* is never more than the reply has held for its calls (less, on the free
+account's lock; The owner's number for others' use): either allows the last call at most; else, while so far is below `TOOLS.maxPoints` and something is left, another round may call
+tools, and the hold becomes so far and the next call's most — on `AB` with the room for a last call after it besides, renewed from the
+next call's input bound (Admission, the free allowance's room); else the next call is the last, and the hold becomes so far and that
+call's most (on the free allowance the room kept covers it, so the hold does not grow, unless the round passed `G` in bytes). Either
+way what fits beside every promise is promised and the rest held over, past what is left if it must be, even below zero: no other
+reply's promise is touched, and a reply that holds over goes on by the same question. *So far* is never more than the reply has held for its calls (less, on the free
 allowance, the room kept): every call was held at its most
 before it was made, so an upstream that reports more is wrong, and what it reports above that is never held for —
-settlement forgives it (Forgiveness). A reply that has started is never refused for money: short of
-it, it stops calling tools and answers with what it found. The ordinary call that follows a later round the upstream
+settlement forgives it (Forgiveness). A reply that has started is never refused for money: with
+nothing left, it stops calling tools and answers with what it found. The ordinary call that follows a later round the upstream
 refused is held the same way, at its own most (no tools, no rounds), and is made whatever is left. So no round
 after the first is started once the reply has spent `TOOLS.maxPoints`: a reply costs less than that, the round that reached it and
 its one last call. (Until 2026-12-24 the next call's most counted too, as the owner's number had it until 2026-12-12: it is a bound in
@@ -10275,8 +10274,8 @@ bytes, and in a long chat it alone came near the number, so that every reply the
 tool's answer and act on it.) A provider's model holds nothing; its rounds, its
 context and its lane's budgets bound it. Whatever the rounds, the reply is settled once, on their sum: every call of it
 was held at its most, so it is charged what it cost (Forgiveness says what can still pass a hold), the free allowance used
-never goes past the day's allowance (what is above is forgiven), and what the holds pass a source by is, per reply, at most
-its last call (The debt bound).
+never goes past the day's allowance (what is above is forgiven), and what a reply passes a source by is at most
+the call that used the last of it and its last call (The debt bound).
 
 **Settlement** works out what the call cost: the tokens the upstream reported (reasoning counts as output), or, when it
 reported none, the estimate — its input in weight times its model's learned ratio (Token estimates; images and PDFs at
@@ -10524,23 +10523,22 @@ rule of its own per pot (the pool keeps every promise covered, so what passes a 
 balance's floor is `min(B₀ + grants, 0)` less the paid replies' debts and the operator's adjustments down):
 
 - *The balance* (concurrency first; the debt is yours, repaid by the next grant before anything else — the ledger sums
-  to the balance): at most what one call that started alone costs (a reply, or a draft), plus one call for each other reply
-  of yours open beside it — that reply's last call. Why: every call is held at its most before it is made and charged no
+  to the balance): at most two calls for each reply of yours open at that moment — the one that used the last of what it could
+  use, and its last call — and one for a draft. Why: every call is held at its most before it is made and charged no
   more than it held, all under the account lock; a reply or a persona draft starts past what is left only when it is the
   only call holding against the balance, and only while something is left (so what it costs beyond what was left is less
   than its whole cost); every other reply or draft starts only with every hold fitting what is left (`HOLDS.maxOpenShare`
-  is at most 1; a draft that does not is answered `busy`), and each of a reply's later rounds only while its hold still
-  fits beside the others' (Extension), so the one thing it can add past what was left is the last call it makes when it no
-  longer fits. And none starts once nothing is left, so the debt never grows past that.
+  is at most 1; a draft that does not is answered `busy`), and each of a reply's later rounds only while it has spent less than
+  what the others' promises leave it (Extension), so what it can add past that is the round that spends the last of it and the last
+  call it then makes. And none starts once nothing is left, so the debt never grows past that.
 - *The free allowance* (the site's money: what passes the day's allowance is forgiven, never yours, and the next day's
-  allowance is whole): per reply, a reply that starts beside others never passes what is left — its hold, its last call's
-  room included when it is offered tools, fits beside theirs, and it never costs more than it holds —, so only a reply (or
-  a persona draft) that starts alone can, by less than its own cost; a draft that neither fits nor is alone is answered
-  `busy`, never promised nothing. Per owner and site day: once the allowance is used up nothing more starts on it that
-  day, so what the site forgives you a day is at most one such call's cost.
+  allowance is whole): the same two calls for each reply — a persona draft that starts alone passes by less than its own cost; one
+  that neither fits nor is alone is answered `busy`, never promised nothing. Once the allowance is used up nothing more starts on it
+  that day, and to run beside each other replies must first have been promised their first and last calls out of what was left, so
+  what the site forgives you a day is two calls for each of the few replies open at its end (Admission, The forgiven overrun).
 
 `tests/metering-concurrency.test.ts` (twenty replies at once, also with every call costing far more than it held),
-`tests/money-blocking.test.ts` (six tool replies on 3 points of balance, and on the day's 3 free points one at a time with
+`tests/tool-loop-money.test.ts` (the last points of a day), `tests/money-blocking.test.ts` (six tool replies on 3 points of balance, and on the day's 3 free points one at a time with
 at most one reply forgiven; two replies that would each run to `TOOLS.maxPoints` on 6; a round reported at 100 points; the
 free allowance's room at admission and after each round, and the last call within the renewed room when an upstream
 over-reports; four Luna one-search replies at once at half of a 100-point day),

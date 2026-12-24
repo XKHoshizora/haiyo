@@ -4,7 +4,7 @@ import { raiseHold, type ChargeTo } from "../../metering/admit.ts";
 import { runPartyDisabledSql } from "../../principals/active.ts";
 import { friendRoomFor, othersRoomFor } from "../../metering/others.ts";
 import { ADMITTED_PRICE_SQL, admittedPrice, assertCount, chargeableModelMicro, costMicro, costsNothing, costSoFarMicro } from "../../metering/prices.ts";
-import { classOf, lockPots } from "../../metering/wallet.ts";
+import { classOf } from "../../metering/wallet.ts";
 import { planPoll, START_POLL } from "../../messages/polls.ts";
 import { choiceInput, OFFER_CHOICES } from "../../messages/choices.ts";
 import type { ToolCall } from "../../models/gateway.ts";
@@ -15,6 +15,7 @@ import { markToolsOff, markToolsOn } from "../../providers/store.ts";
 import { createWhisper, type WhisperBody } from "../../whispers/store.ts";
 import { addRead } from "../runtime/context.ts";
 import { openPictureMicroOfRun } from "../../images/records.ts";
+import { ledgerForMoney } from "../../images/settings.ts";
 import { GENERATE_IMAGE, type DrawScope } from "../tools/image.ts";
 import { firstLookFailed } from "../first-look.ts";
 import { ALBUM_MIN } from "../../messages/model.ts";
@@ -347,10 +348,10 @@ export const toolsMethods = {
    *    `othersRoomFor`, under the owner's account lock), makes the answer at most "final" — the owner's own reply and one for
    *    others take the same path, the number alone added for the latter (owner's ruling 2026-12-12), and for a turn of an Agent
    *    group the friend share besides, by the same measure (`friendRoomFor`);
-   * 2. step 1 not reached, the raise fitting beside every promise on the owner's pots and the reply holding nothing over
-   *    (admit.ts `raiseHold`, the pool): the model's part of the hold raised to so far and the next call's most — "ok";
-   * 3. else that part raised to so far and the next call's most, past what is left if it must, also below zero — "final":
-   *    a reply that has started is never refused for money (Task H); short of it, it only stops calling tools.
+   * 2. step 1 not reached, and what the reply has spent — its model, its searches, a picture it drew — leaving something of what it
+   *    may use beside the owner's other replies' promises (admit.ts `raiseHold`, the pool; owner's ruling 2026-12-20: never whether the
+   *    next call fits) — "ok"; else "final": a reply that has started is never refused for money (Task H), it only stops calling tools;
+   * 3. either way the model's part of the hold raised to so far and the next call's most, past what is left if it must, also below zero.
    * "stop" for a run no longer running, or one this process did not begin — and for an `optional` call (what the reply could do without:
    * the sentence beside a bare card, worker.ts `withOwnWords`) when what the reply has spent so far leaves nothing of the pots its model
    * may use: the last of them may be overshot once, by the reply, never again by an extra. A hold is never lowered here. A provider's model costs
@@ -436,7 +437,7 @@ export const toolsMethods = {
         const sofar = cost < called ? cost : called;
         const next = costMicro(price, nextInputTokens, money.maxOutputTokens);
         // Another round must keep room for a last call after it: renewed from the next call's input bound and what one
-        // round can add, at most the whole of a call (`roomGrowth`); short of it on `AB`, the next call is the last.
+        // round can add, at most the whole of a call (`roomGrowth`).
         const renewed =
           reserve === 0n ? 0n : costMicro(price, Math.min(nextInputTokens + money.growthTokens, money.roomCapTokens), money.maxOutputTokens);
         // Another tool round while neither the reply's own bound nor its chain budget is reached by what it has spent so far — and, for a
@@ -446,18 +447,10 @@ export const toolsMethods = {
         // ceiling, site-numbers.ts `searchesAgainstBound`.)
         const spentOfBound = chargeable + searchesAgainstBound(config, Number(row.searches), searchedCharge);
         let tools = spentOfBound < BigInt(config.tools.maxPoints) * MICRO_PER_POINT && !(await budgetReachedWith(t, lane, agent, chargeable + searchedCharge));
-        const wanted = { ok: sofar + next + renewed, final: sofar + next };
-        if (draft === "optional" && row.charge_to !== "memory" && !costsNothing(price)) {
-          const { pots } = await lockPots(t, config, run.ownerId, new Date());
-          // Everything the reply has spent or spoken for, as it will be charged: its searches and a picture it drew that its post will
-          // charge (images/records.ts `capture`) on the allowance first, then the model's part on its class's pots. Asked only when
-          // something is left after all of it.
-          const first = searchedCharge + (await openPictureMicroOfRun(t, run.id));
-          const onBalance = first > pots.A ? first - pots.A : 0n;
-          const after = { A: pots.A - (first - onBalance), B: pots.B - onBalance };
-          const free = classOf(row.charge_to) === "AB" ? after.A : 0n;
-          if (free + (after.B > 0n ? after.B : 0n) <= chargeable) return "stop";
-        }
+        // Everything the reply has spent or spoken for, as it will be charged: its model's calls, its searches, and a picture it drew that
+        // its post will charge (images/records.ts `capture`).
+        const drawn = ledgerForMoney(config) ? await openPictureMicroOfRun(t, run.id) : 0n;
+        const wanted = { spent: { model: chargeable, tools: searchedCharge + drawn }, ok: sofar + next + renewed, final: sofar + next };
         // What it has spent so far only (owner's ruling 2026-12-12): the next call may pass the number (and, in an Agent group, the friend
         // share), never be refused for what it might cost.
         if (tools && forOthers) tools = await leaves(chargeable + searchedCharge);
@@ -468,6 +461,7 @@ export const toolsMethods = {
           wanted,
           tools,
           new Date(),
+          draft === "optional",
         );
         if (answer === "ok") money.reserveMicro = renewed;
         return answer;
