@@ -69,6 +69,22 @@ describe("a new topic", () => {
     expect((await topic(owner, conv)).json.message).toMatchObject({ seq: 6, system: { event: "topic_reset" } });
   });
 
+  it("closes the failure shown before it: its message is of the old topic, and 重试 would answer nothing; one of the new topic is shown", async () => {
+    const owner = await signUp(app, "tove");
+    const conv = (await mustCreateAgent(app, owner, { model: FAST, persona: "简短。" })).conversationId;
+    const shown = async () => (await api(app, owner, "GET", `/api/conversations/${conv}/run`)).json.run;
+    const fail = async (text: string, clientTxn: string) => {
+      gateway.fail("provider_unavailable");
+      expect((await api(app, owner, "POST", `/api/conversations/${conv}/messages`, { text, clientTxn })).status).toBe(201);
+      await app.agentWorker.runOnce();
+      expect(await shown()).toMatchObject({ status: "failed", error: "provider_unavailable" });
+    };
+    await fail("旧问题", "old");
+    expect((await topic(owner, conv)).status).toBe(201);
+    expect(await shown()).toBeNull();
+    await fail("新问题", "new");
+  });
+
   it("is allowed while the Agent is paused and refused once it is deleted", async () => {
     const owner = await signUp(app, "pia");
     const agent = await mustCreateAgent(app, owner, { model: FAST });

@@ -421,7 +421,8 @@ export function ChatView({ conv, covered = false, shown = true }) {
         return mark ? [{ id, text: `${nameOf(state, id)} · ${mark}` }] : [];
       })
     : [];
-  const failedRun = run?.status === "failed" ? run : null;
+  // (A deleted Agent's: there is nothing to see to any more, and its chat says why.)
+  const failedRun = run?.status === "failed" && !agent?.deleted ? run : null;
   // Its greeting being written while nothing is in the conversation yet (`greetingLine`).
   const greeting = agentChat && !detached && replying && run.greets === true && messages.length === 0 && !hasOlder;
   const paused = !block && agentPaused(state, conv);
@@ -1118,7 +1119,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
               ) : [
                 news && msg.seq !== null && msg.seq === newLine ? <li key="first-new" className="msg-divider">以下是新消息</li> : null,
                 timeLine(`t:${msg.id}`, timeLines.get(msg.id)),
-                <MessageItem key={msg.id} fresh={fresh(msg)} remote={remote} msg={msg} conv={conv} thinkingOpen={msg.id === openThinkingOf} pictureArrives={arrivals.get(msg.id) ?? null} pictureRedrawing={Boolean(msg.pictureFailed) && redrawing.has(`${msg.from}:${msg.pictureFor}`)} flash={flash !== null && msg.seq === flash} onReply={block ? () => dispatch({ type: "toast", text: block.text }) : quote} onJump={jumpTo} onOpenMember={setMemberOpen} />,
+                <MessageItem key={msg.id} fresh={fresh(msg)} remote={remote} msg={msg} conv={conv} thinkingOpen={msg.id === openThinkingOf} pictureArrives={arrivals.get(msg.id) ?? null} pictureRedrawing={Boolean(msg.pictureFailed) && redrawing.has(`${msg.from}:${msg.pictureFor}`)} flash={flash !== null && msg.seq === flash} onReply={block ? null : quote} onJump={jumpTo} onOpenMember={setMemberOpen} />,
                 gistAfterId !== null && msg.id === gistAfterId ? <GistDivider key={`gist:${gistAt}`} state="done" agentName={agent?.name ?? convTitle(state, conv)} /> : null,
               ],
             )}

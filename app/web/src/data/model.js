@@ -1055,6 +1055,13 @@ export function applySync(state, sync) {
   return next;
 }
 
+/** A new topic closes the failure shown before it, as its owner's 关闭提示 does: the message it left unanswered is out of what the Agent is shown. */
+const topicBegan = (state, wire) => {
+  const held = state.runs[wire.conversationId];
+  const began = state.conversations[wire.conversationId]?.type === "agent" && wire.kind === "system" && wire.system?.event === "topic_reset";
+  return began && held?.status === "failed" ? dismissRunOf(state, wire.conversationId, held.id) : state;
+};
+
 /**
  * Applies one pushed message by the seq rule: `seq <= position` is a duplicate; `position + 1` is
  * appended; beyond that is a gap to repair with catch-up from the position (nothing is appended).
@@ -1075,8 +1082,9 @@ export function applyMessage(state, wire, { pushed = true } = {}) {
   const updated = { ...conv, position, lastSeq: Math.max(conv.lastSeq, position) };
   if (conv.type === "agent" && wire.kind === "system" && wire.system?.event === "topic_reset") updated.gistAt = null;
   countArrivals(updated, list, state, conv.position);
-  const next = notePosted(putConversation(state, updated, list), id, [wire], pushed);
+  const posted = notePosted(putConversation(state, updated, list), id, [wire], pushed);
   // (Only a push is in order with the run pushes: a catch-up page may hold a leave from before the Agent came back.)
+  const next = pushed ? topicBegan(posted, wire) : posted;
   return { state: awaitOpening(settleUnsent(pushed ? dropLeaver(next, id, wire) : next, id), conv, wire) };
 }
 
@@ -1467,7 +1475,9 @@ export function applyPosted(state, wire) {
   const position = wire.seq === conv.position + 1 ? advance(list, wire.seq) : conv.position;
   const updated = { ...conv, position, lastSeq: Math.max(conv.lastSeq, wire.seq, position) };
   countArrivals(updated, list, state, conv.position);
-  return putConversation(state, updated, list);
+  const next = putConversation(state, updated, list);
+  // (A notice held already was made earlier, and what failed since is of its topic.)
+  return wire.seq > conv.position ? topicBegan(next, wire) : next;
 }
 
 /**

@@ -45,6 +45,7 @@ import {
   askersHandedDown,
   callerOf,
   callsForRecall,
+  dismissRun,
   noneTriggered,
   overLaneLimit,
   ownedAgentOf,
@@ -1362,7 +1363,8 @@ export async function standingAcknowledgement(q: Queryable, conversationId: stri
  * model is shown starts after the latest one (`buildContext`); history and search keep everything. 404 unless it is
  * `ownerId`'s Agent conversation; 403 `cannot_send` (`agent_deleted`) once the Agent is deleted, as a send; allowed
  * while it is paused. It neither starts a reply nor ends one under way (which was given the old topic). The Agent's rolling
- * summary of the conversation (agents/summary/) is deleted with it: it was of the old topic; the choices still open there are over.
+ * summary of the conversation (agents/summary/) is deleted with it: it was of the old topic; the choices still open there are over, and
+ * a failure shown there is closed (`dismissRun`; the pages by the notice): its message is shown to the model no more, so 重试 would answer nothing.
  */
 export async function resetTopic(t: Tx, ownerId: string, conversationId: string): Promise<{ notice: StoredMessage; agentId: string; made: boolean }> {
   const agentId = await ownedAgentOf(t, ownerId, conversationId);
@@ -1386,6 +1388,7 @@ export async function resetTopic(t: Tx, ownerId: string, conversationId: string)
     await t.query("update external_desk_jobs set state = 'topic', command = null where agent_id = $1 and state = 'waiting'", [agentId]);
   }
   await forgetSummaries(t, conversationId, [agentId]);
+  await dismissRun(t, ownerId, conversationId, undefined);
   // A question it asked before is one it no longer remembers: its buttons are over, on the open pages too.
   await closeChoices(t, notice, agentId);
   return { notice, agentId, made: true };

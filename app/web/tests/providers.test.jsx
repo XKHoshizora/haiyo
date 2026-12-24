@@ -2175,6 +2175,7 @@ describe("one provider, several interfaces (design 2026-12-04 §11, T6b)", () =>
       for (const answers of [
         detected("key_refused", "key_refused", "present", "not_detected"),
         detected("key_refused", "key_refused", "unpaid", "not_detected"),
+        detected("key_refused", "key_refused", "failed", "not_detected"), // (Read there and then too slow: that one may take it.)
         { detected: detected("key_refused", "key_refused", "not_detected", "not_detected").detected.map((d) => (d.protocol === "anthropic" ? { ...d, upstreamStatus: "400" } : d)) },
       ]) {
         await start({ detectInterfaces: vi.fn(async () => structuredClone(answers)) });
@@ -2246,6 +2247,19 @@ describe("one provider, several interfaces (design 2026-12-04 §11, T6b)", () =>
     await click(inMain().getByRole("button", { name: "检测接口" }));
     expect(interfaceRow("Anthropic Messages").textContent).toContain(words);
     expect(detectLine()).toContain(`Anthropic Messages ${words}`);
+  });
+
+  it.each([
+    ["taken by that one alone", "present", false],
+    ["refused by all", "key_refused", true],
+  ])("the saved key %s, then 测试 of the one passes: the key is not called a wrong one", async (_said, result, before) => {
+    const REFUSED = "供应商拒绝了这个密钥。请检查密钥是否填对，再保存。";
+    await openEdit(relayOf(), { detectProviderInterfaces: vi.fn(async () => detected("key_refused", "key_refused", result, "key_refused")) });
+    await openInterfaces();
+    await click(inMain().getByRole("button", { name: "检测接口" }));
+    expect(document.body.textContent.includes(REFUSED)).toBe(before);
+    await click(inMain().getByRole("button", { name: "测试：Anthropic Messages" }));
+    expect(document.body.textContent).not.toContain(REFUSED);
   });
 
   it("tests the chosen refused model and shows only its own fresh proof without losing edits", async () => {

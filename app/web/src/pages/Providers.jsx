@@ -173,10 +173,12 @@ const NO_ANSWER_ON_DETECT = "供应商没有回答检测，可能是地址或密
 const DETECT_KEY_UNUSABLE = "已保存的密钥无法再使用，这次没有检测。请在“密钥”里重新填写密钥，再点“检测接口”。";
 /**
  * Whether a detection says the key is a wrong one: refused, and by no interface taken — one that answered, that says the account is empty, or
- * that read the request and found fault with it (400) knows the key, and the others only do not serve it.
+ * that read the request and found fault with it (400) knows the key, and the others only do not serve it. One that did not answer in time may
+ * be the one that takes it.
  */
 const keyRefusedBy = (found) =>
-  found.some((d) => d.result === "key_refused") && !found.some((d) => d.result === "present" || d.result === "unpaid" || (d.result === "not_detected" && d.upstreamStatus === "400"));
+  found.some((d) => d.result === "key_refused") &&
+  !found.some((d) => d.result === "present" || d.result === "unpaid" || d.result === "failed" || (d.result === "not_detected" && d.upstreamStatus === "400"));
 /**
  * Why a detection with nothing present found nothing, as the next step: no money left, a blocked address, no answer at all, or
  * answers that were none of these (`NONE_DETECTED`). (A refused key: `keyRefusedBy`.)
@@ -185,6 +187,8 @@ function detectionStop(found) {
   if (found.some((d) => d.result === "unpaid")) return UNPAID_ON_DETECT;
   if (found.some((d) => d.result === "blocked")) return BLOCKED_ON_DETECT;
   if (found.every((d) => d.result === "not_detected" && d.upstreamStatus === undefined)) return NO_ANSWER_ON_DETECT;
+  // (Refused by one, and another that may take the key did not answer: either may be what is wrong.)
+  if (found.some((d) => d.result === "failed") && found.some((d) => d.result === "key_refused")) return NO_ANSWER_ON_DETECT;
   return NONE_DETECTED;
 }
 /** Under the last ticked interface, whose box cannot be unticked. */
@@ -1223,8 +1227,8 @@ function ProviderFields({ provider = null, created = false, draftKey, onBack, on
   const errors = { name: nameProblem(f.name), baseUrl: editing && !addressChanged ? "" : addressProblem(f.baseUrl), key: keyError };
   const invalid = [...Object.values(errors), ...Object.values(contextErrors), ...Object.values(ownErrors)].some(Boolean);
   const shown = (field) => (touched ? errors[field] : "");
-  /** The key typed (or, while none is, the saved one) as the last detection found it: refused. Editing it, or the address, takes this away. */
-  const keyRefused = Boolean(detection?.found) && keyRefusedBy(detection.found);
+  /** The key typed (or, while none is, the saved one) as the last detection found it: refused. Editing it, or the address, takes this away, and a 测试 it passes. */
+  const keyRefused = detection?.keyRefused === true;
   const nameError = shown("name") || (refusal?.code === "name_taken" ? refusal.text : "");
 
   const keyHint = keyCleared
@@ -1357,7 +1361,7 @@ function ProviderFields({ provider = null, created = false, draftKey, onBack, on
     const changed = model !== undefined && (!row || listChanged([wireModel(row)], provider.models.filter((m) => m.name === model)));
     const onAnswer = (ok) => {
       // A later call supersedes the old probe, including a probe that failed.
-      setDetection((cur) => cur?.found ? { ...cur, found: cur.found.filter((d) => d.protocol !== p) } : cur);
+      setDetection((cur) => cur?.found ? { ...cur, found: cur.found.filter((d) => d.protocol !== p), keyRefused: cur.keyRefused && !ok } : cur);
       if (refusedModel) setTestedRepair(ok && p !== refusedModel.via ? { model, protocol: p } : null);
     };
     const reason = unsaved || keyCleared ? UNSAVED_CONNECTION : changed ? "请先保存模型设置，再测试。" : "";
@@ -1448,8 +1452,9 @@ function ProviderFields({ provider = null, created = false, draftKey, onBack, on
     if (res.ok || res.error?.code !== "busy_here") {
       // This detection's answer replaces the last one's, ticks included (the owner's own ticks stay), also when it failed — a failed
       // one is kept as asked (`found: null`): the save does not ask the same again (§11: once, and again only on 检测接口).
-      const present = res.ok ? presentAtAsked(res.value?.detected ?? []) : [];
-      setDetection({ found: res.ok ? (res.value?.detected ?? []) : null, inputs, asked: askedAt });
+      const answers = res.ok ? (res.value?.detected ?? []) : null;
+      const present = presentAtAsked(answers ?? []);
+      setDetection({ found: answers, keyRefused: keyRefusedBy(answers ?? []), inputs, asked: askedAt });
       if (!editing) {
         setF((cur) => {
           const own = cur.ticks.filter((p) => !cur.autoTicks.includes(p));

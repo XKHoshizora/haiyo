@@ -1482,6 +1482,53 @@ describe("the status line of a failed reply", () => {
     expect(api.retryRun).toHaveBeenCalledWith(A1, R1);
   });
 
+  it("that page's own 返回 leads back to the chat, where 重试 waits", async () => {
+    const failed = runOf(R1, "failed", { error: "provider_rejected", retryable: true, asked: PROVIDER_MODEL });
+    const { transport } = await openAgentChat({ agent: { model: PROVIDER_MODEL }, providers: [providerOf()], handlers: { run: () => ({ run: failed }) } });
+    await runPush(transport, failed);
+    await click(within(statusLine()).getByRole("button", { name: "检查密钥" }));
+    await click(screen.getByRole("button", { name: "返回" }));
+    await vi.waitFor(() => expect(window.location.pathname).toBe(`/chat/${A1}`));
+    await flush();
+    expect(within(statusLine()).getByRole("button", { name: "重试" })).toBeTruthy();
+  });
+
+  it("refused before the run was told of any provider: my list of them, not the page of the one the Agent has now", async () => {
+    const { transport } = await openAgentChat({ agent: { model: PROVIDER_MODEL }, providers: [providerOf()] });
+    await runPush(transport, runOf(R1, "failed", { error: "provider_rejected", retryable: true }));
+    await click(within(statusLine()).getByRole("button", { name: "检查密钥" }));
+    expect(window.location.pathname).toBe("/settings/providers");
+  });
+
+  it.each(["begun here", "begun on another page"])("a new topic %s closes it; what fails after stands", async (where) => {
+    const reset = { kind: "system", system: { event: "topic_reset", actorId: ME_ID } };
+    const { transport, layer } = await openAgentChat();
+    await runPush(transport, runOf(R1, "failed", { error: "provider_unavailable", retryable: true }));
+    expect(statusLine()).toBeTruthy();
+    if (where === "begun here") await act(async () => layer.actions.resetTopic(A1));
+    else await messagePush(transport, wire(A1, 3, ME_ID, "", reset));
+    await flush();
+    expect(statusLine()).toBeNull();
+    await runPush(transport, runOf(R2, "failed", { error: "provider_unavailable", retryable: true }));
+    expect(statusLine()).toBeTruthy();
+    await messagePush(transport, wire(A1, 3, ME_ID, "", reset)); // (The same notice again.)
+    expect(statusLine()).toBeTruthy();
+  });
+
+  it("a paused Agent answers no 重试, and a deleted one's failure is nothing to see to", async () => {
+    const failed = runOf(R1, "failed", { error: "provider_rejected", retryable: true, asked: PROVIDER_MODEL });
+    for (const [agent, names] of [
+      [{ paused: true }, ["检查密钥", "换一个模型", "关闭提示"]],
+      [{ deleted: true }, null],
+    ]) {
+      const { transport } = await openAgentChat({ agent: { model: PROVIDER_MODEL, ...agent }, providers: [providerOf()] });
+      await runPush(transport, failed);
+      const line = statusLine();
+      expect(line && within(line).getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent.trim())).toEqual(names);
+      cleanup();
+    }
+  });
+
   describe("the model that failed is not the Agent's any more", () => {
     const NOW = "当时用的模型没能回复。现在可以重试。";
     const buttons = () => within(statusLine()).getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent.trim());
@@ -1905,6 +1952,7 @@ describe("a paused or deleted Agent", () => {
     expect(screen.queryByLabelText("消息内容")).toBeNull();
     expect(screen.queryByRole("button", { name: "发送文件" })).toBeNull();
     expect(within(document.querySelector("section.chat")).getAllByText(DELETED_TEXT)).toHaveLength(1);
+    expect(document.querySelector(".msg-action")).toBeNull(); // 回复 would quote into nothing
     expect(storedLi(1)).not.toBeNull();
     expect(mainText()).not.toContain(PAUSE_TEXT);
   });
@@ -2826,7 +2874,9 @@ describe("Agents in a group (batch 2C)", () => {
 
   it("a failed reply: its owner gets the status line with why, 重试 and 关闭; everyone else one muted line, no reason", async () => {
     const api = { retryRun: vi.fn(async () => ({ run: runOf(R2, "queued") })), dismissRun: vi.fn(async () => ({ ok: true })) };
-    const { transport } = await openGroup([], { api });
+    // (A paused one is not offered 重试.)
+    const handlers = { agents: () => ({ agents: [agentOf(AG1, { model: SITE_FREE })] }) };
+    const { transport } = await openGroup([], { api, handlers });
     await push(transport, groupRun(AG1, { run: runOf(R1, "failed", { error: "busy", retryable: true }) }));
     await push(transport, groupRun(OAG, { state: "unavailable" }));
     expect(statusLines()).toHaveLength(1);

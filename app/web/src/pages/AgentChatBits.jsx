@@ -668,10 +668,12 @@ export function RunStatusLine({ conv, run, agentId = null }) {
   };
   // The failure this line rendered, by its id; refused because a reply is going, or because nothing of it is left to answer: quiet.
   const offered = retryOffered(conv, state.agents[agent], run) && !ENDED_IN_GROUP.has(run.error) && payable;
-  const over = quota ? offered : OVER_ONCE_RETRYABLE.has(run.error) ? run.retryable : ANOTHER_MODEL_HELPS.has(run.error) && askedAnother(run, model);
+  const another = askedAnother(run, model);
+  const over = quota ? offered : OVER_ONCE_RETRYABLE.has(run.error) ? run.retryable || another : ANOTHER_MODEL_HELPS.has(run.error) && another;
   // (An external Agent's model is its own product's: nothing to see to or to choose here.)
   const mine = !over && state.agents[agent]?.mine && !state.agents[agent].external;
-  const providerId = askedSource(run, model) === "provider" ? (run.asked?.providerId ?? model?.providerId) : null;
+  // (Refused before a call of it was admitted, the run does not say which provider it was, and the Agent may have another by now: my list of them.)
+  const itsProvider = askedSource(run, model) === "provider" ? { ...PROVIDERS_PAGE, providerId: run.asked?.providerId ?? null } : null;
   const retry = () =>
     act("retry", () => actions.retryRun(conv.id, agentId, run.id), (error) => error?.code === "busy_run" || error?.code === "nothing_to_retry");
   const dismiss = () => act("dismiss", () => (agentId ? actions.dismissRun(conv.id, agentId) : actions.dismissRun(conv.id)));
@@ -687,8 +689,8 @@ export function RunStatusLine({ conv, run, agentId = null }) {
               </Btn>
             )}
             {quota && !over && <QuotaAction agent={agent} />}
-            {mine && providerId && ON_ITS_PROVIDER[run.error] && (
-              <Btn small onClick={() => go({ ...PROVIDERS_PAGE, providerId })}>
+            {mine && itsProvider && ON_ITS_PROVIDER[run.error] && (
+              <Btn small onClick={() => go(itsProvider)}>
                 {ON_ITS_PROVIDER[run.error]}
               </Btn>
             )}

@@ -810,7 +810,7 @@ export function MessageItem({ msg, fresh = false, conv, onReply, onJump, onOpenM
               {r.text}
             </span>
           ))}
-          {canReply(msg) && (
+          {onReply && canReply(msg) && (
             <button type="button" className="msg-action" aria-keyshortcuts="Shift+F10" onClick={() => onReply(replyTarget(msg))}>
               <Reply size={15} aria-hidden="true" /> 回复
             </button>

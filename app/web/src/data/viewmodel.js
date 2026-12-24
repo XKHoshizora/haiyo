@@ -1575,10 +1575,11 @@ export function externalFailureText(agent, run, conv = null) {
  * Whether 重试 is offered for `agent`'s failed `run` in `conv`: as the run says (`retryable`) — except an EXTERNAL Agent's run in an
  * errand's thread S (`conv.errand`; the errands page D4, fix wave W7): the errand's engine queues a lost turn or report once more by
  * itself, and the owner's 重试 there only ever answers busy or nothing to retry. (The wire does not say whether a run of S is a turn or a
- * report; neither needs the owner's 重试.) Everywhere else, and for an in-site Agent, unchanged.
+ * report; neither needs the owner's 重试.) Everywhere else, and for an in-site Agent, unchanged. A paused or deleted Agent answers nothing:
+ * 重试 is there again once it is resumed.
  */
 export function retryOffered(conv, agent, run) {
-  if (run?.retryable !== true) return false;
+  if (run?.retryable !== true || agent?.paused || agent?.deleted) return false;
   return !(agent?.external && conv?.errand);
 }
 

@@ -668,7 +668,10 @@ export function createProviderProbe(
         try {
           return await entries({ protocol, baseUrl: address, apiKey: t.apiKey, keyOrigins }, { signal }, true);
         } catch (err) {
-          if (toProviderCallError(err).code === "provider_rejected") refusedLists.add(listOf(protocol, address));
+          const { code } = toProviderCallError(err);
+          if (code === "provider_rejected") refusedLists.add(listOf(protocol, address));
+          // (One that knows the account says it is empty: the key is no wrong one.)
+          if (code === "provider_unpaid") unpaidListing = true;
           return [];
         }
       });

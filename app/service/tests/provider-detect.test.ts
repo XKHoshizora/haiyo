@@ -286,6 +286,13 @@ describe("detect: what counts as present", () => {
     ]);
   });
 
+  it("a key refused as OpenAI sends it, whose account Anthropic's own list says is empty: that is said, not a wrong key alone", async () => {
+    stub.answer((req, res) =>
+      req.headers["x-api-key"] === KEY ? send(res, 402, { type: "error", error: { type: "billing_error", message: "credit balance is too low" } }) : send(res, 401, { error: { message: "invalid key" } }),
+    );
+    expect((await probeWith().detect(at())).find((d) => d.protocol === "anthropic")).toEqual({ protocol: "anthropic", result: "unpaid" });
+  });
+
   it("a redirect is not followed: failed, and the other origin receives nothing", async () => {
     stub.answer((req, res) => (req.path === "/v1/models" ? send(res, 200, THREE) : send(res, 307, "", { location: `${origin(other)}${req.path}` })));
     other.answer(allServed());

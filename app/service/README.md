@@ -2731,7 +2731,8 @@ answer and nothing is written: pressed twice, on one device or two, it is one ne
 was given (the old topic); a reply still queued is given the new topic, so one with nothing after the notice to answer
 ends `cancelled` with no error. The Agent's rolling summary of the conversation (Agents and runs, The rolling summary) is
 deleted in the same transaction: it was of the old topic. Choices still open in the conversation close with it (`moved_on`, pushed to
-the open pages): the Agent no longer remembers what it asked. Limit: 30 per minute with the Agent writes.
+the open pages): the Agent no longer remembers what it asked. A failed reply still shown there is dismissed as by `…/runs/dismiss` (the pages
+drop it at the notice): its message is no longer given to the model. Limit: 30 per minute with the Agent writes.
 
 ### External Agents' 留言
 
