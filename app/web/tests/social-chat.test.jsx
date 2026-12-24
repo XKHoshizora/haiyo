@@ -87,7 +87,7 @@ describe("the header", () => {
     fireEvent.click(rail(/^Agent/));
     await flush();
     await click(within(document.querySelector(".list-col")).getByText("小助手", { selector: ".row-name" }));
-    await click(inMain().getByRole("tab", { name: "别人" }));
+    await click(inMain().getByRole("tab", { name: "参与的会话" }));
     await click(within(inMain().getByRole("list", { name: "小助手和别人的对话" })).getAllByRole("button")[0]);
     expect(screen.getByTestId("social-note").textContent).toBe("你在旁观小助手和小安的对话。你发言时，对方会看到你是主人。");
     expect(screen.queryByText(/能看到你们的对话/)).toBeNull();
@@ -130,7 +130,7 @@ describe("the 主人 label", () => {
     fireEvent.click(rail(/^Agent/));
     await flush();
     await click(within(document.querySelector(".list-col")).getByText("小助手", { selector: ".row-name" }));
-    await click(inMain().getByRole("tab", { name: "别人" }));
+    await click(inMain().getByRole("tab", { name: "参与的会话" }));
     await click(within(inMain().getByRole("list", { name: "小助手和别人的对话" })).getAllByRole("button")[0]);
     const metas = [...messageList().querySelectorAll(".msg-meta")];
     const tags = (m) => [...m.querySelectorAll(".tag")].map((t) => t.textContent);

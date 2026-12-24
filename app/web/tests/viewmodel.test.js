@@ -776,6 +776,9 @@ describe("replyPoints (points as shown anywhere: two decimals from 1 up, four be
 describe("expiryText", () => {
   const iso = (ms) => new Date(ms).toISOString();
   it("rounds up to hours above an hour, to minutes within it", () => {
+    expect(expiryText(iso(NOW + 72 * 3600_000), NOW)).toBe("3 天内有效");
+    expect(expiryText(iso(NOW + 48 * 3600_000 + 1), NOW)).toBe("3 天内有效");
+    expect(expiryText(iso(NOW + 24 * 3600_000 + 1), NOW)).toBe("2 天内有效");
     expect(expiryText(iso(NOW + 24 * 3600_000), NOW)).toBe("24 小时内有效");
     expect(expiryText(iso(NOW + 23 * 3600_000 + 2 * 60_000), NOW)).toBe("24 小时内有效");
     expect(expiryText(iso(NOW + 3600_000 + 2 * 60_000), NOW)).toBe("2 小时内有效");

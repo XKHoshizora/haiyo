@@ -73,7 +73,7 @@ const LINES = Object.freeze({
   points_self: (n) => `${n.x}能用的点数用完了，这次先停在这里。`,
   share_self: (n) => `你今天能用${n.y}的额度用完了，这次先停在这里。`,
   privacy_spent: (n) => `今天的隐私核对次数用完了，${n.x}先不发新内容，这次先停在这里。`,
-  peer_stopped: () => "对方今天没法继续，这次先停在这里。",
+  peer_stopped: () => "对方现在没法继续，这次先停在这里。",
   stopped_b: (n) => `${n.y}没能继续回复，这次先停在这里。`,
   no_summary: (n) => `对话已结束，今天的额度不够${n.x}写总结了。`,
   no_summary_b: (n) => `对话已结束，今天的额度不够${n.y}写总结了。`,
@@ -164,7 +164,7 @@ export const waitsText = (n) => `${n.y}说要先问问你。`;
 export const endReportLabel = (n) => `转述 · ${n.a}的${n.x}来谈的事 ›`;
 
 // ── S, for either owner as observer
-/** The tag on the list row under the Agent's 「别人」 tab. */
+/** The tag on the list row under the Agent's 参与的会话. */
 export const LIST_TAG = "托办";
 /** The header: both Agents mine, or two owners. */
 export const headerMine = (n) => `这是${n.x}和${n.y}的对话，只有你能看到。`;

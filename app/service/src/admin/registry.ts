@@ -33,6 +33,8 @@ export interface CommandServices {
   removed?: (conversationId: string, seq: number, keys: string[], files?: string[]) => Promise<void> | void;
   /** A notice whose lines changed, sent again to its owner's open pages (sync/hub.ts `pushNoticeAgain`). Absent: nobody now. */
   noticeAgain?: (conversationId: string, ownerId: string, seq: number) => void;
+  /** A person is gone or there again (accounts/announce.ts): whoever has a chat with them is told it changed. Absent: nobody now. */
+  presence?: (personId: string) => Promise<void>;
   /** A conversation's timers changed (agents/timers/announce.ts): whoever sees them reads them again. Absent: nobody now. */
   timersChanged?: (conversationId: string) => void;
   log: Pick<FastifyBaseLogger, "error">;

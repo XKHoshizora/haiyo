@@ -1,5 +1,5 @@
 // Agent social, the lists and the reads behind the social chat (plan A12a): a conversation I only watch as my Agent's owner is out of the main
-// list, the unread filter and the total (it is in the Agent's 「别人」 tab); a visitor's own are ordinary rows; the disclosure, the supervision
+// list, the unread filter and the total (it is on the Agent's page, under 参与的会话); a visitor's own are ordinary rows; the disclosure, the supervision
 // line and the 主人 label come from the membership roles alone; the composer's reason is said by the service's code.
 import { describe, expect, it } from "vitest";
 import * as M from "../src/data/model.js";

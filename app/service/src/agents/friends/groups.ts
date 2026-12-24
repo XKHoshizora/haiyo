@@ -163,7 +163,7 @@ export async function groupPeople(q: Queryable, id: string) {
   return rows.map((m) => ({ ...m, name: labelSafe(m.name) }));
 }
 
-const pickedIn = (line: Line): string[] => (line.mentions ?? []).map((m) => m.id);
+const pickedIn = (line: Pick<Line, "mentions">): string[] => (line.mentions ?? []).map((m) => m.id);
 /**
  * Whom a line is put to, whatever its words are held to be: its picked mentions; or, when it calls nobody itself, the Agent it quotes. A
  * person who takes up one Agent's line says it to that one, as with an @: 「好啊！」 to 「今晚我陪你，好不好？」 is agreement, which closes a
@@ -183,7 +183,7 @@ export const calledIn = (everybody: readonly Member[], line: Line): string[] => 
  * picked mentions) that only its owner may call (`groupMentions` `owner`) when its writer is not that owner. Taking part by itself
  * (`proactive`) opens nothing to calls.
  */
-export async function shutTo(q: Queryable, id: string, line: Line): Promise<Set<string>> {
+export async function shutTo(q: Queryable, id: string, line: Pick<Line, "seq" | "sender" | "human" | "mentions" | "wrote">): Promise<Set<string>> {
   const { rows } = await q.query<{ id: string }>(
     `select p.id from memberships m join principals p on p.id = m.principal_id join agents a on a.principal_id = p.id
       where m.conversation_id = $1 and m.left_seq is null

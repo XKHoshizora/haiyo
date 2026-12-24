@@ -14,7 +14,7 @@ import { othersLimitOf, othersReached } from "../metering/others.ts";
 import { reach } from "../social/reach.ts";
 import { disabledSql } from "../principals/active.ts";
 import { originOnlySql } from "./origin.ts";
-import type { GroupCause } from "./friends/groups.ts";
+import { shutTo, type GroupCause } from "./friends/groups.ts";
 import type { FriendChatMessage } from "./friends/worker.ts";
 import { refusedInGroup } from "./refusal.ts";
 import { groupPlaceSql, placeOf, placeOfType, socialPlaceSql, type Place } from "../social/place.ts";
@@ -748,6 +748,9 @@ export async function interruptRuns(
   // open thread while the switch is off). A caller that passes no `config` is taken to have errands on.
   // One life (H1): every live card of this Agent to a PERSON is selected too (`target_id = target_owner_id`), an idle one included — P
   // could still answer it; it is halted below and closed after commit through person-close.ts `closePerson`.
+  // A deleted Agent's live errands all end now, the ones where the other side writes too: it takes no further turn, and who has the
+  // conversation open would read 「正在回复」 until that side's reply came to nothing.
+  const waits = reason === "agent_deleted" ? "true" : "(e.initiator_id = $1 and e.target_id = e.target_owner_id)";
   const errands =
     config !== undefined && !config.errands.enabled
       ? { rows: [] as Array<{ id: string; side: "initiator" | "target"; state: string }> }
@@ -758,7 +761,7 @@ export async function interruptRuns(
               and ((e.state in ('drafting', 'holding', 'open')
                     and ((e.initiator_id = $1 and ${owedSql("initiator")} is not null) or (e.target_id = $1 and ${owedSql("target")} is not null)
                          or exists (select 1 from agent_runs x where x.errand_id = e.id and x.agent_id = $1 and x.status in ('queued', 'running'))
-                         or (e.initiator_id = $1 and e.target_id = e.target_owner_id)))
+                         or ${waits}))
                 or (e.state = 'done'
                     and ((e.initiator_id = $1 and ${owedSql("initiator")} in ('final', 'late')) or (e.target_id = $1 and ${owedSql("target")} in ('final', 'late'))
                          or exists (select 1 from agent_runs x where x.errand_id = e.id and x.agent_id = $1 and x.status in ('queued', 'running')))))${endedToo}
@@ -1479,6 +1482,22 @@ export async function recordRefusal(t: Tx, conversationId: string, seqs: readonl
     [conversationId, [...seqs], agentId, reason, behind],
   );
   return rows.map((r) => ({ conversationId, seq: Number(r.seq), senderId: r.sender_id }));
+}
+
+/**
+ * Those of `agentIds` that cannot answer now, their owner having paused them or chosen no model: whoever wrote the message at `seq` is told
+ * so on it, as a mention in a group is (`callInGroup`). For the chats where people write to Agents without a call of the site's own.
+ */
+async function refuseSilent(t: Tx, conversationId: string, seq: number, agentIds: readonly string[]): Promise<Refused[]> {
+  if (agentIds.length === 0) return [];
+  const { rows } = await t.query<{ id: string; paused: boolean }>(
+    `select principal_id as id, paused from agents
+      where principal_id = any($1::uuid[]) and deleted_at is null and (paused or (producer <> 'external' and model_source is null)) order by principal_id`,
+    [[...agentIds]],
+  );
+  const refused: Refused[] = [];
+  for (const a of rows) refused.push(...(await recordRefusal(t, conversationId, [seq], a.id, a.paused ? "paused" : "unavailable")));
+  return refused;
 }
 
 /**
@@ -2485,8 +2504,9 @@ function runnable(d: Ask | "waiting" | "none"): Ask {
  *    Agent's queued reply here is `cancelled` (`owner_spoke`, announced to its owner); a running one is marked `interrupted`
  *    (`owner_spoke`) and its id returned in `stopped`, whose calls the route abandons after commit, and what it posts is refused
  *    (`postAsAgent`); the calls waiting for it here are dropped; nothing is triggered.
- * 2. A person participant's (the visitor V): `reach(V, Agent, 'social')` again; a paused or deleted Agent, or one with no model,
- *    does nothing; else, the accounts locked in id order (the lock order's last step), the limits as the call is accepted (C-a): the
+ * 2. A person participant's (the visitor V): `reach(V, Agent, 'social')` again; a deleted Agent does nothing, and one that is paused or has
+ *    no model nothing but tell V so on the message (`paused`, `unavailable`), as in a group; else, the accounts locked in id order (the lock
+ *    order's last step), the limits as the call is accepted (C-a): the
  *    owner's one number reached (`refusedByOthersLimit`: V told on the message, the owner once a day) → nothing; over V's minute
  *    (`calledLastMinute`) or the owner's others' minute (`overLaneLimit`) → no run, V alone is told on the message (`too_often`).
  *    Then, as in a group (`reachAgents`): nothing active and nothing waiting → an Agent whose model is gone records `model_gone`
@@ -2519,8 +2539,13 @@ export async function triggerInSocial(t: Tx, lock: WriteLock, message: StoredMes
       `select m.principal_id from memberships m join principals p on p.id = m.principal_id
         where m.conversation_id = $1 and m.left_seq is null and p.kind = 'agent'`, [conversationId],
     );
-    const ended = await stopRunsIn(t, conversationId, agents.rows.map((m) => m.principal_id), "owner_spoke");
-    return { ...noneTriggered(), runs: ended.cancelled, stopped: ended.running, friendChat: { group: true, conversationId, seq: Number(message.seq) } };
+    const here = agents.rows.map((m) => m.principal_id);
+    const ended = await stopRunsIn(t, conversationId, here, "owner_spoke");
+    const called = mentionedIds(message).filter((id) => here.includes(id));
+    // (One the writer may not call is silent whatever its state, as in every group: nobody is told why.)
+    const shut = called.length === 0 ? null : await shutTo(t, conversationId, { seq: Number(message.seq), sender: message.senderId!, human: true, mentions: message.mentions, wrote: null });
+    const refused = await refuseSilent(t, conversationId, Number(message.seq), called.filter((id) => !shut!.has(id)));
+    return { ...noneTriggered(), runs: ended.cancelled, stopped: ended.running, refused, friendChat: { group: true, conversationId, seq: Number(message.seq) } };
   }
   const agents = parts.filter((p) => p.kind === "agent");
   const sender = message.senderId;
@@ -2557,11 +2582,13 @@ export async function triggerInSocial(t: Tx, lock: WriteLock, message: StoredMes
   if (!visitor || agents.length !== 1) return noneTriggered();
   const agent = await lockAgent(t, agents[0]!.id, conversationId, config.external?.standingSql);
   if ((await reach(t, sender, agent.id, "social", config)) !== "ok") return noneTriggered();
-  if (agent.deleted || agent.paused) return noneTriggered();
+  if (agent.deleted) return noneTriggered();
   // An external Agent (with the external seam; its standing on its row): able to reply while bound (`canReply`); the visitor's call by
   // its authority (§2.3), after access (`reach`, above).
   const standing = standingOf(agent, config.external);
-  if (!canReply(agent)) return noneTriggered();
+  if (agent.paused || !canReply(agent)) {
+    return { ...noneTriggered(), refused: await recordRefusal(t, conversationId, [message.seq], agent.id, agent.paused ? "paused" : "unavailable") };
+  }
   const pair = await pairOf(t, agent.id, conversationId);
   const caller = callerOf(agent.ownerId, sender);
   const decided = standing === null ? null : decideCall(standing, agent.ownerId, { by: caller, triggeredBy: "human", typed: message.kind === "text" || message.kind === "file" }, message.seq);
@@ -2628,13 +2655,14 @@ export async function stopRunsIn(t: Tx, conversationId: string, agentIds: readon
  *     (`Triggered.friendChat`: CONTINUE, open as shipped; `FRIENDS.continues` false closes it — nobody); a START lease in flight is
  *     void (a message came) and the pair is quiet from now (START's pace begins again);
  *   - the writer's OWN Agent gives way to them, as in any social conversation: its queued reply there is cancelled (`owner_spoke`) and
- *     a running one interrupted; the other owner's Agent is not theirs to stop, and its reply under way goes on.
+ *     a running one interrupted; the other owner's Agent is not theirs to stop, and its reply under way goes on;
+ *   - of the two, one that cannot answer now (paused, no model) is named to the writer on their message (`refuseSilent`).
  */
 async function ownerInFriendChat(t: Tx, lock: WriteLock, message: StoredMessage): Promise<Triggered> {
   if (lock.membership.role !== "observer") return noneTriggered();
   const conversationId = lock.conversation.id;
-  const found = await t.query<{ id: string; mine: string | null }>(
-    `select f.id, case when pl.owner_id = $2 then f.lo_id when ph.owner_id = $2 then f.hi_id end as mine
+  const found = await t.query<{ id: string; lo_id: string; hi_id: string; mine: string | null }>(
+    `select f.id, f.lo_id, f.hi_id, case when pl.owner_id = $2 then f.lo_id when ph.owner_id = $2 then f.hi_id end as mine
        from agent_friendships f join principals pl on pl.id = f.lo_id join principals ph on ph.id = f.hi_id
       where f.conversation_id = $1 and f.state = 'live' for update of f`,
     [conversationId, message.senderId],
@@ -2654,7 +2682,8 @@ async function ownerInFriendChat(t: Tx, lock: WriteLock, message: StoredMessage)
     [chat.id, chat.mine],
   );
   const stopped = await stopRunsIn(t, conversationId, [chat.mine], "owner_spoke");
-  return { ...noneTriggered(), runs: stopped.cancelled, stopped: stopped.running, friendChat: { friendshipId: chat.id, conversationId, seq: Number(message.seq) } };
+  const refused = await refuseSilent(t, conversationId, Number(message.seq), [chat.lo_id, chat.hi_id]);
+  return { ...noneTriggered(), runs: stopped.cancelled, stopped: stopped.running, refused, friendChat: { friendshipId: chat.id, conversationId, seq: Number(message.seq) } };
 }
 
 /**

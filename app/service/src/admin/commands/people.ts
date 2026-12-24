@@ -108,10 +108,11 @@ export const personDisable: Command<PersonInput> = {
  * After the disable — or a person's own request to delete their account (accounts/deletion.ts) — committed, in this order: each ended
  * session announced (its sockets closed now, not at the heartbeat's next look), then
  * the runs (their calls abandoned, the cancelled ones announced, what waited behind them taken), then each errand through its one door
- * (its lines delivered; a halted one ended now — the sweep does whatever this misses).
+ * (its lines delivered; a halted one ended now — the sweep does whatever this misses), then those who have a chat with the person or with one
+ * of their Agents (accounts/announce.ts).
  */
 export async function afterPersonStopped(
-  s: Pick<CommandServices, "sessions" | "runs" | "errands" | "log">,
+  s: Pick<CommandServices, "sessions" | "runs" | "errands" | "presence" | "log">,
   personId: string,
   sessions: readonly string[],
   stopped: Awaited<ReturnType<typeof stopPersonWork>>,
@@ -126,6 +127,7 @@ export async function afterPersonStopped(
     s.log.error({ err, code: "disable_external" }, "停用账号: the person's external work could not be ended now (its leases run out)");
   }
   for (const id of stopped.errands) s.errands.afterCommit(id);
+  await s.presence?.(personId);
 }
 
 export const personRestore: Command<PersonInput> = {
@@ -136,10 +138,11 @@ export const personRestore: Command<PersonInput> = {
   reasons: REASONS,
   target: (input) => `principal:${input.personId}`,
   audit: { wasDisabled: "bool" },
-  async run(t, _ctx, input) {
+  async run(t, ctx, input) {
     const person = await lockPerson(t, input.personId);
     // The person's disable only: no Agent's own (`agents.disabled_at`), nothing that was ended.
     if (person.disabled) {
+      ctx.afterCommit(() => ctx.services?.presence?.(person.id));
       await t.query("update principals set disabled_at = null where id = $1", [person.id]);
       // A session made while they were disabled (a sign-in whose check ran just before the disable committed; auth.ts refuses every later
       // one) is no way back in: the person signs in again (B34 review B9). None of theirs is legitimate now — the disable ended them all.

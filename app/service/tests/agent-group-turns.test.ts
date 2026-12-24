@@ -13,6 +13,7 @@ import { plantedSelf } from "./helpers/planted-self.ts";
 import { scriptedJudge } from "./helpers/judge.ts";
 import { scriptedGateway } from "./helpers/models.ts";
 import { paidReply } from "./helpers/metering.ts";
+import { announcePresence } from "../src/accounts/announce.ts";
 
 const judge = scriptedJudge();
 const gateway = scriptedGateway();
@@ -53,6 +54,30 @@ const run = async (text: string) => {
   await app.friends.idle();
 };
 const eventCount = async (id: string, event: string) => (await db.query("select 1 from messages where conversation_id = $1 and body ->> 'event' = $2", [id, event])).rowCount;
+
+it("a mention of a paused Agent says so on the message, to its writer alone; a line that calls nobody says nothing", async () => {
+  const { a, b, y, id } = await group();
+  judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 1, addressed_0: 0, addressed_1: 0 }));
+  expect((await api(app, b, "POST", `/api/agents/${y.id}/pause`)).status).toBe(200);
+  const name = (await db.query<{ name: string }>("select display_name as name from principals where id = $1", [y.id])).rows[0]!.name;
+  const text = `@${name} 你看呢`;
+  const send = (said: object) => api(app, a, "POST", `/api/conversations/${id}/messages`, { clientTxn: `said${++n}`, ...said });
+  const called = await send({ text, mentions: [{ id: y.id, start: 0, length: name.length + 1 }] });
+  expect(called.json.message.refused).toEqual([{ agentId: y.id, reason: "paused" }]);
+  expect((await send({ text: "大家怎么看？" })).json.message.refused).toBeUndefined();
+  // Who may not call it at all hears nothing of its state either, as in every group.
+  await db.query("update agents set group_mentions = 'owner' where principal_id = $1", [y.id]);
+  expect((await send({ text, mentions: [{ id: y.id, start: 0, length: name.length + 1 }] })).json.message.refused).toBeUndefined();
+  await app.friends.idle();
+});
+
+it("that somebody left or came back is told where writing hangs on it, the chat of two Agents, and in no group of Agents", async () => {
+  const { b, id, chat } = await group();
+  const told: string[] = [];
+  await announcePresence({ db, conversations: { publish: (what) => void told.push(...what.conversations.map((c) => c.conversationId)) } }, { error: (e: unknown) => { throw e; } }, b.id);
+  expect(told).toContain(chat);
+  expect(told).not.toContain(id);
+});
 
 it("lets the same Agent finish and keeps the other waiting turn exactly once", async () => {
   const { a, id, x, y } = await group();

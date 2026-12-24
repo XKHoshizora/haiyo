@@ -386,6 +386,7 @@ describe("Agent groups", () => {
     const chat = group(BO_OWNER);
     chat.members.find((m) => m.id === BO_OWNER).role = "speaker";
     await openOthersTab({ groups: true, chat });
+    await click(inMain().getByRole("tab", { name: "参与的会话" }));
     const row = screen.getByText(chat.title).closest("button");
     expect(within(row).getByText("群 · 3")).toBeTruthy();
     await click(row);
@@ -777,6 +778,7 @@ describe("my Agent's friends, on its 「别人」 tab", () => {
     expect(lane.removeAgentFriend).toHaveBeenCalledWith(FID);
     expect(toastText()).toBe("已删除。想再聊，可以重新加好友。");
     // The friend chat is among the Agent's conversations, tagged.
+    await click(inMain().getByRole("tab", { name: "参与的会话" }));
     const convs = within(inMain().getByRole("list", { name: "小助手和别人的对话" }));
     expect(convs.getByText("好友")).toBeTruthy();
   });
@@ -838,6 +840,7 @@ describe("the friend chat", () => {
   // (A chat I only watch is reached from my Agent's page: 「打开聊天」 beside the friend, or its row among the Agent's conversations.)
   const openChat = async (options) => {
     const app = await openOthersTab(options);
+    await click(inMain().getByRole("tab", { name: "参与的会话" }));
     await click(within(inMain().getByRole("list", { name: "小助手和别人的对话" })).getByRole("button"));
     return app;
   };
@@ -860,6 +863,14 @@ describe("the friend chat", () => {
     cleanup();
     await openChat({ chat: friendChat({ paused: [TUAN] }) });
     expect(within(screen.getByTestId("friend-chat-bar")).getByRole("button", { name: "让小助手先停下" })).toBeTruthy();
+  });
+
+  it("I write while 团子 is paused: the line under my message says so, and asks for no @ as a group's does", async () => {
+    const { transport } = await openChat();
+    const refused = [{ agentId: TUAN, reason: "paused" }];
+    await push(transport, { type: "message", message: wire(CHAT, 2, ME_OWNER, "你们聊聊", { refused }) });
+    expect(document.querySelector(".main-col").textContent).toContain("「团子」：已暂停，恢复后请再发一次");
+    expect(document.querySelector(".main-col").textContent).not.toContain("再 @ 一次");
   });
 
   it("no longer friends: the chat says so and how to go on; nothing to stop, nothing to send", async () => {

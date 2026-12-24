@@ -81,14 +81,20 @@ describe("a person's message", () => {
     expect((await db.query("select message_seq::int as seq, lane, caller_id from deferred_calls where agent_id = $1", [w.agent.id])).rows).toEqual([{ seq: second, lane: "others", caller_id: w.v.id }]);
   });
 
-  it("a paused Agent, a deleted one and one with no model do nothing", async () => {
+  it("a paused Agent and one with no model start nothing, and the visitor alone is told why on each message, as in a group", async () => {
     const w = await world();
     await db.query("update agents set paused = true where principal_id = $1", [w.agent.id]);
-    await say(w.v, w.conv, "在吗");
+    const sent = await send(w.v, w.conv, "在吗");
+    expect(sent.json.message.refused).toEqual([{ agentId: w.agent.id, reason: "paused" }]);
     expect(await runsOf(w)).toHaveLength(0);
     await db.query("update agents set paused = false, model_source = null, site_model_id = null where principal_id = $1", [w.agent.id]);
-    await say(w.v, w.conv, "在吗");
+    const without = await send(w.v, w.conv, "在吗");
+    expect(without.json.message.refused).toEqual([{ agentId: w.agent.id, reason: "unavailable" }]);
     expect(await runsOf(w)).toHaveLength(0);
+    // The owner, who reads along, sees no such line; the owner's own words there call nobody, and are told nothing.
+    const read = await api(app, w.owner, "GET", `/api/conversations/${w.conv}/messages`);
+    expect(read.json.messages.some((m: { refused?: unknown }) => m.refused !== undefined)).toBe(false);
+    expect((await send(w.owner, w.conv, "我来说两句")).json.message.refused).toBeUndefined();
   });
 
   it("the person's rate limit (5 a minute): no run records it; the visitor reads the line on each message", async () => {

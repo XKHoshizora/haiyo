@@ -113,7 +113,7 @@ export async function createTimer(
   const newest = input.from.at(-1)!.seq;
   // One at a time per Agent (two calls of one reply, or two of its replies in two rooms, may set one at once): a lock of the transaction's
   // own, on nothing anyone else locks — never a row a reply or the worker waits on.
-  await t.query("select pg_advisory_xact_lock(hashtextextended('agent_timers:' || $1::text, 0))", [input.agentId]);
+  await lockTimersOf(t, input.agentId);
   const asked = await t.query<TimerRow>(
     `select ${TIMER_COLUMNS} from agent_timers t
       where t.agent_id = $1 and t.conversation_id = $2 and t.rule = $4::jsonb and (t.said_seq = $3::bigint or t.said_seq = any($5::bigint[]))
@@ -125,12 +125,13 @@ export async function createTimer(
   const was = asked.rows.find((r) => r.what === what && (Number(r.said_seq) === newest || runs(r))) ?? asked.rows.find((r) => Number(r.said_seq) === newest && !input.mine.includes(r.id));
   if (was !== undefined) return runs(was) ? { same: was } : { ended: was };
   // The stay the owner asked it in is the one it is in: leaving stops only the timers it finds, and an Agent added again since is in
-  // another, which was told only what came after its `joined_seq`. (A leaving holds the conversation: before this, or after it.)
-  const stay = await t.query("select 1 from memberships where conversation_id = $1 and principal_id = $2 and left_seq is null and joined_seq < $3", [
-    input.conversationId,
-    input.agentId,
-    newest,
-  ]);
+  // another, which was told only what came after its `joined_seq`. (A leaving holds the conversation: before this, or after it.) One deleted
+  // meanwhile sets nothing any more (`stopTimersOf`).
+  const stay = await t.query(
+    `select 1 from memberships m join agents a on a.principal_id = m.principal_id and a.deleted_at is null
+      where m.conversation_id = $1 and m.principal_id = $2 and m.left_seq is null and m.joined_seq < $3`,
+    [input.conversationId, input.agentId, newest],
+  );
   if (stay.rowCount === 0) return "taken_back";
   const count = await t.query<{ n: number }>("select count(*)::int as n from agent_timers where agent_id = $1 and state in ('on', 'paused')", [input.agentId]);
   if (count.rows[0]!.n >= TIMERS_PER_AGENT) return "full";
@@ -232,6 +233,18 @@ export async function stopTimer(t: Tx, id: string, why: StopWhy): Promise<TimerR
     [id, why],
   );
   return rows[0]!;
+}
+
+/** One at a time over all of an Agent's timers: a new one set, all of them stopped. */
+const lockTimersOf = (t: Tx, agentId: string) => t.query("select pg_advisory_xact_lock(hashtextextended('agent_timers:' || $1::text, 0))", [agentId]);
+
+/**
+ * All of `agentId`'s timers stopped for good with the Agent itself (agents/store.ts `setAgentState`), there and then: none is left that looks as if
+ * it would come. One stopped a moment before is stopped by this too: its 撤销 would start what no Agent is there to do.
+ */
+export async function stopTimersOf(t: Tx, agentId: string): Promise<void> {
+  await lockTimersOf(t, agentId);
+  await t.query("update agent_timers set state = 'stopped', why = 'deleted', next_at = null, changed_at = now() where agent_id = $1 and state <> 'done'", [agentId]);
 }
 
 /** What a timer set from a message that is gone says it was about: the Agent's note of it was made from that message's words. */

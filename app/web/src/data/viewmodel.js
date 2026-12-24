@@ -839,14 +839,17 @@ const REFUSED_TEXTS = {
   paused: "已暂停，恢复后请再 @ 一次",
   unavailable: "暂时无法回复，请问问其他群成员",
 };
+/** The same where nobody is called by an @ and there are no other members to ask: a person's chat with an Agent, two Agents' chat. */
+const REFUSED_OUTSIDE_GROUPS = { ...REFUSED_TEXTS, paused: "已暂停，恢复后请再发一次", unavailable: "暂时无法回复，请联系主人" };
 
 /**
  * The lines under my message for calls that were refused (`refused`, on my copy alone): one a reason, in the order the reasons
  * first come, each the names this client knows of its Agents joined with 、 in 「」 before it (「」 are for real names), and how many
  * more there are when some are not known (「…」和另外 N 个 Agent) — or the reason alone when none is. A reason this client does not know
- * says nothing.
+ * says nothing. `inGroup`: whether it was said in a group.
  */
-function refusedLines(refused, nameOf) {
+function refusedLines(refused, nameOf, inGroup) {
+  const texts = inGroup ? REFUSED_TEXTS : REFUSED_OUTSIDE_GROUPS;
   const byReason = new Map();
   for (const r of refused) {
     if (!r || typeof r.agentId !== "string" || !Object.hasOwn(REFUSED_TEXTS, r.reason)) continue;
@@ -855,8 +858,8 @@ function refusedLines(refused, nameOf) {
   return [...byReason].map(([reason, agentIds]) => {
     const names = agentIds.map(nameOf).filter((name) => typeof name === "string" && name !== "");
     const unnamed = agentIds.length - names.length;
-    if (names.length === 0) return REFUSED_TEXTS[reason];
-    return `「${names.join("、")}」${unnamed > 0 ? `和另外 ${unnamed} 个 Agent` : ""}：${REFUSED_TEXTS[reason]}`;
+    if (names.length === 0) return texts[reason];
+    return `「${names.join("、")}」${unnamed > 0 ? `和另外 ${unnamed} 个 Agent` : ""}：${texts[reason]}`;
   });
 }
 
@@ -964,9 +967,9 @@ function messageFields(m, { alias, meId, pair, peerReadSeq, now, proposalAt }, c
   };
 }
 
-function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf, agentId, keepsOwners, proposalAt, social, groups = false, socialChat = false, errandThread = false, convSocial: social_ = null }) {
+function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf, agentId, keepsOwners, proposalAt, social, groups = false, inGroup = false, socialChat = false, errandThread = false, convSocial: social_ = null }) {
   const { m, files } = readFiles(wireMessage);
-  if (files) return albumView(m, files, { alias, meId, pair, peerReadSeq, now, nameOf, proposalAt, errandThread });
+  if (files) return albumView(m, files, { alias, meId, pair, peerReadSeq, now, nameOf, inGroup, proposalAt, errandThread });
   const attachment = m.kind === "file" ? attachmentView(m.attachment) : null;
   const kind = kindOf(m.kind, attachment);
   const system = systemView(m.system, alias);
@@ -1022,7 +1025,7 @@ function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf,
         : [],
     // The Agents a limit kept a call of it from, and why: the service sends `refused` to the one person it is for alone — a
     // person's message to its sender, an Agent's relay to the person behind it (Messages.jsx draws it under mine and under an Agent's).
-    refused: Array.isArray(m.refused) ? refusedLines(m.refused, nameOf) : [],
+    refused: Array.isArray(m.refused) ? refusedLines(m.refused, nameOf, inGroup) : [],
     // What a social reply of my own Agent could refer to of my notes (ring 1b): only there, only mine, whatever a message carries.
     shownNotes: m.kind === "text" && socialChat && keepsOwners(m.senderId) ? shownNotesView(m.shownNotes) : [],
     // 用上了: the newly learned notes a reply of my own Agent, in my own conversation with it, was the first to use — only there.
@@ -1130,7 +1133,7 @@ function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf,
  * place `index` among those it was sent with, 1-based; `removedFiles`: the places an operator emptied, only then), `caption` its words
  * (the wire's `caption`, never its `text`), and `text` what it reads as outside its bubble (the caption, or 「N 个附件」). Its mentions lie inside the caption. It carries what any person's message carries, nothing of a reply's.
  */
-function albumView(m, files, { alias, meId, pair, peerReadSeq, now, nameOf, proposalAt, errandThread }) {
+function albumView(m, files, { alias, meId, pair, peerReadSeq, now, nameOf, inGroup, proposalAt, errandThread }) {
   const caption = typeof m.caption === "string" ? m.caption : "";
   const removed = removedFilesOf(m);
   const places = freePlaces(files.length, removed);
@@ -1153,7 +1156,7 @@ function albumView(m, files, { alias, meId, pair, peerReadSeq, now, nameOf, prop
     webSources: [],
     plainLinks: false,
     queries: [],
-    refused: Array.isArray(m.refused) ? refusedLines(m.refused, nameOf) : [],
+    refused: Array.isArray(m.refused) ? refusedLines(m.refused, nameOf, inGroup) : [],
     shownNotes: [],
     webCites: [],
   };
@@ -1934,7 +1937,7 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
     const personS = socialChat && isPersonThread(conv);
     const errandsOf = (m) => (personS ? errandThread && (openingOf(m, conv.social) !== null || replyOfMessage(m) !== null) : errandThread);
     const viewOf = (m) =>
-      messageView(m, { alias, meId, pair: direct || agentChat, peerReadSeq: conv.peerReadSeq, now, nameOf, agentId: conv.agentId, keepsOwners, proposalAt: (seq) => proposalOnly.has(seq), social: model.socialOn === true, groups: model.agentGroups === true, socialChat, errandThread: errandsOf(m), convSocial: conv.social ?? null });
+      messageView(m, { alias, meId, pair: direct || agentChat, peerReadSeq: conv.peerReadSeq, now, nameOf, agentId: conv.agentId, keepsOwners, proposalAt: (seq) => proposalOnly.has(seq), social: model.socialOn === true, groups: model.agentGroups === true, inGroup: group, socialChat, errandThread: errandsOf(m), convSocial: conv.social ?? null });
     const messages = latestAttempts(held.map(viewOf));
     const win = model.windows?.[conv.id] ?? null;
     const claimed = new Set();
@@ -2235,9 +2238,9 @@ const MINUTE_MS = 60 * 1000;
 const HOUR_MS = 60 * MINUTE_MS;
 
 /**
- * How long a friend request stays valid, rounded up: "24 小时内有效", "35 分钟内有效", "已过期" (deadline.js `isPast`, the one rule).
+ * How long a friend request stays valid, rounded up: "3 天内有效", "24 小时内有效", "35 分钟内有效", "已过期" (deadline.js `isPast`, the one rule).
  * `expiresAt` is the service's ISO time; empty when it is missing or unreadable. `since`: when it was made, by the same clock: it never has
- * longer left than it was given, whatever this clock says (a day's request read 25 小时内有效 the moment it was made).
+ * longer left than it was given, whatever this clock says (a request of three days read 4 天内有效 the moment it was made).
  */
 export function expiryText(expiresAt, now, since) {
   const ms = timeOf(expiresAt);
@@ -2245,5 +2248,6 @@ export function expiryText(expiresAt, now, since) {
   if (isPast(expiresAt, now)) return "已过期";
   const left = ms - Math.max(now, timeOf(since) ?? now);
   if (left <= HOUR_MS) return `${Math.max(1, Math.ceil(left / MINUTE_MS))} 分钟内有效`;
-  return `${Math.ceil(left / HOUR_MS)} 小时内有效`;
+  const hours = Math.ceil(left / HOUR_MS);
+  return hours > 24 ? `${Math.ceil(hours / 24)} 天内有效` : `${hours} 小时内有效`;
 }

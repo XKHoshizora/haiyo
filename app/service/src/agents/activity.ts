@@ -11,15 +11,12 @@ import type { AgentRow } from "./store.ts";
 
 // One rule for every projection, including a file in a former room and the actor of a notice. A stay proves the
 // event, never permission to see a later title: as in memory/passage.ts, look for the OWNER's current membership.
-// A principal outlives the Agent. Mask that name even when it was saved at the time of asking (the errand card's
-// fallback in errands/deliver.ts); an older card without saved names can still use a live principal's name.
+// A deleted Agent keeps the name its owner's friends met it by, as in the chats: what was asked with it, else its last.
 const visible = {
   room: `case when c.id is null or c.id = s.own then null
               when exists (select 1 from memberships v where v.conversation_id = c.id and v.principal_id = s.owner and v.left_seq is null)
               then coalesce(nullif(c.title, ''), '${NO_GROUP_TITLE}') else '${LEFT_GROUP_TITLE}' end`,
-  name: (saved = "null") =>
-    `case when p.kind = 'agent' and not exists (select 1 from agents v where v.principal_id = p.id and v.deleted_at is null)
-          then '某人' else coalesce(${saved}, p.display_name) end`,
+  name: (saved = "null") => `coalesce(${saved}, p.display_name)`,
 };
 
 /**

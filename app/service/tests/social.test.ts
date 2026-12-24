@@ -77,19 +77,17 @@ describe("friend requests", () => {
     expect((await social(b)).json.friends).toEqual([]);
   });
 
-  it("a request older than 24h cannot be accepted and reads as expired", async () => {
+  it("a request older than three days cannot be accepted and reads as expired", async () => {
     const [a, b] = [await signUp(app, "alice"), await signUp(app, "bob")];
     const id = (await send(a, b)).json.id;
     const { rows } = await db.query<{ hours: string }>(
       "select extract(epoch from expires_at - created_at) / 3600 as hours from friend_requests where id = $1",
       [id],
     );
-    expect(Number(rows[0]!.hours)).toBe(24);
+    expect(Number(rows[0]!.hours)).toBe(72);
 
     await db.query("update friend_requests set expires_at = now() - interval '1 minute' where id = $1", [id]);
     expect((await api(app, b, "GET", `/api/friend-requests/${id}`)).json.status).toBe("expired");
-    expect((await social(b)).json.incoming).toEqual([]);
-    expect((await social(a)).json.outgoing).toEqual([]);
 
     const res = await decide(b, id, "accept");
     expect(res).toMatchObject({ status: 409, json: { error: "request_expired" } });
@@ -99,6 +97,38 @@ describe("friend requests", () => {
 
     // An expired request does not hold the pair's pending slot.
     expect((await send(b, a)).status).toBe(201);
+  });
+
+  it("one nobody answered stays listed for both, past its deadline, for a week or until one of them asks again", async () => {
+    const [a, b] = [await signUp(app, "alice"), await signUp(app, "bob")];
+    const id = (await send(a, b)).json.id;
+    const past = (days: number) => db.query("update friend_requests set created_at = now() - make_interval(days => $2 + 3), expires_at = now() - make_interval(days => $2) where id = $1", [id, days]);
+    const listed = async () => [(await social(b)).json.incoming, (await social(a)).json.outgoing].map((rows: any[]) => rows.map((r) => [r.id, Date.parse(r.expiresAt) < Date.now()]));
+
+    await past(1);
+    expect(await listed()).toEqual([[[id, true]], [[id, true]]]);
+    // (Also once an attempt to answer wrote down that it had lapsed.)
+    expect((await decide(b, id, "accept")).json.error).toBe("request_expired");
+    expect(await listed()).toEqual([[[id, true]], [[id, true]]]);
+    await past(8);
+    expect(await listed()).toEqual([[], []]);
+
+    await past(1);
+    const again = (await send(b, a)).json.id;
+    expect(await listed()).toEqual([[], []]);
+    expect((await social(a)).json.incoming).toMatchObject([{ id: again }]);
+    // The last word between them was no: the older one does not come back with it.
+    expect((await decide(a, again, "reject")).status).toBe(200);
+    expect(await listed()).toEqual([[], []]);
+  });
+
+  it("one that lapsed goes from the list of whoever blocks the other, who sees nothing of the block", async () => {
+    const [a, b] = [await signUp(app, "alice"), await signUp(app, "bob")];
+    const id = (await send(a, b)).json.id;
+    await db.query("update friend_requests set expires_at = now() - interval '1 minute' where id = $1", [id]);
+    expect((await api(app, b, "PUT", `/api/blocks/${a.id}`)).status).toBe(200);
+    expect((await social(b)).json.incoming).toEqual([]);
+    expect((await social(a)).json.outgoing).toMatchObject([{ id }]);
   });
 
   it("a lapsed pending request is persisted as expired when a new request touches the pair", async () => {

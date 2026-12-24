@@ -433,11 +433,11 @@ describe("the company line (§3.5, §8.3: 「{Agent} 是外接的 {产品}，{Ag
     expect("external" in dark.body).toBe(false);
     // Off: the formatter adds no statement (it returns before reading); on, it adds exactly its one read.
     expect(lit.texts.length).toBe(dark.texts.length + 1);
-    // The initiator deleted since the ask: 某人 in the sentence, no line and no metadata for it.
+    // The initiator deleted since the ask: its name in the sentence, no line and no metadata for it.
     const gone = await seeded();
     await db.query("update agents set deleted_at = now() where principal_id = $1", [x.id]);
     const after = await deliverReceived(gone, true);
-    expect(after.body.text).toBe("甲的某人替甲来找乙助谈一件事");
+    expect(after.body.text).toBe("甲的旧阿外替甲来找乙助谈一件事");
     expect("external" in after.body).toBe(false);
   });
 

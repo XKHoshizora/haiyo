@@ -124,7 +124,11 @@ describe("private fields", () => {
     await read("search", "GET", `/api/conversations/${conv}/search?q=${SECRET.note}`);
     await read("global search", "GET", `/api/search?q=${SECRET.note}`);
     await read("catch-up", "POST", "/api/sync/catchup", { positions: { [conv]: 0 } });
-    for (const [label, body] of bodies) {
+    // (The one thing the visitor is told of the pause, on their own message and as a group tells it: their words will not be answered.)
+    const told = bodies.find(([l]) => l === "history")![1] as { messages: { clientTxn?: string; senderId: string; refused?: unknown }[] };
+    expect(told.messages.filter((m) => "refused" in m).map((m) => [m.senderId, m.refused])).toEqual([[v.id, [{ agentId: agent.id, reason: "paused" }]]]);
+    for (const [label, sent] of bodies) {
+      const body = JSON.parse(JSON.stringify(sent, (k, value) => (k === "refused" ? undefined : value))) as unknown;
       const text = JSON.stringify(body);
       for (const value of [SECRET.persona, SECRET.reasoning]) expect([label, value, text.includes(value)]).toEqual([label, value, false]);
       const keys = keysOf(body);

@@ -563,7 +563,7 @@ test.describe("an Agent's thread", () => {
     // The owner watches the thread from the Agent's page (the Agents section, not the chat list).
     await bo.page.goto(ON);
     await openAgentDetail(bo.page, y.name);
-    await bo.page.getByRole("tab", { name: "别人" }).click();
+    await bo.page.getByRole("tab", { name: "参与的会话" }).click();
     const tab = bo.page.getByRole("region", { name: "Agent 管理" });
     await tab.getByRole("list", { name: `${y.name}和别人的对话` }).getByRole("button").first().click();
     const watched = chatPane(bo.page, `${y.name}和${ann.displayName}`);
@@ -604,7 +604,7 @@ test.describe("an Agent's thread", () => {
     // The owner watches the thread from the Agent's page (the Agents section, not the chat list).
     await bo.page.goto("/");
     await openAgentDetail(bo.page, y.name);
-    await bo.page.getByRole("tab", { name: "别人" }).click();
+    await bo.page.getByRole("tab", { name: "参与的会话" }).click();
     const tab = bo.page.getByRole("region", { name: "Agent 管理" });
     await tab.getByRole("list", { name: `${y.name}和别人的对话` }).getByRole("button").first().click();
     const watched = chatPane(bo.page, `${y.name}和${ann.displayName}`);

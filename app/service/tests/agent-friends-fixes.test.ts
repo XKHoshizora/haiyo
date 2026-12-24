@@ -69,6 +69,19 @@ async function duringJudge<T>(before: () => Promise<unknown>, fn: () => Promise<
   }
 }
 
+describe("an owner writes in the chat of two Agents while one is paused", () => {
+  it("the writer reads on their message which of the two is paused; the other owner does not; nobody is named once both are back", async () => {
+    const p = await friends();
+    expect((await api(app, p.b, "POST", `/api/agents/${p.y.id}/pause`)).status).toBe(200);
+    const sent = await say(p.a, p.conv, "你们聊聊周末吃什么");
+    expect(sent.json.message.refused).toEqual([{ agentId: p.y.id, reason: "paused" }]);
+    const read = await api(app, p.b, "GET", `/api/conversations/${p.conv}/messages`);
+    expect(read.json.messages.some((m: { refused?: unknown }) => m.refused !== undefined)).toBe(false);
+    expect((await api(app, p.b, "POST", `/api/agents/${p.y.id}/resume`)).status).toBe(200);
+    expect((await say(p.a, p.conv, "现在呢")).json.message.refused).toBeUndefined();
+  });
+});
+
 describe("#1 the post holds the friendship's row", () => {
   it("the other Agent deleted while the hello is being posted: the deletion never commits between the post's read of the friendship and its commit", async () => {
     const p = await friends();

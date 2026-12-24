@@ -369,6 +369,15 @@ describe("each thing as the app shows it today", () => {
     expect(page(files, "点名")).toContain("问 @老同学 和 @已注销用户 一声");
   });
 
+  it("a friend request nobody answered in time says so, as the app's list does", async () => {
+    const [me, late, now] = [await person("asked"), await person("late"), await person("now")];
+    for (const who of [late, now]) expect((await api(app, who, "POST", "/api/friend-requests", { handle: me.handle })).status).toBe(201);
+    await db.query("update friend_requests set created_at = now() - interval '4 days', expires_at = now() - interval '1 day' where from_id = $1", [late.id]);
+    const files = await download(me);
+    expect(data(files).requests.received.map((r: { handle: string; lapsed?: boolean }) => [r.handle, r.lapsed ?? false])).toEqual([[now.handle, false], [late.handle, true]]);
+    expect([...files.values()].join("\n").split("已过期").length - 1).toBe(1);
+  });
+
   it("who left and erased their account is called so from the first line on, also in what was written long before they said or did anything", async () => {
     const [me, friend, left] = [await person("mina"), await person("friend"), await person("left")];
     // (I came later: the line that names everybody of the beginning is not mine to read.)

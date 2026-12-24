@@ -583,7 +583,8 @@ come from the session, never from the request.
   receipt says what was ended under the disable's own locks: `{personId, alreadyDisabled, ended: {running, queued,
   errands}, sessions}`; the audit row `{alreadyDisabled, running, queued, errands, sessions}`.
 - `person.restore {personId}` (`normal`) lifts the person's disable alone: nothing that was ended resumes, and an Agent's
-  own operator ban stays. Receipt `{personId, wasDisabled}`.
+  own operator ban stays. Receipt `{personId, wasDisabled}`. After a disable and after a restore, whoever has a chat with the
+  person or one of their Agents is told it changed (`src/accounts/announce.ts`).
 
 **The owners' notice of a report** (`src/admin/report-notice.ts`). The terms promise that a person reads and handles a report within 24
 hours; until this, the only way to learn of one was to open the queue. A new report — of an Agent (`POST /api/reports`) or of a look
@@ -2192,8 +2193,9 @@ answers any path that names nothing. 409 `agent_deleted`; 404 `not_found` unless
 it does not reply. Its reply in progress ends for good, decided in the pause's own transaction: a queued one is
 `cancelled` at once (`run` pushed), a running one is never posted — also if you resume before the model has finished —
 and ends `cancelled`; once this answers, nothing more from the Agent is posted and no further `delta` of that reply
-reaches you (see Agents and runs). Resuming starts nothing: what was written during the pause is not answered; your next
-message is, with everything before it in what the Agent is shown.
+reaches you (see Agents and runs). Someone else who writes to the Agent meanwhile reads on their message that it is paused
+(Refused calls). Resuming starts nothing: what was written during the pause is not answered; your next message is, with
+everything before it in what the Agent is shown.
 
 #### `POST /api/agents/:id/resume`
 
@@ -2209,7 +2211,8 @@ a queued reply is `cancelled` `agent_paused` (`run` pushed), a running one is ne
 conversation and history stay readable, sending there is 403 `cannot_send` `{"reason": "agent_deleted"}`; its reply in
 progress ends as on a pause, with `agent_deleted`; its memory changes still waiting for your decision — pending cards — are
 discarded in the same transaction, so no card of it is left with actions, its appellations are deleted there too: the
-Agent then answers with `appellations` empty, and so is its rolling summary of its own conversation, Agents and runs). → 200 Agent; 404 `not_found` unless yours.
+Agent then answers with `appellations` empty, and so is its rolling summary of its own conversation, Agents and runs; its timers
+stop there, `why` `deleted`: An Agent's timers). → 200 Agent; 404 `not_found` unless yours.
 
 It also leaves every group it is in, before the answer: once the delete itself has committed, one transaction per group
 appends a `member_left` notice there (`actorId` you, `principalId` the Agent; pushed as any leaving) whose seq ends its
@@ -3158,8 +3161,8 @@ the owner's lines only where it came from; later replies see it,
 short, before the answer — the lines only to a reply whose readers could see them all where they were said — never as if the owner had just
 written. The answer is an ordinary message (it rings as any message there does) marked `timed`. A service that was down fires once, late.
 With a reply of the Agent queued or running there, or the owner's replies of the minute used, it stays due and goes after. The Agent
-paused or without a model: that moment is skipped quietly (`missed`; a once ends `done` with why); deleted, or the room closed or gone:
-the timer stops. A reply that fails for a passing reason, or is lost with the service, is tried again by the system as any reply is
+paused or without a model: that moment is skipped quietly (`missed`; a once ends `done` with why); the room closed or gone:
+the timer stops. Deleting the Agent stops all of its timers in the delete itself. A reply that fails for a passing reason, or is lost with the service, is tried again by the system as any reply is
 (Automatic retry: the same waits, the same step to a site model's backup), from the same fact; the timer's next moment waits behind it. An Agent's stay in a room ending (taken out, or leaving with its owner) ends its timers there at that moment (a trigger
 on `memberships`). Its reply refused for the owner's points ends `cancelled` with nothing shown (`missed` `points`); one that failed, the
 system's own tries used up, is its owner's to see (`missed` `failed`, also when the last try was lost with the service) and nothing to the
@@ -5272,7 +5275,9 @@ person's password, checked against their login (403 `wrong_password`, nothing ch
 (`principals.deletion_requested_at`; asked again, it stays), everything of theirs at work stopped as an operator's disable stops it — their
 live errands end as an Agent's deletion ends them (`unavailable`, cause `deleted`: the other owner reads that the other side cannot go on) —,
 every session deleted (their push devices with them; after commit the sockets close) and one mail (`account_deletion`) saying until when a
-sign-in brings it back. → 200 `{"ok": true, "finalAt": ISO}` (14 days on). Limit: 5 a minute per person.
+sign-in brings it back. → 200 `{"ok": true, "finalAt": ISO}` (14 days on). Limit: 5 a minute per person. After the commit, and again after
+the sign-in that brings them back, everyone who has a direct chat with them, or a chat with one of their Agents, is told that chat changed
+(`{"type": "conversation"}`; `src/accounts/announce.ts`), so an open page says who is gone, and who is back, without a reload.
 
 **Deleting an account** (the owner's rulings of 2026-12-16, after WeChat's 注销; docs/design/2026-12-16-public-trial-readiness.md). From the
 request on, the person is not there to anyone: `principals/active.ts` `principalDisabledSql` — the one "is this person active" every boundary
@@ -5504,18 +5509,21 @@ picked, and the message that would carry it is refused.
 {
   "friends":   [{ "id": "…", "handle": "bob", "displayName": "Bob", "avatarVersion": 0 }],   // by handle
   "incoming":  [{ "id": "<request id>", "principal": { "id", "handle", "displayName", "avatarVersion" }, "createdAt": "…", "expiresAt": "…" }],
-  "outgoing":  [ /* the same shape; principal is the recipient */ ],             // both newest first, live pending only
+  "outgoing":  [ /* the same shape; principal is the recipient */ ],             // both newest first
   "blocked":   [{ "id", "handle", "displayName", "avatarVersion", "kind": "human" | "agent" }],     // whom you blocked, by handle (an Agent by its full handle; a deleted Agent is not listed)
   "blockedBy": []                                                                                  // always empty (pages opened before 2026-12-24 read it)
 }
 ```
 
-Refetch it on a `social` push.
+`incoming` and `outgoing` are the requests that can still be answered, and for 7 days after its deadline
+(`LAPSED_SHOWN_DAYS`) one nobody answered: its `expiresAt` is past, the client reads 已过期 and offers to ask again. Such a
+one is listed for both only while it is the last request between the two, and not to somebody who blocked the other; it
+counts in no number. Refetch on a `social` push.
 
 #### `POST /api/friend-requests`
 
 *Session: required.* Body: `handle` (as for lookup). → 201 `{"id": "<request id>"}`. The request expires after
-24 hours.
+three days (`REQUEST_TTL_HOURS`).
 
 - Errors: 404 `not_found` (no such handle), 400 `invalid_request` (yourself), 403 `blocked` (you blocked them), 403
   `refused` (they blocked you), 409 `already_friends`, 409 `request_pending` (a live request between the two exists, in
@@ -5533,7 +5541,7 @@ expired). 404 `not_found` unless you sent or received it.
 *Session: required.* No body. The recipient accepts. → 200 `{"ok": true, "conversationId": "<direct chat id>"}`.
 
 - Errors: 404 `not_found` (unknown, not yours, or you are the sender), 409 `request_not_pending` (already
-  decided or recorded as expired), 409 `request_expired` (pending but past 24 h; from now on it is
+  decided or recorded as expired), 409 `request_expired` (pending but past its three days; from now on it is
   `expired`), 403 `blocked` (you blocked them), 403 `refused` (they blocked you).
 - Pushes: `social` to both; `conversation` for the direct chat (a new one, or a re-opened one with its
   `friendship_restored` notice as `message`).
@@ -6596,11 +6604,12 @@ lane A's A8a builds it): `errand` (A's card) `{"state", "reason", "target": Agen
 alone); `errand_vault` `{"notes": [{"kind", "id", "text", "answer"}], "open", "version"}` (`kind` `owner` | `self`, as in the per-note route);
 `errand_line` `{"code"}`, `code` `done` | `withdrawn` | `ended_self` | `ended_other` | `private` | `expired` | `declined` | `needs_approval` | `unavailable_other` | `unavailable_self` | `too_long` | `said` | `asks_you`.
 The stored text is system wording (`renderNotice`, conversations/system.ts), with the names as stored with the errand (the four display
-names the errand was asked with; an Agent deleted since reads 某人), never the names now. `version` the errand's card version, a whole number that only rises:
+names the errand was asked with, also of an Agent deleted since), never the names now. `version` the errand's card version, a whole number that only rises:
 every change of what a card shows raises it (all three cards of an errand carry the same one), and a client applies a copy of a card only
 when its `version` is not below the one it holds; a card drawn again after a change is pushed again to its owner's open pages (a `message`
 push of the same seq), and A's own conversation is announced changed (`conversation`), after which the cards that still offer something are
-fetched again. `targetName` Y's display name as stored with the errand (某人 once Y is deleted): what names Y when `target` is null.
+fetched again. With the cards, S is announced changed (`conversation`) to its two owners: whoever has it open fetches its `errand` again and
+sees the end at once, however it came. `targetName` Y's display name as stored with the errand: what names Y when `target` is null (a deleted Y too).
 Each card is built when it is read (src/errands/deliver.ts `errandWireOf`) and sent to the owner it was delivered to alone (A's card,
 the vault card and A's lines to A; B's card to B), on every read path; anyone else is sent nothing of the message. Its values:
 `state` `drafting` | `holding` | `open` | `done` | `ended`; `reason` null, or once ended `cancelled` | `withdrawn` | `private` |
@@ -7333,10 +7342,12 @@ its sender again with it. Nobody else's copy ever carries it — but an Agent's 
 redesign C-d): a limit's refusal of that call is recorded for the person behind the relay (`call_refusals.sender_id`), whose copy of
 the Agent's message alone carries it and who is pushed it again, the web drawing the line under the Agent's message; a relay nobody
 is behind records nothing. A direct group mention also records `owner_only` when only the owner may call the Agent,
-`paused` when paused, or `unavailable` when the Agent cannot reply or access was refused (migration 167).
+`paused` when paused, or `unavailable` when the Agent cannot reply or access was refused (migration 167). So does a message to
+an Agent in a person's own chat with it (someone else's Agent), and an owner's in the chat of two Agent friends — for each of the two that
+is paused or has no model —, where nothing else would say why nobody answers; in a group of Agents, a mention.
 No private block or access setting is identified. The web shows one line per reason under
 the sender's message, the refused Agents' names before it: “「小助手」：这个 Agent 今天不能再回复别人了” (`others_limit`),
-“「小助手」：太频繁，稍后再试” (`too_often`); an Agent whose name the client does not know is counted instead
+“「小助手」：太频繁，稍后再试” (`too_often`), “「小助手」：已暂停，恢复后请再 @ 一次” in a group and “…恢复后请再发一次” elsewhere (`paused`); an Agent whose name the client does not know is counted instead
 (“「小助手」和另外 1 个 Agent：…”), and with none known the reason stands alone. A copy older than one that carries a refusal (the
 send's answer after a later push) never takes a line away: the lines are merged by Agent.
 
@@ -11018,5 +11029,5 @@ full-width letters never match ASCII ones, `ß` does not match `SS`.
 | 6 | A retry id reused in another conversation silently drops the second message | `tests/messages.test.ts` "same clientTxn twice in one conversation stores one message; the same clientTxn in a second conversation stores a new message there" |
 | 7 | Sign-in time tells whether an account exists; no rate limit | `tests/auth.test.ts` "a wrong password takes about as long for an existing as for a non-existing e-mail", "the 11th sign-in attempt for one account from one address is 429 …", "one address cycling through many e-mails …", "password reset answers identically …"; `tests/answer-floor.test.ts` (reset request and registration take as long for an e-mail with an account as without) |
 | 8 | The sync cursor is a site-wide counter (anyone sees site-wide activity); a late joiner sees how many messages came before them | site-wide: no global id or counter anywhere — `tests/sync.test.ts` "initial sync contains only my conversations …", `tests/search.test.ts` "the cursor does not reveal how many messages exist site-wide", `tests/enumeration.test.ts`. Per conversation, seqs are gapless and count messages from before you joined (`lastSeq`, the join notice's seq): kept by design, see the client contract |
-| 9 | Approvals never expire; an old approval still works after removal | batch 1 has no join approvals (members add their friends directly; expansion approval is batch 3). Friend requests expire after 24 h — `tests/social.test.ts` "a request older than 24h cannot be accepted and reads as expired"; a removed member loses access at once — `tests/messages.test.ts` "removed member gets 404 on every read and write …", `tests/enumeration.test.ts`, `tests/concurrency.test.ts` "… racing removal of the sender from a group" |
+| 9 | Approvals never expire; an old approval still works after removal | batch 1 has no join approvals (members add their friends directly; expansion approval is batch 3). Friend requests expire after three days — `tests/social.test.ts` "a request older than three days cannot be accepted and reads as expired"; a removed member loses access at once — `tests/messages.test.ts` "removed member gets 404 on every read and write …", `tests/enumeration.test.ts`, `tests/concurrency.test.ts` "… racing removal of the sender from a group" |
 | 10 | Several malformed parameters cause 500s | `tests/fuzz.test.ts` (the 500s it found are fixed and pinned in `tests/auth.test.ts` "inputs Better Auth answered with a 500 are refused with 400 first …" and `tests/health.test.ts`) |

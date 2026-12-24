@@ -25,7 +25,7 @@ import { LearnedStrip } from "./LearnedStrip.jsx";
 import { SelfText } from "./SelfText.jsx";
 import { AgentActivity } from "./AgentActivity.jsx";
 import { AgentTimers } from "./Timers.jsx";
-import { AgentOthersTab } from "./AgentOthers.jsx";
+import { AgentOthersChats, AgentOthersTab } from "./AgentOthers.jsx";
 import { CloudStep, CONNECT_COPY, CONNECT_FORGET_COMMAND, CONNECT_ROUTES, PairingStep, RestartLine, connectCopyOf, connectsVia, useHandedOut } from "./ConnectAgent.jsx";
 import { AgentLook } from "./LookPicture.jsx";
 import { Plus, ChevronLeft, Pencil, Pause, Play, Trash2 } from "../icons.js";
@@ -675,8 +675,8 @@ export function AgentsList() {
 }
 
 /**
- * Where it talks: its conversation with me, and the groups it is a member of now (as the conversations held here say,
- * in the chat list's order).
+ * Where it talks: its conversation with me, the groups it is a member of now, and its chats with others, which stand nowhere else (as the
+ * conversations held here say, in the chat list's order).
  */
 function Conversations({ agent }) {
   const { state, dispatch, actions } = useStore();
@@ -717,6 +717,7 @@ function Conversations({ agent }) {
         ))}
         {!id && groups.length === 0 && <li className="rows-empty">{`${agent.name}还没有参与任何会话`}</li>}
       </ul>
+      <AgentOthersChats agent={agent} />
     </>
   );
 }
@@ -753,6 +754,15 @@ function ProfileWithLook({ agent, children }) {
 function DeleteModal({ agent, onClose }) {
   const { actions, dispatch } = useStore();
   const { busy, run } = useAction();
+  /** How many things it was still to do at a set time. (Not read: the question stands without them.) */
+  const [due, setDue] = useState(0);
+  useEffect(() => {
+    let here = true;
+    actions.loadAgentTimers(agent.id).then((r) => here && r.ok && setDue(r.value.filter((t) => t.state === "on" || t.state === "paused").length));
+    return () => {
+      here = false;
+    };
+  }, [actions, agent.id]);
   const confirm = async () => {
     const res = await run("delete", () => settled(actions.deleteAgent(agent.id)), refusalText);
     if (!res.ok) return;
@@ -779,6 +789,7 @@ function DeleteModal({ agent, onClose }) {
         <li>删除后不可恢复。</li>
         <li>聊天记录会保留，只能查看。</li>
         <li>{agent.name}不会再回复。账号名 {agent.handle} 可以给你的新 Agent 再用。</li>
+        {due > 0 && <li>{due} 件到点做的事会一起停掉。</li>}
       </ul>
     </Modal>
   );

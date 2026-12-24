@@ -27,7 +27,8 @@
 /* Who asks and until when is what the answer rests on: beside the two buttons it wraps instead of being cut. */
 .social-row .row-preview { white-space: normal; overflow-wrap: anywhere; }
 .social-row-actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; flex: none; }
-.social-convs .row { width: 100%; }
+/* (In line with the rows of the conversations above them, `.member-rows`.) */
+.social-convs .row { width: 100%; padding-inline: 1px 4px; }
 
 /* ───────── the social chat: who watches, said in the chat column and wrapping inside it */
 .social-note {
