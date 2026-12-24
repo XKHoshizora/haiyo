@@ -6077,8 +6077,9 @@ the tab and saves it under that name (iOS Safari names the tab and a shared or s
 
 #### `GET /api/attachment-text/:id`
 
-*Session: required.* The beginning of a file as text, for opening it inside the app: `200 {"kind": "xlsx"|"docx"|"pptx"|"text", "text": "…",
-"end": true|false, "pictures"?: true}`. `text` is what `read_file` gives an Agent (File views under Attachments), from the file's start and at most 16,000 characters (code points);
+*Session: required.* The beginning of a file as text, for opening it inside the app: `200 {"kind": "xlsx"|"docx"|"pptx"|"text"|"markdown", "text": "…",
+"end": true|false, "pictures"?: true}`. `text` is what `read_file` gives an Agent (File views under Attachments) — of a Word document an Agent
+made here, the Markdown it was written from (`markdown`) —, from the file's start and at most 16,000 characters (code points);
 `end` is false when the file goes on after them; `pictures` is there when a workbook, Word file or deck holds pictures, charts or diagrams, which `text` never shows. `:id` is the attachment's id, and who may read it is decided exactly as for
 `GET /api/attachments/:id`: everything else is the same 404 `not_found`, also when the right went while the call waited for the reader.
 
@@ -10899,7 +10900,8 @@ who opened it, with the same reader and limits as the preview; nothing is kept. 
 other views, without taking one of the places Agents wait in; an Agent's read or an upload's preview that arrives stops it, and
 it starts again behind them. One 10 s deadline (`VIEW_WAIT_MS`) covers every wait, the blob reads and the child (`timeout`), and
 a client that leaves stops the child. After a wait, and whenever it starts again, the right to read is asked again. UTF-8 text is read in process, also where
-reading is off. Each view logs only `file_view`, its outcome (`shown` or the refusal's code) and the format when known.
+reading is off. A Word document an Agent made here is not read at all: its headings, lists and tables are in the Markdown kept beside it
+(`attachments.made`), which is given as it is, each picture as its caption. Each view logs only `file_view`, its outcome (`shown` or the refusal's code) and the format when known.
 
 **Send.** `POST /api/conversations/:id/messages {"attachmentId": "…", "text"?: "caption", "clientTxn": "…"}`
 makes a `file` message (caption 0–8000 characters, the rules of message text — bidi overrides and isolates and noncharacters

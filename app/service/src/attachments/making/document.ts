@@ -253,6 +253,9 @@ export const shownContent = (made: MadeDocument, number: (attachmentId: string) 
     return ref === null ? "(图片已不可用)" : `(${ref})`;
   });
 
+/** The stored Markdown for a person who opens the document in the app: each picture is its caption alone, in the place it stands. */
+export const viewedContent = (made: MadeDocument): string => made.content.replace(/^\s*!\[([^\]\n]*)\]\(\s*picture:\d+\s*\)\s*$/gm, "\n$1\n");
+
 /** What a chat shows under a made document's card (design §3): its title, its first three lines, and a PDF's pages. */
 export interface DocumentPreview {
   title: string;
