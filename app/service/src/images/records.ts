@@ -102,10 +102,8 @@ interface Row {
   attachment_id: string | null;
 }
 
-const COLUMNS = (g = "") =>
-  ["id", "owner_id", "agent_id", "conversation_id", "trigger_seq::text as trigger_seq", "n", "run_id", "state", "model", "reserved_micro::text as reserved", "free_micro::text as free", "balance_micro::text as balance", "subject", "refusal_class", "attachment_id"]
-    .map((c) => `${g}${c}`)
-    .join(", ");
+const COLUMNS =
+  "id, owner_id, agent_id, conversation_id, trigger_seq::text as trigger_seq, n, run_id, state, model, reserved_micro::text as reserved, free_micro::text as free, balance_micro::text as balance, subject, refusal_class, attachment_id";
 
 const toRecord = (r: Row): PictureRecord => ({
   id: r.id,
@@ -162,7 +160,7 @@ export async function openPictureMicroOfRun(q: Queryable, runId: string): Promis
 
 /** The record of the picture for one owner message (the key) — its latest attempt — whatever its state; null when the message has none. */
 export async function recordFor(q: Queryable, key: { agentId: string; conversationId: string; triggerSeq: number }): Promise<PictureRecord | null> {
-  const { rows } = await q.query<Row>(`select ${COLUMNS()} from image_generations where agent_id = $1 and conversation_id = $2 and trigger_seq = $3 order by n desc limit 1`, [
+  const { rows } = await q.query<Row>(`select ${COLUMNS} from image_generations where agent_id = $1 and conversation_id = $2 and trigger_seq = $3 order by n desc limit 1`, [
     key.agentId,
     key.conversationId,
     key.triggerSeq,
@@ -172,7 +170,7 @@ export async function recordFor(q: Queryable, key: { agentId: string; conversati
 
 /** The `stored` record of run `runId`, its row locked; null when it has none. (One at most: a reply draws one picture.) */
 export async function storedOfRun(t: Tx, runId: string): Promise<PictureRecord | null> {
-  const { rows } = await t.query<Row>(`select ${COLUMNS()} from image_generations where run_id = $1 and state = 'stored' order by created_at limit 1 for update`, [runId]);
+  const { rows } = await t.query<Row>(`select ${COLUMNS} from image_generations where run_id = $1 and state = 'stored' order by created_at limit 1 for update`, [runId]);
   return rows[0] ? toRecord(rows[0]) : null;
 }
 
@@ -247,7 +245,7 @@ export async function reserve(
      values ($1, $2, $3, $4, $10, $1, $5, 'reserved', $6, $7, $8,
              case when exists (select 1 from messages where conversation_id = $3 and seq = $4 and removed_at is not null)
                   then '' else $9 end, $11)
-     returning ${COLUMNS()}`,
+     returning ${COLUMNS}`,
     [o.ownerId, o.agentId, o.conversationId, o.triggerSeq, o.runId, o.quote.model, o.quote.priceVersion, part.promised.toString(), Array.from(o.subject).slice(0, 30).join(""), o.n ?? 1, o.greeting === true],
   );
   return { record: toRecord(rows[0]!) };
@@ -328,7 +326,7 @@ export class PictureNotStored extends Error {
 
 /** A locking read waits for any in-flight store to commit or roll back. A plain read can still see `dispatched` in that interval. */
 export async function lockRecord(q: Queryable, id: string): Promise<PictureRecord | null> {
-  const { rows } = await q.query<Row>(`select ${COLUMNS()} from image_generations where id = $1 for update`, [id]);
+  const { rows } = await q.query<Row>(`select ${COLUMNS} from image_generations where id = $1 for update`, [id]);
   return rows[0] ? toRecord(rows[0]) : null;
 }
 
