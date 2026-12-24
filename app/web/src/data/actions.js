@@ -69,6 +69,7 @@ import {
   dismissRunOf,
   dropWhisper,
   firstUnread,
+  unreadBelow,
   forgetShownNote,
   isUnsure,
   waitsForNetwork,
@@ -2096,6 +2097,8 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     jumpToUnread,
     /** The first line shown after `after` that the number on the chat counts (model.js `firstUnread`), or null. */
     firstUnread: (conversationId, after) => firstUnread(getModel(), conversationId, after),
+    /** What is new in the chat below the line `seen` (model.js `unreadBelow`): `{count, call}`, or null. */
+    unreadBelow: (conversationId, seen) => unreadBelow(getModel(), conversationId, seen),
     foundMessage,
     closeWindow: closeWindowOf,
     /** `before`: the previous page's `nextBefore` (a seq here). */

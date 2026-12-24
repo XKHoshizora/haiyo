@@ -301,6 +301,100 @@ describe("where the unread begins", () => {
     expect(line(21).getBoundingClientRect().bottom).toBeLessThanOrEqual(BOX);
   });
 
+  describe("what came below while I read further up", () => {
+    const downButton = () => document.querySelector(".first-new.down button");
+    const downText = () => downButton()?.textContent.trim() ?? null;
+    const atEnd = () => list().scrollTop === list().scrollHeight - BOX;
+    const say = (transport, seq, who = ANN, extra = {}) => push(transport, { type: "message", message: wire(G1, seq, who, `m${seq}`, extra) });
+
+    it("scrolled up, what others write is counted over the box, as in the list; pressed, or scrolled to by hand, it is in sight and the button goes", async () => {
+      const { transport, api } = await openApp(longGroup(100));
+      await openChat("周末小组");
+      await say(transport, 101);
+      expect([downButton(), atEnd()]).toEqual([null, true]);
+      await elapse(600);
+      await scrollTo(85, 0);
+      expect(downButton()).toBeNull();
+      const there = list().scrollTop;
+      await say(transport, 102);
+      await say(transport, 103, ME_ID);
+      await say(transport, 104, BO);
+      expect([downText(), list().scrollTop]).toEqual(["2 条新消息", there]);
+      expect(upButton()).toBe(downButton());
+      await elapse(600);
+      expect(api.markRead).not.toHaveBeenCalledWith(G1, 104);
+      await click(downButton());
+      expect([downButton(), atEnd()]).toEqual([null, true]);
+      await elapse(600);
+      expect(api.markRead).toHaveBeenLastCalledWith(G1, 104);
+
+      await scrollTo(85, 0);
+      for (let seq = 105; seq <= 116; seq += 1) await say(transport, seq);
+      expect(downText()).toBe("12 条新消息");
+      // Down to the third of them: nine are still below.
+      await scrollTo(107, BOX - ROW);
+      expect(downText()).toBe("9 条新消息");
+      await scrollTo(116, BOX - ROW);
+      expect(downButton()).toBeNull();
+    });
+
+    it("one of them calls me: it says so, goes to that line, and then has the number of what is below that", async () => {
+      const { transport } = await openApp(longGroup(100));
+      await openChat("周末小组");
+      await elapse(600);
+      await scrollTo(75, 0);
+      for (let seq = 101; seq <= 110; seq += 1) await say(transport, seq);
+      await say(transport, 111, BO, { text: "@Mei 到了吗", mentions: [{ id: ME_ID, start: 0, length: 4 }] });
+      for (let seq = 112; seq <= 130; seq += 1) await say(transport, seq);
+      expect(downText()).toBe("有人 @ 你");
+      await click(downButton());
+      const top = line(111).getBoundingClientRect().top;
+      expect([top >= 0, top < BOX, line(111).className.includes("flash")]).toEqual([true, true, true]);
+      expect(downText()).toMatch(/^1\d 条新消息$/);
+      await click(downButton());
+      expect([downButton(), atEnd()]).toEqual([null, true]);
+    });
+
+    it("scrolled up at once, before the chat was marked read: what was new as it was opened is above, never also below", async () => {
+      const { transport } = await openApp(longGroup(20));
+      await openChat("周末小组");
+      await scrollTo(85, 0);
+      expect([upButton().textContent.trim(), downButton()]).toEqual(["80 条新消息", null]);
+      await say(transport, 101);
+      expect(downText()).toBe("1 条新消息");
+    });
+
+    it("what I send takes me down, and the button with it", async () => {
+      const { transport } = await openApp(longGroup(100));
+      await openChat("周末小组");
+      await elapse(600);
+      await scrollTo(75, 0);
+      await say(transport, 101);
+      expect(downText()).toBe("1 条新消息");
+      fireEvent.change(screen.getByRole("textbox", { name: "消息内容" }), { target: { value: "好" } });
+      await click(button("发送"));
+      expect([downButton(), atEnd()]).toEqual([null, true]);
+    });
+
+    it("opened at a line found far above what is new: that is below", async () => {
+      await openApp({ ...longGroup(97), api: { ...longGroup(97).api, searchAll: vi.fn(async () => ({ messages: [wire(G1, 75, ANN, "找这句")], nextBefore: null, principals: {} })) } });
+      fireEvent.change(document.querySelector(".list-col input"), { target: { value: "找这句" } });
+      await elapse(1000);
+      await click([...document.querySelectorAll(".list-col button")].filter((b) => b.textContent.includes("找这句")).at(-1));
+      await flush();
+      expect([line(75).className.includes("flash"), downText()]).toEqual([true, "3 条新消息"]);
+    });
+
+    it("a group I only watch: something new, without a number", async () => {
+      const { transport } = await openApp(longGroup(100, { fields: { myRole: "observer" } }));
+      await openChat("周末小组");
+      await elapse(600);
+      await scrollTo(75, 0);
+      await say(transport, 101);
+      expect(downText()).toBe("新消息");
+    });
+  });
+
   it("the jump fails: it says so, and the button stays to be pressed again", async () => {
     const { api } = await openApp({ ...longGroup(20), api: { listMessages: vi.fn(async () => Promise.reject(new Error("offline"))) } });
     await openChat("周末小组");

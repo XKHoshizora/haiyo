@@ -527,6 +527,21 @@ export function firstUnread(state, conversationId, after) {
   return list.find((m) => asksForAttention(conv, m, state, after))?.seq ?? null;
 }
 
+/**
+ * What the number on a chat counts below `seen` (the last line of its newest ones that was in sight), and is not read: `{count, call}`, null when
+ * there is nothing. `count` is 0 where there is no number (a group I only watch); `call` is the first of them that calls me, by its seq, or null.
+ */
+export function unreadBelow(state, conversationId, seen) {
+  const conv = state.conversations[conversationId];
+  if (!conv) return null;
+  const list = state.messages[conversationId] ?? [];
+  const after = Math.max(seen, conv.readSeq, attentionAfter(conv));
+  const lines = list.filter((m) => asksForAttention(conv, m, state, after));
+  const count = holdsAfter(conv, list, after) ? lines.length : Math.max(conv.unread, lines.length);
+  if (count === 0) return null;
+  return { count: watchesGroup(conv) ? 0 : count, call: lines.find((m) => callsMe(m, state))?.seq ?? null };
+}
+
 function metadata(entry) {
   const isGroup = entry.type === "group";
   const isAgent = entry.type === "agent";

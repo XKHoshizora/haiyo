@@ -8,6 +8,7 @@ export {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronsDown,
   ChevronsUp,
   CircleAlert,
   CircleCheck,
