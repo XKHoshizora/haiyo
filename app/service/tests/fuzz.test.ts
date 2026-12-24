@@ -740,7 +740,7 @@ describe("fuzz", () => {
       // tests/memory-manners*.test.ts reach its routes with it on.
       if (route.url.startsWith("/api/agents/:id/manners/")) continue;
       // So does what an Agent writes about itself, shown to nobody by default: tests/memory-self.test.ts reaches its routes with it on.
-      if (route.url.startsWith("/api/agents/:id/self/")) continue;
+      if (route.url.startsWith("/api/agents/:id/self")) continue;
       const deep =sent[i]!.filter((x) => x.label.endsWith("[signed in]") && !SHALLOW.has(x.status));
       expect([name, deep.length > 0]).toEqual([name, true]);
     }
