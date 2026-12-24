@@ -204,9 +204,6 @@ export async function personNews(q: Queryable, errandId: string): Promise<boolea
   return rows[0]?.news === true;
 }
 
-// (One life, §7: R1b's `reopenSettled`, `owePersonLate` and R2 B's `answeredSql`, and R3's `closeSuperseded` are gone — a person card is
-// never settled, reopened nor superseded; how it closed is `personCloseSql` below.)
-
 /**
  * One life (docs/design/2026-12-08-person-card-one-life.md §1, §6): SQL on errand row `e` (an alias) of a PERSON card — how it closed, the
  * `close` A's card and A's sync carry (P's side reads only whether it is set): null while it is not closed (`drafting`, `holding`, `open`);
@@ -990,14 +987,13 @@ export async function oweFinal(t: Tx, errandId: string, side: Side): Promise<boo
  * number) is written here FOR this obligation (`lineFor`: its delivery key on the line, R2S) to that side's owner, and the refusal names
  * it (`line_id`) — the table refuses a refusal naming any other line. Refused before (told or not yet): one try more, its line kept, no new
  * line. R2S (D2): the refusal is NOT its discharge — the obligation is discharged, and a late one's later words re-derived (C2), in the
- * transaction that stores that line in the owner's chat (deliver.ts `storeDelivery`); `_late` is no longer read here.
+ * transaction that stores that line in the owner's chat (deliver.ts `storeDelivery`).
  */
 // Test seam: Exercise delivery and retry of a refusal for one specific obligation.
 export async function refuseOwed(
   t: Tx,
   runId: string,
   told: { code: LineCode; n?: number },
-  _late: { config?: { errands: { lateReports: number } }; clamp?: QueueClamp } = {},
 ): Promise<boolean> {
   await t.query("select 1 from errands e join agent_runs r on r.errand_id = e.id where r.id = $1 for no key update of e", [runId]);
   // (R2S: its obligation is the row of its kind that is owed — or, discharged already, a final's, or the late one fixed to what the run

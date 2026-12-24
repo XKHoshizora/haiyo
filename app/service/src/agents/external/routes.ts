@@ -45,12 +45,12 @@ const listReply = z.object({
  * waiting calls, grouped when read), 让它处理 / 全部让它处理 (one route: the calls shown, by id) and 忽略. Owner only: anyone else, and an
  * id that is no Agent, gets the 404 of an id that does not exist. Whether the Agent is external is read by the route's own owner query
  * (`readOwnedAgent` with the seam's `standingSql`): an in-site Agent has no 留言 and nothing of S4 runs for it. A release is refused in a
- * reduced form (409 `owner_only`), while the Agent is not bound (409 `agent_offline`), paused or deleted. `seam`: the external seam
- * (S1/S8 wire it as `config.external`); absent, every Agent is in-site.
+ * reduced form (409 `owner_only`), while the Agent is not bound (409 `agent_offline`), paused or deleted. Without the external seam
+ * (`config.external`) every Agent is in-site.
  */
-export function registerExternalRoutes(app: FastifyInstance, o: { seam?: () => ExternalSeam | undefined } = {}): void {
+export function registerExternalRoutes(app: FastifyInstance): void {
   const { db } = app.deps;
-  const seamOf = o.seam ?? (() => (app.deps.config as WithExternal).external);
+  const seamOf = () => (app.deps.config as WithExternal).external;
   const api = app.withTypeProvider<ZodTypeProvider>();
   const readLimit = perPrincipalLimit(app, 60);
   const writeLimit = perPrincipalLimit(app, 60);

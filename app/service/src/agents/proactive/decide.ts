@@ -301,7 +301,7 @@ interface Answered {
 /**
  * The answers to what was `asked`, nothing else. The winner: the Agent option with the highest pick probability (ties:
  * the lowest id — options are in id order); none unless every option asked, `nobody` too, has a probability — a maximum
- * over part of them is no answer — and they sum to about 1 (`PICK_SUM`) (`partial`: the pick missing, part of it, or
+ * over part of them is no answer — and they sum to about 1 (occasion.ts `topOption`; `partial`: the pick missing, part of it, or
  * not a choice's probabilities).
  */
 function answered(options: readonly Option[], answers: ReadonlyMap<string, Answer>, asked: ReadonlySet<string>): Answered & { partial: boolean } {

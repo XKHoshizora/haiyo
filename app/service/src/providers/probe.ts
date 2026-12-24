@@ -3,7 +3,7 @@ import { AppError } from "../errors.ts";
 import { isRecord } from "../record.ts";
 import { catalogueModels } from "./catalogue.ts";
 import { GuardGaveUp } from "./guard.ts";
-import { makerFamily, modelHints, type ModelFamily } from "./hints.ts";
+import { modelHints, type ModelFamily } from "./hints.ts";
 import { effectiveBaseUrl, ENDPOINT_ORDER, familyOf, keyMaySend, mapEndpointTypes, protocolSet, type ListedEntry, type ModelSource } from "./interfaces.ts";
 import { siblingListingUrls, SIBLING_TABLE, type SiblingTable } from "./listing-siblings.ts";
 import { modelName } from "./store.ts";
@@ -395,12 +395,6 @@ const NATIVE: Readonly<Record<ModelFamily, readonly Protocol[]>> = {
 /** Everything an entry's sources declare, in `ENDPOINT_ORDER`. */
 const declaredBy = (entry: ListedEntry): Protocol[] => protocolSet(entry.sources.flatMap((source) => source.declared ?? []));
 
-/** An entry's family: the maker its sources' `owned_by` name, when they name one and the same; else the catalogue's. */
-function familyOfEntry(entry: ListedEntry): ModelFamily | undefined {
-  const named = new Set(entry.sources.map((source) => makerFamily(source.ownedBy)).filter((family) => family !== undefined));
-  return named.size === 1 ? [...named][0] : familyOf(undefined, entry.name);
-}
-
 /**
  * The model detection asks on `protocol` (§4): one already routed there, then the listing's candidates below.
  * Without any of those the provider's first saved model is still worth a try, whatever its maker. On a new
@@ -432,7 +426,7 @@ export function probeModel(entries: readonly ListedEntry[], protocol: Protocol, 
   }
   const native = hinted(
     entries.filter((entry) => {
-      const family = familyOfEntry(entry);
+      const family = familyOf(entry.sources.map((source) => source.ownedBy), entry.name);
       return family !== undefined && NATIVE[family].includes(protocol) && (modelHints(entry.name).chat || declaredBy(entry).length > 0);
     }),
   );

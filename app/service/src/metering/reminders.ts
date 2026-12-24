@@ -229,9 +229,8 @@ export async function deliverReminders(
   db: Pick<Db, "query" | "tx">,
   config: Pick<Config, "siteTimezone" | "allowance">,
   log: { warn(details: Record<string, unknown>, msg: string): void },
-  now: Date = new Date(),
 ): Promise<Reminded[]> {
-  const today = siteDay(now, config.siteTimezone);
+  const today = siteDay(new Date(), config.siteTimezone);
   await db.query("update allowance_reminders set delivered_at = now() where delivered_at is null and day < $1::date", [today]);
   const { rows } = await db.query<{ id: string }>("select id::text from allowance_reminders where delivered_at is null order by created_at, allowance_reminders.id limit 500");
   const made: Reminded[] = [];

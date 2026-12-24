@@ -719,7 +719,7 @@ describe("a recording the Agent was given with a posted answer", () => {
     gateway.reply("这张图创作失败。");
     expect(await app.agentWorker.runOnce()).toBe(true);
     expect(clips(gateway.calls.at(-1)!).length).toBe(1);
-    // As runs.ts `redrawRun` queues it: the owner's own message again, its answer after it left out of the turn.
+    // As runs.ts `redrawPicture` queues it: the owner's own message again, its answer after it left out of the turn.
     await db.tx(async (t) => {
       await lockConversation(t, conv);
       await queueRun(t, { id: agent.id, ownerId: owner.id }, conv, seq, "human", { id: owner.id, lane: "own" }, [owner.id], [seq]);
@@ -743,7 +743,7 @@ describe("a recording the Agent was given with a posted answer", () => {
     gateway.reply("这张图创作失败。");
     expect(await app.agentWorker.runOnce()).toBe(true);
     expect(clips(gateway.calls.at(-1)!).length).toBe(1);
-    // As runs.ts `redrawRun` queues it in a group: the owner's mention alone, its answer after it left out of the turn.
+    // As runs.ts `redrawPicture` queues it in a group: the owner's mention alone, its answer after it left out of the turn.
     await db.tx(async (t) => {
       await lockConversation(t, g);
       await queueRun(t, { id: agent.id, ownerId: owner.id }, g, mention, "human", { id: owner.id, lane: "own" }, [owner.id], [mention]);

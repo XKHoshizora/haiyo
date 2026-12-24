@@ -128,7 +128,7 @@ export const beginMethods = {
    *    model may be shown is read, up to its assignment's last call (`covers_seq`, `ContextRun.upTo`), and so is what its tools
    *    reach (`RunScope.heardTo`): the
    *    system text — its own conversation's (`systemPrompt`, with what the Agent calls its owner), or the group's
-   *    (`groupSystemPrompt`, with the group's title, other Agents and roster, `loadGroupScene`; the roster's speakers
+   *    (the same, with the group's title, other Agents and roster, `loadGroupScene`; the roster's speakers
    *    are those of what `loadContext` read, `withRoster`; and, last, the pair's rolling summary when it may be shown,
    *    context.ts `loadContext`) — and the conversation (`loadContext`, SQL only; in a group at
    *    most `agentGroupContextTokens` tokens of its latest `GROUP_CONTEXT_MESSAGES` messages, nothing at or before the

@@ -60,9 +60,6 @@ export function SiteDrawer({ title, open = true, onClose, children, footer = nul
   );
 }
 
-/** One ordinary reply's price, and 免费/付费, as one small line. */
-export const priceOf = (replyMicro) => replyLine(replyMicro);
-
 /** The vendor a key's known prefix says it is of (the service says the same: app/service/src/site-vendors.ts). */
 export const keyVendorOf = (key) => KEY_PREFIXES.find((p) => key.startsWith(p.prefix)) ?? null;
 
@@ -81,7 +78,7 @@ function ModelChoices({ models, chosen, tried, onToggle, prices }) {
             </Checkbox>
             <div style={{ marginLeft: 24 }}>
               <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                {off || m.replyMicro === null ? priceUnknownLine(prices, undefined, m.tiers) : priceOf(m.replyMicro)}
+                {off || m.replyMicro === null ? priceUnknownLine(prices, undefined, m.tiers) : replyLine(m.replyMicro)}
                 {m.vision ? " · 能看图" : " · 看不了图"}
               </Typography.Text>
               {t ? (
@@ -174,7 +171,7 @@ function OfferModels({ trial, page, run, onDone, preselect = true }) {
           />
           <div>
             <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              {tierHint(tierOf(m))}{tierOf(m) !== "none" && `，${priceOf(m.replyMicro)}。`}
+              {tierHint(tierOf(m))}{tierOf(m) !== "none" && `，${replyLine(m.replyMicro)}。`}
             </Typography.Text>
           </div>
         </div>
@@ -468,7 +465,7 @@ export function ConnectionDrawer({ page, connection, run, onClose, onDone }) {
                         <Typography.Text strong>{m.label}</Typography.Text>
                         <div>
                           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                            {m.replyMicro === null ? priceUnknownLine(page.prices) : priceOf(m.replyMicro)}
+                            {m.replyMicro === null ? priceUnknownLine(page.prices) : replyLine(m.replyMicro)}
                             {m.vision ? " · 能看图" : " · 看不了图"}
                           </Typography.Text>
                         </div>

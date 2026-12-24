@@ -9,7 +9,7 @@ import { siteNumber } from "../site-numbers.ts";
 import { othersAdmission, OthersLimit, type OthersLane } from "./others.ts";
 import { extendRound, fitsAllowance, holders, start, type PayClass } from "./pool.ts";
 import { costsNothing, maxCostMicro } from "./prices.ts";
-import { classOf, lockPots, modelPartOf, poolColumns, readParts, rowOf, shareOf, type PoolColumns } from "./wallet.ts";
+import { classOf, lockPots, modelPartOf, POOL_COLUMNS, readParts, rowOf, shareOf, type PoolColumns } from "./wallet.ts";
 
 /**
  * Admission (spec 6.4; wallet v3, .superpowers/sdd/2026-11-22-polish/design-wallet-v3.md): before a site-model call, in
@@ -371,7 +371,7 @@ export async function raiseHold(
   const parts = await readParts(t, run.ownerId, null, ledgerForMoney(config));
   const cls = classOf(run.chargeTo);
   // The model part's size as the pool reads it (wallet.ts, the one mapping), from the run's row the caller has locked.
-  const { rows } = await t.query<PoolColumns>(`select ${poolColumns()} from agent_runs where id = $1`, [run.id]);
+  const { rows } = await t.query<PoolColumns>(`select ${POOL_COLUMNS} from agent_runs where id = $1`, [run.id]);
   const model = rows[0] ? modelPartOf(rowOf(rows[0])) : null;
   const held = model === null ? 0n : model.promised + model.over;
   const r = extendRound(pots, parts, { run: run.id, cls, held, ok: wanted.ok, final: wanted.final, allowed: toolsAllowed });

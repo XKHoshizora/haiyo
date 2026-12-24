@@ -670,6 +670,11 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
     "select ratio, samples from token_ratios where key = $1",
     "a model's ratio is read with how its count grows (metering/tokens.ts `readRatio`, migration 176): the same one row, no statement more",
   ],
+  [
+    "select id, conversation_id, principal_id, role, joined_seq, read_seq from memberships",
+    "select id, conversation_id, principal_id, role, joined_seq, left_seq, read_seq from memberships",
+    "a current membership is read without `left_seq`, which is null in every row read (conversations/store.ts `currentMembership`): a column less",
+  ],
   // (Last: the entries above spell some statements by calling today's helpers — L3's `lookSeenSql` — whose text holds the disable's
   // predicate; these then take it out of the statements no entry above rewrote.)
   // Account deletion (migration 149): principals/active.ts `principalDisabledSql` also reads a person who asked to leave or was erased,

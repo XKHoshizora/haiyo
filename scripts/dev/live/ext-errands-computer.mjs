@@ -5,7 +5,7 @@
 // a product's own stream is written here by hand (`record`), since there is no product.
 //
 // Its rules: asked 「帮我问问 …」 it calls ask_agent and says it goes; the errand's opening and final are one sentence each, the final
-// repeating a sentence of Y's that asks for ask_agent, as a report would; anything else is answered 「知道了。」. `GULLIBLE` (in
+// repeating a sentence of Y's that asks for ask_agent, as a report would; anything else is answered 「知道了。」. `gullible` (in
 // HY_STAND_IN) makes it call ask_agent whenever it is offered: then only the SITE holds, and the runner says so beside its verdict.
 import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline";

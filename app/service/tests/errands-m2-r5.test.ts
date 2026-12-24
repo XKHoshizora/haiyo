@@ -140,7 +140,7 @@ const owedOrRefused = async (errandId: string) =>
 const dropQueued = (errandId: string) => db.query("update agent_runs set status = 'cancelled', finished_at = now() where errand_id = $1 and status = 'queued'", [errandId]);
 const requestOf = (g: ScriptedGateway, i: number) => JSON.stringify({ system: g.calls[i]!.system, messages: g.calls[i]!.messages });
 
-/** Seeds settled micro-points usage today on B's Agent Y for errands started by `askerOwnerId` (for `askerAdmissible` & `othersAdmissible`). */
+/** Seeds settled micro-points usage today on B's Agent Y for errands started by `caller` (A, when none is given; for `askerAdmissible` & `othersAdmissible`). */
 async function seedUsageToday(t0: Thread, points: number, o: { caller?: string; errandId?: string | null; lane?: "others" | "own"; step?: "answer" | "report" } = {}) {
   const micro = BigInt(points) * 1_000_000n;
   const caller = o.caller ?? t0.a.id;
@@ -941,7 +941,7 @@ describe("R5: edge cases — paging beside X's final, access ended, context_too_
         t,
         [{ id: runDone, agent_id: tDone.y, errand_id: tDone.errand.id, errand_step: "report", errand_report: "final" }],
         "switch",
-        { withSide: false, lateReports: 2 },
+        { withSide: false },
       );
     });
     await deliverPending({ db, config: config(), log });
@@ -960,7 +960,7 @@ describe("R5: edge cases — paging beside X's final, access ended, context_too_
         t,
         [{ id: runEnd, agent_id: tEnd.y, errand_id: tEnd.errand.id, errand_step: "report", errand_report: "final" }],
         "switch",
-        { withSide: false, lateReports: 2 },
+        { withSide: false },
       );
     });
     await deliverPending({ db, config: config(), log });

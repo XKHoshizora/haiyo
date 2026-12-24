@@ -22,7 +22,7 @@ import {
   relationOf,
   socialOn,
 } from "../state/social.js";
-import { Avatar, ListSkeleton, LoadingRow, Tag, Btn, IconBtn, Modal, Notice, Reason, KV } from "../ui/primitives.jsx";
+import { Avatar, ListSkeleton, LoadingRow, Tag, Btn, IconBtn, Modal, Reason, KV } from "../ui/primitives.jsx";
 import { byShownName } from "../state/nameOrder.js";
 import { StartHere } from "./StartHere.jsx";
 import { ListHeader, SearchBox } from "./ChatList.jsx";

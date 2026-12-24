@@ -125,7 +125,7 @@ export interface ThreadTurns {
 /**
  * What a turn's post is handed of its routing (R3): the route asked BEFORE the post's transaction (conversation.ts `routeBeforePost`,
  * through the `RouteChecks` seam), whether its run called `consult_owner` and was told `noted` (`consulted`: the port knows), and the hand
- * that tells B Y is asking (`asksYou`: B's `asks_you` line linked to the message's S seq — S2's `addAsksYou`, which the port passes).
+ * that tells B Y is asking (`asksYou`: B's `asks_you` line linked to the message's S seq — deliver.ts `addAsksYou`, which the port passes).
  */
 export interface RoutedPost {
   route: Route;
@@ -276,7 +276,7 @@ export async function postTurn(
     const plainReply = routing !== undefined && routing.route.outcome === "reply" && !consults(routing);
     if (claim.side === "initiator" && !plainReply && (await personNews(t, e.id))) await owe(t, e.id, "initiator", "interim", { keep: true, ...clamp });
     // (Review #5: the post moved the deadline — tagMessage wrote person_last_at — so the card is pushed: A's card, A's banner and S's
-    // `errand` carry the new `expiresAt`. At most one raise a commit: deliver.ts `markCardPush`.)
+    // `errand` carry the new `expiresAt`. At most one raise a commit: deliver.ts `bumpCard`.)
     await bumpCard(t, e.id);
     return posted;
   }
@@ -848,7 +848,7 @@ export async function endCancelled(
   t: Tx,
   runs: readonly CancelledRun[],
   cause: EndCause,
-  o: { withSide: boolean; lateReports?: number },
+  o: { withSide: boolean },
 ): Promise<Array<{ errandId: string; ended: EndedRuns | null }>> {
   const named = runs.filter((r): r is CancelledRun & { errand_id: string } => r.errand_id !== null);
   if (named.length === 0) return [];
@@ -866,8 +866,7 @@ export async function endCancelled(
       for (const r of mine) {
         if (r.id === undefined || !isReportOfParty(r, e)) continue;
         const side: Side = r.agent_id === e.initiatorId ? "initiator" : "target";
-        const late: LateCtx = { side, ...(o.lateReports !== undefined ? { config: { errands: { lateReports: o.lateReports } } } : {}) };
-        await refuseReport(t, e, { id: r.id, report: r.errand_report as "final" | "late", side }, late);
+        await refuseReport(t, e, { id: r.id, report: r.errand_report as "final" | "late", side });
       }
       continue;
     }
@@ -980,7 +979,7 @@ export const runEnded = (async (
           // its errand did not admit as it is (`no_access`, unmarked: an interim begun after its thread settled) changes nothing of them.
           // (The run's id: the port hands it in once reports go by obligation; without it, no mark is known — nothing is closed.)
           const marked = run.id === undefined ? { rows: [] } : await t.query<{ marked: boolean }>("select interrupted = 'access_ended' as marked from agent_runs where id = $1", [run.id]);
-          if (e.state === "done" && marked.rows[0]?.marked === true) await closeReports(t, e, config ? { config } : undefined);
+          if (e.state === "done" && marked.rows[0]?.marked === true) await closeReports(t, e);
           break;
         }
         const admits = run.report === "interim" ? e.state === "open" : e.state === "open" || e.state === "done";
@@ -1080,7 +1079,6 @@ export async function reportEnded(
   const owedOfSide = async () =>
     (await takeOwed(t, { agentId, conversationId: e.conversationId! }, clamp)) ??
     (side === "target" ? await takeTargetReport(t, { agentId, conversationId: e.conversationId! }) : null);
-  const late: LateCtx = { side, ...(config ? { config } : {}) };
   const page = await t.query<{ paged: boolean }>(
     "select (errand_basis is not null and errand_thread_seq < covers_seq) as paged from agent_runs where id = $1",
     [run.id],
@@ -1135,13 +1133,13 @@ export async function reportEnded(
   // own is asked nothing it may run and ends here too). It answers no obligation: none is kept, owed again or refused with a line —
   // its 留言 reopens for its owner by S4's rule (waiting.ts `settleWaitingRun`: the item with 重试). Its access ended still stops the listening.
   if (run.report === "late" && side === "initiator" && (await externalParty(t, e.initiatorId))) {
-    if (access && e.state === "done") await closeReports(t, e, late, side);
+    if (access && e.state === "done") await closeReports(t, e, side);
     return { queued: await owedOfSide(), ended: null };
   }
   if (cause !== null || access) {
-    await refuseReport(t, e, run, late);
+    await refuseReport(t, e, run);
     // (C2, R1S review; R2S D3: the listening stops here, its cutoff HELD while anything whose discharge derives stands — `closeReports`.)
-    if (access && e.state === "done") await closeReports(t, e, late, side);
+    if (access && e.state === "done") await closeReports(t, e, side);
     return { queued: await owedOfSide(), ended: null };
   }
   const runs = final ? e.state === "done" || e.state === "ended" : e.state === "done";
@@ -1153,7 +1151,7 @@ export async function reportEnded(
   const refused = final && ((await t.query(REFUSED_FINAL, [e.id, side])).rowCount ?? 0) > 0;
   if (refused) return { queued: (n < 2 ? await queueSummary(t, e.id, side) : null) ?? (await owedOfSide()), ended: null };
   if (n >= 2) {
-    await refuseReport(t, e, run, late);
+    await refuseReport(t, e, run);
     return { queued: await owedOfSide(), ended: null };
   }
   await keepOwed(t, run.id);
@@ -1407,21 +1405,21 @@ async function adoptClosing(t: Tx, e: ErrandRow, side: Side, key: string, lost =
  * Fix round 2, R1S, R5: a party's final or late report run `run` that cannot be made is recorded refused on its obligation with the line
  * that tells its owner (`refuseTold`).
  */
-export async function refuseReport(t: Tx, e: ErrandRow, run: { id: string; report: "final" | "late"; side?: Side }, _late?: LateCtx): Promise<void> {
+export async function refuseReport(t: Tx, e: ErrandRow, run: { id: string; report: "final" | "late"; side?: Side }): Promise<void> {
   await refuseTold(t, e, run.report, { side: run.side ?? "initiator", from: run.id });
 }
 
 /**
- * Fix round 2, R1S, R5: every final or late report errand `e` owes `side` (default `"initiator"`, preserving pre-R5 sweep callers; `"target"`
- * or `"both"` for R5/S6) and no run can make now recorded refused where it stands, each told by its own line (`refuseTold`).
+ * Fix round 2, R1S, R5: every final or late report errand `e` owes `side` and no run can make now recorded refused where it stands, each told
+ * by its own line (`refuseTold`).
  */
-export async function refuseReports(t: Tx, e: ErrandRow, _late?: LateCtx, side: Side | "both" = "initiator"): Promise<void> {
+export async function refuseReports(t: Tx, e: ErrandRow, side: Side = "initiator"): Promise<void> {
   const { rows } = await t.query<{ side: Side; kind: "final" | "late" }>(
     `select side, kind from errand_owed
-      where errand_id = $1 and ${side === "both" ? "side in ('initiator', 'target')" : "side = $2"}
+      where errand_id = $1 and side = $2
         and kind in ('final', 'late') and refused_at is null and report_id is null
       order by side, kind`,
-    side === "both" ? [e.id] : [e.id, side],
+    [e.id, side],
   );
   for (const r of rows) await refuseTold(t, e, r.kind, { side: r.side });
 }
@@ -1439,8 +1437,8 @@ export const DERIVES_LATER = `exists (select 1 from errand_owed o where o.errand
  * (`refuseReports`) — stops listening, holding `listening_until` at `clock_timestamp()` while anything whose discharge derives stands
  * (`DERIVES_LATER`). The caller holds the errand's row.
  */
-async function closeReports(t: Tx, e: ErrandRow, late?: LateCtx, side: Side = "initiator"): Promise<void> {
-  await refuseReports(t, e, late, side);
+async function closeReports(t: Tx, e: ErrandRow, side: Side = "initiator"): Promise<void> {
+  await refuseReports(t, e, side);
   await t.query(
     `update errands e set listening_until = case when e.listening_until is not null and ${DERIVES_LATER} then least(e.listening_until, clock_timestamp()) end where e.id = $1`,
     [e.id],

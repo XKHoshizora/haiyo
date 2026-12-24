@@ -171,7 +171,7 @@ export async function refuseFinal(db: Db, errandId: string, sides: readonly Side
           [errandId, side],
         );
       }
-      await refuseReports(t, e, undefined, side);
+      await refuseReports(t, e, side);
     }
   });
 }
