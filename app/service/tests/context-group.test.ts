@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { GROUP_CONTEXT_MESSAGES, buildContext, historySystem, loadContext, type LoadedContext } from "../src/agents/context.ts";
+import { COUNTED_LEFT_OUT, GROUP_CONTEXT_MESSAGES, buildContext, historySystem, loadContext, type LoadedContext } from "../src/agents/context.ts";
 import { contextBudget, ContextPlan } from "../src/agents/runtime/context.ts";
 import type { SystemText } from "../src/agents/runtime/prompt.ts";
 import { insertMessage } from "../src/messages/model.ts";
@@ -130,6 +130,19 @@ describe("a group's window", () => {
     expect(kept).toBeLessThan(GROUP_CONTEXT_MESSAGES);
     const firstShown = w.seqs.length - kept;
     expect(loaded.leftOut).toEqual({ to: w.seqs[firstShown - 1], messages: firstShown });
+  });
+
+  it("a long conversation is not counted to its beginning: what was left out is counted to a bound above what was loaded", async () => {
+    const w = await world("lc", ["一"]);
+    const from = w.seqs[0]!;
+    await db.query(
+      `insert into messages (conversation_id, seq, sender_id, kind, body)
+       select conversation_id, seq + n, sender_id, kind, body from messages, generate_series(1, 2500) n where conversation_id = $1 and seq = $2`,
+      [w.g, from],
+    );
+    const covers = from + 2500;
+    const loaded = await load({ ...w, seqs: [covers] }, 200_000);
+    expect(loaded.leftOut).toEqual({ to: covers - GROUP_CONTEXT_MESSAGES, messages: loaded.entries.length + COUNTED_LEFT_OUT });
   });
 
   it("a quote that brings back the only message above the page leaves no gap for either prompt", async () => {

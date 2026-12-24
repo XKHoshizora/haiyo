@@ -8479,7 +8479,8 @@ can take in): the messages the Agent can see placed after where the part
 starts (the topic start; in a group the asker's line too) and past what the pair's summary covers already — shown to this
 reply or not — and before the continuous tail the plan shows (above): in the Agent's own conversation because they did not
 fit, in a group also because they fell before its latest 80 (the count reads nothing past that place: what was stored after
-it is counted from what the reply loaded).
+it is counted from what the reply loaded; and it stops 1 000 above what the reply loaded, `COUNTED_LEFT_OUT`, so the run's record says
+"at least so many" in a longer conversation).
 
 On an in-site reply, after the preview transaction commits and before admission, `Reviewer.tidy` tries the same
 `summary` job on the memory reviewer's scheduler. It takes a free slot immediately or continues with the committed
