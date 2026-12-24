@@ -14,6 +14,7 @@ import type { Db, Tx } from "../db.ts";
 import { WAITING_COPY } from "../agents/external/waiting.ts";
 import { forgetAsked } from "../errands/askback.ts";
 import { discardPendingOf } from "../memory/apply.ts";
+import { forgetSelf } from "../memory/self.ts";
 import { leaveAgentGroups, lockGroupsForDeletion } from "../social/agent-groups.ts";
 import { endFriendshipsOfAgent } from "../social/friendships.ts";
 import { forgetSpeakers, type NoticeChanged } from "../memory/heard-notices.ts";
@@ -98,6 +99,7 @@ export const ERASURE_PLAN: readonly ErasureEntry[] = [
   { column: "agent_reports.agent_id", act: "keep", why: "a report against their Agent stays, for safety" },
   { column: "agent_reports.reporter_id", act: "keep", why: "a report they made stays: the reported Agent is someone else's" },
   { column: "agent_reports.person_id", act: "keep", why: "a report against them (as a person, or of a message they wrote) stays, for safety" },
+  { column: "agent_self_lines.agent_id", act: "delete", why: "what their Agents say of themselves, to them alone" },
   { column: "agent_runs.agent_id", act: "keep", why: "the reply records usage rows hang on; what they carried of notes and words is cleared (`WORDS_PLAN`)" },
   { column: "agent_runs.caller_id", act: "keep", why: "a reply of someone else's Agent they asked for: the other owner's record" },
   { column: "agent_runs.owner_id", act: "keep", why: "as agent_runs.agent_id" },
@@ -269,6 +271,7 @@ async function retireAgent(deps: EraseDeps, ownerId: string, agentId: string): P
     const interrupted = await interruptRuns(t, agent, "agent_deleted", deps.config);
     await discardPendingOf(t, ownerId, agentId);
     await t.query("delete from agent_appellations where agent_id = $1", [agentId]);
+    await forgetSelf(t, agentId);
     await expireOfAgent(t, agentId);
     return { friends, groups, interrupted };
   });

@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import path from "node:path";
 import { expect, it } from "vitest";
 import type { Queryable } from "../src/db.ts";
 import { DOWN_REMOVES } from "../src/migrate.ts";
@@ -6,13 +7,16 @@ import { seal, sealBody } from "../src/words/lock.ts";
 import { signUp } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
+import { migrationsAfter, MIGRATIONS_DIR } from "./helpers/migrations.ts";
 
 const { app, db } = useApp({ env: SITE_ENV, agentWorker: false });
-const parts = (name: string) => readFileSync(new URL(`../migrations/${name}.sql`, import.meta.url), "utf8").split("-- Down Migration") as [string, string];
+const parts = (name: string) => readFileSync(path.join(MIGRATIONS_DIR, `${name}.sql`), "utf8").split("-- Down Migration") as [string, string];
 const [up, down] = parts("177_words_locked");
 const ALONE = "179_words_alone";
 const [upAlone, downAlone] = parts(ALONE);
 const [, downSearch] = parts("178_search_by_time");
+/** Those since with an index of their own on what 177 made: undone before the others and applied after them, as the runner would. */
+const later = migrationsAfter(ALONE).map(parts).filter(([sql]) => sql.includes("words_open("));
 
 /** The columns, indexes, checks, functions and tables of the schema, as Postgres writes them. */
 async function shape(q: Queryable): Promise<string[]> {
@@ -29,6 +33,7 @@ async function shape(q: Queryable): Promise<string[]> {
 it("177 and 179 are undone while nothing is locked, and applied again they make the same", async () => {
   const before = await shape(db);
   await db.tx(async (t) => {
+    for (const [, undo] of later.toReversed()) await t.query(undo);
     await t.query(downAlone);
     const alone = await shape(t);
     expect(alone.filter((s) => /errand_marks.*record|what_mac|plain_/.test(s))).toEqual([]);
@@ -41,6 +46,7 @@ it("177 and 179 are undone while nothing is locked, and applied again they make 
     expect(await shape(t)).toEqual(alone);
     await t.query(upAlone);
     // (The desk's check on its hashes comes back for new rows alone: a hash made with a key is none it would take.)
+    for (const [apply] of later) await t.query(apply);
     expect(await shape(t)).toEqual(before);
   });
   expect(DOWN_REMOVES[ALONE]).toMatch(/errand_marks\.record.*agent_timers\.what_mac/);

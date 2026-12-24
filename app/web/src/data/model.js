@@ -1908,6 +1908,9 @@ export function memoryRoomOf(answer) {
   return room;
 }
 
+/** The sentences of an Agent's 自述 as `GET /api/agents/:id/self` and the writes to it answer them, or null when the answer is not one. */
+export const selfTextOf = (answer) => (Array.isArray(answer?.lines) ? answer.lines.filter((l) => typeof l?.id === "string" && typeof l.text === "string") : null);
+
 /** How my new notes are sorted, as `GET /api/me` says it: "auto" (the default), "vault" or "open". */
 export const newNotesOf = (me) => (me?.newNotes === "vault" || me?.newNotes === "open" ? me.newNotes : "auto");
 

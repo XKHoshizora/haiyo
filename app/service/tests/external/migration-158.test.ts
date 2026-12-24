@@ -23,7 +23,10 @@ it("158 will not go while an assistant is connected by URL or its Agent is there
     await expect(down()).rejects.toThrow(/158 down refused: 1 assistant/);
     expect((await post(`/api/agents/${c.agentId}/external/disconnect`)).statusCode).toBe(204);
     await expect(down()).rejects.toThrow(/0 assistant.* 1 Agent/);
+    // (An Agent is deleted with all the tables there are now, some of them later than 158.)
+    await runMigrations(url, { quiet: true });
     expect((await app.inject({ method: "DELETE", url: `/api/agents/${c.agentId}`, headers: { cookie: owner.cookie } })).statusCode).toBe(200);
+    await undoAfter(url, name);
     await down();
     expect((await db.query("select to_regclass('external_oauth_requests') as r")).rows[0]).toEqual({ r: null });
     // (A hosted Agent is its vendor's to pay for again.)

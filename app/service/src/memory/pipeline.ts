@@ -20,6 +20,7 @@ import { cleanText, holdsSecret, joinedNote, joinNotes, modelEntryMax } from "./
 import { judgeComplaints, recordManners, type Tally } from "./manners.ts";
 import { inPlace, readAnswer, sameKey, type Entry, type Op } from "./ops.ts";
 import { ASKS_TO_FORGET, EXPLICIT, linesOf, notForOthersAt, readReview, REMEMBER, type RefNote, type ReviewInput } from "./review.ts";
+import { selfFromNow } from "./self.ts";
 import { duplicateOf, ownerAsked, sortNote, worthKeeping, type KnownNote, type SortDeps } from "./sort.ts";
 import { count, countNoteOps } from "./stats.ts";
 import { getMemoryLanguage, getNewNotes, listAgentNotes, listOwnerNotes, roomOf, type NoteKind, type Sorted } from "./store.ts";
@@ -180,6 +181,8 @@ export async function memorySwitched(
   await t.query("delete from memory_catchups where agent_id = $1", [agent.id]);
   await t.query("delete from memory_flags where agent_id = $1", [agent.id]);
   if (!on) await discardPendingOf(t, agent.ownerId, agent.id);
+  // What it said meanwhile is no matter for what it writes about itself either (self.ts); that text stays, as the notes do.
+  if (on) await selfFromNow(t, agent.id);
   // Its mentions of what it learned go with the switch, their items with them (digest.ts): nothing of them is said or shown again.
   if (!on) await t.query("delete from lesson_digests where agent_id = $1", [agent.id]);
   await t.query(

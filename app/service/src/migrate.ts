@@ -197,6 +197,8 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
     "178's Down REFUSES, saying how many and changing nothing, while any stored words are locked, as 177's does. Otherwise it drops the index a search goes back through a chat by and makes the four indexes over words again, and it writes the words of every question with buttons beside its message once more (message_cards.search_text), for the search from before it. Until it is undone that search finds no such question and reads slowly. No message is changed. It must be undone before 177.",
   "177_words_locked":
     "177's Down REFUSES, saying how many and changing nothing, while any stored words are locked: the code before 177 cannot open them. Otherwise it drops text_keys (the known word of each key in TEXT_KEYS, and how far the locking had come), words_found_open, the indexes and functions that find open words, and puts the lengths of thirteen text columns and the size of one JSON column back. No message or note is changed. Undo before 176.",
+  "181_self_lines":
+    "181's Down drops the table agent_self_lines (every sentence an Agent wrote about itself, with those its owner wrote or took out: lost for good), agents.self_from and agents.self_next_at (from when on each Agent's words are read for it, and when it may try next). The code before it reads none of them. No message or note is changed. Undo before 180.",
   "180_audit_restores":
     "180's Down makes two of the functions that check a row of the back office's audit as they were: a copy of the database that holds such a row cannot be brought back then. No row changes. Undo before 179.",
   "179_words_alone":

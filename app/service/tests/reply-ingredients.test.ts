@@ -141,6 +141,7 @@ const rows: Row[] = [
   ["notesPassage passage noted NOTES_HEADING cleanText FORMAT_CHARACTERS WHITESPACE_RUN CONTROL_OR_LONE_SURROGATE", "OpenNoteFixture", Y, Y, Y, S, S],
   ["hearsay speakerShown NO_GROUP_TITLE NO_SPEAKER_NAME dateOf", "HeardFixture", Y, Y, S, S, S],
   ["manners speaking mannersNote MANNERS_HEADING besideNote", c => JSON.stringify([c.system, c.messages]).includes("MannerFixture"), Y, O, O, O, O],
+  ["selfPassage", "SelfLineFixture", Y, O, O, O, O],
   ["private notes", "PrivateNoteFixture", Y, O, O, O, O],
   // (The visitor is the friend its owner allowed to be told of it; they are in the group too, and it is their Agent in the last two.)
   ["MAY_TELL_LINE", c => c.system.includes(MAY_TELL_LINE) && c.system.includes("ToldNoteFixture"), "no: own chat", "no: others read it", Y, S, S],
@@ -202,12 +203,15 @@ it.each(kinds)("builds the declared prompt and offer for %s", async kind => {
     values ($1, 'shorter', 'MannerFixture', now(), 0.9) returning id)
     insert into agent_manner_lines (manner_id, message_id, score)
     select a.id, m.id, 0.9 from a, messages m where m.conversation_id = $2 and m.seq = $3`, source);
+  await db.query(`insert into agent_self_lines (agent_id, text, persona_version)
+    select principal_id, 'SelfLineFixture', persona_version from agents where principal_id = $1`, [w.x.id]);
   const learn = app.deps.config.memory.learn;
-  const was = { manner: learn.manner, mannerAt: learn.mannerAt };
+  const was = { manner: learn.manner, mannerAt: learn.mannerAt, self: learn.self };
   const judged = await w.call();
   let c: ModelCall;
   try {
     learn.manner = "on";
+    learn.self = "on";
     learn.mannerAt = { complaint: 0.7, wish: 0.6, form: 0.7, persona: 0.5 };
     c = await run();
   } finally {

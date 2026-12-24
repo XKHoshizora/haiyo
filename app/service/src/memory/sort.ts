@@ -93,9 +93,10 @@ const UNSURE_FROM = 0.2;
  * What a memory judgement is for (`judge_memory_call_<purpose>` counts them): sorting a note, the duplicate test, the faithful check, the
  * hearsay pre-check, whether the owner asked, the write gate (live or observed), a sentence of a persona (the persona aid, persona-aid.ts),
  * a complaint about the way of speaking (manners.ts), whether the owner said that somebody may be told something (`told`, agents/tell/tool.ts),
- * which notes that reaches (`covers`, coverage.ts), whether they took it back (`untell`, agents/tell/untell.ts).
+ * which notes that reaches (`covers`, coverage.ts), whether they took it back (`untell`, agents/tell/untell.ts), a sentence an Agent
+ * writes about itself (`self`, self-writer.ts).
  */
-export type JudgePurpose = "sort" | "same" | "faithful" | "precheck" | "explicit" | "gate" | "gate_observe" | "persona" | "manner" | "told" | "covers" | "untell";
+export type JudgePurpose = "sort" | "same" | "faithful" | "precheck" | "explicit" | "gate" | "gate_observe" | "persona" | "manner" | "told" | "covers" | "untell" | "self";
 
 /**
  * The owner's memory judgements of site day `day` so far (`memory_judge_usage`), counted as `askAllOutcome` counts them. A read that
