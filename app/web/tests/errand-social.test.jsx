@@ -265,6 +265,64 @@ describe("the banner", () => {
   });
 });
 
+describe("an owner's words once the errand is over", () => {
+  const box = () => screen.queryByRole("textbox", { name: "消息内容" });
+  const foot = () => document.querySelector(".composer");
+  const title = () => document.querySelector(".chat-title").textContent;
+  const over = (fields = {}) => errandOf({ state: "ended", nextSide: null, ...fields });
+
+  it.each([
+    ["ended", {}],
+    ["done, and listening no more", { errand: over({ state: "done" }) }],
+    ["ended, and the two may not talk any more", { canSend: { ok: false, reason: "no_access" } }],
+    ["done, and the two may not talk any more", { errand: over({ state: "done", listening: true }), canSend: { ok: false, reason: "no_access" } }],
+  ])("%s: nobody would act on them, so there is no box but one line and the way to my own Agent", async (_how, fields) => {
+    await openS([twoOwners({ errand: over(), ...fields })], [wire(S1, 1, AG1, "你好")]);
+    expect(banner().textContent).toMatch(/^(这次已结束|已办完)。$/);
+    expect(box()).toBeNull();
+    expect(foot().textContent).toBe("想接着聊，可以直接找小助手。发消息");
+    expect(note()).toBe("这是小助手和阿波的小米的对话，阿波也能看到。");
+    // (Said once: by the banner.)
+    expect(document.body.textContent).not.toContain("不能再发送消息");
+    await click(within(foot()).getByRole("button", { name: "发消息" }));
+    expect(title()).toContain("小助手");
+    expect(box()).toBeTruthy();
+  });
+
+  it("open, or done while they are passed on: the box is there", async () => {
+    await openS([twoOwners()], [wire(S1, 1, AG1, "你好")]);
+    expect(box()).toBeTruthy();
+    cleanup();
+    await openS([twoOwners({ errand: over({ state: "done", listening: true }) })], [wire(S1, 1, AG1, "你好")]);
+    expect(box()).toBeTruthy();
+  });
+
+  it("both Agents mine: done, there is no other owner to pass anything on to; the way leads to the Agent whose errand it was", async () => {
+    const A2 = "00000000-0000-4000-8000-0000000031a2";
+    await openS([bothMine({ errand: over({ id: E2, state: "done", listening: true, initiatorId: AG2, targetId: AG1 }) }), agentConv(A2, AG2)], [wire(S2, 1, AG2, "你好")], { pick: "小二" });
+    expect(banner().textContent).toBe("已办完。");
+    expect(box()).toBeNull();
+    expect(foot().textContent).toBe("想接着聊，可以直接找小二。发消息");
+    await click(within(foot()).getByRole("button", { name: "发消息" }));
+    expect(title()).toContain("小二");
+  });
+
+  it("words still in the box as it ends stay to read, and go on to my Agent, not sent", async () => {
+    const sendMessage = vi.fn();
+    const { env, transport } = await openS([twoOwners()], [wire(S1, 1, AG1, "你好")], { api: { sendMessage } });
+    fireEvent.change(box(), { target: { value: "再问问周日" } });
+    env.convs = [twoOwners({ errand: over() })];
+    await push(transport, { type: "conversation", id: S1 });
+    await flush();
+    expect(screen.getByRole("textbox", { name: "没有发出去的话" }).value).toBe("再问问周日");
+    expect(within(foot()).getByRole("status").textContent).toBe("这段话没有发出去。");
+    await click(within(foot()).getByRole("button", { name: "发给小助手" }));
+    expect(title()).toContain("小助手");
+    expect(box().value).toBe("再问问周日");
+    expect(sendMessage).not.toHaveBeenCalled();
+  });
+});
+
 describe("the banner's styles", () => {
   it("结束 is a 44px target on a coarse pointer or a narrow screen; the banner's text wraps in a 360px column", () => {
     const rules = [...stylesheet(), ...parseCss(read("src/styles/social.css"))];

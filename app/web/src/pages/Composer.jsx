@@ -4,6 +4,7 @@ import { useStore } from "../data/store.jsx";
 import { ME } from "../data/identities.js";
 import { byShownName } from "../state/nameOrder.js";
 import { entity, isAgent, nameOf, openChatWith, ownerOf, senderName } from "../state/selectors.js";
+import { isObserved, watchedAgent } from "../state/social.js";
 import { externalOf } from "../data/viewmodel.js";
 import { Avatar, Btn, ExternalMark, IconBtn } from "../ui/primitives.jsx";
 import { composing, isEnter, isEscape } from "../ui/keys.js";
@@ -502,24 +503,28 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
   // Sending is impossible (a deleted Agent, a group left, a block, a question over, ...: `block`): the reason is said once, by the notice above the
   // messages (or by the question's card: `saidThere`), and nothing here is offered — no tools, no box, no send button (one rule for every reason; the hooks above all ran). But what I wrote
   // before I knew stands where I wrote it, to read and to take along: an answer to a person's question goes on to our own chat (under what already
-  // stands in its box, and not sent), anything else, or where that chat is shut too, to the clipboard.
+  // stands in its box, and not sent), what an owner wrote in the thread of an errand that is over to the chat with their own Agent, anything else,
+  // or where that chat is shut too, to the clipboard.
   const words = text.trim() !== "";
-  const asker = disabled && question !== null && (question.replyTo !== null || block.saidThere) ? openChatWith(state, conv.errand.ownerId) : null;
-  const openAsker = () => dispatch({ type: "nav/openConv", convId: asker.id });
+  /** Who to go on with where this chat is over: who asked me, or my own Agent whose errand I watched. */
+  const nextId = !disabled ? null : question !== null ? (question.replyTo !== null || block.saidThere ? conv.errand.ownerId : null) : block.saidThere && isObserved(conv) ? watchedAgent(state, conv) : null;
+  const next = openChatWith(state, nextId);
+  const openNext = () => dispatch({ type: "nav/openConv", convId: next.id });
   if (disabled && !words && chips.length === 0) {
-    // (The question was all there was between us: what to do next stands where the box was.)
-    if (question === null || !block.saidThere) return null;
+    // (The question, or the errand, was all there was here: what to do next stands where the box was.)
+    const line = !block.saidThere ? null : next ? askedNext({ a: nameOf(state, nextId) }) : question !== null ? NOTHING_ASKED(question.names) : null;
+    if (line === null) return null;
     return <footer className="composer"><div className="errand-foot">
-      <p className="errand-foot-state">{asker ? askedNext({ a: nameOf(state, conv.errand.ownerId) }) : NOTHING_ASKED(question.names)}</p>
-      {asker && <Btn onClick={openAsker}>发消息</Btn>}
+      <p className="errand-foot-state">{line}</p>
+      {next && <Btn onClick={openNext}>发消息</Btn>}
     </div></footer>;
   }
   const copy = copyAction(dispatch, text);
   const handOn = () => {
-    actions.handWords(asker.id, text);
+    actions.handWords(next.id, text);
     setDraft({ text: "", tags: [], removals: [] }); saveDraft();
     setReplyTo(null);
-    openAsker();
+    openNext();
   };
   return <footer className="composer" ref={rootRef} onKeyDown={e=>{if(isEscape(e)){closeEmoji();setMention(null);}}}>
     {!disabled && replyTo && <div className="reply-chip"><span>{replyTo.from===null?"回复":`回复 ${senderName(state,replyTo.from)}`}：{quoteWords(state,replyTo)}</span><IconBtn label="取消回复" onClick={()=>setReplyTo(null)}><X size={14}/></IconBtn></div>}
@@ -592,8 +597,8 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
         : <Btn variant="primary" className="send" disabled={!canSend} reason={sendNote ?? chipsHold ?? replyHold} onClick={()=>send()}>发送</Btn>)}
     </div>}
     {disabled ? <div className="errand-foot">
-      <p className="errand-foot-state" role="status">{unsentText({ ended: replyEnded, words, files: chips.length > 0, goesOn: asker !== null })}</p>
-      {words && <Btn onClick={asker ? handOn : copy.run}>{asker ? cardTo({ y: nameOf(state, conv.errand.ownerId) }) : copy.label}</Btn>}
+      <p className="errand-foot-state" role="status">{unsentText({ ended: replyEnded, words, files: chips.length > 0, goesOn: next !== null })}</p>
+      {words && <Btn onClick={next ? handOn : copy.run}>{next ? cardTo({ y: nameOf(state, nextId) }) : copy.label}</Btn>}
     </div> : <>
       {chipsHold && <p className="composer-hint">{chipsHold}</p>}
       {replyHold && <p className="composer-hint">{replyHold}</p>}

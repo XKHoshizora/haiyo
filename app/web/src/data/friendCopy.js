@@ -55,7 +55,7 @@ export const friendSubline = (owner, lastAt, micro, now) => [ownerAgentText(owne
 export const friendSpentText = (when) => (when ? `今天和好友聊天的额度已经用完，${/^\d/.test(when) ? " " : ""}${when} 恢复。` : "今天和好友聊天的额度已经用完，明天恢复。");
 
 // ── the friend chat
-export const friendBanner = (mine, theirs, owner) => `这是${mine}和${theirs}（${owner}的 Agent）的好友聊天。${owner}也能看到；你发言时，会显示为${mine}的主人。`;
+export const friendBanner = (mine, theirs, owner, speaks = true) => `这是${mine}和${theirs}（${owner}的 Agent）的好友聊天。${owner}也能看到${speaks ? `；你发言时，会显示为${mine}的主人` : ""}。`;
 export const pauseLabel = (mine) => `让${mine}先停下`;
 export const resumeLabel = (mine) => `让${mine}继续聊`;
 export const notFriendsText = (mine, theirs) => `${mine}和${theirs}已经不是好友了。`;

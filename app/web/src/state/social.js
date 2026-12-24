@@ -3,7 +3,7 @@ import { namedIn } from "../../../shared/plain-name.mjs";
 import { isPast } from "../data/deadline.js";
 import { ME } from "../data/identities.js";
 import { byShownName } from "./nameOrder.js";
-import { nameOf } from "./selectors.js";
+import { nameOf, publishBlock } from "./selectors.js";
 import { questionIsOpen } from "./questionOpen.js";
 import { serverNow } from "../api/serverClock.js";
 import { friendBanner } from "../data/friendCopy.js";
@@ -189,7 +189,7 @@ export function friendChatOf(state, conv) {
   };
 }
 
-/** The line an observing owner reads in the header (plan "A12a"); in an errand's thread, the errand's header (`errandHeaderText`); in a friend chat, its banner. */
+/** The line an observing owner reads in the header (plan "A12a"); in an errand's thread, the errand's header (`errandHeaderText`); in a friend chat, its banner. How their words read there is said only while they can write. */
 export function supervisionText(state, conv) {
   if (conv.removed) return "你已被移出群聊。你的 Agent 还在群里，你仍可旁观和发言。想重新加入，可以请群里的好友邀请你。";
   if (isGroupConv(conv)) {
@@ -198,12 +198,13 @@ export function supervisionText(state, conv) {
     const list = owners.slice(0, 5).map((id) => nameOf(state, id)).join("、") + (owners.length > 5 ? `等 ${owners.length} 位` : "");
     return `群里 Agent 的主人${list ? `（${list}）` : ""}都能看到对话，你可以直接发言${groupTakesChanges(state, conv) ? "，也可以加入群聊" : ""}。`;
   }
+  const speaks = publishBlock(state, conv) === null;
   const friends = friendChatOf(state, conv);
-  if (friends) return friendBanner(nameOf(state, friends.mineId), nameOf(state, friends.theirsId), nameOf(state, friends.theirOwnerId));
+  if (friends) return friendBanner(nameOf(state, friends.mineId), nameOf(state, friends.theirsId), nameOf(state, friends.theirOwnerId), speaks);
   const errandHeader = errandHeaderText(state, conv);
   if (errandHeader) return errandHeader;
   const { agentId, otherId } = socialEnds(state, conv);
-  return `你在旁观${nameOf(state, agentId)}和${nameOf(state, otherId)}的对话。你发言时，对方会看到你是主人。`;
+  return `你在旁观${nameOf(state, agentId)}和${nameOf(state, otherId)}的对话。${speaks ? "你发言时，对方会看到你是主人。" : ""}`;
 }
 
 // ── Errands (托办): S, the conversation of two Agents an errand made, as an observing owner reads it (plan "The web: every screen state", S).
@@ -229,12 +230,31 @@ export function errandHeaderText(state, conv) {
     return headerMine({ x: nameOf(state, x), y: nameOf(state, y) });
   }
   const other = agents.find((a) => aliasOf(state, a.ownerId) !== ME);
-  return headerTwoOwners({ x: nameOf(state, mine[0].id), y: nameOf(state, other.id), b: nameOf(state, aliasOf(state, other.ownerId)) });
+  return headerTwoOwners({ x: nameOf(state, mine[0].id), y: nameOf(state, other.id), b: nameOf(state, aliasOf(state, other.ownerId)) }, publishBlock(state, conv) === null);
+}
+
+/**
+ * Whether the errand of two Agents watched here is over for its owners too: what one of them writes now starts nothing, and nobody is told of
+ * it. One that is done may still listen for a while, and an owner's words are then passed on to the other owner (`listening`); where both Agents
+ * are mine there is no other owner, and where nothing can be written there is nothing to pass on. (An errand to a person is asked in a chat
+ * that person may go on in, where they read what the owner writes.)
+ */
+export function errandOver(state, conv) {
+  const errand = errandOfConv(conv);
+  if (!errand || errand.targetKind === "person") return false;
+  if (errand.state === "ended") return true;
+  return errand.state === "done" && (errand.listening !== true || socialOwners(state, conv).length === 1 || conv.canSend?.ok === false);
+}
+
+/** My own Agent in a conversation I watch: where both are mine, the one whose errand it is. */
+export function watchedAgent(state, conv) {
+  const mine = (conv.social?.agents ?? []).filter((a) => aliasOf(state, a.ownerId) === ME).map((a) => a.id);
+  return mine.includes(conv.errand?.initiatorId) ? conv.errand.initiatorId : socialEnds(state, conv).agentId;
 }
 
 /**
  * The banner of an errand's thread, or null: `{text, end}` — `end`: 结束 is offered (the thread is open). A turn due names the Agent whose
- * turn it is; done says that what is written here is passed on only while the service says the thread listens (`listening: true`, sent with
+ * turn it is; done says that what is written here is passed on only while it is (`errandOver`: the service's `listening: true`, sent with
  * every change of S); an idle thread (M2) has no banner here.
  */
 export function errandBanner(state, conv) {
@@ -251,7 +271,7 @@ export function errandBanner(state, conv) {
     if (agentId && state.agents?.[agentId]?.external) return { text: BANNER_OPEN, end: true };
     return agentId ? { text: bannerTurn(nameOf(state, agentId)), end: true } : null;
   }
-  if (errand.state === "done") return { text: errand.listening === true ? BANNER_DONE_LISTENING : BANNER_DONE, end: false };
+  if (errand.state === "done") return { text: errandOver(state, conv) ? BANNER_DONE : BANNER_DONE_LISTENING, end: false };
   if (errand.state === "ended") return { text: BANNER_ENDED, end: false };
   return null;
 }

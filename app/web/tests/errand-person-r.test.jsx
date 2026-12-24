@@ -178,6 +178,9 @@ describe("R2: A's side of S while A's card is open there", () => {
       await openAsA(watchedS(errand));
       expect(box()).toBeNull();
       expect(banner().textContent).not.toContain("你可以直接在这里说");
+      expect(screen.getByTestId("social-note").textContent).not.toContain("你发言时");
+      // (Where to go on stands where the box was: the chat with my own Agent.)
+      expect(document.querySelector(".composer").textContent).toBe("想接着聊，可以直接找小助手。发消息");
       cleanup();
     }
   });

@@ -5,7 +5,7 @@ import { keptDrafts } from "../data/model.js";
 import { previewOfMarkdown } from "../ui/markdownPreview.js";
 import { drawnText } from "../ui/drawnText.js";
 import { PROPOSAL_ONLY, withPictureLabel } from "../data/viewmodel.js";
-import { agentContactsOf, blockedHere, directConvWith, errandBanner, friendChatOf, incomingRequests, isObserved, pictureConv, socialEnds } from "./social.js";
+import { agentContactsOf, blockedHere, directConvWith, errandBanner, errandOver, friendChatOf, incomingRequests, isObserved, pictureConv, socialEnds } from "./social.js";
 import { notFriendsText, READD_HINT } from "../data/friendCopy.js";
 import { remarkOf } from "../data/remarks.js";
 import { QUESTION_ENDED } from "../data/errandCopy.js";
@@ -142,9 +142,9 @@ export function publishBlock(state, conv) {
   return conv.hold ?? null;
 }
 
-/** My own chat with the person `id`, where I can write to them now; else null (no friend of mine any more, one I blocked, nobody). */
+/** My own chat with the person or the Agent of mine `id`, where I can write to them now; else null (no friend of mine any more, one I blocked, an Agent deleted, nobody). */
 export function openChatWith(state, id) {
-  const chat = id ? directConvWith(state, id) : null;
+  const chat = id ? directConvWith(state, id) ?? Object.values(state.convs).find((c) => c.type === "agent" && c.agentId === id) : null;
   return chat && publishBlock(state, chat) === null ? chat : null;
 }
 
@@ -258,7 +258,8 @@ export const listedConvs = (state) => state.order.map((id) => state.convs[id]).f
 const WATCHED_OVER = "这段对话已结束，不能再发送消息。";
 /** Why a social conversation cannot be written in, by the service's reason (the plan's error texts); null when it can. `saidThere`: the page says so already. */
 function socialBlock(state, conv) {
-  if (conv.canSend?.ok !== false) return null;
+  // (The service takes an owner's words in an errand's thread that is over, and nobody is told of them: no box invites them.)
+  if (conv.canSend?.ok !== false) return errandOver(state, conv) ? { kind: "social", reason: "errand_over", text: WATCHED_OVER, saidThere: true, pending: [], canRestore: false, again: null } : null;
   const reason = conv.canSend.reason;
   const watching = conv.myRole === "observer";
   // An errand to a person in this conversation (S): the write rule above is the pair's (P and X), and a card is a ground of its own.
