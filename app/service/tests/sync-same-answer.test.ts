@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { hermetic } from "./errands-b-config.ts";
 import { api, befriend, group, signUp, type Actor } from "./helpers/actors.ts";
@@ -11,9 +11,12 @@ import { seedSocial } from "./helpers/social.ts";
 /**
  * What each person is answered when they come back (`/api/sync`, the catch-up and one conversation), compared with a recording made with
  * the service as it was before the sync was made of fewer statements (2026-12-24): asking less often must not show anybody more, less or
- * something else. Somebody blocked reads nothing of it: a chat with `hal` takes messages for mia, one with `cid`, whom she blocked, does not. The recording names people and conversations by who they are in this world, and every time as `<time>`.
+ * something else. Somebody blocked reads nothing of it: a chat with `hal` takes messages for mia, one with `cid`, whom she blocked, does not.
+ * `joe` joined the group late, and `bob` was away for long: his catch-up is read page after page. The recording names people and
+ * conversations by who they are in this world, any other id by a number, and every time as `<time>`.
  *
- * A change that means to answer something else records it again (`SYNC_ANSWERS=write`), and the difference is read in the commit.
+ * A change that means to answer something else records it again (`SYNC_ANSWERS=write`), and the difference is read in the commit. Without
+ * a recording the test fails.
  */
 const RECORDING = new URL("./fixtures/sync-answers.json", import.meta.url);
 
@@ -42,8 +45,8 @@ const whisper = (conversationId: string, ownerId: string, agentId: string, kind:
 
 beforeEach(async () => {
   const people: Record<string, Actor> = {};
-  for (const name of ["mia", "bob", "cid", "dan", "eve", "ann", "gil", "fay", "hal", "ivy"]) people[name] = await signUp(app, name);
-  const { mia, bob, cid, dan, eve, ann, gil, fay, hal, ivy } = people as Record<"mia" | "bob" | "cid" | "dan" | "eve" | "ann" | "gil" | "fay" | "hal" | "ivy", Actor>;
+  for (const name of ["mia", "bob", "cid", "dan", "eve", "ann", "gil", "fay", "hal", "ivy", "joe"]) people[name] = await signUp(app, name);
+  const { mia, bob, cid, dan, eve, ann, gil, fay, hal, ivy, joe } = people as Record<"mia" | "bob" | "cid" | "dan" | "eve" | "ann" | "gil" | "fay" | "hal" | "ivy" | "joe", Actor>;
   const conversations: Record<string, string> = {};
   const agents = {} as Record<"helper" | "scout" | "retired" | "buddy" | "eager", string>;
   const agentOf = async (name: keyof typeof agents, owner: Actor): Promise<void> => {
@@ -63,6 +66,7 @@ beforeEach(async () => {
   conversations["mia and gil"] = (await befriend(app, mia, gil)).conversationId;
   conversations["mia and hal"] = (await befriend(app, mia, hal)).conversationId;
   conversations["mia and ivy"] = (await befriend(app, mia, ivy)).conversationId;
+  conversations["mia and joe"] = (await befriend(app, mia, joe)).conversationId;
   conversations.team = await group(app, mia, "team", [bob, cid, dan, eve]);
   conversations.small = await group(app, bob, "small", [mia, dan]);
   conversations.closed = await group(app, mia, "closed", [bob, dan]);
@@ -79,7 +83,10 @@ beforeEach(async () => {
   // More than one sync carries, so that a window is full: the oldest of it, what is left out and a quote of something older all show.
   for (let i = 1; i <= 20; i++) await say(i % 2 ? bob : mia, conversations.team, `line ${i}`);
   await db.query("update memberships set left_seq = (select seq from conversations where id = $1) where conversation_id = $1 and principal_id = $2", [conversations.team, dan.id]);
-  for (let i = 21; i <= 36; i++) await say(i % 2 ? bob : mia, conversations.team, `line ${i}`);
+  for (let i = 21; i <= 30; i++) await say(i % 2 ? bob : mia, conversations.team, `line ${i}`);
+  const late = await api(app, mia, "POST", `/api/conversations/${conversations.team}/members`, { principalId: joe.id });
+  if (late.status !== 201) throw new Error(`join: ${late.status}`);
+  for (let i = 31; i <= 36; i++) await say(i % 2 ? bob : mia, conversations.team, `line ${i}`);
   await say(bob, conversations.team, "@mia look", { replyToSeq: 3, mentions: [{ id: mia.id, start: 0, length: 4 }] });
   await say(bob, conversations.team, "taken back");
   const last = (await db.query<{ seq: string }>("select seq from conversations where id = $1", [conversations.team])).rows[0]!;
@@ -146,15 +153,41 @@ const TIME = /\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:?\d\d)/g;
 /** Lists whose order hangs on ids made at random (checked by itself below): put in the order of the names. */
 const BY_ID = new Set(["members", "principals", "agents", "participants", "paused", "gone"]);
 
-/** An answer in the recording's words: ids by name, any other id as `<id>`, times as `<time>`. */
-function told(json: unknown): unknown {
-  const text = JSON.stringify(json).replace(TIME, "<time>").replace(ID, (id) => world.names.get(id) ?? "<id>");
-  return JSON.parse(text, (key, value) =>
-    BY_ID.has(key) && Array.isArray(value) ? value.map((v) => [JSON.stringify(v), v]).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, v]) => v) : value,
-  );
+/** One reader's answers in the recording's words: ids by name, any other id by the number it is met as (`<id 1>`, …), times as `<time>`. */
+function teller(): (json: unknown) => unknown {
+  const met = new Map<string, string>();
+  return (json) => {
+    const text = JSON.stringify(json).replace(TIME, "<time>").replace(ID, (id) => world.names.get(id) ?? id);
+    const ordered = JSON.parse(text, (key, value) =>
+      BY_ID.has(key) && Array.isArray(value) ? value.map((v) => [JSON.stringify(v).replace(ID, "<id>"), v]).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, v]) => v) : value,
+    );
+    return JSON.parse(JSON.stringify(ordered).replace(ID, (id) => {
+      if (!met.has(id)) met.set(id, `<id ${met.size + 1}>`);
+      return met.get(id)!;
+    }));
+  };
+}
+
+/** The catch-up of somebody who holds nothing yet, page after page: which messages of which conversation each page brought. */
+async function pagesOf(who: Actor): Promise<Array<{ more: boolean; gone: string[]; brought: Record<string, string> }>> {
+  let positions = new Map(Object.values(world.conversations).map((id) => [id, 0]));
+  const pages: Awaited<ReturnType<typeof pagesOf>> = [];
+  while (pages.length < 10 && pages.at(-1)?.more !== false) {
+    const { json } = await api(app, who, "POST", "/api/sync/catchup", { positions: Object.fromEntries(positions) });
+    const seqs = new Map<string, number[]>();
+    for (const m of json.messages) seqs.set(m.conversationId, [...(seqs.get(m.conversationId) ?? []), m.seq]);
+    positions = new Map([...positions].filter(([id]) => !json.gone.includes(id)).map(([id, at]) => [id, seqs.get(id)?.at(-1) ?? at]));
+    pages.push({
+      more: json.more,
+      gone: json.gone.map((id: string) => world.names.get(id)).sort(),
+      brought: Object.fromEntries([...seqs].map(([id, list]) => [world.names.get(id), `${list[0]} to ${list.at(-1)}, ${list.length} messages`])),
+    });
+  }
+  return pages;
 }
 
 async function answersOf(who: Actor): Promise<Record<string, unknown>> {
+  const told = teller();
   const sync = await api(app, who, "GET", "/api/sync");
   const ids = Object.entries(world.conversations);
   const lastSeq = new Map<string, number>(sync.json.conversations.map((c: { id: string; lastSeq: number }) => [c.id, c.lastSeq]));
@@ -179,12 +212,21 @@ describe("coming back", () => {
   it("answers a member, a former member, a blocked friend and an Agent's owner what it answered before", { timeout: 120_000 }, async () => {
     const answers: Record<string, unknown> = {};
     for (const [name, who] of Object.entries(world.people)) answers[name] = await answersOf(who);
-    if (process.env.SYNC_ANSWERS === "write" || !existsSync(RECORDING)) {
-      if (process.env.CI) throw new Error("the recording is missing");
-      writeFileSync(RECORDING, `${JSON.stringify(answers, null, 1)}\n`);
+    // More than one page of the catch-up carries, in two of bob's conversations.
+    for (const [name, many] of [["mia and bob", 700], ["small", 400]] as const) {
+      await db.query(
+        `with c as (update conversations set seq = seq + $3 where id = $1 returning seq - $3 as before)
+         insert into messages (conversation_id, seq, sender_id, kind, body)
+         select $1, c.before + n, $2, 'text', '{"text":"more"}'::jsonb from c, generate_series(1, $3::int) n`,
+        [world.conversations[name], world.people.mia!.id, many],
+      );
     }
+    const pages = await pagesOf(world.people.bob!);
+    expect(pages.map((p) => p.more)).toEqual([true, true, false]);
+    answers["bob, away for long"] = pages;
+    if (process.env.SYNC_ANSWERS === "write") writeFileSync(RECORDING, `${JSON.stringify(answers, null, 1)}\n`);
     const recorded = JSON.parse(readFileSync(RECORDING, "utf8")) as Record<string, unknown>;
-    for (const name of Object.keys(world.people)) expect(answers[name], name).toEqual(recorded[name]);
+    for (const name of Object.keys(answers)) expect(answers[name], name).toEqual(recorded[name]);
     expect(Object.keys(answers)).toEqual(Object.keys(recorded));
   });
 

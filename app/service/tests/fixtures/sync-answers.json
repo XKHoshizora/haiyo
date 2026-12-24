@@ -49,12 +49,12 @@
      "whispers": 1,
      "errands": [
       {
-       "id": "<id>",
+       "id": "<id 1>",
        "targetId": "buddy",
        "state": "open"
       },
       {
-       "id": "<id>",
+       "id": "<id 2>",
        "targetId": "eager",
        "state": "drafting"
       }
@@ -298,7 +298,35 @@
      "peerReadSeq": 0
     },
     {
-     "id": "<id>",
+     "id": "mia and joe",
+     "type": "direct",
+     "title": null,
+     "myRole": "speaker",
+     "closed": false,
+     "createdAt": "<time>",
+     "peerId": "joe",
+     "canSend": {
+      "ok": true
+     },
+     "members": [
+      {
+       "id": "joe",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "mia",
+       "role": "speaker",
+       "isCreator": false
+      }
+     ],
+     "lastSeq": 0,
+     "readSeq": 0,
+     "unread": 0,
+     "peerReadSeq": 0
+    },
+    {
+     "id": "<id 4>",
      "type": "direct",
      "title": null,
      "myRole": "speaker",
@@ -326,7 +354,7 @@
      "peerReadSeq": 0
     },
     {
-     "id": "<id>",
+     "id": "<id 5>",
      "type": "direct",
      "title": null,
      "myRole": "speaker",
@@ -386,12 +414,17 @@
        "isCreator": false
       },
       {
+       "id": "joe",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
        "id": "mia",
        "role": "speaker",
        "isCreator": true
       }
      ],
-     "lastSeq": 39,
+     "lastSeq": 40,
      "readSeq": 0,
      "joinedSeq": 0,
      "seatVersion": 1,
@@ -524,7 +557,7 @@
      "readSeq": 0,
      "unread": 0,
      "errand": {
-      "id": "<id>",
+      "id": "<id 1>",
       "state": "open",
       "initiatorId": "helper",
       "targetId": "buddy",
@@ -648,7 +681,7 @@
       ],
       "kind": "friends",
       "friendship": {
-       "id": "<id>",
+       "id": "<id 3>",
        "state": "live",
        "paused": []
       }
@@ -817,6 +850,13 @@
      "kind": "human"
     },
     {
+     "id": "joe",
+     "handle": "joe",
+     "displayName": "joe",
+     "avatarVersion": 0,
+     "kind": "human"
+    },
+    {
      "id": "mia",
      "handle": "mia",
      "displayName": "mia",
@@ -847,7 +887,7 @@
    "removed": [
     {
      "conversationId": "team",
-     "seq": 39,
+     "seq": 40,
      "recalled": true
     }
    ],
@@ -961,14 +1001,6 @@
       "actorId": "mia",
       "principalId": "ivy"
      },
-     "createdAt": "<time>"
-    },
-    {
-     "conversationId": "team",
-     "seq": 10,
-     "senderId": "bob",
-     "kind": "text",
-     "text": "line 9",
      "createdAt": "<time>"
     },
     {
@@ -1142,6 +1174,19 @@
     {
      "conversationId": "team",
      "seq": 32,
+     "senderId": null,
+     "kind": "system",
+     "text": "mia邀请joe加入了群聊",
+     "system": {
+      "event": "member_joined",
+      "actorId": "mia",
+      "principalId": "joe"
+     },
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 33,
      "senderId": "bob",
      "kind": "text",
      "text": "line 31",
@@ -1149,7 +1194,7 @@
     },
     {
      "conversationId": "team",
-     "seq": 33,
+     "seq": 34,
      "senderId": "mia",
      "kind": "text",
      "text": "line 32",
@@ -1157,7 +1202,7 @@
     },
     {
      "conversationId": "team",
-     "seq": 34,
+     "seq": 35,
      "senderId": "bob",
      "kind": "text",
      "text": "line 33",
@@ -1165,7 +1210,7 @@
     },
     {
      "conversationId": "team",
-     "seq": 35,
+     "seq": 36,
      "senderId": "mia",
      "kind": "text",
      "text": "line 34",
@@ -1173,7 +1218,7 @@
     },
     {
      "conversationId": "team",
-     "seq": 36,
+     "seq": 37,
      "senderId": "bob",
      "kind": "text",
      "text": "line 35",
@@ -1181,7 +1226,7 @@
     },
     {
      "conversationId": "team",
-     "seq": 37,
+     "seq": 38,
      "senderId": "mia",
      "kind": "text",
      "text": "line 36",
@@ -1189,7 +1234,7 @@
     },
     {
      "conversationId": "team",
-     "seq": 38,
+     "seq": 39,
      "senderId": "bob",
      "kind": "text",
      "text": "@mia look",
@@ -1211,7 +1256,7 @@
     },
     {
      "conversationId": "team",
-     "seq": 39,
+     "seq": 40,
      "senderId": "bob",
      "kind": "text",
      "text": "",
@@ -1320,7 +1365,7 @@
    ],
    "whispers": [
     {
-     "id": "<id>",
+     "id": "<id 6>",
      "conversationId": "own chat with helper",
      "agentId": "helper",
      "afterSeq": 1,
@@ -1335,7 +1380,7 @@
      "revision": 0
     },
     {
-     "id": "<id>",
+     "id": "<id 7>",
      "conversationId": "team",
      "agentId": "helper",
      "afterSeq": 5,
@@ -1350,7 +1395,7 @@
      "revision": 0
     },
     {
-     "id": "<id>",
+     "id": "<id 8>",
      "conversationId": "team",
      "agentId": "helper",
      "afterSeq": 35,
@@ -1742,6 +1787,19 @@
     {
      "conversationId": "team",
      "seq": 32,
+     "senderId": null,
+     "kind": "system",
+     "text": "mia邀请joe加入了群聊",
+     "system": {
+      "event": "member_joined",
+      "actorId": "mia",
+      "principalId": "joe"
+     },
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 33,
      "senderId": "bob",
      "kind": "text",
      "text": "line 31",
@@ -1749,7 +1807,7 @@
     },
     {
      "conversationId": "team",
-     "seq": 33,
+     "seq": 34,
      "senderId": "mia",
      "kind": "text",
      "text": "line 32",
@@ -1757,7 +1815,7 @@
     },
     {
      "conversationId": "team",
-     "seq": 34,
+     "seq": 35,
      "senderId": "bob",
      "kind": "text",
      "text": "line 33",
@@ -1765,7 +1823,7 @@
     },
     {
      "conversationId": "team",
-     "seq": 35,
+     "seq": 36,
      "senderId": "mia",
      "kind": "text",
      "text": "line 34",
@@ -1773,7 +1831,7 @@
     },
     {
      "conversationId": "team",
-     "seq": 36,
+     "seq": 37,
      "senderId": "bob",
      "kind": "text",
      "text": "line 35",
@@ -1781,7 +1839,7 @@
     },
     {
      "conversationId": "team",
-     "seq": 37,
+     "seq": 38,
      "senderId": "mia",
      "kind": "text",
      "text": "line 36",
@@ -1789,7 +1847,7 @@
     },
     {
      "conversationId": "team",
-     "seq": 38,
+     "seq": 39,
      "senderId": "bob",
      "kind": "text",
      "text": "@mia look",
@@ -1811,7 +1869,7 @@
     },
     {
      "conversationId": "team",
-     "seq": 39,
+     "seq": 40,
      "senderId": "bob",
      "kind": "text",
      "text": "",
@@ -1925,7 +1983,7 @@
    "more": false,
    "whispers": [
     {
-     "id": "<id>",
+     "id": "<id 6>",
      "conversationId": "own chat with helper",
      "agentId": "helper",
      "afterSeq": 1,
@@ -1940,7 +1998,7 @@
      "revision": 0
     },
     {
-     "id": "<id>",
+     "id": "<id 7>",
      "conversationId": "team",
      "agentId": "helper",
      "afterSeq": 5,
@@ -1955,7 +2013,7 @@
      "revision": 0
     },
     {
-     "id": "<id>",
+     "id": "<id 9>",
      "conversationId": "team",
      "agentId": "helper",
      "afterSeq": 6,
@@ -1970,7 +2028,7 @@
      "revision": 1
     },
     {
-     "id": "<id>",
+     "id": "<id 8>",
      "conversationId": "team",
      "agentId": "helper",
      "afterSeq": 35,
@@ -2102,7 +2160,7 @@
     },
     {
      "conversationId": "team",
-     "seq": 38,
+     "seq": 39,
      "senderId": "bob",
      "kind": "text",
      "text": "@mia look",
@@ -2124,7 +2182,7 @@
     },
     {
      "conversationId": "team",
-     "seq": 39,
+     "seq": 40,
      "senderId": "bob",
      "kind": "text",
      "text": "",
@@ -2238,7 +2296,7 @@
    "more": false,
    "whispers": [
     {
-     "id": "<id>",
+     "id": "<id 6>",
      "conversationId": "own chat with helper",
      "agentId": "helper",
      "afterSeq": 1,
@@ -2253,7 +2311,7 @@
      "revision": 0
     },
     {
-     "id": "<id>",
+     "id": "<id 7>",
      "conversationId": "team",
      "agentId": "helper",
      "afterSeq": 5,
@@ -2304,12 +2362,12 @@
     "whispers": 1,
     "errands": [
      {
-      "id": "<id>",
+      "id": "<id 1>",
       "targetId": "buddy",
       "state": "open"
      },
      {
-      "id": "<id>",
+      "id": "<id 2>",
       "targetId": "eager",
       "state": "drafting"
      }
@@ -2558,6 +2616,34 @@
     "unread": 0,
     "peerReadSeq": 0
    },
+   "mia and joe": {
+    "id": "mia and joe",
+    "type": "direct",
+    "title": null,
+    "myRole": "speaker",
+    "closed": false,
+    "createdAt": "<time>",
+    "peerId": "joe",
+    "canSend": {
+     "ok": true
+    },
+    "members": [
+     {
+      "id": "joe",
+      "role": "speaker",
+      "isCreator": false
+     },
+     {
+      "id": "mia",
+      "role": "speaker",
+      "isCreator": false
+     }
+    ],
+    "lastSeq": 0,
+    "readSeq": 0,
+    "unread": 0,
+    "peerReadSeq": 0
+   },
    "team": {
     "id": "team",
     "type": "group",
@@ -2591,12 +2677,17 @@
       "isCreator": false
      },
      {
+      "id": "joe",
+      "role": "speaker",
+      "isCreator": false
+     },
+     {
       "id": "mia",
       "role": "speaker",
       "isCreator": true
      }
     ],
-    "lastSeq": 39,
+    "lastSeq": 40,
     "readSeq": 0,
     "joinedSeq": 0,
     "seatVersion": 1,
@@ -2729,7 +2820,7 @@
     "readSeq": 0,
     "unread": 0,
     "errand": {
-     "id": "<id>",
+     "id": "<id 1>",
      "state": "open",
      "initiatorId": "helper",
      "targetId": "buddy",
@@ -2853,7 +2944,7 @@
      ],
      "kind": "friends",
      "friendship": {
-      "id": "<id>",
+      "id": "<id 3>",
       "state": "live",
       "paused": []
      }
@@ -3054,12 +3145,17 @@
        "isCreator": false
       },
       {
+       "id": "joe",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
        "id": "mia",
        "role": "speaker",
        "isCreator": true
       }
      ],
-     "lastSeq": 39,
+     "lastSeq": 40,
      "readSeq": 0,
      "joinedSeq": 0,
      "seatVersion": 1,
@@ -3067,7 +3163,7 @@
      "unread": 18
     },
     {
-     "id": "<id>",
+     "id": "<id 3>",
      "type": "direct",
      "title": null,
      "myRole": "speaker",
@@ -3217,7 +3313,7 @@
      "readSeq": 0,
      "unread": 0,
      "errand": {
-      "id": "<id>",
+      "id": "<id 1>",
       "state": "open",
       "initiatorId": "helper",
       "targetId": "buddy",
@@ -3297,7 +3393,7 @@
       ],
       "kind": "friends",
       "friendship": {
-       "id": "<id>",
+       "id": "<id 2>",
        "state": "live",
        "paused": []
       }
@@ -3437,6 +3533,13 @@
      "field": ""
     },
     {
+     "id": "joe",
+     "handle": "joe",
+     "displayName": "joe",
+     "avatarVersion": 0,
+     "kind": "human"
+    },
+    {
      "id": "mia",
      "handle": "mia",
      "displayName": "mia",
@@ -3457,7 +3560,7 @@
    "removed": [
     {
      "conversationId": "team",
-     "seq": 39,
+     "seq": 40,
      "recalled": true
     }
    ],
@@ -3483,14 +3586,6 @@
       "text": "hello",
       "kind": "text"
      },
-     "createdAt": "<time>"
-    },
-    {
-     "conversationId": "team",
-     "seq": 10,
-     "senderId": "bob",
-     "kind": "text",
-     "text": "line 9",
      "createdAt": "<time>"
     },
     {
@@ -3664,6 +3759,19 @@
     {
      "conversationId": "team",
      "seq": 32,
+     "senderId": null,
+     "kind": "system",
+     "text": "mia邀请joe加入了群聊",
+     "system": {
+      "event": "member_joined",
+      "actorId": "mia",
+      "principalId": "joe"
+     },
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 33,
      "senderId": "bob",
      "kind": "text",
      "text": "line 31",
@@ -3671,7 +3779,7 @@
     },
     {
      "conversationId": "team",
-     "seq": 33,
+     "seq": 34,
      "senderId": "mia",
      "kind": "text",
      "text": "line 32",
@@ -3679,7 +3787,7 @@
     },
     {
      "conversationId": "team",
-     "seq": 34,
+     "seq": 35,
      "senderId": "bob",
      "kind": "text",
      "text": "line 33",
@@ -3687,7 +3795,7 @@
     },
     {
      "conversationId": "team",
-     "seq": 35,
+     "seq": 36,
      "senderId": "mia",
      "kind": "text",
      "text": "line 34",
@@ -3695,7 +3803,7 @@
     },
     {
      "conversationId": "team",
-     "seq": 36,
+     "seq": 37,
      "senderId": "bob",
      "kind": "text",
      "text": "line 35",
@@ -3703,7 +3811,7 @@
     },
     {
      "conversationId": "team",
-     "seq": 37,
+     "seq": 38,
      "senderId": "mia",
      "kind": "text",
      "text": "line 36",
@@ -3711,7 +3819,7 @@
     },
     {
      "conversationId": "team",
-     "seq": 38,
+     "seq": 39,
      "senderId": "bob",
      "kind": "text",
      "text": "@mia look",
@@ -3733,7 +3841,7 @@
     },
     {
      "conversationId": "team",
-     "seq": 39,
+     "seq": 40,
      "senderId": "bob",
      "kind": "text",
      "text": "",
@@ -4111,6 +4219,19 @@
     {
      "conversationId": "team",
      "seq": 32,
+     "senderId": null,
+     "kind": "system",
+     "text": "mia邀请joe加入了群聊",
+     "system": {
+      "event": "member_joined",
+      "actorId": "mia",
+      "principalId": "joe"
+     },
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 33,
      "senderId": "bob",
      "kind": "text",
      "text": "line 31",
@@ -4118,7 +4239,7 @@
     },
     {
      "conversationId": "team",
-     "seq": 33,
+     "seq": 34,
      "senderId": "mia",
      "kind": "text",
      "text": "line 32",
@@ -4126,7 +4247,7 @@
     },
     {
      "conversationId": "team",
-     "seq": 34,
+     "seq": 35,
      "senderId": "bob",
      "kind": "text",
      "text": "line 33",
@@ -4134,7 +4255,7 @@
     },
     {
      "conversationId": "team",
-     "seq": 35,
+     "seq": 36,
      "senderId": "mia",
      "kind": "text",
      "text": "line 34",
@@ -4142,7 +4263,7 @@
     },
     {
      "conversationId": "team",
-     "seq": 36,
+     "seq": 37,
      "senderId": "bob",
      "kind": "text",
      "text": "line 35",
@@ -4150,7 +4271,7 @@
     },
     {
      "conversationId": "team",
-     "seq": 37,
+     "seq": 38,
      "senderId": "mia",
      "kind": "text",
      "text": "line 36",
@@ -4158,7 +4279,7 @@
     },
     {
      "conversationId": "team",
-     "seq": 38,
+     "seq": 39,
      "senderId": "bob",
      "kind": "text",
      "text": "@mia look",
@@ -4180,7 +4301,7 @@
     },
     {
      "conversationId": "team",
-     "seq": 39,
+     "seq": 40,
      "senderId": "bob",
      "kind": "text",
      "text": "",
@@ -4276,6 +4397,7 @@
     "mia and gil",
     "mia and hal",
     "mia and ivy",
+    "mia and joe",
     "own chat with eager",
     "own chat with helper",
     "own chat with retired",
@@ -4311,7 +4433,7 @@
     },
     {
      "conversationId": "team",
-     "seq": 38,
+     "seq": 39,
      "senderId": "bob",
      "kind": "text",
      "text": "@mia look",
@@ -4333,7 +4455,7 @@
     },
     {
      "conversationId": "team",
-     "seq": 39,
+     "seq": 40,
      "senderId": "bob",
      "kind": "text",
      "text": "",
@@ -4429,6 +4551,7 @@
     "mia and gil",
     "mia and hal",
     "mia and ivy",
+    "mia and joe",
     "own chat with eager",
     "own chat with helper",
     "own chat with retired",
@@ -4524,6 +4647,9 @@
    "mia and ivy": {
     "status": 404
    },
+   "mia and joe": {
+    "status": 404
+   },
    "team": {
     "id": "team",
     "type": "group",
@@ -4557,12 +4683,17 @@
       "isCreator": false
      },
      {
+      "id": "joe",
+      "role": "speaker",
+      "isCreator": false
+     },
+     {
       "id": "mia",
       "role": "speaker",
       "isCreator": true
      }
     ],
-    "lastSeq": 39,
+    "lastSeq": 40,
     "readSeq": 0,
     "joinedSeq": 0,
     "seatVersion": 1,
@@ -4692,7 +4823,7 @@
     "readSeq": 0,
     "unread": 0,
     "errand": {
-     "id": "<id>",
+     "id": "<id 1>",
      "state": "open",
      "initiatorId": "helper",
      "targetId": "buddy",
@@ -4775,7 +4906,7 @@
      ],
      "kind": "friends",
      "friendship": {
-      "id": "<id>",
+      "id": "<id 2>",
       "state": "live",
       "paused": []
      }
@@ -4943,12 +5074,17 @@
        "isCreator": false
       },
       {
+       "id": "joe",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
        "id": "mia",
        "role": "speaker",
        "isCreator": true
       }
      ],
-     "lastSeq": 39,
+     "lastSeq": 40,
      "readSeq": 12,
      "joinedSeq": 0,
      "seatVersion": 1,
@@ -5033,6 +5169,13 @@
      "field": ""
     },
     {
+     "id": "joe",
+     "handle": "joe",
+     "displayName": "joe",
+     "avatarVersion": 0,
+     "kind": "human"
+    },
+    {
      "id": "mia",
      "handle": "mia",
      "displayName": "mia",
@@ -5043,7 +5186,7 @@
    "removed": [
     {
      "conversationId": "team",
-     "seq": 39,
+     "seq": 40,
      "recalled": true
     }
    ],
@@ -5065,14 +5208,6 @@
      "system": {
       "event": "withheld"
      },
-     "createdAt": "<time>"
-    },
-    {
-     "conversationId": "team",
-     "seq": 10,
-     "senderId": "bob",
-     "kind": "text",
-     "text": "line 9",
      "createdAt": "<time>"
     },
     {
@@ -5246,6 +5381,19 @@
     {
      "conversationId": "team",
      "seq": 32,
+     "senderId": null,
+     "kind": "system",
+     "text": "mia邀请joe加入了群聊",
+     "system": {
+      "event": "member_joined",
+      "actorId": "mia",
+      "principalId": "joe"
+     },
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 33,
      "senderId": "bob",
      "kind": "text",
      "text": "line 31",
@@ -5253,7 +5401,7 @@
     },
     {
      "conversationId": "team",
-     "seq": 33,
+     "seq": 34,
      "senderId": "mia",
      "kind": "text",
      "text": "line 32",
@@ -5261,7 +5409,7 @@
     },
     {
      "conversationId": "team",
-     "seq": 34,
+     "seq": 35,
      "senderId": "bob",
      "kind": "text",
      "text": "line 33",
@@ -5269,7 +5417,7 @@
     },
     {
      "conversationId": "team",
-     "seq": 35,
+     "seq": 36,
      "senderId": "mia",
      "kind": "text",
      "text": "line 34",
@@ -5277,7 +5425,7 @@
     },
     {
      "conversationId": "team",
-     "seq": 36,
+     "seq": 37,
      "senderId": "bob",
      "kind": "text",
      "text": "line 35",
@@ -5285,7 +5433,7 @@
     },
     {
      "conversationId": "team",
-     "seq": 37,
+     "seq": 38,
      "senderId": "mia",
      "kind": "text",
      "text": "line 36",
@@ -5293,7 +5441,7 @@
     },
     {
      "conversationId": "team",
-     "seq": 38,
+     "seq": 39,
      "senderId": "bob",
      "kind": "text",
      "text": "@mia look",
@@ -5315,7 +5463,7 @@
     },
     {
      "conversationId": "team",
-     "seq": 39,
+     "seq": 40,
      "senderId": "bob",
      "kind": "text",
      "text": "",
@@ -5627,6 +5775,19 @@
     {
      "conversationId": "team",
      "seq": 32,
+     "senderId": null,
+     "kind": "system",
+     "text": "mia邀请joe加入了群聊",
+     "system": {
+      "event": "member_joined",
+      "actorId": "mia",
+      "principalId": "joe"
+     },
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 33,
      "senderId": "bob",
      "kind": "text",
      "text": "line 31",
@@ -5634,7 +5795,7 @@
     },
     {
      "conversationId": "team",
-     "seq": 33,
+     "seq": 34,
      "senderId": "mia",
      "kind": "text",
      "text": "line 32",
@@ -5642,7 +5803,7 @@
     },
     {
      "conversationId": "team",
-     "seq": 34,
+     "seq": 35,
      "senderId": "bob",
      "kind": "text",
      "text": "line 33",
@@ -5650,7 +5811,7 @@
     },
     {
      "conversationId": "team",
-     "seq": 35,
+     "seq": 36,
      "senderId": "mia",
      "kind": "text",
      "text": "line 34",
@@ -5658,7 +5819,7 @@
     },
     {
      "conversationId": "team",
-     "seq": 36,
+     "seq": 37,
      "senderId": "bob",
      "kind": "text",
      "text": "line 35",
@@ -5666,7 +5827,7 @@
     },
     {
      "conversationId": "team",
-     "seq": 37,
+     "seq": 38,
      "senderId": "mia",
      "kind": "text",
      "text": "line 36",
@@ -5674,7 +5835,7 @@
     },
     {
      "conversationId": "team",
-     "seq": 38,
+     "seq": 39,
      "senderId": "bob",
      "kind": "text",
      "text": "@mia look",
@@ -5696,7 +5857,7 @@
     },
     {
      "conversationId": "team",
-     "seq": 39,
+     "seq": 40,
      "senderId": "bob",
      "kind": "text",
      "text": "",
@@ -5732,6 +5893,7 @@
     "mia and gil",
     "mia and hal",
     "mia and ivy",
+    "mia and joe",
     "own chat with buddy",
     "own chat with eager",
     "own chat with helper",
@@ -5767,7 +5929,7 @@
     },
     {
      "conversationId": "team",
-     "seq": 38,
+     "seq": 39,
      "senderId": "bob",
      "kind": "text",
      "text": "@mia look",
@@ -5789,7 +5951,7 @@
     },
     {
      "conversationId": "team",
-     "seq": 39,
+     "seq": 40,
      "senderId": "bob",
      "kind": "text",
      "text": "",
@@ -5825,6 +5987,7 @@
     "mia and gil",
     "mia and hal",
     "mia and ivy",
+    "mia and joe",
     "own chat with buddy",
     "own chat with eager",
     "own chat with helper",
@@ -5895,6 +6058,9 @@
    "mia and ivy": {
     "status": 404
    },
+   "mia and joe": {
+    "status": 404
+   },
    "team": {
     "id": "team",
     "type": "group",
@@ -5928,12 +6094,17 @@
       "isCreator": false
      },
      {
+      "id": "joe",
+      "role": "speaker",
+      "isCreator": false
+     },
+     {
       "id": "mia",
       "role": "speaker",
       "isCreator": true
      }
     ],
-    "lastSeq": 39,
+    "lastSeq": 40,
     "readSeq": 12,
     "joinedSeq": 0,
     "seatVersion": 1,
@@ -6021,7 +6192,7 @@
    },
    "conversations": [
     {
-     "id": "<id>",
+     "id": "<id 1>",
      "type": "direct",
      "title": null,
      "myRole": "speaker",
@@ -6049,7 +6220,7 @@
      "peerReadSeq": 0
     },
     {
-     "id": "<id>",
+     "id": "<id 2>",
      "type": "direct",
      "title": null,
      "myRole": "speaker",
@@ -6272,6 +6443,7 @@
     "mia and gil",
     "mia and hal",
     "mia and ivy",
+    "mia and joe",
     "own chat with buddy",
     "own chat with eager",
     "own chat with helper",
@@ -6339,6 +6511,7 @@
     "mia and gil",
     "mia and hal",
     "mia and ivy",
+    "mia and joe",
     "own chat with buddy",
     "own chat with eager",
     "own chat with helper",
@@ -6382,6 +6555,9 @@
     "status": 404
    },
    "mia and ivy": {
+    "status": 404
+   },
+   "mia and joe": {
     "status": 404
    },
    "team": {
@@ -6524,7 +6700,7 @@
      "peerReadSeq": 0
     },
     {
-     "id": "<id>",
+     "id": "<id 1>",
      "type": "direct",
      "title": null,
      "myRole": "speaker",
@@ -6585,17 +6761,22 @@
        "isCreator": false
       },
       {
+       "id": "joe",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
        "id": "mia",
        "role": "speaker",
        "isCreator": true
       }
      ],
-     "lastSeq": 39,
+     "lastSeq": 40,
      "readSeq": 0,
      "joinedSeq": 0,
      "seatVersion": 1,
      "attentionAfterSeq": 0,
-     "watchSeq": 38,
+     "watchSeq": 39,
      "unread": 0
     }
    ],
@@ -6642,6 +6823,13 @@
      "field": ""
     },
     {
+     "id": "joe",
+     "handle": "joe",
+     "displayName": "joe",
+     "avatarVersion": 0,
+     "kind": "human"
+    },
+    {
      "id": "mia",
      "handle": "mia",
      "displayName": "mia",
@@ -6652,19 +6840,11 @@
    "removed": [
     {
      "conversationId": "team",
-     "seq": 39,
+     "seq": 40,
      "recalled": true
     }
    ],
    "messages": [
-    {
-     "conversationId": "team",
-     "seq": 10,
-     "senderId": "bob",
-     "kind": "text",
-     "text": "line 9",
-     "createdAt": "<time>"
-    },
     {
      "conversationId": "team",
      "seq": 11,
@@ -6836,6 +7016,19 @@
     {
      "conversationId": "team",
      "seq": 32,
+     "senderId": null,
+     "kind": "system",
+     "text": "mia邀请joe加入了群聊",
+     "system": {
+      "event": "member_joined",
+      "actorId": "mia",
+      "principalId": "joe"
+     },
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 33,
      "senderId": "bob",
      "kind": "text",
      "text": "line 31",
@@ -6843,7 +7036,7 @@
     },
     {
      "conversationId": "team",
-     "seq": 33,
+     "seq": 34,
      "senderId": "mia",
      "kind": "text",
      "text": "line 32",
@@ -6851,7 +7044,7 @@
     },
     {
      "conversationId": "team",
-     "seq": 34,
+     "seq": 35,
      "senderId": "bob",
      "kind": "text",
      "text": "line 33",
@@ -6859,7 +7052,7 @@
     },
     {
      "conversationId": "team",
-     "seq": 35,
+     "seq": 36,
      "senderId": "mia",
      "kind": "text",
      "text": "line 34",
@@ -6867,7 +7060,7 @@
     },
     {
      "conversationId": "team",
-     "seq": 36,
+     "seq": 37,
      "senderId": "bob",
      "kind": "text",
      "text": "line 35",
@@ -6875,7 +7068,7 @@
     },
     {
      "conversationId": "team",
-     "seq": 37,
+     "seq": 38,
      "senderId": "mia",
      "kind": "text",
      "text": "line 36",
@@ -6883,7 +7076,7 @@
     },
     {
      "conversationId": "team",
-     "seq": 38,
+     "seq": 39,
      "senderId": "bob",
      "kind": "text",
      "text": "@mia look",
@@ -6905,7 +7098,7 @@
     },
     {
      "conversationId": "team",
-     "seq": 39,
+     "seq": 40,
      "senderId": "bob",
      "kind": "text",
      "text": "",
@@ -7180,6 +7373,19 @@
     {
      "conversationId": "team",
      "seq": 32,
+     "senderId": null,
+     "kind": "system",
+     "text": "mia邀请joe加入了群聊",
+     "system": {
+      "event": "member_joined",
+      "actorId": "mia",
+      "principalId": "joe"
+     },
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 33,
      "senderId": "bob",
      "kind": "text",
      "text": "line 31",
@@ -7187,7 +7393,7 @@
     },
     {
      "conversationId": "team",
-     "seq": 33,
+     "seq": 34,
      "senderId": "mia",
      "kind": "text",
      "text": "line 32",
@@ -7195,7 +7401,7 @@
     },
     {
      "conversationId": "team",
-     "seq": 34,
+     "seq": 35,
      "senderId": "bob",
      "kind": "text",
      "text": "line 33",
@@ -7203,7 +7409,7 @@
     },
     {
      "conversationId": "team",
-     "seq": 35,
+     "seq": 36,
      "senderId": "mia",
      "kind": "text",
      "text": "line 34",
@@ -7211,7 +7417,7 @@
     },
     {
      "conversationId": "team",
-     "seq": 36,
+     "seq": 37,
      "senderId": "bob",
      "kind": "text",
      "text": "line 35",
@@ -7219,7 +7425,7 @@
     },
     {
      "conversationId": "team",
-     "seq": 37,
+     "seq": 38,
      "senderId": "mia",
      "kind": "text",
      "text": "line 36",
@@ -7227,7 +7433,7 @@
     },
     {
      "conversationId": "team",
-     "seq": 38,
+     "seq": 39,
      "senderId": "bob",
      "kind": "text",
      "text": "@mia look",
@@ -7249,7 +7455,7 @@
     },
     {
      "conversationId": "team",
-     "seq": 39,
+     "seq": 40,
      "senderId": "bob",
      "kind": "text",
      "text": "",
@@ -7269,6 +7475,7 @@
     "mia and gil",
     "mia and hal",
     "mia and ivy",
+    "mia and joe",
     "own chat with buddy",
     "own chat with helper",
     "own chat with retired",
@@ -7284,7 +7491,7 @@
    "messages": [
     {
      "conversationId": "team",
-     "seq": 38,
+     "seq": 39,
      "senderId": "bob",
      "kind": "text",
      "text": "@mia look",
@@ -7306,7 +7513,7 @@
     },
     {
      "conversationId": "team",
-     "seq": 39,
+     "seq": 40,
      "senderId": "bob",
      "kind": "text",
      "text": "",
@@ -7326,6 +7533,7 @@
     "mia and gil",
     "mia and hal",
     "mia and ivy",
+    "mia and joe",
     "own chat with buddy",
     "own chat with helper",
     "own chat with retired",
@@ -7399,6 +7607,9 @@
    "mia and ivy": {
     "status": 404
    },
+   "mia and joe": {
+    "status": 404
+   },
    "team": {
     "id": "team",
     "type": "group",
@@ -7433,17 +7644,22 @@
       "isCreator": false
      },
      {
+      "id": "joe",
+      "role": "speaker",
+      "isCreator": false
+     },
+     {
       "id": "mia",
       "role": "speaker",
       "isCreator": true
      }
     ],
-    "lastSeq": 39,
+    "lastSeq": 40,
     "readSeq": 0,
     "joinedSeq": 0,
     "seatVersion": 1,
     "attentionAfterSeq": 0,
-    "watchSeq": 38,
+    "watchSeq": 39,
     "unread": 0
    },
    "small": {
@@ -7564,6 +7780,7 @@
     "mia and gil",
     "mia and hal",
     "mia and ivy",
+    "mia and joe",
     "own chat with buddy",
     "own chat with eager",
     "own chat with helper",
@@ -7598,6 +7815,7 @@
     "mia and gil",
     "mia and hal",
     "mia and ivy",
+    "mia and joe",
     "own chat with buddy",
     "own chat with eager",
     "own chat with helper",
@@ -7670,6 +7888,9 @@
    "mia and ivy": {
     "status": 404
    },
+   "mia and joe": {
+    "status": 404
+   },
    "team": {
     "status": 404
    },
@@ -7737,6 +7958,7 @@
     "mia and gil",
     "mia and hal",
     "mia and ivy",
+    "mia and joe",
     "own chat with buddy",
     "own chat with eager",
     "own chat with helper",
@@ -7763,6 +7985,7 @@
     "mia and gil",
     "mia and hal",
     "mia and ivy",
+    "mia and joe",
     "own chat with buddy",
     "own chat with eager",
     "own chat with helper",
@@ -7807,6 +8030,9 @@
     "status": 404
    },
    "mia and ivy": {
+    "status": 404
+   },
+   "mia and joe": {
     "status": 404
    },
    "team": {
@@ -7940,6 +8166,7 @@
     "mia and cid",
     "mia and gil",
     "mia and ivy",
+    "mia and joe",
     "own chat with buddy",
     "own chat with eager",
     "own chat with helper",
@@ -7979,6 +8206,7 @@
     "mia and cid",
     "mia and gil",
     "mia and ivy",
+    "mia and joe",
     "own chat with buddy",
     "own chat with eager",
     "own chat with helper",
@@ -8051,6 +8279,9 @@
    "mia and ivy": {
     "status": 404
    },
+   "mia and joe": {
+    "status": 404
+   },
    "team": {
     "status": 404
    },
@@ -8076,5 +8307,594 @@
     "status": 404
    }
   }
- }
+ },
+ "joe": {
+  "sync": {
+   "status": 200,
+   "unreadTotal": 7,
+   "me": {
+    "id": "joe",
+    "handle": "joe",
+    "displayName": "joe",
+    "avatarVersion": 0,
+    "email": "joe@example.test"
+   },
+   "social": {
+    "enabled": true,
+    "groups": true
+   },
+   "conversations": [
+    {
+     "id": "mia and joe",
+     "type": "direct",
+     "title": null,
+     "myRole": "speaker",
+     "closed": false,
+     "createdAt": "<time>",
+     "peerId": "mia",
+     "canSend": {
+      "ok": true
+     },
+     "members": [
+      {
+       "id": "joe",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "mia",
+       "role": "speaker",
+       "isCreator": false
+      }
+     ],
+     "lastSeq": 0,
+     "readSeq": 0,
+     "unread": 0,
+     "peerReadSeq": 0
+    },
+    {
+     "id": "team",
+     "type": "group",
+     "title": "team",
+     "creatorId": "mia",
+     "myRole": "speaker",
+     "closed": false,
+     "createdAt": "<time>",
+     "canSend": {
+      "ok": true
+     },
+     "members": [
+      {
+       "id": "bob",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "cid",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "eve",
+       "role": "observer",
+       "isCreator": false
+      },
+      {
+       "id": "helper",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "joe",
+       "role": "speaker",
+       "isCreator": false
+      },
+      {
+       "id": "mia",
+       "role": "speaker",
+       "isCreator": true
+      }
+     ],
+     "lastSeq": 40,
+     "readSeq": 0,
+     "joinedSeq": 31,
+     "seatVersion": 1,
+     "attentionAfterSeq": 31,
+     "unread": 7
+    }
+   ],
+   "principals": [
+    {
+     "id": "bob",
+     "handle": "bob",
+     "displayName": "bob",
+     "avatarVersion": 0,
+     "kind": "human"
+    },
+    {
+     "id": "cid",
+     "handle": "cid",
+     "displayName": "cid",
+     "avatarVersion": 0,
+     "kind": "human"
+    },
+    {
+     "id": "eve",
+     "handle": "eve",
+     "displayName": "eve",
+     "avatarVersion": 0,
+     "kind": "human"
+    },
+    {
+     "id": "helper",
+     "handle": "mia.helper",
+     "displayName": "helper",
+     "avatarVersion": 0,
+     "kind": "agent",
+     "ownerId": "mia",
+     "intro": "",
+     "field": ""
+    },
+    {
+     "id": "joe",
+     "handle": "joe",
+     "displayName": "joe",
+     "avatarVersion": 0,
+     "kind": "human"
+    },
+    {
+     "id": "mia",
+     "handle": "mia",
+     "displayName": "mia",
+     "avatarVersion": 0,
+     "kind": "human"
+    }
+   ],
+   "removed": [
+    {
+     "conversationId": "team",
+     "seq": 40,
+     "recalled": true
+    }
+   ],
+   "messages": [
+    {
+     "conversationId": "team",
+     "seq": 32,
+     "senderId": null,
+     "kind": "system",
+     "text": "mia邀请joe加入了群聊",
+     "system": {
+      "event": "member_joined",
+      "actorId": "mia",
+      "principalId": "joe"
+     },
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 33,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 31",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 34,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 32",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 35,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 33",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 36,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 34",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 37,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 35",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 38,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 36",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 39,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "@mia look",
+     "replyTo": {
+      "seq": 3,
+      "visible": false
+     },
+     "mentions": [
+      {
+       "id": "mia",
+       "start": 0,
+       "length": 4
+      }
+     ],
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 40,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "",
+     "removed": true,
+     "recalled": true,
+     "createdAt": "<time>"
+    }
+   ]
+  },
+  "catch-up from the start": {
+   "status": 200,
+   "messages": [
+    {
+     "conversationId": "team",
+     "seq": 32,
+     "senderId": null,
+     "kind": "system",
+     "text": "mia邀请joe加入了群聊",
+     "system": {
+      "event": "member_joined",
+      "actorId": "mia",
+      "principalId": "joe"
+     },
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 33,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 31",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 34,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 32",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 35,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 33",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 36,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 34",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 37,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "line 35",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 38,
+     "senderId": "mia",
+     "kind": "text",
+     "text": "line 36",
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 39,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "@mia look",
+     "replyTo": {
+      "seq": 3,
+      "visible": false
+     },
+     "mentions": [
+      {
+       "id": "mia",
+       "start": 0,
+       "length": 4
+      }
+     ],
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 40,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "",
+     "removed": true,
+     "recalled": true,
+     "createdAt": "<time>"
+    }
+   ],
+   "gone": [
+    "bob at helper",
+    "cid at helper",
+    "closed",
+    "helper and buddy",
+    "mia and ann",
+    "mia and bob",
+    "mia and cid",
+    "mia and gil",
+    "mia and hal",
+    "mia and ivy",
+    "own chat with buddy",
+    "own chat with eager",
+    "own chat with helper",
+    "own chat with retired",
+    "own chat with scout",
+    "scout and buddy, friends",
+    "small",
+    "the Agents' group"
+   ],
+   "more": false
+  },
+  "catch-up of the last two": {
+   "status": 200,
+   "messages": [
+    {
+     "conversationId": "team",
+     "seq": 39,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "@mia look",
+     "replyTo": {
+      "seq": 3,
+      "visible": false
+     },
+     "mentions": [
+      {
+       "id": "mia",
+       "start": 0,
+       "length": 4
+      }
+     ],
+     "createdAt": "<time>"
+    },
+    {
+     "conversationId": "team",
+     "seq": 40,
+     "senderId": "bob",
+     "kind": "text",
+     "text": "",
+     "removed": true,
+     "recalled": true,
+     "createdAt": "<time>"
+    }
+   ],
+   "gone": [
+    "bob at helper",
+    "cid at helper",
+    "closed",
+    "helper and buddy",
+    "mia and ann",
+    "mia and bob",
+    "mia and cid",
+    "mia and gil",
+    "mia and hal",
+    "mia and ivy",
+    "own chat with buddy",
+    "own chat with eager",
+    "own chat with helper",
+    "own chat with retired",
+    "own chat with scout",
+    "scout and buddy, friends",
+    "small",
+    "the Agents' group"
+   ],
+   "more": false
+  },
+  "each conversation": {
+   "own chat with helper": {
+    "status": 404
+   },
+   "own chat with scout": {
+    "status": 404
+   },
+   "own chat with retired": {
+    "status": 404
+   },
+   "own chat with buddy": {
+    "status": 404
+   },
+   "own chat with eager": {
+    "status": 404
+   },
+   "mia and bob": {
+    "status": 404
+   },
+   "mia and cid": {
+    "status": 404
+   },
+   "mia and ann": {
+    "status": 404
+   },
+   "mia and gil": {
+    "status": 404
+   },
+   "mia and hal": {
+    "status": 404
+   },
+   "mia and ivy": {
+    "status": 404
+   },
+   "mia and joe": {
+    "id": "mia and joe",
+    "type": "direct",
+    "title": null,
+    "myRole": "speaker",
+    "closed": false,
+    "createdAt": "<time>",
+    "peerId": "mia",
+    "canSend": {
+     "ok": true
+    },
+    "members": [
+     {
+      "id": "joe",
+      "role": "speaker",
+      "isCreator": false
+     },
+     {
+      "id": "mia",
+      "role": "speaker",
+      "isCreator": false
+     }
+    ],
+    "lastSeq": 0,
+    "readSeq": 0,
+    "unread": 0,
+    "peerReadSeq": 0
+   },
+   "team": {
+    "id": "team",
+    "type": "group",
+    "title": "team",
+    "creatorId": "mia",
+    "myRole": "speaker",
+    "closed": false,
+    "createdAt": "<time>",
+    "canSend": {
+     "ok": true
+    },
+    "members": [
+     {
+      "id": "bob",
+      "role": "speaker",
+      "isCreator": false
+     },
+     {
+      "id": "cid",
+      "role": "speaker",
+      "isCreator": false
+     },
+     {
+      "id": "eve",
+      "role": "observer",
+      "isCreator": false
+     },
+     {
+      "id": "helper",
+      "role": "speaker",
+      "isCreator": false
+     },
+     {
+      "id": "joe",
+      "role": "speaker",
+      "isCreator": false
+     },
+     {
+      "id": "mia",
+      "role": "speaker",
+      "isCreator": true
+     }
+    ],
+    "lastSeq": 40,
+    "readSeq": 0,
+    "joinedSeq": 31,
+    "seatVersion": 1,
+    "attentionAfterSeq": 31,
+    "unread": 7
+   },
+   "small": {
+    "status": 404
+   },
+   "closed": {
+    "status": 404
+   },
+   "helper and buddy": {
+    "status": 404
+   },
+   "bob at helper": {
+    "status": 404
+   },
+   "cid at helper": {
+    "status": 404
+   },
+   "scout and buddy, friends": {
+    "status": 404
+   },
+   "the Agents' group": {
+    "status": 404
+   }
+  }
+ },
+ "bob, away for long": [
+  {
+   "more": true,
+   "gone": [
+    "cid at helper",
+    "mia and ann",
+    "mia and cid",
+    "mia and gil",
+    "mia and hal",
+    "mia and ivy",
+    "mia and joe",
+    "own chat with eager",
+    "own chat with helper",
+    "own chat with retired",
+    "own chat with scout"
+   ],
+   "brought": {
+    "mia and bob": "1 to 229, 229 messages",
+    "team": "1 to 40, 40 messages",
+    "small": "1 to 228, 228 messages",
+    "closed": "1 to 1, 1 messages",
+    "helper and buddy": "1 to 1, 1 messages",
+    "bob at helper": "1 to 1, 1 messages"
+   }
+  },
+  {
+   "more": true,
+   "gone": [],
+   "brought": {
+    "mia and bob": "230 to 555, 326 messages",
+    "small": "229 to 402, 174 messages"
+   }
+  },
+  {
+   "more": false,
+   "gone": [],
+   "brought": {
+    "mia and bob": "556 to 702, 147 messages"
+   }
+  }
+ ]
 }
