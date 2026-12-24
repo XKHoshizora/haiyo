@@ -103,16 +103,18 @@ export const outwardSql = (e: string, text: string): string =>
 const words = new Intl.Segmenter("zh", { granularity: "word" });
 
 /** The owner's aliases present in this instruction, as given or without the signs in them, the longest first, each with the name it stands for. A shared alias belongs to the
- * recipient if possible. Otherwise (null) the whole span is kept intact, including any shorter alias inside. */
+ * recipient if possible, then to the one whose alias is just that. Otherwise (null) the whole span is kept intact, including any shorter alias inside. */
 function aliasesIn(text: string, names: NonNullable<OutwardWords["names"]>): Array<{ remark: string; name: string | null }> {
   const present = names
     .filter((n) => didOpen(n.remark))
-    .flatMap((n) => [...new Set([n.remark, plainName(n.remark)])].map((remark) => ({ ...n, remark })))
+    .flatMap((n) => [...new Set([n.remark, plainName(n.remark)])].map((remark) => ({ ...n, remark, whole: remark === n.remark })))
     .filter((n) => text.includes(n.remark));
   return [...new Set(present.map((n) => n.remark))]
     .sort((a, b) => b.length - a.length)
     .map((remark) => {
-      const [first, ...others] = present.filter((n) => n.remark === remark);
+      const of = present.filter((n) => n.remark === remark);
+      const whole = of.filter((n) => n.whole);
+      const [first, ...others] = of[0]!.its || whole.length === 0 ? of : whole;
       return { remark, name: others.length === 0 || first!.its ? first!.name : null };
     });
 }

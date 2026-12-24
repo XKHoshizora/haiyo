@@ -212,11 +212,38 @@ describe("what was typed in the form and not saved", () => {
     expect(inMain().getByLabelText("简介").value).toBe("别处的简介");
     expect(mainText()).toContain("这个 Agent 的配置刚刚在别处有改动，保存会用你这里的内容覆盖你改过的几项。");
     expect(keptLine()).toBe("上次没保存的内容还在这里。不要了");
+    // Left and opened once more: it still would write over what was changed elsewhere, and still says so.
+    await leave();
+    await edit();
+    expect(personaBox().value).toBe(PERSONA);
+    expect(mainText()).toContain("这个 Agent 的配置刚刚在别处有改动，保存会用你这里的内容覆盖你改过的几项。");
     await click(inMain().getByRole("button", { name: "取消" }));
     await stepHistory(() => {});
     await edit();
     expect(personaBox().value).not.toBe(PERSONA);
     expect(keptLine()).toBeNull();
+  });
+
+  it("编辑: a save whose answer comes after the form was left, opened again and typed in closes nothing and throws nothing away", async () => {
+    const agent = agentOf(AG1, { intro: "旧简介", persona: "旧人设", model: SITE_MODEL });
+    const saving = deferred();
+    await openAgents({ agents: [agent], api: { patchAgent: vi.fn(() => saving.promise) } });
+    const edit = async () => {
+      await openRow(agent.name);
+      await click(inMain().getByRole("button", { name: /编辑/ }));
+    };
+    await edit();
+    fireEvent.change(personaBox(), { target: { value: "先保存的人设" } });
+    await click(inMain().getByRole("button", { name: /^保存/ }));
+    await stepHistory(() => window.history.back());
+    await edit();
+    fireEvent.change(personaBox(), { target: { value: PERSONA } });
+    await act(async () => saving.resolve({ ...agent, persona: "先保存的人设" }));
+    await stepHistory(() => {});
+    expect(personaBox().value).toBe(PERSONA);
+    await leave();
+    await edit();
+    expect(personaBox().value).toBe(PERSONA);
   });
 });
 

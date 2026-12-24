@@ -88,6 +88,8 @@ describe("signs in a name that are no letters or digits (2026-12-25)", () => {
   const P_FLOWER = personRow({ id: "PF", name: "小林🌸", handle: "flower" });
   const P_LIN = personRow({ id: "PLIN", name: "小林", handle: "lin" });
   const P_LINZI = personRow({ id: "PLZ", name: "小林子❤️", handle: "linzi" });
+  const P_LIN2 = personRow({ id: "PL2", name: "小林2️⃣", handle: "lin2" });
+  const P_REMARKED = { ...personRow({ id: "PR", name: "林知夏", handle: "zhixia" }), remark: "小林🎈" };
   test("count neither in the key: emoji, stars, hearts, joined and coloured ones, a flag, a wave; a name of nothing else keeps them", () => {
     const keyOf = (name: string) => keysOf(personRow({ id: "P", name, handle: "p" })).name;
     for (const name of ["小林🌸", "🌸 小林 🌸", "小🌸林", "小林❤️", "★小林☆", "小林👨‍👩‍👧", "小林👍🏽", "小林🇨🇳", "小林🏴󠁧󠁢󠁥󠁮󠁧󠁿", "小林～"]) expect(keyOf(name)).toBe("小林");
@@ -100,6 +102,11 @@ describe("signs in a name that are no letters or digits (2026-12-25)", () => {
     { name: "typed with it, or with another one", rows: [P_FLOWER], text: "帮我问问小林🎉周六能不能来", expected: "person PF", judged: ["name:小林"] },
     { name: "a plain name typed with a sign in it", rows: [P_LIN], text: "帮我问问小✨林周六能不能来", expected: "person PLIN" },
     { name: "two friends who are then alike: asked about, as two of one name", rows: [P_FLOWER, P_LIN], text: "帮我问问小林周六能不能来", expected: "ambiguous many [PF,PLIN]" },
+    { name: "of two alike, the one whose name was typed whole, sign and all", rows: [P_FLOWER, P_LIN], text: "帮我问问小林🌸周六能不能来", expected: "person PF" },
+    { name: "so with the name the owner gave them, a space before the sign", rows: [P_REMARKED, P_FLOWER, P_LIN], text: "帮我问问小林 🎈 周六能不能来", expected: "person PR" },
+    { name: "a sign that is neither's says nothing: asked about", rows: [P_FLOWER, P_LIN], text: "帮我问问小林🎉周六能不能来", expected: "ambiguous many [PF,PLIN]" },
+    { name: "the name that stands last counts: told first of one, then asked for the other", rows: [P_FLOWER, P_LIN], text: "问问小林，不对，是小林🌸，周六来不来", expected: "person PF" },
+    { name: "a digit in its key's frame", rows: [P_LIN, P_LIN2], text: "问问小林2️⃣，来吗", expected: "person PL2" },
     { name: "an Agent with one, by the plain name", rows: [agent("L1", "阿默✨", "amo", LIN, { history: true })], text: "帮我问问阿默周六行吗", expected: "selected L1 by name STRONG", judged: ["name:阿默"] },
     { name: "a longer name that ends behind its sign still covers the shorter one in it", rows: [P_FLOWER, P_LINZI], text: "帮我问问小林子❤️，周六能不能来", expected: "person PLZ", judged: ["name:小林子"] },
     { name: "a name of signs alone is found by them", rows: [personRow({ id: "PS", name: "🌸🌸", handle: "ss" })], text: "帮我问问🌸🌸去不去", expected: "person PS" },

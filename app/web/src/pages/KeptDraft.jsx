@@ -1,6 +1,7 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
-import { forgetDraft, saveDraft } from "../data/drafts.js";
+import { forgetDraft, peekDraft, saveDraft } from "../data/drafts.js";
+import { useMounted } from "../ui/lifecycle.js";
 import { Btn } from "../ui/primitives.jsx";
 import { focusView } from "../ui/focusRules.js";
 
@@ -26,6 +27,31 @@ export function useFreshForm() {
     dispatch({ type: "toast", text: "已清掉", undo });
   };
   return { fresh, drop };
+}
+
+/**
+ * The draft `key` of an open form. `kept`: what the form opened with (null: nothing). `keep(value)`: what is typed in it now (null: nothing
+ * of mine). `done()`: saved, or 取消 — the draft goes, unless the form was left meanwhile and something newer was typed in the same form
+ * opened again (false then: an answer that comes late closes nothing).
+ */
+export function useFormDraft(key) {
+  const [kept] = useState(() => peekDraft(key));
+  const here = useMounted();
+  const mine = useRef(kept);
+  const closed = useRef(false);
+  const keep = (value) => {
+    if (closed.current) return;
+    mine.current = value;
+    if (value === null) forgetDraft(key);
+    else saveDraft(key, value);
+  };
+  const done = () => {
+    closed.current = true;
+    const newer = !here.current && JSON.stringify(peekDraft(key)) !== JSON.stringify(mine.current);
+    if (!newer) forgetDraft(key);
+    return !newer;
+  };
+  return { kept, keep, done };
 }
 
 /** The one line over a form that opened with what was typed in it before; `also`, what could not be kept with it. */

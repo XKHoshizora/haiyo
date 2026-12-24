@@ -3,7 +3,7 @@ import React, { useEffect, useId, useLayoutEffect, useRef, useState } from "reac
 import { useUp } from "../state/appHistory.js";
 import { useStore } from "../data/store.jsx";
 import { commonErrorText } from "../data/errorTexts.js";
-import { forgetDraft, peekDraft, saveDraft } from "../data/drafts.js";
+import { peekDraft } from "../data/drafts.js";
 import { AGENT_HANDLE_HINT, agentName as agentNameProblem, appellation as appellationProblem, namePart as namePartProblem } from "../auth/validation.js";
 import { PROACTIVE_LEVELS, isProactiveLevel } from "../data/viewmodel.js";
 import { levelCeilingText, ownKeyText } from "../data/othersCopy.js";
@@ -22,7 +22,7 @@ import { refusalText, settled, useAction } from "./useAction.js";
 import { CONNECT_COPY, ConnectAgent } from "./ConnectAgent.jsx";
 import { randomPart, suggestHandle } from "./agentHandle.js";
 import { PERSONA_MAX, chars, profileProblems } from "./agentProfile.js";
-import { KeptDraft, useFreshForm } from "./KeptDraft.jsx";
+import { KeptDraft, useFormDraft, useFreshForm } from "./KeptDraft.jsx";
 
 /** The prototype's two private-reply choices, by the service's `replyMode`. */
 export const REPLY_MODES = [
@@ -382,7 +382,8 @@ function AgentFields({ agent = null, connectOffered = false, connectRoutes = und
   const [random] = useState(randomPart);
   /** What was typed here before and not saved: `{f, over, handleTyped, look, picture}` (the effect below that writes it), or null. */
   const draftKey = `agent:${agent?.id ?? "new"}`;
-  const [kept] = useState(() => peekDraft(draftKey));
+  const formDraft = useFormDraft(draftKey);
+  const { kept } = formDraft;
   const [f, setF] = useState(() => ({ ...recordFields(agent), handle: agent ? "" : suggestHandle("", random), ...kept?.f }));
   const [handleTyped, setHandleTyped] = useState(kept?.handleTyped === true);
   const [touched, setTouched] = useState(false);
@@ -412,8 +413,16 @@ function AgentFields({ agent = null, connectOffered = false, connectRoutes = und
   const seen = useRef(record);
   const current = useRef(f);
   current.current = f;
-  // (A setting kept that was changed elsewhere since it was typed is as one changed under an open form.)
-  const [changedElsewhere, setChangedElsewhere] = useState(() => Object.entries(kept?.over ?? {}).some(([setting, was]) => was !== storedValue(setting, record)));
+  /** What the record said of each setting I changed when I first did, and of the look's description. */
+  const over = useRef({ ...kept?.over });
+  const lookText = agent?.look?.description ?? "";
+  // (A setting kept that was changed elsewhere since it was typed is as one changed under an open form. A picture changed since is said
+  // under the description's own box: LookEditor.jsx.)
+  const [changedElsewhere, setChangedElsewhere] = useState(() =>
+    Object.entries(over.current).some(([setting, was]) =>
+      setting === "lookDescription" ? kept.look?.lookRevision === (agent?.look?.revision ?? 0) && was !== lookText : was !== storedValue(setting, record),
+    ),
+  );
   const editing = agent !== null;
   /**
    * An external Agent (design 2026-12-01 revision 4, §2.1, §9; task W1): its owner's own product replies, so its form asks for no model and
@@ -436,24 +445,17 @@ function AgentFields({ agent = null, connectOffered = false, connectRoutes = und
 
   // Kept as it is typed: the settings I changed (`over`: what the record said of them), the look's description, and that a picture was
   // picked (a file cannot be kept; the line says so). Nothing of mine left, or all of it saved: nothing is kept.
-  const settledHere = useRef(false);
   const picked = Boolean(avatarFile || firstLook?.file);
-  const forgetMine = () => {
-    settledHere.current = true;
-    forgetDraft(draftKey);
-  };
   useEffect(() => {
-    if (settledHere.current) return;
     const mine = [...edited.current].filter((setting) => setting in record && storedValue(setting, f) !== storedValue(setting, record));
     const description = look.patch();
-    if (mine.length === 0 && !handleTyped && Object.keys(description).length === 0) {
-      forgetDraft(draftKey);
-      return;
-    }
-    const of = (values) => Object.fromEntries(mine.map((setting) => [setting, values(setting)]));
-    saveDraft(draftKey, {
-      f: { ...of((setting) => f[setting]), ...(agent ? {} : { handle: f.handle }) },
-      over: agent ? of((setting) => storedValue(setting, record)) : {},
+    const now = mine.map((setting) => [setting, storedValue(setting, record)]);
+    if ("lookDescription" in description) now.push(["lookDescription", lookText]);
+    over.current = Object.fromEntries((agent ? now : []).map(([setting, is]) => [setting, setting in over.current ? over.current[setting] : is]));
+    if (mine.length === 0 && !handleTyped && Object.keys(description).length === 0) return formDraft.keep(null);
+    formDraft.keep({
+      f: { ...Object.fromEntries(mine.map((setting) => [setting, f[setting]])), ...(agent ? {} : { handle: f.handle }) },
+      over: over.current,
       handleTyped,
       look: description,
       picture: picked,
@@ -673,7 +675,7 @@ function AgentFields({ agent = null, connectOffered = false, connectRoutes = und
   const back = useUp();
   /** 取消: what was typed is not wanted (返回 and any other way out keep it). */
   const cancel = () => {
-    forgetMine();
+    formDraft.done();
     back();
   };
 
@@ -740,9 +742,8 @@ function AgentFields({ agent = null, connectOffered = false, connectRoutes = und
       () => "",
     );
     if (!res.ok) return refused(res.error);
-    forgetMine();
     const { created, avatarText, showingLook } = res.value;
-    if (showingLook) return;
+    if (!formDraft.done() || showingLook) return;
     if (!created?.id) {
       dispatch({ type: "nav", replace: true, patch: { agentView: "detail", agentId: null, pane: "list" } });
       return;
@@ -797,8 +798,7 @@ function AgentFields({ agent = null, connectOffered = false, connectRoutes = und
     if (!res.ok) return refused(res.error);
     // Saved: the form is closed like its own back button does (the Agent page is the entry below it), so no entry points back into the form just saved;
     // only if the person is still on the form (they may have left while it saved).
-    forgetMine();
-    back(formPath);
+    if (formDraft.done()) back(formPath);
   };
 
   /** The first thing still to be filled in takes the focus (the status line says what). */

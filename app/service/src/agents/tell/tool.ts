@@ -1,7 +1,7 @@
 import { namedIn } from "../../../../shared/plain-name.mjs";
 import type { Queryable } from "../../db.ts";
 import { friendRows } from "../../errands/person.ts";
-import { foldKey, judged, keysOf, nameKey, onlyNames, read, type KeyRead, type Row } from "../../errands/resolve.ts";
+import { foldKey, judged, keysOf, nameKey, onlyNames, read, wholeOf, type KeyRead, type Row } from "../../errands/resolve.ts";
 import { saidSo, saidState, SAID_QUESTIONS } from "../../memory/permit-questions.ts";
 import { endPermit, givePermit, listPermits } from "../../memory/permits.ts";
 import { askAllOutcome, judgeConfigured, type SortDeps } from "../../memory/sort.ts";
@@ -50,11 +50,15 @@ export async function friendsOf(q: Queryable, ownerId: string): Promise<Row[]> {
   return withRemarks(q, ownerId, await friendRows(q, ownerId));
 }
 
-/** The friends who go by `person`: a name of theirs, the name the owner gave them, or a handle with or without its `@`. */
+/** The friends who go by `person`: a name of theirs or the name the owner gave them (written whole, with its signs, one friend's alone), or a handle with or without its `@`. */
 function calledBy(person: string, rows: readonly Row[]): Set<string> {
-  const want = nameKey(person.trim());
-  if (want === null) return new Set();
-  return new Set(rows.filter((r) => [keysOf(r).name, keysOf(r).remark, keysOf(r).handle, keysOf(r).handle.slice(1)].includes(want)).map((r) => r.id));
+  const typed = foldKey(person.trim());
+  const name = nameKey(person.trim());
+  if (name === null) return new Set();
+  const alike = rows.filter((r) => [keysOf(r).name, keysOf(r).remark].includes(name));
+  const whole = wholeOf(alike, name, [...typed]);
+  const handles = rows.filter((r) => [keysOf(r).handle, keysOf(r).handle.slice(1)].includes(typed));
+  return new Set([...(whole ? [whole] : alike), ...handles].map((r) => r.id));
 }
 
 /** A key every use of which stands inside a longer name of somebody else: 「小林子」 may be 小林子, or 小林 and the next word. */
@@ -67,7 +71,7 @@ function named(person: string, lines: readonly OwnLine[], rows: readonly Row[]):
   const keys = judged(read(lines.map((l) => l.text), rows));
   // (The model may write a friend's handle where the owner typed their name: what the owner typed is what counts.)
   const want = nameKey(person.trim());
-  const exact = keys.filter((k) => k.key === want || k.key === `@${want}`);
+  const exact = keys.filter((k) => k.key === want || k.key === `@${foldKey(person.trim())}`);
   const mine = exact.length > 0 ? exact : keys.filter((k) => k.ids.some((id) => by.has(id)));
   if (mine.length === 0) return null;
   return { ids: new Set(mine.flatMap((k) => [k, ...within(k, keys)]).flatMap((k) => k.ids)), typed: mine[0]!.who };

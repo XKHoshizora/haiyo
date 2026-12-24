@@ -11,7 +11,7 @@ import type { Settled } from "./settle.ts";
  * offering no button, in one of the owner's Agents' own conversations — which only the owner and that Agent are in, so
  * nobody else can ever meet it:
  * - `warn`: the day's free allowance is `ALLOWANCE.warnAt` used and there is no balance to go on from (at the default,
- *   `每日免费额度已经用了 80%，{when} 重置。` — `{when}` as below; with a balance nothing stops, so nothing is said);
+ *   `每日免费额度已经用了 80%，每天会重置。`; with a balance nothing stops, so nothing is said);
  * - `empty`: it is used up and the balance is at or below zero, so no reply on a free-tier model starts before the site's
  *   midnight: `额度用完了，{when} 恢复。` — `{when}` the date and time it comes back, written as the web writes a date
  *   (`M月D日 HH:MM`, app/web/src/data/errorTexts.js `resetTimeText`) in the owner's own zone (task TZ), never `明天`: a whisper stays open
@@ -47,18 +47,17 @@ export type Reminder = "warn" | "empty" | "balance";
 export const REMINDER_METRIC: Record<Reminder, string> = { warn: "allowance_warn_80", empty: "allowance_empty", balance: "balance_empty" };
 
 /**
- * What a reminder of the accounting day `day` (`YYYY-MM-DD`) says: its time (`warn`, `empty`) is the instant that day ends (the midnight after it in
+ * What a reminder of the accounting day `day` (`YYYY-MM-DD`) says: `empty`'s time is the instant that day ends (the midnight after it in
  * `SITE_TIMEZONE`), written in the OWNER's clock (`ownerZone`, task TZ: what a person reads is their local time; UTC when not known). That
- * instant is kept with `empty` too (`detail.resetsAt`, ISO): the stored words name the clock of the zone the owner was in when it was made, and a
+ * instant is kept with it too (`detail.resetsAt`, ISO): the stored words name the clock of the zone the owner was in when it was made, and a
  * whisper stays for days, so the web words it from the instant in the clock of wherever its viewer is now (app/web/src/data/viewmodel.js
  * `whisperText`); the words are what a client that does not read it shows.
  */
 export function reminderBody(reminder: Reminder, config: Pick<Config, "siteTimezone" | "allowance">, day: string, ownerZone: string = UNKNOWN_ZONE): WhisperBody {
   if (reminder === "balance") return { text: "余额用完了。", actions: [] };
+  if (reminder === "warn") return { text: `每日免费额度已经用了 ${Math.round(config.allowance.warnAt * 100)}%，每天会重置。`, actions: [] };
   const resetsAt = midnightAfter(day, config.siteTimezone);
-  const when = dateWords(resetsAt, ownerZone);
-  if (reminder === "warn") return { text: `每日免费额度已经用了 ${Math.round(config.allowance.warnAt * 100)}%，${when} 重置。`, actions: [] };
-  return { text: `额度用完了，${when} 恢复。`, actions: [], detail: { resetsAt: resetsAt.toISOString() } };
+  return { text: `额度用完了，${dateWords(resetsAt, ownerZone)} 恢复。`, actions: [], detail: { resetsAt: resetsAt.toISOString() } };
 }
 
 /** Records today's `threshold` for the owner unless it is already (`allowance_reminders_once`); the new row's id, or null. */

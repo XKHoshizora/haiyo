@@ -44,7 +44,7 @@ const resetText = (zone = "UTC"): string => {
   );
   return `${Number(parts.month)}月${Number(parts.day)}日 ${parts.hour}:${parts.minute}`;
 };
-const WARN = `每日免费额度已经用了 80%，${resetText()} 重置。`;
+const WARN = "每日免费额度已经用了 80%，每天会重置。";
 const EMPTY = `额度用完了，${resetText()} 恢复。`;
 const BALANCE = "余额用完了。";
 /** `n` output tokens: n × 1 000 micro-points on a meter model. */

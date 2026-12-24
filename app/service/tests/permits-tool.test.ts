@@ -382,6 +382,18 @@ describe("taken back", () => {
     expect((await answers("好。", { do: "stop", person: "小林" })).person.handle).toBe(che);
     expect(await kept(w)).toEqual([]);
   });
+
+  it("小林🌸 beside 小林 is one friend by their whole name: neither what is allowed nor what is taken back falls on the other", async () => {
+    const w = await world({ both: true });
+    await called(w.che, "小林🌸");
+    await say(w.owner, w.conv, "以后小林🌸问我的行程，直接告诉她就好");
+    expect((await answers("好。", { ...TRIP, person: "小林🌸" })).state).toBe("kept");
+    expect((await kept(w)).map(([who]) => who)).toEqual(["che"]);
+    await db.query("update tell_permits set person_id = $2 where owner_id = $1", [w.owner.id, w.lin.id]);
+    await say(w.owner, w.conv, "别再告诉小林🌸了");
+    expect((await answers("本来就不说。", { do: "stop", person: "小林🌸" })).state).toBe("none");
+    expect((await kept(w)).map(([who]) => who)).toEqual(["lin"]);
+  });
 });
 
 describe("taken back, and the Agent called nothing for it", () => {

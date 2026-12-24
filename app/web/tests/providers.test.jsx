@@ -1922,9 +1922,14 @@ describe("the add and edit forms are pages with addresses", () => {
     // (A password or a key typed into the address is kept no more than one in its own box.)
     expect(inMain().getByLabelText("地址").value).toBe("https://relay.example/v1");
     expect(JSON.stringify({ ...sessionStorage })).not.toMatch(/hunter2|sk-in-address/);
+    // Left before the @ that makes it one: no address yet, and not kept.
+    type("地址", "https://me:hunter2");
+    expect(JSON.stringify({ ...sessionStorage })).not.toMatch(/hunter2/);
     await stepHistory(() => window.history.back());
     await add();
     expect(inMain().getByLabelText("名称").value).toBe("旧草稿");
+    expect(inMain().getByLabelText("地址").value).toBe("");
+    expect(keptLine()).toBe("上次没保存的内容还在这里。地址要重新填。不要了");
     await click(inMain().getByRole("button", { name: "不要了" }));
     expect(inMain().getByLabelText("名称").value).toBe("");
     expect(keptLine()).toBeNull();
@@ -1942,6 +1947,29 @@ describe("the add and edit forms are pages with addresses", () => {
     await click(inMain().getByRole("button", { name: /编辑/ }));
     expect(modelNames()).toEqual(before.slice(1));
     expect(keptLine()).toBe("上次没保存的内容还在这里。不要了");
+  });
+
+  it("changed elsewhere: what I did not touch is not kept as mine, and a list of before does not come back over the one saved since", async () => {
+    const app = await openProviders();
+    const elsewhere = async (change) => {
+      app.env.providers[0] = { ...app.env.providers[0], ...change };
+      await act(async () => app.layer.actions.loadProviders());
+      await flush();
+    };
+    const edit = () => click(inMain().getByRole("button", { name: /编辑/ }));
+    await edit();
+    const before = modelNames();
+    await elsewhere({ name: "别处的名字" });
+    expect(draftKeys()).toEqual([]);
+    await click(inMain().getByRole("button", { name: `移除：${before[0]}` }));
+    fireEvent.change(keyBox(), { target: { value: "sk-draft-1234567890" } });
+    await click(inMain().getByRole("button", { name: /返回/ }));
+    await stepHistory(() => {});
+    await elsewhere({ models: [...app.env.providers[0].models, { ...app.env.providers[0].models[0], name: "added-elsewhere" }] });
+    await edit();
+    expect(inMain().getByLabelText("名称").value).toBe("别处的名字");
+    expect(modelNames()).toEqual([...before, "added-elsewhere"]);
+    expect(keptLine()).toBe("上次没保存的内容还在这里。密钥要重新填。在别处改过的几项，用的是现在保存的。不要了");
   });
 
   it("the form's own 返回 and 取消 go back to the list; 编辑 is /settings/providers/<id>", async () => {

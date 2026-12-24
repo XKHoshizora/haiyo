@@ -107,6 +107,10 @@ describe("the resolver: a 备注名 is one more name key of its row", () => {
     const names = [{ remark: "老婆❤️", name: "小周", its: true }];
     expect(saidOutward({ text: "问问老婆周末来不来", names })).toBe("问问小周周末来不来");
     expect(saidOutward({ text: "问问老婆❤️周末来不来", names })).toBe("问问小周周末来不来");
+    // Two people alike but for a sign: each by the one that is just theirs, and neither is left in what goes out.
+    const two = [{ remark: "前任💔", name: "阿文", its: false }, { remark: "前任", name: "阿武", its: false }];
+    expect(saidOutward({ text: "问问前任来不来", names: two })).toBe("问问阿武来不来");
+    expect(saidOutward({ text: "问问前任💔来不来", names: two })).toBe("问问阿文来不来");
   });
 
   test("two rows sharing a 备注名 → ambiguous, both asked about (two people; a person and an Agent)", () => {

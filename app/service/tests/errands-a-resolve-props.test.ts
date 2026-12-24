@@ -168,9 +168,10 @@ function rOcc(f: RFold, key: string): ROcc[] {
     let crosses = false;
     for (let j = i; j < end; j++) if (S[j]!.sep) crosses = true;
     if (crosses) continue;
-    const b1 = S[i - 1]?.c;
+    const nextTo = (c: string | undefined): string | undefined => (c !== undefined && rSign(c) ? " " : c);
+    const b1 = nextTo(S[i - 1]?.c);
     const b2 = S[i - 2]?.c;
-    const a1 = S[end]?.c;
+    const a1 = nextTo(S[end]?.c);
     const a2 = S[end + 1]?.c;
     if ((rWord(k[0]) || k[0] === "@") && rWord(b1)) continue;
     if (rWord(k[k.length - 1]) && rWord(a1)) continue;
@@ -234,10 +235,28 @@ function reference(messages: readonly string[], rows: readonly RRow[], verdictOf
     if (r.circle && k.name !== null) enter("name", k.name, r);
   }
   const typedOf = (o: ROcc): string => f.typed.slice(f.cpTyped[f.chars[o.at]!.cp]![0], f.cpTyped[f.chars[o.at + o.len - 1]!.cp]![1]);
+  /** SIGNS: the signs typed in an occurrence and beside it, a space at most between the name and them. */
+  const signsAt = (o: ROcc): string => {
+    const around = (step: 1 | -1, from: number): string[] => {
+      const out: string[] = [];
+      for (let i = from; ; i += step) {
+        const c = f.chars[i]?.c;
+        if (c !== undefined && rSign(c)) out.push(c);
+        else if (c !== " " || !rSign(f.chars[i + step]?.c ?? "")) return out;
+      }
+    };
+    const inside = f.chars.slice(o.at, o.at + o.len).map((x) => x.c).filter(rSign);
+    return [...around(-1, o.at - 1).reverse(), ...inside, ...around(1, o.at + o.len)].join("");
+  };
+  const signsIn = (name: string): string => rFold([name]).chars.map((x) => x.c).filter(rSign).join("");
   const keys: RKey[] = [];
-  for (const e of table.values()) {
-    const occ = rOcc(f, e.key);
+  for (const all of table.values()) {
+    const occ = rOcc(f, all.key);
     if (occ.length === 0) continue;
+    const last = occ.filter((o) => !o.tainted).pop();
+    const signs = last && all.kind === "name" ? signsAt(last) : "";
+    const whole = signs === "" ? [] : all.ids.filter((id) => rKey(byId.get(id)!.name) === all.key && signsIn(byId.get(id)!.name) === signs);
+    const e = all.ids.length > 1 && whole.length === 1 ? { ...all, ids: whole, mapped: all.mapped.filter((id) => id === whole[0]) } : all;
     const firstUntainted = occ.find((o) => !o.tainted) ?? occ[0]!;
     keys.push({ ...e, occ, who: typedOf(clar ? occ[0]! : firstUntainted) });
   }
