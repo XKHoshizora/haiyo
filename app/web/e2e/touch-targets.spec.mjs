@@ -70,3 +70,14 @@ test("of boxes one under another each takes a finger, and none of its neighbour'
   await expect(choices).toHaveText(["消息免打扰", "置顶聊天"]);
   for (const row of await choices.all()) expect((await hitArea(row)).height).toBeGreaterThanOrEqual(43);
 });
+test("the list of 发起群聊 keeps its place while one ticks", async ({ people }) => {
+  const { page } = await withFriends(people);
+  const rows = await openPicker(page);
+  // Three taps where the rows stood before the first of them.
+  const places = await rows.evaluateAll((all) => all.map((row) => row.getBoundingClientRect().toJSON()));
+  for (const [i, place] of places.entries()) {
+    await page.touchscreen.tap(place.x + 60, place.y + place.height / 2);
+    await expect(rows.nth(i).getByRole("checkbox")).toBeChecked();
+  }
+  expect(await rows.evaluateAll((all) => all.map((row) => row.getBoundingClientRect().toJSON()))).toEqual(places);
+});

@@ -184,9 +184,10 @@ export function Reason({ children }) {
 /**
  * A dialog: a modal layer (ui/layers.js) drawn over everything, in document.body — the page behind inert, the focus in it and back
  * to its opener (`returnTo()` when the opener went away, as a menu's item does), Esc, Back and the backdrop close it through
- * `onClose`; `locked` while it may not be left (a save under way).
+ * `onClose`; `locked` while it may not be left (a save under way); `steady`: as tall whatever is in it (a list one picks from does not
+ * move under the finger).
  */
-export function Modal({ title, onClose, children, footer, wide, returnTo = null, locked = false, describedBy }) {
+export function Modal({ title, onClose, children, footer, wide, steady, returnTo = null, locked = false, describedBy }) {
   const backdrop = useRef(null);
   const anchor = useRef(null);
   const titleId = useId();
@@ -208,7 +209,7 @@ export function Modal({ title, onClose, children, footer, wide, returnTo = null,
       <span ref={anchor} hidden />
       {createPortal(
         <div className="modal-backdrop" ref={backdrop} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-          <div className={`modal ${wide ? "modal-wide" : ""}`} role="dialog" aria-modal="true" aria-labelledby={titleId} aria-describedby={describedBy}>
+          <div className={`modal ${wide ? "modal-wide" : ""} ${steady ? "modal-steady" : ""}`} role="dialog" aria-modal="true" aria-labelledby={titleId} aria-describedby={describedBy}>
             <header className="modal-head">
               <h2 id={titleId}>{title}</h2>
               <IconBtn label="关闭" onClick={onClose}>

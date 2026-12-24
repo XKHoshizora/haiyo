@@ -56,14 +56,14 @@ export function NewGroupModal({ initialAgent, onClose }) {
   const readers = new Map();
   for (const a of agents) if (!a.mine) readers.set(a.ownerId, a.ownerName);
   // A remark belongs to me alone. It is useful in the search box, but the suggested title goes to everyone.
-  const name = title ?? Array.from(chosen.slice(0, 3).map((p) => p.displayName).join("、")).slice(0, 60).join("");
+  const suggested = chosen.length < 2 ? "" : Array.from(chosen.slice(0, 3).map((p) => p.displayName).join("、")).slice(0, 60).join("");
+  const name = title?.trim() ? title : suggested;
 
   // A refresh can take a row away between picking and submitting. Never turn the remainder into a different
   // group or a private chat. For a complete selection only the service can decide who may share the audience.
   const problem = picked.length !== chosen.length ? "成员有变化，请重新选择。"
     : !groups && agents.length >= 2 && !people.length ? "请再选一位好友。" : "";
   const toggle = (id) => {
-    setError("");
     const ids = chosen.map((p) => p.id);
     setPicked(ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]);
   };
@@ -112,9 +112,14 @@ export function NewGroupModal({ initialAgent, onClose }) {
     onClose();
   };
 
+  // Nothing over the list comes or goes while one ticks, and the dialog keeps its height: the next tap is on the row it was meant for.
+  // The name's field stands there from the start; what there is to say about the choice is said over the buttons.
+  const said = problem ? <p className="field-msg" role="alert">{problem}</p>
+    : chosen.length >= 2 && readers.size > 0 && <p className="muted">{[...readers.values()].join("、")}也能看到群里的消息。</p>;
   return (
-    <Modal title="发起群聊" onClose={onClose} footer={
+    <Modal title="发起群聊" onClose={onClose} steady footer={
       <>
+        {said}
         <Btn onClick={onClose}>取消</Btn>
         <Btn variant="primary" type="submit" form="new-group-form" disabled={!chosen.length || Boolean(problem) || busy !== null}>
           {busy === "create" ? "创建中…" : busy === "open" ? "正在打开…" : single ? "打开对话" : "发起群聊"}
@@ -122,14 +127,10 @@ export function NewGroupModal({ initialAgent, onClose }) {
       </>
     }>
       <form id="new-group-form" onSubmit={submit} noValidate>
-        {chosen.length >= 2 && (
-          <Field label="群名称" error={error}>
-            <input value={name} onChange={(e) => { setTitle(e.target.value); setError(""); }} autoComplete="off" />
-          </Field>
-        )}
-        {chosen.length >= 2 && readers.size > 0 && <p className="muted">{[...readers.values()].join("、")}也能看到群里的消息。</p>}
+        <Field label="群名称" error={error}>
+          <input value={title ?? suggested} onChange={(e) => { setTitle(e.target.value); setError(""); }} placeholder="可不填" autoComplete="off" />
+        </Field>
         <SearchField value={query} onChange={setQuery} label="搜索好友或 Agent" />
-        {problem && <p className="field-msg" role="alert">{problem}</p>}
         <fieldset className="checks" disabled={busy !== null}>
           <legend>已选 {chosen.length} 位</legend>
           {/* (Before the first sync has answered, and my Agents' friends' list too, not everybody is known yet: reading, not an empty address book.) */}
