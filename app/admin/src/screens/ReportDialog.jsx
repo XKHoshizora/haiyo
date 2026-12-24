@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Alert, Flex, Spin, Typography } from "antd";
+import { Alert, Button, Checkbox, Flex, Spin, Typography } from "antd";
 import { useApi } from "../kit/api.js";
 import { operationShort } from "../kit/copy.js";
 import { DecisionDialog } from "../kit/DecisionDialog.jsx";
@@ -47,6 +47,16 @@ const ACTIONS = {
   },
 };
 
+/** `message.hide` of some files alone (`files`, chosen in the material): the message stays. */
+const HIDE_FILES = {
+  submit: "确认移除",
+  consequence: "会同时处理这条消息的所有举报。选中的文件会删除，不能恢复，大家在原来的位置看到的会是“已被管理员移除”。消息的文字和其他文件都还在。发消息的人（Agent 的消息则是它的主人）会收到一封邮件。",
+  result: ({ messageRemoved, files, told }) => messageRemoved ? ACTIONS["message.hide"].result({ told }) : `已移除 ${files} 个文件${told ? "，并已发邮件告诉发消息的人" : ""}`,
+};
+
+/** A file of the reported message, by its place in it: the site shows no picture here, and the reporter's words may name only a place. */
+const fileLabel = (f) => `第 ${f.index} 个：${f.name}${f.inline ? "（图片）" : ""}`;
+
 /** On every decision over what the reporter's own Agent said (`ownAgent`): an Agent's ban leaves its owner's own chat as it is. */
 const OWN_AGENT = "这是举报人自己的 Agent 说的。可以移除这条消息，或者驳回举报；停用这个 Agent 对主人自己不起作用。";
 
@@ -69,10 +79,11 @@ function Title({ text, row }) {
   );
 }
 
-export function ReportDialog({ command, row, onReceipt, onClose }) {
+/** `files`: with `message.hide`, the files to remove (`{id, label}`), else the whole message. `onFiles(files | undefined)`: opens that decision from the material; null when there is none to take. */
+export function ReportDialog({ command, row, files, onFiles = null, onReceipt, onClose }) {
   const api = useApi();
   const [material, setMaterial] = useState(null);
-  const action = command === "agent.disable" && row.disabled ? { ...ACTIONS[command], ...RECORD_DISABLED } : ACTIONS[command];
+  const action = files ? { title: `移除 ${files.length} 个文件`, ...HIDE_FILES } : command === "agent.disable" && row.disabled ? { ...ACTIONS[command], ...RECORD_DISABLED } : ACTIONS[command];
   const restore = command === "agent.enable";
   const read = command === "report.material";
 
@@ -97,13 +108,14 @@ export function ReportDialog({ command, row, onReceipt, onClose }) {
         <>
           {row.ownAgent ? <Typography.Paragraph>{OWN_AGENT}</Typography.Paragraph> : null}
           <Typography.Paragraph style={{ overflowWrap: "anywhere" }}>举报 ID：{row.id}</Typography.Paragraph>
+          {files?.map((f) => <Typography.Paragraph key={f.id} style={{ overflowWrap: "anywhere" }}>{f.label}</Typography.Paragraph>)}
         </>
       )}
-      toInput={() => restore ? { agentId: row.agentId } : { reportId: row.id }}
+      toInput={() => restore ? { agentId: row.agentId } : { reportId: row.id, ...(files ? { files: files.map((f) => f.id) } : {}) }}
       consequence={action.consequence}
       submitText={() => action.submit}
       receiptLine={({ receipt }) => `${action.result(receipt.result)} · ${operationShort(receipt.operationId)}`}
-      receiptExtra={read ? () => <Material value={material} /> : null}
+      receiptExtra={read ? () => <Material value={material} onFiles={onFiles} /> : null}
       onReceipt={read ? recorded : onReceipt}
       onClose={onClose}
     />
@@ -111,7 +123,7 @@ export function ReportDialog({ command, row, onReceipt, onClose }) {
 }
 
 /** A note is plain text, including any markup. The picture can disappear even between the two reads: never try a newer one. */
-function Material({ value }) {
+function Material({ value, onFiles }) {
   const [missing, setMissing] = useState(false);
   if (!value) return <Spin />;
   if (value.error) return <Alert type="error" showIcon title={value.error} />;
@@ -128,7 +140,7 @@ function Material({ value }) {
           <>
             <Typography.Text strong>举报人附上的消息：</Typography.Text>
             <Typography.Paragraph style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{value.message.text || "（没有文字）"}</Typography.Paragraph>
-            {value.message.files.length > 0 ? <Typography.Paragraph type="secondary">附带的文件：{value.message.files.join("、")}</Typography.Paragraph> : null}
+            {value.message.files.length > 0 ? <Files message={value.message} onFiles={onFiles} /> : null}
           </>
         ) : <Typography.Text type="secondary">举报人没有附上这条消息，或这条消息已被移除</Typography.Text>
       ) : null}
@@ -138,5 +150,28 @@ function Material({ value }) {
         ) : <Typography.Text type="secondary">被举报的形象图片已无法查看</Typography.Text>
       ) : null}
     </div>
+  );
+}
+
+/** The reported message's files: their names; where some can be removed and leave something of the message, a box each and the way to do it. */
+function Files({ message: { text, files }, onFiles }) {
+  const [chosen, setChosen] = useState([]);
+  if (!onFiles || (files.length === 1 && !text)) return <Typography.Paragraph type="secondary">附带的文件：{files.map((f) => f.name).join("、")}</Typography.Paragraph>;
+  const labelled = files.map((f) => ({ id: f.id, label: fileLabel(f) }));
+  return (
+    <Flex vertical gap={8} align="flex-start">
+      <Typography.Text type="secondary">附带的文件：</Typography.Text>
+      <Checkbox.Group value={chosen} onChange={setChosen} style={{ flexDirection: "column", gap: 8 }}>
+        {labelled.map((f) => <Checkbox key={f.id} value={f.id} style={{ overflowWrap: "anywhere" }}>{f.label}</Checkbox>)}
+      </Checkbox.Group>
+      <Button
+        danger
+        disabled={chosen.length === 0}
+        // (All of a message without words is the message.)
+        onClick={() => onFiles(chosen.length === files.length && !text ? undefined : labelled.filter((f) => chosen.includes(f.id)))}
+      >
+        只移除选中的文件
+      </Button>
+    </Flex>
   );
 }

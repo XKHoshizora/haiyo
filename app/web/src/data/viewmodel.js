@@ -12,7 +12,7 @@ import { mentionsIn } from "./mentions.js";
 import { isPersonThread, openingOf, replyOfMessage } from "./personErrand.js";
 import { remarkOf, shownName } from "./remarks.js";
 import { LINE_CODES } from "./errandCopy.js";
-import { ERRAND_UNREAD, albumOffers, applyRemoved, composerEmpty, isTail, isTwin, messageOffers, ownsAgent, waitsForNetwork, waitsUntil } from "./model.js";
+import { ERRAND_UNREAD, albumOffers, applyRemoved, composerEmpty, freePlaces, isTail, isTwin, messageOffers, ownsAgent, waitsForNetwork, waitsUntil } from "./model.js";
 import { attachmentsPerMessage } from "./sync.js";
 import { blockedLine } from "./blockCopy.js";
 import { ONE_FILE_ONLY_TEXT, albumRefusalText, chipFailureText, failedChipsText, failureText, isTurnedAway, textFailureText, uploadingText } from "./uploadErrors.js";
@@ -192,19 +192,25 @@ const isFile = (a) =>
  * A wire message `m` as this client reads it: `files` an album's files (2-10, T0's rule) with `m` holding its `caption`, else null
  * with `m` as before albums — itself when it has no album field; else (a malformed album) its one file as `attachment` and its
  * caption as `text`, or, with no file (or more than ten), a text of its caption. The compatibility `text` and `attachment` are dropped.
+ * One that an operator took files out of is read as an album down to its last file: the others' places are drawn beside it.
  */
 function readFiles(m) {
-  if (m.kind !== "file" || m.attachments === undefined) return { m, files: null };
-  const caption = typeof m.caption === "string" ? m.caption : "";
-  const files = Array.isArray(m.attachments) ? m.attachments.filter(isFile) : [];
+  const lost = removedFilesOf(m).length > 0;
+  if (m.kind !== "file" || (m.attachments === undefined && !lost)) return { m, files: null };
+  const words = m.attachments === undefined ? m.text : m.caption;
+  const caption = typeof words === "string" ? words : "";
+  const files = (m.attachments === undefined ? [m.attachment] : Array.isArray(m.attachments) ? m.attachments : []).filter(isFile);
   const rest = { ...m, text: caption };
   delete rest.attachments;
   delete rest.attachment;
   delete rest.caption;
-  if (albumCount(files.length)) return { m: { ...rest, caption }, files };
+  if (albumCount(files.length) || (lost && files.length === 1)) return { m: { ...rest, caption }, files };
   if (files.length === 1) return { m: { ...rest, attachment: files[0] }, files: null };
   return { m: { ...rest, kind: "text" }, files: null };
 }
+
+/** The files an operator took out of a message that stays (the wire's `removedFiles`): the place each had, from 1, and whether it was a picture. */
+const removedFilesOf = (m) => (Array.isArray(m.removedFiles) ? m.removedFiles.map(({ index, inline }) => ({ index, inline })) : []);
 
 /**
  * The ONE picture an Agent's TEXT reply carries (pictures in chat, design 2026-12-07 §10: the wire's `attachment` on a `text` message,
@@ -1109,20 +1115,25 @@ function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf,
   // any other message.
   const wrote = view.relayed || view.report ? [] : replyFilesOf(m);
   if (wrote.length > 0) view.files = wrote;
+  const removed = view.relayed || view.report ? [] : removedFilesOf(m);
+  if (removed.length > 0) view.removedFiles = removed;
   return view;
 }
 
 /**
  * An album's view (kind `album`): `attachments` its files in the sender's order (each as a one-file message's `attachment`, with its
- * place `index`, 1-based), `caption` its words (the wire's `caption`, never its `text`), and `text` what it reads as outside its bubble
- * (the caption, or 「N 个附件」). Its mentions lie inside the caption. It carries what any person's message carries, nothing of a reply's.
+ * place `index` among those it was sent with, 1-based; `removedFiles`: the places an operator emptied, only then), `caption` its words
+ * (the wire's `caption`, never its `text`), and `text` what it reads as outside its bubble (the caption, or 「N 个附件」). Its mentions lie inside the caption. It carries what any person's message carries, nothing of a reply's.
  */
 function albumView(m, files, { alias, meId, pair, peerReadSeq, now, nameOf, proposalAt, errandThread }) {
   const caption = typeof m.caption === "string" ? m.caption : "";
+  const removed = removedFilesOf(m);
+  const places = freePlaces(files.length, removed);
   const view = {
     ...messageFields(m, { alias, meId, pair, peerReadSeq, now, proposalAt }, { kind: "album", text: albumWords(caption, files.length), caption }),
     attachment: null,
-    attachments: files.map((a, i) => ({ ...attachmentView(a), index: i + 1 })),
+    attachments: files.map((a, i) => ({ ...attachmentView(a), index: places[i] })),
+    ...(removed.length > 0 ? { removedFiles: removed } : {}),
     system: null,
     reasoning: null,
     via: null,
@@ -1346,7 +1357,7 @@ function pendingBaseView(p, { held, alias, now }) {
           attachmentName: quotedAlbum ? quotedAlbum[0].name : quoted.attachment?.name ?? null,
           // A quoted Agent reply that carries a picture (`pictureOf`): 「[图片]」 before its words, as the service's quote of it says once sent.
           ...(!quoted.card?.preview && pictureOf(quoted) ? { picture: true } : {}),
-          ...(quotedAlbum ? { attachmentCount: quotedAlbum.length } : {}),
+          ...(quotedAlbum?.length > 1 ? { attachmentCount: quotedAlbum.length } : {}),
           ...(quoted.kind === "file" && (quotedAlbum || quoted.mentions?.length) ? { mentions: mentionsIn(quoted.text ?? "", quoted.mentions).map((x) => ({ ...x, id: alias(x.id) })) } : {}),
           ...(quoted.files?.length ? { fileNames: replyFilesOf(quoted).map((file) => file.name) } : {}),
         }

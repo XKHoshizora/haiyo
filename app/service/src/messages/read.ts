@@ -33,6 +33,7 @@ import {
   MESSAGE_COLUMNS,
   pictureNoteSchema,
   postingRun,
+  removedFilesOf,
   replyFilesOf,
   replyPictureOf,
   toStored,
@@ -440,6 +441,9 @@ function toWire(
   } else if (one) {
     wire.attachment = wireFile(one);
   }
+  // The files an operator took out of it: which places they had, to every reader.
+  const gone = removedFilesOf(msg.body);
+  if (gone.length > 0) wire.removedFiles = gone;
   const replyToSeq = msg.body.replyToSeq;
   if (typeof replyToSeq === "number") {
     // (A quoted message an operator removed is quoted as one this reader cannot see: none of its words are left.)

@@ -6,12 +6,12 @@ import type { Queryable, Tx } from "../db.ts";
 import { forgetAskedFrom } from "../errands/askback.ts";
 import { forgetHeard, type NoticeChanged } from "../memory/heard-notices.ts";
 import { postingRun } from "./read.ts";
-import type { StoredMessage } from "./model.ts";
+import { attachmentsOf, MESSAGE_COLUMNS, toStored, type MessageRow, type StoredMessage } from "./model.ts";
 
-/** Hold every file before changing its message. A failed delete or a crash after commit leaves it for the sweep. */
-export async function removeAttachments(t: Tx, messageId: string) {
+/** Hold every file (or those of `ids` alone) before changing its message. A failed delete or a crash after commit leaves it for the sweep. */
+export async function removeAttachments(t: Tx, messageId: string, ids: readonly string[] | null = null) {
   const { rows } = await t.query<{ blob_key: string | null; original_key: string | null }>(
-    "delete from attachments where message_id = $1 returning blob_key, original_key", [messageId],
+    "delete from attachments where message_id = $1 and ($2::uuid[] is null or id = any($2::uuid[])) returning blob_key, original_key", [messageId, ids],
   );
   const keys = rows.flatMap(f => [f.blob_key, f.original_key]).filter(k => k !== null);
   for (const key of keys) await holdBlob(t, key);
@@ -21,6 +21,44 @@ export async function removeAttachments(t: Tx, messageId: string) {
 /** Only after the transaction that removed the references has committed. */
 export async function discardRemovedFiles(deps: { db: Queryable; blobs: BlobStore }, keys: string[], log: BlobLog): Promise<void> {
   for (const key of keys) await discardBlob(deps, key, log);
+}
+
+/**
+ * The files `ids` leave the message `messageId`, which stays with its words and its other files (`message.hide {files}`): the message as it
+ * is then. A mark stands in the place of each (model.ts `removedFilesOf`); one with no file left is a message of words. An Agent's own
+ * reply also loses what its tools were given and gave, which may hold the file it wrote, and the summaries of it are made again: they may
+ * name the file. What came of its words stands, as they do. `whole`: those files are all there is to it, or it is gone already, so the
+ * whole message is to go. `unknown`: one of `ids` is no file of it; nothing changed.
+ */
+export async function takeOutFiles(t: Tx, messageId: string, ids: readonly string[]): Promise<StoredMessage | "whole" | "unknown"> {
+  const read = await t.query<MessageRow>(`select ${MESSAGE_COLUMNS} from messages m where m.id = $1 for update`, [messageId]);
+  const m = read.rows[0] ? toStored(read.rows[0]) : null;
+  if (m === null || m.body.removed === true) return "whole";
+  const files = attachmentsOf(m.body);
+  if (ids.some((id) => !files.some((f) => f.id === id))) return "unknown";
+  const left = files.filter((f) => !ids.includes(f.id));
+  if (left.length === 0 && (typeof m.body.text !== "string" || m.body.text.trim() === "")) return "whole";
+  const several = (m.body as { attachments?: unknown }).attachments;
+  for (const f of files.filter((x) => ids.includes(x.id))) {
+    const mark = JSON.stringify({ id: f.id, inline: f.inline, removed: true });
+    if (Array.isArray(several)) await t.query("update messages set body = jsonb_set(body, array['attachments', $2::int::text], $3::jsonb) where id = $1", [messageId, several.indexOf(f), mark]);
+    else await t.query("update messages set body = jsonb_set(body, '{attachment}', $2::jsonb) where id = $1", [messageId, mark]);
+  }
+  const { rows } = await t.query<MessageRow>(
+    `update messages m set body = m.body - 'toolCalls', kind = case when m.kind = 'file' and $2 then 'text' else m.kind end where m.id = $1 returning ${MESSAGE_COLUMNS}`,
+    [messageId, left.length === 0],
+  );
+  await forgetSummaries(t, m);
+  return toStored(rows[0]!);
+}
+
+/** The summaries that cover message `m`: they are written again without it. One places an Agent's answer at the question it answered. */
+async function forgetSummaries(t: Tx, m: Pick<StoredMessage, "id" | "conversationId" | "seq">): Promise<void> {
+  const place = (await t.query<{ place: string }>(
+    `select coalesce(r.covers_seq, m.seq)::text as place from messages m left join agent_runs r on ${postingRun("m", "r")} where m.id = $1`,
+    [m.id],
+  )).rows[0]?.place;
+  await t.query("delete from conversation_summaries where conversation_id = $1 and upto_seq >= least($2::bigint, $3::bigint)", [m.conversationId, m.seq, place ?? m.seq]);
 }
 
 /** What a memory notice's line of a hearsay entry says once the message it was heard from is removed. */
@@ -39,7 +77,6 @@ export interface Forgotten {
 /**
  * A recall and an operator's removal invalidate the same derived context. Already saved notes have no
  * per-message attribution. Hearsay does, including its undo records and the linked lines in notices.
- * A summary places an Agent's answer at the question it answered, even when it was posted later.
  * A timer set from it stops, and an errand's ask forgets the names typed in it.
  */
 export async function forgetRemovedContext(
@@ -50,11 +87,7 @@ export async function forgetRemovedContext(
   await forgetAskedFrom(t, m.conversationId, m.seq);
   await t.query("update image_generations set subject = '' where conversation_id = $1 and trigger_seq = $2 and subject <> ''", [m.conversationId, m.seq]);
   await t.query("delete from memory_flags where conversation_id = $1 and seq = $2", [m.conversationId, m.seq]);
-  const place = (await t.query<{ place: string }>(
-    `select coalesce(r.covers_seq, m.seq)::text as place from messages m left join agent_runs r on ${postingRun("m", "r")} where m.id = $1`,
-    [m.id],
-  )).rows[0]?.place;
-  await t.query("delete from conversation_summaries where conversation_id = $1 and upto_seq >= least($2::bigint, $3::bigint)", [m.conversationId, m.seq, place ?? m.seq]);
+  await forgetSummaries(t, m);
 
   if (m.senderId === null) return { notices: [], timers };
   await t.query("delete from agent_hearsay where conversation_id = $1 and speaker_id = $2 and said_at = $3", [m.conversationId, m.senderId, m.createdAt]);

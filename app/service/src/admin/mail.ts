@@ -81,16 +81,17 @@ export function reportReceivedMail(what: ReportedKind, origin: string | null, la
 /**
  * To the person whose message an operator removed (`message.hide`, src/admin/commands/reports.ts) — or, for an Agent's message, its owner:
  * plainly what happened and where to write. Which message and where it was are not in it (a mailbox is no place for a conversation's
- * words); the person sees the removal in the chat itself.
+ * words); the person sees the removal in the chat itself. `files`: that many of its files were removed and the message stands; null: all of it.
  */
-export function contentRemovedMail(byAgent: string | null): { subject: string; body: string } {
+export function contentRemovedMail(byAgent: string | null, files: number | null = null): { subject: string; body: string } {
+  const message = `${byAgent === null ? "你" : `你的 Agent ${byAgent} `}在 ${PRODUCT_NAME} 发的一条消息`;
   return {
-    subject: `${PRODUCT_NAME}：你的一条消息被管理员移除了`,
+    subject: files === null ? `${PRODUCT_NAME}：你的一条消息被管理员移除了` : `${PRODUCT_NAME}：你的一条消息里有文件被管理员移除了`,
     body: [
       "你好，",
-      byAgent === null
-        ? `你在 ${PRODUCT_NAME} 发的一条消息违反了服务条款，管理员已经把它移除，大家看到的是“已被管理员移除”。`
-        : `你的 Agent ${byAgent} 在 ${PRODUCT_NAME} 发的一条消息违反了服务条款，管理员已经把它移除，大家看到的是“已被管理员移除”。`,
+      files === null
+        ? `${message}违反了服务条款，管理员已经把它移除，大家看到的是“已被管理员移除”。`
+        : `${message}里有 ${files} 个文件违反了服务条款，管理员已经移除，大家在原来的位置看到的是“已被管理员移除”。这条消息的其他内容还在。`,
       "如果你觉得是误会，请回复这封邮件。",
     ].join("\n"),
   };

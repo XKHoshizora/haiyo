@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { formatTime } from "../src/kit/format.js";
 import { ALL_PERMISSIONS, LOST, fakeServer, receipt, signedInRoutes } from "./fake-server.js";
 import { click, renderApp } from "./render.jsx";
@@ -378,6 +378,7 @@ describe("a person's, a group's and a message's report (migration 150)", () => {
   const PERSON = "44444444-4444-4444-8444-444444444444";
   const GROUP = "55555555-5555-4555-8555-555555555555";
   const message = { ...ROW, kind: "message", agentId: null, personId: PERSON, conversationId: GROUP, attached: true, reason: "harassment" };
+  const FILES = [["6", "图1.png", true], ["7", "图2.png", true], ["8", "名单.pdf", false]].map(([n, name, inline], i) => ({ id: ROW.id.replaceAll("1", n), name, inline, index: i + 1 }));
 
   it("a message's report: 举报对象 says 消息 and whether it is attached; 移除这条消息 instead of an Agent's decision; its receipt", async () => {
     const server = reports({
@@ -398,12 +399,64 @@ describe("a person's, a group's and a message's report (migration 150)", () => {
     const server = reports({
       [`GET ${BASE}`]: () => page([message]),
       "POST /api/admin/commands/report.material": ({ body }) => receipt(body, "report.material", { reportId: ROW.id, agentId: PERSON, kind: "message", hasNote: false, hasPicture: false, hasMessage: true }),
-      [`GET ${MATERIAL}`]: () => ({ json: { kind: "message", note: "", hasPicture: false, message: { text: words, files: ["截图.png"] } } }),
+      [`GET ${MATERIAL}`]: () => ({ json: { kind: "message", note: "", hasPicture: false, message: { text: words, files: [{ ...FILES[0], name: "截图.png" }] } } }),
     }, ["reports.read", "reports.material"]);
     await confirm(server, await open("查看举报材料"), "确认查看", "report.material");
     expect(await screen.findByText("举报人附上的消息：")).toBeTruthy();
     expect(screen.getByText(words).childElementCount).toBe(0);
     expect(screen.getByText("附带的文件：截图.png")).toBeTruthy();
+    expect(screen.queryByRole("checkbox")).toBeNull();
+  });
+
+  describe("one file of a message, chosen in its material", () => {
+    const server = (message_, result, rows = [message]) => reports({
+      [`GET ${BASE}`]: () => page(rows),
+      "POST /api/admin/commands/report.material": ({ body }) => receipt(body, "report.material", { reportId: ROW.id, agentId: PERSON, kind: "message", hasNote: false, hasPicture: false, hasMessage: true }),
+      [`GET ${MATERIAL}`]: () => ({ json: { kind: "message", note: "", hasPicture: false, message: message_ } }),
+      "POST /api/admin/commands/message.hide": ({ body }) => receipt(body, "message.hide", { reportId: ROW.id, ...result }),
+    });
+    const read = async (s) => confirm(s, await open("查看举报材料"), "确认查看", "report.material");
+    const sent = (s) => s.to("POST", "/api/admin/commands/message.hide")[0].body.input;
+
+    it("移除选中的文件 asks for those alone: which ones, that the rest stays, that it cannot be undone; the receipt says files", async () => {
+      const s = server({ text: "周末", files: FILES }, { messageRemoved: false, files: 1, told: true });
+      await read(s);
+      const button = await screen.findByRole("button", { name: "只移除选中的文件" });
+      expect(button.disabled).toBe(true);
+      fireEvent.click(screen.getByRole("checkbox", { name: "第 2 个：图2.png（图片）" }));
+      fireEvent.click(button);
+      const dialog = within(await screen.findByRole("dialog", { name: /移除 1 个文件/ }));
+      expect(dialog.getByText("第 2 个：图2.png（图片）")).toBeTruthy();
+      expect(dialog.getByText(/消息的文字和其他文件都还在/).textContent).toContain("不能恢复");
+      fireEvent.click(dialog.getByRole("button", { name: "确认移除" }));
+      expect(await screen.findByText(/已移除 1 个文件，并已发邮件告诉发消息的人 · 操作号/)).toBeTruthy();
+      expect(sent(s)).toEqual({ reportId: ROW.id, files: [FILES[1].id] });
+    });
+
+    it("every file of a message without words is the whole message", async () => {
+      const s = server({ text: "", files: FILES.slice(0, 2) }, { messageRemoved: true, files: 2, told: true });
+      await read(s);
+      for (const box of await screen.findAllByRole("checkbox")) fireEvent.click(box);
+      click("只移除选中的文件");
+      const dialog = within(await screen.findByRole("dialog", { name: /移除这条消息/ }));
+      fireEvent.click(dialog.getByRole("button", { name: "确认移除" }));
+      expect(await screen.findByText(/已移除这条消息，并已发邮件/)).toBeTruthy();
+      expect(sent(s)).toEqual({ reportId: ROW.id });
+    });
+
+    it("no choice for a message that is one file, nor on a report already handled, which says 已移除文件", async () => {
+      const one = server({ text: "", files: [FILES[0]] }, {});
+      await read(one);
+      expect(await screen.findByText("附带的文件：图1.png")).toBeTruthy();
+      expect(screen.queryByRole("checkbox")).toBeNull();
+      cleanup();
+      const handled = server({ text: "周末", files: FILES }, {}, [{ ...message, outcome: "files" }]);
+      fireEvent.click(await screen.findByRole("tab", { name: "已处理" }));
+      expect(await screen.findByText("已移除文件")).toBeTruthy();
+      await read(handled);
+      expect(await screen.findByText("附带的文件：图1.png、图2.png、名单.pdf")).toBeTruthy();
+      expect(screen.queryByRole("checkbox")).toBeNull();
+    });
   });
 
   it("a message of the reporter's own Agent: the row says so, and each dialog says what can be done then", async () => {

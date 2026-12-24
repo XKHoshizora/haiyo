@@ -101,9 +101,10 @@ describe("举报", () => {
     expect(first.status).toBe(200);
     const who = { agent: expect.any(Object), owner: expect.any(Object), reporter: expect.any(Object), person: null, groupTitle: null };
     // (An Agent's report: the social conversation its reporter shares with the Agent, when there is one — the visitor's, not the owner's.)
-    const shared = (await db.query("select conversation_id from agent_reports where id = $1", [ids[0]])).rows[0].conversation_id;
+    // (Either may be first: the ids are random. The owner's is a report of their own Agent.)
+    const { conversation_id: shared, reporter_id: reporterId } = (await db.query("select conversation_id, reporter_id from agent_reports where id = $1", [ids[0]])).rows[0];
     expect(first.json).toEqual({
-      rows: [{ id: ids[0], kind: "agent", agentId: w.agent.id, personId: null, conversationId: shared, attached: false, ownAgent: false, reporterId: expect.any(String), reason: "spam", createdAt: expect.any(String), outcome: null, disabled: false, agentGone: false, ...who }],
+      rows: [{ id: ids[0], kind: "agent", agentId: w.agent.id, personId: null, conversationId: shared, attached: false, ownAgent: reporterId === w.owner.id, reporterId, reason: "spam", createdAt: expect.any(String), outcome: null, disabled: false, agentGone: false, ...who }],
       next: ids[0],
     });
     // Even if the first report is closed while the page is open, the second one is still next.

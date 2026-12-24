@@ -13,6 +13,9 @@
 .album-cell img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover; object-position: center; }
 .album-cell:focus-visible { outline-offset: -2px; }
 .album-cell.picture-again { padding: 4px; background: var(--surface-solid); font-size: 12px; cursor: pointer; }
+/* A picture an operator took out of the message: its cell stays and says so. Alone in the grid it is a low one. */
+.album-cell[data-removed] { display: grid; place-items: center; padding: 4px; text-align: center; font-size: 12px; color: var(--ink-3); cursor: default; }
+.album-grid[data-cells="1"] > .album-cell[data-removed] { aspect-ratio: 5 / 1; }
 .album-grid > .file-card { max-width: none; min-width: 0; }
 .album-files { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; max-width: 100%; min-width: 0; }
 .msg.mine .album-files { align-items: flex-end; }

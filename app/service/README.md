@@ -619,7 +619,15 @@ one), its files are held for the blob sweep, `messages.removed_at` is set, and i
 conversation's summaries that cover it. Every open report of that message closes `hidden`, and its writer — a person, or an Agent's owner —
 gets one plain mail (`content_removed`: that a message of theirs broke the terms and was removed, where to reply; never which message or its
 words). After commit every current member connected now is pushed `{"type": "removed", "conversationId", "seq"}`: a client drops the copy
-it holds and every quote of it (「已被管理员移除」; `removed: true` on the wire when read again). Refused: 400 `not_a_message_report`, 409 `already_handled`. A person's report is acted on from their page (停用账号); any
+it holds and every quote of it (「已被管理员移除」; `removed: true` on the wire when read again). Refused: 400 `not_a_message_report`, 409 `already_handled`.
+`message.hide {reportId, files: ["<attachment id>", …]}` (1 to 10) takes those files out of the message and leaves the rest: its words, its
+other files and what came of its words stand. In the stored body each file's place becomes `{"id", "inline", "removed": true}`, which no reader takes for a
+file (`takeOutFiles`, `removedFilesOf`); the wire says the place in `removedFiles`. Everything else is the one path: the files are held for the
+blob sweep and no address serves them, every open report of the message closes `hidden` (the queue's list says `outcome: "files"` while the message stands), the
+writer gets the same mail, which says how many files went and that the rest stands, and the pushed event carries `files`, their ids. The
+conversation's summaries that cover it are made again and an Agent's own reply loses what its tools were given and gave, either of which may name or hold the
+file. All the files of a message without words are the whole message. An id that is no file of it: 400 `invalid_input`, nothing changed.
+Receipt `{reportId, messageRemoved, files, told}`. Neither form can be undone: the words and the files are gone. (`tests/hide-file.test.ts`.) A person's report is acted on from their page (停用账号); any
 report is closed by `report.dismiss`. `agent.disable` refuses a report that is not of an Agent (400 `not_an_agent_report`).
 `agent.disable {reportId}` closes that Agent report
 `disabled` and disables its Agent in the same transaction (`closeReport`, the one path of `agent:disable` and
@@ -629,7 +637,8 @@ agentGone, wasDisabled, ended: {queued, running}}`. `report.dismiss {reportId}` 
 The report's outcome stays. A look row (`reason: "look"`) offers material alone.
 **查看举报材料**: `report.material {reportId}` (an Agent report or a look report) writes its audit row `{kind, hasNote,
 hasPicture}` and hands out nothing; for 5 minutes after it committed, that operator alone reads the note
-(`…/material?operation=<id>`) and a look report's reported picture (`…/picture?operation=<id>`). No word of a note is in
+(`…/material?operation=<id>`), with it the reported message when the reporter attached it (`message: {text, files: [{id, name, inline, index}]}`: its
+files' names and the places they were sent at, never the files), and a look report's reported picture (`…/picture?operation=<id>`). No word of a note is in
 a receipt, an audit row or a log line.
 
 **Money** (task B1, `src/admin/commands/accounts.ts`, `ceilings.ts`, `copy.ts`; `src/accounts/store.ts` `applyManualLedger`).
@@ -7219,6 +7228,10 @@ else of the Agent ever does. The member list (`GET /api/conversations/:id/member
                                        // absent when not a reply. A quoted notice: kind "text", senderId null
   "system": { "event": "member_joined", "actorId": "…", "principalId": "…" },   // system notices only
   "removed": true,     // only when an operator removed it (message.hide): `text` is "", no file; the web shows 已被管理员移除
+  "removedFiles": [{ "id": "…", "index": 2, "inline": true }],   // only when an operator took files out of it (message.hide {files}):
+                                       // the place each had among the files it was sent with, from 1; the web shows 已被管理员移除
+                                       // there. "attachment", "attachments" and "files" hold those left; with none left
+                                       // the message is a text. To every reader
   "mentions": [{ "id": "…", "start": 0, "length": 7 }],   // who its mentions mean, as decided when it was sent
                                        // (Mentions): ranges of "text" in UTF-16 code units, ascending; to every reader;
                                        // absent when it names nobody (and on messages from before mentions were stored)
@@ -7470,6 +7483,7 @@ Clients must ignore fields and events they do not know: later batches add more.
                                         // one of your devices: show it where you show their name. To your sockets alone.
 { "type": "removed", "conversationId": "…", "seq": 7 }   // an operator removed this message (message.hide): drop its words from
                                         // the copy you hold and from every quote of it; show 已被管理员移除. To current members.
+                                        // With "files": ["…"] (ids) the message stays: drop those files of it alone.
 { "type": "run", "conversationId": "…", "run": Run }   // your Agent's own conversation: a reply of it was queued,
                                         // started or ended (Replies)
 { "type": "run", "conversationId": "…", "agentId": "…", "run": Run }   // a group: the same, for a reply there of
@@ -7646,7 +7660,7 @@ need not be the order of their seqs), and a marker never moves backwards. `/api/
 **What is unread between two syncs.** After a `read` of your own and after a `removed`, count again: the lines you hold after your marker,
 if you hold them all (nothing older than your first held line is above the marker); otherwise take `unread` from
 `GET /api/conversations/:id`. Never subtract: neither event says how many lines it covers, and a removal can already be in the number you
-have (`/api/sync` lists the recent ones in `removed` for the copies you hold; its numbers know of them). A new `message` adds one, unless
+have (`/api/sync` lists the recent ones in `removed` for the copies you hold, one with `files` for a message that stays without those; its numbers know of them). A new `message` adds one, unless
 the number you have was read at its seq or later.
 
 **Leaving and coming back.** `gone` says "not a member now", decided when it is delivered, so it can

@@ -3,8 +3,8 @@ import { endWaitingWhere } from "../../agents/external/waiting.ts";
 import { announceEnded } from "../../agents/group-leave.ts";
 import { sendMail } from "../../auth/mailer.ts";
 import type { Queryable } from "../../db.ts";
-import { MESSAGE_COLUMNS, toStored, type MessageRow } from "../../messages/model.ts";
-import { forgetRemovedContext, removeAttachments } from "../../messages/removed.ts";
+import { ATTACHMENTS_MAX, attachmentsSql, MESSAGE_COLUMNS, toStored, type AttachmentRef, type MessageRow } from "../../messages/model.ts";
+import { forgetRemovedContext, removeAttachments, takeOutFiles } from "../../messages/removed.ts";
 import { closeReport, enableAgent } from "../../social/reports.ts";
 import { contentRemovedMail } from "../mail.ts";
 import { CommandRefused, type Command } from "../registry.ts";
@@ -24,6 +24,7 @@ import { CommandRefused, type Command } from "../registry.ts";
  */
 
 const REPORT = z.strictObject({ reportId: z.uuid() });
+const HIDE = z.strictObject({ reportId: z.uuid(), files: z.array(z.uuid().toLowerCase()).min(1).max(ATTACHMENTS_MAX).optional() });
 type ReportInput = z.infer<typeof REPORT>;
 
 /** A decision about a report: a test, or anything else, with a case reference (§2g's top-up reasons do not apply). */
@@ -170,15 +171,18 @@ export const reportMaterial: Command<ReportInput> = {
  * memory or search reads it again; its files are discarded after commit), every open report of that message closed `hidden`, and its
  * writer told plainly by mail (an Agent's message: the Agent's owner). After commit the message is pushed again, so open chats change at
  * once.
+ *
+ * With `files` (ids of the message's files, as the material names them) those go in the same way and the message stays with its words and
+ * its other files, 「已被管理员移除」 in the place of each. When nothing would be left of it, the message itself is removed.
  */
-export const messageHide: Command<ReportInput> = {
+export const messageHide: Command<z.infer<typeof HIDE>> = {
   name: "message.hide",
   permission: "agents.moderate",
   danger: "stops-someone",
-  input: REPORT,
+  input: HIDE,
   reasons: REASONS,
   target: (input) => `report:${input.reportId}`,
-  audit: { files: "int", told: "bool" },
+  audit: { messageRemoved: "bool", files: "int", told: "bool" },
   async run(t, ctx, input) {
     // Order this with a reply's post just like a recall. Take the conversation before any of its reports.
     await t.query(
@@ -194,18 +198,23 @@ export const messageHide: Command<ReportInput> = {
     if (!report) throw new CommandRefused(404, "not_found");
     if (report.target_kind !== "message" || report.message_id === null) throw new CommandRefused(400, "not_a_message_report");
     if (report.handled) throw new CommandRefused(409, "already_handled");
-    const files = await removeAttachments(t, report.message_id);
-    const removed = await t.query<MessageRow>(
-      `update messages m set body = '{"removed": true}'::jsonb, kind = case when m.kind = 'file' then 'text' else m.kind end, mentions = null,
-              removed_at = coalesce(m.removed_at, now())
-        where m.id = $1 returning ${MESSAGE_COLUMNS}`,
-      [report.message_id],
-    );
-    const message = removed.rows[0] ? toStored(removed.rows[0]) : null;
+    const part = input.files === undefined ? "whole" : await takeOutFiles(t, report.message_id, input.files);
+    if (part === "unknown") throw new CommandRefused(400, "invalid_input");
+    const whole = part === "whole";
+    const files = await removeAttachments(t, report.message_id, whole ? null : input.files);
+    const removed = whole
+      ? await t.query<MessageRow>(
+          `update messages m set body = '{"removed": true}'::jsonb, kind = case when m.kind = 'file' then 'text' else m.kind end, mentions = null,
+                  removed_at = coalesce(m.removed_at, now())
+            where m.id = $1 returning ${MESSAGE_COLUMNS}`,
+          [report.message_id],
+        )
+      : null;
+    const message = !whole ? part : removed?.rows[0] ? toStored(removed.rows[0]) : null;
     // ... and from every copy of its words: a picture's record, other Agents' hearsay of it, summaries (messages/removed.ts); the memory
     // notices that changed are sent again to their owners' open pages.
-    const { notices, timers } = message ? await forgetRemovedContext(t, message) : { notices: [], timers: false };
-    if (message) await endWaitingWhere(t, "r.conversation_id = $1 and r.seq = $2", [message.conversationId, message.seq]);
+    const { notices, timers } = message && whole ? await forgetRemovedContext(t, message) : { notices: [], timers: false };
+    if (message && whole) await endWaitingWhere(t, "r.conversation_id = $1 and r.seq = $2", [message.conversationId, message.seq]);
     const timersChanged = ctx.services?.timersChanged;
     if (timersChanged && timers && message) ctx.afterCommit(() => timersChanged(message.conversationId));
     const noticeAgain = ctx.services?.noticeAgain;
@@ -225,17 +234,17 @@ export const messageHide: Command<ReportInput> = {
       );
       const to = writer.rows[0];
       if (to?.email) {
-        const mail = contentRemovedMail(to.agent);
+        const mail = contentRemovedMail(to.agent, whole ? null : files.count);
         told = await sendMail(t, "content_removed", to.email, mail.subject, mail.body, ctx.mailPolicy);
       }
       // Every reader connected now drops the copy they hold and its quotes (a message once delivered is never sent again).
       const removedPush = ctx.services?.removed;
-      if (removedPush) ctx.afterCommit(() => removedPush(message.conversationId, message.seq, files.keys));
+      if (removedPush) ctx.afterCommit(() => removedPush(message.conversationId, message.seq, files.keys, whole ? undefined : input.files));
     }
     return {
-      result: { reportId: report.id, messageRemoved: message !== null, files: files.count, told },
+      result: { reportId: report.id, messageRemoved: message !== null && whole, files: files.count, told },
       targetIds: [`report:${report.id}`, ...(message?.senderId ? [`principal:${message.senderId}`] : [])],
-      fields: { files: files.count, told },
+      fields: { messageRemoved: message !== null && whole, files: files.count, told },
     };
   },
 };
@@ -259,24 +268,25 @@ export async function materialGrant(q: Queryable, operatorId: string, operationI
 
 /**
  * The report's note ('' for none); for a look report, the reported picture's file key while it is still current; for a message report the
- * reporter attached the message to, that message's words and its files' names while it is still there — the one message, nothing around
- * it. Null for no report.
+ * reporter attached the message to, that message's words and its files' names (each with the id `message.hide` takes and the place it was
+ * sent at, from 1: the reader's own count, whatever was taken out since) while it is still there — the one message, nothing around it. Null for no report.
  */
 export async function reportMaterialOf(
   q: Queryable,
   reportId: string,
-): Promise<{ kind: MaterialKind; note: string; pictureKey: string | null; message: { text: string; files: string[] } | null } | null> {
-  const { rows } = await q.query<{ kind: MaterialKind; note: string | null; picture_key: string | null; message_text: string | null; files: string[] | null; attached: boolean }>(
+): Promise<{ kind: MaterialKind; note: string; pictureKey: string | null; message: { text: string; files: Array<{ id: string; name: string; inline: boolean; index: number }> } | null } | null> {
+  const { rows } = await q.query<{ kind: MaterialKind; note: string | null; picture_key: string | null; message_text: string | null; files: AttachmentRef[] | null; places: Array<{ id: string }> | null; attached: boolean }>(
     `select r.target_kind as kind, r.note, null::text as picture_key, ${ATTACHED} as attached,
             m.body ->> 'text' as message_text,
-            (select coalesce(array_agg(a.name order by a.created_at, a.id), '{}') from attachments a where a.message_id = m.id) as files
+            ${attachmentsSql("m")} as files, case when jsonb_typeof(m.body -> 'attachments') = 'array' then m.body -> 'attachments' end as places
        from agent_reports r left join messages m on m.id = r.message_id where r.id = $1
      union all
-     select 'look', r.note, case when lk.revision = r.revision and lk.state <> 'none' then lk.full_key end, false, null, null
+     select 'look', r.note, case when lk.revision = r.revision and lk.state <> 'none' then lk.full_key end, false, null, null, null
        from look_reports r left join agent_looks lk on lk.agent_id = r.agent_id where r.id = $1`,
     [reportId],
   );
   const r = rows[0];
   if (!r) return null;
-  return { kind: r.kind, note: r.note ?? "", pictureKey: r.picture_key, message: r.attached ? { text: r.message_text ?? "", files: r.files ?? [] } : null };
+  const files = (r.files ?? []).map(({ id, name, inline }) => ({ id, name, inline, index: r.places ? r.places.findIndex((f) => f?.id === id) + 1 : 1 }));
+  return { kind: r.kind, note: r.note ?? "", pictureKey: r.picture_key, message: r.attached ? { text: r.message_text ?? "", files } : null };
 }

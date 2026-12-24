@@ -130,7 +130,7 @@ function ReporterCell({ row, link }) {
  * Two facts, each in its own words: what was decided on the report then (处理结果), and how the Agent is now (Agent 现状) — after
  * 恢复 Agent a report decided 「已停用 Agent」 shows the Agent 「已恢复」.
  */
-const OUTCOMES = { disabled: "已停用 Agent", dismissed: "已驳回", hidden: "已移除消息" };
+const OUTCOMES = { disabled: "已停用 Agent", dismissed: "已驳回", hidden: "已移除消息", files: "已移除文件" };
 function agentNow(r) {
   // (A person's or a group's report, or a person's message, names no Agent: a person is handled on their page, 找人.)
   if (!r.agentId) return null;
@@ -142,13 +142,24 @@ function agentNow(r) {
 export function ReportsScreen() {
   const qc = useQueryClient();
   const [dialog, setDialog] = useState(null);
-  const open = (command, row) => setDialog({ command, row });
+  // (`choose`: files of the message can be removed from its material, which then asks for those, `files`.)
+  const open = (command, row, more = {}) => setDialog({ command, row, ...more });
   const items = QUEUES.map(({ key, label, empty }) => ({ key, label, children: <Queue queue={key} empty={empty} open={open} /> }));
   return (
     <div>
       <Typography.Title level={4} style={{ margin: "16px 0" }}>举报</Typography.Title>
       <Tabs destroyOnHidden items={items} />
-      {dialog ? <ReportDialog {...dialog} onReceipt={() => qc.invalidateQueries({ queryKey: ["reports"] })} onClose={() => setDialog(null)} /> : null}
+      {dialog ? (
+        <ReportDialog
+          key={dialog.command}
+          command={dialog.command}
+          row={dialog.row}
+          files={dialog.files}
+          onFiles={dialog.choose ? (files) => open("message.hide", dialog.row, { files }) : null}
+          onReceipt={() => qc.invalidateQueries({ queryKey: ["reports"] })}
+          onClose={() => setDialog(null)}
+        />
+      ) : null}
     </div>
   );
 }
@@ -190,7 +201,7 @@ function Queue({ queue, empty, open }) {
       const kind = kindOf(row);
       return (
         <Flex wrap gap={8} justify="center">
-          {material ? <Button size="small" onClick={() => open("report.material", row)}>查看举报材料</Button> : null}
+          {material ? <Button size="small" onClick={() => open("report.material", row, { choose: decide && kind === "message" })}>查看举报材料</Button> : null}
           {decide && kind === "agent" && !row.agentGone ? (
             <Button size="small" danger={!row.disabled} onClick={() => open("agent.disable", row)}>{row.disabled ? "记为已停用" : "停用这个 Agent"}</Button>
           ) : null}

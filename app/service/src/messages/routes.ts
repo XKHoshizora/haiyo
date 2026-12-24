@@ -290,7 +290,7 @@ export function registerMessageRoutes(app: FastifyInstance, hub?: HubControl | n
       });
       if (result) {
         const discarding = discardRemovedFiles(app.deps, result.keys, req.log);
-        void app.realtime.pushRemoved(id, seq, true);
+        void app.realtime.pushRemoved(id, seq, { recalled: true });
         app.push.messageRecalled(id, seq);
         for (const n of result.notices) void app.realtime.pushNoticeAgain(n.conversationId, n.ownerId, n.seq);
         if (result.timers) announceTimers(db, app.realtime, req.log, id);

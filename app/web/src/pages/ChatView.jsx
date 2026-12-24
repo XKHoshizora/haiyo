@@ -704,7 +704,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
       return;
     }
     // (The album's other files are its cards, in its order: AlbumBody, pages/Messages.jsx.)
-    const card = node.querySelectorAll(".album-files > li")[msg.attachments.filter((a) => !a.inline).indexOf(item)];
+    const card = node.querySelectorAll(".album-files > li:not([data-removed])")[msg.attachments.filter((a) => !a.inline).indexOf(item)];
     if (!card) return;
     card.setAttribute("data-cited", "");
     citedCard.current = card;

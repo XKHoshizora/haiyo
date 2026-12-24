@@ -248,6 +248,28 @@ export function attachmentsOf(body: MessageBody): AttachmentRef[] {
 }
 
 /**
+ * A file an operator took out of a message that stays (messages/removed.ts `takeOutFiles`). In the body its place holds its id, whether
+ * it was shown inline and `removed: true`, nothing of its name or size: no FILE by the rule above, so every reader goes past it and only
+ * `removedFilesOf` knows it was there. `index`: its place among the files as they were sent, from 1.
+ */
+export interface RemovedFile {
+  id: string;
+  index: number;
+  inline: boolean;
+}
+export function removedFilesOf(body: MessageBody): RemovedFile[] {
+  const { attachments, attachment } = body as { attachments?: unknown; attachment?: unknown };
+  const places: unknown[] = Array.isArray(attachments) ? attachments : [attachment];
+  return places.flatMap((f, i) => {
+    const mark = f as { id?: unknown; inline?: unknown; removed?: unknown } | null | undefined;
+    return mark?.removed === true && typeof mark.id === "string" ? [{ id: mark.id, index: i + 1, inline: mark.inline === true }] : [];
+  });
+}
+/** SQL (jsonb): the ids of those files of message `m`, in their order; `[]` for none. */
+export const removedFileIdsSql = (m: string): string =>
+  `jsonb_path_query_array(jsonb_build_array(${m}.body -> 'attachments', ${m}.body -> 'attachment'), '$[*][*] ? (@.removed == true).id')`;
+
+/**
  * The ONE picture an Agent's text reply carries (pictures in chat, design 2026-12-07 §10), or null: of a text body's files (its
  * `attachment`, or — when it also carries files it wrote, `replyFilesOf` — its `attachments`), the well-formed one that is an inline
  * still (the server's own re-encoded picture: attachments/reencode.ts; a file the Agent wrote is never inline); never a file that is
@@ -749,6 +771,8 @@ const wireShape = {
   /** The body and files are gone. Only a sender's own removal also carries recalled. */
   removed: z.literal(true).optional(),
   recalled: z.literal(true).optional(),
+  /** The files an operator took out of it, by the place each had (`RemovedFile`): `attachment`, `attachments` and `files` hold those left. */
+  removedFiles: z.array(z.object({ id: z.string(), index: z.number().int().positive(), inline: z.boolean() })).optional(),
   /**
    * Who its mentions mean, as stored when it was sent (`Mention`: ranges of `text`, UTF-16 code units): to every reader of
    * the message, ids of members only. Absent when it names nobody (and on every message from before mentions were stored).

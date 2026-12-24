@@ -3,7 +3,7 @@ import type { Config } from "../config.ts";
 import { personCloseSql, personSql } from "../errands/store.ts";
 import type { ErrandState, Side } from "../errands/types.ts";
 import { onSnapshot, tableThere, type Db, type Tx } from "../db.ts";
-import { MESSAGE_COLUMNS, toStored, type MessageRow, type StoredMessage, type WireMessage } from "../messages/model.ts";
+import { MESSAGE_COLUMNS, removedFileIdsSql, toStored, type MessageRow, type StoredMessage, type WireMessage } from "../messages/model.ts";
 import { mentionedIn, readPrincipals, type SyncPrincipal } from "../messages/principals.ts";
 import { toWireFor, type ReadConfig } from "../messages/read.ts";
 import { friendChatShapes, type FriendChatShape } from "../social/friend-chat.ts";
@@ -152,8 +152,9 @@ export interface SyncView {
   /**
    * What was removed lately (a sender's recall, an operator's removal) in the caller's conversations, newest first: a client that was
    * away when the removal was pushed drops the copy it holds, however old (`messages` only carries the newest of each conversation).
+   * With `files` (ids) the message stays: those files of it were removed.
    */
-  removed?: Array<{ conversationId: string; seq: number; recalled?: true }>;
+  removed?: Array<{ conversationId: string; seq: number; recalled?: true; files?: string[] }>;
   /** The groups somebody took the caller out of and they have not said 知道了 to (conversations/taken-out.ts), newest first; only when there are any. */
   takenOut?: TakenOut[];
 }
@@ -214,13 +215,25 @@ const REMOVED_REPLAY_DAYS = 7;
 const REMOVED_REPLAY_MAX = 500;
 
 /**
- * SQL (jsonb): the latest removals in `c` that the seat `me` may be told of, each `[seq, recalled, when]` (`messages_removed_at`).
+ * SQL (jsonb): the latest removals in `c` that the seat `me` may be told of, each `[seq, recalled, when, files]` (`messages_removed_at`).
+ * `files`: null, or the ids of the files taken out of a message that stays — a report closed by a removal while its message is still there
+ * (messages/removed.ts `takeOutFiles`; `agent_reports_hidden_at`), left out on a schema from before 184 (during a rollback).
  */
-const removalsSql = `(select jsonb_agg(jsonb_build_array(x.seq, x.recalled, x.at)) from (
-              select m.seq, m.body -> 'recalled' = 'true'::jsonb as recalled, extract(epoch from m.removed_at) as at
+const removalsSql = (files: boolean): string => `(select jsonb_agg(jsonb_build_array(x.seq, x.recalled, x.at, x.files)) from (
+              (select m.seq, m.body -> 'recalled' = 'true'::jsonb as recalled, extract(epoch from m.removed_at) as at, null::jsonb as files
                 from messages m
                where m.conversation_id = c.id and m.seq > me.joined_seq and m.removed_at > now() - make_interval(days => ${REMOVED_REPLAY_DAYS})
-               order by m.removed_at desc limit ${REMOVED_REPLAY_MAX}) x)`;
+               order by m.removed_at desc limit ${REMOVED_REPLAY_MAX})${
+                 files
+                   ? `
+              union all
+              (select m.seq, false, extract(epoch from max(r.handled_at)), ${removedFileIdsSql("m")}
+                from agent_reports r join messages m on m.id = r.message_id
+               where r.conversation_id = c.id and r.outcome = 'hidden' and r.handled_at > now() - make_interval(days => ${REMOVED_REPLAY_DAYS})
+                 and m.removed_at is null and m.seq > me.joined_seq
+               group by m.id order by max(r.handled_at) desc limit ${REMOVED_REPLAY_MAX})`
+                   : ""
+               }) x)`;
 
 /** What stands beside the entries in a full sync: about the caller, not about one conversation. */
 interface Mine {
@@ -248,6 +261,7 @@ async function readMine(t: Tx, me: string, config: Pick<Config, "whispers" | "so
   const all = onlyId === null;
   // On a schema from before the replay's index (during a rollback) there is nothing to replay.
   const replay = all && (await tableThere(t, "messages_removed_at"));
+  const replayFiles = replay && (await tableThere(t, "agent_reports_hidden_at"));
   const { rows } = await t.query<{
     total?: string;
     whispered?: boolean;
@@ -281,7 +295,7 @@ async function readMine(t: Tx, me: string, config: Pick<Config, "whispers" | "so
     members: Array<{ id: string; role: Role }>;
     standing: DirectStanding | null;
     pair: { participants: string[]; agents: SyncSocial["agents"] | null } | null;
-    removals: Array<[seq: number, recalled: boolean | null, at: number]> | null;
+    removals: Array<[seq: number, recalled: boolean | null, at: number, files: string[] | null]> | null;
     own_errands: SyncConversation["errands"] | null;
   }>(
     // A direct chat's other party comes from its pair (direct_pairs), the one source the send path uses;
@@ -314,7 +328,7 @@ async function readMine(t: Tx, me: string, config: Pick<Config, "whispers" | "so
                from memberships ms where ms.conversation_id = c.id and ms.left_seq is null) as members,
             case when pair.peer_id is not null then (select to_jsonb(s) from (select ${directStandingSql("$1::uuid", "pair.peer_id")}) s) end as standing,
             case when c.type = 'agent_social' then ${pairSql} end as pair,
-            ${replay ? removalsSql : "null::jsonb"} as removals,
+            ${replay ? removalsSql(replayFiles) : "null::jsonb"} as removals,
             -- The caller's own whispers there that wait for an answer (open, offering a button; a found-elsewhere one neither
             -- told nor telling, with a hit left to read: whispers/store.ts), and nobody else's (owner_id is the reader).
             (select count(*) from whispers w
@@ -397,7 +411,7 @@ async function readMine(t: Tx, me: string, config: Pick<Config, "whispers" | "so
     };
   });
   const removed = conversations
-    .flatMap((c) => (c.removals ?? []).map(([seq, recalled, at]) => ({ at, entry: { conversationId: c.id, seq, ...(recalled ? { recalled: true as const } : {}) } })))
+    .flatMap((c) => (c.removals ?? []).map(([seq, recalled, at, files]) => ({ at, entry: { conversationId: c.id, seq, ...(recalled ? { recalled: true as const } : {}), ...(files ? { files } : {}) } })))
     .sort((a, b) => b.at - a.at)
     .slice(0, REMOVED_REPLAY_MAX)
     .map((r) => r.entry);

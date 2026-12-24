@@ -36,7 +36,8 @@ interface ReportRow {
   reporterId: string;
   createdAt: string;
   reason: ReportReason | "look";
-  outcome: ReportOutcome | null;
+  /** `files`: closed by removing some files of the message, which stands (stored `hidden`, as the message's own removal is). */
+  outcome: ReportOutcome | "files" | null;
   disabled: boolean;
   agentGone: boolean;
   /** Only with `people.read`. */
@@ -80,7 +81,7 @@ export async function reportPage(
     `select r.id, ${looks ? "'look'" : "r.target_kind"} as kind, r.agent_id as "agentId", ${looks ? "null::uuid" : "r.person_id"} as "personId",
             ${looks ? "null::uuid" : "r.conversation_id"} as "conversationId", ${looks ? "false" : "r.message_attached"} as attached, ${ownAgentSql("r")} as "ownAgent",
             r.reporter_id as "reporterId", r.created_at as "createdAt",
-            ${looks ? "'look' as reason, null::text as outcome" : "r.reason, r.outcome"},
+            ${looks ? "'look' as reason, null::text as outcome" : "r.reason, case when r.outcome = 'hidden' and exists (select 1 from messages fm where fm.id = r.message_id and fm.removed_at is null) then 'files' else r.outcome end as outcome"},
             a.disabled_at is not null as disabled, r.agent_id is not null and (${gone}) as "agentGone"
             ${names ? `,
             case when not (${gone}) and ${present("ap")} then ${who("ap")} end as agent,

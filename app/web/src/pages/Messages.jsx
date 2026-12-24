@@ -7,7 +7,7 @@ import { useStore } from "../data/store.jsx";
 import { ME } from "../data/identities.js";
 import { isAgent, isMyAgent, nameOf, ownerOf, publishBlock, senderName } from "../state/selectors.js";
 import { socialOn, supervisorLabel } from "../state/social.js";
-import { EXTERNAL_COPY, namesAgent, replyPoints } from "../data/viewmodel.js";
+import { EXTERNAL_COPY, REMOVED_TEXT, namesAgent, replyPoints } from "../data/viewmodel.js";
 import { REPORT_QUOTE } from "../data/errandCopy.js";
 import { useShowReplyPoints } from "../data/prefs.js";
 import { TURNED_AWAY_TEXT, failureText } from "../data/uploadErrors.js";
@@ -51,7 +51,7 @@ import { ShownNotes } from "./ShownNotes.jsx";
 import { UsedNotes } from "./UsedNotes.jsx";
 import { citingOf } from "./WebSources.jsx";
 import { CitesContext } from "../ui/cites.jsx";
-import { Reply, RotateCw, FileText, Check, CircleAlert } from "../icons.js";
+import { Reply, RotateCw, FileText, ImageOff, Check, CircleAlert } from "../icons.js";
 import { OTHERS_NOTICE_LINK } from "../data/othersCopy.js";
 
 /**
@@ -113,6 +113,17 @@ function UnavailableCard({ name }) {
         <strong>文件不可用</strong>
         <p className="muted">{name}</p>
       </div>
+    </div>
+  );
+}
+
+/** In the place of a file or picture an operator took out of a message that stays (`msg.removedFiles`). */
+function RemovedCard({ inline }) {
+  const Icon = inline ? ImageOff : FileText;
+  return (
+    <div className="card file-card">
+      <Icon size={28} aria-hidden="true" />
+      <p className="muted">{REMOVED_TEXT}</p>
     </div>
   );
 }
@@ -266,25 +277,27 @@ function withoutMarks(preview, name) {
  * Several files in one message (design 2026-12-01 §7.3, styles/album.css): its pictures in a grid (2: two columns; 3: one wide over two;
  * 4: two by two; 5-10: three columns), each opening the viewer, which steps through them; its other files as cards under the grid,
  * each downloading under its own name — a video or a sound too (§7.3: the player is a one-file message's alone) — except an SVG drawing,
- * shown as the drawing (ui/DiagramBlock.jsx `SvgFile`). The caption is drawn under it (`Caption`).
+ * shown as the drawing (ui/DiagramBlock.jsx `SvgFile`). The caption is drawn under it (`Caption`). One an operator took out
+ * (`msg.removedFiles`: no `id`) leaves its cell or its card, saying so.
  */
 function AlbumBody({ msg }) {
-  const images = msg.attachments.filter((a) => a.inline);
-  const files = msg.attachments.filter((a) => !a.inline);
+  const all = [...msg.attachments, ...(msg.removedFiles ?? [])].sort((a, b) => a.index - b.index);
+  const images = all.filter((a) => a.inline);
+  const files = all.filter((a) => !a.inline);
   return (
-    <div className="album" data-count={msg.attachments.length}>
+    <div className="album" data-count={all.length}>
       {images.length > 0 && (
         <div className="album-grid" data-cells={images.length}>
-          {images.map((item, i) => (
-            <AlbumCell key={item.index} msg={msg} item={item} place={i + 1} of={images.length} />
-          ))}
+          {images.map((item, i) =>
+            item.id ? <AlbumCell key={item.index} msg={msg} item={item} place={i + 1} of={images.length} /> : <div key={item.index} className="album-cell" data-removed="">{REMOVED_TEXT}</div>,
+          )}
         </div>
       )}
       {files.length > 0 && (
         <ul className="album-files">
           {files.map((item) => (
-            <li key={item.index}>
-              <SentFile item={item} />
+            <li key={item.index} data-removed={item.id ? undefined : ""}>
+              {item.id ? <SentFile item={item} /> : <RemovedCard inline={false} />}
             </li>
           ))}
         </ul>
@@ -360,6 +373,10 @@ function Body({ msg, conv, agent, onJump, arrives = null, redrawing = false }) {
   // An Agent's reply that carries a picture (`msg.picture`; pictures in chat): the picture inside the reply, its words under it — and no
   // empty bubble for a picture alone. One whose picture did not come (`msg.pictureFailed`): the failed card in its place, in the waiting
   // box's shape. (`arrives`: the drawing whose box was just watched, ChatView — its loader goes on here.)
+  // What an operator took out of the message says so where it was: a picture and a person's file over the words, a reply's file under them.
+  const removed = msg.removedFiles ?? [];
+  const over = removed.filter((f) => !agent || f.inline);
+  const under = removed.filter((f) => agent && !f.inline);
   let picture = null;
   if (agent && msg.picture)
     picture = (
@@ -369,14 +386,20 @@ function Body({ msg, conv, agent, onJump, arrives = null, redrawing = false }) {
       </>
     );
   else if (agent && msg.pictureFailed) picture = <FailedPicture msg={msg} conv={conv} arrives={arrives} redrawing={redrawing} />;
+  else if (over.length > 0) picture = over.map((f) => <RemovedCard key={f.index} inline={f.inline} />);
   // The files it wrote and sent with the reply (`msg.files`; `send_file`): a card each under its words, each downloading under its own
   // name, as an album's files are — a table it made with its first rows under its card — and no empty bubble for files alone.
   const files =
-    agent && msg.files ? (
+    agent && (msg.files || under.length > 0) ? (
       <ul className="album-files">
-        {msg.files.map((item) => (
+        {(msg.files ?? []).map((item) => (
           <li key={item.id}>
             <SentFile item={item} />
+          </li>
+        ))}
+        {under.map((f) => (
+          <li key={f.index} data-removed="">
+            <RemovedCard inline={false} />
           </li>
         ))}
       </ul>
