@@ -94,6 +94,11 @@ export interface ContextEntry {
   lead?: string;
   /** The quote (`> ` lines) and the message's own text or caption; may be empty when there is an attachment. */
   text: string;
+  /**
+   * Older words put before `text` for this call alone, in the same part (agents/context.ts `olderWords`; messages/passages.ts): weighed
+   * with it, and gone when the message is cut. They are nobody's now, so what asks who said `text` leaves them out (agents/given.ts).
+   */
+  before?: string;
   /** It holds words of somebody who is neither the Agent nor its owner: a line of theirs, or the owner's quoting one (agents/given.ts). */
   others?: true;
   /**
@@ -250,8 +255,11 @@ const AUDIO_LABEL = {
 };
 const nameText = (a: ContextAttachment): string => attachmentLabel(a) + (a.audio ? AUDIO_LABEL[a.audioHistory ?? "omitted"] : "");
 
+/** An entry's text as it is sent: with the older words put before it (`ContextEntry.before`). */
+const sentText = (e: ContextEntry): string => (e.before ?? "") + e.text;
+
 /** An album's text parts besides its files: its lead, and its quote and caption (`text`); either may be empty. */
-const albumTexts = (e: ContextEntry): string[] => [e.lead ?? "", e.text];
+const albumTexts = (e: ContextEntry): string[] => [e.lead ?? "", sentText(e)];
 
 /**
  * Tokens the conversation may take: of what the model's context leaves beside its output limit, the system text (as
@@ -391,7 +399,7 @@ export function minimalTokens(e: ContextEntry, ratio = 1): number {
   const files = filesOf(e);
   const own = isAlbumEntry(e)
     ? albumTexts(e).reduce((n, s) => n + estimateTokens(s, ratio), 0) + files.reduce((n, a) => n + estimateTokens(nameText(a), ratio), 0)
-    : estimateTokens(e.text, ratio) + (files[0] ? estimateTokens(nameText(files[0]), ratio) : 0);
+    : estimateTokens(sentText(e), ratio) + (files[0] ? estimateTokens(nameText(files[0]), ratio) : 0);
   return own + (e.after ? estimateTokens(e.after, ratio) : 0) + (e.receipt ? estimateTokens(e.receipt, ratio) : 0) + replayParts(e).reduce((n, p) => n + partTokens(p, ratio), 0);
 }
 
@@ -600,6 +608,7 @@ const kept = (entry: ContextEntry, at: number): Kept => {
 function bare(e: ContextEntry, text: string): ContextEntry {
   const out: ContextEntry = { ...e, text, attachments: [] };
   delete out.lead;
+  delete out.before;
   return out;
 }
 
@@ -1088,11 +1097,11 @@ export class ContextPlan {
           parts.push(...made);
           shown.push({ index: at, attachment: a, content: contents[at] ? made[1]! : null, labelled: false });
         });
-        if (entry.text !== "") parts.push({ type: "text", text: entry.text });
+        if (sentText(entry) !== "") parts.push({ type: "text", text: sentText(entry) });
       } else {
         if (!cut && entry.cardFact && cards.has(entry.cardFact.seq)) {
-          parts.push({ type: "text", text: entry.cardFact.brief, whenLowered: entry.text });
-        } else if (entry.text !== "") parts.push({ type: "text", text: entry.text });
+          parts.push({ type: "text", text: (entry.before ?? "") + entry.cardFact.brief, whenLowered: sentText(entry) });
+        } else if (sentText(entry) !== "") parts.push({ type: "text", text: sentText(entry) });
         if (files[0]) {
           // (A numbered picture shown as image content: its label, then the image — `fileParts`.)
           const made = fileParts(files[0], contents[0] ?? null, notes[0]);

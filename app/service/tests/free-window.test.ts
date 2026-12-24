@@ -1,11 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { siteDay } from "../src/accounts/store.ts";
-import { FILED_AWAY, WINDOW } from "../src/agents/context.ts";
-import { SUMMARY_FILES } from "../src/agents/runtime/prompt.ts";
+import pg from "pg";
+import { FILED_AWAY, loadContext, PASSAGES_WAIT_MS, readPairSummary, WINDOW } from "../src/agents/context.ts";
+import { minimalTokens } from "../src/agents/runtime/context.ts";
+import { SUMMARY_FILES, type SystemText } from "../src/agents/runtime/prompt.ts";
 import { READ_FILE } from "../src/agents/tools/file.ts";
+import { RunRefs } from "../src/agents/tools/refs.ts";
 import { readPlaced } from "../src/agents/summary/store.ts";
 import { insertMessage } from "../src/messages/model.ts";
-import { weight } from "../src/metering/tokens.ts";
+import { CONTEXT_HEADROOM, weight } from "../src/metering/tokens.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, PNG } from "./helpers/agents.ts";
@@ -336,6 +339,227 @@ describe("the files of the stretch the summary stands for", () => {
     const call = await reply();
     expect(call.system).toContain(HEADING);
     expect(call.system).not.toContain(SUMMARY_FILES);
+  });
+});
+
+describe("the older words that share the most with the message being answered", () => {
+  const HEAD = "（系统按下面这句话里的字词";
+  const QUESTION = "那道红烧肉多少钱来着";
+  const DISH = "昨天那家店的红烧肉很好吃";
+  const PRICE = "三十八块一份，要提前订。";
+  type Own = Awaited<ReturnType<typeof own>>;
+  const put = async (conv: string, sender: string, text: string, body: Record<string, unknown> = {}): Promise<number> =>
+    (await db.tx((t) => insertMessage(t, conv, sender, "text", { text, ...body }, null))).seq;
+  const dish = async (w: Own) => {
+    await put(w.conv, w.owner.id, DISH);
+    await put(w.conv, w.agent.id, PRICE);
+  };
+  /** An own chat that began with what `began` puts there, and whose window has moved past it. */
+  async function past(name: string, began: (w: Own) => Promise<unknown>) {
+    const w = await own(name);
+    await began(w);
+    await seed(w.conv, [w.owner.id, w.agent.id], 0, 40);
+    await say(w.owner, w.conv, "在吗");
+    await reply(true);
+    return w;
+  }
+  const partsOf = (call: ModelCall): string[] => call.messages.flatMap((m) => m.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])));
+  /** The part of `call` that ends with the message `text`. */
+  const partOf = (call: ModelCall, text: string): string => partsOf(call).find((p) => p.endsWith(text))!;
+  const ask = async (w: Own, text: string): Promise<ModelCall> => {
+    await say(w.owner, w.conv, text);
+    return reply();
+  };
+  const statement = (args: unknown[]): string => (typeof args[0] === "string" ? args[0] : ((args[0] as { text?: string } | undefined)?.text ?? ""));
+
+  it("stand in front of that message, once, with the answer beside the shared word; not in the system text, not stored, and not in what the next reply is given of it", async () => {
+    const w = await past("owfront", dish);
+    const call = await ask(w, QUESTION);
+    const part = partOf(call, QUESTION);
+    expect(part.startsWith(HEAD)).toBe(true);
+    expect(part.endsWith(`\n）\n\n${QUESTION}`)).toBe(true);
+    expect(part).toContain(`：${DISH}\n`);
+    expect(part).toContain(`：${PRICE}\n`);
+    expect(call.messages.at(-1)!.role).toBe("user");
+    expect(call.messages.at(-1)!.parts.some((p) => p.type === "text" && p.text === part)).toBe(true);
+    for (const said of [HEAD, DISH, PRICE]) expect(turnsOf(call).split(said)).toHaveLength(2);
+    for (const system of [call.system, call.systemWithoutTools ?? ""]) for (const said of [HEAD, DISH, PRICE]) expect(system).not.toContain(said);
+
+    const { rows } = await db.query<{ text: string }>("select body ->> 'text' as text from messages where conversation_id = $1 and sender_id = $2 order by seq desc limit 1", [w.conv, w.owner.id]);
+    expect(rows[0]!.text).toBe(QUESTION);
+    const next = await ask(w, "再说说");
+    expect(partsOf(next)).toContain(QUESTION);
+    expect(partsOf(next)).toContain("再说说");
+    expect(turnsOf(next)).not.toContain(HEAD);
+    // What a provider keeps of the conversation up to the message before last is the same in both.
+    expect(JSON.stringify(next.messages.slice(0, call.messages.length - 1))).toBe(JSON.stringify(call.messages.slice(0, -1)));
+  });
+
+  it("nothing shared: nothing is added", async () => {
+    const w = await past("ownone", dish);
+    const call = await ask(w, "明天会不会下雨呢");
+    expect(partsOf(call)).toContain("明天会不会下雨呢");
+    expect(turnsOf(call)).not.toContain(HEAD);
+  });
+
+  it("off, and on observe: nothing is looked for, and the message goes as it was sent", async () => {
+    const w = await past("owoff", dish);
+    const spy = vi.spyOn(pg.Client.prototype, "query") as unknown as { mock: { calls: unknown[][] }; mockRestore(): void };
+    try {
+      for (const to of ["off", "observe"] as const) {
+        windowed(to);
+        const text = `${QUESTION}（${to}）`;
+        const call = await ask(w, text);
+        expect(partsOf(call)).toContain(text);
+        expect(turnsOf(call)).not.toContain(HEAD);
+      }
+      expect(spy.mock.calls.filter((args) => statement(args).includes("older_words"))).toEqual([]);
+      // (The same question with the window on is looked for: what is counted here is there to be counted.)
+      windowed("on");
+      await ask(w, QUESTION);
+      expect(spy.mock.calls.filter((args) => statement(args) === "savepoint older_words")).toHaveLength(1);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("only what the Agent may read there now: nothing removed, nothing from before it could see, no report, nothing the vendor refused, nothing of another chat", async () => {
+    const seqs: Record<string, number> = {};
+    const w = await past("owmay", async (w) => {
+      seqs.before = await put(w.conv, w.owner.id, "红烧肉是小林推荐的");
+      seqs.kept = await put(w.conv, w.owner.id, "红烧肉三十八块一份");
+      seqs.removed = await put(w.conv, w.owner.id, "红烧肉其实太咸了");
+      await put(w.conv, w.agent.id, "红烧肉的事对方答应了", { report: true });
+      await say(w.owner, w.conv, "红烧肉供应商不收的这句");
+      gateway.fail("content_refused", { status: 400 });
+      expect(await app.agentWorker.runOnce()).toBe(true);
+      const other = await mustCreateAgent(app, w.owner, { model: { source: "site", id: "free" }, persona: "你说话简短。", memory: false });
+      await put(other.conversationId as string, w.owner.id, "红烧肉在另一段对话里");
+    });
+    await db.query("update messages set removed_at = now() where conversation_id = $1 and seq = $2", [w.conv, seqs.removed]);
+    await db.query("update memberships set joined_seq = $3 where conversation_id = $1 and principal_id = $2", [w.conv, w.agent.id, seqs.before]);
+    await db.query("update conversation_summaries set from_seq = $2 where conversation_id = $1", [w.conv, seqs.kept]);
+    const part = partOf(await ask(w, QUESTION), QUESTION);
+    expect(part.startsWith(HEAD)).toBe(true);
+    expect(part).toContain("红烧肉三十八块一份");
+    for (const not of ["小林推荐", "太咸", "对方答应", "供应商不收", "另一段对话"]) expect(part).not.toContain(not);
+  });
+
+  it("a tapped card by its question and what was picked, and a file by its name", async () => {
+    const w = await past("owcard", async (w) => {
+      await say(w.owner, w.conv, "帮我选个封面");
+      gateway.callTools([{ name: "offer_choices", input: { question: "哪种样式？", options: ["典雅", "素朴"] } }, { name: "search_messages", input: { query: "封面" } }]).reply("你喜欢哪种？");
+      expect(await app.agentWorker.runOnce()).toBe(true);
+      const { rows } = await db.query<{ seq: string }>("select seq::text from messages where conversation_id = $1 and body ? 'card'", [w.conv]);
+      expect((await api(app, w.owner, "POST", `/api/conversations/${w.conv}/messages/${rows[0]!.seq}/card`, { option: 1, clientTxn: "owcard" })).status).toBe(201);
+      await reply();
+      await say(w.owner, w.conv, "先放这里", await upload(w.owner, w.conv, "账本.txt", "共 380 元\n"));
+      await reply();
+    });
+    const tapped = "当时点的素朴那个还能改吗";
+    expect(partOf(await ask(w, tapped), tapped)).toContain("：哪种样式？ 素朴\n");
+    const filed = "以前那个账本你还有吧";
+    expect(partOf(await ask(w, filed), filed)).toContain("：先放这里 账本.txt\n");
+  });
+
+  it("a tap is looked for by what was picked", async () => {
+    const w = await past("owtap", dish);
+    await say(w.owner, w.conv, "晚上吃什么");
+    gateway.callTools([{ name: "offer_choices", input: { question: "做哪个？", options: ["再做一次红烧肉", "清炒虾仁"] } }]).reply("你来选。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    const { rows } = await db.query<{ seq: string }>("select seq::text from messages where conversation_id = $1 and body ? 'card'", [w.conv]);
+    expect((await api(app, w.owner, "POST", `/api/conversations/${w.conv}/messages/${rows[0]!.seq}/card`, { option: 0, clientTxn: "owtap" })).status).toBe(201);
+    const part = partsOf(await reply()).find((p) => p.includes("点了选项：再做一次红烧肉"))!;
+    expect(part.startsWith(HEAD)).toBe(true);
+    expect(part).toContain(DISH);
+  });
+
+  it("several new messages: the words of all of them are looked for, and what is found stands before the last", async () => {
+    const w = await past("owmany", dish);
+    await say(w.owner, w.conv, "还记得那道红烧肉吧");
+    await say(w.owner, w.conv, "它要几个钱呀");
+    const call = await reply();
+    expect(partsOf(call)).toContain("还记得那道红烧肉吧");
+    const part = partOf(call, "它要几个钱呀");
+    expect(part.startsWith(HEAD)).toBe(true);
+    expect(part).toContain(PRICE);
+  });
+
+  it("a number somebody typed in them is given to no file", async () => {
+    const w = await past("ownumber", async (w) => {
+      await say(w.owner, w.conv, "这是菜单", await upload(w.owner, w.conv, "菜单.txt", "共 38 元\n"));
+      await reply();
+      await put(w.conv, w.owner.id, "〔f1〕那道红烧肉很好吃");
+    });
+    const call = await ask(w, QUESTION);
+    expect(partOf(call, QUESTION)).toContain("〔f1〕那道红烧肉很好吃");
+    expect(call.system).toContain("[文件 〔f2〕：菜单.txt]");
+    expect(call.system).not.toContain("〔f1〕");
+  });
+
+  it.each([
+    ["fails", "select 1 / 0", 0],
+    ["takes too long", "select pg_sleep(20)", PASSAGES_WAIT_MS - 100],
+  ])("a read that %s: the reply is made as it would be without it, and one line without words says so", async (_what, instead, least) => {
+    const w = await past(`owread${least}`, dish);
+    const original = pg.Client.prototype.query as unknown as (...a: unknown[]) => unknown;
+    const warn = vi.spyOn(app.log, "warn");
+    const spy = vi.spyOn(pg.Client.prototype, "query").mockImplementation(function (this: pg.Client, ...args: unknown[]) {
+      return statement(args).includes("left join message_cards mc on m.kind = 'tap'") ? original.call(this, instead) : original.apply(this, args);
+    } as typeof pg.Client.prototype.query);
+    let call: ModelCall;
+    let logged: unknown[][];
+    try {
+      call = await ask(w, QUESTION);
+      logged = warn.mock.calls.filter(([o]) => (o as { event?: string } | undefined)?.event === "older_words_failed");
+    } finally {
+      spy.mockRestore();
+      warn.mockRestore();
+    }
+    expect(partsOf(call)).toContain(QUESTION);
+    expect(turnsOf(call)).not.toContain(HEAD);
+    expect(call.system).toContain(HEADING);
+    expect(logged).toEqual([[{ event: "older_words_failed", conversationId: w.conv, ms: expect.any(Number) }, expect.any(String)]]);
+    const { ms } = logged[0]![0] as { ms: number };
+    expect(ms).toBeGreaterThanOrEqual(least);
+    expect(ms).toBeLessThan(10_000);
+    expect(JSON.stringify(logged)).not.toContain("红烧肉");
+    const { rows } = await db.query<{ status: string }>("select status from agent_runs where conversation_id = $1 order by created_at desc limit 1", [w.conv]);
+    expect(rows[0]!.status).toBe("done");
+  });
+
+  it("are weighed, and left out where they would not fit beside all that is shown without them", async () => {
+    const w = await past("owroom", dish);
+    const covers = await put(w.conv, w.owner.id, QUESTION);
+    const SYSTEM: SystemText = { text: "系统", rest: "系统", passage: "" };
+    const load = (reserved: number) =>
+      db.tx(async (t) =>
+        loadContext(
+          t,
+          {
+            agentId: w.agent.id, ownerId: w.owner.id, conversationId: w.conv, coversSeq: covers, upTo: covers, addressed: [covers], group: null, planRatio: 1, reserved,
+            search: true, window: "on", refs: new RunRefs(), opens: () => false, older: { log: app.log }, timeZone: "UTC",
+            summary: await readPairSummary(t, { agentId: w.agent.id, ownerId: w.owner.id, conversationId: w.conv, group: false }, 2_000),
+          },
+          { contextTokens: 100_000, vision: false, call: { maxOutputTokens: 1_000 } } as Parameters<typeof loadContext>[2],
+          () => SYSTEM,
+        ),
+      );
+    const wide = await load(0);
+    expect(wide.entries.at(-1)!.before).toContain(DISH);
+    const takes = wide.entries.reduce((n, e) => n + minimalTokens(e), 0);
+    const spare = (wide.budget - takes) / (1 - CONTEXT_HEADROOM);
+
+    const just = await load(Math.floor(spare) - 5);
+    expect(just.entries.at(-1)!.before).toContain(DISH);
+    const less = await load(Math.ceil(spare) + 5);
+    expect(less.budget).toBeLessThan(takes);
+    expect(less.entries.at(-1)).toMatchObject({ text: QUESTION });
+    expect(less.entries.at(-1)!.before).toBeUndefined();
+    // Nothing else gives way: the same messages, the summary, and no gap to be told of.
+    expect(less.entries).toHaveLength(wide.entries.length);
+    expect(less.summary).not.toBeNull();
+    expect([less.leftOut, less.history!.gap, less.system.text]).toEqual([null, false, wide.system.text]);
   });
 });
 

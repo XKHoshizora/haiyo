@@ -25,15 +25,15 @@ const TABLE = JSON.parse(readFileSync(new URL("../../shared/written-address-case
 const hrefs = (text: string): string[] => [...new Set(addressesIn(text).map((a) => a.href))];
 
 /** What a run began with: `entries`, each written as one text part, a file's content after its label when it has one. */
-function began(entries: Array<{ role?: "user" | "assistant"; text: string; others?: true; file?: string }>, o: { own?: boolean; system?: string; passages?: string[]; results?: unknown[] } = {}) {
+function began(entries: Array<{ role?: "user" | "assistant"; text: string; before?: string; others?: true; file?: string }>, o: { own?: boolean; system?: string; passages?: string[]; results?: unknown[] } = {}) {
   const stamps = entries.map((e, at) => {
-    const parts = [{ type: "text" as const, text: e.text }];
+    const parts = [{ type: "text" as const, text: (e.before ?? "") + e.text }];
     const content = { type: "text" as const, text: e.file ?? "" };
     return { at, role: e.role ?? "user", parts: e.file === undefined ? parts : [...parts, content], files: e.file === undefined ? [] : [{ content }] };
   });
   const turns = (o.results ?? []).map((output) => ({ role: "tool", parts: [{ type: "tool-result", output }] }));
   const loaded = {
-    entries: entries.map((e): ContextEntry => ({ role: e.role ?? "user", text: e.text, attachments: [], ...(e.others ? { others: true } : {}) })),
+    entries: entries.map((e): ContextEntry => ({ role: e.role ?? "user", text: e.text, attachments: [], ...(e.before ? { before: e.before } : {}), ...(e.others ? { others: true } : {}) })),
     system: { text: o.system ?? "", rest: "", passage: "" },
     summary: null,
   } as unknown as LoadedContext;
@@ -87,6 +87,12 @@ describe("whether a run has read somebody else's text", () => {
     expect(given.foreign).toBe(false);
     expect([...given.addresses]).toEqual(expect.arrayContaining(["https://mine.example/a", "https://note.example/"]));
     expect(given.addresses.has("https://made.example/up")).toBe(false);
+  });
+
+  it("the older words put before the owner's message give no address: the Agent's own replies are among them; the message itself does", () => {
+    const given = began([{ before: "（更早的对话\n小助：我找到了 https://made.example/up\n）\n\n", text: "看看 https://mine.example/a" }]);
+    expect(given.foreign).toBe(false);
+    expect([...given.addresses]).toEqual(["https://mine.example/a"]);
   });
 
   it("a file's content is, whoever sent it, and its addresses count as given; a file that was only named is not", () => {

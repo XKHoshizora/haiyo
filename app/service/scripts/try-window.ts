@@ -35,12 +35,12 @@ import { turnText } from "../src/agents/conversation.ts";
 import { attachmentLabel, contextBudget, ContextPlan, entryText, minimalTokens, type ContextEntry } from "../src/agents/runtime/context.ts";
 import { detectLanguage } from "../src/agents/runtime/language.ts";
 import { FINAL_LINES, fitsSchema, LoopGuard, OVER_CAP, REPEATED, UNUSABLE, withFinalLine } from "../src/agents/runtime/loop.ts";
-import { NO_NOTES, oneLine, systemText, withHistory, type ShownSummary } from "../src/agents/runtime/prompt.ts";
+import { NO_NOTES, systemText, withHistory, type ShownSummary } from "../src/agents/runtime/prompt.ts";
 import { foldCall, foldWindow, SUMMARY_MAX_MESSAGES } from "../src/agents/summary/job.ts";
 import { fitted, hasItems, shownForm, type Sections, type Speaker } from "../src/agents/summary/prompt.ts";
 import { pickedText, type PlacedMessage } from "../src/agents/summary/store.ts";
 import { CURRENT_TIME, currentTime, siteDateTime } from "../src/agents/tools/clock.ts";
-import { PASSAGES, passagesOf, passagesText } from "../src/messages/passages.ts";
+import { PASSAGES, passagesFor, passagesText } from "../src/messages/passages.ts";
 import { READ_FILE, readFile } from "../src/agents/tools/file.ts";
 import { createToolbox, type RunScope, type ToolDeps } from "../src/agents/tools/index.ts";
 import { RunRefs } from "../src/agents/tools/refs.ts";
@@ -50,7 +50,7 @@ import { DEFAULT_MEMORY, DEFAULT_TOOLS } from "../src/config.ts";
 import { createJudge, type Question } from "../src/judge/client.ts";
 import { filesHolding, holds, holdsNear, placeOf, ranking, withOldest, wordsNear } from "../src/messages/search.ts";
 import { NEAR_MAX } from "../src/messages/walk.ts";
-import { cutToWeight, estimateTokens, weight } from "../src/metering/tokens.ts";
+import { estimateTokens, weight } from "../src/metering/tokens.ts";
 import { createModelGateway, type ModelCall, type ToolCall } from "../src/models/gateway.ts";
 import { createSlots } from "../src/slots.ts";
 import { inRepository } from "./calibrate-distress.ts";
@@ -300,10 +300,7 @@ const NOTHING_LOGGED = { info() {}, warn() {}, error() {} };
 /** The older words that share the most with the question, as the service puts them before it (messages/passages.ts). */
 function found(c: Longer, older: readonly Placed[], question: string): string {
   const texts = (l: Placed): string[] => [l.tap ? `${l.tap.question} ${l.tap.picked}` : l.text, ...(l.file ? [l.file.name] : [])];
-  const cut = (s: string): string => (weight(s) <= PASSAGES.line ? s : `${cutToWeight(s, PASSAGES.line - 1)}…`);
-  const says = older.map((l) => ({ ...siteDateTime(l.at, ZONE), who: l.who === "owner" ? c.ownerName : c.agentName, text: cut(oneLine(texts(l).filter((s) => s !== "").join(" "))) }));
-  const runs = passagesOf(older.map((l, i) => ({ day: says[i]!.date, texts: texts(l), weight: weight(says[i]!.text) + 6 })), question);
-  return passagesText(runs.map((run) => run.map((i) => ({ day: says[i]!.date, time: says[i]!.time, who: says[i]!.who, text: says[i]!.text }))));
+  return passagesFor(older.map((l) => ({ at: l.at, who: l.who === "owner" ? c.ownerName : c.agentName, texts: texts(l) })), question, ZONE);
 }
 
 export interface Request { system: string; systemWithoutTools: string; messages: ModelCall["messages"]; refs: RunRefs; lines: Placed[]; now: Date; tokens: number; whole: boolean }

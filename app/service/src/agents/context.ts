@@ -10,7 +10,10 @@ import { audioSeconds } from "../attachments/audio.ts";
 import { pdfLocked, pdfPages } from "../attachments/pdf-pages.ts";
 import { AUDIO, IMAGE_TOKENS, PDF_TOKENS_PER_PAGE, pdfTokens } from "../metering/prices.ts";
 import { attachmentCoverageSchema, attachmentsSql, notAcknowledgement, notReport, type AttachmentCoverage, type AttachmentRef, type CoverageReason, type Mention } from "../messages/model.ts";
+import { passagesFor } from "../messages/passages.ts";
 import { postingRun } from "../messages/read.ts";
+import { partsOf } from "../messages/search.ts";
+import { didOpen } from "../words/lock.ts";
 import type { ModelCall } from "../models/gateway.ts";
 import type { Resolved } from "../models/resolve.ts";
 import { handleOf } from "../principals/store.ts";
@@ -105,6 +108,13 @@ export const WINDOW = { keep: 6_000, exchanges: 10, step: 6_000 } as const;
 /** The most files of the stretch a summary stands for that are named with their numbers, the newest (`filedAway`). */
 export const FILED_AWAY = 8;
 /**
+ * The most messages of that stretch looked through for the words of the one being answered, the newest (`olderWords`): each of them is
+ * opened and read for every reply, while the conversation is held, so there must be an end to it.
+ */
+export const PASSAGES_READ = 4_000;
+/** The longest that read may take: the reply is then made without it. */
+export const PASSAGES_WAIT_MS = 1_500;
+/**
  * How far the messages a context left out are counted, above those it loaded: what reads the number asks only whether there are more
  * than it loaded, and the run's record says how many, or at least so many. A conversation of 100 000 messages is not read for it.
  */
@@ -165,6 +175,12 @@ export interface ContextRun {
    * covers, and is told of the files there by name and number; `observe`: it is given every word, as with no window (`originals`).
    */
   window?: "observe" | "on";
+  /**
+   * An in-site reply that ends with the message it answers (port-impl.ts `begin`): with the window on and a summary carried, that message is
+   * given the older words that share the most with it (`olderWords`). `read`: looked for once for the run, however many times its context
+   * is planned; `log`: told when that failed. Absent: none are looked for.
+   */
+  older?: { log: Pick<FastifyBaseLogger, "warn">; read?: Promise<string> };
   agentId: string;
   /** The Agent's owner: in a group, the one account whose messages are labelled as its owner's (`speakerRole`). */
   ownerId: string;
@@ -634,6 +650,8 @@ export function cardFactOf(choice: CardRow, stamp: (at: Date) => string, namesak
 interface Loaded {
   pollFact?: boolean;
   personSaid?: string;
+  /** Of a `user` message, its sender's own text, or what they picked: no quote, no file. */
+  says?: string;
   quote: number | null;
   calls: number[];
   /** Its entry: as loaded, without numbers; with a reply's numbers once what is shown is known (`build`, `loadContext`). */
@@ -1310,6 +1328,7 @@ async function loadPage(
     const quotedNames = quotedFile === undefined ? [] : quotedFile.map((a) => a.name);
     const loadedOne: Loaded = { quote: visible && quoted ? replyTo : null, calls: r.answers === null ? [] : r.calls.map(Number), entry: build(null), build, excerpt, real: false, ask, asked: false, drawing, drawn: false, seq, answers: r.answers === null ? seq : Number(r.answers), reply: r.answers !== null, placed: r.placed, speaker, hidden, ...(quotedNames.length > 0 ? { quotedNames } : {}) };
     if (role === "user" && !picked) loadedOne.personSaid = r.text ?? "";
+    if (role === "user") loadedOne.says = (picked && choice ? choice.card.options[choice.selected!] : r.text) ?? "";
     if (choice && Number(choice.seq) === seq) {
       const fact = cardFactOf(choice, stamp, namesakes);
       // Keep the state immediately after a possible replay. File references can match only on the numbered pass.
@@ -1543,6 +1562,60 @@ async function filedAway(q: Queryable, run: ContextRun, after: number, upto: num
   return rows.map((r) => ({ id: r.id, seq: Number(r.seq), name: r.name }));
 }
 
+/**
+ * What goes before the message being answered (messages/passages.ts): of the stretch `filedAway` reads, the words that share the most with
+ * `question`. Its messages as the conversation itself gives them to the Agent (`loadPage`): what it may see, nothing removed, no report, no
+ * fixed sentence, nothing the vendor asked now has refused, and a tap only when its question is in the stretch too. "" when nothing is
+ * shared, and when the read failed or took too long: it is made in a savepoint, so that the reply goes on as it would without it.
+ */
+async function olderWords(q: Queryable, run: ContextRun, log: Pick<FastifyBaseLogger, "warn">, after: number, upto: number, question: string): Promise<string> {
+  if (partsOf(question).length === 0) return "";
+  const read = () =>
+    q.query<{ sender_id: string; name: string; handle: string; at: Date; text: string | null; question: string | null; picked: string | null; attachments: AttachmentRef[] }>(
+      `select m.sender_id, sp.display_name as name, ${handleOf("sp")} as handle, m.created_at as at, m.body ->> 'text' as text,
+              asked.body -> 'card' ->> 'question' as question, asked.body -> 'card' -> 'options' ->> (m.body ->> 'option')::int as picked,
+              ${attachmentsSql("m")} as attachments
+         from messages m ${VISIBLE_JOIN}
+         join principals sp on sp.id = m.sender_id
+         left join agent_runs r on m.sender_id = $1 and ${postingRun("m", "r")}
+         left join message_cards mc on m.kind = 'tap' and mc.answer_id = m.id
+         left join messages asked on asked.id = mc.message_id and asked.conversation_id = m.conversation_id and asked.seq > $3 and asked.removed_at is null
+        where m.conversation_id = $2 and m.removed_at is null and m.kind in ('text', 'file'${run.choices ? ", 'tap'" : ""})
+          and (m.body -> 'fixed') is distinct from 'true'::jsonb and ${notReport("m")} and m.sender_id in ($1, $5)
+          and m.seq > $3 and coalesce(r.covers_seq, m.seq) > $3 and coalesce(r.covers_seq, m.seq) <= $4${
+            run.route === undefined ? "" : `
+          and not m.seq <@ ${refusedThere("$7")}`
+          }
+        order by m.seq desc
+        limit $6`,
+      [run.agentId, run.conversationId, after, upto, run.ownerId, PASSAGES_READ, ...(run.route === undefined ? [] : [run.route])],
+    );
+  const started = Date.now();
+  try {
+    await q.query("savepoint older_words");
+    const { rows } = await q
+      .query("select set_config('statement_timeout', $1, true)", [String(PASSAGES_WAIT_MS)])
+      .then(read)
+      .finally(async () => {
+        // Undone either way: it wrote nothing, and the transaction has its own waiting time back.
+        await q.query("rollback to savepoint older_words");
+        await q.query("release savepoint older_words");
+      });
+    const named = rows.map((r) => ({ id: r.sender_id, name: r.name, handle: r.handle }));
+    // (The owner and the Agent may have one name.)
+    const shared = sameNamed(named);
+    const older = rows.map((r, i) => {
+      const said = r.question !== null && r.picked !== null ? `${r.question} ${r.picked}` : r.sender_id === run.agentId ? withoutDeliveryLabels(r.text ?? "") : (r.text ?? "");
+      return { at: r.at, who: callName(named[i]!, shared), texts: [said, ...r.attachments.map((a) => a.name)].filter((s) => hasVisibleText(s) && didOpen(s)) };
+    });
+    return passagesFor(older.reverse().filter((l) => l.texts.length > 0), question, run.timeZone ?? "UTC");
+  } catch {
+    // (Not the error: it may quote words.)
+    log.warn({ event: "older_words_failed", conversationId: run.conversationId, ms: Date.now() - started }, "a reply is made without the older words that share the most with its question");
+    return "";
+  }
+}
+
 function misses(h: HistoryPlan, plan: ContextPlan): boolean {
   const shown = new Set(plan.shownAt());
   return h.earlier || h.ordinary.some((at) => !shown.has(at));
@@ -1762,6 +1835,9 @@ export async function loadContext(
   const last = run.group?.turn === undefined ? [] : yourTurn(spokenSince(spoken, run.group.turn));
   const asShown = (): ContextEntry[] => [...ordered.map((l) => shown(l, mark)), ...last];
   let entries = asShown();
+  /** The place of the newest message somebody wrote, and the older words that go before it (`olderWords`); "": none. */
+  const newest = ordered.findLastIndex((l) => l.entry.role === "user" && !l.entry.created);
+  let olderSaid = "";
   // The summary's passage goes first when, with it, the newest message would not fit whole (the mark, drawn with it there,
   // is in no part of what is left).
   let carried = summary;
@@ -1804,6 +1880,12 @@ export async function loadContext(
     // The files whose messages the summary stands for come first: nothing of them changes until the window moves again, so neither they
     // nor the labels after them are numbered anew meanwhile.
     if (floor && carried && run.window === "on" && run.opens) {
+      const calls = run.addressed ?? [];
+      if (run.older && newest >= 0 && calls.includes(ordered[newest]!.seq)) {
+        const question = ordered.flatMap((l) => (l.says && !l.entry.created && calls.includes(l.seq) ? [l.says] : [])).join("\n");
+        olderSaid = await (run.older.read ??= olderWords(q, run, run.older.log, lower, carried.uptoSeq, question));
+        run.refs.plant(olderSaid);
+      }
       const away = await filedAway(q, run, lower, carried.uptoSeq);
       for (const f of away) run.refs.plant(f.name);
       for (const f of away) {
@@ -1871,6 +1953,17 @@ export async function loadContext(
     }
     text = measured.system;
     if (!history.shown) carried = null;
+  }
+  // The older words, last of all, so that nothing is decided by them: neither what is folded or left out nor what the system text says. They
+  // stand with the newest message, behind all that a provider's cache holds, and only beside every message that is shown without them.
+  if (olderSaid !== "" && carried) {
+    const beside = entries.map((e, at) => (at === newest ? { ...e, before: olderSaid } : e));
+    const plan = new ContextPlan(beside, budget, ratio, floor);
+    plan.keepOlder();
+    if (fitsWhole(beside, budget, ratio) && plan.shownAt().length === could.shownAt().length) {
+      entries = beside;
+      could = plan;
+    }
   }
   const attachments = new Map<string, Downloadable>();
   // Every file of each such message, an album's each (an image not when the model cannot see: `buildContext` records why) — looked

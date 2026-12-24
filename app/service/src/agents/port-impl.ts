@@ -853,6 +853,8 @@ export class DbAgentPort implements AgentPort {
         // The window (README "The rolling summary") is the owner's own chat's alone. Where there is one, a model without it is given every word
         // that fits; with the setting off no summary is made early, and nothing here is read otherwise than before there was a window.
         ...(inSite && place === "own" && config.reply.window !== "off" ? { ...(window === null ? {} : { window }), ...(window === "on" || flagsOf().bySummary ? {} : { originals: true as const }) } : {}),
+        // (Not where a word of the system's comes after what the reply answers: a timer's moment, an action it still owes.)
+        ...(inSite && place === "own" && window === "on" && timed === null && !state.follow_up_of ? { older: { log: this.deps.log } } : {}),
         // Nothing after its assignment's last call (limits redesign, Part 2): what came since is another reply's.
         upTo: covers,
         // A reply nobody asked for and its retries answer no call (its origin is none): their coverage record names nobody.
