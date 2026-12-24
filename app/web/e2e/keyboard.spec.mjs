@@ -47,8 +47,8 @@ const KEYBOARD = 336;
 const WITH_BAR = 380;
 
 const shellStyle = (page) => page.evaluate(() => ({ style: document.querySelector(".app").getAttribute("style") ?? "", keyboard: document.querySelector(".app").hasAttribute("data-keyboard") }));
-/** Something outside the composer to move the focus to (the chat's header button). */
-const away = (chat) => chat.getByRole("button", { name: "会话资料" });
+/** Something outside the composer to move the focus to (a button in the head of every chat). */
+const away = (chat) => chat.getByRole("button", { name: "搜索本会话" });
 
 test.beforeEach(() => {
   test.skip(!canControlService, "needs the local service");
