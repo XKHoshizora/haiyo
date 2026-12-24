@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { ASK_AGENT, ASK_BUTTONS, ASK_BUTTONS_SEVERAL, ASK_NOTES, ASK_NOTES_PERSON, ASK_TAP_GONE, ASK_TAP_WITHDRAWN, ASK_TAPPED } from "../src/agents/tools/ask.ts";
+import { ASK_AGENT, ASK_BUTTONS, ASK_BUTTONS_SEVERAL, ASK_NOTES, ASK_NOTES_PERSON, ASK_TAP_GONE, ASK_TAP_WITHDRAWN, ASK_TAPPED, ASK_WITHDRAWN } from "../src/agents/tools/ask.ts";
 import { siteDate } from "../src/agents/runtime/prompt.ts";
 import { INTENT_QUESTION } from "../src/errands/judge.ts";
 import { loadOpening } from "../src/errands/loaders.ts";
@@ -317,6 +317,98 @@ describe("one tap, one errand", () => {
 });
 
 describe("what was so when the buttons were shown is so no more", () => {
+  /** The latest reply, which failed, made again: what the model is told then. */
+  async function again(): Promise<string> {
+    const failed = (await db.query<{ id: string }>("select id from agent_runs where agent_id = $1 and status = 'failed' order by finished_at desc limit 1", [x.id])).rows[0]!;
+    expect((await post("runs/retry", { runId: failed.id })).status).toBe(201);
+    await run();
+    return said(gateway.calls.at(-1)!);
+  }
+  const takeBack = async (): Promise<void> => {
+    const [e] = await errands();
+    expect((await api(app, a, "POST", `/api/errands/${e!.id}/withdraw`, {})).status).toBeLessThan(300);
+    await app.deps.errands.idle();
+    await openingWritten();
+  };
+
+  it("the Agent paused: the tap is refused and says so, the buttons stay, and the same one counts once it is back", async () => {
+    const { seq } = await offered();
+    expect((await api(app, a, "POST", `/api/agents/${x.id}/pause`, {})).status).toBe(200);
+    const refused = await tap(seq, await buttonOf(seq, ming.id));
+    expect([refused.status, JSON.stringify(refused.json)]).toEqual([409, expect.stringContaining('"agent_paused"')]);
+    expect((await messages()).at(-1)!.seq).toBe(seq);
+    expect((await at(seq)).card).toMatchObject({ closed: null, selected: null });
+    expect((await api(app, a, "POST", `/api/agents/${x.id}/resume`, {})).status).toBe(200);
+    await tapped(seq, ming.id);
+    expect(await errands()).toMatchObject([{ target: ming.id }]);
+  });
+
+  it("asking others switched off on the site: nobody is asked, and the owner is told that it could not be done", async () => {
+    const config = app.deps.config as { errands: typeof app.deps.config.errands };
+    const was = config.errands;
+    const { seq } = await offered();
+    try {
+      config.errands = { ...was, enabled: false };
+      const { call } = await tapped(seq, ming.id, "这次没办成，过一会儿再试。");
+      expect(said(call)).toContain(quoted(ASK_TAPPED));
+      expect(said(call)).toContain(quoted(quoted(ASK_NOTES.unavailable)));
+      expect(await errands()).toEqual([]);
+    } finally {
+      config.errands = was;
+    }
+  });
+
+  it("one they still see, whom nobody may be sent to now: not told as gone, also when the reply is made again", async () => {
+    const mine = await agentOf(a, "amo", "阿默");
+    const his = await agentOf(other, "amo", "阿默");
+    await settle();
+    const { seq } = await offered("帮我问问阿默，周六下午去不去爬山");
+    const config = app.deps.config as { errands: typeof app.deps.config.errands };
+    const was = config.errands;
+    try {
+      config.errands = { ...was, onlyOwners: [a.id] };
+      const button = await buttonOf(seq, his);
+      expect([button >= 0, (await buttonOf(seq, mine)) >= 0]).toEqual([true, true]);
+      expect((await tap(seq, button)).status).toBe(201);
+      gateway.fail("provider_rejected");
+      await run();
+      gateway.reply("现在联系不上那边。");
+      const told = await again();
+      for (const t of [said(gateway.calls.at(-2)!), told]) {
+        expect(t).toContain(quoted(quoted(ASK_NOTES.unavailable)));
+        expect(t).not.toContain(quoted(quoted(ASK_TAP_GONE)));
+      }
+      expect(await errands()).toEqual([]);
+    } finally {
+      config.errands = was;
+    }
+  });
+
+  it("the errand withdrawn before the reply is made again: said as withdrawn, never that it goes out", async () => {
+    const { seq } = await offered();
+    expect((await tap(seq, await buttonOf(seq, ming.id))).status).toBe(201);
+    gateway.fail("provider_rejected");
+    await run();
+    await takeBack();
+    gateway.reply("好，那就不问了。");
+    const told = await again();
+    expect(told).toContain(quoted(quoted(ASK_WITHDRAWN)));
+    expect(told).not.toContain(quoted(quoted(ASK_NOTES_PERSON.started)));
+    expect((await errands()).length).toBe(1);
+  });
+
+  it("the same for a name that was typed", async () => {
+    await say(`帮我问问 @${ming.handle}，周六下午去不去爬山`);
+    gateway.callTools([{ name: ASK_AGENT, input: {} }]).fail("provider_rejected");
+    await run();
+    expect((await errands()).length).toBe(1);
+    await takeBack();
+    gateway.callTools([{ name: ASK_AGENT, input: {} }]).reply("好，那就不问了。");
+    await again();
+    expect(answer(gateway.calls.at(-1)!)).toMatchObject({ state: "unavailable", note: expect.stringContaining(ASK_WITHDRAWN) });
+    expect((await errands()).length).toBe(1);
+  });
+
   it("whom they stood for did not open: the conversation is read all the same, with the words of then on the buttons", async () => {
     const { line, seq } = await offered();
     const then = (await at(seq)).card!.options.length;
@@ -371,6 +463,24 @@ describe("a new topic", () => {
     expect((await post("topic", undefined)).status).toBe(201);
     expect((await at(seq)).card!.closed).toBe("moved_on");
     expect((await tap(seq, 0)).status).toBe(409);
+  });
+});
+
+describe("a question of the topic before, asked when the new one had begun", () => {
+  it("goes out with its buttons over: no tap counts, and one asked in the new topic is open", async () => {
+    await say(HIKE);
+    gateway.callTools([{ name: ASK_AGENT, input: {} }]);
+    const held = gateway.hang();
+    const replying = run();
+    await held.reached;
+    expect((await post("topic", undefined)).status).toBe(201);
+    held.release(ASKED);
+    await replying;
+    const old = (await messages()).filter((m) => m.senderId === x.id).at(-1)!;
+    expect([old.text, old.card?.options.length, old.card?.closed]).toEqual([ASKED, 2, "moved_on"]);
+    expect((await tap(old.seq, 0)).status).toBe(409);
+    const { seq } = await offered();
+    expect((await at(seq)).card!.closed).toBeNull();
   });
 });
 

@@ -341,9 +341,12 @@ export function mayAsk(
   state: Pick<RunState, "lane" | "triggered_by" | "call_seqs" | "greets" | "confirms" | "errand_id">,
 ): boolean {
   if (!config.errands.enabled || !config.social.enabled) return false;
-  if (!ownerMayErrand(config.errands.onlyOwners, agent.ownerId)) return false;
-  return place === "own" && state.lane === "own" && state.triggered_by === "human" && (state.call_seqs?.length ?? 0) > 0 && !state.greets && !state.confirms && state.errand_id === null;
+  return ownerMayErrand(config.errands.onlyOwners, agent.ownerId) && calledByOwner(place, state);
 }
+
+/** The run's half of `mayAsk`, whatever the switches say: what became of its owner's tap is told also when asking was switched off since. */
+export const calledByOwner = (place: Place, state: Pick<RunState, "lane" | "triggered_by" | "call_seqs" | "greets" | "confirms" | "errand_id">): boolean =>
+  place === "own" && state.lane === "own" && state.triggered_by === "human" && (state.call_seqs?.length ?? 0) > 0 && !state.greets && !state.confirms && state.errand_id === null;
 
 export const errandsMethods = {
   /**

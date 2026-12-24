@@ -191,7 +191,7 @@ import {
   answeredSince,
   shownTexts,
 } from "./port/planning.ts";
-import { effectivePlannedSeqs, leaveDroppedAsks, mayAsk } from "./port/errands.ts";
+import { calledByOwner, effectivePlannedSeqs, leaveDroppedAsks, mayAsk } from "./port/errands.ts";
 import { methods, type PortMethods } from "./port/methods.ts";
 
 export {
@@ -667,8 +667,8 @@ export class DbAgentPort implements AgentPort {
       const spokenTo = place === "own" ? mannersNote(notes) : "";
       const speaking = inSite ? spokenTo : "";
       // Its owner's tap on whom an errand is for (docs/design/2026-12-24-errand-by-tap.md): asked by the service between two plans
-      // (`askPointed`), and what it came to is told right after the tap.
-      const pointed = inSite && state.pointed?.length && mayAsk(config, agent, place, state) ? { taps: state.pointed.map(Number), timeZone: zone } : undefined;
+      // (`askPointed`), and what it came to is told right after the tap: that nothing did, when asking has been switched off since.
+      const pointed = inSite && state.pointed?.length && calledByOwner(place, state) ? { taps: state.pointed.map(Number), timeZone: zone } : undefined;
       const pointedNote = pointed && flagsOf().pointed ? besideNote(tapNote(flagsOf().pointed!)) : "";
       // A social run records what it was shown: the refs of the notes `fitNotes` kept (each note a visitor may be shown carries its ref);
       // written with the admission (step 3), for its owner's eyes only (messages/read.ts `shownNotes`).

@@ -584,11 +584,13 @@ export function createAskTool(deps: AskToolDeps): AskTool {
       const tap = r.call_seqs.map(Number).includes(run.tap) ? await tappedOf(deps.db, run, run.tap) : null;
       const answer: ToolAnswer = tap === null ? { state: "not_named" } : await decideOnce(deps, run, [run.tap], tap);
       deps.log.info({ metric: "errand_gate", state: answer.state, tap: 1 }, "an errand was asked for with a tap");
-      // Said as it is for a tap: the one they pointed at is gone, or they took back the words it was for. Never that nobody was named; and
-      // an errand that went to a friend who is none any more (nobody to name now) went out all the same.
+      // Said as it is for a tap: the one they pointed at is gone, or is there and cannot be asked now, or they took back the words it was
+      // for. Never that nobody was named; and an errand that went to a friend who is none any more (nobody to name now) went out all the same.
       if (answer.state === "not_named") {
         const kept = (await deps.db.query<StoredRow>(STORED_ROW, [run.conversationId, run.tap])).rows[0]?.outcome;
-        return (kept === "started" || kept === "extended" ? { state: kept } : { state: "not_named", reason: "tap_gone" }) as Awaited<ReturnType<AskTool>>;
+        if (kept === "started" || kept === "extended") return { state: kept };
+        const there = tap !== null && (await choicesOf(deps, run.ownerId, [tap.id])).length > 0;
+        return (there ? { state: "unavailable" } : { state: "not_named", reason: "tap_gone" }) as Awaited<ReturnType<AskTool>>;
       }
       if (answer.state === "unavailable" && tap !== null && (await takenBack(deps.db, run.conversationId, tap.callSeqs))) return { state: "unavailable", reason: "tap_withdrawn" } as Awaited<ReturnType<AskTool>>;
       return answer as Awaited<ReturnType<AskTool>>;
@@ -610,7 +612,7 @@ export function createAskTool(deps: AskToolDeps): AskTool {
     if (reason === "agents_only" || (answer.state === "not_named" && r.external)) return { ...answer, reason: "agents_only" } as Awaited<ReturnType<AskTool>>;
     // One life (§4): a person's `extended` / `held` reaches it with what is true of the supplement now — the note is chosen by the pair.
     const person = (answer.state === "extended" || answer.state === "held") && reason !== undefined && PERSON_REASONS.has(reason);
-    return (reason === "first_contact" || reason === "several" || person ? { ...answer, reason } : answer) as Awaited<ReturnType<AskTool>>;
+    return (reason === "first_contact" || reason === "several" || reason === "withdrawn" || person ? { ...answer, reason } : answer) as Awaited<ReturnType<AskTool>>;
   };
 }
 
@@ -707,8 +709,8 @@ async function visibleHandles(deps: AskDeps, ownerId: string, ids: readonly stri
 
 /**
  * A stored outcome answered whole (A9: a retry answers the row and resolves nothing again): `ambiguous` and `whose` with the handles of
- * their stored set S rendered from its ids now (a deleted or hidden Agent left out), `in_thread` with its peer (`matched_id`); anything else
- * its state.
+ * their stored set S rendered from its ids now (a deleted or hidden Agent left out), `in_thread` with its peer (`matched_id`); an errand its
+ * owner withdrew before it went out as that (`withdrawn`), never as one that is under way; anything else its state.
  */
 async function storedAnswer(deps: AskToolDeps, run: Run, row: StoredRow): Promise<ToolAnswer | "again"> {
   // The reservation's winner and a retry both come here, including a decision found only on the second read.
@@ -749,6 +751,10 @@ async function storedAnswer(deps: AskToolDeps, run: Run, row: StoredRow): Promis
       const named = await personNow(deps, run.ownerId, row.matched_id);
       return named === null ? { state: "not_named" } : { state: "unreachable", named: [named] };
     }
+  }
+  if (row.outcome === "started") {
+    const { rowCount } = await deps.db.query("select 1 from errand_instructions i join errands e on e.id = i.errand_id where i.id = $1 and e.end_reason = 'withdrawn'", [row.id]);
+    if (rowCount !== 0) return { state: "unavailable", reason: "withdrawn" };
   }
   if ((row.outcome === "started" || row.outcome === "extended") && row.matched_id !== null) {
     // P1: a person's started or extended instruction (`matched_id` a human) answers with who it went to; an Agent's as before. Fix round 1,
@@ -917,7 +923,7 @@ async function askedAlready(deps: AskDeps, run: Run, seqs: readonly number[]): P
  * stored its decision and released finds that decision, never decides again; while deciding, the lease is renewed.
  */
 async function decideOnce(deps: AskToolDeps, run: Run, seqs: number[], tap?: Tapped): Promise<ToolAnswer> {
-  if (!deps.config.errands.enabled) return { state: "unavailable" };
+  if (!deps.config.errands.enabled || !deps.config.social.enabled) return { state: "unavailable" };
   const lease = deps.lease ?? RESERVATION_LEASE;
   const maxSeq = Math.max(...seqs);
   const key = `errand-deciding:${run.conversationId}:${maxSeq}`;

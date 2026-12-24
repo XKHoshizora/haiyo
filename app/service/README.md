@@ -1604,7 +1604,7 @@ Every error body is `{"error": "<snake_case_code>"}`, sometimes with details nex
 | 403 | `agent_limit` | Creating an Agent with as many undeleted Agents as the account's tier allows |
 | 404 | `not_found` | Does not exist, or is not yours to see (identical answers) |
 | 409 | `agent_deleted` | Editing, pausing, resuming or changing the avatar of a deleted Agent, retrying its reply, or confirming or discarding its persona proposals |
-| 409 | `agent_paused` | Retrying the reply of a paused Agent |
+| 409 | `agent_paused` | Retrying the reply of a paused Agent, or tapping one of its choices |
 | 409 | `account_changed` | Any route with *Session: required*, when the request names another account (`X-Account`) than its session's |
 | 409 | `busy_run` | Retrying while a reply of that Agent is already queued or running |
 | 409 | `nothing_to_retry` | Retrying a failure nothing of which is left to answer: each of its calls refused since, or a later reply took it on (the web closes the failure quietly) |
@@ -5857,10 +5857,11 @@ and false alarms, and ids for missing scores. It prints no message text.
 For a choice only the person the Agent answered may send `{option, clientTxn}` from their session.
 The option is the zero-based index in the question message's `card.options`. The normal send limit and retry key apply.
 201 returns `{message, duplicate:false}`. An identical retry returns 200 with `duplicate:true`.
-A late, unavailable or already answered choice returns 409 `closed`. A different request under one key returns 409 `client_txn_reused`.
-People may always type instead. Choices close on the next answer to that person, with a new topic (`closeChoices`) or after 24
-hours. Those that say whom an errand is for (`card.who`) are over as soon as the person asked has sent a text or a file after
-them that still stands: a tap answers 409 `closed`, and the page shows them so when the line is sent.
+A late, unavailable or already answered choice returns 409 `closed`. One of a paused Agent returns 409 `agent_paused` and stays
+open: it can be tapped once the Agent is back. A different request under one key returns 409 `client_txn_reused`.
+People may always type instead. Choices close on the next answer to that person, with a new topic (`closeChoices`; those of a
+reply that was under way as it began are posted closed) or after 24 hours. Those that say whom an errand is for (`card.who`) are
+over as soon as the person asked has sent a text or a file after them that still stands: a tap answers 409 `closed`, and the page shows them so when the line is sent.
 
 A choice is the model's own (`offer_choices`) or the service's: where `ask_agent` found several an errand may be for, the
 service hangs those under the Agent's question (`card.who`, "Errands"), and the tap sends the errand. `who` holds, for
@@ -6487,7 +6488,9 @@ service asks for it (`askPointed`, `AskTool`'s `tap`): the words are the instruc
 the day's numbers and a busy pair are checked as for a typed name, under the same locks; the judge is not asked again. The Agent reads
 the answer in a note beside the tap (`tapNote`) and is offered no `ask_agent`. One tap is one errand, however often its reply is made; one
 who cannot be found any more (`tap_gone`) or a line taken back (`tap_withdrawn`) sends nothing and is said, and after the first the question
-stays open for a name typed next. No buttons where earlier lines join the ask that meant one of them only (`AskRecord.apart`). A choice
+stays open for a name typed next. One who is still there and cannot be asked now is told as that, never as gone, and so is a tap after
+asking was switched off. An errand its owner withdrew before it went out is told as withdrawn when its reply is made again (`withdrawn`),
+after a tap as after a typed name. No buttons where earlier lines join the ask that meant one of them only (`AskRecord.apart`). A choice
 the model offers beside them is answered as made already.
 
 Whoever writes from the owner's words (the opening, a step, a supplement) is told the date they were said on where that is an earlier day

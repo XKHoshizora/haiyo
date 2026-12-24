@@ -310,8 +310,12 @@ describe("the earlier reply tried again (重试) once its ask went out with the 
     expect([await count("errands"), await count("errand_instructions"), judge.calls.length]).toEqual([1, 1, 0]);
     // Also when that errand is over: it was made of these words, and a retry asks nothing new.
     await over();
+    await db.query("update errands set end_reason = 'expired'");
     expect((await again([seq])).state).toBe("started");
-    expect(await count("errands")).toBe(1);
+    // One its owner withdrew before it went out is said to be that, and is not asked again either.
+    await db.query("update errands set end_reason = 'withdrawn'");
+    expect(await again([seq])).toMatchObject({ state: "unavailable", reason: "withdrawn" });
+    expect([await count("errands"), judge.calls.length]).toEqual([1, 0]);
   });
 
   test("a line written since is read by itself, whatever it is", async () => {

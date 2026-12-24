@@ -74,10 +74,14 @@ export async function closeChoices(t: Tx, message: StoredMessage, agentId: strin
 export async function postChoices(t: Tx, message: StoredMessage, runId: string, card?: Choice): Promise<void> {
   await closeChoices(t, message, message.senderId, runId);
   if (!card) return;
+  // A reply that was under way as a new topic began asks of the topic before: its choices are over as those already asked were.
+  const over = !card.mode && (await t.query(
+    `select 1 from agent_runs r join messages n on n.conversation_id = r.conversation_id and n.seq > r.covers_seq
+      where r.id = $1 and n.kind = 'system' and n.body->>'event' = 'topic_reset' limit 1`, [runId])).rowCount !== 0;
   await t.query(
-    `insert into message_cards(message_id, conversation_id, agent_id, asked_id, source_seq, kind, closes_at)
-     values ($1,$2,$3,$4,$5,$7,coalesce($8::timestamptz,$6::timestamptz + interval '24 hours'))`,
-    [message.id, message.conversationId, message.senderId, card.askedId, card.sourceSeq, message.createdAt, card.mode ?? "choices", card.closesAt ?? null]);
+    `insert into message_cards(message_id, conversation_id, agent_id, asked_id, source_seq, kind, closes_at, closed_at, closed_why)
+     values ($1,$2,$3,$4,$5,$7,coalesce($8::timestamptz,$6::timestamptz + interval '24 hours'),case when $9::boolean then now() end,case when $9::boolean then 'moved_on' end)`,
+    [message.id, message.conversationId, message.senderId, card.askedId, card.sourceSeq, message.createdAt, card.mode ?? "choices", card.closesAt ?? null, over]);
 }
 
 const closed = () => new AppError(409, "closed");
@@ -87,9 +91,10 @@ export interface TapInput { card: number; option: number; chosen?: boolean | und
 // and retry key, and will trigger and publish this message just like a mention.
 // Whom an errand is for (`who`) is asked once and answered once: a line typed after the question is its answer, or another matter, and the
 // buttons no longer count. The page shows it as the line is sent (web Messages.jsx).
+// A paused Agent answers no tap: it is refused before it counts, so that the buttons are still there when the Agent is back.
 export async function tapChoice(t: Tx, room: string, sender: string, tap: TapInput, txn: string, fingerprint: string): Promise<StoredMessage> {
-  const { rows } = await t.query<{ id: string; agent_id: string }>(
-    `select c.message_id as id, c.agent_id from messages m ${VISIBLE_JOIN}
+  const { rows } = await t.query<{ id: string; agent_id: string; paused: boolean }>(
+    `select c.message_id as id, c.agent_id, a.paused from messages m ${VISIBLE_JOIN}
        join message_cards c on c.message_id = m.id and c.agent_id = m.sender_id and c.conversation_id = m.conversation_id
        join agents a on a.principal_id = c.agent_id and a.deleted_at is null and a.model_source is not null
        join memberships am on am.conversation_id = m.conversation_id and am.principal_id = a.principal_id
@@ -102,6 +107,7 @@ export async function tapChoice(t: Tx, room: string, sender: string, tap: TapInp
         and m.body->'card'->'options'->($4::int) is not null for update of c`, [sender, room, tap.card, tap.option]);
   const found = rows[0];
   if (!found) throw closed();
+  if (found.paused) throw new AppError(409, "agent_paused");
   const message = await insertMessage(t, room, sender, "tap", { card: tap.card, option: tap.option }, txn, { mentions: null, asksAgent: true }, fingerprint);
   await t.query("update message_cards set answer_id=$2, closed_at=now(), closed_why='answered' where message_id=$1", [found.id, message.id]);
   message.choiceAgent = found.agent_id;
