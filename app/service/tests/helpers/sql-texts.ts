@@ -104,9 +104,10 @@ export function textsOf(source: string): Array<{ line: number; text: string }> {
 const SQL = /\b(select|insert into|update|delete from|from|join|where|on conflict|returning|exists|order by|group by|case when|is not null|coalesce)\b|->>?|\|\||\$\d|\b[a-z]\w*\.[a-z_]+\b/;
 /**
  * A statement whose table is put into it (`insert into ${TABLE[room.kind]} (…)`), once for each table of `tables`: it may be any of them.
- * Any other text as it is.
+ * What a conflict does, where it is written apart (`do update set …`), behind an insert into each. Any other text as it is.
  */
 export const forEachTable = (sql: string, tables: readonly string[]): string[] => {
+  if (/^\s*do update set\s/i.test(sql)) return tables.map((t) => `insert into ${t} (id) values (null) on conflict (id) ${sql.replaceAll("$ x_ ", "$1 ")}`);
   const put = /\b(insert\s+into|update|from|join)\s+x_(?=\s)/gi;
   return sql.search(put) !== -1 ? tables.map((t) => sql.replace(put, (_, verb: string) => `${verb} ${t}`)) : [sql];
 };

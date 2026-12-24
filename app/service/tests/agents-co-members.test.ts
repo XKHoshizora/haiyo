@@ -198,8 +198,8 @@ async function postAs(conv: string, senderId: string, text: string, reasoning?: 
   const { rows } = await db.query<{ seq: string }>(
     `with c as (update conversations set seq = seq + 1 where id = $1 returning seq)
      insert into messages (conversation_id, seq, sender_id, kind, body, client_txn)
-     select $1, c.seq, $2, 'text', jsonb_strip_nulls(jsonb_build_object('text', $3::text, 'reasoning', $4::text)), $5 from c returning seq`,
-    [conv, senderId, text, reasoning ?? null, runId ?? null],
+     select $1, c.seq, $2, 'text', $3::jsonb, $4 from c returning seq`,
+    [conv, senderId, JSON.stringify({ text, reasoning }), runId ?? null],
   );
   return Number(rows[0]!.seq);
 }

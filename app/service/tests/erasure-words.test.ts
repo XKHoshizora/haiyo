@@ -84,8 +84,8 @@ it("after an erasure nothing of theirs is anywhere in the database: not in a run
     [e.errand.id, back.errand.id, mine, theirs],
   );
   await db.query(
-    `insert into errand_extensions (errand_id, revision, call_seqs, state, held_text, held_cited, held_run, hold_until) values ($1, 7, '{1}', 'passed', $2, to_jsonb(array[$2::text]), gen_random_uuid(), now())`,
-    [e.errand.id, mine],
+    `insert into errand_extensions (errand_id, revision, call_seqs, state, held_text, held_cited, held_run, hold_until) values ($1, 7, '{1}', 'passed', $2, $3::jsonb, gen_random_uuid(), now())`,
+    [e.errand.id, mine, JSON.stringify([mine])],
   );
   const timed = JSON.stringify({ id: "11111111-1111-4111-8111-111111111111", n: 1, said: mine, saidSeq: 1, what: mine, setAt: "2026-12-20T00:00:00.000Z", at: "2026-12-21T00:00:00.000Z" });
   await db.query(

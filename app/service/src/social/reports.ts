@@ -30,7 +30,7 @@ export type Reported = z.infer<typeof reported>;
 export const addReportEvidence = (heading: number): string => `do update set
   message_attached = agent_reports.message_attached or excluded.message_attached,
   note = case when excluded.note is null and excluded.reason = agent_reports.reason then agent_reports.note
-              else concat_ws(E'\\n\\n', agent_reports.note, concat_ws(E'\\n', $${heading}::text, excluded.note)) end`;
+              else coalesce(agent_reports.note || E'\\n\\n', '') || $${heading}::text || coalesce(E'\\n' || excluded.note, '') end`;
 const REASON_SAID: Record<ReportReason, string> = { spam: "垃圾信息或广告", harassment: "骚扰", privacy: "泄露隐私", other: "其他" };
 export const evidenceHeading = (reason: ReportReason): string => `补充（${REASON_SAID[reason]}）`;
 

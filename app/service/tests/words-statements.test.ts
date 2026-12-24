@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { LOCKED_COLUMNS } from "../src/words/plan.ts";
-import { ownWordsIn, wordsGoingIn } from "../src/words/statement.ts";
+import { ownWordsIn, unknownIn, wordsGoingIn } from "../src/words/statement.ts";
 import { forEachTable, sqlTexts } from "./helpers/sql-texts.ts";
 import { usesOf } from "./helpers/sql-uses.ts";
 
@@ -38,11 +38,11 @@ it("no statement cuts, measures, compares, searches, sorts, groups or joins word
   expect(RIGHT.filter((r) => !found.some((u) => listed(u) === r))).toEqual([]);
 });
 
-it("the door can follow every statement that writes a locked column, and none holds words of its own, which it would store open", () => {
+it("the door can follow every statement that writes a locked column, and none gives one what would lie there open: words of its own, or what nobody locks", () => {
   // (What statement.ts itself says of a statement it refuses is a sentence.)
   const read = texts.filter(({ at }) => !at.startsWith("words/statement.ts:")).map(({ at, sql }) => {
     try {
-      return { at, params: wordsGoingIn(sql).size, wrong: [...ownWordsIn(sql)].join() };
+      return { at, params: wordsGoingIn(sql).size, wrong: [...ownWordsIn(sql), ...unknownIn(sql)].join() };
     } catch (err) {
       return { at, params: 0, wrong: (err as Error).message };
     }
@@ -62,14 +62,16 @@ it("finds which parameters carry words into a locked column, and whether each is
   expect(going("insert into contact_remarks (owner_id, target_id, remark) values ($1,$2,$3) on conflict (owner_id, target_id) do update set remark = excluded.remark, updated_at = now()")).toEqual({ 3: "text" });
   expect(going("update messages m set removed_at = now(), body = jsonb_set(m.body, '{text}', to_jsonb($2::text)) where id = $1")).toEqual({ 2: "text" });
   expect(going("update messages set body = jsonb_set(body, '{lines}', $2::jsonb) || $3::jsonb where id = $1")).toEqual({ 2: "json", 3: "json" });
-  expect(going("update agent_reports set note = case when $1 = 'a' then note else concat_ws(E'\\n', note, $2::text) end where id = $3")).toEqual({ 2: "text" });
+  expect(going("update agent_reports set note = case when $1 = 'a' then note else coalesce(note || E'\\n', '') || $2::text end where id = $3")).toEqual({ 2: "text" });
+  expect(going("update owner_notes set text = nullif($1, '') where id = $2 and $1 is not null")).toEqual({ 1: "text" });
+  expect(going("with c as (update conversations set seq = seq + 1 where id = $1 returning seq) insert into messages (conversation_id, seq, body) select $1, c.seq, $2::jsonb from c")).toEqual({ 2: "json" });
+  expect(going("update messages set body = (select o.body from messages o where o.id = $2) where id = $1")).toEqual({});
   expect(going("with x as (update owner_notes set text = $1 where id = $2 returning id) insert into agent_notes (agent_id, text) select $3, $4 from x")).toEqual({ 1: "text", 4: "text" });
   // A key, and what is given under one whose value stays readable: an id, a time.
   expect(going("update messages set body = body - $2::text where id = $1")).toEqual({});
   expect(going("update messages set body = jsonb_set(body, '{expiresAt}', to_jsonb($2::text)) where id = $1")).toEqual({});
   expect(going("update messages set body = jsonb_set(body, '{card,question}', to_jsonb($2::text)) where id = $1")).toEqual({ 2: "text" });
   expect(going("insert into messages (id, body) values ($1, jsonb_build_object('agentId', $2::text, 'text', $3::text))")).toEqual({ 3: "text" });
-  expect(going("update owner_notes set text = concat_ws('id', $1) where id = $2")).toEqual({ 1: "text" });
   // What only asks, and what writes somewhere else.
   expect(going("select body from messages where id = $1 for update")).toEqual({});
   expect(going("update messages set removed_at = $1 where id = $2")).toEqual({});
@@ -90,16 +92,49 @@ it("finds the words that stand in a statement itself, but no shape, flag, id or 
   expect(own("update agent_timers set said = '', what = $1 where id = $2 and why = 'owner'")).toEqual([]);
 });
 
-it("refuses a statement whose words it cannot find, or that asks of a locked parameter what is no longer true", () => {
+it("finds what it knows nothing of: what a call makes, or a column that is not locked", () => {
+  const other = (sql: string) => [...unknownIn(sql)];
+  expect(other("update owner_notes set text = p.display_name from principals p where p.id = $1")).toEqual(["owner_notes.text"]);
+  expect(other("update agent_reports set note = coalesce(note, reason) where id = $1")).toEqual(["agent_reports.note"]);
+  expect(other("update owner_notes set text = to_char(now(), 'YYYY') where id = $1")).toEqual(["owner_notes.text"]);
+  expect(other("insert into owner_notes (owner_id, text) select $1, upper(o.text) from owner_notes o")).toEqual(["owner_notes.text"]);
+  expect(other("insert into owner_notes (owner_id, text) select $1, o.text from owner_notes o where o.handle = $2")).toEqual([]);
+  expect(other("update messages set body = body - 'desk' || '{\"desk\":true}'::jsonb, removed_at = now() where id = $1")).toEqual([]);
+});
+
+it("refuses a statement whose words it cannot find, that would cut or change a token, or that asks of a locked parameter what is no longer true", () => {
   for (const sql of [
     // It says nothing of where a value goes, or more than one thing.
     "insert into owner_notes values ($1, $2)",
     "insert into owner_notes (owner_id, text) select $1, $2 union all select $1, $3",
     "update owner_notes set (text, vault) = ($1, $2) where id = $3",
+    "merge into owner_notes n using (select 1) o on true when matched then update set text = $1",
+    // A call around it, a cast that cuts, a piece of it, an operator that is not known.
     "insert into owner_notes (owner_id, text) values ($1, $2::varchar)",
+    "insert into owner_notes (owner_id, text) values ($1, $2::text::varchar(10))",
+    "insert into owner_notes (owner_id, text) values ($1, ($2::text[])[1])",
+    "update owner_notes set text = left($1, 200) where id = $2",
+    "update owner_notes set text = coalesce(btrim($1), text) where id = $2",
+    "update agent_reports set note = concat_ws(E'\\n', note, $1::text) where id = $2",
+    "update owner_notes set text = nullif($1, 'x') where id = $2",
+    "update messages set body = jsonb_strip_nulls(jsonb_build_object('text', $1::text)) where id = $2",
+    "update messages set body = jsonb_build_object($1::text, $2::text) where id = $3",
+    "update messages set body = to_jsonb(array[$1::text]) where id = $2",
+    "update messages set body = ($1::jsonb) @> body where id = $2",
+    // It comes to the column from something the statement makes: a subquery, a with, a list of values, a function's rows.
+    "update owner_notes set text = (select $1::text) where id = $2",
+    "update owner_notes set text = (select v.t from (values ($1::text)) as v (t)) where id = $2",
+    "with n as (select $2::text as text) insert into owner_notes (owner_id, text) select $1, n.text from n",
+    "with n as (insert into principals (display_name) values ($2) returning display_name as text) insert into owner_notes (owner_id, text) select $1, n.text from n",
+    "insert into owner_notes (owner_id, text) select $1, v.text from (values ($2)) as v (text)",
+    "insert into owner_notes (owner_id, text) select $1, t from unnest($2::text[]) as t",
+    "insert into owner_notes (owner_id, text) select r.owner, r.text from jsonb_to_recordset($1::jsonb) as r (owner uuid, text text)",
+    "update owner_notes n set text = v.text from owner_notes o join unnest($1::uuid[], $2::text[]) as v (id, text) on v.id = o.id where n.id = o.id",
     // One parameter for the locked column and for a comparison.
     "update owner_notes set text = $1 where id = $2 and text <> $1",
     "insert into owner_notes (owner_id, text) select $1, $2 where char_length($2) < 10",
+    "update owner_notes set text = $1 where id = $2 and text is distinct from $1",
+    "update owner_notes set text = $1 where id = $2 and $1 is distinct from text",
   ]) {
     expect(() => wordsGoingIn(sql), sql).toThrow(/in a way the door cannot follow/);
   }

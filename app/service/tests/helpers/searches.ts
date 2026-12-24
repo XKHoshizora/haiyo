@@ -14,7 +14,9 @@ const open = (column: string): string => `strpos(${column}::text, chr(${MARK.cod
 export async function lockMessages(db: Db): Promise<void> {
   const { rows } = await db.query<{ id: string; body: unknown }>(`select id::text, body from messages where ${open("body")}`);
   const locked = rows.map((r) => ({ id: r.id, was: JSON.stringify(r.body), body: JSON.stringify(sealBody(r.body)) })).filter((r) => r.body !== r.was);
-  if (locked.length > 0) await db.query("update messages m set body = l.body from unnest($1::bigint[], $2::jsonb[]) as l (id, body) where m.id = l.id", [locked.map((r) => r.id), locked.map((r) => r.body)]);
+  await db.tx(async (t) => {
+    for (const r of locked) await t.query("update messages set body = $2::jsonb where id = $1", [r.id, r.body]);
+  });
 }
 
 /** Every 备注名 as it lies there. */
