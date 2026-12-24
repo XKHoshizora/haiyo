@@ -376,13 +376,17 @@ describe("where the unread begins", () => {
       expect([downButton(), atEnd()]).toEqual([null, true]);
     });
 
-    it("opened at a line found far above what is new: that is below", async () => {
-      await openApp({ ...longGroup(97), api: { ...longGroup(97).api, searchAll: vi.fn(async () => ({ messages: [wire(G1, 75, ANN, "找这句")], nextBefore: null, principals: {} })) } });
+    it.each([
+      ["far above what is new", 97, "3 条新消息"],
+      ["among what is new", 74, "19 条新消息"],
+    ])("opened at a line found %s: what is new after it is below", async (_where, read, said) => {
+      await openApp({ ...longGroup(read), api: { ...longGroup(read).api, searchAll: vi.fn(async () => ({ messages: [wire(G1, 75, ANN, "找这句")], nextBefore: null, principals: {} })) } });
       fireEvent.change(document.querySelector(".list-col input"), { target: { value: "找这句" } });
       await elapse(1000);
       await click([...document.querySelectorAll(".list-col button")].filter((b) => b.textContent.includes("找这句")).at(-1));
       await flush();
-      expect([line(75).className.includes("flash"), downText()]).toEqual([true, "3 条新消息"]);
+      expect(line(75).className).toContain("flash");
+      expect(downText()).toMatch(said);
     });
 
     it("a group I only watch: something new, without a number", async () => {

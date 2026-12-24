@@ -46,13 +46,14 @@ function keptMessage(entry, joinedSeq) {
 /**
  * The words of one composer, with what they answer: a reply that came back without its quote or its question would go out as something else.
  * So would a caption without its files: those the service has are kept by their ids (it holds an upload nobody sent for an hour; one that is
- * gone by then says so when it is sent), and of the others, whose File goes with the page, how many there were (`lostFiles`).
+ * gone by then says so when it is sent), and of the others, whose File goes with the page, how many there were (`lostFiles`), with those an
+ * earlier reload took and that have not been picked again.
  */
 function keptDraft(model, conversationId, draft = "") {
   const { text, mentions } = typeof draft === "string" ? { text: draft, mentions: [] } : draft;
-  const { quote, items } = stagedOf(model, conversationId);
+  const { quote, items, notice } = stagedOf(model, conversationId);
   const files = filesOf(items.filter((i) => i.status === "done"));
-  const lostFiles = items.filter((i) => i.status !== "done" && !retryHopeless(i.error)).length;
+  const lostFiles = items.filter((i) => i.status !== "done" && !retryHopeless(i.error)).length + (notice?.lost ?? 0);
   const question = model.replyTo?.[conversationId];
   return {
     joinedSeq: model.conversations[conversationId].joinedSeq,

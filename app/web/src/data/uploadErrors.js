@@ -49,8 +49,11 @@ export const retryHopeless = (error) => error?.code === "too_large" || error?.st
 
 // ───────── staged files and albums (design 2026-12-01 §5)
 
-/** Why a staged file's chip failed, short, under its name. */
-export function chipFailureText(error, limit) {
+/** Only the network kept this staged file back, and it goes up again by itself (data/actions.js): once, until the network is said to be back. */
+export const goesAgain = ({ error, again }) => error?.code === "network_error" && !again;
+
+/** Why a staged file's chip failed, short, under its name. `again`: it has gone up again by itself since, for nothing. */
+export function chipFailureText(error, limit, again = false) {
   const code = error?.code;
   if (retryHopeless(error)) return limit && error?.reason !== "quota" ? `超过 ${limit}` : failureText(error);
   if (code === "unreadable") return "读不出这个文件（是文件夹吗？）";
@@ -59,7 +62,7 @@ export function chipFailureText(error, limit) {
   if (code === "rate_limited") return "上传太频繁，稍后重试";
   // A file of a refused album whose upload the service swept: its kept bytes go up again on 重试.
   if (code === "expired") return "这个附件已失效，重试会重新上传";
-  if (code === "network_error") return "等网络恢复后自动上传";
+  if (goesAgain({ error, again })) return "等网络恢复后自动上传";
   return failureText(error);
 }
 
@@ -93,9 +96,9 @@ export const ONE_FILE_ONLY_TEXT = "现在一条消息只能带 1 个附件";
 export const ignoredText = (n, max) => `一条消息最多 ${max} 个附件，已忽略 ${n} 个`;
 /** Why 发送 waits: files still uploading (done of all). */
 export const uploadingText = (done, all) => `附件还在上传（${done}/${all}）`;
-/** Why 发送 waits: files whose upload failed; those only the network kept back go up again by themselves (data/actions.js). */
+/** Why 发送 waits: files whose upload failed; those of `goesAgain` need nothing from me. */
 export function failedChipsText(n, items) {
   if (items.some((i) => retryHopeless(i.error))) return `有 ${n} 个附件上传失败，请移除后再发送`;
-  if (items.every((i) => i.status !== "failed" || i.error?.code === "network_error")) return `网络恢复后会自动上传 ${n} 个附件，传完就能发送`;
+  if (items.every((i) => i.status !== "failed" || goesAgain(i))) return `网络恢复后会自动上传 ${n} 个附件，传完就能发送`;
   return `有 ${n} 个附件上传失败：重试或移除后再发送`;
 }

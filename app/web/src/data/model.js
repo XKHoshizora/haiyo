@@ -1590,6 +1590,13 @@ export function setStagedItem(state, conversationId, key, patch) {
   return putStaged(state, conversationId, { ...held, items });
 }
 
+/** The way to the service is there again: each staged file may go up by itself once more (`again`: it has, and is 重试's if it fails). */
+export function chipsMayGoAgain(state) {
+  let next = state;
+  for (const [id, { items }] of Object.entries(state.staged ?? {})) for (const i of items) if (i.again) next = setStagedItem(next, id, i.key, { again: false });
+  return next;
+}
+
 /** One chip taken away (×). */
 export function unstageItem(state, conversationId, key) {
   const held = stagedOf(state, conversationId);
@@ -1607,12 +1614,12 @@ export function setStagedQuote(state, conversationId, seq) {
   return held.quote === quote ? state : putStaged(state, conversationId, { ...held, quote });
 }
 
-/** A line for the composer to show and say (`text`), or none (null). */
-export function setStagedNotice(state, conversationId, text) {
+/** A line for the composer to show and say (`text`), or none (null). `lost`: how many files it says must be picked again (kept over a reload, data/unsent.js). */
+export function setStagedNotice(state, conversationId, text, lost = 0) {
   const held = stagedOf(state, conversationId);
   if (text === null) return held.notice === null ? state : putStaged(state, conversationId, { ...held, notice: null });
   if (!state.conversations[conversationId]) return state;
-  return putStaged(state, conversationId, { ...held, notice: { n: (held.notice?.n ?? 0) + 1, text } });
+  return putStaged(state, conversationId, { ...held, notice: { n: (held.notice?.n ?? 0) + 1, text, ...(lost > 0 ? { lost } : {}) } });
 }
 
 /** 发送 took the chips and the quote (the composer clears at once), and what a notice said was said of that message. */
@@ -1677,7 +1684,7 @@ export function restoreUnsent(state, { pending: messages, drafts }) {
     next = setDraft(next, id, d.text, d.mentions);
     if (d.quote !== undefined) next = setStagedQuote(next, id, d.quote);
     if (d.files) next = putStaged(next, id, { ...stagedOf(next, id), items: keptFiles(d.files, id).map((f) => ({ ...f, status: "done", progress: 1, error: null })) });
-    if (d.lostFiles > 0) next = setStagedNotice(next, id, lostFilesText(d.lostFiles));
+    if (d.lostFiles > 0) next = setStagedNotice(next, id, lostFilesText(d.lostFiles), d.lostFiles);
     if (d.question !== undefined) next = setReplyTo(next, id, d.question);
   }
   return next;

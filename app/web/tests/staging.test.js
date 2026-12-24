@@ -2,7 +2,7 @@
 // 发送 by how many chips there are and what the site allows, the frozen payload, the sender's lookup before anything returns to the
 // composer, the refusals and their details. The composer itself is T8's; here the data layer is driven as it will drive it.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError } from "../src/api/http.js";
+import { ASK_LIMIT_MS, ApiError } from "../src/api/http.js";
 import * as routes from "../src/api/routes.js";
 import { createDataLayer } from "../src/data/store.jsx";
 import { STAGE_MAX, BUSY_RETRY_MS, BUSY_RETRIES } from "../src/data/actions.js";
@@ -321,6 +321,8 @@ describe("a chip's upload", () => {
     env.timers.advance(5_000);
     await settle();
     expect([getSite.mock.calls.length, sent(), states()]).toEqual([1, ["a", "b", "c"], ["failed", "failed"]]);
+    // (Cut when it hangs: a text of this chat would wait behind it.)
+    expect(getSite).toHaveBeenLastCalledWith({ within: ASK_LIMIT_MS });
     there = true;
     env.actions.stage(D1, [fakeFile("d")]);
     env.up.fail(3, apiError(429, "rate_limited"));
@@ -335,13 +337,16 @@ describe("a chip's upload", () => {
     env.timers.advance(600_000);
     await settle();
     expect([sent().length, states()]).toEqual([6, ["done", "failed", "failed"]]);
+    // (Nor is it said that it goes by itself: it is 重试's now.)
+    expect(env.staged(D1).items[1].text).not.toContain("自动");
+    env.actions.unstage(D1, env.staged(D1).items[2].key);
+    expect(env.staged(D1).block).toBe("有 1 个附件上传失败：重试或移除后再发送");
     env.transport.socket.drop(1006);
     env.timers.advance(60_000);
     await settle();
     expect(sent().slice(6)).toEqual(["b"]);
     env.up.finish(6);
     await settle();
-    env.actions.unstage(D1, env.staged(D1).items[2].key);
     expect(env.staged(D1).ready).toBe(true);
   });
 

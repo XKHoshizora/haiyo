@@ -286,6 +286,8 @@ describe("adding a friend", () => {
     await click(notice().getByRole("button", { name: "添加好友" }));
     expect(api.sendFriendRequest).toHaveBeenCalledWith("ann");
     expect(toastText()).toBe("好友申请已发送");
+    // (Until the list of requests has it: not to be asked twice.)
+    expect(notice().getByRole("button", { name: "添加好友" }).disabled).toBe(true);
     await social({ outgoing: [request("r1", PEOPLE[ANN])] });
     expect(notice().getByText("待对方确认")).toBeTruthy();
     expect(notice().queryByRole("button")).toBeNull();

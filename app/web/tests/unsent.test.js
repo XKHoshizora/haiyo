@@ -907,6 +907,8 @@ describe("the words in the composer when the page is loaded again", () => {
     expect(again.view().staged[D1]).toMatchObject({ ready: true, notice: { text: "1 个附件已失效，请重新选择文件" } });
     expect(again.view().staged[D1].items.map((i) => [i.name, i.size, i.mime, i.status])).toEqual([["a.jpg", 100, "image/jpeg", "done"], ["b.pdf", 200, "application/octet-stream", "done"]]);
     expect(again.view().staged[G1]).toMatchObject({ items: [], notice: { text: "1 个附件已失效，请重新选择文件" } });
+    // Reloaded once more before it was picked again: it is still missing.
+    expect((await loaded({ storage })).view().staged[D1].notice.text).toBe("1 个附件已失效，请重新选择文件");
 
     void again.actions.sendStaged(D1, "配图说明");
     again.actions.setDraft(D1, "");

@@ -66,12 +66,16 @@ export function addressBookEmpty(state) {
 function AddFriendBtn({ id, ...rest }) {
   const { state, dispatch, actions } = useStore();
   const { busy, run } = useAction();
+  /** Asked, and not in the list of requests yet: pressed once more it would only be refused. */
+  const [asked, setAsked] = useState(false);
   const ask = async () => {
     const res = await run("apply", () => actions.sendFriendRequest(entity(state, id).handle.replace(/^@/, "")), (e) => friendErrorText("sendRequest", e));
-    if (res.ok) dispatch({ type: "toast", text: "好友申请已发送" });
+    if (!res.ok) return;
+    setAsked(true);
+    dispatch({ type: "toast", text: "好友申请已发送" });
   };
   return (
-    <Btn variant="primary" {...rest} disabled={rest.disabled || busy !== null} onClick={ask}>
+    <Btn variant="primary" {...rest} disabled={rest.disabled || asked || busy !== null} onClick={ask}>
       <UserPlus size={16} aria-hidden="true" /> {busy !== null ? "发送中…" : "添加好友"}
     </Btn>
   );
@@ -83,7 +87,7 @@ export function FriendAgain({ id }) {
   const now = useNow();
   const rel = relationOf(state, id);
   // (Before friends and requests are read nothing is known of a request.)
-  if (!state.socialLoaded || rel === "friend") return null;
+  if (!state.socialLoaded || rel === "friend" || iBlocked(state, id)) return null;
   if (rel === null) return <AddFriendBtn id={id} small />;
   if (isPast(requestWith(state, id)?.expiresAt, now)) return <Tag tone="muted">{LAPSED}</Tag>;
   if (rel === "outgoing") return <Tag tone={REL.outgoing[1]}>{REL.outgoing[0]}</Tag>;

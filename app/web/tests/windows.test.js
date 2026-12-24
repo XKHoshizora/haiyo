@@ -134,6 +134,16 @@ describe("the actions that load a window", () => {
     expect(layer.getSnapshot().model.windows[G1]).toBeUndefined();
   });
 
+  it("a far jump that resolves after I went back to the newest messages does not take me away from them", async () => {
+    const slow = deferred();
+    const { layer } = await start(fakeApi({ listMessages: vi.fn(() => slow.promise) }));
+    const far = layer.actions.jumpToMessage(G1, 50);
+    layer.actions.closeWindow(G1);
+    slow.resolve(page(25, 74, 25));
+    expect((await far).error.code).toBe("superseded");
+    expect(layer.getSnapshot().model.windows[G1]).toBeUndefined();
+  });
+
   it("a held message needs no request, and closes a window that is open", async () => {
     const api = fakeApi();
     const { layer } = await start(api);

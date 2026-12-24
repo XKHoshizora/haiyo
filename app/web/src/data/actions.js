@@ -5,6 +5,7 @@
 // The Agent, proposal, reply, provider, usage and model actions (batch 2A) never throw: each resolves
 // `{ok: true, value}` or `{ok: false, error: {code, reason, status, resetsAt?, agents?}, text}`, `text` being the Chinese
 // sentence for the refusal (errorTexts.js). A provider's API key goes into its request body and nowhere else.
+import { ASK_LIMIT_MS } from "../api/http.js";
 import * as routes from "../api/routes.js";
 import { defaultTimers } from "../timers.js";
 import { hasVisibleText, messageText } from "../auth/validation.js";
@@ -16,9 +17,10 @@ import { agentErrorText, commonErrorText, draftErrorText, isInterface, otherInte
 import { attachmentsPerMessage } from "./sync.js";
 import { createUnsure } from "./unsure.js";
 import { agentKey, createOrder, holdAgent, holdAgentList, failedAgentList, holdAgentLook, holdLooks } from "./order.js";
-import { ALBUMS_OFF_REFILL_TEXT, ignoredText, isTurnedAway, retryHopeless } from "./uploadErrors.js";
+import { ALBUMS_OFF_REFILL_TEXT, goesAgain, ignoredText, isTurnedAway, retryHopeless } from "./uploadErrors.js";
 import {
   albumOffers,
+  chipsMayGoAgain,
   clearStaged,
   composerEmpty,
   heldFilesTwin,
@@ -295,13 +297,11 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
   /** Whether `p` holds up what was written after it in its chat: it waits for the network, or is on its way after having waited. */
   const holdsUp = (p) => waitsForNetwork(p, now()) || going?.clientTxn === p.clientTxn;
 
-  /** The staged files that went up again by themselves since the network was last said to be back: failed once more, they are 重试's. */
-  const wentAgain = new Set();
   /** The staged files only the network kept back, as `unsure` takes its lines (`chip`). */
   const chipsToSettle = () =>
     Object.entries(getModel().staged ?? {}).flatMap(([conversationId, { items }]) =>
       items
-        .filter((i) => i.status === "failed" && i.error?.code === "network_error" && stagedFiles.has(i.key) && !wentAgain.has(i.key))
+        .filter((i) => i.status === "failed" && goesAgain(i) && stagedFiles.has(i.key))
         .map((i) => ({ clientTxn: i.key, conversationId, status: i.status, chip: true })),
     );
 
@@ -329,13 +329,13 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     if (offline()) return false;
     const at = epoch();
     try {
-      await api.getSite?.();
+      await api.getSite?.({ within: ASK_LIMIT_MS });
     } catch (err) {
       if (lostAnswer(errorOf(err))) return false;
     }
     if (at !== epoch()) return false;
     for (const { clientTxn: key, conversationId } of chipsToSettle()) {
-      wentAgain.add(key);
+      setModel(setStagedItem(getModel(), conversationId, key, { again: true }));
       uploadChip(conversationId, key);
     }
     return true;
@@ -1172,8 +1172,9 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     if (!staleness(token)) setModel(applyWhispers(getModel(), found));
   }
 
-  /** Back to the newest messages: the detached window (if any) is dropped. */
+  /** Back to the newest messages: the detached window (if any) is dropped, and so is a jump still on its way. */
   function closeWindowOf(conversationId) {
+    jumps.set(conversationId, ++windowCounter);
     setModel(closeWindow(getModel(), conversationId));
   }
 
@@ -2389,7 +2390,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     unsure,
     /** The way to the service is there again: what waited for it goes. */
     backAgain() {
-      wentAgain.clear();
+      setModel(chipsMayGoAgain(getModel()));
       unsure.wake();
     },
     reset() {
@@ -2401,7 +2402,6 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       unsure.stop();
       going = null;
       editing.clear();
-      wentAgain.clear();
       // Uploads stop; their entries become failed (the model's reset) and can be retried from the files kept here.
       for (const [clientTxn, job] of jobs) {
         job.counted = false;

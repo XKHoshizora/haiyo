@@ -776,8 +776,8 @@ export function ChatView({ conv, covered = false, shown = true }) {
     };
     land(node);
     setFlash(seq);
-    // (Taken up to what I have read already, from a chat opened a moment ago for just that: its newest messages were passed, not seen.)
-    if (focus.seq <= conv.readSeq) seen.current = 0;
+    // (The chat was opened a moment ago for just this: its newest messages were passed, not seen.)
+    if (focus.opened) seen.current = 0;
     sight();
     const msg = focus.attachmentId ? messages.find((m) => m.seq === focus.seq && m.kind === "album") : null;
     const item = msg?.attachments.find((a) => a.id === focus.attachmentId) ?? null;

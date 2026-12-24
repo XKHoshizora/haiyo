@@ -37,7 +37,7 @@ export const resetPassword = (body) => request("POST", "/api/auth/reset-password
  * No session needed. The page learns whether mail is delivered and terms are required, how many attachments a message
  * can carry, and the file size limit in bytes.
  */
-export const getSite = () => request("GET", "/api/site");
+export const getSite = (options) => request("GET", "/api/site", undefined, options);
 export const getRecipients = () => request("GET", "/api/site/recipients", undefined, { anyAccount: true });
 
 // ───────── me and principals
