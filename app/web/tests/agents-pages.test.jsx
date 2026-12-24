@@ -43,6 +43,7 @@ import { effectiveLevel } from "../src/pages/ModelPicker.jsx";
 import { BAR_FOCUS_GAP } from "../src/pages/AgentForm.jsx";
 import { ModelGoneTag } from "../src/pages/Agents.jsx";
 import { StoreProvider, emptyState } from "../src/data/store.jsx";
+import { forgetDrafts } from "../src/data/drafts.js";
 import { greetingFailedNext } from "../src/pages/AgentChatBits.jsx";
 import { REVEAL_MAX_LAG_MS } from "../src/ui/reveal.js";
 
@@ -127,11 +128,97 @@ const chooseModel = async (name) => {
 const levels = () => optionsOf(inMain().getByLabelText("思考程度")).map(([, text]) => text);
 const createButton = () => inMain().getByRole("button", { name: /^创建 Agent$|^创建中…$/ });
 const personaBox = () => inMain().getByLabelText("人设");
+/** The line over a form that opened with what was typed in it before (its button's word at the end), or null. */
+const keptLine = () => document.querySelector(".main-col .kept-draft")?.textContent ?? null;
+const stepHistory = (move) =>
+  act(async () => {
+    move();
+    await vi.advanceTimersByTimeAsync(50);
+  });
 /** The form's live line by its buttons (what holds it back). */
 const statusLine = () => document.querySelector(".main-col .form-actions .form-status");
 const sectionShown = () => document.querySelector(".rail-item.active").textContent;
 /** The open chat's title (before the Agent tag the header puts after an Agent's name). */
 const chatTitle = () => document.querySelector(".main-col .chat-head h2").firstChild.textContent;
+
+describe("what was typed in the form and not saved", () => {
+  const PERSONA = "说话温和，先问清楚再动手。".repeat(16);
+  const leave = async () => {
+    await click(inMain().getByRole("button", { name: /返回/ }));
+    await stepHistory(() => {});
+  };
+
+  it("创建: a name and a long persona are there again after 返回, the browser's Back and a reload, with one line that says so; creating takes them away", async () => {
+    const createAgent = vi.fn(async () => agentOf(AG1));
+    await openAgents({ api: { createAgent } });
+    await openCreate();
+    expect(keptLine()).toBeNull();
+    type("名称", "小管家");
+    fireEvent.change(personaBox(), { target: { value: PERSONA } });
+    await leave();
+    await openCreate();
+    expect(inMain().getByLabelText("名称").value).toBe("小管家");
+    expect(personaBox().value).toBe(PERSONA);
+    expect(keptLine()).toBe("上次没保存的内容还在这里。不要了");
+    await stepHistory(() => window.history.back());
+    await openCreate();
+    expect(personaBox().value).toBe(PERSONA);
+    // A reload: another page over the same tab's storage.
+    cleanup();
+    const kept = { ...sessionStorage };
+    forgetDrafts();
+    for (const [key, value] of Object.entries(kept)) sessionStorage.setItem(key, value);
+    await openAgents({ api: { createAgent } });
+    await openCreate();
+    expect(personaBox().value).toBe(PERSONA);
+    await click(createButton());
+    expect(createAgent.mock.calls[0][0]).toMatchObject({ name: "小管家", persona: PERSONA });
+    await goAgents();
+    await openCreate();
+    expect(personaBox().value).toBe("");
+    expect(keptLine()).toBeNull();
+  });
+
+  it("不要了 empties the form at once and can be taken back; a picture picked cannot be kept, and the line says so", async () => {
+    await openAgents();
+    await openCreate();
+    type("名称", "小管家");
+    await pickAvatar(fakeFile("me.png", 10, "image/png"), "确定");
+    await leave();
+    await openCreate();
+    expect(keptLine()).toBe("上次没保存的内容还在这里。图片要重新选。不要了");
+    await click(inMain().getByRole("button", { name: "不要了" }));
+    expect(inMain().getByLabelText("名称").value).toBe("");
+    expect(keptLine()).toBeNull();
+    await click(screen.getByRole("button", { name: "撤销" }));
+    expect(inMain().getByLabelText("名称").value).toBe("小管家");
+  });
+
+  it("编辑: only what I changed comes back, over the Agent as it is now; one I changed that was changed elsewhere since says so; 取消 throws it away", async () => {
+    const agent = agentOf(AG1, { intro: "旧简介", persona: "旧人设", model: SITE_MODEL });
+    const app = await openAgents({ agents: [agent] });
+    const edit = async () => {
+      await openRow(agent.name);
+      await click(inMain().getByRole("button", { name: /编辑/ }));
+    };
+    await edit();
+    fireEvent.change(personaBox(), { target: { value: PERSONA } });
+    await leave();
+    app.transport.handlers.agent = () => ({ ...agent, intro: "别处的简介", persona: "别处的人设" });
+    await push(app.transport, { type: "agent", id: AG1 });
+    await flush();
+    await edit();
+    expect(personaBox().value).toBe(PERSONA);
+    expect(inMain().getByLabelText("简介").value).toBe("别处的简介");
+    expect(mainText()).toContain("这个 Agent 的配置刚刚在别处有改动，保存会用你这里的内容覆盖你改过的几项。");
+    expect(keptLine()).toBe("上次没保存的内容还在这里。不要了");
+    await click(inMain().getByRole("button", { name: "取消" }));
+    await stepHistory(() => {});
+    await edit();
+    expect(personaBox().value).not.toBe(PERSONA);
+    expect(keptLine()).toBeNull();
+  });
+});
 
 describe("the Agent list", () => {
   it("lists my Agents with the prototype's row (status tag, field, model); a deleted one last, marked 已删除", async () => {
@@ -541,16 +628,15 @@ describe("creating an Agent", () => {
     }
   });
 
-  it("a model is chosen from the start: the site's first in its own order, though the picker lists 不花点数 first; without a site model, the first of mine that can be used; choosing none is nothing to be asked about", async () => {
+  it("a model is chosen from the start: the site's first in its own order, though the picker lists 不花点数 first; without a site model, the first of mine that can be used; choosing none is nothing to be kept", async () => {
     const local = { ...MODELS.siteModels[0], id: "local", tier: "none", label: "本地模型" };
     await openAgents({ models: { ...MODELS, siteModels: [...MODELS.siteModels, local] } });
     await openCreate();
     expect(modelBox().textContent).toBe("小模型");
-    // It is no answer of mine: the way to 模型供应商 asks nothing about leaving.
-    await click(modelBox());
-    await click(screen.getByRole("button", { name: "管理供应商" }));
-    expect(screen.queryByRole("dialog", { name: "离开会丢掉已填的内容" })).toBeNull();
-    expect(screen.getByRole("heading", { name: "模型供应商" })).toBeTruthy();
+    // It is no answer of mine: a form left with it alone kept nothing.
+    await click(inMain().getByRole("button", { name: /返回/ }));
+    await openCreate();
+    expect(keptLine()).toBeNull();
     cleanup();
 
     const own = PROVIDER.models.find((m) => m.name === "gpt-x");
@@ -678,6 +764,7 @@ describe("creating an Agent", () => {
     expect(createAgent).not.toHaveBeenCalled();
     // No model can be used (mine is there, with why not): the picker.
     cleanup();
+    forgetDrafts();
     await openAgents({
       models: { siteModels: [], providerDefaults: MODELS.providerDefaults },
       providers: [providerOf(undefined, { models: [{ ...PROVIDER.models[0], unavailable: "interface_off", declared: ["openai_responses"] }] })],
@@ -759,6 +846,7 @@ describe("creating an Agent", () => {
     expect(reasons()).toEqual(["正在读取可用的模型…"]);
     expect(inMain().getByRole("button", { name: "创建 Agent" }).disabled).toBe(true);
     cleanup();
+    forgetDrafts();
 
     await openAgents({ models: { siteModels: [], providerDefaults: MODELS.providerDefaults }, providers: [] });
     await openCreate();

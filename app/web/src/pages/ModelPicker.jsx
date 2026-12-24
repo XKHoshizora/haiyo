@@ -353,12 +353,11 @@ export const PROVIDERS_PAGE = { section: "settings", settingsPage: "providers", 
  * The model field of the Agent form: the picker (`ModelSelect`) with its groups, Haiyo 提供 (each model 免费 or 需余额)
  * and 我的供应商 (one per provider, its models); a notice leading to Settings › 模型供应商 when nothing at all can be chosen; the
  * privacy notice beside it. `required`: the form cannot be sent without a model (said to assistive technology). `options`: `choiceList(sources, …)`; `value`: the chosen key; `onChange(key)`. Its
- * gear leads to Settings › 模型供应商, as every picker's — through `onLeave()` where the page has something to keep (the form asks
- * first when something is filled in). `focus`: the picker takes the focus and opens once it
+ * gear leads to Settings › 模型供应商, as every picker's (what is filled in is kept: data/drafts.js). `focus`: the picker takes the focus and opens once it
  * is shown (`openModelChoice` sent me here), then `onFocused()` — called too when what can be chosen is read and no picker
  * is shown (nothing to choose), so the asked focus never waits for a later form.
  */
-export function ModelPicker({ sources, options, value, onChange, required = false, focus = false, onFocused, onLeave = null }) {
+export function ModelPicker({ sources, options, value, onChange, required = false, focus = false, onFocused }) {
   const { dispatch } = useStore();
   const id = useId();
   const chosen = options.find((o) => o.key === value) ?? null;
@@ -397,7 +396,7 @@ export function ModelPicker({ sources, options, value, onChange, required = fals
         current={chosen && { name: chosen.stale || chosen.tier === "none" ? chosen.label : chosen.name }}
         placeholder="请选择模型"
         groups={groups}
-        onManage={onLeave ?? addProvider}
+        onManage={addProvider}
         onChange={onChange}
       />
     );

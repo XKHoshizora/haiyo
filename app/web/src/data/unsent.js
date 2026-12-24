@@ -1,7 +1,7 @@
 // What I have not sent yet, kept across a reload of this tab: the words in each composer, and my messages not stored (a text, one file, an
 // album: design 2026-12-01 §4.3, the sender's lookup says what became of each). A phone drops a tab in the background, and the page
-// reloads itself after a deploy: neither may take what was typed. Only words and ids: never a File, never a preview, never what is typed
-// in a form of the settings (data/drafts.js: an API key among it). sessionStorage, per account: this tab only, gone when the tab closes
+// reloads itself after a deploy: neither may take what was typed. Only words and ids: never a File, never a preview (what is typed in a
+// form that is a page of its own: data/drafts.js). sessionStorage, per account: this tab only, gone when the tab closes
 // or the session ends (`forget`). Nothing here is sent anywhere.
 import { interrupted, keptDrafts, stagedOf } from "./model.js";
 

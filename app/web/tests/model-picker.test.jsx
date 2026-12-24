@@ -17,6 +17,7 @@ import metaLogo from "../src/assets/model-brands/meta-color.svg";
 import nvidiaLogo from "../src/assets/model-brands/nvidia-color.svg";
 import openrouterLogo from "../src/assets/model-brands/openrouter-color.svg";
 import { publicProvider } from "../src/data/model.js";
+import { forgetDrafts } from "../src/data/drafts.js";
 import { click, flush, inMain, installBrowser, mainText, openApp } from "./harness.jsx";
 import { optionsOf } from "./select-helpers.js";
 import { activeRow, checkedRow, pickerList, pickerPanel, pickerRow, pickerRows, pickerSearch, pickerTabs, pickerTabsShown, rowMarks, rowName, rowNote, rowText, shownTab, showTab, typeInPicker } from "./model-select-helpers.js";
@@ -901,6 +902,7 @@ describe("one provider, several interfaces", () => {
     // Keeping it: the closed picker says whose model it is and that it cannot be used now (as for a model that is gone), the form
     // shows the level saved with it, and saving another field sends that field alone.
     cleanup();
+    forgetDrafts();
     await openForm({ agents: [agent], api: { patchAgent }, providers: [provider], edit: true });
     expect(modelBox().textContent).toBe("我的中转站 · o9-pro（当前，已不可用）");
     expect(levelOptions()).toEqual(["不思考", "最高"]);
@@ -1059,21 +1061,18 @@ describe("the page's decoration of the selector's menu (logos, a thin scrollbar,
     expect(screen.getByRole("heading", { name: "模型供应商" })).toBeTruthy();
   });
 
-  it("in the Agent form with something filled in, the gear asks first (离开会丢掉已填的内容): 留在这里 keeps the form as it is, 离开 goes", async () => {
+  it("in the Agent form with something filled in, the gear asks nothing: what was filled in is there on coming back", async () => {
     await openForm();
     fireEvent.change(inMain().getByLabelText("名称"), { target: { value: "MyBot" } });
     await openPicker();
     await click(within(pickerPanel()).getByRole("button", { name: "管理供应商" }));
-    expect(pickerPanel()).toBeNull();
-    const dialog = screen.getByRole("dialog", { name: "离开会丢掉已填的内容" });
-    await click(within(dialog).getByRole("button", { name: "留在这里" }));
-    expect(screen.queryByRole("dialog", { name: "离开会丢掉已填的内容" })).toBeNull();
-    expect(inMain().getByLabelText("名称").value).toBe("MyBot");
-    await openPicker();
-    await click(within(pickerPanel()).getByRole("button", { name: "管理供应商" }));
-    await click(within(screen.getByRole("dialog", { name: "离开会丢掉已填的内容" })).getByRole("button", { name: "离开" }));
-    expect(screen.queryByRole("dialog", { name: "离开会丢掉已填的内容" })).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.getByRole("heading", { name: "模型供应商" })).toBeTruthy();
+    await act(async () => {
+      window.history.back();
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    expect(inMain().getByLabelText("名称").value).toBe("MyBot");
   });
 
   it("a thin thumb at the list's right while it can scroll (sized and placed by what is shown of it), none while all of it is shown", async () => {

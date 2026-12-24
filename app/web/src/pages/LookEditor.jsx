@@ -181,7 +181,8 @@ export const lookJobLine = (look) =>
  * The description as the Agent form holds it (design §3-4): its own field, saved with 保存 together with the revision it is about, and
  * kept apart from the other settings — a new picture (a new revision) makes whatever was typed for the old one void. `agent`: the Agent
  * edited (null: the create form, which has no description yet); `run`: the form's own action runner (看图重写 is one of its actions, as 帮我起草 is);
- * `asSent(text)`: the text as it would be stored (the persona's rule); `onChangedElsewhere()`: the text I typed changed elsewhere meanwhile.
+ * `asSent(text)`: the text as it would be stored (the persona's rule); `onChangedElsewhere()`: the text I typed changed elsewhere meanwhile;
+ * `kept`: what `patch()` gave when the form was left unsaved (typed for another picture than the one there now, it is void as below).
  *
  * Returns `{picture, revision, box, gone, patch(), refused(code), ownChange(on)}`: whether there is a picture (only then is the box shown), the
  * `LookDescription` props that are the description's (`value`, `onChange`, `line`, `onRewrite`, `noModel`), the box's line when there is no
@@ -189,23 +190,25 @@ export const lookJobLine = (look) =>
  * nothing), whether a refusal of the save was the description's (`look_changed`: said under the box; the rest is sent again by 保存), and
  * what the 形象 field calls around its own change of the picture.
  */
-export function useLookDescription({ agent, run, asSent, onChangedElsewhere }) {
+export function useLookDescription({ agent, run, asSent, onChangedElsewhere, kept = null }) {
   const { actions } = useStore();
   const look = agent?.look ?? null;
   const revision = look?.revision ?? 0;
   const description = look?.description ?? "";
   const picture = Boolean(look?.picture);
-  const [text, setText] = useState(description);
+  const was = typeof kept?.lookDescription === "string" ? kept : null;
+  const still = was !== null && picture && was.lookRevision === revision;
+  const [text, setText] = useState(still ? was.lookDescription : description);
   const now = useRef(text);
   now.current = text;
   /** The owner typed (or 看图重写 filled) the box for the revision shown: only then is it sent. */
-  const typed = useRef(false);
+  const typed = useRef(still);
   /** The revision, text and picture of the look as this form last saw them. */
   const seen = useRef({ revision, description, picture });
   /** This form's own 形象 field is changing the picture (its own change says nothing about the text typed). */
   const own = useRef(false);
   /** The line under the box: `{tone, text, undo?}`, or null (the job's own line then, when the box is empty). */
-  const [line, setLine] = useState(null);
+  const [line, setLine] = useState(was && !still ? { tone: "warn", text: picture ? LOOK_TEXT.changed : LOOK_TEXT.removedElsewhere } : null);
   /** 看图重写 found no model that sees pictures: it is not offered any more. */
   const [noModel, setNoModel] = useState(false);
   const elsewhere = useRef(onChangedElsewhere);

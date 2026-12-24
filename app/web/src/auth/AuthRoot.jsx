@@ -4,7 +4,7 @@ import { bumpSessionEpoch, setAccount, setAccountChangedHandler, setTermsRequire
 import { createDataLayer } from "../data/store.jsx";
 import { ChunkBoundary } from "../ui/ChunkBoundary.jsx";
 import { AcceptTerms, Forgot, Loading, LoadFailed, Register, ResetPassword, SignIn, Verify } from "./screens.jsx";
-import { forgetDrafts } from "../data/drafts.js";
+import { draftsOf, forgetDrafts } from "../data/drafts.js";
 import { captureResetToken, decide, navigate, parseRoute, rememberReturn, takeReturn, takeVerifiedEmail, useLocation } from "./router.js";
 import { pushSessionEnded, registerPush, unregisterPush } from "../shell/push.js";
 import { startsInBackground, useOpenWhileSignedOut, useShellSession } from "../shell/useShell.js";
@@ -50,7 +50,7 @@ export function AuthRoot({ api = routes, createLayer = createDataLayer, children
     bumpSessionEpoch();
     setAccount(null);
     pushSessionEnded(); // (In the iOS shell: the badge goes; a no-op in a browser.)
-    forgetDrafts(); // (What was typed in a form, an API key among it, does not outlive the session: gone at sign-out, not at the next shell.)
+    forgetDrafts(); // (What was typed in a form does not outlive the session: gone at sign-out, not at the next shell.)
     boxRef.current.layer.forgetUnsent?.(); // (Nor do my unsent words outlive it in the browser's storage.)
     setSession((s) => (s.status === "out" ? s : { status: "out", expired: wasExpired && s.status === "in", deletion: s.deletion }));
   }, []);
@@ -69,6 +69,7 @@ export function AuthRoot({ api = routes, createLayer = createDataLayer, children
       accountId.current = me.id;
       // Every request from now on names this account (http.js `setAccount`): the service answers none for another.
       setAccount(me.id);
+      draftsOf(me.id);
       if (another || retired) {
         // Nothing of the account before is kept: its layer (retired at once: nothing more of it is applied, it signs nobody out; stopped
         // as the new one starts), what was typed in its forms.
