@@ -305,7 +305,7 @@ describe("发送 and why it waits", () => {
     await pick([fakeFile("a.txt", 5)]);
     expect(sendButton().disabled).toBe(true);
     expect(hints()).toContain("附件还在上传（0/1）");
-    await act(async () => uploads.fail(0, apiError(0, "network_error")));
+    await act(async () => uploads.fail(0, apiError(429, "rate_limited")));
     await flush();
     expect(sendButton().disabled).toBe(true);
     expect(hints()).toContain("有 1 个附件上传失败：重试或移除后再发送");

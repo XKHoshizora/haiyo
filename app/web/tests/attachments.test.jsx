@@ -306,7 +306,7 @@ describe("failures", () => {
 
   it("a network failure of the upload: retry uploads again; × removes it", async () => {
     const li = await failWith(apiError(0, "network_error"));
-    expect(within(li).getByText("网络不通，连上后点重试")).toBeTruthy();
+    expect(within(li).getByText("等网络恢复后自动上传")).toBeTruthy();
     fireEvent.click(within(li).getByRole("button", { name: "重试 a.txt" }));
     await flush();
     expect(uploads.uploadAttachment).toHaveBeenCalledTimes(2);

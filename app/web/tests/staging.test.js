@@ -133,7 +133,7 @@ describe("what a chip and a refused album say", () => {
     expect(chipFailureText({ code: "rate_limited" })).toBe("上传太频繁，稍后重试");
     expect(chipFailureText({ code: "rate_limited", reason: "busy" })).toBe("同时上传的文件太多，稍后重试");
     expect(chipFailureText({ code: "expired" })).toBe("这个附件已失效，重试会重新上传");
-    expect(chipFailureText({ code: "network_error" })).toBe("网络不通，连上后点重试");
+    expect(chipFailureText({ code: "network_error" })).toBe("等网络恢复后自动上传");
   });
 
   it("a refused album counts its files by state, in the order sent, expired, not yours", () => {
@@ -270,7 +270,7 @@ describe("a chip's upload", () => {
     env.up.finish(1);
     await settle();
     const [a, b] = env.staged(D1).items;
-    expect(a).toMatchObject({ status: "failed", error: { code: "network_error" }, text: "网络不通，连上后点重试" });
+    expect(a).toMatchObject({ status: "failed", error: { code: "network_error" }, text: "等网络恢复后自动上传" });
     expect(b).toMatchObject({ status: "done" });
     expect(env.actions.retryStaged(D1, a.key)).toMatchObject({ ok: true });
     await settle();
@@ -278,6 +278,51 @@ describe("a chip's upload", () => {
     env.up.finish(2);
     await settle();
     expect(env.staged(D1).items[0]).toMatchObject({ status: "done", id: ATT(3).id, error: null });
+  });
+
+  it("kept back by the network alone, files go up again by themselves once the service answers; what else failed waits for 重试", async () => {
+    let there = false;
+    const getSite = vi.fn(async () => (there ? { attachmentsPerMessage: 10 } : Promise.reject(lost())));
+    const env = await loaded({ getSite, sendAlbum: vi.fn(async (_id, body) => ({ message: album(D1, 4, ME_ID, ["a", "b"], { clientTxn: body.clientTxn }) })) });
+    const sent = () => env.up.calls.map((c) => c.file.name);
+    const states = () => env.staged(D1).items.map((i) => i.status);
+    env.actions.stage(D1, ["a", "b", "c"].map((name) => fakeFile(name)));
+    env.up.fail(0, lost());
+    env.up.fail(1, lost());
+    await settle();
+    expect(env.staged(D1).block).toBe("附件还在上传（0/3）");
+    env.up.fail(2, apiError(429, "rate_limited"));
+    await settle();
+    expect(env.staged(D1).block).toBe("有 3 个附件上传失败：重试或移除后再发送");
+    env.actions.unstage(D1, env.staged(D1).items[2].key);
+    expect(env.staged(D1).block).toBe("网络恢复后会自动上传 2 个附件，传完就能发送");
+
+    // Asked for a small thing first: while there is no answer nothing moves in the page.
+    env.timers.advance(5_000);
+    await settle();
+    expect([getSite.mock.calls.length, sent(), states()]).toEqual([1, ["a", "b", "c"], ["failed", "failed"]]);
+    there = true;
+    env.actions.stage(D1, [fakeFile("d")]);
+    env.up.fail(3, apiError(429, "rate_limited"));
+    env.timers.advance(10_000);
+    await settle();
+    expect([sent(), states()]).toEqual([["a", "b", "c", "d", "a", "b"], ["uploading", "uploading", "failed"]]);
+
+    // One that fails once more though the service answers is not sent over and over; the network back, it goes again.
+    env.up.finish(4);
+    env.up.fail(5, lost());
+    await settle();
+    env.timers.advance(600_000);
+    await settle();
+    expect([sent().length, states()]).toEqual([6, ["done", "failed", "failed"]]);
+    env.transport.socket.drop(1006);
+    env.timers.advance(60_000);
+    await settle();
+    expect(sent().slice(6)).toEqual(["b"]);
+    env.up.finish(6);
+    await settle();
+    env.actions.unstage(D1, env.staged(D1).items[2].key);
+    expect(env.staged(D1).ready).toBe(true);
   });
 
   it("the hourly 429 fails the chip at once 「上传太频繁，稍后重试」", async () => {
@@ -383,7 +428,7 @@ describe("发送: whether it may go (the staged view)", () => {
     env.up.finish(0);
     await settle();
     expect(env.staged(D1)).toMatchObject({ ready: false, block: "附件还在上传（1/3）" });
-    env.up.fail(1, apiError(0, "network_error"));
+    env.up.fail(1, apiError(429, "rate_limited"));
     env.up.finish(2);
     await settle();
     expect(env.staged(D1)).toMatchObject({ ready: false, block: "有 1 个附件上传失败：重试或移除后再发送" });
