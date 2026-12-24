@@ -3,6 +3,7 @@ import { siteDay } from "../src/accounts/store.ts";
 import { FILED_AWAY, WINDOW } from "../src/agents/context.ts";
 import { SUMMARY_FILES } from "../src/agents/runtime/prompt.ts";
 import { READ_FILE } from "../src/agents/tools/file.ts";
+import { readPlaced } from "../src/agents/summary/store.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import { weight } from "../src/metering/tokens.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
@@ -402,6 +403,29 @@ it("what the owner picked of the Agent's options is in what the summary is made 
   await say(w.owner, w.conv, "在吗");
   await reply(true);
   expect(turnsOf(summaryCalls()[0]!)).toContain("点了选项「素朴」，问的是「哪种样式？」");
+});
+
+it("a tap is read for a summary only with its question inside what that summary covers: who joined between the two is never told the question", async () => {
+  const [v, m] = [await signUp(app, "wqv"), await signUp(app, "wqm")];
+  const g = await group(app, v, "群", [m, await signUp(app, "wqn")]);
+  const agent = await mustCreateAgent(app, v, { handle: "wq_bot", model: { source: "site", id: "free" }, persona: "你说话简短。", memory: false });
+  expect((await api(app, v, "POST", `/api/conversations/${g}/members`, { principalId: agent.id })).status).toBe(201);
+  const text = `@${agent.handle} 帮我选个封面`;
+  expect((await api(app, v, "POST", `/api/conversations/${g}/messages`, { text, clientTxn: "wqask", mentions: [{ id: agent.id, start: 0, length: agent.handle.length + 1 }] })).status).toBe(201);
+  gateway.callTools([{ name: "offer_choices", input: { question: "哪种样式？", options: ["典雅", "素朴"] } }]).reply("你喜欢哪种？");
+  expect(await app.agentWorker.runOnce()).toBe(true);
+  const { rows } = await db.query<{ seq: string }>("select seq::text from messages where conversation_id = $1 and body ? 'card'", [g]);
+  const card = Number(rows[0]!.seq);
+  const between = (await db.tx((tx) => insertMessage(tx, g, m.id, "text", { text: "我也看看" }, null))).seq;
+  expect((await api(app, v, "POST", `/api/conversations/${g}/messages/${card}/card`, { option: 1, clientTxn: "wqtap" })).status).toBe(201);
+  const read = async (after: number, from?: number) =>
+    (await readPlaced(db, { agentId: agent.id, ownerId: v.id, conversationId: g, group: true }, after, 1_000, 100, from)).map((l) => l.text).at(-1);
+  // One that begins with the question, or goes on from one that did, has it; one that begins after the question has nothing of either.
+  expect(await read(0)).toBe("（点了选项「素朴」，问的是「哪种样式？」）");
+  expect(await read(card, 1)).toBe("（点了选项「素朴」，问的是「哪种样式？」）");
+  expect(await read(between - 1)).toBe("");
+  gateway.reply("好。");
+  while (await app.agentWorker.runOnce());
 });
 
 it("in a group nothing changes: the same model is given the words that fit there, and no summary is asked for", async () => {

@@ -408,7 +408,7 @@ export async function runSummary(deps: SummaryDeps, job: SummaryJob, ctx: Summar
   // line is its key; whom its words call is in the words, so of two of one name it is said there which (`sayWhich`).
   const { read, people } = await db.tx(async (t) => {
     await t.query("set transaction isolation level repeatable read, read only");
-    const placed = await readPlaced(t, reader, start, job.upTo, limit + 1);
+    const placed = await readPlaced(t, reader, start, job.upTo, limit + 1, old?.fromSeq);
     const namesakes = reader.group && placed.some((m) => m.mentions !== null) ? await namesakesHere(t, job.conversationId) : NO_NAMESAKES;
     const read = placed.map((m) => ({ ...m, text: sayWhich(m.text, m.mentions, namesakes) }));
     return { read, people: await peopleNow(t, reader, [...new Set([...(old === null ? [] : whoIn(old.items)), ...read.map((m) => m.senderId)])]) };

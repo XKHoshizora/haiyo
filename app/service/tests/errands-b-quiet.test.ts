@@ -675,6 +675,11 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
     "select id, conversation_id, principal_id, role, joined_seq, left_seq, read_seq from memberships",
     "a current membership is read without `left_seq`, which is null in every row read (conversations/store.ts `currentMembership`): a column less",
   ],
+  [
+    shapeOf("m.removed_at is null and m.kind in ('text', 'file', 'tap') and (m.body -> 'fixed')"),
+    shapeOf("m.removed_at is null and m.kind in ('text', 'file') and (m.body -> 'fixed')"),
+    "what somebody picked of an Agent's options is among the messages a summary is made of, so also in the count of what a reply left out (agents/summary/store.ts `PLACED_WHERE`, 2026-12-24): a kind more in the same predicate, no statement more, no lock more",
+  ],
   // (Last: the entries above spell some statements by calling today's helpers — L3's `lookSeenSql` — whose text holds the disable's
   // predicate; these then take it out of the statements no entry above rewrote.)
   // Account deletion (migration 149): principals/active.ts `principalDisabledSql` also reads a person who asked to leave or was erased,

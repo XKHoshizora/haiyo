@@ -81,8 +81,12 @@ export interface PlacedMessage {
 /** A tap as a summary reads it: nobody is named in it, for who tapped is the message's sender. */
 export const pickedText = (question: string, option: string): string => `（点了选项「${option}」，问的是「${question}」）`;
 
-/** The first `limit` messages `r` reads whose place is after `after` and at most `upto`, by place and then seq. */
-export async function readPlaced(q: Queryable, r: PlacedReader, after: number, upto: number, limit: number): Promise<PlacedMessage[]> {
+/**
+ * The first `limit` messages `r` reads whose place is after `after` and at most `upto`, by place and then seq. `from`: where the summary
+ * they go on from begins (`Summary.fromSeq`); absent, it begins with the first of them. A tap whose question lies before that has no
+ * text, as in a reply (agents/context.ts `loadPage`): the summary is shown to whoever joined before its beginning, not before the question.
+ */
+export async function readPlaced(q: Queryable, r: PlacedReader, after: number, upto: number, limit: number, from?: number): Promise<PlacedMessage[]> {
   if (upto <= after) return [];
   const { rows } = await q.query<{
     at: string;
@@ -106,9 +110,10 @@ export async function readPlaced(q: Queryable, r: PlacedReader, after: number, u
     [...placedParams(r, after, upto), limit],
   );
   const cards = await cardsFor(q, [r.agentId], rows.flatMap((row) => row.tap ?? []));
+  const begins = from ?? Number(rows[0]?.at);
   const picked = (id: string): string => {
     const c = cards.get(`${r.agentId}|${id}`);
-    return c === undefined || c.selected === null ? "" : pickedText(c.card.question, c.card.options[c.selected]!);
+    return c === undefined || c.selected === null || Number(c.seq) < begins ? "" : pickedText(c.card.question, c.card.options[c.selected]!);
   };
   return rows.map((row) => ({
     at: Number(row.at),

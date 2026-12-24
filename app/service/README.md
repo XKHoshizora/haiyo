@@ -8548,7 +8548,8 @@ The job reads
 the pair's messages placed after what its summary covers (none: after where the Agent may be shown the conversation from, its
 joining and the latest new topic) up to the last one left out, as the Agent can see them (the one visibility rule, the Agent as
 reader): in its own conversation the owner's and its own, in a group everyone's; text and file messages and what somebody picked of an
-Agent's options (as the question and the option, `pickedText`), never a notice, the
+Agent's options (as the question and the option, `pickedText`; without a word where the question lies before what the summary covers,
+which somebody shown the summary may not have been there for), never a notice, the
 fixed greeting, a quote, a file's content or what a reply looked up — each its text (a file as `[文件：name]`, an image as
 `[图片：name]`, and its caption),
 cleaned as a review's are (`cleanText`) and cut at `reviewMessageWeight`; at most 200 messages and at most a review's input
