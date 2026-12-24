@@ -2781,14 +2781,14 @@ describe("Agents in a group (batch 2C)", () => {
     }
   };
 
-  it("a group's header has no model picker; its details panel has one at the right of each Agent of mine, and of nobody else, saying the change is everywhere", async () => {
+  it("a group's header has no model picker; 群资料 has one at the right of each Agent of mine, and of nobody else, saying the change is everywhere", async () => {
     const patchAgent = vi.fn(keepAgent);
     await openGroup([], { api: { patchAgent } });
     expect(document.querySelector(".chat-head").querySelector('[aria-haspopup="dialog"]')).toBeNull();
-    await click(screen.getByRole("button", { name: "会话资料" }));
+    await click(screen.getByRole("button", { name: "群资料" }));
     const side = document.querySelector(".side-col");
     expect([...side.querySelectorAll(".kv-row dt")].map((dt) => dt.textContent)).not.toContain("模型");
-    const rows = () => [...side.querySelectorAll(".side-list li")];
+    const rows = () => [...side.querySelectorAll(".member-rows li")];
     const rowOf = (name) => rows().find((li) => li.querySelector(".identity-line strong").textContent === name);
     // 安的助手 is 小安's Agent; the people have no model.
     for (const li of rows().filter((li) => li !== rowOf("小助手"))) expect(li.querySelector('[aria-haspopup="dialog"]')).toBeNull();

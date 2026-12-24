@@ -60,13 +60,12 @@ test("the adjust dialog, its error state, and the group's avatar controls", asyn
   await openChat(ann.page, title);
   await chatPane(ann.page, title).getByRole("button", { name: "群资料" }).click();
   const profile = ann.page.getByRole("region", { name: "群资料" });
-  await profile.getByRole("tab", { name: "群设置" }).click();
   await shot(ann.page, "group-info-creator-no-picture-1280x800");
   const set = await pickAvatarUi(ann.page, "更换头像", picture("team.png", 700, 900));
   await set.getByRole("button", { name: "保存", exact: true }).click();
   await expect(set).toBeHidden();
   await expect(profile.getByRole("button", { name: "移除头像" })).toBeVisible();
-  await expect(profile.locator(".profile-head .group-picture img")).toBeVisible();
+  await expect(profile.locator(".side-hero .group-picture img")).toBeVisible();
   await shot(ann.page, "group-info-creator-1280x800");
   await ann.page.setViewportSize(PHONE);
   await shot(ann.page, "group-info-creator-360x740");
@@ -75,8 +74,7 @@ test("the adjust dialog, its error state, and the group's avatar controls", asyn
   await openChat(bo.page, title);
   await chatPane(bo.page, title).getByRole("button", { name: "群资料" }).click();
   const boProfile = bo.page.getByRole("region", { name: "群资料" });
-  await boProfile.getByRole("tab", { name: "群设置" }).click();
-  await expect(boProfile.locator(".profile-head .group-picture img")).toBeVisible();
+  await expect(boProfile.locator(".side-hero .group-picture img")).toBeVisible();
   await shot(bo.page, "group-info-member-1280x800");
   expect(groupId).toBeTruthy();
 });

@@ -31,7 +31,7 @@ const TABLE = [
   [{ section: "settings", pane: "list" }, "/settings", null, "/", null],
   ...["profile", "providers", "usage", "memory", "blocks"].map((page) => [{ section: "settings", pane: "main", settingsPage: page }, `/settings/${page}`, null, "/settings", null]),
 ];
-const BASE = { section: "chat", pane: "list", convId: null, view: "chat", contactId: null, agentId: null, agentView: "detail", settingsPage: "profile", providerId: null, detailsOpen: false, agentTab: "profile", profileTab: "members", opening: null };
+const BASE = { section: "chat", pane: "list", convId: null, view: "chat", contactId: null, agentId: null, agentView: "detail", settingsPage: "profile", providerId: null, detailsOpen: false, agentTab: "profile", opening: null };
 
 describe("the address of every place, and back", () => {
   it.each(TABLE)("%j is %s (overlay %s), its parent %s", (patch, path, overlay, parentPath, parentOverlay) => {
@@ -260,7 +260,7 @@ describe("closing a page with its own button", () => {
     expect(navNow().agentTab).toBe("memory");
   });
 
-  it("group info → 返回群聊 is the conversation, then the list", async () => {
+  it("group info → its 关闭 is the conversation, then the list", async () => {
     render(<Probe />);
     await settle();
     await go(chatOf(C1));
@@ -325,7 +325,7 @@ describe("a cold start draws its address and makes no entry (I3)", () => {
 });
 
 describe("an entry rewritten below another is not mistaken for its parent (m2)", () => {
-  it("cold /chat/A, group info, Back, 返回列表 (replaces /chat/A with /), Forward, 返回群聊: replaces by the parent, it does not go back to the list", async () => {
+  it("cold /chat/A, group info, Back, 返回列表 (replaces /chat/A with /), Forward, 关闭: replaces by the parent, it does not go back to the list", async () => {
     window.history.replaceState(null, "", `/chat/${C1}`);
     render(<Probe />);
     await settle();
