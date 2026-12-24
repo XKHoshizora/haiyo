@@ -35,6 +35,8 @@ export const timerSpec: ToolSpec = {
     required: ["do"],
     additionalProperties: false,
   },
+  // (A model that has written the task and its time often leaves out `do`: agents/timers/tool.ts `doingOf`.)
+  asWritten: ["do"],
 };
 
 /** The notes of the tool's answers (said to the model, never posted). */
@@ -51,7 +53,8 @@ export const TIMER_NOTES = {
   owner_only: "只有你的主人亲口说的才能定时、改或停。这次什么也没做，照实告诉对方。",
   ended: "主人这句话定的这一件已经停了或做完了，没有再定。照实告诉主人。",
   same: "同一句话里已经有同样的一件是这个时间（见 number），没有改。",
-  not_found: "没有这个编号。先用 list 看看定好的。",
+  which: "还什么都没动：编号只能用 timers 里的。照主人说的是哪一件，用它的编号再调用一次；看不出是哪件，就问主人。",
+  none: "现在没有定着的事，什么都没动。照实告诉主人。",
   full: "已经定了很多件事，这次没有定。照实告诉主人，可以先停掉用不上的。",
 } as const;
 

@@ -3085,6 +3085,12 @@ wording's own numbers are the `timer_lines` row of the same run, on the tuning h
 operator, stops the timer, clears its note and cancels a reply of it that waits; its note is shown only to who could read the earliest of
 them. An option tapped stands at the message that offered it. `change` keeps the lines of the timer it moves.
 
+`change` and `stop` take only a number this reply was told: by `list`, or by a timer it set or changed itself. Nothing else shows a model
+its numbers, and one that has not looked writes `1` all the same: such a call moves nothing and is answered with the list (`which`), so
+that the next one names the right timer. A call that leaves `do` out, as some models do once they have written the rest, is what the rest
+says: a task is one to set, a number with a new time one to change; with neither it is told what is missing (since 2026-12-24: until then
+it could not run at all, and the owner was told that no reminder could be set).
+
 `what` is required: the Agent's own few words, never the owner's sentence copied. The next moment is counted in the
 OWNER's zone (`accounts.time_zone`): a clock time a spring-forward night skips moves on by the gap, one that happens twice is the first,
 day 31 is the last day of a shorter month; relative times count from the owner's message, and one message makes one running timer per

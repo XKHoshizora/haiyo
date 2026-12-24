@@ -209,6 +209,7 @@ export const toolsMethods = {
         { runId: run.id, agentId: run.agentId, ownerId: run.ownerId, conversationId: run.conversationId, place },
         call.input,
         (flags.timers ??= []),
+        (flags.timerNumbers ??= new Set()),
       );
     }
     // Who may be told what (agents/tell/tool.ts): kept or taken back in its own transaction, in the owner's own conversation alone.

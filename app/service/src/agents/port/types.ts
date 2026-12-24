@@ -191,6 +191,8 @@ export interface RunFlags {
   timed?: Timed;
   /** The timers this reply's `timer` calls set or changed: its post carries them, and the line goes under it. */
   timers?: string[];
+  /** The numbers those calls were told, the only ones a later one may name (agents/timers/tool.ts). */
+  timerNumbers?: Set<number>;
   /** Only for an ordinary answer to a person or a turn kept by an Agent room. The last
    * round and the actual post supply the remaining two facts. None goes in diagnostics. */
   ending?: {

@@ -487,6 +487,7 @@ describe("every line it was made from", () => {
       return ask(...args);
     };
     try {
+      gateway.callTools([{ name: TIMER, input: { do: "list" } }]);
       expect(await answers("那先不改。", { do: "change", number: 1, time: "09:30" })).toMatchObject({ state: "owner_only" });
     } finally {
       judge.ask = ask;

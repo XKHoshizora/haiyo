@@ -178,8 +178,8 @@ function ofType(value: unknown, type: unknown): boolean {
 /**
  * Whether a call's `input` is one its tool takes, by a small reading of the tool's schema (the gateway checks none): an
  * object for an object schema; every `required` key there; each key it has of the primitive type its property names;
- * no other key when `additionalProperties` is false. Keys are read as the input's own. `asWritten`: keys whose value the tool reads
- * for itself, of whatever type (models/gateway.ts `ToolSpec`).
+ * no other key when `additionalProperties` is false. Keys are read as the input's own. `asWritten`: keys the tool reads for itself, of
+ * whatever type, or left out (models/gateway.ts `ToolSpec`).
  */
 export function fitsSchema(input: unknown, schema: Readonly<Record<string, unknown>>, asWritten: readonly string[] = []): boolean {
   const s = schema as Schema;
@@ -187,7 +187,7 @@ export function fitsSchema(input: unknown, schema: Readonly<Record<string, unkno
   if (!isRecord(input)) return true;
   const properties = isRecord(s.properties) ? s.properties : {};
   const required = Array.isArray(s.required) ? s.required.filter((k): k is string => typeof k === "string") : [];
-  if (!required.every((k) => Object.hasOwn(input, k))) return false;
+  if (!required.every((k) => Object.hasOwn(input, k) || asWritten.includes(k))) return false;
   for (const key of Object.keys(input)) {
     const property = Object.hasOwn(properties, key) ? properties[key] : undefined;
     if (property === undefined) {
