@@ -152,7 +152,7 @@ export const toolsMethods = {
       // A reply whose files already take every place one message has (`ATTACHMENTS_PER_MESSAGE`: its one, or an album's 10) has none for
       // a picture: said before anything is reserved or sent — as `send_file` counts a picture the reply holds (tools/send-file.ts), so
       // neither ever stores what its post could not carry.
-      const { attachmentsPerMessage } = this.deps.config;
+      const { attachmentsPerMessage, attachmentQuotaBytes, attachmentSiteQuotaBytes } = this.deps.config;
       if ((flags.files?.length ?? 0) >= attachmentsPerMessage) {
         return Promise.resolve({ output: { error: attachmentsPerMessage < ALBUM_MIN ? IMAGE_AFTER_FILE : imageMessageFull(attachmentsPerMessage) } });
       }
