@@ -158,8 +158,8 @@ export interface NotePatch {
   seenBack?: { before: string; after: string };
   /** The conversation the note began in: `null` clears it, left out keeps it (what to write is origin.ts's rule; an undo writes what was recorded). */
   originConversationId?: string | null;
-  /** The owner typed its words anew: a note of theirs from now on, whoever wrote it first. Left out keeps it. */
-  origin?: "owner";
+  /** Whose words it holds from now on: the owner typed them anew (`owner`), or an Agent wrote over the owner's (`review`). Left out keeps it. */
+  origin?: "owner" | "review";
 }
 
 /** Changes the fields given of a note of `room` (under `lockRoom`); false when `room` has no such note. Every call bumps `updated_at`, even when no value changes: it is how a change knows the owner touched a note since. */

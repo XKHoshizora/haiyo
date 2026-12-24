@@ -581,7 +581,7 @@ export function start(
   function applyRunAnswer(model, id, answer) {
     if (holdsGroupRuns(model.conversations[id]?.type)) return applyGroupRuns(model, id, answer);
     if (model.conversations[id]?.type !== "agent" || answer?.run === undefined) return model;
-    return applyRun(model, id, answer.run, { ordered: false, activity: answer.activity });
+    return applyRun(model, id, answer.run, { ordered: false, activity: answer.activity, after: answer.after });
   }
 
   /** One fetch: an Agent conversation's run first, else a group's Agent replies. */

@@ -787,8 +787,8 @@ describe("which of my Agents is to be its friend", () => {
     return screen.getAllByRole("option").map((o) => o.textContent);
   };
 
-  it("two of one name show their account names beside it, any other its name alone", async () => {
-    expect(await namesOffered([AG1, "小助手", "@me.helper"], [AG2, "小助手", "@me.second"], [AG3, "朵朵", "@me.duo"])).toEqual(["小助手（@me.helper）", "小助手（@me.second）", "朵朵"]);
+  it("two of one name show their account names beside it, any other its name alone; in 通讯录's order", async () => {
+    expect(await namesOffered([AG1, "小助手", "@me.helper"], [AG2, "小助手", "@me.second"], [AG3, "朵朵", "@me.duo"])).toEqual(["朵朵", "小助手（@me.helper）", "小助手（@me.second）"]);
   });
 });
 

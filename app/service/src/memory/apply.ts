@@ -95,6 +95,8 @@ export interface StoredOp extends AppliedOp {
   /** A `replace` or `merge`: the note's origin conversation before the change and after it (origin.ts decides; undo puts `originBefore` back). Absent in changes made before: those leave the origin alone. */
   originBefore?: string | null;
   originAfter?: string | null;
+  /** A `replace` or `merge` that put an Agent's words over ones the owner had typed (`origin` owner): the note is no longer theirs, and is again once undone. */
+  overOwners?: true;
   /**
    * When the owner had last said that the note is not for others (`ExactNote.keptAt`). After: of a `merge` what the joined note takes, the
    * latest of its notes; of an `add` or a `replace` when they said it of what was written (`ApplyOpts.keptAt`), or of a note removed with it. Absent in changes made before
@@ -489,7 +491,7 @@ function plan(
       const verdict = locked !== undefined ? { vault: true, unsure: false } : opts.vaults.get(vaultKey(note.kind, text));
       const vault = intoVaultOnly(note, verdict);
       const originAfter = keptOrigin(note.originConversationId, { from: "conversation", id: opts.originConversationId });
-      stored.push({ ...s, after: text, vaultAfter: vault.vault, vaultByAfter: vault.by, unsureAfter: vault.unsure, originBefore: note.originConversationId, originAfter, ...said });
+      stored.push({ ...s, after: text, vaultAfter: vault.vault, vaultByAfter: vault.by, unsureAfter: vault.unsure, originBefore: note.originConversationId, originAfter, ...(note.origin === "owner" ? { overOwners: true as const } : {}), ...said });
       if (waits(note, verdict)) waiting.add(stored.at(-1)!);
     }
   }
@@ -539,6 +541,7 @@ async function execute(t: Tx, w: Ids, stored: StoredOp[], waiting: ReadonlySet<S
       took = await updateNote(t, room, s.noteId!, {
         ...(s.vaultAfter === true ? { text: s.after!, vault: true, vaultBy: s.vaultByAfter!, unsure: s.unsureAfter!, waiting: waiting.has(s) } : { text: s.after! }),
         ...(s.keepSeen ? {} : { seenAt: "now" as const }),
+        ...(s.overOwners ? { origin: "review" as const } : {}),
         ...(s.originAfter !== undefined ? { originConversationId: s.originAfter } : {}),
       });
     } else if (s.op === "remove") {
@@ -555,6 +558,7 @@ async function execute(t: Tx, w: Ids, stored: StoredOp[], waiting: ReadonlySet<S
         unsure: s.unsureAfter!,
         strength: s.strengthAfter!,
         seenAt: s.seenAtAfter!,
+        ...(s.overOwners ? { origin: "review" as const } : {}),
         ...(s.originAfter !== undefined ? { originConversationId: s.originAfter } : {}),
       });
       if (took && s.keptAtAfter != null) await putKept(t, room, s.noteId!, s.keptAtAfter);
@@ -738,6 +742,8 @@ function planDream(state: State, who: Who, ops: DreamOp[], refs: Map<string, { k
           unsureAfter: vault.unsure,
           originBefore: into.originConversationId,
           originAfter: keptOrigin(into.originConversationId, { from: "notes", origins: [...sources.map((n) => n.originConversationId), ...(opts.heardIn === undefined ? [] : [opts.heardIn])] }),
+          // (Notes that are all the owner's, joined, are still what they wrote.)
+          ...(into.origin === "owner" && sources.some((n) => n.origin !== "owner") ? { overOwners: true as const } : {}),
           strengthAfter: sources.reduce((sum, n) => sum + n.strength, 0),
           seenAtAfter: sources.map((n) => state.exact.get(n.id)!.seenAt).sort().at(-1)!,
           keptAtAfter: latest(sources.map((n) => state.exact.get(n.id)!.keptAt)),
@@ -1117,6 +1123,7 @@ export async function undoChange(t: Tx, ownerId: string, changeId: string, rooms
         // What the owner has mentioned since stays on top of what was recorded.
         strengthBack: { before: s.strengthBefore!, after: s.strengthAfter! },
         seenBack: { before: s.seenAtBefore!, after: s.seenAtAfter! },
+        ...(s.overOwners ? { origin: "owner" as const } : {}),
         ...(s.originBefore !== undefined ? { originConversationId: s.originBefore } : {}),
       });
       await putKept(t, at, s.noteId!, since ?? s.keptAtBefore ?? null);
@@ -1135,6 +1142,7 @@ export async function undoChange(t: Tx, ownerId: string, changeId: string, rooms
         unsure: s.unsureBefore!,
         updatedAt: s.updatedAtBefore!,
         ...(s.op === "replace" && s.seenAtBefore != null && s.seenAtAfter != null ? { seenBack: { before: s.seenAtBefore, after: s.seenAtAfter } } : {}),
+        ...(s.overOwners ? { origin: "owner" as const } : {}),
         ...(s.op === "replace" && s.originBefore !== undefined ? { originConversationId: s.originBefore } : {}),
       });
     }

@@ -1151,6 +1151,32 @@ describe("a note that waits for its judgement (memory/waiting.ts)", () => {
     expect(await seen(w)).toEqual([["喜欢喝茶", true, false]]);
   });
 
+  it("a note the owner typed is no longer theirs once a review writes over it, or what an Agent learned is joined to it; undone, it is theirs again", async () => {
+    const w = await world();
+    const typed = async (text: string) => {
+      const id = await seed(w, "owner", text);
+      await db.query("update owner_notes set origin = 'owner' where id = $1", [id]);
+      return id;
+    };
+    const a = await typed("喝茶");
+    const origins = async () => (await ownerNotes(w)).map((n) => [n.text, n.origin]);
+    expect(await origins()).toEqual([["喝茶", "owner"]]);
+    const over = await run(w, [{ op: "replace", ref: "a", text: "喝绿茶" }], new Map([["a", ref("owner", a)]]));
+    expect(await origins()).toEqual([["喝绿茶", "review"]]);
+    expect(await undo(w, over!.changeId!)).toBe("undone");
+    expect(await origins()).toEqual([["喝茶", "owner"]]);
+    await run(w, [{ op: "add", kind: "owner", text: "爱喝绿茶" }], new Map());
+    const learned = (await ownerNotes(w)).find((n) => n.origin === "review")!.id;
+    const joined = await dream(w, [{ op: "merge", into: "a", from: ["b"], text: "喝茶，爱喝绿茶" }], { a, b: learned });
+    expect(await origins()).toEqual([["喝茶，爱喝绿茶", "review"]]);
+    expect(await undo(w, joined!.changeId!)).toBe("undone");
+    expect((await origins()).sort()).toEqual([["喝茶", "owner"], ["爱喝绿茶", "review"]].sort());
+    // Two they typed, joined: still what they wrote.
+    const b = await typed("不喝咖啡");
+    await dream(w, [{ op: "merge", into: "a", from: ["b"], text: "喝茶，不喝咖啡" }], { a, b });
+    expect((await origins()).sort()).toEqual([["喝茶，不喝咖啡", "owner"], ["爱喝绿茶", "review"]].sort());
+  });
+
   it("notes joined, split or restated wait for nothing: they stay in the vault, and so do the notes an undo of it brings back", async () => {
     const w = await world();
     const a = await waitingSeed(w, "owner", "喜欢喝茶");

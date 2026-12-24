@@ -135,7 +135,8 @@ export const OPENING_WAIT_MS = 8000;
 /**
  * `nav.opening` ({convId} or {peerId}; `replace` as the move that asked would have had) names a conversation the screen wants to show
  * as soon as it is in state (created or accepted a moment ago). It opens it, or gives up after OPENING_WAIT_MS. A `replace` is kept
- * only while the person is still on the page that asked: once they have moved on, the entry they are in is theirs, and the chat is a push.
+ * only while the person is still on the page that asked: once they have moved on, the entry they are in is theirs, and the chat is a push —
+ * which takes no cursor: what they are typing is not for it.
  */
 function useOpenWhenPresent(state, dispatch) {
   const { opening } = state.nav;
@@ -159,7 +160,8 @@ function useOpenWhenPresent(state, dispatch) {
       jumpTo(targetId, opening.seq);
       return;
     }
-    dispatch({ type: "nav/openConv", convId: targetId, replace: opening.replace === true && askedAt.current === here, patch: { opening: null } });
+    const stayed = askedAt.current === here;
+    dispatch({ type: "nav/openConv", convId: targetId, reading: !stayed, replace: opening.replace === true && stayed, patch: { opening: null } });
   }, [opening, targetId, dispatch, jumpTo]);
   useEffect(() => {
     if (!opening) return undefined;

@@ -106,7 +106,10 @@ files have one each and `image-viewer.spec.mjs` has two. Registration defaults t
   tree has come; of a reply being written, what comes after the newest tree goes on in that tree's last block (`src/ui/growingEnd.js`), and
   nothing of the tree is drawn again for it; `src/ui/markdownView.jsx` renders only texts near the visible part of a conversation, within 30 000
   elements per conversation, and turns texts rich at most 3 000 elements per animation frame (also when the tree was
-  already kept: a conversation opened again). No raw HTML, http(s) links only (and an
+  already kept: a conversation opened again). Two things are read otherwise than Markdown has them (`markdownPipeline.js`, so in the viewer of Word
+  and Markdown files as well): `**…**` beside Chinese, Japanese or Korean, which put no space around it, is bold also when a mark stands inside it
+  (`**注意：**请带伞`); and nothing written is left out or renumbered — an address or a footnote nothing refers to, a table row's cells beyond its
+  header, a list that begins at 1 again. No raw HTML, http(s) links only (and an
   e-mail address that is itself the text), images as links, nothing fetched; maths is `$$…$$` only. A link's content is one plain text, always followed by one space and its real host in ASCII brackets
   (`文档 (docs.example)`); bidirectional controls are removed from everything shown. Which addresses written in a text are links is
   the one rule of `../shared/addresses.mjs`, which the service reads as well: with `https://` or without (`example.org/books`,

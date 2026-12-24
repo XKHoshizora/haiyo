@@ -128,6 +128,54 @@ describe("what an Agent's Markdown renders to", () => {
     expect(container.querySelector(".md strong").textContent).toBe("粗体");
   });
 
+  it("bold beside Chinese, Japanese and Korean, which put no space around it: its words are bold and no star is left", async () => {
+    const cases = [
+      ["**注意：**请带伞，记得**拿**", ["注意：", "拿"]],
+      ["他说**“好”**就走了", ["“好”"]],
+      ["使用**`code`**后", ["code"]],
+      ["**周六（12/26）**下午，**不是**周日", ["周六（12/26）", "不是"]],
+      ["**A：**one **B：**two", ["A：", "B："]],
+      ["**「B」**です", ["「B」"]],
+      ["**안녕하세요!**라고", ["안녕하세요!"]],
+      ["**重点：** 有空格", ["重点："]],
+    ];
+    for (const [text, bold] of cases) {
+      const bubble = await show(text);
+      expect([...bubble.querySelectorAll("strong")].map((b) => b.textContent), text).toEqual(bold);
+      expect(bubble.textContent, text).toBe(text.replace(/[*`]/g, ""));
+      cleanup();
+    }
+    // Not bold: a star written with a backslash, in code, never closed, between spaces, and the arguments of a call.
+    for (const text of ["\\*\\*注意：\\*\\*请", "`**注意：**请`", "**没关上，后面", "a ** b ** c", "f(**kwargs) 和 g(**opts)"]) {
+      const bubble = await show(text);
+      expect(bubble.querySelector("strong"), text).toBeNull();
+      expect(bubble.textContent, text).toBe(text.replace(/[\\`]/g, ""));
+      cleanup();
+    }
+    // One `*` is read as it was.
+    expect((await show("（3+2）*4*（5+1）")).querySelector("em").textContent).toBe("4");
+  });
+
+  it("nothing written is left out: an address nothing refers to, a footnote nothing calls, a cell beyond the header; a list that begins at 1 again does", async () => {
+    const sources = await show("看 [文档][1]。\n\n[1]: https://example.com/a\n[2]: https://example.com/source\n\n[^3]: 注三");
+    expect(hrefs(sources)).toEqual(["https://example.com/a", "https://example.com/source"]);
+    expect([...sources.querySelectorAll("p")].slice(1).map((p) => p.textContent)).toEqual(["[2]: https://example.com/source (example.com)", "[^3]: 注三"]);
+    cleanup();
+    const table = await show("| 项 | 数 |\n| --- | ---: |\n| 水 | 2 | 每人一瓶 |\n| 伞 |");
+    expect([...table.querySelectorAll("tr")].map((tr) => [...tr.children].map((cell) => cell.textContent))).toEqual([["项", "数", ""], ["水", "2", "每人一瓶"], ["伞", "", ""]]);
+    cleanup();
+    const lists = await show("1. a\n2. b\n\n1. c\n2. d\n\n- x\n\n  3. e\n  4. f\n  1. g");
+    expect([...lists.querySelectorAll("ol")].map((ol) => [ol.getAttribute("start"), [...ol.querySelectorAll("li")].map((li) => li.textContent.trim())])).toEqual([
+      [null, ["a", "b"]],
+      [null, ["c", "d"]],
+      ["3", ["e", "f"]],
+      [null, ["g"]],
+    ]);
+    cleanup();
+    // (Every item written 1. is one list, as Markdown has it.)
+    expect((await show("1. a\n1. b\n1. c")).querySelectorAll("ol")).toHaveLength(1);
+  });
+
   it("paragraphs, emphasis, strikethrough and inline code", async () => {
     const bubble = await show("第一段 *斜体* **粗体** ~~删掉~~ `code`\n\n第二段");
     expect(md(bubble)).not.toBeNull();

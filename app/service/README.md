@@ -2636,11 +2636,13 @@ background. For an omitted conversation, use its single read only when that chat
 
 #### `GET /api/conversations/:id/run`
 
-*Session: required.* → 200 `{"run": Run | null, "activity"?: "image"}`: the conversation's latest run — so a page loaded during a
+*Session: required.* → 200 `{"run": Run | null, "activity"?: "image", "after"?: 41}`: the conversation's latest run — so a page loaded during a
 reply shows "replying", and one loaded after a failure shows it — or null when there is none, or when the latest failed and you
 dismissed it. `activity` `"image"` while that run is running and drawing (its picture record reserved or dispatched; pictures in chat):
 what its `run` push said when the drawing began, for a page loaded or connected again since — absent otherwise, and whenever the
-picture ledger is not read. Limit: 120 per minute, shared as for `GET /api/agents`.
+picture ledger is not read. `after`, of a `stopped` run only: the seq of the last message it answers — a message of the Agent above it is what it
+had said when it was stopped, and with no message above it the reply was stopped before its first word. Limit: 120 per minute, shared as for
+`GET /api/agents`.
 
 #### `GET /api/conversations/:id/runs`
 

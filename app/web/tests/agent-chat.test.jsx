@@ -1389,6 +1389,8 @@ describe("停止生成", () => {
 
   const LEFT = "已停止，小助手没有回复";
   const leftLine = () => within(timeline()).queryByText(LEFT);
+  /** What `GET …/run` answers of a stopped reply: with the last message it answers. */
+  const answered = (after) => ({ run: () => ({ run: runOf(R1, "stopped"), after }) });
 
   it("before the first word: one quiet line where the reply would stand, until something is said; after a reload too", async () => {
     const asked = [wire(A1, 1, AG1, "你好"), wire(A1, 2, ME_ID, "帮我查一下")];
@@ -1403,15 +1405,30 @@ describe("停止生成", () => {
     await messagePush(transport, wire(A1, 3, ME_ID, "算了，先这样"));
     expect(leftLine()).toBeNull();
     cleanup();
-    await openAgentChat({ messages: asked, run: runOf(R1, "stopped") });
+    await openAgentChat({ messages: asked, handlers: answered(2) });
+    expect(leftLine()).toBeTruthy();
+  });
+
+  it("after a reload it is by the message the reply answers: one sent since that called for nothing is under no such line", async () => {
+    // (An Agent that is paused answers nothing: the stopped reply stays its latest.)
+    const more = wire(A1, 3, ME_ID, "那先这样");
+    await openAgentChat({ messages: [wire(A1, 1, ME_ID, "帮我查一下"), wire(A1, 2, AG1, "说到一半", { stopped: true }), more], handlers: answered(1) });
+    expect(leftLine()).toBeNull();
+    cleanup();
+    const { transport, timers } = await openAgentChat({ messages: [wire(A1, 1, ME_ID, "帮我查一下")], handlers: answered(1) });
+    expect(leftLine()).toBeTruthy();
+    // Asked again (a connection lost and back): the same run, and the line stays.
+    await act(async () => transport.socket.drop(1006));
+    await act(async () => timers.advance(60_000));
+    await flush();
     expect(leftLine()).toBeTruthy();
   });
 
   it("nothing more is said of a stopped reply that did say something, nor when what it answered was taken back", async () => {
-    await openAgentChat({ messages: [wire(A1, 1, ME_ID, "帮我查一下"), wire(A1, 2, AG1, "说到一半", { stopped: true })], run: runOf(R1, "stopped") });
+    await openAgentChat({ messages: [wire(A1, 1, ME_ID, "帮我查一下"), wire(A1, 2, AG1, "说到一半", { stopped: true })], handlers: answered(1) });
     expect(leftLine()).toBeNull();
     cleanup();
-    await openAgentChat({ messages: [{ ...wire(A1, 1, ME_ID, ""), removed: true, recalled: true }], run: runOf(R1, "stopped") });
+    await openAgentChat({ messages: [{ ...wire(A1, 1, ME_ID, ""), removed: true, recalled: true }], handlers: answered(1) });
     expect(leftLine()).toBeNull();
     cleanup();
     await openAgentChat({ messages: [wire(A1, 1, ME_ID, "帮我查一下")], run: runOf(R1, "done") });

@@ -294,6 +294,10 @@ describe("stopping, pausing, failing", () => {
     await s.next(isRun(conv, "stopped"));
     expect(deltaText(s, conv)).toBe(reply.text);
     expect(await latestRun(owner, conv)).toEqual({ id: delta.runId, status: "stopped", retryable: false });
+    // With the message it answers: the page tells by it that the Agent had said something, and what was said since.
+    const answer = { run: { id: delta.runId, status: "stopped", retryable: false }, after: reply.seq - 1 };
+    expect((await api(app, owner, "GET", `/api/conversations/${conv}/run`)).json).toEqual(answer);
+    expect((await api(app, owner, "GET", "/api/runs/latest")).json.conversations[conv]).toEqual(answer);
     expect(await usageOf(delta.runId)).toEqual([{ outcome: "stopped", source: "site", model: "fast", estimated: true }]);
     expect(await holds()).toBe("0");
     // Idempotent.

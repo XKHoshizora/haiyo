@@ -195,11 +195,81 @@ function withAddresses({ value }, before, after) {
   return out;
 }
 
+/** A character of a text written without spaces (Chinese, Japanese, Korean), its own punctuation included. */
+const UNSPACED = /[\p{sc=Han}\p{sc=Hira}\p{sc=Kana}\p{sc=Hang}\u3001-\u303f\uff01-\uffef]/u;
+const ASTERISK = 42;
+
+/**
+ * `**…**` in a text written without spaces. Markdown tells an opening mark from a closing one by the spaces and the punctuation beside it, so
+ * `**注意：**请带伞` would show its stars: beside such a character a mark opens whatever is right after it, and closes whatever is right before.
+ * (A single `*` is read as before: there it is a sign for times as well.) Built on the parser's own rule, which pairs them.
+ */
+const boldUnspaced = {
+  name: "attention",
+  tokenize(effects, ok, nok) {
+    const { previous } = this;
+    const beside = (code) => code !== null && code > 0 && UNSPACED.test(String.fromCharCode(code));
+    const blank = (code) => code === null || code < 0 || /\s/.test(String.fromCharCode(code));
+    const read = (next) => {
+      const token = this.events.at(-1)[1];
+      if (token.end.offset - token.start.offset > 1 && (beside(previous) || beside(next))) {
+        token._open ||= !blank(next);
+        token._close ||= !blank(previous);
+      }
+      return ok(next);
+    };
+    return attentionOf(this.parser).tokenize.call(this, effects, read, nok);
+  },
+  resolveAll: (events, context) => attentionOf(context.parser).resolveAll(events, context),
+};
+const attentionOf = (parser) => parser.constructs.text[ASTERISK].find((rule) => rule !== boldUnspaced);
+
+function remarkBoldUnspaced() {
+  const data = this.data();
+  (data.micromarkExtensions ??= []).push({ text: { [ASTERISK]: boldUnspaced } });
+}
+
+/**
+ * What Markdown's rules leave out or renumber without a word stays as it was written: an address nothing refers to (`[1]: https://…`, a list of
+ * sources), a footnote nothing calls, a table row's cells beyond its header, and the numbers of a list that begins at 1 again.
+ */
+function keepWhole(tree, source) {
+  const called = { definition: new Set(), footnoteDefinition: new Set() };
+  const look = (node) => {
+    if (node.type.endsWith("Reference")) called[node.type === "footnoteReference" ? "footnoteDefinition" : "definition"].add(node.identifier);
+    node.children?.forEach(look);
+  };
+  look(tree);
+  const number = (item) => Number.parseInt(source.slice(item.position.start.offset, item.position.start.offset + 9), 10);
+  const keep = (parent) => {
+    parent.children = parent.children.flatMap((node) => {
+      if (called[node.type]?.has(node.identifier) === false) {
+        return [{ type: "paragraph", children: [{ type: "text", value: source.slice(node.position.start.offset, node.position.end.offset) }] }];
+      }
+      if (node.children) keep(node);
+      if (node.type === "table") {
+        const [head] = node.children;
+        const widest = Math.max(...node.children.map((row) => row.children.length));
+        for (; head.children.length < widest; node.align.push(null)) head.children.push({ type: "tableCell", children: [] });
+      }
+      if (node.type !== "list" || !node.ordered) return [node];
+      const lists = [];
+      node.children.forEach((item, i) => {
+        if (i === 0 || (number(item) === 1 && number(node.children[i - 1]) > 1)) lists.push({ ...node, start: i === 0 ? node.start : 1, children: [] });
+        lists.at(-1).children.push(item);
+      });
+      return lists;
+    });
+  };
+  keep(tree);
+}
+
 /**
  * The first step after parsing. A text that nests too deeply, or whose tables would have more than `cells` cells, is
  * shown plain. An address written out is a link (`withAddresses`), never in code or in another link. A maths block
  * still open at the end (a reply being written) is its plain text until it closes, and a code fence still open is not
- * highlighted. Maths that is too long, beyond the count, or that defines macros becomes code before KaTeX sees it.
+ * highlighted. Maths that is too long, beyond the count, or that defines macros becomes code before KaTeX sees it. And nothing written is left
+ * out (`keepWhole`).
  */
 function remarkLimits() {
   return (tree) => {
@@ -209,6 +279,7 @@ function remarkLimits() {
       tree.children = [];
       return;
     }
+    keepWhole(tree, source);
     let formulas = 0;
     const walk = (node, inLink = false) => {
       if (!Array.isArray(node.children)) return;
@@ -539,6 +610,7 @@ function katexElement(node) {
 const processor = unified()
   .use(remarkParse)
   .use(remarkGfm)
+  .use(remarkBoldUnspaced)
   .use(remarkMath, { singleDollarTextMath: false }) // `$5 和 $10` stays a sentence: maths is `$$…$$` only
   .use(remarkLimits)
   .use(remarkRehype, { allowDangerousHtml: true, footnoteLabel: "脚注" }) // raw HTML kept as `raw`, shown as text (rule 1)

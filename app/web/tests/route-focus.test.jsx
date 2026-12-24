@@ -9,7 +9,7 @@ import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { ANN, BO, D1, G1, direct, emptySocial, group, syncOf, wire } from "./fixtures.js";
-import { PEOPLE, flush, installBrowser, openApp } from "./harness.jsx";
+import { PEOPLE, flush, installBrowser, openApp, push } from "./harness.jsx";
 import { installShell } from "./shell-fake.js";
 import { COARSE_QUERY } from "../src/ui/pointer.js";
 import { AuthRoot } from "../src/auth/AuthRoot.jsx";
@@ -121,6 +121,34 @@ describe("two columns (1280 px)", () => {
     expect(document.querySelector(".main-col").hasAttribute("inert")).toBe(false);
     await back();
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "会话资料" }));
+  });
+
+  it("a chat waited for that comes once another is open takes no cursor: what is being typed is not for it", async () => {
+    const { env, transport } = await openApp({ sync: () => syncOf([group(G1, { lastSeq: 1, readSeq: 1 })], [wire(G1, 1, BO, "大家好")]), social: social() });
+    const goTo = (name) => press(within(screen.getByRole("navigation", { name: "主导航" })).getByRole("button", { name }));
+    const ask = async () => {
+      await goTo("通讯录");
+      await press(row("小安"));
+      await press(screen.getByRole("button", { name: "发消息" }));
+    };
+    await ask();
+    await goTo("消息");
+    await press(row("周末小组"));
+    expect(document.activeElement).toBe(box());
+    document.activeElement.blur();
+    env.sync = sync;
+    await push(transport, { type: "conversation", id: D1 });
+    await flush();
+    expect(screen.getByRole("heading", { level: 2, name: /小安/ })).toBeTruthy();
+    expect(document.activeElement).not.toBe(box());
+    // One waited for on the page that asked: it is opened to be written in.
+    cleanup();
+    const again = await openApp({ sync: () => syncOf([]), social: social() });
+    await ask();
+    again.env.sync = sync;
+    await push(again.transport, { type: "conversation", id: D1 });
+    await flush();
+    expect(document.activeElement).toBe(box());
   });
 
   it("the row of the chat that is open already, pressed again: the cursor is in its box, and nothing is said again", async () => {

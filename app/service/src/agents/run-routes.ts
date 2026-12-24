@@ -61,11 +61,12 @@ export function registerRunRoutes(app: FastifyInstance, { readLimit }: { readLim
   const writeLimit = perPrincipalLimit(app, 60);
   const noBody = empty.nullish();
 
-  const ownAnswer = z.object({ run: wireRunSchema.nullable(), activity: z.literal("image").optional() });
+  const ownAnswer = z.object({ run: wireRunSchema.nullable(), activity: z.literal("image").optional(), after: z.number().optional() });
   /**
    * The owner's view of the latest reply in each of `ids` that is their own conversation with an Agent of theirs, by id. A reply that is
    * drawing (images/records.ts `drawingRuns`) has `activity: "image"`, as its push said when the drawing began — for a page loaded or
    * connected again since, whose waiting box would otherwise wait for the picture itself. Only while the picture ledger is read.
+   * One that was stopped has `after`: the last message it answers, by which the page tells whether anything was said since.
    */
   const readOwn = async (q: Queryable, readerId: string, ids: readonly string[]) => {
     const found = await latestOwnRuns(q, readerId, ids);
@@ -76,7 +77,10 @@ export function registerRunRoutes(app: FastifyInstance, { readLimit }: { readLim
       // A failure the owner dismissed is no longer shown. One shown is retryable by the Agent's model as it is now.
       if (!run || (run.status === "failed" && run.dismissed_at !== null)) answers.set(id, { run: null });
       else if (run.status === "failed") answers.set(id, await failedOwn(q, readerId, agentId, run));
-      else answers.set(id, { run: toWireRun(run, undefined), ...(drawing.has(run.id) ? { activity: "image" as const } : {}) });
+      else {
+        const stopped = run.status === "stopped" && typeof run.covers_seq === "string";
+        answers.set(id, { run: toWireRun(run, undefined), ...(drawing.has(run.id) ? { activity: "image" as const } : {}), ...(stopped ? { after: Number(run.covers_seq) } : {}) });
+      }
     }
     return answers;
   };

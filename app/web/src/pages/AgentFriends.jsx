@@ -172,7 +172,7 @@ export function FriendOffer({ agent, owner, onLive }) {
   const { state, dispatch, actions } = useStore();
   const { busy, run } = useAction();
   // (An external Agent has no friend chat yet — the service answers `not_found` for one on either side — so it is neither offered nor a choice.)
-  const mine = myAgents(state).filter((a) => !a.deleted && !a.external);
+  const mine = rowsByName(myAgents(state).filter((a) => !a.deleted && !a.external));
   const [chosen, setChosen] = useState(null);
   const [held, reload, , failed] = useFriends();
   const [outcome, setOutcome] = useState(null);

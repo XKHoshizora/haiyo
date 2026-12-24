@@ -215,6 +215,8 @@ export interface RunRow {
   redraw_seq?: string | null;
   /** Which automatic retry it is (`agent_runs.auto_attempt`); 0 or absent: none. */
   auto_attempt?: number;
+  /** The seq of the last message it answers (`agent_runs.covers_seq`, as text). Absent: not read. */
+  covers_seq?: string | null;
 }
 
 /** Columns of `agent_runs r` in the shape of `RunRow`. */
@@ -542,7 +544,7 @@ export async function latestOwnRuns(q: Queryable, ownerId: string, conversationI
     `select ac.conversation_id, ac.agent_id, r.*
        from agent_conversations ac
        left join lateral (
-         select ${RUN_COLUMNS} from agent_runs r
+         select ${RUN_COLUMNS}, r.covers_seq::text as covers_seq from agent_runs r
           where r.conversation_id = ac.conversation_id and r.errand_id is null
           order by r.created_at desc, r.id desc limit 1
        ) r on true
