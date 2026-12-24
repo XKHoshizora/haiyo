@@ -133,6 +133,33 @@ export async function liveSessions(q: Queryable, sessionIds: string[]): Promise<
   return new Set(rows.map((r) => r.id));
 }
 
+/** What `p` sees of their own account and its settings: `GET /api/me`, and the file of their own data (src/mydata/). */
+export async function accountView({ db, config }: Pick<FastifyInstance["deps"], "db" | "config">, p: Principal) {
+  const { newNotes, dream, memoryLanguage, memoryModel: chosen } = await memorySettings(db, p.id);
+  // A paid site model stored before such a choice was refused is no choice, here as in the calls (`memoryChoice`); the row is left as it is.
+  const memoryModel = memoryChoice(config, chosen);
+  const usable = await memoryModelUsable(db, config, p.id, memoryModel);
+  // What a notification shows on their phones (push/detail.ts): `full` until they choose; `none` on a schema without the setting
+  // (what the pushes then say).
+  const notificationDetail = await shownNotificationDetail(db, p.id);
+  // When the handle may be changed again (once a year); null: now.
+  const handleChangeAt = await handleChangeAvailableAt(db, p.id);
+  return {
+    id: p.id,
+    handle: p.handle,
+    displayName: p.displayName,
+    avatarVersion: p.avatarVersion,
+    email: p.email,
+    newNotes,
+    memoryModel,
+    memoryModelUsable: usable,
+    dream,
+    memoryLanguage,
+    notificationDetail,
+    handleChangeAvailableAt: handleChangeAt === null ? null : handleChangeAt.toISOString(),
+  };
+}
+
 export function registerSessionRoutes(app: FastifyInstance): void {
   const api = app.withTypeProvider<ZodTypeProvider>();
   // Accepting the terms: a budget of its own, like every write (10 a minute).
@@ -176,28 +203,8 @@ export function registerSessionRoutes(app: FastifyInstance): void {
       await noteTimeZone(db, req, p.id);
       // False: the terms or the privacy policy has a version this account has not accepted (or it was made before them).
       const accepted = await termsAccepted(db, p.id);
-      const { newNotes, dream, memoryLanguage, memoryModel: chosen } = await memorySettings(db, p.id);
-      // A paid site model stored before such a choice was refused is no choice, here as in the calls (`memoryChoice`); the row is left as it is.
-      const memoryModel = memoryChoice(config, chosen);
-      const usable = await memoryModelUsable(db, config, p.id, memoryModel);
-      // What a notification shows on their phones (push/detail.ts): `full` until they choose; `none` on a schema without the setting
-      // (what the pushes then say).
-      const notificationDetail = await shownNotificationDetail(db, p.id);
-      // When the handle may be changed again (once a year); null: now.
-      const handleChangeAt = await handleChangeAvailableAt(db, p.id);
       return {
-        id: p.id,
-        handle: p.handle,
-        displayName: p.displayName,
-        avatarVersion: p.avatarVersion,
-        email: p.email,
-        newNotes,
-        memoryModel,
-        memoryModelUsable: usable,
-        dream,
-        memoryLanguage,
-        notificationDetail,
-        handleChangeAvailableAt: handleChangeAt === null ? null : handleChangeAt.toISOString(),
+        ...(await accountView(app.deps, p)),
         // Whether the site asks for them at all (`LEGAL.required`): false, and nobody is asked, whatever `termsAccepted` says.
         termsRequired: config.legal.required,
         termsAccepted: accepted,

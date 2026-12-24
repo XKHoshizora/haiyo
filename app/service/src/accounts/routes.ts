@@ -71,9 +71,97 @@ const usageResponse = z.object({
   recentPictures: z.array(z.object({ agentId: z.string(), pictures: z.number(), points: z.string() })).optional(),
 });
 
+/** What `ownerId` sees of their points: `GET /api/usage`, and the file of their own data (src/mydata/). */
+export async function usageView({ db, config }: Pick<FastifyInstance["deps"], "db" | "config">, ownerId: string): Promise<z.infer<typeof usageResponse>> {
+  const now = new Date();
+  // One connection, one read-only snapshot (taken at its first read): a settlement committing meanwhile is seen
+  // whole or not at all — never a usage record without its charge.
+  const { tier, balanceMicro, agentCount, used, memoryUsed, recent, web, debt, pictures, withdrawn } = await onSnapshot(db, async (t) => {
+    const account = await readAccount(t, ownerId);
+    const agentCount = await countLiveAgents(t, ownerId);
+    const used = await freeUsedToday(t, ownerId, now, config.siteTimezone);
+    const memoryUsed = await memoryUsedToday(t, ownerId, now, config.siteTimezone);
+    const since = siteDayStart(now, config.siteTimezone, RECENT_DAYS - 1);
+    const recent = await t.query<{ agent_id: string | null; purpose: "reply" | "draft" | "memory"; model: string; source: "site" | "provider"; points: string; charged: string; replies: number; unpriced: boolean }>(
+      // What the person was charged (the allowance and the balance), not the true cost: what was forgiven is not
+      // theirs to see as spent. A memory call's `memory_micro` is the site's, shown as such (`paidBy`). Less what
+      // its web searches were charged (`WEB_CHARGED`): those are a line of their own (`recentWeb`).
+      `select agent_id, purpose, model, source, zero_run is not null as unpriced, sum(free_micro + balance_micro + memory_micro - ${WEB_CHARGED})::text as points,
+              sum(free_micro + balance_micro - ${WEB_CHARGED})::text as charged,
+              (count(*) filter (where ${FINISHED}))::int as replies
+         from usage_records
+         left join (select id as zero_run from agent_runs where ${costsNothingSql("")}) z on z.zero_run = run_id
+        -- A run settled without reaching a model has no model to list (and cost nothing).
+        where owner_id = $1 and created_at >= $2 and source is not null
+        group by agent_id, purpose, model, source, unpriced
+        -- A model that only ever failed, for nothing, is no usage of it.
+        having sum(free_micro + balance_micro + memory_micro - ${WEB_CHARGED}) > 0 or count(*) filter (where purpose <> 'reply' or ${FINISHED}) > 0
+        order by sum(free_micro + balance_micro + memory_micro - ${WEB_CHARGED}) desc, model, source, agent_id, purpose`,
+      [ownerId, since],
+    );
+    const web = await t.query<{ agent_id: string | null; searches: number; points: string }>(
+      `select agent_id, sum(web_searches)::int as searches, sum(${WEB_CHARGED})::text as points
+         from usage_records
+        where owner_id = $1 and created_at >= $2 and web_searches > 0
+        group by agent_id
+        order by sum(${WEB_CHARGED}) desc, agent_id`,
+      [ownerId, since],
+    );
+    const debt = await t.query<{ overruns: string; adjustments: string }>(
+      `select (select coalesce(sum(debt_micro), 0) from usage_records where owner_id = $1 and created_at >= $2)::text as overruns,
+              (select coalesce(-sum(delta_micro), 0) from balance_ledger where owner_id = $1 and created_at >= $2 and reason in ('adjust', 'reverse') and delta_micro < 0)::text as adjustments`,
+      [ownerId, since],
+    );
+    // The days' pictures (images/records.ts), whatever the switch says now: a picture charged before it went off is still the owner's
+    // spending (IMG-16). None on a schema without the table.
+    const pictures = await recentPictures(t, ownerId, since);
+    const withdrawn = await withdrawnLabels(t, config, recent.rows.flatMap(r => r.source === "site" ? [r.model] : []));
+    return { ...account, agentCount, used, memoryUsed, recent, web, debt: debt.rows[0]!, pictures, withdrawn };
+  });
+  // Today's two allowances as the back office may have changed them (每日额度: a change reaches them at the next reset).
+  const today = siteDay(now, config.siteTimezone);
+  const allowance = siteNumber(config, "freeDaily", today);
+  return {
+    tier,
+    // Creation's own rule (a tier the configuration no longer names gets the free limit).
+    agentLimit: agentLimit(config, tier),
+    agentCount,
+    balance: formatPoints(balanceMicro),
+    free: {
+      allowance: formatPoints(allowance),
+      used: formatPoints(used),
+      resetsAt: nextSiteMidnight(now, config.siteTimezone).toISOString(),
+    },
+    memory: {
+      allowance: formatPoints(siteNumber(config, "memoryDaily", today)),
+      used: formatPoints(memoryUsed),
+      resetsAt: nextSiteMidnight(now, config.siteTimezone).toISOString(),
+    },
+    // A model offered at zero never needs a pot. Otherwise apply admission's rule before holds, which only make a reply wait.
+    canStartFreeReply: config.siteModels.some((m) => offeredTo(m, ownerId) && costsNothing(m)) ||
+      (await classOfCall(db, { freeTier: true, freeLeft: allowance - used, balance: balanceMicro })) !== null,
+    recent: recent.rows.map((r) => ({
+      agentId: r.agent_id,
+      purpose: r.purpose,
+      model: r.model,
+      ...(r.source === "site" && withdrawn.has(r.model) ? { label: withdrawn.get(r.model) } : {}),
+      source: r.source,
+      points: formatPoints(BigInt(r.points)),
+      replies: r.replies,
+      ...(r.unpriced ? { tier: "none" as const } : {}),
+      // The site pays for a memory row only when nothing of it was charged to the owner (rows from before the allowance were).
+      ...(r.purpose === "memory" && r.source === "site" && BigInt(r.charged) === 0n ? { paidBy: "site" as const } : {}),
+    })),
+    ...(web.rows.length > 0 ? { recentWeb: web.rows.map((w) => ({ agentId: w.agent_id, searches: w.searches, points: formatPoints(BigInt(w.points)) })) } : {}),
+    ...(BigInt(debt.overruns) > 0n || BigInt(debt.adjustments) > 0n
+      ? { recentDebt: { overruns: formatPoints(BigInt(debt.overruns)), adjustments: formatPoints(BigInt(debt.adjustments)) } }
+      : {}),
+    ...(pictures.length > 0 ? { recentPictures: pictures.map((p) => ({ agentId: p.agentId, pictures: p.pictures, points: formatPoints(p.pointsMicro) })) } : {}),
+  };
+}
+
 /** Read-only: nothing under /api/usage changes a balance; credits are granted only by the operator's CLI. */
 export function registerAccountRoutes(app: FastifyInstance): void {
-  const { db, config } = app.deps;
   const api = app.withTypeProvider<ZodTypeProvider>();
   // A read of several tables per call: 60 a minute each.
   const readLimit = perPrincipalLimit(app, 60);
@@ -91,91 +179,7 @@ export function registerAccountRoutes(app: FastifyInstance): void {
     async (req) => {
       const me = await requirePrincipal(req);
       await readLimit(req, me.id);
-      const now = new Date();
-      // One connection, one read-only snapshot (taken at its first read): a settlement committing meanwhile is seen
-      // whole or not at all — never a usage record without its charge.
-      const { tier, balanceMicro, agentCount, used, memoryUsed, recent, web, debt, pictures, withdrawn } = await onSnapshot(db, async (t) => {
-        const account = await readAccount(t, me.id);
-        const agentCount = await countLiveAgents(t, me.id);
-        const used = await freeUsedToday(t, me.id, now, config.siteTimezone);
-        const memoryUsed = await memoryUsedToday(t, me.id, now, config.siteTimezone);
-        const since = siteDayStart(now, config.siteTimezone, RECENT_DAYS - 1);
-        const recent = await t.query<{ agent_id: string | null; purpose: "reply" | "draft" | "memory"; model: string; source: "site" | "provider"; points: string; charged: string; replies: number; unpriced: boolean }>(
-          // What the person was charged (the allowance and the balance), not the true cost: what was forgiven is not
-          // theirs to see as spent. A memory call's `memory_micro` is the site's, shown as such (`paidBy`). Less what
-          // its web searches were charged (`WEB_CHARGED`): those are a line of their own (`recentWeb`).
-          `select agent_id, purpose, model, source, zero_run is not null as unpriced, sum(free_micro + balance_micro + memory_micro - ${WEB_CHARGED})::text as points,
-                  sum(free_micro + balance_micro - ${WEB_CHARGED})::text as charged,
-                  (count(*) filter (where ${FINISHED}))::int as replies
-             from usage_records
-             left join (select id as zero_run from agent_runs where ${costsNothingSql("")}) z on z.zero_run = run_id
-            -- A run settled without reaching a model has no model to list (and cost nothing).
-            where owner_id = $1 and created_at >= $2 and source is not null
-            group by agent_id, purpose, model, source, unpriced
-            -- A model that only ever failed, for nothing, is no usage of it.
-            having sum(free_micro + balance_micro + memory_micro - ${WEB_CHARGED}) > 0 or count(*) filter (where purpose <> 'reply' or ${FINISHED}) > 0
-            order by sum(free_micro + balance_micro + memory_micro - ${WEB_CHARGED}) desc, model, source, agent_id, purpose`,
-          [me.id, since],
-        );
-        const web = await t.query<{ agent_id: string | null; searches: number; points: string }>(
-          `select agent_id, sum(web_searches)::int as searches, sum(${WEB_CHARGED})::text as points
-             from usage_records
-            where owner_id = $1 and created_at >= $2 and web_searches > 0
-            group by agent_id
-            order by sum(${WEB_CHARGED}) desc, agent_id`,
-          [me.id, since],
-        );
-        const debt = await t.query<{ overruns: string; adjustments: string }>(
-          `select (select coalesce(sum(debt_micro), 0) from usage_records where owner_id = $1 and created_at >= $2)::text as overruns,
-                  (select coalesce(-sum(delta_micro), 0) from balance_ledger where owner_id = $1 and created_at >= $2 and reason in ('adjust', 'reverse') and delta_micro < 0)::text as adjustments`,
-          [me.id, since],
-        );
-        // The days' pictures (images/records.ts), whatever the switch says now: a picture charged before it went off is still the owner's
-        // spending (IMG-16). None on a schema without the table.
-        const pictures = await recentPictures(t, me.id, since);
-        const withdrawn = await withdrawnLabels(t, config, recent.rows.flatMap(r => r.source === "site" ? [r.model] : []));
-        return { ...account, agentCount, used, memoryUsed, recent, web, debt: debt.rows[0]!, pictures, withdrawn };
-      });
-      // Today's two allowances as the back office may have changed them (每日额度: a change reaches them at the next reset).
-      const today = siteDay(now, config.siteTimezone);
-      const allowance = siteNumber(config, "freeDaily", today);
-      return {
-        tier,
-        // Creation's own rule (a tier the configuration no longer names gets the free limit).
-        agentLimit: agentLimit(config, tier),
-        agentCount,
-        balance: formatPoints(balanceMicro),
-        free: {
-          allowance: formatPoints(allowance),
-          used: formatPoints(used),
-          resetsAt: nextSiteMidnight(now, config.siteTimezone).toISOString(),
-        },
-        memory: {
-          allowance: formatPoints(siteNumber(config, "memoryDaily", today)),
-          used: formatPoints(memoryUsed),
-          resetsAt: nextSiteMidnight(now, config.siteTimezone).toISOString(),
-        },
-        // A model offered at zero never needs a pot. Otherwise apply admission's rule before holds, which only make a reply wait.
-        canStartFreeReply: config.siteModels.some((m) => offeredTo(m, me.id) && costsNothing(m)) ||
-          (await classOfCall(db, { freeTier: true, freeLeft: allowance - used, balance: balanceMicro })) !== null,
-        recent: recent.rows.map((r) => ({
-          agentId: r.agent_id,
-          purpose: r.purpose,
-          model: r.model,
-          ...(r.source === "site" && withdrawn.has(r.model) ? { label: withdrawn.get(r.model) } : {}),
-          source: r.source,
-          points: formatPoints(BigInt(r.points)),
-          replies: r.replies,
-          ...(r.unpriced ? { tier: "none" as const } : {}),
-          // The site pays for a memory row only when nothing of it was charged to the owner (rows from before the allowance were).
-          ...(r.purpose === "memory" && r.source === "site" && BigInt(r.charged) === 0n ? { paidBy: "site" as const } : {}),
-        })),
-        ...(web.rows.length > 0 ? { recentWeb: web.rows.map((w) => ({ agentId: w.agent_id, searches: w.searches, points: formatPoints(BigInt(w.points)) })) } : {}),
-        ...(BigInt(debt.overruns) > 0n || BigInt(debt.adjustments) > 0n
-          ? { recentDebt: { overruns: formatPoints(BigInt(debt.overruns)), adjustments: formatPoints(BigInt(debt.adjustments)) } }
-          : {}),
-        ...(pictures.length > 0 ? { recentPictures: pictures.map((p) => ({ agentId: p.agentId, pictures: p.pictures, points: formatPoints(p.pointsMicro) })) } : {}),
-      };
+      return usageView(app.deps, me.id);
     },
   );
 }
