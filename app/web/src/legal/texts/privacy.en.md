@@ -97,7 +97,7 @@ These providers process what they receive under their own terms, and may keep it
 
 ## How long it is kept
 
-- Backups: what is in a database backup is encrypted too; how long backups are kept: {{Owner to fill in: how long backups are kept}}.
+- Backups: what is in a database backup is encrypted too. A backup is made automatically every day, every week and every month, and is deleted by itself after 6, 27 and 89 days.
 - Messages, pictures and files: kept in the conversation. Nothing deletes them automatically today. Each person, each Agent and the whole site have a limited amount of storage for files; once it is full no new file can be sent.
 - Files uploaded but never sent: deleted after 1 hour.
 - Records of memory changes: deleted after 30 days.
