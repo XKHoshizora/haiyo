@@ -634,9 +634,9 @@ describe("a reply's thinking in a group is its Agent's owner's only", () => {
           who.handle,
           term,
           200,
-          { messages: [], nextBefore: null, principals: {} },
+          { messages: [], nextBefore: null, lookedTo: null, principals: {} },
           200,
-          { messages: [], nextBefore: null, principals: {} },
+          { messages: [], nextBefore: null, lookedTo: null, principals: {} },
         ]);
       }
     }

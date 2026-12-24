@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { SEARCH_PAGE } from "../data/actions.js";
 
 /** A search starts this long after the last keystroke. */
 export const SEARCH_DEBOUNCE_MS = 300;
@@ -6,85 +7,88 @@ export const SEARCH_DEBOUNCE_MS = 300;
 /** The service accepts 1-100 characters. */
 const MAX_QUERY = 100;
 
-const IDLE = { status: "idle", q: "", hits: [], nextBefore: null, loadingMore: false, error: null, moreError: null };
+/**
+ * `asking`: the next request — of the query's beginning, or from `nextBefore` on — is wanted, and is under way while the search is shown.
+ * `wanted`: how many hits there may be before it waits for the person.
+ */
+const IDLE = { status: "idle", q: "", hits: [], nextBefore: null, lookedTo: null, wanted: SEARCH_PAGE, asking: false, error: null };
 
 const keyOf = (m) => `${m.conversationId}:${m.seq}`;
 
+/** The state after an answer: what it found after what there was, and whether it goes on by itself. */
+function answered(c, res) {
+  if (!res.ok) return { ...c, status: c.status === "loading" ? "error" : c.status, asking: false, error: res.error };
+  const seen = new Set(c.hits.map(keyOf));
+  const hits = [...c.hits, ...res.hits.filter((m) => !seen.has(keyOf(m)))];
+  const nextBefore = res.nextBefore ?? null;
+  return { ...c, status: "ready", hits, nextBefore, lookedTo: res.lookedTo ?? null, asking: nextBefore !== null && hits.length < c.wanted, error: null };
+}
+
+const onVisibility = (changed) => {
+  document.addEventListener("visibilitychange", changed);
+  return () => document.removeEventListener("visibilitychange", changed);
+};
+const pageHidden = () => document.visibilityState === "hidden";
+
 /**
  * The state of one message search box, kept apart from the conversations (hits may lie far from what is loaded).
- * `search(q, before)` resolves `{ok, hits, nextBefore}` or `{ok: false, error}` (`actions.searchConversation` / `searchAll`).
- * A query is trimmed; an empty one is idle. A new query waits SEARCH_DEBOUNCE_MS and drops whatever an older one
- * still has in flight (its answer is ignored). `scope` names what is searched: a change starts over.
- * @returns {{status: "idle"|"loading"|"ready"|"error", q: string, hits: object[], more: boolean, loadingMore: boolean,
- *   error: object|null, loadMore: () => void, retry: () => void}}
+ * `search(q, before, signal)` resolves `{ok, hits, nextBefore, lookedTo}` or `{ok: false, error}` (`actions.searchConversation` / `searchAll`).
+ * A query is trimmed; an empty one is idle. A new query waits SEARCH_DEBOUNCE_MS and ends whatever an older one still has in flight.
+ * `scope` names what is searched: a change starts over.
+ *
+ * The service looks for a moment and says how far back it has come; the search goes on from there by itself until it has found
+ * SEARCH_PAGE more or has come to the beginning. Only while the person is there: not while `shown` is false (another page covers it on a
+ * phone) or the tab is hidden, nor once it is closed — the request under way is ended. Back again, it goes on from where it was.
+ * @returns {{status: "idle"|"loading"|"ready"|"error", q: string, hits: object[], more: boolean, looking: boolean, lookedTo: string|null,
+ *   error: object|null, goOn: () => void}} `looking`: it goes on by itself; `lookedTo`: how far back it has looked, when it has not come to
+ *   the beginning; `goOn`: the next ones, or the request that failed once more
  */
-export function useMessageSearch(query, search, scope = "", recalls) {
+export function useMessageSearch(query, search, { scope = "", recalls, shown = true } = {}) {
   const q = query.trim();
   const [state, setState] = useState(IDLE);
-  const latest = useRef(state);
-  latest.current = state;
-  const run = useRef(search);
-  run.current = search;
-  /** Numbers the requests: only the answer of the latest counts. */
-  const ticket = useRef(0);
-
-  const first = useCallback((term) => {
-    const mine = ++ticket.current;
-    setState({ ...IDLE, status: "loading", q: term });
-    run.current(term, null).then((res) => {
-      if (ticket.current !== mine) return;
-      setState(
-        res.ok
-          ? { ...IDLE, status: "ready", q: term, hits: res.hits, nextBefore: res.nextBefore }
-          : { ...IDLE, status: "error", q: term, error: res.error },
-      );
-    });
-  }, []);
+  const hidden = useSyncExternalStore(onVisibility, pageHidden);
+  const running = state.asking && shown && !hidden;
 
   useEffect(() => {
-    ticket.current += 1; // whatever an earlier query still has in flight is no longer wanted
+    // (Nothing to ask, or more than the service accepts: it would refuse with 400.)
     if (!q || [...q].length > MAX_QUERY) {
-      // (Nothing to ask, or more than the service accepts: it would refuse with 400.)
       setState(IDLE);
       return undefined;
     }
     setState({ ...IDLE, status: "loading", q });
-    const timer = window.setTimeout(() => first(q), SEARCH_DEBOUNCE_MS);
-    return () => {
-      window.clearTimeout(timer);
-      ticket.current += 1;
-    };
-  }, [q, scope, first]);
+    const timer = window.setTimeout(() => setState((c) => ({ ...c, asking: true })), SEARCH_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [q, scope]);
 
-  const loadMore = useCallback(() => {
-    const s = latest.current;
-    if (s.status !== "ready" || s.nextBefore === null || s.nextBefore === undefined || s.loadingMore) return;
-    const mine = ++ticket.current;
-    setState((c) => ({ ...c, loadingMore: true, moreError: null }));
-    run.current(s.q, s.nextBefore).then((res) => {
-      if (ticket.current !== mine) return;
-      setState((c) => {
-        if (!res.ok) return { ...c, loadingMore: false, moreError: res.error };
-        const seen = new Set(c.hits.map(keyOf));
-        return { ...c, loadingMore: false, moreError: null, hits: [...c.hits, ...res.hits.filter((m) => !seen.has(keyOf(m)))], nextBefore: res.nextBefore };
-      });
+  useEffect(() => {
+    if (!running) return undefined;
+    const stop = new AbortController();
+    search(state.q, state.nextBefore, stop.signal).then((res) => {
+      // (By the query it was asked for: the next one may stand in the box before this request has been ended.)
+      if (!stop.signal.aborted) setState((c) => (c.q === state.q && c.asking ? answered(c, res) : c));
     });
-  }, []);
+    return () => stop.abort();
+    // (`search` is made anew by every render and is the same question: only the query and the place make a request.)
+  }, [running, state.q, state.nextBefore]);
 
-  const retry = useCallback(() => {
-    const s = latest.current;
-    if (s.status === "error") first(s.q);
-    else loadMore();
-  }, [first, loadMore]);
+  const goOn = useCallback(() => {
+    setState((c) =>
+      c.status === "error"
+        ? { ...IDLE, status: "loading", q: c.q, asking: true }
+        : c.status === "ready" && c.nextBefore !== null && !c.asking
+          ? { ...c, wanted: c.hits.length + SEARCH_PAGE, asking: true, error: null }
+          : c,
+    );
+  }, []);
 
   return {
     status: state.status,
     q: state.q,
     hits: recalls ? state.hits.filter(m => !recalls[m.conversationId]?.has(m.seq)) : state.hits,
-    more: state.nextBefore !== null && state.nextBefore !== undefined,
-    loadingMore: state.loadingMore,
-    error: state.status === "error" ? state.error : state.moreError,
-    loadMore,
-    retry,
+    more: state.nextBefore !== null,
+    looking: state.status === "ready" && state.asking,
+    lookedTo: state.lookedTo,
+    error: state.error,
+    goOn,
   };
 }

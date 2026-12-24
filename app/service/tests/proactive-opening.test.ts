@@ -98,10 +98,10 @@ describe("when a group gains its Agents", () => {
       const part = sent[0]!.parts[0]!;
       expect(part.type === "text" && part.text === statement).toBe(true);
     }
-    expect((await db.query(
-      "select 1 from messages where conversation_id = $1 and kind = 'text' and sender_id = $2 and body ->> 'text' = $3",
-      [id, speaker.id, answer],
-    )).rowCount).toBe(1);
+    expect((await db.query<{ text: string }>(
+      "select body ->> 'text' as text from messages where conversation_id = $1 and kind = 'text' and sender_id = $2",
+      [id, speaker.id],
+    )).rows.filter((m) => m.text === answer).length).toBe(1);
   }
 
   it("one creation gives the ordinary pick all the Agents, the chosen Agent just the facts and nobody a place afterwards", async () => {

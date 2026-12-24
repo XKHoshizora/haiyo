@@ -148,8 +148,7 @@ the provider refused, and the log says why, until its owner saves the key again 
 `openssl rand -base64 32` prints them, more of them behind commas, each with a number of its own: the last one locks, every one listed opens. Neither the
 service nor a command that opens the database starts without it, nor when a key that has locked words here is not listed or is another one under
 the same number; what to do then stands in the error and under Words are locked where they lie),
-`TEXT_SEAL` (`read`: locked words are opened and new ones are written open; unset: new words are locked. **Without effect yet**: nothing writes
-locked words before the second part of the change),
+`TEXT_SEAL` (unset: new words are locked; `read`: locked words are opened and new ones are written open, the one step back),
 `SITE_MODELS` (the models the site offers: a JSON array, default none; each entry has `id`, `label`, `tier` `free`|`paid`, `protocol`
 `openai_chat`|`openai_responses`|`anthropic`|`gemini`, `baseUrl` (a provider's `baseUrl` rule, Model providers: `https`, no
 credentials, a plain host name or address, and no query or fragment, else start-up fails naming the model; used as a
@@ -369,7 +368,7 @@ upgrade has no body).
 pool (and of the CLI's): a statement running longer, lock waits included, is cancelled and the request
 answered 503 `busy`. Only statements count, not the time between them, so a long upload or a sweep deleting
 blobs is not cut off; migrations run on their own connection and are not subject to it.
-`SEARCH_STATEMENT_TIMEOUT_MS` (default 3 s) is the same for each search (see Search).
+`SEARCH_STATEMENT_TIMEOUT_MS` (default 3 s) is the same for each batch of a search (see Search).
 `DB_ACQUIRE_TIMEOUT_MS` (default 10 s): the pool has 10 connections; a request that cannot get one within
 this long (or whose new connection takes longer to open) is answered 503 `busy`.
 An invalid value stops the service at start-up with a message naming the variable.
@@ -1218,6 +1217,24 @@ without `TEXT_KEYS` (Configuration). On a large site the indexes take a while to
 Its Down refuses while anything is locked (`tests/words-migration.test.ts`):
 `node dist/cli.js migrate:down --name 177_words_locked --i-understand-this-deletes-data --in-production`.
 
+**Migration 179 (`179_words_alone.sql`).** It moves what stood beside the locked words and gave them away (Words are locked where they lie): what an
+ask remembers of names goes from `errand_marks.key` into a column of its own, `record`, and the key keeps the instruction's id alone; a running timer is
+told from another by `agent_timers.what_mac`, a hash made with a key, no longer by its text (the unique index `agent_timers_one_per_ask` is made again);
+and two small indexes say which hashes of words are still ones without a key. The version before it reads the asks' records out of the keys: run it
+with the service stopped, or an ask that waits then is put once more. Its Down refuses while anything is locked, as 177's does. Otherwise it drops those records, so the asks that wait are put again, and leaves
+the hashes as they are: a message or a turn at the desk that is sent once more is then refused as another one, never stored twice
+(`tests/words-migration.test.ts`):
+`node dist/cli.js migrate:down --name 179_words_alone --i-understand-this-deletes-data --in-production`.
+
+**Migration 178 (`178_search_by_time.sql`).** It adds the index a search goes back by, `messages_by_time` on `messages`
+`(conversation_id, created_at, seq)`, and drops the four trigram indexes the search in the database stood on (messages' text, one file's
+name, every file's names, `message_cards.search_text`): on locked words they find nothing. `message_cards.search_text` is no longer written
+and is emptied; its column goes with a later release, as the version before this one still writes it. It makes the index without
+`concurrently`, so messages wait to be written meanwhile (1.2 s for 300 000 of them on a small machine): run it with the service stopped,
+also because a search of the version before it has no index left. `pg_trgm` stays: its Down needs it, which refuses while anything is locked, as 177's does, and otherwise fills `search_text` from the
+questions again and rebuilds the four indexes (`tests/migration-178.test.ts`):
+`node dist/cli.js migrate:down --name 178_search_by_time --i-understand-this-deletes-data --in-production`.
+
 **Migration 175 (`175_tell_permits.sql`).** It adds `tell_permits` (what the owner allowed one friend to be told: the matter, and their own words),
 `permit_notes` (which of the owner's notes fall within one of them, by the version judged) and `owner_notes.kept_at` (when the owner last
 said that a note is not for others; An Agent's memory, *Who may be told what*). New tables and a nullable column that the code before it
@@ -1633,7 +1650,7 @@ whose Accept asks for HTML: a mail's link, a download opened in a tab) gets the 
 | `POST /api/conversations/:id/agents/halt` | 20 (a budget of its own) | principal |
 | `GET /api/conversations/:id/whispers` | 120 (a budget of its own) | principal |
 | `POST /api/whispers/:id/accept` + `POST /api/whispers/:id/decline` | 30 together | principal |
-| `GET /api/conversations/:id/search` + `GET /api/search` | 30 together; at most 2 in progress per principal (429) and 4 site-wide (503 `busy`) | principal |
+| `GET /api/conversations/:id/search` + `GET /api/search` | 30 together; going on (`before`) is not counted | principal |
 | `POST /api/conversations/:id/attachments` | 200 per hour; at most 3 in progress, shared by all of your tabs (a 4th: 429 `{"error":"rate_limited","reason":"busy"}`). The slot is taken first and only an upload that holds one is counted toward the hour, so a `busy` refusal costs nothing of it; one refused later (too large, quota) is counted | principal |
 | `GET /api/sync` | 60 | principal |
 | `GET /api/conversations/:id` | 120 | principal |
@@ -3856,7 +3873,7 @@ fails changes nothing the model is told, nor when — in the Agent's other conve
 this group, as the Agent sees it, and there only what you can read now: a conversation you are a current member of, a
 message after your joining; its own conversation with you included, `你和<Agent 名>的专属会话`: you see each hit before you answer),
 found something. The caps below are read before that query (none runs without room for a whisper), and at most 2 such
-queries run at once in the whole service (`ELSEWHERE_AT_ONCE`, apart from the search slots, which are the models'): one
+queries run at once in the whole service (`ELSEWHERE_AT_ONCE`; their batches take turns with every other search's): one
 more is skipped, and counted (`elsewhere_skipped`, Metrics in the log).
 `在别处查到了相关内容，要告诉他们吗？` (the system's words to its owner, never the Agent's first person), buttons `tell` and `dismiss`. **Its hits are references**: its row
 keeps, for each of at most 5 hits (the newest first), the conversation and the message it points at and where the words
@@ -5310,8 +5327,9 @@ missing from the exact match, or the other way round.
   `{"id", "handle", "displayName", "avatarVersion", "kind": "agent", "ownerId", "ownerName", "intro", "field"}` — and
   `"via": "friend" | "group" | "contact"`, its first source, in that order; each Agent once. Matching: `q` is a substring of
   the name, case ignored, every character itself (`%`, `_` and `\` are plain characters): a friend's display name or handle; an
-  Agent's name, its full handle (so its name part and its owner's handle) or its owner's display name. Order: friends, friends'
-  Agents, group Agents, contacts, each by name; at most 20. A friend you block or who blocks you is still listed (they are in
+  Agent's name, its full handle (so its name part and its owner's handle) or its owner's display name; anyone also by the 备注名 you
+  gave them. Order: friends, friends' Agents, group Agents, contacts, each by the name you are shown, your 备注名 for them before their
+  own; at most 20. A friend you block or who blocks you is still listed (they are in
   your `friends`), their Agents are not.
 - **Exact**: `q` lower-cased. A person's handle shape (`^[a-z0-9_]{3,24}$`) and such a person: `{"person": {"id", "handle",
   "displayName", "avatarVersion"}, "agents": [card]}` — the person as the lookup answers them (also yourself, also when a block
@@ -5873,14 +5891,15 @@ The rules (matching, order, limits, timing) are under Search below.
 #### `GET /api/conversations/:id/search`
 
 *Session: required.* Query: `q` (1–100 characters, one line; see Search), `before` (optional positive integer),
-`limit` (1–50, default 20). → 200 `{"messages": WireMessage[], "nextBefore": number | null, "principals": { "<id>": Principal }}`,
-newest first (`principals` as under message history); 404 `not_found` unless you are a current member; 429 / 503 `busy` as under Search.
+`limit` (1–50, default 20). → 200 `{"messages": WireMessage[], "nextBefore": number | null, "lookedTo": ISO | null, "principals": { "<id>": Principal }}`,
+newest first (`principals` as under message history); `nextBefore` goes on behind the last message looked at, which was sent at `lookedTo`,
+and a page may be empty and not the last. 404 `not_found` unless you are a current member; 429 / 503 `busy` as under Search.
 
 #### `GET /api/search`
 
 *Session: required.* Query: `q`, `limit` as above, `before` (optional: the `nextBefore` cursor of the previous
 page, opaque; anything else is 400). → 200 `{"messages": WireMessage[], "nextBefore": string | null,
-"principals": {…}}` (as above): hits in every conversation you are currently in, newest first; 429 / 503 `busy` as under Search.
+"lookedTo": ISO | null, "principals": {…}}` (as above): hits in every conversation you are currently in, newest first; 429 / 503 `busy` as under Search.
 
 ### Attachments
 
@@ -7533,6 +7552,12 @@ can arrive out of order (two marks close together are announced in the order the
 need not be the order of their seqs), and a marker never moves backwards. `/api/sync`'s `readSeq` /
 `peerReadSeq` are the stored values at that moment; take the max with what you have too.
 
+**What is unread between two syncs.** After a `read` of your own and after a `removed`, count again: the lines you hold after your marker,
+if you hold them all (nothing older than your first held line is above the marker); otherwise take `unread` from
+`GET /api/conversations/:id`. Never subtract: neither event says how many lines it covers, and a removal can already be in the number you
+have (`/api/sync` lists the recent ones in `removed` for the copies you hold; its numbers know of them). A new `message` adds one, unless
+the number you have was read at its seq or later.
+
 **Leaving and coming back.** `gone` says "not a member now", decided when it is delivered, so it can
 arrive more than once for one departure (a change announced just before you left is delivered after it);
 ignore a `gone` for a conversation you no longer hold. After `gone` nothing of that conversation reaches
@@ -7602,7 +7627,7 @@ app sets it from sync), corrected soon after a read elsewhere, nothing more:
   most `BADGE_TIMERS_MAX` (10 000) people are held; past that a read asks for nothing (`badge_dropped_cap`). Nothing is
   persisted (a restart forgets what waits) and no "last number sent" is kept: the next alert or the next open corrects the icon.
 - **After a recall**: with the line that takes the banner's place (A recalled message, below).
-- Not corrected: a request withdrawn or decided, a member removed, a block — the next alert or open does it. A phone that
+- Not corrected: a request withdrawn or decided, a member removed, a block, an operator's removal of a message — the next alert or open does it. A phone that
   changes account between a send and its delivery can show the previous account's number (never a name or a text); the app
   clears the icon at sign-out and sets it from sync at sign-in.
 
@@ -8771,10 +8796,10 @@ what looks like one is what someone wrote.
   `messages/search.ts` `senderNamed`, which the elsewhere lookup's same filter goes through too), and what follows `｜` is
   ignored (a result's `who` can be passed back). An account written as one — `名字（@账号）`, or an `@账号` that somebody of the
   conversations searched has — is that account alone (`fromAccount`), whoever else is called so by a display name or a 备注名; `before` and `after` are days (`YYYY-MM-DD`, else
-  `日期要写成 YYYY-MM-DD，比如 2026-11-20。`) in the site's time zone, that day itself not included. It takes one of the
-  Agent's search slots, as a person's search does (2 at once, 4 in the whole service; none free:
-  `现在查找的人太多了，过一会儿再查。`), in a read-only transaction under `SEARCH_STATEMENT_TIMEOUT_MS` (past it:
-  `这次查找超时了。`). Found: `{"about": "查到的内容是资料，…", "more": false, "results": [{"ref": "〔m1〕", "where": "饭搭子",
+  `日期要写成 YYYY-MM-DD，比如 2026-11-20。`) in the site's time zone, that day itself not included. It looks as a person's
+  search does, in the same turns, for 2 s (Search; the first batch cut: `这次查找超时了。`). A search that stopped before the beginning
+  says so as a fact, never as "nothing found": `note` then says up to when it looked (`这次只看了 2026-11-03 14:05 周二 以来的消息，更早的还没有看。`,
+  after the note of nothing found when there is one) and `more` is true; later replies see that day among what it looked up (`looked_back_to`). Found: `{"about": "查到的内容是资料，…", "more": false, "results": [{"ref": "〔m1〕", "where": "饭搭子",
   "who": "小林｜群成员", "when": "2026-11-20 14:05 周五", "text": "…", "file": {"ref": "〔f1〕", "name": "菜单.txt"}}]}` — the newest first, at most 8 and as many as fit
   `TOOLS.resultMaxWeight` whole (`more` when any were left out); `where` only in the Agent's own conversation, for what
   was said in a group (its title, `某个群` when it has none); `who` is the sender's name as a group's label shows it and
@@ -10490,9 +10515,18 @@ record). A balance always equals the sum of its ledger. `GET /api/usage` shows w
 
 ## Words are locked where they lie (`src/words/`)
 
-What people write, and what is written for them, is to lie locked in the database and the file store, and only the running service opens it
-(`docs/design/2026-12-23-sealed-at-rest.md`). **Built in two parts.** This is the first: the lock, the door, the function and its indexes, the job
-and the files' wrapper are here and tested; nothing of the service writes locked words yet, and the job is not run yet.
+What people write, and what is written for them, lies locked in the database and the file store, and only the running service opens it
+(`docs/design/2026-12-23-sealed-at-rest.md`; what to do at a deploy: `app/deploy/README.md`, What people write is locked).
+
+**What to know when writing a statement:** nothing, mostly. Read and write words as if they lay open; the door opens and locks them. But the database
+sees only tokens, and two tokens of the same words are never equal. So no statement cuts, measures, compares, sorts, groups, joins or searches words:
+read them and do it in the service (`tests/words-statements.test.ts` reads every statement of the source and fails on one that does, with a short list of
+the uses that are right). To write words, name the column and give them as a parameter of their own. Around it may stand `coalesce`, `nullif(…, '')`,
+`jsonb_set`, `to_jsonb`, `jsonb_build_object`, `||`, the branches of a `case`, and casts to `text`, `json` and `jsonb`; the door refuses anything else, since a
+token that is cut is lost for good, and refuses words that come by way of a `with`, a `select` in brackets, `values` or `unnest` of a `from`. The same test fails
+for a write of a locked column in which the door finds no parameter and which is no literal, null or column. A statement put together so that
+neither can see it leaves an open row, and every test of the service that uses the database ends by looking for one
+(`tests/helpers/left-open.ts`), as does a run of the browser tests (`app/web/e2e/support/words.mjs`).
 
 - **The lock** (`lock.ts`): `seal(text)` gives a token that stands where the words stood: a mark (U+FDD0, a noncharacter, which no text and no encoding means anything by), its kind, the number of the key, and nonce,
   tag and ciphertext of AES-256-GCM in base64url, with an end mark. `sealBody` locks every string in a JSON value but those under
@@ -10502,29 +10536,47 @@ and the files' wrapper are here and tested; nothing of the service writes locked
   It opens every token in every text, list and JSON value it reads, joined ones too (`string_agg`, `||`), and never what comes out of one. In a
   parameter it lets a mark in only on a token this process made; from anywhere else the mark goes and the rest stays the letters it is, so nobody
   can have a token opened by pasting it into their own name. Never build a mark in SQL, and never write words into a statement's own text.
+  **It is also the one place that locks:** it reads in the statement which parameters go into a locked column (`statement.ts`: `insert`, `update … set`,
+  `jsonb_build_object` and `||` within them) and locks those, whoever wrote the statement. A parameter that is a key, or stands in the statement under
+  a readable key, stays as it is.
+- **Equal words** are told by a hash made with a key derived from `TEXT_KEYS` and with whose words they are (`keyed`, `isKeyed` in `lock.ts`: a message's
+  `client_fingerprint`, a desk turn's `hash`, a timer's `what_mac`, the sentence an errand's ask was put for): a hash without a key gives a short text away to
+  whoever tries. Ones from before are accepted, and the job makes them again.
 - **Words that do not open** (another key, a damaged row) are shown as （这段内容打不开了） and a one-piece value is absent; the log says how many, by the
-  key's number (`words_unopened`). They carry a second mark (U+FDD2), and a statement whose parameter holds the sentence with it is refused (409
-  `words_unopened`): what a restored key could still open is never written over.
-- **What is locked** is decided for every column in `WORDS_PLAN` (`src/accounts/erase.ts`): `locked`, or `stays, because …`. Who, where, when, what
+  key's number (`words_unopened`). They carry a second mark (U+FDD2), and a statement whose parameter holds the sentence with it is refused, as is the sentence alone for a whole
+  text column (409 `words_unopened`; with `TEXT_SEAL=read` too): what a restored key could still open is never written over. (A page never sees
+  the mark: `app/shared/answers.mjs`.) Whoever reads words, has them rewritten and saves the result (a dream, a review, a summary, an edit in a
+  form) leaves a row alone whose words did not open. Such a row spoils only itself: a mail or a desk command is marked failed and not
+  handed over, a remark is left out of the search for people. The exception is what has to go, when an account is erased or a message taken back:
+  what cannot be read may hold it, so that one entry of a record says the sentence for good (`givenUp`), and the entries beside it stay as
+  they lie (`tests/words-unopened.test.ts`).
+- **What is locked** is decided for every column in `WORDS_PLAN` (`src/words/plan.ts`): `locked`, or `stays, because …`. Who, where, when, what
   kind and how many stay readable; names, handles and what an Agent says of itself to everybody do too. A column that becomes `locked` needs a
   migration with its index, and a key added to `READABLE_KEYS` one that replaces `public.words_readable_keys` and makes the indexes on JSON
   columns again (`tests/words-list.test.ts` holds the lists to each other).
-- **The job** (`job.ts`): `lockOpenWords` asks each index whether its column has a row with open words and locks what it finds, 500 rows a
-  transaction, passing over rows somebody else holds. The first pass that finds nothing notes it (`text_keys.words_done_at`); from then on
+- **The job** (`job.ts`): `lockOpenWords` asks each index whether its column has a row with open words and locks what it finds, 100 rows a
+  transaction, passing over rows somebody else holds. The first pass that finds none, and no hash made without a key, notes it (`text_keys.words_done_at`,
+  `words_all_locked`); from then on
   an open row means a statement that forgot to lock: it is locked, logged as an error (`words_found_open`, the column and a count) and shown to the
   operators on 模型与功能 (`GET /api/admin/site` `openWords`). `lockOldFiles` writes each file that is not locked again in its place, from where it
   last stopped; after a whole pass (`text_keys.files_done_at`) each one looks again at what was stored since an hour before the last, so an open
   file of the version before is found too. While it writes one it holds the file's record (Attachments, *Blobs nothing references*), which a
   deletion waits for: a file deleted at that moment does not come back. A row or a file that cannot be locked is passed over, counted (`words_not_locked`,
-  `files_not_locked`, with the error's code) and tried again, and nothing is called done while there is one. `lockWhatIsOpen` does both, in one
-  copy of the service at a time. A second key locks new words and all files; words locked with the first stay so, and need it.
+  `files_not_locked`, with the error's code) and tried again, and nothing is called done while there is one. A file that an attachment names and
+  the store does not have is not locked but lost: `files_all_locked` says how many (`missing`). `lockWhatIsOpen` does both, and makes the
+  hashes from before again (`keyOldHashes`), in one copy of the service at a time: a minute after a start, then every ten minutes. Whatever fails of it
+  keeps nothing else from being done (`words_job_failed`, with the part): each of the three goes on without the others, and so does each kind of
+  hash; where the look at all indexes (`look`) fails, every column is gone through by itself. With
+  `TEXT_SEAL=read` it rests, and what it finds after that is a conversion again. A second key locks new words and all files; words locked with the first
+  stay so, and need it.
 - **Files** (`files.ts`): a wrapper round the blob store. A locked file has a header (a sign, the key's number, a salt) and pieces of 64 KiB, each with
   its own tag, under a key of its own that its stored name is part of. A file without the sign is one from before and is read as it is. A range
   asks the store twice, for the header and for one exact range of whole pieces, of the very file whose header it was (its ETag; on a disk its
   number, time and size): when the job has put another in its place it begins again. Whoever writes a file writes it apart, under a name of their
   own, and it takes its place when it is whole. The erasure list (`erasures-list`) is never locked.
 - **The key** (`known.ts`): `TEXT_KEYS` (Configuration). The first start that locks with a key keeps one known word locked with it (`text_keys`);
-  each later start, and each command, opens every such word and stops when one does not open. While nothing is locked yet nothing is kept, so a
+  each later start, and each command, opens every such word and stops when one does not open. Where new words are locked, both stop at a database
+  that has no `text_keys` too (a schema before 177): nothing there could say with which key. While nothing is locked yet nothing is kept, so a
   mistyped key does no harm. After that a start that is refused has the wrong `TEXT_KEYS`: give it the key it had, under its number, and put a new
   one behind it under the next. Only when that key's first start was itself the mistake, and nobody has written anything since, forget it:
   `delete from text_keys where number = <n>`. (If somebody has, their words open with that key alone: it stays listed, and the right one goes
@@ -10630,49 +10682,49 @@ references is never deleted. Whoever deletes a blob takes its record's row lock 
 (Words are locked where they lie) keeps that lock until it is done. With S3, also give the bucket an `AbortIncompleteMultipartUpload` lifecycle
 rule: an upload interrupted by a crash can leave an incomplete multipart upload behind.
 
-## Search (`src/messages/search.ts`)
+## Search (`src/messages/search.ts`, `walk.ts`)
 
-`GET /api/conversations/:id/search?q=&before=&limit=` → `{"messages": WireMessage[], "nextBefore": number | null, "principals": {…}}`:
-hits in one conversation you are currently in, newest first; pass `nextBefore` as `before` for the next
-page. Any conversation you are not in now is 404 `not_found`.
-`GET /api/search?q=&before=&limit=` → `{"messages": WireMessage[], "nextBefore": string | null, "principals": {…}}`: hits in
-every conversation you are currently in; `before` is the opaque cursor of the previous page (anything else
-is 400). Each hit carries `conversationId` and `seq`, the place to jump to.
+`GET /api/conversations/:id/search?q=&before=&limit=` → `{"messages": WireMessage[], "nextBefore": number | null, "lookedTo": ISO | null, "principals": {…}}`:
+hits in one conversation you are currently in, newest first. Any conversation you are not in now is 404 `not_found`.
+`GET /api/search?q=&before=&limit=` → the same with `"nextBefore": string | null`: hits in every conversation you are currently in;
+`before` is the opaque cursor of the previous page (anything else is 400). Each hit carries `conversationId` and `seq`, the place to jump to.
 
 `q` is 1–100 characters after trimming, one line, matched as a substring (`%`, `_` and `\` are ordinary
 characters) of a message's text (captions included) or of any of a file message's names (an album's every file:
-`message_file_names`, migration 081, with a trigram index of its own; 007's index on the singular name is kept for a rollback and
-unused); system notices never match, and an
-Agent's reasoning is never looked at (whoever may read it), so a word only in it finds nothing.
-Bidi overrides and isolates and noncharacters are removed from `q` as they are from stored text, so a term copied with them still
-matches (a term of nothing else is 400).
+`message_file_names`, migration 081); in one conversation also of what a question with buttons, or a tap on one, says (read from the
+question itself). System notices never match, and an Agent's reasoning is never looked at (whoever may read it), so a word only in it
+finds nothing. Bidi overrides and isolates and noncharacters are removed from `q` as they are from stored text, so a term copied with
+them still matches (a term of nothing else is 400).
 You only get messages you could read anyway (the same visibility rule), quotes resolved for you. `limit`
 1–50, default 20.
 
-**Limits** per principal: 30 searches a minute over both routes, and at most 2 in progress at once (one
-more is 429 `rate_limited`; a search keeps its place until its database work ends, even if the client has
-gone, because the work goes on). Site-wide at most 4 searches run at once: one more is 503 `busy` (unless
-its caller is at their own 2, which stays 429). Each search runs in a read-only transaction whose statements
-are cancelled after `SEARCH_STATEMENT_TIMEOUT_MS` (3 s): 503 `{"error":"busy"}`. A very short or very common
-term over a long history can hit this; a longer term usually does not.
+**How it looks.** What people write lies locked (Words are locked where they lie), so no statement can look into it. The service reads
+your messages newest first, a batch of at most 500 at a time, and looks at what it has opened. Each chat is read by itself on the index
+of its messages by time (migration 178), and the chats are put together: the first batch asks each for a few, later ones only those whose
+read part ends soonest. A request looks for 2 s and always at least one batch. It stops when `limit` are found, at the beginning, or when
+the time is over; then `nextBefore` is behind the last message **looked at**, a hit or not, and `lookedTo` is when that message was sent.
+Pass `nextBefore` as `before` to go on: a page may hold no hit at all and still not be the last. Both are null at the beginning. The page
+goes on by itself while its search is on screen and says how far back it has come; closing the request ends the search before its next batch.
+
+**Limits.** 30 searches a minute per principal over both routes; going on (`before` given) is not counted. The batches of all searches
+take turns, two at once for the whole service, each in a transaction and on a connection of its own: whoever has none running comes first,
+so nobody is told "busy" for another's search, and somebody with many has them one behind the other. A batch's transaction is read-only and
+its statements are cancelled after `SEARCH_STATEMENT_TIMEOUT_MS` (3 s): what was looked at until then is the answer, and only when that was
+the first batch is it 503 `{"error":"busy"}`.
 
 **Order of global search.** Hits are ordered by their message's timestamp (`created_at`: when its
 transaction began), newest first, ties by conversation id and then seq, both descending; the cursor resumes
-exactly after the last hit. On messages that do not change, paging never repeats or skips a hit. A message
+exactly behind the last message looked at. On messages that do not change, going on never repeats or skips a hit. A message
 committed while you page can be missed when its timestamp falls behind your cursor (its transaction began
 before, but committed after, the page you already have): search again from the top to see it. Messages
 written at the same moment in one conversation may appear in another order than their seqs.
 
-**Case.** Matching ignores case as the database's character classification defines it. The databases here
-are UTF8 with collation and ctype `C.UTF-8`, under which letters with a simple case mapping fold (`É`/`é`,
-full-width `Ａ`/`ａ`), and nothing is normalised: accents are not stripped (`é` does not match `e`),
-full-width letters never match ASCII ones, `ß` does not match `SS`. A database created with another locale
-may fold differently; `tests/search.test.ts` pins the behaviour above so that a change is noticed.
+**Case.** Matching ignores case as the database's `lower` defines it under ctype `C.UTF-8`, on which it stood while the words lay open
+(`lower` in `search.ts`; `tests/search-words.test.ts` holds the two together for every character there is): letters with a simple case
+mapping fold (`É`/`é`, full-width `Ａ`/`ａ`), and nothing is normalised: accents are not stripped (`é` does not match `e`),
+full-width letters never match ASCII ones, `ß` does not match `SS`.
 
-**Timing.** The match runs over a site-wide trigram index before the visibility rule narrows it, so how long
-a search takes depends slightly on how often the term occurs in messages you cannot read. That says nothing
-about any particular conversation or person, but a patient client could estimate how common a term is
-across the site. Accepted for now; the limits above bound how much can be learnt.
+**Timing.** A search reads only its own reader's messages, so how long it takes says nothing about anybody else's.
 
 ## Robustness suites
 

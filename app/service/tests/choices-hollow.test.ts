@@ -56,9 +56,9 @@ async function start(expected = words, text = "Saturday or Sunday?") {
   const run = await latestRunId(db, id);
   return {
     run, text, stop: () => api(app, owner, "POST", base + "/runs/" + run + "/stop"),
-    posts: async () => (await db.query(
-      `select body->>'text' = $2 as original, body ? 'card' as card, body->'toolCalls'->0->>'terminal' = 'true' as terminal
-       from messages where conversation_id=$1 and sender_id=$3`, [id, expected, agent.id])).rows,
+    posts: async () => (await db.query<{ body: { text?: string; card?: unknown; toolCalls?: Array<{ terminal?: boolean }> } }>(
+      "select body from messages where conversation_id=$1 and sender_id=$2", [id, agent.id])).rows
+      .map(({ body }) => ({ original: body.text === expected, card: "card" in body, terminal: body.toolCalls?.[0]?.terminal ?? null })),
   };
 }
 async function work() {

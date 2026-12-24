@@ -1,6 +1,6 @@
 import type { Config } from "../config.ts";
 import type { Db, Queryable } from "../db.ts";
-import { haveTextKeys, lockingKeyNumber, seal, textKeys, useTextKeys } from "./lock.ts";
+import { haveTextKeys, lockingKeyNumber, lockNewWords, seal, textKeys, useTextKeys } from "./lock.ts";
 
 /**
  * The service does not start without its keys, nor with ones that are not this database's (docs/design/2026-12-23-sealed-at-rest.md):
@@ -9,13 +9,12 @@ import { haveTextKeys, lockingKeyNumber, seal, textKeys, useTextKeys } from "./l
  */
 const KNOWN = "Haiyo";
 
-/** The second part of the change turns this on, with the statements that write words. */
-const WORDS_ARE_LOCKED: boolean = false;
-/** Whether new words and new files are locked, or only opened (`TEXT_SEAL=read`). THE one place that says so. */
-export const locksNow = (config: Pick<Config, "sealWords">): boolean => WORDS_ARE_LOCKED && config.sealWords;
-
-/** This process's keys from its configuration. (A test process gives them once, for every app it builds.) */
-export function holdTextKeys(config: Pick<Config, "textKeys">): void {
+/**
+ * This process's keys from its configuration, and whether it locks new words or only opens (`TEXT_SEAL=read`, the one step back). (A test
+ * process gives the keys once, for every app it builds.)
+ */
+export function holdTextKeys(config: Pick<Config, "textKeys" | "sealWords">): void {
+  lockNewWords(config.sealWords);
   if (config.textKeys) useTextKeys(config.textKeys);
   else if (!haveTextKeys()) {
     throw new Error(
@@ -40,16 +39,18 @@ async function recordOpens(q: Queryable): Promise<boolean> {
 }
 
 /**
- * Refuses a database where words were locked with a key this process does not hold. A key's record is made by its first start that locks
- * (`locks`): while nothing is locked, a mistyped key has done no harm and leaves nothing behind that would keep the right one out.
+ * Refuses a database where words were locked with a key this process does not hold, and one that could not say so. A key's record is made by
+ * its first start that locks (`locks`): while nothing is locked, a mistyped key has done no harm and leaves nothing behind that would keep
+ * the right one out.
  */
 export async function checkTextKeys(db: Db, locks: boolean): Promise<void> {
   try {
     if ((await recordOpens(db)) || !locks) return;
   } catch (err) {
-    // (A schema below 177 has no such table, and nothing in it is locked.)
-    if ((err as { code?: unknown }).code === "42P01") return;
-    throw err;
+    // A schema below 177 has no such table, and nothing in it is locked. What would be from here on, nobody could tell the key of.
+    if ((err as { code?: unknown }).code !== "42P01") throw err;
+    if (!locks) return;
+    throw new Error("this database has no text_keys (migration 177), so nothing would say which key its words are locked with: apply the migrations first (`node dist/cli.js migrate`)");
   }
   // Two instances may start for the first time at once, with different keys by mistake: the second sees the first one's record.
   await db.tx(async (t) => {

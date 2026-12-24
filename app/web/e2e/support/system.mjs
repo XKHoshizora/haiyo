@@ -15,6 +15,7 @@ import { pathToFileURL } from "node:url";
 import { startJudgeStub } from "./judge-stub.mjs";
 import { startModelStub } from "./model-stub.mjs";
 import { BASE_URL, E2E_DATABASE, E2E_PROVIDER_KEY_SECRET, E2E_TEXT_KEYS, OUTPUT_DIR, PORT, SERVICE_DIR, WEB_DIR, cliEnv, e2eDatabaseUrl, serviceEnv } from "./env.mjs";
+import { nothingLeftOpen, nothingToConvert } from "./words.mjs";
 
 /** Everything of one run that is not in the repository: blobs, the pid of the service. Keyed by port. */
 const RUN_DIR = path.join(os.tmpdir(), `af-e2e-${PORT}`);
@@ -409,6 +410,7 @@ export async function startLocalSystem() {
   let control;
   try {
     await service.start();
+    await nothingToConvert();
     control = await startControl(service, stub, judgeStub);
   } catch (err) {
     await service.stop();
@@ -427,5 +429,6 @@ export async function startLocalSystem() {
     await stub.close();
     await judgeStub.close();
     rmSync(RUN_DIR, { recursive: true, force: true });
+    await nothingLeftOpen();
   };
 }

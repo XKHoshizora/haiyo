@@ -151,6 +151,8 @@ export interface ToolOutcome {
   activity?: Activity;
   found?: ReadonlyArray<{ conversationId: string; seq: number }>;
   query?: string;
+  /** The day a search of messages came back to, when it did not come to the beginning (messages/walk.ts). In `output` too, in words. */
+  lookedTo?: string;
   /**
    * What the call showed of a file (tools/file.ts `read_file`, in a run whose record has a file not shown): credited to the run
    * (`AgentPort.credit`) only once a model call that carried this output was answered, for the characters it was given of it
@@ -380,8 +382,9 @@ export interface ToolTrace {
   terminal?: true;
   /** "refused" only: the fixed sentence the model was answered with (`{error}` or the loop's `{note}`). */
   said?: string;
-  /** "ok" `search_messages`: how many messages it handed over. */
+  /** "ok" `search_messages`: how many messages it handed over; and the day it came back to, when it did not look at everything. */
   found?: number;
+  lookedTo?: string;
   /** "ok" `search_web`: the numbers of the pages it handed out (`〔w3〕` is 3), in order. */
   pages?: number[];
   /**

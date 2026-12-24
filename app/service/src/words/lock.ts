@@ -1,10 +1,10 @@
-import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHmac, hkdfSync, randomBytes } from "node:crypto";
 import { AppError } from "../errors.ts";
 
 /**
  * What people write is locked where it lies (docs/design/2026-12-23-sealed-at-rest.md): the lock itself. `seal` turns words into a
- * token that stands exactly where the words stood; the service's database client (door.ts) opens every token it reads. Nothing here
- * touches the database, and nothing here ever puts a key or a word in an error or a log.
+ * token that stands exactly where the words stood; the service's database client (door.ts) locks what goes into a locked column and opens
+ * every token it reads. Nothing here touches the database, and nothing here ever puts a key or a word in an error or a log.
  *
  * A token: a mark nobody types, `t` (words) or `j` (a whole value kept as one piece), the number of the key, a dot, then nonce, tag
  * and ciphertext in base64url, and an end mark. All of it is plain characters to Postgres, JSON and an array's literal, so a token can
@@ -17,8 +17,23 @@ export const MARK = "\uFDD0";
 const END = "\uFDD1";
 /** Stands behind what is shown for a token that did not open. The client refuses the two together: see `refuseUnopened`. */
 export const UNOPENED_MARK = "\uFDD2";
+const SENTENCE = "（这段内容打不开了）";
 /** What a reader sees where words did not open (a one-piece value is absent instead). */
-export const UNOPENED = `（这段内容打不开了）${UNOPENED_MARK}`;
+export const UNOPENED = `${SENTENCE}${UNOPENED_MARK}`;
+/** Whether everything in a text or a JSON value that was read did open. One that did not is left as it lies: a key put back may still open it. */
+export const didOpen = (value: unknown): boolean => !(typeof value === "string" ? value : (JSON.stringify(value) ?? "")).includes(UNOPENED);
+/**
+ * `value` with the sentence for good where words did not open, which can be written. For the one entry that has to lose somebody's words or
+ * name: what nobody can read may hold them, so it goes, and a key put back does not bring it back.
+ */
+export const givenUp = <T>(value: T): T => (didOpen(value) ? value : (JSON.parse(JSON.stringify(value).replaceAll(UNOPENED_MARK, "")) as T));
+/**
+ * Whether a text says that something did not open, with the mark or without: a model writes the sentence as it read it, and a form sends it
+ * back cleaned. For where such a text would stand for the words themselves; a chat may quote the sentence as it likes.
+ */
+export const saysUnopened = (text: string): boolean => text.includes(SENTENCE);
+/** Whether `given` is `stored` as a form that showed it sends it back: the very words, or, where they did not open, the sentence for them. */
+export const sentBack = (given: string | null, stored: string | null): boolean => given === stored || (stored !== null && !didOpen(stored) && given?.trim() === SENTENCE);
 /** A text without the two marks: somebody typed them, or it quotes a sentence for words that did not open. (An end mark alone says nothing.) */
 const unsigned = (text: string): string => text.replace(/[\uFDD0\uFDD2]/g, "");
 
@@ -43,6 +58,7 @@ const anyToken = /\uFDD0([tj])([0-9]{1,4})\.([A-Za-z0-9_-]*)(\uFDD1?)/g;
 interface Key {
   words: Buffer;
   files: Buffer;
+  hashes: Buffer;
 }
 /** The keys of `TEXT_KEYS`: every one opens, the last one locks. */
 export interface TextKeys {
@@ -66,7 +82,7 @@ export function parseTextKeys(raw: string): TextKeys {
     if (!m || key?.length !== KEY_BYTES) throw new Error(`TEXT_KEYS: entry ${i + 1} is not <number>:<32 random bytes in base64> (openssl rand -base64 32)`);
     locking = Number(m[1]);
     if (byNumber.has(locking)) throw new Error(`TEXT_KEYS: the number ${locking} is there twice`);
-    byNumber.set(locking, { words: derived(key, "haiyo/words/v1"), files: derived(key, "haiyo/files/v1") });
+    byNumber.set(locking, { words: derived(key, "haiyo/words/v1"), files: derived(key, "haiyo/files/v1"), hashes: derived(key, "haiyo/hashes/v1") });
   });
   return { locking, byNumber };
 }
@@ -75,6 +91,11 @@ export function parseTextKeys(raw: string): TextKeys {
 let ring: TextKeys | null = null;
 export const useTextKeys = (keys: TextKeys): void => void (ring = keys);
 export const haveTextKeys = (): boolean => ring !== null;
+
+/** Whether new words are locked, or only opened (`TEXT_SEAL=read`: known.ts). Asked by the door, for every parameter. */
+let locks = true;
+export const lockNewWords = (on: boolean): void => void (locks = on);
+export const locksNewWords = (): boolean => locks;
 
 /** The keys, for a use that cannot go on without them. */
 export function textKeys(): TextKeys {
@@ -152,6 +173,10 @@ const own = new RegExp(`${MARK}${OWN}[tj][0-9]{1,4}\\.[A-Za-z0-9_-]{39,}${END}`,
 export function refuseUnopened(text: string): void {
   if (text.includes(UNOPENED)) throw new AppError(409, "words_unopened");
 }
+/** The same for a column of words that is written whole: the sentence alone is what a form sent back, cleaned of its mark. */
+export function refuseSentence(text: string): void {
+  if (text.trim() === SENTENCE) throw new AppError(409, "words_unopened");
+}
 
 /** The open stretches of `text` locked, its own tokens left as they are; white space between two of them is nobody's words. */
 function sealAround(text: string): string {
@@ -169,8 +194,10 @@ function sealAround(text: string): string {
 }
 
 /**
- * `text` locked, for a parameter of a statement — nowhere else: what it gives carries this process's own word, which the client takes
- * off on the way in, and nobody else may see. Empty stays empty and null stays null. Sealed twice is sealed once.
+ * `text` locked. The door calls it for every parameter that goes into a locked column; nobody else has to. What it gives carries this
+ * process's own word, which the client takes off on the way in, and nobody else may see: it is for a parameter of a statement, nowhere
+ * else. Empty stays empty and null stays null, and white space alone is nobody's words and stays too: so a statement that asks whether
+ * anything is left when it is trimmed goes on being right. Sealed twice is sealed once.
  */
 export function seal(text: string): string;
 export function seal(text: string | null): string | null;
@@ -178,10 +205,8 @@ export function seal(text: string | null | undefined): string | null | undefined
 export function seal(text: string | null | undefined): string | null | undefined {
   if (text === null || text === undefined || text === "") return text;
   refuseUnopened(text);
-  if (text.includes(MARK + OWN)) return sealAround(text);
   // (A mark somebody pasted goes, as the client drops it from a text that is not locked: the rest stays the gibberish it is.)
-  const words = unsigned(text);
-  return words === "" ? "" : token("t", words);
+  return sealAround(text);
 }
 
 /** `value` locked whole, its shape included: one token in its place. For what no statement looks into. */
@@ -242,6 +267,7 @@ export const READABLE_KEYS = [
   "lookOffer",
 ] as const;
 const readable: ReadonlySet<string> = new Set(READABLE_KEYS);
+export const isReadableKey = (key: string): boolean => readable.has(key);
 
 /** Keys whose whole value is one piece: what a reply's tools were given and gave, which no statement looks into. */
 const ONE_PIECE: ReadonlySet<string> = new Set(["toolCalls", "queries", "material"]);
@@ -262,6 +288,34 @@ function walk(value: unknown, key: string): unknown {
   if (typeof toJSON === "function") return walk((toJSON as (k: string) => unknown).call(value, key), key);
   if (Array.isArray(value)) return value.map((v) => walk(v, key));
   return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, ONE_PIECE.has(k) ? sealPiece(v) : walk(v, k)]));
+}
+
+/** Whether `value`, as it is written, has a string in it that `sealBody` would lock. (The question migration 177's function answers.) */
+export function bodyIsOpen(value: unknown, key = ""): boolean {
+  if (typeof value === "string") return !readable.has(key) && /[^ \t\r\n]/.test(value.replace(whole, ""));
+  if (Array.isArray(value)) return value.some((v) => bodyIsOpen(v, key));
+  if (typeof value !== "object" || value === null) return false;
+  return Object.entries(value).some(([k, v]) => bodyIsOpen(v, k));
+}
+
+// ───────── what must be equal for equal words
+
+const mac = (key: Key, whose: string, of: string): string => createHmac("sha256", key.hashes).update(`${whose}\u0000${of}`, "utf8").digest("base64url");
+
+/**
+ * A hash of `of` — words, or a plain hash of them — for where something is found again by being equal, which no two tokens are. A plain hash
+ * of words is found out by hashing likely ones; this one is made with a key, and with `whose` it is (an id), so that nobody learns either
+ * that two people wrote the same. The number of its key stands before it.
+ */
+export function keyed(whose: string, of: string): string {
+  const { locking, byNumber } = textKeys();
+  return `${locking}.${mac(byNumber.get(locking)!, whose, of)}`;
+}
+
+/** Whether `stored` is `keyed` of `whose` and `hash`, by any key there is — or that very hash, from before hashes had a key. */
+export function isKeyed(stored: string, whose: string, hash: string): boolean {
+  const key = ring?.byNumber.get(Number(stored.slice(0, stored.indexOf("."))));
+  return stored === hash || (key !== undefined && stored.endsWith(`.${mac(key, whose, hash)}`));
 }
 
 // ───────── opening

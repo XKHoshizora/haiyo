@@ -73,6 +73,20 @@ const send = (owner: Owner, command: string, input: Record<string, unknown>) =>
 const audit = async () =>
   (await db.query("select command, outcome, target_ids, reason_category, case_ref, fields from admin_audit where actor <> 'maintenance' order by id")).rows;
 
+/**
+ * The lines an errand's owners read, each once. One waits in `errand_deliveries` until it is delivered as a message of its owner's own
+ * conversation: both are read. (They are told to be one here: a message's code lies locked, and to the database it equals nothing.)
+ */
+async function linesOf(errandId: string): Promise<Array<{ owner_id: string; code: string }>> {
+  const { rows } = await db.query<{ owner_id: string; code: string }>(
+    `select owner_id::text, code from errand_deliveries where errand_id = $1 and kind = 'line'
+     union all select c.owner_id::text, m.body ->> 'code' from messages m join (select conversation_id, p.owner_id from agent_conversations ac join principals p on p.id = ac.agent_id) c on c.conversation_id = m.conversation_id
+      where m.body ->> 'event' = 'errand_line' and m.body ->> 'errandId' = $1::text`,
+    [errandId],
+  );
+  return [...new Map(rows.map((r) => [`${r.owner_id} ${r.code}`, r])).values()];
+}
+
 /** Until `check` holds (an after-commit's own transaction), at most ~5 s. */
 async function until(check: () => Promise<boolean>): Promise<void> {
   for (let i = 0; i < 100; i++) {
@@ -167,16 +181,6 @@ describe("person.disable (release gate 5: disabling stops active work in every l
     expect(await errandOf(asked.errand.id)).toEqual({ state: "ended", end_reason: "unavailable", end_cause: "operator", ended_by: null });
     await until(async () => (await errandOf(asks.errand.id)).state === "ended");
     expect(await errandOf(asks.errand.id)).toEqual({ state: "ended", end_reason: "unavailable", end_cause: "operator", ended_by: null });
-    // (A line waits in `errand_deliveries` until it is delivered as a message of its owner's own conversation: read both.)
-    const linesOf = async (errandId: string) =>
-      (
-        await db.query<{ owner_id: string; code: string }>(
-          `select owner_id::text, code from errand_deliveries where errand_id = $1 and kind = 'line'
-           union select c.owner_id::text, m.body ->> 'code' from messages m join (select conversation_id, p.owner_id from agent_conversations ac join principals p on p.id = ac.agent_id) c on c.conversation_id = m.conversation_id
-            where m.body ->> 'event' = 'errand_line' and m.body ->> 'errandId' = $1::text`,
-          [errandId],
-        )
-      ).rows;
     expect(await linesOf(asked.errand.id)).toContainEqual({ owner_id: b.id, code: "ended_operator" });
     expect(await linesOf(asks.errand.id)).toContainEqual({ owner_id: w.p.id, code: "ended_operator" });
     for (const l of [...(await linesOf(asked.errand.id)), ...(await linesOf(asks.errand.id))]) expect(l.code).toBe("ended_operator");
@@ -357,14 +361,7 @@ describe("person.disable and the finals of an errand it ends (B34 re-review R1)"
     expect(after.find((r) => r.agent_id === y.id)).toMatchObject({ status: "done" });
     for (const r of after.filter((x) => x.agent_id === w.x.id)) expect(r.status).toBe("cancelled");
     // Q reads no "no summary" line: the one line of Q's is the ending's.
-    const lines = (
-      await db.query<{ owner_id: string; code: string }>(
-        `select owner_id::text, code from errand_deliveries where errand_id = $1 and kind = 'line'
-         union select c.owner_id::text, m.body ->> 'code' from messages m join (select conversation_id, p.owner_id from agent_conversations ac join principals p on p.id = ac.agent_id) c on c.conversation_id = m.conversation_id
-          where m.body ->> 'event' = 'errand_line' and m.body ->> 'errandId' = $1::text`,
-        [s.errand.id],
-      )
-    ).rows;
+    const lines = await linesOf(s.errand.id);
     expect(lines.filter((l) => l.owner_id === q.id)).toEqual([{ owner_id: q.id, code: "ended_operator" }]);
   }, 120_000);
 });

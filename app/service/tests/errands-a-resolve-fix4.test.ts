@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
-import { recordKeys, recordOf } from "../src/errands/askback.ts";
+import { recordOf } from "../src/errands/askback.ts";
+import { UNOPENED } from "../src/words/lock.ts";
 import { type Decision, fold, keysOf, namedByStoredKeys, read, resolveText, type Row, unreadableNamed, type Verdict } from "../src/errands/resolve.ts";
 
 /**
@@ -99,14 +100,6 @@ describe("B-iii: what a clarification names by the ask-back's stored keys, and w
 });
 
 describe("B-ii: every record version this branch stored", () => {
-  /** A v1 record exactly as 123d53e1's `storeRecord` wrote it: chunk numbers zero-padded to 3 digits, no `mapped`, keys without `who`/`score`. */
-  function v1Keys(id: string, record: unknown): string[] {
-    const encoded = Buffer.from(JSON.stringify(record), "utf8").toString("base64url");
-    const keys: string[] = [];
-    for (let i = 0, n = 0; i < encoded.length || n === 0; i += 1500, n++) keys.push(`errand-ask:${id}:${String(n).padStart(3, "0")}:${encoded.slice(i, i + 1500)}`);
-    return keys;
-  }
-  const ID = "00000000-0000-4000-8000-000000000001";
   const keysN = { name: "north", handle: "@lin.n", ownerName: "lin", ownerHandle: "@lin" };
   const keysS = { name: "south", handle: "@bea.s", ownerName: "bea", ownerHandle: "@bea" };
 
@@ -123,7 +116,7 @@ describe("B-ii: every record version this branch stored", () => {
       ],
       keys: [{ kind: "name", key: "north", verdict: "pass", ids: ["N"] }],
     };
-    const got = recordOf(ID, v1Keys(ID, v1));
+    const got = recordOf(JSON.stringify(v1));
     expect(got).toEqual({
       v: 2,
       reason: "many",
@@ -139,11 +132,12 @@ describe("B-ii: every record version this branch stored", () => {
     });
   });
 
-  test("a v2 record reads back as written; a record of a version never stored, or not well formed, is refused (null)", () => {
+  test("a v2 record reads back as written; a record of a version never stored, or not well formed, or that did not open, is refused (null)", () => {
     const v2 = { v: 2 as const, reason: "many" as const, strong: null, saidSha256: "1".repeat(64), turns: 1, asked: [{ id: "N", keys: keysN }], mapped: [{ id: "S", keys: keysS }], keys: [] };
-    expect(recordOf(ID, recordKeys(ID, v2))).toEqual(v2);
-    expect(recordOf(ID, v1Keys(ID, { ...v2, v: 3 }))).toBeNull();
-    expect(recordOf(ID, v1Keys(ID, { v: 1, reason: "many", asked: [{ id: "N" }] }))).toBeNull();
-    expect(recordOf(ID, v1Keys(ID, { v: 2, reason: "many", asked: [{ id: "N", keys: keysN }], mapped: "x" }))).toBeNull();
+    expect(recordOf(JSON.stringify(v2))).toEqual(v2);
+    expect(recordOf(JSON.stringify({ ...v2, v: 3 }))).toBeNull();
+    expect(recordOf(JSON.stringify({ v: 1, reason: "many", asked: [{ id: "N" }] }))).toBeNull();
+    expect(recordOf(JSON.stringify({ v: 2, reason: "many", asked: [{ id: "N", keys: keysN }], mapped: "x" }))).toBeNull();
+    for (const none of [UNOPENED, "", null, undefined]) expect(recordOf(none)).toBeNull();
   });
 });

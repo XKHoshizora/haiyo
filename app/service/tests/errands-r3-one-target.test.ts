@@ -165,7 +165,7 @@ const syncOf = async (who: Actor, s: string) => {
 };
 const lifetimeMs = () => app.deps.config.errands.lifetimeHours * 3_600_000;
 const tagOf = async (s: string, text: string) =>
-  (await db.query<{ tag: string | null }>("select errand_reply_of as tag from messages where conversation_id = $1 and body ->> 'text' = $2", [s, text])).rows.map((r) => r.tag);
+  (await db.query<{ tag: string | null; said: string | null }>("select errand_reply_of as tag, body ->> 'text' as said from messages where conversation_id = $1", [s])).rows.flatMap((r) => (r.said === text ? [r.tag] : []));
 /** A's person cards to 小周 that P can answer now (one life: `open`, inside its deadline) — 086's index allows at most one. */
 const answerable = async () =>
   (await db.query<{ id: string }>(

@@ -25,14 +25,14 @@ export const reported = z.object({ id: z.string(), fresh: z.boolean() });
 export type Reported = z.infer<typeof reported>;
 
 // Keep the original queue category. A new reason belongs beside the new note, even if the reporter wrote nothing.
-// Append inside the upsert so two submissions arriving together cannot overwrite one another.
-export const addReportEvidence = `do update set
+// Append inside the upsert so two submissions arriving together cannot overwrite one another. The notes are locked, and so is what
+// stands over the new one: `$heading`, the number of the parameter that carries `evidenceHeading` (words/statement.ts locks it).
+export const addReportEvidence = (heading: number): string => `do update set
   message_attached = agent_reports.message_attached or excluded.message_attached,
   note = case when excluded.note is null and excluded.reason = agent_reports.reason then agent_reports.note
-              else concat_ws(E'\\n\\n', agent_reports.note,
-                concat_ws(E'\\n', '补充（' || case excluded.reason
-                  when 'spam' then '垃圾信息或广告' when 'harassment' then '骚扰' when 'privacy' then '泄露隐私' else '其他' end || '）',
-                  excluded.note)) end`;
+              else coalesce(agent_reports.note || E'\\n\\n', '') || $${heading}::text || coalesce(E'\\n' || excluded.note, '') end`;
+const REASON_SAID: Record<ReportReason, string> = { spam: "垃圾信息或广告", harassment: "骚扰", privacy: "泄露隐私", other: "其他" };
+export const evidenceHeading = (reason: ReportReason): string => `补充（${REASON_SAID[reason]}）`;
 
 /**
  * A report of the Agent `agentId` by `reporterId`: the new row (`fresh`), or the open one met again; null when the Agent is not one the reporter can see
@@ -59,9 +59,9 @@ export async function reportAgent(
             $3::text, $4::text
        from principals p
       where p.id = $2::uuid and p.kind = 'agent' and ${agentSeenSql("p", "$1::uuid", config)}
-     on conflict (reporter_id, agent_id) where handled_at is null and target_kind = 'agent' ${addReportEvidence}
+     on conflict (reporter_id, agent_id) where handled_at is null and target_kind = 'agent' ${addReportEvidence(5)}
      returning id, (xmax = 0) as fresh`,
-    [reporterId, agentId, reason, note],
+    [reporterId, agentId, reason, note, evidenceHeading(reason)],
   );
   // One statement decides and answers (fix round 3, point 9): the row it inserted, or the open report it met (`agent_reports_one_open_idx`,
   // migration 076; the conflict's own row, returned by the same statement, so nothing can close it between the meeting and the answer:

@@ -13,6 +13,7 @@ import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge } from "./helpers/judge.ts";
 import { scriptedGateway } from "./helpers/models.ts";
+import { loseKey } from "./helpers/unopened.ts";
 import { closeAllSockets, connect } from "./helpers/ws.ts";
 
 /**
@@ -180,6 +181,19 @@ describe("two friends of one name", () => {
     expect(card!.options[i]!.startsWith("爬山的小明")).toBe(true);
   });
 
+  it("a remark that does not open is left out where the buttons are made: the question goes out with them, and their own name stands there", async () => {
+    await db.query("insert into contact_remarks (owner_id, target_id, remark) values ($1, $2, $3)", [a.id, ming.id, "爬山的小明"]);
+    await loseKey(db, "contact_remarks.remark", "owner_id = $1", [a.id]);
+    const { seq } = await offered();
+    const { card } = await at(seq);
+    const i = await buttonOf(seq, ming.id);
+    expect(card!.options[i]!.startsWith("小明")).toBe(true);
+    expect(card!.who![i]).toMatchObject({ name: "小明", handle: `@${ming.handle}` });
+    expect(card!.who![i]).not.toHaveProperty("remark");
+    await tapped(seq, ming.id);
+    expect(await errands()).toMatchObject([{ target: ming.id }]);
+  });
+
   it("the words of a button, of its bubble and of a quote of it are the name of now with the handle, and the words of then once that one is gone", async () => {
     const { seq } = await offered();
     const button = await buttonOf(seq, ming.id);
@@ -299,6 +313,15 @@ describe("one tap, one errand", () => {
 });
 
 describe("what was so when the buttons were shown is so no more", () => {
+  it("whom they stood for did not open: the conversation is read all the same, with the words of then on the buttons", async () => {
+    const { line, seq } = await offered();
+    const then = (await at(seq)).card!.options.length;
+    await loseKey(db, "messages.body", "conversation_id = $1 and seq = $2", [x.own, seq], "{card,who}");
+    expect((await messages()).map((m) => m.seq)).toEqual(expect.arrayContaining([line, seq]));
+    const { card } = await at(seq);
+    expect([card!.options.length, card!.who]).toEqual([then, undefined]);
+  });
+
   it("the line taken back: nobody is asked, and the owner is told why", async () => {
     const { line, seq } = await offered();
     expect((await post(`messages/${line}/recall`, {})).status).toBeLessThan(300);

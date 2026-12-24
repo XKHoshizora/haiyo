@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import type { Queryable, Tx } from "../../db.ts";
 import { placeOfType, type Place } from "../../social/place.ts";
 import type { ConversationType } from "../../conversations/store.ts";
@@ -6,6 +6,7 @@ import { fileNumber } from "../tools/refs.ts";
 import type { GivenLinks } from "../../messages/links.ts";
 import type { Given } from "../given.ts";
 import { PRODUCTS, type Product } from "./kind.ts";
+import { keyed } from "../../words/lock.ts";
 
 /**
  * External Agents (design 2026-12-01 revision 4, §4.2 Fences, §4.4 the run's tools, §3.2 attachments, §2.1 `external_tokens`; task M1,
@@ -103,8 +104,12 @@ export interface TokenOffer {
 
 /** At most this many addresses of a run are marked: a row stays small whatever a file holds. One past them is shown as text. */
 const LINKS_MAX = 1_000;
-/** The mark of an address in run `runId`'s ledger, that run's own: not the address, and not comparable between runs. */
-const linkMark = (runId: string, href: string): string => createHash("sha256").update(`${runId} ${href}`).digest("base64url").slice(0, 16);
+/**
+ * The mark of an address in run `runId`'s ledger, that run's own: not the address, not comparable between runs, and not to be found out by
+ * hashing likely ones, for it is made with the service's key (words/lock.ts). Its beginning is enough. After a start with another key a run
+ * under way knows its marks no more: an address in its reply is then shown as text.
+ */
+const linkMark = (runId: string, href: string): string => keyed(runId, href).slice(0, 20);
 
 /** `ledger` of run `runId`, once the run has also been handed `given`. */
 export const ledgerRead = (runId: string, ledger: RunLedger, given: Pick<Given, "foreign" | "addresses">): RunLedger => ({

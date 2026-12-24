@@ -24,7 +24,7 @@ import { closeAllSockets, connect, type TestSocket } from "./helpers/ws.ts";
  * imports only what existed before albums (and every helper it uses is unchanged since `7661ca19`), so it runs, unchanged, against
  * `7661ca19`'s service source — the code before albums — to compare: put that commit's `app/service/src` in place, run this file
  * alone, put HEAD's back. (T4 could not run that comparison: its checkout needed an approval the session did not have; see the T4
- * report.) The byte-level wire golden, `multiattach-wire-golden.test.ts`, is T0's and stays untouched.
+ * report.) Changed by hand since, once: a search says how far it looked (`lookedTo`, 2026-12-24). The byte-level wire golden, `multiattach-wire-golden.test.ts`, is T0's and stays untouched.
  */
 const model = {
   id: "eyes",

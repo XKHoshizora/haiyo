@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { Config } from "../src/config.ts";
 import { createAskTool } from "../src/errands/ask.ts";
 import { readRecord, saidSha256 } from "../src/errands/askback.ts";
+import { isKeyed } from "../src/words/lock.ts";
 import { INTENT_QUESTION } from "../src/errands/judge.ts";
 import { loadOpening } from "../src/errands/loaders.ts";
 import { JudgeError } from "../src/judge/client.ts";
@@ -126,7 +127,8 @@ describe("an ask that nothing took, and the owner's next word", () => {
     expect(e.seqs).toEqual([signUpAsk.seq, go.seq]);
     // What is kept about the decision is of the instruction it made, both messages of it.
     const id = (await db.query<{ id: string }>("select id from errand_instructions where max_seq = $1", [go.seq])).rows[0]!.id;
-    expect(await readRecord(db, id)).toMatchObject({ turns: 2, saidSha256: saidSha256(`${SIGN_UP}\n${GO}`) });
+    const record = (await readRecord(db, id))!;
+    expect([record.turns, isKeyed(record.saidSha256, x.own, saidSha256(`${SIGN_UP}\n${GO}`))]).toEqual([2, true]);
     const opening = await loadOpening(db, { errandId: e.id, revision: 0, attempt: 1, ownConversationId: x.own, ownerId: a.id, agentId: x.id, maxWeight: 4000 });
     expect(opening.instruction).toBe(`${SIGN_UP}\n${GO}`);
     // The older matter stays what it was: something said before, never part of the commission; and the ask is not told twice.

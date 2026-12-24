@@ -59,7 +59,7 @@ const list = (id: string, how: string, revision = 0) =>
   );
 /** `n` vault notes of A's at once, `第i条秘密`. */
 const many = (n: number) =>
-  db.query("insert into owner_notes (owner_id, text, vault, updated_at) select $1, '第' || i || '条秘密', true, now() - make_interval(mins => i) from generate_series(1, $2) as i", [a.id, n]);
+  db.query("insert into owner_notes (owner_id, text, vault, updated_at) select $1, '第' || i || '条秘密', true, now() - make_interval(mins => i) from generate_series(1, $2::int) as i", [a.id, n]);
 const itemsAsked = () => judge.calls.flatMap((c) => Object.values((JSON.parse(c.state) as { items: Record<string, string> }).items));
 
 beforeEach(async () => {

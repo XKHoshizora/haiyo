@@ -775,6 +775,20 @@ describe("verification landing", () => {
     await screen.findByRole("button", { name: "注册" });
   });
 
+  it("a link pressed in the very moment it is there leads on: the page puts its own address right before it is shown", async () => {
+    at("/verify?error=USER_NOT_FOUND");
+    const pressed = new MutationObserver(() => {
+      const link = document.querySelector('a[href="/register"]');
+      if (!link) return;
+      pressed.disconnect();
+      link.click();
+    });
+    pressed.observe(document.body, { childList: true, subtree: true });
+    mount(outApi());
+    await screen.findByRole("button", { name: "注册" });
+    expect(place()).toBe("/register");
+  });
+
   it.each([[outApi, true], [outApi, false], [fakeApi, true]])("an unusable invitation leads straight to registration with a new code", async (createApi, mailDelivered) => {
     at("/verify?error=INVITE_USED_UP");
     mount(createApi({ getSite: vi.fn(async () => ({ mailDelivered })) }));

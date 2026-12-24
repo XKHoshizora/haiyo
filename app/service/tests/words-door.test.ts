@@ -198,10 +198,10 @@ it("a stolen token pasted as a message, a name, a remark, a group's name, an Age
   }
   expect(saw.join("\n")).toContain(token.slice(4, 20)); // it is there, as the letters it is
   expect(saw.join("\n")).not.toContain(SECRET);
-  // And no mark got into any table. (Nothing of the service locks words yet; `text_keys` is the keys' own.)
-  const { rows: tables } = await db.query<{ t: string }>("select quote_ident(tablename) as t from pg_tables where schemaname = 'public' and tablename <> 'text_keys' order by 1");
+  // And nowhere does it lie with its mark, by which it would be opened: only inside a token of this service's own, or as letters.
+  const { rows: tables } = await db.query<{ t: string }>("select quote_ident(tablename) as t from pg_tables where schemaname = 'public' order by 1");
   const holding: string[] = [];
-  for (const { t } of tables) if (((await db.query(`select 1 from ${t} x where strpos(x::text, chr(64976)) > 0 limit 1`)).rowCount ?? 0) > 0) holding.push(t);
+  for (const { t } of tables) if (((await db.query(`select 1 from ${t} x where strpos(x::text, chr(64976) || $1) > 0 limit 1`, [token.slice(1, 20)])).rowCount ?? 0) > 0) holding.push(t);
   expect(holding).toEqual([]);
 }, 60_000);
 

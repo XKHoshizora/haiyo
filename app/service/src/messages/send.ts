@@ -7,6 +7,7 @@ import { groupsOn, isAgentGroup, assertCanSend, lockForWrite, VISIBLE_JOIN, type
 import type { Config } from "../config.ts";
 import type { Tx } from "../db.ts";
 import { AppError, attachmentUnavailable, clientTxnReused } from "../errors.ts";
+import { isKeyed, keyed } from "../words/lock.ts";
 import { insertMessage, isAlbumFiles, MESSAGE_COLUMNS, toStored, type Mention, type MessageBody, type MessageRow, type StoredMessage } from "./model.ts";
 
 /** The longest text a message holds, in characters: the send schema's limit (people's messages are refused above it; an
@@ -55,7 +56,8 @@ const invalid = () => new AppError(400, "invalid_request");
  * The request a `clientTxn` was first used for (design 2026-12-01 §4.3), stored with its message (`messages.client_fingerprint`):
  * sha-256 (hex) of the canonical JSON `[text ?? "", ids, replyToSeq ?? null, [[id, start, length]…]]` — the text as parsed, the
  * ordered ids (none, `[attachmentId]` or `attachmentIds`), the quote, and the PICKED mentions as the request gave them (not the
- * stored list, which adds what was read as typed). The same on both send routes. A reply to a person errand's card (`errandReplyOf`, P3)
+ * stored list, which adds what was read as typed). Stored with the service's key (words/lock.ts `keyed`): plain, the text could be guessed
+ * from it. The same on both send routes. A reply to a person errand's card (`errandReplyOf`, P3)
  * appends the card's id as a fifth element; every other request's fingerprint is what it was.
  */
 export function sendFingerprint(input: Pick<SendInput, "text" | "attachmentId" | "attachmentIds" | "replyToSeq" | "mentions" | "errandReplyOf">): string {
@@ -94,11 +96,12 @@ export async function sendMessage(
   gate?: SendGate,
 ): Promise<{ message: StoredMessage; duplicate: boolean; lock: WriteLock; poll?: true }> {
   const lock = await lockForWrite(t, conversationId, senderId);
-  const fingerprint = input.tap
+  const request = input.tap
     ? createHash("sha256").update(JSON.stringify(input.tap.chosen === undefined
         ? ["tap", input.tap.card, input.tap.option]
         : ["poll", input.tap.card, input.tap.option, input.tap.chosen])).digest("hex")
     : sendFingerprint(input);
+  const fingerprint = keyed(senderId, request);
 
   const prior = await t.query<MessageRow & { client_fingerprint: string | null }>(
     `select ${MESSAGE_COLUMNS}, m.client_fingerprint from messages m where m.conversation_id = $1 and m.sender_id = $2 and m.client_txn = $3`,
@@ -109,7 +112,7 @@ export async function sendMessage(
     if (readable.rowCount === 0) throw clientTxnReused();
     // §4.3: a repeat is held to its request at any switch; a row without a fingerprint (older code) keeps today's answer.
     const stored = prior.rows[0].client_fingerprint;
-    if ((input.tap || stored !== null) && stored !== fingerprint) throw clientTxnReused();
+    if (stored === null ? input.tap !== undefined : !isKeyed(stored, senderId, request)) throw clientTxnReused();
     return { message: toStored(prior.rows[0]), duplicate: true, lock };
   }
 

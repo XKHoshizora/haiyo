@@ -14,6 +14,7 @@ import { accountIneligible, sendBody, type MessageOperations } from "../../messa
 import { MESSAGE_TEXT_MAX } from "../../messages/send.ts";
 import { hasVisibleText, stripUnsafeText, uuidParam } from "../../schemas.ts";
 import { accountEligible } from "../../session.ts";
+import { isKeyed, keyed } from "../../words/lock.ts";
 import { resetTopic } from "../conversation.ts";
 import { CARE, fitNotes, labelSafe, notesPassage, passageBudget, shownAppellation } from "../runtime/prompt.ts";
 import { lockAgent, readOwnedAgent, type AgentRow } from "../store.ts";
@@ -353,7 +354,8 @@ export function withoutLine(said: string, line: string): string | null {
 /**
  * The turn's content as its receipt holds it (code review 2026-12-12, finding 5): sha-256 (hex) of `[said, answer]` exactly as they were
  * SENT — before anything is removed for storing, `answer` null kept null — so that two requests differing in anything are other content.
- * The signature's time is no part of it.
+ * The signature's time is no part of it. The receipt keeps it with the service's key (words/lock.ts `keyed`): plain, the words could be
+ * guessed from it.
  */
 export const turnHash = (said: string, answer: string | null): string => createHash("sha256").update(JSON.stringify([said, answer])).digest("hex");
 
@@ -397,7 +399,7 @@ export async function recordDeskTurn(t: Tx, access: OwnerChatAccess, binding: Ow
     ]);
   const prior = (await receipt(turn.more)).rows[0];
   if (prior) {
-    if (prior.hash !== turn.hash || prior.request_id !== (turn.requestId ?? null)) throw new AppError(400, "invalid_request");
+    if (!isKeyed(prior.hash, binding.agentId, turn.hash) || prior.request_id !== (turn.requestId ?? null)) throw new AppError(400, "invalid_request");
     const seqs = prior.seqs.map(Number);
     return { seqs, stored: [], notice: null, topic: job ? Number(job.topic) : await topicOf(t, binding.conversationId, seqs[0] ?? null) };
   }
@@ -430,7 +432,7 @@ export async function recordDeskTurn(t: Tx, access: OwnerChatAccess, binding: Ow
   }
   await t.query(
     "insert into external_desk_turns (connection_id, agent_id, turn, more, session, hash, seqs, ended_at, request_id, last_part) values ($1, $2, $3, $4, $5, $6, $7::bigint[], $8, $9, $10)",
-    [access.connectionId, binding.agentId, turn.turn, turn.more, session, turn.hash, seqs, turn.endedAt, turn.requestId ?? null, turn.last ?? null],
+    [access.connectionId, binding.agentId, turn.turn, turn.more, session, keyed(binding.agentId, turn.hash), seqs, turn.endedAt, turn.requestId ?? null, turn.last ?? null],
   );
   return { seqs, stored, notice, topic: job ? Number(job.topic) : notice ? notice.seq : await topicOf(t, binding.conversationId) };
 }

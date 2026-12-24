@@ -13,6 +13,7 @@ import { useProbeBlobs } from "./helpers/blobs.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedGateway } from "./helpers/models.ts";
 import { MULTIPART, multipart } from "./helpers/multipart.ts";
+import { chatsOf, looks } from "./helpers/searches.ts";
 
 /**
  * Where an Agent's tools may look (design rules 1, 2; Review Focus 1), on the real port, toolbox and database: in a group
@@ -56,7 +57,7 @@ function spyDb(real: Db): { db: Db; sent: Sent[] } {
   };
 }
 /** The statements that searched messages (`messages/search.ts` `searchRows`). */
-const searches = (sent: Sent[]) => sent.filter((s) => /ilike/i.test(s.sql));
+const searches = (sent: Sent[]) => sent.filter((s) => looks(s.sql));
 
 function deps(over: Partial<ToolDeps> = {}): ToolDeps {
   const { db: pool, config, searches: slots } = app.deps;
@@ -136,7 +137,7 @@ describe("a search in a group cannot leave it", () => {
     expect(sent).toHaveLength(3);
     for (const s of sent) {
       expect(s.params[0]).toBe(w.agent.id);
-      expect(s.params[1]).toEqual([w.a]);
+      expect(chatsOf(s)).toEqual([w.a]);
     }
     // Nothing the tools sent named the other group as a conversation, anywhere.
     const conversationParams = spy.sent.flatMap((s) => s.params.filter((p) => Array.isArray(p) || (typeof p === "string" && /^[0-9a-f-]{36}$/.test(p))));
@@ -162,7 +163,7 @@ describe("a search in a group cannot leave it", () => {
     expect(sent).toHaveLength(2);
     for (const s of sent) {
       expect(s.params[0]).toBe(w.agent.id);
-      expect(s.params[1]).toEqual([w.a]);
+      expect(chatsOf(s)).toEqual([w.a]);
     }
     expect(JSON.stringify(last.steps).includes(`${CANARY}：`)).toBe(false);
   });
@@ -193,7 +194,7 @@ describe("a search in a group cannot leave it", () => {
     const [result] = outputs(gateway.calls.at(-1)!) as [{ results: Array<{ text: string; where?: string }> }];
     expect(result.results.map((r) => [r.where, r.text])).toEqual([["丙群", "加入之后：蓝鲸计划的地点"]]);
     const [sent] = searches(spy.sent);
-    expect((sent!.params[1] as string[]).sort()).toEqual([w.own, w.a, c].sort());
+    expect(chatsOf(sent!)).toEqual([w.own, w.a, c].sort());
   });
 
   it("after a new topic the history is still searchable: search is history, not context", async () => {

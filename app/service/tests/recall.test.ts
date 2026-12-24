@@ -181,12 +181,15 @@ it.each(["before", "after"])("a reply posted %s recall keeps its words and count
   const ticket = (await app.agentPort.claimNext())!;
   expect(await app.agentPort.begin(ticket)).toHaveProperty("call");
   const text = randomUUID();
-  const stored = async () => (await db.query(
-    `select body ->> 'text' = $2 as visible, body -> 'lookups' ->> 'search' = '1' as counted,
-            body ? 'queries' as terms, body ? 'toolCalls' as trace,
-            coalesce(body #>> '{toolCalls,0,input,query}' = $4 and body #>> '{toolCalls,1,input,prompt}' = $4, false) as copied
-       from messages where conversation_id = $1 and client_txn = $3`, [id, text, run, request],
-  )).rows[0];
+  type Body = { text?: string; lookups?: { search?: number }; toolCalls?: Array<{ input: { query?: string; prompt?: string } }> };
+  const stored = async () => {
+    const { body } = (await db.query<{ body: Body }>("select body from messages where conversation_id = $1 and client_txn = $2", [id, run])).rows[0]!;
+    const [search, picture] = body.toolCalls ?? [];
+    return {
+      visible: body.text === text, counted: body.lookups?.search === 1, terms: "queries" in body, trace: "toolCalls" in body,
+      copied: search?.input.query === request && picture?.input.prompt === request,
+    };
+  };
   if (when === "after") expect((await recall(owner, id, seq)).status).toBe(200);
   expect(await app.agentPort.post(ticket, {
     text, reasoning: "", stopped: false, truncated: false, lookups: { search: 1 }, queries: [request],

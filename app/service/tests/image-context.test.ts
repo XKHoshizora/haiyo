@@ -9,6 +9,7 @@ import { createModelGateway, type ModelCall } from "../src/models/gateway.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
+import { holding } from "./helpers/holding.ts";
 import { plainPng } from "./helpers/images.ts";
 import { answerCanned, protocolStub, scriptedGateway, STUB_MODEL, type ProtocolStub } from "./helpers/models.ts";
 import { grant } from "./helpers/metering.ts";
@@ -269,7 +270,8 @@ describe("the Agent's earlier picture in a later turn", () => {
     await app.agentWorker.runOnce();
     const call = gateway.calls.at(-1)!;
     const all = JSON.stringify(call.messages);
-    expect((await db.query("select 1 from messages where conversation_id = $1 and (body ? 'toolCalls' or body::text like '%an orange cat%')", [g])).rowCount).toBe(0);
+    expect((await db.query("select 1 from messages where conversation_id = $1 and body ? 'toolCalls'", [g])).rowCount).toBe(0);
+    expect(await holding(db, "an orange cat", "select body as words from messages where conversation_id = $1", [g])).toBe(0);
     expect(drawingsOf(call).length === 0 && recordsOf(call).includes("〔f1〕")).toBe(true);
     expect(all.includes("小橘子") || all.includes("an orange cat")).toBe(false);
     expect(all.includes("〔f1〕") && !all.includes("[图片")).toBe(true);
