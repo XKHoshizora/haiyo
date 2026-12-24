@@ -369,7 +369,9 @@ export function chartOf(asked: unknown, table: Table, clean: (text: string) => s
   });
   const put = drawn.map((c) => (running.has(c) ? (dated ? "取最后一天" : "取最后一行") : sheet.columns[c]!.total === "sum" ? "合计" : "平均"));
   const how = new Set(put).size === 1 ? put[0]! : `：${drawn.map((c, i) => `${titleOf(c)}${put[i]}`).join("，")}`;
-  const note = !combined && !(byMonth && alone.length === 0) ? undefined : `按${byMonth ? "月" : `「${titleOf(names)}」`}${how}，共 ${sheet.rows.length - undated} 行`;
+  // (A row without a number in any column drawn went into nothing that is seen.)
+  const counted = everyone.flatMap((n) => n.rows).filter((r) => drawn.some((c) => numberAt(r, c) !== null)).length;
+  const note = !combined && !(byMonth && alone.length === 0) ? undefined : `按${byMonth ? "月" : `「${titleOf(names)}」`}${how}，共 ${counted} 行`;
   const chart: Chart = {
     kind: as,
     names: titleOf(names),
