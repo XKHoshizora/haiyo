@@ -3,7 +3,6 @@ import type { Queryable } from "../db.ts";
 import { externalCardColumn } from "../messages/principals.ts";
 import { principalDisabledSql } from "./active.ts";
 import { discoverableSql, lookRevisionSql } from "../social/reach.ts";
-import { didOpen } from "../words/lock.ts";
 import { remarkColumn, remarkOf, remarksGiven, remarksThere } from "./remarks.ts";
 import {
   agentCardColumnsFor,
@@ -131,8 +130,7 @@ export async function exactMatch(q: Queryable, viewerId: string, term: string, c
  * groups, about 30 ms).
  */
 export async function circleOf(q: Queryable, viewerId: string, term: string, config: Pick<Config, "social">): Promise<CircleEntry[]> {
-  // (One that did not open is nobody's name: whom it was given to is found, shown and ordered by their own.)
-  const called = [...(await remarksGiven(q, viewerId, "all"))].filter(([, remark]) => didOpen(remark));
+  const called = [...(await remarksGiven(q, viewerId, "all"))];
   const { rows } = await q.query<Omit<AgentCardRow, "owner_id" | "owner_name" | "intro" | "field"> & {
     rank: number;
     owner_id: string | null;

@@ -19,7 +19,8 @@ export const remarksThere = (q: Queryable): Promise<boolean> => tableThere(q, "c
 
 /**
  * Slice 2: the 备注名 `ownerId` gave each of `ids` (or everybody), by id (those with none are absent) — for what `ownerId`'s own conversation with their
- * Agent reads (errands/ask.ts candidates, the reply's passage). Empty before migration 123.
+ * Agent reads (errands/ask.ts candidates, the reply's passage). Empty before migration 123. One that did not open is nobody's name: it is
+ * left out, and whom it was given to goes by their own.
  */
 export async function remarksGiven(q: Queryable, ownerId: string, ids: readonly string[] | "all"): Promise<Map<string, string>> {
   if (ids.length === 0 || !(await remarksThere(q))) return new Map();
@@ -27,7 +28,7 @@ export async function remarksGiven(q: Queryable, ownerId: string, ids: readonly 
     `select target_id, remark from contact_remarks where owner_id = $1${ids === "all" ? "" : " and target_id = any($2::uuid[])"}`,
     ids === "all" ? [ownerId] : [ownerId, ids],
   );
-  return new Map(rows.map((r) => [r.target_id, r.remark]));
+  return new Map(rows.filter((r) => didOpen(r.remark)).map((r) => [r.target_id, r.remark]));
 }
 
 /**
@@ -161,15 +162,15 @@ export async function setRemark(t: Tx, ownerId: string, targetId: string, remark
     const removed = await t.query("delete from contact_remarks where owner_id = $1 and target_id = $2", [ownerId, targetId]);
     return (removed.rowCount ?? 0) > 0;
   }
-  const { rows } = await t.query<{ kind: "human" | "agent"; owner_id: string | null; seen: boolean }>(
-    `select p.kind, p.owner_id, (p.kind = 'human' or ${agentSeenSql("p", "$2::uuid", config)}) as seen
+  const { rows } = await t.query<{ kind: "human" | "agent"; owner_id: string | null; seen: boolean; remark: string | null }>(
+    `select p.kind, p.owner_id, (p.kind = 'human' or ${agentSeenSql("p", "$2::uuid", config)}) as seen${remarkColumn(true, "p", "$2::uuid")}
        from principals p where p.id = $1`,
     [targetId, ownerId],
   );
   const target = rows[0];
   if (!target || !target.seen) throw new AppError(404, "not_found");
   if (targetId === ownerId || target.owner_id === ownerId) throw new AppError(400, "invalid_request");
-  if ((await remarksGiven(t, ownerId, [targetId])).get(targetId) === remark) return false;
+  if (target.remark === remark) return false;
   try {
     await t.query(
       `insert into contact_remarks (owner_id, target_id, remark) values ($1, $2, $3)

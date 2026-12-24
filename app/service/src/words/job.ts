@@ -37,7 +37,17 @@ interface JobDeps {
   stop?: AbortSignal;
 }
 
-/** All its passes, by one copy of the service at a time; null when another is at it. What ends one of them is said, and the others go on. */
+/** Does one part of the job. What ends it is said, and the rest goes on. */
+async function attempt<T>(log: Log, part: string, work: () => Promise<T>, none: T): Promise<T> {
+  try {
+    return await work();
+  } catch (err) {
+    log.error({ metric: "words_job_failed", part, code: codeOf(err) }, "a part of the job that locks what is open failed; it runs again shortly");
+    return none;
+  }
+}
+
+/** All its passes, by one copy of the service at a time; null when another is at it. */
 export async function lockWhatIsOpen({ blobs, ...deps }: Omit<JobDeps, "blobs"> & { blobs: BlobStore }): Promise<{ words: Record<string, number>; hashes: number; files: number } | null> {
   const lock = "hashtextextended('words_job', 0)";
   // (A lock of the connection's, not of a transaction's: a pass over a large site takes long. A connection that breaks lets it go, and what
@@ -46,20 +56,12 @@ export async function lockWhatIsOpen({ blobs, ...deps }: Omit<JobDeps, "blobs"> 
   const broken = (): void => {};
   connection.on("error", broken);
   let mine = false;
-  const pass = async <T>(part: string, work: () => Promise<T>, none: T): Promise<T> => {
-    try {
-      return await work();
-    } catch (err) {
-      deps.log.error({ metric: "words_job_failed", part, code: codeOf(err) }, "a part of the job that locks what is open failed; it runs again shortly");
-      return none;
-    }
-  };
   try {
     mine = (await connection.query<{ mine: boolean }>(`select pg_try_advisory_lock(${lock}) as mine`)).rows[0]!.mine;
     if (!mine) return null;
-    const words = await pass("words", () => lockOpenWords(deps), {});
-    const hashes = await pass("hashes", () => keyOldHashes(deps), 0);
-    return { words, hashes, files: locksFiles(blobs) ? await pass("files", () => lockOldFiles({ ...deps, blobs }), 0) : 0 };
+    const words = await attempt(deps.log, "words", () => lockOpenWords(deps), {});
+    const hashes = await keyOldHashes(deps);
+    return { words, hashes, files: locksFiles(blobs) ? await attempt(deps.log, "files", () => lockOldFiles({ ...deps, blobs }), 0) : 0 };
   } finally {
     const letGo = mine ? await connection.query(`select pg_advisory_unlock(${lock})`).then(() => true, () => false) : true;
     connection.removeListener("error", broken);
@@ -157,7 +159,8 @@ export async function lockOpenWords(deps: Omit<JobDeps, "blobs">, batch = ROWS):
   const found: Record<string, number> = {};
   const { rows } = await db.query("select 1 from text_keys where words_done_at is not null limit 1");
   const converted = rows.length > 0;
-  const open = await openPlaces(db);
+  // (One column that cannot be looked at fails the look at them all. Then each is gone through, and nothing is called done.)
+  const open = await attempt<readonly string[]>(log, "look", () => openPlaces(db), LOCKED_COLUMNS);
   for (const place of open) {
     const { locked, failed, code } = await lockColumn(deps, place, batch);
     if (code !== "") log.error({ metric: "words_not_locked", column: place, rows: failed, code }, "words could not be locked; the next pass tries them again");
@@ -167,12 +170,10 @@ export async function lockOpenWords(deps: Omit<JobDeps, "blobs">, batch = ROWS):
       log.info({ metric: "words_locked", column: place, rows: locked }, "words from before were locked");
       continue;
     }
-    await db.query(
-      `insert into words_found_open (place, rows) values ($1, $2)
-       on conflict (place) do update set rows = words_found_open.rows + excluded.rows, last_at = now()`,
-      [place, locked],
-    );
     log.error({ metric: "words_found_open", column: place, rows: locked }, "words were written without their lock; they are locked now, and the statement that wrote them must be found");
+    const count = `insert into words_found_open (place, rows) values ($1, $2)
+       on conflict (place) do update set rows = words_found_open.rows + excluded.rows, last_at = now()`;
+    await attempt<unknown>(log, "count", () => db.query(count, [place, locked]), null);
   }
   if (open.length === 0 && !converted && !(await plainHashes(db))) {
     await db.query("update text_keys set words_done_at = now() where number = $1", [lockingKeyNumber()]);
@@ -202,11 +203,11 @@ async function plainHashes(db: Db): Promise<boolean> {
  * The hashes of words from before they had a key are hashed once more, with it: plain, a short text is found by trying. Two indexes of
  * nothing but those (migration 179) say where they are. How many there were.
  */
-export async function keyOldHashes({ db, stop }: Pick<JobDeps, "db" | "stop">, batch = ROWS): Promise<number> {
+export async function keyOldHashes({ db, log, stop }: Omit<JobDeps, "blobs">, batch = ROWS): Promise<number> {
   let done = 0;
   for (const { table, column, whose } of HASHES) {
-    for (let n = batch; n === batch && !stop?.aborted; done += n) {
-      n = await db.tx(async (t) => {
+    const some = (): Promise<number> =>
+      db.tx(async (t) => {
         await t.query("set local enable_seqscan = off");
         const { rows } = await t.query<{ at: string; whose: string; hash: string }>(
           `select ctid::text as at, ${whose}::text as whose, ${column} as hash from ${table} where ${plain(column)} limit $1 for update skip locked`,
@@ -218,7 +219,8 @@ export async function keyOldHashes({ db, stop }: Pick<JobDeps, "db" | "stop">, b
         ]);
         return rows.length;
       });
-    }
+    // (One that fails is done with for this pass, and the other hashes have their turn.)
+    for (let n = batch; n === batch && !stop?.aborted; done += n) n = await attempt(log, "hashes", some, 0);
   }
   return done;
 }

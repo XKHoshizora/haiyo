@@ -10569,8 +10569,9 @@ neither can see it leaves an open row, and every test of the service that uses t
   deletion waits for: a file deleted at that moment does not come back. A row or a file that cannot be locked is passed over, counted (`words_not_locked`,
   `files_not_locked`, with the error's code) and tried again, and nothing is called done while there is one. A file that an attachment names and
   the store does not have is not locked but lost: `files_all_locked` says how many (`missing`). `lockWhatIsOpen` does both, and makes the
-  hashes from before again (`keyOldHashes`), in one copy of the service at a time: a minute after a start, then every ten minutes. Each of the three goes
-  on when another fails (`words_job_failed`, with the part). With
+  hashes from before again (`keyOldHashes`), in one copy of the service at a time: a minute after a start, then every ten minutes. Whatever fails of it
+  keeps nothing else from being done (`words_job_failed`, with the part): each of the three goes on without the others, and so does each kind of
+  hash; where the look at all indexes (`look`) fails, every column is gone through by itself. With
   `TEXT_SEAL=read` it rests, and what it finds after that is a conversion again. A second key locks new words and all files; words locked with the first
   stay so, and need it.
 - **Files** (`files.ts`): a wrapper round the blob store. A locked file has a header (a sign, the key's number, a salt) and pieces of 64 KiB, each with
