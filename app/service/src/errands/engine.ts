@@ -1410,16 +1410,16 @@ export async function refuseReport(t: Tx, e: ErrandRow, run: { id: string; repor
 }
 
 /**
- * Fix round 2, R1S, R5: every final or late report errand `e` owes `side` (default `"initiator"`, preserving pre-R5 sweep callers; `"target"`
- * or `"both"` for R5/S6) and no run can make now recorded refused where it stands, each told by its own line (`refuseTold`).
+ * Fix round 2, R1S, R5: every final or late report errand `e` owes `side` and no run can make now recorded refused where it stands, each told
+ * by its own line (`refuseTold`).
  */
-export async function refuseReports(t: Tx, e: ErrandRow, side: Side | "both" = "initiator"): Promise<void> {
+export async function refuseReports(t: Tx, e: ErrandRow, side: Side = "initiator"): Promise<void> {
   const { rows } = await t.query<{ side: Side; kind: "final" | "late" }>(
     `select side, kind from errand_owed
-      where errand_id = $1 and ${side === "both" ? "side in ('initiator', 'target')" : "side = $2"}
+      where errand_id = $1 and side = $2
         and kind in ('final', 'late') and refused_at is null and report_id is null
       order by side, kind`,
-    side === "both" ? [e.id] : [e.id, side],
+    [e.id, side],
   );
   for (const r of rows) await refuseTold(t, e, r.kind, { side: r.side });
 }
