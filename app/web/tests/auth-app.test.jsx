@@ -1138,6 +1138,8 @@ describe("session lifecycle", () => {
       </StoreProvider>
     ));
     fireEvent.click(await screen.findByRole("button", { name: "退出登录" }));
+    expect(api.signOut).not.toHaveBeenCalled();
+    fireEvent.click(within(screen.getByRole("dialog", { name: "退出登录？" })).getByRole("button", { name: "退出登录" }));
     await screen.findByRole("button", { name: "登录" });
     expect(api.signOut).toHaveBeenCalledTimes(1);
     expect(layers[0].stop).toHaveBeenCalledTimes(1);
@@ -1153,6 +1155,8 @@ describe("session lifecycle", () => {
         </StoreProvider>
       ));
       fireEvent.click(await screen.findByRole("button", { name: "退出登录" }));
+      expect(api.signOut).not.toHaveBeenCalled();
+      fireEvent.click(within(screen.getByRole("dialog", { name: "退出登录？" })).getByRole("button", { name: "退出登录" }));
       await screen.findByRole("button", { name: "登录" });
       expect(api.signOut).toHaveBeenCalledTimes(1);
     } finally {

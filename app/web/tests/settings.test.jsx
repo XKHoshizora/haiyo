@@ -120,6 +120,36 @@ describe("profile page", () => {
     expect(signOut.parentElement.className).toBe(avatarRow.className);
     expect(signOut.parentElement.classList.contains("row-actions")).toBe(true);
   });
+
+  it("signing out is asked about once, and says that what is not sent is lost only when something is", async () => {
+    const LOST = "还没发出的内容会丢失。";
+    const ask = async () => {
+      await goSettings();
+      await click(inMain().getByRole("button", { name: "退出登录" }));
+      const said = dialog().textContent.includes(LOST);
+      expect(screen.getByRole("dialog", { name: "退出登录？" })).toBeTruthy();
+      await click(dialogButton("取消"));
+      expect(dialog()).toBeNull();
+      expect(inMain().getByRole("button", { name: "退出登录" })).toBeTruthy();
+      return said;
+    };
+    const write = async (text) => {
+      fireEvent.click(rail(/^消息/));
+      await flush();
+      if (!screen.queryByLabelText("消息内容")) await click(screen.getByText("小安", { selector: ".list-col .row-name" }));
+      fireEvent.change(screen.getByLabelText("消息内容"), { target: { value: text } });
+    };
+    await openApp({ sync: baseSync });
+    expect(await ask()).toBe(false);
+    await write("写到一半");
+    expect(await ask()).toBe(true);
+    await write("");
+    expect(await ask()).toBe(false);
+    // (A message on its way: the send of this harness never answers.)
+    await write("在路上");
+    await click(button("发送"));
+    expect(await ask()).toBe(true);
+  });
 });
 
 describe("display name", () => {

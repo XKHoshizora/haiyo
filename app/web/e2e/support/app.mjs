@@ -204,10 +204,11 @@ export async function openContact(page, name) {
   await expect(page.getByRole("region", { name: "联系人卡片" })).toBeVisible();
 }
 
-/** Settings → my profile → 退出登录; resolves on the sign-in screen. */
+/** Settings → my profile → 退出登录, and once more in the dialog that asks; resolves on the sign-in screen. */
 export async function signOutUi(page) {
   await goTo(page, "设置");
   await page.getByRole("button", { name: "退出登录" }).click();
+  await page.getByRole("dialog", { name: "退出登录？" }).getByRole("button", { name: "退出登录" }).click();
   await expect(page.getByRole("heading", { name: "登录 Haiyo" })).toBeVisible();
 }
 
