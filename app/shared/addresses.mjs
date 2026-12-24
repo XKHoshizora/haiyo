@@ -15,6 +15,10 @@
 // nothing but the host is written, and nothing that would make it part of a longer name touches it.
 //
 // It reads whatever people and files hold, on the service's main thread: every step goes forward, so its time grows with the text alone.
+//
+// The page makes links of the e-mail addresses too (`writtenLinks`): the service has nothing to decide there, for they open no page.
+
+import { addressRanges } from "./mention-addresses.mjs";
 
 /** Endings that are hardly ever anything else. */
 const ENDINGS = "com|net|org|edu|gov|cn|hk|tw|jp|kr|sg|uk|us|eu|de|fr|nl|ch|ca|au|ru|ai|co|tv|xyz|biz|vip|ltd|wang|club";
@@ -140,4 +144,34 @@ export function writtenAddresses(text) {
     const href = !bare || isBareAddress(raw, begin[0]) ? hrefOf(raw) : null;
     if (href !== null) out.push({ at, length: raw.length, href });
   }
+}
+
+const MAIL_LABEL = "[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?";
+/** An e-mail address as nearly all are written. What touches it and may be a piece of it (`o'brien@…`, `…@github.com:a/b`) makes it none: rather than a letter to somebody else. */
+const MAIL = new RegExp(
+  "(?<![\\p{Script=Latin}\\p{N}._%+@/-]|[\\p{Script=Latin}\\p{N}]['&!#$*^{|}~])" +
+    `[A-Za-z0-9](?:[A-Za-z0-9._+-]{0,62}[A-Za-z0-9_])?@(?:${MAIL_LABEL}\\.)+[A-Za-z]{2,24}` +
+    "(?![\\p{Script=Latin}\\p{N}_@/-]|[.:][A-Za-z0-9])",
+  "gu",
+);
+const WHOLE_MAIL = new RegExp(`^${MAIL.source}$`, "u");
+
+/** The e-mail address a link's target `href` begins a letter to; null for anything else, also with a subject or words to send after it. */
+export function mailOf(href) {
+  const address = typeof href === "string" && href.startsWith("mailto:") ? href.slice("mailto:".length) : "";
+  return WHOLE_MAIL.test(address) ? address : null;
+}
+
+/** Everything in `text` that the page makes a link of, in order: its web addresses and its e-mail addresses, but none that is a piece of a web address. */
+export function writtenLinks(text) {
+  const web = writtenAddresses(text);
+  const mails = typeof text === "string" && text.includes("@") ? [...text.matchAll(MAIL)] : [];
+  if (mails.length === 0) return web;
+  const taken = [...addressRanges(text), ...web.map(({ at, length }) => [at, at + length])].sort((a, b) => a[0] - b[0]);
+  let next = 0;
+  const free = mails.filter(({ index, 0: address }) => {
+    while (next < taken.length && taken[next][1] <= index) next += 1;
+    return next === taken.length || taken[next][0] >= index + address.length;
+  });
+  return [...web, ...free.map(({ index, 0: address }) => ({ at: index, length: address.length, href: `mailto:${address}` }))].sort((a, b) => a.at - b.at);
 }

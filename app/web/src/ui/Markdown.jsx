@@ -16,6 +16,7 @@ import { linkTextShown, safeHref, withoutBidiControls } from "./markdownRules.js
 import { mentionParts, withoutMarks } from "./mentionMarks.js";
 import { MentionTag } from "./MentionText.jsx";
 import { WideTable } from "./WideTable.jsx";
+import { mailOf } from "../../../shared/addresses.mjs";
 import { shownHost } from "./markdownTree.js";
 import "katex/dist/katex.min.css";
 
@@ -33,7 +34,17 @@ import "katex/dist/katex.min.css";
 function Link({ href, text, held = null }) {
   const safe = safeHref(href);
   const cleaned = linkTextShown(withoutMarks(text));
-  if (!safe) return cleaned;
+  if (!safe) {
+    // An e-mail address says itself where it goes: a link, and no host after it; text in a reply whose links are held.
+    if (held || cleaned === "" || mailOf(href) !== cleaned) return cleaned;
+    return (
+      <span className="md-link" dir="auto">
+        <a href={href} title={cleaned} rel="noopener noreferrer nofollow" dir="auto">
+          {cleaned}
+        </a>
+      </span>
+    );
+  }
   const host = (
     <span className="md-host" dir="auto">
       ({withoutBidiControls(shownHost(safe))})
