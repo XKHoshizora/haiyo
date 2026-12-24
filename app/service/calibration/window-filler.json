@@ -1,0 +1,44 @@
+{
+"zh": [
+  ["为什么天空是蓝的，傍晚又变红","阳光里各种颜色混在一起，空气分子对波长短的光散射得更厉害，蓝光就被散得满天都是，所以白天抬头看是蓝的。傍晚太阳贴着地平线，光要穿过厚得多的空气，蓝光在路上差不多散完了，剩下波长长的红光和橙光直接照过来，云和天边就红了。灰尘和水汽多的时候，颜色会更浓。"],
+  ["冰为什么浮在水上","大多数东西冻成固体会变密，水是少数的例外。水分子结冰时要排成六边形的格子，中间空出不少地方，同样重的冰就比水占的体积大，大约大 9%。密度小了，冰就浮起来，露出水面的部分大概是一成。也因为这样，湖面先结冰，下面的水不容易冻透，鱼才能过冬。"],
+  ["飞机那么重是怎么飞起来的","机翼往前冲的时候把空气往下压，空气反过来把机翼往上托，这个托的力就是升力。速度越快、机翼面积越大，升力越大，所以起飞前要先在跑道上加速。机翼稍微抬头，往下压的空气更多，升力也更大；但抬得太高，气流贴不住翼面，升力会突然变小，这叫失速。"],
+  ["指南针为什么能指北","地球内部的外核是会流动的铁和镍，流动时产生电流，整个地球就像一块大磁铁。指南针的针也是小磁铁，会顺着地球的磁场转过去。要注意的是地磁的北极和地图上的北极不在同一个点，两者差一个角度，叫磁偏角，各地不一样，精确导航时要修正。"],
+  ["麻烦讲讲复利和单利差在哪","单利每年只按最初的本金算利息，每年加的数一样多。复利把上一年的利息也并进本金，下一年一起生息，所以越往后加得越快。时间短的时候两者差不多，时间一长差距就大了。粗略估算翻倍的时间，可以用 72 除以年利率的百分数，比如 6% 大约要 12 年。"],
+  ["彩虹是怎么来的，为什么是弧形","太阳在你背后、前面有水珠的时候，光进到水珠里会拐弯，在里面反射一次，再出来又拐一次弯。不同颜色拐的角度略有不同，白光就分开了。红光出来的角度大约是 42 度，凡是和阳光方向成这个角度的水珠都会把红光送进你眼里，它们连起来正好是一段圆弧。站得够高能看到整个圆。"],
+  ["二维码坏了一角为什么还能扫","因为里面存的不只是内容，还多存了一份用来纠错的数据。常见的有四档，最低能容忍大约 7% 的损坏，最高大约 30%。扫的时候先靠三个角上的方块定位，再把黑白格子读成数字，读错或者缺掉的部分用纠错数据算回来。三个定位的方块要是坏了，就真的不好扫了。"],
+  ["月亮为什么总是同一面朝着我们","因为月球自转一圈的时间，和它绕地球一圈的时间一样长，都是 27 天多。这不是巧合：很久以前地球的引力让月球稍微拉长，拉长的部分一直被地球拽着，自转就慢慢被拖到同步，这叫潮汐锁定。实际上月球走的时候会轻微晃动，所以前前后后加起来能看到大约 59% 的表面。"],
+  ["蓝牙和无线网有什么不一样","两者都可以用 2.4 吉赫附近的频段，但目标不同。无线网追求速度和覆盖，用来连路由器上网，功率大、耗电多。蓝牙追求省电和方便配对，适合耳机、键盘、手环这些近距离的小设备，速度低得多。两边都挤在同一个频段时会互相干扰，蓝牙靠一秒钟换很多次频道来躲开。"],
+  ["热水瓶为什么能保温","热量跑掉有三条路：接触传导、空气流动带走、还有红外线辐射。保温瓶是双层的，中间抽成真空，前两条路就断了；内壁镀一层亮亮的金属，把辐射反射回去，第三条路也堵住大半。剩下最大的漏洞是瓶口，所以盖子要厚、要拧紧。它同样能保冷，道理一样，只是方向反过来。"],
+  ["闰年到底怎么算","地球绕太阳一圈大约是 365.2422 天，每年只算 365 天就会慢慢落后，所以每四年补一天。但这样又补多了一点，于是整百的年份不补，能被 400 整除的又要补。写成规则就是：能被 4 整除而不能被 100 整除，或者能被 400 整除的，是闰年。这样三千多年才差一天。"],
+  ["回声和混响有什么区别","都是声音碰到东西弹回来。弹回来的声音比原来的晚到十分之一秒以上，耳朵能分成两个声音，就是回声，这要求反射的墙至少在十七米外。如果房间不大，很多反射紧跟着原声到，耳朵分不开，只觉得声音拖长、变厚，就是混响。音乐厅要留一点混响，录音棚则要用软的材料把它吸掉。"]
+],
+"ja": [
+  ["空はどうして青くて、夕方は赤くなるの？","太陽の光にはいろんな色が混ざっていて、空気の分子は波長の短い光ほど強く散らします。昼は青い光が空いっぱいに散るので青く見えます。夕方は太陽が低く、光が厚い空気の層を通るので、青い光は途中で散ってしまい、残った赤や橙の光が届きます。ちりや水蒸気が多いと色がもっと濃くなります。"],
+  ["氷はなぜ水に浮くの？","ふつうの物質は固まると密度が上がりますが、水は例外です。凍るとき分子が六角形のすき間の多い形に並ぶので、同じ重さでも体積が9%ほど増えます。密度が下がるので浮くわけです。水面の上に出るのは全体の一割くらい。湖が上から凍るのもこのためで、下の水は凍りにくく、魚が冬を越せます。"],
+  ["飛行機があんなに重いのに飛べる理由は？","翼が前に進むと空気を下へ押し、その反作用で翼が上へ押されます。これが揚力です。速いほど、翼が広いほど大きくなるので、離陸の前に滑走路で加速します。翼を少し上向きにすると揚力は増えますが、上げすぎると空気の流れが翼からはがれて急に減ります。これを失速といいます。"],
+  ["方位磁石が北を指すのはなぜ？","地球の外核は溶けた鉄とニッケルで、それが動いて電流が生まれ、地球全体が大きな磁石のようになっています。方位磁石の針も小さな磁石なので、その磁場に沿って向きます。ただし磁石の北と地図の北は少しずれています。このずれを偏角といい、場所によって違うので、正確に測るときは直します。"],
+  ["複利と単利って何が違うの？","単利は毎年、最初の元本だけに利息がつくので、増える額はずっと同じです。複利は前の年の利息も元本に入れて計算するので、後になるほど増え方が速くなります。短い期間ならあまり変わりませんが、長いと差が開きます。倍になる年数は、72を年利の数字で割るとだいたいわかります。6%なら約12年です。"],
+  ["虹はどうして弓の形なの？","太陽を背にして水滴を見ると、光は水滴に入るときに曲がり、中で一度反射し、出るときにまた曲がります。曲がる角度が色ごとに少し違うので、白い光が分かれます。赤い光が戻る角度は約42度で、その角度にある水滴をつなぐと円の一部になります。高い所からなら、まるい虹が見えることもあります。"],
+  ["QRコードは一部が汚れても読めるのはなぜ？","中身のほかに、誤りを直すためのデータも入っているからです。四段階あって、いちばん低いもので約7%、高いもので約30%までの傷みを直せます。読むときは、三つの角の四角で位置を決めてから白黒のマスを数に直し、欠けた分を計算で戻します。角の四角が三つともだめになると、さすがに読めません。"],
+  ["月がいつも同じ面を向けているのはどうして？","月が自分で一回まわる時間と、地球のまわりを一周する時間が同じ27日あまりだからです。偶然ではなく、昔、地球の引力で少し伸びた月の形が引っぱられ続け、回転がだんだん合っていきました。潮汐固定といいます。実際には少し揺れながらまわるので、合わせて59%くらいの表面が見えます。"],
+  ["BluetoothとWi-Fiの違いを教えて","どちらも2.4ギガヘルツのあたりを使えますが、目的が違います。Wi-Fiは速さと広さが大事で、ルーターにつないで通信し、電力も多く使います。Bluetoothは省電力で、イヤホンやキーボードなど近くの小さな機器をつなぐためのもので、速度はずっと低めです。混み合うときは、一秒に何度も周波数を変えてよけています。"],
+  ["魔法瓶はどうして冷めないの？","熱が逃げる道は三つあります。触れて伝わる、空気が動いて運ぶ、赤外線で出ていく。魔法瓶は二重の壁の間が真空なので、最初の二つはほとんど止まります。内側の鏡のような金属は赤外線をはね返します。いちばん逃げやすいのは口のところなので、ふたが厚いのです。冷たい物を冷たいまま保つのも同じ理屈です。"],
+  ["うるう年の決め方って？","地球が太陽を一周するのは約365.2422日です。毎年365日だと少しずつ遅れるので、四年に一度、一日足します。でもそれだと少し足しすぎになるので、100で割れる年は足さず、400で割れる年は足します。つまり、4で割れて100で割れない年か、400で割れる年がうるう年です。これで三千年に一日ほどのずれになります。"],
+  ["やまびこと残響はどう違う？","どちらも音がはね返ったものです。はね返った音が元の音より0.1秒以上おくれて届くと、別の音として聞こえます。これがやまびこで、壁が17メートル以上離れている必要があります。部屋が小さいと、たくさんの反射がすぐに続いて届き、音がのびたように感じます。これが残響で、ホールでは少し残し、録音室では吸い取ります。"]
+],
+"en": [
+  ["Why is the sky blue but red at sunset?","Sunlight is a mix of colours, and air molecules scatter short wavelengths far more than long ones. By day blue light is thrown all over the sky, so that is what you see when you look up. At sunset the light comes in low through much more air, most of the blue is scattered away on the way, and the red and orange are what reach you. Dust and moisture make the colours deeper."],
+  ["Why does ice float?","Most things get denser when they freeze. Water is one of the few that do not: its molecules settle into an open, six-sided pattern with gaps in it, so the same weight takes up about 9% more room. Being less dense, ice floats, with roughly a tenth of it above the surface. It is also why lakes freeze from the top down and the water below stays liquid."],
+  ["How does something as heavy as a plane stay up?","As the wing moves forward it pushes air down, and the air pushes the wing up in return. That push is lift. It grows with speed and with the size of the wing, which is why a plane has to run along the runway first. Tilting the wing up a little adds lift, but tilt it too far and the air no longer follows the surface, so lift drops suddenly. That is a stall."],
+  ["Why does a compass point north?","The outer core of the Earth is moving liquid iron and nickel, and that movement makes electric currents, so the whole planet behaves like a large magnet. The needle is a small magnet and turns to line up with it. The magnetic pole and the pole on the map are not in the same place, though. The angle between them differs from one region to another, and careful navigation corrects for it."],
+  ["What's the difference between simple and compound interest?","With simple interest you earn on the first amount only, so the same sum is added every year. With compound interest last year's interest joins the amount, and next year you earn on both, so it grows faster and faster. Over a short time they are close; over a long one they are not. For a rough doubling time, divide 72 by the yearly percentage: at 6% it takes about twelve years."],
+  ["Why are rainbows curved?","With the sun behind you and drops in front, light bends as it enters a drop, reflects once inside, and bends again on its way out. Each colour bends by a slightly different amount, so white light comes apart. Red comes back at about 42 degrees, and all the drops that sit at that angle from you form part of a circle. From high enough up you can sometimes see the whole ring."],
+  ["How can a QR code still scan with a corner torn off?","It holds more than its content: there is extra data for repairing errors. There are four levels, the lowest coping with about 7% damage and the highest with about 30%. A reader first finds the three big squares to work out position, turns the black and white cells into numbers, and then computes what is missing. If those three squares are gone, it really will not read."],
+  ["Why do we always see the same side of the moon?","It turns once on its axis in the same time it takes to go once around us, a little over 27 days. That is no accident. Long ago the Earth's pull stretched the moon slightly, kept tugging on the stretched part, and slowed its spin until the two matched. This is called tidal locking. It does wobble a little as it goes, so over time about 59% of the surface can be seen."],
+  ["What's the difference between Bluetooth and Wi-Fi?","Both can use the band around 2.4 gigahertz, but for different ends. Wi-Fi is after speed and reach, connects you to a router, and takes more power. Bluetooth is after low power and easy pairing, for headphones, keyboards and other small things close by, and is much slower. When the band is crowded they can disturb each other, and Bluetooth gets around it by changing channel many times a second."],
+  ["How does a vacuum flask keep things hot?","Heat has three ways out: by touch, by moving air, and as infrared. The flask has two walls with a vacuum between them, which closes the first two almost completely, and a shiny coating that sends most of the third back. The weakest spot is the mouth, so the lid is thick and has to be shut well. It keeps cold things cold for the same reason, just in the other direction."],
+  ["How are leap years worked out?","The Earth takes about 365.2422 days to go around the sun, so counting 365 every year slowly falls behind, and one day is added every four years. That adds slightly too much, so years that divide by 100 are left out, unless they also divide by 400. In short: divisible by 4 but not by 100, or divisible by 400. With that rule it takes some three thousand years to be a day off."],
+  ["What's the difference between an echo and reverberation?","Both are sound bouncing back. If it returns more than a tenth of a second after the first sound, your ear hears two separate ones, and that is an echo; the wall has to be at least seventeen metres away. In a smaller room many reflections arrive close behind the sound and run together, so it only seems longer and fuller. That is reverberation. Halls keep some of it, studios soak it up."]
+]
+}
