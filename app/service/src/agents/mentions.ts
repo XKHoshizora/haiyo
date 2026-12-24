@@ -141,15 +141,16 @@ export function codeRanges(text: string): Range[] {
 
 /**
  * The addresses of `text`, in which an `@name` is part of the address and names nobody (fix round 1, I-3: a name inside
- * an address is not someone being addressed): a URL — a scheme and `://`, or `www.`, then everything up to white space
- * or `<` `>` — and a Markdown link's target, `](` up to its `)` or white space. (An `@` right after `/` is an address
- * too, wherever it is: `inAddress`.) A scheme is tried only where a run of its characters begins (the lookbehind), so
+ * an address is not someone being addressed): a URL — a scheme and `://`, or `www.`, then everything up to white space,
+ * `<` `>` or a Chinese or Japanese mark (，。、）」“…, which nobody puts a space before: shared/addresses.mjs ends a link there
+ * too) — and a Markdown link's target, `](` up to its `)` or white space. (An `@` right after `/` is an address too,
+ * wherever it is: `inAddress`.) A scheme is tried only where a run of its characters begins (the lookbehind), so
  * a long run of letters is passed once: linear in the text (fix round 2, I-4; it was tried at every character of a run,
  * to the run's end each time). The web's copy (app/web/src/data/mentions.js) is this text exactly: both test suites
  * assert the shared table app/shared/address-cases.json (the pattern, and every case of `addressRanges` and
  * `inAddress`).
  */
-export const ADDRESS_PATTERN = /(?:(?<![A-Za-z0-9+.-])[A-Za-z][A-Za-z0-9+.-]*:\/\/|www\.)[^\s<>]*|\]\([^)\s]*/g;
+export const ADDRESS_PATTERN = /(?:(?<![A-Za-z0-9+.-])[A-Za-z][A-Za-z0-9+.-]*:\/\/|www\.)[^\s<>\u2010-\u2027\u3001-\u3003\u3008-\u3011\u3014-\u301f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65]*|\]\([^)\s]*/g;
 
 /**
  * `text` with every character of `taken` (the picked tags' ranges) as `_`: a tag's own text is never read as an address

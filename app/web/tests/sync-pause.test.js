@@ -1,5 +1,5 @@
 // The shell's pause and resume (README "Bridge", `haiyo:pause` / `haiyo:resume`): the socket is let go on pause and comes back through the
-// ordinary reconnect procedure (catch-up from what is held, then /api/sync and /api/social) on resume; no second reconnect exists.
+// ordinary reconnect procedure (/api/sync, then /api/social) on resume; no second reconnect exists.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { initial } from "../src/data/model.js";
 import { start } from "../src/data/sync.js";
@@ -66,16 +66,15 @@ describe("pause and resume", () => {
     expect(t.sockets.every((s) => s.closed)).toBe(true);
   });
 
-  it("resume reconnects at once through the ordinary procedure: catch-up from what is held, then sync and social", async () => {
+  it("resume reconnects at once through the ordinary procedure: sync, then social", async () => {
     const t = fakeTransport({ sync: twoChats });
     const { box, engine } = run(t);
     await settle();
     engine.pause();
-    t.handlers.catchUp = () => ({ messages: [], gone: [], more: false });
     t.log.length = 0;
     engine.resume();
     await settle();
-    expect(t.log).toEqual(["connect", ["catchup", { [D1]: 3, [G1]: 5 }], "sync", "social"]);
+    expect(t.log).toEqual(["connect", "sync", "social"]);
     expect(t.socket.closed).toBe(false);
     expect(box.model.synced).toBe(true);
   });

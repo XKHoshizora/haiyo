@@ -91,7 +91,7 @@ describe("an others' reply's tools", () => {
     expect(isFinal(k.gateway.calls[1]!)).toBe(false);
   });
 
-  it("TOOLS.maxPoints: once so far and the next call's most would pass it, the next call is the last — and it is made: the reply answers", async () => {
+  it("TOOLS.maxPoints: once what is spent has reached it, the next call is the last — and it is made: the reply answers", async () => {
     // On the paid model (3 000 / 15 000 a token) its first round alone costs 3.6 points, past a one-point bound.
     const box = boxOf();
     const k = await othersKitchen(app, db, { box, agent: { model: PAID_MODEL }, config: maxPoints(1) });
@@ -266,10 +266,10 @@ describe("what an others' reply writes and holds", () => {
     expect(r.box.ran).toHaveLength(1);
   });
 
-  it("25 calls in the first turn: six run (the search's count), the others are answered with the note, its words are its acknowledgement; past TOOLS.maxPoints, the next request is the last", async () => {
-    // (Its first round, 900 × 3 000 + 700 × 15 000 = 13.2 points, and the next call's most, 12 points of output alone, pass 20.)
+  it("25 calls in the first turn: six run (the search's count), the others are answered with the note, its words are its acknowledgement; TOOLS.maxPoints reached, the next request is the last", async () => {
+    // (Its first round alone, 900 × 3 000 + 1 200 × 15 000 = 20.7 points, is past 20.)
     const scripted = scriptedGateway()
-      .callTools(Array.from({ length: 25 }, (_, i) => q(`q${i}`)), { text: "先查一下。", usage: U(900, 700) })
+      .callTools(Array.from({ length: 25 }, (_, i) => q(`q${i}`)), { text: "先查一下。", usage: U(900, 1200) })
       .reply("答案。", { usage: U(1300, 20) });
     const r = await runOthers(scripted);
     expect(r.box.ran).toHaveLength(6);
@@ -280,7 +280,7 @@ describe("what an others' reply writes and holds", () => {
     expect(r.final).toMatchObject({ status: "done", hold: "0" });
     expect(metric("others_turn_discarded")).toHaveLength(0);
     // What both requests cost is metered.
-    expect((await db.query("select input_tokens::int as i, output_tokens::int as o from usage_records where run_id = $1", [r.runId])).rows).toEqual([{ i: 900 + 1300, o: 700 + 20 }]);
+    expect((await db.query("select input_tokens::int as i, output_tokens::int as o from usage_records where run_id = $1", [r.runId])).rows).toEqual([{ i: 900 + 1300, o: 1200 + 20 }]);
   });
 
   it("a model that calls tools on every request: bounded as the owner's own reply is — at most TOOLS.maxRounds rounds that called tools, then its last call, whose calls are ignored; the search run its count; a posted reply, inside two seconds", async () => {

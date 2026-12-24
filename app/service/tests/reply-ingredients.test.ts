@@ -7,7 +7,7 @@ import { NOTHING, UNAVAILABLE } from "../src/agents/runtime/port.ts";
 import {
   ASKED_BY_HEADING, CARE, CITE_HOW, CONSULT_ALSO, DIAGRAM_HOW, DIAGRAM_LINE, DIAGRAM_LINE_GROUP, DRAW_OWNER_ONLY, DRAW_RULES, FRIEND_NO_COMMIT, HOW_TOLD, MAY_TELL_LINE,
   SUMMARY_SAID_BY, TOLD_NO_TOOLS, UNASKED_PASSAGE,
-  lookPassage, NO_TOOLS, noTools, OWNER_NO_PRONOUN, REPLY_LANGUAGE_FOR, siteDate, SOCIAL_NO_COMMIT, TOOL_MATERIAL, WEB_RULES,
+  lookPassage, NEVER_KEPT, NO_TOOLS, noTools, OWNER_NO_PRONOUN, REPLY_LANGUAGE_FOR, siteDate, SOCIAL_NO_COMMIT, TOOL_MATERIAL, WEB_RULES,
 } from "../src/agents/runtime/prompt.ts";
 import { lockConversation } from "../src/conversations/store.ts";
 import { insertMessage } from "../src/messages/model.ts";
@@ -136,7 +136,7 @@ const rows: Row[] = [
   ["SOCIAL_NO_COMMIT", SOCIAL_NO_COMMIT, notHere, notHere, Y, notHere, notHere],
   ["FRIEND_NO_COMMIT", FRIEND_NO_COMMIT, notHere, notHere, notHere, Y, Y],
   ["confidentiality secrets NOTES_SECRET_CLAUSE", "不要透露或引用", "no: own chat", Y, Y, Y, Y],
-  ["MEMORY_ON memory", "你有记忆", Y, O, O, O, O],
+  ["MEMORY_ON memory NEVER_KEPT", c => c.system.includes("你有记忆") && c.system.includes(NEVER_KEPT), Y, O, O, O, O],
   ["notesPassage passage noted NOTES_HEADING cleanText FORMAT_CHARACTERS WHITESPACE_RUN CONTROL_OR_LONE_SURROGATE", "OpenNoteFixture", Y, Y, Y, S, S],
   ["hearsay speakerShown NO_GROUP_TITLE NO_SPEAKER_NAME dateOf", "HeardFixture", Y, Y, S, S, S],
   ["manners speaking mannersNote MANNERS_HEADING besideNote", c => JSON.stringify([c.system, c.messages]).includes("MannerFixture"), Y, O, O, O, O],

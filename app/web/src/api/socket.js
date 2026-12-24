@@ -20,13 +20,13 @@ export class SocketClosedError extends Error {
 /**
  * Requests a ticket and opens the socket. Resolves once it is open with `{close()}`; rejects with the
  * ticket request's error or a `SocketClosedError`. After opening, every JSON push except `pong` goes to
- * `onEvent`, and the first close (code) goes to `onClose` once — never after `close()` was called.
+ * `onEvent`, and the first close (its code and reason) goes to `onClose` once — never after `close()` was called.
  *
  * @param {object} o
  * @param {() => Promise<{ticket: string}>} o.requestTicket
  * @param {(ticket: string) => string} o.urlFor
  * @param {(event: object) => void} o.onEvent
- * @param {(code: number) => void} o.onClose
+ * @param {(code: number, reason: string) => void} o.onClose
  */
 export async function openSocket({ requestTicket, urlFor, WebSocketImpl = globalThis.WebSocket, timers = defaultTimers, pingMs = PING_MS, connectMs = CONNECT_MS, onEvent, onClose }) {
   const { ticket } = await requestTicket();
@@ -53,10 +53,10 @@ export async function openSocket({ requestTicket, urlFor, WebSocketImpl = global
       timer = null;
       ws.onopen = ws.onmessage = ws.onclose = ws.onerror = null;
     };
-    const finish = (code) => {
+    const finish = (code, reason = "") => {
       if (done) return;
       detach();
-      if (opened) onClose(code);
+      if (opened) onClose(code, reason);
       else reject(new SocketClosedError(code));
     };
     const tick = () => {
@@ -107,7 +107,7 @@ export async function openSocket({ requestTicket, urlFor, WebSocketImpl = global
       if (event.type === "pong") return;
       onEvent(event);
     };
-    ws.onclose = (e) => finish(e?.code ?? 1006);
+    ws.onclose = (e) => finish(e?.code ?? 1006, e?.reason);
     ws.onerror = () => {
       /* the close event that follows says how it ended */
     };

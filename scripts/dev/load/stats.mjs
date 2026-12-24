@@ -18,6 +18,13 @@ const row = (cells) => `| ${cells.join(" | ")} |`;
 export const cameBackLine = ({ cutOff, back, lastBackMs, notBack }) =>
   `Of the ${cutOff} people connected when it broke ${back} were back${back === 0 ? "" : `, the last of them after ${ms(lastBackMs)}`}; ${notBack} were not by the end.`;
 
+/** What each thing people did asked of the database (counts.mjs). */
+export const asksOf = (asks) => [
+  row(["asked of the database", "times", "statements each", "writes each"]),
+  row(["---", "---:", "---:", "---:"]),
+  ...Object.entries(asks).map(([what, s]) => row([what, s.times, s.statements.toFixed(1), s.writes.toFixed(2)])),
+];
+
 /** The short table of a run's result (run.mjs `result`): one block of times and one line of the service for each part of the evening. */
 export function tableOf(result) {
   const { world, options } = result;
@@ -29,6 +36,7 @@ export function tableOf(result) {
     for (const [what, s] of Object.entries(part.times)) lines.push(row([what, s.count, ms(s.p50), ms(s.p95), ms(s.p99), ms(s.max)]));
     if (part.cameBack) lines.push("", cameBackLine(part.cameBack));
     const { service: v, replies: r } = part;
+    if (Object.keys(v.asks).length > 0) lines.push("", ...asksOf(v.asks));
     const d = v.database;
     lines.push(
       "",

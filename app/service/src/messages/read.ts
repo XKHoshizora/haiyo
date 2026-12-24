@@ -1113,34 +1113,50 @@ export interface ReadResult {
   attentionAfterSeq: number;
 }
 
+/** One reader's marker to move in one conversation. */
+export interface ReadMark {
+  readerId: string;
+  conversationId: string;
+  seq: number;
+}
+
 /**
- * Moves the reader's read marker to `seq`, clamped to [current read_seq, conversations.seq]: never
+ * Moves each reader's read marker to its `seq`, clamped to [current read_seq, conversations.seq]: never
  * backwards, never beyond the last message. It is only a number and proves nothing about visibility.
- * Null when not a current member. The row is locked first, so `previous` is exact under concurrency.
+ * In the order of `marks` (no two of one reader in one conversation): null when not a current member. The rows are locked first, so
+ * `previous` is exact under concurrency. `skipLocked`: a seat somebody else holds locked is not waited for and is null too — a statement
+ * that waited for one while holding the others could make two such transactions wait for each other.
  */
-export async function markRead(q: Queryable, readerId: string, conversationId: string, seq: number): Promise<ReadResult | null> {
-  const { rows } = await q.query<{ read_seq: string; previous: string; type: ConversationType; role: "speaker" | "observer"; attention_after_seq: string }>(
+export async function markReads(q: Queryable, marks: readonly ReadMark[], { skipLocked = false }: { skipLocked?: boolean } = {}): Promise<Array<ReadResult | null>> {
+  const { rows } = await q.query<{ n: string; read_seq: string; previous: string; type: ConversationType; role: "speaker" | "observer"; attention_after_seq: string }>(
     `with prev as (
-       select ms.id, ms.read_seq, ms.role, ${attentionAfterSql("ms")} as attention_after_seq from memberships ms
-        where ms.conversation_id = $1 and ms.principal_id = $2 and ms.left_seq is null
-        for update
+       select a.n, a.seq, ms.id, ms.read_seq, ms.role, ${attentionAfterSql("ms")} as attention_after_seq
+         from unnest($1::uuid[], $2::uuid[], $3::bigint[]) with ordinality as a (conversation_id, reader_id, seq, n)
+         join memberships ms on ms.conversation_id = a.conversation_id and ms.principal_id = a.reader_id and ms.left_seq is null
+        for update of ms${skipLocked ? " skip locked" : ""}
      )
-     update memberships ms set read_seq = greatest(prev.read_seq, least($3::bigint, c.seq))
+     update memberships ms set read_seq = greatest(prev.read_seq, least(prev.seq, c.seq))
        from prev, conversations c
       where ms.id = prev.id and c.id = ms.conversation_id
-      returning ms.read_seq, prev.read_seq as previous, c.type, prev.role, prev.attention_after_seq`,
-    [conversationId, readerId, seq],
+      returning prev.n, ms.read_seq, prev.read_seq as previous, c.type, prev.role, prev.attention_after_seq`,
+    [marks.map((m) => m.conversationId), marks.map((m) => m.readerId), marks.map((m) => m.seq)],
   );
-  const r = rows[0];
-  return r
-    ? {
-        readSeq: Number(r.read_seq),
-        previous: Number(r.previous),
-        type: r.type,
-        role: r.role,
-        attentionAfterSeq: Number(r.attention_after_seq),
-      }
-    : null;
+  const out: Array<ReadResult | null> = marks.map(() => null);
+  for (const r of rows) {
+    out[Number(r.n) - 1] = {
+      readSeq: Number(r.read_seq),
+      previous: Number(r.previous),
+      type: r.type,
+      role: r.role,
+      attentionAfterSeq: Number(r.attention_after_seq),
+    };
+  }
+  return out;
+}
+
+/** `markReads` of one marker, its seat waited for. */
+export async function markRead(q: Queryable, readerId: string, conversationId: string, seq: number): Promise<ReadResult | null> {
+  return (await markReads(q, [{ readerId, conversationId, seq }]))[0]!;
 }
 
 // --- read-marker events ---------------------------------------------------------------------

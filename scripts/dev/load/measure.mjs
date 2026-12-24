@@ -3,14 +3,16 @@
 // statement is timed where the service sends it (pg's own client), as the service sees it: the wait for the answer, its own busy event loop
 // included. What it keeps are texts of statements (their values are parameters, never in the text), counts and times.
 //
-// It answers two messages of the process that started it: `take` (everything measured since the last `take`) and `drop` (close every
-// socket at once, as a deploy does). With LOAD_PROFILE_DIR set it also writes where the processor's time went, a .cpuprofile for each `take`.
+// It answers two messages of the process that started it: `take` (everything measured since the last `take`) and `drop` (say goodbye to
+// every page at once, as a deploy does). With LOAD_PROFILE_DIR set it also writes where the processor's time went, a .cpuprofile for each `take`.
 import fs from "node:fs";
+import http from "node:http";
 import { Session } from "node:inspector/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { monitorEventLoopDelay, performance } from "node:perf_hooks";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { Counts } from "./counts.mjs";
 import { percentiles } from "./stats.mjs";
 
 const SERVICE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "app", "service");
@@ -26,6 +28,7 @@ let holds = new Map();
 let waits = [];
 let looks = [];
 const pools = new Set();
+const counts = new Counts();
 let hub = null;
 const delay = monitorEventLoopDelay({ resolution: 10 });
 delay.enable();
@@ -55,6 +58,7 @@ pg.Client.prototype.query = function (...args) {
   const text = typeof args[0] === "string" ? args[0] : args[0]?.text;
   if (typeof text !== "string") return query.apply(this, args);
   const key = shape(text);
+  counts.statement(key);
   const h = held.get(this);
   if (h && h.what === null && !/^(begin|set |savepoint|select set_config)/i.test(key)) h.what = key;
   const from = performance.now();
@@ -100,12 +104,27 @@ pg.Pool.prototype.connect = function (callback) {
   return answer;
 };
 
+const emit = http.Server.prototype.emit;
+http.Server.prototype.emit = function (type, ...args) {
+  if (type !== "request") return emit.call(this, type, ...args);
+  return counts.request(...args, () => emit.call(this, type, ...args));
+};
+
 // (The same module the service imports: one url, one instance.)
 const { Hub } = await import(pathToFileURL(path.join(SERVICE, "src", "sync", "hub.ts")).href);
 const start = Hub.prototype.start;
 Hub.prototype.start = function (...args) {
   hub = this;
   return start.apply(this, args);
+};
+// What is delivered because of a request counts as that request's, whoever's turn it is delivered in.
+const { enqueue, run } = Hub.prototype;
+Hub.prototype.enqueue = function (id, task) {
+  task.asked ??= counts.now();
+  return enqueue.call(this, id, task);
+};
+Hub.prototype.run = function (id, task) {
+  return counts.delivery(task.asked, () => run.call(this, id, task));
 };
 
 setInterval(() => {
@@ -150,6 +169,7 @@ function take() {
       waitingForOne: { ...percentiles(of("waiting")), max: Math.max(0, ...of("waiting")) },
       waitMs: { ...percentiles(waits), max: waits.reduce((a, b) => Math.max(a, b), 0) },
     },
+    asks: counts.take(),
     deliveriesQueued: { ...percentiles(of("tasks")), max: Math.max(0, ...of("tasks")) },
     slowest: top(statements, 15),
     heldBy: top(holds, 15),
@@ -192,7 +212,7 @@ if (process.send) {
       else send();
     }
     if (m?.type === "drop") {
-      for (const list of [...(hub?.byPrincipal.values() ?? [])]) for (const conn of [...list]) hub.drop(conn, 1012, "restart");
+      hub?.goodbye();
       process.send({ type: "taken", id: m.id });
     }
   });

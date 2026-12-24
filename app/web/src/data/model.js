@@ -763,6 +763,12 @@ function noteRunPosted(state, conversationId, arrived, pushed) {
 /** Whether a group slot is a reply being written: my Agent's run queued or running, or someone else's `replying`. */
 const replyingSlot = (slot) => ("run" in slot ? Boolean(slot.run) && isActive(slot.run.status) : slot.state === "replying");
 
+/** Somebody waits for an answer in this page: a message of mine is on its way, or an Agent's reply is queued or being written. */
+export const awaitsAnswer = (state) =>
+  Object.values(state.pending).some((p) => p.status === "sending") ||
+  Object.values(state.runs).some((run) => isActive(run?.status) && !run.unknown) ||
+  Object.values(state.groupRuns).some((slots) => Object.values(slots).some((slot) => replyingSlot(slot) && !slot.unknown));
+
 /** The same rule in a group, for each Agent whose reply is being written: a message of that Agent is its reply. */
 function noteGroupPosted(state, conversationId, arrived, pushed) {
   const slots = state.groupRuns[conversationId];
@@ -1255,6 +1261,29 @@ export function forgetShownNote(state, kind, id) {
 /** Back to the newest messages: the window is dropped. */
 export function closeWindow(state, conversationId) {
   return conversationId in state.windows ? { ...state, windows: without(state.windows, conversationId) } : state;
+}
+
+/**
+ * The held conversations of which more was said since than a sync's window shows (ids): only these are caught up, and the sync is asked for
+ * again after that. The window of any other joins the messages held, and brings what happened to the whispers after them as well. A window
+ * that is not full is all there is to see: where it begins past the next message I was removed and added again, which the catch-up settles
+ * (`applyCatchup`).
+ */
+export function behindSync(state, sync) {
+  const windows = new Map();
+  for (const m of sync.messages) {
+    const w = windows.get(m.conversationId);
+    if (w) Object.assign(w, { count: w.count + 1, first: Math.min(w.first, m.seq) });
+    else windows.set(m.conversationId, { count: 1, first: m.seq });
+  }
+  return sync.conversations
+    .filter((entry) => {
+      const held = state.conversations[entry.id];
+      const w = windows.get(entry.id);
+      // (A later stay the snapshot names starts anew: `applySync`.)
+      return held && w && !(entry.joinedSeq > held.joinedSeq) && w.first > held.position + (w.count < SYNC_WINDOW ? 1 : 0);
+    })
+    .map((entry) => entry.id);
 }
 
 /** `{conversationId: position}` for the held ones among `ids`. */

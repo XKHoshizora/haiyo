@@ -90,7 +90,9 @@ describe("in a line that is sent or posted", () => {
     // The other width is no @ anybody typed to call: only beside the name, where it is how the name is written.
     expect((await read(r.conv, `＠${r.blue.handle} 你说呢`)).ids).toEqual([]);
     // Code and addresses are not read, with the name or without.
-    for (const text of [`\`@Alex（@${r.blue.handle}）\``, `https://example.org/@Alex（@${r.blue.handle}）`]) expect((await read(r.conv, text)).ids, text).toEqual([]);
+    for (const text of [`\`@Alex（@${r.blue.handle}）\``, `https://example.org/@Alex(@${r.blue.handle})`]) expect((await read(r.conv, text)).ids, text).toEqual([]);
+    // (An address ends at a Chinese bracket, so who stands in one after it is called.)
+    expect((await read(r.conv, `https://example.org/a（@${r.blue.handle}）`)).ids).toEqual([r.blue.id]);
   });
 
   it("a mention picked from the list stays the one picked, whatever is typed after it", async () => {
