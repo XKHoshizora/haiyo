@@ -23,26 +23,26 @@ import { X } from "../icons.js";
  */
 const agentNotGranted = (name) => [`${name}看不到`, `${name}不在的会话`];
 
-/** One switch for every kind of conversation. A saved change comes back through the same private
+/** A choice of my own about any kind of conversation (`save(id, on)`). A saved change comes back through the same private
  * refresh as one made on another device. Keep the old choice if the request did not reach the service. */
-function MuteSwitch({ conv }) {
-  const { actions, dispatch } = useStore();
+function ChoiceSwitch({ conv, label, checked, save }) {
+  const { dispatch } = useStore();
   const [pending, setPending] = useState(false);
   const change = async (event) => {
     setPending(true);
     try {
-      await actions.setMute(conv.id, event.target.checked);
+      await save(conv.id, event.target.checked);
     } catch {
-      dispatch({ type: "toast", text: "没能修改消息免打扰，请重试。" });
+      dispatch({ type: "toast", text: `没能修改${label}，请重试。` });
     } finally {
       setPending(false);
     }
   };
-  return <Switch label="消息免打扰" checked={Boolean(conv.muted)} disabled={pending} onChange={change} />;
+  return <Switch label={label} checked={Boolean(checked)} disabled={pending} onChange={change} />;
 }
 
 export function DetailsPanel({ conv }) {
-  const { state, dispatch } = useStore();
+  const { state, dispatch, actions } = useStore();
   const up = useUp();
   const other = otherMember(conv);
   const group = conv.type === "group";
@@ -96,7 +96,10 @@ export function DetailsPanel({ conv }) {
           <Tag tone="solid">{agentGroup ? TYPE_LABEL.group : TYPE_LABEL[conv.type]}</Tag>
         </div>
         {named && <RemarkRow id={named} />}
-        <MuteSwitch key={conv.id} conv={conv} />
+        <div className="side-choices">
+          <ChoiceSwitch key={`mute:${conv.id}`} conv={conv} label="消息免打扰" checked={conv.muted} save={actions.setMute} />
+          <ChoiceSwitch key={`pin:${conv.id}`} conv={conv} label="置顶聊天" checked={conv.pinned} save={actions.setPin} />
+        </div>
 
         {/* (A group's members, or the two of a conversation: 「发言成员」 named the design's speakers, a word nobody else uses.) */}
         <h3>{group || conv.social?.kind === "group" ? "群成员" : "成员"}</h3>

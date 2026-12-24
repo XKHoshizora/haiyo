@@ -2220,6 +2220,8 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     },
     setMute: (conversationId, muted) =>
       call(() => api.setMute(conversationId, muted), () => request({ conversation: conversationId }), staleConversation(conversationId)),
+    setPin: (conversationId, pinned) =>
+      call(() => api.setPin(conversationId, pinned), () => request({ conversation: conversationId }), staleConversation(conversationId)),
     renameGroup: (conversationId, title) =>
       call(() => api.renameGroup(conversationId, title), () => request({ conversation: conversationId }), staleConversation(conversationId)),
     /** The group's new avatar (the creator): the conversation is fetched again, with its new avatar version. */

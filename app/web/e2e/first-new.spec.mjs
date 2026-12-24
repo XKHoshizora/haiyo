@@ -37,9 +37,9 @@ for (const [where, contextOptions] of [["a wide window", undefined], ["a phone",
     expect(own.y + own.height).toBeLessThanOrEqual(divider.y);
     expect(divider.y + divider.height).toBeLessThanOrEqual(below.y);
 
-    // Opened again, all of it has been read.
+    // Opened again (the address keeps the chat over a reload), all of it has been read.
     await ann.page.reload();
-    await openChat(ann.page, bo.displayName);
+    await expect(chat).toBeVisible();
     await expect(messagesWith(chat, `又来一条 ${tag}`)).toBeInViewport();
     await expect(chat.getByRole("button", { name: /条新消息$/ })).toHaveCount(0);
     await expect(line).toHaveCount(0);

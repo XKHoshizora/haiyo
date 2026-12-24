@@ -1911,7 +1911,7 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
     // date my pending message by a different message altogether. An empty conversation still has its creation time.
     const last = rowMessage(messages);
     const activity = timeOf(last?.createdAt) ?? timeOf(conv.createdAt) ?? 0;
-    ranking.push({ id: conv.id, activity, index: conv.syncIndex ?? 0 });
+    ranking.push({ id: conv.id, pinned: conv.pinned === true, activity, index: conv.syncIndex ?? 0 });
     // The reply in progress: its run (none while its state is unknown), and its streamed text as one bubble while it
     // runs in order with the pushes and its message has not come (never both: the stored message replaces the bubble).
     const heldRun = model.runs?.[conv.id] ?? null;
@@ -1958,6 +1958,7 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
       hold: holdOf(conv, social, people),
       unread: conv.unread,
       ...(conv.muted ? { muted: true, unreadMentions: conv.unreadMentions } : {}),
+      ...(conv.pinned ? { pinned: true } : {}),
       hasNew: conv.watchSeq > conv.readSeq,
       readSeq: conv.readSeq,
       lastSeq: conv.lastSeq,
@@ -1975,7 +1976,8 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
   const perMessage = attachmentsPerMessage(model);
   const staged = {};
   for (const [id, s] of Object.entries(model.staged ?? {})) if (convs[id]) staged[id] = stagedView(s, convs[id], perMessage);
-  const order = ranking.sort((a, b) => b.activity - a.activity || b.index - a.index || (a.id < b.id ? -1 : 1)).map((r) => r.id);
+  // (The chats I keep at the top first, 置顶聊天; within each of the two, the newest first.)
+  const order = ranking.sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.activity - a.activity || b.index - a.index || (a.id < b.id ? -1 : 1)).map((r) => r.id);
 
   const relations = {};
   const blocks = [];

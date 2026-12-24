@@ -511,6 +511,7 @@ function metadata(entry) {
     // Watching because the creator took me out and left my Agents in: the way back is an invitation.
     removed: entry.removed === true,
     muted: entry.muted === true,
+    pinned: entry.pinned === true,
     seatVersion: entry.seatVersion ?? 1,
     joinedSeq: entry.joinedSeq ?? 0,
     attentionAfterSeq: attentionAfter(entry),
@@ -1078,7 +1079,7 @@ export function applyCatchup(state, response) {
       const later = (next.messages[conv.id] ?? []).filter((m) => m.seq >= wire.seq);
       const from = wire.seq - 1;
       const fresh = groupSeat(conv) ? {
-        attentionAfterSeq: from, seatVersion: 1, readSeq: 0, serverReadSeq: 0, unread: 0, muted: false, unreadMentions: 0, watchSeq: 0, countedThrough: 0,
+        attentionAfterSeq: from, seatVersion: 1, readSeq: 0, serverReadSeq: 0, unread: 0, muted: false, pinned: false, unreadMentions: 0, watchSeq: 0, countedThrough: 0,
       } : {};
       next = startNewStay(putConversation(next, { ...conv, ...fresh, position: from, hasOlder: false }, later), conv.id);
     }

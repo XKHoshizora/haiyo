@@ -5877,6 +5877,13 @@ When on, only your own sync and single-conversation entry add `muted: true` and 
 that name you, once per message). Only those messages ring and count on the icon. The row shows a mark and a dot for
 unread, the chat keeps the whole `unread` number. A new stay starts unmuted (migration `138_membership_mute`). Its Down forgets only the mute choices.
 
+#### `PUT /api/conversations/:id/pin`
+
+*Session: required.* Set 置顶聊天 for your own current membership in any conversation, by the same rule as the mute above. Body `{"pinned": boolean}`.
+Returns 200 `{"ok": true}`, or 404 `not_found` without a current seat. Only your sessions get the conversation refresh: nobody else is told.
+When on, only your own sync and single-conversation entry add `pinned: true`, and the web client lists the chat above those that are not pinned.
+A new stay starts unpinned (migration `181_membership_pinned`). Its Down forgets only which chats were pinned.
+
 #### `POST /api/conversations/:id/read`
 
 *Session: required.* Moves your read marker. Body: `seq` (positive integer).
@@ -7112,6 +7119,7 @@ else of the Agent ever does. The member list (`GET /api/conversations/:id/member
   "unread": 2,         // visible qualifying messages from others above both readSeq and attentionAfterSeq, zero for a group I watch
   "muted": true,       // only when my own current membership is muted
   "unreadMentions": 1, // only with muted, unread messages that call me (the whole message counts once)
+  "pinned": true,      // only when I keep this chat at the top of my list
   "peerReadSeq": 41,   // direct chats: how far the other side has read; Agent conversations: how far the Agent has
                        // (it reads up to what a reply covers when the reply starts); absent in groups
   "whispers": 1        // how many of your own whispers there wait for your answer (Whispers: open, offering a button; a found_elsewhere one neither telling nor told, with a hit left); absent at 0, and nobody else's are counted

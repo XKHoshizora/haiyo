@@ -82,6 +82,8 @@ export interface SyncConversation {
   unread: number;
   muted?: true;
   unreadMentions?: number;
+  /** My own choice, as `muted` is: this chat stands above the others in my list. */
+  pinned?: true;
   /** Direct chats: how far the other party has read; Agent conversations: how far the Agent has (it reads when it starts a reply). */
   peerReadSeq?: number;
   /**
@@ -243,6 +245,7 @@ async function readMine(t: Tx, me: string, config: Pick<Config, "whispers" | "so
     attention_after_seq: string;
     removed: boolean;
     muted: boolean;
+    pinned: boolean;
     reading: Reading | null;
     agent_id: string | null;
     agent_paused: boolean | null;
@@ -280,7 +283,7 @@ async function readMine(t: Tx, me: string, config: Pick<Config, "whispers" | "so
             ) end as gist_at,
             ac.agent_id, ag.paused as agent_paused, ag.deleted_at is not null as agent_deleted, agm.read_seq as agent_read_seq,
             me.joined_seq, coalesce((to_jsonb(me) ->> 'seat_version')::integer, 1) as seat_version,
-            ${attentionAfterSql("me")} as attention_after_seq, ${mutedSql("me")} as muted, ${removedSql("me")} as removed,
+            ${attentionAfterSql("me")} as attention_after_seq, ${mutedSql("me")} as muted, coalesce((to_jsonb(me) ->> 'pinned')::boolean, false) as pinned, ${removedSql("me")} as removed,
             ${all ? "" : `(${readingSql(config)}) as reading,`}
             (select jsonb_agg(jsonb_build_object('id', ms.principal_id, 'role', ms.role) order by ms.joined_seq, ms.id)
                from memberships ms where ms.conversation_id = c.id and ms.left_seq is null) as members,
@@ -358,6 +361,7 @@ async function readMine(t: Tx, me: string, config: Pick<Config, "whispers" | "so
       readSeq: Number(c.read_seq),
       unread: watching ? 0 : reading?.unread ?? 0,
       ...(c.muted ? { muted: true as const, unreadMentions: watching ? 0 : reading?.mentions ?? 0 } : {}),
+      ...(c.pinned ? { pinned: true as const } : {}),
       ...(watching ? { watchSeq: reading?.latest ?? 0 } : {}),
       ...(c.type === "direct" && c.peer_read_seq !== null ? { peerReadSeq: Number(c.peer_read_seq) } : {}),
       ...(c.type === "agent" && c.agent_read_seq !== null ? { peerReadSeq: Number(c.agent_read_seq) } : {}),

@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { PRODUCT_NAME } from "../brand.js";
 import { useStore } from "../data/store.jsx";
-import { quiet, convTitle, entity, lastPreview, listedConvs, listUnread, TYPE_LABEL, otherMember } from "../state/selectors.js";
+import { quiet, convTitle, draftLines, entity, lastPreview, listedConvs, listUnread, TYPE_LABEL, otherMember } from "../state/selectors.js";
 import { isSocialConv, pictureConv } from "../state/social.js";
 import { ConvAvatar, IconBtn, LoadingRow, Tag } from "../ui/primitives.jsx";
 import { isEscape } from "../ui/keys.js";
+import { useOneColumn } from "../ui/pointer.js";
 import { NetLine } from "../ui/NetLine.jsx";
 import { Pills } from "../ui/Pills.jsx";
 import { BellOff, Plus, Search, UserPlus, Users } from "../icons.js";
@@ -48,12 +49,12 @@ export function SearchBox({ value, onChange, placeholder }) {
 
 /**
  * Local filter: the conversation's name, a direct chat's other name (their own when the title is my 备注名 for them) and account name
- * (@handle), the last message, or 私聊/群聊.
+ * (@handle), the last message, what I typed there (`draft`), or 私聊/群聊.
  */
-function matches(state, conv, q) {
+function matches(state, conv, q, draft = "") {
   if (!q) return true;
   const peer = conv.type === "human" ? entity(state, otherMember(conv)) : null;
-  return [convTitle(state, conv), peer?.displayName ?? "", peer?.handle ?? "", lastPreview(state, conv), TYPE_LABEL[conv.type] ?? ""].some((text) => text.toLowerCase().includes(q));
+  return [convTitle(state, conv), peer?.displayName ?? "", peer?.handle ?? "", lastPreview(state, conv), draft, TYPE_LABEL[conv.type] ?? ""].some((text) => text.toLowerCase().includes(q));
 }
 
 /** `shown`: on screen, not behind the page that was opened from it (a phone shows one at a time). */
@@ -78,12 +79,16 @@ export function ChatList({ shown = true }) {
     return () => {document.removeEventListener("pointerdown",outside);document.removeEventListener("keydown",escape);};
   },[menu]);
   const q = query.trim().toLowerCase();
+  // The words of the chat that is open beside the list are in its box: its row keeps the last message.
+  const oneColumn = useOneColumn();
+  const drafts = useMemo(() => draftLines(state), [state]);
+  const draftOn = (c) => (!oneColumn && state.nav.convId === c.id ? undefined : drafts[c.id]);
 
   // Groups stay in this list even when I only watch. The social kind distinguishes a group of Agents
   // from a pair chat, which never belongs under 群聊 however many of their owners can read it.
   const rows = listedConvs(state)
     .filter((c) => (filter === "unread" ? listUnread(state, c) > 0 : filter === "group" ? c.type === "group" || c.social?.kind === "group" : true))
-    .filter((c) => matches(state, c, q));
+    .filter((c) => matches(state, c, q, draftOn(c)));
 
   return (
     <>
@@ -116,7 +121,7 @@ export function ChatList({ shown = true }) {
           <li key={c.id}>
             <button
               type="button"
-              className={`row ${state.nav.convId === c.id ? "active" : ""}${quiet(state, c) ? " quiet" : ""}`}
+              className={`row ${state.nav.convId === c.id ? "active" : ""}${c.pinned ? " pinned" : ""}${quiet(state, c) ? " quiet" : ""}`}
               aria-current={state.nav.convId === c.id ? "true" : undefined}
               onClick={() => dispatch({ type: "nav/openConv", convId: c.id })}
             >
@@ -126,11 +131,12 @@ export function ChatList({ shown = true }) {
                   <span className="row-name">{convTitle(state, c)}</span>
                   {c.social?.kind === "group" ? <Tag>群 · {c.members.length}</Tag> : (c.type === "agent" || isSocialConv(c)) && !quiet(state, c) && <Tag>Agent</Tag>}
                   {c.type === "agent" && quiet(state, c) && <Tag tone="muted">已删除</Tag>}
+                  {c.pinned && <span className="sr-only">已置顶</span>}
                   {c.muted && <BellOff size={14} role="img" aria-label="消息免打扰" />}
                   <time>{c.at}</time>
                 </span>
                 <span className="row-sub">
-                  <span className="row-preview">{lastPreview(state, c)}</span>
+                  <span className="row-preview">{draftOn(c) ? <><span className="row-draft">[草稿]</span> {draftOn(c)}</> : lastPreview(state, c)}</span>
                   {listUnread(state, c) > 0 && (c.muted
                     ? <span className="watch-dot" role="img" aria-label="有未读消息" title="有未读消息" />
                     : <span className="badge inline">{c.unread}</span>)}
