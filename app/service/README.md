@@ -260,8 +260,8 @@ announced is, and gets the same turn. `promptCache` is
 of replies so that vendors can reuse the start of it, and tells Anthropic where to (Calling a model, Prompt caching).
 `TOOLS` (what bounds a reply's tools, JSON, every field optional; Agents and runs, Tools in a reply: `enabled` (default
 true; false: no reply is offered any tool), `maxRounds` (rounds of one reply that may call tools, 1–50, default 8),
-`maxPoints` (whole points one reply's tool rounds may spend before it must answer — its first round is bounded by
-admission alone —, 1–100 000, default 20), `searchPerReply`, `filePerReply` and `timePerReply` (calls of the search,
+`maxPoints` (whole points one reply may have spent when another round of tools starts; the round that reaches it may pass it;
+1–100 000, default 20), `searchPerReply`, `filePerReply` and `timePerReply` (calls of the search,
 the file and the clock tool one reply may run, 1–1 000, default 6, 12 and 1), `resultMaxWeight`
 (the most one tool result weighs when it goes back to the model, 1–100 000, default 3 000; a reply offered tools keeps
 room for two in its context plan, at most a third of the conversation's), `runTimeoutMs` (how long a
@@ -1846,7 +1846,7 @@ picked from the @ list mean anyone but the one picked.
   - The opposite direction (code here, text on the web): a lazy continuation line followed by a blank line and an
     indented line. A handle there is neither stored nor called, and is shown as plain text. Rare.
 - **An address** is no one addressed: an `@` right after `/` (`example.org/@anna`), or inside a URL (a scheme and `://`,
-  or `www.`, up to white space or `<` `>`) or a Markdown link's target (`](` up to `)` or white space), is not read, and a
+  or `www.`, up to white space, `<` `>` or a Chinese or Japanese mark) or a Markdown link's target (`](` up to `)` or white space), is not read, and a
   picked range there is 400 `bad_mentions` (the web's composer turns such a tag into plain text before it is sent, and
   says so under the box). A scheme counts only where a run of its characters (`A–Z a–z 0–9 + . -`) begins, as GFM's
   autolinks have it (`1http://x` is no URL; it was one before fix round 2). A picked tag's own text is never read as an
@@ -1859,10 +1859,8 @@ picked from the @ list mean anyone but the one picked.
   is 8 000 code points, `src/messages/send.ts`: up to 16 000 units) against a quarter of it.
 - **Consequences of these rules**, as they stand:
   - `@anna/@bob` and `A/@B` read nobody for the second name (the `/` rule).
-  - A URL glued to Chinese punctuation or text swallows a following `@name` up to the next white space
-    (`https://x.com/a，@贾维斯 帮我看` calls nobody, silently). It agrees with how GFM links it, so the reader sees a link,
-    but the sender who typed the `@` by hand gets no reply and no hint. The picker cannot be used there (it needs white
-    space before `@`).
+  - A URL glued to a letter swallows a following `@name` up to the next white space or Chinese mark: `https://x.com/a看@贾维斯`
+    calls nobody. After a mark it is read (`https://x.com/a，@贾维斯 帮我看`), as a link on the page ends there too.
   - A mention in link TEXT is stored and may call an Agent, but is drawn as a plain link, not a tag.
   - For people's messages the web draws no Markdown, so the widened code rules (list fences, indented blocks) switch off
     a typed call for text the UI does not show as code.
@@ -4839,8 +4837,8 @@ gets. → 200 `{"siteModels": [{"id", "label", "tier": "free" | "paid", "vision"
 - `othersCeiling`: for each level the model can run at, about the most one reply to somebody other
   than the owner can cost on it there, in points (rounded as `webSearchPoints`): one call at the most one call can cost — the whole
   context beside the level's output limit in, that limit out, at the model's prices — when the model may not be offered tools; when
-  it may, what the reply's rounds may spend as they are held (`TOOLS.maxPoints`, its web searches in it at no more than the
-  deployment's price each; or its first call, when that alone is more), while the site searches the searches a reply may make at
+  it may, what the reply's rounds may spend (`TOOLS.maxPoints`, its web searches in it at no more than the
+  deployment's price each) and the one call that reached it, while the site searches the searches a reply may make at
   their price now, and one last call at its most (`metering/others.ts` `othersReplyCeilingMicro`). What the Agent form says under the two levels for others (这一档单条回复最多约 X 点). Shown, never
   reserved: no reply is held to it (Agents and runs, The owner's number for others' use). It does say something of the model's
   prices; nothing else of them is shown.
@@ -10149,7 +10147,7 @@ apart, at their charge). In this order (`pool.ts` `extendRound`): in a group a r
 reached by so far counted with what is settled, and a reply for others (lanes `others` and `proactive`) whose owner's number for
 others' use is reached by admission's measure with so far in it — never the next call's most: while anything is left the next call
 may call tools and carry the day past it (`others.ts` `othersRoomFor`, under the
-account's lock; The owner's number for others' use): either allows the last call at most; else, while so far and the next call's most stay within `TOOLS.maxPoints` and the raise fits *left* — on
+account's lock; The owner's number for others' use): either allows the last call at most; else, while so far is below `TOOLS.maxPoints` and the raise fits *left* — on
 `AB` with the room for a last call after it besides, renewed from the next call's input bound (Admission, the free
 allowance's room) — and the reply holds nothing over (one that started alone past the pots, or went last once, stays
 last: third attack V3-I1), the hold becomes that, all of it promised, and another round may call tools; else the hold becomes so far and the next
@@ -10161,8 +10159,10 @@ before it was made, so an upstream that reports more is wrong, and what it repor
 settlement forgives it (Forgiveness). A reply that has started is never refused for money: short of
 it, it stops calling tools and answers with what it found. The ordinary call that follows a later round the upstream
 refused is held the same way, at its own most (no tools, no rounds), and is made whatever is left. So no round
-after the first is started that could take the reply past `TOOLS.maxPoints`: a reply costs at most the larger of that and
-its first round (which admission alone bounds), and its one last call. A provider's model holds nothing; its rounds, its
+after the first is started once the reply has spent `TOOLS.maxPoints`: a reply costs less than that, the round that reached it and
+its one last call. (Until 2026-12-24 the next call's most counted too, as the owner's number had it until 2026-12-12: it is a bound in
+bytes, and in a long chat it alone came near the number, so that every reply there had one round of tools and could not look at a
+tool's answer and act on it.) A provider's model holds nothing; its rounds, its
 context and its lane's budgets bound it. Whatever the rounds, the reply is settled once, on their sum: every call of it
 was held at its most, so it is charged what it cost (Forgiveness says what can still pass a hold), the free allowance used
 never goes past the day's allowance (what is above is forgiven), and what the holds pass a source by is, per reply, at most

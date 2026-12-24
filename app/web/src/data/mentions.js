@@ -11,15 +11,15 @@ import { AGENT_HANDLE, MESSAGE_DROPPED } from "../auth/validation.js";
 export const MENTION_LIMIT = 20;
 
 /**
- * An address — a URL (a scheme and `://`, or `www.`, up to white space or `<` `>`) or a Markdown link's target (`](` up
- * to `)` or white space): a name inside one is not someone addressed (the service's `ADDRESS_PATTERN`,
+ * An address — a URL (a scheme and `://`, or `www.`, up to white space, `<` `>` or a Chinese or Japanese mark) or a
+ * Markdown link's target (`](` up to `)` or white space): a name inside one is not someone addressed (the service's `ADDRESS_PATTERN`,
  * agents/mentions.ts; fix round 1, I-3). The same pattern, character for character: both test suites assert the shared
  * table app/shared/address-cases.json. A scheme is tried only where a run of its characters begins, so a long run of
  * letters is passed once — linear in the text (fix round 2, I-4).
  *
  * (The lookbehind needs Safari 16.4 / iOS 16.4, Chrome and Edge 62, Firefox 78; the build's target is the floor, README.)
  */
-export const ADDRESS_PATTERN = /(?:(?<![A-Za-z0-9+.-])[A-Za-z][A-Za-z0-9+.-]*:\/\/|www\.)[^\s<>]*|\]\([^)\s]*/g;
+export const ADDRESS_PATTERN = /(?:(?<![A-Za-z0-9+.-])[A-Za-z][A-Za-z0-9+.-]*:\/\/|www\.)[^\s<>\u2010-\u2027\u3001-\u3003\u3008-\u3011\u3014-\u301f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65]*|\]\([^)\s]*/g;
 
 /** `[start, end)` of each of `tags` (`{start, length}`). */
 const rangesOf = (tags) => tags.map((t) => [t.start, t.start + t.length]);

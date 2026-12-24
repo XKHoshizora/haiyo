@@ -315,9 +315,8 @@ export interface ToolsConfig {
   /** Rounds one reply may run tools in; then one last call answers, calling none (src/agents/runtime/worker.ts). */
   maxRounds: number;
   /**
-   * Whole points one reply may spend before it must answer: no tool round after its first is started that could take it
-   * past this (src/agents/port-impl.ts `extend`), so a reply costs at most the larger of this and its first round (which
-   * admission alone bounds), and its one last call. The search price never changes it: a reply's searches are a number of them,
+   * Whole points one reply may spend before it must answer: no tool round after its first is started once it has spent this
+   * (src/agents/port/tools.ts `extend`), so a reply costs less than this, the round that reached it, and its one last call. The search price never changes it: a reply's searches are a number of them,
    * this over `TOOLS.web.pointsMicroPerSearch` (src/site-numbers.ts `searchRoom`), whatever the back office sets the price to.
    */
   maxPoints: number;

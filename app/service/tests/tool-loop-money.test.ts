@@ -212,26 +212,22 @@ describe("the money of a reply that offers tools", () => {
       expect(isRunEnd(prepared)).toBe(false);
       const input = holdTokens([prepared.call.system, ...textsOf(prepared.call), JSON.stringify(TOOLS)], CONTEXT, MAX_OUT) + TOOL_PREAMBLE_TOKENS;
       const first = callMax(input);
-      // The reply's own number counts what it has spent and the next call's most: pick the first whole point above the first call's
-      // bound plus the next call. The owner's number counts only what it has spent (owner's ruling 2026-12-12): the first whole point
-      // above the first call's bound. Either way the upstream reports a little more than the first bound, still inside what settlement
-      // can charge. Without the room held for the last call the comparison sees only the first bound and both sides of the line get
-      // another tool round.
+      // Each counts only what is spent (owner's ruling 2026-12-12): the first whole point above the first call's bound. The upstream
+      // reports a little more than the first bound, still inside what settlement can charge. Without the room held for the last call
+      // the comparison sees only the first bound and both sides of the line get another tool round.
       const next = 1000;
-      const ahead = others ? 0n : callMax(next);
-      const bound = ((first + ahead) / POINT + 1n) * POINT;
+      const bound = (first / POINT + 1n) * POINT;
       if (others) await setOwnerLimit(db, owner.id, bound);
       else config.tools.maxPoints = Number(bound / POINT);
-      const tokens = Number((bound - ahead) / 100n);
-      const spent = U(tokens + (others ? 0 : 1), 0);
+      const spent = U(Number(bound / 100n), 0);
       expect(costOf(spent)).toBeGreaterThan(first);
       expect(costOf(spent)).toBeLessThanOrEqual(await holdOf(ticket.id));
       const none = { inputChars: 0, outputChars: 0 };
-      // N must have something left: reached by what is spent, the next call is the last. The reply's own maximum can be met exactly.
+      // N must have something left: reached by what is spent, the next call is the last.
       expect(await port.extend(ticket, spent, none, next)).toBe("final");
-      // A token below N: something is left, so another tool round — though the next call's most would carry the day past N.
+      // A token below N: something is left, so another tool round — though the next call's most would carry it past N.
       const below = U(spent.inputTokens - 1, 0);
-      if (others) expect(costOf(below) + callMax(next)).toBeGreaterThan(bound);
+      expect(costOf(below) + callMax(next)).toBeGreaterThan(bound);
       expect(await port.extend(ticket, below, none, next)).toBe("ok");
     });
   }
@@ -398,7 +394,7 @@ describe("the money of a reply that offers tools", () => {
     expect(await holdOf(run.id)).toBe(0n);
   });
 
-  it("maxPoints: once the reply has spent it, or its next round could take it past it, the next call is the last; it is charged at most maxPoints and that one call", async () => {
+  it("maxPoints: once the reply has spent it, the next call is the last; while anything is left of it another round runs, whatever that could cost at its most", async () => {
     // Spent: the first round alone costs a point (1 000 × 100 + 900 × 1 000), the cap.
     const spent = scriptedGateway().callTools([{ name: "search", input: { query: "a" } }], { usage: U(1000, 900) }).reply("就这样。", { usage: U(1000, 100) });
     const { worker } = toolWorker(spent, toolbox(), withTools({ maxPoints: 1 }));
@@ -410,19 +406,21 @@ describe("the money of a reply that offers tools", () => {
     expect(isFinal(spent.calls[1]!)).toBe(true);
     expect(await recordsOf((await runOf(a.owner.id)).id)).toMatchObject([{ cost: costOf(U(2000, 1000)).toString(), outcome: "done" }]);
 
-    // Could pass it: one point spent of two, and the next round could cost more than the point left — a round is
-    // never started that could take the reply past the cap.
-    const could = scriptedGateway().callTools([{ name: "search", input: { query: "a" } }], { usage: U(1000, 900) }).reply("就这样。", { usage: U(1000, 50) });
+    // Could pass it: one point spent of two, and the next round could cost more than the point left. It runs (in a long chat every
+    // round could, by its bytes alone), and passes the cap by what it did cost; the call after it is the last.
+    const could = scriptedGateway()
+      .callTools([{ name: "search", input: { query: "a" } }], { usage: U(1000, 900) })
+      .callTools([{ name: "search", input: { query: "b" } }], { usage: U(1000, 950) })
+      .reply("就这样。", { usage: U(1000, 50) });
     const second = toolWorker(could, toolbox(), withTools({ maxPoints: 2 }));
     const b = await owned("capped2", PAID);
     await grant(db, b.owner.id, 20n * POINT);
     await say(b.owner, b.conv, "查一查");
     await second.worker.runOnce();
-    expect(could.calls).toHaveLength(2);
-    expect(isFinal(could.calls[1]!)).toBe(true);
+    expect(could.calls).toHaveLength(3);
+    expect(could.calls.map(isFinal)).toEqual([false, false, true]);
     const [record] = await recordsOf((await runOf(b.owner.id)).id);
-    expect(BigInt(record.balance)).toBeLessThanOrEqual(2n * POINT + callMax(nextInput(could.calls[1]!)));
-    expect(record.balance).toBe(costOf(U(2000, 950)).toString());
+    expect(record.balance).toBe(costOf(U(3000, 1900)).toString());
   });
 
   it("the review's case: 6 points of balance, six searches of 3 000 weight each — the last call is held at its own most, every step it carries, above what is left; the reply is charged in full, nothing forgiven", async () => {
@@ -944,8 +942,8 @@ describe("the money of a reply that offers tools", () => {
  * What the own conversation's fixed sentences gained with the set-up's rules (user test of 2026-12-04, lane fix-onboard: the no-他/她
  * rule, the proposal's 称呼 and 关于你 lines, the persona about the Agent alone, the card never bare), in tokens, for these Agents
  * (memory on, no 称呼): the personas below were measured before it, so each is that much shorter now and leaves the conversation what it
- * left then. Measured on the text itself: the part between the proposal rule and the memory sentence, against what it was. And what goes
- * before any persona (CARE), which came after them all.
+ * left then. Measured on the text itself: the part between the proposal rule and the memory sentence, against what it was. And what came
+ * after them all: what goes before any persona (CARE), and the memory passage's words on what is never kept.
  */
 const SETUP_GROWTH = (() => {
   const text = systemPrompt({ name: "小", persona: "", ownerAppellation: null, memory: true }, { displayName: "x" }, new Date(), "normal", "UTC");
@@ -957,7 +955,7 @@ const SETUP_GROWTH = (() => {
     "<af-persona>完整的人格设定正文</af-persona>",
     "主人会看到一张卡片。只有主人点了确认，这份设定才会生效；在那之前，不要说你的设定已经改好或已经生效。\n\n",
   ].join("\n");
-  return estimateTokens(text.slice(from, text.indexOf("你有记忆："))) - estimateTokens(was) + estimateTokens(`\n\n${CARE}`);
+  return estimateTokens(text.slice(from, text.indexOf("你有记忆："))) - estimateTokens(was) + estimateTokens(`\n\n${CARE}`) + estimateTokens("只有密码、密钥和卡号，系统从来不记：主人要你记这些时，照实说不会记下来。");
 })();
 
 describe("the tools' definitions, and room for what they bring back, in the context plan", () => {
