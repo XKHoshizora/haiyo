@@ -6,6 +6,8 @@ import { interruptRuns } from "../agents/runs.ts";
 import { lockAgent, setAgentState } from "../agents/store.ts";
 import { ERASURE_LIST_KEY, isMissingBlob, type BlobStore } from "../attachments/blob.ts";
 import { holdBlob } from "../attachments/pending.ts";
+import { accountErasedMail } from "../auth/mail-copy.ts";
+import { mailPolicy, sendMail, type MailPolicy } from "../auth/mailer.ts";
 import type { Config } from "../config.ts";
 import type { ConversationEvents } from "../conversations/events.ts";
 import { removeMember } from "../conversations/groups.ts";
@@ -245,8 +247,8 @@ export interface EraseDeps {
   /** The file store: the erasure list's copy outside the database lives there (`recordErasure`). */
   blobs: BlobStore;
   conversations: ConversationEvents;
-  log: Pick<FastifyBaseLogger, "error" | "info">;
-  config?: Pick<Config, "errands">;
+  log: Pick<FastifyBaseLogger, "error" | "info" | "warn">;
+  config: Pick<Config, "errands" | "mailMode" | "mailPerAddressHour">;
   /** A memory notice whose lines changed, sent again to its owner's open pages (sync/hub.ts `pushNoticeAgain`). Absent: nobody now. */
   noticeAgain?: (conversationId: string, ownerId: string, seq: number) => void;
   /** The reply worker's port, to announce what an Agent's leaving ended (none: nothing is at work, the request stopped it all). */
@@ -321,9 +323,9 @@ export function planStatements(): string[] {
 /**
  * The erasure's one transaction for `personId` (their Agents retired and their groups left already): everything the plan says goes, the
  * content of their own chats, the login, the tombstones, the erasure list, and every file held for the blob sweep. Idempotent: run again
- * (after a restore) it erases what came back. Returns how many files were held.
+ * (after a restore) it erases what came back. `tell`: the person is written one last time. Returns how many files were held.
  */
-async function eraseRows(t: Tx, personId: string): Promise<{ erased: boolean; files: number; notices: NoticeChanged[] }> {
+async function eraseRows(t: Tx, personId: string, tell: MailPolicy | null): Promise<{ erased: boolean; files: number; notices: NoticeChanged[] }> {
   if (!(await stillDue(t, personId))) return { erased: false, files: 0, notices: [] };
   const person = await t.query<{ auth_user_id: string | null; avatar_key: string | null }>(
     "select auth_user_id, avatar_key from principals where id = $1 and kind = 'human' for update",
@@ -427,6 +429,12 @@ async function eraseRows(t: Tx, personId: string): Promise<{ erased: boolean; fi
     // (Erased in the same statement: a person without a login must be an erased one, `principals_person_login`.)
     await t.query("update principals set auth_user_id = null, erased_at = coalesce(erased_at, now()) where id = $1", [personId]);
     await t.query(`delete from "user" where id = $1`, [row.auth_user_id]);
+    // The one mail that outlives them, as the person asked for the deletion and is owed the word that it is done. Its address goes once it
+    // has left, or after three days (auth/mailer.ts `forgetErasedRecipient`).
+    if (email !== null && tell !== null) {
+      const mail = accountErasedMail();
+      await sendMail(t, "account_erased", email, mail.subject, mail.body, tell, mail.html);
+    }
   }
 
   // The tombstones. Their Agents' names go like their own: 已注销用户, and a random name part in place of the one they chose.
@@ -473,7 +481,7 @@ export async function eraseAccount(deps: EraseDeps, personId: string): Promise<{
     "select handle::text as handle from principals where id = $1 and erased_at is null union select handle::text from reserved_handles where principal_id = $1",
     [personId],
   );
-  await recordErasure(deps, personId, held.rows.map((r) => handleHash(r.handle)));
+  const { told } = await recordErasure(deps, personId, held.rows.map((r) => handleHash(r.handle)));
   const agents = await deps.db.query<{ id: string }>(
     "select p.id from principals p join agents a on a.principal_id = p.id where p.owner_id = $1 and a.deleted_at is null order by p.id",
     [personId],
@@ -483,7 +491,7 @@ export async function eraseAccount(deps: EraseDeps, personId: string): Promise<{
   // A voter can have left long before erasure. Change the card version with
   // the tombstone so a slower read cannot put the old name back.
   const { notices, polls, ...done } = await deps.db.tx(async t => {
-    const result = await eraseRows(t, personId);
+    const result = await eraseRows(t, personId, told ? null : mailPolicy(deps.config, deps.log));
     const polls = result.erased ? (await t.query<{ room: string; id: string }>(
       `update message_cards c set version=version+1
         where c.kind <> 'choices' and (c.asked_id=$1 or c.message_id in
@@ -491,6 +499,10 @@ export async function eraseAccount(deps: EraseDeps, personId: string): Promise<{
         returning c.conversation_id as room, c.message_id as id`, [personId])).rows : [];
     return { ...result, polls };
   });
+  // After the commit, so an erasure that failed still writes when it succeeds. (Lost between the two, a restored backup writes once more.)
+  if (done.erased && !told) {
+    await addLines(deps, [toldLine(personId)]).catch((err: unknown) => deps.log.error({ err, code: "erase_told", principalId: personId }, "an erased account's last letter could not be noted on the erasure list"));
+  }
   if (polls.length) deps.conversations.publish({ messages: [], conversations: [], polls }, deps.log);
   for (const n of notices) deps.noticeAgain?.(n.conversationId, n.ownerId, n.seq);
   return done;
@@ -564,13 +576,15 @@ async function scrubReceipts(t: Tx, personId: string, ids: string[], authUserId:
 
 /**
  * The file store's copy of the erasure list (`erasures`) and of the erased handles (`erased_handles`): one small object, one line each —
- * an id, or `h:` and a handle's SHA-256 — only ever added to. A restored database backup cannot lose it (the review of 2026-12-16, BLOCK 7;
+ * an id, `h:` and a handle's SHA-256, or `m:` and the id of a person whose last letter was written — only ever added to. A restored database backup cannot lose it (the review of 2026-12-16, BLOCK 7;
  * round 3: a backup from before a person signed up or renamed has no hash of their name either): at start the server puts every line of
  * it back (`reapplyErasureList`).
  */
 export { ERASURE_LIST_KEY };
 
 const HASH_LINE = /^h:[0-9a-f]{64}$/;
+const TOLD_LINE = /^m:[0-9a-f-]{36}$/;
+const toldLine = (personId: string): string => `m:${personId.toLowerCase()}`;
 
 /** The lines of the file store's list (none when it does not exist yet), as written. */
 async function readLines(blobs: BlobStore): Promise<string[]> {
@@ -583,7 +597,7 @@ async function readLines(blobs: BlobStore): Promise<string[]> {
   }
   const chunks: Buffer[] = [];
   for await (const c of stream) chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c as string));
-  return Buffer.concat(chunks).toString("utf8").split("\n").map((l) => l.trim().toLowerCase()).filter((l) => UUID.test(l) || HASH_LINE.test(l));
+  return Buffer.concat(chunks).toString("utf8").split("\n").map((l) => l.trim().toLowerCase()).filter((l) => UUID.test(l) || HASH_LINE.test(l) || TOLD_LINE.test(l));
 }
 
 /** The ids on the file store's list. */
@@ -593,17 +607,24 @@ export async function readErasureList(blobs: BlobStore): Promise<string[]> {
 
 /**
  * Adds `personId` — and the hashes of the handles they held (`handleHash`) — to the file store's list, before anything of theirs is erased
- * (a list that misses an erased account would be worse).
+ * (a list that misses an erased account would be worse). `told`: whether they were written their last letter already, in an erasure a
+ * restored backup has undone since.
  */
-export async function recordErasure(deps: Pick<EraseDeps, "db" | "blobs">, personId: string, handleHashes: readonly string[] = []): Promise<void> {
-  await deps.db.tx(async (t) => {
+export async function recordErasure(deps: Pick<EraseDeps, "db" | "blobs">, personId: string, handleHashes: readonly string[] = []): Promise<{ told: boolean }> {
+  const had = await addLines(deps, [personId.toLowerCase(), ...handleHashes.map((h) => `h:${h}`)]);
+  return { told: had.has(toldLine(personId)) };
+}
+
+/** Adds what is missing of `add` to the file store's list; what was on it before. */
+async function addLines(deps: Pick<EraseDeps, "db" | "blobs">, add: readonly string[]): Promise<Set<string>> {
+  return deps.db.tx(async (t) => {
     // One writer at a time, across processes: the object is read, added to and written back whole.
     await t.query("select pg_advisory_xact_lock(hashtextextended('erasure_list', 0))");
     const lines = await readLines(deps.blobs);
     const have = new Set(lines);
-    const more = [personId.toLowerCase(), ...handleHashes.map((h) => `h:${h}`)].filter((l) => !have.has(l));
-    if (more.length === 0) return;
-    await deps.blobs.put(ERASURE_LIST_KEY, Buffer.from([...lines, ...more].join("\n") + "\n", "utf8"));
+    const more = add.filter((l) => !have.has(l));
+    if (more.length > 0) await deps.blobs.put(ERASURE_LIST_KEY, Buffer.from([...lines, ...more].join("\n") + "\n", "utf8"));
+    return have;
   });
 }
 

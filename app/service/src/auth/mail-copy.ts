@@ -92,6 +92,23 @@ export function deletionRequestedMail(signInLink: string, until: string): MailCo
   };
 }
 
+/**
+ * The last letter, to a person whose account was erased (accounts/erase.ts): that it is done, what is gone and what stays (as 设置 said before
+ * they asked: app/web/src/pages/Settings.jsx `DELETE_LINES`), and that nothing is left to do. No link: there is nothing to go back to.
+ */
+export function accountErasedMail(): MailCopy {
+  const subject = `你的 ${PRODUCT_NAME} 账号已删除`;
+  const news = `你申请删除的 ${PRODUCT_NAME} 账号已经彻底删除，不能恢复。`;
+  const gone = "你的资料、Agent 和它们的记忆、点数，以及只有你能看到的聊天、图片和文件都已删除。";
+  const stays = "你在群里和别人聊天时说过的话还在，名字显示为“已注销用户”。";
+  const nothing = "你不需要再做什么。";
+  return {
+    subject,
+    body: ["你好，", news, gone, stays, nothing].join("\n"),
+    html: renderMailHtml({ title: subject, preheader: news, heading: "账号已删除", paragraphs: [news, gone, stays], notYou: nothing }),
+  };
+}
+
 export function resetPasswordMail(link: string): MailCopy {
   const subject = `重置你的 ${PRODUCT_NAME} 密码`;
   const asked = `我们收到了重置你 ${PRODUCT_NAME} 账号密码的请求。`;

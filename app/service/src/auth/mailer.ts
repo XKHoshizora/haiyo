@@ -17,6 +17,7 @@ export type MailKind =
   | "account_disabled"
   | "report_received"
   | "account_deletion"
+  | "account_erased"
   | "content_removed"
   | "site_health"
   | "site_alert"
@@ -38,6 +39,9 @@ const EXPIRES_AFTER_SECONDS: Record<MailKind, number> = {
   report_received: 24 * 60 * 60,
   // A person's own request to delete their account (accounts/deletion.ts): worth delivering while a sign-in can still bring it back.
   account_deletion: 14 * 24 * 60 * 60,
+  // The last letter to an account that was erased (accounts/erase.ts): three days outlast a weekend's trouble with the provider, and are the
+  // longest the address of somebody who left stays here (`forgetErasedRecipient`, `sweepMail`).
+  account_erased: 3 * 24 * 60 * 60,
   // A message of theirs an operator removed (src/admin/mail.ts `contentRemovedMail`): their one word of it, worth delivering for a week.
   content_removed: 7 * 24 * 60 * 60,
   // The daily health mail (src/admin/health.ts): tomorrow's says the next day's numbers; one older than a day tells nothing new.
@@ -120,6 +124,13 @@ export async function sendMail(
   return typeof pool.tx === "function" ? pool.tx(write) : write(q);
 }
 
+/**
+ * SQL, for an update of `mail_outbox` that closes a row (sent, failed, expired): the last letter to an erased account loses its address with
+ * it, for nothing is ever sent there again. The row stays, so the mails that went out and those that failed are still counted. Every other
+ * kind keeps its address until the row goes (`MAIL_KEEP_DAYS`).
+ */
+export const forgetErasedRecipient = "recipient = case when kind = 'account_erased' then '' else recipient end";
+
 /** How long mail rows are kept: 30 days from when they were queued. The privacy policy states no period ("现在一直保存"); this is the security review's (S1-2), the same as the security log's and the whispers'. */
 export const MAIL_KEEP_DAYS = 30;
 /** A run deletes at most `MAIL_SWEEP_BATCHES` batches of `MAIL_SWEEP_BATCH` rows of each table (the whispers' sweep's bounds, whispers/store.ts); the rest waits for the next run. */
@@ -143,10 +154,12 @@ export async function deleteInBatches(q: Queryable, sql: string, params: unknown
  * One run of the mail's retention (on the changes' sweep, app.ts `changeSweep`): rows of `mail_outbox` queued `MAIL_KEEP_DAYS` days
  * ago are deleted — every one but a mail still to be delivered (queued, to deliver, not past its expiry: none is, a mail's link
  * lives a week at most, so this only waits for the sender to close it) —, and so are Better Auth's `verification` rows past their
- * `expiresAt` (a reset link's, which nothing reads once it has expired: Better Auth refuses it). Bounded work, oldest first.
+ * `expiresAt` (a reset link's, which nothing reads once it has expired: Better Auth refuses it). Bounded work, oldest first. A last letter
+ * no sender closes (`outbox` mode, or a site that stopped sending) loses its address here when its time is over.
  * Returns the counts (the caller logs them; nothing else).
  */
 export async function sweepMail(q: Queryable, now: Date = new Date(), limits: { batch?: number; batches?: number } = {}): Promise<{ mails: number; links: number }> {
+  await q.query(`update mail_outbox set ${forgetErasedRecipient} where kind = 'account_erased' and recipient <> '' and expires_at <= $1::timestamptz`, [now]);
   const mails = await deleteInBatches(
     q,
     `delete from mail_outbox where id in (
