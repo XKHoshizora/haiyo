@@ -496,8 +496,11 @@ describe("in the Agent's own conversation", () => {
     expect(await worker.runOnce()).toBe(true);
     expect((await runsOf(conv)).map((r) => r.status)).toEqual(["failed", "done"]);
     expect(metrics("auto_retry_ran")).toBe(1);
-    await app.realtime.idle();
-    expect(told().slice(3)).toEqual([[true, "running", true]]); // (its reply ends it)
+    await s.next((e: Push) => e.type === "run" && e.run.id === retry!.id && e.run.status === "done");
+    expect(told().slice(3)).toEqual([
+      [true, "running", true],
+      [true, "done", undefined],
+    ]);
     expect(await agentSaid(owner, conv, agent.id)).toEqual(["晴，二十度。"]);
     expect((await db.query("select 1 from usage_records u join agent_runs r on r.id = u.run_id where r.conversation_id = $1", [conv])).rowCount).toBe(2);
   });
