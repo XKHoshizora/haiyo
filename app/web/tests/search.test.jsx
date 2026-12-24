@@ -830,6 +830,45 @@ describe("a detached window", () => {
     expect(bar()).toBeTruthy();
   });
 
+  it("newer messages that came for a window replaced meanwhile are no failure: the next window's are asked for at once", async () => {
+    const { listMessages } = await detached();
+    const late = deferred();
+    listMessages.mockImplementationOnce(() => late.promise);
+    fireEvent.scroll(tallList(2400));
+    await flush();
+    expect(listMessages).toHaveBeenLastCalledWith(G1, { before: 125, limit: 50 });
+    // Before that page is here the reader goes to another line, m120.
+    typeInList("另一处");
+    await elapse(300);
+    await click(document.querySelector(".list-col .row-preview mark").closest("button"));
+    late.resolve({ messages: range(G1, 75, 124, SENDERS), nextBefore: 75, principals: {} });
+    await flush();
+    expect(hasMessage("m120") && !hasMessage("m75")).toBe(true);
+    expect(toastText()).toBeNull();
+    fireEvent.scroll(tallList(2400));
+    await flush();
+    expect(listMessages).toHaveBeenLastCalledWith(G1, { before: 195, limit: 50 });
+    expect(hasMessage("m194")).toBe(true);
+  });
+
+  it("newer messages that did not come: said once, and asked for again by a scroll after a pause, by the button at once", async () => {
+    const { listMessages } = await detached();
+    const calls = listMessages.mock.calls.length;
+    listMessages.mockImplementationOnce(async () => {
+      throw apiError(0, "network_error");
+    });
+    const list = tallList(2400);
+    fireEvent.scroll(list);
+    await flush();
+    expect(toastText()).toBe("更新的消息加载失败，请稍后再试");
+    fireEvent.scroll(list);
+    await flush();
+    expect(listMessages).toHaveBeenCalledTimes(calls + 1);
+    await click(button("查看更新的消息"));
+    expect(listMessages).toHaveBeenCalledTimes(calls + 2);
+    expect(hasMessage("m124")).toBe(true);
+  });
+
   it("mentions nothing about the window in the conversation list: its preview is still the newest message", async () => {
     await detached();
     const row = screen.getByText("周末小组", { selector: ".list-col .row-name" }).closest("button");
