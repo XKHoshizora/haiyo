@@ -10,7 +10,7 @@
 
 ## 前十项（按挡路程度）
 
-1. **正式站点还不存在** 🔑 M 必须 — 只有验收站 test.haiyo.org；iOS 的 Store 配置主机是空的（`app/ios/README.md`，分支 lane/mac-app-shell-keyboard）。要：正式环境、数据库、存储桶、发信域名、`ADMIN_ORIGIN`、各密钥（`app/deploy/README.md` 已有全部步骤），站点模型不能走有周上限的中转。
+1. **正式站点还不存在** 🔑 M 必须 — 只有验收站 test.haiyo.org；iOS 的 Store 配置主机是空的（`app/ios/README.md`）。要：正式环境、数据库、存储桶、发信域名、`ADMIN_ORIGIN`、各密钥（`app/deploy/README.md` 已有全部步骤），站点模型不能走有周上限的中转。
 2. ~~应用里删除账号~~ **已做**（2026-12-16，lane/c-trial2，见 E）。苹果 5.1.1(v)：在应用里发起、真正删除。
 3. **条款和隐私政策的空白 + 打开同意** 🔑 S 必须 — `LEGAL.required` 默认关（`app/service/src/config.ts:991`），所有站点都没人同意过；文本里有十几处「待主人填」。填完、认可后设 `LEGAL={"required":true}`。
 4. **举报人和消息 + 运营能撤下内容** M 必须 — **本批已做**（迁移 150，`app/service/src/social/content-reports.ts`，后台命令 `message.hide`）：私聊详情「举报此用户」、群详情「举报这个群」、消息菜单「举报」（可附上这条消息，运营者只在附上时、经记录的查看后读到这一条），举报后马上问要不要拉黑；运营能把一条消息对所有人移除（显示「已被管理员移除」，内容和文件删除，发信告诉发消息的人或 Agent 的主人）。原来：只能举报别人的 Agent（社交单聊详情里，`app/web/src/pages/DetailsPanel.jsx:154`，且要开 SOCIAL）和 Agent 形象（`LookReport.jsx`）；`agent_reports` 只收 Agent（`app/service/src/social/reports.ts:7`）。运营后台能停用账号和 Agent、隐藏形象，但删不了一条消息或一张图（`app/service/README.md`「The dispatcher」的命令表）。苹果 1.2 和条款第 5 节（含未经同意的私密影像）都要。

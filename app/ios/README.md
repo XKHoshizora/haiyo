@@ -227,29 +227,26 @@ keyboards while open never move the header, never scroll the document, and never
 its bottom stays at its bottom (the page keeps it there). Dragging the message list scrolls it; it does not close the
 keyboard (WebKit's inner scrollers have no interactive dismissal), so closing on drag would be the page's choice.
 
-## What the web side still has to do (not in this branch)
+## What the web side does with it
 
-Requests for the web lanes (`docs/design/2026-11-24-store-app-draft.md`, S5, S6 and S9):
+`app/web/src/shell/` is the only code of the site that talks to the shell; in a browser each of its calls does nothing.
 
-1. `app/web/src/shell.js` — detect the shell (`window.webkit?.messageHandlers?.haiyo` plus the UA mark), call `hello`
-   with the events the page handles; `null` in a browser so every caller is a no-op.
-2. Push — after sign-in in the shell, `push.register`, then `POST /api/push/devices` (S5); on sign-out
-   `DELETE /api/push/devices/current` and `badge.set { n: 0 }`.
-3. `data/sync.js` — on `haiyo:pause` close the socket without reconnecting; on `haiyo:resume` connect at once and
-   repair the gap; add a connect timeout (an iOS 26 WebSocket can hang in CONNECTING after resume).
-4. `haiyo:open` — hand the path to the address-as-truth navigation (`state/location.js`) instead of a reload.
-5. Badge — `badge.set { n }` with 聊天's number plus 通讯录's (the service's `unreadTotal`, which `GET /api/sync`
-   answers): after every sync answer (launch, resume, reconnect) and whenever either tab number changes, 0 included.
-   After a sign-in as another account, from that account's first sync, never the previous account's number. (Sign-out
-   already clears it.)
-6. Layout — list `layout` in `hello`, start from `hello`'s `layout`, follow `haiyo:layout`: keep content out of `fold`
-   (two panes, one each side), and add `corner` to the top-leading controls (audit 2.7.8: `data-fold`, `--fold-*`).
-7. Keyboard — size the app by the layout viewport, `height: 100%` (or `100svh`/`100lvh`), not `100dvh`: in WKWebView
-   `dvh` follows a resize 35–100 ms late, and until then the composer stays behind the rising keyboard (measured;
-   `100%`, `svh` and `lvh` change in the same event as `innerHeight`).
+- `bridge.js` asks `hello` and handles `pause`, `resume` and `open`; `photo.pick` and `photo.save` are used only when
+  `hello` names them.
+- `push.js` registers the phone after sign-in (`POST /api/push/devices`); at sign-out it unbinds it and clears the icon.
+- `useShell.js` lets the socket go on `haiyo:pause`; on `haiyo:resume` it comes back by the ordinary reconnect. A socket that
+  has not opened after 15 s is given up (`app/web/src/api/socket.js`: an iOS WebSocket can hang in CONNECTING after resume).
+- `haiyo:open` goes through the app's own navigation, without a reload.
+- The icon's number: `badge.set` with 聊天's number plus 通讯录's, once the first sync is in, at every change of either and at
+  every resume.
+- Keyboard: inside the shell the app is `height: 100%`, not `100dvh`: in WKWebView `dvh` follows a resize 35–100 ms late, and
+  until then the composer stays behind the rising keyboard (measured; `100%`, `svh` and `lvh` change in the same event as
+  `innerHeight`).
 
-Until then the shell works without them: no events are handled, `open` falls back to loading the URL, and nothing asks
-for notification permission.
+Not there yet: the page does not list `layout`. It would start from `hello`'s `layout` and follow `haiyo:layout`: keep content
+out of `fold` (two panes, one each side), and add `corner` to the top-leading controls.
+
+A page that lists no events works too: `open` falls back to loading the URL.
 
 ## Notifications with the sender's avatar
 
@@ -300,9 +297,9 @@ real APNs push (a device, or a simulator registered with the APNs sandbox), stil
 
 ## The icon's number
 
-Design `docs/design/2026-12-12-app-icon-number.md` (master). The service puts its unread total on every alert
+Design `docs/design/2026-12-12-app-icon-number.md`. The service puts its unread total on every alert
 (`aps.badge`, when counted in time) and, about a minute after a read elsewhere, sends one badge-only push
-`{"aps":{"badge":n}}`. The page sets the number with `badge.set` (web side, 5 above); the shell adds nothing of its own:
+`{"aps":{"badge":n}}`. The page sets the number with `badge.set` (`app/web/src/shell/push.js`); the shell adds nothing of its own:
 
 - Not in front, the system applies `aps.badge` itself. Checked on the simulator (2026-12-12, `xcrun simctl push`): an
   alert with `badge: 3` showed its banner and the icon 3; `{"aps":{"badge":1}}` set the icon to 1 with no banner and
@@ -317,7 +314,7 @@ Design `docs/design/2026-12-12-app-icon-number.md` (master). The service puts it
 
 ## Saving a picture to Photos
 
-Design `docs/design/2026-12-13-photo-save-bridge.md` (master); the owner's go-ahead 2026-12-13. The viewer's 保存图片 and
+Design `docs/design/2026-12-13-photo-save-bridge.md`; the owner's go-ahead 2026-12-13. The viewer's 保存图片 and
 下载原图 (and the message menu's) used to download into the share sheet, where 存储图像 saved without telling the page.
 With `photo.save` named in `hello`, the page sends only where the picture is (`PhotoSave`):
 
