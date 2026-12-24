@@ -18,7 +18,7 @@ import { afterClaim } from "./runtime/deliveries.ts";
 import { hasVisibleText } from "../schemas.ts";
 import { toldHits, toldPassage } from "./tools/elsewhere.ts";
 import { RunRefs } from "./tools/refs.ts";
-import { CONSULT_OWNER, CURRENT_TIME, mayBeDocument, READ_FILE, SEARCH_MESSAGES, SEARCH_WEB } from "./tools/index.ts";
+import { CONSULT_OWNER, CURRENT_TIME, isTableName, mayBeDocument, READ_FILE, SEARCH_MESSAGES, SEARCH_WEB, SEND_FILE } from "./tools/index.ts";
 import { KeyUnreadableError } from "../providers/crypto.ts";
 import {
   askedByOf,
@@ -944,16 +944,19 @@ export class DbAgentPort implements AgentPort {
       consulting = offer?.tools.some((t) => t.name === CONSULT_OWNER) === true;
       // Only a reply offered tools says its language (`REPLY_LANGUAGE`), and not one nobody called for. The message answered: in
       // the Agent's own conversation its owner's latest at or before what the run covers; in a group the latest call it answers.
-      if (offer !== null && !unasked && state.tap_only) {
-        replyLanguage = detectLanguage(continued?.text ?? "") ?? undefined;
-      } else if (offer !== null && !unasked) {
-        const answered = await t.query<{ text: string | null }>(
+      if (offer !== null && !unasked) {
+        const answered = state.tap_only ? continued : (await t.query<{ text: string | null }>(
           away
             ? "select body ->> 'text' as text from messages where conversation_id = $1 and seq = $2"
             : "select body ->> 'text' as text from messages where conversation_id = $1 and sender_id = $3 and kind in ('text', 'file') and (body -> 'fixed') is distinct from 'true'::jsonb and seq <= $2 order by seq desc limit 1",
           away ? [run.conversationId, calls[calls.length - 1] ?? 0] : [run.conversationId, covers, agent.ownerId],
-        );
-        replyLanguage = detectLanguage(answered.rows[0]?.text ?? "") ?? undefined;
+        )).rows[0];
+        // Without the names in it, as far as this reply has read them for something else: whoever is here, and in the Agent's own
+        // conversation its owner's friends and whomever they gave a name. Nobody is read for this alone.
+        replyLanguage = detectLanguage(answered?.text ?? "", [
+          agent.name, displayName, ...[...(scene?.agents ?? []), ...(scene?.members ?? [])].map((m) => m.name), socialScene?.other.name ?? null,
+          ...(remarkedRead?.names ?? []).flatMap((n) => [n.remark, n.name]), ...(friendsRead?.names.flat() ?? []),
+        ]) ?? undefined;
       }
       // A reply offered tools numbers the files its context labels (`[文件 〔f1〕：name]`), so that its file tool can name
       // them and its text cite them (tools/refs.ts) — afresh for each plan, and in a plan only those of the messages it can
@@ -969,7 +972,7 @@ export class DbAgentPort implements AgentPort {
         // Polls exist only in groups. There, the maker may see the card call alone, never another tool's history.
         const tools = inSite && refs && offer ? offer.tools.filter(t => !away || (group && choices && isCard(t.name))) : [];
         const replay = tools.length ? { replay: { tools: new Map(tools.map(tool => [tool.name, tool.parameters])), timeZone: zone, maxCalls: maxCallsOf(config.tools) } } : {};
-        const loaded = await loadContext(t, { ...plan, reserved: reserved + estimateTokens(speaking, planned) + estimateTokens(pointedNote, planned), ...(inSite ? { search: numbered && offer?.tools.some((tool) => tool.name === SEARCH_MESSAGES) === true } : {}), ...(refs ? { refs } : {}), ...(numbered && offer?.tools.some((tool) => tool.name === READ_FILE) ? { opens: mayBeDocument } : {}), ...replay }, asPlanned(resolved), system(refs !== null), this.deps.drawMark);
+        const loaded = await loadContext(t, { ...plan, reserved: reserved + estimateTokens(speaking, planned) + estimateTokens(pointedNote, planned), ...(inSite ? { search: numbered && offer?.tools.some((tool) => tool.name === SEARCH_MESSAGES) === true } : {}), ...(refs ? { refs } : {}), ...(numbered && offer?.tools.some((tool) => tool.name === READ_FILE) ? { opens: mayBeDocument } : {}), ...(numbered && config.siteModelOffice === "on" && offer?.tools.some((tool) => tool.name === SEND_FILE) ? { tables: isTableName } : {}), ...replay }, asPlanned(resolved), system(refs !== null), this.deps.drawMark);
         // Like an opening this turn has no new author. The original call still anchors the
         // history and authorises the tools. Put our fact after the answer, never in a replay
         // step with no result (which some protocols would send as an assistant prefill).
@@ -1131,12 +1134,12 @@ export class DbAgentPort implements AgentPort {
     if (cause && !opening && !unprompted && !answer) return { end: NOTHING_LEFT };
     const person = answer && !answer.agent ? answer.senderId : null;
     if (person && person !== agent.ownerId) zone = await personZone(t, person);
-    const language = answer ? detectLanguage(answer.text) ?? undefined : undefined;
+    const ownName = owner.rows[0]!.display_name;
+    const language = answer ? detectLanguage(answer.text, [agent.name, ownName, ...roster.map((m) => m.name), ...people.map((p) => p.name)]) ?? undefined : undefined;
     const { look, groupLook } = person ? replyLook(state, "group", false, null) : { look: "", groupLook: {} };
     const title = friend ? null : await loadGroupTitle(t, run.conversationId);
     // What it has to talk about: its own notes outside the vault, as any conversation with others is shown them (never those about
     // its owner, never hearsay), recorded for its owner like a visitor's reply; and what it did in this room, never elsewhere.
-    const ownName = owner.rows[0]!.display_name;
     const own = start ? await loadNotes(t, { ...agent, sharedNotes: false }, { place: "social", to: null }) : null;
     const notes = own && fitNotes(own, "social", zone, ownName, passageBudget(resolved.contextTokens, resolved.call.maxOutputTokens, config.memory.passageShare), planned).notes.self;
     const quiet = start ? quietLabel(await quietHours(t, run.conversationId)) : "";

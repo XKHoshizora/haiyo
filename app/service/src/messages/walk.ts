@@ -58,7 +58,7 @@ export interface Searches {
 }
 
 /**
- * The batches of all searches take turns, `atOnce` at a time (each holds one of the pool's ten connections while it runs). Whoever has none
+ * The batches of all searches take turns, `atOnce` at a time (each holds one of the pool's connections while it runs). Whoever has none
  * running comes first, and of those whoever has waited longest since their last: somebody with fifty searches gets no more than somebody
  * with one.
  */

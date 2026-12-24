@@ -2813,9 +2813,9 @@ export function markGroupRunsUnknown(state, conversationId, { joinedOnly = false
 
 // ───────── providers, usage, the site's models
 
-/** A site model keeps what the catalogue reports of it (`reportedOf`) without `reportedTools`: its tools are the operator's word. */
+/** A site model keeps what the catalogue reports of it (`reportedOf`) without `reportedTools`: its tools are the operator's word (and its levels arrive as they can run). */
 const siteReported = (m) => {
-  const { reportedTools: _reportedTools, ...media } = reportedOf(m);
+  const { reportedTools: _reportedTools, alwaysThinks: _alwaysThinks, ...media } = reportedOf(m);
   return media;
 };
 

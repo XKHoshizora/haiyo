@@ -42,6 +42,8 @@ export const FROM_PAST_END = "from 超出了文件的长度。";
 export const BAD_FROM = "from 要写 0 或更大的整数。";
 export const FROM_TOO_FAR = "这个文件太长了，只能读前 100 万个字。";
 export const READ_ON = "只读了一部分，可以用 from 接着读。";
+/** On every page of a table but the last, to a reply that may make one: told only to read on, a model reads a long table to the end of its rounds and draws nothing. */
+export const TABLE_READ_ON = "后面还有没读的。要加总、画图或加一列，现在就能用 send_file 做，系统会用上全部的行，不用读完；只有要看后面写了什么，才用 from 接着读。";
 // Reading Word, Excel, PowerPoint and old encodings (design 2026-12-09 §6): one fact each. Busy and not-now say nothing about the file.
 export const TOO_BIG = "这个文件太大了，读不了。";
 export const TOO_SLOW = "读这个文件花的时间太长，没读出来。";
@@ -60,15 +62,19 @@ export const VISIBLE_ONLY = "只读了看得见的文字，批注、删掉的修
  * The first page of a workbook an Agent made here: the structure it was made from, calc cells and totals filled in with what the
  * file shows. A change is a new structure (send-file.ts, `from`).
  */
-export const MADE_NOTE = "这是这个表格的结构，calc 列和 totals 的数是系统算的。要在它的基础上改，就把整个结构改好，用 send_file 发一个新的 .xlsx，from 写这个文件的编号。";
+export const MADE_NOTE = "这是这个表格的结构，calc 列和 totals 的数是系统算的。要在它的基础上改，就把整个结构改好，用 send_file 发一个新的 .xlsx，from 写这个文件的编号；只加一列或改一列的算法，sheets 里就只写那一列、不写 rows。";
 /** The same for a workbook with a chart (`chart` in its structure): a drawing changed is not a table written again. */
 export const MADE_CHART_NOTE = `${MADE_NOTE}只换图的画法，就不用写表：send_file 只写 name、from 和 chart。`;
+/** The first page of a table somebody sent, to a reply that may make one: the way on, for its numbers are not to be added up or copied by a model. */
+export const SENT_TABLE_NOTE = "要加总、画图或加一列，就用 send_file：from 写这个文件的编号，不写 rows；数由系统算，不要自己加。";
+/** Whether a file of this name is a table, by its kind. */
+export const isTableName = (name: string): boolean => /\.(?:xlsx|csv|tsv)$/i.test(name.trim());
 /** The first page of a Word file or a PDF an Agent made here: the Markdown it was made from. */
 export const MADE_DOCUMENT_NOTE = "这是这个文档的内容（Markdown）。要在它的基础上改，就把整篇改好，用 send_file 发一个新的 .docx 或 .pdf，from 写这个文件的编号；图片照样写成 ![说明](编号)。";
 /** The types of a file an Agent may have made here (send-file.ts). */
 const MADE_MIMES: ReadonlySet<string> = new Set([XLSX_MIME, DOCX_MIME, PDF_MIME]);
 /** What each refusal of the reader tells the model; `not_document` is what any file that is not text was always told. */
-const FAILED_AS: Readonly<Record<PageFailure, string>> = {
+export const FAILED_AS: Readonly<Record<PageFailure, string>> = {
   missing: FILE_MISSING,
   off: OFFICE_OFF,
   old: OLD_OFFICE,
@@ -91,7 +97,7 @@ const FAILED_AS: Readonly<Record<PageFailure, string>> = {
 export const fileSpec: ToolSpec = {
   name: READ_FILE,
   description:
-    "读对话里一个文件的文字，用文件编号（文件名前的那个，或查找结果里 file 的 ref，原样照抄；只写 f1 这样的编号也行）。Word、Excel 和 PPT 能读，图片和 PDF 读不了。一次读一部分：没读完会给出 next，用 from 接着读。",
+    "读对话里一个文件的文字，用文件编号（文件名前的那个，或查找结果里 file 的 ref，照抄；只写 f1 这样的编号也行）。Word、Excel、CSV 和 PPT 能读，图片和 PDF 读不了。一次读一部分：没读完会给出 next，用 from 接着读。",
   parameters: {
     type: "object",
     properties: {
@@ -111,7 +117,7 @@ export const fileSpec: ToolSpec = {
 export const albumFileSpec: ToolSpec = {
   ...fileSpec,
   description:
-    "读对话里一个文件的文字，用文件编号（文件名前的那个，或查找结果里 file 或 files 的 ref，原样照抄；只写 f1、f2 也行）。Word、Excel 和 PPT 能读，图片和 PDF 读不了。一次读一部分：没读完会给出 next，用 from 接着读。",
+    "读对话里一个文件的文字，用文件编号（文件名前的那个，或查找结果里 file 或 files 的 ref，照抄；只写 f1、f2 也行）。Word、Excel、CSV 和 PPT 能读，图片和 PDF 读不了。一次读一部分：没读完会给出 next，用 from 接着读。",
 };
 
 interface FileInput {
@@ -163,6 +169,7 @@ export async function readFile(deps: ToolDeps, scope: RunScope, input: FileInput
   // and joined again while the call waited is not shown a file from before their new joining.
   const visible = (): Promise<Downloadable | null> => visibleFile(deps, scope, attachmentId);
   const found = await visible();
+  scope.refs.opened.add(attachmentId);
   if (found === null) return { output: { error: FILE_NOT_SEEN } };
   // A file an Agent made here (design 2026-12-16 §1): what it was made from, never its bytes — what a change is made to. A table's
   // structure; a document's Markdown, each picture by its number in this run (one it can see now) or said to be gone.
@@ -187,7 +194,8 @@ export async function readFile(deps: ToolDeps, scope: RunScope, input: FileInput
     onChild: (code, ms) => deps.log.info({ attachmentId, code, ms }, "read_file: a reading child"),
   });
   if (!page.ok) return { output: { error: FAILED_AS[page.code] } };
-  return paged(deps, scope, { attachmentId, found, from }, Array.from(page.text), !page.end, page.kind === "text" ? "" : VISIBLE_ONLY);
+  const table = scope.tables === true && isTableName(found.name);
+  return paged(deps, scope, { attachmentId, found, from }, Array.from(page.text), !page.end, `${page.kind === "text" ? "" : VISIBLE_ONLY}${table ? SENT_TABLE_NOTE : ""}`, table ? TABLE_READ_ON : READ_ON);
 }
 
 /**
@@ -202,6 +210,7 @@ function paged(
   rest: string[],
   more: boolean,
   firstNote: string,
+  readOn = READ_ON,
 ): ToolOutcome {
   const first = firstNote !== "" && from === 0;
   if (rest.length === 0 && !first) return { output: { error: FROM_PAST_END } };
@@ -212,7 +221,7 @@ function paged(
   const name = clean(found.name);
   const page = (n: number): Page => {
     const next = n < rest.length || more ? from + n : null;
-    const note = (first ? firstNote : "") + (next === null ? "" : READ_ON);
+    const note = (first ? firstNote : "") + (next === null ? "" : readOn);
     return { about: TOOL_MATERIAL, name, from, next, ...(note === "" ? {} : { note }), text: clean(rest.slice(0, n).join("")) };
   };
   // The most characters whose page fits (JSON escapes count): found by halving.
@@ -225,7 +234,7 @@ function paged(
   // What the page shows of what anyone wrote is read for numbers they typed (refs.ts `RunRefs.plant`): none is cited.
   const shownPage = page(low);
   scope.refs.plant(shownPage.name);
-  scope.refs.plant(shownPage.text);
+  scope.refs.plant(shownPage.text, isTableName(found.name));
   // And kept for this reply's own checks of what it says came from the file (a table's source column: send-file.ts).
   scope.refs.noteRead(attachmentId, shownPage.text);
   // What this run showed of the file (design 2026-12-01 §6.4), in a run whose record has a file not shown: the characters `[from,

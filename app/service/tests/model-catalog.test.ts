@@ -84,6 +84,15 @@ describe("reduceCatalog (the update script)", () => {
     // (acme/plain: levels given, but the model does not reason.)
   });
 
+  it("alwaysThinks: an effort without none or minimal and no other way to stop it; a toggle, a budget, no option or no reasoning say nothing", () => {
+    expect([...byKey].filter(([, e]) => e.alwaysThinks).map(([key]) => key)).toEqual(["anthropic/claude-x", "openai/o-mini"]);
+    const one = (reasoning_options: unknown, reasoning = true) =>
+      reduceCatalog({ "a/b": { name: "B", reasoning, modalities: { input: ["text"], output: ["text"] } } }, { a: { models: { b: { reasoning_options } } } })[0]!.alwaysThinks;
+    expect(one(effort("low", "high"))).toBe(true);
+    expect([one([...effort("low", "high"), { type: "toggle" }]), one([...effort("low"), { type: "budget_tokens", min: 0 }]), one(effort("minimal", "low")), one(effort("none", "low")), one(effort("turbo")), one(undefined), one(effort("low"), false)])
+      .toEqual([undefined, undefined, undefined, undefined, undefined, undefined, undefined]);
+  });
+
   it("refuses what is not a catalogue; reads without api.json too", () => {
     for (const bad of [null, [], "x", 1]) expect(() => reduceCatalog(bad)).toThrow();
     expect(reduceCatalog({ "a/b": { name: "B", reasoning: true, modalities: { input: ["text"], output: ["text"] } } })).toEqual([
@@ -174,7 +183,7 @@ describe("reduceCatalog (the update script)", () => {
     const api = { lab: { api: "https://API.example.org/v1", models: { z: {}, A: { reasoning_options: effort("max", "low") } } } };
     const models = { "lab/z": {}, "lab/A": { name: "A", reasoning: true, tool_call: true, modalities: { input: ["text", "image", "pdf", "audio"], output: ["text", "video"] }, limit: { context: 12345 } } };
     expect(formatCatalog(reduceCatalog(models, api))).toBe(
-      '[\n  {"id":"a","lab":"lab","name":"A","vision":true,"pdf":true,"reasoning":true,"chat":true,"contextTokens":12345,"reasoningLevels":["low","max"],"tools":true,"audioIn":true,"videoOut":true},\n  {"id":"z","lab":"lab","name":"z","vision":false,"pdf":false,"reasoning":false,"chat":false}\n]\n',
+      '[\n  {"id":"a","lab":"lab","name":"A","vision":true,"pdf":true,"reasoning":true,"chat":true,"contextTokens":12345,"reasoningLevels":["low","max"],"alwaysThinks":true,"tools":true,"audioIn":true,"videoOut":true},\n  {"id":"z","lab":"lab","name":"z","vision":false,"pdf":false,"reasoning":false,"chat":false}\n]\n',
     );
     expect(formatCatalog(reduceProviders(api))).toBe('[\n  {"id":"lab","hosts":["api.example.org"],"models":["A","z"]}\n]\n');
     // A price the catalogue gives is written too (the daily update writes it into the vendored copy), last on its line.
@@ -402,8 +411,8 @@ describe("the daily update: the job (.github/workflows/catalog-update.yml) and i
 describe("the committed snapshot", () => {
   const text = readFileSync(new URL("../src/providers/model-catalog.json", import.meta.url), "utf8");
   const catalog = JSON.parse(text) as ReturnType<typeof reduceCatalog>;
-  const LEVELS = ["low", "medium", "high", "xhigh", "max"];
-  const NEW = ["tools", "audioIn", "videoIn", "imageOut", "videoOut", "audioOut"] as const;
+  const LEVELS = ["none", "low", "medium", "high", "xhigh", "max"];
+  const NEW = ["tools", "audioIn", "videoIn", "imageOut", "videoOut", "audioOut", "alwaysThinks"] as const;
 
   it("is a sorted list of more than 300 well-formed entries, written as the script writes it", () => {
     expect(catalog.length).toBeGreaterThan(300);
@@ -417,6 +426,8 @@ describe("the committed snapshot", () => {
       expect([e.id, e.id === e.id.toLowerCase() && e.id.length > 0, typeof e.name, typeof e.vision, typeof e.pdf, typeof e.reasoning, typeof e.chat]).toEqual([e.id, true, "string", "boolean", "boolean", "boolean", "boolean"]);
       if (e.contextTokens !== undefined) expect([e.id, Number.isInteger(e.contextTokens) && e.contextTokens > 0]).toEqual([e.id, true]);
       if (e.reasoningLevels !== undefined) {
+        // (A list with off in it and the word that nothing stops it would contradict each other.)
+        expect([e.id, e.alwaysThinks === true && e.reasoningLevels.includes("none")]).toEqual([e.id, false]);
         expect([e.id, e.reasoning, e.reasoningLevels.length > 0, LEVELS.filter((l) => e.reasoningLevels!.includes(l))]).toEqual([e.id, true, true, e.reasoningLevels]);
       }
       if (i > 0) expect([catalog[i - 1]!.id, e.id, catalog[i - 1]!.id <= e.id]).toEqual([catalog[i - 1]!.id, e.id, true]);

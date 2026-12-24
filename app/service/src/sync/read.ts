@@ -253,7 +253,7 @@ interface Mine {
  *
  * Everything about a conversation that hangs on nothing but the caller and it is read by one statement, however many there are, and with
  * all of them what the sync says about the caller comes along: everybody asks for this at once when the service was started again, and each
- * statement more is one more trip there and back on one of ten connections. What only some conversations need (a social conversation's
+ * statement more is one more trip there and back with one of the pool's connections in hand. What only some conversations need (a social conversation's
  * write rule, an errand's thread) is asked by itself, and only when there is one.
  */
 async function readMine(t: Tx, me: string, config: Pick<Config, "whispers" | "social" | "errands">, onlyId: string | null = null): Promise<Mine> {

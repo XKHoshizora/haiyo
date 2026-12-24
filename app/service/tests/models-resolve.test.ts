@@ -4,7 +4,7 @@ import { REASONING_LEVELS, type Protocol, type ReasoningLevel, type SiteModel } 
 import { createSlots } from "../src/slots.ts";
 import { loadSiteModels } from "../src/site-models.ts";
 import { createModelGateway, REASONING_PARAMS, type ModelEvent } from "../src/models/gateway.ts";
-import { callLevel, currentSitePlan, KeyOriginError, modelsUsable, outputLimit, resolveForRun, resolveModel, sendableLevels, sentLevel, unlistedLevels } from "../src/models/resolve.ts";
+import { callLevel, currentSitePlan, KeyOriginError, modelsUsable, outputLimit, providerAbilities, resolveForRun, resolveModel, sendableLevels, sentLevel, unlistedLevels } from "../src/models/resolve.ts";
 import { catalogue, replaceCatalogue } from "../src/providers/catalogue.ts";
 import * as hints from "../src/providers/hints.ts";
 import { KeyUnreadableError } from "../src/providers/crypto.ts";
@@ -275,6 +275,10 @@ describe("resolveModel", () => {
     for (const protocol of ["openai_responses", "anthropic", "gemini"] as const) expect([protocol, unlistedLevels(protocol, "some-relay-model")]).toEqual([protocol, [...REASONING_LEVELS]]);
     expect(sendableLevels("openai_chat", unlistedLevels("openai_chat", "some-relay-model"))).toEqual(["none", "low", "medium", "high", "xhigh"]);
     expect(sendableLevels("gemini", unlistedLevels("gemini", "some-relay-model"))).toEqual(["none", "low", "medium", "high", "xhigh"]);
+    // A model nothing stops thinking has no off: its lowest level stands for it, for a reply and for the page alike.
+    expect(sendableLevels("openai_chat", ["low", "medium", "high"], true)).toEqual(["low", "medium", "high"]);
+    expect(callLevel(sendableLevels("openai_chat", ["low", "medium", "high"], true), "none")).toBe("low");
+    expect(sendableLevels("openai_chat", [], true)).toEqual(["none"]);
     await api(app, owner, "PATCH", `/api/agents/${deep.id}`, { reasoning: "xhigh" });
     // The Agent's own level is not rewritten by any of it.
     expect((await readOwnedAgent(db, owner.id, deep.id))?.reasoning).toBe("xhigh");
@@ -471,10 +475,22 @@ describe("resolveModel through a provider's interfaces", () => {
     resolveModel(db, config(), { model: { source: "provider", providerId, model }, ownerId: owner.id, ...(reasoning ? { reasoning } : {}) });
   const listed = (kind: "list" | "sibling", address: string, declared: Protocol[]) => ({ sources: [{ address, kind, declared }] });
 
-  it("a catalogue that lost off keeps both new and existing Agents at off until the model refuses it", async () => {
-    const owner = await signUp(app, "floor");
+  it("a model nothing stops thinking has no off: a new Agent starts at its lowest level, and one saved at off runs there", async () => {
+    const owner = await signUp(app, "always");
     const name = "gpt-6.3-astra";
     const made = await make(owner, ["openai_chat"], [{ name }]);
+    const created = await mustCreateAgent(app, owner, { model: { source: "provider", providerId: made.id, model: name } });
+    expect(created.reasoning).toBe("low");
+    // Saved at off before the catalogue said so (or by an older page): never refused, never rewritten, sent as the lowest.
+    expect((await api(app, owner, "PATCH", `/api/agents/${created.id}`, { reasoning: "none" })).status).toBe(200);
+    const resolved = await of(owner, made.id, name, "none");
+    expect([resolved?.reasoningAllowed, resolved?.reasoning]).toEqual([["low", "medium", "high", "xhigh", "max"], "low"]);
+  });
+
+  it("a list without off, of a model the catalogue does not know, keeps both new and existing Agents at off until the model refuses it", async () => {
+    const owner = await signUp(app, "floor");
+    const name = "some-relay-model";
+    const made = await make(owner, ["openai_chat"], [{ name, reasoning: true, reasoningLevels: ["low", "medium", "high", "xhigh", "max"] }]);
     const model = { source: "provider", providerId: made.id, model: name };
     const created = await mustCreateAgent(app, owner, { model });
     expect([created.reasoning, created.othersReasoning, created.proactiveReasoning]).toEqual(["none", "none", null]);
@@ -506,8 +522,8 @@ describe("resolveModel through a provider's interfaces", () => {
 
   it.each(["openai_chat", "openai_responses"] as const)("off refused through %s is kept by this process alone, for the hour: nothing about the model is written", async (protocol) => {
     const owner = await signUp(app, "levels_" + protocol);
-    const name = "gpt-6.3-astra";
-    const models = [{ name }, { name: STUB_MODEL, reasoning: true, reasoningLevels: ["low"] }];
+    const name = "some-relay-model";
+    const models = [{ name, reasoning: true }, { name: STUB_MODEL, reasoning: true, reasoningLevels: ["low"] }];
     const made = await api(app, owner, "POST", "/api/providers", providerBody({ protocol, baseUrl: stub.baseUrl, models }));
     const id = made.json.id;
     const model = { source: "provider", providerId: id, model: name };
@@ -545,8 +561,8 @@ describe("resolveModel through a provider's interfaces", () => {
 
   it.each(["openai_chat", "openai_responses"] as const)("two Agents saved at off through %s: what one model's refusal teaches this process stays that model's, and lasts no longer than the hour", async (protocol) => {
     const owner = await signUp(app, "reply_" + protocol);
-    const name = "gpt-6.3-astra";
-    const models = [{ name }, { name: STUB_MODEL, reasoning: true, reasoningLevels: ["low", "high"] }];
+    const name = "some-relay-model";
+    const models = [{ name, reasoning: true }, { name: STUB_MODEL, reasoning: true, reasoningLevels: ["low", "high"] }];
     const made = await api(app, owner, "POST", "/api/providers", providerBody({ protocol, baseUrl: stub.baseUrl, models }));
     const create = (model: string) => mustCreateAgent(app, owner, { model: { source: "provider", providerId: made.json.id, model }, reasoning: "none" });
     const first = await create(name);
@@ -780,6 +796,20 @@ describe("resolveModel through a provider's interfaces", () => {
       basis: "owner",
       call: { protocol: "anthropic", baseUrl: "https://api.example.com/api/paas/v4", upstreamId: `provider:${provider.id}:anthropic@https://api.example.com/api/paas/v4` },
     });
+  });
+});
+
+describe("off, by the catalogue's word", () => {
+  it("a model nothing stops thinking runs at its lowest level, one that takes none is told so on Chat, one the catalogue does not know is as before", () => {
+    const of = (name: string, more: Partial<ProviderModel> = {}) => {
+      const { allowed, offByEffort } = providerAbilities({ name, reasoning: true, ...more } as ProviderModel, "openai_chat");
+      return { run: callLevel(allowed, "none"), off: allowed.includes("none"), offByEffort };
+    };
+    for (const name of ["grok-4.7", "x-ai/grok-4.7", "gpt-6.3-astra", "claude-opus-5-6"]) expect([name, of(name)]).toEqual([name, { run: "low", off: false, offByEffort: false }]);
+    // The owner's own list cannot give it an off it does not have.
+    expect(of("grok-4.7", { reasoningLevels: ["none", "medium", "high"] })).toEqual({ run: "medium", off: false, offByEffort: false });
+    for (const name of ["grok-4.3", "gpt-6-luna"]) expect([name, of(name)]).toEqual([name, { run: "none", off: true, offByEffort: true }]);
+    for (const name of ["some-relay-model", "grok-4.7-relay", "claude-haiku-5-5"]) expect([name, of(name)]).toEqual([name, { run: "none", off: true, offByEffort: false }]);
   });
 });
 

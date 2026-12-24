@@ -77,6 +77,25 @@ test("the terms, the privacy policy and the contact page open signed out, in thr
   await expect(page).toHaveURL(/\/terms\?lang=ja$/);
 });
 
+// (Safari drops what a page still loads when another address is asked for; the page took that for a file gone and loaded itself again: src/staleChunk.js.)
+test("a page left while a part of it is still loading lets go: the visitor is where they were going", async ({ people }) => {
+  const { page } = await people.stranger("Visitor");
+  let asked = 0;
+  // The part of /terms that shows its text never arrives: the page is left as it waits.
+  await page.route("**/assets/LegalPage-*.js", () => {
+    asked += 1;
+  });
+  await page.goto("/terms", { waitUntil: "commit" });
+  await expect.poll(() => asked).toBe(1);
+  await page.evaluate(() => {
+    window.location.assign("/signin");
+  });
+  await expect(page.getByRole("button", { name: "登录" }).first()).toBeVisible();
+  await page.waitForTimeout(3000);
+  expect(new URL(page.url()).pathname).toBe("/signin");
+  expect(asked).toBe(1);
+});
+
 test("registration needs both boxes: the form says so, and the service refuses a registration without them", async ({ people }) => {
   test.skip(!canControlService, "needs the terms required (LEGAL), which only the local suite's service can be restarted with");
   const visitor = await phonePage(people, "Newcomer");

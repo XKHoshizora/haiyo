@@ -70,7 +70,7 @@ describe("exact decimals", () => {
     expect([readNumber(0.1), readNumber(123), readNumber(Number.NaN), readNumber(Infinity)]).toEqual([null, null, null, null]);
   });
 
-  it("significant digits, and rounding half to even only where there is no exact decimal", () => {
+  it("significant digits, and rounding half to even", () => {
     expect([significantDigits(parseDecimal("12000")!), significantDigits(parseDecimal("0.0150")!), significantDigits(parseDecimal("10000000000000.01")!)]).toEqual([2, 2, 16]);
     expect(decimalText(roundHalfEven(rat(1n, 3n), 2))).toBe("0.33");
     expect(decimalText(roundHalfEven(rat(2n, 3n), 2))).toBe("0.67");
@@ -124,12 +124,29 @@ describe("checking and calculating a table", () => {
     const c = ok(sheet([{ title: "a", type: "number" }, { title: "b", type: "number" }, { title: "和", type: "number", calc: "[a]+[b]" }, { title: "三分之一", type: "money", calc: "[a]/3", decimals: 2 }], [[0.1, 0.2]]));
     expect(c.table.sheets[0]!.rows[0]).toEqual([0.1, 0.2, 0.3, 0.03]);
     expect(c.file[0]![0]![3]).toEqual({ v: "0.03", f: "ROUND(A2/3,2)" });
-    // Every division is rounded to its column's decimals; one exactly halfway, where Excel's ROUND (half away from zero) and ours (half
-    // to even) part, is refused naming both — never cached as a value Excel would replace.
+    // Every division is rounded to its column's decimals, one exactly halfway as Excel's ROUND does it: the file does not change when Excel opens it.
     expect(ok(sheet([{ title: "a", type: "number" }, { title: "b", type: "number", calc: "[a]/8", decimals: 3 }], [[1]])).table.sheets[0]!.rows[0]).toEqual([1, 0.125]);
-    expect(problems(sheet([{ title: "a", type: "number" }, { title: "b", type: "number", calc: "[a]/8" }], [[1]]))).toEqual([
-      "「b」第 1 行准确算是 0.12，Excel 打开后用它的算法（二进制小数）会显示 0.13，两个不一样，没有放进文件。把这一列的 decimals 改大一位，或者改一下算式里的数。",
-    ]);
+    const halves = ok(sheet([{ title: "a", type: "number", total: "avg" }, { title: "b", type: "number", calc: "[a]/8" }], [[1.25], [1]]));
+    expect(halves.file[0]!.map((r) => r[1])).toEqual([{ v: "0.16", f: "ROUND(A2/8,2)" }, { v: "0.13", f: "ROUND(A3/8,2)" }]);
+    expect(halves.totals[0]![0]).toEqual({ v: "1.13", f: "ROUND(AVERAGE(A2:A3),2)" });
+  });
+
+  it("a running total: the sum from the first row to this one, an empty cell adding nothing; its formula in the file; no total of its own", () => {
+    const paid = [{ title: "日", type: "text" }, { title: "收入", type: "money" }, { title: "支出", type: "money" }];
+    const rows = [["一", 100, 30.1], ["二", null, 0.2], ["三", 50, null]];
+    const c = ok(sheet([...paid, { title: "累计", type: "money", calc: "累计([支出])", total: "sum" }, { title: "余额", type: "money", calc: "20+累计([收入]-[支出])*1" }], rows));
+    expect(c.table.sheets[0]!.rows.map((r) => r.slice(3))).toEqual([[30.1, 89.9], [30.3, 89.7], [30.3, 139.7]]);
+    expect(c.file[0]!.map((r) => r[3]!.f)).toEqual(["SUM(C$2:C2)", "SUM(C$2:C3)", "SUM(C$2:C4)"]);
+    expect(c.file[0]![1]![4]!.f).toBe("20+(SUM(B$2:B3)-SUM(C$2:C3))*1");
+    expect(c.table.sheets[0]!).not.toHaveProperty("totals");
+    // As three languages and other widths write it, of a column that is calculated itself.
+    for (const calc of ["累計（［支出］）", "Cumulative([支出])", "running ([支出])"]) expect(ok(sheet([...paid, { title: "x", type: "money", calc }], rows)).table.sheets[0]!.rows.map((r) => r[3])).toEqual([30.1, 30.3, 30.3]);
+    const twice = ok(sheet([{ title: "a", type: "number" }, { title: "b", type: "number", calc: "[a]*2" }, { title: "c", type: "number", calc: "累计([b])" }], [[1], [2], [3]]));
+    expect(twice.table.sheets[0]!.rows.map((r) => r[2])).toEqual([2, 6, 12]);
+    // A sum of products is no product of sums, days are not added up, and a column is not made of itself.
+    expect(problems(sheet([...paid, { title: "x", type: "money", calc: "累计([收入]*[支出])" }], rows))).toEqual([expect.stringMatching(/写不通：.*累计\(\[列名\]\)/)]);
+    expect(problems(sheet([{ title: "天", type: "date" }, { title: "x", type: "number", calc: "累计([天])" }], [["2026-12-01"]]))).toEqual(["「x」的 calc 用到的 [天] 不是数字列，算不了。"]);
+    expect(problems(sheet([{ title: "a", type: "number" }, { title: "x", type: "number", calc: "[a]+累计([x])" }], [[1]]))).toHaveLength(1);
   });
 
   it("each problem is one plain fact the model can fix in the same reply, at most ten, then how many more", () => {
@@ -160,7 +177,10 @@ describe("checking and calculating a table", () => {
     expect(problems(sheet([{ title: "名", type: "text" }, { title: "合", type: "money", calc: "[名]*2" }], [["x"]]))).toEqual(["「合」的 calc 用到的 [名] 不是数字列，算不了。"]);
     expect(problems(sheet([{ title: "a", type: "number", calc: "[b]+1" }, { title: "b", type: "number", calc: "[a]+1" }, { title: "c", type: "number" }], [[null, null, 1]]))).toEqual(["「a」和「b」的 calc 互相用到对方，算不出来。"]);
     expect(problems(sheet([{ title: "a", type: "number" }, { title: "b", type: "number" }, { title: "c", type: "number", calc: "[a]/[b]" }], [[1, 2], [1, 0]]))).toEqual(["「c」第 2 行要除以 0，算不出来。"]);
-    expect(problems(sheet([{ title: "a", type: "number" }, { title: "c", type: "number", calc: "SUM([a])" }], [[1]]))).toEqual(["「c」的 calc 写不通：只能用 [列名]、数字（如 1.5）、+ - * / 和括号。"]);
+    expect(problems(sheet([{ title: "a", type: "number" }, { title: "c", type: "number", calc: "SUM([a])" }], [[1]]))).toEqual(["「c」的 calc 算不了：calc 是一行一行算的，没有按名字合计。要每个「名字」一个合计：不写 calc，chart 写 labels: \"名字\" 和 values，名字相同的行会加在一起。只要整列一个合计，在那一列写 total: \"sum\"。"]);
+    // The names' column by its own title, where there is one; and the same words for a column whose calc names itself.
+    const people = [{ title: "番組名", type: "text" }, { title: "はがき", type: "number" }];
+    for (const [title, calc] of [["計", "合計([はがき])"], ["計", "合计([はがき])"], ["計", "[計]+[はがき]"]] as const) expect(problems(sheet([...people, { title, type: "number", calc }], [["朝", 3], ["夜", 5]]))).toEqual([expect.stringContaining('要每个「番組名」一个合计：不写 calc，chart 写 labels: "番組名" 和 values')]);
     expect(problems(sheet([{ title: "a", type: "number" }, { title: "c", type: "number", calc: "[a]*１．５" }], [[1]]))).toHaveLength(1);
   });
 
@@ -176,7 +196,7 @@ describe("totals: only by declaration", () => {
     const c = ok(sheet([{ title: "项", type: "text" }, { title: "金额", type: "money", total: "sum" }, { title: "税率", type: "percent", total: "avg" }], [["a", 100, 15], ["b", 200, 20]]));
     expect(c.table.sheets[0]!.totals).toEqual({ 金额: 300, 税率: 17.5 });
     expect(c.totals[0]).toEqual([undefined, { v: "300", f: "SUM(B2:B3)" }, { v: "0.175", f: "ROUND(AVERAGE(C2:C3),4)" }]);
-    expect(problems(sheet([{ title: "税率", type: "percent", total: "sum" }], [[15]]))).toEqual(['「税率」的 total：数字和金额列写 "sum"，百分比列写 "avg"，别的列不写。']);
+    expect(problems(sheet([{ title: "税率", type: "percent", total: "sum" }], [[15]]))).toEqual(['「税率」的 total：要加起来写 "sum"（数字和金额列），要平均写 "avg"（数字、金额和百分比列），别的列不写。']);
     expect(problems(sheet([{ title: "名", type: "text", total: "count" }], [["x"]]))).toHaveLength(1);
     expect(problems(sheet([{ title: "金额", type: "money", total: "min" }], [[1]]))).toHaveLength(1);
   });
@@ -188,7 +208,7 @@ describe("totals: only by declaration", () => {
   });
 
   it("a row labelled as a total is refused even with brackets and units", () => {
-    const said = (row: number) => `第 ${row} 行是合计行：合计由系统算，不要自己写。删掉这一行，在要合计的列上写 total（数字和金额列 "sum"，百分比列 "avg"）。`;
+    const said = (row: number) => `第 ${row} 行是合计行：合计由系统算，不要自己写。删掉这一行，在要合计的列上写 total（要加起来写 "sum"，要平均写 "avg"）。`;
     expect(problems(sheet(cols, [["房租", 3000], ["水电", 400], ["合计（元）", 3400]]))).toEqual([said(3)]);
     expect(problems(sheet(cols, [["房租", 3000], ["水电", 400], ["Grand Total", 1]]))).toEqual([said(3)]);
     // By its words only: a row with no words is a row (1, 2, 3, zeros are data).

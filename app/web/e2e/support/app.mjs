@@ -11,6 +11,12 @@ export async function goTo(page, section) {
   await rail(page).getByRole("button", { name: new RegExp(`^${section}(?:，|$)`) }).click();
 }
 
+/** On a phone one pane shows: from an open conversation the list is behind 「返回列表」 (in-app, no reload). */
+export async function toList(page) {
+  const up = page.getByRole("button", { name: "返回列表" });
+  if (await up.isVisible().catch(() => false)) await up.click();
+}
+
 /** A row of the conversation list (or of the contacts list) whose name is exactly `title`. */
 export const listRow = (page, title) => page.getByRole("button").filter({ has: page.getByText(title, { exact: true }) });
 

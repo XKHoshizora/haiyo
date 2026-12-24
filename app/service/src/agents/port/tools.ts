@@ -123,8 +123,10 @@ export const toolsMethods = {
         quotas: { attachmentQuotaBytes, attachmentSiteQuotaBytes },
         maxBytes: this.deps.config.attachmentMaxBytes,
         ...(office === undefined ? {} : { office }),
+        unshown: () => (flags.coverage ?? []).flatMap((e) => e.items.flatMap((it) => (it.state === "omitted" ? [it.id] : []))),
         held: () => flags.files?.length ?? 0,
         mine: (id) => flags.files?.find((f) => f.id.toLowerCase() === id.toLowerCase()) ?? null,
+        named: (name) => flags.files?.find((f) => f.name.toLowerCase() === name.toLowerCase()) ?? null,
         pictured: () => flags.picture !== undefined || (flags.drawing ?? 0) > 0,
         locked: (fn) =>
           this.deps.db.tx(async (t) => {
@@ -248,6 +250,7 @@ export const toolsMethods = {
       }
     }
     const scope: WebScope = { ...run, place: flags.place, refs: flags.tools.refs, heardTo: flags.tools.heardTo, timeZone: flags.tools.timeZone, mark: flags.mark, shownFrom: flags.tools.shownFrom, ...web, ...(rounds > 0 ? { roundsWithResults: rounds } : {}), ...(flags.filesRead ? { creditsFiles: true as const } : {}),
+      ...(this.deps.config.siteModelOffice === "on" && flags.errand === null && flags.friend === undefined ? { tables: true as const } : {}),
       ...(call.name === ASK_AGENT && flags.tools.source && !flags.choice && this.deps.config.chatChoices === "on" ? { buttons: true as const } : {}) };
     if (call.name === "my_activity") {
       if (flags.recent === undefined || flags.place !== "own" || flags.errand !== null || flags.friend !== undefined) return { output: { error: UNUSABLE } };

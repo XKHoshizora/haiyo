@@ -67,10 +67,14 @@ function withoutEdgeMarks(piece: string): string {
  * (`getUser`), pinyin (`ni hao`). And what no longer does, though a person wrote it: a short message whose words stand
  * in a piece that is not prose, or are single letters (`at 3pm` has two letters left; `I'm` is I and m; `gr8`).
  */
-function hasEnglishWords(own: string): boolean {
+function hasEnglishWords(own: string, said: string): boolean {
+  return englishWords(said).real && englishWords(own).letters >= ENGLISH_MIN_LETTERS;
+}
+
+function englishWords(text: string): { letters: number; real: boolean } {
   let letters = 0;
   let real = false;
-  for (const raw of own.split(/\s+/u)) {
+  for (const raw of text.split(/\s+/u)) {
     if (HEX_COLOUR_RE.test(raw)) continue;
     const piece = withoutEdgeMarks(raw);
     if (NOT_PROSE_RE.test(piece)) continue;
@@ -79,7 +83,7 @@ function hasEnglishWords(own: string): boolean {
       if (word.length >= 2 && !HEX_WORD_RE.test(word)) real = true;
     }
   }
-  return real && letters >= ENGLISH_MIN_LETTERS;
+  return { letters, real };
 }
 
 /**
@@ -95,6 +99,11 @@ function hasEnglishWords(own: string): boolean {
  * a file name, base64 that holds a digit, a single character say nothing of a language, and neither does a message in a
  * script the three do not cover.
  *
+ * `names`: whom the line may name, as far as the caller knows them (null: a name nobody gave). A person or an Agent called 「ミオ」 in a
+ * Chinese line says nothing of the line's language, and one kana would. What stands without the names must be of the language; how much there
+ * is of it is counted with them, so "Hi Luna" is English and a name alone is nothing. A name of one character stays in the line: it is an
+ * ordinary word as often (「好」 of 「好好好」).
+ *
  * What it does not claim (a `null` keeps the abstract rule, which answers in the writer's language):
  *  - Korean, Russian, Greek, Arabic, Thai... and any Latin text with a diacritic (é, ü, ñ, ß) are never `en`. A Chinese or a
  *    Japanese message that quotes such a word stays `zh` / `ja` (those rules count only Han, kana and ASCII Latin).
@@ -103,10 +112,11 @@ function hasEnglishWords(own: string): boolean {
  *
  * Known limits, pinned by tests (measured rules, to be tuned on data, not on a guess):
  *  - A Japanese text with no kana at all (「東京都人口」) is only Han characters and reads `zh`.
- *  - One kana wins over any amount of Han: a Chinese message with a quoted 「の」 or a katakana kaomoji reads `ja`.
+ *  - One kana wins over any amount of Han: a Chinese message with a quoted 「の」, a katakana kaomoji or a name in kana that is not in `names`
+ *    reads `ja`. And the other way: 「明日かな？」 to one called 「かな」 reads `zh`.
  *  - A Chinese message that is mostly English terms (「我想了解 Kubernetes deployment strategies」) reads `null` (the abstract line), never `en`.
  */
-export function detectLanguage(text: string): ReplyLanguage | null {
+export function detectLanguage(text: string, names: ReadonlyArray<string | null> = []): ReplyLanguage | null {
   const own = text
     .normalize("NFC")
     .replace(FENCED_RE, " ")
@@ -114,19 +124,12 @@ export function detectLanguage(text: string): ReplyLanguage | null {
     .replace(INLINE_CODE_RE, " ")
     .replace(URL_RE, " ")
     .replace(HANDLE_RE, " ");
-  if (KANA_RE.test(own)) return "ja";
-  const han = count(own, HAN_RE);
-  const latin = count(own, LATIN_RE);
-  if (han >= 2 && han * 3 >= latin) return "zh";
-  if (han > 0) return null;
-  if (hasEnglishWords(own) && !OTHER_LETTER_RE.test(own)) return "en";
-  return null;
-}
-
-/**
- * The language of `text` with `names` left out of it: a person or an Agent called 「ミオ」 in a Chinese line says nothing of the line's
- * language, and one kana would (`detectLanguage`'s known limit).
- */
-export function spokenIn(text: string, names: readonly string[]): ReplyLanguage | null {
-  return detectLanguage(names.reduce((left, name) => (name.trim() === "" ? left : left.replaceAll(name.trim(), " ")), text));
+  // The longest name first: 「ミナ」 taken out of 「ミナミ」 would leave a kana behind.
+  const named = names.map((name) => name?.normalize("NFC").trim() ?? "").filter((name) => [...name].length > 1).sort((a, b) => b.length - a.length);
+  const said = named.reduce((left, name) => left.replaceAll(name, " "), own);
+  if (KANA_RE.test(said)) return "ja";
+  const han = count(said, HAN_RE);
+  const latin = count(said, LATIN_RE);
+  if (han > 0) return count(own, HAN_RE) >= 2 && han * 3 >= latin ? "zh" : null;
+  return latin > 0 && hasEnglishWords(own, said) && !OTHER_LETTER_RE.test(said) ? "en" : null;
 }

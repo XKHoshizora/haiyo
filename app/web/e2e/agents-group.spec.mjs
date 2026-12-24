@@ -29,7 +29,7 @@ import {
 } from "./support/app.mjs";
 import { canControlService, restartService } from "./support/control.mjs";
 import { backdateMessage } from "./support/db.mjs";
-import { heartbeat, startHeartbeat } from "./support/heartbeat.mjs";
+import { heartbeat, heartbeatFor, startHeartbeat } from "./support/heartbeat.mjs";
 import { STUB_MODELS, modelStub } from "./support/model-stub.mjs";
 import { captureIn } from "./support/shots.mjs";
 
@@ -731,9 +731,9 @@ function prose(n) {
   return text.slice(0, n);
 }
 
-test("a reply in an Agent's own conversation is revealed a little at every frame, ends as the stored message, and the page never stalls (6 000 characters)", async ({ people }) => {
+test("a reply in an Agent's own conversation is revealed a little at every frame, ends as the stored message, and the page never stalls (6 000 characters)", async ({ people, browserName }) => {
   test.setTimeout(180_000);
-  const ann = await people.member("Ann");
+  const ann = await people.member("Ann", heartbeatFor(browserName));
   const agent = await agentApi(ann, { name: `长话${uniq(4)}`, persona: "你回答得很长。" });
   const chat = await openChat(ann.page, agent.name);
   const long = prose(6000);

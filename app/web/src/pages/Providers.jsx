@@ -577,7 +577,7 @@ function ModelRow({ model, open, error, defaults, interfaces, onToggle, onChange
   const automaticLevels = model.reported === undefined ? null : model.reported ?? unlistedLevels(via);
   const levels = model.levels ?? automaticLevels;
   // The boxes edit the model's own list. The summary says what the interface sends, as the picker does.
-  const shownLevels = (list) => sendableLevels(via, list).map(levelLabel).join("、");
+  const shownLevels = (list) => sendableLevels(via, list, model.alwaysThinks).map(levelLabel).join("、");
   const thinking = abilities.reasoning && levels ? `思考档位：${shownLevels(levels)}${model.levels === null ? "（自动）" : ""}` : null;
   const toggleLevel = (level) => {
     const next = MODEL_LEVELS.filter((l) => (l === level ? !levels.includes(l) : levels.includes(l)));
@@ -600,7 +600,7 @@ function ModelRow({ model, open, error, defaults, interfaces, onToggle, onChange
       </small>
       {abilities.reasoning && levels && (
         <div className="level-boxes">
-          {MODEL_LEVELS.map((level) => {
+          {MODEL_LEVELS.filter((level) => level !== "none" || !model.alwaysThinks).map((level) => {
             const last = levels.length === 1 && levels[0] === level;
             return (
               <label key={level}>

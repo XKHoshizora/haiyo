@@ -7,8 +7,9 @@
 import { test, expect } from "./support/fixtures.mjs";
 import { HOSTILE } from "./support/fixtures.mjs";
 import { uniq } from "./support/accounts.mjs";
-import { agentMessagesWith, createAgentUi, goTo, openChat, sendText, streamingBubble } from "./support/app.mjs";
+import { agentMessagesWith, createAgentUi, goTo, openChat, sendText, streamingBubble, toList } from "./support/app.mjs";
 import { canControlService } from "./support/control.mjs";
+import { heartbeat, heartbeatFor, startHeartbeat } from "./support/heartbeat.mjs";
 import { modelStub } from "./support/model-stub.mjs";
 import { capture } from "./support/shots.mjs";
 
@@ -67,27 +68,6 @@ const HTML_SCRIPT_FENCE = "```html\n" + lines("<script>", 160, 10000) + "\n```";
 /** Slow for the parser past a few thousand lines (its time grows with the square of their number): 36 000 characters. */
 const SETEXT = Array.from({ length: 12000 }, () => "a\n=").join("\n");
 
-/** Starts a requestAnimationFrame heartbeat in the page: the longest gap between two frames is kept. */
-async function startHeartbeat(page) {
-  await page.evaluate(() => {
-    const beat = { max: 0, last: performance.now(), frames: 0 };
-    window.__heartbeat = beat;
-    const tick = (now) => {
-      beat.max = Math.max(beat.max, now - beat.last);
-      beat.last = now;
-      beat.frames += 1;
-      requestAnimationFrame(tick);
-    };
-    requestAnimationFrame(tick);
-  });
-}
-/** The heartbeat so far (also kept in the test's annotations, for the record). */
-async function heartbeat(page, label) {
-  const beat = await page.evaluate(() => ({ max: Math.round(window.__heartbeat.max), frames: window.__heartbeat.frames }));
-  test.info().annotations.push({ type: "heartbeat", description: `${label}: longest frame gap ${beat.max} ms over ${beat.frames} frames` });
-  return beat;
-}
-
 test("an Agent's reply renders its heading, code, table and maths through the worker; its remote image is never fetched, its script never runs, every link shows where it really goes", async ({ people }) => {
   const ann = await people.member("Ann");
   const name = `排版${uniq(4)}`;
@@ -134,9 +114,9 @@ test("an Agent's reply renders its heading, code, table and maths through the wo
   expect(asked.filter((url) => new URL(url).host === IMAGE_HOST), "requests to the image's host").toEqual([]);
 });
 
-test("hostile replies never hold up the page: streamed in full, then opened from storage, the heartbeat never stalls", async ({ people }) => {
+test("hostile replies never hold up the page: streamed in full, then opened from storage, the heartbeat never stalls", async ({ people, browserName }) => {
   test.setTimeout(180_000);
-  const ann = await people.member("Ann");
+  const ann = await people.member("Ann", heartbeatFor(browserName));
   const name = `重负${uniq(4)}`;
   let chat = await createAgentUi(ann.page, { name, persona: "你回答。" });
   await startHeartbeat(ann.page);
@@ -178,12 +158,13 @@ const longReply = (i) => [`## 第 ${i} 篇`, "", ...Array.from({ length: 480 }, 
 /** Replies in the conversation opened again (the service starts at most 20 replies a minute for one owner). */
 const REPLIES = 18;
 
-test("a conversation of many long replies opened again costs what is in view: far replies stay plain, the heartbeat never stalls", async ({ people }) => {
+test("a conversation of many long replies opened again costs what is in view: far replies stay plain, the heartbeat never stalls", async ({ people, browserName }) => {
   test.setTimeout(240_000);
-  const ann = await people.member("Ann");
+  const ann = await people.member("Ann", heartbeatFor(browserName));
   const name = `重开${uniq(4)}`;
   const other = `旁边${uniq(4)}`;
   await createAgentUi(ann.page, { name: other, persona: "你回答。" });
+  await toList(ann.page);
   let chat = await createAgentUi(ann.page, { name, persona: "你回答。" });
   for (let i = 0; i < REPLIES; i += 1) {
     // (Little usage reported, so the suite's small free allowance lasts all these replies.)
@@ -196,7 +177,9 @@ test("a conversation of many long replies opened again costs what is in view: fa
   }
 
   // Leave for another conversation, then open this one again, the heartbeat running from before it opens.
+  await toList(ann.page);
   await openChat(ann.page, other);
+  await toList(ann.page);
   await startHeartbeat(ann.page);
   chat = await openChat(ann.page, name);
   const newest = agentMessagesWith(chat, `第 ${REPLIES - 1} 篇`);
@@ -210,9 +193,9 @@ test("a conversation of many long replies opened again costs what is in view: fa
   expect(beat.max, `longest frame gap while opening again: ${beat.max} ms`).toBeLessThan(STALL_MS);
 });
 
-test("a reply the worker is too slow for: the worker is ended and made again, the rest of the reply stays plain with the note, the page never stalls", async ({ people }) => {
+test("a reply the worker is too slow for: the worker is ended and made again, the rest of the reply stays plain with the note, the page never stalls", async ({ people, browserName }) => {
   test.setTimeout(180_000);
-  const ann = await people.member("Ann");
+  const ann = await people.member("Ann", heartbeatFor(browserName));
   const name = `慢速${uniq(4)}`;
   const workers = [];
   ann.page.on("worker", (worker) => workers.push(worker.url()));

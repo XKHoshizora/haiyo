@@ -51,11 +51,12 @@ export function makerFamily(maker: unknown): ModelFamily | undefined {
 
 /**
  * The abilities as the routes answer them, each only as `true`, only for a model the catalogue knows itself (`modelHints`):
- * on a saved model and on a listed one (providers/routes.ts), and — without `reportedTools` — on a site model
+ * on a saved model and on a listed one (providers/routes.ts), and — without `reportedTools` and `alwaysThinks` — on a site model
  * (`GET /api/models`). Read only: no body takes any of them.
  */
 export const abilitiesView = {
   reportedTools: z.literal(true).optional(),
+  alwaysThinks: z.literal(true).optional(),
   ...mediaAbilities,
 };
 

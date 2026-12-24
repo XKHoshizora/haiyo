@@ -8,7 +8,7 @@
 // - old — the browser says it is Chrome on iOS (any non-Safari user agent; Chromium's own for the desktop): as before design 3 — the pre-design-3 tests of
 //   this file (2516c519), unchanged but for the user agent: the composer is another field.
 // - plain — our iOS shell, faked (its bridge answers `hello` with build 4), whose layout viewport itself shrinks: no lift, no frame, the padding dropped.
-// The keyboard is emulated (support/keyboard.mjs): Chromium at phone sizes with touch, the page's own visualViewport given a height and an offset, opened by
+// The keyboard is emulated (support/keyboard.mjs): the browser at phone sizes with touch, the page's own visualViewport given a height and an offset, opened by
 // the focus and panning to a field it would cover (WebKit's rule). These guard where the app lays its boxes and what it focuses — not what iOS paints, nor
 // how Safari itself reveals (that needs a real iPhone: the Mac recordings).
 import { test, expect } from "./support/fixtures.mjs";

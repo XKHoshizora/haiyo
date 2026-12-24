@@ -12,7 +12,7 @@ interface Waiting extends ReadMark {
 
 /**
  * The read markers people's pages send, written together: each was a transaction of its own, whose commit waits for the disk with one of
- * ten connections in hand (docs/status/2026-12-23-load.md: 499 of 848 commits in two minutes with sixty people online). Several of one
+ * the pool's connections in hand (docs/status/2026-12-23-load.md: 499 of 848 commits in two minutes with sixty people online). Several of one
  * person in one chat become one of the newest, and everybody's of the same moment one statement.
  *
  * Nobody is told that a marker is stored before it is: `mark` answers after the commit, so what is lost when the process dies here was

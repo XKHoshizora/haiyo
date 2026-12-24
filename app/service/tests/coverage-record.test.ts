@@ -91,11 +91,11 @@ async function sendAlbum(who: Actor, conv: string, files: Array<[string, Buffer 
   return { ids, seq };
 }
 /**
- * read_file's description as a request about no album is sent it: since design 2026-12-09 it names Word, Excel and PPT, in exactly the
- * 288 bytes of 40fd7def's (`BEFORE_ALBUMS`), so what a request reserves and holds for its tools has not moved.
+ * read_file's description as a request about no album is sent it: since design 2026-12-09 it names Word, Excel and PPT, and CSV since 2026-12-24
+ * (a model that did not find it there told people it could not read theirs), in exactly the 288 bytes of 40fd7def's (`BEFORE_ALBUMS`), so what a request reserves and holds for its tools has not moved.
  */
 const PLAIN_WORDING =
-  "读对话里一个文件的文字，用文件编号（文件名前的那个，或查找结果里 file 的 ref，原样照抄；只写 f1 这样的编号也行）。Word、Excel 和 PPT 能读，图片和 PDF 读不了。一次读一部分：没读完会给出 next，用 from 接着读。";
+  "读对话里一个文件的文字，用文件编号（文件名前的那个，或查找结果里 file 的 ref，照抄；只写 f1 这样的编号也行）。Word、Excel、CSV 和 PPT 能读，图片和 PDF 读不了。一次读一部分：没读完会给出 next，用 from 接着读。";
 /** read_file's description at 40fd7def, before albums. */
 const BEFORE_ALBUMS =
   "读对话里一个文本文件的内容，用文件编号（对话里文件名前面的那个，或查找结果里 file 的 ref，原样照抄；只写 f1 这样的编号也行）。图片和 PDF 读不了。一次读一部分：还有没读的时候会给出 next，用 from 接着读。";
@@ -635,11 +635,11 @@ describe("the coverage record", () => {
 
   it("read_file's description names Word, Excel and PPT (design 2026-12-09) in 40fd7def's 288 bytes; an album's wording (files[].ref) takes exactly its bytes", () => {
     expect(fileSpec.description).toBe(PLAIN_WORDING);
-    expect(fileSpec.description).toContain("Word、Excel 和 PPT 能读");
+    expect(fileSpec.description).toContain("Word、Excel、CSV 和 PPT 能读");
     expect(Buffer.byteLength(PLAIN_WORDING, "utf8")).toBe(288);
     expect(Buffer.byteLength(BEFORE_ALBUMS, "utf8")).toBe(288);
     expect(albumFileSpec.description).toContain("file 或 files 的 ref");
-    expect(albumFileSpec.description).toContain("Word、Excel 和 PPT 能读");
+    expect(albumFileSpec.description).toContain("Word、Excel、CSV 和 PPT 能读");
     expect({ ...albumFileSpec, description: PLAIN_WORDING }).toEqual(fileSpec);
     // The same bytes: a request reserves (its weight, ceil(bytes / 3), at the plan's ratio, decided before the context is read) and holds
     // (its bytes) exactly what it did before albums and before the Office wording, whichever wording it is sent.

@@ -33,7 +33,7 @@ import { TIMER, timerSpec } from "../timers/words.ts";
 
 export { ASK_AGENT } from "./ask.ts";
 export { CURRENT_TIME } from "./clock.ts";
-export { mayBeDocument, READ_FILE } from "./file.ts";
+export { isTableName, mayBeDocument, READ_FILE } from "./file.ts";
 export { SEARCH_MESSAGES } from "./search.ts";
 export { SEARCH_WEB } from "./web/tool.ts";
 export { GENERATE_IMAGE } from "./image.ts";
@@ -115,6 +115,8 @@ export interface RunScope extends RunTicket {
    * run's hands (port-impl.ts `tool`). Absent for every other run: a call of the tool is then unusable.
    */
   readonly send?: SendScope;
+  /** A reply that may make a table with that tool: `read_file` of one says so (file.ts `SENT_TABLE_NOTE`). */
+  readonly tables?: true;
 }
 
 export interface ToolDeps {
@@ -270,7 +272,7 @@ export async function runTool(deps: ToolDeps, scope: RunScope, call: ToolCall, s
       return consultOwnerTool(deps.errands, scope, input);
     case SEND_FILE:
       // (With the arguments' own text where the provider streamed it: a table's numbers are read from it as written.)
-      return sendFileTool({ db: deps.db, blobs: deps.blobs, log: deps.log }, scope, input, signal, argumentText(call));
+      return sendFileTool({ db: deps.db, blobs: deps.blobs, log: deps.log, resultMaxWeight: deps.config.tools.resultMaxWeight }, scope, input, signal, argumentText(call));
     case GENERATE_IMAGE:
       return generateImageTool({ pictures: deps.pictures, db: deps.db, judge: countedJudge(deps, deps.judge) }, scope, input as { prompt?: unknown; images?: unknown }, signal);
     case SEARCH_WEB:

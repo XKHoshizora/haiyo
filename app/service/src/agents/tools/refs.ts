@@ -1,8 +1,14 @@
+import { numbersAmong } from "../../attachments/making/sent-cells.ts";
 import { CITES_MAX, WEB_CITES_MAX, type Cite, type CiteRef, type MessageRef, type WebSource } from "../../messages/lookups.ts";
 import { withoutMarkPlaced } from "../runtime/prompt.ts";
 import { CLOSE, fileNumber, INSIDE_MAX, MAX_NUMBER, OPEN, pendingStart, beginsToken, tokenRef } from "./tokens.ts";
 
 export { fileNumber } from "./tokens.ts";
+
+/** The numbers in `text`, as they stand there. */
+const numbersIn = (text: string): string[] => text.match(/\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?/g) ?? [];
+/** A number without its thousands marks and the zeros that say nothing. */
+const plainNumber = (n: string): string => n.replaceAll(",", "").replace(/^0+(?=\d)/, "").replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "");
 
 /**
  * The numbers a reply's model is given for what its tools and its context show it (README "Agents and runs", Tools in a
@@ -36,6 +42,12 @@ export class RunRefs {
   private readonly last: { m: number; f: number; w: number };
   /** What this reply was shown of each file it read (`read_file`'s pages, by attachment): what a table it makes may be checked against. */
   private readonly read = new Map<string, string[]>();
+  /** The files this reply asked `read_file` for, whether they could be read or not. */
+  readonly opened = new Set<string>();
+  /** The numbers in what the run was shown (`plant`), without their sign, in every way they may be meant: `1 500` is 1500 and 1 and 500, 「1.5 万」 15000 and 1.5. */
+  private readonly numbers = new Set<string>();
+  /** Those of them that stand anywhere but in the pages of a table it read. */
+  private readonly said = new Set<string>();
 
   /**
    * `start`: the last number already given of each kind (none: 0), so a test can number near the ceiling. `webOffered`:
@@ -51,12 +63,19 @@ export class RunRefs {
   /**
    * Reads `text` (what the run is shown that its model did not write) for numbers someone typed (`tokensIn`): as written,
    * and NFKC-normalised as a whole — so a look-alike bracket (`﹝m1﹞`) a model might write back as the real one is planted
-   * too. Planting more than was typed only skips a number.
+   * too. Planting more than was typed only skips a number. `table`: it is a page of a table's own cells.
    */
-  plant(text: string): void {
+  plant(text: string, table = false): void {
     const normalised = text.normalize("NFKC");
     for (const ref of tokensIn(text, this.webOffered)) this.planted.add(ref);
     if (normalised !== text) for (const ref of tokensIn(normalised, this.webOffered)) this.planted.add(ref);
+    const shown = [...numbersIn(normalised).flatMap((n) => [n, ...n.split(",")]).map(plainNumber), ...numbersAmong(normalised)];
+    for (const n of shown) for (const among of table ? [this.numbers] : [this.numbers, this.said]) among.add(n);
+  }
+
+  /** Whether every number of `text` stands in what the run was shown; `besides`: elsewhere than in the pages of a table. */
+  hasNumbers(text: string, besides = false): boolean {
+    return numbersIn(text.normalize("NFKC")).every((n) => (besides ? this.said : this.numbers).has(plainNumber(n)));
   }
 
   /** Whether `ref` (`m1`, as a token holds it) can become a citation: a number the run gave, and nobody typed. */
@@ -146,6 +165,11 @@ export class RunRefs {
     const id = this.fileOf(ref);
     const pages = id === null ? undefined : this.read.get(id);
     return pages === undefined ? null : pages.join("\n");
+  }
+
+  /** The numbers of the files the run was given: of those it read in this reply, or of all. */
+  fileRefs(read: boolean): string[] {
+    return [...this.byFileRef].flatMap(([ref, id]) => (!read || this.read.has(id) ? [ref] : []));
   }
 
   /** The attachment `ref` names, as the file tool may be passed it (`fileNumber`: `f1`, `〔f1〕`, `f01`, `〔ｆ１〕`), or null: one this run never gave. */

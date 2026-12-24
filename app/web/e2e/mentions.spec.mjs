@@ -1,9 +1,9 @@
-// Task M in a real browser (Chromium): a mention picked from the @ list is a tag meaning the one picked. The composer
+// Task M in a real browser: a mention picked from the @ list is a tag meaning the one picked. The composer
 // keeps a textarea and draws each tag in a layer behind its text (Composer.jsx); these tests prove in a real layout
 // engine that every tag's box lies on the very characters it covers — single line, wrapped, split across a wrap, after
 // mixed CJK / Latin / emoji, scrolled inside a tall box, at phone width and at device scale factors 1.25 and 1.5 — that a
 // tag deletes and edits as a unit, that the browser's own undo and redo and a real IME composition (Chrome's, through
-// the DevTools protocol) keep the tags right, and that what is sent is stored, called and shown as picked. Screenshots
+// the DevTools protocol: in Chromium only) keep the tags right, and that what is sent is stored, called and shown as picked. Screenshots
 // (E2E_SHOTS=1) go to docs/acceptance/batch2-tools/shots/ as mentions-*.png.
 import { test, expect } from "./support/fixtures.mjs";
 import { befriend, createGroupApi, signInApi, uniq } from "./support/accounts.mjs";
@@ -160,9 +160,12 @@ function measureTags() {
   return { tags, lines, scrollTop: box.scrollTop, mirrorScrollTop: mirror.scrollTop, boxTop: at.top, lineHeight, heights: { box: box.scrollHeight, layer: mirror.scrollHeight }, widths: { box: box.clientWidth, layer: mirror.clientWidth }, fonts: [cs.fontSize, getComputedStyle(mirror).fontSize], sameText: mirror.textContent.replace(/\u200b$/, "") === box.value };
 }
 
+/** Why the tests of a composition are Chromium's: next to a tag it is the engine's own composing that is tried, not the page's events. */
+const NO_IME = "no tool composes in WebKit: only Chrome's input method can be driven (DevTools protocol)";
+
 /**
  * Every drawn tag lies on its own characters: the same text, the same number of line boxes, and each box within 1.5 px
- * of the characters' box (x, y, width, height); the textarea's own layout takes as many lines as the div's, and each tag
+ * of the characters' box at each of its four edges (WebKit gives the characters' in whole pixels, so its width may be 2 off); the textarea's own layout takes as many lines as the div's, and each tag
  * that can be checked so ends on the line of the textarea it is drawn on. First the layer has scrolled with the box (a
  * condition waited for, within one device pixel). Resolves with the measurement.
  */
@@ -182,7 +185,9 @@ async function expectTagsAligned(page, label) {
     expect(tag.drawn.length, `${label}: ${tag.text} line boxes`).toBe(tag.laid.length);
     tag.drawn.forEach((d, i) => {
       const l = tag.laid[i];
-      for (const k of ["x", "y", "w", "h"]) expect(Math.abs(d[k] - l[k]), `${label}: ${tag.text} box ${i} ${k} (drawn ${d[k]}, text ${l[k]})`).toBeLessThanOrEqual(1.5);
+      const edges = (r) => ({ left: r.x, top: r.y, right: r.x + r.w, bottom: r.y + r.h });
+      const [de, le] = [edges(d), edges(l)];
+      for (const k of Object.keys(de)) expect(Math.abs(de[k] - le[k]), `${label}: ${tag.text} box ${i} ${k} (drawn ${de[k]}, text ${le[k]})`).toBeLessThanOrEqual(1.5);
     });
   }
   return m;
@@ -403,7 +408,8 @@ test("undo takes a picked tag back out, redo puts it back as the tag it was; und
 
 // --- 4. a real IME composition next to a tag ------------------------------------------------------------------------
 
-test("an IME composition (Chrome's, through the DevTools protocol) right before and right after a tag keeps its range and duplicates nothing", async ({ people }) => {
+test("an IME composition (Chrome's, through the DevTools protocol) right before and right after a tag keeps its range and duplicates nothing", async ({ people, browserName }) => {
+  test.skip(browserName === "webkit", NO_IME);
   const { ann, bo, groupId, title } = await world(people);
   const page = ann.page;
   await openChat(page, title);
@@ -437,7 +443,8 @@ test("an IME composition (Chrome's, through the DevTools protocol) right before 
   expect(last.mentions).toEqual([{ id: bo.id, start: 1, length: tag.length }]);
 });
 
-test("an IME composition inside a tag keeps what was composed and takes the tag; a tap on 发送 with the composition open sends no piece of the tag (fix round 2, M-3)", async ({ people }) => {
+test("an IME composition inside a tag keeps what was composed and takes the tag; a tap on 发送 with the composition open sends no piece of the tag (fix round 2, M-3)", async ({ people, browserName }) => {
+  test.skip(browserName === "webkit", NO_IME);
   const { ann, bo, groupId, title } = await world(people);
   const page = ann.page;
   await openChat(page, title);

@@ -374,8 +374,8 @@ answered 503 `busy`. Only statements count, not the time between them, so a long
 blobs is not cut off; migrations run on their own connection and are not subject to it.
 Every connection of the pool has Postgres' `jit` off: compiling a statement took seconds where running it takes milliseconds.
 `SEARCH_STATEMENT_TIMEOUT_MS` (default 3 s) is the same for each batch of a search (see Search).
-`DB_ACQUIRE_TIMEOUT_MS` (default 10 s): the pool has 10 connections; a request that cannot get one within
-this long (or whose new connection takes longer to open) is answered 503 `busy`.
+`DB_ACQUIRE_TIMEOUT_MS` (default 10 s): the pool has 20 connections (`src/db.ts`, which says why so many); a request that
+cannot get one within this long (or whose new connection takes longer to open) is answered 503 `busy`.
 An invalid value stops the service at start-up with a message naming the variable.
 
 `buildApp(deps?: Partial<Deps>, options?: { logStream, sweepInitialDelayMs, answerFloor, allowInsecureLocal, agentWorker, staleRunSweep, proactive })` takes `{ config, db }`;
@@ -848,7 +848,7 @@ amount changes at the next reset (nobody's today moves); a price at once, and a 
 
 **Reads** (task B2, `src/admin/reads/`): each read checks its one permission and runs as a function of declared columns in
 a read-only transaction under `SEARCH_STATEMENT_TIMEOUT_MS` (past it: 503 `busy`), holding one of the admin reads' two
-slots (a third at once: 429 `rate_limited`): the pool keeps 8 connections for people. A lookup writes one audit row
+slots (a third at once: 429 `rate_limited`): the rest of the pool is for people. A lookup writes one audit row
 (`person.lookup`) with its count only; opening a person page one (`person.view`) with the person's id; a refusal of
 either a row with its code. The summary: `{id, handle, disabled, disableMail, displayName, email, emailVerified, joinedAt, invite (hash prefix),
 tier, agents, balance, unreserved, held, free: {used, allowance}, ownAccount, grantLeft, grantBlocked}` — the e-mail and the display
@@ -4049,7 +4049,7 @@ A provider is a person's own account at a model service, which their Agents can 
 Agent cannot be pointed at their provider (400).
 
 **Provider** (owner only): `{"id", "name", "baseUrl", "keyLast4", "endpoints": [{"protocol", "baseUrl", "override"}],
-"models": [{"name", "vision"?, "pdf"?, "reasoning"?, "automaticAbilities", "contextTokens"?, "effectiveContextTokens", "automaticContextTokens"?, "reasoningLevels"?, "reportedLevels"?, "tools"?, "reportedTools"?, "audioIn"?, "videoIn"?, "imageOut"?, "videoOut"?, "audioOut"?, "interface"?, "interfaceBy"?, "via"?, "basis"?, "automaticVia"?, "unavailable"?, "declared"?, "learnedTools"?, "replied"?, "refused"?}]}`.
+"models": [{"name", "vision"?, "pdf"?, "reasoning"?, "automaticAbilities", "contextTokens"?, "effectiveContextTokens", "automaticContextTokens"?, "reasoningLevels"?, "reportedLevels"?, "tools"?, "reportedTools"?, "audioIn"?, "videoIn"?, "imageOut"?, "videoOut"?, "audioOut"?, "alwaysThinks"?, "interface"?, "interfaceBy"?, "via"?, "basis"?, "automaticVia"?, "unavailable"?, "declared"?, "learnedTools"?, "replied"?, "refused"?}]}`.
 A provider has no `protocol` of its own any more: it has one to four **interfaces** (Interfaces, below). `baseUrl` is its
 main address as the form shows it; `endpoints` are its interfaces in the order `openai_chat`, `openai_responses`,
 `anthropic`, `gemini` (`ENDPOINT_ORDER`, `src/providers/interfaces.ts`), each with the address it is called at and
@@ -4158,6 +4158,9 @@ whether that address is its own (`override`).
   Read when the provider is shown, not stored — nothing of them is ever stored, which is why they need no `reported`
   twin. For `audioIn` the selected interface and a refusal learned for this particular upstream model also count
   (`src/models/audio.ts`). Both a fresh listing and a saved provider use this same decision for 听语音.
+  `alwaysThinks` (read only like them): `true` when the lab gives no way to stop the model thinking. Then `none` is no
+  level of it, whatever a saved list says: an Agent saved at `none` runs at the model's lowest level, and the web form
+  and the picker leave 不思考 out.
 
 **Interfaces** (`src/providers/interfaces.ts`; design `docs/design/2026-12-04-provider-endpoints.md`). One provider can
 serve several interfaces: `openai_chat` (OpenAI Chat Completions), `openai_responses` (OpenAI Responses), `anthropic`
@@ -4432,7 +4435,7 @@ until one lists, and the names in its answer read as refresh reads them (below: 
 would not be accepted as a model name — trimmed first —, any containing the key, and repeats skipped). The models are
 not changed. What was read is stored as the listing snapshot, a new revision. → 200 `{"ok": true, "listed": [{"name",
 "vision", "pdf", "reasoning", "chat", "known", "label"?, "contextTokens"?, "reasoningLevels"?, "reportedTools"?,
-"audioIn"?, "videoIn"?, "imageOut"?, "videoOut"?, "audioOut"?, "added", "via"?, "unavailable"?, "declared"?}], "source":
+"audioIn"?, "videoIn"?, "imageOut"?, "videoOut"?, "audioOut"?, "alwaysThinks"?, "added", "via"?, "unavailable"?, "declared"?}], "source":
 "upstream" | "sibling" | "catalogue", "unlisted": [interfaces], "listingRev"}`: every name once, by the order of the
 addresses (their first interface in `ENDPOINT_ORDER`) and then of each list, the complete discovery snapshot (up to 1 000 entries). `added`: the provider's
 saved `models` already has that name. `via`, or `unavailable` with `declared`: how the model would be called once the
@@ -4675,8 +4678,14 @@ same call made again on Chat or at a smaller window — shares three sends, and 
 request's one change. A reply made without its level says so in its line (`via.levelLeftOut`, migration 159).
 
 Older catalogue snapshots and provider editors discarded explicit off. A list of positive levels alone
-cannot say that off is unavailable: off is always offered, and a model's levels are what it declares (its
-owner's list, else the catalogue's), never what an upstream's error seemed to say. Migration 159 drops
+cannot say that off is unavailable, so off is offered with it — unless the catalogue says of the model itself that
+its lab gives no way to stop it thinking (`alwaysThinks`: an `effort` without `none` or `minimal` and no other kind
+of option; grok-4.7, gpt-6.3-astra, claude-opus-5-6). Off is then no level of it: a reply whose Agent asks for none
+runs at the lowest level the model has, where it used to think at the lab's own default, which can be a high one.
+Where the lab's effort does list `none`, Chat Completions says off as `reasoning_effort: "none"` in place of the
+`thinking` switch (`ModelCall.offByEffort`): an upstream that does not know the switch may ignore it and think. A
+model's levels are what it declares (its owner's list, else the catalogue's), never what an upstream's error seemed
+to say. Migration 159 drops
 `site_effort_refusals` (145), and a provider model's `learned[protocol].efforts` of earlier releases is no
 longer read.
 
@@ -4757,7 +4766,8 @@ thinking had come carries, with the switch on, the usage the vendor reported in 
 which the reply is charged. One that breaks before that, with nothing or with a tool call opened or half written, costs its person
 nothing, however often it is tried again (Metering, Forgiveness): what the vendor said it read is the site's cost. The same two cases
 hold for what a vendor counts as it breaks off (an OpenAI-compatible stream that ends without its finish).
-Reasoning, tools and everything after work as above. Judgements, summaries, memory and errand steps never ask for a cache.
+Reasoning, tools and everything after work as above. Judgements, summaries, memory and errands never ask for a cache. An errand's texts are in
+the same order all the same, whatever the switch says (`prompt.ts` `errandText`), so that the vendors that reuse a start by themselves can.
 
 What follows for a person choosing a model and a level:
 
@@ -8281,8 +8291,8 @@ releases a run and after a persona draft ends, and also looks every 2 s (another
 - The system text (`runtime/prompt.ts`), the site's fixed part always first: who the Agent is and whose, the owner's
   name, today's date in `SITE_TIMEZONE`, for a reply offered tools the language it replies in — every sentence in that of
   the message it answers, the instructions being Chinese no hint to reply in Chinese (`REPLY_LANGUAGE`, made concrete by `detectLanguage`
-  (`runtime/language.ts`, by script) from the message the run answers — its owner's that triggered it, in a group the
-  mention —: `REPLY_LANGUAGE_FOR`, one sentence naming zh / ja / en, only the code crossing into the text; a message with no
+  (`runtime/language.ts`, by script, without the names in it that the reply knows: a name in kana makes a Chinese line no Japanese one)
+  from the message the run answers — its owner's that triggered it, in a group the mention —: `REPLY_LANGUAGE_FOR`, one sentence naming zh / ja / en, only the code crossing into the text; a message with no
   language in it keeps the abstract line; never for a reply offered none, whose text is exactly as it was, nor for a
   reply nobody called for) —, that it has no tools and must not
   claim what it cannot do (a reply offered tools,
@@ -9020,6 +9030,7 @@ what looks like one is what someone wrote.
   negative number marked by colour alone gets its minus) — extracted
   afresh for every call by one short-lived child process
   (empty environment, permission flags, 15 s, one at a time and four Agents waiting per process), nothing kept between calls.
+  `send_file` reads a whole table of theirs with the same child, places and limits (`reading/page.ts` `readTable`; An Agent makes a table).
   The child reports the format it read (`docx`, `xlsx`, `pptx` or `text`). An upload preview may borrow the idle slot, never queue.
   An Agent that needs the slot stops a preview and takes its place as soon as the child exits. All four waiting places remain available.
   The first page of an Office file notes `只读了看得见的文字，批注、删掉的修订、隐藏的内容和公式都没读。`. Refusals:
@@ -9452,7 +9463,7 @@ awkward Markdown; Stop and the deadline at each step) — a fixed seed and 200 c
 for more; design `docs/design/2026-12-16-office-files.md`). With `SITE_MODEL_OFFICE=on`, a reply on either a site or a personal model
 is offered `send_file` with two more keys (`sendFileOfficeSpec`). A `.xlsx` is written
 as `sheets` (typed columns — `text`, `number`, `money`, `percent`, `date`, `link`, `source` —, a number column's `unit` and `decimals`,
-and rows; `calc` with `[column titles]`, plain numbers and `+ - * / ( )`; `total` `sum` on numbers and money, `avg` on a percentage),
+and rows; `calc` with `[column titles]`, plain numbers and `+ - * / ( )`, or a running total, `累计([金额])` (`cumulative`, `running`; `=SUM(C$2:C5)` in the file, `=SUM(C2:C$9)` where a sent table has its newest row on top); `total` `sum` on numbers and money, `avg` on any number),
 never as content, and `from` names the earlier table it replaces. The model's input goes, as it came, to a worker thread of its own
 (`run.ts` `makeFile`: a 256 MiB heap, killed at 15 s or when the reply stops, one at a time per process and four waiting, a fifth
 answered busy), with the run's mark and the place's vault notes: EVERYTHING is done there (`worker.ts`) — the mark taken out, the input
@@ -9468,7 +9479,7 @@ currency sign, `%`, space or full-width digit is refused. The unit belongs to th
 Dates use `YYYY-MM-DD` from 1900-03-01 onward. Links use HTTP or HTTPS. A cell holds at most 32 767 characters.
 Only a delimited run mark or its speaker label is removed
 (`mark.ts`), so matching digits in amounts and IDs survive. Calculations use exact rationals (`decimal.ts`). Excel can keep up to 15
-significant digits. Division and averages round half to even with `ROUND` at the column's specified precision or, by default, the
+significant digits. Division and averages round as Excel's `ROUND` does, which their formula carries, at the column's specified precision or, by default, the
 precision of the operands with a minimum of two places. A default requiring more than 15 places is refused. An input, calculated
 value or total that would show as zero despite being nonzero is refused. The `excelAgrees` check repeats the calculation using doubles, 15 significant digits
 and Excel's rounding rule for ties. If the displayed results differ, the tool refuses the cell and reports both values.
@@ -9501,9 +9512,19 @@ every string of both, by itself and joined (`chartSeen`): a hit there is a hit o
 be drawn never fails its table, whatever is written there (`ToolSpec.asWritten`): `said.chart.why` says why in one sentence, and what to
 write instead. `from` and `chart` without `sheets` draws an earlier table's stored rows as a new file. A `from` that names a file of the
 same reply (`SendScope.mine`) puts the new one in its place, under its number (`RunRefs.refile`), so that a second try leaves one card;
-only a drawing asked of a table that has one already is a second card. Only a reply offered `chart` is
+only a drawing asked of a table that has one already is a second card, and one of a sent table asked for again under the same name with other rows or columns takes the first one's place. **A table somebody sent** (design `docs/design/2026-12-24-own-chart.md`;
+`tests/send-own-table.test.ts`, `tests/sent-table.test.ts`): `from` may name an `.xlsx`, a `.csv` or a `.tsv` a person sent, decided by `visibleFile` as for `read_file`,
+again if the call waited for the reader and once more when the making has ended, before anything of it is told or stored (a call that fails tells nothing of a file withdrawn meanwhile). `read_file` on such a file ends with the way on (`SENT_TABLE_NOTE`, to a reply that may make a table); after the label of a `.csv` or `.tsv`, whose words the call shows, stands the same (`runtime/context.ts` `TABLE_WORDS`). A call that draws, adds up or works out cells with no number in any of them, while one lies in the chat, is answered with its number (`numbersAreIn`); so is one with typed numbers while the table that came with the message was never opened (`SendScope.unshown`, `RunRefs.opened`), unless each stands in what the run was shown (`RunRefs.hasNumbers`). Typed though a table was opened in the same reply, those numbers that are neither in it nor in the conversation are named in `read` (`typedBeside`, the worker's `typedSaid`), and a table from that file under the same name takes the place of the typed one. With a `chart` any name becomes `.xlsx`. An entry of `sheets` without `rows` takes its rows from the file `from` names
+(one made here, too) and only adds or changes columns. The reading child gives the cells with the numbers the file holds (`readXlsx`, `raw`: never shown to
+a model), the making worker finds the table by the words the model named, the header being the row that has them all (`making/sent.ts`; what a cell says is `sent-cells.ts`), understands every column from all its cells before it fills a merge, leaves a row out or adds anything up, and hands it to the same
+checks, arithmetic and writer: the model types no value of it. Which rows count is the model's to say, with `only` (a column and the words wanted there) and `without` (words). The code
+leaves out by itself only a row whose name is a total's word or whose formula adds up those above it, empty rows, headings and notes, and the header where it stands again; anything else that looks odd is told and kept. `only` and `without` (`making/sent-choice.ts`) take the cells that show the word as it is written, white space aside (but between two digits or two letters of an alphabet: `spaceless`, for names on a picture too), by value only where none does, and the answer names the column's other words. Every figure made of more than one row — a bar, a slice, a total, a running total, an average — comes with a receipt (`making/sent-receipt.ts` `figured`): the rows in it, what tells them apart, how an open number was read (`tests/sent-figures.test.ts`: the reviewers' calls).
+Words that stand on several sheets, none of them named, draw nothing. What was used, what was not, and which words were added together is
+`read`, before the figures and with `calculated` last (a long answer is cut at its end), in less than half of `TOOLS.resultMaxWeight` (`told`: what is true of several columns in one sentence, then fewer examples, then the last facts go and are counted), behind `TOOL_MATERIAL`, as every answer about such a file is, the later record of the reply included (`made.sent`). Above `SENT_CELLS_MAX` cells only what the
+picture is made of goes into the new file. Theirs is never changed. Only a reply offered `chart` is
 told to put real numbers into one (`DIAGRAM_LINE_CHART`, `offersChart`). `node scripts/try-charts.mjs` asks a real model fourteen invented
-requests, three of which must not become a chart (`BENCH_BASE_URL`, `BENCH_KEY`, `BENCH_MODEL`; `--dry-run` without a network). A change is a new structure with
+requests, five of which must not become a chart, with `--own` ten about a table the person sent (`--heldout`: nine others nobody tuned by), and with `--cases <file.mjs>` those of another file (`scripts/own-cases.mjs`: right; wrong and said; wrong and unsaid; none; `scripts/own-cases-heldout.mjs` holds twenty-four nobody tuned by), whose calls
+and answers `--dump <folder>` writes down (`BENCH_BASE_URL`, `BENCH_KEY`, `BENCH_MODEL`; `--dry-run` without a network). A change is a new structure with
 `from`: a new file beside the earlier one (the same name gets the next number), and the answer says what changed, counted by us per
 sheet (`changesSince`: every row added, removed and changed, by name), so that a row dropped without being asked is the model's to see. While the
 model writes the call the status says 正在做表格… (`activity` `table`, from the gateway's `tool_input`: `ToolRun.statusOf`). Counted,

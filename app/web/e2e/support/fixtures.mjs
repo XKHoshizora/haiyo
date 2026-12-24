@@ -24,6 +24,12 @@ function guardScript() {
   });
 }
 
+/**
+ * WebKit writes a line for every request a page still had under way when it was left (a reload, another address), Playwright hands it on as an
+ * uncaught error, and nothing in the page failed: "Fetch API cannot load <address> due to access control checks." (its first colon ends the name).
+ */
+const cutOff = (err) => /^Fetch API cannot load https?$/.test(err.name) && err.message.endsWith(" due to access control checks.");
+
 class People {
   constructor(browser) {
     this.browser = browser;
@@ -31,8 +37,10 @@ class People {
     this.watched = [];
   }
 
-  async newContext(options = {}) {
-    const context = await this.browser.newContext(options);
+  async newContext({ permissions, ...options } = {}) {
+    // (WebKit has no permission to write the clipboard, a tap is enough there, and a context that asks for it is not made.)
+    const known = this.browser.browserType().name() === "webkit" ? permissions?.filter((name) => name !== "clipboard-write") : permissions;
+    const context = await this.browser.newContext(known ? { ...options, permissions: known } : options);
     await context.addInitScript(guardScript);
     this.contexts.push(context);
     return context;
@@ -46,7 +54,17 @@ class People {
       const text = msg.text();
       if (/Content Security Policy|window\.__xss/.test(text)) record.problems.push(`console: ${text}`);
     });
-    page.on("pageerror", (err) => record.problems.push(`uncaught: ${err.message}`));
+    // Left: from the request for another document until that one is there. Only then is a request that was cut off no problem of the page's.
+    let leaving = false;
+    page.on("request", (request) => {
+      if (request.isNavigationRequest() && request.frame() === page.mainFrame()) leaving = true;
+    });
+    page.on("domcontentloaded", () => {
+      leaving = false;
+    });
+    page.on("pageerror", (err) => {
+      if (!(leaving && cutOff(err))) record.problems.push(`uncaught: ${err.message}`);
+    });
     this.watched.push(record);
     return page;
   }

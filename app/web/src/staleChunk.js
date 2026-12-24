@@ -17,20 +17,30 @@ function reloadOnce({ storage = sessionStorageForTab(), now = () => Date.now(), 
 
 /** The file a page of ours starts from, by its address, which names its content: another build has another. */
 const ENTRY = /<script\b[^>]*\btype="module"[^>]*\bsrc="([^"]+)"/;
-/**
- * Whether the server has another build than the one this page runs, asked of the server itself. No answer, or one that is no page of ours
- * (a hotel's sign-in page), is no.
- */
-async function deployedSince() {
+/** The build the server has, asked of the server itself: "newer" than the one this page runs, the "same", or null: no answer, or no page of ours (a hotel's sign-in). */
+async function buildThere() {
   const own = document.querySelector('script[type="module"][src]')?.getAttribute("src");
-  if (!own) return false;
+  if (!own) return null;
   try {
     const res = await fetch("/", { cache: "no-store" });
     const theirs = res.ok ? ENTRY.exec(await res.text())?.[1] : undefined;
-    return theirs !== undefined && theirs !== own;
+    return theirs === undefined ? null : theirs === own ? "same" : "newer";
   } catch {
-    return false;
+    return null;
   }
+}
+
+/** How long a page whose file failed to load, though the server still has it, is given to be gone (ms). */
+export const LEAVING_MS = 2000;
+/**
+ * What a chunk that failed to load asks for. A newer build there: this one's file is gone, the page reloads. The same: the file was lost on
+ * its way, and a reload helps — or the page is being left. Safari drops what a page still loads the moment another address is asked for, and a
+ * reload then took the place of where the person was going; so only a page still here a little later reloads. No answer: nothing would come.
+ */
+async function reloadIfItHelps(deps) {
+  const there = await buildThere();
+  if (there === "same") await new Promise((resolve) => setTimeout(resolve, LEAVING_MS));
+  if (there !== null) reloadOnce(deps);
 }
 
 let optional = 0;
@@ -49,19 +59,19 @@ export async function optionalChunk(load, deps) {
   } finally {
     optional--;
   }
-  if (await deployedSince()) reloadOnce(deps);
+  if ((await buildThere()) === "newer") reloadOnce(deps);
   throw failure;
 }
 
 /**
  * After a deploy an open tab asks for chunk files that no longer exist (`vite:preloadError`). The first time, the page
- * reloads itself to get the new ones; if that happened just now already, the error is left to the error boundary.
+ * reloads itself to get the new ones (`reloadIfItHelps`); if that happened just now already, the error is left to the error boundary.
  * @returns {() => void} removes the listener
  */
 export function installStaleChunkReload({ target = window, storage = sessionStorageForTab(), ...deps } = {}) {
   const onError = () => {
     // (`optionalChunk` has the failure itself: Vite throws it once this event has passed. Taken here, it would load as nothing.)
-    if (optional === 0) reloadOnce({ storage, ...deps });
+    if (optional === 0) reloadIfItHelps({ storage, ...deps });
   };
   target.addEventListener("vite:preloadError", onError);
   return () => target.removeEventListener("vite:preloadError", onError);

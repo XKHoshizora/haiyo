@@ -212,6 +212,11 @@ export interface ModelCall {
    */
   thinkingSwitch?: boolean;
   /**
+   * Chat Completions only: the model's own lab takes off as a value of its effort, so `none` is said as `reasoning_effort: "none"` in place
+   * of the switch, which such an upstream may ignore without a word and think at its default level. Absent or false: as `thinkingSwitch` says.
+   */
+  offByEffort?: boolean;
+  /**
    * The model is marked as one that may think (models/resolve.ts: a provider model's `reasoning`, a site model that
    * lists a level or takes the switch). Such a model may think whatever level it is asked for — some cannot switch it
    * off — so its calls may be silent for long at every level (`mayThink`). Absent or false: not marked.
@@ -550,15 +555,19 @@ export interface SendBudget {
   left: number;
 }
 
+/** A Chat Completions call that says off as a value of the effort (`ModelCall.offByEffort`). */
+const saysChatOff = (call: ModelCall): boolean => call.protocol === "openai_chat" && call.reasoning === "none" && call.offByEffort === true;
+
 /** The optional fields the call sends, given what its upstream refused (`left`: left out). */
 function optionalFields(call: ModelCall, left: ReadonlySet<OptionalField>): OptionalField[] {
   const fields: OptionalField[] = [];
   // A relay can call the disabled switch "reasoning effort none" even though that is not the spelling
   // on our wire. Responses takes the value itself on a reasoning model. At a positive level Chat may send
   // both fields: dropping the effort leaves the switch alone, and conversely.
-  const chatSwitch = call.protocol === "openai_chat" && call.thinkingSwitch === true && !left.has("thinking");
+  const chatOff = saysChatOff(call);
+  const chatSwitch = call.protocol === "openai_chat" && call.thinkingSwitch === true && !chatOff && !left.has("thinking");
   const responsesOff = call.protocol === "openai_responses" && call.thinks === true;
-  if (!left.has("effort") && (call.reasoning !== "none" || chatSwitch || responsesOff || call.protocol === "anthropic")) fields.push("effort");
+  if (!left.has("effort") && (call.reasoning !== "none" || chatSwitch || chatOff || responsesOff || call.protocol === "anthropic")) fields.push("effort");
   if (chatSwitch && (call.reasoning !== "none" || !left.has("effort"))) fields.push("thinking");
   if (call.protocol === "openai_responses" && call.reasoning !== "none" && !left.has("summary")) fields.push("summary");
   if (offersTools(call) && (laterRound(call) || !left.has("tools"))) fields.push("tools");
@@ -1253,18 +1262,19 @@ function chatFetch(
   fetch: typeof globalThis.fetch,
   tap: ChatReasoningTap,
   thinking: { type: "enabled" | "disabled" } | null,
+  off: boolean,
   rounds: readonly ChatRound[],
   replayed: ReadonlySet<string>,
 ): typeof globalThis.fetch {
   return (async (input: string | URL | Request, init?: RequestInit) => {
-    const res = await fetch(input, withChatFields(init, thinking, rounds, replayed));
+    const res = await fetch(input, withChatFields(init, thinking, off, rounds, replayed));
     if (!res.ok || res.body === null) return res;
     return new Response(res.body.pipeThrough(tap.transform()), { status: res.status, statusText: res.statusText, headers: res.headers });
   }) as typeof globalThis.fetch;
 }
 
 /**
- * `chatFetch`'s request: the thinking switch and the earlier rounds' reasoning added to its body, or as it was. The
+ * `chatFetch`'s request: the thinking switch or the off value (`off`) and the earlier rounds' reasoning added to its body, or as it was. The
  * body's assistant messages with `tool_calls` are the rounds, in order — but those of an earlier reply returned in the
  * history (their first call's id among `replayed`, the wire ids of the call's `ReplayCall`s), which are none of this
  * answer's and read no reasoning: the n-th of the rest gets the n-th round's reasoning when there is some and its first
@@ -1273,11 +1283,12 @@ function chatFetch(
 function withChatFields(
   init: RequestInit | undefined,
   thinking: { type: "enabled" | "disabled" } | null,
+  off: boolean,
   rounds: readonly ChatRound[],
   replayed: ReadonlySet<string> = new Set(),
 ): RequestInit | undefined {
-  if ((thinking === null && !rounds.some((r) => r.reasoning !== "")) || typeof init?.body !== "string") return init;
-  const body = JSON.parse(init.body) as { messages?: unknown; thinking?: unknown };
+  if ((thinking === null && !off && !rounds.some((r) => r.reasoning !== "")) || typeof init?.body !== "string") return init;
+  const body = JSON.parse(init.body) as { messages?: unknown; thinking?: unknown; reasoning_effort?: unknown };
   let changed = false;
   let n = 0;
   for (const message of Array.isArray(body.messages) ? (body.messages as Array<Record<string, unknown>>) : []) {
@@ -1291,6 +1302,11 @@ function withChatFields(
   }
   if (thinking !== null) {
     body.thinking = thinking;
+    changed = true;
+  }
+  // Here and not through the SDK, as on Responses: forcing reasoning to send this one value would change the system role too.
+  if (off) {
+    body.reasoning_effort = "none";
     changed = true;
   }
   return changed ? { ...init, body: JSON.stringify(body) } : init;
@@ -1561,8 +1577,8 @@ async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refu
     const droppable = (field: OptionalField) => field !== "tools" || !laterRound(call);
     /** Whether the call asks for its level in a field of its own: a request that leaves that field out does not say it. */
     const wantsEffort = optionalFields(call, new Set()).includes("effort");
-    /** A request to Responses that carries the off value, which a reasoning model there may not know. */
-    const offSent = (sent: readonly OptionalField[]) => call.protocol === "openai_responses" && call.reasoning === "none" && sent.includes("effort");
+    /** A request that carries the off value itself (Responses, and Chat where the model takes it so), which a reasoning model there may not know. */
+    const offSent = (sent: readonly OptionalField[]) => ((call.protocol === "openai_responses" && call.reasoning === "none") || saysChatOff(call)) && sent.includes("effort");
     /** The sends left for this call, shared with a call made again in its place (`ModelCall.sends`). */
     const budget = call.sends ?? { left: MAX_SENDS };
     /**
@@ -1836,7 +1852,7 @@ async function* attempt(call: ModelCall, fetch: typeof globalThis.fetch, left: R
     const replayed = new Set(native ? call.messages.flatMap((m) => m.parts.flatMap((p) => (p.type === "tool-call" ? [replayWireId(call.protocol, p.id)] : []))) : []);
     const off = call.reasoning === "none" && sent.includes("effort");
     const audio = call.protocol === "openai_responses" && (off || hasAudio(call)) ? new Map<string, string>() : undefined;
-    const send = audio ? responsesFetch(fetch, audio, off) : tap ? chatFetch(fetch, tap, thinking, chatRounds(call.steps), replayed) : native && call.protocol === "gemini" ? geminiReplayFetch(fetch) : fetch;
+    const send = audio ? responsesFetch(fetch, audio, off) : tap ? chatFetch(fetch, tap, thinking, off && saysChatOff(call), chatRounds(call.steps), replayed) : native && call.protocol === "gemini" ? geminiReplayFetch(fetch) : fetch;
     const wire = native && tools !== undefined ? call.protocol : null;
     const conversation = toModelMessages(call.messages, wire, audio, tools !== undefined);
     // Never in this answer's own rounds (`steps`): they are still growing, and the next reply shows them in another form.

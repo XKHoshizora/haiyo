@@ -1,6 +1,12 @@
-// A requestAnimationFrame heartbeat measured in the page (as in markdown.spec.mjs): the longest gap between two frames
-// tells whether the page's main thread was held up.
+// A requestAnimationFrame heartbeat measured in the page: the longest gap between two frames tells whether the page's main thread was held up.
 import { test } from "@playwright/test";
+
+/**
+ * The person a heartbeat is measured for (`people.member`'s options): on a phone's screen in WebKit. That engine draws without a graphics card on
+ * the machines the suite runs on: a frame of a desktop window, whose coloured ground it draws anew for every character, takes it some 380 ms with
+ * nothing of ours running, a phone's 30 ms. There what is measured is the page again.
+ */
+export const heartbeatFor = (browserName) => (browserName === "webkit" ? { contextOptions: { viewport: { width: 402, height: 874 }, hasTouch: true, isMobile: true } } : {});
 
 /** Starts a heartbeat in the page: the longest gap between two frames is kept. */
 export async function startHeartbeat(page) {

@@ -10,7 +10,7 @@ import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worke
 import { createToolbox, SEARCH_WEB } from "../src/agents/tools/index.ts";
 import type { WebEngine, WebResult } from "../src/agents/tools/web/engine.ts";
 import type { Config } from "../src/config.ts";
-import { api, group, signUp, type Actor } from "./helpers/actors.ts";
+import { api, befriend, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { grant, METER_ENV } from "./helpers/metering.ts";
@@ -42,6 +42,7 @@ function workerOf(gateway: ScriptedGateway, cfg: Config = config()): AgentWorker
   const { db: pool, blobs, conversations, reads, searches } = app.deps;
   const toolbox = createToolbox({ db: pool, blobs, searches, config: cfg, log: app.log, webEngine: engine });
   const port = createAgentPort({ db: pool, config: cfg, blobs, realtime: app.realtime, conversations, reads, log: app.log, toolbox });
+  port.remarksOn = true; // As the app has it once it is ready (app.ts).
   return createAgentWorker({ port, models: gateway, runTimeoutMs: cfg.agentRunTimeoutMs, maxRunsInFlight: 1, background: false, log: app.log, tools: cfg.tools });
 }
 
@@ -183,6 +184,41 @@ describe("a group: the line follows the mention that called the Agent", () => {
     const system = gateway.calls.at(-1)!.system;
     expect(system).not.toContain("大阪タワー");
     expect(held(system)).toEqual(JA);
+  });
+});
+
+describe("a name in the message says nothing of its language: those the reply knows are left out", () => {
+  const rename = async (id: string, name: string) => void (await db.query("update principals set display_name = $2 where id = $1", [id, name]));
+  const answered = async (who: Actor, conv: string, text: string) => {
+    const gateway = scriptedGateway();
+    await say(who, conv, text);
+    gateway.reply("好。");
+    expect(await workerOf(gateway).runOnce()).toBe(true);
+    return held(gateway.calls.at(-1)!.system);
+  };
+
+  it("the own conversation: the Agent, its owner, a friend of theirs and the name they gave one", async () => {
+    const { owner, agent, own } = await owned("rl_named");
+    const [mina, ned] = [await signUp(app, "rl_named_mina"), await signUp(app, "rl_named_ned")];
+    for (const friend of [mina, ned]) await befriend(app, owner, friend);
+    await rename(agent.id, "ルナ");
+    await rename(owner.id, "あや");
+    await rename(mina.id, "ミナ");
+    expect((await api(app, owner, "PUT", `/api/principals/${ned.id}/remark`, { remark: "ネド" })).status).toBe(200);
+    for (const name of ["ルナ", "あや", "ミナ", "ネド"]) expect(await answered(owner, own, `请问${name}周日能来吗？`), name).toEqual(ZH);
+    expect(await answered(owner, own, "ミナは日曜に来る？")).toEqual(JA);
+    // Whom the reply does not know: their name counts as words of the line, as it always did.
+    expect(await answered(owner, own, "请问レイ周日能来吗？")).toEqual(JA);
+  });
+
+  it("a group: whoever is in it", async () => {
+    const { owner, agent } = await owned("rl_gn");
+    const [mia, ned] = [await signUp(app, "rl_gn_mia"), await signUp(app, "rl_gn_ned")];
+    const g = await group(app, owner, "资讯", [mia, ned]);
+    expect((await api(app, owner, "POST", `/api/conversations/${g}/members`, { principalId: agent.id })).status).toBe(201);
+    await rename(ned.id, "ミナ");
+    expect(await answered(mia, g, "@rl_gn_bot 请问ミナ周日能来吗？")).toEqual(ZH);
+    expect(await answered(mia, g, "@rl_gn_bot ミナは日曜に来る？")).toEqual(JA);
   });
 });
 

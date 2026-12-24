@@ -10,7 +10,7 @@ import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { AG1, MODELS, P1, PRINCIPALS, SITE_MODELS, agentConv, agentOf, agentPrincipal, apiError, deferred, providerOf, syncOf, usageOf } from "./fixtures.js";
-import { agentLevel, modelChoices, modelLab } from "../src/pages/ModelPicker.jsx";
+import { agentLevel, effectiveLevel, modelChoices, modelLab } from "../src/pages/ModelPicker.jsx";
 import { BRAND_PATHS, GENERIC_MARK } from "../src/ui/brandPaths.js";
 import claudeLogo from "../src/assets/model-brands/claude-color.svg";
 import metaLogo from "../src/assets/model-brands/meta-color.svg";
@@ -756,6 +756,13 @@ describe("one provider, several interfaces", () => {
     const provider = relay([model("a", { offRefused: true }), model("b")]);
     expect(levelsOf(provider, "a")).toEqual(["none", "low", "high"]);
     expect(levelsOf(provider, "b")).toEqual(["none", "low", "high"]);
+  });
+
+  it("a model nothing stops thinking, by the catalogue's word, offers no 不思考: a level of 不思考 shows as its lowest", () => {
+    const provider = relay([reasoning("grok-4.7", { via: "openai_chat", reasoningLevels: undefined, reportedLevels: ["low", "medium", "high", "xhigh"], alwaysThinks: true }), reasoning("own", { via: "openai_chat", reasoningLevels: ["none", "medium"], alwaysThinks: true })]);
+    expect(levelsOf(provider, "grok-4.7")).toEqual(["low", "medium", "high", "xhigh"]);
+    expect(levelsOf(provider, "own")).toEqual(["medium"]);
+    expect([effectiveLevel(levelsOf(provider, "grok-4.7"), "none"), effectiveLevel(levelsOf(provider, "grok-4.7"), "high")]).toEqual(["low", "high"]);
   });
   const OFF = "供应商说明这个模型要通过 OpenAI Responses 使用，但这个供应商没有启用它。请在“各接口地址”里勾选它，或在这个模型的“高级”里选一个接口。";
   const CHANGED = "接口地址改过以后还没有重新同步，不知道这个模型该走哪个接口。请点“同步模型”，或在这个模型的“高级”里选一个接口。";

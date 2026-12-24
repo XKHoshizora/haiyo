@@ -249,7 +249,8 @@ export function styleOf(id: number, custom: ReadonlyMap<number, string>): Style 
   return sections(code).map((section) => {
     const letters = dateLetters(section);
     const date = /[dmyhs]/i.test(letters);
-    return { date, timeOnly: date && !/[dy]/i.test(letters), elapsed: date ? elapsed(section) : null, when: condition(section), pattern: date ? null : pattern(section) };
+    // (An `m` alone is a month, `mmm` too; beside an hour or a second, or in brackets, it is minutes.)
+    return { date, timeOnly: date && !/[dy]/i.test(letters) && /[hs[]/i.test(letters), elapsed: date ? elapsed(section) : null, when: condition(section), pattern: date ? null : pattern(section) };
   });
 }
 

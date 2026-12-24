@@ -4,7 +4,7 @@ import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { ChunkBoundary } from "../src/ui/ChunkBoundary.jsx";
-import { RELOAD_GUARD_MS, installStaleChunkReload, optionalChunk } from "../src/staleChunk.js";
+import { LEAVING_MS, RELOAD_GUARD_MS, installStaleChunkReload, optionalChunk } from "../src/staleChunk.js";
 
 afterEach(() => {
   cleanup();
@@ -65,7 +65,19 @@ describe("ChunkBoundary", () => {
   });
 });
 
+const page = (entry) => `<!doctype html><div id="root"></div><script src="/theme.js"></script><script type="module" crossorigin src="${entry}"></script>`;
+const [MINE, NEWER] = ["/assets/index-aaaa.js", "/assets/index-bbbb.js"];
+const serves = (answer) => vi.spyOn(globalThis, "fetch").mockImplementation(answer);
+
 describe("installStaleChunkReload", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    document.body.innerHTML = page(MINE);
+    serves(async () => new Response(page(NEWER)));
+  });
+  afterEach(() => vi.useRealTimers());
+  /** The listener has asked the server and heard its answer. */
+  const heard = () => vi.advanceTimersByTimeAsync(0);
   const setup = () => {
     const store = new Map();
     const storage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) };
@@ -76,54 +88,78 @@ describe("installStaleChunkReload", () => {
     return { target, reload, off, advance: (ms) => (clock += ms) };
   };
 
-  it("reloads once; a second error right after leaves it to the boundary (no loop)", () => {
+  it("the server has a newer build: reloads once; a second error right after leaves it to the boundary (no loop)", async () => {
     const { target, reload } = setup();
     target.dispatchEvent(new Event("vite:preloadError"));
+    await heard();
+    expect(reload).toHaveBeenCalledTimes(1);
     target.dispatchEvent(new Event("vite:preloadError"));
+    await heard();
     expect(reload).toHaveBeenCalledTimes(1);
   });
 
-  it("may reload again after the guard time", () => {
+  it("may reload again after the guard time", async () => {
     const { target, reload, advance } = setup();
     target.dispatchEvent(new Event("vite:preloadError"));
+    await heard();
     advance(RELOAD_GUARD_MS + 1);
     target.dispatchEvent(new Event("vite:preloadError"));
+    await heard();
     expect(reload).toHaveBeenCalledTimes(2);
   });
 
+  // Seen in Safari's engine: a page left while a part of it was loading reloaded itself, and the person stayed where they were (e2e/legal.spec.mjs).
+  it("the server still has this build: a page being left is let go, one still here a little later reloads", async () => {
+    serves(async () => new Response(page(MINE)));
+    const { target, reload } = setup();
+    target.dispatchEvent(new Event("vite:preloadError"));
+    await vi.advanceTimersByTimeAsync(LEAVING_MS - 1);
+    expect(reload).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("no signal: nothing is reloaded, the page that is there stays", async () => {
+    serves(async () => Promise.reject(new TypeError("Failed to fetch")));
+    const { target, reload } = setup();
+    target.dispatchEvent(new Event("vite:preloadError"));
+    await vi.advanceTimersByTimeAsync(LEAVING_MS);
+    expect(reload).not.toHaveBeenCalled();
+  });
+
   // (A browser set to keep nothing: a file that stays gone would reload the page for ever. The boundary's button is left.)
-  it("where the browser keeps nothing at all, it never reloads by itself", () => {
+  it("where the browser keeps nothing at all, it never reloads by itself", async () => {
     const target = new EventTarget();
     const reload = vi.fn();
     const off = installStaleChunkReload({ target, storage: null, reload });
     target.dispatchEvent(new Event("vite:preloadError"));
+    await heard();
     expect(reload).not.toHaveBeenCalled();
     off();
   });
 
-  it("does not reload when it cannot remember that it did, and stops listening when removed", () => {
+  it("does not reload when it cannot remember that it did, and stops listening when removed", async () => {
     const target = new EventTarget();
     const reload = vi.fn();
     const off = installStaleChunkReload({ target, storage: { getItem: () => null, setItem: () => { throw new Error("blocked"); } }, reload });
     target.dispatchEvent(new Event("vite:preloadError"));
+    await heard();
     expect(reload).not.toHaveBeenCalled();
     off();
     const again = setup();
     again.off();
     again.target.dispatchEvent(new Event("vite:preloadError"));
+    await heard();
     expect(again.reload).not.toHaveBeenCalled();
   });
 });
 
 // (The PDF drawing: a phone that lost its signal keeps its page and its chat; a tab older than the last deploy can never load it.)
 describe("optionalChunk: a chunk the app can do without", () => {
-  const page = (entry) => `<!doctype html><div id="root"></div><script src="/theme.js"></script><script type="module" crossorigin src="${entry}"></script>`;
-  const MINE = "/assets/index-aaaa.js";
   const failed = new TypeError("Failed to fetch dynamically imported module");
   let store;
   let reload;
   const load = (work) => optionalChunk(work, { storage: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) }, reload, now: () => 1_000_000 });
-  const serves = (answer) => vi.spyOn(globalThis, "fetch").mockImplementation(answer);
   beforeEach(() => {
     store = new Map();
     reload = vi.fn();
@@ -131,7 +167,7 @@ describe("optionalChunk: a chunk the app can do without", () => {
   });
 
   it("the server has a newer build: the page reloads itself, once, and the caller still hears that it failed", async () => {
-    const ask = serves(async () => new Response(page("/assets/index-bbbb.js")));
+    const ask = serves(async () => new Response(page(NEWER)));
     await expect(load(() => Promise.reject(failed))).rejects.toBe(failed);
     expect(ask).toHaveBeenCalledWith("/", { cache: "no-store" });
     expect(reload).toHaveBeenCalledTimes(1);
@@ -142,7 +178,7 @@ describe("optionalChunk: a chunk the app can do without", () => {
   it.each([
     ["no signal", async () => Promise.reject(new TypeError("Failed to fetch"))],
     ["the same build", async () => new Response(page(MINE))],
-    ["a service that is starting", async () => new Response(page("/assets/index-bbbb.js"), { status: 503 })],
+    ["a service that is starting", async () => new Response(page(NEWER), { status: 503 })],
     ["another site's page (a hotel's sign-in)", async () => new Response("<html>Wi-Fi</html>")],
   ])("%s: nothing is reloaded", async (_what, answer) => {
     serves(answer);
@@ -162,7 +198,7 @@ describe("optionalChunk: a chunk the app can do without", () => {
     serves(async () => Promise.reject(new TypeError("Failed to fetch")));
     await expect(load(gone)).rejects.toBe(failed);
     expect(reload).not.toHaveBeenCalled();
-    serves(async () => new Response(page("/assets/index-bbbb.js")));
+    serves(async () => new Response(page(NEWER)));
     await expect(load(gone)).rejects.toBe(failed);
     expect(reload).toHaveBeenCalledTimes(1);
     off();
