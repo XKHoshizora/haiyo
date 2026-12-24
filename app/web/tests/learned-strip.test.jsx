@@ -45,10 +45,11 @@ function service(items, over = {}) {
   return s;
 }
 
-async function openPalace(svc) {
+async function openPalace(svc, fields = {}) {
+  const agent = { ...AGENT, ...fields };
   const principals = [...PRINCIPALS, agentPrincipal(AGENT.id, AGENT.handle, AGENT.name)];
   const sync = () => syncOf([agentConv(AGENT.conversationId, AGENT.id, { agent: { paused: false, deleted: false } })], [], principals);
-  await openApp({ sync, api: svc.api, handlers: { agents: () => ({ agents: [AGENT] }), agent: () => AGENT, models: () => MODELS } });
+  await openApp({ sync, api: svc.api, handlers: { agents: () => ({ agents: [agent] }), agent: () => agent, models: () => MODELS } });
   fireEvent.click(rail(/^Agent/));
   await flush();
   await click(screen.getByText("小助手", { selector: ".list-col .row-name" }));
@@ -72,17 +73,32 @@ describe("最近学到的", () => {
     expect(strip().querySelector("h3").textContent).toBe("小助手最近学到的");
     expect(strip().querySelector(".memory-head .muted").textContent).toBe("这周新记下 2 条");
     expect(rows().map((r) => r.querySelector(".memory-text").textContent)).toEqual(["不吃香菜", "住在杭州", "回答要短"]);
-    expect(rowWith("不吃香菜").querySelector(".memory-source").textContent).toBe("11月12日新记下");
-    expect(rowWith("住在杭州").querySelector(".memory-source").textContent).toBe("11月12日改过");
+    expect(rowWith("不吃香菜").querySelector(".memory-source").textContent).toBe("11月12日新记下在「关于我」里");
+    expect(rowWith("住在杭州").querySelector(".memory-source").textContent).toBe("11月12日改过在「关于我」里");
     expect(rowWith("回答要短").querySelector(".memory-source").textContent).toBe("11月12日你写的在保险箱里");
     // What I typed has no change to undo: it can only be deleted.
     expect(within(rowWith("回答要短")).queryByRole("button", { name: /撤销/ })).toBeNull();
     expect(within(rowWith("回答要短")).getByRole("button", { name: "删除" })).toBeTruthy();
-    expect(strip().textContent).toContain("这里只列最近 30 天的。更早记下的在下面，可以改或删除，不能撤销了。");
+    expect(strip().textContent).toContain("这里只列最近 30 天的。更早记下的在下面和「关于我」里，可以改或删除，不能撤销了。");
     expect(strip().textContent).not.toContain("它");
     // Above the Agent's own notes.
     const sections = [...document.querySelectorAll(".main-col section.memory-room")].map((s) => s.getAttribute("aria-label"));
     expect(sections.indexOf("小助手最近学到的")).toBeLessThan(sections.indexOf("小助手自己的笔记"));
+  });
+
+  it("a note about me says it stands in 关于我, also in the vault there, and leads there: the room below, with none, is the Agent's own alone", async () => {
+    await openPalace(service([item("n1", "我对花生过敏", { vault: true, how: "manual", changeId: null }), item("n2", "回答要短", { kind: "self", changeId: "c2" })]));
+    const [mine, own] = [rowWith("我对花生过敏"), rowWith("回答要短")];
+    expect(mine.textContent).toContain("在「关于我」的保险箱里");
+    expect(within(own).queryByRole("link")).toBeNull();
+    expect(document.querySelector(".main-col .memory-vault").textContent).toContain("保险箱 · 0 条");
+    await click(within(mine).getByRole("link", { name: "在「关于我」的保险箱里" }));
+    expect(window.location.pathname).toBe("/settings/memory");
+  });
+
+  it("an Agent that keeps no notes in 关于我 is not said to have older ones there", async () => {
+    await openPalace(service([item("n1", "回答要短", { kind: "self" })]), { sharedNotes: false });
+    expect(strip().textContent).toContain("更早记下的在下面，可以改或删除");
   });
 
   it("撤销 takes back the change (saying so when it wrote more than one note), and the list is read again", async () => {
