@@ -519,15 +519,16 @@ describe("an album whose answer is lost, or refused", () => {
   });
 
   it.each([
-    ["a network failure", () => lost()],
-    ["a 5xx", () => apiError(502, "unknown")],
-  ])("%s, not found by the lookup: failed with 重试 and 删除; 重试 sends the same key and the same payload", async (_name, error) => {
+    ["a network failure", () => lost(), ["revise", "discard"], true],
+    ["a 5xx", () => apiError(502, "unknown"), ["retry", "discard"], undefined],
+  ])("%s, not found by the lookup: failed — one the network kept back waits, any other offers 重试 —, and sent again it is the same key and the same payload", async (_name, error, offers, waits) => {
     const sendAlbum = vi.fn().mockRejectedValueOnce(error()).mockImplementationOnce(() => new Promise(() => {}));
     const env = await loaded({ sendAlbum });
     await stagedDone(env, D1, ["a", "b"]);
     await expect(env.actions.sendStaged(D1, "看")).resolves.toMatchObject({ ok: false });
     expect(env.api.sentByTxn).toHaveBeenCalledTimes(1);
-    expect(env.last(D1)).toMatchObject({ kind: "album", status: "failed", offers: ["retry", "discard"] });
+    expect(env.last(D1)).toMatchObject({ kind: "album", status: "failed", offers });
+    expect(env.last(D1).waits).toBe(waits);
     void env.actions.retrySend("tx-1");
     expect(sendAlbum.mock.calls[1]).toEqual(sendAlbum.mock.calls[0]);
     expect(env.last(D1).status).toBe("sending");
@@ -955,7 +956,7 @@ describe("finishing", () => {
 
   it("B reloaded: one the lookup does not find stays a failed album with 重试, which sends the same key and the same ids", async () => {
     const storage = memoryStorage();
-    const first = await loaded({ storage, sendAlbum: vi.fn(async () => Promise.reject(lost())), sentByTxn: vi.fn(async () => Promise.reject(lost())) });
+    const first = await loaded({ storage, sendAlbum: vi.fn(async () => Promise.reject(apiError(502, "unknown"))), sentByTxn: vi.fn(async () => Promise.reject(lost())) });
     const files = await stagedDone(first, D1, ["a", "b"]);
     await first.actions.sendStaged(D1, "看");
     const sendAlbum = vi.fn(() => new Promise(() => {}));

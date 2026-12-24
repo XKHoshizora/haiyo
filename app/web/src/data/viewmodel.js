@@ -12,7 +12,7 @@ import { mentionsIn } from "./mentions.js";
 import { isPersonThread, openingOf, replyOfMessage } from "./personErrand.js";
 import { remarkOf, shownName } from "./remarks.js";
 import { LINE_CODES } from "./errandCopy.js";
-import { ERRAND_UNREAD, albumOffers, applyRemoved, composerEmpty, isTwin, messageOffers, ownsAgent } from "./model.js";
+import { ERRAND_UNREAD, albumOffers, applyRemoved, composerEmpty, isTwin, messageOffers, ownsAgent, waitsForNetwork, waitsUntil } from "./model.js";
 import { attachmentsPerMessage } from "./sync.js";
 import { blockedLine } from "./blockCopy.js";
 import { ONE_FILE_ONLY_TEXT, albumRefusalText, chipFailureText, failedChipsText, failureText, isTurnedAway, textFailureText, uploadingText } from "./uploadErrors.js";
@@ -1221,6 +1221,8 @@ export function deadlinesOf(model) {
   for (const byId of Object.values(model.whispers ?? {})) for (const w of Object.values(byId)) if (w.status === "open" && w.openUntil) out.push(Date.parse(w.openUntil));
   const runs = [...Object.values(model.runs ?? {}), ...Object.values(model.groupRuns ?? {}).flatMap((slots) => Object.values(slots).map((slot) => slot?.run))];
   for (const run of runs) if (run?.retryable && run.retryableUntil) out.push(Date.parse(run.retryableUntil));
+  // (And when a line of mine no longer waits for the network: it says 没发出去 from then on.)
+  for (const p of Object.values(model.pending ?? {})) out.push(waitsUntil(p));
   return out.filter((ms) => Number.isFinite(ms));
 }
 
@@ -1270,8 +1272,14 @@ function pendingAlbumView(p, { held, alias, now, model }) {
     view.offers = albumOffers(p.error);
     view.reviseReady = composerEmpty(model, p.conversationId);
     view.failure = albumRefusalText(p.error);
+    waitingView(view, p, now);
   }
   return view;
+}
+
+/** One that waits for the network is sent by itself: it says so (`waits`), and offers to be changed or taken back meanwhile. */
+function waitingView(view, p, now) {
+  if (waitsForNetwork(p, now)) Object.assign(view, { waits: true, offers: ["revise", "discard"] });
 }
 
 function pendingView(p, { held, alias, now, model }) {
@@ -1283,6 +1291,7 @@ function pendingView(p, { held, alias, now, model }) {
     view.offers = messageOffers(p.error);
     view.reviseReady = !file || composerEmpty(model, p.conversationId);
     view.failure = file ? failureText(p.error) : textFailureText(p.error);
+    waitingView(view, p, now);
   }
   return view;
 }

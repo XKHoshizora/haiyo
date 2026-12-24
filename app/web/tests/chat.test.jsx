@@ -675,7 +675,7 @@ describe("composer", () => {
   });
 
   it("a failed send shows 没发出去 · 重试, and retry reuses the clientTxn", async () => {
-    const sendMessage = vi.fn().mockRejectedValueOnce(apiError(0, "network_error")).mockResolvedValueOnce({ message: wire(D1, 4, ME_ID, "在吗"), duplicate: false });
+    const sendMessage = vi.fn().mockRejectedValueOnce(apiError(502, "unknown")).mockResolvedValueOnce({ message: wire(D1, 4, ME_ID, "在吗"), duplicate: false });
     const { api } = await openApp({ api: { sendMessage } });
     await openChat("小安");
     type("在吗");
@@ -692,7 +692,7 @@ describe("composer", () => {
   });
 
   it("a send whose answer was lost and that cannot be asked about yet is never called unsent: it says so, and offers 重试", async () => {
-    const lost = async () => Promise.reject(apiError(0, "network_error"));
+    const lost = async () => Promise.reject(apiError(502, "unknown"));
     const { api } = await openApp({ api: { sendMessage: vi.fn(lost), sentByTxn: vi.fn(lost) } });
     await openChat("小安");
     type("在吗");
@@ -717,7 +717,7 @@ describe("composer", () => {
     await flush();
     const list = tallList(2400);
     list.scrollTop = 0; // (where it would stay if nothing followed the line's new height; no scroll of the reader's own)
-    answer.reject(apiError(0, "network_error"));
+    answer.reject(apiError(502, "unknown"));
     await flush();
     expect(screen.getByText(/没发出去/)).toBeTruthy();
     expect(list.scrollTop).toBe(3000);
@@ -747,7 +747,6 @@ describe("composer", () => {
   it.each([
     ["too many at once", apiError(429, "rate_limited"), "发得太快了，过一会儿再试", "重试"],
     ["the site in trouble", apiError(500, "internal"), "暂时发不出去，请稍后重试", "重试"],
-    ["no network", apiError(0, "network_error"), "网络不通，连上后点重试", "重试"],
     ["refused as it is", apiError(400, "invalid_request"), "这条消息发不出去，改一下再发", "改一下"],
   ])("a failed text says why — %s — and offers what can be done, 删除 among it", async (_what, error, why, first) => {
     const { layer } = await openApp({ api: { sendMessage: vi.fn(async () => Promise.reject(error)) } });
@@ -766,6 +765,55 @@ describe("composer", () => {
     await flush();
     expect(item()).toBeNull();
     expect(layer.getSnapshot().model.pending).toEqual({});
+  });
+
+  it("written without a network, a line says that it waits and goes by itself; until then it can be changed or taken back", async () => {
+    const offline = async () => Promise.reject(apiError(0, "network_error"));
+    let back = false;
+    const sent = [];
+    const sendMessage = vi.fn((_id, body) => (back ? (sent.push(body), Promise.resolve({ message: wire(D1, 3 + sent.length, ME_ID, body.text), duplicate: false })) : offline()));
+    const onLine = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    await openApp({ api: { sendMessage, sentByTxn: vi.fn(() => (back ? Promise.reject(apiError(404, "not_found")) : offline())) } });
+    await openChat("小安");
+    for (const text of ["第一句", "第二句", "第三句"]) {
+      type(text);
+      press("Enter");
+      await flush();
+    }
+    const item = (text) => screen.queryByText(text, { selector: ".bubble" })?.closest("li") ?? null;
+    for (const text of ["第一句", "第二句", "第三句"]) expect(item(text).querySelector(".msg-foot").textContent).toBe("等网络恢复后自动发送改一下删除");
+    fireEvent.click(within(item("第二句")).getByRole("button", { name: "删除" }));
+    fireEvent.click(within(item("第三句")).getByRole("button", { name: "改一下" }));
+    await flush();
+    expect(item("第三句")).toBeNull();
+    expect(screen.getByRole("textbox", { name: "消息内容" }).value).toBe("第三句");
+    type("第三句，改过");
+    press("Enter");
+    await flush();
+    expect(sendMessage).not.toHaveBeenCalled();
+    back = true;
+    onLine.mockReturnValue(true);
+    await act(async () => window.dispatchEvent(new Event("online")));
+    await flush();
+    await flush();
+    expect(sent.map((body) => body.text)).toEqual(["第一句", "第三句，改过"]);
+    expect(item("第二句")).toBeNull();
+    expect(document.querySelector("ol.messages").textContent).not.toContain("等网络恢复后自动发送");
+    onLine.mockRestore();
+  });
+
+  it("改一下 on a waiting line that may have arrived says why it cannot be changed yet, and what can be done", async () => {
+    const lost = async () => Promise.reject(apiError(0, "network_error"));
+    const { layer } = await openApp({ api: { sendMessage: vi.fn(lost), sentByTxn: vi.fn(lost) } });
+    await openChat("小安");
+    type("在吗");
+    press("Enter");
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: "改一下" }));
+    await flush();
+    expect(screen.getByText("网络不通，现在还改不了。不想发了可以先删除")).toBeTruthy();
+    expect(screen.getByText("等网络恢复后自动发送")).toBeTruthy();
+    expect(Object.keys(layer.getSnapshot().model.pending)).toEqual(["tx-1"]);
   });
 
   it("a message to someone who blocked me says so itself, once: no notice, the composer stays, and 重试 goes once the block is lifted", async () => {

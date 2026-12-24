@@ -257,6 +257,12 @@ const failedEntry = (p, error, lost = p.lost) => ({
   },
 });
 
+/** A line only the network kept back goes out by itself for this long after it was written; what is older waits for the person's own word. */
+const WAITS_FOR_MS = 86_400_000;
+/** Until when the unsent entry `p` waits for the network to go out by itself (data/actions.js); null: it does not, whatever else became of it. */
+export const waitsUntil = (p) => (p.error?.code === "network_error" ? p.at + WAITS_FOR_MS : null);
+export const waitsForNetwork = (p, now) => now < (waitsUntil(p) ?? -Infinity);
+
 /** Whether nobody knows what became of the unsent entry `p`, and no attempt or lookup of its own is under way: data/unsure.js asks. */
 export const isUnsure = (p) => p.status === "checking" || (p.status === "failed" && p.lost === "unknown");
 

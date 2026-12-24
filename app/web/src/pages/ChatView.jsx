@@ -467,7 +467,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
   const hasAgents = runsHeld && (isSocialConv(conv) || conv.members.some((id) => isAgent(state, id)));
   const live = state.connection === "live";
   /** What stands under each message of mine that is not sent (it grows when one fails: why, and its buttons). */
-  const unsent = messages.filter((m) => m.seq === null).map((m) => `${m.id}:${m.status}:${m.unsure ?? false}:${m.reviseReady ?? true}`).join(",");
+  const unsent = messages.filter((m) => m.seq === null).map((m) => `${m.id}:${m.status}:${m.waits ?? false}:${m.unsure ?? false}:${m.reviseReady ?? true}`).join(",");
   /** What changes at the end of the list besides messages: the bubble growing, the status lines coming or going. */
   const tail = `${replying ? `${run.id}:${conv.stream?.text.length ?? 0}:${conv.stream?.reasoning.length ?? 0}:${run.activity ?? ""}` : ""}|${finishing ? `finishing:${finishing.runId}` : ""}|${failedRun?.id ?? ""}|${groupRows
     .map((r) => `${r.agentId}:${r.kind}:${r.run?.id ?? ""}:${r.activity ?? ""}${r.line ? `:${r.line}` : ""}`)
