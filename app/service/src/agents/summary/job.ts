@@ -295,20 +295,52 @@ export function taking(at: readonly number[], weights: readonly number[], limit:
   return n;
 }
 
+/** How many jobs texts of these `weights` take, one after the other (`taking`); Infinity when one of them could take nothing. */
+function jobsFor(at: readonly number[], weights: readonly number[], limit: number, most: number): number {
+  let jobs = 0;
+  for (let from = 0; from < weights.length; jobs++) {
+    const n = taking(at.slice(from, weights.length), weights.slice(from), limit, most);
+    if (n === 0) return Infinity;
+    from += n;
+  }
+  return jobs;
+}
+
+/** The cut at which texts of these `weights` are at most `most` together: the short ones whole, the longer each as much as is left for them. */
+function evenCut(weights: readonly number[], most: number): number {
+  let left = most;
+  const rising = [...weights].sort((a, b) => a - b);
+  for (const [i, w] of rising.entries()) {
+    const share = Math.floor(left / (rising.length - i));
+    if (w > share) return share;
+    left -= w;
+  }
+  return rising.at(-1) ?? most;
+}
+
 /**
  * What a fold is shown of `messages` (oldest first): the text of each, cut at `FOLD_MESSAGE_WEIGHT`, and how many it takes (`taking`), at
- * most a review's input in weight. When the first place alone is more than that — several long texts sent before one answer — each is cut as
- * a review cuts it (`reviewMessageWeight`) instead: a place that is never taken would hold back everything after it. So is each when the
- * window is `smaller`, taken again because it was too much: a few long texts are no fewer by half of two hundred messages.
+ * most a review's input in weight. When what waits is more than two such jobs, the longer texts are cut shorter, evenly (`evenCut`), to about
+ * as few jobs as if each were cut as a review cuts it (`reviewMessageWeight`), and not at all when that saves none: between two jobs is a least interval, and until the
+ * last of them every reply reads the rest in full. When the first place alone is more than one job — several long texts sent before one
+ * answer — each is cut as a review cuts it: a place that is never taken would hold back everything after it. So is each when the window is
+ * `smaller`, taken again because it was too much: a few long texts are no fewer by half of two hundred messages.
  */
 export function foldWindow(messages: readonly PlacedMessage[], limit: number, memory: Pick<SummaryDeps["config"]["memory"], "reviewMessages" | "reviewMessageWeight">, smaller = false): { texts: string[]; n: number } {
   const most = memory.reviewMessages * memory.reviewMessageWeight;
+  const at = messages.map((m) => m.at);
   const cutAt = (max: number) => {
     const texts = messages.map((m) => lineText(m, max));
-    return { texts, n: taking(messages.map((m) => m.at), texts.map(weight), limit, most) };
+    const weights = texts.map(weight);
+    return { texts, weights: weights.slice(0, limit), n: taking(at, weights, limit, most) };
   };
   const long = smaller ? null : cutAt(Math.min(FOLD_MESSAGE_WEIGHT, most));
-  return long !== null && long.n > 0 ? long : cutAt(memory.reviewMessageWeight);
+  if (long === null || long.n === 0) return cutAt(memory.reviewMessageWeight);
+  const jobs = jobsFor(at, long.weights, limit, most);
+  if (jobs <= 2) return long;
+  const few = Math.ceil(cutAt(memory.reviewMessageWeight).weights.reduce((sum, w) => sum + w, 0) / most);
+  const even = cutAt(evenCut(long.weights, few * most));
+  return even.n > 0 && jobsFor(at, even.weights, limit, most) < jobs ? even : long;
 }
 
 /**
@@ -375,7 +407,7 @@ function outcomeOf(report: MemoryCallReport, answer: string | null): "unchanged"
  * The job: what to read, whether to call, the call, what to keep. The window is the pair's messages placed after what its
  * summary covers (or, with none, after where the Agent may be shown the conversation from: `summaryBase`) and up to
  * `job.upTo`, at most `SUMMARY_MAX_MESSAGES` of them — or the fewer its streak allows — and at most what a review is shown
- * in weight (`reviewMessages` × `reviewMessageWeight`, each cut at `FOLD_MESSAGE_WEIGHT`: `foldWindow`), cut between places, so that an
+ * in weight (`reviewMessages` × `reviewMessageWeight`, each cut at `FOLD_MESSAGE_WEIGHT` or shorter: `foldWindow`), cut between places, so that an
  * exchange is never split; the rest waits for the next job. A summary written before migration 059 (text only) is none to
  * build on: the window starts where a first summary's would. One whose words did not open is left as it lies, and no window is folded
  * into it: nobody could say what it held.

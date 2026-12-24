@@ -349,8 +349,9 @@ open what the database holds.
   `1:<old>,2:<new>`: from then on it locks. The old one must stay in the list as long as anything is locked with it.
 - **An older copy of the file store, brought back,** may hold files from before the lock, and the job does not look at old files again once it is done. Start the
   service once with `TEXT_SEAL=read`, then without: it goes through all of them anew.
-- **The release after this one** drops `message_cards.search_text` (178 emptied it, and nothing writes it) and deletes what is left of the
-  `errand-ask:` records in the old form, those with names in `errand_marks.key` (179 moved them; only a release from before it wrote more).
+- **The release after this one** (migration 187) drops `message_cards.search_text` (178 emptied it, and nothing writes it) and deletes what is
+  left of the `errand-ask:` records in the old form, those with names in `errand_marks.key` (179 moved them; only a release from before it wrote
+  more). It needs no stop when the release that is running has 178 and 179; one from before them still writes that column.
 
 ## Changing the sending domain
 

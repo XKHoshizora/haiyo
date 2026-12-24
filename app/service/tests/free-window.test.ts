@@ -1,9 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { siteDay } from "../src/accounts/store.ts";
 import pg from "pg";
-import { FILED_AWAY, loadContext, PASSAGES_WAIT_MS, readPairSummary, WINDOW } from "../src/agents/context.ts";
-import { minimalTokens } from "../src/agents/runtime/context.ts";
-import { SUMMARY_FILES, type SystemText } from "../src/agents/runtime/prompt.ts";
+import { buildContext, FILED_AWAY, loadContext, PASSAGES_WAIT_MS, readPairSummary, WINDOW } from "../src/agents/context.ts";
+import { SUMMARY_FILES, systemTokens, type SystemText } from "../src/agents/runtime/prompt.ts";
 import { READ_FILE } from "../src/agents/tools/file.ts";
 import { RunRefs } from "../src/agents/tools/refs.ts";
 import { readPlaced } from "../src/agents/summary/store.ts";
@@ -550,41 +549,54 @@ describe("the older words that share the most with the message being answered", 
     expect(rows[0]!.status).toBe("done");
   });
 
+  /** The turns the message at `covers` would be answered from, at `reserved` tokens kept for something else. */
+  const turnsAt = async (w: Own, covers: number, reserved: number, vision = false) => {
+    const SYSTEM: SystemText = { text: "系统", rest: "系统", passage: "" };
+    const resolved = { contextTokens: 100_000, vision, call: { maxOutputTokens: 1_000 } } as Parameters<typeof loadContext>[2];
+    const loaded = await db.tx(async (t) =>
+      loadContext(
+        t,
+        {
+          agentId: w.agent.id, ownerId: w.owner.id, conversationId: w.conv, coversSeq: covers, upTo: covers, addressed: [covers], group: null, planRatio: 1, reserved,
+          search: true, window: "on", refs: new RunRefs(), opens: () => false, older: { log: app.log }, timeZone: "UTC",
+          summary: await readPairSummary(t, { agentId: w.agent.id, ownerId: w.owner.id, conversationId: w.conv, group: false }, 2_000),
+        },
+        resolved,
+        () => SYSTEM,
+      ),
+    );
+    const built = await buildContext(store.blobs, loaded, { vision, pdf: false }, app.log);
+    const parts = built.messages.flatMap((m) => m.parts);
+    return { loaded, parts, turns: built.messages.length, older: parts.some((p) => p.type === "text" && p.text.includes(DISH)), pictures: parts.filter((p) => p.type === "image").length, tokens: built.inputTokensEstimate };
+  };
+  /** How much may be kept for something else before the turns of `built` no longer all fit. */
+  const spare = (built: Awaited<ReturnType<typeof turnsAt>>): number => (built.loaded.budget - (built.tokens - systemTokens(built.loaded.system))) / (1 - CONTEXT_HEADROOM);
+
   it("are weighed, and left out where they would not fit beside all that is shown without them", async () => {
     const w = await past("owroom", dish);
     const covers = await put(w.conv, w.owner.id, QUESTION);
-    const SYSTEM: SystemText = { text: "系统", rest: "系统", passage: "" };
-    const load = (reserved: number) =>
-      db.tx(async (t) =>
-        loadContext(
-          t,
-          {
-            agentId: w.agent.id, ownerId: w.owner.id, conversationId: w.conv, coversSeq: covers, upTo: covers, addressed: [covers], group: null, planRatio: 1, reserved,
-            search: true, window: "on", refs: new RunRefs(), opens: () => false, older: { log: app.log }, timeZone: "UTC",
-            summary: await readPairSummary(t, { agentId: w.agent.id, ownerId: w.owner.id, conversationId: w.conv, group: false }, 2_000),
-          },
-          { contextTokens: 100_000, vision: false, call: { maxOutputTokens: 1_000 } } as Parameters<typeof loadContext>[2],
-          () => SYSTEM,
-        ),
-      );
-    const wide = await load(0);
-    expect(wide.entries.at(-1)!.before).toContain(DISH);
-    const takes = wide.entries.reduce((n, e) => n + minimalTokens(e), 0);
-    const spare = (wide.budget - takes) / (1 - CONTEXT_HEADROOM);
+    const wide = await turnsAt(w, covers, 0);
+    expect(wide.older).toBe(true);
+    expect((await turnsAt(w, covers, Math.floor(spare(wide)) - 5)).older).toBe(true);
 
-    const just = await load(Math.floor(spare) - 5);
-    expect(just.entries.at(-1)!.before).toContain(DISH);
-    const less = await load(Math.ceil(spare) + 5);
-    expect(less.budget).toBeLessThan(takes);
-    expect(less.entries.at(-1)).toMatchObject({ text: QUESTION });
-    expect(less.entries.at(-1)!.before).toBeUndefined();
+    const less = await turnsAt(w, covers, Math.ceil(spare(wide)) + 5);
+    expect([less.older, less.parts.at(-1)]).toEqual([false, { type: "text", text: QUESTION }]);
     // Nothing else gives way: the same messages, the summary, and no gap to be told of.
-    expect(less.entries).toHaveLength(wide.entries.length);
-    expect(less.summary).not.toBeNull();
-    expect([less.leftOut, less.history!.gap, less.system.text]).toEqual([null, false, wide.system.text]);
+    expect(less.turns).toBe(wide.turns);
+    expect(less.loaded.summary).not.toBeNull();
+    expect([less.loaded.leftOut, less.loaded.history!.gap, less.loaded.system.text]).toEqual([null, false, wide.loaded.system.text]);
+  });
+
+  it("never take the room of the picture that comes with the message", async () => {
+    const w = await past("owpic", dish);
+    const covers = await say(w.owner, w.conv, QUESTION, await upload(w.owner, w.conv, "图.png", PNG));
+    const wide = await turnsAt(w, covers, 0, true);
+    expect([wide.older, wide.pictures]).toEqual([true, 1]);
+    const less = await turnsAt(w, covers, Math.ceil(spare(wide)) + 5, true);
+    expect([less.older, less.pictures, less.turns]).toEqual([false, 1, wide.turns]);
+    await reply();
   });
 });
-
 describe("an errand asked for in the stretch the summary stands for", () => {
   beforeEach(() => void (app.deps.config.social.enabled = true));
   afterEach(() => void (app.deps.config.social.enabled = false));

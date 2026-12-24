@@ -90,11 +90,27 @@ describe("the older words put before a message (runtime/context.ts `ContextEntry
   const before = "更早的话。".repeat(40);
   const entry = (over: Partial<ContextEntry> = {}): ContextEntry => ({ role: "user", text: "那个账本还在吗", attachments: [], ...over });
 
-  it("are weighed with it, sent once in the same part, and gone when the message has to be cut", () => {
-    expect(minimalTokens(entry({ before }))).toBe(weight(before + "那个账本还在吗"));
-    const plan = new ContextPlan([entry({ before })], 10_000);
-    expect(plan.build().messages).toEqual([{ role: "user", parts: [{ type: "text", text: `${before}那个账本还在吗` }] }]);
-    expect(JSON.stringify(new ContextPlan([entry({ before })], 100).build().messages)).not.toContain("更早的话");
+  it("are sent once in the same part and counted with it, but only in the room that is left: the message is weighed without them, and sent without them where they do not fit or it is cut", () => {
+    const alone = weight("那个账本还在吗");
+    const both = weight(before + "那个账本还在吗");
+    expect(minimalTokens(entry({ before }))).toBe(alone);
+    const built = (budget: number, text = "那个账本还在吗") => new ContextPlan([entry({ before, text })], budget).build();
+    expect(built(both)).toMatchObject({ messages: [{ role: "user", parts: [{ type: "text", text: `${before}那个账本还在吗` }] }], tokens: both });
+    expect(built(both - 1)).toMatchObject({ messages: [{ role: "user", parts: [{ type: "text", text: "那个账本还在吗" }] }], tokens: alone });
+    expect(JSON.stringify(built(500, "长".repeat(5_000)).messages)).not.toContain("更早的话");
+  });
+
+  it("never take the room of a file's content", () => {
+    const text = { type: "text", text: "一共 5 行", chars: 6 } as const;
+    const built = (budget: number) => {
+      const plan = new ContextPlan([entry({ before, attachments: [{ id: "a", name: "a.txt", image: false }] })], budget);
+      plan.offer(0, text);
+      return plan.build();
+    };
+    const whole = built(10_000);
+    expect(JSON.stringify(whole.messages)).toContain("更早的话");
+    const short = JSON.stringify(built(whole.tokens - 1).messages);
+    expect([short.includes("一共 5 行"), short.includes("更早的话")]).toEqual([true, false]);
   });
 
   it("stand before an album's words and before a tap too", () => {

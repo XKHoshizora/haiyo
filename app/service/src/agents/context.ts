@@ -1837,7 +1837,7 @@ export async function loadContext(
   const last = run.group?.turn === undefined ? [] : yourTurn(spokenSince(spoken, run.group.turn));
   const asShown = (): ContextEntry[] => [...ordered.map((l) => shown(l, mark)), ...last];
   let entries = asShown();
-  /** The place of the newest message somebody wrote, and the older words that go before it (`olderWords`); "": none. */
+  /** The place of the newest message somebody wrote, and the older words that may go before it (`olderWords`); "": none. */
   const newest = ordered.findLastIndex((l) => l.entry.role === "user" && !l.entry.created);
   let olderSaid = "";
   // The summary's passage goes first when, with it, the newest message would not fit whole (the mark, drawn with it there,
@@ -1957,16 +1957,9 @@ export async function loadContext(
     if (!history.shown) carried = null;
   }
   // The older words, last of all, so that nothing is decided by them: neither what is folded or left out nor what the system text says. They
-  // stand with the newest message, behind all that a provider's cache holds, and only beside every message that is shown without them.
-  if (olderSaid !== "" && carried) {
-    const beside = entries.map((e, at) => (at === newest ? { ...e, before: olderSaid } : e));
-    const plan = new ContextPlan(beside, budget, ratio, floor);
-    plan.keepOlder();
-    if (fitsWhole(beside, budget, ratio) && plan.shownAt().length === could.shownAt().length) {
-      entries = beside;
-      could = plan;
-    }
-  }
+  // stand with the newest message, behind all that a provider's cache holds, and only beside every message whole, in the room that is left
+  // once the files are placed too (`ContextPlan.build`).
+  if (olderSaid !== "" && carried && fitsWhole(entries, budget, ratio)) entries = entries.map((e, at) => (at === newest ? { ...e, before: olderSaid } : e));
   const attachments = new Map<string, Downloadable>();
   // Every file of each such message, an album's each (an image not when the model cannot see: `buildContext` records why) — looked
   // up as a file OF THAT MESSAGE (this conversation, its seq), so that a reference in a body to any other file the Agent may read is
@@ -2082,7 +2075,8 @@ export async function loadGroupTitle(q: Queryable, conversationId: string): Prom
  * `GROUP_AGENTS_NAMED` named; and whom its roster can list (`LoadedScene.members`), each with who they are to the Agent
  * by account and what its owner wants them called — its owner `agents.owner_appellation`, anyone else their
  * `agent_appellations` row's — read in one query, bounded however large the group. With it, the Agent's current stay
- * there (`GroupStay`, from the same read that finds it a member), which the notes keep to (memory/store.ts `notesFor`).
+ * there (`GroupStay`, from the same read that finds it a member), which the notes keep to (memory/store.ts `notesFor`),
+ * and the names of everybody there now, however many: for reading a line's language only.
  * Null when the Agent itself is not a current member there. Plain reads, under the caller's lock on the group's row (which
  * every membership change takes).
  */
@@ -2090,7 +2084,7 @@ export async function loadGroupScene(
   q: Queryable,
   agent: Pick<AgentRow, "id" | "ownerId" | "ownerAppellation">,
   conversationId: string,
-): Promise<{ scene: LoadedScene; stay: GroupStay } | null> {
+): Promise<{ scene: LoadedScene; stay: GroupStay; names: string[] } | null> {
   const membership = await q.query<{ joined_seq: string; joined_at: Date }>(
     "select joined_seq::text as joined_seq, joined_at from memberships where conversation_id = $1 and principal_id = $2 and left_seq is null",
     [conversationId, agent.id],
@@ -2124,6 +2118,7 @@ export async function loadGroupScene(
       order by joined_seq, id`,
     [conversationId, agent.id, agent.ownerId, GROUP_PEOPLE_NAMED],
   );
+  const here = group.rows[0]?.here ?? [];
   return {
     scene: {
       title: group.rows[0]?.title ?? null,
@@ -2137,9 +2132,10 @@ export async function loadGroupScene(
         appellation: r.id === agent.ownerId ? agent.ownerAppellation : r.appellation,
       })),
       inGroup: people.rows[0]?.in_group ?? 0,
-      namesakes: sameNamed(group.rows[0]?.here ?? []),
+      namesakes: sameNamed(here),
     },
     stay: { joinedSeq: Number(mine.joined_seq), joinedAt: mine.joined_at },
+    names: here.filter((p) => !p.left).map((p) => p.name),
   };
 }
 

@@ -1256,7 +1256,7 @@ its Agent. A new table and columns the code before it never reads: it needs no s
 **Migration 178 (`178_search_by_time.sql`).** It adds the index a search goes back by, `messages_by_time` on `messages`
 `(conversation_id, created_at, seq)`, and drops the four trigram indexes the search in the database stood on (messages' text, one file's
 name, every file's names, `message_cards.search_text`): on locked words they find nothing. `message_cards.search_text` is no longer written
-and is emptied; its column goes with a later release, as the version before this one still writes it. It makes the index without
+and is emptied; migration 187 (`187_open_copies.sql`), one release later, drops its column. It makes the index without
 `concurrently`, so messages wait to be written meanwhile (1.2 s for 300 000 of them on a small machine): run it with the service stopped,
 also because a search of the version before it has no index left. `pg_trgm` stays: its Down needs it, which refuses while anything is locked, as 177's does, and otherwise fills `search_text` from the
 questions again and rebuilds the four indexes (`tests/migration-178.test.ts`):
@@ -8570,9 +8570,9 @@ cannot open, and the text sent without tools has no list. The message being answ
 alone, the older words of that stretch that share the most with it, about 1,200 tokens at most (`olderWords`, `src/messages/passages.ts`;
 `tests/passages.test.ts`): never in the system text, stored, or in what a later reply is given of it. They are read as the Agent may read
 the chat now, the newest `PASSAGES_READ` (4,000) messages, in a savepoint and for at most `PASSAGES_WAIT_MS` (1.5 s): a read that fails
-leaves the reply as it would be without them and logs `older_words_failed`, with no words. They are left out where they would not fit beside
-every message that is shown without them, and no address in them counts as given to the run (`givenOf`: the Agent's own replies are among
-them). An errand whose call is in that stretch is replayed no more,
+leaves the reply as it would be without them and logs `older_words_failed`, with no words. They are placed last (`ContextPlan.build`), in the
+room that every message, picture and file of the call leaves, or left out; and no address in them counts as given to the run (`givenOf`: the
+Agent's own replies are among them). An errand whose call is in that stretch is replayed no more,
 and a report is in no summary: what the two newest of them came to is said in the system text, as an external Agent is told (`receivedReports`, `asked`). `observe` reports `fold` and has the summary written, and the reply reads every
 word. The run's diagnostics count what would be folded as `summary_backlog`. The numbers are in code (`WINDOW`), to be changed after a
 measurement: `scripts/try-window.ts` asks the same questions of invented long chats with the window and with every word. What is said in them
@@ -8604,7 +8604,9 @@ fixed greeting, a quote, a file's content or what a reply looked up — each its
 `[图片：name]`, and its caption),
 cleaned as a review's are (`cleanText`) and cut at a weight of 4 000 (`FOLD_MESSAGE_WEIGHT`: the summary is all that is left of a long
 text somebody pasted); at most 200 messages and at most a review's input
-(`reviewMessages` × `reviewMessageWeight`) a job, cut between places — the rest waits for the next job. Only where the messages of the
+(`reviewMessages` × `reviewMessageWeight`) a job, cut between places — the rest waits for the next job. Where what waits is more than two
+such jobs, the longer texts are cut evenly shorter, to what makes it as few jobs as if each were cut at `reviewMessageWeight` (forty long
+texts: one, not eight). Only where the messages of the
 very first place are together over that input is each cut at `reviewMessageWeight` instead (`foldWindow`), or the pair would never get past them;
 and in a window taken again at a halved size (below), since a few long texts are no fewer by half of 200 messages. *When a call is
 made, and what after one that wrote nothing*, is the pair's attempt state, kept in the database
@@ -9874,7 +9876,7 @@ milliseconds.
 | `modelEntryMax` | 200 (1–200) | The longest an entry a model wrote is, in weight (every model-written note, in a review, a dream, hearsay and a conversion, and every item of a rolling summary, is held to it; the database guard of 600 characters on hearsay covers 200 weight) |
 | `quietMs`, `maxReplies` | 600 000 (1–86 400 000), 8 (1–1 000) | A review of an Agent's own conversation runs after this much quiet, or this many replies since the last |
 | `groupQuietMs`, `groupMaxWaitMs` | 120 000, 900 000 (1–86 400 000) | A pair of Agent and group is acted on (Acting on flags) after this much quiet since its latest flag, at most this long after the first flagged message |
-| `reviewMessages`, `reviewMessageWeight` | 40 (1–500), 500 (1–20 000) | A review is shown at most this many messages, each cut to this much weight (`reviewMessageChars`, the field's name before weight, is still read when `reviewMessageWeight` is absent); a rolling-summary job reads at most this much in weight (`reviewMessages` × `reviewMessageWeight`), which so always holds its minimum, each message cut at 4 000 and at this only in a window taken again smaller, or when its first place alone is too much (The rolling summary) |
+| `reviewMessages`, `reviewMessageWeight` | 40 (1–500), 500 (1–20 000) | A review is shown at most this many messages, each cut to this much weight (`reviewMessageChars`, the field's name before weight, is still read when `reviewMessageWeight` is absent); a rolling-summary job reads at most this much in weight (`reviewMessages` × `reviewMessageWeight`), which so always holds its minimum, each message cut at 4 000, or shorter where many long ones wait, and at this only in a window taken again smaller, or when its first place alone is too much (The rolling summary) |
 | `reviewMaxOutputTokens` | 2000 (1–100 000) | The most a review, a hearsay call or a dream may answer (or the model's own limit, when lower): an answer cut at it is charged and unusable, so it is generous |
 | `shareAt`, `sameAt`, `hearsayAt`, `ownAt` | 0.8, 0.8, 0.65, 0.6 (0–1) | The judgement thresholds: out of the vault, the same note, hearsay worth flagging, the owner's own remark worth flagging. `sameAt` is 0.8 because the single-request duplicate check, measured on the real judgement model, made false "same" verdicts below it (2 at 0.5, 1 at 0.55–0.75, none from 0.8 up) |
 | `flaggedMax`, `flaggedContext` | 20 (1–500), 3 (0–50) | At most this many flagged messages are reviewed together, each with this many messages of context |

@@ -95,8 +95,9 @@ export interface ContextEntry {
   /** The quote (`> ` lines) and the message's own text or caption; may be empty when there is an attachment. */
   text: string;
   /**
-   * Older words put before `text` for this call alone, in the same part (agents/context.ts `olderWords`; messages/passages.ts): weighed
-   * with it, and gone when the message is cut. They are nobody's now, so what asks who said `text` leaves them out (agents/given.ts).
+   * Older words to put before `text` for this call alone, in the same part (agents/context.ts `olderWords`; messages/passages.ts): only
+   * where what is left once everything else is placed holds them, so weighed nowhere before (`ContextPlan.build`), and never before a message
+   * that is cut. They are nobody's now, so what asks who said `text` leaves them out (agents/given.ts).
    */
   before?: string;
   /** It holds words of somebody who is neither the Agent nor its owner: a line of theirs, or the owner's quoting one (agents/given.ts). */
@@ -255,11 +256,8 @@ const AUDIO_LABEL = {
 };
 const nameText = (a: ContextAttachment): string => attachmentLabel(a) + (a.audio ? AUDIO_LABEL[a.audioHistory ?? "omitted"] : "");
 
-/** An entry's text as it is sent: with the older words put before it (`ContextEntry.before`). */
-const sentText = (e: ContextEntry): string => (e.before ?? "") + e.text;
-
 /** An album's text parts besides its files: its lead, and its quote and caption (`text`); either may be empty. */
-const albumTexts = (e: ContextEntry): string[] => [e.lead ?? "", sentText(e)];
+const albumTexts = (e: ContextEntry): string[] => [e.lead ?? "", e.text];
 
 /**
  * Tokens the conversation may take: of what the model's context leaves beside its output limit, the system text (as
@@ -399,7 +397,7 @@ export function minimalTokens(e: ContextEntry, ratio = 1): number {
   const files = filesOf(e);
   const own = isAlbumEntry(e)
     ? albumTexts(e).reduce((n, s) => n + estimateTokens(s, ratio), 0) + files.reduce((n, a) => n + estimateTokens(nameText(a), ratio), 0)
-    : estimateTokens(sentText(e), ratio) + (files[0] ? estimateTokens(nameText(files[0]), ratio) : 0);
+    : estimateTokens(e.text, ratio) + (files[0] ? estimateTokens(nameText(files[0]), ratio) : 0);
   return own + (e.after ? estimateTokens(e.after, ratio) : 0) + (e.receipt ? estimateTokens(e.receipt, ratio) : 0) + replayParts(e).reduce((n, p) => n + partTokens(p, ratio), 0);
 }
 
@@ -547,6 +545,8 @@ interface Kept {
   reasons: Array<CoverageReason | null>;
   /** What follows the name of each of its files not shown (`ContextPlan.noteNotShown`): "" for nothing. */
   notes: string[];
+  /** The older words sent before its text (`ContextPlan.putOlderWords`): "" for none. */
+  before: string;
   /** For each of its files `read_file` reaches, how to say so (`toOpen`); null: it does not. */
   opens: Array<OpenNote | null>;
   /** For each of its files that is another copy of one shown already, that one's content (`sameAs`); null: it is not. */
@@ -597,6 +597,7 @@ const kept = (entry: ContextEntry, at: number): Kept => {
     contents: new Array<null>(n).fill(null),
     reasons: new Array<null>(n).fill(null),
     notes: new Array<string>(n).fill(""),
+    before: "",
     opens: new Array<null>(n).fill(null),
     same: new Array<null>(n).fill(null),
     dropped: new Array<boolean>(n).fill(false),
@@ -998,6 +999,20 @@ export class ContextPlan {
   }
 
   /**
+   * The last thing planned: the older words an entry may have before its text (`ContextEntry.before`), where what is left holds them — so no
+   * message, no file's content and nothing said of a file gives way to them.
+   */
+  private putOlderWords(): void {
+    for (const k of this.kept) {
+      const { before = "", text } = k.entry;
+      const more = estimateTokens(before + text, this.ratio) - estimateTokens(text, this.ratio);
+      if (before === "" || k.before !== "" || more > this.left) continue;
+      this.left -= more;
+      k.before = before;
+    }
+  }
+
+  /**
    * The run's record of the current turn's files (design 2026-12-01 §6.3; messages/model.ts `AttachmentCoverage`): one entry per
    * message of it with files and a `source` — an album, and one file too — oldest first, each file `shown`, `truncated` (a text
    * cut to fit, `AttachmentContent.cut`) or `omitted` with why (the budget's when nothing else was found out, also for a message
@@ -1061,6 +1076,7 @@ export class ContextPlan {
    */
   build(): { messages: ModelCall["messages"]; tokens: number; fixed: number; stamps: PlanStamp[]; reported: string[] } {
     this.noteNotShown();
+    this.putOlderWords();
     const oldestFirst = [...this.kept].reverse();
     while (oldestFirst[0]?.entry.role === "assistant") oldestFirst.shift();
     if (this.closing) oldestFirst.push(this.closing);
@@ -1083,9 +1099,10 @@ export class ContextPlan {
     /** What each entry was written as (`PlanStamp`): said here, where the parts are made. */
     const stamps: PlanStamp[] = [];
     const reported: string[] = [];
-    for (const [i, { entry, contents, notes, dropped, at: entryAt, cut }] of oldestFirst.entries()) {
+    for (const [i, { entry, contents, notes, before, dropped, at: entryAt, cut }] of oldestFirst.entries()) {
       const parts: Part[] = [];
       const files = filesOf(entry);
+      const text = before + entry.text;
       const shown: PlanStamp["files"] = [];
       if (isAlbumEntry(entry)) {
         // An album (design §6.2): its lead, each file's label and content in the sender's order (but those a pinned album that did
@@ -1097,11 +1114,11 @@ export class ContextPlan {
           parts.push(...made);
           shown.push({ index: at, attachment: a, content: contents[at] ? made[1]! : null, labelled: false });
         });
-        if (sentText(entry) !== "") parts.push({ type: "text", text: sentText(entry) });
+        if (text !== "") parts.push({ type: "text", text });
       } else {
         if (!cut && entry.cardFact && cards.has(entry.cardFact.seq)) {
-          parts.push({ type: "text", text: (entry.before ?? "") + entry.cardFact.brief, whenLowered: sentText(entry) });
-        } else if (sentText(entry) !== "") parts.push({ type: "text", text: sentText(entry) });
+          parts.push({ type: "text", text: before + entry.cardFact.brief, whenLowered: text });
+        } else if (text !== "") parts.push({ type: "text", text });
         if (files[0]) {
           // (A numbered picture shown as image content: its label, then the image — `fileParts`.)
           const made = fileParts(files[0], contents[0] ?? null, notes[0]);

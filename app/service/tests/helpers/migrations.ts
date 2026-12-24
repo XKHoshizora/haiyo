@@ -99,3 +99,10 @@ async function openWords(databaseUrl: string): Promise<void> {
     await db.close();
   }
 }
+
+/** The Up and the Down of the migration called `what`, whatever its number is. */
+export function sqlOf(what: string): [up: string, down: string] {
+  const name = migrationNames().find((n) => n.replace(/^\d+_/, "") === what);
+  if (name === undefined) throw new Error(`no migration is called ${what}`);
+  return readFileSync(path.join(MIGRATIONS_DIR, `${name}.sql`), "utf8").split("-- Down Migration") as [string, string];
+}

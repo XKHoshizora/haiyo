@@ -130,6 +130,15 @@ describe("adding up", () => {
     expect(out.note).toBe("按「类别」：支出（元）合计，满意平均，共 4 行");
   });
 
+  it("the number of rows it says is of those that went into it: one without a number in any column drawn is not counted", () => {
+    const bill = [["2026-09-01", "饭", "10", null], ["2026-09-02", "饭", null, "3"], ["2026-10-01", "车", "5", null], ["2026-10-02", "车", null, null], [null, "饭", "7", null]];
+    const of = (values: string[], asked: object) => drawn([sheet([DATE, KIND, SPENT, { title: "次数", type: "number", total: "sum" }], bill)], { kind: "bar", values, ...asked }).note;
+    expect(of(["支出"], { labels: "类别" })).toBe("按「类别」合计，共 3 行");
+    expect(of(["支出", "次数"], { labels: "类别" })).toBe("按「类别」合计，共 4 行");
+    // A line leaves out the row without its day as well.
+    expect(of(["支出"], { labels: "日期", by: "month", kind: "line" })).toBe("按月合计，共 2 行");
+  });
+
   it("a column nobody said may be added is never added: its rows are drawn one by one, and the model is told", () => {
     const out = draw([sheet([KIND, { title: "单价", type: "money", unit: "元" }], [["梨", "4"], ["苹果", "9"], ["梨", "5"]])], { kind: "bar", labels: "类别", values: ["单价"] });
     expect(out.chart).toEqual({ kind: "bar", names: "类别", labels: ["梨", "苹果", "梨"], series: [{ title: "单价（元）", unit: "元", values: ["4", "9", "5"], exact: [4, 9, 5] }] });

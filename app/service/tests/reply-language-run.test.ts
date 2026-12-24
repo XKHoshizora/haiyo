@@ -5,7 +5,7 @@ import { triggerFromAgent } from "../src/agents/runs.ts";
 import { lockAgent } from "../src/agents/store.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import { MULTIPART, multipart } from "./helpers/multipart.ts";
-import { REPLY_LANGUAGE, REPLY_LANGUAGE_FOR, NO_TOOLS } from "../src/agents/runtime/prompt.ts";
+import { GROUP_PEOPLE_NAMED, REPLY_LANGUAGE, REPLY_LANGUAGE_FOR, NO_TOOLS } from "../src/agents/runtime/prompt.ts";
 import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worker.ts";
 import { createToolbox, SEARCH_WEB } from "../src/agents/tools/index.ts";
 import type { WebEngine, WebResult } from "../src/agents/tools/web/engine.ts";
@@ -219,6 +219,34 @@ describe("a name in the message says nothing of its language: those the reply kn
     await rename(ned.id, "ミナ");
     expect(await answered(mia, g, "@rl_gn_bot 请问ミナ周日能来吗？")).toEqual(ZH);
     expect(await answered(mia, g, "@rl_gn_bot ミナは日曜に来る？")).toEqual(JA);
+  });
+
+  it("a group of more people than the model is told of: whoever joined last is left out too", async () => {
+    const { owner, agent } = await owned("rl_gl");
+    const [mia, ned, last] = [await signUp(app, "rl_gl_mia"), await signUp(app, "rl_gl_ned"), await signUp(app, "rl_gl_last")];
+    const g = await group(app, owner, "资讯", [mia, ned]);
+    expect((await api(app, owner, "POST", `/api/conversations/${g}/members`, { principalId: agent.id })).status).toBe(201);
+    await db.query(
+      `with p as (insert into principals (kind, handle, display_name, owner_id) select 'agent', 'rl_gl_' || n, 'Fill ' || n, $2 from generate_series(1, $3::int) n returning id)
+       insert into memberships (conversation_id, principal_id, role, joined_seq) select $1, id, 'speaker', 1 from p`,
+      [g, ned.id, GROUP_PEOPLE_NAMED],
+    );
+    await rename(last.id, "ミナ");
+    await befriend(app, owner, last);
+    expect((await api(app, owner, "POST", `/api/conversations/${g}/members`, { principalId: last.id })).status).toBe(201);
+    expect(await answered(mia, g, "@rl_gl_bot 请问ミナ周日能来吗？")).toEqual(ZH);
+    expect(await answered(mia, g, "@rl_gl_bot ミナは日曜に来る？")).toEqual(JA);
+  });
+
+  it("one who has left is nobody a line names: what they were called is a word again", async () => {
+    const { owner, agent } = await owned("rl_gone");
+    const [mia, gone] = [await signUp(app, "rl_gone_mia"), await signUp(app, "rl_gone_kana")];
+    await rename(gone.id, "かな");
+    const g = await group(app, owner, "资讯", [mia, gone]);
+    expect((await api(app, owner, "POST", `/api/conversations/${g}/members`, { principalId: agent.id })).status).toBe(201);
+    expect((await api(app, gone, "POST", `/api/conversations/${g}/messages`, { text: "大家好", clientTxn: "gone" })).status).toBe(201);
+    expect((await api(app, owner, "DELETE", `/api/conversations/${g}/members/${gone.id}`)).status).toBeLessThan(300);
+    expect(await answered(mia, g, "@rl_gone_bot 明日かな？")).toEqual(JA);
   });
 });
 
