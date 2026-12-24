@@ -55,6 +55,7 @@ import {
   applyUsage,
   applyWhisper,
   applyWhispers,
+  attentionAfter,
   bumpAvatar,
   closeWindow,
   clearDeclining,
@@ -67,8 +68,10 @@ import {
   dismissGroupRunOf,
   dismissRunOf,
   dropWhisper,
+  firstUnread,
   forgetShownNote,
   isUnsure,
+  waitsForNetwork,
   markFailed,
   markFound,
   markReadDone,
@@ -163,10 +166,11 @@ const dropped = (code) => ({ code, reason: null, status: 0 });
  * @param {() => void} deps.signedOut called on a 401
  * @param {object} [deps.order] the order of answers about records, shared with the sync engine (data/order.js)
  * @param {object} [deps.timers]
+ * @param {() => boolean} [deps.offline] whether the browser itself says that there is no network
  * @returns {{actions: object, unsure: object, reset: () => void}} `unsure`: the owner of the sends nobody knows the fate of
  *   (data/unsure.js); `reset()` forgets requests in flight (call it on stop).
  */
-export function createActions({ getModel, setModel, api = routes, uuid, now, epoch, request, signedOut, order = createOrder(), timers = defaultTimers }) {
+export function createActions({ getModel, setModel, api = routes, uuid, now, epoch, request, signedOut, order = createOrder(), timers = defaultTimers, offline = () => false }) {
   const realId = (id) => (id === ME ? getModel().me?.id ?? id : id);
   const peerConversation = (principalId) =>
     Object.values(getModel().conversations).find((c) => c.type === "direct" && c.peerId === principalId)?.id ?? null;
@@ -281,7 +285,50 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     return true;
   }
 
-  const unsure = createUnsure({ lines: () => Object.values(getModel().pending).filter(isUnsure), ask: askAbout, timers });
+  // ───────── what waits for the network goes out by itself (design 2026-12-24 C)
+
+  /**
+   * The lines `unsure` settles, as they were written: those nobody knows the fate of, and of those that wait for the network each chat's
+   * first. The next one has its turn when that one is gone: a chat's lines go out in the order they were written.
+   */
+  function linesToSettle() {
+    const waiting = new Set();
+    return Object.values(getModel().pending).filter((p) => {
+      if (!waitsForNetwork(p, now())) return isUnsure(p);
+      const first = !waiting.has(p.conversationId);
+      waiting.add(p.conversationId);
+      return first;
+    });
+  }
+
+  /**
+   * Settles one of them → whether it is. It is asked about first where it may be stored — and where the browser says that it is offline, so
+   * that a line does not read as being sent every time the network is tried —; one that waits and is not stored is then sent as 重试 sends it, by
+   * the same key: the service stores it once, whatever became of the attempts before. A refusal is the line's own from then on.
+   */
+  async function settleLine(line) {
+    if ((isUnsure(line) || offline()) && !(await askAbout(line))) return false;
+    const held = () => getModel().pending[line.clientTxn];
+    const waits = () => Boolean(held()) && waitsForNetwork(held(), now());
+    if (waits() && !isUnsure(held())) await retrySend(line.clientTxn);
+    return !waits();
+  }
+
+  /**
+   * The first attempt of a message just written (`attempt`) — or its place among those that wait: where the browser says there is no network,
+   * and where it would pass an earlier one of its chat. Nothing of it has left this page then, which its entry says by having no `lost`.
+   */
+  function sendOrWait(clientTxn, attempt) {
+    const { conversationId } = getModel().pending[clientTxn];
+    const behind = Object.values(getModel().pending).some((p) => p.conversationId === conversationId && waitsForNetwork(p, now()));
+    if (!offline() && !behind) return attempt();
+    const error = dropped("network_error");
+    setModel(markFailed(getModel(), clientTxn, error));
+    if (!offline()) unsure.wake();
+    return Promise.resolve({ ok: false, clientTxn, error });
+  }
+
+  const unsure = createUnsure({ lines: linesToSettle, ask: settleLine, timers });
 
   /** A send or an upload was refused or failed: the unsent entry fails (unless it is of an earlier stay). `known`: as `markFailed`. */
   function failed(clientTxn, conversationId, token, error, known) {
@@ -314,7 +361,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     // (A key given by the caller names the send itself: the one resend of a line the computer did not run, on any screen.)
     const clientTxn = given ?? uuid();
     setModel(markSending(getModel(), { clientTxn, conversationId, text, replyToSeq, attachment, mentions, at: now(), errandReplyOf }));
-    return deliver(clientTxn, true);
+    return sendOrWait(clientTxn, () => deliver(clientTxn, true));
   }
 
   /**
@@ -834,19 +881,21 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       if (file) files.set(clientTxn, file);
       setModel(markUploading(getModel(), { clientTxn, conversationId, text: caption, replyToSeq: quote, file: { name: item.name, size: item.size }, at: now(), mentions: picked }));
       setModel(setUploaded(getModel(), clientTxn, { id: item.id, name: item.name, size: item.size, inline: item.inline }));
-      return deliver(clientTxn);
+      return sendOrWait(clientTxn, () => deliver(clientTxn));
     }
     const attachments = items.map((i) => ({ key: i.key, id: i.id, name: i.name, size: i.size, inline: Boolean(i.inline), mime: i.mime ?? null, thumb: i.thumb ?? null }));
     setModel(markSendingAlbum(getModel(), { clientTxn, conversationId, text: caption, replyToSeq: quote, mentions: picked, attachments, at: now() }));
-    return deliverAlbum(clientTxn);
+    return sendOrWait(clientTxn, () => deliverAlbum(clientTxn));
   }
 
   /** Check the server first. A failed send may have arrived, and must not go back into the composer twice. */
   async function reviseAsking(clientTxn) {
     const p = getModel().pending[clientTxn];
-    if (p?.status !== "failed" || (p.file && !p.attachment && !messageOffers(p.error).includes("revise"))) return { ok: false, error: dropped("not_found") };
+    const waits = p !== undefined && waitsForNetwork(p, now());
+    if (p?.status !== "failed" || (p.file && !p.attachment && !waits && !messageOffers(p.error).includes("revise"))) return { ok: false, error: dropped("not_found") };
     const token = tokenFor(p.conversationId);
-    const found = await lookup(p.conversationId, clientTxn, token);
+    // (One that waits and never left this page cannot have arrived: it comes back without a network too.)
+    const found = waits && !p.lost ? {} : await lookup(p.conversationId, clientTxn, token);
     if (staleness(token) || getModel().pending[clientTxn]?.status !== "failed") return { ok: false, error: dropped("stale") };
     if (found.message) return { ...arrived(clientTxn, found.message), sent: true };
     if (found.error) return { ok: false, error: found.error };
@@ -1070,15 +1119,40 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       return { ok: true };
     }
     if (model.windows[conversationId]?.messages.some((m) => m.seq === seq)) return { ok: true };
+    return loadAround(conversationId, seq, n, (messages) => messages.some((m) => m.seq === seq));
+  }
+
+  /**
+   * Makes the first unread line after `after` (a read mark) shown, as `jumpToMessage` does a line whose seq is known: when it is not held, the
+   * window around that mark is loaded. Resolves {ok: true, seq}: that line (model.js `firstUnread`), or the last of the lines just
+   * after the mark when none of those counts.
+   */
+  async function jumpToUnread(conversationId, after) {
+    const conv = getModel().conversations[conversationId];
+    if (!conv) return { ok: false, error: dropped("not_found") };
+    const n = ++windowCounter;
+    jumps.set(conversationId, n);
+    const held = firstUnread(getModel(), conversationId, after);
+    if (held !== null) return { ok: true, seq: held };
+    let near = null;
+    const res = await loadAround(conversationId, Math.max(after, attentionAfter(conv)) + 1, n, (messages) => {
+      near = messages.at(-1)?.seq ?? null;
+      return near !== null;
+    });
+    return res.ok ? { ok: true, seq: firstUnread(getModel(), conversationId, after) ?? near } : res;
+  }
+
+  /** Loads the window around `seq` for jump `n` and shows it, when `has` finds in it what the jump is for. */
+  async function loadAround(conversationId, seq, n, has) {
     const token = tokenFor(conversationId);
     try {
       const page = await api.listMessages(conversationId, { before: seq + JUMP_AFTER, limit: JUMP_WINDOW });
-      const found = !staleness(token) && (page.messages ?? []).some((m) => m.seq === seq);
+      const found = !staleness(token) && has(page.messages ?? []);
       const whispers = found ? await whispersBefore(conversationId, seq + JUMP_AFTER, page.messages[0].seq, token) : [];
       const why = staleness(token);
       if (why) return { ok: false, error: dropped(why) };
       if (jumps.get(conversationId) !== n) return { ok: false, error: dropped("superseded") };
-      if (!(page.messages ?? []).some((m) => m.seq === seq)) return { ok: false, error: { code: "not_found", reason: null, status: 404 } };
+      if (!found) return { ok: false, error: { code: "not_found", reason: null, status: 404 } };
       setModel(applyWhispers(openWindow(getModel(), conversationId, page, { focusSeq: seq, n }), whispers));
       return { ok: true };
     } catch (err) {
@@ -1974,6 +2048,9 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     loadOlder,
     loadNewer,
     jumpToMessage,
+    jumpToUnread,
+    /** The first line shown after `after` that the number on the chat counts (model.js `firstUnread`), or null. */
+    firstUnread: (conversationId, after) => firstUnread(getModel(), conversationId, after),
     foundMessage,
     closeWindow: closeWindowOf,
     /** `before`: the previous page's `nextBefore` (a seq here). */
@@ -2205,6 +2282,8 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     },
     setMute: (conversationId, muted) =>
       call(() => api.setMute(conversationId, muted), () => request({ conversation: conversationId }), staleConversation(conversationId)),
+    setPin: (conversationId, pinned) =>
+      call(() => api.setPin(conversationId, pinned), () => request({ conversation: conversationId }), staleConversation(conversationId)),
     seenTakenOut: (conversationId) => call(() => api.seenTakenOut(conversationId), () => setModel(applyTakenOut(getModel(), conversationId))),
     renameGroup: (conversationId, title) =>
       call(() => api.renameGroup(conversationId, title), () => request({ conversation: conversationId }), staleConversation(conversationId)),

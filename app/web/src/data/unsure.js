@@ -1,7 +1,8 @@
-// The lines of this tab nobody knows the fate of: a send whose answer never came, and whose lookup (design 2026-12-01 §4.3) did not say either.
-// They have one owner, this. It asks about them one at a time, and again and again by itself for as long as one is unsure: a short outage, a
-// busy minute of the service or a request that hung while a phone changed networks pass without the socket ever closing, so waiting for the
-// socket to come back would wait for ever. Which lines those are, and what an answer makes of one, is data/actions.js's.
+// The lines of this tab nobody knows the fate of — a send whose answer never came, and whose lookup (design 2026-12-01 §4.3) did not say
+// either — and those that wait for the network to go out (design 2026-12-24 C). They have one owner, this. It takes them one at a time, and
+// again and again by itself for as long as there is one: a short outage, a busy minute of the service or a request that hung while a phone
+// changed networks pass without the socket ever closing, so waiting for the socket to come back would wait for ever. Which lines those are,
+// and what is done about one, is data/actions.js's.
 
 /** Not known: asked again this long after, then after twice as long each time, up to the longest. */
 export const ASK_AGAIN_MS = 5_000;
@@ -9,8 +10,8 @@ export const ASK_AGAIN_MAX_MS = 60_000;
 
 /**
  * @param {object} deps
- * @param {() => {clientTxn: string, status: string}[]} deps.lines the unsure lines now; one that is `checking` waits for its answer to be shown at all
- * @param {(line: object) => Promise<boolean>} deps.ask asks about one and puts what is learnt into the model → whether there was an answer
+ * @param {() => {clientTxn: string, status: string}[]} deps.lines the lines to settle now; one that is `checking` waits for its answer to be shown at all
+ * @param {(line: object) => Promise<boolean>} deps.ask asks about one, or sends it, and puts what is learnt into the model → whether there was an answer
  * @param {object} deps.timers
  */
 export function createUnsure({ lines, ask, timers }) {

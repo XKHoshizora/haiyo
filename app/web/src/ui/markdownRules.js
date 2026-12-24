@@ -148,5 +148,6 @@ export const APP_CLASSES = new Set(
   album album-grid album-cell album-files msg-coverage msg-picture-note
   picture-wait picture-frame picture-loader picture-stage picture-sources typing-status typing-host typing-indicator typing-wave ati-root typing-after ail ail-frame ail-fail ail-retry
   staging-chips staging-chip staging-thumb staging-icon staging-text staging-name staging-state staging-progress staging-retry staging-remove
-  diagram diagram-open diagram-tools diagram-name diagram-note diagram-stage`.split(/\s+/),
+  diagram diagram-open diagram-tools diagram-name diagram-note diagram-stage
+  first-new pinned row-draft side-choices`.split(/\s+/),
 );

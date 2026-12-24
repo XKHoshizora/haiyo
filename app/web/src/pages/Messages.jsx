@@ -405,6 +405,10 @@ function Body({ msg, conv, agent, onJump, arrives = null, redrawing = false }) {
 /** A send whose answer was lost while nobody could say whether it is stored: never called unsent (it may be there for everyone else). */
 export const UNSURE_TEXT = "还不确定有没有发出";
 export const UNSURE_NOTE = "会自动确认，稍等就好";
+/** A line only the network kept back: it goes out by itself, in its turn (data/actions.js). */
+export const WAITS_TEXT = "等网络恢复后自动发送";
+/** 改一下 on one of those that may have arrived all the same: only the service can say, and it cannot be asked now. */
+export const WAITS_REVISE_TEXT = "网络不通，现在还改不了。不想发了可以先删除";
 /** Why 编辑 on a failed album waits: what it gives back goes into an empty composer only. */
 export const REVISE_WAITS_TEXT = "输入框清空后才能编辑";
 /**
@@ -644,7 +648,8 @@ export function MessageItem({ msg, fresh = false, conv, onReply, onJump, onOpenM
   const revise = async () => {
     const res = await actions.reviseFailed(msg.clientTxn);
     if (res && !res.ok && res.error?.code !== "stale") {
-      dispatch({ type: "toast", text: res.error?.code === "composer_busy" ? REVISE_WAITS_TEXT : failureText(res.error) });
+      const text = res.error?.code === "composer_busy" ? REVISE_WAITS_TEXT : msg.waits && res.error?.code === "network_error" ? WAITS_REVISE_TEXT : failureText(res.error);
+      dispatch({ type: "toast", text });
     }
   };
   // Version B (the owner's choice, 2026-12-16): over a message, only what tells something there — in a group the speaker (never me) and
@@ -723,12 +728,18 @@ export function MessageItem({ msg, fresh = false, conv, onReply, onJump, onOpenM
           {msg.status === "failed" ? (
             // A message of mine not sent, whatever it carries (design 2026-12-01 §5): why (an album's refusal counted by state), and only
             // what its entry offers — 重试 where sending it again can go, 编辑 (back into the composer; with files, once it is empty) where
-            // it would be refused the same way, and 删除.
+            // it would be refused the same way, and 删除. One that waits for the network has not failed: it says only that it waits.
             <>
-              <span className="failed">
-                <CircleAlert size={14} aria-hidden="true" /> {msg.unsure ? UNSURE_TEXT : msg.turnedAway ? TURNED_AWAY_TEXT : "没发出去"}
-              </span>
-              {!msg.turnedAway && <span className="muted">{msg.unsure ? UNSURE_NOTE : msg.failure}</span>}
+              {msg.waits ? (
+                <span className="receipt">{WAITS_TEXT}</span>
+              ) : (
+                <>
+                  <span className="failed">
+                    <CircleAlert size={14} aria-hidden="true" /> {msg.unsure ? UNSURE_TEXT : msg.turnedAway ? TURNED_AWAY_TEXT : "没发出去"}
+                  </span>
+                  {!msg.turnedAway && <span className="muted">{msg.unsure ? UNSURE_NOTE : msg.failure}</span>}
+                </>
+              )}
               <span className="msg-offers">
                 {msg.offers.includes("retry") && (
                   <Btn small onClick={retry}>

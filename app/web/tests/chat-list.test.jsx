@@ -1,0 +1,131 @@
+// @vitest-environment jsdom
+// The list of chats (docs/design/2026-12-24-chat-list.md, B): what I typed and did not send shows on its row, and the chats I pinned stand first.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { initial, refillComposer, setDraft } from "../src/data/model.js";
+import { draftLines } from "../src/state/selectors.js";
+import { ANN, BO, D1, G1, apiError, at, direct, group, syncOf, wire } from "./fixtures.js";
+import { D2, button, click, elapse, flush, installBrowser, openApp, push, rowNames, toastText } from "./harness.jsx";
+
+beforeEach(installBrowser);
+afterEach(() => {
+  cleanup();
+  sessionStorage.clear();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+/** 阿波 spoke last, then the group, then 小安. */
+const world = (fields = {}) => {
+  const conversations = [direct(D1, ANN, { lastSeq: 1, readSeq: 1, ...fields[D1] }), group(G1, { lastSeq: 2, readSeq: 2, ...fields[G1] }), direct(D2, BO, { lastSeq: 3, readSeq: 3, ...fields[D2] })];
+  return { conversations, sync: () => syncOf(structuredClone(conversations), [wire(D1, 1, ANN, "早上说的"), wire(G1, 2, BO, "中午说的"), wire(D2, 3, BO, "晚上说的")]) };
+};
+const row = (name) => screen.getByText(name, { selector: ".list-col .row-name" }).closest("button");
+const preview = (name) => row(name).querySelector(".row-preview").textContent;
+const open = (name) => click(screen.getByText(name, { selector: ".list-col .row-name" }));
+const type = async (text) => {
+  fireEvent.change(screen.getByLabelText("消息内容"), { target: { value: text } });
+  await flush();
+};
+
+describe("[草稿]", () => {
+  it("stands with the words in place of the last message, once another chat is open; the row keeps its place", async () => {
+    await openApp(world());
+    await open("小安");
+    await type("  我想问问\n周末的事 ");
+    // (In its box, open beside the list: the row is as it was.)
+    expect(preview("小安")).toBe("早上说的");
+    await open("阿波");
+    expect(preview("小安")).toMatch(/^\[草稿\] 我想问问\s周末的事$/);
+    expect(row("小安").querySelector(".row-draft").textContent).toBe("[草稿]");
+    expect(rowNames()).toEqual(["阿波", "周末小组", "小安"]);
+    // (The list's own search finds it by them.)
+    fireEvent.change(screen.getByLabelText("搜索联系人、群聊、聊天记录"), { target: { value: "周末的事" } });
+    expect(rowNames()).toEqual(["小安"]);
+    fireEvent.change(screen.getByLabelText("搜索联系人、群聊、聊天记录"), { target: { value: "" } });
+
+    await open("小安");
+    await type("");
+    await open("阿波");
+    expect(preview("小安")).toBe("早上说的");
+  });
+
+  it("only spaces are no draft, and nothing is sent to the service", async () => {
+    const { api } = await openApp(world());
+    await open("小安");
+    await type("   ");
+    await open("阿波");
+    expect(preview("小安")).toBe("早上说的");
+    expect(api.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it("on a phone the row of the chat just left shows it", async () => {
+    vi.stubGlobal("matchMedia", (query) => ({ matches: query.startsWith("(max-width: "), media: query, addEventListener() {}, removeEventListener() {} }));
+    await openApp(world());
+    await open("小安");
+    await type("写到一半");
+    await elapse(1000);
+    await click(button("返回列表"));
+    expect(preview("小安")).toBe("[草稿] 写到一半");
+  });
+
+  it("words put back for a chat not opened since are its draft too, a mention as it is drawn", () => {
+    const { sync } = world();
+    let model = { ...initial(), me: sync().me, people: {}, conversations: { [D1]: { id: D1 } }, pending: { t: { clientTxn: "t", conversationId: D1, text: "没发出去的", mentions: [], status: "failed" } } };
+    model = refillComposer(setDraft(model, D1, "先写的"), "t");
+    expect(draftLines({ ...model, people: {}, agents: {} })).toEqual({ [D1]: "先写的\n没发出去的" });
+    expect(draftLines({ drafts: { [D1]: { text: "@ann 在吗", mentions: [{ id: ANN, start: 0, length: 4 }] } }, refills: {}, people: { [ANN]: { id: ANN, name: "安姐", handle: "ann", displayName: "小安", remark: "安姐" } }, agents: {} })).toEqual({ [D1]: "@安姐 在吗" });
+  });
+});
+
+describe("置顶聊天", () => {
+  it("pinned chats stand first, by time among themselves, whatever is said in the others, and say so", async () => {
+    const { transport } = await openApp(world({ [D1]: { pinned: true }, [G1]: { pinned: true } }));
+    expect(rowNames()).toEqual(["周末小组", "小安", "阿波"]);
+    await push(transport, { type: "message", message: wire(D2, 4, BO, "刚说的", { createdAt: at(50) }) });
+    expect(rowNames()).toEqual(["周末小组", "小安", "阿波"]);
+    await push(transport, { type: "message", message: wire(D1, 2, ANN, "也刚说的", { createdAt: at(51) }) });
+    expect(rowNames()).toEqual(["小安", "周末小组", "阿波"]);
+    expect(row("小安").className).toContain("pinned");
+    expect(within(row("小安")).getByText("已置顶")).toBeTruthy();
+    expect(row("阿波").className).not.toContain("pinned");
+    expect(within(row("阿波")).queryByText("已置顶")).toBeNull();
+  });
+
+  it("the switch is in 会话资料 beside 消息免打扰; on, the chat goes up; off again on another device, it goes back", async () => {
+    const w = world();
+    const mine = w.conversations[0];
+    const setPin = vi.fn(async (_id, pinned) => {
+      if (pinned) mine.pinned = true;
+      else delete mine.pinned;
+      return { ok: true };
+    });
+    const { transport } = await openApp({ sync: w.sync, api: { setPin } });
+    await open("小安");
+    await click(button("会话资料"));
+    const toggle = screen.getByRole("switch", { name: "置顶聊天" });
+    expect(toggle.checked).toBe(false);
+    await act(async () => fireEvent.click(toggle));
+    await flush();
+    expect(setPin).toHaveBeenCalledWith(D1, true);
+    expect(toggle.checked).toBe(true);
+    expect(rowNames()[0]).toBe("小安");
+
+    delete mine.pinned;
+    await push(transport, { type: "conversation", id: D1 });
+    await flush();
+    expect(toggle.checked).toBe(false);
+    expect(rowNames()).toEqual(["阿波", "周末小组", "小安"]);
+  });
+
+  it("not saved: it says so and stays as it was", async () => {
+    await openApp({ ...world(), api: { setPin: vi.fn(async () => Promise.reject(apiError(0, "network_error"))) } });
+    await open("小安");
+    await click(button("会话资料"));
+    await act(async () => fireEvent.click(screen.getByRole("switch", { name: "置顶聊天" })));
+    await flush();
+    expect(toastText()).toBe("没能修改置顶聊天，请重试。");
+    expect(screen.getByRole("switch", { name: "置顶聊天" }).checked).toBe(false);
+  });
+});

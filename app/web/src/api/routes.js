@@ -136,6 +136,7 @@ export const getMessage = (conversationId, seq, { voters } = {}) => request("GET
 /** 知道了 to 「你被移出了…」 (the sync's `takenOut`). */
 export const seenTakenOut = (conversationId) => request("POST", `/api/conversations/${seg(conversationId)}/taken-out/seen`);
 export const setMute = (conversationId, muted) => request("PUT", `/api/conversations/${seg(conversationId)}/mute`, { muted });
+export const setPin = (conversationId, pinned) => request("PUT", `/api/conversations/${seg(conversationId)}/pin`, { pinned });
 export const markRead = (conversationId, seq) => request("POST", `/api/conversations/${seg(conversationId)}/read`, { seq });
 
 // ───────── push devices (the iOS app's shell: shell/push.js)

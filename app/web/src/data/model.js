@@ -280,6 +280,12 @@ const failedEntry = (p, error, lost = p.lost) => ({
   },
 });
 
+/** A line only the network kept back goes out by itself for this long after it was written; what is older waits for the person's own word. */
+const WAITS_FOR_MS = 86_400_000;
+/** Until when the unsent entry `p` waits for the network to go out by itself (data/actions.js); null: it does not, whatever else became of it. */
+export const waitsUntil = (p) => (p.error?.code === "network_error" ? p.at + WAITS_FOR_MS : null);
+export const waitsForNetwork = (p, now) => now < (waitsUntil(p) ?? -Infinity);
+
 /** Whether nobody knows what became of the unsent entry `p`, and no attempt or lookup of its own is under way: data/unsure.js asks. */
 export const isUnsure = (p) => p.status === "checking" || (p.status === "failed" && p.lost === "unknown");
 
@@ -427,7 +433,8 @@ const countsAsUnread = (m, meId, social, groups) =>
 // back even when what set it is older than the messages held on this device.
 const groupSeat = (c) => c.type === "group" || c.social?.kind === "group";
 const watchesGroup = (c) => c.myRole === "observer" && groupSeat(c);
-const attentionAfter = (c) => Math.max(c.joinedSeq ?? 0, c.attentionAfterSeq ?? 0);
+/** Where what can be new to me in a conversation begins: my stay in it, or what was already there when I was given a seat. */
+export const attentionAfter = (c) => Math.max(c.joinedSeq ?? 0, c.attentionAfterSeq ?? 0);
 const asksForAttention = (conv, m, state, read) =>
   m.seq > Math.max(read, attentionAfter(conv)) && countsAsUnread(m, state.me?.id, state.socialOn, state.agentGroups);
 
@@ -505,6 +512,19 @@ function takeReading(conv, entry, list, state) {
   if (!watching && conv.readSeq > entry.readSeq) countUnread(conv, list, state);
 }
 
+/**
+ * The first line after `after` that the number on a chat counts, by its seq, among the lines shown (the detached window's, else those held);
+ * null when there is none, or when older ones are not loaded and it may be among them.
+ */
+export function firstUnread(state, conversationId, after) {
+  const conv = state.conversations[conversationId];
+  if (!conv) return null;
+  const win = state.windows[conversationId];
+  const list = (win ? win.messages : state.messages[conversationId]) ?? [];
+  if ((win ?? conv).hasOlder && !(list[0]?.seq <= Math.max(after, attentionAfter(conv)) + 1)) return null;
+  return list.find((m) => asksForAttention(conv, m, state, after))?.seq ?? null;
+}
+
 function metadata(entry) {
   const isGroup = entry.type === "group";
   const isAgent = entry.type === "agent";
@@ -520,6 +540,7 @@ function metadata(entry) {
     // Watching because the creator took me out and left my Agents in: the way back is an invitation.
     removed: entry.removed === true,
     muted: entry.muted === true,
+    pinned: entry.pinned === true,
     seatVersion: entry.seatVersion ?? 1,
     joinedSeq: entry.joinedSeq ?? 0,
     attentionAfterSeq: attentionAfter(entry),
@@ -1089,7 +1110,7 @@ export function applyCatchup(state, response) {
       const later = (next.messages[conv.id] ?? []).filter((m) => m.seq >= wire.seq);
       const from = wire.seq - 1;
       const fresh = groupSeat(conv) ? {
-        attentionAfterSeq: from, seatVersion: 1, readSeq: 0, serverReadSeq: 0, unread: 0, muted: false, unreadMentions: 0, watchSeq: 0, countedThrough: 0,
+        attentionAfterSeq: from, seatVersion: 1, readSeq: 0, serverReadSeq: 0, unread: 0, muted: false, pinned: false, unreadMentions: 0, watchSeq: 0, countedThrough: 0,
       } : {};
       next = startNewStay(putConversation(next, { ...conv, ...fresh, position: from, hasOlder: false }, later), conv.id);
     }

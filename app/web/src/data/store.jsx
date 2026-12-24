@@ -232,6 +232,7 @@ export function createDataLayer({
     epoch: () => epoch,
     request: (needs) => engine?.request(needs),
     signedOut: () => (engine ? engine.signedOut() : notifySignedOut()),
+    offline: () => page?.navigator?.onLine === false,
   });
 
   return {

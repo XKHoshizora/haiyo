@@ -320,7 +320,7 @@ describe("failures", () => {
 
   it("upload ok but send failed: 重试 sends again with the same clientTxn and does not upload again", async () => {
     const answer = ATT(1, { name: "a.txt", size: 5 });
-    const sendMessage = vi.fn().mockRejectedValueOnce(apiError(0, "network_error")).mockResolvedValueOnce({ message: wire(D1, 4, ME_ID, "", { kind: "file", attachment: answer }), duplicate: false });
+    const sendMessage = vi.fn().mockRejectedValueOnce(apiError(502, "unknown")).mockResolvedValueOnce({ message: wire(D1, 4, ME_ID, "", { kind: "file", attachment: answer }), duplicate: false });
     await openApp({ api: { sendMessage } });
     await openChat("小安");
     await pickFiles([fakeFile("a.txt", 5)]);

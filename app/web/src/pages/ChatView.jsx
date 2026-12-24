@@ -47,7 +47,7 @@ import { useMessageSearch } from "./useMessageSearch.js";
 import { externalRunLine, isReplying, placeWhispers, searchHitView, whispersBeside } from "../data/viewmodel.js";
 import { Whisper } from "./Whisper.jsx";
 import { LookAvatarButton, lookAgentOf } from "./LookPicture.jsx";
-import { Search, Menu, ChevronLeft, X, Users } from "../icons.js";
+import { Search, Menu, ChevronLeft, ChevronsUp, X, Users } from "../icons.js";
 import { NetLine } from "../ui/NetLine.jsx";
 import { useOneColumn, usePhone } from "../ui/pointer.js";
 import { afterListResize, listGeometry } from "../ui/listFollow.js";
@@ -87,6 +87,8 @@ function newestFrom(messages, from) {
   return null;
 }
 const topWithin = (node, list) => node.getBoundingClientRect().top - list.getBoundingClientRect().top;
+/** What is new in a chat as it comes on screen: after which line (the read mark then), and how many the list says; null when nothing is. */
+const newsOf = (conv) => (conv.unread > 0 || conv.hasNew ? { after: conv.readSeq, count: conv.unread } : null);
 
 /**
  * The header line of my Agent's own conversation ends with the Agent's model now — a site model's label, a provider
@@ -284,6 +286,24 @@ export function ChatView({ conv, covered = false, shown = true }) {
   const hits = useMemo(() => search.hits.map((m) => searchHitView(m, { meId: state.account?.id ?? null, now: Date.now() })), [search.hits, state.account?.id]);
   const jumpTo = useJumpTo();
   const focus = state.nav.focus;
+  // Where the unread begins (docs/design/2026-12-24-chat-list.md): taken once as the chat comes on screen, before it is marked read, and then
+  // still until it is left. `reached`: the first new line has been in sight, so the button that goes up to it is gone.
+  const [news, setNews] = useState(() => newsOf(conv));
+  const [reached, setReached] = useState(false);
+  const [wasShown, setWasShown] = useState(shown);
+  const coming = useRef(true);
+  if (shown !== wasShown) {
+    setWasShown(shown);
+    if (shown) {
+      coming.current = true;
+      setNews(newsOf(conv));
+      setReached(false);
+    }
+  }
+  /** The first new line of `news`, kept once it is known (it may be taken back later: the place stays). */
+  const firstNew = useRef({ of: null, seq: null });
+  if (firstNew.current.of !== news) firstNew.current = { of: news, seq: null };
+  if (news) firstNew.current.seq ??= actions.firstUnread(conv.id, news.after);
   /** The list's last known scroll position, kept by `onScroll`: a list hidden by the results reports 0, so it is never read then. */
   const lastTop = useRef(0);
   const wasShowingHits = useRef(false);
@@ -404,6 +424,12 @@ export function ChatView({ conv, covered = false, shown = true }) {
   // Only a message that draws a row counts (a pause is measured between what is seen): a hidden notice, a memory chip its owner put away,
   // a card that shows nothing in its state count for nothing — by the rules the rows themselves draw by (Messages.jsx `drawsRow`).
   const drawn = (m) => drawsRow(state, conv, m);
+  /** Message `seq` among those shown, or the first drawn after it when it draws nothing itself; null when it is not among them. */
+  const drawnFrom = (seq) => {
+    const at = messages.findIndex((m) => m.seq === seq);
+    return at < 0 ? null : messages.slice(at).find(drawn) ?? messages[at];
+  };
+  const newLine = firstNew.current.seq === null ? null : drawnFrom(firstNew.current.seq)?.seq ?? null;
   const timeLines = useMemo(() => timeLinesFor(messages, { drawn: (m) => drawsRow(state, conv, m) }), [messages, state, conv]);
   // A group: each Agent's reply being written, my Agent's status line, someone else's 暂时无法回复 — at the end of the
   // list (not under a detached window); and 让 Agent 停下 above the composer while its Agents talk to each other.
@@ -443,7 +469,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
   const hasAgents = runsHeld && (isSocialConv(conv) || conv.members.some((id) => isAgent(state, id)));
   const live = state.connection === "live";
   /** What stands under each message of mine that is not sent (it grows when one fails: why, and its buttons). */
-  const unsent = messages.filter((m) => m.seq === null).map((m) => `${m.id}:${m.status}:${m.unsure ?? false}:${m.reviseReady ?? true}`).join(",");
+  const unsent = messages.filter((m) => m.seq === null).map((m) => `${m.id}:${m.status}:${m.waits ?? false}:${m.unsure ?? false}:${m.reviseReady ?? true}`).join(",");
   /** What changes at the end of the list besides messages: the bubble growing, the status lines coming or going. */
   const tail = `${replying ? `${run.id}:${conv.stream?.text.length ?? 0}:${conv.stream?.reasoning.length ?? 0}:${run.activity ?? ""}` : ""}|${finishing ? `finishing:${finishing.runId}` : ""}|${failedRun?.id ?? ""}|${groupRows
     .map((r) => `${r.agentId}:${r.kind}:${r.run?.id ?? ""}:${r.activity ?? ""}${r.line ? `:${r.line}` : ""}`)
@@ -591,6 +617,34 @@ export function ChatView({ conv, covered = false, shown = true }) {
     return () => watcher.disconnect();
   }, [conv.id]);
 
+  // The first new line in sight as the chat opens: everything new is, and nothing is added (no line, no button). Come into sight later: the
+  // button has done its work.
+  function lookForNews() {
+    const list = listRef.current;
+    if (!news || !onScreen(list)) return;
+    const opening = coming.current;
+    coming.current = false;
+    if (newLine === null) {
+      // (Everything is here, and none of it is new: the number was behind.)
+      if (!detached && !conv.hasOlder) setNews(null);
+      return;
+    }
+    const node = [...list.children].find((li) => li.dataset.msg === `m${newLine}`);
+    if (!node || topWithin(node, list) < 0) return;
+    if (opening && !detached) setNews(null);
+    else setReached(true);
+  }
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    // (A phone's chat behind the list was not laid out when these came: it opens at its newest message too.)
+    if (coming.current && news && atBottom.current && !detached && onScreen(list)) list.scrollTop = list.scrollHeight;
+    if (!reached) lookForNews();
+  }, [news, reached, newLine, messages, detached, showHits, shown]);
+  const toFirstNew = async () => {
+    const there = await (firstNew.current.seq === null ? jumpTo(conv.id, news.after, null, { firstUnread: true }) : jumpTo(conv.id, firstNew.current.seq));
+    if (there) setReached(true);
+  };
+
   // The results cover the list while there is a query: its scroll position is kept for when they go away.
   useLayoutEffect(() => {
     const list = listRef.current;
@@ -607,7 +661,8 @@ export function ChatView({ conv, covered = false, shown = true }) {
   const citedCard = useRef(null);
   useLayoutEffect(() => {
     if (!focus || focus.convId !== conv.id) return;
-    const node = [...(listRef.current?.children ?? [])].find((li) => li.dataset.msg === `m${focus.seq}`);
+    const seq = drawnFrom(focus.seq)?.seq;
+    const node = [...(listRef.current?.children ?? [])].find((li) => li.dataset.msg === `m${seq}`);
     if (!node) return;
     dispatch({ type: "nav", patch: { focus: null } });
     // (A card an earlier jump marked is not this jump's: its mark goes first, whatever this jump opens.)
@@ -622,7 +677,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
       atBottom.current = !detached && list.scrollHeight - list.scrollTop - list.clientHeight <= BOTTOM_SLACK_PX;
     };
     land(node);
-    setFlash(focus.seq);
+    setFlash(seq);
     const msg = focus.attachmentId ? messages.find((m) => m.seq === focus.seq && m.kind === "album") : null;
     const item = msg?.attachments.find((a) => a.id === focus.attachmentId) ?? null;
     if (!item) return;
@@ -745,6 +800,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
     // Where it is before its box changes (`followResize`) — read only where the heights were read anyway: the list's own follow (still following) needs
     // no reading, and its box did not change with it.
     if (!own && list.clientHeight > 0) listGeom.current = listGeometry(list);
+    if (!own && !reached) lookForNews();
     if (top <= TOP_SLACK_PX) loadOlder({ byScroll: true });
     if (bottom) loadNewer({ byScroll: true });
   }
@@ -898,6 +954,13 @@ export function ChatView({ conv, covered = false, shown = true }) {
           <SearchFooter search={search} emptyText="没有找到相关消息，请换个关键词" />
         </ul>
       )}
+      {news && !reached && !detached && !showHits && (
+        <div className="first-new">
+          <button type="button" onClick={toFirstNew}>
+            <ChevronsUp size={16} aria-hidden="true" /> {news.count > 0 ? `${news.count} 条新消息` : "新消息"}
+          </button>
+        </div>
+      )}
       <ImageViewerProvider messages={messages}>
        <GrowContext.Provider value={keepNewestInView}>
         <MarkdownView listRef={listRef} newest={newestAgentTexts} onChange={keepNewestInView}>
@@ -929,6 +992,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
               ] : whisper ? (
                 <Whisper key={`w:${whisper.id}`} whisper={whisper} conv={conv} />
               ) : [
+                news && msg.seq !== null && msg.seq === newLine ? <li key="first-new" className="msg-divider">以下是新消息</li> : null,
                 timeLine(`t:${msg.id}`, timeLines.get(msg.id)),
                 <MessageItem key={msg.id} fresh={fresh(msg)} remote={remote} msg={msg} conv={conv} thinkingOpen={msg.id === openThinkingOf} pictureArrives={arrivals.get(msg.id) ?? null} pictureRedrawing={Boolean(msg.pictureFailed) && redrawing.has(`${msg.from}:${msg.pictureFor}`)} flash={flash !== null && msg.seq === flash} onReply={block ? () => dispatch({ type: "toast", text: block.text }) : quote} onJump={jumpTo} onOpenMember={setMemberOpen} />,
                 gistAfterId !== null && msg.id === gistAfterId ? <GistDivider key={`gist:${gistAt}`} state="done" agentName={agent?.name ?? convTitle(state, conv)} /> : null,
