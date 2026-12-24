@@ -1226,6 +1226,11 @@ the hashes as they are: a message or a turn at the desk that is sent once more i
 (`tests/words-migration.test.ts`):
 `node dist/cli.js migrate:down --name 179_words_alone --i-understand-this-deletes-data --in-production`.
 
+**Migration 180 (`180_audit_restores.sql`).** A dump of a site whose audit held a row could not be restored: `pg_restore` works with an empty search
+path, and two functions that check an audit row called a third by its bare name. They name it whole. A dump taken before it still has the old
+functions: restore it with `--section=pre-data` first, run this file's upper half, then `--section=data` and `--section=post-data`. A function
+that a check, an index or a default uses always names ours with `public.` (`tests/migration-180.test.ts`).
+
 **Migration 178 (`178_search_by_time.sql`).** It adds the index a search goes back by, `messages_by_time` on `messages`
 `(conversation_id, created_at, seq)`, and drops the four trigram indexes the search in the database stood on (messages' text, one file's
 name, every file's names, `message_cards.search_text`): on locked words they find nothing. `message_cards.search_text` is no longer written
