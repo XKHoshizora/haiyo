@@ -406,30 +406,36 @@ describe("familyOf: the model's family, by owned_by and then by the catalogue", 
       ["zhipuai", "other"],
       ["x", "other"],
     ];
-    for (const [ownedBy, family] of table) expect([ownedBy, familyOf(ownedBy, "my-private-model")]).toEqual([ownedBy, family]);
+    for (const [ownedBy, family] of table) expect([ownedBy, familyOf([ownedBy], "my-private-model")]).toEqual([ownedBy, family]);
   });
 
   it("only the wire literals count: GOOGLE, Anthropic or a value with spaces around it is another name, and other", () => {
     for (const ownedBy of ["GOOGLE", "Google", " google ", "ANTHROPIC", "Claude", "Vertex-AI", "  "]) {
-      expect([ownedBy, familyOf(ownedBy, "my-private-model")]).toEqual([ownedBy, "other"]);
+      expect([ownedBy, familyOf([ownedBy], "my-private-model")]).toEqual([ownedBy, "other"]);
       // …even where the catalogue knows the name: a Gemini name owned by GOOGLE is other.
-      expect([ownedBy, familyOf(ownedBy, "gemini-2.5-pro")]).toEqual([ownedBy, "other"]);
+      expect([ownedBy, familyOf([ownedBy], "gemini-2.5-pro")]).toEqual([ownedBy, "other"]);
     }
   });
 
   it("owned_by comes before the name: a Claude name owned by openai is other, a GPT name owned by google is google", () => {
-    expect(familyOf("openai", "claude-sonnet-5-5")).toBe("other");
-    expect(familyOf("anthropic", "gpt-6-sol")).toBe("anthropic");
-    expect(familyOf("google", "gpt-6-sol")).toBe("google");
+    expect(familyOf(["openai"], "claude-sonnet-5-5")).toBe("other");
+    expect(familyOf(["anthropic"], "gpt-6-sol")).toBe("anthropic");
+    expect(familyOf(["google"], "gpt-6-sol")).toBe("google");
   });
 
   it("custom, system, organization-owner, user and nothing are absent: the catalogue's lab decides, and an unknown name has no family", () => {
     for (const ownedBy of ["custom", "system", "organization-owner", "user", "", undefined, null]) {
-      expect([ownedBy, familyOf(ownedBy, "claude-sonnet-5-5")]).toEqual([ownedBy, "anthropic"]);
-      expect([ownedBy, familyOf(ownedBy, "gemini-2.5-pro")]).toEqual([ownedBy, "google"]);
-      expect([ownedBy, familyOf(ownedBy, "gpt-6-sol")]).toEqual([ownedBy, "other"]);
-      expect([ownedBy, familyOf(ownedBy, "my-private-model")]).toEqual([ownedBy, undefined]);
+      expect([ownedBy, familyOf([ownedBy], "claude-sonnet-5-5")]).toEqual([ownedBy, "anthropic"]);
+      expect([ownedBy, familyOf([ownedBy], "gemini-2.5-pro")]).toEqual([ownedBy, "google"]);
+      expect([ownedBy, familyOf([ownedBy], "gpt-6-sol")]).toEqual([ownedBy, "other"]);
+      expect([ownedBy, familyOf([ownedBy], "my-private-model")]).toEqual([ownedBy, undefined]);
     }
+  });
+
+  it("several listings: the maker they all name, else the catalogue's", () => {
+    expect(familyOf(["google", "vertex", "custom"], "claude-sonnet-5-5")).toBe("google");
+    expect(familyOf(["google", "openai"], "claude-sonnet-5-5")).toBe("anthropic");
+    expect(familyOf([], "claude-sonnet-5-5")).toBe("anthropic");
   });
 });
 
