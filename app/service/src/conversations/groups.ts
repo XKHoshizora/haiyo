@@ -4,6 +4,7 @@ import { connectedByUrl } from "../agents/external/kind.ts";
 import type { Queryable, Tx } from "../db.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { StoredMessage } from "../messages/model.ts";
+import { pollsNaming } from "../messages/polls.ts";
 import { ownerActive } from "../principals/active.ts";
 import { checkGroupAgents, checkGroupAudience, checkNewReaders, joiningAgents, leaveAgentGroups, seatGroupAgents } from "../social/agent-groups.ts";
 import { lockPair, lockPairs } from "../social/pair.ts";
@@ -213,7 +214,8 @@ export async function addMember(t: Tx, conversationId: string, actorId: string, 
   if (!(await mayAdd(t, actorId, targetId))) throw forbidden();
   if (current) return promote(t, conversation, current, actorId);
   if (conversation.type === "agent_social") await checkNewReaders(t, [targetId], await currentMemberIds(t, conversationId));
-  return seat(t, conversation, actorId, targetId);
+  // (Whoever is back is called 已退群 no longer on the cards that keep an answer of theirs.)
+  return { ...(await seat(t, conversation, actorId, targetId)), polls: await pollsNaming(t, targetId, conversationId) };
 }
 
 /**

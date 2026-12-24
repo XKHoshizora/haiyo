@@ -7,7 +7,7 @@ export type MembershipListener = (conversationId: string, principalIds: string[]
 
 /** What a committed write announces. */
 export interface Change {
-  /** A retained answer has a different display name after account erasure. */
+  /** A retained answer has a different display name: its account was erased, or its person came back to the group. */
   polls?: Array<{ room: string; id: string }>;
   /** Every stored message, system notices included. */
   messages: StoredMessage[];

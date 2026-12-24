@@ -82,6 +82,16 @@ const waiting = `exists (
      and not exists (select 1 from card_answers x where x.message_id=c.message_id and x.person_id=p.id)
 )`;
 
+// The polls that show this person by name (in one room, or in all): whoever changed what they are called there
+// sends them again (`Change.polls`). The version goes on so a slower read cannot put the old name back.
+export async function pollsNaming(t: Tx, person: string, room?: string) {
+  return (await t.query<{ room: string; id: string }>(
+    `update message_cards c set version=version+1
+      where c.kind <> 'choices' and (c.asked_id=$1 or c.message_id in
+        (select message_id from card_answers where person_id=$1)) ${room ? "and c.conversation_id=$2" : ""}
+      returning c.conversation_id as room, c.message_id as id`, room ? [person,room] : [person])).rows;
+}
+
 // One current poll and one recent result, independent of the history window
 // and of any summary. A deadline counts even before the next sweep.
 export async function recentPolls(q: Queryable, agent: string, room: string, after: number, through: number) {
@@ -194,6 +204,8 @@ export async function pollStates(q: Queryable, ids: string[]) {
   if (!ids.length) return states;
   // Read each roster once for the batch, even when hundreds of sockets see the same
   // question. Only retained answers survive departure. No name is copied into storage.
+  // Awaited is who was there before the card (`people`); 已退群 is who is not there now, so
+  // one who left and came back is neither.
   const { rows } = await q.query<Pick<PollState, "version" | "closed" | "closedAt"> & {
     id: string; person: string | null; name: string; own: string; handle: string; erased: boolean; left: boolean; options: number[] | null; size: number;
   }>(
@@ -213,8 +225,7 @@ export async function pollStates(q: Queryable, ids: string[]) {
          case when ms.id is null then '${LEFT}' else '' end end as name
        from message_cards c join messages m on m.id=c.message_id
        left join people v on v.id=m.id left join principals p on p.id=v.person
-       left join memberships ms on ms.conversation_id=m.conversation_id and ms.principal_id=v.person
-                               and ms.left_seq is null and ms.joined_seq<m.seq
+       left join memberships ms on ms.conversation_id=m.conversation_id and ms.principal_id=v.person and ms.left_seq is null
        left join card_answers a on a.message_id=v.id and a.person_id=v.person
       where c.message_id=any($1::bigint[])
       order by c.message_id,a.at,v.person`, [ids]);
