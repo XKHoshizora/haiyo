@@ -9,13 +9,13 @@ export const isList = (node) => node.matches?.("ol.messages");
 const hidden = (list) => list.style.display === "none";
 
 /**
- * A message list 600 px high whose rows are 50 px each (`tall`: other heights, by message), which can be scrolled as far as its rows reach.
+ * A message list 600 px high whose rows are 50 px each (`tall`: other heights, by message or whisper), which can be scrolled as far as its rows reach.
  * (While the first page is on its way its few rows stand at the bottom: styles.css `.first-read`.) While it is `display: none` nothing of it
  * has a box, and it is at 0.
  */
 export function layOutList(tall = {}) {
   const top = new WeakMap();
-  const heightOf = (row) => tall[row.dataset.msg] ?? ROW;
+  const heightOf = (row) => tall[row.dataset.msg ?? row.dataset.whisper] ?? ROW;
   const heightOfAll = (rows) => rows.reduce((sum, row) => sum + heightOf(row), 0);
   const above = (row) => heightOfAll([...row.parentNode.children].slice(0, [...row.parentNode.children].indexOf(row)));
   const end = (node) => Math.max(0, heightOfAll([...node.children]) - BOX);

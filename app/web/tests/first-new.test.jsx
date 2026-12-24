@@ -3,7 +3,7 @@
 // chat opened with more new lines than it shows.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
-import { ANN, BO, D1, G1, ME_ID, deferred, direct, group, range, syncOf, wire } from "./fixtures.js";
+import { AG1, ANN, BO, D1, G1, ME_ID, at, deferred, direct, group, range, syncOf, wire } from "./fixtures.js";
 import { button, click, elapse, flush, installBrowser, openApp, push } from "./harness.jsx";
 import { BOX, ROW, isList, layOutList, messageList as list } from "./list-layout.js";
 
@@ -285,6 +285,20 @@ describe("where the unread begins", () => {
     expect(under()).toBe("m21");
     expect(dividers()[0].closest("li").getBoundingClientRect().top).toBeGreaterThanOrEqual(0);
     expect(line(21).getBoundingClientRect().top).toBeLessThan(BOX / 2);
+  });
+
+  it("a note for me alone that stands right above it is no part of it: the line itself is in sight, however long the note", async () => {
+    layOutList({ w1: 900 });
+    const { sync, api } = longGroup(20);
+    const note = { id: "w1", conversationId: G1, agentId: AG1, afterSeq: 20, kind: "found_elsewhere", text: "很长的悄悄话", actions: ["dismiss"], status: "open", createdAt: at(20) };
+    await openApp({ sync: () => ({ ...sync(), whispers: [note] }), api });
+    await openChat("周末小组");
+    await click(upButton());
+    await flush();
+    const divider = dividers()[0].closest("li");
+    expect(divider.previousElementSibling.dataset.whisper).toBe("w1");
+    expect(divider.getBoundingClientRect().top).toBeGreaterThanOrEqual(0);
+    expect(line(21).getBoundingClientRect().bottom).toBeLessThanOrEqual(BOX);
   });
 
   it("the jump fails: it says so, and the button stays to be pressed again", async () => {

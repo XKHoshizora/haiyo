@@ -5,7 +5,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { act, cleanup, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import { ANN, BO, D1, G1, ME_ID, apiError, at, deferred, direct, group, range, syncOf, wire } from "./fixtures.js";
 import { NOW, button, click, elapse, flush, installBrowser, openApp, push, toastText } from "./harness.jsx";
-import { layOutList } from "./list-layout.js";
+import { BOX, layOutList } from "./list-layout.js";
 import { Highlight, excerpt } from "../src/pages/SearchHits.jsx";
 import { searchHitView } from "../src/data/viewmodel.js";
 import { READ_DELAY_MS } from "../src/pages/ChatView.jsx";
@@ -755,15 +755,19 @@ describe("search inside a conversation", () => {
 });
 
 describe("a detached window", () => {
-  /** Opens the group and jumps to message 50 (the window holds 25..74). `late`: scrolled to the top first, whose older page is this promise. */
+  /**
+   * Opens the group and jumps to message 50 (the window holds 25..74). `late`: scrolled to the top first, whose older page is this promise.
+   * `first`: done before the jump. `sync`, `listMessages`: other than the usual ones.
+   */
   async function detached(options = {}) {
-    const listMessages = history();
-    const app = await openApp({ sync: baseSync(options.conv), api: { listMessages, searchConversation: vi.fn(async () => page([hit(50, "周末聚餐")])), searchAll: vi.fn(async () => page([hit(120, "另一处聚餐")])) } });
+    const listMessages = options.listMessages ?? history();
+    const app = await openApp({ sync: options.sync ?? baseSync(options.conv), api: { listMessages, searchConversation: vi.fn(async () => page([hit(50, "周末聚餐")])), searchAll: vi.fn(async () => page([hit(120, "另一处聚餐")])) } });
     await openGroup();
     if (options.late) {
       listMessages.mockImplementationOnce(() => options.late.promise);
       fireEvent.scroll(tallList(0));
     }
+    await options.first?.(app);
     await openChatSearch();
     typeInChat("聚餐");
     await elapse(300);
@@ -888,6 +892,77 @@ describe("a detached window", () => {
     expect(bar()).toBeNull();
     expect(hasMessage("m200")).toBe(true);
     expect(hasMessage("我来说一句")).toBe(true);
+  });
+
+  describe("a message of mine, in a list with a layout", () => {
+    beforeEach(() => layOutList());
+    const say = async (text) => {
+      const box = screen.getByLabelText("消息内容");
+      fireEvent.change(box, { target: { value: text } });
+      fireEvent.keyDown(box, { key: "Enter" });
+      await flush();
+    };
+    const place = (text) => screen.getByText(text, { selector: "ol.messages .bubble" }).closest("li").getBoundingClientRect();
+    const inSight = (text) => place(text).top >= 0 && place(text).bottom <= BOX;
+    const scrollTo = (to) => {
+      listEl().scrollTop = to;
+      fireEvent.scroll(listEl());
+    };
+
+    it("sent from an old place it is in sight, and the list follows what comes after it", async () => {
+      const { transport } = await detached();
+      expect(inSight("m50")).toBe(true);
+      scrollTo(400);
+      await say("我来说一句");
+      expect(inSight("我来说一句")).toBe(true);
+      await push(transport, { type: "message", message: wire(G1, 201, ANN, "后来的一句") });
+      expect(inSight("后来的一句")).toBe(true);
+    });
+
+    it("one that failed long ago is no new one when the window joins the newest messages: the reader stays where they are", async () => {
+      const { listMessages } = await detached({
+        first: async ({ api }) => {
+          api.sendMessage.mockRejectedValueOnce(apiError(502, "unknown"));
+          await say("没发出去的一句");
+          expect(screen.getByText(/没发出去/, { selector: ".msg-foot *" })).toBeTruthy();
+        },
+      });
+      for (const before of [125, 175]) {
+        scrollTo(listEl().scrollHeight);
+        await flush();
+        expect(listMessages).toHaveBeenLastCalledWith(G1, { before, limit: 50 });
+      }
+      expect([bar(), hasMessage("没发出去的一句")]).toEqual([null, true]);
+      expect([inSight("m124"), inSight("没发出去的一句")]).toEqual([true, false]);
+    });
+  });
+
+  it.each([
+    ["comes once the reader is back", false],
+    ["came while they were there", true],
+  ])("a chat's first page that did not come is asked for again by itself, though a page of another place %s", async (_, there) => {
+    layOutList();
+    const listMessages = history();
+    listMessages.mockImplementationOnce(async () => {
+      throw apiError(503, "busy");
+    });
+    // (Only the newest line came with the list.)
+    await detached({ listMessages, sync: () => ({ ...syncOf([group(G1, { lastSeq: 200, readSeq: 200 })], range(G1, 200, 200, SENDERS)), short: [G1] }) });
+    expect(listMessages.mock.calls.map(([, o]) => o.before)).toEqual([200, 75]);
+    const left = deferred();
+    const come = () => act(async () => left.resolve(await history()(G1, { before: 25 })));
+    listMessages.mockImplementationOnce(() => left.promise);
+    listEl().scrollTop = 0;
+    fireEvent.scroll(listEl());
+    await flush();
+    if (there) await come();
+    expect(hasMessage("m1")).toBe(there);
+    await click(button("回到最新消息"));
+    if (!there) await come();
+    expect(listMessages.mock.calls.map(([, o]) => o.before)).toEqual([200, 75, 25]);
+    await elapse(1000);
+    expect(listMessages).toHaveBeenLastCalledWith(G1, { before: 200, limit: 50 });
+    expect(hasMessage("m199")).toBe(true);
   });
 
   it("is dropped when another conversation is opened; the first one then opens at its newest messages", async () => {

@@ -257,7 +257,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
    * on its way for the one left by a jump holds up nothing in the new place.
    */
   const older = useRef({ busy: new Set(), failedAt: new Map() });
-  /** How many times in a row it did not come. */
+  /** How many times in a row it did not come: until one of the chat's own list does, for no other brings the chat's first page. */
   const [missed, setMissed] = useState(0);
   /** How many came for what was shown no longer (a window opened or closed meanwhile, or I left and came back): no failure, and what is shown now may need its own. */
   const [dropped, setDropped] = useState(0);
@@ -302,6 +302,8 @@ export function ChatView({ conv, covered = false, shown = true }) {
     anchor.current = { firstId, place: listRef.current && (detached || !atBottom.current) ? placeIn(listRef.current) : null };
   }
   const last = messages[messages.length - 1] ?? null;
+  /** The chat's own last message, also while a detached window is shown: what I send is there. */
+  const newest = conv.messages[conv.messages.length - 1] ?? null;
   const newestSeq = newestSeqOf(conv.messages);
   // Loading history or returning from search must never start a rating animation.
   const previous = useRef({ id: conv.id, seq: conv.lastSeq });
@@ -590,28 +592,29 @@ export function ChatView({ conv, covered = false, shown = true }) {
     const returning = wasShowingHits.current && !showHits;
     wasShowingHits.current = showHits;
     if (!list) return;
-    const mineNew = last !== null && last.id !== lastSeen.current && last.from === ME && last.seq === null;
-    lastSeen.current = last?.id ?? null;
+    const mineNew = newest !== null && newest.id !== lastSeen.current && newest.from === ME && newest.seq === null;
+    lastSeen.current = newest?.id ?? null;
     if (showHits) {
       if (mineNew && !detached) atBottom.current = true;
       return;
     }
     if (returning) list.scrollTop = lastTop.current;
-    // (Under the results the reader may have gone to the newest message, or sent one: that is where they are then.)
-    const place = detached || !atBottom.current ? anchor.current.place : null;
+    // (A detached window is read from where the hit is: it never follows to its end.)
+    const toEnd = !detached && (atBottom.current || mineNew);
+    // (Under the results the reader may have gone to the newest message; what I sent from an old place took me from there: no place to keep.)
+    const place = toEnd ? null : anchor.current.place;
     anchor.current = { firstId, place: null };
     if (place) {
       const node = [...list.children].find((li) => li.dataset.msg === place.id);
       if (node) list.scrollTop += topWithin(node, list) - place.top;
       return;
     }
-    // (A detached window is read from where the hit is: it never follows to its end.)
-    if (!detached && (atBottom.current || mineNew)) {
+    if (toEnd) {
       list.scrollTop = list.scrollHeight;
       lastTop.current = list.scrollTop;
       atBottom.current = true;
     }
-  }, [conv.id, firstId, last?.id, messages, detached, tail, showHits]);
+  }, [conv.id, firstId, newest?.id, messages, detached, tail, showHits]);
 
   // An Agent's text shown rich once its tree has come (or plain again), and a reply being revealed at every frame,
   // change its height: a list that was at the newest message stays there — one read of its height, then the scroll (its
@@ -720,7 +723,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
       at.scrollIntoView({ block: "center" });
       // One with no room for its beginning then (a long reply on a phone) is shown from there, under the lines that stand over it: its time, 「以下是新消息」.
       let head = at;
-      while (at === node && head.previousElementSibling && !head.previousElementSibling.dataset.msg) head = head.previousElementSibling;
+      while (at === node && head.previousElementSibling?.matches(".msg-time, .msg-divider:not([data-msg])")) head = head.previousElementSibling;
       if (topWithin(head, list) < 0) head.scrollIntoView({ block: "start" });
       // The list is read from there from now on, not from its next scroll event on: a message that changes meanwhile (they come at any moment)
       // must not take it back to its end.
@@ -782,8 +785,8 @@ export function ChatView({ conv, covered = false, shown = true }) {
     busy.add(listNo);
     actions.loadOlder(conv.id).then((res) => {
       const failed = pageFailed(older, listNo, res);
-      if (!failed) setMissed(0);
-      else if (![401, 404].includes(res.error?.status)) setMissed((n) => n + 1);
+      if (res.ok && listNo === 0) setMissed(0);
+      else if (failed && ![401, 404].includes(res.error?.status)) setMissed((n) => n + 1);
       if (failed && !hushed(res.error) && !again) dispatch({ type: "toast", text: "更早的消息加载失败，请稍后再试" });
     });
   }
