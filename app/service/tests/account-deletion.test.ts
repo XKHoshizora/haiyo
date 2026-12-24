@@ -125,11 +125,13 @@ describe("POST /api/me/delete", () => {
   it("a friend with their chat open is told at once that they left, and that they are back; what the chat says is asked again and right", async () => {
     const w = await world();
     const friend = await connect(app, w.f);
-    // (In a group with them, and no more.)
+    // (In a group with them, and no more. They are told of the group once, when it is made.)
     const other = await signUp(app, `do${w.tag}`);
     await befriend(app, w.f, other);
-    await group(app, w.f, "一起吃饭", [w.p, other]);
     const inGroup = await connect(app, other);
+    const together = await group(app, w.f, "一起吃饭", [w.p, other]);
+    const ofGroup = () => inGroup.events.filter((e) => e.type === "conversation" && e.id === together);
+    await inGroup.waitFor((e) => e.type === "conversation" && e.id === together);
     const canSend = async () => (await api(app, w.f, "GET", `/api/conversations/${w.direct}`)).json.canSend;
     const told = (from: number) => friend.waitFor((e) => e.type === "conversation" && e.id === w.direct, { from, timeoutMs: 3000 });
     expect(await canSend()).toEqual({ ok: true });
@@ -148,7 +150,7 @@ describe("POST /api/me/delete", () => {
     expect((await signIn(app, w.p.email, w.p.password)).statusCode).toBe(200);
     await new Promise((r) => setTimeout(r, 200));
     expect(friend.events.slice(from).filter((e) => e.type === "conversation")).toEqual([]);
-    expect(inGroup.events.filter((e) => e.type === "conversation")).toEqual([]);
+    expect(ofGroup()).toHaveLength(1);
   });
 
   it("the back office sees the request and its date (personSummary)", async () => {
