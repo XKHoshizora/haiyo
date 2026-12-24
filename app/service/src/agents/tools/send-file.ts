@@ -370,6 +370,8 @@ interface Scope {
 interface Deps {
   db: Db;
   blobs: BlobStore;
+  /** What an answer may weigh (config.ts `resultMaxWeight`). */
+  resultMaxWeight: number;
   log: { info(details: Record<string, unknown>, msg: string): void; error(details: Record<string, unknown>, msg: string): void };
 }
 
@@ -652,6 +654,7 @@ export async function sendFileTool(deps: Deps, scope: Scope, input: SendInput, s
           ...(again === null ? {} : { again }),
           ...(sent === null ? {} : { sent }),
           ...(typed === null ? {} : { typed }),
+          answerMax: deps.resultMaxWeight,
           earlier: earlier !== null && isTable(earlier.made) ? earlier.made : null,
           ...(chart === undefined ? {} : { chart }),
           only: input.only,

@@ -1,29 +1,52 @@
+import { weight } from "../../metering/tokens.ts";
 import { isState, isTime, type ChartOutcome } from "./chart.ts";
 import { add, decimalText, parseDecimal, ZERO } from "./decimal.ts";
 import type { Cells, Typed, Value } from "./sent.ts";
 import { isDay, isEmpty, isRate, isWords, undecided, type Day, type SentCell } from "./sent-cells.ts";
-import { calcOf, isRunning, key, nameKey, said, titlesIn, type Column } from "./table.ts";
+import { calcOf, isRunning, key, nameKey, said, titlesIn, type Column, type OfColumn } from "./table.ts";
 
 /**
  * What the model is told of a figure made of more than one row of somebody's table (docs/design/2026-12-24-own-chart.md): a receipt. It has read
  * the sheet and the request, and reads this before the person sees anything; so nothing here judges a row, and no line is kept back because it
- * seems needless. Where there is too much to say each line has fewer examples, and none is missing.
+ * seems needless. What is true of several columns is one line. Where there is too much to say each line has fewer examples; and where even that is
+ * too much the last lines go, and how many is said.
  *
  * Pure: no database, no clock, no I/O. Runs in the making worker. Erasable TypeScript only.
  */
 
 /** What the chart did, once it is drawn; null where there is none. */
 export type Did = Pick<ChartOutcome, "combined"> | null;
-/** One line of what is told; as a function, with at most so many examples, and by what the chart did. */
-export type Fact = string | ((most: number, did: Did) => string);
+/** One line of what is told; as a function, with at most so many examples, and by what the chart did; or what is true of a column, and may be of others too. */
+export type Fact = string | ((most: number, did: Did) => string) | OfColumn;
 /** A row that is no line of the table; `again`: its header once more. */
 export type Note = { at: number; text: string; again?: true };
-/** About how many characters all lines together may have. */
-const ROOM = 1_500;
-const line = (fact: Fact, most: number, did: Did): string => (typeof fact === "string" ? fact : fact(most, did));
-export function told(facts: readonly Fact[], did: Did): string[] {
-  const lines = (most: number): string[] => facts.map((f) => line(f, most, did)).filter((one) => one !== "");
-  return [NAMED_MAX, 12, 8, 5].map(lines).find((all) => all.join("").length <= ROOM) ?? lines(3);
+/** What an answer may weigh where the caller does not say (config.ts `resultMaxWeight`). */
+const ANSWER_MAX = 3_000;
+const line = (fact: Exclude<Fact, OfColumn>, most: number, did: Did): string => (typeof fact === "string" ? fact : fact(most, did));
+/** `facts` as lines, each with at most `most` examples; the columns of which the same is true in one, where the first of them stands. */
+function linesOf(facts: readonly Fact[], most: number, did: Did): string[] {
+  const same = new Map<string, OfColumn[]>();
+  const lines = facts.map((f) => {
+    if (typeof f !== "object") return () => line(f, most, did);
+    const [where, says] = [f.where ?? "", f.done && !did?.combined ? "" : f.says(most, "列名")];
+    const of = same.get(`${where}\n${says}`);
+    if (says === "" || of !== undefined) return void of?.push(f);
+    const columns = [f];
+    same.set(`${where}\n${says}`, columns);
+    return () => (columns.length === 1 ? `${where}「${cut(f.of)}」${f.says(most, cut(f.of))}` : `${where}${quoted(columns.map((c) => c.of), most)} ${columns.length} 列，每一列${says}`);
+  });
+  return lines.map((one) => one?.() ?? "").filter((one) => one !== "");
+}
+/** All that is told, in less than half of what the answer may weigh (`answerMax`). What closes a receipt is no fact, and stays. */
+export function told(facts: readonly Fact[], did: Did, answerMax = ANSWER_MAX): string[] {
+  const fits = (lines: readonly string[]): boolean => weight(JSON.stringify(lines)) * 2 < answerMax;
+  let lines: string[] = [];
+  for (const most of [NAMED_MAX, 12, 8, 5, 3]) if (fits((lines = linesOf(facts, most, did)))) return lines;
+  const [close, all] = [lines.filter((l) => l.startsWith(LOOK)).slice(-1), lines.filter((l) => !l.startsWith(LOOK))];
+  const first = (n: number): string[] => [...all.slice(0, n), `还有 ${all.length - n} 条没有写在这里，太长了。`, ...close];
+  let n = 0;
+  while (n + 1 < all.length && fits(first(n + 1))) n++;
+  return first(n);
 }
 
 /** The most titles, sheets, rows and words that one line names. */
@@ -44,8 +67,9 @@ export function cut(s: string): string {
 export const quoted = (texts: readonly string[], most = Infinity): string => texts.slice(0, most).map((t) => `「${cut(t)}」`).join("") + (texts.length > most ? "等" : "");
 export const listed = (names: readonly string[], most = NAMED_MAX): string => names.slice(0, most).map(cut).join("、") + (names.length > most ? " 等" : "");
 export const rowsSaid = (ats: readonly number[], most = FEW): string => `第 ${ats.slice(0, most).join("、")}${ats.length > most ? ` 等 ${ats.length}` : ""} 行`;
-/** Words that are one though they are not written alike: 「25mm」和「25 mm」算作一种。 */
-export const alikeSaid = (words: readonly string[]): string => `${words.slice(0, NAMED_MAX).map((w) => quoted([w])).join("和")}算作一种。`;
+/** Words that are one though they are not written alike, each group of them: 「25mm」和「25 mm」算作一种。 */
+export const alikeSaid = (groups: ReadonlyArray<readonly string[]>): Fact => (most) =>
+  groups.length === 0 ? "" : `${groups.slice(0, most).map((words) => words.slice(0, most).map((w) => quoted([w])).join("和")).join("，")}${groups.length > most ? ` 等 ${groups.length} 组` : ""}${groups.length > 1 ? "，每一组" : ""}算作一种。`;
 /** How often each of `items` is there, until there are more kinds than `max`. */
 export function tally<T>(items: Iterable<T>, max = Infinity): Map<T, number> {
   const count = new Map<T, number>();
@@ -71,9 +95,9 @@ export function likeFirst(words: Iterable<string>, asked: readonly string[]): Ar
 }
 
 /** Which cells of a column went into no figure: the numbers of rows `lost`, formulas without their value, and `not`, of something else than `what`. */
-export const lacks = (title: string, lost: readonly number[], not: readonly number[], what: string, such?: string): string[] => [
-  ...(lost.length === 0 ? [] : [`「${cut(title)}」有 ${lost.length} 格是公式，文件里没有存算出来的数（${rowsSaid(lost)}），空着。`]),
-  ...(not.length === 0 ? [] : [`「${cut(title)}」有 ${not.length} 格不是${what}（${rowsSaid(not)}${such === undefined ? "" : `，如${quoted([such])}`}），没有算进去。`]),
+export const lacks = (title: string, lost: readonly number[], not: readonly number[], what: string, such?: string): OfColumn[] => [
+  ...(lost.length === 0 ? [] : [{ of: title, says: () => `有 ${lost.length} 格是公式，文件里没有存算出来的数（${rowsSaid(lost)}），空着。` }]),
+  ...(not.length === 0 ? [] : [{ of: title, says: () => `有 ${not.length} 格不是${what}（${rowsSaid(not)}${such === undefined ? "" : `，如${quoted([such])}`}），没有算进去。` }]),
 ];
 /** The rows that stand between the lines and are none: at which row, their words, and how many lines (`ats`, their numbers) between them and the next such row count. */
 export function betweenSaid(notes: readonly Note[], ats: readonly number[]): Fact {
@@ -160,34 +184,34 @@ function receipt({ titles, cells, names: asked, dayIn, rows, at, parts }: Shown)
   const added = parts.filter((p) => !p.worked);
   const without = added.flatMap(({ c, values }): Fact[] => {
     const bare = rows.filter((_, i) => !values[i]);
-    const of = added.length > 1 ? `「${cut(titles[c]!)}」` : "";
-    return bare.length === 0 ? [] : [(most) => `${of}其中 ${bare.length} 行没有数（${bare.slice(0, most).map((r) => `第 ${at(r)} 行${called(r)}`).join("、")}${bare.length > most ? "等" : ""}），没有算。`];
+    const says = (most: number): string => ` ${bare.length} 行没有数（${bare.slice(0, most).map((r) => `第 ${at(r)} 行${called(r)}`).join("、")}${bare.length > most ? "等" : ""}），没有算。`;
+    return bare.length === 0 ? [] : [added.length > 1 ? { of: titles[c]!, says: (most) => `有${says(most)}` } : (most) => `其中${says(most)}`];
   });
   return [
     wentIn,
     ...without,
     (most) => `${shown.length > 0 ? `这些行里，${shown.map(({ c, words }) => `${cut(titles[c]!)}：${counted(commonest(words), most)}`).join("；")}。` : ""}${others.length > 0 ? `${quoted(others.map((c) => titles[c]!), most)}也不全一样。` : ""}`,
-    ...parts.flatMap(({ c, values, adds }): string[] => {
-      const title = cut(titles[c]!);
+    ...parts.flatMap(({ c, values, adds }): Fact[] => {
       const [plus, minus] = [values.filter((v) => v && Number(v) > 0).length, values.filter((v) => v && Number(v) < 0).length];
       // (Where none of all these cells says which mark it is, the first one that was taken is told.)
       const open = undecided(rows.map((r) => cells[c]![r]!)) < 0 ? -1 : undecided(rows.map((r, i) => (values[i] ? cells[c]![r]! : { text: "" })));
       return [
-        ...(adds && plus > 0 && minus > 0 ? [`「${title}」里 ${plus} 行是正数、${minus} 行是负数，一起加的；只要一种，就写 only: {"${title}": ["负数"]}（或 "正数"）。`] : []),
-        ...(open >= 0 ? [`「${title}」里的「${cut(cells[c]![rows[open]!]!.text)}」算作 ${values[open]}。`] : []),
+        ...(adds && plus > 0 && minus > 0 ? [{ of: titles[c]!, says: (_: number, title: string) => `里 ${plus} 行是正数、${minus} 行是负数，一起加的；只要一种，就写 only: {"${title}": ["负数"]}（或 "正数"）。` }] : []),
+        ...(open >= 0 ? [{ of: titles[c]!, says: () => `里的「${cut(cells[c]![rows[open]!]!.text)}」算作 ${values[open]}。` }] : []),
       ];
     }),
   ];
 }
 
 /** The question that closes every receipt. `drawn`: of a chart. */
-export const lookSaid = (drawn: boolean): string => `看一下：算在一起的是不是都该算${drawn ? "，图上的名字是不是都是要画的东西（不是合计、平均、备注）" : ""}。不是就用同一个 name 再发一次，会换掉这一${drawn ? "张" : "个"}：只留要的行写 only，如 {"column": "类型", "words": ["支出"]}；去掉不要的行写 without，如 ["小计"]。都对就不用再发。`;
+const LOOK = "看一下：";
+export const lookSaid = (drawn: boolean): string => `${LOOK}算在一起的是不是都该算${drawn ? "，图上的名字是不是都是要画的东西（不是合计、平均、备注）" : ""}。不是就用同一个 name 再发一次，会换掉这一${drawn ? "张" : "个"}：只留要的行写 only，如 {"column": "类型", "words": ["支出"]}；去掉不要的行写 without，如 ["小计"]。都对就不用再发。`;
 
 /** What is told of every chart that is drawn, whoever wrote its table: names that are one, and columns that stand beside each other and are not added. */
-export function drawnSaid({ chart, rows, alike = [] }: ChartOutcome): string[] {
+export function drawnSaid({ chart, rows, alike = [] }: ChartOutcome): Fact[] {
   const titles = chart === null ? [] : (rows?.columns.slice(1).map((c) => c.title) ?? []);
   return [
-    ...alike.slice(0, FEW).map(alikeSaid),
+    alikeSaid(alike),
     ...(titles.length < 2 ? [] : [`图上${quoted(titles)}是分开画的，没有相加；要合在一起，加一列 calc: "${titles.map((t) => `[${t}]`).join("+")}"，画这一列。`]),
   ];
 }
@@ -225,6 +249,12 @@ export function totalled(made: Chosen["made"], chart: Drawn | null, theirs: Thei
     if (column.total === "avg" && column.decimals !== undefined) column.decimals = Math.max(2, column.decimals);
   }
 }
+/** The columns the numbers of `title` come from: itself, or those its calc names, and theirs. */
+function sourcesOf(title: string, stated: ReadonlyMap<string, Record<string, unknown>>, seen = new Set<string>()): string[] {
+  if (seen.has(title)) return [];
+  const calc = calcOf(stated.get(title) ?? {});
+  return calc === "" ? [title] : titlesIn(calc).flatMap((t) => sourcesOf(key(t), stated, seen.add(title)));
+}
 /**
  * What is told of every figure that comes out of more than one row of a table: a total, a bar or slice of several rows, a running total, an average.
  * `columns`: the table's as they are now, those we work out as well; that rows are put together is read off them, and off what the chart did. For
@@ -248,21 +278,25 @@ export function figured({ titles, cells, daysOf, rows, made, at }: Chosen, colum
     if (n !== null && n !== decimalText(sum)) read.push(`原表第 ${whole!.at} 行的合计，「${cut(titles[c]!)}」写的是 ${said(parseDecimal(n)!)}，一行一行加起来是 ${said(sum)}。`);
     const same = sumsAmong(values).map((i) => rows[i]!);
     const words = same.map((r) => (cells.find((of) => of.length > 0 && isWords(of[r]!)) ?? cells.find((of) => of.length > 0 && !isEmpty(of[r]!)))?.[r]!.text ?? "");
-    if (same.length > 0) read.push(`${rowsSaid(same.map(at))}（${quoted(words, FEW)}）的「${cut(titles[c]!)}」正好是上面几行加起来的数；要是合计，写 without 去掉。`);
+    if (same.length > 0) read.push({ of: titles[c]!, where: `${rowsSaid(same.map(at))}（${quoted(words, FEW)}）的`, says: () => "正好是上面几行加起来的数；要是合计，写 without 去掉。" });
   }
   // (`held`: something is put together whatever the chart does. Else it is only told of where the chart did it.)
   const held = chart?.pie === true || running.length > 0 || columns.some((c) => c.total !== undefined);
   if (rows.length < 2 || !(together(chart) || held)) return read;
-  const ifDone = (fact: Fact): Fact => (most, did) => (did?.combined ? line(fact, most, did) : "");
-  read.push(ifDone(`${chart?.month ? "同一个月" : "名字相同"}的行合在一起了。`));
-  // A row without its day is on no such picture, and is not said to be.
+  const ifDone = (fact: Fact): Fact => (typeof fact === "object" ? { ...fact, done: true } : (most, did) => (did?.combined ? line(fact, most, did) : ""));
+  // (Of another sheet than the chart's nothing the chart did is said.)
+  if (together(chart)) read.push(ifDone(`${chart!.month ? "同一个月" : "名字相同"}的行合在一起了。`));
+  // A row without its day is on no such picture, and is not said to be; and in a total only where it has a number for it.
   const [on, off] = [true, false].map((is) => [...rows.keys()].filter((i) => (!chart?.dated || !!chart.called?.[i]) === is)) as [number[], number[]];
-  if (off.length > 0) read.push(`${rowsSaid(off.map((i) => at(rows[i]!)), NAMED_MAX)}没有日期，图里没有算${columns.some((c) => c.total !== undefined) ? "，新表最下面的合计里算了" : ""}。`);
+  const into = new Set(columns.filter((c) => c.total !== undefined).flatMap((c) => sourcesOf(key(c.title as string), stated)));
+  const counted = off.filter((i) => [...made].some(([c, { values }]) => values[i] && into.has(key(titles[c]!))));
+  const [ats, those] = [off, counted].map((of) => of.map((i) => at(rows[i]!))) as [number[], number[]];
+  if (off.length > 0) read.push((most) => `${rowsSaid(ats, most)}没有日期，图里没有算${those.length === 0 ? "" : `，${those.length === ats.length ? "" : `其中${rowsSaid(those, most)}`}新表最下面的合计里算了`}。`);
   const went = receipt({ titles, cells, names: chart?.names, dayIn: (c, r) => daysOf(c).of(cells[c]![r]!), rows: on.map((i) => rows[i]!), at, parts: parts.map((p) => ({ ...p, values: on.map((i) => p.values[i]) })) });
   read.push(...(held ? went : went.map(ifDone)));
   for (const [how, done, other] of [["sum", "加起来的；要平均", "avg"], ["avg", "算的平均；要加起来", "sum"]] as const) {
     const of = together(chart) ? parts.filter(({ c }) => chart!.values.includes(c) && stated.get(key(titles[c]!))?.total === how) : [];
-    if (of.length > 0) read.push(ifDone(`${quoted(of.map(({ c }) => titles[c]!))}是${done}，就在 sheets 的 columns 里写这一列的 total: "${other}"。`));
+    if (of.length > 0) read.push(ifDone((most) => `${quoted(of.map(({ c }) => titles[c]!), most)}是${done}，就在 sheets 的 columns 里写这一列的 total: "${other}"。`));
   }
   return read;
 }

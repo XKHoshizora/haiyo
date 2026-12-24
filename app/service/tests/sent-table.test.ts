@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
+import { cutResult } from "../src/agents/runtime/loop.ts";
+import { lookSaid, told as told_ } from "../src/attachments/making/sent-receipt.ts";
 import type { Table } from "../src/attachments/making/table.ts";
-import { make, type MakeAnswer, type MakeJob } from "../src/attachments/making/worker.ts";
+import { make, type MakeAnswer, type MakeJob, type TypedNumbers } from "../src/attachments/making/worker.ts";
+import { weight } from "../src/metering/tokens.ts";
+import { WIDE } from "./fixtures/sent/figures-third.ts";
 import type { Preview } from "../src/attachments/making/table.ts";
 import { Emitter } from "../src/attachments/reading/scan.ts";
 import { readXlsx } from "../src/attachments/reading/xlsx.ts";
@@ -447,6 +451,31 @@ describe("the receipt of a figure made of more than one row", () => {
     expect(read.length).toBeLessThan(1_550);
     expect(read).toContain("算在一起的有 20 行。最大的几行：第 21 行");
     for (const kind of ["算在一起的有 20 行", "这些行里，乙：", "丙：", "丁：", "戊：", "行是正数、", "算作 1.125", "看一下："]) expect(read).toContain(kind);
+  });
+  it("takes less than half of what an answer may weigh: columns of which the same is true in one sentence, and past that the last facts go, counted", async () => {
+    const wide = await madeOf(WIDE.file, WIDE.ask);
+    if (!wide.ok) throw new Error(JSON.stringify(wide));
+    const [read, cut] = [wide.said.read as string[], cutResult({ file: "〔f2〕", name: "x.xlsx", ...wide.said }, 3_000)];
+    expect(weight(JSON.stringify(read))).toBeLessThan(1_500);
+    for (const title of WIDE.titles) expect(typeof cut === "string" ? cut : JSON.stringify(cut)).toContain(`"column":"${title}","total":"sum"`);
+    const facts = Array.from({ length: 40 }, (_, i) => `第 ${i + 1} 条：${"长".repeat(60)}`);
+    const few = told_([...facts, lookSaid(false)], null, 3_000);
+    expect(weight(JSON.stringify(few))).toBeLessThan(1_500);
+    expect(few.slice(0, -2)).toEqual(facts.slice(0, few.length - 2));
+    expect(few.slice(-2)).toEqual([`还有 ${40 - (few.length - 2)} 条没有写在这里，太长了。`, lookSaid(false)]);
+    expect(weight(JSON.stringify(told_([...facts, lookSaid(false)], null, 1_000)))).toBeLessThan(500);
+  });
+  it("names no number as the model's own that the file has in a remark, a sheet's name, another unit or under a title in thousands", async () => {
+    const strange = async (file: Partial<TypedNumbers>, ...numbers: string[]) => {
+      const out = await make({ kind: "xlsx", sheets: [{ columns: [{ title: "a", type: "text" }, { title: "b", type: "number" }], rows: [["x", "1"]] }], typed: { numbers, refs: ["f1"], files: [], tables: [], ...file }, earlier: null, name: "x.xlsx", maxBytes: 1e7, mark: null, notes: [] }, async () => ({ kind: "table", names: {}, read: {} }));
+      if (!out.ok) throw new Error(JSON.stringify(out));
+      return /没有核对过：(.*?)。/.exec(((out.said.read as string[] | undefined) ?? []).join(""))?.[1] ?? "";
+    };
+    const sheets = await textOf(book({ name: "Budget 2026", rows: [["Item", "Mass (kg)", "Note"], ["a", "500 g", "limit $1,500"], ["b", "250 g", "price was 2,340.50"], ["c", "1 kg", "目标 1.5 万"]] }, { name: "Over £1200", rows: [["项", "额（万元）"], ["x", "5000元"]] }));
+    const files = [{ kind: "xlsx" as const, bytes: sheets, name: "data" }];
+    expect(await strange({ files }, "1500", "2340.5", "2026", "1200", "0.5", "0.25", "15000", "777")).toBe("777");
+    const tables = [{ kind: "xlsx", sheets: [{ name: "Budget 2026", columns: [{ title: "Over £1200", type: "text" }], rows: [["$2,340"], ["1,500円"]] }] }] as Table[];
+    expect(await strange({ tables }, "2026", "1200", "2340", "1500", "777")).toBe("777");
   });
   it("says how a mark before three digits was read, in full-width digits too", async () => {
     const got = await told("品,重\n甲,２．１２５\n乙,１０．３７５\n", { sheets: total("重") });

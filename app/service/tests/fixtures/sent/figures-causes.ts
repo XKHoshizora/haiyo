@@ -102,7 +102,7 @@ add("M39 a month of two currencies", text([["Date", "Amount", "Currency"], ...au
 const byMoney = { chart: bar("币种", ["金额"]) };
 add("M40 bars by currency, then a pie of them", text([["项目", "金额", "币种"], ...spent]), byMoney, { none: true }, { next: { chart: pie("币种", ["金额"]) }, shows: /算在一起的有 5 行：「CNY」「USD」「人民币」「美元」「USD」/ });
 add("M41 bars by currency, then one of them added up", text([["项目", "金额", "币种"], ...spent]), byMoney, { totals: { 金额: sum(spent, 1, (r) => r[2] === "USD") } }, { next: { ...only("币种", "USD"), ...total("金额") } });
-add("M42 a picture of a calculated column, above a row of sums without a name", sheet("Takings", [["Area", "Cash", "Card"], ...areas, [null, 370, 25]]), { sheets: calc("Proceeds", "[Cash]+[Card]"), chart: bar("Area", ["Proceeds"]) }, { chart: Object.fromEntries(areas.map((r, i) => [String(r[0]), [taken[i]!]])) }, { shows: /第 5 行（「370」）的「Cash」正好是上面几行加起来的数/ });
+add("M42 a picture of a calculated column, above a row of sums without a name", sheet("Takings", [["Area", "Cash", "Card"], ...areas, [null, 370, 25]]), { sheets: calc("Proceeds", "[Cash]+[Card]"), chart: bar("Area", ["Proceeds"]) }, { chart: Object.fromEntries(areas.map((r, i) => [String(r[0]), [taken[i]!]])) }, { shows: /第 5 行（「370」）的「Cash」「Card」 2 列，每一列正好是上面几行加起来的数/ });
 add("M43 the part itself asked for", text([["班组", "发放数"], ["甲", 16], ["乙", 14], ["丙", 20], ["其中：儿童", 9]]), { ...total("发放数"), ...only("班组", "其中：儿童") }, { totals: { 发放数: 9 } });
 const small: Row[] = [["甲", 1, 2], ["乙", 2, 1], ["丙", 3, 3], ["丁", 4, 1]];
 add("M44 one who has as many as two others is a person", text([["姓名", "进球", "助攻"], ...small]), total("进球", "助攻"), { totals: { 进球: sum(small, 1), 助攻: sum(small, 2) } });

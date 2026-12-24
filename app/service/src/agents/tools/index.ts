@@ -272,7 +272,7 @@ export async function runTool(deps: ToolDeps, scope: RunScope, call: ToolCall, s
       return consultOwnerTool(deps.errands, scope, input);
     case SEND_FILE:
       // (With the arguments' own text where the provider streamed it: a table's numbers are read from it as written.)
-      return sendFileTool({ db: deps.db, blobs: deps.blobs, log: deps.log }, scope, input, signal, argumentText(call));
+      return sendFileTool({ db: deps.db, blobs: deps.blobs, log: deps.log, resultMaxWeight: deps.config.tools.resultMaxWeight }, scope, input, signal, argumentText(call));
     case GENERATE_IMAGE:
       return generateImageTool({ pictures: deps.pictures, db: deps.db, judge: countedJudge(deps, deps.judge) }, scope, input as { prompt?: unknown; images?: unknown }, signal);
     case SEARCH_WEB:

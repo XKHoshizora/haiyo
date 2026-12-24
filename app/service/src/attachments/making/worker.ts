@@ -3,7 +3,7 @@ import { isRecord } from "../../record.ts";
 import type { GuardedText } from "../../vault/verbatim.ts";
 import { Emitter } from "../reading/scan.ts";
 import { chartOf, chartSeen, type ChartOutcome } from "./chart.ts";
-import { decimalText, div, rat, shortestDecimal, ZERO, type Rat } from "./decimal.ts";
+import { decimalText, div, rat, shortestDecimal, type Rat } from "./decimal.ts";
 import { readXlsx } from "../reading/xlsx.ts";
 import { readZip } from "../reading/zip.ts";
 import { checkDocument, documentChanges, documentPreview, glyphsMissing, linkText, pictureRefs, plainOf, storedContent, textsOf, type Doc, type DocumentKind, type DocumentPreview, type MadeDocument } from "./document.ts";
@@ -11,7 +11,7 @@ import type { Picture } from "./docx.ts";
 import { documentVisible, guardFile, workbookVisible, type GuardWhere, type Seen, type Visible } from "./guard.ts";
 import { withoutMarkToken } from "./mark.ts";
 import { madeOver, ONLY_OF_FROM, picksRows, SENT_CELLS_MAX, sentTables, withoutRows } from "./sent.ts";
-import { numbersOf, type SentFile } from "./sent-cells.ts";
+import { numbersAmong, numbersOf, type SentFile } from "./sent-cells.ts";
 import { drawnSaid, told, type Fact } from "./sent-receipt.ts";
 import { calculatedSaid, changesSince, checkTable, citedFiles, previewOf, readNumber, readWritten, sizeSaid, sourceMisses, totalsSaid, withFileNames, type Author, type Preview, type Problem, type Table } from "./table.ts";
 import { expectedText, workbookOf, writeXlsx } from "./xlsx.ts";
@@ -34,9 +34,10 @@ export type TypedNumbers = { numbers: string[]; refs: string[]; files: SentFile[
 /**
  * What is to be made: the model's own input for a table or a document, and what it replaces; the chart asked of a table (chart.ts), and
  * the table whose rows are not the model's to write: one made here (`again`), or a file somebody sent (`sent`), and which of its rows are
- * wanted (`only`, `without`: sent.ts); or numbers the model wrote itself with tables open before it (`typed`).
+ * wanted (`only`, `without`: sent.ts); or numbers the model wrote itself with tables open before it (`typed`). `answerMax`: what the answer
+ * may weigh, of which what is told of a table takes less than half.
  */
-export type MakeWork = { kind: "xlsx"; sheets: unknown; written?: string; earlier: Table | null; chart?: unknown; only?: unknown; without?: unknown; again?: Table; sent?: SentFile; typed?: TypedNumbers } | { kind: DocumentKind; content: unknown; earlier: string | null };
+export type MakeWork = { kind: "xlsx"; sheets: unknown; written?: string; answerMax?: number; earlier: Table | null; chart?: unknown; only?: unknown; without?: unknown; again?: Table; sent?: SentFile; typed?: TypedNumbers } | { kind: DocumentKind; content: unknown; earlier: string | null };
 /**
  * The job a worker is given: the work; the file's name (cleaned); the largest the file may be; the run's mark outside the Agent's own
  * conversation (taken out of text where it stands as itself); the place's vault notes (none in the Agent's own conversation); the
@@ -122,9 +123,9 @@ function typedSaid({ numbers, refs, files, tables }: TypedNumbers): string[] {
   }
   for (const table of tables) {
     for (const { value } of totalsSaid(table)) held.add(plain(shortestDecimal(value)));
-    for (const cell of table.sheets.flatMap((s) => s.rows.flat())) {
+    for (const cell of table.sheets.flatMap((s) => [s.name, ...s.columns.map((c) => c.title), ...s.rows.flat()])) {
       if (typeof cell === "number") held.add(plain(shortestDecimal(cell)));
-      else if (cell !== null) for (const digits of cell.match(/\d+(?:\.\d+)?/g) ?? []) held.add(plain(readNumber(digits) ?? ZERO));
+      else if (cell !== null) for (const n of numbersAmong(cell)) held.add(n);
     }
   }
   const strange = [...new Set(numbers)].filter((written) => {
@@ -162,7 +163,7 @@ async function makeTable(job: TableJob, ask: (q: MakeQuestion) => Promise<MakeRe
   if ("why" in asked) return { ok: false, why: "problems", problems: [{ check: "source", text: clean(asked.why) }] };
   let checked = checkTable(asked.sheets, clean, asked.by, isRecord(asked.chart) ? asked.chart.labels : undefined);
   if (!checked.ok) return { ok: false, why: "problems", problems: checked.problems };
-  const left: string[] = [...checked.checked.left];
+  const left: Fact[] = [...checked.checked.left];
   const draw = (table: Table): ChartOutcome | null => (asked.chart === undefined ? null : chartOf(asked.chart, asked.of === undefined ? table : { ...table, sheets: [table.sheets[asked.of]!] }, clean, asked.large ? SENT_CELLS_MAX : undefined));
   let chart: ChartOutcome | null = null;
   if (asked.large) {
@@ -204,7 +205,7 @@ async function makeTable(job: TableJob, ask: (q: MakeQuestion) => Promise<MakeRe
   }
   const totals = totalsSaid(table);
   const calculated = calculatedSaid(table);
-  const facts = [...(chart === null ? [] : drawnSaid(chart)), ...told(asked.read ?? [], chart), ...left, ...(job.typed === undefined ? [] : typedSaid(job.typed))];
+  const facts = told([...(chart === null ? [] : drawnSaid(chart)), ...(asked.read ?? []), ...left, ...(job.typed === undefined ? [] : typedSaid(job.typed))], chart, job.answerMax);
   return {
     ok: true,
     bytes: new Uint8Array(bytes),

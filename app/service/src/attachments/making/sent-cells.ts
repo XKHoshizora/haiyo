@@ -1,5 +1,5 @@
 import { SHEETS_MAX_ROWS } from "../reading/xlsx.ts";
-import { DIGITS_MAX, decimalText, div, excelDigits, HUNDRED, mul, neg, parseDecimal, rat, roundHalfAway, significantDigits, ZERO, type Rat } from "./decimal.ts";
+import { DIGITS_MAX, decimalText, div, exactScale, excelDigits, HUNDRED, mul, neg, parseDecimal, rat, roundHalfAway, significantDigits, ZERO, type Rat } from "./decimal.ts";
 import { MONTHS } from "./chart.ts";
 import { folded, readDate } from "./table.ts";
 
@@ -441,28 +441,64 @@ export function isRate(title: string): boolean {
   const isCoin = (kind: string): boolean => COINS.some(([, coin]) => coin === kind) || CURRENCY.test(kind);
   return of !== undefined && of.known && per.every((p) => p.kind !== of.kind && !(isCoin(p.kind) && isCoin(of.kind)) && (p.known || /^(?:s|sec|秒|ha|dl|m[23]|坪|亩|\d+\S*)$/i.test(p.unit)));
 }
-/** Every number a file holds, their signs aside, in each way its cells may be read; null when it is no table. */
+/** A number among words, with its thousands marks and what multiplies it: 「目标每月 1.5 万」, `limit $1,500`, `.75`. */
+const AMONG = new RegExp(String.raw`(?<![\d.])(?:\d{1,3}([ ,.'’])\d{3}(?:\1\d{3})*(?!\d)(?:[.,]\d+)?|\d+(?:[.,]\d+)*|\.\d+)(?=\s{0,3}(?:(${MANY}|${LETTERS})|(%))?)`, "giu");
+const unsigned = (n: Rat): string => decimalText(n).replace("-", "");
+/** Every number that may be meant in `text`, words with numbers among them, as plain digits: each run of digits, and each number in every way its marks can be read. */
+export function numbersAmong(text: string): Set<string> {
+  const out = new Set<string>();
+  const put = (n: Rat | null): void => void (n !== null && out.add(unsigned(n)));
+  const plainly = folded(text);
+  for (const digits of plainly.match(/\d{1,15}(?:\.\d{1,15})?/g) ?? []) put(parseDecimal(digits.replace(/^0+(?=\d)/, "")));
+  for (const [written, , many, percent] of plainly.matchAll(AMONG)) {
+    if (written.length > 40) continue;
+    for (const mark of [",", "."] as const) {
+      const value = parseDecimal(plain(written, mark)?.digits ?? "");
+      put(value);
+      if (value !== null && many !== undefined) put(mul(value, rat(SCALES[many.toLowerCase()] ?? 1n)));
+      if (value !== null && percent !== undefined) put(div(value, HUNDRED));
+    }
+  }
+  return out;
+}
+/** Every number a file holds, their signs aside, in each way its cells, its remarks and the names of its sheets may be read, and in each unit and by each count they may be told in; null when it is no table. */
 export function numbersOf(file: SentFile): Set<string> | null {
   const grids = gridsOf(file);
   if (grids === null || grids === "long") return null;
   // (A cell with nothing in it is a zero to many.)
   const [out, seen] = [new Set(["0"]), new Set<string>()];
-  const put = (n: Rat | null): void => void (n !== null && out.add(decimalText(n).replace("-", "")));
+  const put = (n: Rat | null): void => void (n !== null && out.add(unsigned(n)));
+  const among = (text: string): void => {
+    for (const n of numbersAmong(text)) out.add(n);
+  };
+  // (An amount with its unit counts under a title in thousands as that many of them: which cell a title is over is not asked here.)
+  const [told, counts] = [[] as Rat[], new Set<bigint>()];
   const look = (cell: SentCell): void => {
     const read = [false, true].map((comma) => amountOf(cell, { asked: true, comma })).filter(isAmount);
-    for (const { n, form, letter } of read) {
+    for (const { n, form, letter, unit } of read) {
       const value = parseDecimal(n)!;
       put(value);
       if (form === "percent") put(div(value, HUNDRED));
       if (letter !== undefined) put(mul(value, rat(SCALES[letter.toLowerCase()] ?? 1n)));
+      // (500 g is 0.5 in a column of kg.)
+      const [own, of] = [kindOf(unit ?? letter ?? ""), /^measure (\d+)$/];
+      for (const [by] of MEASURES[Number(of.exec(own.kind)?.[1] ?? -1)] ?? []) {
+        const counted = div(mul(value, rat(own.by)), rat(BigInt(by)));
+        if (exactScale(counted) !== null) put(counted);
+      }
+      if ((unit ?? letter) !== undefined) told.push(letter === undefined ? value : mul(value, rat(SCALES[letter.toLowerCase()] ?? 1n)));
     }
     // (「1.2万」 is 1.2 as well, under a title that counts so.)
     for (const mark of [",", "."] as const) put(parseDecimal(plain(parted(cell.text)?.[5] ?? "", mark)?.digits ?? ""));
     if (cell.raw !== undefined) put(digitsOf(cell.raw));
-    // (「3-5」, a day, a remark: whatever digits stand in it.)
-    if (read.length === 0) for (const digits of folded(cell.text).match(/\d{1,15}(?:\.\d{1,15})?/g) ?? []) put(parseDecimal(digits.replace(/^0+(?=\d)/, "")));
+    // (「3-5」, a day, a remark: whatever numbers stand in it.)
+    if (read.length > 0) return;
+    among(cell.text);
+    const by = countedIn(cell.text)?.by ?? countedIn(cell.text, true)?.by ?? 1n;
+    if (by > 1n) counts.add(by);
   };
   for (const grid of grids) {
+    among(grid.name);
     for (let i = 0; i < grid.size; i++) {
       for (const cell of grid.row(i).cells) {
         const as = `${cell.raw ?? ""}\n${cell.text}`;
@@ -472,6 +508,7 @@ export function numbersOf(file: SentFile): Set<string> | null {
       }
     }
   }
+  for (const by of counts) for (const value of told) put(div(value, rat(by)));
   return out;
 }
 

@@ -60,8 +60,8 @@ export function choiceOf(title: string, cells: readonly SentCell[], read: () => 
   return { title, shows: (r) => cells[r]!.text.trim(), text: (r) => wordOf(cells[r]!), wrote, says };
 }
 
-/** A word's rows, column by column; `valued`: no cell shows it, and they are taken by what they say. */
-type Met = { valued: boolean; found: Array<{ of: Choice; rows: number[] }> };
+/** A word's rows, column by column, and how they were found: their cells `show` it, white space aside; or in other capitals (`case`); or no cell does, and they are taken by what they say (`value`). */
+type Met = { by: "shown" | "case" | "value"; found: Array<{ of: Choice; rows: number[] }> };
 /** The rows whose cell shows `word`, column by column: as it is written, white space aside, else in capitals or not; only where none does, by what it says. Each looked for in the first of `pools` that has one. */
 function met(word: string, columns: readonly Choice[], pools: ReadonlyArray<readonly number[]>): Met {
   const shown = [once((text: string) => spaceless(folded(text))), once(nameKey)].map((as) => (of: Choice): Is => (r) => of.shows(r) !== "" && as(of.shows(r)) === as(word));
@@ -69,40 +69,46 @@ function met(word: string, columns: readonly Choice[], pools: ReadonlyArray<read
     const tests = columns.flatMap((of) => ((is) => (is === null ? [] : [{ of, is }]))(way(of)));
     for (const rows of pools) {
       const found = tests.map(({ of, is }) => ({ of, rows: rows.filter(is) })).filter((f) => f.rows.length > 0);
-      if (found.length > 0) return { valued: i === shown.length, found };
+      if (found.length > 0) return { by: (["shown", "case", "value"] as const)[i]!, found };
     }
   }
-  return { valued: false, found: [] };
+  return { by: "shown", found: [] };
 }
-/** How the cells taken for `word` are written, where that is not as it was asked. */
-function writtenSaid(word: string, { valued }: Met, texts: readonly string[]): Fact {
-  const ways = commonest(tally(texts));
-  const others = ways.filter(([w]) => w !== word);
-  if (others.length === 0 || SIGNS.includes(word)) return "";
-  if (!valued && ways.every(([w]) => spaceless(folded(w)) === spaceless(folded(word)))) return alikeSaid([word, ...others.map(([w]) => w)]);
-  const by = !valued ? "" : isAmount(amountOf({ text: word }, { asked: true })) ? "按数" : "按日期";
-  return (most) => `没有写着「${cut(word)}」的，${by}取了${others.slice(0, most).map(([w, n]) => `「${cut(w)}」${n} 行`).join("、")}${others.length > most ? "等" : ""}。`;
+/** How the cells taken for `word` are written, where that is not as it was asked; `gone`: they were taken out, and these are the rows. */
+function writtenSaid(word: string, { by }: Met, texts: readonly string[], gone?: string): Fact {
+  const ways = commonest(tally(texts)).filter(([w]) => w !== word);
+  if (by === "shown") return ways.length === 0 ? "" : alikeSaid([[word, ...ways.map(([w]) => w)]]);
+  if (SIGNS.includes(word)) return gone === undefined ? "" : `是${word}的去掉了${gone}。`;
+  const how = by === "case" ? "" : isAmount(amountOf({ text: word }, { asked: true })) ? "按数" : "按日期";
+  return (most) => `没有写着「${cut(word)}」的，${how}${gone === undefined ? "取了" : `去掉了${gone}：`}${ways.slice(0, most).map(([w, n]) => `「${cut(w)}」${n} 行`).join("、")}${ways.length > most ? "等" : ""}。`;
 }
 
 /** The rows of `data` the model wants. A word none of them has may be one of `spare`, the rows left out as totals: then it wants those. `choice`: a column by its title; `every`: all of them; `at`: a row's number. */
 export function chosen(rule: Rule, data: readonly number[], spare: readonly number[], choice: (title: string) => Choice, every: readonly Choice[], at: (r: number) => number): { rows: number[]; read: Fact[] } | { why: string } {
   const read: Fact[] = [];
-  let rows = [...data];
-  /** What else a column has: in the rows not `taken`, and in those left out as totals. */
-  const elseIn = (of: Choice, among: readonly number[], taken: ReadonlySet<number>): number[] => [...new Set([...among, ...spare.filter((r) => of.shows(r) !== "")])].filter((r) => !taken.has(r)).sort((a, b) => a - b);
+  /** What else a column has, whatever other words took away: in the rows not `taken`, and in those left out as totals. */
+  const elseIn = (of: Choice, taken: ReadonlySet<number>): number[] => [...new Set([...data, ...spare.filter((r) => of.shows(r) !== "")])].filter((r) => !taken.has(r)).sort((a, b) => a - b);
   const wrote = (of: Choice, those: readonly number[], rest: readonly number[], words: readonly string[]): Fact => choiceSaid(of.title, those.map(of.wrote), rest.map(of.text), rest.map(at), words);
-  for (const { title: asked, words } of rule.only) {
-    const of = choice(asked);
-    const found = words.map((w) => met(w, [of], [rows, spare]));
-    const rowsOf = (m: Met): number[] => m.found[0]?.rows ?? [];
+  // Each column is looked at by itself, in all the rows; those that are wanted by every one of them stay.
+  const rowsOf = (m: Met): number[] => m.found[0]?.rows ?? [];
+  const look = (among: readonly number[]) => rule.only.map(({ title, words }) => ((of) => ({ of, words, found: words.map((w) => met(w, [of], [among, spare])) }))(choice(title)));
+  let wanted = look(data);
+  // (Where one wants a total's row, the others are asked of that row too.)
+  const totals = new Set(spare);
+  const back = new Set(wanted.flatMap(({ found }) => found.flatMap(rowsOf)).filter((r) => totals.has(r)));
+  if (back.size > 0 && wanted.length > 1) wanted = look([...data, ...back]);
+  let rows = back.size > 0 ? [...data, ...back].sort((a, b) => a - b) : [...data];
+  for (const { of, words, found } of wanted) {
     const missing = words.filter((_, k) => rowsOf(found[k]!).length === 0);
     const none = missing.length === 0 ? "" : `「${cut(of.title)}」里没有${quoted(missing)}。`;
-    if (missing.length === words.length) return { why: `${none}这一列有：${counted(likeFirst(elseIn(of, rows, new Set()).map(of.text), words))}。用这一列里的词再发一次；日期列可以写 2026-09 这样的月份。` };
+    if (missing.length === words.length) return { why: `${none}这一列有：${counted(likeFirst(elseIn(of, new Set()).map(of.text), words))}。用这一列里的词再发一次；日期列可以写 2026-09 这样的月份。` };
     const taken = new Set(found.flatMap(rowsOf));
-    const rest = elseIn(of, rows, taken);
-    rows = [...taken].sort((a, b) => a - b);
-    read.push(`只用了「${cut(of.title)}」是${quoted(words.filter((w) => !missing.includes(w)))}的 ${rows.length} 行。${none}`, ...found.map((m, k) => writtenSaid(words[k]!, m, rowsOf(m).map(of.shows))), wrote(of, rows, rest, words));
+    rows = rows.filter((r) => taken.has(r));
+    const those = [...taken].sort((a, b) => a - b);
+    read.push(`${wanted.length > 1 ? "" : "只用了"}「${cut(of.title)}」是${quoted(words.filter((w) => !missing.includes(w)))}的${wanted.length > 1 ? "有" : ""} ${those.length} 行。${none}`, ...found.map((m, k) => writtenSaid(words[k]!, m, rowsOf(m).map(of.shows))), wrote(of, those, elseIn(of, taken), words));
   }
+  if (rows.length === 0) return { why: `${wanted.map(({ of, words }) => `「${cut(of.title)}」是${quoted(words)}`).join("、")}：分开看都有，没有一行全都对得上。only 少写一列，或者换成同一行里有的词，再发一次。` };
+  if (wanted.length > 1) read.push(`只用了这几列全都对得上的 ${rows.length} 行。`);
   const all = rule.without.map((word) => ({ word, met: met(word, every, [rows, spare]) }));
   const gone = new Set(all.flatMap(({ met }) => met.found.flatMap((f) => f.rows)));
   const left = rows.filter((r) => !gone.has(r));
@@ -111,19 +117,18 @@ export function chosen(rule: Rule, data: readonly number[], spare: readonly numb
   /** The rows that went for these words, and how many they are. */
   const wentFor = (those: typeof all): { out: number[]; said: string } => {
     const out = [...new Set(those.flatMap(({ met }) => met.found.flatMap((f) => f.rows)))].filter((r) => there.has(r)).sort((a, b) => a - b);
-    return { out, said: `去掉了 ${out.length} 行（${rowsSaid(out.map(at), NAMED_MAX)}）。` };
+    return { out, said: ` ${out.length} 行（${rowsSaid(out.map(at), NAMED_MAX)}）` };
   };
-  const plain = all.filter(({ met }) => !met.valued && met.found.length > 0);
-  if (wentFor(plain).out.length > 0) read.push(`写着${quoted(plain.map(({ word }) => word))}的${wentFor(plain).said}`);
+  const plain = all.filter(({ met }) => met.by === "shown" && met.found.length > 0);
+  if (wentFor(plain).out.length > 0) read.push(`写着${quoted(plain.map(({ word }) => word))}的去掉了${wentFor(plain).said}。`);
   for (const one of all) {
     const { out, said } = wentFor([one]);
-    if (out.length === 0) continue;
-    read.push(writtenSaid(one.word, one.met, one.met.found.flatMap(({ of, rows }) => rows.filter((r) => there.has(r)).map(of.shows))));
-    if (one.met.valued) read.push(`这样${said}`);
+    if (out.length > 0) read.push(writtenSaid(one.word, one.met, one.met.found.flatMap(({ of, rows }) => rows.filter((r) => there.has(r)).map(of.shows)), said));
   }
   for (const of of new Set(all.flatMap(({ met }) => met.found.map((f) => f.of)))) {
     const those = new Set(all.flatMap(({ met }) => met.found.flatMap((f) => (f.of === of ? f.rows.filter((r) => there.has(r)) : []))));
-    if (those.size > 0) read.push(wrote(of, [...those].sort((a, b) => a - b), elseIn(of, left, gone), rule.without));
+    const texts = new Set([...those].map(of.shows));
+    if (those.size > 0) read.push(wrote(of, [...those].sort((a, b) => a - b), elseIn(of, those).filter((r) => !texts.has(of.shows(r))), rule.without));
   }
   for (const { word } of all.filter(({ met }) => met.found.length === 0)) {
     // (A row that has it in two columns is one row.)

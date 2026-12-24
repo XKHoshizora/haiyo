@@ -1,5 +1,5 @@
 import { isRecord } from "../../record.ts";
-import { CHART_SHAPE, MONTHS } from "./chart.ts";
+import { CHART_SHAPE, isState, MONTHS } from "./chart.ts";
 import { decimalText, exactScale, parseDecimal } from "./decimal.ts";
 import { choiceOf, chosen, once, SIGNS, type Choice, type Rule } from "./sent-choice.ts";
 import { betweenSaid, commonest, cut, FEW, figured, isNumber, lacks, listed, lookSaid, quoted, rowsSaid, tally, totalled, type Drawn, type Fact, type Note, type Theirs } from "./sent-receipt.ts";
@@ -361,7 +361,7 @@ function understood(title: string, cells: readonly SentCell[], comma: boolean, a
   return { title, cells, amounts: amounts.map((a) => (a === "empty" ? null : a !== null && counts(a) ? a : undefined)), head, own, kind, ...marks };
 }
 /** The same as numbers that go together: undefined where a cell says something else than the column. `apart`: some are of another unit. `notes`: how some were read. */
-type Numbers = { amounts: Array<Amount | null | undefined>; percent: boolean; unit?: string; apart: string | null; notes: string[] };
+type Numbers = { amounts: Array<Amount | null | undefined>; percent: boolean; unit?: string; apart: string | null; notes: Fact[] };
 /** `read` as the numbers of one column: of two forms or units its title's, else the commoner of `rows`, for a percent is never added to a number nor a dollar to a yen; one measure is counted over into another (500 m under km). */
 function agreed({ title, cells, amounts, head, own, kind, minus }: Read, rows: readonly number[]): Numbers {
   const there = rows.flatMap((r) => amounts[r] ?? []);
@@ -384,10 +384,10 @@ function agreed({ title, cells, amounts, head, own, kind, minus }: Read, rows: r
     ...(unit === undefined || unit.length > 8 || /[\d"'\\[\]()（）]/.test(unit) ? {} : { unit }),
     apart: there.some((a) => a.unit !== undefined && kind(a.unit).kind !== money?.kind) ? (own ?? unit ?? null) : null,
     notes: [
-      ...(turned === undefined ? [] : [`「${cut(title)}」里的 ${cut(cells[turned]!.text)} 是按 ${said(parseDecimal(kept[turned]!.n)!)} 读的。`]),
-      ...(bare === undefined ? [] : [`「${cut(title)}」里的 ${cut(cells[bare]!.text)} 是按 ${kept[bare]!.n}% 读的，写进 calc 就是 ${decimalText(parseDecimal(kept[bare]!.n)!)}/100。`]),
-      ...(marked === "" ? [] : [`「${cut(title)}」里${marked}读的。`]),
-    ],
+      ...(turned === undefined ? [] : [`里的 ${cut(cells[turned]!.text)} 是按 ${said(parseDecimal(kept[turned]!.n)!)} 读的。`]),
+      ...(bare === undefined ? [] : [`里的 ${cut(cells[bare]!.text)} 是按 ${kept[bare]!.n}% 读的，写进 calc 就是 ${decimalText(parseDecimal(kept[bare]!.n)!)}/100。`]),
+      ...(marked === "" ? [] : [`里${marked}读的。`]),
+    ].map((text) => ({ of: title, says: () => text })),
   };
 }
 /** What each cell of a column says as a day, the same way round in all of them. */
@@ -487,7 +487,7 @@ function sorted({ lines, cells }: Block, { hi, lo, titles }: Header, numbers: Re
 // --- (5. the rows the model wants: sent-choice.ts) 6. the columns as they are written again ------------------------------------------------------------------------------------------
 
 /** A column as it is written again, its values row by row; `not`: the rows whose cells say something else than it is asked for; `notes`: how some were read. */
-export type Typed = { column: Column; values: Value[]; not: number[]; notes: string[] };
+export type Typed = { column: Column; values: Value[]; not: number[]; notes: Fact[] };
 /** The rows of a column to write: `cells[r]` for each of `rows`. */
 type Taken = { title: string; cells: readonly SentCell[]; rows: readonly number[] };
 
@@ -562,15 +562,24 @@ function cellsOf(titles: readonly string[], cells: SentCell[][], days: (c: numbe
 }
 /**
  * `rows` in the order a running total goes: a statement has its newest row on top (`up`), and one in no order at all is put in that of its days.
- * It is the column `first`'s to say, or else the first one's whose every cell says when it was; `along`: there is one.
+ * It is the column `first`'s to say, or else the first one's whose every cell says when it was; `along`: there is one. `last`: a chart by the month
+ * takes the last row of each. In its column of months every row of one is alike, so where days and bare months are mixed, or have no year, the rows
+ * themselves stand in the order written: a month alone before all its days, a row without either at the end.
  */
-function inOrder({ titles, cells, daysOf, whenIn }: Cells, rows: readonly number[], first: number | undefined, over: Over): { rows: number[]; up: boolean; along: boolean; read: string[] } {
+function inOrder({ titles, cells, daysOf, whenIn }: Cells, rows: readonly number[], first: number | undefined, over: Over, last = false): { rows: number[]; up: boolean; along: boolean; read: string[] } {
   const adding = over.columns.some((c) => isRunning({ calc: calcOf(c) }));
   const two = (n = 0): string => String(n).padStart(2, "0");
   const when = (c: number, r: number): string => {
     const t = whenIn(c, r);
     return t === null ? "" : `${t.year ?? "----"}-${two(t.month)}-${two(t.date)} ${daysOf(c).of(cells[c]![r]!)?.clock ?? ""}`;
   };
+  const sorted = (by: ReadonlyMap<number, string>): number[] => [...rows].sort((a, b) => Number(by.get(a) === "") - Number(by.get(b) === "") || (by.get(a)! < by.get(b)! ? -1 : by.get(a)! > by.get(b)! ? 1 : a - b));
+  if (last && first !== undefined) {
+    const whens = new Map(rows.map((r) => [r, when(first, r)]));
+    const there = [...whens.values()].filter((w) => w !== "");
+    const order = orderOf(there);
+    if (there.some((w) => w.startsWith("-") || w.includes("-00")) && (order === 0 || (order === -1 && there.length < rows.length))) return { rows: sorted(whens), up: false, along: there.length === rows.length, read: [`「${cut(titles[first]!)}」不是按先后排的，行按日期重新排过，每个月取最后一天的。`] };
+  }
   for (const c of new Set([...(first === undefined ? [] : [first]), ...cells.keys()])) {
     if (cells[c]!.length === 0 || rows.length === 0 || when(c, rows[0]!) === "") continue;
     const whens = new Map(rows.map((r) => [r, when(c, r)]));
@@ -579,7 +588,7 @@ function inOrder({ titles, cells, daysOf, whenIn }: Cells, rows: readonly number
     const as = { rows: [...rows], up: order === -1, along: true, read: [] as string[] };
     if (order !== 0 || !adding) return as;
     if ([...whens.values()].some((w) => w.startsWith("-") || w.includes("-00"))) return { ...as, read: [`「${cut(titles[c]!)}」不是按先后排的，累计是按行从上往下加的。`] };
-    return { ...as, rows: as.rows.sort((a, b) => (whens.get(a)! < whens.get(b)! ? -1 : whens.get(a)! > whens.get(b)! ? 1 : a - b)), read: [`「${cut(titles[c]!)}」不是按先后排的，行按日期重新排过，再从最早的一行累加。`] };
+    return { ...as, rows: sorted(whens), read: [`「${cut(titles[c]!)}」不是按先后排的，行按日期重新排过，再从最早的一行累加。`] };
   }
   return { rows: [...rows], up: false, along: false, read: [] };
 }
@@ -688,7 +697,7 @@ function take(at: Found, over: Over, chart: ChartWords | null, rule: Rule, clean
     for (const r of named) cells[names]![r] = { text: dated(cells[names]![r]!.text, timeOf(names, r)!, english) };
     read.push(`「${cut(titleOf(names))}」和「${cut(titleOf(yearsOf(names)!))}」合成了一个名字，如「${cells[names]![named[0]!]!.text}」。`);
   }
-  const order = inOrder(sheet, data, names, over);
+  const order = inOrder(sheet, data, names, over, chart?.month === true && values.some((c) => isState({ title: titleOf(c) })));
   data = order.rows;
   read.push(...order.read);
   // (Hours written as a clock says them are no numbers, and nobody's to make into some.)
@@ -739,7 +748,7 @@ function take(at: Found, over: Over, chart: ChartWords | null, rule: Rule, clean
   }
   if (found.all !== null) {
     const of = columns.filter((c) => isNumber(made.get(c)!.column) && beside(c) && countedIn(titleOf(c)) === null && !found.units.has(c));
-    read.push(`表上面写着单位是${cut(found.all.unit)}${of.length > 0 ? `，算作${quoted(of.map(titleOf))}的单位；不是就在 columns 里写这一列的 unit` : ""}。`);
+    read.push((most) => `表上面写着单位是${cut(found.all!.unit)}${of.length > 0 ? `，算作${quoted(of.map(titleOf), most)}的单位；不是就在 columns 里写这一列的 unit` : ""}。`);
   }
   if (totals.length > 0) read.push((most) => `${rowsSaid(ats(totals.map((t) => t.r)), most)}是合计或平均（${quoted(totals.map((t) => t.word || "没有名字"), most)}），没有当成数据。`);
   const notes = [...found.notes, ...block.notes, ...rest.notes].sort((a, b) => a.at - b.at);

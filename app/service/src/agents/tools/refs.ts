@@ -1,3 +1,4 @@
+import { numbersAmong } from "../../attachments/making/sent-cells.ts";
 import { CITES_MAX, WEB_CITES_MAX, type Cite, type CiteRef, type MessageRef, type WebSource } from "../../messages/lookups.ts";
 import { withoutMarkPlaced } from "../runtime/prompt.ts";
 import { CLOSE, fileNumber, INSIDE_MAX, MAX_NUMBER, OPEN, pendingStart, beginsToken, tokenRef } from "./tokens.ts";
@@ -43,7 +44,7 @@ export class RunRefs {
   private readonly read = new Map<string, string[]>();
   /** The files this reply asked `read_file` for, whether they could be read or not. */
   readonly opened = new Set<string>();
-  /** The numbers in what the run was shown (`plant`), without their sign; what commas part may be one or several. */
+  /** The numbers in what the run was shown (`plant`), without their sign, in every way they may be meant: `1 500` is 1500 and 1 and 500, 「1.5 万」 15000 and 1.5. */
   private readonly numbers = new Set<string>();
   /** Those of them that stand anywhere but in the pages of a table it read. */
   private readonly said = new Set<string>();
@@ -68,7 +69,8 @@ export class RunRefs {
     const normalised = text.normalize("NFKC");
     for (const ref of tokensIn(text, this.webOffered)) this.planted.add(ref);
     if (normalised !== text) for (const ref of tokensIn(normalised, this.webOffered)) this.planted.add(ref);
-    for (const n of numbersIn(normalised)) for (const one of [n, ...n.split(",")]) for (const among of table ? [this.numbers] : [this.numbers, this.said]) among.add(plainNumber(one));
+    const shown = [...numbersIn(normalised).flatMap((n) => [n, ...n.split(",")]).map(plainNumber), ...numbersAmong(normalised)];
+    for (const n of shown) for (const among of table ? [this.numbers] : [this.numbers, this.said]) among.add(n);
   }
 
   /** Whether every number of `text` stands in what the run was shown; `besides`: elsewhere than in the pages of a table. */

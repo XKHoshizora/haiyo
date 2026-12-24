@@ -247,7 +247,7 @@ export function chartOf(asked: unknown, table: Table, clean: (text: string) => s
       why.push(`${quoted(alone.map(titleOf))}没有写 total，名字相同的行没有合在一起，是一行一行画的。`);
     }
   }
-  const combined = repeated && list.length === groups.size;
+  const joined = repeated && list.length === groups.size;
   /** Row `r` after row `s` in time: by their days, else by where they stand. */
   const later = (r: number, s: number): boolean => {
     const [a, b] = [r, s].map((x) => String(sheet.rows[x]![names]));
@@ -282,6 +282,8 @@ export function chartOf(asked: unknown, table: Table, clean: (text: string) => s
     if (pointless.length > 0) return none(`${quoted(pointless.map(titleOf))}在有日期的行里一个数都没有，图没有画。换一列有数的。`);
     why.push(`有 ${undated} 行没有日期，没有画在${as === "line" ? "线上" : "图里"}。`);
   }
+  // (Rows that are on no picture were not put together on it.)
+  const combined = joined && list.some((n) => n.rows.length > 1);
   if (as === "line") {
     if (list.length > CHART_POINTS) {
       // (Of a file somebody sent, a column put together by the month is added up without being asked to be.)

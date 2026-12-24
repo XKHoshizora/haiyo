@@ -101,10 +101,13 @@ export const charCount = (s: string): number => Array.from(s).length;
 
 /** A title or name as it is compared with another: NFKC, trimmed, spaces folded, case folded fully (`Straße` is `STRASSE`). */
 export const key = (s: string): string => s.normalize("NFKC").trim().replace(/\s+/g, " ").toUpperCase().toLowerCase();
-/** What somebody wrote, with full-width letters, digits and signs, and half-width kana, as plain ones; and nothing else as another: `B²` is no `B2`, 「①」 no 1. */
-export const folded = (text: string): string => text.replace(/[\uFF00-\uFFEF\u3000]+/g, (wide) => wide.normalize("NFKC")).trim();
-/** Without white space, but between two digits: 「25 mm」 is 「25mm」, `1 2` is no 12. */
-export const spaceless = (text: string): string => text.replace(/\s+/g, " ").replace(/(?<!\d) | (?!\d)/g, "");
+/** What somebody wrote, with full-width letters, digits and signs, half-width kana and the spaces of other widths as plain ones; and nothing else as another: `B²` is no `B2`, 「①」 no 1. */
+export const folded = (text: string): string => text.replace(/[\uFF00-\uFFEF\u3000\u00A0\u2000-\u200A\u202F\u205F]+/g, (wide) => wide.normalize("NFKC")).trim();
+/** A letter of a writing that parts its words by spaces. */
+const LETTER = String.raw`[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}]\p{M}*`;
+const LOOSE_SPACE = new RegExp(String.raw`(?<!\d(?= \d)|${LETTER}(?= ${LETTER})) `, "gu");
+/** Without white space, but between two digits or two such letters: 「25 mm」 is 「25mm」, `1 2` is no 12 and `Ann A` no `Anna`. */
+export const spaceless = (text: string): string => text.replace(/\s+/g, " ").replace(LOOSE_SPACE, "");
 /** A name in a cell as it is one with another, on a picture or in a filter: in capitals or not. */
 export const nameKey = (text: string): string => spaceless(folded(text)).toUpperCase().toLowerCase();
 
@@ -253,6 +256,9 @@ export function isRunning({ calc }: Pick<Column, "calc">): boolean {
     return false;
   }
 }
+
+/** Whether a calc is a running sum itself, or several added up; no quotient of one, and none with something else added. */
+const sumsUp = (e: Expr): boolean => e.k === "run" || (e.k === "group" && sumsUp(e.e)) || (e.k === "op" && (e.op === "+" || e.op === "-") && sumsUp(e.a) && sumsUp(e.b));
 
 /** Parses a calc against `titles` (each column's `key`): plain numbers, `[title]`, `+ - * / ( )` (`×` `÷` and full-width signs too), `累计([title])`. */
 export function parseCalc(source: string, titles: readonly string[], clean: (text: string) => string = (text) => text): Expr {
@@ -479,6 +485,11 @@ export interface FileNumber {
   v: string;
   f?: string;
 }
+/**
+ * What is told of the column `of`: `where`, its title, and what it `says`, in which it is called `title`. Columns of which the same is true are told of
+ * in one sentence (sent-receipt.ts `told`). `done`: only if the chart put rows together.
+ */
+export type OfColumn = { of: string; where?: string; done?: true; says(most: number, title: string): string };
 /** A calculated table: the stored form, and the numbers as the file holds them. */
 export interface Checked {
   table: Table;
@@ -487,7 +498,7 @@ export interface Checked {
   /** Per sheet, per column: the declared total as the file holds it. */
   totals: Array<Array<FileNumber | undefined>>;
   /** What could not be worked out of `theirs` and was left empty: a fact a column. */
-  left: string[];
+  left: Array<string | OfColumn>;
 }
 /**
  * Who wrote the numbers of a table: the model, now (`model`); this code, a table made here that is written again (`ours`); a person, in
@@ -839,7 +850,7 @@ export function excelShown(format: Format, x: number): string {
  */
 function calculate(sheets: Sheet[], exprs: Array<Array<Expr | undefined>>, exact: readonly Exact[], whose: readonly boolean[]): CheckOutcome {
   const problems: Problem[] = [];
-  const left: string[] = [];
+  const left: Checked["left"] = [];
   const problem = (text: string) => void problems.push({ check: "formula", text });
   const file: Checked["file"] = [];
   const totals: Checked["totals"] = [];
@@ -933,10 +944,10 @@ function calculate(sheets: Sheet[], exprs: Array<Array<Expr | undefined>>, exact
         formulas[r]![c] = formula;
         sheet.rows[r]![c] = col.type === "date" ? isoOfSerial(Number(own.p)) : toNumber(own);
       }
-      if (isRunning(col)) left.push(...runningSaid(sheet, c, refsOf(e), where));
+      if (sumsUp(e)) left.push(...runningSaid(sheet, c, refsOf(e), where));
       const which = (rows: readonly number[]): string => `第 ${rows.slice(0, 5).join("、")}${rows.length > 5 ? " 等" : ""} 行`;
-      if (empty.length > 0) left.push(`${where}「${col.title}」有 ${empty.length} 行算不出来（用到的格子没有数、除以 0，或算出来不是日期），空着：新文件数据的${which(empty)}。`);
-      if (partly.length > 0) left.push(`${where}「${col.title}」有 ${partly.length} 行用到了空格子，空的当成没有：新文件数据的${which(partly)}。`);
+      if (empty.length > 0) left.push({ of: col.title, where, says: () => `有 ${empty.length} 行算不出来（用到的格子没有数、除以 0，或算出来不是日期），空着：新文件数据的${which(empty)}。` });
+      if (partly.length > 0) left.push({ of: col.title, where, says: () => `有 ${partly.length} 行用到了空格子，空的当成没有：新文件数据的${which(partly)}。` });
     }
     const last = sheet.rows.length + 1;
     const sheetTotals: Array<FileNumber | undefined> = [];
