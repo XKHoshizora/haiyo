@@ -205,6 +205,17 @@ describe("关于你 and the 称呼 on 确认", () => {
     expect(await changes(agent.id)).toEqual([]);
   });
 
+  it("a 称呼 that is the Agent's own name is not the owner's: the card names none, and none is set", async () => {
+    const { owner, conv, agent } = await owned();
+    await answered(owner, conv, proposal({ call: agent.name }));
+    const reply = await lastFromAgent(owner, conv, agent.id);
+    expect(reply.proposal).toMatchObject({ status: "open", persona: PERSONA });
+    expect(reply.proposal.appellation ?? null).toBeNull();
+    const res = await confirm(owner, agent.id, reply.proposal.id);
+    expect(res.status).toBe(200);
+    expect(res.json.ownerAppellation ?? null).toBeNull();
+  });
+
   it("修改后确认: the owner edits or removes items and the 称呼; what breaks the rules is 400 and changes nothing", async () => {
     const { owner, agent, id } = await proposed();
     for (const bad of [

@@ -8,7 +8,7 @@ import { applyLedger, ensureAccount, formatPoints, freshAccountingDay, lockAccou
 import { mailCounts } from "./auth/mail-sender.ts";
 import { INVITE_PREFIX, MAX_INVITE_USES, listInvites } from "./auth/invites.ts";
 import { MAX_INVITE_TTL_HOURS } from "./admin/commands/invites.ts";
-import { loadConfig } from "./config.ts";
+import { loadConfig, loadWordsConfig } from "./config.ts";
 import { createDb, type Db } from "./db.ts";
 import { roleState } from "./db-role.ts";
 import { errorLine, exitOnUncaught } from "./log-errors.ts";
@@ -19,7 +19,6 @@ import { expireWhispers, removeOldWhispers, WHISPER_KEEP_DAYS, WHISPER_OPEN_DAYS
 import { deliverReminders } from "./metering/reminders.ts";
 import { askHidden } from "./prompt.ts";
 import { checkTextKeys, holdTextKeys } from "./words/known.ts";
-import { parseTextKeys } from "./words/lock.ts";
 import { CONFIRM_FLAG, DOWN_REMOVES, PRODUCTION_FLAG, migrateForDeploy, undoMigration } from "./migrate.ts";
 
 // An error a command does not catch is written as the service's log writes one (log-errors.ts): never a database error's row.
@@ -45,14 +44,15 @@ function databaseUrl(): string {
 
 /**
  * The database, for a command that prints what people wrote or writes it: with the keys, and only when they are this database's, as the
- * server makes sure at its start (words/known.ts). It never makes a key's record: that is the server's. (`migrate` and `database:account`
- * have to do with no word of anybody's, and run without.)
+ * server makes sure at its start (words/known.ts). A command locks what it writes, as the server does, so the first of the two makes the
+ * key's record. (`migrate` and `database:account` have to do with no word of anybody's, and run without.)
  */
 async function openDb(url: string, options?: Parameters<typeof createDb>[1]): Promise<Db> {
-  holdTextKeys({ textKeys: process.env.TEXT_KEYS ? parseTextKeys(process.env.TEXT_KEYS) : null });
+  const words = loadWordsConfig();
+  holdTextKeys(words);
   const db = createDb(url, options);
   try {
-    await checkTextKeys(db, false);
+    await checkTextKeys(db, words.sealWords);
   } catch (err) {
     await db.close().catch(() => {});
     throw err;

@@ -1,5 +1,5 @@
 import { useMounted } from "../ui/lifecycle.js";
-import React, { useEffect, useId, useRef, useState } from "react";
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { PRODUCT_NAME, titled } from "../brand.js";
 import { BrandMark, Btn, Field, Notice, TextLink, focusInvalid } from "../ui/primitives.jsx";
 import { fieldOf, messageFor, needsRegistration, verifyMessage } from "./errors.js";
@@ -352,7 +352,8 @@ export function Register({ api, signedIn }) {
 /** A link that verified nothing (one that did ends at the sign-in, or in the app). Keep only the service's outcome across a refresh, never the link's token. */
 export function Verify({ api, error, signedIn }) {
   const mailDelivered = useMailDelivered(api);
-  useEffect(() => {
+  // (Before the page is shown: a link of it pressed at once would otherwise be taken back by this.)
+  useLayoutEffect(() => {
     navigate(error ? `/verify?error=${error}` : "/verify", { replace: true });
   }, [error]);
   const next = signedIn ? <Link to="/">进入应用</Link> : <Link to="/signin" primary>去登录</Link>;

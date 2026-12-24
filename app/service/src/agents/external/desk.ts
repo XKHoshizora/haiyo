@@ -9,6 +9,7 @@ import type { StoredMessage } from "../../messages/model.ts";
 import { currentMembership } from "../../conversations/store.ts";
 import { uuidParam } from "../../schemas.ts";
 import { accountEligible, requirePrincipal } from "../../session.ts";
+import { didOpen } from "../../words/lock.ts";
 import { lockAgent } from "../store.ts";
 import { DESK_JOB_AT_WORK as active } from "./detach.ts";
 import type { OwnerChatAccess } from "./chat.ts";
@@ -197,6 +198,11 @@ export async function exchangeDesk(t: Tx, access: OwnerChatAccess, op: Exchange,
     return result;
   }
   if (op.take) {
+    // (A line that did not open is not handed over: a computer would work at the sentence that says so. Its owner sees that it failed.)
+    if (!didOpen(job.command)) {
+      await t.query("update external_desk_jobs set command = null, state = 'failed' where agent_id = $1 and request_id = $2", key);
+      return result;
+    }
     const handed = await t.query(
       `update external_desk_jobs set command = null, state = 'handed', handed_at = clock_timestamp(), lease_until = clock_timestamp() + $3 * interval '1 second'
         where agent_id = $1 and request_id = $2 and state = 'waiting' and created_at > clock_timestamp() - $4 * interval '1 hour' returning lease_until, clock_timestamp() as now`,

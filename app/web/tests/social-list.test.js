@@ -301,25 +301,29 @@ describe("the composer's reason, by the service's code", () => {
 
 it("a muted chat keeps all its unread inside but only calls to me follow live arrivals, a failed read and an unmute on another device", () => {
   const id = sid(10);
-  const entry = group(id, { muted: true, lastSeq: 4, unread: 4, unreadMentions: 1 });
-  let s = M.applySync(M.initial(), syncOf([entry], [wire(id, 4, ANN)], PEOPLE));
+  const entry = group(id, { muted: true, lastSeq: 40, unread: 40, unreadMentions: 1 }); // (the call is older than the lines held)
+  let s = M.applySync(M.initial(), syncOf([entry], Array.from({ length: 30 }, (_, i) => wire(id, 11 + i, ANN)), PEOPLE));
   const check = (inside, tab) => {
     const v = toView(s);
     expect(v.convs[id].unread).toBe(inside);
     expect(unreadTotal(v)).toBe(tab);
   };
-  check(4, 1);
+  check(40, 1);
   const arrived = (seq, who) => {
     s = M.applyMessage(s, { ...wire(id, seq, ANN), mentions: [{ id: who, start: 0, length: 2 }] }).state;
   };
-  arrived(5, BO);
-  arrived(6, ME_ID);
-  arrived(7, BO);
-  check(7, 2);
-  s = M.markReading(s, id, 7);
+  arrived(41, BO);
+  arrived(42, ME_ID);
+  arrived(43, BO);
+  check(43, 2);
+  s = M.markReading(s, id, 43);
   check(0, 0);
+  // Failed: what is held shows at once, the service says the rest.
   s = M.markReadDone(s, id, null);
-  check(7, 2);
-  s = M.applyConversation(s, { ...entry, muted: false, lastSeq: 7, unread: 7 });
-  check(7, 7);
+  check(33, 1);
+  expect(s.conversations[id].recount).toBe(true);
+  s = M.applyConversation(s, { ...entry, lastSeq: 43, unread: 43, unreadMentions: 2 });
+  check(43, 2);
+  s = M.applyConversation(s, { ...entry, muted: false, seatVersion: 2, lastSeq: 43, unread: 43 });
+  check(43, 43);
 });

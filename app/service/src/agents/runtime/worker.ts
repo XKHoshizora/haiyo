@@ -1475,7 +1475,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
                     // An already open poll or a second offer never made the card that will be posted.
                     input: toolCall.name === GENERATE_IMAGE ? ran.outcome.drawing : isCard(toolCall.name) && !madeCard ? undefined : toolCall.input,
                     ...(madeCard && endsWithCard ? { terminal: true } : {}),
-                    ...(kind === "search" ? { found: ran.outcome.found?.length ?? 0 } : {}),
+                    ...(kind === "search" ? { found: ran.outcome.found?.length ?? 0, ...(ran.outcome.lookedTo === undefined ? {} : { lookedTo: ran.outcome.lookedTo }) } : {}),
                     ...(kind === "web" ? { pages: pagesOf(ran.outcome.output), excerpts: excerptsOf(ran.outcome.output) } : {}),
                   };
                 }

@@ -5,6 +5,7 @@ import { GENERATE_IMAGE, PROMPT_MAX } from "../src/agents/tools/image.ts";
 import { api, signUp } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
+import { holding } from "./helpers/holding.ts";
 import { plainPng } from "./helpers/images.ts";
 import { grant } from "./helpers/metering.ts";
 import { scriptedGateway } from "./helpers/models.ts";
@@ -93,12 +94,12 @@ describe("what lives only as long as the drawing's reply", () => {
       expect(privatePart(read.json)).toBe(false);
     }
     expect(lines.some((line) => line.includes(mark) || line.includes(locked))).toBe(false);
-    const copies = async () => (await db.query(
-      `select 1 from messages where conversation_id = $1 and body::text like $2
-       union all select 1 from agent_runs r where conversation_id = $1 and to_jsonb(r)::text like $2
-       union all select 1 from image_generations g where conversation_id = $1 and to_jsonb(g)::text like $2`,
-      [conv, `%${mark}%`],
-    )).rowCount;
+    const copies = () => holding(db, mark,
+      `select body as words from messages where conversation_id = $1
+       union all select to_jsonb(r) from agent_runs r where conversation_id = $1
+       union all select to_jsonb(g) from image_generations g where conversation_id = $1`,
+      [conv],
+    );
     expect(await copies()).toBe(1);
     // Start again while the picture is still readable. If the file had gone first, a missing call in
     // the new topic would prove nothing about the cutoff. Neither action should edit the old reply.

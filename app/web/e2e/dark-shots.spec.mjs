@@ -7,18 +7,17 @@
 // browser's theme-color, and 外观 › 深色 kept across a reload on a light system. Seeded people and Agents only (generated names, fake keys).
 import { prepareErrand } from "./support/errands.mjs";
 import { mkdirSync } from "node:fs";
-import { createRequire } from "node:module";
 import path from "node:path";
 import { test, expect } from "./support/fixtures.mjs";
 import { befriend, grantPoints, sendApi } from "./support/accounts.mjs";
 import { agentMessagesWith, chatPane, messageList, openChat, sendFile, sendText } from "./support/app.mjs";
 import { canControlService, restartService } from "./support/control.mjs";
 import { addWebSources } from "./support/db.mjs";
-import { E2E_DATABASE, SERVICE_DIR, e2eDatabaseUrl } from "./support/env.mjs";
 import { png } from "./support/files.mjs";
 import { judgeStub } from "./support/judge-stub.mjs";
 import { modelStub } from "./support/model-stub.mjs";
 import { addApi, agentApi, groupApi } from "./support/tools.mjs";
+import { withDatabase } from "./support/words.mjs";
 
 const SHOTS = (process.env.DARK_SHOTS ?? "").trim();
 const SIZES = { "390x844": { width: 390, height: 844 }, "1280x800": { width: 1280, height: 800 } };
@@ -47,22 +46,15 @@ test.beforeEach(async () => {
 });
 
 /** Marks Agent `agentId`'s reply `seq` in `conversationId` as a picture that was not drawn (its stored note): its failed card. */
-async function pictureNotDrawn(conversationId, seq) {
-  const pg = createRequire(path.join(SERVICE_DIR, "package.json"))("pg");
-  const client = new pg.Client({ connectionString: e2eDatabaseUrl() });
-  await client.connect();
-  try {
-    const { rows } = await client.query("select current_database() as name");
-    if (rows[0].name !== E2E_DATABASE) throw new Error(`refusing to change database ${rows[0].name}`);
-    const { rowCount } = await client.query(
-      `update messages set body = body || '{"pictureNote": {"status": "not_made"}}'::jsonb where conversation_id = $1 and seq = $2`,
-      [conversationId, seq],
-    );
+const pictureNotDrawn = (conversationId, seq) =>
+  withDatabase(async (client) => {
+    const { rowCount } = await client.query("update messages set body = body || $3::jsonb where conversation_id = $1 and seq = $2", [
+      conversationId,
+      seq,
+      JSON.stringify({ pictureNote: { status: "not_made" } }),
+    ]);
     if (rowCount !== 1) throw new Error("no such message");
-  } finally {
-    await client.end();
-  }
-}
+  });
 
 /** `senderId`'s message in `conversationId` whose text holds `tag`, as `person` reads it. */
 async function messageOf(person, conversationId, senderId, tag) {

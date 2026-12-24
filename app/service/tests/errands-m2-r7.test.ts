@@ -23,6 +23,7 @@ import { SITE_ENV } from "./helpers/agents.ts";
 import { seedErrand, type SeededErrand } from "./helpers/errands.ts";
 import { hermetic } from "./errands-b-config.ts";
 import { useApp } from "./helpers/harness.ts";
+import { saying } from "./helpers/holding.ts";
 import { scriptedJudge } from "./helpers/judge.ts";
 import { scriptedGateway, type ScriptedGateway } from "./helpers/models.ts";
 
@@ -44,6 +45,8 @@ const config = (): Config => ({
 });
 const log = { info: () => {}, error: () => {}, warn: () => {}, debug: () => {} };
 const cleanJudge = () => scriptedJudge().answer(() => ({ "reveals_*": 0.1 }));
+const dropNote = async (ownerId: string, text: string) =>
+  db.query("delete from owner_notes where id = any($1::uuid[])", [await saying(db, text, "select id, text as words from owner_notes where owner_id = $1", [ownerId])]);
 
 function rig(
   o: {
@@ -393,7 +396,7 @@ describe("R7 fix round 1 (errm2-R7-review-codex.md)", () => {
     let calls = 0;
     const w = rig({
       beforeCall: async () => {
-        if (calls++ === 0) await db.query("delete from owner_notes where owner_id = $1 and text = $2", [r.a.id, ALWAYS.listed]);
+        if (calls++ === 0) await dropNote(r.a.id, ALWAYS.listed);
       },
     });
     w.gateway.reply(`我主人说：${ALWAYS.listed}。`).reply("我主人补充一下：五月二号到六号他都有空。");
@@ -419,7 +422,7 @@ describe("R7 fix round 1 (errm2-R7-review-codex.md)", () => {
     let calls = 0;
     const w = rig({
       beforeCall: async () => {
-        if (calls++ === 0) await db.query("delete from owner_notes where owner_id = $1 and text = $2", [r.a.id, ALWAYS.listed]);
+        if (calls++ === 0) await dropNote(r.a.id, ALWAYS.listed);
       },
     });
     w.gateway.reply(`我主人说：${NEVER.vault}。`).reply("我主人补充一下：五月二号到六号他都有空。");
@@ -444,11 +447,11 @@ describe("R7 fix round 1 (errm2-R7-review-codex.md)", () => {
         if (calls === 1) {
           const saved = (await db.query("select errand_basis from agent_runs where id = $1", [r.run])).rows[0]!;
           expect(saved.errand_basis === basisHash(await guardState(db, r.errand.id, 1))).toBe(true);
-          await db.query("delete from owner_notes where owner_id = $1 and text = $2", [r.a.id, ALWAYS.listed]);
+          await dropNote(r.a.id, ALWAYS.listed);
         }
         // (A vault note of A's typed meanwhile: an unreleased item more, so the basis moves again.)
         if (calls === 2) await db.query("insert into owner_notes (owner_id, text, vault) values ($1, $2, true)", [r.a.id, "新加的保险箱笔记"]);
-        if (calls === 3) await db.query("delete from owner_notes where owner_id = $1 and text = $2", [r.a.id, NEVER.vault]);
+        if (calls === 3) await dropNote(r.a.id, NEVER.vault);
       },
     });
     w.gateway.reply("第一次").reply("第二次").reply("还在核对。").reply("第三次");

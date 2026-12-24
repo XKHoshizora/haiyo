@@ -38,8 +38,8 @@ async function signedIn(email: string, password: string) {
 
 /** The demo group as the reviewer reads it: its members' handles and its messages (sender handle, kind, text). */
 async function demoGroup(reviewer: { cookie: string }) {
-  const { rows } = await db.query<{ id: string }>("select id from conversations where type = 'group' and title = 'Weekend plans' and closed_at is null order by created_at desc limit 1");
-  const id = rows[0]!.id;
+  const { rows } = await db.query<{ id: string; title: string }>("select id, title from conversations where type = 'group' and closed_at is null order by created_at desc");
+  const id = rows.find((r) => r.title === "Weekend plans")!.id;
   const members = await api<{ members: Array<{ handle: string; kind: string }> }>(app, reviewer, "GET", `/api/conversations/${id}/members`);
   const handles = await db.query<{ id: string; handle: string }>(
     "select p.id, coalesce(o.handle::text || '.', '') || p.handle::text as handle from principals p left join principals o on o.id = p.owner_id",

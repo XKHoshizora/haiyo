@@ -59,9 +59,10 @@ describe("127: the receipts of desk turns", () => {
     await expect(receipt(b, "s1/t1", 0, "s1")).rejects.toThrow(/external_desk_turns_pkey/);
     await expect(receipt(b, "s1/t2", 0, "s2")).rejects.toThrow(/external_desk_turns/);
     await expect(receipt(b, "s1/t3", -1, "s1")).rejects.toThrow(/external_desk_turns/);
-    await expect(receipt(b, "s1/t4", 0, "s1", "not a hash")).rejects.toThrow(/external_desk_turns/);
     try {
       await undoAfter(url, NAME);
+      // (A plain hash and nothing else, until a hash of words is made with a key: 179.)
+      await expect(receipt(b, "s1/t4", 0, "s1", "not a hash")).rejects.toThrow(/external_desk_turns/);
       // REFUSED while a receipt is kept: the plugin would have its recorded turns taken again by a site with 127 back.
       await expect(undoMigration(url, NAME, sure)).rejects.toThrow(/127 Down refused \(1: receipts\): 2 /);
       expect(await last()).toBe(NAME);

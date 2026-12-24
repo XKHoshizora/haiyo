@@ -6,6 +6,7 @@ import { createDb, type Db } from "../../src/db.ts";
 import { externalRowsExist } from "../../src/agents/external/wire.ts";
 import { settled as memoryCountsSettled } from "../../src/memory/stats.ts";
 import { testDatabaseUrl } from "./env.ts";
+import { nothingLeftOpen } from "./left-open.ts";
 import { smallRole, smallUrl } from "./small-role.ts";
 
 const MIGRATIONS_TABLE = "pgmigrations";
@@ -222,13 +223,17 @@ async function untilIdle(app: FastifyInstance, db: Db, backgroundWorker: boolean
  * wake-ups wait; what they asked for is claimed once released), the hub's heartbeat and the push's own timer (its counters
  * and its expired-phone sweep, src/push/notify.ts) have no timer under the harness
  * (`BuildOptions.heartbeat`, `BuildOptions.pushTimer`), and the sweeps none unless a file asks for one (`useApp`); the proactive scheduler's and the
- * memory reviewer's timers are part of their `idle()`.
+ * memory reviewer's timers are part of their `idle()`. Before the rows go, that none of them has open words (`nothingLeftOpen`).
  */
-export async function betweenTests(app: FastifyInstance, db: Db, backgroundWorker: boolean): Promise<void> {
+export async function betweenTests(app: FastifyInstance, db: Db, backgroundWorker: boolean, openWords = false): Promise<void> {
   const release = app.agentWorker.hold();
   try {
     await untilIdle(app, db, backgroundWorker);
-    await truncateAll(db);
+    try {
+      if (!openWords) await nothingLeftOpen(db);
+    } finally {
+      await truncateAll(db);
+    }
   } finally {
     release();
   }
@@ -269,14 +274,18 @@ export function useApp(
       greeting?: boolean;
       /** The errands' sweep by itself (first run after start, timer) while `ERRANDS.enabled`: off unless a file asks (`app.errandsSweep.run()` by hand). */
       errandsSweepTimer?: boolean;
+      /** The file writes open words into locked columns on purpose: nothing asks for them after its tests (helpers/left-open.ts). */
+      openWords?: boolean;
     } = {},
 ): { app: FastifyInstance; db: Db; clock: TestClock } {
-  const { env, config: configured, logStream, sweepInitialDelayMs, answerFloor = NO_ANSWER_FLOOR, allowInsecureLocal, catalogFetch, catalogRandom, agentWorker, staleRunSweep = false, proactive = false, memory = false, tools = false, greeting = false, errandsSweepTimer = false, mail, apnsOrigins, timersNow, ...overrides } =
+  const { env, config: configured, logStream, sweepInitialDelayMs, answerFloor = NO_ANSWER_FLOOR, allowInsecureLocal, catalogFetch, catalogRandom, agentWorker, staleRunSweep = false, proactive = false, memory = false, tools = false, greeting = false, errandsSweepTimer = false, mail, apnsOrigins, timersNow, openWords = false, ...overrides } =
     extra;
   const clock = testClock();
   const options: BuildOptions = {
     answerFloor,
     staleRunSweep,
+    // Nor does the job that locks what is open run by itself (tests/words-job.test.ts calls it).
+    wordsJob: false,
     proactive,
     memory: memory ? { now: clock.now, setTimer: clock.setTimer } : false,
     ...(tools ? {} : { tools: false as const }),
@@ -373,35 +382,21 @@ export function useApp(
 
   beforeEach(async () => {
     // Before the truncate, what the previous test left running is over, and nothing starts meanwhile (`betweenTests`).
-    await betweenTests(current(instance), current(database), agentWorker !== false);
+    await betweenTests(current(instance), current(database), agentWorker !== false, openWords);
   });
 
   afterAll(async () => {
     await instance?.close();
     if (appDatabase !== database) await appDatabase?.close();
-    // The database is emptied BEFORE each test, so a file's last test leaves its rows to the next file. An errand to a person, a tagged
-    // message or a held supplement makes 086's and 087's Down refuse — a migration test that rolls back in its beforeAll would be refused
-    // by rows that are none of its business (seen in the cloud's shards, 2026-12-06). A file that leaves such rows empties the errands
-    // (and what hangs on them) as it goes. One cheap look for every file; a schema below 086 has no such column: nothing to do.
-    if (database) {
-      const left = await database
-        .query("select exists (select 1 from errands where target_id = target_owner_id) or exists (select 1 from messages where errand_reply_of is not null) as found")
-        .then((r) => r.rows[0]?.found === true, () => false); // (a schema below 086 has no such column: nothing to do)
-      // So do audit rows the back office wrote: 092's Down refuses while one exists (a schema below 092 has no such table: nothing to do).
-      const audited = await database.query("select exists (select 1 from admin_audit) as found").then((r) => r.rows[0]?.found === true, () => false);
-      // By the harness's own clean-up (children first): `truncate errands cascade` is refused by the obligations' guard, and a first
-      // version of this swallowed that refusal and cleaned nothing (2026-12-07).
-      // So do external Agents' rows: the next file's app would be built WIRED by them (src/agents/external/wire.ts reads, at build,
-      // whether any exists) — a file that made none of them must not get the seam, the hub and their routes from a neighbour's last test.
-      const external = await externalRowsExist(database).catch(() => false);
-      // So do the back office's settings (站点模型) and what 模型与功能 and 供应商 wrote (site_versions, site_connections, migration 155):
-      // the next file's app reads them when it is built, before its first clean-up (a schema below 124 or 155 has no such table: nothing
-      // to do for it).
-      const settings = await database.query("select exists (select 1 from site_settings) as found").then((r) => r.rows[0]?.found === true, () => false);
-      const site = await database.query("select exists (select 1 from site_versions) or exists (select 1 from site_connections) as found").then((r) => r.rows[0]?.found === true, () => false);
-      if (left || audited || external || settings || site) await truncateAll(database, true);
+    // The database is emptied BEFORE each test, so a file's last test would leave its rows to the next file, which may be a migration's
+    // (a Down refuses what it cannot take back: 177's any locked word, 086's and 087's an errand to a person, 092's an audit row), or whose
+    // app is built by what it finds (external Agents' rows, the back office's settings). So each file leaves the tables empty.
+    try {
+      if (database && !openWords) await nothingLeftOpen(database);
+    } finally {
+      if (database) await truncateAll(database, true);
+      await database?.close();
     }
-    await database?.close();
     for (const [name, value] of previous) {
       if (value === undefined) delete process.env[name];
       else process.env[name] = value;

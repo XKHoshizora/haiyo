@@ -197,7 +197,7 @@ it("a reader who goes away ends the reading of the disk", async () => {
   }
 });
 
-it("relocking locks an old file in its place, once, and again under a new key; the erasure list is never locked; a file that is gone is nothing", async () => {
+it("relocking locks an old file in its place, once, and again under a new key; the erasure list is never locked; one that is not there is said to be missing", async () => {
   for (const size of [0, 10, PIECE, 2 * PIECE + 9]) {
     const bytes = randomBytes(size);
     lay("att-o", bytes);
@@ -216,7 +216,7 @@ it("relocking locks an old file in its place, once, and again under a new key; t
   await files.put(ERASURE_LIST_KEY, Buffer.from("an-id\n"));
   expect(await files.relock(ERASURE_LIST_KEY)).toBe(false);
   expect(lies(ERASURE_LIST_KEY).toString()).toBe("an-id\n");
-  expect(await files.relock("att-none")).toBe(false);
+  expect([await files.unlocked("att-none"), await files.relock("att-none")]).toEqual([null, null]);
   expect(readdirSync(path.join(dir, ".writing"))).toEqual([]);
 });
 
@@ -311,13 +311,16 @@ it("S3: a small first look tells the size and which object it is, by a 206, by a
   await expect(store(refusing("NoSuchKey")).start("att-1", 28)).rejects.toSatisfy(isMissingBlob);
 });
 
-it("the service's own store opens locked files and, until the words are locked too, writes new ones as they come", async () => {
-  const own = createBlobStore(loadConfig({
-    ...process.env, DATABASE_URL: "postgres://x@localhost/x", AUTH_SECRET: "x".repeat(40), PROVIDER_KEY_SECRET: "y".repeat(40), APP_ORIGIN: "http://localhost:5173", BLOB_DIR: dir,
+it("the service's own store locks new files; with TEXT_SEAL=read it writes them as they come, and opens those that are locked", async () => {
+  const own = (more: Record<string, string>) => createBlobStore(loadConfig({
+    ...process.env, DATABASE_URL: "postgres://x@localhost/x", AUTH_SECRET: "x".repeat(40), PROVIDER_KEY_SECRET: "y".repeat(40), APP_ORIGIN: "http://localhost:5173", BLOB_DIR: dir, ...more,
   }));
   const bytes = randomBytes(100);
-  await own.put("att-n", bytes);
-  expect(lies("att-n").equals(bytes)).toBe(true);
-  expect(await own.relock("att-n")).toBe(true);
-  expect((await read(await own.get("att-n"))).equals(bytes)).toBe(true);
+  await own({}).put("att-n", bytes);
+  expect(lies("att-n").includes(bytes)).toBe(false);
+  const back = own({ TEXT_SEAL: "read" });
+  expect((await read(await back.get("att-n"))).equals(bytes)).toBe(true);
+  await back.put("att-o", bytes);
+  expect(lies("att-o").equals(bytes)).toBe(true);
+  expect((await read(await own({}).get("att-o"))).equals(bytes)).toBe(true);
 });

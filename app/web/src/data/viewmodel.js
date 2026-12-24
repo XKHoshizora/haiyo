@@ -36,6 +36,17 @@ export function formatAt(ms, now) {
   return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`;
 }
 
+/** The day of an instant: "今天", "昨天", this year "11月3日", an earlier one "2025年11月3日". Local. */
+export function formatDay(ms, now) {
+  const d = dateAt(ms);
+  if (!d) return "";
+  const { n, daysAgo } = localDays(now);
+  if (ms >= daysAgo(0)) return "今天";
+  if (ms >= daysAgo(1)) return "昨天";
+  const day = `${d.getMonth() + 1}月${d.getDate()}日`;
+  return d.getFullYear() === n.getFullYear() ? day : `${d.getFullYear()}年${day}`;
+}
+
 const WEEKDAYS = ["日", "一", "二", "三", "四", "五", "六"];
 const clock = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 

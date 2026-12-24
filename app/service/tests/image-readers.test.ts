@@ -141,9 +141,9 @@ describe("the same projection for quote, search and push", () => {
     const conv = agent.conversationId as string;
     const picture = await file(conv, agent.id);
     const seq = await pictureReply(conv, agent.id, "一只淋雨的橘猫zq7", picture);
-    const inConv = await searchConversation(db, owner.id, conv, { q: "橘猫zq7", limit: 10 }, read);
+    const inConv = await searchConversation(app.deps, owner.id, conv, { q: "橘猫zq7", limit: 10 }, read);
     expect(inConv?.messages.map((m) => [m.seq, m.kind, m.attachment?.id])).toEqual([[seq, "text", picture.id]]);
-    const everywhere = await searchAll(db, owner.id, { q: "橘猫zq7", limit: 10 }, read);
+    const everywhere = await searchAll(app.deps, owner.id, { q: "橘猫zq7", limit: 10 }, read);
     expect(everywhere.messages.map((m) => [m.seq, m.attachment?.id])).toEqual([[seq, picture.id]]);
     const routed = await api(app, owner, "GET", `/api/conversations/${conv}/search?q=${encodeURIComponent("橘猫zq7")}`);
     expect(routed.status).toBe(200);

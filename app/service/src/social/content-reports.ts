@@ -9,7 +9,7 @@ import { notFound } from "../errors.ts";
 import { perPrincipalLimit } from "../limits.ts";
 import { userText, uuidParam } from "../schemas.ts";
 import { requirePrincipal } from "../session.ts";
-import { addReportEvidence, reported, REPORT_NOTE_MAX, REPORT_REASONS, type ReportReason, type Reported } from "./reports.ts";
+import { addReportEvidence, evidenceHeading, reported, REPORT_NOTE_MAX, REPORT_REASONS, type ReportReason, type Reported } from "./reports.ts";
 
 /**
  * Reporting a person, a group or one message inside the app (docs/design/2026-12-16-public-trial-readiness.md, C4; the owner's rulings of
@@ -42,9 +42,9 @@ export async function reportContent(t: Tx, reporterId: string, target: ContentTa
           and (exists (select 1 from memberships a join memberships b on b.conversation_id = a.conversation_id where a.principal_id = $1::uuid and b.principal_id = p.id)
                or exists (select 1 from friendships f where f.a_id = least($1::uuid, p.id) and f.b_id = greatest($1::uuid, p.id))
                or exists (select 1 from friend_requests r where (r.from_id = $1::uuid and r.to_id = p.id) or (r.from_id = p.id and r.to_id = $1::uuid)))
-       on conflict (reporter_id, person_id) where handled_at is null and target_kind = 'person' ${addReportEvidence}
+       on conflict (reporter_id, person_id) where handled_at is null and target_kind = 'person' ${addReportEvidence(5)}
        ${fresh}`,
-      [reporterId, target.personId, reason, note],
+      [reporterId, target.personId, reason, note, evidenceHeading(reason)],
     );
     return rows[0] ?? null;
   }
@@ -55,9 +55,9 @@ export async function reportContent(t: Tx, reporterId: string, target: ContentTa
         where c.id = $2::uuid
           and (c.type = 'group' or (c.type = 'agent_social' and exists (select 1 from agent_groups g where g.conversation_id = c.id)))
           and exists (select 1 from memberships m where m.conversation_id = c.id and m.principal_id = $1::uuid and m.left_seq is null)
-       on conflict (reporter_id, conversation_id) where handled_at is null and target_kind = 'group' ${addReportEvidence}
+       on conflict (reporter_id, conversation_id) where handled_at is null and target_kind = 'group' ${addReportEvidence(5)}
        ${fresh}`,
-      [reporterId, target.conversationId, reason, note],
+      [reporterId, target.conversationId, reason, note, evidenceHeading(reason)],
     );
     return rows[0] ?? null;
   }
@@ -67,9 +67,9 @@ export async function reportContent(t: Tx, reporterId: string, target: ContentTa
             case when sp.kind = 'agent' then sp.id end, case when sp.kind = 'human' then sp.id end, $4::boolean, $5::text, $6::text
        from messages m ${VISIBLE_JOIN} join principals sp on sp.id = m.sender_id
       where m.conversation_id = $2::uuid and m.seq = $3::bigint and m.kind in ('text', 'file') and m.sender_id <> $1::uuid and m.removed_at is null
-     on conflict (reporter_id, message_id) where handled_at is null and target_kind = 'message' ${addReportEvidence}
+     on conflict (reporter_id, message_id) where handled_at is null and target_kind = 'message' ${addReportEvidence(7)}
      ${fresh}`,
-    [reporterId, target.conversationId, target.seq, target.attach, reason, note],
+    [reporterId, target.conversationId, target.seq, target.attach, reason, note, evidenceHeading(reason)],
   );
   return rows[0] ?? null;
 }

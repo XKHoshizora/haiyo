@@ -112,7 +112,7 @@ describe("the ask_agent tool over the real resolver", () => {
     expect((first.shown.handles as string[]).length).toBe(2);
     // (P7b, errands to a person built: the built notes — ASK_NOTES, ASK_AMBIGUOUS_UNLISTED_TO_PERSON, P1's audit.)
     expect(first.shown.note).toBe(ASK_NOTES.ambiguous);
-    await db.query("delete from errand_marks where key like $1", [`errand-ask:${await lastInstruction()}:%`]);
+    await db.query("delete from errand_marks where key = $1", [`errand-ask:${await lastInstruction()}`]);
     await delivered(first.runId, 9);
     const { shown } = await turn("Ask North", 2);
     expect(shown).toEqual({ about: expect.any(String), state: "ambiguous", note: ASK_AMBIGUOUS_UNLISTED_TO_PERSON });

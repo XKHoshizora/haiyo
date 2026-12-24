@@ -57,7 +57,7 @@ const lastSeq = async (conv: string) =>
 /** Appends `n` text messages by `sender` straight into the table (fast; fires no events). */
 async function bulk(conv: string, sender: string, n: number): Promise<void> {
   await db.query(
-    `with c as (update conversations set seq = seq + $3 where id = $1 returning seq - $3 as base)
+    `with c as (update conversations set seq = seq + $3::int where id = $1 returning seq - $3::int as base)
      insert into messages (conversation_id, seq, sender_id, kind, body)
      select $1, c.base + s, $2, 'text', jsonb_build_object('text', 'bulk ' || (c.base + s)) from c, generate_series(1, $3::int) s`,
     [conv, sender, n],
