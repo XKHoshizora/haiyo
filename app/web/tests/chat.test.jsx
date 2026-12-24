@@ -133,15 +133,16 @@ describe("conversation list", () => {
     expect(within(moved).getByText("3", { selector: ".badge" })).toBeTruthy();
   });
 
-  it("the search box filters conversations locally by name, handle and last message", async () => {
+  it("the search box filters conversations locally by name and handle; what was said is 聊天记录's to find", async () => {
     await openApp();
     const box = screen.getByLabelText("搜索联系人、群聊、聊天记录");
     fireEvent.change(box, { target: { value: "@ann" } });
     expect(rowNames()).toEqual(["小安"]);
     fireEvent.change(box, { target: { value: "周末" } });
     expect(rowNames()).toEqual(["周末小组"]);
-    fireEvent.change(box, { target: { value: "没有这个" } });
-    expect(screen.getByText("没有符合条件的会话")).toBeTruthy();
+    fireEvent.change(box, { target: { value: "m40" } });
+    expect(rowNames()).toEqual([]);
+    expect(screen.queryByText("没有符合条件的会话")).toBeNull();
   });
 
   it("nothing about Agents or owners in the list, its menu, the chat or the details panel", async () => {
@@ -553,10 +554,12 @@ describe("older history", () => {
     const { api } = await openApp({ api: { listMessages: vi.fn(() => page.promise) } });
     await openChat("周末小组");
     // a tall list scrolled to the top: m11 is 20 px below the list's top edge
-    const list = tallList(0);
-    const tops = new Map([["m11", 20]]);
+    const list = tallList(2400);
+    fireEvent.scroll(list);
+    list.scrollTop = 0;
+    // — and 520 px once ten older messages of 50 px each sit above it
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function rect() {
-      const top = tops.get(this.dataset?.msg) ?? 0;
+      const top = this.dataset?.msg !== "m11" ? 0 : list.querySelector('[data-msg="m1"]') ? 520 : 20;
       return { top, bottom: top, left: 0, right: 0, width: 0, height: 0, x: 0, y: top, toJSON: () => ({}) };
     });
 
@@ -565,7 +568,6 @@ describe("older history", () => {
     expect(api.listMessages).toHaveBeenCalledTimes(1);
     expect(api.listMessages).toHaveBeenCalledWith(G1, { before: 11, limit: 50 });
 
-    tops.set("m11", 520); // ten older messages of 50 px each now sit above it
     page.resolve({ messages: range(G1, 1, 10, [ANN, BO]), nextBefore: null });
     await flush();
     expect(document.querySelectorAll("ol.messages > li[data-msg]")).toHaveLength(40);
@@ -622,6 +624,69 @@ describe("older history", () => {
     expect(api.listMessages).toHaveBeenCalledTimes(3);
   });
 
+  describe("a chat of which only the newest line came with the list (a sync's `short`)", () => {
+    const tailSync = () => ({ ...syncOf([direct(D1, ANN, { lastSeq: 40, readSeq: 3, unread: 37 }), group(G1, { lastSeq: 40, readSeq: 40 })], [...range(D1, 40, 40), ...range(G1, 11, 40, [ANN, BO])]), short: [D1] });
+    // (That one line can be taller than the screen: it is not for want of height that the others are asked for.)
+    beforeEach(() => {
+      vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(function height() {
+        return this.matches("ol.messages") ? 600 : 0;
+      });
+      vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(function height() {
+        return this.matches("ol.messages") ? 3000 : 0;
+      });
+    });
+
+    it("shows its row as ever, and reads the lines before it in one go when it is opened", async () => {
+      const page = deferred();
+      const { api } = await openApp({ sync: tailSync, api: { listMessages: vi.fn(() => page.promise) } });
+      const row = screen.getByText("小安", { selector: ".row-name" }).closest("button");
+      expect(within(row).getByText("m40")).toBeTruthy();
+      expect(within(row).getByText("37", { selector: ".badge" })).toBeTruthy();
+      expect(api.listMessages).not.toHaveBeenCalled();
+
+      await openChat("小安");
+      expect(api.listMessages.mock.calls).toEqual([[D1, { before: 40, limit: 50 }]]);
+      expect([timeline().className, timeline().querySelectorAll("li[data-msg]").length]).toEqual(["messages first-read", 1]);
+      // Nobody has read thirty-seven lines of which one is here.
+      await elapse(2_000);
+      expect(api.markRead).not.toHaveBeenCalled();
+      page.resolve({ messages: range(D1, 1, 39), nextBefore: null });
+      await flush();
+      expect([timeline().className, timeline().querySelectorAll("li[data-msg]").length]).toEqual(["messages", 40]);
+      await elapse(10_000);
+      expect(api.markRead.mock.calls).toEqual([[D1, 40]]);
+      expect(api.listMessages).toHaveBeenCalledTimes(1);
+    });
+
+    it("asks again by itself when that failed, after a longer wait each time, and says so once", async () => {
+      const listMessages = vi.fn(async () => Promise.reject(apiError(503, "busy")));
+      await openApp({ sync: tailSync, api: { listMessages } });
+      await openChat("小安");
+      expect([listMessages.mock.calls.length, toastText()]).toEqual([1, "更早的消息加载失败，请稍后再试"]);
+      let asked = 1;
+      for (const seconds of [1, 2, 4, 8, 16, 30, 30]) {
+        await elapse(seconds * 1000 - 1);
+        expect(listMessages).toHaveBeenCalledTimes(asked);
+        await elapse(1);
+        expect(listMessages).toHaveBeenCalledTimes((asked += 1));
+      }
+      expect(toastText()).toBeNull();
+      listMessages.mockResolvedValue({ messages: range(D1, 1, 39), nextBefore: null });
+      await elapse(30_000);
+      expect(timeline().querySelectorAll("li[data-msg]")).toHaveLength(40);
+      await elapse(60_000);
+      expect([listMessages.mock.calls.length, toastText()]).toEqual([asked + 1, null]);
+    });
+
+    it("does not ask again where the service says there is no such chat for me", async () => {
+      const listMessages = vi.fn(async () => Promise.reject(apiError(404, "not_found")));
+      await openApp({ sync: tailSync, api: { listMessages } });
+      await openChat("小安");
+      for (let i = 0; i < 5; i++) await elapse(30_000);
+      expect([listMessages.mock.calls.length, toastText()]).toEqual([1, null]);
+    });
+  });
+
   it("scrolled up: a message arriving does not move the list; at the bottom it follows", async () => {
     const { transport } = await openApp();
     await openChat("周末小组");
@@ -675,7 +740,7 @@ describe("composer", () => {
   });
 
   it("a failed send shows 没发出去 · 重试, and retry reuses the clientTxn", async () => {
-    const sendMessage = vi.fn().mockRejectedValueOnce(apiError(0, "network_error")).mockResolvedValueOnce({ message: wire(D1, 4, ME_ID, "在吗"), duplicate: false });
+    const sendMessage = vi.fn().mockRejectedValueOnce(apiError(502, "unknown")).mockResolvedValueOnce({ message: wire(D1, 4, ME_ID, "在吗"), duplicate: false });
     const { api } = await openApp({ api: { sendMessage } });
     await openChat("小安");
     type("在吗");
@@ -692,7 +757,7 @@ describe("composer", () => {
   });
 
   it("a send whose answer was lost and that cannot be asked about yet is never called unsent: it says so, and offers 重试", async () => {
-    const lost = async () => Promise.reject(apiError(0, "network_error"));
+    const lost = async () => Promise.reject(apiError(502, "unknown"));
     const { api } = await openApp({ api: { sendMessage: vi.fn(lost), sentByTxn: vi.fn(lost) } });
     await openChat("小安");
     type("在吗");
@@ -717,7 +782,7 @@ describe("composer", () => {
     await flush();
     const list = tallList(2400);
     list.scrollTop = 0; // (where it would stay if nothing followed the line's new height; no scroll of the reader's own)
-    answer.reject(apiError(0, "network_error"));
+    answer.reject(apiError(502, "unknown"));
     await flush();
     expect(screen.getByText(/没发出去/)).toBeTruthy();
     expect(list.scrollTop).toBe(3000);
@@ -747,7 +812,6 @@ describe("composer", () => {
   it.each([
     ["too many at once", apiError(429, "rate_limited"), "发得太快了，过一会儿再试", "重试"],
     ["the site in trouble", apiError(500, "internal"), "暂时发不出去，请稍后重试", "重试"],
-    ["no network", apiError(0, "network_error"), "网络不通，连上后点重试", "重试"],
     ["refused as it is", apiError(400, "invalid_request"), "这条消息发不出去，改一下再发", "改一下"],
   ])("a failed text says why — %s — and offers what can be done, 删除 among it", async (_what, error, why, first) => {
     const { layer } = await openApp({ api: { sendMessage: vi.fn(async () => Promise.reject(error)) } });
@@ -766,6 +830,55 @@ describe("composer", () => {
     await flush();
     expect(item()).toBeNull();
     expect(layer.getSnapshot().model.pending).toEqual({});
+  });
+
+  it("written without a network, a line says that it waits and goes by itself; until then it can be changed or taken back", async () => {
+    const offline = async () => Promise.reject(apiError(0, "network_error"));
+    let back = false;
+    const sent = [];
+    const sendMessage = vi.fn((_id, body) => (back ? (sent.push(body), Promise.resolve({ message: wire(D1, 3 + sent.length, ME_ID, body.text), duplicate: false })) : offline()));
+    const onLine = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    await openApp({ api: { sendMessage, sentByTxn: vi.fn(() => (back ? Promise.reject(apiError(404, "not_found")) : offline())) } });
+    await openChat("小安");
+    for (const text of ["第一句", "第二句", "第三句"]) {
+      type(text);
+      press("Enter");
+      await flush();
+    }
+    const item = (text) => screen.queryByText(text, { selector: ".bubble" })?.closest("li") ?? null;
+    for (const text of ["第一句", "第二句", "第三句"]) expect(item(text).querySelector(".msg-foot").textContent).toBe("等网络恢复后自动发送改一下删除");
+    fireEvent.click(within(item("第二句")).getByRole("button", { name: "删除" }));
+    fireEvent.click(within(item("第三句")).getByRole("button", { name: "改一下" }));
+    await flush();
+    expect(item("第三句")).toBeNull();
+    expect(screen.getByRole("textbox", { name: "消息内容" }).value).toBe("第三句");
+    type("第三句，改过");
+    press("Enter");
+    await flush();
+    expect(sendMessage).not.toHaveBeenCalled();
+    back = true;
+    onLine.mockReturnValue(true);
+    await act(async () => window.dispatchEvent(new Event("online")));
+    await flush();
+    await flush();
+    expect(sent.map((body) => body.text)).toEqual(["第一句", "第三句，改过"]);
+    expect(item("第二句")).toBeNull();
+    expect(document.querySelector("ol.messages").textContent).not.toContain("等网络恢复后自动发送");
+    onLine.mockRestore();
+  });
+
+  it("改一下 on a waiting line that may have arrived says why it cannot be changed yet, and what can be done", async () => {
+    const lost = async () => Promise.reject(apiError(0, "network_error"));
+    const { layer } = await openApp({ api: { sendMessage: vi.fn(lost), sentByTxn: vi.fn(lost) } });
+    await openChat("小安");
+    type("在吗");
+    press("Enter");
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: "改一下" }));
+    await flush();
+    expect(screen.getByText("网络不通，现在还改不了。不想发了可以先删除")).toBeTruthy();
+    expect(screen.getByText("等网络恢复后自动发送")).toBeTruthy();
+    expect(Object.keys(layer.getSnapshot().model.pending)).toEqual(["tx-1"]);
   });
 
   it("a message to someone who blocked me says so itself, once: no notice, the composer stays, and 重试 goes once the block is lifted", async () => {

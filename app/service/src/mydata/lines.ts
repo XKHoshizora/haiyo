@@ -54,7 +54,13 @@ export interface Place {
   /** Whether Agent social is on here, and its groups. */
   social: boolean;
   groups: boolean;
+  /** The thread of an errand to somebody's Agent, or to a person: there the errand's own messages stand among others. */
+  errand?: "agent" | "person";
 }
+
+/** Whether what `m` says is passed on and not said: the app draws such words as they were written, and nobody in them. */
+const relayed = (m: WireMessage, me: string, at: Place): boolean =>
+  m.report === true || (m.senderId !== me && (at.errand === "agent" || (at.errand === "person" && (m.errandReplyOf ?? m.errand) !== undefined)));
 
 const anywhere = (): boolean => true;
 const inAgentGroup = (at: Place): boolean => at.agentGroup;
@@ -167,7 +173,7 @@ function onChoice(card: NonNullable<WireMessage["card"]>, text: string): More {
 function quoted(replyTo: NonNullable<WireMessage["replyTo"]>, names: Names): Line["quote"] {
   if (!replyTo.visible) return { text: replyTo.recalled ? "引用的消息已撤回" : "引用的消息不在你的可见范围内" };
   const files = [...(replyTo.attachmentName === undefined ? [] : [replyTo.attachmentCount === undefined ? replyTo.attachmentName : `${replyTo.attachmentName} 等 ${replyTo.attachmentCount} 个文件`]), ...(replyTo.fileNames ?? [])];
-  return { who: names(replyTo.senderId)?.name ?? LEFT, text: [calledNow(replyTo.text, replyTo.mentions, names), ...files].filter((x) => x !== "").join("\n") };
+  return { who: names(replyTo.senderId)?.name ?? LEFT, text: [calledNow(replyTo.text, replyTo.report ? [] : replyTo.mentions, names), ...files].filter((x) => x !== "").join("\n") };
 }
 
 /** `m`, as the app sends it to the person `me`, as a line of the chat `at`; null for a notice the app shows nothing of. */
@@ -189,7 +195,7 @@ export function lineOf(m: WireMessage, me: string, names: Names, at: Place): Lin
     return text === "" && more.length === 0 ? null : { ...base, kind: "notice", text, ...(more.length > 0 ? { more } : {}) };
   }
   // An album's `text` ends with a hint for old clients; its caption is what was written.
-  const text = m.tap?.label ?? calledNow(m.caption ?? m.text ?? "", m.mentions, names);
+  const text = m.tap?.label ?? calledNow(m.caption ?? m.text ?? "", relayed(m, me, at) ? [] : m.mentions, names);
   const files = [...(m.attachments ?? (m.attachment ? [m.attachment] : [])), ...(m.files ?? [])].map(({ name, size }) => ({ name, size }));
   const p = m.proposal;
   const more: More = [

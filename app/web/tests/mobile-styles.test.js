@@ -21,6 +21,12 @@ describe("what stands under a message that was not sent", () => {
     expect(plain(".msg-foot")["flex-wrap"]).toBe("wrap");
     expect(plain(".msg.mine .msg-foot")["justify-content"]).toBe("flex-end");
   });
+
+  it("where one line cannot hold its buttons (360 px at 200 %), they stand one under the other, in a page no wider than the window", () => {
+    expect(plain("body")["min-width"]).toBeUndefined();
+    expect(plain(".msg-offers")["flex-wrap"]).toBe("wrap");
+    expect(plain(".msg.mine .msg-offers")["justify-content"]).toBe("flex-end");
+  });
 });
 
 describe("the Agent form's model is a field among fields", () => {

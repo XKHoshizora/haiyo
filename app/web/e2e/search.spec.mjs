@@ -37,7 +37,7 @@ test("global search finds a Chinese fragment in an older message and jumps to it
   await expect(messagesWith(chat, target)).toBeInViewport();
 });
 
-test("a search goes on by itself from where the service stopped: what it finds comes below what there is, and closed it asks no more", async ({ people }) => {
+test("a search goes on by itself from where the service stopped, says how many lines a chat has once it has looked at all, and closed it asks no more", async ({ people }) => {
   const word = hanTag(6);
   const ann = await people.member("Ann", { open: false });
   const bo = await people.member("Bo", { open: false });
@@ -71,16 +71,22 @@ test("a search goes on by itself from where the service stopped: what it finds c
   await expect(hits).toHaveText([/第3条/]);
   await expect(looking).toBeVisible();
   await expect(goOn).toHaveCount(0);
+  await expect(hits).not.toContainText("3 条");
   const place = await hits.first().boundingBox();
   await answer(2);
-  await expect(hits).toHaveText([/第3条/, /第2条/]);
-  expect(await hits.first().boundingBox()).toEqual(place);
   await answer(3);
-  await expect(hits).toHaveText([/第3条/, /第2条/, /第1条/]);
+  await expect.poll(async () => waiting.length > 0 || !(await looking.isVisible())).toBe(true);
   // (Behind the first of them the service has one more look, at what is left.)
   if (await looking.isVisible()) await answer(4);
   await expect(looking).toHaveCount(0);
   await expect(goOn).toHaveCount(0);
+  // One row for the chat, where it stood: its newest line, and now how many there are. A tap opens the chat's own results.
+  await expect(hits).toHaveText([/3 条.*第3条/s]);
+  expect(await hits.first().boundingBox()).toEqual(place);
+  await hits.first().click();
+  const chat = chatPane(ann.page, bo.displayName);
+  await expect(chat.getByRole("textbox", { name: "在本会话中搜索" })).toHaveValue(word);
+  await expect(chat.getByRole("list", { name: "搜索结果" }).getByRole("button")).toHaveText([/第3条/, /第2条/, /第1条/]);
 
   // Another search, closed while it goes on.
   await searchEverywhere(ann.page, `${word} 第`);

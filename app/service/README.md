@@ -2400,7 +2400,7 @@ settle as any reply. What a greeting said is shown to later calls of the first t
 ```
 <af-intro>一句话简介</af-intro>        (optional, one line; a longer one ends at its last pause within 40 characters)
 <af-field>擅长领域</af-field>          (optional, the same within 20 characters)
-<af-call>怎么称呼你</af-call>           (optional, 1–20 characters, one line; left out when it breaks that, or you have a 称呼)
+<af-call>怎么称呼你</af-call>           (optional, 1–20 characters, one line; left out when it breaks that, you have a 称呼, or it is the Agent's own name)
 <af-about>                             (optional: 关于你, one item a line, list marks taken off, 1–100 characters each,
 一条                                     the first 5 kept, an item that breaks that left out; dropped with memory off)
 </af-about>
@@ -2451,7 +2451,8 @@ proposal's 称呼 taken out) and `about` (at most 5 items of 1–100 characters,
 (400: a confirmation can change nothing else). Under the Agent's lock: the persona, intro and field become your edit where
 given, else the proposal's (an intro or field the proposal does not name stays as it is); the 称呼 (yours, else the
 proposal's) becomes `ownerAppellation`, none leaving it as it is — but a 称呼 you set in the profile after the card was made
-is never overwritten by a suggestion you did not touch (compared under the lock; `keptAppellation` says it was kept);
+is never overwritten by a suggestion you did not touch (compared under the lock; `keptAppellation` says it was kept), and one
+you did not touch that is the Agent's own name by now is no 称呼 of yours;
 `personaVersion` rises by one (also when the persona text is the same); the proposal is `confirmed`, and keeps what you
 confirmed — your edits of the persona, intro, field, 称呼 and 关于你, an item you removed gone — so the card and what the
 model sees of it later show them. In the same transaction the Agent's reply saying so is queued (`agent_runs.confirms`,
@@ -5922,6 +5923,13 @@ When on, only your own sync and single-conversation entry add `muted: true` and 
 that name you, once per message). Only those messages ring and count on the icon. The row shows a mark and a dot for
 unread, the chat keeps the whole `unread` number. A new stay starts unmuted (migration `138_membership_mute`). Its Down forgets only the mute choices.
 
+#### `PUT /api/conversations/:id/pin`
+
+*Session: required.* Set 置顶聊天 for your own current membership in any conversation, by the same rule as the mute above. Body `{"pinned": boolean}`.
+Returns 200 `{"ok": true}`, or 404 `not_found` without a current seat. Only your sessions get the conversation refresh: nobody else is told.
+When on, only your own sync and single-conversation entry add `pinned: true`, and the web client lists the chat above those that are not pinned.
+A new stay starts unpinned (migration `183_membership_pinned`). Its Down forgets only which chats were pinned.
+
 #### `POST /api/conversations/:id/taken-out/seen`
 
 *Session: required.* 知道了 to 「你被移出了…」. No body. → 200 `{"ok": true}`, also when nothing waited or there is no such conversation. Nothing
@@ -6037,8 +6045,9 @@ How they work together is under Sync and realtime below.
 
 #### `GET /api/sync`
 
-*Session: required.* Everything a client loads at start → 200 `{"me", "social", "unreadTotal", "conversations", "principals",
-"messages", "whispers"?, "takenOut"?}` (shape under Wire shapes). `unreadTotal` is the number on the app icon (Push notifications, The number). `social` is `{"enabled": boolean}`: the site's Agent social switch
+*Session: required.* Query: `held` (optional: the ids of at most 100 conversations, with commas between them; it may be empty): asks for a short
+one (First load). Everything a client loads at start → 200 `{"me", "social", "unreadTotal", "conversations", "principals",
+"messages", "short"?, "whispers"?, "takenOut"?}` (shape under Wire shapes). `unreadTotal` is the number on the app icon (Push notifications, The number). `social` is `{"enabled": boolean}`: the site's Agent social switch
 (`SOCIAL.enabled`); a client shows nothing of Agent social while it is false. `whispers` (only when there are any): your own whispers (Whispers)
 — every open one, and the answered or expired ones that follow a message `messages` holds (all of a conversation whose
 messages are all there) —, at most 500 (every open one first, then the newest answered or expired ones), ascending by
@@ -6487,7 +6496,10 @@ calls), so that its owner's answer to a report starts the next errand, as an in-
   (These four output limits are the answer's. No thinking is asked for, but a model that may think can do it all the same, inside the
   output limit: such a one gets the thinking allowance of `low`, `REASONING_ALLOWANCE_TOKENS`, on top, as a reply at that level does. It is held for too.
   Where an errand's words do not fit beside it, half of it is tried, then a quarter, then none: `models/resolve.ts` `heldToAnswer`.)
-- `interimReports` (3; 0–20), `lateReports` (2; 0–20): interim and late reports a side, at most.
+- `lateReports` (2; 0–20): late reports a side, at most.
+- `interimReports`: retired (2026-12-24): it said how many interim reports a side, and limited nothing. A setting that still names the
+  key starts, and the key is ignored. `errands.initiator_reports` and `target_reports`, which counted them, are no longer written; the
+  two columns go with a later release, as the version before this one still writes them.
 - `holdSeconds` (10; 0–600): how long the opening is held on the owner's card before it is sent.
 - `pushQuietMinutes` (10; 0–1440): the quiet window of a phone's errand pushes.
 - `nameQuarantineDays`: retired (2026-12-05). A name given or changed lately is matched as any other — no rule a user cannot
@@ -7166,6 +7178,7 @@ else of the Agent ever does. The member list (`GET /api/conversations/:id/member
   "unread": 2,         // visible qualifying messages from others above both readSeq and attentionAfterSeq, zero for a group I watch
   "muted": true,       // only when my own current membership is muted
   "unreadMentions": 1, // only with muted, unread messages that call me (the whole message counts once)
+  "pinned": true,      // only when I keep this chat at the top of my list
   "peerReadSeq": 41,   // direct chats: how far the other side has read; Agent conversations: how far the Agent has
                        // (it reads up to what a reply covers when the reply starts); absent in groups
   "whispers": 1        // how many of your own whispers there wait for your answer (Whispers: open, offering a button; a found_elsewhere one neither telling nor told, with a hit left); absent at 0, and nobody else's are counted
@@ -7543,10 +7556,20 @@ downloads.
   "unreadTotal": 0,                                  // chat and 通讯录 together, including what is older than the window
   "conversations": [ /* Conversation, see Wire shapes; the ones you are a current member of */ ],
   "principals": [{ "id": "…", "handle": "bob", "displayName": "Bob", "avatarVersion": 0, "kind": "human" | "agent" }],   // Principal, by handle; an Agent adds "ownerId", "intro", "field", and "lookRevision" when it has a look you may see
-  "messages": [ /* WireMessage: per conversation its newest 30 visible messages, ascending by seq */ ]
+  "messages": [ /* WireMessage: per conversation its newest 30 visible messages, ascending by seq */ ],
+  "short": [ /* only when there are any: the ids of the conversations of which fewer than 30 came though they have older ones */ ]
   // "takenOut": [{ "conversationId", "title": string | null }] only when somebody took you out of a group and you have not said 知道了
 }
 ```
+
+**A short one.** With many conversations most of those messages are never looked at. So a client that can read them later sends `held`: the
+ids of the conversations whose messages it holds, or nothing after the `=` at its start. Then the 20 conversations on top of the list
+(`SYNC_WHOLE_CONVERSATIONS`: the pinned first, then by their newest message) and those in `held` come with their newest 30 as ever, and any
+other with what its row shows: the newest message, and when that is a system notice, back to the newest one somebody sent. Everything else
+in the answer is the same, `unread` and `unreadTotal` too. `short` names the conversations of which fewer than 30 came though they have older ones; the others are read when the
+conversation is opened (`GET /api/conversations/:id/messages?before=`), and of a conversation not named fewer than 30 is all there is.
+Without `held` nothing is left out, and `short` names only a conversation with a notice among its newest 30 that nobody is sent any more
+(a weekly note of which no note is left).
 
 `principals` lists you, every member, and everyone a returned message names (sender, a visible
 quote's sender, a system notice's participants) — including people who have since left, but only
@@ -7628,7 +7651,8 @@ you — unless you are added again: then it reappears with a `conversation` even
 starts at the join notice, nothing from before it or from your earlier stay is shown).
 
 **Reconnect.** 1. Get a ticket and open the socket; buffer pushes. 2. `GET /api/sync`: the newest messages, metadata, members,
-read markers and principals, and the conversations you are in now (drop the others) — `conversation`, `social`, `read`, `run` and
+read markers and principals, and the conversations you are in now (drop the others); with `held`, name in it those whose messages you
+hold (of any other you hold no more than its row: begin it anew from what comes) — `conversation`, `social`, `read`, `run` and
 `delta` events sent while you were offline are not replayed. 3. Its 30 messages reach what you hold of a conversation unless more than
 that was said meanwhile. After a short break that is none, and the sync is applied. Otherwise, only for those where the first of the 30
 comes after your position: `POST /api/sync/catchup` with that position; append, advance, drop the `gone` ones; repeat while `more`; then
@@ -10775,7 +10799,8 @@ You only get messages you could read anyway (the same visibility rule), quotes r
 **How it looks.** What people write lies locked (Words are locked where they lie), so no statement can look into it. The service reads
 your messages newest first, a batch of at most 500 at a time, and looks at what it has opened. Each chat is read by itself on the index
 of its messages by time (migration 178), and the chats are put together: the first batch asks each for a few, later ones only those whose
-read part ends soonest. A request looks for 2 s and always at least one batch. It stops when `limit` are found, at the beginning, or when
+read part ends soonest. A request looks for 2 s and always at least one batch; a person's new search (no `before`) for half a second, so
+that the page soon says how far back it has come, and going on for the 2 s. It stops when `limit` are found, at the beginning, or when
 the time is over; then `nextBefore` is behind the last message **looked at**, a hit or not, and `lookedTo` is when that message was sent.
 Pass `nextBefore` as `before` to go on: a page may hold no hit at all and still not be the last. Both are null at the beginning. The page
 goes on by itself while its search is on screen and says how far back it has come; closing the request ends the search before its next batch.

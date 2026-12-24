@@ -69,6 +69,27 @@ export const holdsGroupRuns = (type) => type === "group" || type === "agent_soci
 
 /** How many of its newest messages `GET /api/sync` returns per conversation (service: SYNC_MESSAGES_PER_CONVERSATION). */
 export const SYNC_WINDOW = 30;
+/** At most this many conversations are named to it as held (service: SYNC_HELD_MAX). */
+const SYNC_HELD_MAX = 100;
+
+/**
+ * Whether no more than the row in the list was read of a conversation so far (a sync's `short`): its last line or few, or a window that came
+ * short of a notice nobody is sent any more. The others come when it is opened (pages/ChatView.jsx).
+ */
+export const isTail = (conv, list) => conv.hasOlder && list.length < SYNC_WINDOW;
+
+/**
+ * The conversations a sync is told are held here: it brings their newest messages whole, for what changed in them meanwhile is told nowhere
+ * else. (One line, and nothing before it, is its row in the list and comes anyway.) Null when they are more than it takes: then it is asked
+ * for those of every conversation, as each of these needs its own.
+ */
+export function heldIds(state) {
+  const held = Object.values(state.conversations).filter((conv) => {
+    const list = state.messages[conv.id] ?? [];
+    return list.length > 1 && !isTail(conv, list);
+  });
+  return held.length > SYNC_HELD_MAX ? null : held.map((conv) => conv.id);
+}
 
 export function initial() {
   return {
@@ -259,6 +280,12 @@ const failedEntry = (p, error, lost = p.lost) => ({
   },
 });
 
+/** A line only the network kept back goes out by itself for this long after it was written; what is older waits for the person's own word. */
+const WAITS_FOR_MS = 86_400_000;
+/** Until when the unsent entry `p` waits for the network to go out by itself (data/actions.js); null: it does not, whatever else became of it. */
+export const waitsUntil = (p) => (p.error?.code === "network_error" ? p.at + WAITS_FOR_MS : null);
+export const waitsForNetwork = (p, now) => now < (waitsUntil(p) ?? -Infinity);
+
 /** Whether nobody knows what became of the unsent entry `p`, and no attempt or lookup of its own is under way: data/unsure.js asks. */
 export const isUnsure = (p) => p.status === "checking" || (p.status === "failed" && p.lost === "unknown");
 
@@ -406,7 +433,8 @@ const countsAsUnread = (m, meId, social, groups) =>
 // back even when what set it is older than the messages held on this device.
 const groupSeat = (c) => c.type === "group" || c.social?.kind === "group";
 const watchesGroup = (c) => c.myRole === "observer" && groupSeat(c);
-const attentionAfter = (c) => Math.max(c.joinedSeq ?? 0, c.attentionAfterSeq ?? 0);
+/** Where what can be new to me in a conversation begins: my stay in it, or what was already there when I was given a seat. */
+export const attentionAfter = (c) => Math.max(c.joinedSeq ?? 0, c.attentionAfterSeq ?? 0);
 const asksForAttention = (conv, m, state, read) =>
   m.seq > Math.max(read, attentionAfter(conv)) && countsAsUnread(m, state.me?.id, state.socialOn, state.agentGroups);
 
@@ -484,6 +512,19 @@ function takeReading(conv, entry, list, state) {
   if (!watching && conv.readSeq > entry.readSeq) countUnread(conv, list, state);
 }
 
+/**
+ * The first line after `after` that the number on a chat counts, by its seq, among the lines shown (the detached window's, else those held);
+ * null when there is none, or when older ones are not loaded and it may be among them.
+ */
+export function firstUnread(state, conversationId, after) {
+  const conv = state.conversations[conversationId];
+  if (!conv) return null;
+  const win = state.windows[conversationId];
+  const list = (win ? win.messages : state.messages[conversationId]) ?? [];
+  if ((win ?? conv).hasOlder && !(list[0]?.seq <= Math.max(after, attentionAfter(conv)) + 1)) return null;
+  return list.find((m) => asksForAttention(conv, m, state, after))?.seq ?? null;
+}
+
 function metadata(entry) {
   const isGroup = entry.type === "group";
   const isAgent = entry.type === "agent";
@@ -499,6 +540,7 @@ function metadata(entry) {
     // Watching because the creator took me out and left my Agents in: the way back is an invitation.
     removed: entry.removed === true,
     muted: entry.muted === true,
+    pinned: entry.pinned === true,
     seatVersion: entry.seatVersion ?? 1,
     joinedSeq: entry.joinedSeq ?? 0,
     attentionAfterSeq: attentionAfter(entry),
@@ -846,8 +888,8 @@ function putConversation(state, conv, list) {
 
 /**
  * Applies `GET /api/sync`. Conversations it does not list are dropped. A window of fewer than
- * SYNC_WINDOW messages is everything visible, so it replaces what is held; a full window is merged when
- * it joins up with the held messages and otherwise replaces them (no hole is kept). My own messages
+ * SYNC_WINDOW messages is everything visible (unless `short` names the conversation: `isTail`), so it replaces what is held; any other
+ * is merged when it joins up with the held messages and otherwise replaces them (no hole is kept). My own messages
  * confirmed over HTTP after the snapshot are kept either way. Drafts and unsent messages of another
  * account are dropped.
  */
@@ -881,6 +923,7 @@ export function applySync(state, sync) {
   const socialOn = sync.social?.enabled === true;
   const agentGroups = socialOn && sync.social?.groups === true;
   const viewer = { ...state, me: sync.me, principals, socialOn, agentGroups };
+  const short = new Set(sync.short);
 
   const conversations = {};
   const messages = {};
@@ -889,14 +932,14 @@ export function applySync(state, sync) {
     const held = prev ? state.messages[entry.id] ?? [] : [];
     const incoming = withoutOthersPrivate(viewer, entry.type, (windows.get(entry.id) ?? []).sort((a, b) => a.seq - b.seq));
     const inWindow = new Set(incoming.map((m) => m.seq));
-    const complete = incoming.length < SYNC_WINDOW;
-    const joins = Boolean(prev) && !complete && incoming[0].seq <= prev.position + 1;
+    const complete = incoming.length < SYNC_WINDOW && !short.has(entry.id);
+    const joins = Boolean(prev) && !complete && incoming.length > 0 && incoming[0].seq <= prev.position + 1;
     const kept = joins ? held : held.filter((m) => inWindow.has(m.seq) || m.seq > entry.lastSeq);
     const list = mergeBySeq(kept, incoming);
     let hasOlder;
     if (complete) hasOlder = false;
     else if (joins && held.length > 0 && held[0].seq < incoming[0].seq) hasOlder = prev.hasOlder;
-    else hasOlder = list.length > 0 && list[0].seq > 1;
+    else hasOlder = list.length === 0 || list[0].seq > 1;
 
     const position = advance(list, joins || complete ? Math.max(prev?.position ?? 0, entry.lastSeq) : entry.lastSeq);
     const readsInFlight = prev?.readsInFlight ?? 0;
@@ -1067,7 +1110,7 @@ export function applyCatchup(state, response) {
       const later = (next.messages[conv.id] ?? []).filter((m) => m.seq >= wire.seq);
       const from = wire.seq - 1;
       const fresh = groupSeat(conv) ? {
-        attentionAfterSeq: from, seatVersion: 1, readSeq: 0, serverReadSeq: 0, unread: 0, muted: false, unreadMentions: 0, watchSeq: 0, countedThrough: 0,
+        attentionAfterSeq: from, seatVersion: 1, readSeq: 0, serverReadSeq: 0, unread: 0, muted: false, pinned: false, unreadMentions: 0, watchSeq: 0, countedThrough: 0,
       } : {};
       next = startNewStay(putConversation(next, { ...conv, ...fresh, position: from, hasOlder: false }, later), conv.id);
     }
@@ -1174,14 +1217,14 @@ export function applyPrincipals(state, principals) {
   return applyLooks({ ...state, principals: next, avatarVersions: raiseVersionsOf(state.avatarVersions, valid) }, valid);
 }
 
-/** Prepends an older page (`GET /api/conversations/:id/messages?before=`) and the people it names. */
+/** Prepends an older page (`GET /api/conversations/:id/messages?before=`) and the people it names. (A message of mine may be in it: `settleUnsent`.) */
 export function applyOlder(state, conversationId, page) {
   const conv = state.conversations[conversationId];
   if (!conv) return state;
   const named = applyPrincipals(state, page.principals);
   const list = mergeBySeq(state.messages[conversationId] ?? [], withoutOthersPrivate(named, conv.type, page.messages ?? []));
   const next = putConversation(named, { ...conv, hasOlder: page.nextBefore !== null && page.nextBefore !== undefined }, list);
-  return notePosted(next, conversationId, page.messages ?? [], false);
+  return settleUnsent(notePosted(next, conversationId, page.messages ?? [], false), conversationId);
 }
 
 // ───────── the detached window around a search hit
@@ -1194,7 +1237,7 @@ function touchesHeld(state, conv, list) {
   return held.length > 0 ? newest + 1 >= held[0].seq : newest >= conv.position;
 }
 
-/** The window joins the held list: its messages are merged in and it is gone; the older edge is the window's. */
+/** The window joins the held list: its messages are merged in (as `applyOlder`'s) and it is gone; the older edge is the window's. */
 function attachWindow(state, conv, win) {
   const held = state.messages[conv.id] ?? [];
   const list = mergeBySeq(held, win.messages);
@@ -1203,7 +1246,7 @@ function attachWindow(state, conv, win) {
   const updated = { ...conv, position, lastSeq: Math.max(conv.lastSeq, position), hasOlder: reachesOlder ? win.hasOlder : conv.hasOlder };
   countArrivals(updated, list, state, conv.position);
   const next = putConversation(state, updated, list);
-  return { ...next, windows: without(next.windows, conv.id) };
+  return settleUnsent({ ...next, windows: without(next.windows, conv.id) }, conv.id);
 }
 
 /** Keeps the window apart while it does not reach the held messages; absorbs it when it does. */
@@ -1292,8 +1335,9 @@ export function closeWindow(state, conversationId) {
 /**
  * The held conversations of which more was said since than a sync's window shows (ids): only these are caught up, and the sync is asked for
  * again after that. The window of any other joins the messages held, and brings what happened to the whispers after them as well. A window
- * that is not full is all there is to see: where it begins past the next message I was removed and added again, which the catch-up settles
- * (`applyCatchup`).
+ * that is not full is all there is to see (but for one named in `short`): where it begins past the next message I was removed and added
+ * again, which the catch-up settles (`applyCatchup`). One nobody has opened yet (`isTail`) is not caught up: nobody has read a line of it
+ * that it would have to join, so it begins anew from the window.
  */
 export function behindSync(state, sync) {
   const windows = new Map();
@@ -1302,12 +1346,14 @@ export function behindSync(state, sync) {
     if (w) Object.assign(w, { count: w.count + 1, first: Math.min(w.first, m.seq) });
     else windows.set(m.conversationId, { count: 1, first: m.seq });
   }
+  const short = new Set(sync.short);
   return sync.conversations
     .filter((entry) => {
       const held = state.conversations[entry.id];
       const w = windows.get(entry.id);
+      if (!held || !w || isTail(held, state.messages[entry.id] ?? [])) return false;
       // (A later stay the snapshot names starts anew: `applySync`.)
-      return held && w && !(entry.joinedSeq > held.joinedSeq) && w.first > held.position + (w.count < SYNC_WINDOW ? 1 : 0);
+      return !(entry.joinedSeq > held.joinedSeq) && w.first > held.position + (w.count < SYNC_WINDOW && !short.has(entry.id) ? 1 : 0);
     })
     .map((entry) => entry.id);
 }

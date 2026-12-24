@@ -55,6 +55,7 @@ import {
   applyUsage,
   applyWhisper,
   applyWhispers,
+  attentionAfter,
   bumpAvatar,
   closeWindow,
   clearDeclining,
@@ -67,8 +68,10 @@ import {
   dismissGroupRunOf,
   dismissRunOf,
   dropWhisper,
+  firstUnread,
   forgetShownNote,
   isUnsure,
+  waitsForNetwork,
   markFailed,
   markFound,
   markReadDone,
@@ -163,10 +166,11 @@ const dropped = (code) => ({ code, reason: null, status: 0 });
  * @param {() => void} deps.signedOut called on a 401
  * @param {object} [deps.order] the order of answers about records, shared with the sync engine (data/order.js)
  * @param {object} [deps.timers]
+ * @param {() => boolean} [deps.offline] whether the browser itself says that there is no network
  * @returns {{actions: object, unsure: object, reset: () => void}} `unsure`: the owner of the sends nobody knows the fate of
  *   (data/unsure.js); `reset()` forgets requests in flight (call it on stop).
  */
-export function createActions({ getModel, setModel, api = routes, uuid, now, epoch, request, signedOut, order = createOrder(), timers = defaultTimers }) {
+export function createActions({ getModel, setModel, api = routes, uuid, now, epoch, request, signedOut, order = createOrder(), timers = defaultTimers, offline = () => false }) {
   const realId = (id) => (id === ME ? getModel().me?.id ?? id : id);
   const peerConversation = (principalId) =>
     Object.values(getModel().conversations).find((c) => c.type === "direct" && c.peerId === principalId)?.id ?? null;
@@ -281,7 +285,69 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     return true;
   }
 
-  const unsure = createUnsure({ lines: () => Object.values(getModel().pending).filter(isUnsure), ask: askAbout, timers });
+  // ───────── what waits for the network goes out by itself (design 2026-12-24 C)
+
+  /** The waiting line `settleLine` has in hand, and the end of that: `{clientTxn, done}`. It reads as being sent while its request is out. */
+  let going = null;
+  /** The lines 改一下 was pressed on and is asking about (`reviseAsking`): they are the edit's, and do not go out by themselves. */
+  const editing = new Set();
+  /** Whether `p` holds up what was written after it in its chat: it waits for the network, or is on its way after having waited. */
+  const holdsUp = (p) => waitsForNetwork(p, now()) || going?.clientTxn === p.clientTxn;
+
+  /**
+   * The lines `unsure` settles, as they were written: those nobody knows the fate of, and of those that wait for the network each chat's
+   * first. The next one has its turn when that one is gone: a chat's lines go out in the order they were written.
+   */
+  function linesToSettle() {
+    const heldUp = new Set();
+    return Object.values(getModel().pending).filter((p) => {
+      if (!holdsUp(p)) return isUnsure(p);
+      const first = !heldUp.has(p.conversationId);
+      heldUp.add(p.conversationId);
+      return first && waitsForNetwork(p, now()) && !editing.has(p.clientTxn);
+    });
+  }
+
+  /**
+   * Settles one of them → whether it is. It is asked about first where it may be stored — and where the browser says that it is offline, so
+   * that a line does not read as being sent every time the network is tried —; one that waits and is not stored is then sent as 重试 sends it, by
+   * the same key: the service stores it once, whatever became of the attempts before. A refusal is the line's own from then on.
+   */
+  async function settleLine(line) {
+    const { clientTxn } = line;
+    const held = () => getModel().pending[clientTxn];
+    const waits = () => Boolean(held()) && waitsForNetwork(held(), now());
+    const settle = async () => {
+      if ((isUnsure(line) || offline()) && !(await askAbout(line))) return false;
+      if (editing.has(clientTxn)) return true;
+      if (waits() && !isUnsure(held())) await retrySend(clientTxn);
+      return !waits();
+    };
+    if (!waits()) return settle();
+    const mine = { clientTxn, done: settle() };
+    going = mine;
+    try {
+      return await mine.done;
+    } finally {
+      if (going === mine) going = null;
+    }
+  }
+
+  /**
+   * The first attempt of a message just written (`attempt`) — or its place among those that wait: where the browser says there is no network,
+   * and where it would pass an earlier one of its chat. Nothing of it has left this page then, which its entry says by having no `lost`.
+   */
+  function sendOrWait(clientTxn, attempt) {
+    const { conversationId } = getModel().pending[clientTxn];
+    const behind = Object.values(getModel().pending).some((p) => p.conversationId === conversationId && holdsUp(p));
+    if (!offline() && !behind) return attempt();
+    const error = dropped("network_error");
+    setModel(markFailed(getModel(), clientTxn, error));
+    if (!offline()) unsure.wake();
+    return Promise.resolve({ ok: false, clientTxn, error });
+  }
+
+  const unsure = createUnsure({ lines: linesToSettle, ask: settleLine, timers });
 
   /** A send or an upload was refused or failed: the unsent entry fails (unless it is of an earlier stay). `known`: as `markFailed`. */
   function failed(clientTxn, conversationId, token, error, known) {
@@ -314,7 +380,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     // (A key given by the caller names the send itself: the one resend of a line the computer did not run, on any screen.)
     const clientTxn = given ?? uuid();
     setModel(markSending(getModel(), { clientTxn, conversationId, text, replyToSeq, attachment, mentions, at: now(), errandReplyOf }));
-    return deliver(clientTxn, true);
+    return sendOrWait(clientTxn, () => deliver(clientTxn, true));
   }
 
   /**
@@ -834,19 +900,42 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       if (file) files.set(clientTxn, file);
       setModel(markUploading(getModel(), { clientTxn, conversationId, text: caption, replyToSeq: quote, file: { name: item.name, size: item.size }, at: now(), mentions: picked }));
       setModel(setUploaded(getModel(), clientTxn, { id: item.id, name: item.name, size: item.size, inline: item.inline }));
-      return deliver(clientTxn);
+      return sendOrWait(clientTxn, () => deliver(clientTxn));
     }
     const attachments = items.map((i) => ({ key: i.key, id: i.id, name: i.name, size: i.size, inline: Boolean(i.inline), mime: i.mime ?? null, thumb: i.thumb ?? null }));
     setModel(markSendingAlbum(getModel(), { clientTxn, conversationId, text: caption, replyToSeq: quote, mentions: picked, attachments, at: now() }));
-    return deliverAlbum(clientTxn);
+    return sendOrWait(clientTxn, () => deliverAlbum(clientTxn));
   }
 
-  /** Check the server first. A failed send may have arrived, and must not go back into the composer twice. */
+  /**
+   * Check the server first. A failed send may have arrived, and must not go back into the composer twice. From the press on the line is the
+   * edit's: it does not go out by itself meanwhile — and where that had begun, what becomes of it is what the edit goes by, asked anew.
+   */
   async function reviseAsking(clientTxn) {
     const p = getModel().pending[clientTxn];
-    if (p?.status !== "failed" || (p.file && !p.attachment && !messageOffers(p.error).includes("revise"))) return { ok: false, error: dropped("not_found") };
+    if (!p) return { ok: false, error: dropped("not_found") };
+    if (editing.has(clientTxn)) return { ok: false, error: dropped("stale") };
     const token = tokenFor(p.conversationId);
-    const found = await lookup(p.conversationId, clientTxn, token);
+    editing.add(clientTxn);
+    try {
+      if (going?.clientTxn === clientTxn && (p.lost || p.status !== "failed")) {
+        await going.done;
+        if (staleness(token) || getModel().pending[clientTxn]?.status !== "failed") return { ok: false, error: dropped("stale") };
+      }
+      return await takeBack(clientTxn, token);
+    } finally {
+      editing.delete(clientTxn);
+      // (It, or what was written after it, has its turn again.)
+      if (token.epoch === epoch() && Object.values(getModel().pending).some((q) => q.conversationId === p.conversationId && waitsForNetwork(q, now()))) unsure.wake();
+    }
+  }
+
+  async function takeBack(clientTxn, token) {
+    const p = getModel().pending[clientTxn];
+    const waits = waitsForNetwork(p, now());
+    if (p.status !== "failed" || (p.file && !p.attachment && !waits && !messageOffers(p.error).includes("revise"))) return { ok: false, error: dropped("not_found") };
+    // (One that waits and never left this page cannot have arrived: it comes back without a network too.)
+    const found = waits && !p.lost ? {} : await lookup(p.conversationId, clientTxn, token);
     if (staleness(token) || getModel().pending[clientTxn]?.status !== "failed") return { ok: false, error: dropped("stale") };
     if (found.message) return { ...arrived(clientTxn, found.message), sent: true };
     if (found.error) return { ok: false, error: found.error };
@@ -946,6 +1035,11 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
         const why = staleness(token);
         if (why) return { ok: false, error: dropped(why) };
         if ((getModel().windows[conversationId]?.n ?? 0) !== (win?.n ?? 0)) return { ok: false, error: dropped("stale") };
+        // (A sync began the list anew meanwhile, from a newer line: this page above it would leave out what lies between.)
+        if (!win && (getModel().messages[conversationId]?.[0]?.seq ?? before) > before) {
+          olderInFlight.delete(key);
+          return loadOlder(conversationId, { limit });
+        }
         const next = win ? applyOlderInWindow(getModel(), conversationId, page, win.n) : applyOlder(getModel(), conversationId, page);
         setModel(applyWhispers(next, whispers));
         return { ok: true, loaded: page.messages.length, hasOlder: page.nextBefore !== null };
@@ -1065,15 +1159,40 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       return { ok: true };
     }
     if (model.windows[conversationId]?.messages.some((m) => m.seq === seq)) return { ok: true };
+    return loadAround(conversationId, seq, n, (messages) => messages.some((m) => m.seq === seq));
+  }
+
+  /**
+   * Makes the first unread line after `after` (a read mark) shown, as `jumpToMessage` does a line whose seq is known: when it is not held, the
+   * window around that mark is loaded. Resolves {ok: true, seq}: that line (model.js `firstUnread`), or the last of the lines just
+   * after the mark when none of those counts.
+   */
+  async function jumpToUnread(conversationId, after) {
+    const conv = getModel().conversations[conversationId];
+    if (!conv) return { ok: false, error: dropped("not_found") };
+    const n = ++windowCounter;
+    jumps.set(conversationId, n);
+    const held = firstUnread(getModel(), conversationId, after);
+    if (held !== null) return { ok: true, seq: held };
+    let near = null;
+    const res = await loadAround(conversationId, Math.max(after, attentionAfter(conv)) + 1, n, (messages) => {
+      near = messages.at(-1)?.seq ?? null;
+      return near !== null;
+    });
+    return res.ok ? { ok: true, seq: firstUnread(getModel(), conversationId, after) ?? near } : res;
+  }
+
+  /** Loads the window around `seq` for jump `n` and shows it, when `has` finds in it what the jump is for. */
+  async function loadAround(conversationId, seq, n, has) {
     const token = tokenFor(conversationId);
     try {
       const page = await api.listMessages(conversationId, { before: seq + JUMP_AFTER, limit: JUMP_WINDOW });
-      const found = !staleness(token) && (page.messages ?? []).some((m) => m.seq === seq);
+      const found = !staleness(token) && has(page.messages ?? []);
       const whispers = found ? await whispersBefore(conversationId, seq + JUMP_AFTER, page.messages[0].seq, token) : [];
       const why = staleness(token);
       if (why) return { ok: false, error: dropped(why) };
       if (jumps.get(conversationId) !== n) return { ok: false, error: dropped("superseded") };
-      if (!(page.messages ?? []).some((m) => m.seq === seq)) return { ok: false, error: { code: "not_found", reason: null, status: 404 } };
+      if (!found) return { ok: false, error: { code: "not_found", reason: null, status: 404 } };
       setModel(applyWhispers(openWindow(getModel(), conversationId, page, { focusSeq: seq, n }), whispers));
       return { ok: true };
     } catch (err) {
@@ -1969,6 +2088,9 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     loadOlder,
     loadNewer,
     jumpToMessage,
+    jumpToUnread,
+    /** The first line shown after `after` that the number on the chat counts (model.js `firstUnread`), or null. */
+    firstUnread: (conversationId, after) => firstUnread(getModel(), conversationId, after),
     foundMessage,
     closeWindow: closeWindowOf,
     /** `before`: the previous page's `nextBefore` (a seq here). */
@@ -1984,7 +2106,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
      */
     reviseFailed: (clientTxn) => {
       const p = getModel().pending[clientTxn];
-      if (p?.attachments || p?.file || p?.lost === "unknown") return reviseAsking(clientTxn);
+      if (p?.attachments || p?.file || p?.lost === "unknown" || (p?.status === "sending" && going?.clientTxn === clientTxn)) return reviseAsking(clientTxn);
       return setModel(refillComposer(getModel(), clientTxn));
     },
     // Several files in one message (design 2026-12-01 §5; the composer is T8's).
@@ -2200,6 +2322,8 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     },
     setMute: (conversationId, muted) =>
       call(() => api.setMute(conversationId, muted), () => request({ conversation: conversationId }), staleConversation(conversationId)),
+    setPin: (conversationId, pinned) =>
+      call(() => api.setPin(conversationId, pinned), () => request({ conversation: conversationId }), staleConversation(conversationId)),
     seenTakenOut: (conversationId) => call(() => api.seenTakenOut(conversationId), () => setModel(applyTakenOut(getModel(), conversationId))),
     renameGroup: (conversationId, title) =>
       call(() => api.renameGroup(conversationId, title), () => request({ conversation: conversationId }), staleConversation(conversationId)),
@@ -2229,6 +2353,8 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       newerInFlight.clear();
       jumps.clear();
       unsure.stop();
+      going = null;
+      editing.clear();
       // Uploads stop; their entries become failed (the model's reset) and can be retried from the files kept here.
       for (const [clientTxn, job] of jobs) {
         job.counted = false;

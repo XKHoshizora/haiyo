@@ -72,7 +72,7 @@ And what reads words, lets a model rewrite them and saves the result (a memory's
 knows the sentence by the mark behind it, and a model's text no longer has the mark.
 
 **Search.** No index over words: beside locked text it gives them away. The service reads the person's messages newest first, in batches, opens and looks,
-for up to 2 seconds a request. The page then says how far back it has looked and goes on by itself while the person stays on it; the next request
+for up to 2 seconds a request, a person's first for half a second. The page then says how far back it has looked and goes on by itself while the person stays on it; the next request
 starts after the last row looked at, hit or not. A batch takes a connection and gives it back; batches of all searches take turns; nobody is told
 "busy", and going on is not counted as a new search. An Agent's search that stopped says up to when it looked, as a fact in its result. Each chat is read by itself,
 newest first, and the chats are merged, on an index on `(conversation_id, created_at)`; **measure first** a person with 1,000 messages in a site of a million, and one with 200,000 of them.

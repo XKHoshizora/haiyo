@@ -36,6 +36,8 @@ export interface Ask {
 export interface Searches {
   /** How long one search looks before it says how far it came. */
   readonly lookMs: number;
+  /** The same for a brief look (`Walk.brief`); never more than `lookMs`. */
+  readonly firstLookMs: number;
   /** At most this many messages a batch. */
   readonly batch: number;
   /** Runs one batch for `who` when it is its turn. Nobody is refused: whoever has to wait waits. */
@@ -47,7 +49,7 @@ export interface Searches {
  * running comes first, and of those whoever has waited longest since their last: somebody with fifty searches gets no more than somebody
  * with one.
  */
-export function createSearches({ atOnce = 2, lookMs = 2_000, batch = 500 }: { atOnce?: number; lookMs?: number; batch?: number } = {}): Searches {
+export function createSearches({ atOnce = 2, lookMs = 2_000, firstLookMs = 500, batch = 500 }: { atOnce?: number; lookMs?: number; firstLookMs?: number; batch?: number } = {}): Searches {
   const running = new Map<string, number>();
   const waiting = new Map<string, Array<() => void>>();
   let total = 0;
@@ -66,6 +68,7 @@ export function createSearches({ atOnce = 2, lookMs = 2_000, batch = 500 }: { at
   };
   return {
     lookMs,
+    firstLookMs: Math.min(firstLookMs, lookMs),
     batch,
     async turn(who, work) {
       await new Promise<void>((go) => {
@@ -98,6 +101,8 @@ export interface Walk {
   bySeq?: boolean;
   /** At most this many are found. */
   limit: number;
+  /** Somebody has just asked and sees nothing yet: say soon how far it came, and look longer when they go on. */
+  brief?: boolean;
   /** Reads one batch, in a transaction of its own, and says of each message whether it is a hit. */
   read: (asks: Ask[]) => Promise<Looked[]>;
   /** Nobody waits for the answer any more: the search stops before its next batch. */
@@ -130,7 +135,7 @@ function behind(from: Place | null, id: string): { at: string; seq: string } {
  * writes in costs a few messages, and one with everything in it is soon read in whole batches.
  */
 export async function walk(searches: Searches, w: Walk): Promise<Walked> {
-  const until = Date.now() + searches.lookMs;
+  const until = Date.now() + (w.brief ? searches.firstLookMs : searches.lookMs);
   const order = w.bySeq ? byNumber : byTime;
   const few = Math.max(1, Math.floor(searches.batch / Math.max(1, w.chats.length)));
   let open = w.chats.map((id) => ({ id, ...behind(w.from, id), rows: few, read: null as Place | null }));

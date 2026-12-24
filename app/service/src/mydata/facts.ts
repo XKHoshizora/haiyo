@@ -13,7 +13,7 @@ import { socialView } from "../social/friends.ts";
 import { friendsOf } from "../social/friendships.ts";
 import { socialIsOn } from "../social/require-social.ts";
 import { syncView, type SyncConversation } from "../sync/read.ts";
-import { LEFT, whoIs, type Names, type Place, type Who } from "./lines.ts";
+import { LEFT, lineOf, whoIs, type Names, type Place, type Who } from "./lines.ts";
 
 /**
  * Everything of a person that is no message, as the app shows it to them (docs/design/2026-12-24-my-data.md): read by the functions the
@@ -131,10 +131,10 @@ export interface Chat {
   title: string;
   kind: "person" | "group" | "agent" | "agents";
   place: Place;
-  /** Whoever speaks there; who only watches is no member to the app. */
+  /** Whoever is there; who only watches a group is no member of it to the app. */
   members: Who[];
   made: string;
-  /** When something was last said, of what the person may read; null: nothing yet. */
+  /** When something was last said, of what the person is shown; null: nothing yet. */
   last: string | null;
 }
 
@@ -143,25 +143,29 @@ export async function readChats(deps: FastifyInstance["deps"], me: string): Prom
   const view = await syncView(deps.db, me, deps.config);
   const people = new Map(view.principals.map((p) => [p.id, whoIs(p)]));
   const names: Names = (id) => (id ? people.get(id) : undefined);
-  const last = new Map<string, string>();
-  for (const m of view.messages) last.set(m.conversationId, m.createdAt);
   const social = socialIsOn(deps.config);
   const chats = view.conversations.flatMap((c): Chat[] => {
     const agentGroup = c.social?.kind === "group";
+    const group = c.type === "group" || agentGroup;
     // What an Agent of mine says to others is on its page, under 别人, which is not there while Agent social is off.
     if (!social && c.type === "agent_social" && !agentGroup && c.myRole === "observer") return [];
     return [
       {
         id: c.id,
         title: titleOf(c, me, names),
-        kind: c.type === "direct" ? "person" : c.type === "agent" ? "agent" : c.type === "group" || agentGroup ? "group" : "agents",
-        place: { own: c.type === "agent", agentGroup, social, groups: view.social.groups === true },
-        members: c.members.flatMap((m) => (m.role === "observer" ? [] : (names(m.id) ?? []))),
+        kind: c.type === "direct" ? "person" : c.type === "agent" ? "agent" : group ? "group" : "agents",
+        place: { own: c.type === "agent", agentGroup, social, groups: view.social.groups === true, ...(c.errand ? { errand: c.errand.targetKind ?? "agent" } : {}) },
+        members: c.members.flatMap((m) => (group && m.role === "observer" ? [] : (names(m.id) ?? []))),
         made: c.createdAt,
-        last: last.get(c.id) ?? null,
+        last: null,
       },
     ];
   });
+  const chatOf = new Map(chats.map((c) => [c.id, c]));
+  for (const m of view.messages) {
+    const chat = chatOf.get(m.conversationId);
+    if (chat && lineOf(m, me, names, chat.place) !== null) chat.last = m.createdAt;
+  }
   return { chats: chats.sort((a, b) => Date.parse(b.last ?? b.made) - Date.parse(a.last ?? a.made)), names };
 }
 

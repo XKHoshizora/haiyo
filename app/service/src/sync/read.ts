@@ -20,6 +20,15 @@ const wireOptions = (config: SyncConfig): WireOptions => ({ elsewhereTtlHours: c
 
 /** How many of the newest visible messages per conversation `GET /api/sync` returns. */
 export const SYNC_MESSAGES_PER_CONVERSATION = 30;
+/**
+ * How many conversations, the pinned and then those with the newest messages, bring that many also in a short sync: more than the first
+ * screen of the list shows, and most often the one that is opened next.
+ */
+export const SYNC_WHOLE_CONVERSATIONS = 20;
+/** SQL, membership alias `me`: the caller has pinned the conversation (183; read by name from the row, so this serves on a schema rolled back before it). */
+const PINNED = "coalesce((to_jsonb(me) ->> 'pinned')::boolean, false)";
+/** At most this many conversations a client names as held in a short sync (they fit into an address). */
+export const SYNC_HELD_MAX = 100;
 /** At most this many messages per catch-up response. */
 export const CATCHUP_MAX_MESSAGES = 500;
 /** At most this many conversations per catch-up request. */
@@ -83,6 +92,8 @@ export interface SyncConversation {
   unread: number;
   muted?: true;
   unreadMentions?: number;
+  /** My own choice, as `muted` is: this chat stands above the others in my list. */
+  pinned?: true;
   /** Direct chats: how far the other party has read; Agent conversations: how far the Agent has (it reads when it starts a reply). */
   peerReadSeq?: number;
   /**
@@ -127,6 +138,12 @@ export interface SyncView {
   principals: SyncPrincipal[];
   /** Per conversation (in `conversations` order) its newest visible messages, ascending by seq. */
   messages: WireMessage[];
+  /**
+   * Only when there are any: the conversations of which `messages` holds fewer than SYNC_MESSAGES_PER_CONVERSATION although they have older
+   * ones — in a short sync those of which only their row in the list was read; in any, one with a notice among the newest that nobody is sent
+   * any more (`toWireForReaders`). Of a conversation not named here fewer than that many are all there are.
+   */
+  short?: string[];
   /**
    * The caller's own whispers (src/whispers/): every open one, and the answered or expired ones that follow a message
    * `messages` holds (all of a conversation whose messages are all there); only when there are any.
@@ -253,6 +270,7 @@ async function readMine(t: Tx, me: string, config: Pick<Config, "whispers" | "so
     attention_after_seq: string;
     removed: boolean;
     muted: boolean;
+    pinned: boolean;
     reading: Reading | null;
     agent_id: string | null;
     agent_paused: boolean | null;
@@ -290,7 +308,7 @@ async function readMine(t: Tx, me: string, config: Pick<Config, "whispers" | "so
             ) end as gist_at,
             ac.agent_id, ag.paused as agent_paused, ag.deleted_at is not null as agent_deleted, agm.read_seq as agent_read_seq,
             me.joined_seq, coalesce((to_jsonb(me) ->> 'seat_version')::integer, 1) as seat_version,
-            ${attentionAfterSql("me")} as attention_after_seq, ${mutedSql("me")} as muted, ${removedSql("me")} as removed,
+            ${attentionAfterSql("me")} as attention_after_seq, ${mutedSql("me")} as muted, ${PINNED} as pinned, ${removedSql("me")} as removed,
             ${all ? "" : `(${readingSql(config)}) as reading,`}
             (select jsonb_agg(jsonb_build_object('id', ms.principal_id, 'role', ms.role) order by ms.joined_seq, ms.id)
                from memberships ms where ms.conversation_id = c.id and ms.left_seq is null) as members,
@@ -369,6 +387,7 @@ async function readMine(t: Tx, me: string, config: Pick<Config, "whispers" | "so
       readSeq: Number(c.read_seq),
       unread: watching ? 0 : reading?.unread ?? 0,
       ...(c.muted ? { muted: true as const, unreadMentions: watching ? 0 : reading?.mentions ?? 0 } : {}),
+      ...(c.pinned ? { pinned: true as const } : {}),
       ...(watching ? { watchSeq: reading?.latest ?? 0 } : {}),
       ...(c.type === "direct" && c.peer_read_seq !== null ? { peerReadSeq: Number(c.peer_read_seq) } : {}),
       ...(c.type === "agent" && c.agent_read_seq !== null ? { peerReadSeq: Number(c.agent_read_seq) } : {}),
@@ -461,40 +480,73 @@ export async function syncConversation(db: Db, me: string, conversationId: strin
  * Everything the web client loads at start: the caller's current conversations and what they may read of them. `built` (milestone 2,
  * errands/basis.ts; absent: the constants): what of milestone 2's sync fields is sent (S's `consulting`). `timeZone`: the caller's zone as
  * stored, for the route (accounts/zone.ts `noteTimeZone`), never sent.
+ *
+ * `held`: a short sync, for somebody in many conversations who looks at the first screen of a list and opens one of them: thirty messages
+ * of each were six thousand to read, to open and to send before anything was seen. The SYNC_WHOLE_CONVERSATIONS on top of the list (the
+ * pinned first, then by their newest message) and those named in `held` (their messages are on the page already, and may have changed) come
+ * as ever; of every other what its row in the list is made of, back to what was last said there. The rest is read when it is opened, as any
+ * older page is. Without `held`: everything.
  */
-export async function syncView(db: Db, me: string, config: SyncConfig): Promise<SyncView & { timeZone: string | null }> {
+export async function syncView(db: Db, me: string, config: SyncConfig, held?: readonly string[]): Promise<SyncView & { timeZone: string | null }> {
   return onSnapshot(db, async (t) => {
     const mine = await readMine(t, me, config);
     const out = mine.entries;
 
-    const recent = await t.query<MessageRow>(
-      `select ${MESSAGE_COLUMNS}
-         from memberships me
+    // (Where the newest message was said by somebody it is all the row needs, and the only one read. After a notice it is not known yet how
+    // far back the last said one is.)
+    const recent = await t.query<MessageRow & { whole: boolean; joined_seq: string }>(
+      `select ${MESSAGE_COLUMNS}, chat.whole, chat.joined_seq
+         from (
+           select me.conversation_id, me.joined_seq, newest.seq, newest.kind,
+                  $2::uuid[] is null or me.conversation_id = any($2::uuid[])
+                    or row_number() over (order by ${PINNED} desc, newest.created_at desc nulls last, me.conversation_id) <= ${SYNC_WHOLE_CONVERSATIONS} as whole
+             from memberships me
+             left join lateral (
+               select m.seq, m.kind, m.created_at from messages m ${VISIBLE_JOIN}
+                where m.conversation_id = me.conversation_id
+                order by m.seq desc limit 1
+             ) newest on true
+            where me.principal_id = $1 and me.left_seq is null
+         ) chat
          cross join lateral (
            select m.* from messages m ${VISIBLE_JOIN}
-            where m.conversation_id = me.conversation_id
+            where m.conversation_id = chat.conversation_id and m.seq >= case when chat.whole or chat.kind = 'system' then 0 else chat.seq end
             order by m.seq desc limit ${SYNC_MESSAGES_PER_CONVERSATION}
-         ) m
-        where me.principal_id = $1 and me.left_seq is null`,
-      [me],
+         ) m`,
+      [me, held ?? null],
     );
     const recentOf = new Map<string, StoredMessage[]>();
-    for (const m of recent.rows.map(toStored)) {
+    const joinedAt = new Map<string, number>();
+    const rowOnly = new Set<string>();
+    for (const row of recent.rows) {
+      const m = toStored(row);
       const list = recentOf.get(m.conversationId) ?? [];
       list.push(m);
       recentOf.set(m.conversationId, list);
+      joinedAt.set(m.conversationId, Number(row.joined_seq));
+      if (!row.whole) rowOnly.add(m.conversationId);
     }
-    const ordered = out.flatMap((c) => (recentOf.get(c.id) ?? []).sort((x, y) => x.seq - y.seq));
+    for (const list of recentOf.values()) list.sort((x, y) => x.seq - y.seq);
+    for (const id of rowOnly) {
+      const list = recentOf.get(id)!;
+      recentOf.set(id, list.slice(Math.max(0, list.findLastIndex((m) => m.kind !== "system"))));
+    }
+    const ordered = out.flatMap((c) => recentOf.get(c.id) ?? []);
     // The messages' cards of the same milestone as the entries (S2 fix round 2, #7).
     const messages = await toWireFor(t, me, ordered, config);
+    // (By what is sent of each, for that is what the client counts: of thirty read, one that nobody is sent any more leaves twenty-nine.)
+    const sent = new Map<string, number>();
+    for (const m of messages) sent.set(m.conversationId, (sent.get(m.conversationId) ?? 0) + 1);
+    const short = [...recentOf].filter(([id, list]) => (sent.get(id) ?? 0) < SYNC_MESSAGES_PER_CONVERSATION && list[0]!.seq > joinedAt.get(id)! + 1).map(([id]) => id);
+    const isShort = new Set(short);
     // The caller's whispers: open ones, and those that follow a message returned here (of a conversation whose visible
     // messages are all here, every one).
     const whispers = await whispersFrom(
       t,
       me,
       (mine.whispered ? out : []).map((c) => {
-        const held = recentOf.get(c.id) ?? [];
-        return { conversationId: c.id, seq: held.length < SYNC_MESSAGES_PER_CONVERSATION ? 0 : Math.min(...held.map((m) => m.seq)) };
+        const read = recentOf.get(c.id) ?? [];
+        return { conversationId: c.id, seq: read.length < SYNC_MESSAGES_PER_CONVERSATION && !isShort.has(c.id) ? 0 : read[0]!.seq };
       }),
       config.whispers.elsewhereTtlHours,
     );
@@ -510,6 +562,7 @@ export async function syncView(db: Db, me: string, config: SyncConfig): Promise<
       conversations: out,
       principals,
       messages,
+      ...(short.length > 0 ? { short } : {}),
       ...(whispers.length > 0 ? { whispers: await wireWhispers(t, whispers, wireOptions(config)) } : {}),
       ...(mine.removed.length > 0 ? { removed: mine.removed } : {}),
       ...(mine.takenOut.length > 0 ? { takenOut: mine.takenOut } : {}),
