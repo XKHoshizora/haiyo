@@ -8,7 +8,7 @@ import { LiftBlock } from "./BlockModal.jsx";
 import { FriendAgain } from "./Contacts.jsx";
 import { VisitApproval } from "./VisitChat.jsx";
 import { blockedHere, disclosureOf, errandBanner, isGroupConv, isObserved, isSocialConv, pictureConv, socialEnds, socialOn, supervisionText, visitHint } from "../state/social.js";
-import { END } from "../data/errandCopy.js";
+import { ANSWER_TEXT_ONLY, END } from "../data/errandCopy.js";
 import { composerQuestion, writingHeld } from "../state/question.js";
 import { useExpiryTick } from "./ErrandQuestion.jsx";
 import { socialErrorText } from "../data/errorTexts.js";
@@ -75,6 +75,8 @@ const OLDER_RETRY_MS = 3000;
 /** The first page of a chat, when it did not come, is asked for again after this long, then after twice as long each time, up to the longest. */
 const FIRST_AGAIN_MS = 1000;
 const FIRST_AGAIN_MAX_MS = 30_000;
+/** What is said of a file where only the answer to a person's question can be sent. */
+const WORDS_ALONE = { text: ANSWER_TEXT_ONLY };
 /** A message jumped to stays highlighted this long. */
 const FLASH_MS = 2000;
 /** Search answers that need no word: a newer one replaced them, or the session ended. */
@@ -301,7 +303,6 @@ export function ChatView({ conv, covered = false, shown = true }) {
   const [dropping, setDropping] = useState(false);
   /** The member whose picture beside a message was pressed: their sheet, held here because the message may leave the list while it is open. */
   const [memberOpen, setMemberOpen] = useState(null);
-  const sendBlock = publishBlock(state, conv);
   // An errand to a person, as P (state/question.js): the question the composer answers, the card open now. Redrawn at the open card's
   // expiry, so the card, the chip and the send change together (state/questionOpen.js); a 不回答 still in its 撤销 window goes when P leaves.
   useExpiryTick(conv.errand?.targetKind === "person" ? conv.errand.expiresAt : null);
@@ -309,7 +310,9 @@ export function ChatView({ conv, covered = false, shown = true }) {
   const question = composerQuestion(state, conv);
   // Closed to ordinary messages (`canSend.ok` false) while P's card is open: the composer stays, for the answer alone (text, with the chip).
   const block = writingHeld(state, conv, question);
-  const answerOnly = sendBlock !== null && block === null;
+  const answerOnly = block === null && publishBlock(state, conv) !== null;
+  /** Why no file can be added here. */
+  const filesHeld = answerOnly ? WORDS_ALONE : block;
   /** Whose block of mine it is that shuts the chat: lifted right there. */
   const lift = block?.reason === "blocked" && !isObserved(conv) ? blockedHere(state, conv) : null;
   const group = conv.type === "group";
@@ -552,7 +555,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
   // Files picked, pasted or dropped are staged the same way, as chips above the box until 发送 (design 2026-12-01 §5;
   // nothing is staged where sending is held), and the composer's live region says how many were added. A staged image
   // waiting for an Agent whose model cannot see images gets one line under the composer, for as long as it is staged.
-  const stageFiles = useStageFiles(conv, sendBlock);
+  const stageFiles = useStageFiles(conv, filesHeld);
   const [stagedSaid, setStagedSaid] = useState(null);
   const stageAndSay = useCallback(
     (list) => {
@@ -972,7 +975,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
     onDragOver: (e) => {
       if (!hasFiles(e)) return;
       e.preventDefault();
-      if (!sendBlock && conv.social?.kind !== "group") setDropping(true); // a chat that cannot send does not invite the drop (it still answers it with the hold notice)
+      if (!filesHeld && conv.social?.kind !== "group") setDropping(true); // a chat that cannot send does not invite the drop (it still answers it with the hold notice)
     },
     onDragLeave: (e) => {
       if (!e.currentTarget.contains(e.relatedTarget)) setDropping(false);

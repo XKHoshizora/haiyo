@@ -608,7 +608,9 @@ class Run {
       const hints = (await chat.locator(".composer-hint").allInnerTexts().catch(() => [])).filter(Boolean);
       const failed = await messagesWith(chat, words).locator(".msg-foot .failed").count().catch(() => 0);
       if (failed > 0) return { stored: false, refused: `发送失败 ${(await messagesWith(chat, words).last().locator(".msg-foot").innerText().catch(() => "")).trim()}` };
-      if (hints.length > 0 && (await box.inputValue().catch(() => "")) === words) return { stored: false, refused: hints.join(" / "), wordsKept: true };
+      if (hints.length > 0 && (await box.inputValue({ timeout: 1000 }).catch(() => "")) === words) return { stored: false, refused: hints.join(" / "), wordsKept: true };
+      const over = chat.locator(".composer .errand-foot-state");
+      if (await visible(over)) return { stored: false, refused: await over.innerText(), wordsKept: true };
       return null;
     }, 20_000, 400);
     if (!outcome) throw new Error("the message was neither stored nor refused within 20 s");
@@ -642,7 +644,8 @@ class Run {
         notes.push((await pollFor(() => visible(chip), 3000, 200)) ? "chip put on by 回复这个问题" : "回复这个问题 pressed, no chip showed");
       } else notes.push("chip asked for, but neither the chip nor 回复这个问题 is offered");
     }
-    if (step.chip === false && (await visible(chip))) {
+    // (Its × is there only where something else than the answer can be sent.)
+    if (step.chip === false && (await visible(chip.getByRole("button")))) {
       await chip.getByRole("button").first().click();
       notes.push((await pollFor(async () => !(await visible(chip)), 3000, 200)) ? "chip taken off (×)" : "× pressed, the chip stayed");
     }

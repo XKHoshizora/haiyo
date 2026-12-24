@@ -5,7 +5,7 @@ import { DeskLine } from "./Desk.jsx";
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { ME } from "../data/identities.js";
-import { isAgent, isMyAgent, nameOf, ownerOf, publishBlock, senderName } from "../state/selectors.js";
+import { isAgent, isMyAgent, nameOf, ownerOf, senderName } from "../state/selectors.js";
 import { socialOn, supervisorLabel } from "../state/social.js";
 import { EXTERNAL_COPY, REMOVED_TEXT, namesAgent, replyPoints } from "../data/viewmodel.js";
 import { REPORT_QUOTE } from "../data/errandCopy.js";
@@ -43,7 +43,7 @@ import { ErrandCard, errandCardDraws } from "./ErrandCard.jsx";
 import { ErrandVaultCard } from "./ErrandVaultCard.jsx";
 import { ErrandReceivedCard, receivedCardDraws } from "./ErrandReceivedCard.jsx";
 import { ErrandQuestion } from "./ErrandQuestion.jsx";
-import { isQuestionCard, threadTagOf } from "../state/question.js";
+import { isQuestionCard, threadTagOf, writingHeld } from "../state/question.js";
 import { ErrandLine, ErrandReportBody, drawnLine } from "./ErrandBits.jsx";
 import { ReplyLookups } from "./ReplyLookups.jsx";
 import { TIMED_MARK, TimerLines } from "./Timers.jsx";
@@ -657,7 +657,7 @@ export function MessageItem({ msg, fresh = false, conv, onReply, onJump, onOpenM
       : "";
   const cancelUpload = () => actions.cancelUpload(msg.clientTxn);
   const retry = () => {
-    const block = publishBlock(state, conv);
+    const block = writingHeld(state, conv);
     if (block) dispatch({ type: "toast", text: block.text });
     else actions.retrySend(msg.clientTxn);
   };

@@ -7,7 +7,7 @@ import { externalOf } from "../data/viewmodel.js";
 import { Avatar, Btn, ExternalMark, IconBtn } from "../ui/primitives.jsx";
 import { composing, isEnter, isEscape } from "../ui/keys.js";
 import { useStageFiles } from "./useSendFiles.js";
-import { QUESTION_ENDED, REPLY_TEXT_ONLY, cardTo, replyChip, replyChipRemove } from "../data/errandCopy.js";
+import { ANSWER_TEXT_ONLY, QUESTION_ENDED, REPLY_TEXT_ONLY, cardTo, replyChip, replyChipRemove } from "../data/errandCopy.js";
 import { copyAction, quoteWords, replyTarget } from "./messageActions.js";
 import { hasVisibleText, messageText } from "../auth/validation.js";
 import { MENTION_LIMIT, afterEdit, capped, caretOutside, mentionName, mentionSegments, mentionsIn, settleEdits, tagEndingAt, tagStartingAt, typedAt, typedNames, withoutAddressed, withoutStale } from "../data/mentions.js";
@@ -88,12 +88,12 @@ const draftOf = (kept) => ({
  *
  * `question` (an errand to a person; state/question.js `composerQuestion`): P's composer in S. The question its next message answers is a
  * card's id, chosen once and kept with the draft (`replyTo`, data/model.js `setReplyTo`): put on by itself when a card opens over an empty
- * box (never over words already begun, never twice for the same card), or by 「回复这个问题」 on the card; taken off by the chip's ×.
- * While that card is open (state/questionOpen.js, the card's own rule) the chip 「回复 {A} 的问题」 is above the box and the send carries
+ * box or over words for a card that has ended (never over ordinary words already begun, never twice for the same card), or by
+ * 「回复这个问题」 on the card; taken off by the chip's ×. While that card is open (state/questionOpen.js, the card's own rule) the chip 「回复 {A} 的问题」 is above the box and the send carries
  * `errandReplyOf` (text only: 发送 waits while files are staged with it). Once it is not, the chip is gone and the send is ordinary; with
- * words in the box 「这个问题已经结束」 is said under it (a reply refused `errand_closed` comes back so, its words and its card), and an
- * empty box lets the closed card go. `answerOnly`: the conversation is closed to ordinary messages but P's card is open — only text, and
- * 发送 only with the chip. Null everywhere else: nothing of it is drawn.
+ * words in the box 「这个问题已经结束」 is said under it (a reply refused `errand_closed` comes back so, its words and its card) until
+ * another card is open, and an empty box lets the closed card go. `answerOnly`: the conversation is closed to ordinary messages but P's card is
+ * open — only text, and always with the chip, which has no × there. Null everywhere else: nothing of it is drawn.
  */
 export function Composer({ conv, block, stageFiles: stageThrough = null, said = null, note = null, question = null, answerOnly = false }) {
   const { state, dispatch, actions } = useStore();
@@ -254,14 +254,16 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     focusField(inputRef.current);
   }, [refill?.n]);
   // The question the next message answers (an errand to a person), after what the box holds now (the effects above ran first: a refill's
-  // words are in it). A card that has ended goes once the box is empty (nothing was meant for it any more); a card that opens is put on
-  // by itself over an empty box — never over words begun for another card or for ordinary chat, never twice (its × is kept).
+  // words are in it). An open card is answered by writing and 发送: it takes the place of one that has ended, words and all; where nothing else can
+  // be written it is always on; else it is put on by itself over an empty box — never over words begun for ordinary chat, never twice (its × is
+  // kept). A card that has ended goes once the box is empty (nothing was meant for it any more).
   const boxEmpty = () => current.current.text === "" && !refill;
   useEffect(() => {
     if (question === null) return;
-    if (replyEnded && boxEmpty()) actions.setReplyTo(conv.id, null);
-    else if (question.replyTo === null && question.openId !== null && question.offered !== question.openId && boxEmpty()) actions.setReplyTo(conv.id, question.openId, { offered: true });
-  }, [conv.id, question?.replyTo, question?.status, question?.openId, question?.offered, text === "", refill?.n]);
+    const { openId, replyTo, offered } = question;
+    if (openId !== null && (replyEnded || (replyTo === null && (answerOnly || (offered !== openId && boxEmpty()))))) actions.setReplyTo(conv.id, openId, { offered: true });
+    else if (replyEnded && boxEmpty()) actions.setReplyTo(conv.id, null);
+  }, [conv.id, question?.replyTo, question?.status, question?.openId, question?.offered, answerOnly, text === "", refill?.n]);
   // 「回复这个问题」 pressed on a card: the box takes the focus (never when a chip goes on by itself).
   const pressedSeen = useRef({ convId: conv.id, n: question?.pressed ?? 0 });
   useEffect(() => {
@@ -486,8 +488,7 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
   // Why the chips hold 发送 back (still uploading, failed, more than the site allows a message), or null.
   const chipsHold = staged?.block ?? null;
   // (A reply to a person's question is text: with its chip on, staged files hold 发送 until the chip or the files go.)
-  const replyHold = chipOn && chips.length > 0 ? REPLY_TEXT_ONLY : null;
-  // (Closed to ordinary messages, a card open: the chip is the only way — 发送 is off without it, nothing more is said.)
+  const replyHold = chipOn && chips.length > 0 ? (answerOnly ? ANSWER_TEXT_ONLY : REPLY_TEXT_ONLY) : null;
   const canSend = !disabled && !tooLong && !invisible && chipsHold === null && replyHold === null && (!answerOnly || chipOn) && (Boolean(body) || Boolean(staged?.ready));
   const removeChip = () => {
     actions.setReplyTo(conv.id, null);
@@ -509,7 +510,7 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
   };
   return <footer className="composer" ref={rootRef} onKeyDown={e=>{if(isEscape(e)){closeEmoji();setMention(null);}}}>
     {!disabled && replyTo && <div className="reply-chip"><span>{replyTo.from===null?"回复":`回复 ${senderName(state,replyTo.from)}`}：{quoteWords(state,replyTo)}</span><IconBtn label="取消回复" onClick={()=>setReplyTo(null)}><X size={14}/></IconBtn></div>}
-    {chipOn && <div className="reply-chip errand-reply-chip"><span>{replyChip(question.names)}</span><IconBtn label={replyChipRemove(question.names)} onClick={removeChip}><X size={14}/></IconBtn></div>}
+    {chipOn && <div className="reply-chip errand-reply-chip"><span>{replyChip(question.names)}</span>{!answerOnly && <IconBtn label={replyChipRemove(question.names)} onClick={removeChip}><X size={14}/></IconBtn>}</div>}
     {chips.length > 0 && <StagedChips conv={conv} items={chips} inputRef={inputRef} />}
     {!disabled && <div className="composer-tools">
       <div className="menu-anchor" ref={emojiAnchor}>
@@ -583,7 +584,7 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     </div> : <>
       {chipsHold && <p className="composer-hint">{chipsHold}</p>}
       {replyHold && <p className="composer-hint">{replyHold}</p>}
-      {replyEnded && (text !== "" || refill) && <p className="composer-hint" role="status">{QUESTION_ENDED}</p>}
+      {replyEnded && question.openId === null && (text !== "" || refill) && <p className="composer-hint" role="status">{QUESTION_ENDED}</p>}
       {staged?.notice && <p className="composer-hint">{staged.notice.text}</p>}
       {staleNote && <p className="composer-hint">{staleNote}</p>}
       {(sendNote || !onScreen) && <p className="composer-hint">{sendNote?<span className="failed">{sendNote}</span>:"Enter 发送 · Shift+Enter 换行"}</p>}

@@ -242,6 +242,8 @@ export const replyChip = (n) => `回复${n.a}的问题`;
 export const replyChipRemove = (n) => `取消回复${n.a}的问题`;
 /** 发送 held while the chip is on and files are staged (a reply to the question is text). */
 export const REPLY_TEXT_ONLY = "回复问题时只能发文字，附件请去掉上面的回复再发";
+/** The same where nothing but the answer can be sent: under files staged before, and when one is pasted or dropped there. */
+export const ANSWER_TEXT_ONLY = "这里只能用文字回复，不能带附件";
 /** The quiet tag on a message of the thread (`errandReplyOf`): whose question it belongs to; A reads 你的问题. */
 export const threadTag = (n) => `${n.a}的问题`;
 export const THREAD_TAG_MINE = "你的问题";
