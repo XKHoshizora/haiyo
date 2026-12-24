@@ -2076,7 +2076,7 @@ export async function loadGroupTitle(q: Queryable, conversationId: string): Prom
  * by account and what its owner wants them called — its owner `agents.owner_appellation`, anyone else their
  * `agent_appellations` row's — read in one query, bounded however large the group. With it, the Agent's current stay
  * there (`GroupStay`, from the same read that finds it a member), which the notes keep to (memory/store.ts `notesFor`),
- * and the names of everybody a line there may name (`everybodyHereSql`), however many: for reading a line's language only.
+ * and the names of everybody there now, however many: for reading a line's language only.
  * Null when the Agent itself is not a current member there. Plain reads, under the caller's lock on the group's row (which
  * every membership change takes).
  */
@@ -2135,7 +2135,7 @@ export async function loadGroupScene(
       namesakes: sameNamed(here),
     },
     stay: { joinedSeq: Number(mine.joined_seq), joinedAt: mine.joined_at },
-    names: here.map((p) => p.name),
+    names: here.filter((p) => !p.left).map((p) => p.name),
   };
 }
 

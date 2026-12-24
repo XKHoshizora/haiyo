@@ -237,6 +237,17 @@ describe("a name in the message says nothing of its language: those the reply kn
     expect(await answered(mia, g, "@rl_gl_bot 请问ミナ周日能来吗？")).toEqual(ZH);
     expect(await answered(mia, g, "@rl_gl_bot ミナは日曜に来る？")).toEqual(JA);
   });
+
+  it("one who has left is nobody a line names: what they were called is a word again", async () => {
+    const { owner, agent } = await owned("rl_gone");
+    const [mia, gone] = [await signUp(app, "rl_gone_mia"), await signUp(app, "rl_gone_kana")];
+    await rename(gone.id, "かな");
+    const g = await group(app, owner, "资讯", [mia, gone]);
+    expect((await api(app, owner, "POST", `/api/conversations/${g}/members`, { principalId: agent.id })).status).toBe(201);
+    expect((await api(app, gone, "POST", `/api/conversations/${g}/messages`, { text: "大家好", clientTxn: "gone" })).status).toBe(201);
+    expect((await api(app, owner, "DELETE", `/api/conversations/${g}/members/${gone.id}`)).status).toBeLessThan(300);
+    expect(await answered(mia, g, "@rl_gone_bot 明日かな？")).toEqual(JA);
+  });
 });
 
 describe("other triggering messages", () => {

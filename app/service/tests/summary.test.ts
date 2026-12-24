@@ -2138,6 +2138,9 @@ describe("redesign B, fix round 3", () => {
     expect(jobs(texts(...times(200, 5_000)))).toHaveLength(5);
     // A few long texts among many lines that take several jobs anyway: nothing is cut for them.
     expect(jobs(texts(5_000, ...times(180, 300)))[0]!.slice(0, 2)).toEqual([4_000, 300]);
+    // Nor where a cut would save no job after all: a question and its answer go together, and three jobs stay three.
+    const pairs = texts(...times(42, 1_000)).map((m, i) => ({ ...m, at: Math.floor(i / 2) + 1 }));
+    expect(jobs(pairs)).toEqual([times(20, 1_000), times(20, 1_000), times(2, 1_000)]);
   });
 
   it("a window taken again because it was too much is really less: a few long texts are cut as a review cuts them, and none is set aside", async () => {

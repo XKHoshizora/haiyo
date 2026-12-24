@@ -5,7 +5,7 @@ import { labelled } from "./mentions.ts";
 import { NO_NAMESAKES, sameNamed, type Named, type Namesakes } from "./runtime/prompt.ts";
 
 /** Everybody a text about a conversation may name, as `everybodyHereSql` gives them; null when there is nobody. */
-export type Everybody = Array<Named & { deleted: boolean }> | null;
+export type Everybody = Array<Named & { deleted: boolean; left: boolean }> | null;
 
 /**
  * SQL: everybody whose name a text about conversation `conversation` may hold (`Everybody`), as one value for a statement that is made
@@ -15,7 +15,8 @@ export type Everybody = Array<Named & { deleted: boolean }> | null;
  */
 export const everybodyHereSql = (conversation: string): string =>
   `(select jsonb_agg(jsonb_build_object('id', p.id, 'name', p.display_name, 'handle', ${handleOf("p")},
-             'deleted', exists (select 1 from agents a where a.principal_id = p.id and a.deleted_at is not null))) from principals p
+             'deleted', exists (select 1 from agents a where a.principal_id = p.id and a.deleted_at is not null),
+             'left', not exists (select 1 from memberships m where m.conversation_id = ${conversation} and m.principal_id = p.id and m.left_seq is null))) from principals p
      where p.erased_at is null and p.id in (select m.principal_id from memberships m
        where m.conversation_id = ${conversation} and (m.left_seq is null
          or exists (select 1 from messages s where s.conversation_id = m.conversation_id and s.sender_id = m.principal_id and s.removed_at is null))))`;

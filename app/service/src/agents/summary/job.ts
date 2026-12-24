@@ -295,6 +295,17 @@ export function taking(at: readonly number[], weights: readonly number[], limit:
   return n;
 }
 
+/** How many jobs texts of these `weights` take, one after the other (`taking`); Infinity when one of them could take nothing. */
+function jobsFor(at: readonly number[], weights: readonly number[], limit: number, most: number): number {
+  let jobs = 0;
+  for (let from = 0; from < weights.length; jobs++) {
+    const n = taking(at.slice(from, weights.length), weights.slice(from), limit, most);
+    if (n === 0) return Infinity;
+    from += n;
+  }
+  return jobs;
+}
+
 /** The cut at which texts of these `weights` are at most `most` together: the short ones whole, the longer each as much as is left for them. */
 function evenCut(weights: readonly number[], most: number): number {
   let left = most;
@@ -309,8 +320,8 @@ function evenCut(weights: readonly number[], most: number): number {
 
 /**
  * What a fold is shown of `messages` (oldest first): the text of each, cut at `FOLD_MESSAGE_WEIGHT`, and how many it takes (`taking`), at
- * most a review's input in weight. When what waits is more than two such jobs, the longer texts are cut shorter, evenly (`evenCut`), to what
- * makes it as few jobs as if each were cut as a review cuts it (`reviewMessageWeight`): between two jobs is a least interval, and until the
+ * most a review's input in weight. When what waits is more than two such jobs, the longer texts are cut shorter, evenly (`evenCut`), to about
+ * as few jobs as if each were cut as a review cuts it (`reviewMessageWeight`), and not at all when that saves none: between two jobs is a least interval, and until the
  * last of them every reply reads the rest in full. When the first place alone is more than one job — several long texts sent before one
  * answer — each is cut as a review cuts it: a place that is never taken would hold back everything after it. So is each when the window is
  * `smaller`, taken again because it was too much: a few long texts are no fewer by half of two hundred messages.
@@ -324,11 +335,12 @@ export function foldWindow(messages: readonly PlacedMessage[], limit: number, me
     return { texts, weights: weights.slice(0, limit), n: taking(at, weights, limit, most) };
   };
   const long = smaller ? null : cutAt(Math.min(FOLD_MESSAGE_WEIGHT, most));
-  if (long !== null && long.n > 0 && long.n + taking(at.slice(long.n, limit), long.weights.slice(long.n), limit, most) >= long.weights.length) return long;
-  const short = cutAt(memory.reviewMessageWeight);
-  if (long === null || long.n === 0) return short;
-  const jobs = Math.ceil(short.weights.reduce((sum, w) => sum + w, 0) / most);
-  return cutAt(evenCut(long.weights, jobs * most));
+  if (long === null || long.n === 0) return cutAt(memory.reviewMessageWeight);
+  const jobs = jobsFor(at, long.weights, limit, most);
+  if (jobs <= 2) return long;
+  const few = Math.ceil(cutAt(memory.reviewMessageWeight).weights.reduce((sum, w) => sum + w, 0) / most);
+  const even = cutAt(evenCut(long.weights, few * most));
+  return even.n > 0 && jobsFor(at, even.weights, limit, most) < jobs ? even : long;
 }
 
 /**
