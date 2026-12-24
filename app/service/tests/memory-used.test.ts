@@ -175,7 +175,9 @@ describe("what the review is asked", () => {
     await exchange(w, "那晚上呢", "来碗不放香菜的馄饨。");
     const off = await review(ops(used("n2", "a1")));
     expectPlain(off);
-    expect(off.system).toBe(old.system);
+    // The clock moves twenty minutes between the two: near midnight they are of two days.
+    const undated = (system: string) => system.replace(/今天是[^。]*。/, "");
+    expect(undated(off.system)).toBe(undated(old.system));
     // And a claim it makes all the same is nothing.
     expect(await uses()).toEqual([]);
     expect(await stats()).toEqual({});

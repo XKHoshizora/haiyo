@@ -734,8 +734,8 @@ async function review(deps: PipelineDeps, job: ReviewJob, ctx: ReviewContext): P
   // A new topic's words were left for a review of their own: it follows this one.
   if (notices !== null && input.more) ctx.more?.();
   log.info({ metric: "memory_review", agentId, conversationId, ops: ops.length, notices: notices?.length ?? 0 }, "a memory review ended");
-  // They asked in so many words, and the answer had nothing at all for them: neither done, nor known already, nor said to be undone.
-  if (asks && notices !== null && notices.length === 0 && strengthened === 0) count(db, "review_asked_nothing");
+  // They asked in so many words, and the answer had nothing at all for them: neither to be done, nor known already, nor said to be undone.
+  if (asks && notices !== null && notices.length === 0 && answered.length === 0 && repeats.length === 0) count(db, "review_asked_nothing");
   if (moved) count(db, "review_failed");
   return gone || moved ? "failed" : undefined;
 }
