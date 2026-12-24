@@ -178,7 +178,7 @@ describe("the table of marks", () => {
   it("the names of what the catalogue reports are one list (data/reported.js): the table, the provider's models, the site's and a listed row all read it, and none spells the names again", async () => {
     const shared = await import("../src/data/reported.js");
     const marks = await import("../src/ui/ModelMarks.jsx");
-    expect(shared.REPORTED).toEqual(["reportedTools", "audioIn", "videoIn", "imageOut", "videoOut", "audioOut"]);
+    expect(shared.REPORTED).toEqual(["reportedTools", "audioIn", "videoIn", "imageOut", "videoOut", "audioOut", "alwaysThinks"]);
     expect(Object.isFrozen(shared.REPORTED)).toBe(true);
     expect(marks.REPORTED).toBe(shared.REPORTED);
     expect(marks.reportedOf).toBe(shared.reportedOf);
