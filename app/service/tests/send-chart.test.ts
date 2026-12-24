@@ -1,18 +1,18 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { DIAGRAM_LINE, DIAGRAM_LINE_CHART } from "../src/agents/runtime/prompt.ts";
+import { DIAGRAM_LINE, DIAGRAM_LINE_CHART, TOOL_MATERIAL } from "../src/agents/runtime/prompt.ts";
 import { MADE_CHART_NOTE, READ_FILE } from "../src/agents/tools/file.ts";
 import {
   CHART_ATTACHED,
   CHART_LEFT_OUT,
   CHART_NOT_DRAWN,
-  chartNoTable,
   chartNotSent,
   FILE_ATTACHED,
   fileNotHere,
   fileReplaced,
+  NO_SUCH_FROM,
   SEND_FILE,
-  TABLE_NEEDS_SHEETS,
-} from "../src/agents/tools/send-file.ts";
+  numbersAreIn,
+  TABLE_NOT_MADE, READ_SAID } from "../src/agents/tools/send-file.ts";
 import { CHART_ONLY_TABLES, CHART_SHAPE } from "../src/attachments/making/chart.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
@@ -131,7 +131,7 @@ describe("a chart of the table a reply makes", () => {
     expect(await app.agentWorker.runOnce()).toBe(true);
     const first = resultsOf(gateway.calls[1]!)[0]!;
     expect(first).toMatchObject({ chart: { drawn: null, why: "没有对上「金额」这一列，图没有画。有的列：日期、项目、支出。" }, note: CHART_NOT_DRAWN });
-    expect(resultsOf(gateway.calls[2]!)[0]).toMatchObject({ file: first.file, name: "开销.xlsx", chart: SAID, changes: fileReplaced("f1"), note: CHART_ATTACHED });
+    expect(resultsOf(gateway.calls[2]!)[0]).toMatchObject({ file: first.file, name: "开销.xlsx", chart: SAID, changes: fileReplaced("f1"), note: `${CHART_ATTACHED}${READ_SAID}` });
     const files = await filesOf(w.agent.id, w.conv);
     expect(files.map((f) => [f.name, f.linked, f.preview.chart, f.made.chart])).toEqual([["开销.xlsx", true, DRAWN, SAID]]);
     expect((await lastWire(w.owner, w.conv)).attachment?.preview?.chart ?? (await lastWire(w.owner, w.conv)).files[0].preview.chart).toEqual(DRAWN);
@@ -148,7 +148,7 @@ describe("a chart of the table a reply makes", () => {
       .reply("十一月最多。");
     expect(await app.agentWorker.runOnce()).toBe(true);
     const first = resultsOf(gateway.calls[1]!)[0]!;
-    expect(first).toMatchObject({ chart: { drawn: null, why: expect.stringContaining('就在这一列写 total（数字和金额写 "sum"') }, note: CHART_NOT_DRAWN });
+    expect(first).toMatchObject({ chart: { drawn: null, why: expect.stringContaining('就在这一列写 total（要加起来写 "sum"') }, note: CHART_NOT_DRAWN });
     expect(resultsOf(gateway.calls[2]!)[0]).toMatchObject({ file: first.file, name: "开销.xlsx", chart: SAID, changes: fileReplaced("f1"), note: CHART_ATTACHED });
     // The one it took the place of went with the run's end.
     expect((await filesOf(w.agent.id, w.conv)).map((f) => [f.name, f.linked, f.preview.chart])).toEqual([["开销.xlsx", true, DRAWN]]);
@@ -195,14 +195,15 @@ describe("an earlier table, drawn without being written again", () => {
     await app.agentWorker.runOnce();
     expect(resultsOf(gateway.calls.at(-2)!)[0]!.note).toBe(MADE_CHART_NOTE);
     const [told] = resultsOf(gateway.calls.at(-1)!);
-    expect(told).toMatchObject({ name: "开销 2.xlsx", chart: { ...SAID, drawn: "line" }, note: CHART_ATTACHED });
+    // (By the month: that rows of one month are together is told, in `read`.)
+    expect(told).toMatchObject({ name: "开销 2.xlsx", chart: { ...SAID, drawn: "line" }, read: expect.arrayContaining(["同一个月的行合在一起了。"]), note: `${CHART_ATTACHED}${READ_SAID}` });
     expect(told).not.toHaveProperty("changes");
     const files = await filesOf(w.agent.id, w.conv);
     expect(files.map((f) => [f.name, f.linked, f.preview.chart.kind, f.preview.chart.at])).toEqual([["开销.xlsx", true, "bar", undefined], ["开销 2.xlsx", true, "line", ["2026-09-01", "2026-10-01", "2026-11-01"]]]);
     expect(files[1]!.made.sheets).toEqual(files[0]!.made.sheets);
   });
 
-  it("no such table, a file somebody sent, or a chart that cannot be drawn: nothing is sent, and the reason is said", async () => {
+  it("no such table, a file without those columns, or a chart that cannot be drawn: nothing is sent, and the reason is said", async () => {
     const w = await owned("sc_none");
     const uploaded = await app.inject({ method: "POST", url: `/api/conversations/${w.conv}/attachments`, headers: { cookie: w.owner.cookie, "content-type": MULTIPART }, payload: multipart([{ name: "file", filename: "a.csv", type: "text/csv", data: "a,b\n1,2" }]) });
     await api(app, w.owner, "POST", `/api/conversations/${w.conv}/messages`, { attachmentId: uploaded.json().id, clientTxn: `sc${++txn}` });
@@ -221,10 +222,11 @@ describe("an earlier table, drawn without being written again", () => {
       .reply("画不了。");
     await app.agentWorker.runOnce();
     expect(resultsOf(gateway.calls.at(-1)!)).toEqual([
-      { error: chartNoTable("f9") },
-      { error: chartNoTable("f1") },
+      { error: NO_SUCH_FROM },
+      { about: TOOL_MATERIAL, error: TABLE_NOT_MADE, problems: ["文件里没有对上「日期」「支出」这几列。文件里有的列：a、b。用文件里的列名再发一次；要加新的列，写 calc。"] },
       { error: chartNotSent("「项目」不是数字列，图没有画。数字列有：支出。") },
-      { error: TABLE_NEEDS_SHEETS },
+      // (Which one it is, the model is asked: the rows of neither are to be written out.)
+      { error: TABLE_NOT_MADE, problems: [numbersAreIn(["f1", "f2"])] },
     ]);
     expect(await own()).toEqual([["开销.xlsx", true]]);
   });

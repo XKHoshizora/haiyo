@@ -689,7 +689,7 @@ describe("reading on (READING_UNBOUNDED, as tests may)", () => {
 });
 
 describe("who reaches the reading child", () => {
-  it("only read_file, uploads and the start-up check import the reader", () => {
+  it("only read_file, send_file, uploads and the start-up check import the reader", () => {
     const src = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "src");
     const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(path.join(dir, e.name)) : [path.join(dir, e.name)]));
     const importers = files(src)
@@ -697,7 +697,12 @@ describe("who reaches the reading child", () => {
       // `preview.ts` cuts the opening out of a text its caller already holds: whoever writes a file may use it, and it starts no child.
       .filter((f) => /from "(?:[^"]*attachments\/|\.\/)reading\/(?!preview\.ts")/.test(readFileSync(f, "utf8")))
       .map((f) => path.relative(src, f).split(path.sep).join("/"));
-    expect(importers.sort()).toEqual(["agents/tools/file.ts", "attachments/routes.ts", "server.ts"]);
+    expect(importers.sort()).toEqual(["agents/tools/file.ts", "agents/tools/send-file.ts", "attachments/routes.ts", "server.ts"]);
+    // send_file: for a table somebody sent (design 2026-12-24), by the one way that asks again who may read it, and nothing else of the reader.
+    const sending = readFileSync(path.join(src, "agents", "tools", "send-file.ts"), "utf8");
+    expect(sending.match(/^import .* from "[^"]*reading\/(?!preview\.ts").*$/gm)).toEqual(['import { readTable } from "../../attachments/reading/page.ts";']);
+    expect(sending.match(/readTable\(/g)).toEqual(["readTable("]);
+    expect(sending).toMatch(/recheck: \(\) => visibleFile\(deps, scope, attachmentId\)/);
     const preview = readFileSync(path.join(src, "attachments", "reading", "preview.ts"), "utf8");
     expect(preview.match(/^import .* from "\.\/.*$/gm)).toEqual(['import type { ReadKind } from "./launch.ts";']);
     // B6: the shipped entry point (package.json `start`: dist/server.js) runs the start-up check once, and imports nothing else of reading.

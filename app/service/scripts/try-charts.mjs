@@ -9,12 +9,27 @@
 //        whether the numbers in the Agent's own sentence are the chart's. Never a word of a reply, never the endpoint, key or model.
 //   node scripts/try-charts.mjs --dry-run
 //        no network: the requests, and the size of the first one.
+//   … --own [--heldout]
+//        instead: ten requests about a table the person sent themselves (docs/design/2026-12-24-own-chart.md, scripts/own-charts.mjs), or
+//        with --heldout the nine held back (own-charts-heldout.mjs). Three of them are questions, that must become no chart; two ask for a
+//        column more. As wanted here is also: the numbers added up beforehand are on the picture, or in the column, and the model wrote no row
+//        of the table itself (`rows typed`), or no more than 20 of them and those right, which is counted apart.
+//   … --cases <file.mjs> [--dump <folder>]
+//        instead: the tables of that file (its shape: scripts/own-cases.mjs; twenty-four held back: own-cases-heldout.mjs), each with one request. A line each: `right`, `wrong, said` (and by
+//        what: a sentence about these rows, cells or columns, not one that every such picture gets), `wrong, unsaid`, `none` (and why), the rows
+//        typed; then the sums. --dump writes each one's calls, the tool's answers and the
+//        reply there, one JSON file a case, and how the provider said that each round ended (`finish`: a reply cut at its length says `length`; `silent`:
+//        it said nothing after its tools, and was asked once more for words alone, as the service does).
 //
 // A number of the sentence is `in the chart` when the chart prints it (a name, a value, a percent, a total, the line under it), `only in
 // the chat` when the person said it, else `nowhere`: worked out by the model itself, which is what the chart is there to make needless.
-import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { converse, loadService, newRun, buildRequest } from "./calibrate-office.mjs";
+import { casesOf, judgedCase } from "./own-cases.mjs";
+import { OWN } from "./own-charts.mjs";
+import { OWN_HELDOUT } from "./own-charts-heldout.mjs";
 
 const chat = (name, text) => ({ name, kind: "chat", text });
 const SPENDING_ZH = [
@@ -46,7 +61,7 @@ export const numbersIn = (text) => (text.normalize("NFKC").replace(/(\d),(?=\d{3
 /** Every text a chart prints. */
 const printed = (chart) => [chart.names, ...chart.labels, chart.note ?? "", ...chart.series.flatMap((s) => [s.title, ...s.values, ...(s.shares ?? []), s.total ?? ""])].join("\n");
 
-const KEYS = new Set(["name", "content", "from", "sheets", "chart"]);
+const KEYS = new Set(["name", "content", "from", "sheets", "chart", "only", "without"]);
 const CHART_KEYS = new Set(["sheet", "kind", "labels", "values", "by"]);
 const isRecord = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 /** The keys of a call, a chart's own among them (its kind and period beside, which are words of our schema); never a value of the person's. */
@@ -59,6 +74,38 @@ export function keysOf(input) {
 /** What the reply draws in its own words: numbers belong in none of these. */
 const blocks = (text) => ["mermaid", "svg", "ratings", "layers"].filter((k) => text.includes(`\`\`\`${k}`));
 
+/** A table of theirs that a model may as well type again: few rows, and it is judged by its numbers. */
+const SMALL = 20;
+/** The rows of a table that a call wrote out: none, where they are the person's own. */
+const typed = (input) => (isRecord(input) && Array.isArray(input.sheets) ? input.sheets.reduce((n, s) => n + (isRecord(s) && Array.isArray(s.rows) ? s.rows.length : 0), 0) : 0);
+const close = (a, b) => Math.abs(a - b) < 0.005;
+/** Whether a turn about the person's own table has it right: `chart` prints the numbers of `shows`, or a column of the new file holds those of `column`. */
+function rightNumbers(request, turn, shown) {
+  if (request.column !== undefined) return (turn.made?.table.sheets ?? []).some((s) => s.columns.some((_, c) => request.column.length === s.rows.length && request.column.every((n, r) => typeof s.rows[r][c] === "number" && close(s.rows[r][c], n))));
+  // (`showsOr`: another answer that is right too, where the request leaves it open.)
+  return [request.shows ?? [], ...(request.showsOr ?? [])].some((all) => all.every((n) => [...shown].some((m) => close(m, n))));
+}
+
+/** What the person sent, as the service has it: its text for `read_file`, and for `send_file` the same with what stands beside it (xlsx.ts `raw`). */
+async function sourcesOf(S, files) {
+  const load = (path) => import(pathToFileURL(join(fileURLToPath(new URL("..", import.meta.url)), path)).href);
+  const [{ book }, { readXlsx }, { readZip }, { Emitter }] = await Promise.all(["tests/fixtures/sent/book.ts", "src/attachments/reading/xlsx.ts", "src/attachments/reading/zip.ts", "src/attachments/reading/scan.ts"].map(load));
+  return Promise.all(
+    files.map(async (f) => {
+      if (f.text !== undefined) return { name: f.name, kind: "text", text: f.text };
+      const file = book(...f.pages);
+      const [text, raw] = await Promise.all(
+        [false, true].map(async (own) => {
+          const out = new Emitter(0, Number.MAX_SAFE_INTEGER);
+          await readXlsx(readZip(file), out, own);
+          return out.page;
+        }),
+      );
+      return { name: f.name, kind: "xlsx", text, sent: { kind: "xlsx", bytes: Buffer.from(raw, "utf8") } };
+    }),
+  );
+}
+
 /** One turn, as it is printed and judged. */
 export function judged(request, i, turn, calls) {
   const chart = turn.made?.chart ?? null;
@@ -69,8 +116,12 @@ export function judged(request, i, turn, calls) {
   const inChart = said.filter((n) => shown.has(n)).length;
   const nowhere = said.filter((n) => !shown.has(n) && !chatted.has(n)).length;
   const byMonth = request.by === undefined || calls.some((c) => c.output?.chart?.by === request.by);
+  const rowsTyped = request.files === undefined ? 0 : calls.reduce((n, c) => n + typed(c.input), 0);
+  const few = Math.max(0, ...calls.map((c) => typed(c.input))) <= SMALL;
+  const own = request.files === undefined || (few && (expects === null && request.column === undefined ? rowsTyped === 0 : rightNumbers(request, turn, shown)));
   return {
-    asExpected: expects === null ? !calls.some((c) => isRecord(c.input) && c.input.chart !== undefined) : chart?.kind === expects && byMonth,
+    asExpected: own && (expects === null ? !calls.some((c) => isRecord(c.input) && c.input.chart !== undefined) : [expects].flat().includes(chart?.kind) && byMonth),
+    rowsTyped,
     calls: calls.map((c) => `${c.name}{${c.name === "send_file" ? keysOf(c.input) : ""}}${c.output?.error ? " refused" : ""}`),
     drawn: chart === null ? "none" : `${chart.kind}, ${chart.labels.length} names, ${chart.series.length} columns`,
     blocks: blocks(turn.text),
@@ -78,15 +129,45 @@ export function judged(request, i, turn, calls) {
   };
 }
 
+/** The cases of `--cases`, one after another: a line each, then the sums. */
+async function tryCases(S, endpoint, chosen, prepare, dump) {
+  const count = { right: 0, "wrong, said": 0, "wrong, unsaid": 0, none: 0, failed: 0 };
+  let [general, retyped] = [0, 0];
+  if (dump !== undefined) mkdirSync(resolve(dump), { recursive: true });
+  for (const request of chosen) {
+    const run = newRun();
+    const calls = [];
+    const turns = [];
+    await converse(S, endpoint, { ...request, asIs: true }, run, turns, S.config.DEFAULT_TOOLS.maxRounds, { prepare, heard: (_, call) => calls.push(call) });
+    const j = run.failure ? { verdict: "failed", keys: [run.failure], typed: 0 } : judgedCase(request, turns[0], calls, calls.reduce((n, c) => n + typed(c.input), 0));
+    count[j.verdict]++;
+    if (j.general) general++;
+    if (j.typed > 0) retyped++;
+    console.log(`${j.verdict.padEnd(13)} ${request.id}: ${calls.length} calls${j.keys.length > 0 ? `; ${j.keys.join("; ")}` : ""}${j.typed > 0 ? `; rows typed ${j.typed}` : ""}`);
+    if (dump !== undefined) writeFileSync(join(resolve(dump), `${request.id.replace(/[^\p{L}\p{N}_-]/gu, "_")}.json`), `${JSON.stringify({ id: request.id, ask: request.ask, trap: request.trap, right: request.right, ...j, calls, finish: turns[0]?.finish ?? [], reply: turns[0]?.text ?? null }, null, 1)}\n`);
+  }
+  console.log(`${chosen.length} cases: right ${count.right}; wrong, said ${count["wrong, said"]}; wrong, unsaid ${count["wrong, unsaid"]}${general > 0 ? ` (${general} of them with a sentence said of all such)` : ""}; none ${count.none}${count.failed > 0 ? `; failed ${count.failed}` : ""}; rows typed in ${retyped}`);
+  return count["wrong, unsaid"] + count.failed === 0 ? 0 : 1;
+}
+
 async function main() {
   const at = process.argv.indexOf("--only");
   const only = at < 0 ? null : (process.argv[at + 1] ?? "").split(",");
-  const chosen = REQUESTS.filter((r) => only === null || only.includes(r.id));
-  if (chosen.length === 0) {
-    console.error(`No such request. There are: ${REQUESTS.map((r) => r.id).join(", ")}`);
+  const option = (name) => (process.argv.includes(name) ? process.argv[process.argv.indexOf(name) + 1] : undefined);
+  const cases = option("--cases") === undefined ? null : casesOf((await import(pathToFileURL(resolve(option("--cases"))).href)).SHEETS);
+  if (cases?.why !== undefined) {
+    console.error(`${option("--cases")}: ${cases.why}`);
+    return 2;
+  }
+  const all = cases !== null ? cases.requests : !process.argv.includes("--own") ? REQUESTS : process.argv.includes("--heldout") ? OWN_HELDOUT : OWN;
+  const asked = all.filter((r) => only === null || only.includes(r.id));
+  if (asked.length === 0) {
+    console.error(`No such request. There are: ${all.map((r) => r.id).join(", ")}`);
     return 2;
   }
   const S = await loadService();
+  const chosen = [];
+  for (const r of asked) chosen.push(r.files === undefined ? r : { ...r, sources: await sourcesOf(S, r.files) });
   // The line about drawings, as port-impl.ts adds it to a reply that is offered the chart.
   const prepare = (req) => ({ ...req, system: `${req.system}\n\n${S.send.offersChart(req.tools) ? S.prompt.DIAGRAM_LINE_CHART : S.prompt.DIAGRAM_LINE}` });
   if (process.argv.includes("--dry-run")) {
@@ -102,7 +183,8 @@ async function main() {
     return 2;
   }
   const endpoint = { url: `${env.BENCH_BASE_URL.trim().replace(/\/+$/, "")}/chat/completions`, key: env.BENCH_KEY.trim(), model: env.BENCH_MODEL.trim() };
-  let [right, turnsRun, nowhere, tokensIn, tokensOut] = [0, 0, 0, 0, 0];
+  if (cases !== null) return tryCases(S, endpoint, chosen, prepare, option("--dump"));
+  let [right, turnsRun, nowhere, tokensIn, tokensOut, retyped] = [0, 0, 0, 0, 0, 0];
   const count = chosen.reduce((n, r) => n + r.expects.length, 0);
   for (const request of chosen) {
     const run = newRun();
@@ -115,13 +197,14 @@ async function main() {
       const j = judged(request, i, turn, calls[i]);
       turnsRun++;
       if (j.asExpected) right++;
+      if (j.asExpected && j.rowsTyped > 0) retyped++;
       nowhere += j.numbers.nowhere;
       const n = j.numbers;
-      console.log(`${j.asExpected ? "ok  " : "NOT "} ${request.id}${request.expects.length > 1 ? `#${i + 1}` : ""}: wanted ${request.expects[i] ?? "no chart"}; ${j.calls.join(" then ") || "no tool"}; drawn ${j.drawn}${j.blocks.length > 0 ? `; wrote ${j.blocks.join(", ")}` : ""}; numbers said ${n.said}: ${n.inChart} in the chart, ${n.chatOnly} only in the chat, ${n.nowhere} nowhere`);
+      console.log(`${j.asExpected ? "ok  " : "NOT "} ${request.id}${request.expects.length > 1 ? `#${i + 1}` : ""}: wanted ${request.column ? "a column" : [request.expects[i] ?? "no chart"].flat().join(" or ")}; ${j.calls.join(" then ") || "no tool"}; drawn ${j.drawn}${j.rowsTyped > 0 ? `; rows typed ${j.rowsTyped}` : ""}${j.blocks.length > 0 ? `; wrote ${j.blocks.join(", ")}` : ""}; numbers said ${n.said}: ${n.inChart} in the chart, ${n.chatOnly} only in the chat, ${n.nowhere} nowhere`);
     });
     if (run.failure) console.log(`NOT  ${request.id}: failed (${run.failure})`);
   }
-  console.log(`as wanted ${right}/${count} turns (${turnsRun} answered); numbers said that are nowhere ${nowhere}; tokens in ${tokensIn}, out ${tokensOut}`);
+  console.log(`as wanted ${right}/${count} turns (${turnsRun} answered${retyped > 0 ? `, ${retyped} of them typed by the model itself` : ""}); numbers said that are nowhere ${nowhere}; tokens in ${tokensIn}, out ${tokensOut}`);
   return right === count ? 0 : 1;
 }
 

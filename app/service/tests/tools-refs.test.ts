@@ -178,6 +178,20 @@ describe("a number someone typed is never this run's (N-1)", () => {
     expect(refs.fileOf("f1")).toBeNull();
   });
 
+  it("a number in the page of a table it read was shown to it, and is nobody's word", () => {
+    const refs = new RunRefs();
+    refs.plant("店,件\n东,1,466\n", true);
+    refs.plant("目标 800 件");
+    expect(["466", "1,466", "800", "714"].map((n) => [refs.hasNumbers(n), refs.hasNumbers(n, true)])).toEqual([[true, false], [true, false], [true, true], [false, false]]);
+  });
+
+  it("a number is known however it was said: with spaces between its thousands, without its zero, counted in 万", () => {
+    const refs = new RunRefs();
+    for (const said of ["Add a target of 1 500 each. Our stretch target is 2\u00A0300.", "Set a target of .75", "目标每月 1.5 万，总共 3 万元"]) refs.plant(said);
+    expect(["1500", "2300", "0.75", "15000", "30000", "1.5", "1", "500"].filter((n) => !refs.hasNumbers(n, true))).toEqual([]);
+    expect(["1501", "75", "3000"].filter((n) => refs.hasNumbers(n))).toEqual(["75"]);
+  });
+
   it("a token cites only a number the run handed out that nobody typed; one typed after it was handed out cites nothing; every one goes from the text", () => {
     const refs = new RunRefs();
     refs.plant("〔m1〕");

@@ -34,11 +34,16 @@ export const WAITING_MAX = 4;
 /** What the parent reads of a child's stdout at most, from byte zero: a page is about 36 KB at most. */
 // (… and 64 bytes for the header's `kind`, added 2026-12-22: the page a call may ask for is as large as it was.)
 export const CHILD_OUTPUT_MAX_BYTES = 64 * 1024 + 64;
+/** The same for a whole table read for our own code (`raw`, page.ts `readTable`): it goes to the making worker as bytes, and nothing here looks at it. */
+export const TABLE_OUTPUT_MAX_BYTES = 32 * 1024 * 1024;
 
-/** One job for the child; `bytes`, the length of what follows the job's line on stdin, is added when it is sent. */
+/**
+ * One job for the child; `bytes`, the length of what follows the job's line on stdin, is added when it is sent. `raw`: a workbook's cells for
+ * our own code (xlsx.ts), of which up to `TABLE_OUTPUT_MAX_BYTES` are read.
+ */
 export type ChildJob =
-  | { kind: "office"; from: number; chars: number }
-  | { kind: "text"; from: number; chars: number; complete: boolean }
+  | { kind: "office"; from: number; chars: number; raw?: true }
+  | { kind: "text"; from: number; chars: number; complete: boolean; raw?: true }
   | { kind: "limits" }
   | { kind: "alloc"; upTo: number };
 
@@ -133,6 +138,9 @@ export function childOptions(): { env: Record<string, string>; cwd: string; stdi
   return { env: {}, cwd: path.parse(process.execPath).root, stdio: ["pipe", "pipe", "ignore"], windowsHide: true };
 }
 
+/** The child wrote more than is read of it. */
+const TOO_MUCH = "too much output";
+
 let started = 0;
 // Test seam: Check that rejected inputs never start an extraction child.
 export const childrenStarted = (): number => started;
@@ -140,11 +148,12 @@ export const childrenStarted = (): number => started;
 /**
  * Runs `job` in a fresh child with `bytes` on stdin and waits until it is gone. Killed at `deadlineMs` after it was started
  * (`timeout`) or when `signal` aborts (then this rejects with the signal's reason, once the child is gone). Its output is read up
- * to `CHILD_OUTPUT_MAX_BYTES`; more is `died`.
+ * to `CHILD_OUTPUT_MAX_BYTES` (`TABLE_OUTPUT_MAX_BYTES`); more is `died`.
  */
 export function runChild(launcher: Launcher, job: ChildJob, bytes: Uint8Array, signal: AbortSignal, deadlineMs: number = CHILD_DEADLINE_MS): Promise<ChildOutcome> {
   if (signal.aborted) return Promise.reject(signal.reason);
   const { file, args } = childCommand(launcher);
+  const most = "raw" in job && job.raw ? TABLE_OUTPUT_MAX_BYTES : CHILD_OUTPUT_MAX_BYTES;
   return new Promise<ChildOutcome>((resolve, reject) => {
     started++;
     const child = spawn(file, args, childOptions());
@@ -161,7 +170,7 @@ export function runChild(launcher: Launcher, job: ChildJob, bytes: Uint8Array, s
     child.stdout.on("data", (chunk: Buffer) => {
       if (ending !== null) return;
       size += chunk.length;
-      if (size > CHILD_OUTPUT_MAX_BYTES) return kill("overflow");
+      if (size > most) return kill("overflow");
       chunks.push(chunk);
     });
     // A child that is gone before it read its input: the write fails, and how it ended says the rest.
@@ -176,7 +185,7 @@ export function runChild(launcher: Launcher, job: ChildJob, bytes: Uint8Array, s
       if (ending === "aborted") return reject(signal.reason);
       if (ending === "timeout") return resolve({ how: "timeout" });
       const died = (why: string) => resolve({ how: "died", why });
-      if (ending === "overflow") return died("too much output");
+      if (ending === "overflow") return died(TOO_MUCH);
       if (spawnError !== null) return died(`spawn ${spawnError}`);
       // The header ends at the first newline, but the page that follows it has no end mark of its own. Even a complete
       // header and readable bytes can be the beginning of a longer page when the child ran out of memory or was killed.
@@ -211,6 +220,7 @@ export type ReadFailure = ReadCode | "timeout" | "failed";
 export type ReadKind = "docx" | "xlsx" | "pptx" | "text";
 /** `pictures`: an Office file that holds pictures or charts, of which the text says nothing. */
 export type Extracted = { ok: true; kind: ReadKind; text: string; end: boolean; pictures?: true } | { ok: false; code: ReadFailure };
+export type ExtractedBytes = { ok: true; kind: ReadKind; body: Buffer; end: boolean; pictures?: true } | { ok: false; code: ReadFailure };
 
 const CHILD_CODES: ReadonlySet<string> = new Set<ReadCode>(["too_big", "damaged", "not_document", "encoding"]);
 
@@ -221,21 +231,29 @@ const CHILD_CODES: ReadonlySet<string> = new Set<ReadCode>(["too_big", "damaged"
  * call aborts, once the child is gone.
  */
 export async function extract(launcher: Launcher, job: ChildJob, bytes: Uint8Array, signal: AbortSignal): Promise<Extracted> {
+  const got = await extractBytes(launcher, job, bytes, signal);
+  if (!got.ok) return got;
+  const { body, ...rest } = got;
+  try {
+    return { ...rest, text: new TextDecoder("utf-8", { fatal: true }).decode(body) };
+  } catch {
+    return { ok: false, code: "failed" };
+  }
+}
+
+/** The same with the text as the child's own bytes, not looked at: a whole table for the making worker (page.ts `readTable`). */
+export async function extractBytes(launcher: Launcher, job: ChildJob, bytes: Uint8Array, signal: AbortSignal): Promise<ExtractedBytes> {
   const got = await runChild(launcher, job, bytes, signal);
   if (got.how === "timeout") return { ok: false, code: "timeout" };
   const failed = { ok: false, code: "failed" } as const;
-  if (got.how === "died") return failed;
+  if (got.how === "died") return "raw" in job && job.raw && got.why === TOO_MUCH ? { ok: false, code: "too_big" } : failed;
   const { header, body } = got;
   if (header.ok === false) return typeof header.code === "string" && CHILD_CODES.has(header.code) ? { ok: false, code: header.code as ReadCode } : failed;
   if (header.ok !== true || typeof header.end !== "boolean") return failed;
   const kind = header.kind;
   if (kind !== "docx" && kind !== "xlsx" && kind !== "pptx" && kind !== "text") return failed;
   if (job.kind !== (kind === "text" ? "text" : "office")) return failed;
-  try {
-    return { ok: true, kind, text: new TextDecoder("utf-8", { fatal: true }).decode(body), end: header.end, ...(header.pictures === true ? { pictures: true } : {}) };
-  } catch {
-    return failed;
-  }
+  return { ok: true, kind, body, end: header.end, ...(header.pictures === true ? { pictures: true } : {}) };
 }
 
 // --- the one child at a time -------------------------------------------------------------------------------------------
