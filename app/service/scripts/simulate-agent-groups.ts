@@ -148,8 +148,9 @@ export interface Line { seq: number; who: string; agent: boolean; name: string; 
 export interface Turn { system: string; withoutTools: string; messages: ModelCall["messages"]; refs: RunRefs; mark: string }
 
 /** The request of one Agent's turn: the service's own system text, labels and context plan, put together as port-impl.ts `friendPlan` does
- * with what it reads from the database. An Agent here has the clock, no web search, no look and no notes. */
-export function groupTurn(room: Room, lines: readonly Line[], speaker: Member, cause: GroupCause, now: Date, once: (lines: readonly Line[]) => string[] = saidOnce): Turn {
+ * with what it reads from the database. An Agent here has the clock, no web search, no look and no notes. `last`: a turn of the
+ * system's own after the lines, as a group's opener has one (scripts/try-echo.mjs). */
+export function groupTurn(room: Room, lines: readonly Line[], speaker: Member, cause: GroupCause, now: Date, once: (lines: readonly Line[]) => string[] = saidOnce, last?: string): Turn {
   const seen = lines.slice(-GROUP_CONTEXT_MESSAGES);
   const words = once(seen);
   const shown = seen.map((l, i) => ({ ...l, text: words[i]! }));
@@ -172,6 +173,7 @@ export function groupTurn(room: Room, lines: readonly Line[], speaker: Member, c
   const system = systemFor(true, mark);
   const refs = new RunRefs({}, false);
   reserveCitations(refs, system, entries.map((entry, i) => ({ entry, speaker: shown[i]! })));
+  if (last) entries.push({ role: "user", text: last, attachments: [], created: true });
   const context = new ContextPlan(entries, Math.min(contextBudget(100_000, MAX_OUTPUT, system), TURN_TOKENS));
   context.keepOlder();
   return { system: system.text, withoutTools: systemFor(false, mark).text, messages: context.build().messages, refs, mark };
