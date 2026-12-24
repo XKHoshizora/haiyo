@@ -10030,6 +10030,12 @@ at `info`, so the two `debug` lines show only when the level is lowered.
   channel failed three times in a row, the last at least fifteen minutes after the first and less than an hour ago (a backup nobody asks any
   more is not known to be down), and once more when none is left to answer. An answer to none of the questions is a failure (`shape`), and
   so is silence for a channel's whole time, though the caller's own time ends with it. Counted in this process alone. Nobody's reply fails without a judgement, so nothing else would say it (2026-12-23: the account ran out of money).
+- A vendor of the site's models that refuses every call for the site's key or its account (`provider_rejected`, `provider_unpaid`) is told in
+  the same way, by the key it is called with: one mail for all the models there (`admin/alerts.ts` `mailModelAlerts`, notice
+  `vendor:<the key's slot>:<the site day it began>`), and no other until one of them has answered. `models/site-rest.ts` counts the refusals
+  of every call, replies or not, so it is said too when a stand-in answered each reply and nobody's failed. When its models' replies do
+  fail so, this mail goes in place of one for each model. A person's own key that is refused is not counted. Picture engines and web
+  search are not watched: their refusals are log lines.
 - `{ "metric": "judge_failed", "reason", "conversationId" }` (info): no channel answered; `reason` is the client's
   (`JudgeError.reason`: `auth`, `unpaid` (402: the account is out of money), `status`, `timeout`, `oversize`, `shape`, `key_unset`, `busy`, `network`; `timeout` too when
   all the channels' time together ran out). `auth`: a key is wrong; `timeout`: the upstream is slow (`timeoutMs`);

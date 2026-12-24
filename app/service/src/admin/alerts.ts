@@ -7,7 +7,9 @@ import { siteSpend, spendWarnings } from "../metering/site-spend.ts";
 import type { ModelErrorCode } from "../models/gateway.ts";
 import type { JudgeFailure } from "../judge/client.ts";
 import type { JudgeWatch } from "../judge/watch.ts";
-import { judgeAlertMail, modelAlertMail, spendAlertMail } from "./mail.ts";
+import { siteModelSlot } from "../site-keys.ts";
+import { OTHER_VENDOR, vendorName, vendorOfHost } from "../site-vendors.ts";
+import { judgeAlertMail, modelAlertMail, spendAlertMail, vendorAlertMail } from "./mail.ts";
 import { mailOwners } from "./owners.ts";
 
 /**
@@ -33,6 +35,9 @@ const ALERT_FROM = 3;
  * Mails the operators, once a site day for each site model, when nothing on it has succeeded for a quarter of an hour and either its last
  * replies failed by the model's side, or its vendor refused what several people sent: a filter gone wrong meets everybody. People are
  * counted by whose calls they were, and no more of them than places: one line in a group can have everyone's calls there refused.
+ *
+ * A vendor that refuses every call for the site's key or its account is told once for all its models, and not again until it has
+ * answered (models/site-rest.ts `refusals`): when its models' replies fail so, and also when nobody's does, as a stand-in answers them.
  */
 export async function mailModelAlerts(q: Queryable, config: Config, policy: MailPolicy, now?: Date): Promise<number> {
   // Use the clock that writes finished_at for both ends of the window and for the notice's day. A failed reply whose automatic retry
@@ -53,12 +58,29 @@ export async function mailModelAlerts(q: Queryable, config: Config, policy: Mail
     [now ?? null, Object.keys(MODEL_FAILURES), REFUSALS, ALERT_FROM],
   );
   let written = 0;
+  const refusals = config.siteRest?.refusals;
+  const refusing = new Set(refusals?.down(now?.getTime()).map((s) => s.key));
   for (const { id, failed, reason, refused, people, observed_at } of rows) {
+    const model = config.siteModels.find((m) => m.id === id);
+    const slot = model && siteModelSlot(model);
+    if (slot && failed >= ALERT_FROM && (reason === "provider_rejected" || reason === "provider_unpaid") && (refusals?.get(slot)?.failures ?? 0) >= ALERT_FROM) {
+      refusing.add(slot);
+      continue;
+    }
     const day = siteDay(observed_at, config.siteTimezone);
     const mail = failed >= ALERT_FROM
       ? modelAlertMail(id, failed, MODEL_FAILURES[reason])
       : modelAlertMail(id, refused, `对方以内容为由，拒绝了 ${people} 个人，多半是对方的内容过滤出了问题，不是谁写了什么`);
     written += await mailOwners(q, "site_alert", mail, { ...policy, day }, `model:${id}:${day}`);
+  }
+  for (const slot of refusing) {
+    const models = config.siteModels.filter((m) => siteModelSlot(m) === slot);
+    if (!models[0]) continue;
+    const { failures, reason, since } = refusals!.get(slot)!;
+    const vendor = vendorOfHost(models[0].baseUrl);
+    const mail = vendorAlertMail(vendor === OTHER_VENDOR ? new URL(models[0].baseUrl).host : vendorName(vendor), failures, MODEL_FAILURES[reason], models.map((m) => m.label));
+    // The day it began, not today's: however many days it lasts, it is one notice.
+    written += await mailOwners(q, "site_alert", mail, { ...policy, day: siteDay(now ?? new Date(), config.siteTimezone) }, `vendor:${slot}:${siteDay(new Date(since), config.siteTimezone)}`);
   }
   return written;
 }

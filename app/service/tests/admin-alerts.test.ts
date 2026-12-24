@@ -1,7 +1,9 @@
-import { beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { bootstrapOwner } from "../src/admin/operators.ts";
 import { mailModelAlerts, mailSpendAlert } from "../src/admin/alerts.ts";
 import { mailPolicy } from "../src/auth/mailer.ts";
+import { ModelError, type ModelCall, type ModelGateway } from "../src/models/gateway.ts";
+import { SiteRest } from "../src/models/site-rest.ts";
 import { useApp } from "./helpers/harness.ts";
 import { ADMIN_ENV, clearOperators, makePerson, OWNER_EMAIL, setOperatorPassword } from "./helpers/operators.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
@@ -130,6 +132,85 @@ it("a failed reply whose automatic retry was answered, or is still on its way, f
   await db.query("update agent_runs set status = 'failed', error = 'provider_unavailable', finished_at = $1 where status = 'queued'", [now]);
   expect(await models()).toBe(1);
   expect((await alerts()).map(r => r.notice_key)).toEqual(["model:fast:2026-12-18"]);
+});
+
+describe("a vendor that refuses every call", () => {
+  /** The vendor of the site's two models (one key): what it answers, and the sweep that reads what the calls were told. */
+  function vendor() {
+    let at = now.getTime();
+    let says: "provider_unpaid" | "provider_rejected" | null = "provider_unpaid";
+    const siteRest = new SiteRest(app.deps.config, () => at);
+    const gateway = siteRest.watch({
+      listModels: () => Promise.reject(new Error("not asked")),
+      async *stream() {
+        if (says) throw new ModelError(says, says === "provider_unpaid" ? 402 : 401);
+        yield { type: "finish" };
+      },
+    } as unknown as ModelGateway);
+    return {
+      says: (what: typeof says) => (says = what),
+      /** One call `minutes` later, on a site model or, without one, with a person's own key. */
+      async ask(minutes: number, model?: string) {
+        at += minutes * 60_000;
+        const m = app.deps.config.siteModels.find((x) => x.id === (model ?? "fast"))!;
+        const call = { upstreamId: model && `site:${model}`, protocol: m.protocol, baseUrl: m.baseUrl, model: m.model, apiKey: "not-a-real-key", signal: new AbortController().signal };
+        try {
+          for await (const _ of gateway.stream(call as ModelCall)) void _;
+        } catch (e) {
+          expect(e).toBeInstanceOf(ModelError);
+        }
+      },
+      sweep: () => mailModelAlerts(db, { ...app.deps.config, siteRest }, policy(), new Date(at)),
+    };
+  }
+
+  it("is told once for all its models though a stand-in answered every reply, and again only after it was well", async () => {
+    const { says, ask, sweep } = vendor();
+    await ask(0, "fast");
+    await ask(10, "thinker");
+    expect(await sweep()).toBe(0);
+    await ask(10, "fast");
+    expect(await sweep()).toBe(1);
+    // It lasts into the third day: the same outage, no second mail.
+    for (const later of [1, 1440, 1440]) {
+      await ask(later, "fast");
+      expect(await sweep()).toBe(0);
+    }
+    const [mail] = await alerts();
+    expect(["api.example.test", "3 次", "余额不足", "Fast、Thinker"].every((word) => mail!.body.includes(word))).toBe(true);
+    expect(mail!.body).not.toContain("not-a-real-key");
+    says(null);
+    await ask(1, "thinker");
+    says("provider_rejected");
+    for (const later of [1, 10, 10]) await ask(later, "fast");
+    expect(await sweep()).toBe(1);
+    expect((await alerts()).map((r) => r.notice_key)).toEqual(["vendor:chat_models:UPSTREAM_TEST_KEY:2026-12-18", "vendor:chat_models:UPSTREAM_TEST_KEY:2026-12-21"]);
+  });
+
+  it("is one mail, not one for each of its models, when their replies fail", async () => {
+    const { says, ask, sweep } = vendor();
+    says("provider_rejected");
+    for (const model of ["fast", "thinker"]) {
+      await run(model, "provider_rejected", 3);
+      for (let i = 0; i < 3; i++) await ask(0, model);
+    }
+    expect(await sweep()).toBe(1);
+    const rows = await alerts();
+    expect(rows.map((r) => r.notice_key)).toEqual(["vendor:chat_models:UPSTREAM_TEST_KEY:2026-12-18"]);
+    expect(["6 次", "不认这个密钥"].every((word) => rows[0]!.body.includes(word))).toBe(true);
+  });
+
+  it("one that answers on another model refuses that one model; a person's own key that is refused is that person's matter", async () => {
+    const { says, ask, sweep } = vendor();
+    for (const later of [0, 10, 10]) await ask(later);
+    expect(await sweep()).toBe(0);
+    await run("fast", "provider_rejected", 3, new Date(now.getTime() + 20 * 60_000));
+    for (let i = 0; i < 3; i++) await ask(0, "fast");
+    says(null);
+    await ask(0, "thinker");
+    expect(await sweep()).toBe(1);
+    expect((await alerts()).map((r) => r.notice_key)).toEqual(["model:fast:2026-12-19"]);
+  });
 });
 
 it("the first sweep after site midnight catches a last-minute crossing under the closed day's key", async () => {
