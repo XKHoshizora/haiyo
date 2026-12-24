@@ -1355,8 +1355,8 @@ function speakersOf(list: readonly Loaded[]): Speaker[] {
 /** In the order things were answered: by `answers`, a reply after the owner's message it answers, then by seq. */
 const inAnsweredOrder = (list: readonly Loaded[]): Loaded[] => [...list].sort((a, b) => a.answers - b.answers || Number(a.reply) - Number(b.reply) || a.seq - b.seq);
 
-/** `inAnsweredOrder`, each as `shown` with `mark` (none: without labels). */
-const answeredOrder = (list: readonly Loaded[], mark: string | null = null): ContextEntry[] => inAnsweredOrder(list).map((l) => shown(l, mark));
+/** `inAnsweredOrder`, each as `shown`, without labels. */
+const answeredOrder = (list: readonly Loaded[]): ContextEntry[] => inAnsweredOrder(list).map((l) => shown(l, null));
 
 /** The indices promised to this question, before either file numbers or the merging of consecutive turns.
  * In the owner's chat a turn can span several lines, with an acknowledgement beside the answer. In a group adjacency
