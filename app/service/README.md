@@ -10708,7 +10708,8 @@ You only get messages you could read anyway (the same visibility rule), quotes r
 **How it looks.** What people write lies locked (Words are locked where they lie), so no statement can look into it. The service reads
 your messages newest first, a batch of at most 500 at a time, and looks at what it has opened. Each chat is read by itself on the index
 of its messages by time (migration 178), and the chats are put together: the first batch asks each for a few, later ones only those whose
-read part ends soonest. A request looks for 2 s and always at least one batch. It stops when `limit` are found, at the beginning, or when
+read part ends soonest. A request looks for 2 s and always at least one batch; a person's new search (no `before`) for half a second, so
+that the page soon says how far back it has come, and going on for the 2 s. It stops when `limit` are found, at the beginning, or when
 the time is over; then `nextBefore` is behind the last message **looked at**, a hit or not, and `lookedTo` is when that message was sent.
 Pass `nextBefore` as `before` to go on: a page may hold no hit at all and still not be the last. Both are null at the beginning. The page
 goes on by itself while its search is on screen and says how far back it has come; closing the request ends the search before its next batch.

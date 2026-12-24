@@ -95,6 +95,26 @@ describe("the way back", () => {
     expect(Math.max(...Object.entries(rows).filter(([id]) => id !== chat(1)).map(([, n]) => n))).toBeLessThanOrEqual(35);
   });
 
+  it("a brief look says soon how far it came, and going on from there finds the same", async () => {
+    const all: Looked[] = Array.from({ length: 900 }, (_, i) => ({ conversationId: chat(1), seq: i + 1, createdAt: moment(0), hit: i === 0 }));
+    const { read, batches } = reader(all);
+    let now = 0;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+    try {
+      // (Each batch takes 300 ms.)
+      const slow = (asks: Ask[]) => ((now += 300), read(asks));
+      const searches = createSearches({ batch: 100 });
+      const o = { who: "a", chats: [chat(1)], limit: 5, read: slow };
+      const first = await walk(searches, { ...o, from: null, brief: true });
+      expect([first, batches.length]).toEqual([{ hits: [], next: { conversationId: chat(1), seq: 701, createdAt: moment(0) } }, 2]);
+      expect(await walk(searches, { ...o, from: first.next })).toMatchObject({ hits: [{ seq: 1 }] });
+      // Whoever does not ask for a brief one gets the whole time at once.
+      expect(await walk(searches, { ...o, from: null })).toMatchObject({ next: { seq: 201 } });
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it("no chats at all: nothing, and that is everything", async () => {
     expect(await walk(createSearches(), { who: "a", chats: [], from: null, limit: 5, read: async () => [] })).toEqual({ hits: [], next: null });
   });

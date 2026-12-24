@@ -117,7 +117,7 @@ async function readBatch(deps: SearchDeps, r: Range, bySeq: boolean, asks: Ask[]
 }
 
 /** Goes back through `chats` as `r` says, for the messages that `hit` knows by their words. */
-const look = (deps: SearchDeps, r: Range, hit: (w: Words) => boolean, o: { chats: readonly string[]; from: Place | null; bySeq?: boolean; limit: number }): Promise<Walked> =>
+const look = (deps: SearchDeps, r: Range, hit: (w: Words) => boolean, o: { chats: readonly string[]; from: Place | null; bySeq?: boolean; limit: number; brief?: boolean }): Promise<Walked> =>
   walk(deps.searches, {
     ...o,
     who: r.values[0] as string,
@@ -174,7 +174,7 @@ export async function searchConversation(
   const r = personRange(readerId, config.chatChoices === "on");
   const hit = anyOf(holds(term));
   const from = before === undefined ? null : { createdAt: "infinity", conversationId, seq: before };
-  const { hits, next } = await look(deps, r, hit, { chats: [conversationId], from, bySeq: true, limit });
+  const { hits, next } = await look(deps, r, hit, { chats: [conversationId], from, bySeq: true, limit, brief: from === null });
   return inSearchBudget(deps.db, deps.config.searchStatementTimeoutMs, async (t) => {
     const { rows } = await t.query<(MessageRow & Words) | { [K in keyof MessageRow]: null }>(
       `select ${MESSAGE_COLUMNS}, m.said, m.files, m.card
@@ -207,7 +207,7 @@ export async function searchAll(
   const r = personRange(readerId, false);
   const hit = anyOf(holds(term));
   const chats = await deps.db.query<{ id: string }>("select conversation_id as id from memberships where principal_id = $1 and left_seq is null", [readerId]);
-  const { hits, next } = await look(deps, r, hit, { chats: chats.rows.map((c) => c.id), from: before ?? null, limit });
+  const { hits, next } = await look(deps, r, hit, { chats: chats.rows.map((c) => c.id), from: before ?? null, limit, brief: before === undefined });
   return inSearchBudget(deps.db, deps.config.searchStatementTimeoutMs, async (t) => {
     const { rows } = await t.query<MessageRow & Words>(
       `select ${MESSAGE_COLUMNS}, ${FOUND_WORDS(r)}
