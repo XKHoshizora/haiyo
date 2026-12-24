@@ -262,16 +262,36 @@ describe("the room a model that may think has for its opening", () => {
       const r = rig(undefined, config);
       const e = await drafting(await signUp(app, name));
       const run = await instruct(e, "告诉对方周六见。");
-      const ticket = (await r.port.claimNext())!;
-      expect(ticket.id).toBe(run);
-      const begun = await r.port.begin(ticket);
-      if ("status" in begun) throw new Error(`begin: ${JSON.stringify(begun)}`);
-      expect([begun.call.reasoning, begun.call.maxOutputTokens]).toEqual(["none", limit]);
-      held.push(Number((await db.query<{ held: string }>("select hold_micro::text as held from agent_runs where id = $1", [run])).rows[0]!.held));
-      await db.query("update agent_runs set status = 'cancelled', hold_micro = 0, finished_at = now() where id = $1", [run]);
+      const now = async () => (await db.query<{ status: string; held: string }>("select status, hold_micro::text as held from agent_runs where id = $1", [run])).rows[0]!;
+      const answer = r.gateway.hang();
+      const running = r.worker.runOnce();
+      const call = await answer.reached;
+      expect([call.reasoning, call.maxOutputTokens]).toEqual(["none", limit]);
+      held.push(Number((await now()).held));
+      answer.release("你好，周六见。");
+      await running;
+      expect(await now()).toEqual({ status: "done", held: "0" });
     }
     // Two micro-points a token of output; the inputs are alike to a few bytes.
     expect(held[1]! - held[0]!).toBeGreaterThan(2 * app.deps.config.reasoningAllowanceTokens.low - 200);
+  });
+});
+
+describe("a small window and a long persona", () => {
+  it("the room to think is cut before the opening is given up: none of it, when the words leave none", async () => {
+    const c = configWith();
+    const small = { ...c, siteModels: c.siteModels.map((m) => (m.id === "fast" ? { ...m, contextTokens: 4096, reasoning: ["low" as const] } : m)) };
+    const limits: number[] = [];
+    for (const [name, persona] of [["Kc", 200], ["Kd", 1000], ["Ke", 1500], ["Kf", 1900]] as const) {
+      const r = rig(undefined, small);
+      const e = await drafting(await signUp(app, name));
+      await db.query("update agents set persona = $2 where principal_id = $1", [e.x, "稳".repeat(persona)]);
+      await instruct(e, "告诉对方周六见。");
+      r.gateway.reply("你好，周六见。");
+      await r.worker.runOnce();
+      limits.push(r.gateway.calls[0]?.maxOutputTokens ?? 0);
+    }
+    expect(limits).toEqual([2448, 1624, 1212, 800]);
   });
 });
 

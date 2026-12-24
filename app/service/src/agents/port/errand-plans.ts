@@ -28,7 +28,7 @@ import { withoutLinksAndCalls } from "../../errands/text.ts";
 import type { ErrandRow, ReportKind, Side } from "../../errands/types.ts";
 import type { Offer, Plannable, PlanSource, StepPending, FirstPlanOf } from "./types.ts";
 import { ACCESS_ENDED, NOTHING_NEW, TOO_SMALL, KEY_UNREADABLE, KEY_NOT_FOR_ORIGIN, MODEL_GONE, type RunState } from "./state.ts";
-import { removedForRoom, resultReserve, nextPageWeight, basisOf, levelOf } from "./planning.ts";
+import { fitting, removedForRoom, resultReserve, nextPageWeight, basisOf, levelOf } from "./planning.ts";
 import type { PortContext } from "./methods.ts";
 
 export const errandPlansMethods = {
@@ -60,9 +60,8 @@ export const errandPlansMethods = {
       return { end: KEY_UNREADABLE };
     }
     if (!found) return { end: MODEL_GONE };
-    const resolved = heldToAnswer(config, found, config.errands.openingOutputTokens);
-    const { key, learned } = await source.ratio(t, resolved);
-    const planned = planRatio(learned, resolved);
+    const sizes = heldToAnswer(config, found, config.errands.openingOutputTokens);
+    const { key, learned } = await source.ratio(t, found);
     // An errand to a PERSON (P4; P2 review, findings 1 and 8): X is given the instruction(s) and the listed notes (and the report the
     // instruction answers) — no history of the owner's conversation, no tool (`search_own_words` reads the owner's own words) — and is told it
     // writes to the friend directly (`openingSystemText` with `person`). An Agent's opening: exactly as before.
@@ -98,48 +97,51 @@ export const errandPlansMethods = {
         zone,
         tools,
       );
-    const loadedWith = (system: SystemText, reserved: number): LoadedContext => ({
-      system,
-      speakers: [],
-      mark: null,
-      budget: contextBudget(resolved.contextTokens, resolved.call.maxOutputTokens, system, planned, reserved),
-      planRatio: planned,
-      entries: [instruction],
-      places: [input.instructionSeq],
-      attachments: new Map(),
-      topicStart: 0,
-      leftOut: null,
-      summary: null,
-      refs: null,
-    });
     /** Whether the instruction fits WHOLE in what `loaded` leaves it (`minimalTokens`: never `holdsNewest`'s minimum, which cuts it). */
     const whole = (loaded: LoadedContext): boolean => minimalTokens(instruction, loaded.planRatio) <= loaded.budget;
     const covers = Number(state.covers_seq ?? 0);
     const basis = basisOf(state, agent, levelOf(agent, state.lane, false));
-    const plain = { basis, resolved, key, learned, covers, told: false, forOthers: false, social: null, mayAsk: false };
     // Its one tool (B4b): `search_own_words`, on attempt 1 only, where a reply may be offered tools at all (`TOOLS.enabled`, a model
     // that can use them, a toolbox), reserved in the plan as any reply's tools are; when they do not fit, none.
-    let offer: Offer | null = !person && errand.openingAttempt === 1 && this.toolsOn() && source.tools(resolved) ? this.deps.toolbox!.offer(run, { place: "own", errand: "opening" }) : null;
+    let offer: Offer | null = !person && errand.openingAttempt === 1 && this.toolsOn() && source.tools(found) ? this.deps.toolbox!.offer(run, { place: "own", errand: "opening" }) : null;
     if (offer !== null && offer.tools.length === 0) offer = null;
     // What fits, in this order: the history with the tool, the history alone, then (when there was a history) the same without it. The
     // first that leaves the instruction whole is made; none → no call, and the errand ends (engine.ts `causeOf`: `context_too_small`).
-    for (const history of input.history.length > 0 ? [input.history, []] : [input.history]) {
-      if (offer !== null) {
-        const system = systemWith(OWN_WORDS_RULES, history);
-        const definitions = estimateTokens(JSON.stringify(offer.tools), planned * TOOL_TEXT_FACTOR) + TOOL_PREAMBLE_TOKENS;
-        const first = loadedWith(system, definitions);
-        const reserved = definitions + finalLineTokens(planned) + resultReserve(config.tools.resultMaxWeight, planned, first.budget);
-        const loaded = loadedWith(system, reserved);
-        if (whole(loaded)) {
-          // Ruling 2: what it may search ends where its history does — at the instruction (never what the run covers: A's later words).
-          return { ...plain, loaded, offer, reserved, withoutTools: systemWith(null, history), tools: { refs: new RunRefs({}, false), heardTo: input.instructionSeq, timeZone: zone } };
+    return fitting(sizes, async (resolved): Promise<{ end: RunEnd } | FirstPlanOf<M>> => {
+      const planned = planRatio(learned, resolved);
+      const loadedWith = (system: SystemText, reserved: number): LoadedContext => ({
+        system,
+        speakers: [],
+        mark: null,
+        budget: contextBudget(resolved.contextTokens, resolved.call.maxOutputTokens, system, planned, reserved),
+        planRatio: planned,
+        entries: [instruction],
+        places: [input.instructionSeq],
+        attachments: new Map(),
+        topicStart: 0,
+        leftOut: null,
+        summary: null,
+        refs: null,
+      });
+      const plain = { basis, resolved, key, learned, covers, told: false, forOthers: false, social: null, mayAsk: false };
+      for (const history of input.history.length > 0 ? [input.history, []] : [input.history]) {
+        if (offer !== null) {
+          const system = systemWith(OWN_WORDS_RULES, history);
+          const definitions = estimateTokens(JSON.stringify(offer.tools), planned * TOOL_TEXT_FACTOR) + TOOL_PREAMBLE_TOKENS;
+          const first = loadedWith(system, definitions);
+          const reserved = definitions + finalLineTokens(planned) + resultReserve(config.tools.resultMaxWeight, planned, first.budget);
+          const loaded = loadedWith(system, reserved);
+          if (whole(loaded)) {
+            // Ruling 2: what it may search ends where its history does — at the instruction (never what the run covers: A's later words).
+            return { ...plain, loaded, offer, reserved, withoutTools: systemWith(null, history), tools: { refs: new RunRefs({}, false), heardTo: input.instructionSeq, timeZone: zone } };
+          }
         }
+        const removed = removedForRoom(offer);
+        const loaded = loadedWith(systemWith(removed ? noTools(removed) : null, history), 0);
+        if (whole(loaded)) return { ...plain, loaded, offer: null, removed, reserved: 0, withoutTools: null, tools: null };
       }
-      const removed = removedForRoom(offer);
-      const loaded = loadedWith(systemWith(removed ? noTools(removed) : null, history), 0);
-      if (whole(loaded)) return { ...plain, loaded, offer: null, removed, reserved: 0, withoutTools: null, tools: null };
-    }
-    return { end: TOO_SMALL };
+      return { end: TOO_SMALL };
+    });
   },
 
   /**
@@ -162,12 +164,12 @@ export const errandPlansMethods = {
       return { end: KEY_UNREADABLE };
     }
     if (!found) return { end: MODEL_GONE };
-    const resolved = heldToAnswer(config, found, config.errands.stepOutputTokens);
-    const key = ratioKey(resolved);
+    const sizes = heldToAnswer(config, found, config.errands.stepOutputTokens);
+    const key = ratioKey(found);
     const learned = await readRatio(t, key);
     // (R6, D5/D11: the guarded web search where X has it — `where.web`, as every reply's offer says it; the toolbox decides.)
     let offer: Offer | null =
-      config.tools.enabled && resolved.tools && this.deps.toolbox
+      config.tools.enabled && found.tools && this.deps.toolbox
         ? this.deps.toolbox.offer(run, { place: "social", errand: "step", ...(extension ? {} : { consult: true }), ...(agent.webSearch ? { web: true } : {}) })
         : null;
     if (offer !== null && offer.tools.length === 0) offer = null;
@@ -178,7 +180,7 @@ export const errandPlansMethods = {
       pending: {
         names: n === null ? [] : [n.a, n.b, n.x, n.y].filter((s): s is string => typeof s === "string"),
         basis: basisOf(state, agent, levelOf(agent, state.lane, false)),
-        resolved,
+        sizes,
         key,
         learned,
         covers: Number(state.covers_seq ?? 0),
@@ -229,9 +231,8 @@ export const errandPlansMethods = {
     // (R5 fix round 1, finding 5: Y's report is held to `ERRANDS.endReportOutputTokens` — its call and its hold, both read from `resolved`.
     // The ratio is read before the refusal below, as it always was: milestone 1's statements for a refused ticket unchanged.)
     const outputCap = side === "target" ? config.errands.endReportOutputTokens : config.errands.reportOutputTokens;
-    const resolved = heldToAnswer(config, found, outputCap);
-    const { key, learned } = await source.ratio(t, resolved);
-    const planned = planRatio(learned, resolved);
+    const sizes = heldToAnswer(config, found, outputCap);
+    const { key, learned } = await source.ratio(t, found);
     const covers = Number(state.covers_seq ?? 0);
     if (side === null || (side === "target" && kind !== "interim" && errand.ownerId === errand.targetOwnerId)) {
       return { end: ACCESS_ENDED };
@@ -246,18 +247,20 @@ export const errandPlansMethods = {
     // Use Y's report reader even for the question. Only the already shared thread can enter this direction;
     // X's opening instructions and the notes on A's card belong to X's reader alone.
     if (side === "target") {
-      return this.pagedEndReportPlan(t, run, agent, state, errand, now, {
-        zone,
-        resolved,
-        key,
-        learned,
-        planned,
-        covers,
-        kind,
-        upTo,
-        maxWeight: config.errands.stepThreadWeight,
-        before,
-      });
+      return fitting(sizes, (resolved) =>
+        this.pagedEndReportPlan(t, run, agent, state, errand, now, {
+          zone,
+          resolved,
+          key,
+          learned,
+          planned: planRatio(learned, resolved),
+          covers,
+          kind,
+          upTo,
+          maxWeight: config.errands.stepThreadWeight,
+          before,
+        }),
+      );
     }
     const range = {
       errandId: errand.id,
@@ -269,7 +272,11 @@ export const errandPlansMethods = {
       // (P4, N3: a person errand's report reads its tagged thread alone.)
       ...(isPerson(errand) ? { person: true } : {}),
     };
-    if (paged) return this.pagedReportPlan(t, run, agent, state, errand, now, { zone, resolved, key, learned, planned, covers, kind, range, before });
+    if (paged) {
+      return fitting(sizes, (resolved) =>
+        this.pagedReportPlan(t, run, agent, state, errand, now, { zone, resolved, key, learned, planned: planRatio(learned, resolved), covers, kind, range, before }),
+      );
+    }
     const input = await loadReport(t, range);
     // Fix round 3, ruling 3: a report with nothing new in its range (what came since the previous report's endpoint) is never started: no
     // call, no row, a late one's slot unspent — e.g. a late one owed behind a final queued again after a restart, which read B's words
@@ -283,10 +290,13 @@ export const errandPlansMethods = {
     // a later attempt of the same begin, from the same range.
     await t.query("update agent_runs set errand_thread_seq = $2 where id = $1", [run.id, input.endpoint]);
     const owner = await t.query<{ display_name: string }>("select display_name from principals where id = $1", [agent.ownerId]);
-    const loaded = this.reportLoaded(agent,owner.rows[0]!.display_name, state, input, null, resolved, planned, covers, now, zone, isPerson(errand), errand.targetConsults > 0 && errand.initiatorConsults === 0);
-    if (!holdsNewest(loaded.entries, loaded.budget, loaded.planRatio)) return { end: TOO_SMALL };
     const basis = basisOf(state, agent, levelOf(agent, state.lane, false));
-    return { basis, resolved, key, learned, covers, loaded, offer: null, reserved: 0, withoutTools: null, tools: null, told: false, forOthers: false, social: null, mayAsk: false };
+    return fitting(sizes, async (resolved): Promise<{ end: RunEnd } | FirstPlanOf<M>> => {
+      const waiting = errand.targetConsults > 0 && errand.initiatorConsults === 0;
+      const loaded = this.reportLoaded(agent, owner.rows[0]!.display_name, state, input, null, resolved, planRatio(learned, resolved), covers, now, zone, isPerson(errand), waiting);
+      if (!holdsNewest(loaded.entries, loaded.budget, loaded.planRatio)) return { end: TOO_SMALL };
+      return { basis, resolved, key, learned, covers, loaded, offer: null, reserved: 0, withoutTools: null, tools: null, told: false, forOthers: false, social: null, mayAsk: false };
+    });
   },
 
   /**

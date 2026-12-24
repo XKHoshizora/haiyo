@@ -78,7 +78,7 @@ import {
   runAccess,
   keptAction,
 } from "./state.ts";
-import { basisOf, sameBasis, levelOf } from "./planning.ts";
+import { basisOf, fitting, sameBasis, levelOf } from "./planning.ts";
 import { givenOf } from "../given.ts";
 import type { PortContext } from "./methods.ts";
 
@@ -392,7 +392,8 @@ export const beginMethods = {
     // A lifted step: its input and the guard state read now, in ONE snapshot (D6); a request that cannot fit ends `context_too_small`.
     let first: FirstPlan;
     if ("pending" in opened) {
-      const planned = await this.stepSnapshot(opened.pending);
+      const { pending } = opened;
+      const planned = await fitting(pending.sizes, (resolved) => this.stepSnapshot(pending, resolved));
       if ("end" in planned) return planned.end;
       first = planned;
     } else first = opened;

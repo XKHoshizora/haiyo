@@ -121,6 +121,21 @@ describe("B9: X's report run", () => {
     expect([r.gateway.calls[0]!.reasoning, r.gateway.calls[0]!.maxOutputTokens]).toEqual(["none", 600 + c.reasoningAllowanceTokens.low]);
   });
 
+  it("in a small window with a long persona the room to think is cut before the report is given up", async () => {
+    const c = configWith();
+    const small = { ...c, siteModels: c.siteModels.map((m) => (m.id === "fast" ? { ...m, contextTokens: 4096, reasoning: ["low" as const] } : m)) };
+    const limits: number[] = [];
+    for (const [i, persona] of [200, 1000, 1500, 1900].entries()) {
+      const r = rig(undefined, small);
+      const e = await settled(await signUp(app, `Rx${i}`), await signUp(app, `Ry${i}`));
+      await db.query("update agents set persona = $2 where principal_id = $1", [e.x, "稳".repeat(persona)]);
+      r.gateway.reply("对方说周六下午三点以后可以。");
+      await r.worker.runOnce();
+      limits.push(r.gateway.calls[0]?.maxOutputTokens ?? 0);
+    }
+    expect(limits).toEqual([2348, 1474, 1037, 600]);
+  });
+
   it("its post is the report's row and its delivery, in one transaction: no message anywhere, no frame to A or B, the errands' door after commit", async () => {
     const r = rig();
     const a = await signUp(app, "Pa");

@@ -544,7 +544,8 @@ export interface PlanRetry {
  */
 export interface StepPending {
   basis: PlanBasis;
-  resolved: ResolvedRun;
+  /** The model, with less and less room to think (models/resolve.ts `heldToAnswer`): the first the step's words fit beside. */
+  sizes: readonly ResolvedRun[];
   key: string;
   learned: Learned;
   covers: number;
