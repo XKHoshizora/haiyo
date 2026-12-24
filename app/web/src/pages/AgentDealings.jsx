@@ -4,7 +4,7 @@
 // "unavailable"; the one answer that lets them infer it is the add's cooldown date, by design). While the site's Agent social switch is off
 // no 停止往来 is offered; a stop made earlier still shows its 恢复往来: what a person set they can always undo.
 import { RESTORED_DEALINGS } from "../data/othersCopy.js";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { socialErrorText } from "../data/errorTexts.js";
 import { readOthersUse, storeOf } from "../data/othersUseCache.js";
@@ -28,15 +28,21 @@ export function DealingsSection({ personId, name }) {
    */
   const [answer, setAnswer] = useState({ id: null, value: null });
   const stopped = answer.id === personId ? answer.value : null;
-  const setStopped = (value) => setAnswer({ id: personId, value });
+  /** How often I stopped or resumed here: a list asked for before that says how it was, and is not taken when it comes after. */
+  const written = useRef(0);
+  const setStopped = (value) => {
+    written.current += 1;
+    setAnswer({ id: personId, value });
+  };
   const [asking, setAsking] = useState(false);
 
   useEffect(() => {
     // (Read with the switch off too: a stop I made while it was on is still mine to lift. The route is live whatever the switch says.)
     let alive = true;
     const store = storeOf(actions);
+    const askedAt = written.current;
     readOthersUse(actions, store).then(() => {
-      if (alive && !store.failed && Array.isArray(store.use?.stopped)) setAnswer({ id: personId, value: store.use.stopped.some((s) => s?.person?.id === personId) });
+      if (alive && written.current === askedAt && !store.failed && Array.isArray(store.use?.stopped)) setAnswer({ id: personId, value: store.use.stopped.some((s) => s?.person?.id === personId) });
     });
     return () => {
       alive = false;
