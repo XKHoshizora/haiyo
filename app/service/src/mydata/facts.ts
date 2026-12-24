@@ -10,7 +10,7 @@ import { listMessages } from "../messages/read.ts";
 import { listProviders } from "../providers/store.ts";
 import { accountView, type Principal } from "../session.ts";
 import { contactsOfAgent } from "../social/agent-contacts.ts";
-import { socialView } from "../social/friends.ts";
+import { socialView, type RequestEntry } from "../social/friends.ts";
 import { friendsOf } from "../social/friendships.ts";
 import { socialIsOn } from "../social/require-social.ts";
 import { SYNC_MESSAGES_PER_CONVERSATION, syncView, type SyncConversation } from "../sync/read.ts";
@@ -98,7 +98,7 @@ export async function readFacts(deps: FastifyInstance["deps"], me: Principal) {
       notifications: account.notificationDetail,
     },
     friends: social.friends.map(person),
-    requests: { received: social.incoming.map((r) => ({ ...person(r.principal), at: r.createdAt })), sent: social.outgoing.map((r) => ({ ...person(r.principal), at: r.createdAt })) },
+    requests: { received: social.incoming.map((r) => asked(r, now)), sent: social.outgoing.map((r) => asked(r, now)) },
     blocked: social.blocked.map(person),
     notesAboutYou: about.notes.map(noted),
     mayBeTold: (about.permits ?? []).map((p) => ({ who: person(p.person), matter: p.matter, words: p.words, at: p.createdAt })),
@@ -125,6 +125,8 @@ export async function readFacts(deps: FastifyInstance["deps"], me: Principal) {
 }
 export type Facts = Awaited<ReturnType<typeof readFacts>>;
 
+/** A friend request, as 通讯录 says it: when it was sent, and whether nobody answered in time. */
+const asked = (r: RequestEntry, now: Date) => ({ ...person(r.principal), at: r.createdAt, ...(Date.parse(r.expiresAt) < now.getTime() ? { lapsed: true } : {}) });
 const person = (p: { displayName: string; handle: string; remark?: string }) => ({ name: p.remark ?? p.displayName, ...(p.remark === undefined ? {} : { ownName: p.displayName }), handle: p.handle });
 
 export interface Chat {

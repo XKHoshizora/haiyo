@@ -10,7 +10,10 @@ import { endGrants, withPersonEndings } from "./agent-contacts.ts";
 import { lockPair, orderedPair } from "./pair.ts";
 import { areFriends, blockBetween } from "./relations.ts";
 
-export const REQUEST_TTL_HOURS = 24;
+/** How long a request can be answered: three days, as WeChat's. */
+export const REQUEST_TTL_HOURS = 72;
+/** How long after its deadline a request nobody answered is still listed for both (`socialView`), read as lapsed. */
+export const LAPSED_SHOWN_DAYS = 7;
 
 export type RequestStatus = "pending" | "accepted" | "rejected" | "withdrawn" | "expired";
 
@@ -239,8 +242,9 @@ const entry = (r: RRow): RequestEntry => ({
 });
 
 /**
- * The caller's own friends, live pending requests, and whom they blocked; nothing about anyone else's, nor who blocked the caller. Everyone in them with the caller's own
- * 备注名 for them (`remark`, principals/remarks.ts), when they gave one.
+ * The caller's own friends, their requests, and whom they blocked; nothing about anyone else's, nor who blocked the caller. Everyone in them with the caller's own
+ * 备注名 for them (`remark`, principals/remarks.ts), when they gave one. The requests are the live ones, and for LAPSED_SHOWN_DAYS those nobody
+ * answered in time (`expiresAt` is past): the last word between the two only, and none with somebody the caller blocked.
  */
 export async function socialView(db: Queryable, me: string): Promise<SocialView> {
   const remark = remarkColumn(await remarksThere(db), "p", "$1::uuid");
@@ -254,9 +258,14 @@ export async function socialView(db: Queryable, me: string): Promise<SocialView>
     db.query<RRow>(
       `select r.id as rid, r.created_at, r.expires_at, p.id, p.handle::text as handle, p.display_name, p.avatar_version${remark}
          from friend_requests r join principals p on p.id = ${theirs}
-        where ${mine} = $1 and r.status = 'pending' and r.expires_at >= now()
+        where ${mine} = $1 and (
+          (r.status = 'pending' and r.expires_at >= now())
+          or (r.status in ('pending', 'expired') and r.expires_at < now() and r.expires_at > now() - make_interval(days => $2)
+              and not exists (select 1 from friend_requests n where n.created_at > r.created_at
+                               and least(n.from_id, n.to_id) = least(r.from_id, r.to_id) and greatest(n.from_id, n.to_id) = greatest(r.from_id, r.to_id))
+              and not exists (select 1 from blocks b where b.blocker_id = $1 and b.blocked_id = p.id)))
         order by r.created_at desc`,
-      [me],
+      [me, LAPSED_SHOWN_DAYS],
     );
   const incoming = await requests("r.to_id", "r.from_id");
   const outgoing = await requests("r.from_id", "r.to_id");

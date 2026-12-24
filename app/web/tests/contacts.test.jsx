@@ -67,7 +67,7 @@ describe("contacts list", () => {
     await goContacts();
     expect(rowNames()).toEqual(["小陈", "朵拉", "小安"]);
     const labels = [...document.querySelectorAll(".list-col .rows-label")].map((x) => x.textContent);
-    expect(labels).toEqual(["待处理的申请", "好友"]);
+    expect(labels).toEqual(["好友申请", "好友"]);
     const preview = (name) => screen.getByText(name, { selector: ".row-name" }).closest("button").querySelector(".row-preview").textContent;
     expect(preview("小陈")).toBe("申请添加你为好友 · 24 小时内有效");
     expect(preview("朵拉")).toBe("你发起的申请 · 35 分钟内有效");

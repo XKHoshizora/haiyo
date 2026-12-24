@@ -5508,18 +5508,21 @@ picked, and the message that would carry it is refused.
 {
   "friends":   [{ "id": "…", "handle": "bob", "displayName": "Bob", "avatarVersion": 0 }],   // by handle
   "incoming":  [{ "id": "<request id>", "principal": { "id", "handle", "displayName", "avatarVersion" }, "createdAt": "…", "expiresAt": "…" }],
-  "outgoing":  [ /* the same shape; principal is the recipient */ ],             // both newest first, live pending only
+  "outgoing":  [ /* the same shape; principal is the recipient */ ],             // both newest first
   "blocked":   [{ "id", "handle", "displayName", "avatarVersion", "kind": "human" | "agent" }],     // whom you blocked, by handle (an Agent by its full handle; a deleted Agent is not listed)
   "blockedBy": []                                                                                  // always empty (pages opened before 2026-12-24 read it)
 }
 ```
 
-Refetch it on a `social` push.
+`incoming` and `outgoing` are the requests that can still be answered, and for 7 days after its deadline
+(`LAPSED_SHOWN_DAYS`) one nobody answered: its `expiresAt` is past, the client reads 已过期 and offers to ask again. Such a
+one is listed for both only while it is the last request between the two, and not to somebody who blocked the other; it
+counts in no number. Refetch on a `social` push.
 
 #### `POST /api/friend-requests`
 
 *Session: required.* Body: `handle` (as for lookup). → 201 `{"id": "<request id>"}`. The request expires after
-24 hours.
+three days (`REQUEST_TTL_HOURS`).
 
 - Errors: 404 `not_found` (no such handle), 400 `invalid_request` (yourself), 403 `blocked` (you blocked them), 403
   `refused` (they blocked you), 409 `already_friends`, 409 `request_pending` (a live request between the two exists, in
@@ -5537,7 +5540,7 @@ expired). 404 `not_found` unless you sent or received it.
 *Session: required.* No body. The recipient accepts. → 200 `{"ok": true, "conversationId": "<direct chat id>"}`.
 
 - Errors: 404 `not_found` (unknown, not yours, or you are the sender), 409 `request_not_pending` (already
-  decided or recorded as expired), 409 `request_expired` (pending but past 24 h; from now on it is
+  decided or recorded as expired), 409 `request_expired` (pending but past its three days; from now on it is
   `expired`), 403 `blocked` (you blocked them), 403 `refused` (they blocked you).
 - Pushes: `social` to both; `conversation` for the direct chat (a new one, or a re-opened one with its
   `friendship_restored` notice as `message`).
@@ -11025,5 +11028,5 @@ full-width letters never match ASCII ones, `ß` does not match `SS`.
 | 6 | A retry id reused in another conversation silently drops the second message | `tests/messages.test.ts` "same clientTxn twice in one conversation stores one message; the same clientTxn in a second conversation stores a new message there" |
 | 7 | Sign-in time tells whether an account exists; no rate limit | `tests/auth.test.ts` "a wrong password takes about as long for an existing as for a non-existing e-mail", "the 11th sign-in attempt for one account from one address is 429 …", "one address cycling through many e-mails …", "password reset answers identically …"; `tests/answer-floor.test.ts` (reset request and registration take as long for an e-mail with an account as without) |
 | 8 | The sync cursor is a site-wide counter (anyone sees site-wide activity); a late joiner sees how many messages came before them | site-wide: no global id or counter anywhere — `tests/sync.test.ts` "initial sync contains only my conversations …", `tests/search.test.ts` "the cursor does not reveal how many messages exist site-wide", `tests/enumeration.test.ts`. Per conversation, seqs are gapless and count messages from before you joined (`lastSeq`, the join notice's seq): kept by design, see the client contract |
-| 9 | Approvals never expire; an old approval still works after removal | batch 1 has no join approvals (members add their friends directly; expansion approval is batch 3). Friend requests expire after 24 h — `tests/social.test.ts` "a request older than 24h cannot be accepted and reads as expired"; a removed member loses access at once — `tests/messages.test.ts` "removed member gets 404 on every read and write …", `tests/enumeration.test.ts`, `tests/concurrency.test.ts` "… racing removal of the sender from a group" |
+| 9 | Approvals never expire; an old approval still works after removal | batch 1 has no join approvals (members add their friends directly; expansion approval is batch 3). Friend requests expire after three days — `tests/social.test.ts` "a request older than three days cannot be accepted and reads as expired"; a removed member loses access at once — `tests/messages.test.ts` "removed member gets 404 on every read and write …", `tests/enumeration.test.ts`, `tests/concurrency.test.ts` "… racing removal of the sender from a group" |
 | 10 | Several malformed parameters cause 500s | `tests/fuzz.test.ts` (the 500s it found are fixed and pinned in `tests/auth.test.ts` "inputs Better Auth answered with a 500 are refused with 400 first …" and `tests/health.test.ts`) |

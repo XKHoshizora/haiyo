@@ -42,10 +42,7 @@ const REL = {
   outgoing: ["待对方确认", "pending"],
   incoming: ["待你确认", "pending"],
 };
-/**
- * A request past its deadline (data/deadline.js `isPast`) is still held until the next fetch drops it: it reads 已过期 and offers nothing to
- * do (the service would answer that it expired).
- */
+/** A request nobody answered in time (data/deadline.js `isPast`): it stays for a while, read so, and either of us can ask again from its card. */
 const LAPSED = "已过期";
 
 /**
@@ -63,7 +60,7 @@ export function addressBookEmpty(state) {
   return friendIds(state).length === 0 && incomingRequests(state).length === 0 && outgoingRequests(state).length === 0 && !myAgents(state).some((a) => !a.deleted) && socialRows === 0;
 }
 
-/** 添加好友: asks this person to be my friend. On their card, and over a chat with somebody who is no friend any more. */
+/** 添加好友 (重新添加, when I asked and it lapsed): asks this person to be my friend. On their card, and over a chat with somebody who is no friend any more. */
 function AddFriendBtn({ id, ...rest }) {
   const { state, dispatch, actions } = useStore();
   const { busy, run } = useAction();
@@ -77,7 +74,7 @@ function AddFriendBtn({ id, ...rest }) {
   };
   return (
     <Btn variant="primary" {...rest} disabled={rest.disabled || asked || busy !== null} onClick={ask}>
-      <UserPlus size={16} aria-hidden="true" /> {busy !== null ? "发送中…" : "添加好友"}
+      <UserPlus size={16} aria-hidden="true" /> {busy !== null ? "发送中…" : requestWith(state, id)?.mine ? "重新添加" : "添加好友"}
     </Btn>
   );
 }
@@ -86,11 +83,10 @@ function AddFriendBtn({ id, ...rest }) {
 export function FriendAgain({ id }) {
   const { state, dispatch } = useStore();
   const now = useNow();
-  const rel = relationOf(state, id);
+  const rel = relationOf(state, id, now);
   // (Before friends and requests are read nothing is known of a request.)
   if (!state.socialLoaded || rel === "friend" || iBlocked(state, id)) return null;
   if (rel === null) return <AddFriendBtn id={id} small />;
-  if (isPast(requestWith(state, id)?.expiresAt, now)) return <Tag tone="muted">{LAPSED}</Tag>;
   if (rel === "outgoing") return <Tag tone={REL.outgoing[1]}>{REL.outgoing[0]}</Tag>;
   return <Btn small variant="primary" onClick={() => dispatch({ type: "nav", patch: { section: "contacts", contactId: id, pane: "main" } })}>查看好友申请</Btn>;
 }
@@ -105,7 +101,11 @@ export function ContactsList() {
 
   const incoming = incomingRequests(state);
   const outgoing = outgoingRequests(state);
-  const requests = [...incoming.map((r) => ({ ...r, kind: "incoming" })), ...outgoing.map((r) => ({ ...r, kind: "outgoing" }))].filter((r) => visible(r.id));
+  // (Those that can still be answered first; the lapsed after them.)
+  const lapsed = (r) => isPast(r.expiresAt, now);
+  const requests = [...incoming.map((r) => ({ ...r, kind: "incoming" })), ...outgoing.map((r) => ({ ...r, kind: "outgoing" }))]
+    .filter((r) => visible(r.id))
+    .sort((a, b) => Number(lapsed(a)) - Number(lapsed(b)));
   // (Friends and my Agents by the name I am shown, as a person reads them — state/nameOrder.js —, never in the service's order by account name.)
   const allFriends = byShownName(state, friendIds(state));
   const friends = allFriends.filter(visible);
@@ -148,7 +148,7 @@ export function ContactsList() {
         {settling && (state.connectionFailed ? <LoadingRow /> : <ListSkeleton />)}
         {!settling && (
         <>
-        {requests.length > 0 && <li className="rows-label">待处理的申请</li>}
+        {requests.length > 0 && <li className="rows-label">好友申请</li>}
         {requests.map((r) => (
           <li key={`${r.kind}:${r.id}`}>
             <button type="button" className={`row ${state.nav.contactId === r.id ? "active" : ""}`} onClick={() => open(r.id)}>
@@ -156,7 +156,7 @@ export function ContactsList() {
               <span className="row-body">
                 <span className="row-top">
                   <span className="row-name">{nameOf(state, r.id)}</span>
-                  {isPast(r.expiresAt, now) ? <Tag tone="muted">{LAPSED}</Tag> : <Tag tone="pending">{REL[r.kind][0]}</Tag>}
+                  {lapsed(r) ? <Tag tone="muted">{LAPSED}</Tag> : <Tag tone="pending">{REL[r.kind][0]}</Tag>}
                 </span>
                 <span className="row-sub">
                   <span className="row-preview">
@@ -234,9 +234,9 @@ export function ContactCard() {
   // (Nobody to choose — a new account — the main pane offers the two next steps instead of 「选择一位联系人」.)
   if (!who || id === ME) return addressBookEmpty(state) ? <StartHere line="还没有联系人" /> : <div className="empty-main">选择一位联系人</div>;
 
-  const rel = relationOf(state, id);
+  const rel = relationOf(state, id, now);
   const request = requestWith(state, id);
-  const lapsed = rel !== null && rel !== "friend" && isPast(request?.expiresAt, now);
+  const lapsed = request !== null && rel === null;
   const blocked = iBlocked(state, id);
   const blockedNote = blocked ? <p className="muted">{blockedLine(who.name)}</p> : null;
   const handle = who.handle.replace(/^@/, "");
@@ -283,22 +283,22 @@ export function ContactCard() {
             )}
           </div>
         )}
-        {(rel === "incoming" || rel === "outgoing") && (
+        {request && (
           <ul className="rel-rows contact-main">
             <li>
               <Avatar id={id} size={36} />
               <div className="member-body">
-                <strong>{rel === "incoming" ? "申请添加你为好友" : `你申请加${who.name}为好友`}</strong>
+                <strong>{request.mine ? `你申请加${who.name}为好友` : "申请添加你为好友"}</strong>
                 <p className="muted">{`${request.at} · ${lapsed ? LAPSED : expiryText(request.expiresAt, now, request.createdAt)}`}</p>
               </div>
               {lapsed ? <Tag tone="muted">{LAPSED}</Tag> : <Tag tone={REL[rel][1]}>{REL[rel][0]}</Tag>}
               <div className="member-actions">
-                {!lapsed && rel === "outgoing" && (
+                {rel === "outgoing" && (
                   <Btn small disabled={busy !== null} onClick={() => go("withdraw", () => actions.withdrawFriendRequest(request.requestId), "withdraw", "已撤回申请")}>
                     {busy === "withdraw" ? "处理中…" : "撤回"}
                   </Btn>
                 )}
-                {!lapsed && rel === "incoming" && (
+                {rel === "incoming" && (
                   <>
                     <Btn small variant="primary" disabled={busy !== null} onClick={() => go("accept", () => actions.acceptFriendRequest(request.requestId), "accept", `已添加${who.name}为好友`)}>
                       {busy === "accept" ? "处理中…" : "同意"}
@@ -314,7 +314,7 @@ export function ContactCard() {
         )}
         {!rel && (
           <div className="contact-main">
-            <p className="muted">你们现在不是好友。</p>
+            {!lapsed && <p className="muted">你们现在不是好友。</p>}
             <AddFriendBtn id={id} className="contact-go" disabled={Boolean(applyReason)} reason={applyReason} />
             <Reason>{applyReason}</Reason>
           </div>

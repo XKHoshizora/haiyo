@@ -23,13 +23,21 @@ export const incomingRequests = (state) => withStatus(state, "incoming", false);
 /** Requests I sent: {id (the recipient), requestId, createdAt, expiresAt, at}. */
 export const outgoingRequests = (state) => withStatus(state, "pending", true);
 
-/** "friend" | "incoming" | "outgoing" | null: how the person stands to me. */
-export function relationOf(state, id) {
+/** "friend" | "incoming" | "outgoing" | null: how the person stands to me at `now`. A request past its deadline is nothing between us any more. */
+export function relationOf(state, id, now = Date.now()) {
   const mine = state.relations[`${ME}|${id}`];
-  if (mine) return mine.status === "established" ? "friend" : "outgoing";
-  return state.relations[`${id}|${ME}`] ? "incoming" : null;
+  if (mine?.status === "established") return "friend";
+  if (mine) return isPast(mine.expiresAt, now) ? null : "outgoing";
+  const theirs = state.relations[`${id}|${ME}`];
+  return theirs && !isPast(theirs.expiresAt, now) ? "incoming" : null;
 }
-export const requestWith = (state, id) => state.relations[`${ME}|${id}`] ?? state.relations[`${id}|${ME}`] ?? null;
+/** The request between us, also one nobody answered in time (the service lists it for a while longer); null when there is none. */
+export function requestWith(state, id) {
+  const mine = state.relations[`${ME}|${id}`];
+  if (mine) return mine.status === "established" ? null : { ...mine, mine: true };
+  const theirs = state.relations[`${id}|${ME}`];
+  return theirs ? { ...theirs, mine: false } : null;
+}
 
 export const iBlocked = (state, id) => state.blocks.some((b) => b.by === ME && b.target === id);
 
@@ -40,7 +48,7 @@ export const directConvWith = (state, id) => Object.values(state.convs).find((c)
  * Whether the service would take my report of the person `id` (service: social/content-reports.ts), as far as this page knows: we are friends,
  * one of us asked, or we are in a conversation together.
  */
-export const dealtWith = (state, id) => relationOf(state, id) !== null || Object.values(state.convs).some((c) => c.members.includes(id));
+export const dealtWith = (state, id) => relationOf(state, id) !== null || requestWith(state, id) !== null || Object.values(state.convs).some((c) => c.members.includes(id));
 
 /** Whether a group of `count` speakers holds all it may (service: conversations/groups.ts `MAX_GROUP_MEMBERS`). */
 export const groupFull = (count) => count >= 500;
@@ -75,14 +83,11 @@ export function agentContactsOf(state) {
 
 /**
  * The requests held here whose deadline has passed at `now` (data/deadline.js `isPast`), each as a key naming the request and its deadline:
- * friend requests to me and from me, the requests waiting on my Agents, my own asks of someone's Agent. The service lists open requests
- * only, so such a one is held only until the next fetch (which the shell asks for: AppShell `RefetchLapsed`).
+ * the requests waiting on my Agents, my own asks of someone's Agent. The service lists the open ones only, so such a one is held only until
+ * the next fetch (which the shell asks for: AppShell `RefetchLapsed`). A friend request stays listed and reads 已过期: nothing to ask.
  */
 export function lapsedRequests(state, now) {
   const keys = [];
-  for (const r of [...withStatus(state, "incoming", false), ...withStatus(state, "pending", true)]) {
-    if (isPast(r.expiresAt, now)) keys.push(`friend:${r.requestId}:${r.expiresAt}`);
-  }
   const { mine, waiting } = agentContactsOf(state);
   for (const w of waiting) if (isPast(w.until, now)) keys.push(`waiting:${w.agentId}:${w.subject?.id}:${w.until}`);
   for (const m of mine) {

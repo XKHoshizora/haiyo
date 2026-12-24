@@ -228,8 +228,7 @@ export function unreadTotal(state) {
 /**
  * What waits for my answer in 通讯录's number: the friend requests sent to me, and the requests waiting on my own Agents (none while the
  * site's Agent social switch is off: `agentContactsOf`). Requests I sent are not mine to answer. One whose deadline has passed is not counted
- * (data/deadline.js `isPast`, the rule of its 已过期 too): the service lists open requests only, but nothing tells this page when one runs
- * out, so a lapsed one is still held (read 已过期, with nothing to answer) until the next fetch drops it.
+ * (data/deadline.js `isPast`, the rule of its 已过期 too): there is nothing in it to answer any more.
  */
 export function waitingForMe(state, now = Date.now()) {
   return incomingRequests(state).filter((r) => !isPast(r.expiresAt, now)).length + agentContactsOf(state).waiting.filter((w) => !isPast(w.until, now)).length;

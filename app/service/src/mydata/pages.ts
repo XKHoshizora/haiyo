@@ -150,8 +150,8 @@ export function firstPage(f: Facts, chats: readonly Chat[], clock: Clock): strin
       ["整理记忆的模型", s.notesModel ?? "站点默认"],
     ])}`,
     part("好友", f.friends.map(who)),
-    part("收到的好友申请", f.requests.received.map((r) => `${who(r)}<br><span class="soft">${clock.moment(r.at)}</span>`)),
-    part("发出的好友申请", f.requests.sent.map((r) => `${who(r)}<br><span class="soft">${clock.moment(r.at)}</span>`)),
+    part("收到的好友申请", f.requests.received.map((r) => `${who(r)}${r.lapsed ? tag("已过期") : ""}<br><span class="soft">${clock.moment(r.at)}</span>`)),
+    part("发出的好友申请", f.requests.sent.map((r) => `${who(r)}${r.lapsed ? tag("已过期") : ""}<br><span class="soft">${clock.moment(r.at)}</span>`)),
     part("我拉黑的", f.blocked.map(who)),
     `<h2>点数</h2>\n${rows([
       ["余额", `${p.balance} 点`],
