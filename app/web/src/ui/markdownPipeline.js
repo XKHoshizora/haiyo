@@ -175,13 +175,14 @@ const isWrittenOut = (node) =>
   (node.position === undefined || !/[[<]/.test(current.source[node.position.start.offset]));
 
 /**
- * A text with the addresses written in it as links (app/shared/addresses.mjs), read on into an address GFM has found right after it.
- * `before`: the text right before an e-mail address GFM has found, which may be the part of it that GFM leaves out (`o'brien@…`).
+ * A text with the addresses written in it as links (app/shared/addresses.mjs), read with what stands right `before` and `after` it, which may
+ * be a part of an address: one GFM has found right after a text; and of an e-mail address the part that GFM leaves out (`o'brien@…`), or
+ * what makes it none (`git@github.com:a/b.git`).
  */
-function withAddresses({ value }, next, before = "") {
+function withAddresses({ value }, before, after) {
   const out = [];
   let from = 0;
-  for (const found of writtenLinks(before + value + (isWrittenOut(next) ? next.children[0].value : ""))) {
+  for (const found of writtenLinks(before + value + after)) {
     const { length, href } = found;
     const at = found.at - before.length;
     if (at < 0) continue;
@@ -213,8 +214,9 @@ function remarkLimits() {
       if (!Array.isArray(node.children)) return;
       node.children = node.children.flatMap((child, i, all) => {
         const written = isWrittenOut(child) ? child.children[0] : child.type === "text" && !inLink ? child : null;
-        const before = written !== child && mailOf(child.url) && all[i - 1]?.type === "text" ? all[i - 1].value : "";
-        if (written) return withAddresses(written, all[i + 1], before).flatMap((part) => (part.type === "text" ? withBreaks(part) : [part]));
+        const mail = written !== child && mailOf(child.url);
+        const beside = (node) => (isWrittenOut(node) ? node.children[0].value : mail && node?.type === "text" ? node.value : "");
+        if (written) return withAddresses(written, mail ? beside(all[i - 1]) : "", beside(all[i + 1])).flatMap((part) => (part.type === "text" ? withBreaks(part) : [part]));
         if (child.type === "text") return withBreaks(child);
         const block = child.type === "math" || (child.type === "code" && child.lang === "math");
         if (child.type === "code" && !block) return [closed(child, source) ? child : { ...child, lang: null, meta: null }];
