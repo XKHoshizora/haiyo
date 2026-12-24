@@ -222,7 +222,8 @@ export function renderProposalBlock(p: ProposedPersona): string {
 /**
  * In `postAsAgent`'s transaction, under its `lockAgent`, right after the reply `messageId` was stored: the proposal it
  * carried becomes the row `id` (the id the message's body names), made against the persona version read under that
- * lock; the Agent's earlier `open` proposals are `superseded`.
+ * lock; the Agent's earlier `open` proposals are `superseded`. A 称呼 that is the Agent's own name is no 称呼 of its owner's: a model
+ * told 「你叫小春」 sometimes writes that name there too, and the Agent would call its owner by it.
  */
 export async function storeProposal(t: Tx, agent: AgentRow, id: string, messageId: string, proposal: ProposedPersona): Promise<void> {
   await t.query("update persona_proposals set status = 'superseded' where agent_id = $1 and status = 'open'", [agent.id]);
@@ -237,7 +238,7 @@ export async function storeProposal(t: Tx, agent: AgentRow, id: string, messageI
       proposal.persona,
       proposal.intro,
       proposal.field,
-      proposal.appellation ?? null,
+      proposal.appellation === undefined || proposal.appellation === agent.name ? null : proposal.appellation,
       proposal.about && proposal.about.length > 0 ? JSON.stringify(proposal.about) : null,
     ],
   );

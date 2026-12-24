@@ -1,3 +1,4 @@
+import { addDays, midnightAfter } from "../accounts/store.ts";
 import type { Config } from "../config.ts";
 import { VISIBLE_JOIN } from "../conversations/store.ts";
 import type { Db, Queryable, Tx } from "../db.ts";
@@ -407,8 +408,9 @@ function agentRange(readerId: string, o: SearchRowsOptions): Range {
   const values: unknown[] = [readerId];
   const given = (value: unknown): string => `$${values.push(value)}`;
   let within = "";
-  if (o.before !== null) within += `\n        and m.created_at < (${given(o.before)}::date)::timestamp at time zone ${given(o.timeZone)}::text`;
-  if (o.after !== null) within += `\n        and m.created_at >= (${given(o.after)}::date + 1)::timestamp at time zone ${given(o.timeZone)}::text`;
+  // The days' ends are worked out here: a zone's name is Node's (accounts/zone.ts), which may be an old one that Postgres does not know (Asia/Calcutta).
+  if (o.before !== null) within += `\n        and m.created_at < ${given(midnightAfter(addDays(o.before, -1), o.timeZone))}::timestamptz`;
+  if (o.after !== null) within += `\n        and m.created_at >= ${given(midnightAfter(o.after, o.timeZone))}::timestamptz`;
   const window = o.window && { id: `${given(o.window.conversationId)}::uuid`, after: `${given(o.window.after)}::bigint`, upTo: `${given(o.window.upTo)}::bigint` };
   if (window) within += `\n        and (m.conversation_id <> ${window.id} or (m.seq > ${window.after} and m.seq <= ${window.upTo}))`;
 
