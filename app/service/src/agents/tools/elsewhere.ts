@@ -1,14 +1,14 @@
 import type { FastifyBaseLogger } from "fastify";
 import type { Config } from "../../config.ts";
 import type { Db, Queryable, Tx } from "../../db.ts";
-import { searchRows, wordsOf, type SearchRow } from "../../messages/search.ts";
+import { placeOf, searchRows, wordsOf, type SearchRow } from "../../messages/search.ts";
 import type { Searches } from "../../messages/walk.ts";
 import type { Hub } from "../../sync/hub.ts";
 import { createWhisper, foundElsewhereAbout, mayTell, readableHits, roomForFoundElsewhere, whisperOfRun, type HitRow, type Whisper } from "../../whispers/store.ts";
 import { ownOrGroupPlaceSql } from "../../social/memory-places.ts";
 import { groupPlaceSql } from "../../social/place.ts";
 import { QUOTE_MAX_CHARS } from "../runtime/context.ts";
-import { cleanText, foldVertical, labelName, NO_GROUP_TITLE, TOOL_MATERIAL } from "../runtime/prompt.ts";
+import { cleanText, foldVertical, labelName, NO_GROUP_TITLE, oneLine, TOOL_MATERIAL } from "../runtime/prompt.ts";
 import type { Mention } from "../../messages/model.ts";
 import { lockAgent } from "../store.ts";
 import { siteDateTime, zoneOf } from "./clock.ts";
@@ -175,18 +175,19 @@ const hitLine = (text: string | null): string => text ?? "";
 
 /**
  * What the whisper keeps of a row: where it points, and where in its text (as a hit shows it) the words are, or else the first of them that is there; for an album whose text
- * does not hold them, the first of its files (sender's order) whose name does (`HitRef.file`).
+ * does not hold them, the file whose name holds most of them (`SearchRow.matched_files`, the first; `HitRef.file`).
  */
 export function refOf(
   row: Pick<SearchRow, "conversation_id" | "seq" | "text" | "attachments" | "text_matched" | "matched_files">,
   term: string,
 ): HitRef {
-  const at = [term, ...wordsOf(term)].map((words) => matchAt(hitLine(row.text), words)).find((place) => place >= 0) ?? 0;
+  const line = oneLine(hitLine(row.text));
+  const at = [matchAt(line, term), ...wordsOf(term).map((word) => placeOf(line, word))].find((place) => place >= 0) ?? 0;
   const ref: HitRef = { conversationId: row.conversation_id, seq: Number(row.seq), at };
   // Whether the caption holds the words, and which file's name does, is what the search itself matched (`SearchRow.text_matched`) — never
   // decided again here on the text's one-line form (`matchAt`, for the excerpt only: `spring\nbudget` does not hold `spring budget`).
-  const named = !row.text_matched && row.attachments.length > 1 ? row.attachments.find((f) => row.matched_files.includes(f.id)) : undefined;
-  return named ? { ...ref, file: named.id } : ref;
+  const named = !row.text_matched && row.attachments.length > 1 ? row.matched_files[0] : undefined;
+  return named !== undefined ? { ...ref, file: named } : ref;
 }
 
 /**

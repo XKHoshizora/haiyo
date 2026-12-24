@@ -23,11 +23,16 @@ export interface Part {
   whole: boolean;
 }
 
+/** What a message that does not hold the words as they are written holds of them (search.ts `holdsNear`): the parts, and whether it has every word all the same. */
+export interface Near {
+  parts: readonly Part[];
+  every?: true;
+}
+
 /** A message that was looked at, found or not. */
-export interface Looked extends Place {
+export interface Looked extends Place, Partial<Near> {
+  /** Of one that is no hit, when that is asked for and enough to be shown: `parts` and `every`. */
   hit: boolean;
-  /** Of one that is no hit: the parts of the words it holds, when that is asked for and they are enough to be shown (search.ts `holdsSome`). */
-  parts?: readonly Part[];
 }
 
 /** What a batch asks of one chat: its next `rows` messages before this place, newest first. */
@@ -117,14 +122,17 @@ export interface Walk {
   signal?: AbortSignal;
 }
 
-/** At most this many messages that hold only parts of the words are kept on one way back, the newest. */
-export const NEAR_MAX = 200;
+/**
+ * At most this many messages that hold only parts of the words are kept on one way back, the newest; and as many that hold every word, which
+ * the others never push out. (Many: in English nearly every message holds a "you" or a "the".)
+ */
+export const NEAR_MAX = 2_000;
 
 export interface Walked {
   /** What was found, newest first. */
   hits: Place[];
-  /** Only with no hit at all: the messages that hold parts of the words, newest first, at most `NEAR_MAX`. Absent when there are none. */
-  near?: Array<Place & { parts: readonly Part[] }>;
+  /** Only with no hit at all: the messages that hold parts of the words, newest first, at most `NEAR_MAX` of either kind. Absent when there are none. */
+  near?: Array<Place & Near>;
   /** The last message looked at, when there may be more behind it; null when the beginning was reached. */
   next: Place | null;
 }
@@ -156,6 +164,7 @@ export async function walk(searches: Searches, w: Walk): Promise<Walked> {
   let held: Looked[] = [];
   const hits: Place[] = [];
   const near: NonNullable<Walked["near"]> = [];
+  const kept = { every: 0, some: 0 };
   let last: Place | null = null;
 
   while (open.length > 0) {
@@ -196,10 +205,10 @@ export async function walk(searches: Searches, w: Walk): Promise<Walked> {
     const edge = open.map((chat) => chat.read!).sort(order)[0];
     const known = edge === undefined ? held : held.filter((row) => order(row, edge) <= 0);
     held = edge === undefined ? [] : held.filter((row) => order(row, edge) > 0);
-    for (const { hit, parts, ...place } of known.sort(order)) {
+    for (const { hit, parts, every, ...place } of known.sort(order)) {
       if (hit && hits.length === w.limit) return { hits, next: last };
       if (hit) hits.push(place);
-      else if (parts?.length && hits.length === 0 && near.length < NEAR_MAX) near.push({ ...place, parts });
+      else if (parts && hits.length === 0 && kept[every ? "every" : "some"]++ < NEAR_MAX) near.push({ ...place, parts, ...(every ? { every } : {}) });
       last = place;
     }
     if (open.length > 0 && (hits.length === w.limit || Date.now() >= until)) break;

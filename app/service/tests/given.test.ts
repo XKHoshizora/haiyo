@@ -118,6 +118,13 @@ describe("whether a run has read somebody else's text", () => {
     expect(fresh(SEARCH_MESSAGES, { results: [{ who: "小王｜群成员", text: "https://b.example/" }] })).toMatchObject({ foreign: true });
     const own = fresh(SEARCH_MESSAGES, { results: [{ who: "你自己", text: "https://c.example/" }] });
     expect([own.foreign, own.addresses.has("https://c.example/")]).toEqual([false, true]);
+    // What was said right before and after one's own line is somebody else's when somebody else said it.
+    const line = { who: "你自己", text: "好" };
+    for (const side of ["said_before", "said_after"]) {
+      const beside = fresh(SEARCH_MESSAGES, { results: [{ ...line, [side]: { who: "小王｜群成员", text: "https://d.example/" } }] });
+      expect([side, beside.foreign, beside.addresses.has("https://d.example/")]).toEqual([side, true, true]);
+      expect([side, fresh(SEARCH_MESSAGES, { results: [{ ...line, [side]: line }] }).foreign]).toEqual([side, false]);
+    }
   });
 });
 

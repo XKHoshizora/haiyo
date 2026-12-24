@@ -91,7 +91,10 @@ it("the search answers from the invented chat, as the service would, and gives t
   const { calls } = await run((call) => (call.steps || !textOf(call).includes("魏少华留的手机尾号") ? "好" : { tool: "search_messages", input: { query: "读书会报名" } }));
   const found = calls.filter((c) => c.steps).map((c) => c.steps![0]!.results[0]!.output as { results: Array<{ who: string; file?: { ref: string; name: string } }> });
   expect(found).toHaveLength(2);
-  for (const { results } of found) expect(results).toMatchObject([{ who: "周岚｜你的主人", file: { ref: "〔f1〕", name: FILE.name } }]);
+  // What was said right after it comes with it, as the service gives it.
+  const next = TWO[0]!.lines[TWO[0]!.lines.findIndex((l) => l.file) + 1]!;
+  expect(next.who).toBe("agent");
+  for (const { results } of found) expect(results).toMatchObject([{ who: "周岚｜你的主人", file: { ref: "〔f1〕", name: FILE.name }, said_after: { who: "你自己", text: expect.stringContaining(next.text.slice(0, 8)) } }]);
 });
 
 it("words nobody wrote in that order are looked for as the service looks for them, and the transcript says what was looked for and how many it gave", async () => {
@@ -100,7 +103,7 @@ it("words nobody wrote in that order are looked for as the service looks for the
   const found = calls.filter((c) => c.steps).map((c) => c.steps![0]!.results[0]!.output as { note?: string; results: Array<{ file?: { name: string } }> });
   expect(found).toHaveLength(2);
   for (const { note, results } of found) {
-    expect(note).toBe("没有一条消息原样写着这些字；下面这些含其中的一些字，最像的在前，不一定是要找的。");
+    expect(note).toBe("没有一条消息原样写着这些字；下面这些含其中的一些字，最像的在前，不按时间排，不一定是要找的。");
     expect(results.some((r) => r.file?.name === FILE.name)).toBe(true);
   }
   expect(readFileSync(dump, "utf8").split("\n").filter((l) => l.startsWith("  searched "))).toEqual(found.map(({ results }) => `  searched "报名读书会": ${results.length}`));

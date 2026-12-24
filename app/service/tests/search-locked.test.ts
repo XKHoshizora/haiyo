@@ -297,6 +297,25 @@ describe("what an Agent may find", () => {
     expect([rows.map((r) => Number(r.seq)), lookedTo]).toEqual([[first], null]);
   });
 
+  it("of messages that hold parts of the words, what each holds and its place are as they are when it is read again: a file taken out meanwhile counts no more", async () => {
+    const w = await places();
+    const older = await store(w.own, w.owner.id, { text: "旅行", attachment: { id: "00000000-0000-4000-8000-000000000001", name: "京都.txt", size: 1, inline: false } });
+    const newer = await store(w.own, w.owner.id, { text: "旅行のご案内" });
+    const o = { ...base([w.own]), term: "京都 旅行", parts: true };
+    const found = async (deps: SearchDeps) => (await searchRows(deps, w.agent.id, o)).rows.map((r) => [Number(r.seq), r.around]);
+    expect(await found(app.deps)).toEqual([[older, ["京都", "旅行"]], [newer, ["旅行"]]]);
+    const searches = createSearches();
+    const deps: SearchDeps = {
+      ...app.deps,
+      searches: { ...searches, turn: async (who, work) => {
+        const looked = await searches.turn(who, work);
+        await db.query("update messages set body = body - 'attachment' where conversation_id = $1 and seq = $2", [w.own, older]);
+        return looked;
+      } },
+    };
+    expect(await found(deps)).toEqual([[newer, ["旅行"]], [older, ["旅行"]]]);
+  });
+
   it("a search that had found enough says there is more, also when one of them was gone before it was read again", async () => {
     const w = await places();
     const seqs: number[] = [];

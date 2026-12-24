@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bestFirst, holdsSome, holdsWords, partsOf } from "../src/messages/search.ts";
+import { bestFirst, filesHolding, holdsNear, holdsSome, holdsWords, partsOf, placeOf } from "../src/messages/search.ts";
 
 /** What an Agent's search looks for when nobody wrote the words as it asked for them (src/messages/search.ts), without a database. */
 
@@ -21,10 +21,51 @@ describe("the parts of a query", () => {
     expect(partsOf(query)).toEqual(parts);
   });
 
-  it("twelve at most, the words before the pairs", () => {
-    const parts = partsOf("一二三四五六七八九十甲乙丙丁戊己 venue");
-    expect(parts).toHaveLength(12);
-    expect(parts.slice(0, 3)).toEqual([...whole("一二三四五六七八九十甲乙丙丁戊己", "venue"), ...pairs("一二")]);
+  // (Forty-eight, not twelve: the subject of a question asked in one sentence stands near its end.)
+  it("48 at most, the words before the pairs", () => {
+    const run = Array.from({ length: 60 }, (_, i) => String.fromCodePoint(0x4e00 + i)).join("");
+    const parts = partsOf(`${run} venue`);
+    expect(parts).toHaveLength(48);
+    expect(parts.slice(0, 3)).toEqual([...whole(run, "venue"), ...pairs(run.slice(0, 2))]);
+  });
+});
+
+describe("whether a text holds a word", () => {
+  it.each([
+    ["AI art", "Train departs at five."],
+    ["go live", "Mango delivery delayed."],
+    ["go go", "It was long ago."],
+    ["art fair", "Party at the affair"],
+  ])("Latin letters begin where a word begins, and a short word ends there too: `%s` is not in `%s`", (query, text) => {
+    expect(holdsWords(query)([text])).toBe(false);
+    expect(holdsNear(query)([text])).toBeNull();
+  });
+
+  it.each([
+    ["AI art", "Modern art, made by an ai"],
+    ["go go", "Let's go"],
+    ["robot venue", "Robotics: which venues?"],
+    ["8 fri", "Fri. 8pm"],
+    ["师傅 水管", "老师傅来修水管了"],
+    ["iphone 壳", "我的iPhone保护壳"],
+  ])("`%s` is in `%s`", (query, text) => {
+    expect(holdsWords(query)([text])).toBe(true);
+  });
+
+  it("where it stands is by the same rule, on the text as it is written", () => {
+    expect(placeOf("Party art", "ART")).toBe(6);
+    expect(placeOf("Party", "art")).toBe(-1);
+    expect(placeOf("去İstanbul", "istanbul")).toBe(1);
+  });
+});
+
+describe("an album's files", () => {
+  const named = (...names: string[]) => names.map((name) => ({ id: name, name }));
+
+  it("the one that holds the words as they are written first, then those that hold most of them, equal ones as they were sent", () => {
+    expect(filesHolding(named("medical-budget.txt", "spring budget.txt", "a.png"), "spring budget", ["spring", "budget"])).toEqual(["spring budget.txt", "medical-budget.txt"]);
+    expect(filesHolding(named("東京.txt", "大阪.txt", "奈良.txt", "京都.txt"), "京都 txt", ["京都", "txt"])).toEqual(["京都.txt", "東京.txt", "大阪.txt", "奈良.txt"]);
+    expect(filesHolding(named("departs.txt"), "art ai", ["art", "ai"])).toEqual([]);
   });
 });
 
@@ -66,6 +107,32 @@ describe("the likeliest first", () => {
   it("each with its parts the rarest first: the excerpt is cut around that one", () => {
     const [first] = ranked("robotics venue", ["robotics club", "robotics at the venue"]);
     expect(first).toEqual({ text: "robotics at the venue", parts: whole("venue", "robotics") });
+  });
+
+  /** `texts`, the newest first, as a search for `query` that finds nobody who wrote it so would order them. */
+  const near = (query: string, texts: string[]): string[] => {
+    const held = holdsNear(query);
+    return bestFirst(texts.flatMap((text) => { const now = held([text]); return now ? [{ text, ...now }] : []; })).map((m) => m.text);
+  };
+
+  it.each([
+    ["你还记得我上次说的滑雪场吗", "滑雪场叫白马八方尾根。", ["理发店", "面包店", "书店", "健身房", "咖啡馆", "电影院", "停车场", "游泳馆"].map((x) => `你还记得我上次说的${x}吗`)],
+    ["前に話した美容院の名前は？", "美容院はアオイだよ。", ["映画", "本", "店", "薬", "猫", "宿", "駅", "曲"].map((x) => `前に話した${x}の名前は？`)],
+    ["What was the name of my dentist?", "Dentist: Dr. Lin.", ["plumber", "hotel", "teacher", "doctor", "street", "bakery", "gym", "landlord"].map((x) => `What was the name of my ${x}?`)],
+  ])("the words of the question itself count for nothing when many a question has them: %s", (query, answer, questions) => {
+    expect(near(query, [...questions, answer])[0]).toBe(answer);
+  });
+
+  it.each([
+    ["你还记得我上个星期跟你说的那家烤鸭店在哪吗", "烤鸭店在前门。"],
+    ["この前教えてくれた駅前の美容院の名前は？", "美容院はアオイだよ。"],
+    ["Can you remind me what we agreed to pay for our trip to Paris?", "Paris budget: €800."],
+  ])("the last words of a long question are looked for too: %s", (query, answer) => {
+    expect(near(query, [answer])).toEqual([answer]);
+  });
+
+  it("one that holds every word, those of one sign too, before all that hold only some", () => {
+    expect(near("周五 8", [...Array.from({ length: 9 }, () => "周五要开会"), "8点，周五见"])[0]).toBe("8点，周五见");
   });
 
   it("nothing found is nothing", () => {

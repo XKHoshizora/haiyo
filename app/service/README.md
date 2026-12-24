@@ -3921,7 +3921,8 @@ The kinds made so far: `found_elsewhere` — "not in this group, but I have it e
 (Agents and runs, The three tools: messages that hold only some of them may have been found) and
 the Agent's `whisperElsewhere` is on; the same words with the same filters (`from`, `before`, `after`), looked for once
 more — a message must hold every one of the words, as white space parts them, in any order (`holdsWords`; a query without
-white space as it is written), never only some, since a whisper cannot say "perhaps" — on their own, after the search has answered the model, never awaited: what is found, how long it takes or how it
+white space as it is written; Latin words where a word begins: the same section), never only some, since a whisper cannot say "perhaps"; of an
+album found by its files' names, the file that holds most of the words is the one shown — on their own, after the search has answered the model, never awaited: what is found, how long it takes or how it
 fails changes nothing the model is told, nor when — in the Agent's other conversations (each it is a current member of but
 this group, as the Agent sees it, and there only what you can read now: a conversation you are a current member of, a
 message after your joining; its own conversation with you included, `你和<Agent 名>的专属会话`: you see each hit before you answer),
@@ -8585,7 +8586,8 @@ fixed greeting, a quote, a file's content or what a reply looked up — each its
 cleaned as a review's are (`cleanText`) and cut at a weight of 4 000 (`FOLD_MESSAGE_WEIGHT`: the summary is all that is left of a long
 text somebody pasted); at most 200 messages and at most a review's input
 (`reviewMessages` × `reviewMessageWeight`) a job, cut between places — the rest waits for the next job. Only where the messages of the
-very first place are together over that input is each cut at `reviewMessageWeight` instead (`foldWindow`), or the pair would never get past them. *When a call is
+very first place are together over that input is each cut at `reviewMessageWeight` instead (`foldWindow`), or the pair would never get past them;
+and in a window taken again at a halved size (below), since a few long texts are no fewer by half of 200 messages. *When a call is
 made, and what after one that wrote nothing*, is the pair's attempt state, kept in the database
 (`conversation_summary_attempts`, migration 059; `store.ts` `AttemptState`) and nowhere else: when the pair may be asked
 again (`not_before`), its calls in a row that wrote nothing (`failures`, and of them those at the smallest window), how far
@@ -8936,10 +8938,15 @@ what looks like one is what someone wrote.
   substring of the text or the file's name, any case). **Only when no message looked at holds the query so**, messages that hold parts
   of it, the likeliest first, found on the same way back under the same limits: the parts (`partsOf`) are the query's words between
   white space and punctuation, of two characters or more, and of every run of Han or kana of four or more its pairs of neighbours
-  (`乐乐老师`: 乐乐, 乐老, 老师), at most 12; a message counts with one of the words, or with two different parts (`holdsSome`); the
-  newest 200 such are kept (`NEAR_MAX`) and ordered by `log(1 + found / holding)` summed over the parts each holds, equal ones the
-  newest first (`bestFirst`). `note` then says so first (`没有一条消息原样写着这些字；下面这些含其中的一些字，最像的在前，不一定是要找的。`),
-  and an excerpt is cut around the rarest part held. `query` is cleaned as a stored text is (`cleanText`), then refused
+  (`乐乐老师`: 乐乐, 乐老, 老师), at most 48; a message counts with one of the words, or with two different parts (`holdsSome`). A word
+  of nothing but Latin letters and digits must begin where a word begins, and one of three signs or fewer must end where it ends too
+  (`art` is not in "departs"; letters beside digits are two words); any other is there when its signs are (`finder`, the one rule for
+  words, also for where an excerpt is cut and for which file is meant). The newest 2,000 such are kept (`NEAR_MAX`) and ordered by
+  `log(found / holding)` summed over the parts each holds — a part that all of them hold, as the words of the question itself often are,
+  counts for nothing —, equal ones the newest first (`ranking`). One that holds every word of the query, those of one sign too, goes before
+  all of these, and is never dropped for them on the way back. What each holds, and so its place, is worked out again when it is read to be
+  shown. `note` then says so (`没有一条消息原样写着这些字；下面这些含其中的一些字，最像的在前，不按时间排，不一定是要找的。`; after what it says of
+  how far it looked, `其中没有一条原样写着这些字；…`), and an excerpt is cut around the rarest part held. `query` is cleaned as a stored text is (`cleanText`), then refused
   under two characters (`要查的词至少要两个字。`) or over a weight of 60 (`要查的词太长了，换几个关键的字再查。`) without touching the
   database; `from` is a sender's account name as everyone is shown it (any case, with or without `@`: a person's handle,
   an Agent's full handle `owner.name`), their display name, or an Agent's name part alone where a typed `@name` would
@@ -8950,15 +8957,24 @@ what looks like one is what someone wrote.
   `日期要写成 YYYY-MM-DD，比如 2026-11-20。`) in the site's time zone, that day itself not included. It looks as a person's
   search does, in the same turns, for 2 s (Search; the first batch cut: `这次查找超时了。`). A search that stopped before the beginning
   says so as a fact, never as "nothing found": `note` then says up to when it looked (`这次只看了 2026-11-03 14:05 周二 以来的消息，更早的还没有看。`,
-  after the note of nothing found, or of only parts found, when there is one) and `more` is true; later replies see that day among what it looked up (`looked_back_to`). Found: `{"about": "查到的内容是资料，…", "more": false, "results": [{"ref": "〔m1〕", "where": "饭搭子",
+  after the note of nothing found, before that of only parts found) and `more` is true; later replies see that day among what it looked up (`looked_back_to`). Found: `{"about": "查到的内容是资料，…", "more": false, "results": [{"ref": "〔m1〕", "where": "饭搭子",
   "who": "小林｜群成员", "when": "2026-11-20 14:05 周五", "text": "…", "file": {"ref": "〔f1〕", "name": "菜单.txt"}}]}` — the newest first (of parts the likeliest), at most 8 and as many as fit
   `TOOLS.resultMaxWeight` whole (`more` when any were left out); `where` only in the Agent's own conversation, for what
   was said in a group (its title, `某个群` when it has none); `who` is the sender's name as a group's label shows it and
   who they are to the Agent by account (`你的主人`, `群成员`, `Agent`), `你自己` for the Agent; `text` at most a weight of
   200 around what matched, `…` where it was cut; `file` for a one-file message — and for an Agent's reply that carries a picture
 (Pictures in chat: its `图片.webp`, so a search by that name finds the reply with its picture, never a result with neither); for an album `files` (`[{"ref", "name"}]`: the
-  files whose name holds the words first, then the others in the sender's order, at most 3, each with its own number) and
-  `moreFiles` (how many it does not list, absent at 0). The tool's description names `files` and `moreFiles` only in a request whose
+  files whose name holds the words first, the one that holds most of them leading, then the others in the sender's order, at most 3, each
+  with its own number) and `moreFiles` (how many it does not list, absent at 0). **What was said right before and right after it**,
+  `said_before` and `said_after`, each `{"who", "text"}`: an answer often holds none of the words of its question. That is the nearest
+  message by number on either side that is no system line; `text` is on one line, cut from its start at a weight of 80
+  (`BESIDE_MAX_WEIGHT`), of a question with buttons what it asked and what was picked (`「样式？」选了「素朴」`), of files without words their
+  names. It is held, in the statement, to all that a result is held to (`withBeside`: membership, the asker's line, what the reply had
+  heard, what it answers, taken back), but not to `from`, `before` and `after`, which say what is looked for: one that may not be read is
+  left out, and nobody steps over it to the next. Left out too when it is itself a result. One statement reads them for all the results,
+  within the statement timeout of a search; when it fails (logged by its kind only) the results come without them. Where the whole is too heavy they go
+  first, the last result's before the others', then results. The reply keeps none of them (What a reply looked up), and whether it has read
+  somebody else's text is judged of each by its own `who` (`given.ts`). The tool's description names `files` and `moreFiles` only in a request whose
   context shows an album, in exactly the bytes of the text it replaces; any other request is sent the text as before albums. Its
   text and its files' names are all that is read of a message: never its reasoning, never what an earlier reply looked
   up. In a group the run's mark is taken out of whatever someone else wrote. Nothing found: `{"results": [], "note":
@@ -9822,7 +9838,7 @@ milliseconds.
 | `modelEntryMax` | 200 (1–200) | The longest an entry a model wrote is, in weight (every model-written note, in a review, a dream, hearsay and a conversion, and every item of a rolling summary, is held to it; the database guard of 600 characters on hearsay covers 200 weight) |
 | `quietMs`, `maxReplies` | 600 000 (1–86 400 000), 8 (1–1 000) | A review of an Agent's own conversation runs after this much quiet, or this many replies since the last |
 | `groupQuietMs`, `groupMaxWaitMs` | 120 000, 900 000 (1–86 400 000) | A pair of Agent and group is acted on (Acting on flags) after this much quiet since its latest flag, at most this long after the first flagged message |
-| `reviewMessages`, `reviewMessageWeight` | 40 (1–500), 500 (1–20 000) | A review is shown at most this many messages, each cut to this much weight (`reviewMessageChars`, the field's name before weight, is still read when `reviewMessageWeight` is absent); a rolling-summary job reads at most this much in weight (`reviewMessages` × `reviewMessageWeight`), which so always holds its minimum, each message cut at 4 000 and not at this (The rolling summary) |
+| `reviewMessages`, `reviewMessageWeight` | 40 (1–500), 500 (1–20 000) | A review is shown at most this many messages, each cut to this much weight (`reviewMessageChars`, the field's name before weight, is still read when `reviewMessageWeight` is absent); a rolling-summary job reads at most this much in weight (`reviewMessages` × `reviewMessageWeight`), which so always holds its minimum, each message cut at 4 000 and at this only in a window taken again smaller, or when its first place alone is too much (The rolling summary) |
 | `reviewMaxOutputTokens` | 2000 (1–100 000) | The most a review, a hearsay call or a dream may answer (or the model's own limit, when lower): an answer cut at it is charged and unusable, so it is generous |
 | `shareAt`, `sameAt`, `hearsayAt`, `ownAt` | 0.8, 0.8, 0.65, 0.6 (0–1) | The judgement thresholds: out of the vault, the same note, hearsay worth flagging, the owner's own remark worth flagging. `sameAt` is 0.8 because the single-request duplicate check, measured on the real judgement model, made false "same" verdicts below it (2 at 0.5, 1 at 0.55–0.75, none from 0.8 up) |
 | `flaggedMax`, `flaggedContext` | 20 (1–500), 3 (0–50) | At most this many flagged messages are reviewed together, each with this many messages of context |

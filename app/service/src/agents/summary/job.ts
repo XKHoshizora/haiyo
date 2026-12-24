@@ -298,16 +298,17 @@ export function taking(at: readonly number[], weights: readonly number[], limit:
 /**
  * What a fold is shown of `messages` (oldest first): the text of each, cut at `FOLD_MESSAGE_WEIGHT`, and how many it takes (`taking`), at
  * most a review's input in weight. When the first place alone is more than that — several long texts sent before one answer — each is cut as
- * a review cuts it (`reviewMessageWeight`) instead: a place that is never taken would hold back everything after it.
+ * a review cuts it (`reviewMessageWeight`) instead: a place that is never taken would hold back everything after it. So is each when the
+ * window is `smaller`, taken again because it was too much: a few long texts are no fewer by half of two hundred messages.
  */
-export function foldWindow(messages: readonly PlacedMessage[], limit: number, memory: Pick<SummaryDeps["config"]["memory"], "reviewMessages" | "reviewMessageWeight">): { texts: string[]; n: number } {
+export function foldWindow(messages: readonly PlacedMessage[], limit: number, memory: Pick<SummaryDeps["config"]["memory"], "reviewMessages" | "reviewMessageWeight">, smaller = false): { texts: string[]; n: number } {
   const most = memory.reviewMessages * memory.reviewMessageWeight;
   const cutAt = (max: number) => {
     const texts = messages.map((m) => lineText(m, max));
     return { texts, n: taking(messages.map((m) => m.at), texts.map(weight), limit, most) };
   };
-  const long = cutAt(Math.min(FOLD_MESSAGE_WEIGHT, most));
-  return long.n > 0 ? long : cutAt(memory.reviewMessageWeight);
+  const long = smaller ? null : cutAt(Math.min(FOLD_MESSAGE_WEIGHT, most));
+  return long !== null && long.n > 0 ? long : cutAt(memory.reviewMessageWeight);
 }
 
 /**
@@ -419,7 +420,8 @@ export async function runSummary(deps: SummaryDeps, job: SummaryJob, ctx: Summar
   const state = await readAttempt(db, job.conversationId, agent.id);
   if (!due(state, now())) return outcomeOfJob("busy");
 
-  const limit = Math.min(SUMMARY_MAX_MESSAGES, carried(state, start).windowMessages ?? SUMMARY_MAX_MESSAGES);
+  const halved = carried(state, start).windowMessages;
+  const limit = Math.min(SUMMARY_MAX_MESSAGES, halved ?? SUMMARY_MAX_MESSAGES);
   // What the call is shown, read in ONE snapshot (round 2, N-5): the messages, and who everyone they and the old summary
   // name is now — so that a rename while the call runs changes nothing it was shown (and what is stored is by account). Who said a
   // line is its key; whom its words call is in the words, so of two of one name it is said there which (`sayWhich`).
@@ -430,7 +432,7 @@ export async function runSummary(deps: SummaryDeps, job: SummaryJob, ctx: Summar
     const read = placed.map((m) => ({ ...m, text: sayWhich(m.text, m.mentions, namesakes) }));
     return { read, people: await peopleNow(t, reader, [...new Set([...(old === null ? [] : whoIn(old.items)), ...read.map((m) => m.senderId)])]) };
   });
-  const { texts, n } = foldWindow(read, limit, memory);
+  const { texts, n } = foldWindow(read, limit, memory, halved !== null);
   const full = n < read.length;
   if (n === 0) return;
   const upto = full ? read[n - 1]!.at : job.upTo;

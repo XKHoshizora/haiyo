@@ -45,8 +45,8 @@ import { SEARCH_RESULTS_MAX, searchMessages } from "../src/agents/tools/search.t
 import { SEARCH_MESSAGES } from "../src/agents/tools/search-words.ts";
 import { DEFAULT_MEMORY, DEFAULT_TOOLS } from "../src/config.ts";
 import { createJudge, type Question } from "../src/judge/client.ts";
-import { bestFirst, holds, holdsSome, partsOf } from "../src/messages/search.ts";
-import { NEAR_MAX, type Part } from "../src/messages/walk.ts";
+import { bestFirst, filesHolding, holds, holdsNear, placeOf, wordsNear } from "../src/messages/search.ts";
+import { NEAR_MAX } from "../src/messages/walk.ts";
 import { estimateTokens, weight } from "../src/metering/tokens.ts";
 import { createModelGateway, type ModelCall, type ToolCall } from "../src/models/gateway.ts";
 import { createSlots } from "../src/slots.ts";
@@ -345,19 +345,26 @@ async function answered(c: Longer, r: Request, call: ToolCall): Promise<unknown>
       const who = l.who === "owner" ? [c.ownerName, "owner"] : [c.agentName, "agent"];
       return (from === null || who.some((w) => w.toLowerCase() === from.name.toLowerCase())) && (before === null || date < before) && (after === null || date > after);
     }).reverse();
-    // (As messages/search.ts `searchRows`: the words as they are written; only when nobody wrote them so, parts of them.)
-    const hits = there.filter((l) => texts(l).some(holds(term))).map((l): { l: Placed; parts: readonly Part[] } => ({ l, parts: [] }));
-    const some = holdsSome(partsOf(term));
-    const near = hits.length > 0 ? [] : bestFirst(there.map((l) => ({ l, parts: some(texts(l)) })).filter(({ parts }) => parts.length > 0).slice(0, NEAR_MAX));
-    const has = (text: string, parts: readonly Part[]): boolean => (parts.length > 0 ? parts.map((part) => part.text) : [term]).some((word) => holds(word)(text));
+    // (As messages/search.ts `searchRows`: the words as they are written; only when nobody wrote them so, all of them apart or parts of them.)
+    const hits = there.filter((l) => texts(l).some(holds(term))).map((l): { l: Placed; around?: string[] } => ({ l }));
+    const some = holdsNear(term);
+    const held = hits.length > 0 ? [] : there.flatMap((l) => { const now = some(texts(l)); return now ? [{ l, ...now }] : []; });
+    const near = bestFirst(held.filter((m) => m.every).slice(0, NEAR_MAX).concat(held.filter((m) => !m.every).slice(0, NEAR_MAX))).map(({ l, ...now }) => ({ l, around: wordsNear(term, now) }));
+    const sender = (l: Placed) => ({ sender_id: l.who === "owner" ? OWNER : AGENT, sender_name: l.who === "owner" ? c.ownerName : c.agentName, sender_handle: l.who, sender_kind: l.who === "owner" ? ("human" as const) : ("agent" as const) });
+    // (As `withBeside`: the next line on either side; the question being answered, the last there is, is beside nothing.)
+    const beside = (l: Placed | undefined) => l && l !== r.lines.at(-1) ? { seq: String(l.seq), ...sender(l), text: l.text, card: l.tap ? { question: l.tap.question, picked: l.tap.picked } : null, files: l.file ? [l.file.name] : [] } : undefined;
     return {
-      rows: (hits.length > 0 ? hits : near).slice(0, SEARCH_RESULTS_MAX + 1).map(({ l, parts }) => ({
-        conversation_id: "chat", seq: String(l.seq), created_at: l.at, sender_id: l.who === "owner" ? OWNER : AGENT, kind: l.tap ? ("tap" as const) : l.file ? ("file" as const) : ("text" as const),
-        text: l.tap?.picked ?? l.text, attachments: l.file ? [{ id: fileId(l), name: l.file.name }] : [], text_matched: has(l.tap?.picked ?? l.text, parts), matched_files: l.file && has(l.file.name, parts) ? [fileId(l)] : [],
-        ...(parts.length > 0 ? { around: parts.map((part) => part.text) } : {}),
-        sender_name: l.who === "owner" ? c.ownerName : c.agentName, sender_handle: l.who, sender_kind: l.who === "owner" ? ("human" as const) : ("agent" as const), title: null, conversation_type: "dm",
-      })),
-      lookedTo: null, whose: { from: from?.name ?? null, fromAccount: false }, ownerAsked: false, namesakes: new Map(),
+      rows: (hits.length > 0 ? hits : near).slice(0, SEARCH_RESULTS_MAX + 1).map(({ l, around }) => {
+        const text = l.tap?.picked ?? l.text;
+        const attachments = l.file ? [{ id: fileId(l), name: l.file.name }] : [];
+        const [before, after] = [beside(r.lines[l.seq - 2]), beside(r.lines[l.seq])];
+        return {
+          conversation_id: "chat", seq: String(l.seq), created_at: l.at, ...sender(l), kind: l.tap ? ("tap" as const) : l.file ? ("file" as const) : ("text" as const),
+          text, attachments, text_matched: (around ?? [term]).some((word) => placeOf(text, word) >= 0), matched_files: filesHolding(attachments, term, around ?? []),
+          ...(around ? { around } : {}), ...(before ? { before } : {}), ...(after ? { after } : {}), title: null, conversation_type: "dm",
+        };
+      }),
+      ...(near.length > SEARCH_RESULTS_MAX + 1 ? { omitted: true as const } : {}), lookedTo: null, whose: { from: from?.name ?? null, fromAccount: false }, ownerAsked: false, namesakes: new Map(),
     };
   });
   return looked.output;

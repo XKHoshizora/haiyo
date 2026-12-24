@@ -1,6 +1,6 @@
 import { cleanToolText } from "./clean.ts";
 import type { MessageRef } from "../../messages/lookups.ts";
-import { holdsWords, isAccountIn, searchRows, type FoundRows } from "../../messages/search.ts";
+import { holdsWords, isAccountIn, placeOf, searchRows, withBeside, type Beside, type FoundRows, type SearchRow, type SearchRowsOptions } from "../../messages/search.ts";
 import { cutToWeight, lastToWeight, weight } from "../../metering/tokens.ts";
 import type { ToolSpec } from "../../models/gateway.ts";
 import { askerLine } from "../context.ts";
@@ -29,6 +29,8 @@ export * from "./search-words.ts";
 export const SEARCH_RESULTS_MAX = 8;
 /** A result's text is at most this heavy (metering/tokens.ts `weight`): a cut around what matched. */
 export const EXCERPT_MAX_WEIGHT = 200;
+/** What was said right before a result, and right after it, is at most this heavy each: its start. */
+export const BESIDE_MAX_WEIGHT = 80;
 /** Of a cut excerpt, at most this much comes before what matched. */
 const EXCERPT_BEFORE_WEIGHT = 60;
 /** The words searched for weigh at most this much, once cleaned. */
@@ -46,8 +48,13 @@ export const NOT_FOUND_HERE = "这段对话的记录里没找到。";
  * description of the situation, so the model words it itself (no sentence in its first person to repeat).
  */
 export const ASK_ME_AT_HOME = "只有在你和主人的专属会话里才能查所有地方。";
-/** Said beside results that hold only parts of the words (messages/search.ts `partsOf`): no message holds them as they were asked for. */
-export const ONLY_PARTS = "没有一条消息原样写着这些字；下面这些含其中的一些字，最像的在前，不一定是要找的。";
+/**
+ * Said beside results that do not hold the words as they were asked for (messages/search.ts `holdsNear`): that none does, and that they do not
+ * stand by time. After `onlySince` it is said of what was looked at alone.
+ */
+const LIKELIEST_FIRST = "原样写着这些字；下面这些含其中的一些字，最像的在前，不按时间排，不一定是要找的。";
+export const ONLY_PARTS = `没有一条消息${LIKELIEST_FIRST}`;
+export const ONLY_PARTS_SINCE = `其中没有一条${LIKELIEST_FIRST}`;
 /** Who wrote a result that the Agent itself wrote. */
 export const BY_YOU = "你自己";
 
@@ -201,14 +208,21 @@ interface Result {
   files?: Array<{ ref: string; name: string }>;
   /** How many of an album's files `files` does not list. */
   moreFiles?: number;
+  /** The message right before it in its chat, and the one right after it: an answer often holds none of the words of its question. */
+  said_before?: Said;
+  said_after?: Said;
+}
+interface Said {
+  who: string;
+  text: string;
 }
 
 /**
  * An album's files as a result lists them: those whose name the search matched first (`matched`: their ids, `matched_files`; T4
- * part 3, item 6), so the one a search by a file's name found leads; then the others, each group in the sender's order; at most `RESULT_FILES_MAX`, and how many are left out.
+ * part 3, item 6), in that order, so the one that holds most of the words leads; then the others in the sender's order; at most `RESULT_FILES_MAX`, and how many are left out.
  */
 export function listedFiles<F extends { id: string }>(files: readonly F[], matched: readonly string[]): { listed: F[]; more: number } {
-  const hit = files.filter((f) => matched.includes(f.id));
+  const hit = matched.flatMap((id) => files.find((f) => f.id === id) ?? []);
   const listed = [...hit, ...files.filter((f) => !hit.includes(f))].slice(0, RESULT_FILES_MAX);
   return { listed, more: files.length - listed.length };
 }
@@ -242,10 +256,11 @@ export function onlySince(lookedTo: Date, timeZone: string): string {
  * (`answering`, item E: the question is in the model's context already, and would otherwise match itself), so "nothing found" — and the elsewhere
  * hook with it — is decided without them. The output is `{about, more, results}` — `TOOL_MATERIAL`, then the
  * paging flag before the results (so a cut of the result, runtime/loop.ts, keeps it), the newest `SEARCH_RESULTS_MAX`
- * at most, as many as fit `TOOLS.resultMaxWeight` — or, with nothing found, `{results: [], note}`. When no message holds
- * the words as they are written, those that hold parts of them come instead, the likeliest first, and `note` says so (`ONLY_PARTS`). A
+ * at most, as many as fit `TOOLS.resultMaxWeight`, each with what was said right before and after it (`said_before`, `said_after`) — or,
+ * with nothing found, `{results: [], note}`. When no message holds
+ * the words as they are written, those that hold every one of them apart or parts of them come instead, the likeliest first, and `note` says so (`ONLY_PARTS`). A
  * search that stopped before the beginning says since when it has looked (`onlySince`: in `note`, and `more` is true). In a group a search
- * none of whose results holds every word also starts the elsewhere hook (`ToolDeps.elsewhere`, Task 8) on its own, never awaited (`lookElsewhere`): what
+ * none of whose results holds the words, as written or every one apart, also starts the elsewhere hook (`ToolDeps.elsewhere`, Task 8) on its own, never awaited (`lookElsewhere`): what
  * it does or how long it takes changes nothing the model is told, nor when. A result's numbers are minted for what is
  * handed over only; what it found (`found`) and the words (`query`) go with the outcome.
  */
@@ -272,13 +287,13 @@ export async function searchMessages(deps: ToolDeps, scope: RunScope, input: Sea
   // Only a group starts the elsewhere hook (a social conversation never looks anywhere else), when it does not have the words itself: that
   // something said here shares a few signs with them does not keep from the owner that they are written elsewhere.
   const here = holdsWords(term);
-  if (scope.place === "group" && !found.rows.some((row) => here([row.text, ...row.attachments.map((f) => f.name)]))) lookElsewhere(deps, scope, { term, ...found.whose, before, after });
+  if (scope.place === "group" && !found.rows.some((row) => row.around === undefined || here([row.text, ...row.attachments.map((f) => f.name)]))) lookElsewhere(deps, scope, { term, ...found.whose, before, after });
   if (found.rows.length === 0) {
     const note = scope.place === "social" ? NOT_FOUND_HERE : scope.place === "group" ? NOT_FOUND_IN_GROUP + (found.ownerAsked ? ASK_ME_AT_HOME : "") : NOT_FOUND;
     return { output: since ? { more: true, results: [], note: note + since } : { results: [], note }, query: term, ...lookedTo };
   }
-  const note = (found.rows[0]!.around ? ONLY_PARTS : "") + (since ?? "");
-  const { results, refs, more } = fit(found, deps, scope, term, note, since !== null);
+  const note = (since ?? "") + (found.rows[0]!.around ? (since ? ONLY_PARTS_SINCE : ONLY_PARTS) : "");
+  const { results, refs, more } = fit(found, deps, scope, term, note, since !== null || found.omitted === true);
   return { output: { about: TOOL_MATERIAL, more, ...(note ? { note } : {}), results }, found: refs, query: term, ...lookedTo };
 }
 
@@ -296,7 +311,7 @@ function lookElsewhere(deps: ToolDeps, scope: RunScope, ask: ElsewhereAsk): void
 }
 
 /** Where the search may look, then the rows; in a group with nothing found, who asked. */
-async function look({ db, searches, config }: ToolDeps, scope: RunScope, o: Asked, signal: AbortSignal): Promise<Found> {
+async function look({ db, searches, config, log }: ToolDeps, scope: RunScope, o: Asked, signal: AbortSignal): Promise<Found> {
   let conversationIds: string[];
   let window = null;
   let line = 0;
@@ -340,7 +355,7 @@ async function look({ db, searches, config }: ToolDeps, scope: RunScope, o: Aske
   // offered this tool: its thread is its loader's (errands/loaders.ts). Until errands to a person are built, the statement is as it was.
   // (P7b: and only with errands on, as the context's page — with errands off the statement is as it was.)
   const withoutThreads = scope.place === "social" && config.errands.enabled ? { withoutThreads: true } : {};
-  const { rows, lookedTo } = await searchRows({ db, searches, config, signal }, scope.agentId, {
+  const asked: SearchRowsOptions = {
     conversationIds,
     ...o,
     from,
@@ -354,6 +369,13 @@ async function look({ db, searches, config }: ToolDeps, scope: RunScope, o: Aske
     choices: config.chatChoices === "on" && scope.place !== "social",
     parts: true,
     limit: SEARCH_RESULTS_MAX + 1,
+  };
+  const { rows: found, ...rest } = await searchRows({ db, searches, config, signal }, scope.agentId, asked);
+  signal.throwIfAborted();
+  // What stands beside a result is a help and no answer of its own: where it cannot be read, the results come without it.
+  const rows = await withBeside({ db, searches, config, signal }, scope.agentId, asked, found).catch((err: unknown): SearchRow[] => {
+    log.warn({ runId: scope.id, kind: (err as { code?: unknown } | null)?.code ?? (err as { name?: unknown } | null)?.name ?? typeof err }, "agent tool: what was said beside the results could not be read");
+    return found;
   });
   let ownerAsked = false;
   if (scope.place === "group" && rows.length === 0) {
@@ -361,15 +383,24 @@ async function look({ db, searches, config }: ToolDeps, scope: RunScope, o: Aske
     ownerAsked = asked.rows[0]?.only === true;
   }
   const elsewhere = [...new Set(rows.map((r) => r.conversation_id))].filter((id) => scope.place !== "own" || id !== scope.conversationId);
-  return { rows, lookedTo, whose: { from, fromAccount }, ownerAsked, namesakes: await namesakesIn(db, elsewhere) };
+  return { rows, ...rest, whose: { from, fromAccount }, ownerAsked, namesakes: await namesakesIn(db, elsewhere) };
 }
 
 /** The longest numbers a reply's search can mint (`refs.ts`: six digits), whose tokens results are measured with. */
 const WIDEST_MESSAGE = "m999999";
 const WIDEST_FILE = "f999999";
 
+/** What was said beside a result, on one line cut from its start: of a question with buttons what was asked and picked (then what else it says), of files without words their names. */
+function besideText(b: Beside, clean: (s: string) => string): string {
+  const card = b.card && (b.card.picked === null ? b.card.question : `「${b.card.question}」选了「${b.card.picked}」`);
+  const line = oneLine(clean([card, b.text].filter((s) => s?.trim()).join(" ") || b.files.join("、")));
+  return weight(line) <= BESIDE_MAX_WEIGHT ? line : cutToWeight(line, BESIDE_MAX_WEIGHT - weight(ELLIPSIS)) + ELLIPSIS;
+}
+
 /**
- * The results handed over: in the order found (the newest first; of parts, the likeliest), at most `SEARCH_RESULTS_MAX`, then as many as fit `TOOLS.resultMaxWeight`
+ * The results handed over: in the order found (the newest first; of parts, the likeliest), at most `SEARCH_RESULTS_MAX`, each with what was
+ * said right before and after it where that is no result itself; then as many as fit `TOOLS.resultMaxWeight` — first what was said beside them
+ * goes, the last result's before the others', then results —
  * whole (measured with the widest numbers and with `said`, the note, then numbered); `more` when any found were left out or not
  * everything was looked at (`cut`). Who wrote each (`name｜
  * role`, as a group's labels name people, `callName`: by account, never by what anyone wrote; `你自己` for the Agent), when (the
@@ -381,28 +412,38 @@ const WIDEST_FILE = "f999999";
  */
 function fit(found: Found, deps: ToolDeps, scope: RunScope, term: string, said: string, cut: boolean): { results: Result[]; refs: MessageRef[]; more: boolean } {
   const clean = cleanToolText(scope);
-  const drafts = found.rows.slice(0, SEARCH_RESULTS_MAX).map((row) => {
+  // Who they are to the Agent by account, as a group's labels say it (`speakerRole`); the Agent itself is `你自己`.
+  const whoOf = (m: Pick<SearchRow, "sender_id" | "sender_name" | "sender_handle" | "sender_kind">, chat: string): string => {
+    if (m.sender_id === scope.agentId) return BY_YOU;
+    const name = callName({ id: m.sender_id, name: m.sender_name, handle: m.sender_handle }, found.namesakes.get(chat) ?? NO_NAMESAKES);
+    return `${clean(name)}｜${speakerRole(m.sender_id, m.sender_kind, scope.ownerId, scope.place === "social" ? "social" : "group")}`;
+  };
+  const handed = found.rows.slice(0, SEARCH_RESULTS_MAX);
+  const beside = (row: SearchRow, b: Beside | undefined): Said | null =>
+    b === undefined || handed.some((r) => r.conversation_id === row.conversation_id && r.seq === b.seq) ? null : { who: whoOf(b, row.conversation_id), text: besideText(b, clean) };
+  const drafts = handed.map((row) => {
     const seq = Number(row.seq);
-    // Who they are to the Agent by account, as a group's labels say it (`speakerRole`); the Agent itself is `你自己`.
-    const role = row.sender_id === scope.agentId ? null : speakerRole(row.sender_id, row.sender_kind, scope.ownerId, scope.place === "social" ? "social" : "group");
-    const name = callName({ id: row.sender_id, name: row.sender_name, handle: row.sender_handle }, found.namesakes.get(row.conversation_id) ?? NO_NAMESAKES);
     const { date, time } = siteDateTime(row.created_at, zoneOf(scope));
     const elsewhere = scope.place === "own" && row.conversation_id !== scope.conversationId;
     // A one-file message's file (`file`, as before albums); an album's (`files`, matched first, at most RESULT_FILES_MAX, `moreFiles`).
     const all = row.attachments.map((f) => ({ id: f.id, name: clean(f.name) }));
     const file = all.length === 1 ? all[0]! : null;
     const { listed, more: moreFiles } = all.length > 1 ? listedFiles(all, row.matched_files) : { listed: [], more: 0 };
-    const text = clean(row.text ?? "");
+    const text = oneLine(clean(row.text ?? ""));
+    const [before, after] = [beside(row, row.before), beside(row, row.after)];
+    // Where what matched stands, by the rule it was found by (`placeOf`). (Of parts, the rarest that is in the text: another may only be in a file's name.)
+    const at = (row.around ?? [term]).map((word) => placeOf(text, word)).find((place) => place >= 0) ?? matchAt(text, term);
     const result: Result = {
       ref: scope.refs.token(WIDEST_MESSAGE),
       ...(elsewhere ? { where: oneLine(clean(cleanText(row.title ?? ""))) || NO_GROUP_TITLE } : {}),
-      who: role === null ? BY_YOU : `${clean(name)}｜${role}`,
+      who: whoOf(row, row.conversation_id),
       when: `${date} ${time} ${siteWeekday(row.created_at, zoneOf(scope))}`,
-      // (Of parts, around the rarest that is in the text: another may only be in a file's name.)
-      text: excerpt(text, row.around?.find((part) => matchAt(text, part) >= 0) ?? term),
+      text: excerptAt(text, at),
       ...(file ? { file: { ref: scope.refs.token(WIDEST_FILE), name: file.name } } : {}),
       ...(listed.length > 0 ? { files: listed.map((f) => ({ ref: scope.refs.token(WIDEST_FILE), name: f.name })) } : {}),
       ...(moreFiles > 0 ? { moreFiles } : {}),
+      ...(before ? { said_before: before } : {}),
+      ...(after ? { said_after: after } : {}),
     };
     return { result, at: { conversationId: row.conversation_id, seq }, attachmentId: file?.id ?? null, albumIds: listed.map((f) => f.id) };
   });
@@ -411,6 +452,7 @@ function fit(found: Found, deps: ToolDeps, scope: RunScope, term: string, said: 
   const max = deps.config.tools.resultMaxWeight;
   const note = said ? { note: said } : {};
   const weighs = (n: number, m: boolean) => weight(JSON.stringify({ about: TOOL_MATERIAL, more: m, ...note, results: drafts.slice(0, n).map((d) => d.result) }));
+  for (const { result } of [...drafts].reverse()) for (const side of ["said_before", "said_after"] as const) if (result[side] && weighs(kept, true) > max) delete result[side];
   while (kept > 1 && weighs(kept, true) > max) {
     kept--;
     more = true;
@@ -432,7 +474,7 @@ function fit(found: Found, deps: ToolDeps, scope: RunScope, term: string, said: 
   }
   // What anyone wrote of what is shown is read for numbers they typed before any is minted (refs.ts `RunRefs.plant`): the
   // results' numbers skip them, and one minted earlier in the run that someone typed here is never cited.
-  for (const { result } of shown) for (const said of [result.text, result.who, result.where ?? "", result.file?.name ?? "", ...(result.files ?? []).map((f) => f.name)]) scope.refs.plant(said);
+  for (const { result } of shown) for (const said of [result.text, result.who, result.where ?? "", result.file?.name ?? "", ...(result.files ?? []).map((f) => f.name), ...[result.said_before, result.said_after].flatMap((s) => (s ? [s.who, s.text] : []))]) scope.refs.plant(said);
   // Past the largest number a token holds none is handed out (refs.ts `MAX_NUMBER`): the results stop there, `more`
   // saying some were left out, and a file past it is shown with no number of its own (an album's: left out of `files`, counted in
   // `moreFiles`).

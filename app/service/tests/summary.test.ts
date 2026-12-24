@@ -2118,6 +2118,23 @@ describe("redesign B, fix round 3", () => {
     expect([together.n, weight(together.texts[0]!)]).toEqual([7, memory.reviewMessageWeight]);
   });
 
+  it("a window taken again because it was too much is really less: a few long texts are cut as a review cuts them, and none is set aside", async () => {
+    const w = await own("pc");
+    const seqs = await seed(w.conv, [w.owner.id, w.agent.id], Array.from({ length: 4 }, () => "合".repeat(4_000)));
+    const run = () => runSummary(jobDeps(), { kind: "summary", agentId: w.agent.id, conversationId: w.conv, upTo: seqs.at(-1)! }, jobContext().ctx);
+    for (let i = 0; i < 3; i++) {
+      gateway.reply("这不是 JSON");
+      await run();
+      clock.advance(HOUR + 1000);
+    }
+    gateway.reply(ANSWER);
+    await run();
+    // (Half of 200 messages, and half of that, are the same four.)
+    expect(summaryCalls().map((c) => inputOf(c).messages.map((m) => weight(m.text)))).toEqual([4_000, 4_000, 4_000, app.deps.config.memory.reviewMessageWeight].map((each) => Array(4).fill(each)));
+    expect(await summaryOf(w.conv, w.agent.id)).toMatchObject({ from: seqs[0], upto: seqs[3] });
+    expect(await attemptOf(w.conv, w.agent.id)).toMatchObject({ failures: 0, skipped: 0 });
+  });
+
   it("N-I1: enough material makes exactly one call, and the window it folded is never asked again", async () => {
     const w = await own("tw");
     const job = (upTo: number) => ({ kind: "summary" as const, agentId: w.agent.id, conversationId: w.conv, upTo });

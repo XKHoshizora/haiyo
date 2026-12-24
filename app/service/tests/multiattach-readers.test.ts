@@ -180,6 +180,15 @@ describe("an Agent's search", () => {
     expect(output.results.map((r) => [r.files.map((f: any) => f.name), r.moreFiles])).toEqual([[["sales-zq9.pdf", names[0], names[1]], 1]]);
     expect(scope.refs.fileOf(output.results[0].files[0].ref)).toBe(files[3]!.id);
   });
+
+  it("of several files that hold a word, the one that holds most of them leads, before any is left out", async () => {
+    const owner = await signUp(app, "olga");
+    const agent = (await mustCreateAgent(app, owner)) as { id: string; conversationId: string };
+    const names = ["東京.txt", "大阪.txt", "奈良.txt", "京都.txt"];
+    await album(owner, agent.conversationId, names.map((name, k) => ({ id: `0b300000-0000-4000-8000-00000000000${k}`, name, size: 1, inline: false })), "");
+    const { output } = await searchIn(agent.id, owner.id, agent.conversationId, "京都 txt");
+    expect(output.results.map((r) => [r.files.map((f: any) => f.name), r.moreFiles])).toEqual([[["京都.txt", "東京.txt", "大阪.txt"], 1]]);
+  });
 });
 
 describe("found elsewhere: a whisper's hit on an album", () => {
@@ -218,6 +227,18 @@ describe("found elsewhere: a whisper's hit on an album", () => {
     const term = "spring budget-zq5";
     const { rows } = await searchRows(app.deps, agent.id, { conversationIds: [conv], term, from: null, before: null, after: null, timeZone: "UTC", window: null, limit: 10 });
     expect(rows.map((r) => refOf(r, term))).toEqual([{ conversationId: conv, seq, at: 0, file: files[1]!.id }]);
+  });
+
+  it("the file that holds all the words is the one shown, not an earlier one that holds one of them", async () => {
+    const owner = await signUp(app, "olga");
+    const agent = (await mustCreateAgent(app, owner)) as { id: string; conversationId: string };
+    const conv = agent.conversationId;
+    const files: AttachmentRef[] = ["medical-budget.txt", "spring budget.txt"].map((name, k) => ({ id: `0c300000-0000-4000-8000-00000000000${k}`, name, size: 1, inline: false }));
+    const seq = await album(owner, conv, files, "看看");
+    for (const term of ["spring budget", "budget spring"]) {
+      const { rows } = await searchRows(app.deps, agent.id, { conversationIds: [conv], term, from: null, before: null, after: null, timeZone: "UTC", window: null, everyWord: true, limit: 10 });
+      expect([term, rows.map((r) => refOf(r, term))]).toEqual([term, [{ conversationId: conv, seq, at: 0, file: files[1]!.id }]]);
+    }
   });
 
   it("what the search matched decides, never JavaScript's case folding: a caption that only looks like the words to JavaScript (ſ for s) does not hide the file the search matched (T4, T1 parked item 3)", async () => {
