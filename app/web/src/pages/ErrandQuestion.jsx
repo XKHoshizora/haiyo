@@ -9,7 +9,7 @@ import { useStore } from "../data/store.jsx";
 import { socialErrorText } from "../data/errorTexts.js";
 import { DECLINE, DECLINED_HERE, QUESTION_ENDED, REPLY_THIS, UNDO_DECLINE, answerWithin, questionHead, questionHeadOwner, questionLead, questionSees } from "../data/errandCopy.js";
 import { serverNow } from "../api/serverClock.js";
-import { isObserved, socialOn } from "../state/social.js";
+import { errandBanner, isObserved, socialOn } from "../state/social.js";
 import { personErrandOf, questionLeft, questionNames, questionStatusIn } from "../state/question.js";
 import { Btn } from "../ui/primitives.jsx";
 import { useBubbleMenu } from "../ui/BubbleMenu.jsx";
@@ -93,6 +93,8 @@ export function ErrandQuestion({ msg, conv }) {
   };
   const head = owner ? questionHeadOwner(names) : questionHead(names);
   const [lead, sees] = owner ? [head, null] : [questionLead(names), questionSees(names)];
+  // (Where I watch, the banner under the chat says how S's question ended: the card does not say it a second time.)
+  const bannerSays = owner && !open && errand?.id === msg.question && errandBanner(state, conv) !== null;
   const foot = open ? (left !== null ? answerWithin(left) : "") : status === "declining" ? DECLINED_HERE : status === "pending" ? "" : QUESTION_ENDED;
   return (
     <li className="msg-memory errand-row" data-msg={msg.id} {...menu.bind}>
@@ -116,7 +118,7 @@ export function ErrandQuestion({ msg, conv }) {
         <div className="errand-body">
           <p className="errand-opening">{msg.text}</p>
         </div>
-        <div className="errand-foot">
+        {!bannerSays && <div className="errand-foot">
           <span className={`errand-foot-state${open || status === "pending" ? "" : " errand-ending"}`}>{foot}</span>
           {(replyOffered || declineOffered || undoOffered) && (
             <div className="errand-foot-actions">
@@ -133,7 +135,7 @@ export function ErrandQuestion({ msg, conv }) {
               )}
             </div>
           )}
-        </div>
+        </div>}
         {mine && (
           <span className="sr-only" aria-live="polite">
             {said}

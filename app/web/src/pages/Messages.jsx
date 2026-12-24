@@ -5,7 +5,7 @@ import { DeskLine } from "./Desk.jsx";
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { ME } from "../data/identities.js";
-import { isAgent, isMyAgent, nameOf, ownerOf, publishBlock, senderName } from "../state/selectors.js";
+import { isAgent, isMyAgent, nameOf, ownerOf, senderName } from "../state/selectors.js";
 import { socialOn, supervisorLabel } from "../state/social.js";
 import { EXTERNAL_COPY, REMOVED_TEXT, namesAgent, replyPoints } from "../data/viewmodel.js";
 import { REPORT_QUOTE } from "../data/errandCopy.js";
@@ -43,7 +43,7 @@ import { ErrandCard, errandCardDraws } from "./ErrandCard.jsx";
 import { ErrandVaultCard } from "./ErrandVaultCard.jsx";
 import { ErrandReceivedCard, receivedCardDraws } from "./ErrandReceivedCard.jsx";
 import { ErrandQuestion } from "./ErrandQuestion.jsx";
-import { isQuestionCard, threadTagOf } from "../state/question.js";
+import { isQuestionCard, threadTagOf, writingHeld } from "../state/question.js";
 import { ErrandLine, ErrandReportBody, drawnLine } from "./ErrandBits.jsx";
 import { ReplyLookups } from "./ReplyLookups.jsx";
 import { TIMED_MARK, TimerLines } from "./Timers.jsx";
@@ -561,7 +561,7 @@ const OWN_CARDS = {
 export function drawsRow(state, conv, msg) {
   const event = msg.kind === "system" ? msg.system?.event : null;
   if (Object.hasOwn(OWN_CARDS, event)) return conv.type === "agent" && Boolean(msg.system.card) && OWN_CARDS[event](state, msg.system);
-  if (event === "errand_line") return conv.type === "agent" && drawnLine(conv, msg.system);
+  if (event === "errand_line") return conv.type === "agent" && drawnLine(conv, msg);
   if (isQuestionCard(conv, msg)) return true;
   if (msg.hidden) return false;
   if (event === "memory_changed") return conv.type === "agent" && memoryNoticeDraws(msg.system);
@@ -612,7 +612,7 @@ export function MessageItem({ msg, fresh = false, conv, onReply, onJump, onOpenM
   // An errand's vault card (W2): the same rule.
   if (msg.kind === "system" && msg.system?.event === "errand_vault") return conv.type === "agent" && msg.system.card ? <ErrandVaultCard key={errandKey} msg={msg} conv={conv} /> : null;
   // An errand's line (W3): its sentence, in my own conversation with the Agent; a code this page does not know draws nothing.
-  if (msg.kind === "system" && msg.system?.event === "errand_line") return conv.type === "agent" && drawnLine(conv, msg.system) ? <ErrandLine msg={msg} conv={conv} /> : null;
+  if (msg.kind === "system" && msg.system?.event === "errand_line") return conv.type === "agent" && drawnLine(conv, msg) ? <ErrandLine msg={msg} conv={conv} /> : null;
   // An errand to a person: X's opening in S is the question card (state/question.js; never in an Agent errand's S, nor anywhere else).
   if (isQuestionCard(conv, msg)) return <ErrandQuestion key={`${conv.id}:${msg.question}:${msg.seq}`} msg={msg} conv={conv} />;
   // A notice of an event this client does not know shows nothing.
@@ -657,7 +657,7 @@ export function MessageItem({ msg, fresh = false, conv, onReply, onJump, onOpenM
       : "";
   const cancelUpload = () => actions.cancelUpload(msg.clientTxn);
   const retry = () => {
-    const block = publishBlock(state, conv);
+    const block = writingHeld(state, conv);
     if (block) dispatch({ type: "toast", text: block.text });
     else actions.retrySend(msg.clientTxn);
   };

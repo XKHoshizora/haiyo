@@ -4,12 +4,13 @@
 import "./markdown-ready.js";
 import { SITE_FREE, openCardChat } from "./message-chat.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { A1, A2, AG1, AG2, BO, ME_ID, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, notice, syncOf, wire } from "./fixtures.js";
 import { NOW, click, elapse, installBrowser, openApp, push } from "./harness.jsx";
 import * as M from "../src/data/model.js";
 import { noteServerDate, resetServerClock } from "../src/api/serverClock.js";
 import { rulesFor, stylesheet, parseCss, read } from "./css-rules.js";
+import { layOutList } from "./list-layout.js";
 import { forgetErrandHintMemory } from "../src/data/errandHint.js";
 
 beforeEach(() => {
@@ -62,8 +63,8 @@ function errandApi(over = {}) {
   };
 }
 
-function openChat(messages, { api = {}, social } = {}) {
-  return openCardChat(messages, errandApi(api), social);
+function openChat(messages, { api = {}, social, fields } = {}) {
+  return openCardChat(messages, errandApi(api), social, fields);
 }
 
 const li = (seq) => document.querySelector(`ol.messages li[data-msg="m${seq}"]`);
@@ -163,10 +164,68 @@ describe("A's card, each state", () => {
     ["private", "没有发出：内容里有保险箱里的事。想让小米知道的话，再跟小助手说一次，写明哪些可以说。"],
     ["too_long", "要转达的话太长，小助手没法完整带过去，这次已结束。"],
     ["expired", "等了 3 天没有新的回复，这次已结束。"],
-  ])("ended (%s): the footer's left side says the line's own sentence, in the quiet colour", async (code, text) => {
+  ])("ended (%s): the footer's left side says the line's own sentence, in the quiet colour, and it is said there alone", async (code, text) => {
     await openChat([...BASE, errand(3), notice(A1, 4, text, { event: "errand_line", actorId: AG1, errandId: E1, code, n: 0, card: { code } })]);
     expect(li(3).querySelector(".errand-foot .errand-ending").textContent).toBe(text);
     expect(li(3).textContent).not.toMatch(/秒后发出/);
+    expect(li(4)).toBeNull();
+  });
+
+  it("an ending that comes after other talk is news: said where the reader is too; after nothing but X's own report of it, or by my own 结束, on the card alone", async () => {
+    const line = (seq, code, text) => notice(A1, seq, text, { event: "errand_line", actorId: AG1, errandId: E1, code, n: 0, card: { code } });
+    const gone = ["unavailable_other", "小米现在回复不了，这次已结束。"];
+    await openChat([...BASE, errand(3), wire(A1, 4, ME_ID, "晚上吃什么"), line(5, ...gone)]);
+    expect(li(3).querySelector(".errand-ending").textContent).toBe(gone[1]);
+    expect(li(5).textContent).toBe(gone[1]);
+    cleanup();
+    await openChat([...BASE, errand(3), wire(A1, 4, AG1, "小米没有回。", { report: true, errand: { id: E1, conversationId: S1 } }), line(5, ...gone)]);
+    expect(li(5)).toBeNull();
+    cleanup();
+    await openChat([...BASE, errand(3), wire(A1, 4, ME_ID, "晚上吃什么"), line(5, "ended_self", "已结束。")]);
+    expect(li(3).querySelector(".errand-ending").textContent).toBe("已结束。");
+    expect(li(5)).toBeNull();
+    cleanup();
+    // (The card of another errand between is other talk too.)
+    await openChat([...BASE, errand(3), errand(4, cardOf(), E2), line(5, ...gone)]);
+    expect(li(5).textContent).toBe(gone[1]);
+  });
+
+  describe("one said on the card alone that came while I was away", () => {
+    const ended = notice(A1, 4, "小米现在回复不了，这次已结束。", { event: "errand_line", actorId: AG1, errandId: E1, code: "unavailable_other", n: 0, card: { code: "unavailable_other" } });
+    const news = () => [screen.queryByText("以下是新消息"), screen.queryByRole("button", { name: /^(\d+ 条)?新消息$/ })];
+    const openAfter = () => openChat([...BASE, errand(3), ended], { fields: { readSeq: 3, unread: 1 } });
+
+    it("no 「以下是新消息」 over nothing, and it is read", async () => {
+      layOutList();
+      const { api } = await openAfter();
+      expect(li(4)).toBeNull();
+      expect(news()).toEqual([null, null]);
+      await elapse(600);
+      expect(api.markRead).toHaveBeenCalledWith(A1, 4);
+    });
+
+    it("on a card taller than the screen: the button leads to its beginning, and nothing more is said to be new", async () => {
+      layOutList({ m3: 900 });
+      const { transport } = await openAfter();
+      expect(news()[0]).toBeNull();
+      await click(news()[1]);
+      expect(li(3).getBoundingClientRect().top).toBe(0);
+      expect(news()).toEqual([null, null]);
+      // (The way there is done: a message that comes later is not taken for it.)
+      await push(transport, { type: "message", message: wire(A1, 5, AG1, "晚上想吃什么？") });
+      expect(li(5).className).not.toContain("flash");
+    });
+
+    it("while I read the card from its beginning: no button to a line below that is not there", async () => {
+      layOutList({ m3: 900 });
+      const { transport } = await openChat([...BASE, errand(3)]);
+      const list = document.querySelector("ol.messages");
+      list.scrollTop -= 200;
+      fireEvent.scroll(list);
+      await push(transport, { type: "message", message: ended });
+      expect(li(3).querySelector(".errand-ending")).not.toBeNull();
+      expect(news()).toEqual([null, null]);
+    });
   });
 
   it("taken back: said once, on the card where 撤回 was pressed; without the card here its line says it", async () => {

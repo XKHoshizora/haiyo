@@ -4,8 +4,8 @@
 import React from "react";
 import { useStore } from "../data/store.jsx";
 import { LINE_CODES, endReportLabel, lineText, reportLabel } from "../data/errandCopy.js";
-import { ThreadLink, cardNames, errandCardOf, saysWithdrawn } from "./ErrandCard.jsx";
-import { receivedNames } from "./ErrandReceivedCard.jsx";
+import { ThreadLink, cardNames, endingOnCard, errandCardOf } from "./ErrandCard.jsx";
+import { receivedEnding, receivedNames } from "./ErrandReceivedCard.jsx";
 
 /** The label's word alone, for a report whose errand's card is not held here (Y's name is not known: the report carries none). */
 const REPORT_WORD = "转述";
@@ -39,8 +39,29 @@ export function ErrandReportBody({ msg, conv }) {
   );
 }
 
-/** Whether an `errand_line` event is one this page draws in `conv`: a known code, sent with its card (to the owner alone), and not what the errand's own card already says. */
-export const drawnLine = (conv, system) => Boolean(system?.card) && LINE_CODES.includes(system.card.code) && !(system.card.code === "withdrawn" && saysWithdrawn(conv, system.errandId));
+/** The endings I brought about myself, by a press on the card or in the thread: no news to me, wherever the card stands. */
+const OWN_ENDINGS = new Set(["withdrawn", "ended_self"]);
+const CARD_EVENTS = new Set(["errand", "errand_received"]);
+/** Whether nothing but what the same errand brought (a report, a line) stands between its card and its line `msg`, in a list that holds both. */
+const rightUnderCard = (conv, msg) =>
+  [conv.window?.messages, conv.messages].filter(Array.isArray).some((list) => {
+    const { errandId } = msg.system;
+    const at = list.findIndex((m) => m.id === msg.id);
+    const card = list.findLastIndex((m, i) => i < at && CARD_EVENTS.has(m.system?.event) && m.system.errandId === errandId);
+    return card >= 0 && list.slice(card, at).every((m) => m.system?.errandId === errandId || m.errand === errandId);
+  });
+/**
+ * Whether the errand's card held here says already, at its foot, what line `msg` tells: it is not said a second time under it. An ending that
+ * came by itself after other talk is news, and is said where the reader is, though the card above says it too.
+ */
+const saidOnCard = (conv, msg) => {
+  const { errandId, card } = msg.system;
+  const said = endingOnCard(conv, errandId) ?? receivedEnding(errandCardOf(conv, errandId, "errand_received"));
+  return said === card.code && (OWN_ENDINGS.has(said) || rightUnderCard(conv, msg));
+};
+
+/** Whether `msg`, an `errand_line` event, is one this page draws in `conv`: a known code, sent with its card (to the owner alone), and not what the errand's own card already says. */
+export const drawnLine = (conv, msg) => Boolean(msg.system.card) && LINE_CODES.includes(msg.system.card.code) && !saidOnCard(conv, msg);
 
 /**
  * An errand's line at `msg` in A's own conversation: its sentence with the names now, from the errand's card held here (the service's

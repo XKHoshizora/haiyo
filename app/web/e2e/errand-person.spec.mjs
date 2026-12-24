@@ -18,6 +18,7 @@ import { agentApi } from "./support/tools.mjs";
 const PHONE_402 = { viewport: { width: 402, height: 874 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 };
 const PHONE_360 = { viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 };
 const DESKTOP = { viewport: { width: 1280, height: 860 } };
+const PHONE_390 = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 };
 const SIZES = [
   ["402x874", PHONE_402],
   ["360x740", PHONE_360],
@@ -216,7 +217,8 @@ for (const [size, contextOptions] of SIZES) {
     await expect(question).toContainText(ANSWER_WITHIN);
     await expect(question.getByRole("button", { name: "不回答" })).toBeVisible();
     await expect(chipOf(pChat)).toContainText(chipText(A_NAME));
-    await expect(pChat.getByRole("button", { name: chipRemove(A_NAME) })).toBeVisible();
+    // (Nothing but the answer can be sent here: the chip has no × to take it off.)
+    await expect(pChat.getByRole("button", { name: chipRemove(A_NAME) })).toHaveCount(0);
     // (The chip is on: the card does not offer 回复这个问题.)
     await expect(question.getByRole("button", { name: "回复这个问题" })).toHaveCount(0);
     expect(await noSideways(pat.page)).toBe(true);
@@ -425,6 +427,71 @@ test("closed, 402x874: A ends the errand while P has typed a reply; P's send is 
   for (const m of gate.held.splice(0)) gate.page?.send(m);
 });
 
+// ── 4b. The same where the question is all P and X have: there is no box once it is over.
+for (const [size, contextOptions] of [
+  ["390x844", PHONE_390],
+  ["1100x860", { viewport: { width: 1100, height: 860 } }],
+]) {
+  test(`an answer half written, ${size}: A ends the question, and P's words stay to be read; A's next question is answered by writing and 发送; 「发给${A_NAME}」 takes the words to their own chat, not sent`, async ({ people }) => {
+    test.setTimeout(180_000);
+    const { ann, pat, direct } = await threeOf(people, contextOptions);
+    const kept = (chat) => chat.getByRole("textbox", { name: "没有发出去的话" });
+    const unsent = (chat) => chat.locator(".composer").getByRole("status");
+    const { card } = await askAndPreview(ann);
+    const s = await sendNow(card);
+    const { chat } = await openQuestion(pat);
+    const words = "周六我可以，几点？";
+    await composer(chat).fill(words);
+    await card.getByRole("button", { name: "结束" }).click();
+    await expect(kept(chat)).toHaveValue(words, { timeout: 30_000 });
+    await expect(unsent(chat)).toHaveText(`${QUESTION_ENDED}，这段话没有发出去。`);
+    await insideViewport(pat.page, chat.getByRole("button", { name: `发给${A_NAME}` }), `发给${A_NAME}`);
+    expect(await noSideways(pat.page)).toBe(true);
+    await shot(pat.page, size, "6-p-words-kept");
+
+    // A asks again: P's box is there with the words, for the question open now; nothing is said of the one that is over.
+    await toList(ann.page);
+    const again = await askAndPreview(ann, { ask: `问问${P_NAME}周日能不能来`, opening: `${P_NAME}你好，${A_NAME}想问你周日能不能来？` });
+    await sendNow(again.card);
+    await expect(composer(chat)).toHaveValue(words, { timeout: 30_000 });
+    await expect(chipOf(chat)).toContainText(chipText(A_NAME));
+    await expect(chat.locator(".composer")).not.toContainText(QUESTION_ENDED);
+    await shot(pat.page, size, "7-p-next-question");
+    await modelStub.reply(STEP, SMALL);
+    await modelStub.reply(REPORT, SMALL);
+    await sendText(pat.page, X_NAME, ANSWER);
+    expect((await historyOf(pat, s)).find((m) => m.text === ANSWER)?.errandReplyOf, "P's answer is the second question's").toBeTruthy();
+    await expect(messageList(again.chat)).toContainText(REPORT, { timeout: 60_000 });
+
+    // Ended over words once more: they go on to P's own chat with A, in its box and not sent.
+    await composer(chat).fill(words);
+    await again.card.getByRole("button", { name: "结束" }).click();
+    await chat.getByRole("button", { name: `发给${A_NAME}` }).click();
+    const own = chatPane(pat.page, A_NAME);
+    await expect(composer(own)).toHaveValue(words);
+    await shot(pat.page, size, "8-p-own-chat");
+    expect((await historyOf(pat, direct)).some((m) => m.text === words)).toBe(false);
+
+    // That it is over is said once: to A on the card (not again in a line under it), to P on the question with what to do next where the box
+    // was, and to A who looks at P's conversation in the banner under it.
+    await expect(again.card.locator(".errand-foot-state")).toHaveText("已结束。");
+    await expect(messageList(again.chat).getByText("已结束。", { exact: true })).toHaveCount(2); // (The two cards.)
+    await shot(ann.page, size, "9-a-ended");
+    await toList(pat.page);
+    const over = await openChat(pat.page, X_NAME);
+    await expect(messageList(over).locator(".errand-question").last()).toContainText(QUESTION_ENDED);
+    await expect(over.locator(".composer")).toContainText(`想接着聊，可以直接找${A_NAME}。`);
+    await insideViewport(pat.page, over.getByRole("button", { name: "发消息" }), "发消息");
+    await expect(over.locator(".notice-pause")).toHaveCount(0);
+    await shot(pat.page, size, "10-p-over");
+    await again.card.getByRole("link", { name: "查看对话" }).click();
+    const watched = chatPane(ann.page, `${X_NAME}和${P_NAME}`);
+    await expect(watched.getByTestId("errand-banner")).toContainText("已结束。");
+    await expect(watched.locator(".notice-pause")).toHaveCount(0);
+    await shot(ann.page, size, "11-a-watches");
+  });
+}
+
 // ── 5. A's reply to X's report, with no name.
 test("A's reply to the report, 402x874: 「那就改到周日」 under X's report is a supplement on the same card, with its own preview there", async ({ people }) => {
   test.setTimeout(180_000);
@@ -491,7 +558,8 @@ test("360x740: the question card, the chip and the buttons inside the viewport w
   test.setTimeout(150_000);
   const longA = "阿夏阿夏阿夏阿夏阿夏阿夏";
   const longQuestion = `${P_NAME}你好，我是${longA}的 Agent ${X_NAME}。${longA}想问你这周六下午三点能不能来家里一起吃饭、顺便帮忙把书架搬到阳台上去，如果不方便的话也没关系，告诉我一声就好。`;
-  const { ann, pat } = await threeOf(people, PHONE_360, { aName: longA });
+  // (P may also chat with X ordinarily: only then can the chip be taken off.)
+  const { ann, pat } = await threeOf(people, PHONE_360, { aName: longA, visitor: true });
   const { card } = await askAndPreview(ann, { opening: longQuestion });
   // A's card at 360: its buttons inside.
   await insideViewport(ann.page, card, "A's preview card", { down: false });

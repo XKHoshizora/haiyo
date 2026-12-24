@@ -237,11 +237,19 @@ export const REPLY_THIS = "回复这个问题";
 export const personWhose = (n) => (n.yHandle ? `@${n.yHandle} · ${PERSON_WHOSE}` : PERSON_WHOSE);
 /** A closed card (`close` set, or its time passed: one life §6) and a reply refused `errand_closed` (R2-1). */
 export const QUESTION_ENDED = "这个问题已经结束";
+/**
+ * Where P's box was, once the question that was all P and X had is over (the card says that it is): what to do next where P and A have a chat
+ * open to both (发消息 beside it opens it), else why there is nothing to write in.
+ */
+export const askedNext = (n) => `想接着聊，可以直接找${n.a}。`;
+export const NOTHING_ASKED = (n) => `${n.x}现在没有要问你的。`;
 /** The composer's chip while the card is open (R2-1), and its × (by name, for a screen reader). */
 export const replyChip = (n) => `回复${n.a}的问题`;
 export const replyChipRemove = (n) => `取消回复${n.a}的问题`;
 /** 发送 held while the chip is on and files are staged (a reply to the question is text). */
 export const REPLY_TEXT_ONLY = "回复问题时只能发文字，附件请去掉上面的回复再发";
+/** The same where nothing but the answer can be sent: under files staged before, and when one is pasted or dropped there. */
+export const ANSWER_TEXT_ONLY = "这里只能用文字回复，不能带附件";
 /** The quiet tag on a message of the thread (`errandReplyOf`): whose question it belongs to; A reads 你的问题. */
 export const threadTag = (n) => `${n.a}的问题`;
 export const THREAD_TAG_MINE = "你的问题";

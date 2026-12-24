@@ -184,7 +184,7 @@ describe("the chip 「回复 {A} 的问题」 (R2-1)", () => {
   // (12, etp-P6 review: the notice goes with the refused reply's words — not with whatever the composer's chip holds.)
   const notices = () => [...document.querySelectorAll(".composer .composer-hint")].map((p) => p.textContent).filter((t) => t === "这个问题已经结束");
 
-  it("12 a reply that failed and is sent again with 重试 after its question closed: its words come back WITH 「这个问题已经结束」", async () => {
+  it("12 a reply that failed and is sent again with 重试 after its question closed: its words come back under those begun for the question open now, and are its answer", async () => {
     let n = 0;
     const sendMessage = vi.fn(async () => {
       n += 1;
@@ -207,8 +207,7 @@ describe("the chip 「回复 {A} 的问题」 (R2-1)", () => {
     expect(sendMessage).toHaveBeenCalledTimes(2);
     expect(sendMessage.mock.calls[1][1].errandReplyOf).toBe(E1);
     expect(box().value).toBe("另外\n周六可以");
-    expect(notices()).toEqual(["这个问题已经结束"]);
-    // (The new question's chip stays the new question's.)
+    expect(notices()).toEqual([]);
     expect(chip()?.textContent).toContain("回复阿波的问题");
   });
 
@@ -539,10 +538,15 @@ describe("A's preview card for a friend", () => {
     // (One life §1, §4: a supplement not yet posted when the card closed — a plain sentence, never the code.)
     ["supplement_unsent", "小助手还没发出的补充没有发给小安。"],
   ]) {
-    it(`the line ${code}: 「${text}」`, async () => {
-      await openAX([ASK, cardMsg(2, personCard({ state: "ended", holdUntil: null, conversationId: SA, reason: "unavailable", close: code === "supplement_unsent" ? "unreachable" : code })), lineMsg(3, code)]);
-      expect(li(3).textContent).toBe(text);
-      expect(li(3).textContent).not.toContain(code);
+    it(`the line ${code}: 「${text}」${code === "supplement_unsent" ? "" : ", on the card alone while nothing else was said since"}`, async () => {
+      const closed = cardMsg(2, personCard({ state: "ended", holdUntil: null, conversationId: SA, reason: "unavailable", close: code === "supplement_unsent" ? "unreachable" : code }));
+      await openAX([ASK, closed, wire(A1, 3, ME_ID, "晚上吃什么"), lineMsg(4, code)]);
+      expect(li(4).textContent).toBe(text);
+      cleanup();
+      await openAX([ASK, closed, lineMsg(3, code)]);
+      if (code === "supplement_unsent") return expect(li(3).textContent).toBe(text);
+      expect(li(2).querySelector(".errand-foot-state").textContent).toBe(text);
+      expect(li(3)).toBeNull();
     });
   }
 });

@@ -55,6 +55,15 @@ export function receivedState(card, names) {
   return null;
 }
 
+/** The ending B's `card` says at its foot, as the code of its line (`receivedState`'s sentences); or null. */
+export const receivedEnding = (card) =>
+  card?.state === "done" ? (card.asking ? null : "done_b")
+  : card?.state !== "ended" ? null
+  : typeof card.cause === "string" && receivedCause(card.cause, {}) ? "stopped_b"
+  : card.endedBy === "other" ? "ended_b"
+  : card.endedBy === "you" ? "ended_self"
+  : null;
+
 /** B's card at `msg` (an `errand_received` event with its `card`) in B's own conversation `conv` with Y. */
 export function ErrandReceivedCard({ msg, conv }) {
   const { state } = useStore();

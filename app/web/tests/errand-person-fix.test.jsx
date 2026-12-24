@@ -9,7 +9,7 @@ import { H, AGB, S, SA, E1, E0, personFixtures, opening, baseApi, openPersonChat
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { A1, AG1, ANN, MODELS, ME_ID, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, notice, syncOf, wire } from "./fixtures.js";
-import { NOW, click, elapse, flush, goChats, goContacts, inMain, installBrowser, openApp, push } from "./harness.jsx";
+import { NOW, click, elapse, flush, goChats, goContacts, inMain, installBrowser, openApp, push, toastText } from "./harness.jsx";
 import { forgetErrandHintMemory } from "../src/data/errandHint.js";
 import { initial, resetKeepingDrafts } from "../src/data/model.js";
 
@@ -58,20 +58,30 @@ async function secondCardOpens(app, { closeFirst = true } = {}) {
 }
 
 describe("ROOT — where a reply goes is a card's id, chosen once and kept", () => {
-  it("(review 1) words begun for the first card keep that card: closed meanwhile and a second one opened, the chip is not the second's, the send carries no id, and 「这个问题已经结束」 is said", async () => {
-    const app = await openAsP();
+  const alone = { ok: false, reason: "no_access" };
+  it.each([
+    ["where I may also chat with the Agent", { ok: true }],
+    ["where the question is all that lets me write", alone],
+  ])("words begun for a card that ended meanwhile are the answer to the one open now, %s: its chip is on, nothing is said of the first, and 发送 sends them for it", async (_where, canSend) => {
+    const app = await openAsP(sOf({ canSend }));
     type("可以");
-    await secondCardOpens(app);
+    app.env.convs = [sOf({ canSend, errand: personErrand({ state: "ended", close: "closed" }) })];
+    await push(app.transport, { type: "conversation", id: S });
+    await flush();
+    expect(document.querySelector(".composer").textContent).toContain("这个问题已经结束");
+    app.env.convs = [sOf({ canSend, lastSeq: 2, errand: personErrand({ id: E2 }) })];
+    await push(app.transport, { type: "message", message: opening(2, E2, "阿波还想问：下周呢？") });
+    await push(app.transport, { type: "conversation", id: S });
+    await flush();
     expect(within(questionCard(2)).getByRole("button", { name: "不回答" })).toBeTruthy();
-    expect(chip()).toBeNull();
-    expect(hints()).toContain("这个问题已经结束");
     expect(box().value).toBe("可以");
+    expect(chip().textContent).toContain("回复阿波的问题");
+    expect(document.querySelector(".composer").textContent).not.toContain("这个问题已经结束");
+    type("可以，下周也行");
+    expect(sendButton().disabled).toBe(false);
     await click(sendButton());
     expect(app.api.sendMessage).toHaveBeenCalledTimes(1);
-    expect("errandReplyOf" in app.api.sendMessage.mock.calls[0][1]).toBe(false);
-    // (The box is empty now: the open card's chip goes on by itself.)
-    expect(chip()).toBeTruthy();
-    expect(hints()).not.toContain("这个问题已经结束");
+    expect(app.api.sendMessage.mock.calls[0][1]).toMatchObject({ text: "可以，下周也行", errandReplyOf: E2 });
   });
 
   it("(review 1) a card that opens while P writes ordinary words does not take them over; once they are sent, its chip goes on", async () => {
@@ -202,26 +212,47 @@ describe("ROOT — where a reply goes is a card's id, chosen once and kept", () 
 describe("(review 2) a conversation closed to ordinary messages, with P's card open", () => {
   const closedS = () => sOf({ canSend: { ok: false, reason: "not_friends" } });
 
-  it("P has the composer, text only; with the chip the answer goes; without it 发送 is off and no rule is said", async () => {
+  it("P has the composer, text only, and the chip, which cannot be taken off: what is written is the answer", async () => {
     const { api } = await openAsP(closedS());
     expect(box()).toBeTruthy();
     expect(screen.queryByText("你现在不能和小帮手聊天了。")).toBeNull();
     expect(within(document.querySelector(".composer")).queryByRole("button", { name: "发送图片或视频" })).toBeNull();
     expect(within(document.querySelector(".composer")).queryByRole("button", { name: "发送文件" })).toBeNull();
-    await removeChip();
+    expect(chip().textContent).toBe("回复阿波的问题");
+    expect(within(chip()).queryByRole("button")).toBeNull();
     type("先不说");
-    expect(sendButton().disabled).toBe(true);
-    expect(hints().filter((h) => h !== "Enter 发送 · Shift+Enter 换行")).toEqual([]);
-    await click(within(questionCard()).getByRole("button", { name: "回复这个问题" }));
     await click(sendButton());
     expect(api.sendMessage.mock.calls[0][1]).toMatchObject({ text: "先不说", errandReplyOf: E1 });
+    expect(chip()).toBeTruthy();
+  });
+
+  it("a file pasted there is told that only words go, never that the question is over; an answer that failed is sent again with 重试", async () => {
+    let n = 0;
+    const sendMessage = vi.fn(async (_id, body) => {
+      n += 1;
+      if (n === 1) throw apiError(502, "unknown");
+      return { message: wire(S, 2, ME_ID, body.text, { clientTxn: body.clientTxn }) };
+    });
+    const { api } = await openAsP(closedS(), [opening()], { api: { sendMessage } });
+    fireEvent.paste(box(), { clipboardData: { files: [new File(["x"], "a.png", { type: "image/png" })], getData: () => "" } });
+    await flush();
+    expect(toastText()).toBe("这里只能用文字回复，不能带附件");
+    type("周六可以");
+    await click(sendButton());
+    await flush();
+    await click(within(document.querySelector("ol.messages")).getByRole("button", { name: /重试/ }));
+    await flush();
+    expect(toastText()).not.toContain("已经结束");
+    expect(api.sendMessage).toHaveBeenCalledTimes(2);
+    expect(api.sendMessage.mock.calls[1][1]).toMatchObject({ text: "周六可以", errandReplyOf: E1 });
   });
 
   it("once the card is closed there, the conversation reads closed — in the card's own words (task R3: never 「你现在不能和…聊天了」)", async () => {
     await openAsP(sOf({ canSend: { ok: false, reason: "not_friends" }, errand: personErrand({ state: "ended" }) }));
     expect(screen.queryByRole("textbox", { name: "消息内容" })).toBeNull();
     expect(screen.queryByText("你现在不能和小帮手聊天了。")).toBeNull();
-    expect(screen.getByText("这个问题已经结束。")).toBeTruthy();
+    expect(screen.getAllByText(/这个问题已经结束/)).toHaveLength(1);
+    expect(document.querySelector(".errand-question .errand-foot-state").textContent).toBe("这个问题已经结束");
   });
 });
 
