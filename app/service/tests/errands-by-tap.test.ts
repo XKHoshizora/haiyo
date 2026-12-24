@@ -181,6 +181,19 @@ describe("two friends of one name", () => {
     expect(card!.options[i]!.startsWith("爬山的小明")).toBe(true);
   });
 
+  it("a remark that does not open is left out where the buttons are made: the question goes out with them, and their own name stands there", async () => {
+    await db.query("insert into contact_remarks (owner_id, target_id, remark) values ($1, $2, '爬山的小明')", [a.id, ming.id]);
+    await loseKey(db, "contact_remarks.remark", "owner_id = $1", [a.id]);
+    const { seq } = await offered();
+    const { card } = await at(seq);
+    const i = await buttonOf(seq, ming.id);
+    expect(card!.options[i]!.startsWith("小明")).toBe(true);
+    expect(card!.who![i]).toMatchObject({ name: "小明", handle: `@${ming.handle}` });
+    expect(card!.who![i]).not.toHaveProperty("remark");
+    await tapped(seq, ming.id);
+    expect(await errands()).toMatchObject([{ target: ming.id }]);
+  });
+
   it("the words of a button, of its bubble and of a quote of it are the name of now with the handle, and the words of then once that one is gone", async () => {
     const { seq } = await offered();
     const button = await buttonOf(seq, ming.id);

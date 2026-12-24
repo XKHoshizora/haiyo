@@ -62,6 +62,18 @@ const upload = async (who: Actor, conv: string, name: string, data: Buffer): Pro
 const download = async (who: Actor, id: string) => (await app.inject({ method: "GET", url: `/api/attachments/${id}`, headers: { cookie: who.cookie } })).rawPayload;
 const note = (owner: Actor, text: string) => db.query("insert into owner_notes (owner_id, text) values ($1, $2)", [owner.id, text]);
 const notes = async () => (await db.query<{ text: string }>("select text from owner_notes order by id")).rows.map((r) => r.text);
+/** The database, but for every statement with `part` in it: as where a page of it is damaged. */
+function damaged(part: string): Db {
+  type Asked = string | { text: string };
+  const refuse = (q: Asked): void => {
+    if ((typeof q === "string" ? q : q.text).includes(part)) throw Object.assign(new Error("canary page"), { code: "XX001" });
+  };
+  return Object.assign(Object.create(db), {
+    query: async (q: Asked, values?: unknown[]) => (refuse(q), db.query(q as string, values)),
+    tx: (work: Parameters<Db["tx"]>[0]) => db.tx((t) => work({ query: async (q: Asked, values?: unknown[]) => (refuse(q), t.query(q as string, values)) } as never)),
+  }) as Db;
+}
+const errors = () => said.splice(0).filter((l) => l.level === "error");
 
 it("a site from before: every open word is locked where it lies, nobody reads anything else than before, and only then is the site called converted", async () => {
   const [a, b, c] = [await signUp(app, "joba"), await signUp(app, "jobb"), await signUp(app, "jobc")];
@@ -170,20 +182,6 @@ it("a column, the hashes or the files that fail for any reason keep nothing else
   await api(app, a, "POST", `/api/conversations/${conv}/messages`, { text: "canarysaid", clientTxn: "x1" });
   await upload(a, conv, "one.bin", Buffer.from("canarybytes"));
   await db.query("update messages set client_fingerprint = $1 where client_fingerprint is not null", ["a".repeat(64)]);
-  /** The database, but for what is read by a statement with `part` in it: as where a page of it is damaged. */
-  const damaged = (part: string): Db =>
-    Object.assign(Object.create(db), {
-      tx: <T>(work: Parameters<Db["tx"]>[0]) =>
-        db.tx((t) =>
-          work({
-            query: (q: string | { text: string }, values?: unknown[]) => {
-              if ((typeof q === "string" ? q : q.text).includes(part)) throw Object.assign(new Error("canary page"), { code: "XX001" });
-              return t.query(q as string, values);
-            },
-          } as never),
-        ) as Promise<T>,
-    }) as Db;
-  const errors = () => said.splice(0).filter((l) => l.level === "error");
   said.length = 0;
   const first = await lockWhatIsOpen({ db: damaged("from owner_notes where public.words_open(text) and"), blobs: files, log });
   expect(errors()).toEqual([{ level: "error", metric: "words_not_locked", column: "owner_notes.text", rows: 0, code: "XX001" }]);
@@ -197,6 +195,46 @@ it("a column, the hashes or the files that fail for any reason keep nothing else
   expect(errors()).toEqual([{ level: "error", metric: "words_job_failed", part: "hashes", code: "XX001" }]);
 });
 
+it("a failed look at all columns, a failed count and a failed hash each keep nothing else from being done, and nothing is called done after one", async () => {
+  const [a, b, c] = [await signUp(app, "jobzo1"), await signUp(app, "jobzo2"), await signUp(app, "jobzo3")];
+  const conv = await group(app, a, "canaryafter", [b, c]);
+  await api(app, a, "POST", `/api/conversations/${conv}/messages`, { text: "canarysaid", clientTxn: "x1" });
+  await note(a, "canaryleft");
+  const both = { "owner_notes.text": 1, "conversations.title": 1 };
+  said.length = 0;
+  const unseen = damaged("exists (select 1 from owner_notes where public.words_open(text))");
+  const look = [{ level: "error", metric: "words_job_failed", part: "look", code: "XX001" }];
+  expect(await lockOpenWords({ db: unseen, log })).toMatchObject(both);
+  expect(errors()).toEqual(look);
+  expect(await openPlaces(db)).toEqual([]);
+
+  // Of two hashes the first fails: the second is made again all the same.
+  const plainOne = "a".repeat(64);
+  const agent = await mustCreateAgent(app, a);
+  const { rows } = await db.query<{ id: string }>("insert into external_connections (owner_id, kind, machine, public_key) values ($1, 'plugin', 'laptop', 'pk') returning id", [a.id]);
+  await db.query("insert into external_desk_turns (connection_id, agent_id, turn, more, session, hash, seqs, ended_at) values ($1, $2, 's1/t1', 0, 's1', $3, '{1,2}', now())", [rows[0]!.id, agent.id, plainOne]);
+  await db.query("update messages set client_fingerprint = $1 where client_fingerprint is not null", [plainOne]);
+  expect(await keyOldHashes({ db: damaged("as whose, client_fingerprint"), log })).toBe(1);
+  expect(errors()).toEqual([{ level: "error", metric: "words_job_failed", part: "hashes", code: "XX001" }]);
+  expect((await db.query<{ hash: string }>("select hash from external_desk_turns")).rows).toEqual([{ hash: keyed(agent.id, plainOne) }]);
+  await keyOldHashes({ db, log });
+
+  // Nothing is open any more, but the look failed: that is not known.
+  await words();
+  said.length = 0;
+  expect(await lockOpenWords({ db: unseen, log })).toEqual({});
+  expect([said.splice(0), (await keys())[0].words]).toEqual([look, false]);
+  await words();
+  expect((await keys())[0].words).toBe(true);
+
+  // What was forgotten is locked in every column, also when it cannot be counted for the operators' page.
+  await note(a, "canaryforgotten");
+  await db.query("update conversations set title = $2 where id = $1", [conv, "canaryagain"]);
+  expect(await lockOpenWords({ db: damaged("insert into words_found_open"), log })).toEqual(both);
+  expect(errors().map((l) => l.column ?? l.part).sort()).toEqual(["conversations.title", "count", "count", "owner_notes.text"]);
+  expect(await openPlaces(db)).toEqual([]);
+}, 60_000);
+
 it("words are not called locked while a plain hash of them is left", async () => {
   const a = await signUp(app, "jobzh");
   const conv = await group(app, a, "hashes", [await signUp(app, "jobzi"), await signUp(app, "jobzj")]);
@@ -206,7 +244,7 @@ it("words are not called locked while a plain hash of them is left", async () =>
   expect(await openPlaces(db)).toEqual([]);
   await words();
   expect([(await keys())[0].words, said.some((l) => l.metric === "words_all_locked")]).toEqual([false, false]);
-  await keyOldHashes({ db });
+  await keyOldHashes({ db, log });
   await words();
   expect([(await keys())[0].words, said.some((l) => l.metric === "words_all_locked")]).toEqual([true, true]);
 });
@@ -418,10 +456,10 @@ it("plain hashes of words are hashed once more with the service's key, and what 
   // The plain one is known too, as is another text under the same `clientTxn`.
   const same = async () => [(await send(a, "canaryhash", "h1")).json.message.seq, (await send(a, "another", "h1")).status];
   expect(await same()).toEqual([first.json.message.seq, 409]);
-  expect(await keyOldHashes({ db }, 2)).toBe(3);
+  expect(await keyOldHashes({ db, log }, 2)).toBe(3);
   for (const { who, f } of await lie()) expect([f === plain, isKeyed(f, who, plain), f === keyed(who, plain)]).toEqual([false, true, true]);
   expect(await same()).toEqual([first.json.message.seq, 409]);
-  expect(await keyOldHashes({ db })).toBe(0);
+  expect(await keyOldHashes({ db, log })).toBe(0);
 
   // With a new key the hashes of the one before are still known; without that one nothing is.
   const second = `2:${Buffer.alloc(32, "second").toString("base64")}`;
