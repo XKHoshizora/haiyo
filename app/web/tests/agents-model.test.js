@@ -355,7 +355,7 @@ describe("a reply's stream across reconnects, duplicates, a follow-up run and go
     // The seat changed (静音) and the answer to that is read before the push that says the words are the reply.
     for (const counted of [before + 1, before]) {
       let s = M.applyConversation(said, muted(counted));
-      expect(s.conversations[A1].unread).toBe(counted);
+      expect(s.conversations[A1].unread).toBe(before); // every line is held, and this one still reads as said ahead of the tools
       s = M.applyMessage(s, wire(A1, 3, AG1, "好的，我来定。")).state;
       expect(s.conversations[A1].unread).toBe(before + 1);
       expect(s.conversations[A1].recount).toBeUndefined();

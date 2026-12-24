@@ -298,13 +298,15 @@ const ERRAND_CARDS = new Set(["errand", "errand_received"]);
 /** The cards that carry the errand's `version` (README "Errands"). */
 const ERRAND_VERSIONED = new Set(["errand", "errand_received", "errand_vault"]);
 /**
- * Whether `incoming` (the same seq as `held`) is an earlier copy of an errand's card than the one held: then the held one stays. When both
+ * Whether `incoming` (the same seq as `held`) is an earlier copy than the one held: then the held one stays. So is one from before the message
+ * was taken back, and one from before what an Agent said ahead of its tools turned out to be its answer. Of an errand's card: when both
  * carry the service's card `version` (integration part 2: monotonic, the errand's), it alone decides — an older version never replaces a
  * newer one, the same version or a newer one always does (re-review M3: a late `holding` copy no longer overwrites a newer `drafting`).
  * Without it, by the states' order; a lapsed vault card (`open: false`) stays lapsed.
  */
-export function staleErrandCopy(held, incoming) {
+function staleCopy(held, incoming) {
   if (held?.removed && !incoming?.removed) return true;
+  if (incoming?.ack === true && held && held.ack !== true) return true;
   if (held?.card?.closed && incoming?.card?.closed === null) return true;
   if (held?.card?.mode && incoming?.card?.mode && incoming.card.version < held.card.version) return true;
   const was = held?.system;
@@ -324,7 +326,7 @@ export function staleErrandCopy(held, incoming) {
 
 /**
  * Merges ascending, seq-unique lists; on equal seqs the incoming copy wins but keeps what this page knows (`LOCAL_KEYS`) and the
- * refusals held (`refusedOf`) — unless it is an earlier copy of an errand's card (`staleErrandCopy`).
+ * refusals held (`refusedOf`) — unless it is an earlier copy than the one held (`staleCopy`).
  */
 function mergeBySeq(held, incoming) {
   if (incoming.length === 0) return held;
@@ -332,7 +334,7 @@ function mergeBySeq(held, incoming) {
   const bySeq = new Map(held.map((m) => [m.seq, m]));
   for (const m of incoming) {
     const old = bySeq.get(m.seq);
-    if (old && staleErrandCopy(old, m)) continue;
+    if (old && staleCopy(old, m)) continue;
     const kept = old ? LOCAL_KEYS.filter((key) => m[key] == null && old[key] != null) : [];
     const merged = old ? refusedOf(old, m) : m;
     bySeq.set(m.seq, kept.length > 0 ? { ...merged, ...Object.fromEntries(kept.map((key) => [key, old[key]])) } : merged);
@@ -850,6 +852,10 @@ function putConversation(state, conv, list) {
 export function applySync(state, sync) {
   const meId = sync.me.id;
   const sameOwner = state.owner === null || state.owner === meId;
+  // What was removed while this client was away (a recall, an operator's removal) is not among the newest messages it just read: the
+  // service lists the recent removals, and a copy held anywhere, however old, loses its words like on the live push — before anything
+  // held is counted below.
+  for (const r of sync.removed ?? []) state = withoutWords(state, r.conversationId, r.seq, r.recalled === true);
   // A reconnect can miss both gone and the next invitation. A new join loses the old windows,
   // pending reads and private material just as gone would. A different seat on the same stay keeps them.
   for (const entry of sync.conversations) {
@@ -957,10 +963,6 @@ export function applySync(state, sync) {
     // The looks of the Agents this snapshot names are its word; those of Agents it does not name (a card's) stay as last said.
     lookRevisions: sameOwner ? state.lookRevisions ?? {} : {},
   };
-  // What was removed while this client was away (a recall, an operator's removal) is not among the newest messages it just read: the
-  // service lists the recent removals, and a copy held anywhere, however old, loses its words like on the live push. The numbers above
-  // are of this same answer: they know of every removal in it.
-  for (const r of sync.removed ?? []) next = withoutWords(next, r.conversationId, r.seq, r.recalled === true);
   // Reconnecting also updates detached history and search results outside the latest page.
   for (const m of sync.messages) {
     if (m.removed) next = withoutWords(next, m.conversationId, m.seq, m.recalled === true);
@@ -1123,6 +1125,8 @@ export function applyConversation(state, entry) {
     peerReadSeq,
   };
   takeReading(conv, entry, list, state);
+  // The answer can be from before a removal this device was told of: where every line is held, the lines say it.
+  if (!watchesGroup(conv) && holdsAfter(conv, list, Math.max(conv.readSeq, attentionAfter(conv)))) countUnread(conv, list, state);
   const next = putConversation(state, conv);
   // An Agent no longer among the members has no reply here any more. (S's word on its errand: no opening waits for it now.)
   return noneAwaiting(pruneGroupSlots(next, entry.id), entry.id);
@@ -1972,7 +1976,7 @@ export function openProposals(state, agentId) {
 /** Replaces `list`'s message with `wire`'s seq (keeping a known clientTxn); the same list when there is none. */
 function replaceBySeq(list, wire) {
   const at = list.findIndex((m) => m.seq === wire.seq);
-  if (at < 0 || staleErrandCopy(list[at], wire)) return list;
+  if (at < 0 || staleCopy(list[at], wire)) return list;
   const next = [...list];
   const merged = refusedOf(list[at], wire);
   next[at] = list[at].clientTxn ? { ...merged, clientTxn: list[at].clientTxn } : merged;

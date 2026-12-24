@@ -1,7 +1,7 @@
 // The number on a chat is the number of lines in it I have not read: whatever is taken back, and wherever and however far it was read.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createActions } from "../src/data/actions.js";
-import { initial, SYNC_WINDOW } from "../src/data/model.js";
+import { applyConversation, applyMessageUpdate, applySync, initial, markReadDone, markReading, SYNC_WINDOW } from "../src/data/model.js";
 import { start } from "../src/data/sync.js";
 import { A1, AG1, agentConv, agentPrincipal, ANN, apiError, BO, D1, deferred, direct, fakeTimers, fakeTransport, G1, group, ME_ID, PRINCIPALS, settle, syncOf, wire } from "./fixtures.js";
 
@@ -175,6 +175,31 @@ describe.each(KINDS)("%s", (_name, id, senders, entryOf) => {
     expect(shown(id)).toBe(49);
   });
 
+  it("a line taken back while this page was away is not counted either when a read of mine was still on its way", async () => {
+    const chat = made({ said: 31, read: 30 });
+    const { t, box, shown } = await opened(chat);
+    box.model = markReading(box.model, id, 31);
+    t.socket.emit({ type: "message", message: chat.say() });
+    await settle();
+    chat.takeBack(32);
+    for (let i = 0; i < SYNC_WINDOW; i += 1) chat.say();
+    box.model = applySync(box.model, chat.sync());
+    chat.readTo(31);
+    expect(shown(id)).toBe(chat.unread().length);
+    box.model = markReadDone(box.model, id, 31);
+    expect(shown(id)).toBe(chat.unread().length);
+  });
+
+  it("an answer about the chat from before a line was taken back does not bring that line's number back", async () => {
+    const chat = made({ said: 3, read: 2 });
+    const { t, box, shown } = await opened(chat);
+    const before = chat.entry();
+    t.socket.emit(chat.takeBack(3));
+    await settle();
+    box.model = applyConversation(box.model, before);
+    expect(shown(id)).toBe(0);
+  });
+
   it("muted, it is only the lines that call me that are wanted: they follow the same two rules", async () => {
     const chat = made({ said: 60, read: 5, fields: { muted: true, calls: [8, 20, 40, 50] } });
     const { t, box } = await opened(chat);
@@ -192,19 +217,27 @@ describe.each(KINDS)("%s", (_name, id, senders, entryOf) => {
   });
 });
 
-it("a group I only watch keeps its mark while anything unread stands in it, and loses it when what set it was all taken back", async () => {
+it("what an Agent said ahead of its tools and turned out to be its answer stays the answer, and unread, when an older copy of it comes", async () => {
+  const chat = chatOf(A1, [AG1], (fields) => agentConv(A1, AG1, fields), { said: 3, read: 2 });
+  const { box, shown } = await opened(chat);
+  const answer = chat.now().at(-1);
+  box.model = applyMessageUpdate(box.model, { ...answer, ack: true });
+  expect(box.model.messages[A1].at(-1).ack).toBeUndefined();
+  box.model = markReadDone(markReading(box.model, A1, 2), A1, 2);
+  expect(shown(A1)).toBe(1);
+});
+
+it.each([[12, 10, 0], [60, 58, 0], [60, 5, 1]])("a group I only watch (%i lines, %i read) keeps its mark while anything unread stands in it, and loses it when what set it was all taken back", async (said, read, asks) => {
   const mark = (chat) => ({ myRole: "observer", unread: 0, watchSeq: chat.unread().at(-1)?.seq ?? 0 });
-  for (const [said, read, asks] of [[12, 10, 0], [60, 58, 0], [60, 5, 1]]) {
-    const chat = chatOf(G1, [ANN, BO], (fields) => group(G1, { ...fields, ...mark(chat) }), { said, read });
-    const { t, box, asked } = await opened(chat);
-    const seen = () => box.model.conversations[G1].watchSeq > box.model.conversations[G1].readSeq;
-    expect(seen()).toBe(true);
-    // From the newest down: where only the last lines are unread the mark goes with them, and where older ones are it stays.
-    for (let seq = said; seq > said - 30 && seq > read; seq -= 1) {
-      t.socket.emit(chat.takeBack(seq));
-      await settle();
-      expect(seen()).toBe(chat.unread().length > 0);
-    }
-    expect(asked()).toBe(asks);
+  const chat = chatOf(G1, [ANN, BO], (fields) => group(G1, { ...fields, ...mark(chat) }), { said, read });
+  const { t, box, asked } = await opened(chat);
+  const seen = () => box.model.conversations[G1].watchSeq > box.model.conversations[G1].readSeq;
+  expect(seen()).toBe(true);
+  // From the newest down: where only the last lines are unread the mark goes with them, and where older ones are it stays.
+  for (let seq = said; seq > said - 30 && seq > read; seq -= 1) {
+    t.socket.emit(chat.takeBack(seq));
+    await settle();
+    expect(seen()).toBe(chat.unread().length > 0);
   }
+  expect(asked()).toBe(asks);
 });
