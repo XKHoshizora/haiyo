@@ -66,13 +66,16 @@ export function givenOf(loaded: Pick<LoadedContext, "entries" | "system" | "summ
   if (!own && loaded.summary !== null) readForeign(given, wordsOf(loaded.summary.items));
   for (const stamp of context.stamps) {
     if (stamp.role !== "user") continue;
-    const others = loaded.entries[stamp.at]?.others === true;
+    const { others = false, before = "" } = loaded.entries[stamp.at] ?? {};
     const files = new Set(stamp.files.map((f) => f.content));
     for (const part of stamp.parts) {
       if (files.has(part)) {
         if (part.type === "text") readForeign(given, part.text);
         else given.foreign = true;
-      } else if (part.type === "text") readLine(given, part.text, others);
+      } else if (part.type === "text") {
+        // (Older words put before the message hold the Agent's own earlier replies, whose addresses nobody gave it.)
+        readLine(given, before !== "" && part.text.startsWith(before) ? part.text.slice(before.length) : part.text, others);
+      }
     }
   }
   // An earlier reply's own calls come back beside it: a web page's excerpts, an errand's reports.

@@ -8566,7 +8566,13 @@ the next. While no summary could be written (the allowance spent, a failure, the
 weighs its label only. After the summary, code lists the files whose messages it stands for by name and number, the newest first, at
 most `FILED_AWAY` (8), so that `read_file` opens one with no search before it (`filedAway`, `SUMMARY_FILES`): the summary's writer is
 not trusted with them, for a number is one reply's alone. Pictures, recordings and PDFs somebody sent are not listed, which `read_file`
-cannot open, and the text sent without tools has no list. An errand whose call is in that stretch is replayed no more,
+cannot open, and the text sent without tools has no list. The message being answered is given, in front of its own words and for that call
+alone, the older words of that stretch that share the most with it, about 1,200 tokens at most (`olderWords`, `src/messages/passages.ts`;
+`tests/passages.test.ts`): never in the system text, stored, or in what a later reply is given of it. They are read as the Agent may read
+the chat now, the newest `PASSAGES_READ` (4,000) messages, in a savepoint and for at most `PASSAGES_WAIT_MS` (1.5 s): a read that fails
+leaves the reply as it would be without them and logs `older_words_failed`, with no words. They are left out where they would not fit beside
+every message that is shown without them, and no address in them counts as given to the run (`givenOf`: the Agent's own replies are among
+them). An errand whose call is in that stretch is replayed no more,
 and a report is in no summary: what the two newest of them came to is said in the system text, as an external Agent is told (`receivedReports`, `asked`). `observe` reports `fold` and has the summary written, and the reply reads every
 word. The run's diagnostics count what would be folded as `summary_backlog`. The numbers are in code (`WINDOW`), to be changed after a
 measurement: `scripts/try-window.ts` asks the same questions of invented long chats with the window and with every word. What is said in them

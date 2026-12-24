@@ -40,6 +40,7 @@ import { foldCall, foldWindow, SUMMARY_MAX_MESSAGES } from "../src/agents/summar
 import { fitted, hasItems, shownForm, type Sections, type Speaker } from "../src/agents/summary/prompt.ts";
 import { pickedText, type PlacedMessage } from "../src/agents/summary/store.ts";
 import { CURRENT_TIME, currentTime, siteDateTime } from "../src/agents/tools/clock.ts";
+import { PASSAGES, passagesFor, passagesText } from "../src/messages/passages.ts";
 import { READ_FILE, readFile } from "../src/agents/tools/file.ts";
 import { createToolbox, type RunScope, type ToolDeps } from "../src/agents/tools/index.ts";
 import { RunRefs } from "../src/agents/tools/refs.ts";
@@ -296,6 +297,12 @@ const toolConfig = { tools: DEFAULT_TOOLS, chatChoices: "off", errands: {} };
 const OFFER = createToolbox({ config: toolConfig } as unknown as ToolDeps).offer({ id: "try" } as never, { place: "own" });
 const NOTHING_LOGGED = { info() {}, warn() {}, error() {} };
 
+/** The older words that share the most with the question, as the service puts them before it (messages/passages.ts). */
+function found(c: Longer, older: readonly Placed[], question: string): string {
+  const texts = (l: Placed): string[] => [l.tap ? `${l.tap.question} ${l.tap.picked}` : l.text, ...(l.file ? [l.file.name] : [])];
+  return passagesFor(older.map((l) => ({ at: l.at, who: l.who === "owner" ? c.ownerName : c.agentName, texts: texts(l) })), question, ZONE);
+}
+
 export interface Request { system: string; systemWithoutTools: string; messages: ModelCall["messages"]; refs: RunRefs; lines: Placed[]; now: Date; tokens: number; whole: boolean }
 /** The request for the answer to `text`, asked after the first `at` lines: with the window (`fold`: what stands for the older words), or not. */
 export function request(c: Longer, at: number, text: string, fold: ReturnType<typeof standing>): Request {
@@ -310,6 +317,7 @@ export function request(c: Longer, at: number, text: string, fold: ReturnType<ty
   }
   const read = [...before, question].filter((l) => l.answers > (fold?.upto ?? 0));
   const entries = read.map((l) => shown(l, c, refs));
+  if (fold) entries.at(-1)!.text = found(c, before.filter((l) => l.answers <= fold.upto), text) + entries.at(-1)!.text;
   const base = systemText({ name: c.agentName, persona: c.persona, ownerAppellation: null, memory: true, sharedNotes: true }, { displayName: c.ownerName }, now, "normal", ZONE, NO_NOTES, true, detectLanguage(text) ?? undefined, true, "", true);
   const bare = systemText({ name: c.agentName, persona: c.persona, ownerAppellation: null, memory: true, sharedNotes: true }, { displayName: c.ownerName }, now, "normal", ZONE, NO_NOTES, false, detectLanguage(text) ?? undefined, true, "", true);
   const system = withHistory(base, fold?.shown ?? null, false, true, files);
@@ -440,7 +448,7 @@ const judged = (q: Asked, reply: string): [Record<string, string>, Question[]] =
 /** What a reply is told of the part it is not shown, with a file there. */
 const TOLD = withHistory({ text: "", rest: "", passage: "" }, { people: {}, sections: {} }, true, true, ["…"]).text;
 /** Of everything a result rests on: another wording is another measurement. */
-export const wording = (): string => createHash("sha256").update(JSON.stringify([WINDOW, FILED_AWAY, TOLD, LENGTH, RIGHT, WRONG, ANSWERED, OFFER.tools, foldCall({ group: false, old: null, lines: [], people: new Map() }, DEFAULT_MEMORY).system])).digest("hex").slice(0, 16);
+export const wording = (): string => createHash("sha256").update(JSON.stringify([WINDOW, PASSAGES, passagesText([[{ day: "", time: "", who: "", text: "" }]]), FILED_AWAY, TOLD, LENGTH, RIGHT, WRONG, ANSWERED, OFFER.tools, foldCall({ group: false, old: null, lines: [], people: new Map() }, DEFAULT_MEMORY).system])).digest("hex").slice(0, 16);
 
 const share = (list: readonly boolean[]): number | null => (list.length === 0 ? null : list.filter(Boolean).length / list.length);
 const three = (n: number | null): number | null => (n === null ? null : Number(n.toFixed(3)));
