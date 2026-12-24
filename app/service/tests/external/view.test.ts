@@ -58,7 +58,7 @@ async function plan(
   entries: ContextEntry[],
   places: number[],
   atts: Att[],
-  o: { budget?: number; place?: Place; mark?: string | null; mayAsk?: boolean; vision?: boolean } = {},
+  o: { budget?: number; place?: Place; mark?: string | null; vision?: boolean } = {},
 ): Promise<PlanView> {
   // (Catch-up merge, 2026-12-07: the plan looks a file up by its message's seq and its id — context.ts `fileKey` — and reads the seq from
   // the entry's `source`; each entry with a file is given its place as its source, and its record is keyed so.)
@@ -88,7 +88,7 @@ async function plan(
   };
   const blobs = memoryBlobs(Object.fromEntries(atts.map((a) => [`blob-${a.id}`, a.data])));
   const context = await buildContext(blobs, loaded, { vision: o.vision ?? true, pdf: true }, quiet);
-  return { system: SYSTEM, messages: context.messages, mark: o.mark ?? null, loaded, context, place: o.place ?? "own", mayAsk: o.mayAsk ?? false };
+  return { system: SYSTEM, messages: context.messages, mark: o.mark ?? null, loaded, context, place: o.place ?? "own" };
 }
 
 /** An album (two files or more) of the person's, at `seq`. */
