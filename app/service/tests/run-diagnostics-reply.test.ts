@@ -82,9 +82,9 @@ describe("what the reply was shown", () => {
     const { config, blobs, conversations, reads } = app.deps;
     // Between the two budgets: five exchanges that all fit at first. Only the smaller preview has
     // an uncovered answer. The same admission must buy the reply after that preview and the new one.
-    await db.query(`update messages set body = jsonb_set(body, '{text}', to_jsonb(repeat('字', $3::int))),
+    await db.query(`update messages set body = jsonb_set(body, '{text}', to_jsonb($3::text)),
                      sender_id = case when seq % 2 = 0 then (select agent_id from agent_runs where id = $2) else sender_id end
-                    where conversation_id = $1 and seq < (select covers_seq from agent_runs where id = $2) and kind = 'text'`, [conv, id, late ? 800 : 400]);
+                    where conversation_id = $1 and seq < (select covers_seq from agent_runs where id = $2) and kind = 'text'`, [conv, id, "字".repeat(late ? 800 : 400)]);
     // The tool-free reply without thinking has only the ordinary clock. Advance it inside
     // the writer alone, after the refusal and the smaller preview, without a real wait.
     const tidy = vi.fn(async () => {

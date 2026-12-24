@@ -595,7 +595,7 @@ describe("disclosedSet", () => {
   test.each([12, 105])("with %i notes: an edited note and a use note vaulted since are absent, a named vault note present; instructions in revision order", async (count) => {
     const seeded = await seedErrand(app, { a, b, state: "open" });
     const e = seeded.errand;
-    await set(e.id, "opening_text = '开场白', revision = 1");
+    await db.query("update errands set opening_text = $2, revision = 1 where id = $1", [e.id, "开场白"]);
     // `count` notes: half about A, half X's own; all listed `use` at the version stored, out of the vault.
     const ids: Array<{ kind: "owner" | "self"; id: string; version: string }> = [];
     for (let i = 0; i < count; i++) {

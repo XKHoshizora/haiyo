@@ -108,21 +108,38 @@ function linesOf(own: readonly OwnLine[], person: string, matter: string, rows: 
 /** How many of the owner's latest lines a friend's name is looked for in: what the exchange is read from (exchange.ts), about. */
 const NAMED_IN_LATEST = 5;
 
+/** What `friendNamedSql` reads: what each friend goes by, and the owner's latest lines. */
+export interface FriendsRead {
+  names: Array<Array<string | null>>;
+  said: Array<string | null>;
+}
+
 /**
- * SQL: owner `$1` named one of their friends — by name, by the name they gave them, or by `@handle` — in what they wrote last in conversation
- * `$2`, up to message `$3`: whether the reply is offered the tool. A column of the statement that reads the owner's name anyway
- * (port-impl.ts), with the parameters of principals/remarks.ts `remarksSaidSql` and, like it, only where the names they give are there.
- * Wider than the reading above, which decides: 「小林」 inside a longer word offers a tool that then says `not_named`.
+ * SQL: what owner `$1`'s friends go by — their name, the name `$1` gave them, their `@handle` — and what `$1` wrote last in conversation
+ * `$2`, up to message `$3`, for `friendNamed`. A column of the statement that reads the owner's name anyway (port-impl.ts), with the
+ * parameters of principals/remarks.ts `remarksSaidSql` and, like it, only where the names they give are there.
  */
-export const friendNamedSql = (): string => `exists (
-       select 1 from friendships nf
+export const friendNamedSql = (): string => `jsonb_build_object(
+       'names', (select coalesce(jsonb_agg(jsonb_build_array(np.display_name, nr.remark, '@' || np.handle::text)), '[]'::jsonb) from friendships nf
          join principals np on np.id = case when nf.a_id = $1 then nf.b_id else nf.a_id end and np.kind = 'human'
          left join contact_remarks nr on nr.owner_id = $1 and nr.target_id = np.id
-         cross join lateral (values (np.display_name), (nr.remark), ('@' || np.handle::text)) called (name)
-         join (select lower(normalize(sm.body ->> 'text', NFKC)) as text from messages sm
+        where nf.a_id = $1 or nf.b_id = $1),
+       'said', (select coalesce(jsonb_agg(l.words), '[]'::jsonb) from (select sm.body ->> 'text' as words from messages sm
                 where sm.conversation_id = $2::uuid and sm.sender_id = $1 and sm.kind in ('text', 'file') and sm.seq <= $3::bigint
-                order by sm.seq desc limit ${NAMED_IN_LATEST}) said on position(lower(normalize(btrim(called.name), NFKC)) in said.text) > 0
-        where (nf.a_id = $1 or nf.b_id = $1) and btrim(coalesce(called.name, '')) <> '')`;
+                order by sm.seq desc limit ${NAMED_IN_LATEST}) l))`;
+
+/**
+ * Whether the owner named one of their friends in what they wrote last: whether the reply is offered the tool. Wider than the reading
+ * above, which decides: 「小林」 inside a longer word offers a tool that then says `not_named`.
+ */
+export function friendNamed({ names, said }: FriendsRead): boolean {
+  const alike = (s: string): string => s.normalize("NFKC").toLowerCase();
+  const told = said.flatMap((s) => (s ? [alike(s)] : []));
+  return names.flat().some((name) => {
+    const called = alike(name?.trim() ?? "");
+    return called !== "" && told.some((s) => s.includes(called));
+  });
+}
 
 const answer = (state: keyof typeof MAY_TELL_NOTES, facts: object = {}): ToolOutcome => ({ output: { state, ...facts, note: MAY_TELL_NOTES[state] } });
 const personFact = (r: Row) => ({ name: r.name, ...(r.remark ? { remark: r.remark } : {}), handle: `@${r.handle}` });

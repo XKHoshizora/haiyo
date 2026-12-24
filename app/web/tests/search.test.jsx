@@ -2,12 +2,13 @@
 // Message search: the list's global search, the search inside a chat, and jumping to a hit (a detached window of messages).
 import React from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import { ANN, BO, D1, G1, ME_ID, apiError, at, deferred, direct, group, range, syncOf, wire } from "./fixtures.js";
-import { button, click, elapse, flush, installBrowser, openApp, push, toastText } from "./harness.jsx";
+import { NOW, button, click, elapse, flush, installBrowser, openApp, push, toastText } from "./harness.jsx";
 import { Highlight, excerpt } from "../src/pages/SearchHits.jsx";
 import { searchHitView } from "../src/data/viewmodel.js";
 import { READ_DELAY_MS } from "../src/pages/ChatView.jsx";
+import { useMessageSearch } from "../src/pages/useMessageSearch.js";
 
 beforeAll(() => {
   Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
@@ -38,7 +39,12 @@ function history(total = 200) {
 }
 
 const hit = (seq, text, extra = {}) => wire(G1, seq, ANN, text, { createdAt: at(seq % 50), ...extra });
-const page = (messages, nextBefore = null) => ({ messages, nextBefore, principals: {} });
+const page = (messages, nextBefore = null, lookedTo = null) => ({ messages, nextBefore, lookedTo, principals: {} });
+/** What a search is asked with (and the signal that ends it). */
+const asked = (o) => ({ limit: 20, before: null, signal: expect.any(AbortSignal), ...o });
+/** As many hits as stop the search until the person asks for more: `first`, then nineteen of other words. */
+const full = (first, seq) => [hit(seq, first), ...Array.from({ length: 19 }, (_, i) => hit(seq - 1 - i, `其他${i}`))];
+const looking = () => screen.queryByText(/^正在往前找/)?.textContent ?? null;
 
 const listBox = () => screen.getByLabelText("搜索联系人、群聊");
 const typeInList = (value) => fireEvent.change(listBox(), { target: { value } });
@@ -72,6 +78,31 @@ describe("the view of a hit keeps its mentions for the list to draw", () => {
   it("ids are mapped (mine is me) and a file hit has none", () => {
     const view = searchHitView(wire(G1, 5, ANN, "@bo 好", { mentions: [{ id: ME_ID, start: 0, length: 3 }] }), { meId: ME_ID, now: Date.now() });
     expect(view.mentions).toEqual([{ id: "me", start: 0, length: 3 }]);
+  });
+});
+
+describe("an answer belongs to the query it was asked for", () => {
+  it("one that comes when the next query is already shown, and its own request not yet ended, is nobody's", async () => {
+    const waiting = [];
+    const search = vi.fn((q) => ({ then: (answer) => waiting.push(() => answer({ ok: true, hits: [{ conversationId: G1, seq: 1, text: q }], nextBefore: null })) }));
+    const { result, rerender } = renderHook(
+      ({ q }) => {
+        const found = useMessageSearch(q, search);
+        // (Before the effects of the same render, which end the older request.)
+        React.useLayoutEffect(() => {
+          if (found.q === "新词" && waiting.length === 1) waiting[0]();
+        });
+        return found;
+      },
+      { initialProps: { q: "旧词" } },
+    );
+    await elapse(300);
+    expect(search).toHaveBeenCalledTimes(1);
+    rerender({ q: "新词" });
+    expect(result.current).toMatchObject({ status: "loading", q: "新词", hits: [] });
+    await elapse(300);
+    act(() => waiting[1]());
+    expect(result.current).toMatchObject({ status: "ready", q: "新词", hits: [{ text: "新词" }] });
   });
 });
 
@@ -112,7 +143,7 @@ describe("global search in the conversation list", () => {
     expect(searchAll).not.toHaveBeenCalled();
     await elapse(1);
     expect(searchAll).toHaveBeenCalledTimes(1);
-    expect(searchAll).toHaveBeenCalledWith({ q: "聚餐", before: null, limit: 20 });
+    expect(searchAll).toHaveBeenCalledWith(asked({ q: "聚餐" }));
   });
 
   it("never asks for more than 100 characters: the box is capped and a longer text is not sent", async () => {
@@ -172,12 +203,12 @@ describe("global search in the conversation list", () => {
   });
 
   it("pages with the cursor: 继续向更早的记录搜索 asks for the next page and appends it", async () => {
-    const searchAll = vi.fn(async ({ before }) => (before ? page([hit(40, "第二页")], null) : page([hit(50, "第一页")], "cursor-1")));
+    const searchAll = vi.fn(async ({ before }) => (before ? page([hit(20, "第二页")], null) : page(full("第一页", 50), "cursor-1")));
     await openApp({ sync: baseSync(), api: { searchAll } });
     typeInList("页");
     await elapse(300);
     await click(button("继续向更早的记录搜索"));
-    expect(searchAll).toHaveBeenLastCalledWith({ q: "页", before: "cursor-1", limit: 20 });
+    expect(searchAll).toHaveBeenLastCalledWith(asked({ q: "页", before: "cursor-1" }));
     const previews = [...document.querySelectorAll(".list-col .row-preview")].map((x) => x.textContent);
     expect(previews.filter((t) => t.includes("页"))).toEqual(["小安：第一页", "小安：第二页"]);
     expect(screen.queryByRole("button", { name: "继续向更早的记录搜索" })).toBeNull();
@@ -221,7 +252,7 @@ describe("global search in the conversation list", () => {
     const searchAll = vi.fn(async () => {
       calls += 1;
       if (calls === 2) throw apiError(429, "rate_limited");
-      return page([hit(50, "第一页")], "cursor-1");
+      return page(full("第一页", 50), "cursor-1");
     });
     await openApp({ sync: baseSync(), api: { searchAll } });
     typeInList("页");
@@ -231,6 +262,84 @@ describe("global search in the conversation list", () => {
     expect(screen.getByText(/搜索太频繁了/)).toBeTruthy();
     await click(button("重试"));
     expect(searchAll).toHaveBeenCalledTimes(3);
+    expect(searchAll).toHaveBeenLastCalledWith(asked({ q: "页", before: "cursor-1" }));
+  });
+
+  describe("goes on by itself", () => {
+    const day = (n) => new Date(NOW - n * 24 * 3600 * 1000);
+    const text = (d) => `${d.getFullYear() === 2026 ? "" : `${d.getFullYear()}年`}${d.getMonth() + 1}月${d.getDate()}日`;
+    const words = () => [...document.querySelectorAll(".list-col mark")].map((m) => m.closest(".row-preview").textContent);
+
+    it("from where the service stopped, says how far back it has looked, shows each hit as it comes below the ones there are, and is quiet at the beginning", async () => {
+      const answers = [deferred(), deferred(), deferred(), deferred()];
+      const searchAll = vi.fn(() => answers[searchAll.mock.calls.length - 1].promise);
+      await openApp({ sync: baseSync(), api: { searchAll } });
+      typeInList("页");
+      await elapse(300);
+      expect([looking(), screen.queryByText("正在搜索…") !== null]).toEqual([null, true]);
+      await act(async () => answers[0].resolve(page([], "c1", day(0).toISOString())));
+      expect([looking(), screen.queryByText("正在搜索…")]).toEqual(["正在往前找，已找到 今天", null]);
+      await act(async () => answers[1].resolve(page([hit(50, "第一页")], "c2", day(40).toISOString())));
+      expect([looking(), words()]).toEqual([`正在往前找，已找到 ${text(day(40))}`, ["小安：第一页"]]);
+      const row = document.querySelector(".list-col mark").closest("li");
+      await act(async () => answers[2].resolve(page([hit(40, "第二页")], "c3", day(400).toISOString())));
+      expect([looking(), words()]).toEqual([`正在往前找，已找到 ${text(day(400))}`, ["小安：第一页", "小安：第二页"]]);
+      expect(row.isConnected && document.querySelector(".list-col mark").closest("li") === row).toBe(true);
+      // Nothing to press while it goes on: what comes in would move it.
+      expect(screen.queryByRole("button", { name: "继续向更早的记录搜索" })).toBeNull();
+      await act(async () => answers[3].resolve(page([])));
+      expect([looking(), words()]).toEqual([null, ["小安：第一页", "小安：第二页"]]);
+      expect(searchAll.mock.calls.map(([o]) => o.before)).toEqual([null, "c1", "c2", "c3"]);
+      expect(screen.queryByText("没有找到相关聊天记录")).toBeNull();
+    });
+
+    it("says there is nothing only when it has come to the beginning", async () => {
+      const last = deferred();
+      await openApp({ sync: baseSync(), api: { searchAll: vi.fn(async ({ before }) => (before ? last.promise : page([], "c1", day(3).toISOString()))) } });
+      typeInList("页");
+      await elapse(300);
+      expect([looking(), screen.queryByText("没有找到相关聊天记录")]).toEqual([`正在往前找，已找到 ${text(day(3))}`, null]);
+      await act(async () => last.resolve(page([])));
+      expect([looking(), screen.queryByText("没有找到相关聊天记录") !== null]).toEqual([null, true]);
+    });
+
+    it("until it has found twenty more; then the button asks for the next twenty", async () => {
+      const searchAll = vi.fn(async ({ before }) => page(full(`第${before ?? 0}页`, 190 - 30 * (before ?? 0)).slice(0, 12), (before ?? 0) + 1, day(1).toISOString()));
+      await openApp({ sync: baseSync(), api: { searchAll } });
+      typeInList("页");
+      await elapse(300);
+      expect([searchAll.mock.calls.length, looking()]).toEqual([2, null]);
+      await click(button("继续向更早的记录搜索"));
+      expect(searchAll).toHaveBeenCalledTimes(4);
+    });
+
+    it("no longer than it is on screen: another query, a closed box or a hidden tab ends the request under way, and the tab back in front goes on from there", async () => {
+      const signals = [];
+      const searchAll = vi.fn(({ before, signal }) => {
+        signals.push(signal);
+        return before ? new Promise(() => {}) : Promise.resolve(page([hit(50, "第一页")], "c1", day(2).toISOString()));
+      });
+      await openApp({ sync: baseSync(), api: { searchAll } });
+      typeInList("页");
+      await elapse(300);
+      expect([signals.length, signals[1].aborted]).toEqual([2, false]);
+      const see = async (state) => {
+        vi.spyOn(document, "visibilityState", "get").mockReturnValue(state);
+        await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+        await elapse(1000);
+      };
+      await see("hidden");
+      expect([signals.length, signals[1].aborted, words()]).toEqual([2, true, ["小安：第一页"]]);
+      await see("visible");
+      expect([signals.length, signals[2].aborted, searchAll.mock.calls[2][0].before]).toEqual([3, false, "c1"]);
+      typeInList("第");
+      expect(signals[2].aborted).toBe(true);
+      await elapse(300);
+      expect([signals.length, signals[4].aborted]).toEqual([5, false]);
+      typeInList("");
+      await elapse(1000);
+      expect([signals.length, signals[4].aborted]).toEqual([5, true]);
+    });
   });
 
   it("a hostile text stays text", async () => {
@@ -323,11 +432,11 @@ describe("search inside a conversation", () => {
     await elapse(299);
     expect(searchConversation).not.toHaveBeenCalled();
     await elapse(1);
-    expect(searchConversation).toHaveBeenCalledWith(G1, { q: "聚", before: null, limit: 20 });
+    expect(searchConversation).toHaveBeenCalledWith(G1, asked({ q: "聚" }));
   });
 
   it("lists the hits newest first in place of the messages, with the sender, time and emphasised match", async () => {
-    const searchConversation = vi.fn(async () => page([hit(150, "再聚餐吧"), hit(50, "周末聚餐")], 50));
+    const searchConversation = vi.fn(async (_id, { before }) => (before ? new Promise(() => {}) : page([hit(150, "再聚餐吧"), hit(50, "周末聚餐")], 50, at(0))));
     await inChat({ searchConversation });
     typeInChat("聚餐");
     await elapse(300);
@@ -381,15 +490,31 @@ describe("search inside a conversation", () => {
   });
 
   it("pages with nextBefore", async () => {
-    const searchConversation = vi.fn(async (_id, { before }) => (before ? page([hit(20, "更早的聚餐")], null) : page([hit(50, "周末聚餐")], 50)));
+    const searchConversation = vi.fn(async (_id, { before }) => (before ? page([hit(20, "更早的聚餐")], null) : page(full("周末聚餐", 70), 51)));
     await inChat({ searchConversation });
     typeInChat("聚餐");
     await elapse(300);
     await click(button("继续向更早的记录搜索"));
-    expect(searchConversation).toHaveBeenLastCalledWith(G1, { q: "聚餐", before: 50, limit: 20 });
-    expect(document.querySelectorAll(".search-hits .row")).toHaveLength(2);
-    expect(screen.getByText("2 条结果")).toBeTruthy();
+    expect(searchConversation).toHaveBeenLastCalledWith(G1, asked({ q: "聚餐", before: 51 }));
+    expect(document.querySelectorAll(".search-hits .row")).toHaveLength(21);
+    expect(screen.getByText("21 条结果")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "继续向更早的记录搜索" })).toBeNull();
+  });
+
+  it("goes on by itself and says no number while it has none; opening a hit ends it", async () => {
+    const answers = [deferred(), deferred(), deferred()];
+    const signals = [];
+    const searchConversation = vi.fn((_id, { signal }) => (signals.push(signal), answers[signals.length - 1].promise));
+    await inChat({ searchConversation, listMessages: history() });
+    typeInChat("聚餐");
+    await elapse(300);
+    await act(async () => answers[0].resolve(page([], 100, at(0))));
+    expect([looking() !== null, screen.queryByText(/条结果/)]).toEqual([true, null]);
+    await act(async () => answers[1].resolve(page([hit(50, "周末聚餐")], 50, at(0))));
+    expect(screen.getByText("1+ 条结果")).toBeTruthy();
+    expect(signals[2].aborted).toBe(false);
+    await click(document.querySelector(".search-hits .row"));
+    expect([signals.length, signals[2].aborted]).toEqual([3, true]);
   });
 
   it("ignores an older answer that arrives late", async () => {

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { sweepOrphans } from "../src/attachments/store.ts";
 import { albumText } from "../src/messages/model.ts";
+import { isKeyed } from "../src/words/lock.ts";
 import { api, befriend, group, signUp, type Actor } from "./helpers/actors.ts";
 import { useProbeBlobs } from "./helpers/blobs.ts";
 import { useApp } from "./helpers/harness.ts";
@@ -227,7 +228,10 @@ describe("the album route, as shipped (ATTACHMENTS_PER_MESSAGE unset: 10)", () =
       const first = await h.album(a, g, payload);
       expect(first.status).toBe(201);
       const stored = (await db.query("select client_fingerprint from messages where conversation_id = $1 and seq = $2", [g, first.json.message.seq])).rows[0];
-      expect(stored.client_fingerprint).toBe(fingerprint(`${typed} 看`, [x, y], said, [[b.id, 0, typed.length]]));
+      expect(isKeyed(stored.client_fingerprint, a.id, fingerprint(`${typed} 看`, [x, y], said, [[b.id, 0, typed.length]]))).toBe(true);
+      // Kept with the service's key and the sender: not the hash itself, from which likely words could be found out.
+      expect(stored.client_fingerprint).toMatch(/^1\.[\w-]{43}$/);
+      expect(isKeyed(stored.client_fingerprint, b.id, fingerprint(`${typed} 看`, [x, y], said, [[b.id, 0, typed.length]]))).toBe(false);
 
       // The same request, ids and the mention's id in capitals: the same once parsed.
       const again = await h.album(a, g, { ...payload, attachmentIds: [x.toUpperCase(), y], mentions: [{ id: b.id.toUpperCase(), start: 0, length: typed.length }] });
@@ -293,7 +297,7 @@ describe("the album route, as shipped (ATTACHMENTS_PER_MESSAGE unset: 10)", () =
       expect(row.kind).toBe("file");
       expect(Object.keys(row.body).sort()).toEqual(["attachment", "text"]);
       expect(row.body.attachment).toMatchObject({ id: x, name: "f1.txt" });
-      expect(row.client_fingerprint).toBe(fingerprint("说明", [x], null, []));
+      expect(isKeyed(row.client_fingerprint, a.id, fingerprint("说明", [x], null, []))).toBe(true);
       expect((await h.send(a, dm, { clientTxn: k, text: "说明", attachmentId: x.toUpperCase() })).json).toMatchObject({ duplicate: true });
       expect(await h.send(a, dm, { clientTxn: k, text: "说明", attachmentId: y })).toEqual({ status: 409, json: { error: "client_txn_reused" } });
       expect(await h.send(a, dm, { clientTxn: k, text: "说明!", attachmentId: x })).toEqual({ status: 409, json: { error: "client_txn_reused" } });
@@ -301,9 +305,8 @@ describe("the album route, as shipped (ATTACHMENTS_PER_MESSAGE unset: 10)", () =
 
       const t = key();
       const text = await h.send(a, dm, { clientTxn: t, text: "  hello  " });
-      expect((await db.query("select client_fingerprint from messages where conversation_id = $1 and seq = $2", [dm, text.json.message.seq])).rows[0].client_fingerprint).toBe(
-        fingerprint("hello", [], null, []),
-      );
+      const kept = (await db.query("select client_fingerprint from messages where conversation_id = $1 and seq = $2", [dm, text.json.message.seq])).rows[0].client_fingerprint;
+      expect(isKeyed(kept, a.id, fingerprint("hello", [], null, []))).toBe(true);
       expect((await h.send(a, dm, { clientTxn: t, text: "hello" })).json).toMatchObject({ duplicate: true });
       expect(await h.send(a, dm, { clientTxn: t, text: "hello", replyToSeq: 1 })).toEqual({ status: 409, json: { error: "client_txn_reused" } });
     });
@@ -441,9 +444,8 @@ describe("the album route, switched off (ATTACHMENTS_PER_MESSAGE=1)", () => {
     const k = key();
     const first = await h.send(a, dm, { clientTxn: k, text: "once" });
     expect(first.status).toBe(201);
-    expect((await db.query("select client_fingerprint from messages where conversation_id = $1 and seq = $2", [dm, first.json.message.seq])).rows[0].client_fingerprint).toBe(
-      fingerprint("once", [], null, []),
-    );
+    const kept = (await db.query("select client_fingerprint from messages where conversation_id = $1 and seq = $2", [dm, first.json.message.seq])).rows[0].client_fingerprint;
+    expect(isKeyed(kept, a.id, fingerprint("once", [], null, []))).toBe(true);
     expect(await h.send(a, dm, { clientTxn: k, text: "changed" })).toEqual({ status: 409, json: { error: "client_txn_reused" } });
     expect(await h.send(a, dm, { clientTxn: k, text: "once" })).toEqual({ status: 200, json: { duplicate: true, message: first.json.message } });
     expect(await h.messages(dm)).toBe(1);

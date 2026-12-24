@@ -6,7 +6,7 @@ import { SITE_ENV } from "../helpers/agents.ts";
 import { testDatabaseUrl } from "../helpers/env.ts";
 import { seedErrand } from "../helpers/errands.ts";
 import { useApp } from "../helpers/harness.ts";
-import { lastMigration, migrationsAfter } from "../helpers/migrations.ts";
+import { lastMigration, undoFrom } from "../helpers/migrations.ts";
 import { SOCIAL_ON } from "../helpers/social.ts";
 
 /**
@@ -45,7 +45,7 @@ describe("102 on a populated database", () => {
     expect(await turns()).toBe(1);
     try {
       // The external Agents' records, hub, disclosures and runs' processor (103, 104, 105, 106) come after 102: taken back first.
-      for (const name of [...migrationsAfter("102_external_billing").reverse(), "102_external_billing"]) await undoMigration(url, name, sure);
+      await undoFrom(url, "102_external_billing");
       expect(await last()).toBe("101_external_waiting");
       expect((await db.query("select source, model, admitted_at from agent_runs where id = $1", [id])).rows).toEqual([{ source: null, model: null, admitted_at: null }]);
       expect((await db.query("select source, model, cost_micro::text as cost from usage_records where run_id = $1", [id])).rows).toEqual([{ source: null, model: null, cost: "0" }]);

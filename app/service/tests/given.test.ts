@@ -8,6 +8,8 @@ import { READ_FILE, SEARCH_MESSAGES, SEARCH_WEB } from "../src/agents/tools/inde
 import { guardQuery } from "../src/agents/tools/web/text.ts";
 import { addressesIn, givenLinksOf, linkFields } from "../src/messages/links.ts";
 import { pieceBeyond } from "../src/vault/verbatim.ts";
+import { parseTextKeys, useTextKeys } from "../src/words/lock.ts";
+import { TEST_TEXT_KEYS } from "./helpers/text-keys.ts";
 
 /**
  * The one condition — a run has read something its owner did not write (agents/given.ts) — and the two things it decides, as pure rules:
@@ -178,6 +180,13 @@ describe("what an external run's ledger keeps of it", () => {
     expect([links.foreign, links.has("https://menu.example/book"), links.has("https://menu.example/other")]).toEqual([true, true, false]);
     // The same address is another mark in another run.
     expect(ledgerLinks("00000000-0000-4000-8000-0000000000ab", kept).has("https://menu.example/book")).toBe(false);
+    // And nobody without the service's key can tell whether a likely address is among them.
+    useTextKeys(parseTextKeys(`1:${Buffer.alloc(32, "another").toString("base64")}`));
+    try {
+      expect(links.has("https://menu.example/book")).toBe(false);
+    } finally {
+      useTextKeys(parseTextKeys(TEST_TEXT_KEYS));
+    }
   });
 
   it("read again, it only grows; and a ledger written before it knew reads as somebody else's text with no address", () => {

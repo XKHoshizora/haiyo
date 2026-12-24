@@ -775,15 +775,15 @@ describe("verification landing", () => {
     await screen.findByRole("button", { name: "注册" });
   });
 
-  it("its link pressed the moment it is there leads on: the address is cleaned before the screen is seen, not after the press", async () => {
+  it("a link pressed in the very moment it is there leads on: the page puts its own address right before it is shown", async () => {
     at("/verify?error=USER_NOT_FOUND");
-    const seen = new MutationObserver(() => {
-      const link = [...document.querySelectorAll("a")].find((a) => a.textContent === "重新注册");
+    const pressed = new MutationObserver(() => {
+      const link = document.querySelector('a[href="/register"]');
       if (!link) return;
-      seen.disconnect();
-      link.click(); // (Not `fireEvent`: that lets React finish what it still has to do first.)
+      pressed.disconnect();
+      link.click();
     });
-    seen.observe(document.body, { childList: true, subtree: true });
+    pressed.observe(document.body, { childList: true, subtree: true });
     mount(outApi());
     await screen.findByRole("button", { name: "注册" });
     expect(place()).toBe("/register");

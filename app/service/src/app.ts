@@ -25,6 +25,7 @@ import { eraseDue, reapplyErasureList } from "./accounts/erase.ts";
 import { createBlobStore, type BlobStore } from "./attachments/blob.ts";
 import { registerBodyDeadline } from "./body-deadline.ts";
 import { runSweep, startSweeper } from "./attachments/sweeper.ts";
+import { codeOf, forgetLocked, lockWhatIsOpen } from "./words/job.ts";
 import { configureStats } from "./memory/stats.ts";
 import { sweepMemoryChanges } from "./memory/sweep.ts";
 import { sweepExpiredSignups } from "./auth/invites.ts";
@@ -40,7 +41,7 @@ import { createLookWriter, lookWriterModel, type LookWriter } from "./agents/loo
 import { listenLookChanges } from "./agents/look-signal.ts";
 import type pg from "pg";
 import { WordsClient } from "./words/door.ts";
-import { checkTextKeys, holdTextKeys, locksNow } from "./words/known.ts";
+import { checkTextKeys, holdTextKeys } from "./words/known.ts";
 import { onUnopened } from "./words/lock.ts";
 import { runDigestJob } from "./memory/digest.ts";
 import { runDreamJob } from "./memory/dream.ts";
@@ -105,7 +106,7 @@ import { createConversationEvents, type ConversationEvents } from "./conversatio
 import { registerConversationRoutes } from "./conversations/routes.ts";
 import { createReadEvents, type ReadEvents } from "./messages/read.ts";
 import { registerMessageRoutes } from "./messages/routes.ts";
-import { MAX_CONCURRENT_SEARCHES, MAX_SEARCHES_IN_FLIGHT } from "./messages/search.ts";
+import { createSearches, type Searches } from "./messages/walk.ts";
 import { addressKey, clientIp, perPrincipalLimit } from "./limits.ts";
 import { appOriginCheck } from "./origin.ts";
 import { applyConnectTuning } from "./net-tuning.ts";
@@ -113,7 +114,7 @@ import { createSiteKeyTester, type SiteKeyTester } from "./site-key-test.ts";
 import { createSiteKeys, keyNow, MAIL_KEY_VARIABLE, siteKey, useVariableKey, type SiteKeys, type WithSiteKeys } from "./site-keys.ts";
 import { publishSite } from "./site-config.ts";
 import { publishSiteNumbers } from "./site-numbers.ts";
-import { createSlots, type Slots } from "./slots.ts";
+import { createSlots } from "./slots.ts";
 import type { Hub } from "./sync/hub.ts";
 import { registerSync } from "./sync/routes.ts";
 import { WS_PATH } from "./sync/ws.ts";
@@ -157,8 +158,8 @@ export interface Deps {
   sessions: SessionEvents;
   /** Uploads in progress per principal (at most 3 each). */
   uploads: UploadSlots;
-  /** Searches in progress per principal (at most 2 each, 4 for everyone together). */
-  searches: Slots;
+  /** Whose batch of messages is looked at next, of all the searches under way (messages/walk.ts). */
+  searches: Searches;
   /** How `POST /api/providers/:id/test` and `…/models/refresh` reach a provider (default: a GET of its model list through `guardedFetch`). */
   providerProbe: ProviderProbe;
   /** How the service talks to a language model (default: the AI SDK through `guardedFetch`); tests inject a scripted one. */
@@ -296,6 +297,8 @@ export interface BuildOptions {
    * (`app.staleRunSweep.run()` still sweeps by hand), or shorter delays.
    */
   staleRunSweep?: false | { initialDelayMs?: number; intervalMs?: number };
+  /** The job that locks what is open (src/words/job.ts; default: first a minute after start, then every ten). Tests: `false` turns it off. */
+  wordsJob?: false | { initialDelayMs?: number; intervalMs?: number };
   /**
    * The proactive scheduler (`Deps.proactive`), built when the judgement model is configured, waiting
    * `PROACTIVE.debounceMs`. Tests: `false` builds none, `{ delayMs }` a shorter wait.
@@ -656,7 +659,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   const ownsDb = overrides.db === undefined;
   const db = overrides.db ?? createDb(loaded.databaseUrl, { statementTimeoutMs: loaded.dbStatementTimeoutMs, acquireTimeoutMs: loaded.dbAcquireTimeoutMs });
   // Before anything is read: a key that does not open what this database holds must not get as far as writing.
-  await checkTextKeys(db, locksNow(loaded)).catch(async (err: unknown) => {
+  await checkTextKeys(db, loaded.sealWords).catch(async (err: unknown) => {
     if (ownsDb) await db.close().catch(() => {});
     throw err;
   });
@@ -717,7 +720,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
     reads: overrides.reads ?? createReadEvents(),
     sessions: overrides.sessions ?? createSessionEvents(),
     uploads: overrides.uploads ?? createUploadSlots(),
-    searches: overrides.searches ?? createSlots(MAX_CONCURRENT_SEARCHES, MAX_SEARCHES_IN_FLIGHT),
+    searches: overrides.searches ?? createSearches(),
     providerProbe,
     models: config.siteRest.watch(overrides.models ?? createModelGateway({
       ...insecureLocal,
@@ -1138,7 +1141,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
             config,
             log: app.log,
             // In a group, a search that found nothing there: not here, but elsewhere (Task 8).
-            elsewhere: createElsewhere({ db: deps.db, config, realtime: app.realtime, log: app.log }),
+            elsewhere: createElsewhere({ db: deps.db, searches: deps.searches, config, realtime: app.realtime, log: app.log }),
             // (Read at each use, never kept: there only while their key is — `liveDep`.)
             get webEngine() {
               return deps.webEngine;
@@ -1349,6 +1352,23 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
     }
   });
   app.addHook("onClose", async () => staleTimer?.stop());
+
+  // What people write is locked as it is written (words/door.ts); this locks what a site from before holds, and whatever was missed. While
+  // nothing new is locked (`TEXT_SEAL=read`) it rests, and forgets that it was ever done.
+  const wordsStop = new AbortController();
+  const lockWords = () =>
+    lockWhatIsOpen({ db: deps.db, blobs: deps.blobs, log: app.log, stop: wordsStop.signal }).catch((err: unknown) => {
+      app.log.error({ metric: "words_job_failed", code: codeOf(err) }, "the job that locks what is open failed; it runs again shortly");
+    });
+  let wordsTimer: { stop(): Promise<void> } | undefined;
+  app.addHook("onReady", async () => {
+    if (!config.sealWords) await forgetLocked(deps.db).catch((err: unknown) => app.log.error({ metric: "words_job_failed", code: codeOf(err) }, "TEXT_SEAL=read: what was locked before could not be noted"));
+    else if (options.wordsJob !== false) wordsTimer = startStaleRunSweep(lockWords, app.log, { intervalMs: 10 * 60_000, ...options.wordsJob });
+  });
+  app.addHook("onClose", async () => {
+    wordsStop.abort();
+    await wordsTimer?.stop();
+  });
 
   // Mail in `resend` mode: the rows are written with the work that causes them; this delivers them afterwards, outside every request.
   // Its key is read at each call (src/site-keys.ts, slot `mail`: the back office's, else RESEND_API_KEY): a key changed in the back

@@ -46,6 +46,7 @@ import {
 } from "./model.ts";
 export { acknowledgementTxn, postingRun } from "./model.ts";
 import { externalWire, principalsOf, PRODUCT_NAMES, type SyncPrincipal } from "./principals.ts";
+import { didOpen } from "../words/lock.ts";
 
 /**
  * What rendering a message needs of the configuration: the site models, whose labels `via` names them by when a message
@@ -785,7 +786,7 @@ export async function toWireForReaders(
   // be shown any more keeps the words of then.
   const pointed = new Map<string, { who: NonNullable<NonNullable<WireMessage["card"]>["who"]>; options: string[] }>();
   for (const [key, { card, askedId }] of cards) {
-    if (!card.who || !key.startsWith(`${askedId}|`)) continue;
+    if (!card.who || !didOpen(card.who) || !key.startsWith(`${askedId}|`)) continue;
     const { buttonWords, pointedAt } = await import("../errands/ask.ts");
     const deps = { db: q, config: { social: { enabled: config.social?.enabled === true }, errands: { crossOwner: config.errands?.crossOwner === true } } };
     const seen = new Map((await pointedAt(deps, askedId, card.who)).map((w) => [w.id, w]));

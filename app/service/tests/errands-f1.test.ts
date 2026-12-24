@@ -169,7 +169,7 @@ const takeBack = (owner: Actor, agent: AgentOf) => async () => {
 describe("words taken back while the decision model reads them", () => {
   test("an ask that asked nobody leaves no trace: neither what became of it nor the names typed in it", async () => {
     judge.answer(() => ({ intent: intentIs(0.1) }));
-    const kept = () => count("errand_instructions i join errand_marks k on starts_with(k.key, 'errand-ask:' || i.id)");
+    const kept = () => count("errand_instructions i join errand_marks k on k.key = 'errand-ask:' || i.id");
     await agentOf(a, "zz", "小郑");
     meanwhile = takeBack(a, x);
     expect((await turn(a, x, "我昨天碰到小郑了")).got).toEqual({ state: "unavailable" });
@@ -480,7 +480,7 @@ describe("F1: an owner's answer to a report goes back (binding, both sides, afte
     const shown = JSON.stringify(gateway.calls[0]);
     expect(shown.includes(remark)).toBe(false);
     expect(shown.includes(withoutLinksAndCalls(instruction.replace(remark, real)))).toBe(true);
-    expect(await count("messages where conversation_id = $1 and seq = $2 and body ->> 'text' = $3", [y.own, answer.seq, instruction])).toBe(1);
+    expect((await db.query("select body ->> 'text' as text from messages where conversation_id = $1 and seq = $2", [y.own, answer.seq])).rows).toEqual([{ text: instruction }]);
   });
 
   test("Y cannot search with the booking number B gave in answer to a question", async () => {

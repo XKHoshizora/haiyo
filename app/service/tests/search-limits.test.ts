@@ -1,5 +1,4 @@
 import { describe, expect, it, vi } from "vitest";
-import { MAX_CONCURRENT_SEARCHES, MAX_SEARCHES_IN_FLIGHT } from "../src/messages/search.ts";
 import { api, befriend, signUp } from "./helpers/actors.ts";
 import { useApp } from "./helpers/harness.ts";
 import { listen } from "./helpers/ws.ts";
@@ -23,6 +22,10 @@ async function blockMessages(): Promise<() => Promise<void>> {
   };
 }
 
+/** When the statements that wait for that lock began. */
+const held = async (): Promise<string[]> =>
+  (await db.query<{ since: string }>("select query_start::text as since from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock' and query ilike '%messages%'")).rows.map((r) => r.since);
+
 async function pair() {
   const [a, b] = [await signUp(app, "alice"), await signUp(app, "bob")];
   const { conversationId: dm } = await befriend(app, a, b);
@@ -30,85 +33,61 @@ async function pair() {
   return { a, b, dm };
 }
 
-describe("search in-flight cap", () => {
-  it(`allows ${MAX_CONCURRENT_SEARCHES} searches in flight per principal across both routes; one more is 429; others are unaffected`, async () => {
+describe("many searches at once", () => {
+  it("nobody is told that it is busy: two batches read at a time, the others wait for their turn, and everybody gets an answer", async () => {
     const { a, b, dm } = await pair();
     const release = await blockMessages();
-    let first, second, others;
+    let all;
     try {
-      first = api(app, a, "GET", "/api/search?q=find");
-      second = api(app, a, "GET", `/api/conversations/${dm}/search?q=find`);
-      await vi.waitFor(() => expect(app.deps.searches.inProgress(a.id)).toBe(2));
-      expect(await api(app, a, "GET", "/api/search?q=find")).toEqual({ status: 429, json: { error: "rate_limited" } });
-      expect(await api(app, a, "GET", `/api/conversations/${dm}/search?q=find`)).toEqual({ status: 429, json: { error: "rate_limited" } });
-      others = api(app, b, "GET", "/api/search?q=find"); // b has slots of its own
-      await vi.waitFor(() => expect(app.deps.searches.inProgress(b.id)).toBe(1));
+      all = [a, a, a, a, b].flatMap((who) => [api(app, who, "GET", "/api/search?q=find"), api(app, who, "GET", `/api/conversations/${dm}/search?q=find`)]);
+      await vi.waitFor(async () => expect(await held()).toHaveLength(2));
+      await new Promise((r) => setTimeout(r, 100));
+      // (Of the pool's ten connections the searches never hold more: the site goes on beside them.)
+      expect(await held()).toHaveLength(2);
     } finally {
       await release();
     }
-    // Released before the search timeout (normally): they finish. A slow machine may see them time out.
-    for (const r of await Promise.all([first, second, others])) expect([200, 503]).toContain(r!.status);
-    expect(app.deps.searches.inProgress()).toBe(0);
-    expect((await api(app, a, "GET", "/api/search?q=find")).status).toBe(200);
+    const answers = await Promise.all(all!);
+    // (A slow machine may see the first two past their time.)
+    expect(answers.filter((r) => r.status === 200).length).toBeGreaterThanOrEqual(8);
+    for (const r of answers) if (r.status === 200) expect(r.json.messages).toHaveLength(1);
   });
 
-  it(`allows ${MAX_SEARCHES_IN_FLIGHT} searches in flight across everyone; one more is 503 busy, even from someone with free slots`, async () => {
+  it("a search whose client went away reads no further, and the next one has its turn", async () => {
     const { a, b } = await pair();
-    const c = await signUp(app, "carol");
-    const release = await blockMessages();
-    let running;
-    try {
-      running = [a, a, b, b].map((who) => api(app, who, "GET", "/api/search?q=find"));
-      await vi.waitFor(() => expect(app.deps.searches.inProgress()).toBe(MAX_SEARCHES_IN_FLIGHT));
-      expect(app.deps.searches.inProgress(c.id)).toBe(0);
-      expect(await api(app, c, "GET", "/api/search?q=find")).toEqual({ status: 503, json: { error: "busy" } });
-      // Someone at their own cap still hears that it is theirs.
-      expect(await api(app, a, "GET", "/api/search?q=find")).toEqual({ status: 429, json: { error: "rate_limited" } });
-      expect(app.deps.searches.inProgress()).toBe(MAX_SEARCHES_IN_FLIGHT);
-    } finally {
-      await release();
-    }
-    for (const r of await Promise.all(running!)) expect([200, 503]).toContain(r.status);
-    expect(app.deps.searches.inProgress()).toBe(0);
-    expect((await api(app, c, "GET", "/api/search?q=find")).status).toBe(200);
-  });
-
-  it("a search whose client went away keeps its slot until its work ends, then gives it back", async () => {
-    const { a } = await pair();
     const { http } = await listen(app);
+    const ran: string[] = [];
+    const { searches } = app.deps;
+    const turn = vi.spyOn(searches, "turn").mockImplementation(async (who, work) => (ran.push(who), work()));
     const release = await blockMessages();
     try {
       const abort = new AbortController();
       const gone = fetch(`${http}/api/search?q=find`, { headers: { cookie: a.cookie }, signal: abort.signal }).catch(() => "aborted");
-      await vi.waitFor(() => expect(app.deps.searches.inProgress(a.id)).toBe(1));
+      await vi.waitFor(async () => expect(await held()).toHaveLength(1));
       abort.abort();
       expect(await gone).toBe("aborted");
-      // The statement is still running in the database: the slot stays taken.
-      await new Promise((r) => setTimeout(r, 100));
-      expect(app.deps.searches.inProgress(a.id)).toBe(1);
     } finally {
       await release();
+      turn.mockRestore();
     }
-    await vi.waitFor(() => expect(app.deps.searches.inProgress()).toBe(0));
+    expect(ran).toEqual([a.id]);
+    expect((await api(app, b, "GET", "/api/search?q=find")).json.messages).toHaveLength(1);
   });
 });
 
 describe("search statement timeout", () => {
-  it(`a search running longer than SEARCH_STATEMENT_TIMEOUT_MS is cut off with 503 busy and gives its slot back`, async () => {
+  it(`a search whose first batch runs longer than SEARCH_STATEMENT_TIMEOUT_MS is cut off with 503 busy and gives its turn back`, async () => {
     const { a, dm } = await pair();
     const release = await blockMessages();
     try {
       for (const url of ["/api/search?q=find", `/api/conversations/${dm}/search?q=find`]) {
         const answered = api(app, a, "GET", url);
-        // The statement is waiting for the lock: it was neither refused up front nor answered early for another reason.
-        let since = "";
-        await vi.waitFor(
+        // The statement is waiting for the lock: it was not answered early for another reason.
+        const since = await vi.waitFor(
           async () => {
-            const { rows } = await db.query<{ since: string }>(
-              "select query_start::text as since from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock' and query ilike '%messages%'",
-            );
-            expect(rows).toHaveLength(1);
-            since = rows[0]!.since;
+            const waiting = await held();
+            expect(waiting).toHaveLength(1);
+            return waiting[0]!;
           },
           { timeout: 5000 },
         );
@@ -122,7 +101,6 @@ describe("search statement timeout", () => {
     } finally {
       await release();
     }
-    expect(app.deps.searches.inProgress()).toBe(0);
     expect((await api(app, a, "GET", "/api/search?q=find")).json.messages).toHaveLength(1);
   });
 });

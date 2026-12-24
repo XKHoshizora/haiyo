@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, test } from "vitest";
 import type { Config } from "../src/config.ts";
 import type { Db } from "../src/db.ts";
 import { createAskTool } from "../src/errands/ask.ts";
-import { type AskRecord, readRecord, RECORD_CHUNK, recordKeys, recordOf, storeRecord } from "../src/errands/askback.ts";
+import { type AskRecord, readRecord, storeRecord } from "../src/errands/askback.ts";
 import { INTENT_QUESTION } from "../src/errands/judge.ts";
 import type { Judge } from "../src/judge/client.ts";
 import { JudgeError } from "../src/judge/client.ts";
@@ -295,8 +295,7 @@ describe("A9: the stored record", () => {
     expect((await lastRecord())!.keys).toEqual([{ kind: "name", key: "阿默", who: "阿默", verdict: "pass", score: 0.9, ids: [expect.any(String)] }]);
   });
 
-  test("the chunked encoding has no 1 000-chunk limit: 1 200 chunks read back whole, in any order, and a gap reads as nothing", async () => {
-    const id = "00000000-0000-4000-8000-000000000001";
+  test("a record of any length reads back whole, and its key is the instruction's id alone", async () => {
     const big: AskRecord = {
       v: 2,
       reason: "cap",
@@ -305,19 +304,15 @@ describe("A9: the stored record", () => {
       turns: 1,
       asked: [],
       mapped: [],
-      keys: [{ kind: "name", key: "k".repeat(RECORD_CHUNK * 900), who: "w", verdict: null, score: null, ids: [] }],
+      keys: [{ kind: "name", key: "k".repeat(1_350_000), who: "w", verdict: null, score: null, ids: [] }],
     };
-    const keys = recordKeys(id, big);
-    expect(keys.length).toBeGreaterThan(1000);
-    expect(recordOf(id, [...keys].reverse())).toEqual(big);
-    expect(recordOf(id, keys.filter((_, i) => i !== 500))).toBeNull();
-    // Through the database (keys read back in the table's order).
     const instr = (await db.query<{ id: string }>(
       `insert into errand_instructions (own_conversation_id, max_seq, call_seqs, ask_run_id, outcome) values ($1, 1, '{1}', $2, 'ambiguous') returning id`,
       [x.own, await run([await message(a.id, "x")])],
     )).rows[0]!.id;
     await storeRecord(db, instr, big);
     expect(await readRecord(db, instr)).toEqual(big);
+    expect(await count("errand_marks where key = $1", [`errand-ask:${instr}`])).toBe(1);
   });
 });
 
@@ -332,15 +327,11 @@ describe("no judge count is reserved for calls that cannot be made", () => {
 });
 
 describe("fix round 4, B-ii and B-iii: within the ask-back's 30 minutes a reply that answers it is never resolved afresh", () => {
-  /** The instruction's record rewritten exactly as 123d53e1 stored a v1 record (padded chunk numbers, no `mapped`, keys without who/score). */
+  /** The instruction's record rewritten as a v1 record (no `mapped`, keys without who/score). */
   async function asV1(instructionId: string): Promise<void> {
     const v2 = (await readRecord(db, instructionId))!;
     const v1 = { v: 1, reason: v2.reason, strong: v2.strong, saidSha256: v2.saidSha256, turns: v2.turns, asked: v2.asked, keys: v2.keys.map((k) => ({ kind: k.kind, key: k.key, verdict: k.verdict, ids: k.ids })) };
-    const encoded = Buffer.from(JSON.stringify(v1), "utf8").toString("base64url");
-    const keys: string[] = [];
-    for (let i = 0, n = 0; i < encoded.length || n === 0; i += 1500, n++) keys.push(`errand-ask:${instructionId}:${String(n).padStart(3, "0")}:${encoded.slice(i, i + 1500)}`);
-    await db.query("delete from errand_marks where key like $1", [`errand-ask:${instructionId}:%`]);
-    await db.query("insert into errand_marks (key) select unnest($1::text[])", [keys]);
+    await db.query("update errand_marks set record = $2 where key = $1", [`errand-ask:${instructionId}`, JSON.stringify(v1)]);
   }
   const lastInstruction = async () => (await db.query<{ id: string }>("select id from errand_instructions order by max_seq desc limit 1")).rows[0]!.id;
 
@@ -366,7 +357,7 @@ describe("fix round 4, B-ii and B-iii: within the ask-back's 30 minutes a reply 
     await settle();
     const first = await turn("Ask North and South about noon.", { minutesAgo: 10 });
     expect(first.got.state).toBe("ambiguous");
-    await db.query("delete from errand_marks where key like $1", [`errand-ask:${await lastInstruction()}:%`]);
+    await db.query("delete from errand_marks where key = $1", [`errand-ask:${await lastInstruction()}`]);
     await reply(first.runId, 9);
     const got = (await turn("Ask North", { minutesAgo: 2 })).got;
     expect(got).toEqual({ state: "ambiguous", handles: [] });

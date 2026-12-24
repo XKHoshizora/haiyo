@@ -170,7 +170,7 @@ describe("a social conversation is no place of memory", () => {
 
   it("the owner's memory never carries a visitor's words into another conversation, and a social conversation is never a place a lookup finds anything in; a group still is (control)", async () => {
     const w = await world("el");
-    const hook = createElsewhere({ db: app.deps.db, config: app.deps.config, realtime: app.realtime, log: app.log });
+    const hook = createElsewhere({ db: app.deps.db, searches: app.deps.searches, config: app.deps.config, realtime: app.realtime, log: app.log });
     const { config, searches, blobs, conversations, reads } = app.deps;
     const deps: ToolDeps = { db: app.deps.db, blobs, searches, config, log: app.log, elsewhere: hook };
     const port = createAgentPort({ db: app.deps.db, config, blobs, realtime: app.realtime, conversations, reads, log: app.log, toolbox: createToolbox(deps) });

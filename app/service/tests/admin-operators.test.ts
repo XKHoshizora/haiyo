@@ -86,9 +86,8 @@ it("lists only the declared fields and mails each committed change once, with th
     const rows = (await db.query("select actor, target_ids, fields from admin_audit where operation_id = $1 and outcome = 'ok'", [operationId])).rows;
     expect(rows).toMatchObject([{ actor: me, target_ids: ["operator:" + operatorId] }]);
     const notices = (await db.query<{ recipient: string; body: string }>(
-      "select recipient, body from mail_outbox where kind = 'operator_action' and strpos(body, $1) > 0 order by recipient",
-      ["操作编号：" + receipt.auditId + "\n"],
-    )).rows;
+      "select recipient, body from mail_outbox where kind = 'operator_action' order by recipient",
+    )).rows.filter((m) => m.body.includes("操作编号：" + receipt.auditId + "\n"));
     expect(notices.map(m => m.recipient).join() === recipients.join()).toBe(true);
     for (const m of notices) {
       expect([phrase, "操作人：" + OWNER_EMAIL, email].every(s => m.body.includes(s))).toBe(true);

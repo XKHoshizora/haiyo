@@ -352,7 +352,7 @@ export function Register({ api, signedIn }) {
 /** A link that verified nothing (one that did ends at the sign-in, or in the app). Keep only the service's outcome across a refresh, never the link's token. */
 export function Verify({ api, error, signedIn }) {
   const mailDelivered = useMailDelivered(api);
-  // (Before the screen is seen: done after it, it would take back the page that a quick press on a link here had just led to.)
+  // (Before the page is shown: a link of it pressed at once would otherwise be taken back by this.)
   useLayoutEffect(() => {
     navigate(error ? `/verify?error=${error}` : "/verify", { replace: true });
   }, [error]);

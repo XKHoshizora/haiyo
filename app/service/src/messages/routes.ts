@@ -16,14 +16,13 @@ import { perPrincipalLimit, type PrincipalLimit } from "../limits.ts";
 import { hasVisibleText, messageText, positiveInt, positiveIntString, searchTerm, uuidParam } from "../schemas.ts";
 import type { Tx } from "../db.ts";
 import { accountEligible, requirePrincipal } from "../session.ts";
-import { withSlot } from "../slots.ts";
 import { ALBUM_MIN, ATTACHMENTS_MAX, wireMessageSchema, type StoredMessage, type WireMessage } from "./model.ts";
 import { principalMapSchema, principalsOf } from "./principals.ts";
 import { ReadMarkers } from "./read-markers.ts";
 import { getMessage, getSentByTxn, listMessages, toWireFor } from "./read.ts";
 import { recallMessage } from "./recall.ts";
 import { discardRemovedFiles } from "./removed.ts";
-import { decodeSearchCursor, inSearchBudget, searchAll, searchConversation } from "./search.ts";
+import { decodeSearchCursor, searchAll, searchConversation, type SearchDeps } from "./search.ts";
 import { MESSAGE_TEXT_MAX, sendMessage, type SendInput } from "./send.ts";
 
 const empty = z.object({});
@@ -396,20 +395,24 @@ export function registerMessageRoutes(app: FastifyInstance, hub?: HubControl | n
     },
   );
 
-  // One budget for both search routes: they are the same expensive read.
+  // One budget for both search routes. Going on (`before`) is not a new search: the page does it by itself while somebody stays on it.
   const searchRate = perPrincipalLimit(app, 30);
-  const searcher = async (req: FastifyRequest): Promise<string> => {
+  /** One search for the caller. It looks no further once their connection is gone: nobody is left to answer. */
+  const search = async <T>(req: FastifyRequest, goesOn: boolean, run: (deps: SearchDeps, me: string) => Promise<T>): Promise<T> => {
     const me = await requirePrincipal(req);
-    await searchRate(req, me.id);
-    return me.id;
+    if (!goesOn) await searchRate(req, me.id);
+    const gone = new AbortController();
+    const leave = () => gone.abort(new AppError(400, "invalid_request"));
+    const { socket } = req.raw;
+    socket?.once("close", leave);
+    try {
+      return await run({ db, searches, config, signal: gone.signal }, me.id);
+    } finally {
+      socket?.off("close", leave);
+    }
   };
-  /**
-   * One search under both bounds: a slot of the caller's (at most 2 in progress; the slot is held until
-   * the search's own transaction ends, even if the client has gone, because the work goes on) and the
-   * search statement timeout.
-   */
-  const search = <T>(me: string, run: (t: Tx) => Promise<T>): Promise<T> =>
-    withSlot(searches, me, () => inSearchBudget(db, config.searchStatementTimeoutMs, run));
+  /** What both routes say of how far they looked (search.ts `Reached`). */
+  const lookedTo = z.string().nullable();
 
   api.get(
     "/api/conversations/:id/search",
@@ -417,13 +420,12 @@ export function registerMessageRoutes(app: FastifyInstance, hub?: HubControl | n
       schema: {
         params: idParams,
         querystring: z.object({ q: searchTerm, before: positiveIntString().optional(), limit: searchLimit.optional() }),
-        response: { 200: z.object({ messages: z.array(wireMessageSchema), nextBefore: z.number().nullable(), principals: principalMapSchema }) },
+        response: { 200: z.object({ messages: z.array(wireMessageSchema), nextBefore: z.number().nullable(), lookedTo, principals: principalMapSchema }) },
       },
     },
     async (req) => {
-      const me = await searcher(req);
       const { q, before, limit = 20 } = req.query;
-      const page = await search(me, (t) => searchConversation(t, me, req.params.id, { q, before, limit }, config));
+      const page = await search(req, before !== undefined, (deps, me) => searchConversation(deps, me, req.params.id, { q, before, limit }, config));
       if (!page) throw notFound();
       return page;
     },
@@ -435,13 +437,12 @@ export function registerMessageRoutes(app: FastifyInstance, hub?: HubControl | n
       schema: {
         params: empty,
         querystring: z.object({ q: searchTerm, before: searchCursor.optional(), limit: searchLimit.optional() }),
-        response: { 200: z.object({ messages: z.array(wireMessageSchema), nextBefore: z.string().nullable(), principals: principalMapSchema }) },
+        response: { 200: z.object({ messages: z.array(wireMessageSchema), nextBefore: z.string().nullable(), lookedTo, principals: principalMapSchema }) },
       },
     },
     async (req) => {
-      const me = await searcher(req);
       const { q, before, limit = 20 } = req.query;
-      return search(me, (t) => searchAll(t, me, { q, before, limit }, config));
+      return search(req, before !== undefined, (deps, me) => searchAll(deps, me, { q, before, limit }, config));
     },
   );
 

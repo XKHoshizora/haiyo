@@ -1,33 +1,8 @@
 // Several attachments in one message, step 0 (design 2026-12-01 §3, §10; T4): no route writes an album yet, so the album
 // specs store their rows straight in the local suite's database, as the service's T0 shape has them, from files uploaded
 // through the real route. Local mode only (the database is reachable only there).
-import { createRequire } from "node:module";
-import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { E2E_DATABASE, REMOTE, SERVICE_DIR, e2eDatabaseUrl } from "./env.mjs";
-
-/** Runs `work(client)` on a connection to the suite's database, inside one transaction (as db.mjs, which refuses any other database). */
-async function inTransaction(work) {
-  if (REMOTE) throw new Error("the database is reachable only in the local suite");
-  const pg = createRequire(path.join(SERVICE_DIR, "package.json"))("pg");
-  const client = new pg.Client({ connectionString: e2eDatabaseUrl() });
-  await client.connect();
-  try {
-    const { rows } = await client.query("select current_database() as name");
-    if (rows[0].name !== E2E_DATABASE) throw new Error(`refusing to change database ${rows[0].name}`);
-    await client.query("begin");
-    try {
-      const out = await work(client);
-      await client.query("commit");
-      return out;
-    } catch (err) {
-      await client.query("rollback");
-      throw err;
-    }
-  } finally {
-    await client.end();
-  }
-}
+import { inTransaction } from "./words.mjs";
 
 /** `person` uploads `file` ({name, mimeType, buffer}) to conversation `conversationId` through the real route; resolves with its id. */
 export async function uploadApi(person, conversationId, file) {

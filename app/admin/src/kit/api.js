@@ -1,4 +1,5 @@
 import { createContext, useContext } from "react";
+import { parseAnswer } from "../../../shared/answers.mjs";
 import { refusalLine } from "./copy.js";
 
 /**
@@ -31,7 +32,7 @@ async function readAnswer(res) {
   const text = await res.text();
   if (text === "") return { json: null };
   try {
-    return { json: JSON.parse(text) };
+    return { json: parseAnswer(text) };
   } catch {
     return null;
   }

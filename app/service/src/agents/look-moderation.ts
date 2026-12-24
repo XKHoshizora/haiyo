@@ -39,9 +39,10 @@ export async function reportLook(
      on conflict (reporter_id, agent_id, revision) where handled_at is null do update
        set note = case when excluded.note = '' then look_reports.note
                        when look_reports.note = '' then excluded.note
-                       else look_reports.note || E'\\n\\n补充\\n' || excluded.note end
+                       else look_reports.note || $5::text || excluded.note end
      returning id, (xmax = 0) as fresh`,
-    [o.reporterId, o.agentId, o.revision, o.note],
+    // (What stands between two notes is a parameter: only that is locked with them, words/statement.ts.)
+    [o.reporterId, o.agentId, o.revision, o.note, "\n\n补充\n"],
   );
   return rows[0] ? { id: rows[0].id, fresh: rows[0].fresh } : null;
 }

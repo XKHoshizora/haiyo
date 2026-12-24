@@ -8,6 +8,7 @@ import type { Db } from "../../db.ts";
 import type { Judge } from "../../judge/client.ts";
 import { countedJudge } from "../../judge/day.ts";
 import { argumentText, type ToolCall, type ToolSpec } from "../../models/gateway.ts";
+import type { Searches } from "../../messages/walk.ts";
 import { createSlots, type Slots } from "../../slots.ts";
 import type { Toolbox } from "../port-impl.ts";
 import { UNUSABLE } from "../runtime/loop.ts";
@@ -119,8 +120,8 @@ export interface RunScope extends RunTicket {
 export interface ToolDeps {
   db: Db;
   blobs: BlobStore;
-  /** The searches in progress (app `Deps.searches`): an Agent's take a slot as a person's do, under its own principal. */
-  searches: Slots;
+  /** Whose batch is looked at next (app `Deps.searches`): an Agent's searches take their turns as a person's do, under its own principal. */
+  searches: Searches;
   /** (`siteTimezone`: the accounting day — when an errand's day numbers start again, `ask_agent`'s `again`.) */
   config: Partial<Pick<Config, "chatChoices">> & Pick<Config, "searchStatementTimeoutMs" | "tools" | "errands" | "siteTimezone" | "judge">;
   log: Pick<FastifyBaseLogger, "error" | "warn" | "info">;
