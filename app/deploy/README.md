@@ -263,6 +263,8 @@ deployment most often sets; every variable there is, with its default and its ra
   minutes with the defaults: a reply whose model may think is cut by no clock but that ceiling). Until then that Agent shows "replying" and
   answers nothing more, the reply takes one of its owner's `AGENT_MAX_CONCURRENT_RUNS` slots and, if it was admitted,
   its hold still counts against the owner's points. Keep the overlap short.
+- **A database that allows 60 connections or more** (`show max_connections`; Postgres allows 100 unless told otherwise). One container
+  holds at most 22 (`app/service/README.md`, `DB_ACQUIRE_TIMEOUT_MS`; two of them are the back office's), and during a deploy two stand side by side.
 - **TLS terminates at the proxy** in front; the service speaks plain HTTP on `PORT` and must be reachable
   only through that proxy (otherwise a client could forge `CLIENT_IP_HEADER`). The proxy must pass WebSocket
   upgrades on `/api/ws`.

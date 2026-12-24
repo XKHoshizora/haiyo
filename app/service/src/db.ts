@@ -65,7 +65,9 @@ export const DEFAULT_STATEMENT_TIMEOUT_MS = 30_000;
 export const DEFAULT_ACQUIRE_TIMEOUT_MS = 10_000;
 
 /**
- * The app's pool of 10 connections. Every connection has `statement_timeout` set, so no statement (lock
+ * The app's pool of 20 connections: what 200 to 300 people at once keep busy (docs/status/2026-12-23-load.md). Many more make a busy
+ * database slower and nobody's answer faster; and during a deploy two pools of these, with the back office's two (admin/auth.ts), stand
+ * side by side in the 100 a Postgres allows unless told otherwise. Every connection has `statement_timeout` set, so no statement (lock
  * waits included) runs longer than `statementTimeoutMs`; a transaction may lower it for itself with
  * `set_config(…, true)`. Time between statements does not count: an upload streaming its body, or a sweep
  * deleting a blob inside its transaction, is not cut off by it. Whoever waits longer than `acquireTimeoutMs`
@@ -82,7 +84,7 @@ export function createDb(
 ): Db {
   const pool = wordsPool({
     connectionString: databaseUrl,
-    max: 10,
+    max: 20,
     statement_timeout: statementTimeoutMs,
     connectionTimeoutMillis: acquireTimeoutMs,
     options: "-c jit=off",

@@ -37,14 +37,14 @@ import { REPORT_QUEUES, reportPage } from "./reports.ts";
  * - every read checks its ONE permission (`people.read`; the person page's 操作记录 `audit.read`, §2d) on the session as it is now;
  * - it runs as a TypeScript function of declared columns in a read-only transaction under the search budget
  *   (`SEARCH_STATEMENT_TIMEOUT_MS`, 3 s) and holds one of the admin reads' slots: at most `ADMIN_READS_AT_ONCE` run at once, whoever asks —
- *   the pool has 10 connections and 8 stay for people; a third read at once is refused (429 `rate_limited`, the slots' own answer) rather
- *   than queued on the pool;
+ *   the pool's other connections stay for people; a third read at once is refused (429 `rate_limited`, the slots' own answer) rather than
+ *   queued on the pool;
  * - two are audited (§2e), each row written BEFORE the answer leaves and its log line after: a lookup (`person.lookup`) with its result
  *   count only — never what was looked up —, and opening a person page (`person.view`) with that person's id. A refusal of either is a row
  *   with its code. The page's tabs (点数流水, 用量, 操作记录) are that page's and write none.
  */
 
-/** §2h: "At most 2 admin reads run at once: the pool has 10 connections, one operator needs a list plus a tab, and 8 stay for people." */
+/** §2h: at most 2 admin reads run at once: one operator needs a list plus a tab, and the rest of the pool stays for people. */
 export const ADMIN_READS_AT_ONCE = 2;
 
 /** Apple's two push environments, in the order push's row lists them. */

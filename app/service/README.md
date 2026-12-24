@@ -370,8 +370,8 @@ answered 503 `busy`. Only statements count, not the time between them, so a long
 blobs is not cut off; migrations run on their own connection and are not subject to it.
 Every connection of the pool has Postgres' `jit` off: compiling a statement took seconds where running it takes milliseconds.
 `SEARCH_STATEMENT_TIMEOUT_MS` (default 3 s) is the same for each batch of a search (see Search).
-`DB_ACQUIRE_TIMEOUT_MS` (default 10 s): the pool has 10 connections; a request that cannot get one within
-this long (or whose new connection takes longer to open) is answered 503 `busy`.
+`DB_ACQUIRE_TIMEOUT_MS` (default 10 s): the pool has 20 connections (`src/db.ts`, which says why so many); a request that
+cannot get one within this long (or whose new connection takes longer to open) is answered 503 `busy`.
 An invalid value stops the service at start-up with a message naming the variable.
 
 `buildApp(deps?: Partial<Deps>, options?: { logStream, sweepInitialDelayMs, answerFloor, allowInsecureLocal, agentWorker, staleRunSweep, proactive })` takes `{ config, db }`;
@@ -834,7 +834,7 @@ amount changes at the next reset (nobody's today moves); a price at once, and a 
 
 **Reads** (task B2, `src/admin/reads/`): each read checks its one permission and runs as a function of declared columns in
 a read-only transaction under `SEARCH_STATEMENT_TIMEOUT_MS` (past it: 503 `busy`), holding one of the admin reads' two
-slots (a third at once: 429 `rate_limited`): the pool keeps 8 connections for people. A lookup writes one audit row
+slots (a third at once: 429 `rate_limited`): the rest of the pool is for people. A lookup writes one audit row
 (`person.lookup`) with its count only; opening a person page one (`person.view`) with the person's id; a refusal of
 either a row with its code. The summary: `{id, handle, disabled, disableMail, displayName, email, emailVerified, joinedAt, invite (hash prefix),
 tier, agents, balance, unreserved, held, free: {used, allowance}, ownAccount, grantLeft, grantBlocked}` — the e-mail and the display

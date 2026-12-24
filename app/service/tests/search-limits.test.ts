@@ -42,7 +42,7 @@ describe("many searches at once", () => {
       all = [a, a, a, a, b].flatMap((who) => [api(app, who, "GET", "/api/search?q=find"), api(app, who, "GET", `/api/conversations/${dm}/search?q=find`)]);
       await vi.waitFor(async () => expect(await held()).toHaveLength(2));
       await new Promise((r) => setTimeout(r, 100));
-      // (Of the pool's ten connections the searches never hold more: the site goes on beside them.)
+      // (Of the pool's connections the searches never hold more: the site goes on beside them.)
       expect(await held()).toHaveLength(2);
     } finally {
       await release();

@@ -8,7 +8,7 @@ import { closeAllSockets, connect, listen } from "./helpers/ws.ts";
 
 /**
  * Concurrency: real parallel HTTP requests (fetch over a listening socket, one TCP connection each)
- * against the real Postgres pool (10 connections). Each scenario states its invariant, runs several
+ * against the real Postgres pool. Each scenario states its invariant, runs several
  * rounds, and checks the invariant against the database, not only against the answers.
  */
 
