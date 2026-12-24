@@ -90,6 +90,32 @@ describe("mail is really sent", () => {
     expect((await db.query("select 1 from mail_outbox where expires_at = created_at + interval '24 hours'")).rowCount).toBe(5);
   });
 
+  test("the last letter to a deleted account loses its address as it is sent, refused for good or given up on; while it is still tried it keeps it", async () => {
+    const recipient = async (id: string) => (await db.query<{ recipient: string }>("select recipient from mail_outbox where id = $1", [id])).rows[0]!.recipient;
+    const letter = () => queue("gone", "account_erased");
+    const sent = await letter();
+    script = [{ status: 500 }];
+    await app.mailSender.runOnce();
+    expect([(await row(sent)).status, await recipient(sent)]).toEqual(["queued", TO]);
+    await due(sent);
+    await app.mailSender.runOnce();
+    expect([(await row(sent)).status, await recipient(sent)]).toEqual(["sent", ""]);
+    expect(seen.at(-1)!.json.to).toEqual([TO]);
+    const refused = await letter();
+    script = [{ status: 422 }];
+    await app.mailSender.runOnce();
+    expect([(await row(refused)).status, await recipient(refused)]).toEqual(["failed", ""]);
+    const late = await letter();
+    expect((await db.query("select 1 from mail_outbox where id = $1 and expires_at = created_at + interval '3 days'", [late])).rowCount).toBe(1);
+    await db.query("update mail_outbox set expires_at = now() where id = $1", [late]);
+    await app.mailSender.runOnce();
+    expect([(await row(late)).status, await recipient(late)]).toEqual(["expired", ""]);
+    // (Any other mail keeps its address until its thirty days are over.)
+    const other = await queue();
+    await app.mailSender.runOnce();
+    expect([(await row(other)).status, await recipient(other)]).toEqual(["sent", TO]);
+  });
+
   test("a queued mail is delivered: provider call as documented, row sent with the provider's id, no memory counter touched", async () => {
     const id = await queue();
     expect((await row(id)).status).toBe("queued");

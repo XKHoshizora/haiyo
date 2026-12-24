@@ -522,7 +522,11 @@ async function review(deps: PipelineDeps, job: ReviewJob, ctx: ReviewContext): P
         return pending.touched.has(noteKey(note.kind, note.id));
       }),
   );
-  const ops = answered.filter((op) => op.op !== "merge" && !falls(op));
+  // A note taken out and written anew in one answer is the new text in its place, in whatever order the two came: the removal is done by it,
+  // and nobody is asked, or told, of it apart. A new text that is the old one is none. (Here, for the one could wait on a card while the
+  // other is done.)
+  const anew = new Set(answered.flatMap((op) => (op.op === "replace" && !falls(op) && op.text !== input.refs.get(op.ref)?.text ? [op.ref] : [])));
+  const ops = answered.filter((op) => op.op !== "merge" && !falls(op) && (op.op === "remove" ? !anew.has(op.ref) : op.op !== "replace" || anew.has(op.ref)));
   // With MEMORY.mergeAuto "on" (the default) a merge's notes are joined in their own words, oldest first (`joinedMerges`), nobody is asked.
   // One whose notes say one same thing is no merge, and one whose joined note cannot be written is skipped: either way nothing happens to
   // its notes. With "off" a merge is ignored. The joined notes are not sorted (no judge): their vault state follows their notes'.
@@ -559,7 +563,7 @@ async function review(deps: PipelineDeps, job: ReviewJob, ctx: ReviewContext): P
     onCard: (op) => agent.memoryAsk && !asks && op.op === "replace" && waiting(op) && pending.texts.some((p) => p.kind === input.refs.get(op.ref)!.kind && sameKey(p.text) === sameKey(op.text)),
   });
   const judging: SortDeps = { db, judge: deps.judge, ownerId: agent.ownerId, config, log };
-  const { ops: changing, asked: wished } = await gateOps(judging, standing, sorted.duplicates, input, ctx.closing);
+  const { ops: changing, asked: wished, heard } = await gateOps(judging, standing, sorted.duplicates, input, ctx.closing);
   if (ctx.closing.aborted) return;
   const complaints = await judgeComplaints(judging, agent.persona, complained, input.manners, ctx.closing);
   if (ctx.closing.aborted) return;
@@ -619,11 +623,13 @@ async function review(deps: PipelineDeps, job: ReviewJob, ctx: ReviewContext): P
     // removes need the owner's words (`needsWords`, `asked`), and they depend on one another (the room check of the one counts on the space
     // the other frees): when ANY of them is held ALL of them are, together in one pending change, the card 先问我再记 produces. Adds apply at
     // once. From a group nothing in place comes this far without the owner's words (`byTheirWord`). With 先问我再记 on everything waits, in a
-    // group too, but what they ask for now in so many words, which is done now: a remove or a lock they asked for, a text they asked to be kept.
+    // group too, but what they ask for now in so many words, which is done now: a remove or a lock they asked for, a text the judgement heard
+    // them ask for. Where it gave no answer, one 「记住」 would let every text of the answer through: they wait on the card. Where there is
+    // nobody to ask, their words are all there is to go by, and it is written now (`gateOps`).
     const auto = !group && !locked.memoryAsk;
     const left = inPlaceLeft(changing, auto);
     const held: Op[] = auto && left.some((op) => needsWords(op, input, asked)) ? left : [];
-    const now = (op: Op): boolean => op.op === "unlock" || (asks && !needsWords(op, input, asked) && (op.op === "remove" || op.op === "lock" || wished.has(op)));
+    const now = (op: Op): boolean => op.op === "unlock" || (asks && !needsWords(op, input, asked) && (op.op === "remove" || op.op === "lock" || heard.has(op)));
     const cards = locked.memoryAsk ? changing.filter((op) => !now(op)) : held;
     const direct = changing.filter((op) => !cards.includes(op));
     if (joins.length > 0) {
@@ -665,7 +671,7 @@ async function review(deps: PipelineDeps, job: ReviewJob, ctx: ReviewContext): P
       });
     // What they asked for and their room could not take, or whose note is not as it was read, is said by name.
     const tell = (undone: readonly Undone[] = []): void => {
-      for (const { op, why, now: text } of undone) if (op.op === "add" ? wished.has(op) : asks) notKept.push(...unkeptOf(op, why === "full" ? "full" : "failed", text, input));
+      for (const { op, why, now: text } of undone) if (op.op === "add" ? wished.has(op) : asks) notKept.push(...unkeptOf(op, why === "full" ? "full" : why === "twice" ? "unsure" : "failed", text, input));
     };
     if (direct.length > 0) {
       const result = await apply(direct, "applied");
@@ -789,13 +795,18 @@ function byTheirWord(
 const repeated = (text: string, said: readonly string[]): string | null =>
   holdsSecret(text, said) ? null : cutToWeight(cleanText(text.replaceAll(UNOPENED_MARK, "")), modelEntryMax());
 
-/** The notice's word for an op that is not done: what it was to write, or else the note it leaves as it is (`now`: that note's text; null: there is none, and nothing to say). */
-function unkeptOf(op: Op, why: "full" | "failed", now: string | null, input: Pick<ReviewInput, "refs" | "said">): Unkept[] {
-  if (op.op === "add") return [{ kind: op.kind, why, text: repeated(op.text, input.said) }];
-  if (!inPlace(op)) return [];
+/**
+ * The notice's word for an op that is not done: what it was to write, or else the note it leaves (`now`: that note's text; null: there is
+ * none, and nothing to say). `unsure`: a forgetting that was not heard, or that the answer itself contradicts: said beside words of forgetting only.
+ */
+function unkeptOf(op: Op, why: "full" | "failed" | "unsure", now: string | null, input: Pick<ReviewInput, "refs" | "said">): Unkept[] {
+  if (op.op === "add" || op.op === "replace") {
+    return [{ kind: op.op === "add" ? op.kind : input.refs.get(op.ref)!.kind, why: why === "unsure" ? "failed" : why, text: repeated(op.text, input.said) }];
+  }
+  if (!inPlace(op) || now === null) return [];
   const { kind } = input.refs.get(op.ref)!;
-  if (op.op === "replace") return [{ kind, why, text: repeated(op.text, input.said) }];
-  return now === null ? [] : [{ kind, why: "untouched", text: repeated(now, input.said) }];
+  if (op.op === "remove" && why === "unsure") return input.said.some((line) => ASKS_TO_FORGET.test(line)) ? [{ kind, why, text: repeated(now, input.said) }] : [];
+  return [{ kind, why: "untouched", text: repeated(now, input.said) }];
 }
 
 /**
@@ -841,13 +852,10 @@ async function notDone(
     }
   }
   if (!is.asks) return unkept;
-  const forgets = input.said.some((line) => ASKS_TO_FORGET.test(line));
   for (const op of [...fallen, ...leftOut]) {
     if (!inPlace(op) || named.has(op.ref)) continue;
     named.add(op.ref);
-    const note = input.refs.get(op.ref)!;
-    if (op.op !== "remove" || fallen.includes(op)) for (const one of unkeptOf(op, "failed", note.text, input)) once(one);
-    else if (forgets) once({ kind: note.kind, why: "unsure", text: repeated(note.text, input.said) });
+    for (const one of unkeptOf(op, fallen.includes(op) ? "failed" : "unsure", input.refs.get(op.ref)!.text, input)) once(one);
   }
   return unkept;
 }
@@ -971,23 +979,31 @@ function vaultBesideVaultRemoves(ops: readonly Op[], answered: readonly Op[], re
  * has its own count so that even a later review has every call it would have had with the gate off.
  * A repeat already went to strength. Leave it to the usual duplicate handling, and leave an unjudged addition to the usual
  * write. Only a settled no with the gate on removes an op, before room, cards and notices are worked out from the same list.
- * `asked`: what the owner asked to be kept (`askedToKeep`), an addition or the new text of a note: with 先问我再记 it is written now, and an
- * addition their room cannot take is named.
+ * `asked`: what the owner asked to be kept (`askedToKeep`), an addition or the new text of a note: an addition their room cannot take is
+ * named. `heard`: those of them the judgement itself says so of, or that nobody is there to be asked about — the gate off, no judge, a
+ * last line of theirs too far on to be shown whole (`turns` null); with 先问我再记 only they are written now.
  */
-async function gateOps(deps: SortDeps, ops: Op[], duplicates: ReadonlySet<string>, input: ReviewInput, closing: AbortSignal): Promise<{ ops: Op[]; asked: ReadonlySet<Op> }> {
+async function gateOps(deps: SortDeps, ops: Op[], duplicates: ReadonlySet<string>, input: ReviewInput, closing: AbortSignal): Promise<{ ops: Op[]; asked: ReadonlySet<Op>; heard: ReadonlySet<Op> }> {
   const { turns } = input;
   const mode = deps.config.memory.writeGate;
   const dropped = new Set<Op>();
   const asked = new Set<Op>();
+  const heard = new Set<Op>();
+  const nobody = turns === null || deps.judge === null || deps.config.judge === null;
+  const hear = (op: Op, result: Awaited<ReturnType<typeof worthKeeping>>, unasked: boolean): void => {
+    if (!askedToKeep(result, input)) return;
+    asked.add(op);
+    if (result === "asked" || unasked) heard.add(op);
+  };
   for (const op of ops) {
     if (closing.aborted) break;
     if (op.op !== "add" || duplicates.has(op.text)) continue;
     // Switched off, nobody judges: the owner's words say what they asked for.
-    if (mode === "off" && askedToKeep("unjudged", input)) asked.add(op);
-    if (mode !== "off") {
+    if (mode === "off") hear(op, "unjudged", true);
+    else {
       count(deps.db, "gate_candidates");
       const result = await worthKeeping(deps, turns, op.text, closing);
-      if (askedToKeep(result, input)) asked.add(op);
+      hear(op, result, nobody);
       if (result === "drop") {
         count(deps.db, "gate_would_drop");
         if (mode === "on") dropped.add(op);
@@ -1000,10 +1016,10 @@ async function gateOps(deps: SortDeps, ops: Op[], duplicates: ReadonlySet<string
     if (closing.aborted) break;
     if (op.op !== "replace") continue;
     const result = await worthKeeping(deps, turns, op.text, closing);
-    if (askedToKeep(result, input)) asked.add(op);
+    hear(op, result, nobody);
     if (result === "drop") count(deps.db, "gate_replace_would_drop");
   }
-  return { ops: dropped.size === 0 ? ops : ops.filter((op) => !dropped.has(op)), asked };
+  return { ops: dropped.size === 0 ? ops : ops.filter((op) => !dropped.has(op)), asked, heard };
 }
 
 /** The duplicate test and the vault sorting for what the ops add or replace, outside any transaction. */

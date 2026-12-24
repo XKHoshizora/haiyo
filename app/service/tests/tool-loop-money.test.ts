@@ -31,8 +31,8 @@ import { closeAllSockets } from "./helpers/ws.ts";
  * `raiseHold`): one admission, its tools' definitions reserved in the context plan with room for what they bring back,
  * and held; before every later call
  * the hold raised — never lowered — to what the reply has cost so far and the most that call can cost (every step it
- * carries), within `TOOLS.maxPoints` and its lane's budgets for another tool round, else for one last call while
- * something is left after what the reply has spent; and one settlement on the rounds' summed usage, each round's
+ * carries), another tool round while what the reply has spent leaves something of its points, of `TOOLS.maxPoints` and of
+ * its lane's budgets, else one last call; and one settlement on the rounds' summed usage, each round's
  * reported usage counted where it has one. On the real port and database, the meter models (METER_ENV: 100
  * micro-points an input token, 1 000 an output token, at most 1 000 output tokens, a context of 100 000; 3 free points a
  * day) and a dear one (`pricey`: 1 000 a token either way, at most 4 096 output tokens), with tools offered through a
@@ -55,7 +55,9 @@ const PRICEY = {
   pdf: false,
   reasoning: [],
 };
-const ENV = { ...METER_ENV, SITE_MODELS: JSON.stringify([...JSON.parse(METER_ENV.SITE_MODELS), PRICEY]) };
+/** The same for free: what a call of it may cost, and the room kept for a last one, are most of a day's points. */
+const PRICEY_FREE = { ...PRICEY, id: "pricey_free", label: "Pricey free", tier: "free", model: "pricey-2" };
+const ENV = { ...METER_ENV, SITE_MODELS: JSON.stringify([...JSON.parse(METER_ENV.SITE_MODELS), PRICEY, PRICEY_FREE]) };
 
 const { app, db } = useApp({ env: ENV, agentWorker: false });
 
@@ -66,6 +68,7 @@ afterEach(async () => {
 const FREE = { source: "site", id: "meter_free" } as const;
 const PAID = { source: "site", id: "meter_paid" } as const;
 const DEAR = { source: "site", id: "pricey" } as const;
+const DEAR_FREE = { source: "site", id: "pricey_free" } as const;
 const POINT = 1_000_000n;
 /** The meter models' output limit and context. */
 const MAX_OUT = 1000;
@@ -131,7 +134,7 @@ const say = async (who: Actor, conv: string, text: string) => {
 
 async function owned(
   name: string,
-  model: typeof FREE | typeof PAID | typeof DEAR | { source: "provider"; providerId: string; model: string } = FREE,
+  model: typeof FREE | typeof PAID | typeof DEAR | typeof DEAR_FREE | { source: "provider"; providerId: string; model: string } = FREE,
   over: Record<string, unknown> = {},
 ) {
   const owner = await signUp(app, name);
@@ -423,7 +426,93 @@ describe("the money of a reply that offers tools", () => {
     expect(record.balance).toBe(costOf(U(3000, 1900)).toString());
   });
 
-  it("the review's case: 6 points of balance, six searches of 3 000 weight each — the last call is held at its own most, every step it carries, above what is left; the reply is charged in full, nothing forgiven", async () => {
+  it("the last points of a day: a reply looks things up again and again while anything is left, whatever its next call could cost; the round that spends the last of them is followed by its last call; the day then shows nothing left, never less", async () => {
+    const { owner, conv } = await owned("lastpoints");
+    // One of the day's 3 free points is left: less than any one of its calls holds.
+    await setFreeUsed(owner.id, 2n * POINT);
+    const look = (n: number) => [{ name: "search", input: { query: `第${n}次` } }];
+    const gateway = scriptedGateway()
+      .callTools(look(1), { usage: U(1000, 300) })
+      .callTools(look(2), { usage: U(1000, 300) })
+      .callTools(look(3), { usage: U(1000, 300) })
+      .reply("找到了。", { usage: U(1000, 300) });
+    await say(owner, conv, "查一查");
+    expect(await toolWorker(gateway).worker.runOnce()).toBe(true);
+    // 0.4 a call: 0.4 and 0.8 spent leave something, 1.2 nothing.
+    expect(gateway.calls.map(isFinal)).toEqual([false, false, false, true]);
+    const run = await runOf(owner.id);
+    expect(run).toMatchObject({ status: "done", hold: "0" });
+    // What passed the day is the site's: two calls at most, the third that found the last 0.2 and the last one.
+    expect(await recordsOf(run.id)).toMatchObject([{ cost: "1600000", free: "1000000", balance: "0", forgiven: "600000" }]);
+    expect(await freeUsed(owner.id)).toBe("3000000");
+    expect(await balanceOf(owner.id)).toBe(0n);
+    await say(owner, conv, "再查一查");
+    expect(await toolWorker(gateway).worker.runOnce()).toBe(true);
+    expect(gateway.calls).toHaveLength(4);
+    expect(await runOf(owner.id)).toMatchObject({ status: "failed", error: "no_quota" });
+  });
+
+  it("the last points of a day: a reply searches the web while it has anything left, whatever its own next calls hold of the day; each search is charged from what is really left", async () => {
+    const cities = ["北京", "上海"];
+    // What is left, the price of a search, the searches: a dear model whose calls may cost some 15 points each and a search at 13, then
+    // two searches at 1, the second of which has only the last of 2 points.
+    let i = 0;
+    for (const [model, left, price, searches] of [[DEAR_FREE, 40n, 13n, 2], [DEAR_FREE, 20n, 13n, 1], [DEAR, 40n, 13n, 2], [FREE, 2n, 1n, 2], [PAID, 2n, 1n, 2]] as const) {
+      const where = `${model.id}, ${left} left`;
+      const { owner, conv } = await owned(`lastsearch${i++}`, model);
+      const config: Config = { ...withTools({ maxPoints: 1000, web: { ...app.deps.config.tools.web, enabled: true, pointsMicroPerSearch: Number(price * POINT) } }), freeDailyMicro: 100n * POINT };
+      const free = model === FREE || model === DEAR_FREE;
+      const dear = model === DEAR || model === DEAR_FREE;
+      await setFreeUsed(owner.id, free ? (100n - left) * POINT : 100n * POINT);
+      if (!free) await grant(db, owner.id, left * POINT);
+      const told: unknown[] = [];
+      const box = webBox();
+      const listening: Toolbox = { ...box, run: async (...args) => {
+        const out = await box.run(...args);
+        told.push(out.output);
+        return out;
+      } };
+      const gateway = cities.slice(0, searches).reduce((g, city) => g.callTools([{ name: SEARCH_WEB, input: { query: `${city} 天气` } }], { usage: U(1000, 300) }), scriptedGateway()).reply("都是晴天。", { usage: U(1000, 300) });
+      await say(owner, conv, `北京和上海天气怎么样？${"想问问你。".repeat(dear ? 1500 : 1)}`);
+      expect(await toolWorker(gateway, listening, config).worker.runOnce()).toBe(true);
+      expect([where, told]).toEqual([where, Array(searches).fill({ held: true })]);
+      // A call costs 1.3 of the dear model and 0.4 of the others: with 2 left the second search has the last 0.2, and only the last call
+      // passes them.
+      const cost = dear ? BigInt(searches + 1) * 1_300_000n + BigInt(searches) * 13n * POINT : 2_400_000n;
+      const passed = dear ? 0n : 400_000n;
+      expect([where, await recordsOf((await runOf(owner.id)).id)]).toMatchObject([where, [
+        free ? { cost: `${cost}`, free: `${cost - passed}`, balance: "0", forgiven: `${passed}` } : { cost: `${cost}`, free: "0", balance: `${cost}`, forgiven: "0" },
+      ]]);
+    }
+  });
+
+  it("a search the engine does not answer gives back what it took of the reply's own hold", async () => {
+    const { owner, conv } = await owned("searchback");
+    await setFreeUsed(owner.id, POINT);
+    const config = withTools({ maxPoints: 100, web: { ...app.deps.config.tools.web, enabled: true, pointsMicroPerSearch: Number(POINT) } });
+    const row = async (id: string) =>
+      (await db.query<Record<"hold" | "over" | "web", string>>("select hold_micro::text as hold, hold_over_micro::text as over, web_micro::text as web from agent_runs where id = $1", [id])).rows[0]!;
+    let during: Awaited<ReturnType<typeof row>> | undefined;
+    const { port } = toolWorker(scriptedGateway(), { ...webBox(), run: async (scope) => {
+      const pre = await scope.holdSearch!();
+      if (typeof pre === "string") return { output: { refused: pre } };
+      during = await row(scope.id);
+      await recordSearch(db, pre, { answered: false }, 1_000_000_000n);
+      return { output: { held: true } };
+    } }, config);
+    await say(owner, conv, "北京天气怎么样？");
+    const ticket = (await port.claimNext())!;
+    expect(isRunEnd(await port.begin(ticket))).toBe(false);
+    const before = await row(ticket.id);
+    // More than the 2 points left is held for its calls: all of them promised, the rest over.
+    expect([BigInt(before.over) > 0n, BigInt(before.hold) - BigInt(before.over)]).toEqual([true, 2n * POINT]);
+    const spent = { usage: U(1000, 300), estimated: { inputChars: 0, outputChars: 0 } };
+    expect((await port.tool(ticket, { id: "s1", name: SEARCH_WEB, input: { query: "北京 天气" } }, new AbortController().signal, undefined, spent)).output).toEqual({ held: true });
+    expect(during).toEqual({ hold: `${BigInt(before.hold) + POINT}`, over: `${BigInt(before.over) + POINT}`, web: `${POINT}` });
+    expect(await row(ticket.id)).toEqual(before);
+  });
+
+  it("the review's case: 6 points of balance, six searches of 3 000 weight each — the next call is held at its own most, every step it carries, above what is left, and may call tools again: something is left; the reply is charged in full, nothing forgiven", async () => {
     const six = Array.from({ length: 6 }, (_, i) => ({ name: "search", input: { query: `第${i}家` } }));
     const gateway = scriptedGateway().callTools(six, { usage: U(1200, 100) });
     const last = gateway.hang();
@@ -433,12 +522,12 @@ describe("the money of a reply that offers tools", () => {
     await say(owner, conv, "附近有什么好吃的？");
     const running = worker.runOnce();
     const call = await last.reached;
-    expect(isFinal(call)).toBe(true);
+    expect(isFinal(call)).toBe(false);
     const run = await runOf(owner.id);
     const spent = costOf(U(1200, 100));
     const ordinary = callMax(holdTokens([gateway.calls[0]!.system, ...textsOf(call)], CONTEXT, MAX_OUT));
     const most = callMax(nextInput(call));
-    // An ordinary call's most would fit what is left; the last call's own most does not — it is held all the same.
+    // An ordinary call's most would fit what is left; this call's own does not — it is held all the same.
     expect(spent + ordinary).toBeLessThan(6n * POINT);
     expect(spent + most).toBeGreaterThan(6n * POINT);
     expect(await holdOf(run.id)).toBe(spent + most);
@@ -454,7 +543,7 @@ describe("the money of a reply that offers tools", () => {
     expect(await holdOf(run.id)).toBe(0n);
   });
 
-  it("the dearest model, at the default limits: six searches and four file reads of 3 000 weight, then the last call held at its own most; reported, nothing is forgiven; unreported, at most what its output estimate passes its output limit by", async () => {
+  it("the dearest model, at the default limits: six searches and four file reads of 3 000 weight, then the next call held at its own most; reported, nothing is forgiven; unreported, at most what its output estimate passes its output limit by", async () => {
     const box: Toolbox = {
       offer: () => ({ tools: [SEARCH, READ], perTool: { search: 6, read_file: 4 }, kinds: { search: "search", read_file: "file" } }),
       run: async (_run, call) => ({ output: "川".repeat(3000), activity: call.name === "read_file" ? "file" : "search" }),
@@ -472,7 +561,7 @@ describe("the money of a reply that offers tools", () => {
     await say(a.owner, a.conv, "附近有什么好吃的？");
     const running = toolWorker(reported, box).worker.runOnce();
     const call = await last.reached;
-    expect(isFinal(call)).toBe(true);
+    expect(isFinal(call)).toBe(false);
     const run = await runOf(a.owner.id);
     const spent = 2000n * 1000n + 300n * 1000n;
     expect(await holdOf(run.id)).toBe(spent + dearMax(nextInput(call, 100_000, 4096)));
@@ -553,15 +642,13 @@ describe("the money of a reply that offers tools", () => {
       { spent: U(100, 10), next: 60_000, answer: "ok", hold: () => costOf(U(100, 10)) + callMax(60_000) },
       // Cheap again: kept.
       { spent: U(100, 10), next: 100, answer: "ok", hold: (before) => before },
-      // Past what is left, while something is left after what was spent: the last call, held at its own most, above it.
-      { spent: U(1000, 100), next: 95_000, answer: "final", hold: () => costOf(U(1000, 100)) + callMax(95_000) },
+      // Past what is left, while something is left after what was spent: another round, held at its own most, above it.
+      { spent: U(1000, 100), next: 95_000, answer: "ok", hold: () => costOf(U(1000, 100)) + callMax(95_000) },
       // Spent exactly what is left: the last call all the same — a reply that has started is never refused for money —,
       // held at what was spent and its most, past what is left.
       { spent: U(0, 10_000), next: 100, answer: "final", hold: () => costOf(U(0, 10_000)) + callMax(100) },
-      // Spent a hundred micro-points less: the last call; what it asks is below the hold, which is kept.
-      { spent: U(9, 9_999), next: 100, answer: "final", hold: (before) => before },
-      // And cheap again after it: kept.
-      { spent: U(9, 9_999), next: 100, answer: "final", hold: (before) => before },
+      // Spent a hundred micro-points less: another round, although it holds over; what it asks is below the hold, which is kept.
+      { spent: U(9, 9_999), next: 100, answer: "ok", hold: (before) => before },
     ];
     for (const [i, step] of steps.entries()) {
       const before = await holdOf(ticket.id);
@@ -572,7 +659,7 @@ describe("the money of a reply that offers tools", () => {
     }
   });
 
-  it("two replies of one owner extending at the same moment cannot both take the same headroom: the account's lock lets one through, and the other gets the last call", async () => {
+  it("two replies of one owner extending at the same moment cannot both be promised the same headroom: the account's lock lets one through, and the other holds the rest over; both go on until each has spent what the other is not promised", async () => {
     const owner = await signUp(app, "twins");
     const first = await mustCreateAgent(app, owner, { model: PAID, persona: "简短地回答。" });
     const second = await mustCreateAgent(app, owner, { model: PAID, persona: "简短地回答。" });
@@ -616,12 +703,21 @@ describe("the money of a reply that offers tools", () => {
       await holder.query("rollback").catch(() => {});
       holder.release();
     }
-    expect([...answers].sort()).toEqual(["final", "ok"]);
-    // Both are held at what they asked: the second above what was left for it, as a last call may be.
+    expect(answers).toEqual(["ok", "ok"]);
+    // Both are held at what they asked, and promised the 8 points between them: 5.2 and 2.8, the rest of the second over.
     expect(await Promise.all(tickets.map((t) => holdOf(t.id)))).toEqual([wanted, wanted]);
+    const overOf = async (id: string) => BigInt((await db.query<{ o: string }>("select hold_over_micro::text as o from agent_runs where id = $1", [id])).rows[0]!.o);
+    const overs = await Promise.all(tickets.map((t) => overOf(t.id)));
+    expect([...overs].sort()).toEqual([0n, 2n * wanted - 8n * POINT]);
+    // The one with less goes on until it has spent its 2.8, never a point of the other's 5.2.
+    const second2 = tickets[overs.findIndex((o) => o > 0n)]!;
+    const none = { inputChars: 0, outputChars: 0 };
+    expect(costOf(U(28_000, 0))).toBe(8n * POINT - wanted);
+    expect(await port.extend(second2, U(27_999, 0), none, 100)).toBe("ok");
+    expect(await port.extend(second2, U(28_000, 0), none, 100)).toBe("final");
   });
 
-  it("the free allowance, what is left between an ordinary call's most and the last call's own most: the last call, made within the room the reply kept for it from its admission (its hold is not raised); the allowance spent with a balance there, the reply goes on, on the balance (Q1); with nothing left of either, the last call all the same", async () => {
+  it("the free allowance, less left than the next call's own most: another round, its most and the renewed room for a last call held; the last of it spent, the last call, made within the room the reply kept for it from its admission (its hold is not raised); the allowance spent with a balance there, the reply goes on, on the balance (Q1); with nothing left of either, the last call all the same", async () => {
     const hits = "川".repeat(3000);
     const two = [
       { name: "search", input: { query: "a" } },
@@ -636,7 +732,7 @@ describe("the money of a reply that offers tools", () => {
       return { output: hits, activity: "search" };
     };
 
-    // 2 points left: an ordinary call's most would fit, the last call's own most (its two steps) does not.
+    // 2 points left: an ordinary call's most would fit, this call's own most (its two steps) does not. Something is left: another round.
     const leave = 2n * POINT;
     const w = await owned("headwindow");
     const windowGateway = scriptedGateway().callTools(two, { usage: U(1000, 50) });
@@ -644,7 +740,7 @@ describe("the money of a reply that offers tools", () => {
     await say(w.owner, w.conv, "查一查");
     const running = toolWorker(windowGateway, toolbox(leaving(w.owner.id, leave))).worker.runOnce();
     const call = await last.reached;
-    expect(isFinal(call)).toBe(true);
+    expect(isFinal(call)).toBe(false);
     const run = await runOf(w.owner.id);
     const spent = costOf(U(1000, 50));
     const ordinary = callMax(holdTokens([windowGateway.calls[0]!.system, ...textsOf(call)], CONTEXT, MAX_OUT));
@@ -660,12 +756,32 @@ describe("the money of a reply that offers tools", () => {
     const lastCallRoom = callMax(Math.min(firstInput + growth, CONTEXT - MAX_OUT + TOOL_PREAMBLE_TOKENS));
     expect([...new Set(held)]).toEqual([firstCall + lastCallRoom]);
     expect(spent + most).toBeLessThanOrEqual(held[0]!);
-    expect(await holdOf(run.id)).toBe(held[0]);
+    // The room is renewed for the call after this one: this call's input and what one round can add.
+    expect(await holdOf(run.id)).toBe(spent + most + callMax(Math.min(nextInput(call) + growth, CONTEXT - MAX_OUT + TOOL_PREAMBLE_TOKENS)));
     last.release("就这两家。", { usage: U(3000, 100) });
     await running;
     const cost = costOf(plus(U(1000, 50), U(3000, 100)));
     expect(await recordsOf(run.id)).toMatchObject([{ cost: cost.toString(), free: cost.toString(), balance: "0", forgiven: "0" }]);
     expect(await freeUsed(w.owner.id)).toBe((3n * POINT - leave + cost).toString());
+
+    // Its first round spends the one point there is: the last call, within the room kept for it since its admission.
+    const end = await owned("headend");
+    await setFreeUsed(end.owner.id, 2n * POINT);
+    const endGateway = scriptedGateway().callTools(two, { usage: U(1000, 900) });
+    const ending = endGateway.hang();
+    await say(end.owner, end.conv, "查一查");
+    let admitted = 0n;
+    const endRunning = toolWorker(endGateway, toolbox(async () => {
+      admitted = await holdOf((await runOf(end.owner.id)).id);
+      return { output: hits, activity: "search" };
+    })).worker.runOnce();
+    const endCall = await ending.reached;
+    expect(isFinal(endCall)).toBe(true);
+    expect(costOf(U(1000, 900)) + callMax(nextInput(endCall))).toBeLessThanOrEqual(admitted);
+    expect(await holdOf((await runOf(end.owner.id)).id)).toBe(admitted);
+    ending.release("就这两家。", { usage: U(3000, 100) });
+    await endRunning;
+    expect(await recordsOf((await runOf(end.owner.id)).id)).toMatchObject([{ free: "1000000", balance: "0", forgiven: costOf(U(3000, 100)).toString() }]);
 
     // The allowance spent while the tools ran, a balance there: the two pots together still cover the next round, so it is
     // an ordinary one, not the last (Q1: the allowance first, then the balance, mid-reply too), and it answers. What it

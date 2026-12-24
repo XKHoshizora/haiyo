@@ -1,6 +1,6 @@
 import type { Tx } from "../../db.ts";
 import { handleOf } from "../../principals/store.ts";
-import type { ReportOutcome, ReportReason } from "../../social/reports.ts";
+import { ownAgentSql, type ReportOutcome, type ReportReason } from "../../social/reports.ts";
 import type { Page } from "./people.ts";
 
 /**
@@ -31,10 +31,13 @@ interface ReportRow {
   conversationId: string | null;
   /** Whether the reporter attached the message (its words are material: 查看举报材料). */
   attached: boolean;
+  /** Whether it is of what the reporter's own Agent said: disabling that Agent changes nothing for its owner. */
+  ownAgent: boolean;
   reporterId: string;
   createdAt: string;
   reason: ReportReason | "look";
-  outcome: ReportOutcome | null;
+  /** `files`: closed by removing some files of the message, which stands (stored `hidden`, as the message's own removal is). */
+  outcome: ReportOutcome | "files" | null;
   disabled: boolean;
   agentGone: boolean;
   /** Only with `people.read`. */
@@ -76,9 +79,9 @@ export async function reportPage(
   const gone = "a.principal_id is null or a.deleted_at is not null";
   const { rows } = await t.query<Omit<ReportRow, "createdAt"> & { createdAt: Date }>(
     `select r.id, ${looks ? "'look'" : "r.target_kind"} as kind, r.agent_id as "agentId", ${looks ? "null::uuid" : "r.person_id"} as "personId",
-            ${looks ? "null::uuid" : "r.conversation_id"} as "conversationId", ${looks ? "false" : "r.message_attached"} as attached,
+            ${looks ? "null::uuid" : "r.conversation_id"} as "conversationId", ${looks ? "false" : "r.message_attached"} as attached, ${ownAgentSql("r")} as "ownAgent",
             r.reporter_id as "reporterId", r.created_at as "createdAt",
-            ${looks ? "'look' as reason, null::text as outcome" : "r.reason, r.outcome"},
+            ${looks ? "'look' as reason, null::text as outcome" : "r.reason, case when r.outcome = 'hidden' and exists (select 1 from messages fm where fm.id = r.message_id and fm.removed_at is null) then 'files' else r.outcome end as outcome"},
             a.disabled_at is not null as disabled, r.agent_id is not null and (${gone}) as "agentGone"
             ${names ? `,
             case when not (${gone}) and ${present("ap")} then ${who("ap")} end as agent,

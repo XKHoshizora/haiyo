@@ -48,7 +48,7 @@ export interface MailLayout {
   links?: { lead: string; url: string }[];
   /** The address a person can copy when the button does not open: shown as plain visible text. */
   fallbackUrl?: string;
-  /** The small grey footer: how long the link works (if it says), then the copy-the-address help, then the "not you? ignore this mail" line. */
+  /** The small grey footer: how long the link works (if it says), then the copy-the-address help, then the closing line ("not you? ignore this mail"). */
   lifetime?: string;
   notYou: string;
 }

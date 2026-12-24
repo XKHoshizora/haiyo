@@ -5,7 +5,8 @@ import { mailJudgeAlert } from "../src/admin/alerts.ts";
 import { bootstrapOwner } from "../src/admin/operators.ts";
 import { mailPolicy } from "../src/auth/mailer.ts";
 import { createJudge, JudgeError } from "../src/judge/client.ts";
-import { DOWN_AFTER_FAILURES, DOWN_AFTER_MS, JudgeWatch, KNOWN_FOR_MS } from "../src/judge/watch.ts";
+import { JudgeWatch } from "../src/judge/watch.ts";
+import { DOWN_AFTER_FAILURES, DOWN_AFTER_MS, KNOWN_FOR_MS } from "../src/streaks.ts";
 import { ADMIN_ENV, clearOperators, OWNER_EMAIL, setOperatorPassword } from "./helpers/operators.ts";
 import { useApp } from "./helpers/harness.ts";
 

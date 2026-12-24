@@ -37,6 +37,20 @@ describe("the mail's retention", () => {
     expect(await ids("select id::text as id from mail_outbox")).toEqual([...kept].sort());
   });
 
+  it("a last letter to a deleted account that nobody sends (mail only written, or no longer sent) loses its address once its three days are over", async () => {
+    const letter = async (deliver: boolean, daysAgo: number) => {
+      const id = await mailRow(daysAgo, "queued", deliver, 3 - daysAgo);
+      await db.query("update mail_outbox set kind = 'account_erased' where id = $1", [id]);
+      return id;
+    };
+    const waiting = await letter(false, 2);
+    const over = [await letter(false, 4), await letter(true, 4)];
+    const other = await mailRow(4, "queued", false, -1);
+    await sweepMail(db);
+    const left = async (id: string) => (await db.query<{ recipient: string }>("select recipient from mail_outbox where id = $1", [id])).rows[0]!.recipient;
+    expect([await left(waiting), await left(over[0]!), await left(over[1]!), await left(other)]).toEqual(["someone@example.test", "", "", "someone@example.test"]);
+  });
+
   it("deletes Better Auth's verification rows past their expiry and keeps the live ones", async () => {
     await link("old-a", -1);
     await link("old-b", -60 * 24 * 40);

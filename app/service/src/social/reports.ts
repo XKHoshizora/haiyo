@@ -23,6 +23,8 @@ export type ReportOutcome = "disabled" | "dismissed" | "hidden";
  */
 export const reported = z.object({ id: z.string(), fresh: z.boolean() });
 export type Reported = z.infer<typeof reported>;
+/** SQL: the report `r` is of what its reporter's own Agent said. */
+export const ownAgentSql = (r: string): string => `exists (select 1 from principals own where own.id = ${r}.agent_id and own.owner_id = ${r}.reporter_id)`;
 
 // Keep the original queue category. A new reason belongs beside the new note, even if the reporter wrote nothing.
 // Append inside the upsert so two submissions arriving together cannot overwrite one another. The notes are locked, and so is what

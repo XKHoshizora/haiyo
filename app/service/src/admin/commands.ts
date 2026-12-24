@@ -289,8 +289,8 @@ export async function dispatch(env: DispatchEnv, registry: Registry, s: Operator
 export function registerCommandRoutes(app: FastifyInstance, op: OperatorAuth, surface: { surface: "admin" }): void {
   const db = app.deps.db;
   const { config, errands, sessions } = app.deps;
-  const removed = (conversationId: string, seq: number, keys: string[]) => {
-    if (app.hasDecorator("realtime")) void app.realtime.pushRemoved(conversationId, seq);
+  const removed = (conversationId: string, seq: number, keys: string[], files?: string[]) => {
+    if (app.hasDecorator("realtime")) void app.realtime.pushRemoved(conversationId, seq, { files });
     return discardRemovedFiles(app.deps, keys, app.log);
   };
   const timersChanged = (conversationId: string) => {
@@ -386,8 +386,14 @@ export function registerCommandRoutes(app: FastifyInstance, op: OperatorAuth, su
             kind: z.enum(["agent", "look", "person", "group", "message"]),
             note: z.string(),
             hasPicture: z.boolean(),
-            // A message report the reporter attached the message to: that one message, its words and its files' names.
-            message: z.object({ text: z.string(), files: z.array(z.string()) }).optional(),
+            // A message report the reporter attached the message to: that one message, its words, its files' names and what its card says.
+            message: z
+              .object({
+                text: z.string(),
+                files: z.array(z.object({ id: z.string(), name: z.string(), inline: z.boolean(), index: z.number().int() })),
+                more: z.array(z.object({ label: z.string(), text: z.string() })).optional(),
+              })
+              .optional(),
           }),
         },
       },

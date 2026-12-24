@@ -5,7 +5,7 @@ import type { Db, Tx } from "../../../db.ts";
 import type { ChargeTo } from "../../../metering/admit.ts";
 import { ADMITTED_PRICE_SQL, admittedPrice, chargeableModelMicro, costSoFarMicro, type Price } from "../../../metering/prices.ts";
 import { friendRoomFor, othersRoomFor } from "../../../metering/others.ts";
-import { fuseCost, inBand, searchCharge, tool } from "../../../metering/pool.ts";
+import { fuseCost, inBand, searchCharge, toolInReply } from "../../../metering/pool.ts";
 import { lockPots, readParts } from "../../../metering/wallet.ts";
 import { searchRoom, siteNumber } from "../../../site-numbers.ts";
 import { budgetReachedWith, type Lane } from "../../runs.ts";
@@ -34,8 +34,8 @@ import { WEB_LANE_BUDGET, WEB_NO_MONEY, WEB_REPLY_CAP, WEB_SITE_DAY, WEB_UNAVAIL
  * Which bound refused a search at the pre-hold — each its own words for the model and its own metric (port-impl.ts
  * `holdSearch`), so what bites after go-live can be read off the log: the reply's `TOOLS.maxPoints` (`reply_cap`), a
  * budget of its lane (`lane_budget`: the others' daily, the proactive daily, the chain budget), the owner's points
- * (`no_points`: nothing is left of them beside every promise), the site's money fuse (`site_fuse`); `unavailable`: the run is not one
- * a search can be held for.
+ * (`no_points`: nothing is left of them beside the other replies' promises and what this one has spent), the site's money fuse
+ * (`site_fuse`); `unavailable`: the run is not one a search can be held for.
  * Errands milestone 2 (R6, D11; `errandSearch`), an errand run's search once steps are built: `errand` — the errand no longer admits
  * the run (an End committed meanwhile, the run interrupted, its revision no longer the errand's); `step_searches` — the run's own
  * searches reached `ERRANDS.stepSearches`; `thread_searches` — its side's searches in the thread reached `ERRANDS.threadSearchesPerSide`.
@@ -80,10 +80,12 @@ export interface HeldSearch {
   runId: string;
   priceMicro: bigint;
   /**
-   * What was held for it on the owner's pots: the price, or the last of them (pool.ts `tool`); absent: the price. The most the owner
-   * pays of it (`web_charge_micro`).
+   * What was held for it on the owner's pots: the price, or the last of them (pool.ts `toolInReply`); absent: the price. The most the
+   * owner pays of it (`web_charge_micro`).
    */
   heldMicro?: bigint;
+  /** Of that, what the reply's own calls were promised until then and now hold over (pool.ts `toolInReply`); absent: nothing. */
+  yieldedMicro?: bigint;
 }
 
 /** The site's money fuse a day, in micro-USD (`TOOLS.web.siteUsdPerDay`). */
@@ -133,8 +135,8 @@ const STILL_HOLDS = "id = $1 and status = 'running' and money_rule = 1 and not e
  * - answered: one more of the searches its reply counts (`web_searches`), charged (`web_charge_micro`) the lesser of what was held for it
  *   (`heldMicro`: the price, or the last of the owner's points) and the price scaled by the actual, rounded up, never above the price
  *   (pool.ts `searchCharge`) — so one search's saving never pays another's shortfall;
- * - not answered: no search of the reply's and nothing to pay, and what was held for it is given back at once, so that the last of the
- *   owner's points, held for a search that failed, can still pay for the next try;
+ * - not answered: no search of the reply's and nothing to pay, and what was held for it is given back at once (what the reply's own calls
+ *   had yielded, to them), so that the last of the owner's points, held for a search that failed, can still pay for the next try;
  * - either only while the run's hold stands (`STILL_HOLDS`): a settled run keeps what it was charged. Under the run's row alone: a hold
  *   is only ever raised under the account's lock, and whoever reads it higher than it is now promises less, never more;
  * - the day's money in the site's fuse takes the actual in place of the estimate, never below 0 (pool.ts `fuseCost`): the vendor may bill
@@ -164,7 +166,10 @@ export async function recordSearch(
       ]);
       charged = answered.rowCount === 1;
     } else if (heldFor > 0n) {
-      await t.query(`update agent_runs set web_micro = web_micro - $2::bigint, hold_micro = hold_micro - $2::bigint where ${STILL_HOLDS}`, [held.runId, heldFor.toString()]);
+      await t.query(
+        `update agent_runs set web_micro = web_micro - $2::bigint, hold_micro = hold_micro - $2::bigint, hold_over_micro = hold_over_micro - $3::bigint where ${STILL_HOLDS}`,
+        [held.runId, heldFor.toString(), (held.yieldedMicro ?? 0n).toString()],
+      );
     }
     if (delta === 0n) return { ignored, at80: false, charged };
     const { rowCount } = await t.query("update web_search_days set spent_micro_usd = greatest(0, spent_micro_usd + $3) where scope = $1 and day = $2::date", [
@@ -189,15 +194,17 @@ export async function recordSearch(
  *    one's price, no chain budget
  *    reached (runs.ts `budgetReachedWith`; `lane_budget`), and for an ordinary reply to others, the owner's one number not
  *    reached by that spend less this search's price (the last spend may pass it) beside others' use today and what the owner's other replies for others hold
- *    (metering/others.ts `othersRoomFor`, admission's measure, under the account lock; `lane_budget`); and on the owner's pots beside every
- *    promise (pool.ts `tool`, class `AB` whatever the model's tier — the allowance first at settlement —, under the account lock) the
+ *    (metering/others.ts `othersRoomFor`, admission's measure, under the account lock; `lane_budget`); and on the owner's pots beside the
+ *    other replies' promises and what this one's own calls have spent, not what they hold for calls to come (pool.ts `toolInReply`, class
+ *    `AB` whatever the model's tier — the allowance first at settlement —, under the account lock) the
  *    price held whole when it fits, else the last of what they leave (owner's ruling 2026-12-12: while anything is left the next spend
  *    goes through; the rest of the price is the site's, charged to no one and recorded nowhere); refused only when nothing is left
  *    (`no_points`). In an Agent group a turn on the friend share is held to that share and the number by the same measure
  *    (metering/others.ts `friendRoomFor`; `lane_budget`);
  * 3. today's money fuse of the whole site (`takeFuse`, at the configured estimate) — past it, refused (`site_fuse`, and
  *    all of the above given back);
- * 4. `web_micro` and `hold_micro` each + what was held (the price, or the last of the pots), on the run, in one statement. Nothing is
+ * 4. `web_micro` and `hold_micro` each + what was held (the price, or the last of the pots), on the run, and `hold_over_micro` + what its
+ *    own calls yielded of their promise, in one statement. Nothing is
  *    charged or counted yet: the engine has not answered (`recordSearch`, which charges at most this, so the run's `web_charge_micro`
  *    never passes its `web_micro`: migration 066's `agent_runs_web_charge`). The rest of the price is recorded nowhere on the run or its
  *    usage record (the site's fuse counts the search's real cost).
@@ -256,9 +263,13 @@ export async function holdSearch(
   // This search's price aside (owner's ruling 2026-12-12): the last spend may pass the number, never be refused for what it would cost.
   if (o.lane.lane !== "own" && !(await (o.lane.agentGroup ? friendRoomFor : othersRoomFor)(t, config, o.run.ownerId, o.run.id, spent - price, at))) throw new SearchRefused("lane_budget");
   const { pots } = await lockPots(t, config, o.run.ownerId, at);
-  // Held: the price, or the last of what the pots have left (pool.ts `tool`); refused only when nothing is left.
-  const part = tool(pots, await readParts(t, o.run.ownerId, null, ledgerForMoney(config)), { run: o.run.id, cls: "AB", x: price });
-  if (part === null) throw new SearchRefused("no_points");
+  // Held: the price, or the last of what the pots have left (pool.ts `toolInReply`); refused only when nothing is left. (Of a run's parts
+  // its model's comes first: wallet.ts `partsOf`.)
+  const parts = await readParts(t, o.run.ownerId, null, ledgerForMoney(config));
+  const mine = site && hold > 0n ? (parts.find((p) => p.run === o.run.id) ?? null) : null;
+  const search = toolInReply(pots, parts, { run: o.run.id, x: price, model: mine, spent: model });
+  if (search === null) throw new SearchRefused("no_points");
+  const heldMicro = search.part.promised;
   // Last of the rows it takes: the site's (see above).
   const day = siteDay(at, config.siteTimezone);
   const estimate = BigInt(web.costMicroUsdPerSearch);
@@ -268,10 +279,10 @@ export async function holdSearch(
   await t.query(
     // Only held: the search is charged and counted once the engine has answered (`recordSearch`), at most this. The rest of the price is
     // the site's and is recorded nowhere on the run (the site's fuse counts its real cost).
-    "update agent_runs set web_micro = web_micro + $2::bigint, hold_micro = hold_micro + $2::bigint where id = $1",
-    [o.run.id, part.promised.toString()],
+    "update agent_runs set web_micro = web_micro + $2::bigint, hold_micro = hold_micro + $2::bigint, hold_over_micro = hold_over_micro + $3::bigint where id = $1",
+    [o.run.id, heldMicro.toString(), search.yielded.toString()],
   );
-  return { day, estimateMicroUsd: estimate, at80: taken.at80, runId: o.run.id, priceMicro: price, heldMicro: part.promised };
+  return { day, estimateMicroUsd: estimate, at80: taken.at80, runId: o.run.id, priceMicro: price, heldMicro, yieldedMicro: search.yielded };
 }
 
 /**

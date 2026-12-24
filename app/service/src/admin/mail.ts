@@ -59,8 +59,9 @@ const REPORTED: Readonly<Record<ReportedKind, string>> = {
   person: "有人举报了一个人。",
   group: "有人举报了一个群。",
   message: "有人举报了一条消息。",
+  ownMessage: "有人举报了自己的 Agent 说的一条消息。",
 };
-export type ReportedKind = "agent" | "look" | "person" | "group" | "message";
+export type ReportedKind = "agent" | "look" | "person" | "group" | "message" | "ownMessage";
 
 export function reportReceivedMail(what: ReportedKind, origin: string | null, last = false): { subject: string; body: string } {
   return {
@@ -80,16 +81,17 @@ export function reportReceivedMail(what: ReportedKind, origin: string | null, la
 /**
  * To the person whose message an operator removed (`message.hide`, src/admin/commands/reports.ts) — or, for an Agent's message, its owner:
  * plainly what happened and where to write. Which message and where it was are not in it (a mailbox is no place for a conversation's
- * words); the person sees the removal in the chat itself.
+ * words); the person sees the removal in the chat itself. `files`: that many of its files were removed and the message stands; null: all of it.
  */
-export function contentRemovedMail(byAgent: string | null): { subject: string; body: string } {
+export function contentRemovedMail(byAgent: string | null, files: number | null = null): { subject: string; body: string } {
+  const message = `${byAgent === null ? "你" : `你的 Agent ${byAgent} `}在 ${PRODUCT_NAME} 发的一条消息`;
   return {
-    subject: `${PRODUCT_NAME}：你的一条消息被管理员移除了`,
+    subject: files === null ? `${PRODUCT_NAME}：你的一条消息被管理员移除了` : `${PRODUCT_NAME}：你的一条消息里有文件被管理员移除了`,
     body: [
       "你好，",
-      byAgent === null
-        ? `你在 ${PRODUCT_NAME} 发的一条消息违反了服务条款，管理员已经把它移除，大家看到的是“已被管理员移除”。`
-        : `你的 Agent ${byAgent} 在 ${PRODUCT_NAME} 发的一条消息违反了服务条款，管理员已经把它移除，大家看到的是“已被管理员移除”。`,
+      files === null
+        ? `${message}违反了服务条款，管理员已经把它移除，大家看到的是“已被管理员移除”。`
+        : `${message}里有 ${files} 个文件违反了服务条款，管理员已经移除，大家在原来的位置看到的是“已被管理员移除”。这条消息的其他内容还在。`,
       "如果你觉得是误会，请回复这封邮件。",
     ].join("\n"),
   };
@@ -136,6 +138,20 @@ export function modelAlertMail(id: string, failed: number, reason: string) {
       `过去 15 分钟，站点模型 ${id} 有 ${failed} 条回复失败，没有一条成功。`,
       `最常见的原因：${reason}。`,
       "请登录运营后台，到「模型与功能」查看。",
+    ].join("\n"),
+  };
+}
+
+/** A vendor that refuses the site's key or account, told once for all the models called there. */
+export function vendorAlertMail(vendor: string, refused: number, reason: string, models: readonly string[]) {
+  return {
+    subject: `${PRODUCT_NAME} 运营后台：供应商 ${vendor} 拒绝了站点的请求`,
+    body: [
+      "你好，",
+      `供应商 ${vendor} 接连拒绝了站点的 ${refused} 次请求，中间没有一次成功。`,
+      `原因：${reason}。`,
+      `站点在这家用的模型：${models.join("、")}。设了备用模型的，先由备用模型回答；其余的现在回答不了。`,
+      "请到对方网站查看账户；密钥在运营后台的「供应商」或「外部服务」里，可以在那里更换。",
     ].join("\n"),
   };
 }

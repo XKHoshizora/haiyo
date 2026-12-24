@@ -426,8 +426,9 @@ describe("the facts have one reader", () => {
     // And in code: the key named as a string, or a body's member, only where it is read for the context, written by the
     // post, and listed as a context-only key (review M5) — and, by name only, in the errands' opening loader, which never reads it:
     // a reply whose body HAS the key is kept out of an opening (errands B4a, `NOT_MATERIAL_FREE`, Postgres `?|`) — and in the list of
-    // what is locked as one piece (`ONE_PIECE`), which knows the key so that nothing under it is ever stored for anybody to read.
-    expect(named(/["']toolCalls["']|body\??\.\s*toolCalls|body\??\[\s*["'`]toolCalls/)).toEqual(["agents/context.ts", "agents/conversation.ts", "errands/loaders.ts", "messages/model.ts", "words/lock.ts"]);
+    // what is locked as one piece (`ONE_PIECE`), which knows the key so that nothing under it is ever stored for anybody to read — and,
+    // to drop it, where a file is taken out of a reply that stays (messages/removed.ts `takeOutFiles`).
+    expect(named(/["']toolCalls["']|body\??\.\s*toolCalls|body\??\[\s*["'`]toolCalls/)).toEqual(["agents/context.ts", "agents/conversation.ts", "errands/loaders.ts", "messages/model.ts", "messages/removed.ts", "words/lock.ts"]);
     expect(CONTEXT_ONLY_KEYS).toContain("toolCalls");
     // The rolling summary and the memory review read a message's text (and attachment, event) by name, never its whole body:
     // no `m.body` that is not followed by a key (`->`), or by the keys it must not have (`?|`), and not the columns the wire's reader takes

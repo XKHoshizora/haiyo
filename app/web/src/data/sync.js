@@ -864,8 +864,8 @@ export function start(
         setModel(setLookRevision(setPrincipalHandle(setAvatarVersion(model, event.id, event.avatarVersion), event.id, event.handle), event.id, event.lookRevision));
         return;
       case "removed":
-        setModel(applyRemoved(model, event.conversationId, event.seq, event.recalled === true));
-        needsCount(event.conversationId);
+        setModel(applyRemoved(model, event.conversationId, event.seq, event.recalled === true, Array.isArray(event.files) ? event.files : null));
+        if (!event.files) needsCount(event.conversationId);
         return;
       case "remark":
         // My own 备注名 for someone, changed on another device of mine (or this one): as it is now, wherever they are held. Only my own

@@ -6,7 +6,7 @@ import { useStore } from "../data/store.jsx";
 import { BLOCK_MEANS } from "../data/blockCopy.js";
 import { friendErrorText, socialErrorText } from "../data/errorTexts.js";
 import { iBlocked } from "../state/social.js";
-import { nameOf, ownerOf } from "../state/selectors.js";
+import { isMyAgent, nameOf, ownerOf } from "../state/selectors.js";
 import { ME } from "../data/identities.js";
 import { Btn, Modal } from "../ui/primitives.jsx";
 import { useAction } from "./useAction.js";
@@ -37,7 +37,9 @@ export function ReportModal({ target: given, agentId, onClose, returnTo }) {
   const { state, actions, dispatch } = useStore();
   const { busy, run } = useAction();
   const target = given ?? { kind: "agent", agentId };
-  const [reason, setReason] = useState("spam");
+  // What my own Agent said (a bad answer): none of the first three reasons is likely, nobody is there to be told, and it is my own chat.
+  const ownAgent = target.kind === "message" && isMyAgent(state, target.senderId);
+  const [reason, setReason] = useState(ownAgent ? "other" : "spam");
   const [note, setNote] = useState("");
   const [attach, setAttach] = useState(true);
   const [offer, setOffer] = useState(null);
@@ -134,7 +136,7 @@ export function ReportModal({ target: given, agentId, onClose, returnTo }) {
           {ATTACH_LINE}
         </label>
       )}
-      <p className="muted">被举报的人不会知道是谁举报的。</p>
+      <p className="muted">{ownAgent ? "管理员看不到这个聊天里的其他内容。" : "被举报的人不会知道是谁举报的。"}</p>
     </Modal>
   );
 }

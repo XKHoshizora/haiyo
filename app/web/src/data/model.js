@@ -383,10 +383,12 @@ function withoutOthersPrivate(state, type, wires) {
   if (Array.isArray(wires)) wires = wires.map(m => {
     const recalls = state.recalls?.[m?.conversationId];
     const hidden = state.hiddenByOperator?.[m?.conversationId];
-    if (!recalls && !hidden) return m;
+    const files = state.hiddenFiles?.[m?.conversationId];
+    if (!recalls && !hidden && !files) return m;
     const removed = seq => recalls?.has(seq) || hidden?.has(seq);
     if (removed(m.seq) && !m.removed) return removedMessage(m, recalls?.has(m.seq));
-    m = withoutRemovedSources(m, source => removed(source.seq));
+    if (files) m = withoutFiles(m, files);
+    m = withoutRemovedSources(m, source => removed(source.seq) || files?.has(source.id));
     if (m.replyTo?.visible && removed(m.replyTo.seq)) {
       const reason = recalls?.has(m.replyTo.seq) ? { recalled: true } : {};
       return { ...m, replyTo: { seq: m.replyTo.seq, visible: false, ...reason } };
@@ -898,8 +900,8 @@ export function applySync(state, sync) {
   const sameOwner = state.owner === null || state.owner === meId;
   // What was removed while this client was away (a recall, an operator's removal) is not among the newest messages it just read: the
   // service lists the recent removals, and a copy held anywhere, however old, loses its words like on the live push — before anything
-  // held is counted below.
-  for (const r of sync.removed ?? []) state = withoutWords(state, r.conversationId, r.seq, r.recalled === true);
+  // held is counted below. (With `files` the message stays and loses those alone.)
+  for (const r of sync.removed ?? []) state = r.files ? withoutFilesOf(state, r.conversationId, r.seq, r.files) : withoutWords(state, r.conversationId, r.seq, r.recalled === true);
   // A reconnect can miss both gone and the next invitation. A new join loses the old windows,
   // pending reads and private material just as gone would. A different seat on the same stay keeps them.
   for (const entry of sync.conversations) {
@@ -997,6 +999,7 @@ export function applySync(state, sync) {
     windows: detached,
     recalls: sameOwner ? filterValues(state.recalls ?? {}, (_set, id) => id in conversations) : {},
     hiddenByOperator: sameOwner ? filterValues(state.hiddenByOperator ?? {}, (_set, id) => id in conversations) : {},
+    hiddenFiles: sameOwner ? filterValues(state.hiddenFiles ?? {}, (_set, id) => id in conversations) : {},
     stays: bumpStays(state.stays, dropped),
     takenOut: sync.takenOut ?? [],
     runs,
@@ -1140,6 +1143,7 @@ export function applyGone(state, conversationId) {
     windows: without(state.windows, conversationId),
     recalls: without(state.recalls ?? {}, conversationId),
     hiddenByOperator: without(state.hiddenByOperator ?? {}, conversationId),
+    hiddenFiles: without(state.hiddenFiles ?? {}, conversationId),
     stays: bumpStays(state.stays, [conversationId]),
     runs: without(state.runs, conversationId),
     streams: run ? without(state.streams, run.id) : state.streams,
@@ -2127,8 +2131,70 @@ function withoutRemovedSources(m, removed) {
   return { ...m, attachment };
 }
 
-/** A removal told on its own (a push, a message read again): the copies held lose their words, and it is no line to count any more. */
-export function applyRemoved(state, conversationId, seq, recalled = false) {
+/**
+ * `m` without the files `gone` (ids) that an operator took out of it, as the service sends it from then on: the files left, and in
+ * `removedFiles` the place each of the others had. With no file left it is a message of words.
+ */
+function withoutFiles(m, gone) {
+  const sent = m.attachments ?? (m.attachment ? [m.attachment] : []);
+  const written = m.files ?? [];
+  if (![...sent, ...written].some((f) => gone.has(f?.id))) return m;
+  const { attachment: _one, attachments: _several, files: _written, caption, ...rest } = m;
+  const removedFiles = [...(m.removedFiles ?? [])];
+  freePlaces([...sent, ...written].length, m.removedFiles).forEach((index, i) => {
+    const f = [...sent, ...written][i];
+    if (gone.has(f?.id)) removedFiles.push({ id: f.id, index, inline: f.inline === true });
+  });
+  const left = sent.filter((f) => !gone.has(f?.id));
+  const files = written.filter((f) => !gone.has(f?.id));
+  return {
+    ...rest,
+    ...(left.length > 1 ? { attachments: left, caption } : { text: m.attachments ? caption : m.text }),
+    ...(left.length > 0 ? { attachment: left[0] } : m.kind === "file" ? { kind: "text" } : {}),
+    ...(files.length > 0 ? { files } : {}),
+    removedFiles: removedFiles.sort((a, b) => a.index - b.index),
+  };
+}
+
+/** The places (from 1) that the `n` files still in a message have among those it was sent with: all but those of its `removedFiles`. */
+export function freePlaces(n, removedFiles) {
+  const taken = new Set((removedFiles ?? []).map((f) => f.index));
+  const places = [];
+  for (let place = 1; places.length < n; place += 1) if (!taken.has(place)) places.push(place);
+  return places;
+}
+
+/** An operator took the files `ids` out of message `seq`, which stays: every copy held loses them, a quote of it their names. */
+function withoutFilesOf(state, conversationId, seq, ids) {
+  if (!state.conversations[conversationId]) return state;
+  const gone = new Set([...(state.hiddenFiles?.[conversationId] ?? []), ...ids]);
+  const held = [...(state.messages[conversationId] ?? []), ...(state.windows[conversationId]?.messages ?? [])].find((m) => m.seq === seq);
+  const left = held && withoutFiles(held, gone);
+  return markHeldMessages({ ...state, hiddenFiles: { ...state.hiddenFiles, [conversationId]: gone } }, conversationId, (list) =>
+    list.map((m) => {
+      m = withoutRemovedSources(withoutFiles(m, gone), (source) => gone.has(source.id));
+      if (left === held || !m.replyTo?.visible || m.replyTo.seq !== seq) return m;
+      const { attachmentName: _name, attachmentCount: _count, fileNames: _names, ...quote } = m.replyTo;
+      return {
+        ...m,
+        replyTo: {
+          ...quote,
+          kind: left.kind === "file" ? "file" : "text",
+          ...(left.attachment ? { attachmentName: left.attachment.name } : {}),
+          ...(left.attachments ? { attachmentCount: left.attachments.length } : {}),
+          ...(left.files ? { fileNames: left.files.map((f) => f.name) } : {}),
+        },
+      };
+    }),
+  );
+}
+
+/**
+ * A removal told on its own (a push, a message read again): the copies held lose their words, and it is no line to count any more. With
+ * `files` (ids) the message stays, and counts as before: those files of it are gone.
+ */
+export function applyRemoved(state, conversationId, seq, recalled = false, files = null) {
+  if (files) return withoutFilesOf(state, conversationId, seq, files);
   const known = state.recalls?.[conversationId]?.has(seq) || state.hiddenByOperator?.[conversationId]?.has(seq);
   const next = withoutWords(state, conversationId, seq, recalled);
   if (known || !next.conversations[conversationId]) return next;

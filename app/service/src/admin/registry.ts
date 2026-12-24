@@ -26,8 +26,11 @@ export interface CommandServices {
   errands: Pick<ErrandsDeps, "afterCommit">;
   /** "A session ended": its socket tickets revoked and its sockets closed (sync/routes.ts). */
   sessions: SessionEvents;
-  /** A message an operator removed (`message.hide`): every reader connected now is told (sync/hub.ts `pushRemoved`). Absent: nobody now. */
-  removed?: (conversationId: string, seq: number, keys: string[]) => Promise<void> | void;
+  /**
+   * A message an operator removed (`message.hide`), or with `files` (ids) those files of it alone: every reader connected now is told
+   * (sync/hub.ts `pushRemoved`), and the stored bytes `keys` go. Absent: nobody now.
+   */
+  removed?: (conversationId: string, seq: number, keys: string[], files?: string[]) => Promise<void> | void;
   /** A notice whose lines changed, sent again to its owner's open pages (sync/hub.ts `pushNoticeAgain`). Absent: nobody now. */
   noticeAgain?: (conversationId: string, ownerId: string, seq: number) => void;
   /** A conversation's timers changed (agents/timers/announce.ts): whoever sees them reads them again. Absent: nobody now. */

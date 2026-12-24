@@ -20,7 +20,8 @@ export interface Line {
   mark?: string;
   quote?: { who?: string; text: string };
   text: string;
-  files?: Array<{ name: string; size: number }>;
+  /** In the order they were sent; `removed`: an operator took this one out and the message stays. */
+  files?: Array<{ name: string; size: number } | { removed: true }>;
   /** What the app shows folded or on a card. */
   more?: Array<{ label: string; text: string }>;
 }
@@ -38,7 +39,7 @@ export type Names = (id: string | null | undefined) => Who | undefined;
 
 /** As the web says them (web/src/data/viewmodel.js, pages/Messages.jsx, pages/Whisper.jsx, pages/AgentChatBits.jsx, data/errandCopy.js, data/memoryPhrases.js). */
 export const LEFT = "已退出的成员";
-const REMOVED = "已被管理员移除";
+export const REMOVED = "已被管理员移除";
 const RECALLED = "撤回了一条消息";
 const ONLY_YOU = "只有你能看到";
 /** What came of a draft of an Agent's persona. */
@@ -57,7 +58,7 @@ export function notKeptLine({ why, text }: Pick<Unkept, "why" | "text">, room: s
 }
 const WHISPER_DONE: Readonly<Record<string, string>> = { accepted: "已告诉他们", told: "已告诉他们", telling: "正在告诉他们…", declined: "已忽略", expired: "已过期" };
 
-type More = NonNullable<Line["more"]>;
+export type More = NonNullable<Line["more"]>;
 type Notice = NonNullable<WireMessage["system"]>;
 
 /** What a chat is, as far as the web asks it before it shows a notice. */
@@ -190,9 +191,10 @@ function onCard(system: Notice, names: Names, at: Place): More {
   }
 }
 
-/** A question with its choices, as its card shows them to this person. */
-function onChoice(card: NonNullable<WireMessage["card"]>, text: string): More {
-  const picked = new Set([...(card.selected === null ? [] : [card.selected]), ...(card.picks ?? [])]);
+type Card = NonNullable<WireMessage["card"]>;
+/** A question with its choices, as its card shows them to this person; with nothing but these two, as it was asked. */
+export function onChoice(card: Pick<Card, "question" | "options"> & Partial<Card>, text: string): More {
+  const picked = new Set([card.selected, ...(card.picks ?? [])]);
   const options = card.options.map((o, i) => {
     const voters = (card.voters ?? []).filter((v) => v.options.includes(i)).map((v) => v.name);
     const count = card.counts?.[i];
@@ -200,6 +202,15 @@ function onChoice(card: NonNullable<WireMessage["card"]>, text: string): More {
   });
   return block("选项", [text.includes(card.question) ? null : card.question, ...options]);
 }
+
+/** A draft of an Agent's persona, as its card shows it to the Agent's owner. */
+export const onDraft = (p: NonNullable<WireMessage["proposal"]>): More => [
+  ...block(`人设草稿（${DRAFT_STATE[p.status]}）`, [p.persona]),
+  ...block("简介", [p.intro ?? null]),
+  ...block("擅长领域", [p.field ?? null]),
+  ...block("怎么称呼你", p.keptAppellation && p.appellation ? [p.keptAppellation, `保留了你在资料里设的称呼，没有改成「${p.appellation}」。`] : [p.appellation ?? null]),
+  ...block("关于你", [...(p.about ?? []), ...(p.notKept ?? []).map((n) => notKeptLine(n, "记忆"))]),
+];
 
 function quoted(replyTo: NonNullable<WireMessage["replyTo"]>, names: Names): Line["quote"] {
   if (!replyTo.visible) return { text: replyTo.recalled ? "引用的消息已撤回" : "引用的消息不在你的可见范围内" };
@@ -227,20 +238,12 @@ export function lineOf(m: WireMessage, me: string, names: Names, at: Place): Lin
   }
   // An album's `text` ends with a hint for old clients; its caption is what was written.
   const text = m.tap?.label ?? calledNow(m.caption ?? m.text ?? "", relayed(m, me, at) ? [] : m.mentions, names);
-  const files = [...(m.attachments ?? (m.attachment ? [m.attachment] : [])), ...(m.files ?? [])].map(({ name, size }) => ({ name, size }));
-  const p = m.proposal;
+  const files: NonNullable<Line["files"]> = [...(m.attachments ?? (m.attachment ? [m.attachment] : [])), ...(m.files ?? [])].map(({ name, size }) => ({ name, size }));
+  for (const { index } of m.removedFiles ?? []) files.splice(index - 1, 0, { removed: true });
   const more: More = [
     ...block("思考过程", [m.reasoning ?? null]),
     ...(m.card ? onChoice(m.card, text) : []),
-    ...(p
-      ? [
-          ...block(`人设草稿（${DRAFT_STATE[p.status]}）`, [p.persona]),
-          ...block("简介", [p.intro ?? null]),
-          ...block("擅长领域", [p.field ?? null]),
-          ...block("怎么称呼你", p.keptAppellation && p.appellation ? [p.keptAppellation, `保留了你在资料里设的称呼，没有改成「${p.appellation}」。`] : [p.appellation ?? null]),
-          ...block("关于你", [...(p.about ?? []), ...(p.notKept ?? []).map((n) => notKeptLine(n, "记忆"))]),
-        ]
-      : []),
+    ...(m.proposal ? onDraft(m.proposal) : []),
     ...block("来源", (m.webSources ?? []).map((s) => `${s.n}. ${s.title} ${s.url}`)),
   ];
   const mark = m.report ? "转述" : m.timed ? "定时" : undefined;

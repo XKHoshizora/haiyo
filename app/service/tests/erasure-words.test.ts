@@ -6,6 +6,7 @@ import { eraseDue, ERASED_NAME, ERASURE_PLAN } from "../src/accounts/erase.ts";
 import { DELETION_GRACE_DAYS } from "../src/accounts/withdraw.ts";
 import { WAITING_COPY } from "../src/agents/external/waiting.ts";
 import { fsBlobStore } from "../src/attachments/blob.ts";
+import { sweepMail } from "../src/auth/mailer.ts";
 import { readRecord, saidSha256, storeRecord } from "../src/errands/askback.ts";
 import { LOCKED_COLUMNS, WORDS_PLAN, wordsStatements } from "../src/words/plan.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
@@ -111,6 +112,9 @@ it("after an erasure nothing of theirs is anywhere in the database: not in a run
   await erase(p);
 
   expect(await holding(mine)).toEqual([]);
+  // Their address stands on the letter that tells them so, until it has left or its three days are over (auth/mailer.ts `forgetErasedRecipient`).
+  expect(await holding("canaryname")).toEqual(["mail_outbox"]);
+  await sweepMail(db, new Date(Date.now() + 4 * 24 * 3600_000));
   expect(await holding("canaryname")).toEqual([]);
   for (const id of asked) expect(await readRecord(db, id)).toBeNull();
   // The run stays (usage hangs on it) and still says it came from a timer.

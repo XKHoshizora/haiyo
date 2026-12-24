@@ -9,7 +9,7 @@ import { notFound } from "../errors.ts";
 import { perPrincipalLimit } from "../limits.ts";
 import { userText, uuidParam } from "../schemas.ts";
 import { requirePrincipal } from "../session.ts";
-import { addReportEvidence, evidenceHeading, reported, REPORT_NOTE_MAX, REPORT_REASONS, type ReportReason, type Reported } from "./reports.ts";
+import { addReportEvidence, evidenceHeading, ownAgentSql, reported, REPORT_NOTE_MAX, REPORT_REASONS, type ReportReason, type Reported } from "./reports.ts";
 
 /**
  * Reporting a person, a group or one message inside the app (docs/design/2026-12-16-public-trial-readiness.md, C4; the owner's rulings of
@@ -31,8 +31,9 @@ export type ContentTarget =
  *  - a person: another person they share a conversation with (now or before), are friends with, or have a friend request with;
  *  - a group: one they are in now (as a member, or watching through an Agent);
  *  - a message: a person's or an Agent's message of a conversation they can read now (the visibility rule), not their own, not removed.
+ *    Their own Agent's too, in their own chat with it as well (an AI's bad answer): `ownAgent` then, for the owners' mail.
  */
-export async function reportContent(t: Tx, reporterId: string, target: ContentTarget, reason: ReportReason, note: string | null): Promise<Reported | null> {
+export async function reportContent(t: Tx, reporterId: string, target: ContentTarget, reason: ReportReason, note: string | null): Promise<(Reported & { ownAgent?: boolean }) | null> {
   const fresh = "returning id, (xmax = 0) as fresh";
   if (target.kind === "person") {
     const { rows } = await t.query<Reported>(
@@ -61,14 +62,14 @@ export async function reportContent(t: Tx, reporterId: string, target: ContentTa
     );
     return rows[0] ?? null;
   }
-  const { rows } = await t.query<Reported>(
+  const { rows } = await t.query<Reported & { ownAgent: boolean }>(
     `insert into agent_reports (reporter_id, target_kind, conversation_id, message_id, agent_id, person_id, message_attached, reason, note)
      select $1::uuid, 'message', m.conversation_id, m.id,
             case when sp.kind = 'agent' then sp.id end, case when sp.kind = 'human' then sp.id end, $4::boolean, $5::text, $6::text
        from messages m ${VISIBLE_JOIN} join principals sp on sp.id = m.sender_id
       where m.conversation_id = $2::uuid and m.seq = $3::bigint and m.kind in ('text', 'file') and m.sender_id <> $1::uuid and m.removed_at is null
      on conflict (reporter_id, message_id) where handled_at is null and target_kind = 'message' ${addReportEvidence(7)}
-     ${fresh}`,
+     ${fresh}, ${ownAgentSql("agent_reports")} as "ownAgent"`,
     [reporterId, target.conversationId, target.seq, target.attach, reason, note, evidenceHeading(reason)],
   );
   return rows[0] ?? null;
@@ -103,12 +104,12 @@ export function registerContentReportRoutes(app: FastifyInstance): void {
       // A new report and the owners' notice of it commit together (src/admin/report-notice.ts); one met again tells nobody anything.
       const made = await db.tx(async (t) => {
         const r = await reportContent(t, me.id, target, b.reason, note);
-        if (r?.fresh) await mailNewReport(t, b.kind, config, mailPolicy(config, req.log));
+        if (r?.fresh) await mailNewReport(t, r.ownAgent ? "ownMessage" : b.kind, config, mailPolicy(config, req.log));
         return r;
       });
       if (made === null) throw notFound();
       req.log.info({ metric: "content_reported", kind: b.kind, reason: b.reason }, "a person, a group or a message was reported");
-      return reply.code(201).send(made);
+      return reply.code(201).send({ id: made.id, fresh: made.fresh });
     },
   );
 }
