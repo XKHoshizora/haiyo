@@ -3,7 +3,7 @@ import { friendRows } from "../../errands/person.ts";
 import { foldKey, judged, keysOf, onlyNames, read, type KeyRead, type Row } from "../../errands/resolve.ts";
 import { saidSo, saidState, SAID_QUESTIONS } from "../../memory/permit-questions.ts";
 import { endPermit, givePermit, listPermits } from "../../memory/permits.ts";
-import { askAllOutcome, type SortDeps } from "../../memory/sort.ts";
+import { askAllOutcome, judgeConfigured, type SortDeps } from "../../memory/sort.ts";
 import { remarksGiven } from "../../principals/remarks.ts";
 import { ownerExchange, stillStands, type OwnerExchange } from "../exchange.ts";
 import { UNUSABLE } from "../runtime/loop.ts";
@@ -139,6 +139,8 @@ export async function mayTellTool(deps: MayTellDeps, scope: MayTellScope, input:
   const call = await ownerExchange(db, scope.runId);
   // (Nothing of the owner's is being answered: there is nobody to take it from.)
   if (call === null) return answer("unsure");
+  // (A site without a decision model: said before anything is asked back about whom or what.)
+  if (act === "allow" && !judgeConfigured(deps)) return answer("unchecked");
   const rows = await friendsOf(db, ownerId);
 
   if (act === "stop") {

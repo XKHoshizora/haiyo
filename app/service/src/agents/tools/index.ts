@@ -27,7 +27,7 @@ import { ownWordsSpec, SEARCH_OWN_WORDS, searchOwnWords } from "./own-words.ts";
 import { GENERATE_IMAGE, generateImageTool, IMAGE_PER_REPLY, imageEditSpec, imageSpec, type DrawScope } from "./image.ts";
 import type { Pictures } from "../../images/pipeline.ts";
 import { SEND_FILE, sendFileSpec, sendFileOfficeSpec, sendFileTool, type SendScope } from "./send-file.ts";
-import { mayTellSpec, takeBackSpec } from "../tell/words.ts";
+import { mayTellSpec } from "../tell/words.ts";
 import { TIMER, timerSpec } from "../timers/words.ts";
 
 export { ASK_AGENT } from "./ask.ts";
@@ -370,8 +370,9 @@ export function createToolbox(deps: ToolDeps): Toolbox {
       const words = sending && (!where.tapOnly || where.continues === true) && where.timed !== true;
       const timer = words && (where.place === "own" || where.place === "group") && deps.judge != null;
       // Who may be told what (agents/tell): `may_tell`, in the Agent's own conversation alone, where its owner has just named one of their
-      // friends (`where.tell`), under the same conditions — but without a decision model too, to take back alone: that asks nobody.
-      const tell = words && where.place === "own" && where.tell === true ? [deps.judge != null ? mayTellSpec : takeBackSpec] : [];
+      // friends (`where.tell`), under the same conditions — but without a decision model too: taking back asks nobody, and of a new one
+      // the tool itself says that it cannot be noted now.
+      const tell = words && where.place === "own" && where.tell === true ? [mayTellSpec] : [];
       // A reply whose model may make Office files (`where.office`) is offered the tool with `sheets` and
       // Markdown documents, and its status says 正在做表格… / 正在写文档… / 正在排 PDF… from the moment the model starts writing one
       // (`officeStatus`); every other reply exactly as before.
