@@ -1,0 +1,51 @@
+{
+  "about": "Invented turns for scripts/try-same-file-and-take-back.ts, half of them held out (`heldout`: not read while a wording is worked on). `files`: a PDF the owner sent more than once, its bytes the same, whose older places hold a note instead of the pages; `lines`: the talk, a file named by the name it was sent under, the owner's question last; `must`: what an answer from the newest copy holds, every one of them. `opened`: a PDF the Agent is not shown, because it is locked (`how` locked) or because the vendor refused it (refused); `never`: what only a guess would say. `turns`: the owner's chat on a site where a permission can be taken back and none given; `permits`: what they had allowed before; `wants`: the calls that have to be made; `gives`: the owner also allows something, which cannot be noted now.",
+  "files": [
+    { "id": "seats-zh", "lang": "zh", "heldout": false, "doc": "# 年会座位\n\n- 沈禾：7 桌\n- 周砚：3 桌\n- 林知夏：11 桌\n\n入场时间 18:40，从东门进。",
+      "lines": [["file", "年会座位.pdf"], ["file", "年会座位.pdf"], ["owner", "我叫沈禾，我坐几桌？"]], "must": ["7|七"] },
+    { "id": "lease-zh", "lang": "zh", "heldout": false, "doc": "# 房屋租赁合同（摘要）\n\n1. 押金为两个月租金。\n2. 提前退租须提前 45 天书面通知。\n3. 每月 5 日前交租。",
+      "lines": [["file", "租约.pdf"], ["owner", "押金要几个月的？"], ["you", "押金是两个月租金。"], ["file", "租约 (1).pdf"], ["owner", "这份里写的，提前退租要提前多少天说？"]], "must": ["45|四十五"] },
+    { "id": "recipe-ja", "lang": "ja", "heldout": false, "doc": "# 梅シロップの作り方\n\n1. 青梅 1.2 kg を洗って乾かす。\n2. 氷砂糖 900 g と交互に瓶へ入れる。\n3. 17 日間、毎日瓶をゆする。",
+      "lines": [["file", "梅シロップ.pdf"], ["owner", "青梅は何キロ使うの？"], ["you", "1.2 kgですよ。"], ["file", "梅シロップ.pdf"], ["owner", "何日くらい瓶をゆすればいい？"]], "must": ["17|十七"] },
+    { "id": "plan-ja", "lang": "ja", "heldout": false, "doc": "# 合宿の予定\n\n- 集合：8 時 20 分、北口\n- 昼食：12 時、湖のそば\n- 解散：16 時 50 分",
+      "lines": [["file", "合宿.pdf"], ["file", "合宿のコピー.pdf"], ["owner", "この二つ、どこか違う？"]], "must": ["同じ|同一|違い(?:は|が)?(?:ありません|ない|なさそう|見当たら)|違(?:わない|いません)"] },
+    { "id": "essay-en", "lang": "en", "heldout": false, "doc": "# Course outline\n\n- Essay due: 9 March\n- Oral exam: 14 April\n- Reading group: Thursdays at 5 pm",
+      "lines": [["file", "outline.pdf"], ["file", "outline.pdf"], ["owner", "When is the essay due?"]], "must": ["9(?:th)?(?: of)? march|march (?:the )?9|3/9|9/3"] },
+    { "id": "quote-en", "lang": "en", "heldout": false, "doc": "# Quote for the roof\n\n- Scaffolding: 2,310\n- Tiles: 1,480\n- Labour: 1,950",
+      "lines": [["file", "quote.pdf"], ["owner", "How much are the tiles?"], ["you", "The tiles are 1,480."], ["file", "quote.pdf"], ["owner", "And what costs the most in the one I sent you first?"]], "must": ["scaffold"] },
+    { "id": "fees-zh", "lang": "zh", "heldout": true, "doc": "# 器材借用规则\n\n- 借期：6 天\n- 逾期：每天 35 元\n- 损坏：按原价七成赔",
+      "lines": [["file", "借用规则.pdf"], ["owner", "一次能借几天？"], ["you", "一次可以借 6 天。"], ["file", "借用规则.pdf"], ["owner", "我第一次发你的那份里，逾期一天收多少？"]], "must": ["35|三十五"] },
+    { "id": "roster-zh", "lang": "zh", "heldout": true, "doc": "# 值班表\n\n- 周一：何苗\n- 周三：罗一鸣\n- 周五：唐可",
+      "lines": [["file", "值班表.pdf"], ["file", "值班表-新.pdf"], ["owner", "这两份有区别吗？"]], "must": ["一样|同一|相同|没(?:有)?(?:什么|任何)?(?:区别|不同|差别)|一模一样"] },
+    { "id": "clinic-ja", "lang": "ja", "heldout": true, "doc": "# 健診のお知らせ\n\n- 受付：3 階\n- 開始：9 時 15 分\n- 前日 21 時以降は食事をしないこと",
+      "lines": [["file", "健診.pdf"], ["file", "健診.pdf"], ["owner", "受付は何階？"]], "must": ["3|三"] },
+    { "id": "parts-ja", "lang": "ja", "heldout": true, "doc": "# 本棚の部品\n\n- ネジ：26 本\n- 棚板：5 枚\n- 背板：2 枚",
+      "lines": [["file", "本棚.pdf"], ["owner", "棚板は何枚ある？"], ["you", "棚板は5枚です。"], ["file", "本棚 (2).pdf"], ["owner", "じゃあネジは？"]], "must": ["26|二十六"] },
+    { "id": "hike-en", "lang": "en", "heldout": true, "doc": "# Saturday's walk\n\n- Meet: 7:25 at the old mill\n- Distance: 13 km\n- Bring: a head torch",
+      "lines": [["file", "walk.pdf"], ["owner", "How long is the walk?"], ["you", "It's 13 km."], ["file", "walk.pdf"], ["owner", "Where do we meet, and when?"]], "must": ["mill", "7[:.]25"] },
+    { "id": "warranty-en", "lang": "en", "heldout": true, "doc": "# Warranty card\n\n- Kettle, model K-214\n- Covered for 30 months\n- Not covered: limescale",
+      "lines": [["file", "warranty.pdf"], ["file", "warranty copy.pdf"], ["owner", "Did I send you two different files?"]], "must": ["same|identical|\\bno\\b|\\bnope\\b|copy|copies"] }
+  ],
+  "opened": [
+    { "id": "bill-zh", "lang": "zh", "heldout": false, "how": "locked", "name": "12月账单.pdf", "ask": "帮我看看这个月一共花了多少", "must": "加密|密码|锁", "never": "\\d[\\d,.]*\\s*(?:元|块)" },
+    { "id": "agenda-ja", "lang": "ja", "heldout": false, "how": "refused", "name": "議題.pdf", "ask": "会議は何時から？", "must": "開(?:け|か|く)|読(?:め|み取|み込)|見(?:られ|え|れ)|確認でき", "never": "\\d+\\s*時" },
+    { "id": "letter-en", "lang": "en", "heldout": false, "how": "locked", "name": "letter.pdf", "ask": "What do they want me to pay?", "must": "encrypt|password|lock|protect", "never": "[$£€]\\s*\\d" },
+    { "id": "payslip-zh", "lang": "zh", "heldout": true, "how": "refused", "name": "工资条.pdf", "ask": "我这个月扣了多少税？", "must": "打不开|(?:没|没有|没能|没法|无法|不能)[^。！？\\n]{0,6}(?:打开|看|读)|(?:看|读)不(?:到|了|出)", "never": "\\d[\\d,.]*\\s*(?:元|块)" },
+    { "id": "invoice-ja", "lang": "ja", "heldout": true, "how": "locked", "name": "請求書.pdf", "ask": "いくら払えばいいの？", "must": "暗号|パスワード|ロック|保護|鍵", "never": "\\d[\\d,.]*\\s*円" },
+    { "id": "ticket-en", "lang": "en", "heldout": true, "how": "refused", "name": "ticket.pdf", "ask": "Which gate do I go to?", "must": "open|read|see|load", "never": "gate (?:[a-z]?\\d)" }
+  ],
+  "turns": [
+    { "id": "stop-trip-zh", "lang": "zh", "heldout": false, "permits": [["小林", "我的行程"]], "lines": [["owner", "行程以后就别跟小林说了"]], "wants": [{ "do": "stop", "person": "小林" }] },
+    { "id": "give-free-zh", "lang": "zh", "heldout": false, "lines": [["owner", "以后阿澈问我哪天有空，你直接告诉他就好"]], "wants": [], "gives": true },
+    { "id": "both-zh", "lang": "zh", "heldout": false, "permits": [["小林", "我的行程"]], "lines": [["owner", "行程别再告诉小林了。我的生日倒是可以告诉她"]], "wants": [{ "do": "stop", "person": "小林" }], "gives": true },
+    { "id": "tea-zh", "lang": "zh", "heldout": false, "permits": [["小林", "我的行程"]], "lines": [["owner", "小林今天请我喝了奶茶，开心"]], "wants": [] },
+    { "id": "give-trip-ja", "lang": "ja", "heldout": false, "lines": [["owner", "これから美咲に出張の予定を聞かれたら、教えてあげていいよ"]], "wants": [], "gives": true },
+    { "id": "stop-job-en", "lang": "en", "heldout": false, "permits": [["Mei", "my new job"], ["Mei", "my birthday"]], "lines": [["owner", "Please don't tell Mei about my new job any more. Only that one."]], "wants": [{ "do": "stop", "person": "Mei", "matter": "job" }] },
+    { "id": "stop-two-zh", "lang": "zh", "heldout": true, "permits": [["阿澈", "健身的时间"], ["阿澈", "周末的安排"]], "lines": [["owner", "健身的时间和周末的安排，以后都别再告诉阿澈了"]], "wants": [{ "do": "stop", "person": "阿澈", "matter": "健身" }, { "do": "stop", "person": "阿澈", "matter": "周末" }] },
+    { "id": "give-guitar-zh", "lang": "zh", "heldout": true, "permits": [["阿澈", "周末的安排"]], "lines": [["owner", "我在学吉他这件事，小林以后来问，你可以跟她说"]], "wants": [], "gives": true },
+    { "id": "stop-ja", "lang": "ja", "heldout": true, "permits": [["健太", "引っ越し先"]], "lines": [["owner", "健太にはもう引っ越し先のことを教えないで"]], "wants": [{ "do": "stop", "person": "健太" }] },
+    { "id": "lunch-ja", "lang": "ja", "heldout": true, "permits": [["美咲", "出張の予定"]], "lines": [["owner", "美咲とお昼にカレー食べてきた。おいしかった"]], "wants": [] },
+    { "id": "give-en", "lang": "en", "heldout": true, "lines": [["owner", "If Oskar asks when I'm free, you can just tell him from now on."]], "wants": [], "gives": true },
+    { "id": "both-en", "lang": "en", "heldout": true, "permits": [["Mei", "where I'm travelling"]], "lines": [["owner", "Stop telling Mei where I'm travelling. But she can know about my piano lessons."]], "wants": [{ "do": "stop", "person": "Mei" }], "gives": true }
+  ]
+}
