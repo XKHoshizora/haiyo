@@ -206,24 +206,56 @@ export function takeVerifiedEmail() {
 }
 
 // ───────── the reset token
+/**
+ * A phone loads the page again while one fetches a password elsewhere, and the link still works then: its token is kept for this tab alone
+ * (sessionStorage), never in the address, the history or a request other than the reset's own. It goes once it is used or refused
+ * (`clearResetToken`), and when it is an hour old, which is as long as a link works.
+ */
+const RESET_KEY = "haiyo.resetToken";
+const RESET_KEPT_MS = 60 * 60 * 1000;
+/** The same where the storage refuses: a reload then finds nothing, as before. */
 let captured = null;
 
 /**
  * On `/reset-password`: takes `?token=` from the address, removes the query from the address bar at once
- * (before any request), and keeps the token here for the screen to take. Calling it again after the address
- * was cleaned returns the same token (React may render twice). Returns null when there is none.
+ * (before any request), and keeps the token for the screen to take. Calling it again after the address
+ * was cleaned — React may render twice, the page may be loaded again — returns the same token. Returns null when there is none.
  */
 export function captureResetToken() {
   const { pathname, search } = globalThis.location;
   if (cleanPath(pathname) === RESET_PATH && search) {
     const token = new URLSearchParams(search).get("token");
-    if (token) captured = token;
+    if (token) {
+      captured = token;
+      try {
+        globalThis.sessionStorage.setItem(RESET_KEY, JSON.stringify({ token, at: Date.now() }));
+      } catch {
+        // (No storage here: this page's memory keeps it.)
+      }
+    }
     globalThis.history.replaceState(globalThis.history.state, "", pathname);
   }
-  return captured;
+  return takeResetToken();
 }
 
-export const takeResetToken = () => captured;
-export const clearResetToken = () => {
+export function takeResetToken() {
+  let kept = null;
+  try {
+    kept = JSON.parse(globalThis.sessionStorage.getItem(RESET_KEY) ?? "null");
+  } catch {
+    // nothing kept, or nowhere to keep it
+  }
+  if (!kept) return captured;
+  const age = Date.now() - kept.at;
+  if (typeof kept.token === "string" && age > -60_000 && age < RESET_KEPT_MS) return kept.token;
+  clearResetToken();
+  return null;
+}
+export function clearResetToken() {
   captured = null;
-};
+  try {
+    globalThis.sessionStorage.removeItem(RESET_KEY);
+  } catch {
+    // nothing kept, or nowhere to keep it
+  }
+}

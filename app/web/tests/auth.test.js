@@ -246,6 +246,19 @@ describe("the reset token", () => {
     expect(location.search).toBe("?token=nope");
   });
 
+  it("is kept for this tab alone, and an hour at most", () => {
+    history.replaceState(null, "", "/reset-password?token=abc123");
+    captureResetToken();
+    expect(JSON.stringify([{ ...localStorage }, history.state, document.cookie])).not.toContain("abc123");
+    const now = Date.now();
+    vi.spyOn(Date, "now").mockReturnValue(now + 59 * 60_000);
+    expect(takeResetToken()).toBe("abc123");
+    Date.now.mockReturnValue(now + 61 * 60_000);
+    expect(takeResetToken()).toBeNull();
+    expect(JSON.stringify({ ...sessionStorage })).not.toContain("abc123");
+    Date.now.mockRestore();
+  });
+
   it("clearing forgets it", () => {
     history.replaceState(null, "", "/reset-password?token=abc123");
     captureResetToken();
