@@ -2,7 +2,8 @@
 // lately — a review's new notes and corrections whose note is still there, and what I typed —, newest first, each with the note as it
 // reads now and the one way back: 撤销 of the change that wrote it while its record is kept, else only 删除 (forgetting the note).
 // What a dream tidied is not here (the service leaves it out); a note that is gone is gone from here too. Nothing is drawn while there is
-// nothing to show. In the Agent's name, never 「它」.
+// nothing to show. In the Agent's name, never 「它」. The room under it holds the Agent's own notes alone: a note about me stands in 关于我,
+// so its row says that place and leads there — otherwise the page would say 「在保险箱里」 over a vault that holds nothing.
 //
 // Under them, 怎么跟你说话 (slice 1): what it picked up from my own complaints of how I like to be spoken to — what it speaks by now, with
 // 撤销, and what it has only noticed, with its two answers —, each with my own words it comes from. It has no days: a way of speaking is
@@ -12,12 +13,15 @@ import { useStore } from "../data/store.jsx";
 import { formatAt } from "../data/viewmodel.js";
 import { Btn, Tag } from "../ui/primitives.jsx";
 import { DeleteButton } from "./MemoryRoom.jsx";
+import { MemoryLink } from "./ShownNotes.jsx";
 import { useRowWrite } from "./useAction.js";
 
 export const learnedTitle = (name) => `${name}最近学到的`;
 export const learnedWeek = (n) => `这周新记下 ${n} 条`;
-/** What can be taken back, as it really is: the record of a change is kept `days` days; older notes are only edited or deleted below. */
-export const learnedScope = (days) => `这里只列最近 ${days} 天的。更早记下的在下面，可以改或删除，不能撤销了。`;
+/** What can be taken back, as it really is: the record of a change is kept `days` days; older notes are only edited or deleted, below or (`shared`: this Agent keeps some there) in 关于我. */
+export const learnedScope = (days, shared) => `这里只列最近 ${days} 天的。更早记下的在下面${shared ? "和「关于我」里" : ""}，可以改或删除，不能撤销了。`;
+/** Where a note about me stands, which is not the room below. */
+export const inAbout = (vault) => (vault ? "在「关于我」的保险箱里" : "在「关于我」里");
 export const HOW = { add: "新记下", replace: "改过", manual: "你写的" };
 /** 撤销 takes back the whole change: said when it wrote more than this one note. */
 export const undoLabel = (n) => (n > 1 ? `撤销这次记下的 ${n} 条` : "撤销");
@@ -33,7 +37,7 @@ function LearnedRow({ agentId, item, together, memory }) {
         <p className="memory-source muted">
           {formatAt(Date.parse(item.at), Date.now())}
           <Tag tone="muted">{HOW[item.how] ?? HOW.add}</Tag>
-          {item.vault && <Tag tone="muted">在保险箱里</Tag>}
+          {item.kind === "owner" ? <> <MemoryLink kind="owner" agentId={agentId}>{inAbout(item.vault)}</MemoryLink></> : item.vault && <Tag tone="muted">在保险箱里</Tag>}
         </p>
         {error && <p className="field-msg" role="alert">{error}</p>}
       </div>
@@ -134,7 +138,7 @@ export function LearnedStrip({ agent, memory }) {
               <LearnedRow key={`${item.kind}:${item.noteId}`} agentId={agent.id} item={item} together={together(item)} memory={memory} />
             ))}
           </ul>
-          <p className="muted learned-scope">{learnedScope(learned.keepDays)}</p>
+          <p className="muted learned-scope">{learnedScope(learned.keepDays, agent.sharedNotes !== false)}</p>
         </>
       )}
       <Manners agent={agent} title={MANNERS_TITLE} manners={learned.manners.active} active memory={memory} />

@@ -264,6 +264,24 @@ describe("the description box (「小助手长什么样」)", () => {
     expect(patchAgent.mock.calls[0][1].lookDescription).toHaveLength(20000);
   });
 
+  it("typed and left: it is there again, and says each time that the same picture's description was written elsewhere since", async () => {
+    const app = await openEdit(agent(LOOK(2, { description: "旧", source: "writer" })));
+    const leave = async () => {
+      await click(inMain().getByRole("button", { name: /返回/ }));
+      await act(async () => void (await vi.advanceTimersByTimeAsync(50)));
+    };
+    const edit = () => click(inMain().getByRole("button", { name: /编辑/ }));
+    typeBox("我写的描述");
+    await leave();
+    await app.change(agent(LOOK(2, { description: "别处写的", source: "owner" })));
+    for (let time = 0; time < 2; time++) {
+      await edit();
+      expect(box().value).toBe("我写的描述");
+      expect(mainText()).toContain("这个 Agent 的配置刚刚在别处有改动，保存会用你这里的内容覆盖你改过的几项。");
+      await leave();
+    }
+  });
+
   it("409 look_changed (the picture changed meanwhile): nothing saved, the form stays, its line, and the box shows the new picture's", async () => {
     let first = true;
     const patchAgent = vi.fn(async (_id, patch) => {

@@ -376,6 +376,11 @@ const notesOf = (card) =>
 /** A's card at `msg` (an `errand` event with its `card`) in A's own conversation `conv` with X. */
 /** Whether A's card shows: only with Y to name — found now (`target`) or by the name stored with the errand (`targetName`). */
 export const errandCardDraws = (card) => Boolean(card) && ((card.target && typeof card.target === "object") || typeof card.targetName === "string");
+/** Whether A's card of `errandId`, held here, says at its own foot that it was taken back (where 撤回 was pressed): its line says no more then. */
+export const saysWithdrawn = (conv, errandId) => {
+  const card = errandCardOf(conv, errandId);
+  return errandCardDraws(card) && (!isPersonCard(card) || card.close === "withdrawn");
+};
 
 export function ErrandCard({ msg, conv }) {
   const { state, actions } = useStore();

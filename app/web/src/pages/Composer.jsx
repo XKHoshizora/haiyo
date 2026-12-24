@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { namedIn } from "../../../shared/plain-name.mjs";
 import { useStore } from "../data/store.jsx";
 import { ME } from "../data/identities.js";
 import { entity, isAgent, nameOf, ownerOf, senderName } from "../state/selectors.js";
@@ -165,7 +166,7 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     if (names.includes(typed) || entity(state,id)?.handle?.toLowerCase() === `@${typed}`) return 2;
     return names.some(name => name.startsWith(typed)) ? 1 : 0;
   };
-  const matches = mention && !full ? people.filter(id => `${nameOf(state,id)} ${entity(state,id)?.displayName || ""} ${entity(state,id)?.handle || ""}`.toLowerCase().includes(typed)).sort((a,b) => fits(b) - fits(a)) : [];
+  const matches = mention && !full ? people.filter(id => namedIn(`${nameOf(state,id)} ${entity(state,id)?.displayName || ""} ${entity(state,id)?.handle || ""}`.toLowerCase(), typed)).sort((a,b) => fits(b) - fits(a)) : [];
   const selected = Math.min(active, Math.max(0, matches.length - 1));
   const maxHeight = () => Math.max(64, Math.min(360, Math.floor(window.innerHeight * 0.42)));
   const clampHeight = value => Math.max(56, Math.min(maxHeight(), value));

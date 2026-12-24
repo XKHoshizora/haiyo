@@ -1,6 +1,7 @@
 // The contacts page's rows of Agent social (plan A11a): the Agents I let in or asked (聊天, 移除; 「等主人同意」), and the requests waiting on
 // my own Agents (同意, 拒绝). Nothing is drawn while the site's switch is off. What it shows is `state.agentContacts`, which the `social`
 // fetch keeps (data/sync.js); every action asks for that fetch again, so a row's end shows without a reload.
+import { namedIn } from "../../../shared/plain-name.mjs";
 import { ContactHandle } from "./ContactHandle.jsx";
 import React, { useState } from "react";
 import { useStore } from "../data/store.jsx";
@@ -27,7 +28,7 @@ const contactName = (state, row) => {
 /** What the contacts' search looks through for such a row: the name shown, the Agent's own and its account name. */
 const contactWords = (state, row) => `${contactName(state, row)} ${row.agent?.displayName ?? ""} ${row.agent?.handle ?? ""}`;
 
-const matches = (text, q) => !q.trim() || text.toLowerCase().includes(q.trim().toLowerCase().replace(/^@/, ""));
+const matches = (text, q) => !q.trim() || namedIn(text.toLowerCase(), q.trim().toLowerCase().replace(/^@/, ""));
 
 /** A principal's name when this page holds it, else `fallback` (never 未知 in a sentence). */
 const heldName = (state, id, fallback) => (typeof id === "string" && entity(state, id)?.name) || fallback;

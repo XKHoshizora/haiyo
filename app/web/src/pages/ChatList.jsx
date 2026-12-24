@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { namedIn } from "../../../shared/plain-name.mjs";
 import { PRODUCT_NAME } from "../brand.js";
 import { useStore } from "../data/store.jsx";
-import { quiet, convTitle, draftLines, entity, lastPreview, listedConvs, listUnread, TYPE_LABEL, otherMember } from "../state/selectors.js";
+import { agentPaused, quiet, convTitle, draftLines, entity, lastPreview, listedConvs, listUnread, TYPE_LABEL, otherMember } from "../state/selectors.js";
 import { writingHeld } from "../state/question.js";
 import { isGroupConv, isSocialConv, pictureConv } from "../state/social.js";
 import { ConvAvatar, IconBtn, LoadingRow, Tag } from "../ui/primitives.jsx";
@@ -56,7 +57,7 @@ export function SearchBox({ value, onChange, placeholder }) {
 function matches(state, conv, q, draft = "") {
   if (!q) return true;
   const peer = conv.type === "human" ? entity(state, otherMember(conv)) : null;
-  return [convTitle(state, conv), peer?.displayName ?? "", peer?.handle ?? "", draft, TYPE_LABEL[conv.type] ?? ""].some((text) => text.toLowerCase().includes(q));
+  return [convTitle(state, conv), peer?.displayName ?? "", peer?.handle ?? "", draft, TYPE_LABEL[conv.type] ?? ""].some((text) => namedIn(text.toLowerCase(), q));
 }
 
 /** The hits of one chat stand in one row (`hitsByChat`). */
@@ -136,7 +137,7 @@ export function ChatList({ shown = true }) {
               <span className="row-body">
                 <span className="row-top">
                   <span className="row-name">{convTitle(state, c)}</span>
-                  {c.social?.kind === "group" ? <Tag>群 · {c.members.length}</Tag> : (c.type === "agent" || isSocialConv(c)) && !quiet(state, c) && <Tag>Agent</Tag>}
+                  {c.social?.kind === "group" ? <Tag>群 · {c.members.length}</Tag> : (c.type === "agent" || isSocialConv(c)) && !quiet(state, c) && (agentPaused(state, c) ? <Tag tone="muted">已暂停</Tag> : <Tag>Agent</Tag>)}
                   {c.type === "agent" && quiet(state, c) && <Tag tone="muted">已删除</Tag>}
                   {c.pinned && <span className="sr-only">已置顶</span>}
                   {c.muted && <BellOff size={14} role="img" aria-label="消息免打扰" />}

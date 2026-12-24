@@ -4,7 +4,7 @@
 import React from "react";
 import { useStore } from "../data/store.jsx";
 import { LINE_CODES, endReportLabel, lineText, reportLabel } from "../data/errandCopy.js";
-import { ThreadLink, cardNames, errandCardOf } from "./ErrandCard.jsx";
+import { ThreadLink, cardNames, errandCardOf, saysWithdrawn } from "./ErrandCard.jsx";
 import { receivedNames } from "./ErrandReceivedCard.jsx";
 
 /** The label's word alone, for a report whose errand's card is not held here (Y's name is not known: the report carries none). */
@@ -39,8 +39,8 @@ export function ErrandReportBody({ msg, conv }) {
   );
 }
 
-/** Whether an `errand_line` event is one this page draws: a known code, sent with its card (to the owner alone). */
-export const drawnLine = (system) => Boolean(system?.card) && LINE_CODES.includes(system.card.code);
+/** Whether an `errand_line` event is one this page draws in `conv`: a known code, sent with its card (to the owner alone), and not what the errand's own card already says. */
+export const drawnLine = (conv, system) => Boolean(system?.card) && LINE_CODES.includes(system.card.code) && !(system.card.code === "withdrawn" && saysWithdrawn(conv, system.errandId));
 
 /**
  * An errand's line at `msg` in A's own conversation: its sentence with the names now, from the errand's card held here (the service's

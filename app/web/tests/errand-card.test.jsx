@@ -169,6 +169,17 @@ describe("A's card, each state", () => {
     expect(li(3).textContent).not.toMatch(/秒后发出/);
   });
 
+  it("taken back: said once, on the card where 撤回 was pressed; without the card here its line says it", async () => {
+    const line = (seq) => notice(A1, seq, "已撤回，没有发出。", { event: "errand_line", actorId: AG1, errandId: E1, code: "withdrawn", n: 0, card: { code: "withdrawn" } });
+    await openChat([...BASE, errand(3, cardOf({ state: "ended", reason: "withdrawn", holdUntil: null })), line(4)]);
+    expect(screen.getAllByText("已撤回，没有发出。", { selector: ".messages *" })).toHaveLength(1);
+    expect(li(3).querySelector(".errand-foot .errand-ending").textContent).toBe("已撤回，没有发出。");
+    expect(li(4)).toBeNull();
+    cleanup();
+    await openChat([...BASE, line(3)]);
+    expect(li(3).textContent).toBe("已撤回，没有发出。");
+  });
+
   it("a refusal is said on the card and the button is offered again", async () => {
     const withdrawErrand = vi.fn(async () => {
       throw apiError(429, "rate_limited");

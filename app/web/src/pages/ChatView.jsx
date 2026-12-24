@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { useUp } from "../state/appHistory.js";
 import { useStore } from "../data/store.jsx";
 import { ME } from "../data/identities.js";
-import { convTitle, convSubtitle, drawnTextOf, groupCounts, isAgent, nameOf, publishBlock } from "../state/selectors.js";
+import { agentPaused, convTitle, convSubtitle, drawnTextOf, groupCounts, isAgent, nameOf, publishBlock } from "../state/selectors.js";
 import { FriendChatBar, WatcherBar } from "./AgentFriends.jsx";
 import { FriendAgain } from "./Contacts.jsx";
 import { VisitApproval } from "./VisitChat.jsx";
@@ -25,11 +25,11 @@ import { MemberSheet } from "./PersonProfile.jsx";
 import { tailTimeLine, timeLinesFor } from "../ui/timeLines.js";
 import { GrowContext, ImageViewerProvider } from "../ui/ImageViewer.jsx";
 import {
-  AGENT_PAUSED_TEXT,
   EmptyAgentHint,
   GroupReplying,
   GroupUnavailable,
   NoModelNotice,
+  PausedNotice,
   HaltBar,
   IMAGE_HINT,
   RunStatusLine,
@@ -408,7 +408,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
   const failedRun = run?.status === "failed" ? run : null;
   // Its greeting being written while nothing is in the conversation yet (`greetingLine`).
   const greeting = agentChat && !detached && replying && run.greets === true && messages.length === 0 && !hasOlder;
-  const paused = agentChat && !block && Boolean(agent ? agent.paused : conv.agent?.paused);
+  const paused = !block && agentPaused(state, conv);
   // A reply whose stored message came while its bubble still had some of what it had received to reveal: the bubble
   // stays and finishes (within REVEAL_FINISH_MS: StreamBubble `finishing`), and the stored message waits meanwhile —
   // never both. Decided while rendering, so the bubble is never taken down for a moment. Only when the stored reply has
@@ -1151,7 +1151,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
       {isObserved(conv) && <ErrandBanner key={conv.id} conv={conv} />}
       {watchingGroup && <WatcherBar key={`watcher:${conv.id}`} conv={conv} />}
       {isObserved(conv) && conv.social?.kind === "friends" && <FriendChatBar key={`friends:${conv.id}`} conv={conv} />}
-      {paused && <Notice tone="pause">{AGENT_PAUSED_TEXT}</Notice>}
+      {paused && <PausedNotice key={`paused:${conv.id}`} agentId={conv.agentId} />}
       {agentChat && !block && !paused && agent && <NoModelNotice agent={agent} />}
       {group && conv.agentsTalking && <HaltBar key={conv.id} conv={conv} />}
       {block?.reason === "no_access" && state.social?.groups && headAgentId && state.nav.visit?.id === headAgentId

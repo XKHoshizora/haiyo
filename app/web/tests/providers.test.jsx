@@ -8,7 +8,7 @@ import { act, cleanup, fireEvent, screen, within } from "@testing-library/react"
 import { AG1, AG2, MODELS, P1, apiError, deferred, providerOf, syncOf } from "./fixtures.js";
 import { click, dialog, flush, inMain, installBrowser, mainText, openApp, toastText } from "./harness.jsx";
 import { derivedAddress, rootAddress, storedBaseUrl } from "../src/pages/Providers.jsx";
-import { draftKeys, peekDraft } from "../src/data/drafts.js";
+import { draftKeys } from "../src/data/drafts.js";
 import { effective, rulesFor, stylesheet } from "./css-rules.js";
 
 beforeEach(() => installBrowser());
@@ -106,6 +106,8 @@ describe("what the page says of points (fix round 1, I2)", () => {
 
 const type = (label, value) => fireEvent.change(inMain().getByLabelText(label), { target: { value } });
 const keyBox = () => inMain().getByLabelText("密钥");
+/** The line over a form that opened with what was typed in it before (its button's word at the end), or null. */
+const keptLine = () => document.querySelector(".main-col .kept-draft")?.textContent ?? null;
 const providerRow = (name) => inMain().getByText(name, { selector: ".member-body strong" }).closest("li");
 const inRow = (name) => within(providerRow(name));
 const modelRow = (name) => within(inMain().getByRole("list", { name: "模型列表" })).getByText(name, { selector: "strong" }).closest("li");
@@ -1881,7 +1883,7 @@ describe("the add and edit forms are pages with addresses", () => {
       await vi.advanceTimersByTimeAsync(50);
     });
 
-  it("添加供应商 is /settings/providers/new: Back is the list; Forward brings the typed form back, key included; none of it in the address or a storage", async () => {
+  it("添加供应商 is /settings/providers/new: Back is the list; Forward brings the typed form back, but the key, which was kept nowhere and is asked for again", async () => {
     await openProviders({ providers: [] });
     await click(inMain().getByRole("button", { name: /添加供应商/ }));
     expect(window.location.pathname).toBe("/settings/providers/new");
@@ -1893,20 +1895,81 @@ describe("the add and edit forms are pages with addresses", () => {
     await stepHistory(() => window.history.forward());
     expect(window.location.pathname).toBe("/settings/providers/new");
     expect(inMain().getByLabelText("名称").value).toBe("草稿供应商");
-    expect(keyBox().value).toBe("sk-draft-1234567890");
+    expect(keyBox().value).toBe("");
+    expect(keptLine()).toBe("上次没保存的内容还在这里。密钥要重新填。不要了");
     expect(window.location.href).not.toContain("sk-draft");
     expect(JSON.stringify(window.history.state)).not.toContain("sk-draft");
     expect(JSON.stringify({ ...localStorage })).not.toContain("sk-draft");
     expect(JSON.stringify({ ...sessionStorage })).not.toContain("sk-draft");
+    // Looked at and left again without a word typed: the key is still missing, and still asked for.
+    await stepHistory(() => window.history.back());
+    await stepHistory(() => window.history.forward());
+    expect(keptLine()).toBe("上次没保存的内容还在这里。密钥要重新填。不要了");
   });
 
-  it("a fresh 添加供应商 starts empty (a typed draft comes back only through Back and Forward)", async () => {
+  it("添加供应商 again after 返回, Back or a reload: what was typed is there, with one line that says so; 不要了 empties the form, 撤销 puts it back", async () => {
     await openProviders({ providers: [] });
-    await click(inMain().getByRole("button", { name: /添加供应商/ }));
+    const add = () => click(inMain().getByRole("button", { name: /添加供应商/ }));
+    await add();
+    expect(keptLine()).toBeNull();
     type("名称", "旧草稿");
+    type("地址", "https://me:hunter2@relay.example/v1?key=sk-in-address");
+    await click(inMain().getByRole("button", { name: /返回/ }));
+    await stepHistory(() => {});
+    await add();
+    expect(inMain().getByLabelText("名称").value).toBe("旧草稿");
+    expect(keptLine()).toBe("上次没保存的内容还在这里。不要了");
+    // (A password or a key typed into the address is kept no more than one in its own box.)
+    expect(inMain().getByLabelText("地址").value).toBe("https://relay.example/v1");
+    expect(JSON.stringify({ ...sessionStorage })).not.toMatch(/hunter2|sk-in-address/);
+    // Left before the @ that makes it one: no address yet, and not kept.
+    type("地址", "https://me:hunter2");
+    expect(JSON.stringify({ ...sessionStorage })).not.toMatch(/hunter2/);
     await stepHistory(() => window.history.back());
-    await click(inMain().getByRole("button", { name: /添加供应商/ }));
+    await add();
+    expect(inMain().getByLabelText("名称").value).toBe("旧草稿");
+    expect(inMain().getByLabelText("地址").value).toBe("");
+    expect(keptLine()).toBe("上次没保存的内容还在这里。地址要重新填。不要了");
+    await click(inMain().getByRole("button", { name: "不要了" }));
     expect(inMain().getByLabelText("名称").value).toBe("");
+    expect(keptLine()).toBeNull();
+    await click(screen.getByRole("button", { name: "撤销" }));
+    expect(inMain().getByLabelText("名称").value).toBe("旧草稿");
+  });
+
+  it("a model taken off the list and not saved is off it when the form is opened again", async () => {
+    await openProviders();
+    await click(inMain().getByRole("button", { name: /编辑/ }));
+    const before = modelNames();
+    await click(inMain().getByRole("button", { name: `移除：${before[0]}` }));
+    await click(inMain().getByRole("button", { name: /返回/ }));
+    await stepHistory(() => {});
+    await click(inMain().getByRole("button", { name: /编辑/ }));
+    expect(modelNames()).toEqual(before.slice(1));
+    expect(keptLine()).toBe("上次没保存的内容还在这里。不要了");
+  });
+
+  it("changed elsewhere: what I did not touch is not kept as mine, and a list of before does not come back over the one saved since", async () => {
+    const app = await openProviders();
+    const elsewhere = async (change) => {
+      app.env.providers[0] = { ...app.env.providers[0], ...change };
+      await act(async () => app.layer.actions.loadProviders());
+      await flush();
+    };
+    const edit = () => click(inMain().getByRole("button", { name: /编辑/ }));
+    await edit();
+    const before = modelNames();
+    await elsewhere({ name: "别处的名字" });
+    expect(draftKeys()).toEqual([]);
+    await click(inMain().getByRole("button", { name: `移除：${before[0]}` }));
+    fireEvent.change(keyBox(), { target: { value: "sk-draft-1234567890" } });
+    await click(inMain().getByRole("button", { name: /返回/ }));
+    await stepHistory(() => {});
+    await elsewhere({ models: [...app.env.providers[0].models, { ...app.env.providers[0].models[0], name: "added-elsewhere" }] });
+    await edit();
+    expect(inMain().getByLabelText("名称").value).toBe("别处的名字");
+    expect(modelNames()).toEqual([...before, "added-elsewhere"]);
+    expect(keptLine()).toBe("上次没保存的内容还在这里。密钥要重新填。在别处改过的几项，用的是现在保存的。不要了");
   });
 
   it("the form's own 返回 and 取消 go back to the list; 编辑 is /settings/providers/<id>", async () => {
@@ -1929,22 +1992,19 @@ describe("the add and edit forms are pages with addresses", () => {
     expect(window.location.pathname).toBe("/settings/providers");
   });
 
-  it("the page's own 取消 and 返回 forget what was typed, the key with it: 编辑 again starts from the stored provider", async () => {
+  it("the page's own 取消 forgets what was typed, the key with it: 编辑 again starts from the stored provider", async () => {
     await openProviders();
-    for (const leave of [{ name: "取消" }, { name: /返回/ }]) {
-      await click(inMain().getByRole("button", { name: /编辑/ }));
-      type("名称", "取消的名字");
-      fireEvent.change(keyBox(), { target: { value: "sk-cancelled-1234567890" } });
-      expect(draftKeys()).toContain(P1);
-      await click(inMain().getByRole("button", leave));
-      await stepHistory(() => {});
-      expect(draftKeys()).toEqual([]);
-      await click(inMain().getByRole("button", { name: /编辑/ }));
-      expect(inMain().getByLabelText("名称").value).not.toBe("取消的名字");
-      expect(keyBox().value).toBe("");
-      await click(inMain().getByRole("button", { name: "取消" }));
-      await stepHistory(() => {});
-    }
+    await click(inMain().getByRole("button", { name: /编辑/ }));
+    type("名称", "取消的名字");
+    fireEvent.change(keyBox(), { target: { value: "sk-cancelled-1234567890" } });
+    expect(draftKeys()).toEqual([`provider:${P1}`]);
+    await click(inMain().getByRole("button", { name: "取消" }));
+    await stepHistory(() => {});
+    expect(draftKeys()).toEqual([]);
+    await click(inMain().getByRole("button", { name: /编辑/ }));
+    expect(inMain().getByLabelText("名称").value).not.toBe("取消的名字");
+    expect(keyBox().value).toBe("");
+    expect(keptLine()).toBeNull();
   });
 
   it("the browser's Back and Forward keep an edit's draft (that was the point); a save forgets it", async () => {
@@ -1952,7 +2012,7 @@ describe("the add and edit forms are pages with addresses", () => {
     await click(inMain().getByRole("button", { name: /编辑/ }));
     type("名称", "改了一半");
     await stepHistory(() => window.history.back());
-    expect(draftKeys()).toContain(P1);
+    expect(draftKeys()).toEqual([`provider:${P1}`]);
     await stepHistory(() => window.history.forward());
     expect(inMain().getByLabelText("名称").value).toBe("改了一半");
     await click(inMain().getByRole("button", { name: "保存" }));
@@ -3181,7 +3241,7 @@ describe("one provider, several interfaces (design 2026-12-04 §11, T6b)", () =>
       expect(patchProvider).toHaveBeenCalledTimes(1);
       expect(keyBox().value).toBe("");
       expect(document.documentElement.outerHTML).not.toContain(NEW_KEY);
-      expect(JSON.stringify(peekDraft(P1))).not.toContain(NEW_KEY);
+      expect(JSON.stringify({ ...sessionStorage })).not.toContain(NEW_KEY);
       expect(document.getElementById(keyBox().getAttribute("aria-describedby"))?.textContent).toBe("上次填写的密钥没有保存，请重新填写；如果不想更换，点“保留原密钥”。");
     });
 
@@ -3241,7 +3301,7 @@ describe("one provider, several interfaces (design 2026-12-04 §11, T6b)", () =>
       expect(app.api.createProvider.mock.calls[0][0].interfaces).toEqual(["openai_chat"]);
     });
 
-    it("4. a key brought back by Back and Forward is in the field only; the question's 取消 drops it everywhere: the field, the page, the draft", async () => {
+    it("4. a key is not brought back by Back and Forward; the question's 取消 drops one typed again everywhere: the field, the page, the draft", async () => {
       const stepHistory = (move) =>
         act(async () => {
           move();
@@ -3253,7 +3313,8 @@ describe("one provider, several interfaces (design 2026-12-04 §11, T6b)", () =>
       fireEvent.change(keyBox(), { target: { value: NEW_KEY } });
       await stepHistory(() => window.history.back());
       await stepHistory(() => window.history.forward());
-      expect(keyBox().value).toBe(NEW_KEY);
+      expect(keyBox().value).toBe("");
+      fireEvent.change(keyBox(), { target: { value: NEW_KEY } });
       expect(document.documentElement.outerHTML).not.toContain(NEW_KEY);
       await tickInterface("OpenAI Chat Completions");
       await save();
@@ -3261,7 +3322,7 @@ describe("one provider, several interfaces (design 2026-12-04 §11, T6b)", () =>
       await click(within(dialog()).getByRole("button", { name: "取消" }));
       expect(keyBox().value).toBe("");
       expect(document.documentElement.outerHTML).not.toContain(NEW_KEY);
-      expect(JSON.stringify(peekDraft(P1))).not.toContain(NEW_KEY);
+      expect(JSON.stringify({ ...sessionStorage })).not.toContain(NEW_KEY);
       await stepHistory(() => window.history.back());
       await stepHistory(() => window.history.forward());
       expect(keyBox().value).toBe("");

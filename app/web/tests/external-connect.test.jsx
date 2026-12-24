@@ -128,6 +128,8 @@ describe("(1) the product", () => {
     const listed = [...page().querySelectorAll(".member-rows strong")].map((x) => x.textContent);
     expect(listed).toEqual(["Claude Code"]);
     expect(within(page()).queryAllByRole("tab")).toHaveLength(0);
+    // For whom it is, before anything is pressed; gone once one is chosen.
+    expect(page().querySelector(".page-body > p.muted").textContent).toBe("给电脑上已经装了这些 Agent 的人用，要在那台电脑上设置。");
     for (const hidden of ["一直在线的助手", "Codex", "OpenCode", "Antigravity", "DeepSeek Harness", "Hermes", "Grok", "预览"]) expect(text()).not.toContain(hidden);
   });
 });
@@ -137,6 +139,7 @@ describe("(2) the code and the one line to run", () => {
     const d = openCard(double({ views: [open] }));
     press("Claude Code");
     await until(() => expect(text()).toContain(CONNECT_COMMAND()));
+    expect(text()).not.toContain(CONNECT_COPY.localHow);
     expect(d.sent.filter(([k]) => k === "pair")).toEqual([["pair", null]]);
     // (Runnable as shown, from any folder, the same in PowerShell, zsh and bash: where a browser puts a download, no placeholder in it.)
     expect(CONNECT_COMMAND()).toBe(`node "$HOME/Downloads/haiyo-connect.mjs" --site ${window.location.origin} --pair`);

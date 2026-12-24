@@ -14,7 +14,6 @@
 // Nothing is added to the history outside a gesture: a dialog held open by Back returns forward onto its own entry.
 import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import { useStore } from "../data/store.jsx";
-import { forgetDrafts } from "../data/drafts.js";
 import { entity, isMyAgent } from "./selectors.js";
 import { isGroupConv } from "./social.js";
 import { SOFT_KEYS, addressOf, hereNow, keyOf, navOfAddress, parentOf, readEntry, sameAddress, sectionOfPath } from "./location.js";
@@ -401,8 +400,7 @@ export function useAppHistory({ nav, dispatch, resolves = null }) {
     // (Nor does it wait on a traversal the layers of another session started.)
     stopLeaving();
     shells += 1;
-    forgetSections(); // (A shell is a session: where its sections were left, and what was typed in a form, are not carried over from another.)
-    forgetDrafts();
+    forgetSections(); // (A shell is a session: where its sections were left is not carried over from another.)
     const st = read();
     const here = hereNow();
     const patch = navOfAddress(here);

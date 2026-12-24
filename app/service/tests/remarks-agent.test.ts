@@ -11,7 +11,7 @@ import { errandsNotBuilt } from "../src/errands/seams.ts";
 import { disclosedSet, takeOwed } from "../src/errands/store.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
-import { remarksSaid, remarksSaidSql, type RemarksRead } from "../src/principals/remarks.ts";
+import { remarksSaid, remarksSaidSql, saidOutward, type RemarksRead } from "../src/principals/remarks.ts";
 import type { Queryable } from "../src/db.ts";
 
 /** What `remarksSaid` makes of what `remarksSaidSql` reads for `ownerId` in `conversationId` up to `upTo` (the column, asked alone). */
@@ -97,6 +97,20 @@ describe("the resolver: a 备注名 is one more name key of its row", () => {
     // Not typed: nothing is judged for it.
     expect(resolve("帮我问问小李周末有没有空", [short]).asked).toEqual([]);
     expect(summary(resolve("帮我问问周明天来不来", [personRow({ id: "PX", name: "周", handle: "zx" })]).decision)).toBe("person PX");
+  });
+
+  test("a 备注名 with a sign in it is found without it, by the reading, by the reply's passage and where a name is said to somebody else", () => {
+    expect(summary(resolve("帮我问问老婆周末有没有空", [named(P_ZHOU, "老婆❤️"), P_LI]).decision)).toBe("person PZ");
+    const given = { remark: "老婆❤️", name: "小周", handle: "zhou" };
+    expect(remarksSaid({ names: [given], said: ["帮我问问老婆周末有没有空"] })).toEqual([given]);
+    expect(remarksSaid({ names: [given], said: ["周末有没有空"] })).toEqual([]);
+    const names = [{ remark: "老婆❤️", name: "小周", its: true }];
+    expect(saidOutward({ text: "问问老婆周末来不来", names })).toBe("问问小周周末来不来");
+    expect(saidOutward({ text: "问问老婆❤️周末来不来", names })).toBe("问问小周周末来不来");
+    // Two people alike but for a sign: each by the one that is just theirs, and neither is left in what goes out.
+    const two = [{ remark: "前任💔", name: "阿文", its: false }, { remark: "前任", name: "阿武", its: false }];
+    expect(saidOutward({ text: "问问前任来不来", names: two })).toBe("问问阿武来不来");
+    expect(saidOutward({ text: "问问前任💔来不来", names: two })).toBe("问问阿文来不来");
   });
 
   test("two rows sharing a 备注名 → ambiguous, both asked about (two people; a person and an Agent)", () => {

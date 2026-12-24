@@ -10,7 +10,8 @@ import type { Settled } from "./settle.ts";
  * Reminders to an owner about their money (Task H, rule 6; README "Metering", Reminders): a whisper of kind `allowance`,
  * offering no button, in one of the owner's Agents' own conversations — which only the owner and that Agent are in, so
  * nobody else can ever meet it:
- * - `warn`: the day's free allowance is `ALLOWANCE.warnAt` used (at the default, `这个周期的额度已经用了 80%。`);
+ * - `warn`: the day's free allowance is `ALLOWANCE.warnAt` used and there is no balance to go on from (at the default,
+ *   `每日免费额度已经用了 80%，每天会重置。`; with a balance nothing stops, so nothing is said);
  * - `empty`: it is used up and the balance is at or below zero, so no reply on a free-tier model starts before the site's
  *   midnight: `额度用完了，{when} 恢复。` — `{when}` the date and time it comes back, written as the web writes a date
  *   (`M月D日 HH:MM`, app/web/src/data/errorTexts.js `resetTimeText`) in the owner's own zone (task TZ), never `明天`: a whisper stays open
@@ -53,12 +54,10 @@ export const REMINDER_METRIC: Record<Reminder, string> = { warn: "allowance_warn
  * `whisperText`); the words are what a client that does not read it shows.
  */
 export function reminderBody(reminder: Reminder, config: Pick<Config, "siteTimezone" | "allowance">, day: string, ownerZone: string = UNKNOWN_ZONE): WhisperBody {
-  if (reminder === "empty") {
-    const resetsAt = midnightAfter(day, config.siteTimezone);
-    return { text: `额度用完了，${dateWords(resetsAt, ownerZone)} 恢复。`, actions: [], detail: { resetsAt: resetsAt.toISOString() } };
-  }
-  const text = reminder === "warn" ? `这个周期的额度已经用了 ${Math.round(config.allowance.warnAt * 100)}%。` : "余额用完了。";
-  return { text, actions: [] };
+  if (reminder === "balance") return { text: "余额用完了。", actions: [] };
+  if (reminder === "warn") return { text: `每日免费额度已经用了 ${Math.round(config.allowance.warnAt * 100)}%，每天会重置。`, actions: [] };
+  const resetsAt = midnightAfter(day, config.siteTimezone);
+  return { text: `额度用完了，${dateWords(resetsAt, ownerZone)} 恢复。`, actions: [], detail: { resetsAt: resetsAt.toISOString() } };
 }
 
 /** Records today's `threshold` for the owner unless it is already (`allowance_reminders_once`); the new row's id, or null. */
@@ -83,7 +82,7 @@ function due(config: Pick<Config, "freeDailyMicro" | "allowance"> & Partial<Pick
   return {
     empty: allowance > 0n && used >= allowance && balance <= 0n,
     balance: took > 0n && balance <= 0n && balance + took > 0n,
-    warn: allowance > 0n && used * 1_000_000n >= warnAt * allowance,
+    warn: allowance > 0n && used * 1_000_000n >= warnAt * allowance && balance <= 0n,
   };
 }
 

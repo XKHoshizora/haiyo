@@ -3,6 +3,7 @@ import React, { useEffect, useId, useLayoutEffect, useRef, useState } from "reac
 import { useUp } from "../state/appHistory.js";
 import { useStore } from "../data/store.jsx";
 import { commonErrorText } from "../data/errorTexts.js";
+import { peekDraft } from "../data/drafts.js";
 import { AGENT_HANDLE_HINT, agentName as agentNameProblem, appellation as appellationProblem, namePart as namePartProblem } from "../auth/validation.js";
 import { PROACTIVE_LEVELS, isProactiveLevel } from "../data/viewmodel.js";
 import { levelCeilingText, ownKeyText } from "../data/othersCopy.js";
@@ -16,11 +17,12 @@ import { AgentAppellations } from "./AgentAppellations.jsx";
 import { AvatarEditor } from "./AvatarEditor.jsx";
 import { CreateLook, CreatedLook, LookDescription, LookField, useLookDescription } from "./LookEditor.jsx";
 import { useDecision } from "./AgentChatBits.jsx";
-import { LEVELS, ModelPicker, PROVIDERS_PAGE, choiceList, effectiveLevel, modelKey, useModelSources } from "./ModelPicker.jsx";
+import { LEVELS, ModelPicker, choiceList, effectiveLevel, modelKey, useModelSources } from "./ModelPicker.jsx";
 import { refusalText, settled, useAction } from "./useAction.js";
 import { CONNECT_COPY, ConnectAgent } from "./ConnectAgent.jsx";
 import { randomPart, suggestHandle } from "./agentHandle.js";
 import { PERSONA_MAX, chars, profileProblems } from "./agentProfile.js";
+import { KeptDraft, useFormDraft, useFreshForm } from "./KeptDraft.jsx";
 
 /** The prototype's two private-reply choices, by the service's `replyMode`. */
 export const REPLY_MODES = [
@@ -360,8 +362,16 @@ const storedValue = (setting, f) => {
  * Editing sends only the fields the owner changed. While the form is open the record may change elsewhere (another
  * device, a confirmed persona proposal): a setting the owner has not touched then shows the new value; a setting they
  * have touched keeps their text, and a notice says that saving overwrites it.
+ *
+ * What was typed and not saved is there again when the same form is opened again (data/drafts.js), with one line that says so; 不要了
+ * there, or 取消, throws it away.
  */
-export function AgentForm({ agent = null, connectOffered = false, connectRoutes = undefined }) {
+export function AgentForm(props) {
+  const { fresh, drop } = useFreshForm();
+  return <AgentFields key={fresh} {...props} onDrop={drop} />;
+}
+
+function AgentFields({ agent = null, connectOffered = false, connectRoutes = undefined, onDrop }) {
   const { state, dispatch, actions } = useStore();
   /** 「连接我自己的 Agent」 (external Agents, §8.1): the connect flow in place of this form, only where the caller offers it (none yet). */
   const [connecting, setConnecting] = useState(false);
@@ -370,8 +380,12 @@ export function AgentForm({ agent = null, connectOffered = false, connectRoutes 
   const formRef = useRef(null);
   const personaId = useId();
   const [random] = useState(randomPart);
-  const [f, setF] = useState(() => ({ ...recordFields(agent), handle: agent ? "" : suggestHandle("", random) }));
-  const [handleTyped, setHandleTyped] = useState(false);
+  /** What was typed here before and not saved: `{f, over, handleTyped, look, picture}` (the effect below that writes it), or null. */
+  const draftKey = `agent:${agent?.id ?? "new"}`;
+  const formDraft = useFormDraft(draftKey);
+  const { kept } = formDraft;
+  const [f, setF] = useState(() => ({ ...recordFields(agent), handle: agent ? "" : suggestHandle("", random), ...kept?.f }));
+  const [handleTyped, setHandleTyped] = useState(kept?.handleTyped === true);
   const [touched, setTouched] = useState(false);
   /** How many times the form was sent with a field in error (each opens the closed card that holds one: `SettingsCard` `opening`). */
   const [attempts, setAttempts] = useState(0);
@@ -389,23 +403,26 @@ export function AgentForm({ agent = null, connectOffered = false, connectRoutes 
   /** The outcome of the last 帮我起草: {done: true} or {error: text}. */
   const [draftNote, setDraftNote] = useState(null);
   const [confirmDraft, setConfirmDraft] = useState(false);
-  // Leaving for Settings › 模型供应商 (the model picker's gear) while something is filled in: asked first — what is filled in is not kept.
-  const [leaving, setLeaving] = useState(false);
-  const toProviders = () => {
-    setLeaving(false);
-    dispatch({ type: "nav", patch: PROVIDERS_PAGE });
-  };
   /** 帮我起草 was pressed: the errors of the fields a draft is written from are shown (`DRAFT_FIELDS`). */
   const [draftChecked, setDraftChecked] = useState(false);
   /** The settings the owner changed (typed, chosen, drafted); only these are ever sent when editing. */
-  const edited = useRef(new Set());
+  const edited = useRef(new Set(Object.keys(kept?.f ?? {})));
   /** The record's fields as this form last saw them, to tell what changed elsewhere. */
   const record = recordFields(agent);
   const recordKey = JSON.stringify(record);
   const seen = useRef(record);
   const current = useRef(f);
   current.current = f;
-  const [changedElsewhere, setChangedElsewhere] = useState(false);
+  /** What the record said of each setting I changed when I first did, and of the look's description. */
+  const over = useRef({ ...kept?.over });
+  const lookText = agent?.look?.description ?? "";
+  // (A setting kept that was changed elsewhere since it was typed is as one changed under an open form. A picture changed since is said
+  // under the description's own box: LookEditor.jsx.)
+  const [changedElsewhere, setChangedElsewhere] = useState(() =>
+    Object.entries(over.current).some(([setting, was]) =>
+      setting === "lookDescription" ? kept.look?.lookRevision === (agent?.look?.revision ?? 0) && was !== lookText : was !== storedValue(setting, record),
+    ),
+  );
   const editing = agent !== null;
   /**
    * An external Agent (design 2026-12-01 revision 4, §2.1, §9; task W1): its owner's own product replies, so its form asks for no model and
@@ -424,7 +441,26 @@ export function AgentForm({ agent = null, connectOffered = false, connectRoutes 
   const barRef = useRef(null);
 
   // The look's description (形象): the form's own field, saved with 保存 together with the revision it is about (LookEditor.jsx).
-  const look = useLookDescription({ agent, run, asSent: personaOf, onChangedElsewhere: () => setChangedElsewhere(true) });
+  const look = useLookDescription({ agent, run, asSent: personaOf, onChangedElsewhere: () => setChangedElsewhere(true), kept: kept?.look });
+
+  // Kept as it is typed: the settings I changed (`over`: what the record said of them), the look's description, and that a picture was
+  // picked (a file cannot be kept; the line says so). Nothing of mine left, or all of it saved: nothing is kept.
+  const picked = Boolean(avatarFile || firstLook?.file);
+  useEffect(() => {
+    const mine = [...edited.current].filter((setting) => setting in record && storedValue(setting, f) !== storedValue(setting, record));
+    const description = look.patch();
+    const now = mine.map((setting) => [setting, storedValue(setting, record)]);
+    if ("lookDescription" in description) now.push(["lookDescription", lookText]);
+    over.current = Object.fromEntries((agent ? now : []).map(([setting, is]) => [setting, setting in over.current ? over.current[setting] : is]));
+    if (mine.length === 0 && !handleTyped && Object.keys(description).length === 0) return formDraft.keep(null);
+    formDraft.keep({
+      f: { ...Object.fromEntries(mine.map((setting) => [setting, f[setting]])), ...(agent ? {} : { handle: f.handle }) },
+      over: over.current,
+      handleTyped,
+      look: description,
+      picture: picked,
+    });
+  }, [f, handleTyped, look.box.value, recordKey, picked]);
 
   // The bar covers the foot of the form's scroll area: what the browser scrolls to (Tab, an error, the refusal) is kept clear of it by its
   // height as drawn — one line of status or two, the home indicator's room — and its distance from the foot, plus `BAR_FOCUS_GAP`. That
@@ -636,8 +672,12 @@ export function AgentForm({ agent = null, connectOffered = false, connectRoutes 
   };
   const pickAvatar = (file) => setAvatarFile(file);
 
-  const up = useUp();
-  const back = up;
+  const back = useUp();
+  /** 取消: what was typed is not wanted (返回 and any other way out keep it). */
+  const cancel = () => {
+    formDraft.done();
+    back();
+  };
 
   /** A refusal to show in the form (`busy_here`: another action of this form is running, nothing to say). */
   const refused = (error) => {
@@ -703,7 +743,7 @@ export function AgentForm({ agent = null, connectOffered = false, connectRoutes 
     );
     if (!res.ok) return refused(res.error);
     const { created, avatarText, showingLook } = res.value;
-    if (showingLook) return;
+    if (!formDraft.done() || showingLook) return;
     if (!created?.id) {
       dispatch({ type: "nav", replace: true, patch: { agentView: "detail", agentId: null, pane: "list" } });
       return;
@@ -750,7 +790,7 @@ export function AgentForm({ agent = null, connectOffered = false, connectRoutes 
     Object.assign(patch, look.patch());
     const changes = Object.keys(patch).length > 0;
     if (!changes) {
-      back();
+      cancel();
       return;
     }
     const formPath = window.location.pathname;
@@ -758,7 +798,7 @@ export function AgentForm({ agent = null, connectOffered = false, connectRoutes 
     if (!res.ok) return refused(res.error);
     // Saved: the form is closed like its own back button does (the Agent page is the entry below it), so no entry points back into the form just saved;
     // only if the person is still on the form (they may have left while it saved).
-    up(formPath);
+    if (formDraft.done()) back(formPath);
   };
 
   /** The first thing still to be filled in takes the focus (the status line says what). */
@@ -881,6 +921,7 @@ export function AgentForm({ agent = null, connectOffered = false, connectRoutes 
         )}
       </header>
       <form ref={formRef} className="page-body form agent-form" onSubmit={submit} onKeyDown={enterWhileMissing} noValidate>
+        {kept && <KeptDraft also={kept.picture ? "图片要重新选。" : ""} onDrop={() => onDrop(draftKey, peekDraft(draftKey))} />}
         {changedElsewhere && <Notice tone="warn">这个 Agent 的配置刚刚在别处有改动，保存会用你这里的内容覆盖你改过的几项。</Notice>}
         {/* Two columns of cards on a wide form (styles.css: CSS only), one on a phone; the DOM is the phone's order — the left column's
             cards, then the right's — so the tab order is the reading order in both. */}
@@ -907,7 +948,6 @@ export function AgentForm({ agent = null, connectOffered = false, connectRoutes 
                     required
                     focus={state.nav.agentFocus === "model"}
                     onFocused={() => dispatch({ type: "nav", patch: { agentFocus: null } })}
-                    onLeave={() => (edited.current.size > 0 ? setLeaving(true) : toProviders())}
                   />
                 </>
               )}
@@ -1124,27 +1164,13 @@ export function AgentForm({ agent = null, connectOffered = false, connectRoutes 
             <Reason>{missingShown.length > 0 ? missingText(missingShown) : ""}</Reason>
             {chosen && <Reason>{`生成形象会从你的点数里扣约 ${firstLook.points} 点`}</Reason>}
           </div>
-          <Btn onClick={back}>取消</Btn>
+          <Btn onClick={cancel}>取消</Btn>
           {/* The same words throughout, also while it is sent (disabled meanwhile). */}
           <Btn variant="primary" type="submit" disabled={Boolean(blockReason) || missing.length > 0 || busy !== null || Boolean(firstLook?.processing)} reason={blockReason}>
             {agent ? "保存" : "创建 Agent"}
           </Btn>
         </div>
       </form>
-      {leaving && (
-        <Modal
-          title="离开会丢掉已填的内容"
-          onClose={() => setLeaving(false)}
-          footer={
-            <>
-              <Btn data-autofocus onClick={() => setLeaving(false)}>留在这里</Btn>
-              <Btn variant="primary" onClick={toProviders}>离开</Btn>
-            </>
-          }
-        >
-          <p>去管理模型供应商，这里填的不会保存。</p>
-        </Modal>
-      )}
       {confirmDraft && (
         <Modal
           title="替换已写的人设？"

@@ -8,7 +8,7 @@ import { AuthRoot, useSession } from "../src/auth/AuthRoot.jsx";
 import { RETURN_KEY, clearResetToken, takeReturn } from "../src/auth/router.js";
 import { signInLockedText } from "../src/auth/errors.js";
 import { LEGAL_CHANGES, LEGAL_VERSIONS } from "../src/legal/versions.js";
-import { draftKeys, peekDraft, saveDraft } from "../src/data/drafts.js";
+import { draftKeys, draftsOf, peekDraft, saveDraft } from "../src/data/drafts.js";
 import { StoreProvider, createDataLayer, emptyState } from "../src/data/store.jsx";
 import { SettingsList, SettingsMain } from "../src/pages/Settings.jsx";
 
@@ -1150,14 +1150,22 @@ describe("session lifecycle", () => {
     expect(screen.queryByText(EXPIRED_NOTICE)).toBeNull();
   });
 
-  it("sign-out forgets what was typed in a form (a provider's API key) at once: no draft, no reference, until the next shell", async () => {
-    saveDraft("new", { f: { name: "x" }, models: [], keyText: "sk-secret-1234567890" });
+  it("sign-out forgets what was typed in a form at once, in the storage too; until then it is this account's alone", async () => {
     const api = fakeApi();
     mount(api, () => <SignOutProbe />);
+    await screen.findByText("probe-sign-out");
+    saveDraft("new", { f: { name: "x" }, models: [] });
+    draftsOf(BO.id);
+    expect(peekDraft("new")).toBeNull();
+    draftsOf(ANN.id);
+    expect(peekDraft("new")).toEqual({ f: { name: "x" }, models: [] });
+    const stored = () => Object.keys({ ...sessionStorage }).filter((key) => key.startsWith("haiyo.form."));
+    expect(stored()).toEqual([`haiyo.form.${ANN.id}.new`]);
     fireEvent.click(await screen.findByText("probe-sign-out"));
     await screen.findByRole("button", { name: "登录" });
     expect(draftKeys()).toEqual([]);
     expect(peekDraft("new")).toBeNull();
+    expect(stored()).toEqual([]);
   });
 
   it("a sign-out does not hand this account's page to whoever signs in next", async () => {

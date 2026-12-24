@@ -1,12 +1,13 @@
 import { chars } from "./agentProfile.js";
-import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { MODEL_LEVELS, modelLevels, providerAbilities } from "../data/model.js";
 import { Btn, Field, Modal, Notice, Reason, Tag, focusInvalid } from "../ui/primitives.jsx";
 import { isEnter } from "../ui/keys.js";
 import { ChevronDown, ChevronLeft, Plus, Search } from "../icons.js";
 import { refusalText, settled, useAction } from "./useAction.js";
-import { forgetDraft, peekDraft, saveDraft } from "../data/drafts.js";
+import { peekDraft } from "../data/drafts.js";
+import { KeptDraft, useFormDraft, useFreshForm } from "./KeptDraft.jsx";
 import { useUp } from "../state/appHistory.js";
 import { levelLabel, sendableLevels, unlistedLevels } from "./ModelPicker.jsx";
 import { LabLogo, labOfModel } from "../ui/LabLogo.jsx";
@@ -1011,8 +1012,27 @@ function RouteChangeModal({ changes, saving, onConfirm, onCancel, returnTo }) {
  * Add (no `provider`) or edit one of my providers. The key is typed into an uncontrolled password field: it is never
  * held in React state, never written back into the page, read once when the request is built, and the field is emptied
  * as soon as that request is sent (whatever its answer). Editing sends only what changed; an empty key keeps the saved one.
+ *
+ * What was typed and not saved is there again when the same form is opened again (data/drafts.js), but for the key, which is kept nowhere:
+ * one line says so, and 不要了 there, or 取消, throws it away.
  */
-function ProviderForm({ provider = null, created = false, draftKey, onBack, onCreated }) {
+function ProviderForm(props) {
+  const { fresh, drop } = useFreshForm();
+  return <ProviderFields key={fresh} {...props} created={props.created === true && fresh === 0} onDrop={drop} />;
+}
+
+/** An address as it is kept with an unsaved form: without what may be a password or a key in it; "" while it does not read as an address (`https://me:password`, before its `@` is typed). */
+const withoutSecrets = (address) => {
+  const bare = address.replace(/^(\s*(?:[a-z][a-z0-9+.-]*:)?[\\/]*)[^\\/?#]*@/i, "$1").replace(/(?:\?|#\s*\S).*$/s, "");
+  try {
+    new URL(/^\s*[a-z][a-z0-9+.-]*:[\\/]/i.test(bare) ? bare : `https://${bare.trim()}`);
+    return bare;
+  } catch {
+    return "";
+  }
+};
+
+function ProviderFields({ provider = null, created = false, draftKey, onBack, onCreated, onDrop }) {
   const { state, dispatch, actions } = useStore();
   // From `GET /api/models`: a model's context when none is given, and the output limit of every call (null while unknown).
   const defaults = state.providerDefaults;
@@ -1024,8 +1044,9 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
   const syncRef = useRef(null);
   const keyRef = useRef(null);
   const interfacesId = useId();
-  // What was typed here before (an accidental Back, a way out and in again): in memory only, keyed by the page's address.
-  const draft = useRef(peekDraft(draftKey)).current;
+  /** What was typed here before and not saved: `{mine, over, newModel, key, address}` (the effect below that writes it), or null. */
+  const keptAs = `provider:${draftKey}`;
+  const formDraft = useFormDraft(keptAs);
   /** The page's address (from the page, not from the browser: the form is drawn before the address is written): a close or a move after an await is made only if the person is still here. */
   const at = `/settings/providers/${draftKey}`;
   const editing = provider !== null;
@@ -1038,17 +1059,31 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
    * interface: present while its field is open), and the ticks detection made (`autoTicks`: they go when what was detected
    * changes; the owner's own ticks stay).
    */
-  const [f, setF] = useState(() => draft?.f ?? { name: provider?.name ?? "", baseUrl: provider?.baseUrl ?? "", ticks: savedTicks, own: { ...savedOwn }, autoTicks: [] });
-  const [models, setModels] = useState(() => draft?.models ?? (provider?.models ?? []).map(formModel));
+  const savedNow = { name: provider?.name ?? "", baseUrl: provider?.baseUrl ?? "", ticks: savedTicks, own: savedOwn, models: provider?.models ?? [] };
+  /** What was saved as this form opened: a thing is mine where I changed it, not where the provider was changed elsewhere under the form. */
+  const base = useRef(savedNow);
+  const wasOver = (saved) => ({ ...saved, models: modelsKey(saved.models) });
+  /** Each thing typed before comes back only over what it was typed over: a whole list from before would take out the models added elsewhere since. */
+  const [draft] = useState(() => {
+    if (formDraft.kept === null) return null;
+    const { mine, over, ...rest } = formDraft.kept;
+    const now = wasOver(savedNow);
+    const back = Object.keys(mine).filter((what) => JSON.stringify(over[what]) === JSON.stringify(now[what]));
+    return { ...rest, ...Object.fromEntries(back.map((what) => [what, mine[what]])), elsewhere: back.length < Object.keys(mine).length, shown: back.length > 0 || rest.newModel !== "" || rest.key || rest.address };
+  });
+  const [f, setF] = useState(() => ({
+    name: draft?.name ?? savedNow.name,
+    baseUrl: draft?.baseUrl ?? savedNow.baseUrl,
+    ticks: savedTicks,
+    autoTicks: [],
+    ...draft?.ticks,
+    own: draft?.own ?? { ...savedOwn },
+  }));
+  const [models, setModels] = useState(() => draft?.models?.list ?? savedNow.models.map(formModel));
   const latestModels = useRef(models);
   latestModels.current = models;
-  const latestForm = useRef(f);
-  latestForm.current = f;
   /** Whether something is typed in the key field, and what is wrong with it: never the key itself. */
-  const [key, setKey] = useState(() => {
-    const typed = draft?.keyText ?? "";
-    return { given: typed.trim() !== "", problem: typed.trim() ? keyFormatProblem(typed) : "" };
-  });
+  const [key, setKey] = useState({ given: false, problem: "" });
   /**
    * A request carried the key and was refused: the field was emptied, so it says to fill it in again. When editing,
    * saving stays blocked until a key is typed or the owner chooses 保留原密钥 (never a silent "saved" without the key).
@@ -1060,7 +1095,7 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
   const [keyRequired, setKeyRequired] = useState(false);
   const [touched, setTouched] = useState(false);
   const [refusal, setRefusal] = useState(null);
-  const [newModel, setNewModel] = useState("");
+  const [newModel, setNewModel] = useState(draft?.newModel ?? "");
   const [newModelError, setNewModelError] = useState("");
   /** Names of the models whose 高级 is open. */
   const [open, setOpen] = useState(() => new Set());
@@ -1091,10 +1126,10 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
    * added from it, kept with the draft for Back and Forward. It goes with a save only while something waits for it (`listingWaits`):
    * names taken from it, or its 完成 (`revDone`: pressed while other changes waited, so the listing is applied with them).
    */
-  const [pendingRev, setPendingRev] = useState(() => (Number.isInteger(draft?.pendingRev) ? draft.pendingRev : null));
+  const [pendingRev, setPendingRev] = useState(() => draft?.models?.pendingRev ?? null);
   const latestRev = useRef(pendingRev);
   latestRev.current = pendingRev;
-  const [revDone, setRevDone] = useState(() => draft?.revDone === true && Number.isInteger(draft?.pendingRev));
+  const [revDone, setRevDone] = useState(() => draft?.models?.revDone === true);
   const latestDone = useRef(revDone);
   latestDone.current = revDone;
   /** No listing waits any more. */
@@ -1210,31 +1245,47 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
       clearTests();
     }
   };
-  /** The page's own 返回 and 取消: what was typed (a key among it) is forgotten at once; only the browser's Back and Forward keep it. */
-  const cancel = () => {
+  /** The page's own 返回: what was typed stays for the next time, but for the key. */
+  const leave = () => {
     // (A detection or a first save still on its way is about a form the owner has left: its answer creates nothing.)
     edited();
     pendingSave.current = null;
     if (keyRef.current) keyRef.current.value = "";
-    forgetDraft(draftKey);
     onBack(at);
   };
-  const remember = (keyText) =>
-    saveDraft(draftKey, { f: latestForm.current, models: latestModels.current, pendingRev: latestRev.current, revDone: latestDone.current, keyText });
-  // A key Back or Forward brought back goes into the field's value only (never its markup: `defaultValue` would write it into the
-  // `value` attribute), and the draft read at the start keeps no copy of it.
-  useLayoutEffect(() => {
-    if (keyRef.current && typeof draft?.keyText === "string") keyRef.current.value = draft.keyText;
-    if (draft) delete draft.keyText;
-  }, []);
+  const cancel = () => {
+    formDraft.done();
+    leave();
+  };
+  // Kept as it is typed, each thing only where it differs from what is saved; of the key, only that one was typed (the line says it is to be
+  // typed again). Nothing of mine left, or all of it saved: nothing is kept.
   useEffect(() => {
-    remember(keyRef.current?.value ?? "");
-  }, [f, models, pendingRev, revDone]);
+    const typed = {};
+    let address = false;
+    /** An address as it is kept; one that cannot be is asked for again. */
+    const kept = (text) => {
+      const bare = withoutSecrets(text);
+      if (bare === "" && text.trim() !== "") address = true;
+      return bare;
+    };
+    const mine = (what) => [base.current, savedNow].every((is) => JSON.stringify(f[what]) !== JSON.stringify(is[what]));
+    if (mine("name")) typed.name = f.name;
+    if (mine("baseUrl")) typed.baseUrl = kept(f.baseUrl);
+    if (mine("ticks")) typed.ticks = { ticks: f.ticks, autoTicks: f.autoTicks };
+    if (mine("own")) typed.own = Object.fromEntries(Object.entries(f.own).map(([p, own]) => [p, kept(own)]));
+    const wire = models.map(wireModel);
+    if (revDone || [base.current, savedNow].every((is) => listChanged(wire, is.models))) typed.models = { list: models, pendingRev, revDone };
+    const was = wasOver(base.current);
+    if (Object.keys(typed).length === 0 && newModel === "") formDraft.keep(null);
+    else {
+      const over = Object.fromEntries(Object.keys(typed).map((what) => [what, was[what]]));
+      formDraft.keep({ mine: typed, over, newModel, key: key.given || draft?.key === true, address: address || (draft?.address === true && [f.baseUrl, ...Object.values(f.own)].includes("")) });
+    }
+  }, [f, models, pendingRev, revDone, newModel, key.given, provider]);
   const onKey = (event) => {
     const value = event.target.value;
     edited();
     keyEdits.current += 1;
-    remember(value);
     setKey({ given: value.trim() !== "", problem: value.trim() ? keyFormatProblem(value) : "" });
     setKeyCleared(false);
     keptKey.current = false;
@@ -1250,7 +1301,6 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
   /** The key leaves the page: the field is emptied (the request already holds it). */
   const dropKey = () => {
     if (keyRef.current) keyRef.current.value = "";
-    remember("");
     setKey({ given: false, problem: "" });
   };
 
@@ -1544,7 +1594,7 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
     dropKey();
     const res = await pending;
     if (!res.ok) return refused(res.error, true);
-    forgetDraft(draftKey);
+    if (!formDraft.done()) return;
     if (res.value?.id) onCreated(res.value.id, at);
     else onBack(at);
   };
@@ -1557,12 +1607,14 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
   /** The provider was saved by 保存 (or by 保存 of its question): back to the list. */
   const savedOk = () => {
     dispatch({ type: "toast", text: "供应商已保存" });
-    forgetDraft(draftKey);
-    onBack(at);
+    if (formDraft.done()) onBack(at);
   };
   /** 同步模型's 完成 was saved: the form holds the list as saved now (an automatic size stays blank). */
   const synced = (value, patch) => {
-    if (Array.isArray(value?.models)) setModels(value.models.map(formModel));
+    if (Array.isArray(value?.models)) {
+      base.current = { ...base.current, models: value.models };
+      setModels(value.models.map(formModel));
+    }
     dropRev();
     dispatch({ type: "toast", text: `已保存 ${value?.models?.length ?? patch.models?.length ?? latestModels.current.length} 个模型` });
     closeSync();
@@ -1655,7 +1707,7 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
     if (Object.keys(patch).length === 0) {
       // (After 保留原密钥 the owner made a choice: it is confirmed, quietly, rather than met with nothing.)
       if (keptKey.current) dispatch({ type: "toast", text: KEY_KEPT });
-      forgetDraft(draftKey);
+      formDraft.done();
       onBack(at);
       return;
     }
@@ -1756,13 +1808,15 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
     addModel();
   };
 
+  const askedAgain = [draft?.address && "地址", draft?.key && "密钥"].filter(Boolean).join("和");
+  const keptAlso = `${askedAgain && `${askedAgain}要重新填。`}${draft?.elsewhere ? "在别处改过的几项，用的是现在保存的。" : ""}`;
   const ticked = inOrder(f.ticks);
   const suggestions = suggestedAddresses(address);
   const detectionLine = detection?.found?.map((d) => `${protocolLabel(d.protocol)} ${DETECTION_WORDS[detectedFor(d.protocol)]}`).join(" · ");
 
   return (
     <section className="page" aria-label={editing ? "编辑模型供应商" : "添加模型供应商"}>
-      <button type="button" className="back" onClick={cancel}>
+      <button type="button" className="back" onClick={leave}>
         <ChevronLeft size={20} aria-hidden="true" /> 返回
       </button>
       <header className="profile-head">
@@ -1773,6 +1827,7 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
       </header>
       <form ref={formRef} className="page-body form" onSubmit={submit} noValidate>
         {created && <Notice tone="ok">已添加。请选择要使用的模型。</Notice>}
+        {draft?.shown && <KeptDraft also={keptAlso} onDrop={() => onDrop(keptAs, peekDraft(keptAs))} />}
         <Field label="名称" hint="只给你自己看，用来区分不同的供应商。" error={nameError}>
           <input value={f.name} onChange={set("name")} autoComplete="off" placeholder="例如：我的 OpenAI" />
         </Field>
@@ -1987,10 +2042,7 @@ export function ProvidersPage({ back }) {
           </p>
         </div>
         <div className="head-actions">
-          <Btn variant="primary" disabled={full} reason="最多只能添加 10 个模型供应商" onClick={() => {
-              forgetDraft("new"); // (A fresh form: Back and Forward bring a typed one back, an Add does not.)
-              open("new");
-            }}>
+          <Btn variant="primary" disabled={full} reason="最多只能添加 10 个模型供应商" onClick={() => open("new")}>
             <Plus size={16} aria-hidden="true" /> 添加供应商
           </Btn>
         </div>
@@ -2005,10 +2057,7 @@ export function ProvidersPage({ back }) {
         {providers.length > 0 ? (
           <ul className="member-rows" aria-label="我的模型供应商">
             {providers.map((p) => (
-              <ProviderRow key={p.id} provider={p} onEdit={() => {
-                forgetDraft(p.id); // (An edit starts from the stored provider, never from a draft of an edit that was cancelled.)
-                open(p.id);
-              }} onDelete={() => setRemoving(p)} />
+              <ProviderRow key={p.id} provider={p} onEdit={() => open(p.id)} onDelete={() => setRemoving(p)} />
             ))}
           </ul>
         ) : load === "loading" ? (

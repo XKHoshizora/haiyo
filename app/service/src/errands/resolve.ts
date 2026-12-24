@@ -13,6 +13,10 @@
  *    fold, after NFC: an ignorable that blocks canonical reordering or composition has done so before it is dropped), vertical space → `\n`,
  *    other white space → U+0020 — and the folds are concatenated. Every folded character keeps its NFC code point; every NFC code point
  *    knows the typed range it came from (a normalisation segment of the typed text). Keys are folded the same way.
+ *  - SIGNS (2026-12-25): a sign of the fold that is no letter or digit (emoji, stars, hearts: app/shared/plain-name.mjs) counts neither in a
+ *    name's key nor between the characters of one that occurs: 「小林」 finds 「小林🌸」. The fold keeps it, so what stands beside an occurrence
+ *    is read as it was typed. A name of nothing else keeps its signs, and is looked for with them. Of several who are alike without them,
+ *    the one whose name has just the signs typed (`wholeOf`) is meant: 「小林🌸」 is not 小林.
  *  - KEYS (A3, R-k): per candidate of the circle its nonempty name and remark keys, per candidate of W its handle key, per
  *    owner of an Agent of the circle (A included) its owner keys — the owner's NAME and the owner's HANDLE `@ownerhandle`, two kinds.
  *    Name, handle, owner-name and owner-handle keys are separate kinds even when their strings coincide; owner keys are never judged and
@@ -37,6 +41,8 @@
  *    in the reply, by the keys of W (the mapped Agents with their stored keys). Test nesting in the reply alone when judging its keys,
  *    in the earlier text alone on fallback. `who` is still a key's first occurrence in the joined text.
  */
+
+import { isSign } from "../../../shared/plain-name.mjs";
 
 /** The most keys judged for one decision (A6; R-k: each judged kind once). More → `ambiguous`, nothing asked. */
 export const JUDGED_MAX = 4;
@@ -104,6 +110,9 @@ export interface Folded {
   joined: string;
   /** UTF-16 offset in `joined` where a character begins → its index in `chars`. */
   index: Map<number, number>;
+  /** `joined` and `index` without the signs (SIGNS). */
+  plain: string;
+  plainIndex: Map<number, number>;
   /** The NFC code point (index into `cps`) each folded character came from. */
   cp: number[];
   /** The character is the first (`start`) / last (`end`) folded character of its NFC code point. */
@@ -188,7 +197,7 @@ export function fold(input: string | readonly string[]): Folded {
       if (p !== "") segs.push({ s: p, from: partStart[n]!, to: partStart[n]! + p.length, sep: false });
     });
   }
-  const out: Folded = { chars: [], joined: "", index: new Map(), cp: [], start: [], end: [], sep: [], cps: [], partAt: [], text };
+  const out: Folded = { chars: [], joined: "", index: new Map(), plain: "", plainIndex: new Map(), cp: [], start: [], end: [], sep: [], cps: [], partAt: [], text };
   let part = 0;
   for (const g of segs) {
     while (part < partStart.length && partStart[part]! <= g.from) {
@@ -202,6 +211,10 @@ export function fold(input: string | readonly string[]): Folded {
       folded.forEach((x, i) => {
         out.index.set(out.joined.length, out.chars.length);
         out.joined += x;
+        if (!isSign(x)) {
+          out.plainIndex.set(out.plain.length, out.chars.length);
+          out.plain += x;
+        }
         out.chars.push(x);
         out.cp.push(n);
         out.start.push(i === 0);
@@ -231,22 +244,27 @@ export interface Occurrence {
 
 const JOINERS = new Set([".", "-", "+", "="]);
 
-/** Every occurrence of `key` in `f` (A4): overlapping and nested ones included. */
+/** Every occurrence of `key` in `f` (A4, SIGNS): overlapping and nested ones included. */
 export function occurrences(f: Folded, key: string): Occurrence[] {
   const k = [...key];
   const out: Occurrence[] = [];
   if (k.length === 0) return out;
-  for (let off = f.joined.indexOf(key); off !== -1; off = f.joined.indexOf(key, off + 1)) {
-    const i = f.index.get(off);
-    if (i === undefined) continue;
-    const j = i + k.length;
+  // (A handle has no signs, and none is read into one.)
+  const [text, index] = k[0] === "@" || k.some(isSign) ? [f.joined, f.index] : [f.plain, f.plainIndex];
+  for (let off = text.indexOf(key); off !== -1; off = text.indexOf(key, off + 1)) {
+    const i = index.get(off);
+    const last = index.get(off + key.length - k[k.length - 1]!.length);
+    if (i === undefined || last === undefined) continue;
+    const j = last + 1;
     // (1) whole NFC code points.
     if (!f.start[i] || !f.end[j - 1]) continue;
     // Never across a message separator.
     if (f.sep.slice(i, j).some(Boolean)) continue;
-    const b1 = f.chars[i - 1];
+    // (A sign ends a name as a space does, the frame of a key too, which is a mark.)
+    const beside = (c: string | undefined): string | undefined => (c !== undefined && isSign(c) ? " " : c);
+    const b1 = beside(f.chars[i - 1]);
     const b2 = f.chars[i - 2];
-    const a1 = f.chars[j];
+    const a1 = beside(f.chars[j]);
     const a2 = f.chars[j + 1];
     // (2), (3): not glued to a WORD character where the key itself is WORD (or begins with `@`).
     if ((isWord(k[0]) || k[0] === "@") && isWord(b1)) continue;
@@ -255,7 +273,7 @@ export function occurrences(f: Folded, key: string): Occurrence[] {
     if (a1 !== undefined && MARK.test(a1)) continue;
     const tainted =
       b1 === "@" || b1 === "/" || b1 === "\\" || a1 === "@" || (b1 !== undefined && JOINERS.has(b1) && isWord(b2)) || (a1 === "." && isWord(a2));
-    out.push({ at: i, len: k.length, tainted });
+    out.push({ at: i, len: j - i, tainted });
   }
   return out;
 }
@@ -329,12 +347,35 @@ export interface RowKeys {
   remark?: string | null;
 }
 
-const nameKey = (s: string): string | null => {
-  const k = foldKey(s);
+/** A name's key (SIGNS), or null: it folds to nothing. */
+export const nameKey = (s: string): string | null => {
+  const f = fold(s);
+  const k = f.plain.trim() || f.joined;
   // No shortest length (2026-12-10): a friend whose name is one character is found by it as any other; whether a word that occurs names
   // the recipient is the judge's to say, and a reading is made only when the Agent asks to contact someone.
   return k === "" ? null : k;
 };
+
+/** The signs in a text, in their order (SIGNS). */
+const signsOf = (chars: readonly string[]): string => chars.filter(isSign).join("");
+
+/** SIGNS: of `rows`, who are alike by the name key `key`, the one whose name or 备注名 has just the signs `typed`; null: none was typed, nobody's are these, or several people's. */
+export function wholeOf<R extends Pick<Row, "name" | "remark">>(rows: readonly R[], key: string, typed: readonly string[]): R | null {
+  const signs = signsOf(typed);
+  if (signs === "") return null;
+  const so = rows.filter((r) => [r.name, r.remark].some((n) => typeof n === "string" && nameKey(n) === key && signsOf(fold(n).chars) === signs));
+  return so.length === 1 ? so[0]! : null;
+}
+
+/** What is typed in an occurrence and of signs right beside it (a space before a sign is between it and the name). */
+function withSigns(f: Folded, o: Occurrence): string[] {
+  const sign = (i: number): boolean => f.chars[i] !== undefined && isSign(f.chars[i]!);
+  let from = o.at;
+  let to = o.at + o.len;
+  while (sign(from - 1) || (f.chars[from - 1] === " " && sign(from - 2))) from--;
+  while (sign(to) || (f.chars[to] === " " && sign(to + 1))) to++;
+  return f.chars.slice(from, to);
+}
 
 /** A row's keys now (or as stored, R-f). */
 export function keysOf(r: Pick<Row, "name" | "handle" | "ownerName" | "ownerHandle" | "stored" | "person" | "remark">): RowKeys {
@@ -448,8 +489,12 @@ export function read(input: string | readonly string[], rows: readonly Row[]): R
     // P1: a person's key counts only where it occurs untainted (a friend's `@zhou` inside an Agent's `@zhou.bot`, a name typed as `/name`
     // denote no one): the person is left out of a key typed only tainted. A key of no person is as before.
     const notPerson = (id: string): boolean => byId.get(id)?.person !== true;
-    const k = o.some((x) => !x.tainted) ? got : { ...got, ids: got.ids.filter(notPerson), mapped: got.mapped.filter(notPerson) };
+    const clean = o.findLast((x) => !x.tainted);
+    let k = clean ? got : { ...got, ids: got.ids.filter(notPerson), mapped: got.mapped.filter(notPerson) };
     if (k.ids.length === 0) continue;
+    // SIGNS: typed whole where it stands last, a name is that one's alone.
+    const one = clean && k.kind === "name" && k.ids.length > 1 ? wholeOf(k.ids.map((id) => byId.get(id)!), k.key, withSigns(folded, clean)) : null;
+    if (one) k = { ...k, ids: [one.id], mapped: k.mapped.filter((id) => id === one.id) };
     const slice = (x: Occurrence): string => {
       const [from, to] = typedRange(folded, x);
       return text.slice(from, to);
@@ -523,7 +568,8 @@ function withoutNestedNames(f: Folded, keys: KeyRead[], from = 0, to = f.chars.l
   if (names.length < 2) return keys;
   const inTurn = (o: Occurrence): boolean => o.at >= from && o.at < to;
   const closed = (o: Occurrence): boolean => {
-    const end = o.at + o.len;
+    let end = o.at + o.len;
+    while (f.chars[end] !== undefined && isSign(f.chars[end]!)) end++;
     const next = f.chars[end];
     return next === undefined || f.sep[end] === true || WHITE.test(next) || /^\p{P}$/u.test(next);
   };

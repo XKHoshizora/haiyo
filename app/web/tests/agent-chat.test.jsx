@@ -58,7 +58,7 @@ const SITE_FREE = { source: "site", id: "free-1" }; // no vision
 const SITE_PAID = { source: "site", id: "paid-1" }; // vision
 const PROVIDER_MODEL = { source: "provider", providerId: P1, model: "gpt-x" }; // no vision
 
-const PAUSE_TEXT = "已暂停全部会话：不会有新回复。与「停止生成」不同，这不是只中断一次回复。恢复后，暂停期间收到的消息不会补上回复。";
+const PAUSE_TEXT = "已暂停全部会话，这期间的消息不会补回复。";
 const DELETED_TEXT = "这个 Agent 已删除，聊天记录仍可查看。";
 const IMAGE_HINT = "当前模型看不到图片，只会知道文件名";
 
@@ -1731,6 +1731,30 @@ describe("a paused or deleted Agent", () => {
     fireEvent.keyDown(input(), { key: "Enter" });
     await flush();
     expect(api.sendMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it("paused: its row in the list says so, and 恢复 is right there: pressed, the notice is gone and the row says Agent again; refused, it stays and says why", async () => {
+    let refuse = true;
+    const { api } = await openAgentChat({
+      agent: { paused: true },
+      api: {
+        resumeAgent: vi.fn(async () => {
+          if (refuse) throw apiError(429, "rate_limited");
+          return agentOf(AG1, { paused: false });
+        }),
+      },
+    });
+    const tags = () => [...document.querySelectorAll(".list-col .row.active .tag")].map((t) => t.textContent);
+    const button = () => within(screen.getByText(PAUSE_TEXT).closest(".notice")).getByRole("button", { name: "恢复" });
+    expect(tags()).toEqual(["已暂停"]);
+    await click(button());
+    expect(api.resumeAgent).toHaveBeenCalledWith(AG1);
+    expect(toastText()).toMatch(/频繁|太快|稍/);
+    expect(button().disabled).toBe(false);
+    refuse = false;
+    await click(button());
+    expect(screen.queryByText(PAUSE_TEXT)).toBeNull();
+    expect(tags()).toEqual(["Agent"]);
   });
 
   it("deleted: the frozen style with its sentence; nothing can be sent; the history stays", async () => {

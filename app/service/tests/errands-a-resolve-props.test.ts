@@ -13,7 +13,7 @@ import { type Clarify, type Decision, fold, foldCodePoint, isDefaultIgnorable, i
  * own, with the reference's readings as preconditions where a property needs one.
  *
  * Generator: circles of 6–10 Agents of 4 owners (X itself among them) with same-named Agents, names inside names, Chinese, Japanese,
- * Korean and Latin names, names whose marks are in either order or kept apart by U+034F, names that begin with a mark, compatibility forms,
+ * Korean and Latin names, names whose marks are in either order or kept apart by U+034F, names that begin with a mark, a name with an emoji, compatibility forms,
  * owners whose display name begins with `@`; texts of 1–3 messages from keys spelled in other equivalent forms, owner keys, taint
  * punctuation, `@`, white space, emoji, filler, invisible code points; clarifications whose ask-back stored a key mapping, with Agents
  * renamed since and newcomers carrying an old name. Insertions are tried at EVERY code point boundary of a text of at most
@@ -123,7 +123,15 @@ function rFold(messages: readonly string[]): RFold {
   return { typed, chars, cpTyped, partAt };
 }
 
-const rKey = (s: string): string => rFold([s]).chars.map((x) => x.c).join("");
+/** SIGNS: a folded character that is no letter or digit but a picture, a star, a heart, a tone of skin, a key's frame, a wave. */
+const rSign = (c: string): boolean =>
+  [/^\p{Other_Symbol}$/u, /^\p{Extended_Pictographic}$/u, /^[\u{1F3FB}-\u{1F3FF}]$/u, /^[\u{20E3}~\u{301C}\u{FF5E}]$/u].some((re) => re.test(c)) && !/^[\p{L}\p{N}]/u.test(c);
+/** A name's key: without its signs and the space they leave at its ends; one of nothing else as it is. */
+function rKey(s: string): string {
+  const all = rFold([s]).chars.map((x) => x.c);
+  const said = all.filter((c) => !rSign(c)).join("");
+  return said.replace(/^\s+|\s+$/g, "") || all.join("");
+}
 function rKeysOf(r: Pick<RRow, "name" | "handle" | "ownerName" | "ownerHandle" | "stored">): RKeys {
   if (r.stored) return r.stored;
   const name = rKey(r.name);
@@ -141,23 +149,29 @@ interface ROcc {
   len: number;
   tainted: boolean;
 }
-/** A4, scanning every position. */
+/** A4, scanning every position; with SIGNS, a sign typed between two characters of a name is stepped over. */
 function rOcc(f: RFold, key: string): ROcc[] {
   const k = [...key];
   const S = f.chars;
+  const steps = k[0] !== "@" && !k.some(rSign);
   const out: ROcc[] = [];
   for (let i = 0; i + k.length <= S.length; i++) {
     let same = k.length > 0;
-    for (let j = 0; j < k.length; j++) if (S[i + j]!.c !== k[j]) same = false;
+    let end = i;
+    for (let j = 0; j < k.length && same; j++) {
+      while (steps && j > 0 && end < S.length && rSign(S[end]!.c)) end++;
+      if (S[end]?.c !== k[j]) same = false;
+      end++;
+    }
     if (!same) continue;
-    const end = i + k.length;
     if (!S[i]!.first || !S[end - 1]!.last) continue;
     let crosses = false;
     for (let j = i; j < end; j++) if (S[j]!.sep) crosses = true;
     if (crosses) continue;
-    const b1 = S[i - 1]?.c;
+    const nextTo = (c: string | undefined): string | undefined => (c !== undefined && rSign(c) ? " " : c);
+    const b1 = nextTo(S[i - 1]?.c);
     const b2 = S[i - 2]?.c;
-    const a1 = S[end]?.c;
+    const a1 = nextTo(S[end]?.c);
     const a2 = S[end + 1]?.c;
     if ((rWord(k[0]) || k[0] === "@") && rWord(b1)) continue;
     if (rWord(k[k.length - 1]) && rWord(a1)) continue;
@@ -167,7 +181,7 @@ function rOcc(f: RFold, key: string): ROcc[] {
     if (a1 === "@") tainted = true;
     if ((b1 === "." || b1 === "-" || b1 === "+" || b1 === "=") && rWord(b2)) tainted = true;
     if (a1 === "." && rWord(a2)) tainted = true;
-    out.push({ at: i, len: k.length, tainted });
+    out.push({ at: i, len: end - i, tainted });
   }
   return out;
 }
@@ -196,9 +210,9 @@ interface RResult {
 /** `o` and `q` share no folded character (A7.6 as written, integration part 3 item 1: the occurrence-pair rule). */
 const disjoint = (o: ROcc, q: ROcc): boolean => o.at + o.len <= q.at || q.at + q.len <= o.at;
 
-/** A7: the name ends where the message, a space or a punctuation mark ends it. */
+/** A7: the name (and the signs behind it) ends where the message, a space or a punctuation mark ends it. */
 function rClosed(f: RFold, o: ROcc): boolean {
-  const next = f.chars[o.at + o.len];
+  const next = f.chars.slice(o.at + o.len).find((x) => !rSign(x.c));
   return !next || next.sep || /[\p{Punctuation}\p{White_Space}]/u.test(next.c);
 }
 
@@ -221,10 +235,28 @@ function reference(messages: readonly string[], rows: readonly RRow[], verdictOf
     if (r.circle && k.name !== null) enter("name", k.name, r);
   }
   const typedOf = (o: ROcc): string => f.typed.slice(f.cpTyped[f.chars[o.at]!.cp]![0], f.cpTyped[f.chars[o.at + o.len - 1]!.cp]![1]);
+  /** SIGNS: the signs typed in an occurrence and beside it, a space at most between the name and them. */
+  const signsAt = (o: ROcc): string => {
+    const around = (step: 1 | -1, from: number): string[] => {
+      const out: string[] = [];
+      for (let i = from; ; i += step) {
+        const c = f.chars[i]?.c;
+        if (c !== undefined && rSign(c)) out.push(c);
+        else if (c !== " " || !rSign(f.chars[i + step]?.c ?? "")) return out;
+      }
+    };
+    const inside = f.chars.slice(o.at, o.at + o.len).map((x) => x.c).filter(rSign);
+    return [...around(-1, o.at - 1).reverse(), ...inside, ...around(1, o.at + o.len)].join("");
+  };
+  const signsIn = (name: string): string => rFold([name]).chars.map((x) => x.c).filter(rSign).join("");
   const keys: RKey[] = [];
-  for (const e of table.values()) {
-    const occ = rOcc(f, e.key);
+  for (const all of table.values()) {
+    const occ = rOcc(f, all.key);
     if (occ.length === 0) continue;
+    const last = occ.filter((o) => !o.tainted).pop();
+    const signs = last && all.kind === "name" ? signsAt(last) : "";
+    const whole = signs === "" ? [] : all.ids.filter((id) => rKey(byId.get(id)!.name) === all.key && signsIn(byId.get(id)!.name) === signs);
+    const e = all.ids.length > 1 && whole.length === 1 ? { ...all, ids: whole, mapped: all.mapped.filter((id) => id === whole[0]) } : all;
     const firstUntainted = occ.find((o) => !o.tainted) ?? occ[0]!;
     keys.push({ ...e, occ, who: typedOf(clar ? occ[0]! : firstUntainted) });
   }
@@ -365,6 +397,7 @@ const NAMES: ReadonlyArray<readonly string[]> = [
   ["@lin.amo"],
   ["团子"],
   ["\u{FB01}x", "fix"],
+  ["小默🌸", "小默", "小✨默", "🌸 小默 👍🏽"],
 ];
 const OWNERS: ReadonlyArray<{ id: string; handle: string; names: readonly string[] }> = [
   { id: "A", handle: "ann", names: ["安娜", "Ann"] },
