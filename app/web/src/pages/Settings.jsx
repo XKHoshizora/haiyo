@@ -30,6 +30,8 @@ import { PROVIDERS_PAGE, choiceList, modelKey, pickerGroups, useModelSources } f
 import { ModelSelect, rowDescription } from "./ModelSelect.jsx";
 import { Select } from "../ui/Select.jsx";
 import { refusalText, settled, useAction, useRowWrite } from "./useAction.js";
+import { save } from "./messageActions.js";
+import { MY_DATA_URL } from "../api/routes.js";
 import { LEGAL_DOCS, LEGAL_LINK_NAMES, LEGAL_PATHS } from "../legal/docs.js";
 
 /** The rows under 关于: each public page and what it is about. */
@@ -368,6 +370,27 @@ function DeleteAccount() {
   );
 }
 
+/**
+ * 下载我的数据 (docs/design/2026-12-24-my-data.md): one tap, and the browser saves one file. The service is asked first whether it may start,
+ * for a refusal of the file itself would only be a download that failed.
+ */
+function DownloadMyData() {
+  const { dispatch, actions } = useStore();
+  const { busy, run } = useAction();
+  const start = async () => {
+    const res = await run("data", () => settled(actions.mayDownloadMyData()), refusalText);
+    if (!res.ok) return;
+    save(MY_DATA_URL, "");
+    dispatch({ type: "toast", text: "开始下载了，聊天多的话要等一会儿" });
+  };
+  return (
+    <div className="stack-actions row-actions">
+      <Btn onClick={start} disabled={busy !== null}>{busy !== null ? "准备中…" : "下载我的数据"}</Btn>
+      <p className="muted">你的资料、记忆和所有聊天都在一个文件里，解开后不联网也能看。</p>
+    </div>
+  );
+}
+
 function ProfilePage() {
   const { state, actions } = useStore();
   const signOut = useSignOut();
@@ -396,6 +419,7 @@ function ProfilePage() {
             <Btn onClick={() => navigate("/forgot")}>修改密码</Btn>
           </div>
         )}
+        <DownloadMyData />
         {signOut && (
           <div className="stack-actions row-actions">
             <Btn variant="danger" onClick={signOut}>退出登录</Btn>
