@@ -816,7 +816,7 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
   position: absolute; top: 8px; right: 26px; display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 14px; border-radius: 18px;
   border: 1px solid var(--line-strong); background: var(--surface-solid); color: var(--purple-text); box-shadow: var(--shadow-pop); font-size: 14px; white-space: nowrap;
 }
-.first-new.down button { top: auto; bottom: 8px; }
+.first-new-down button { top: auto; bottom: 8px; }
 @media (pointer: coarse), (max-width: 480px) { .first-new button { right: 12px; height: 44px; border-radius: 22px; } }
 .msg { display: flex; gap: 14px; align-items: flex-start; max-width: 100%; }
 .msg.mine { flex-direction: row-reverse; }

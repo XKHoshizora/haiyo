@@ -302,7 +302,7 @@ describe("where the unread begins", () => {
   });
 
   describe("what came below while I read further up", () => {
-    const downButton = () => document.querySelector(".first-new.down button");
+    const downButton = () => document.querySelector(".first-new-down button");
     const downText = () => downButton()?.textContent.trim() ?? null;
     const atEnd = () => list().scrollTop === list().scrollHeight - BOX;
     const say = (transport, seq, who = ANN, extra = {}) => push(transport, { type: "message", message: wire(G1, seq, who, `m${seq}`, extra) });

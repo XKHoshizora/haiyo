@@ -103,7 +103,7 @@ function placeIn(list) {
 function NewPill({ count, called = false, down = false, onClick }) {
   const Arrow = down ? ChevronsDown : ChevronsUp;
   return (
-    <div className={`first-new${down ? " down" : ""}`}>
+    <div className={`first-new${down ? " first-new-down" : ""}`}>
       <button type="button" onClick={onClick}>
         <Arrow size={16} aria-hidden="true" /> {called ? "有人 @ 你" : count > 0 ? `${count} 条新消息` : "新消息"}
       </button>
