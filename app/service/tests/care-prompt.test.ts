@@ -63,8 +63,9 @@ describe("in every text an Agent speaks from", () => {
 
   it("nothing else tells a model it is an Agent, and a persona is introduced in one place, which adds the passage", () => {
     const files = readdirSync(SRC, { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".ts") && readFileSync(path.join(SRC, f), "utf8").includes("你是「"));
-    // The mention (memory/digest.ts) answers nothing anybody said, and is told to say nothing when its owner is low.
-    expect(files.map((f) => f.split(path.sep).join("/")).sort()).toEqual(["agents/runtime/prompt.ts", "memory/digest.ts"]);
+    // The mention (memory/digest.ts) answers nothing anybody said, and is told to say nothing when its owner is low; the week's writing
+    // about itself (memory/self-writer.ts) answers nobody either, and is told to write nothing of its owner.
+    expect(files.map((f) => f.split(path.sep).join("/")).sort()).toEqual(["agents/runtime/prompt.ts", "memory/digest.ts", "memory/self-writer.ts"]);
     expect(source.match(/\$\{PERSONA_HEADING\}/g)).toHaveLength(1);
   });
 

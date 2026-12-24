@@ -590,6 +590,15 @@ function arranged(stretches: readonly Stretch[], forCache: boolean): SystemText 
   return { ...composed(`${stays}\n\n${NOW_HEADING}\n${before.replace(/^\n+/, "")}`, passage, after), stays: stays.length };
 }
 
+/**
+ * What the Agent wrote about itself (自述, memory/self.ts), as data under one fixed sentence; "" when there is none. Only ever in its own
+ * conversation with its owner: no builder but `systemText` takes it.
+ */
+export const selfPassage = (self: readonly string[]): string =>
+  self.length === 0
+    ? ""
+    : `\n\n以下是你自己写下的、你对自己的认识。主人写的人格设定和主人说过的话都排在它前面：和它们不一致时，照主人的来。它只用来让你前后说法一致：没人聊到你自己时不要提；有人问起，就像人说起自己一样自然地说，不要照念。\n${JSON.stringify(self.map(cleanText))}`;
+
 /** The look's passage as a paragraph of its own (`withLook`). It changes with who reads the reply (port-impl.ts `lookHere`). */
 const lookStretch = (look: string): Stretch => ({ now: withLook("", look) });
 
@@ -616,6 +625,7 @@ const today = (now: Date, timeZone: string, asked: boolean, language?: ReplyLang
  * clause. `agent.sharedNotes` false: the 关于你 items are said to go to the Agent's own memory (absent: as on). `look` (task L3: its
  * `lookPassage`, when its reply is told of it): a paragraph right after the persona (in onboarding, with no persona yet: last); empty
  * (the default), the text is as it was. `forCache` (here and in every builder below): arranged for a prompt cache (`arranged`).
+ * `self`: what it wrote about itself (`selfPassage`), a paragraph after those two; none, the text is as it was.
  */
 export function systemText(
   agent: { name: string; persona: string; ownerAppellation: string | null; memory?: boolean; sharedNotes?: boolean },
@@ -629,6 +639,7 @@ export function systemText(
   proposals = true,
   look = "",
   forCache = false,
+  self: readonly string[] = [],
 ): SystemText {
   const appellation = shownAppellation(agent.ownerAppellation);
   const offered = tools === true || typeof tools === "object";
@@ -651,7 +662,7 @@ export function systemText(
   // proposals.
   const rules = mode === "hello" || !proposals ? OWNER_NO_GENDER : `${NORMAL}\n${OWNER_NO_PRONOUN}\n\n${format}`;
   return arranged([
-    ...preamble, `${rules}\n\n${memory}${withCare(agent.persona)}`, lookStretch(look), { now: passage === "" ? "" : "\n\n" }, { notes: passage },
+    ...preamble, `${rules}\n\n${memory}${withCare(agent.persona)}`, lookStretch(look), selfPassage(self), { now: passage === "" ? "" : "\n\n" }, { notes: passage },
   ], forCache);
 }
 

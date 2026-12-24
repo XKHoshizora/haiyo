@@ -32,7 +32,7 @@ const dir = mkdtempSync(path.join(tmpdir(), "af-mydata-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 const { app, db } = useApp({
   blobs: fsBlobStore(dir),
-  env: { ...SITE_ENV, RATE_LIMIT_SCALE: "1000", CHAT_CHOICES: "on", ERRANDS: JSON.stringify({ enabled: true }) },
+  env: { ...SITE_ENV, RATE_LIMIT_SCALE: "1000", CHAT_CHOICES: "on", ERRANDS: JSON.stringify({ enabled: true }), MEMORY: JSON.stringify({ learn: { self: "on" } }) },
   config: SOCIAL_ON,
   agentWorker: false,
 });
@@ -119,6 +119,11 @@ async function plant(who: Actor, other: Actor, room: string, word: string) {
   // Whispers where both read, and in their own chat.
   await db.query("insert into whispers (conversation_id, owner_id, agent_id, after_seq, kind, body, status) values ($1, $2, $3, 0, 'tools_off', $4, 'open')", [room, who.id, agent.id, JSON.stringify({ text: w("whisper"), actions: [] })]);
 
+  const itself = "insert into agent_self_lines (agent_id, text, persona_version, message_ids, removed_at) values ($1, $2, 1, $3, $4)";
+  await db.query(itself, [agent.id, w("ofitself"), [line], null]);
+  await db.query(itself, [agent.id, w("ofitselfbyme"), [], null]);
+  await db.query(itself, [agent.id, w("ofitselfout"), [line], new Date()]);
+
   const errand = await seedErrand(app, { a: who, b: other, state: "open", x: agent.id });
   await db.query("update errands set opening_text = $2 where id = $1", [errand.errand.id, w("opening")]);
   await notice(own, { event: "errand", actorId: agent.id, errandId: errand.errand.id });
@@ -157,9 +162,9 @@ async function plant(who: Actor, other: Actor, room: string, word: string) {
     errand,
     shown: [
       ..."agent persona intro field callsowner title said file toagent answer thinking vaultnote note agentnote heard manner mannerline appellation remark matter permitwords".split(" "),
-      ..."reminder look provider whisper opening week draft draftintro changeline".split(" "),
+      ..."reminder look provider whisper opening week draft draftintro changeline ofitself ofitselfbyme".split(" "),
     ].map(w),
-    never: "remindersaid address changeops summary report lookreport ledger subject mail waiting picture key mark undelivered".split(" ").map(w),
+    never: "remindersaid address changeops summary report lookreport ledger subject mail waiting picture key mark undelivered ofitselfout".split(" ").map(w),
   };
 }
 
@@ -205,7 +210,7 @@ describe("what is in the zip", () => {
     const planted = `agents.persona agents.owner_appellation messages.body attachments.name conversations.title owner_notes.text agent_notes.text agent_manners.text lesson_digests.text memory_changes.ops
       conversation_summaries.text persona_proposals.persona persona_proposals.intro agent_appellations.appellation contact_remarks.remark tell_permits.called tell_permits.matter tell_permits.words agent_timers.what
       agent_timers.said agent_looks.description whispers.body image_generations.subject agent_hearsay.text agent_reports.note look_reports.note errands.opening_text errand_reports.text errand_marks.record
-      external_waiting_notices.text mail_outbox.body mail_outbox.subject`.split(/\s+/);
+      external_waiting_notices.text mail_outbox.body mail_outbox.subject agent_self_lines.text`.split(/\s+/);
     // Read by nobody through the app, or only as part of a row above.
     const parts = `agent_runs.errand_basis agent_runs.timed errand_extensions.held_text errand_extensions.held_cited attachments.made attachments.preview admin_operations.receipt mail_outbox.html conversation_summaries.items
       persona_proposals.field persona_proposals.appellation persona_proposals.about persona_proposals.kept_appellation persona_proposals.not_kept external_desk_jobs.command`.split(/\s+/);

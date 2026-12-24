@@ -5,6 +5,7 @@ import { ownAgents } from "../agents/routes.ts";
 import { NO_GROUP_TITLE } from "../agents/runtime/prompt.ts";
 import { timersOfAgent } from "../agents/timers/routes.ts";
 import { agentRoom, learnedView, ownerRoom } from "../memory/routes.ts";
+import { selfPage } from "../memory/self.ts";
 import { listProviders } from "../providers/store.ts";
 import { accountView, type Principal } from "../session.ts";
 import { contactsOfAgent } from "../social/agent-contacts.ts";
@@ -46,6 +47,7 @@ export async function readFacts(deps: FastifyInstance["deps"], me: Principal) {
   for (const a of agents) {
     const room = await agentRoom(deps, a.id);
     const learned = await learnedView(deps, { ...a, ownerId: me.id });
+    const self = await selfPage(db, config, { id: a.id, ownerId: me.id }, now);
     // (Its page lists no reminder and nobody to talk to once it is deleted; its notes are still the owner's to read.)
     const timers = a.deleted ? [] : await timersOfAgent(db, me.id, a.id);
     const contacts = a.deleted || !on ? null : await contactsOfAgent(db, me.id, a.id);
@@ -58,6 +60,7 @@ export async function readFacts(deps: FastifyInstance["deps"], me: Principal) {
       intro: a.intro,
       field: a.field,
       persona: a.persona,
+      ofItself: self.lines.map((l) => ({ text: l.text, ...(l.byOwner ? { yours: true } : {}) })),
       look: a.look?.description ?? "",
       callsYou: a.ownerAppellation,
       callsOthers: a.appellations.map((c) => ({ who: c.name ?? "", ...(c.handle === null ? {} : { handle: c.handle }), as: c.appellation })),

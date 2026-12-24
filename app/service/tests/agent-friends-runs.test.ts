@@ -4,6 +4,7 @@ import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { hermetic } from "./errands-b-config.ts";
 import { useApp } from "./helpers/harness.ts";
+import { plantedSelf } from "./helpers/planted-self.ts";
 import { scriptedGateway } from "./helpers/models.ts";
 import { seedSocial } from "./helpers/social.ts";
 
@@ -22,6 +23,7 @@ const { app, db } = useApp({
   models: gateway, agentWorker: false, tools: true,
   webEngine: { name: "test", async searchWeb() { return { results: [] }; } },
 });
+plantedSelf({ app, db });
 
 const FAST = { source: "site", id: "fast" } as const;
 type A = { id: string; conversationId: string };

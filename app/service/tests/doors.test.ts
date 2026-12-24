@@ -53,7 +53,7 @@ const ON = {
   ...ADMIN_ENV,
   EXTERNAL: JSON.stringify({ enabled: true, cloud: ["claude_app", "chatgpt", "grok"] }),
   ERRANDS: JSON.stringify({ enabled: true, crossOwner: true }),
-  MEMORY: JSON.stringify({ learn: { manner: "on", mannerAt: { complaint: 0.7, wish: 0.6, form: 0.7, persona: 0.5 } } }),
+  MEMORY: JSON.stringify({ learn: { manner: "on", mannerAt: { complaint: 0.7, wish: 0.6, form: 0.7, persona: 0.5 }, self: "on" } }),
   IMAGES: JSON.stringify({ enabled: true, model: { baseUrl: "https://gateway.example.test/v1", apiKeyEnv: "UPSTREAM_TEST_KEY", pointsMicro: 1, costMicroUsd: 1 }, siteUsdPerDay: 1 }),
   LOOK: JSON.stringify({ model: "thinker" }),
   CHAT_CHOICES: "on",
@@ -193,6 +193,8 @@ const DOORS: Record<string, Row> = {
   // What it remembers.
   "POST /api/agents/:id/manners/:mannerId/confirm": [200, { mannerId: the.manner }],
   "DELETE /api/agents/:id/manners/:mannerId": [200, { mannerId: the.manner }],
+  "PATCH /api/agents/:id/self/:lineId": [200, { lineId: the.selfLine, text: "x" }],
+  "DELETE /api/agents/:id/self/:lineId": [200, { lineId: the.selfLine }],
   "POST /api/agents/:id/memory/notes": [201, { text: "x" }],
   "PATCH /api/agents/:id/memory/notes/:noteId": [200, { noteId: the.note, text: "x" }],
   "DELETE /api/agents/:id/memory/notes/:noteId": [200, { noteId: the.note }],
@@ -515,6 +517,7 @@ async function world(): Promise<World> {
        insert into agent_manner_lines (manner_id, message_id, score) select id, $2, 1 from m returning manner_id as id`,
       [agent, message],
     );
+  const selfLine = () => one("insert into agent_self_lines (agent_id, text, persona_version) values ($1, 'hush', 1) returning id", [agent]);
   const note = await one("insert into agent_notes (agent_id, text, vault) values ($1, 'hush', false) returning id", [agent]);
   const heard = () =>
     one("insert into agent_hearsay (agent_id, conversation_id, speaker_id, speaker_name, text, said_at) values ($1, $2, $3, 'hush', 'hush', now()) returning id", [agent, group, member.id]);
@@ -676,6 +679,7 @@ async function world(): Promise<World> {
       proposal: [thing(await proposal(agent)), thing(await proposal(agent))],
       spareProposal: [thing(await proposal(spare))],
       manner: [thing(await manner()), thing(await manner())],
+      selfLine: [thing(await selfLine()), thing(await selfLine())],
       note: [thing(note)],
       ownNote: [thing(await ownNote())],
       permit: [thing(permit)],

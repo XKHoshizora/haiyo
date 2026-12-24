@@ -9,6 +9,7 @@ import { liveAgents, newDreamState, SWEEP_JOB, type DreamContext, type DreamJob,
 import { digestsOpen, type DigestJob } from "./digest.ts";
 import { untellJob, type UntellJob } from "../agents/tell/untell.ts";
 import { coverJob, type CoverJob } from "./coverage.ts";
+import type { SelfJob } from "./self-writer.ts";
 import type { FlagsContext, FlagsJob } from "./hearsay.ts";
 import type { ConversionState, ConvertJob, ConvertResult, MemoryLanguage } from "./language.ts";
 import { errInfo, inSocial, reviewableAgent, reviewedSeq, type ReviewJob } from "./pipeline.ts";
@@ -16,7 +17,7 @@ import { countDroppedFlags } from "./stats.ts";
 import { EXPLICIT } from "./review.ts";
 
 /** The kinds of job that name no conversation: memory's own housekeeping, which `pump` lets through whatever a conversation is. Every other kind is asked whether its conversation is a social one. */
-const NO_CONVERSATION_KINDS: ReadonlySet<string> = new Set(["dream", "nap", "convert", "sweep", "cover", "untell"]);
+const NO_CONVERSATION_KINDS: ReadonlySet<string> = new Set(["dream", "nap", "convert", "sweep", "cover", "untell", "self"]);
 
 /**
  * When a review runs (what it does is pipeline.ts): after an Agent's reply, once the conversation has been quiet
@@ -48,6 +49,8 @@ const NO_CONVERSATION_KINDS: ReadonlySet<string> = new Set(["dream", "nap", "con
  * What an Agent learned, mentioned in passing (digest.ts): a reply asks for a `digest` job, only while `MEMORY.learn.digest` is open to
  * anyone; the job decides whether this is the moment.
  *
+ * 自述, what an Agent writes about itself (self.ts, self-writer.ts): the same sweep asks for a `self` job for each Agent that is due.
+ *
  * 也回顾一下 in a group (catchup.ts): memory switched on with catchUp queues a `catchup` job for every group whose catch-up the switch
  * stored (`memory_catchups`), and `resume` queues every one a restart left unfinished; they run as any job of the Agent (one at a time).
  * The rolling summary (agents/summary/job.ts) runs here too: after a reply whose context left out enough (`summarise`), a
@@ -67,7 +70,7 @@ export const realTimer: SetTimer = (fn, ms) => {
   return { clear: () => clearTimeout(timer) };
 };
 
-export type Job = ReviewJob | FlagsJob | DreamJob | NapJob | SweepJob | ConvertJob | CatchUpJob | SummaryJob | DigestJob | CoverJob | UntellJob;
+export type Job = ReviewJob | FlagsJob | DreamJob | NapJob | SweepJob | ConvertJob | CatchUpJob | SummaryJob | DigestJob | CoverJob | UntellJob | SelfJob;
 
 /** What a job is handed: the context of every kind (each job uses what its kind needs). */
 export type JobContext = FlagsContext & DreamContext & CatchUpContext & SummaryContext;

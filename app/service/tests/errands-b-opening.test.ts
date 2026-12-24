@@ -14,6 +14,7 @@ import { SITE_ENV } from "./helpers/agents.ts";
 import { type SeededErrand, seedErrand, setOwed } from "./helpers/errands.ts";
 import { hermetic } from "./errands-b-config.ts";
 import { useApp } from "./helpers/harness.ts";
+import { plantedSelf } from "./helpers/planted-self.ts";
 import { scriptedGateway, type ScriptedGateway } from "./helpers/models.ts";
 import { closeAllSockets, connect } from "./helpers/ws.ts";
 
@@ -24,6 +25,7 @@ import { closeAllSockets, connect } from "./helpers/ws.ts";
  * message. On the real port, worker and database; the scripted gateway answers.
  */
 const { app, db } = useApp({ ...hermetic(SITE_ENV, { social: { enabled: true } }), agentWorker: false });
+plantedSelf({ app, db });
 
 const configWith = (): Config => ({
   ...app.deps.config,

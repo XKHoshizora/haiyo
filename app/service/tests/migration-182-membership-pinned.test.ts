@@ -7,7 +7,7 @@ import { undoAfter } from "./helpers/migrations.ts";
 
 const { app, db } = useApp({ agentWorker: false });
 const url = testDatabaseUrl();
-const NAME = "181_membership_pinned";
+const NAME = "182_membership_pinned";
 
 it("nobody's chat starts pinned, and taking the pins back keeps the seats and a sync that works", async () => {
   const a = await signUp(app, "pin_a");
@@ -29,5 +29,5 @@ it("nobody's chat starts pinned, and taking the pins back keeps the seats and a 
     await runMigrations(url, { quiet: true });
   }
   expect(await pins()).toEqual(Array(3).fill({ pinned: false }));
-  expect(DOWN_REMOVES[NAME]).toMatch(/^181's Down drops memberships\.pinned/);
+  expect(DOWN_REMOVES[NAME]).toMatch(/^182's Down drops memberships\.pinned/);
 });

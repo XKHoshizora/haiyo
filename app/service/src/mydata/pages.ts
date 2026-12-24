@@ -205,6 +205,7 @@ export function agentPageOf(a: Facts["agents"][number], clock: Clock): string {
       ["创建于", clock.date(a.made)],
     ]),
     said("人设", a.persona),
+    part("自述", a.ofItself.map((l) => `<span class="pre">${esc(l.text)}</span>${l.yours ? tag("我写的") : ""}`)),
     said("形象的描述", a.look),
     `<h2>设置</h2>\n${rows([
       ["回答用的模型", s.model],

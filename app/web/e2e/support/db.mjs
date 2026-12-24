@@ -149,3 +149,28 @@ export function lookReportsOf(agentId) {
     return rows.map((r) => ({ reporterId: r.reporter_id, revision: r.revision, note: r.note, open: r.open }));
   });
 }
+
+/**
+ * What Agent `agentId` wrote about itself (自述), as its weekly writing would have left it, without a model: `lines` is `[text, daysAgo]`
+ * each, and each rests on the Agent's first line in `conversationId`.
+ */
+export function writeSelfText(agentId, conversationId, lines) {
+  return withDatabase(async (client) => {
+    for (const [text, came] of lines) {
+      await client.query(
+        `insert into agent_self_lines (agent_id, text, persona_version, written_at, message_ids)
+           select $1, $3, a.persona_version, clock_timestamp() - make_interval(days => $4),
+                  array(select id from messages where conversation_id = $2 and sender_id = $1 order by id limit 1)
+             from agents a where a.principal_id = $1`,
+        [agentId, conversationId, text, came],
+      );
+    }
+  });
+}
+/** The sentence `text` of it is gone, as after a line it rests on was. */
+export const dropSelfText = (agentId, text) =>
+  withDatabase(async (client) => {
+    // (Found among what was read: no two locked texts are equal.)
+    const { rows } = await client.query("select id, text from agent_self_lines where agent_id = $1", [agentId]);
+    await client.query("delete from agent_self_lines where id = any($1::uuid[])", [rows.filter((r) => r.text === text).map((r) => r.id)]);
+  });
