@@ -10,31 +10,37 @@ import { accountView, type Principal } from "../session.ts";
 import { contactsOfAgent } from "../social/agent-contacts.ts";
 import { socialView } from "../social/friends.ts";
 import { friendsOf } from "../social/friendships.ts";
+import { socialIsOn } from "../social/require-social.ts";
 import { syncView, type SyncConversation } from "../sync/read.ts";
-import { whoIs, type Names, type Who } from "./lines.ts";
-
-export type Reading = Pick<FastifyInstance["deps"], "db" | "config" | "webEngine">;
+import { LEFT, whoIs, type Names, type Place, type Who } from "./lines.ts";
 
 /**
  * Everything of a person that is no message, as the app shows it to them (docs/design/2026-12-24-my-data.md): read by the functions the
  * app's own routes answer with, never by a statement of its own, and of what they give only what is named here. Ids stay out: they say
  * nothing to a person, and other people's are not theirs to hand on.
  */
-export async function readFacts(deps: Reading, me: Principal) {
+export async function readFacts(deps: FastifyInstance["deps"], me: Principal) {
   const { db, config } = deps;
   const zone = await personZone(db, me.id);
   const account = await accountView(deps, me);
   const social = await socialView(db, me.id);
   const agents = await ownAgents(deps, me.id);
   const now = new Date();
-  const friendships = (await friendsOf(db, me.id, null, { start: now, end: now, spent: false }))?.friends ?? [];
+  // (Switched off, the app shows nothing of whom an Agent knows.)
+  const on = socialIsOn(config);
+  const friendships = on ? ((await friendsOf(db, me.id, null, { start: now, end: now, spent: false }))?.friends ?? []) : [];
   const about = await ownerRoom(deps, me.id);
   const usage = await usageView(deps, me.id);
   const services = await listProviders(db, me.id);
 
   const agentName = new Map(agents.map((a) => [a.id, a.name]));
   const siteModel = (id: string): string => config.siteModels.find((m) => m.id === id)?.label ?? id;
-  const noted = (n: Awaited<ReturnType<typeof ownerRoom>>["notes"][number]) => ({ text: n.text, vault: n.vault, from: n.source.title ?? undefined, at: n.updatedAt });
+  const mayAsk = new Map((about.permits ?? []).map((p) => [p.person.id, person(p.person).name]));
+  const noted = (n: Awaited<ReturnType<typeof ownerRoom>>["notes"][number]) => {
+    // (Of a note outside the vault everybody may be told: the app says it of those inside alone.)
+    const toldTo = n.vault ? (n.toldTo ?? []).flatMap((id) => mayAsk.get(id) ?? []) : [];
+    return { text: n.text, vault: n.vault, ...(toldTo.length > 0 ? { toldTo } : {}), from: n.source.title ?? undefined, at: n.updatedAt };
+  };
 
   const mine = [];
   for (const a of agents) {
@@ -42,7 +48,7 @@ export async function readFacts(deps: Reading, me: Principal) {
     const learned = await learnedView(deps, { ...a, ownerId: me.id });
     // (Its page lists no reminder and nobody to talk to once it is deleted; its notes are still the owner's to read.)
     const timers = a.deleted ? [] : await timersOfAgent(db, me.id, a.id);
-    const contacts = a.deleted ? null : await contactsOfAgent(db, me.id, a.id);
+    const contacts = a.deleted || !on ? null : await contactsOfAgent(db, me.id, a.id);
     mine.push({
       name: a.name,
       handle: a.handle,
@@ -121,32 +127,43 @@ export interface Chat {
   id: string;
   title: string;
   kind: "person" | "group" | "agent" | "agents";
+  place: Place;
+  /** Whoever speaks there; who only watches is no member to the app. */
   members: Who[];
   made: string;
   /** When something was last said, of what the person may read; null: nothing yet. */
   last: string | null;
 }
 
-/** The person's chats, the latest first, as their list has them, and the names of everybody in them. */
-export async function readChats(deps: Reading, me: string): Promise<{ chats: Chat[]; names: Names }> {
+/** The person's chats, the latest first, and the names of everybody in them. */
+export async function readChats(deps: FastifyInstance["deps"], me: string): Promise<{ chats: Chat[]; names: Names }> {
   const view = await syncView(deps.db, me, deps.config);
   const people = new Map(view.principals.map((p) => [p.id, whoIs(p)]));
   const names: Names = (id) => (id ? people.get(id) : undefined);
   const last = new Map<string, string>();
   for (const m of view.messages) last.set(m.conversationId, m.createdAt);
-  const chats = view.conversations.map((c): Chat => ({
-    id: c.id,
-    title: titleOf(c, me, names),
-    kind: c.type === "direct" ? "person" : c.type === "agent" ? "agent" : c.type === "group" || c.social?.kind === "group" ? "group" : "agents",
-    members: c.members.flatMap((m) => names(m.id) ?? []),
-    made: c.createdAt,
-    last: last.get(c.id) ?? null,
-  }));
+  const social = socialIsOn(deps.config);
+  const chats = view.conversations.flatMap((c): Chat[] => {
+    const agentGroup = c.social?.kind === "group";
+    // What an Agent of mine says to others is on its page, under 别人, which is not there while Agent social is off.
+    if (!social && c.type === "agent_social" && !agentGroup && c.myRole === "observer") return [];
+    return [
+      {
+        id: c.id,
+        title: titleOf(c, me, names),
+        kind: c.type === "direct" ? "person" : c.type === "agent" ? "agent" : c.type === "group" || agentGroup ? "group" : "agents",
+        place: { own: c.type === "agent", agentGroup, social, groups: view.social.groups === true },
+        members: c.members.flatMap((m) => (m.role === "observer" ? [] : (names(m.id) ?? []))),
+        made: c.createdAt,
+        last: last.get(c.id) ?? null,
+      },
+    ];
+  });
   return { chats: chats.sort((a, b) => Date.parse(b.last ?? b.made) - Date.parse(a.last ?? a.made)), names };
 }
 
 function titleOf(c: SyncConversation, me: string, names: Names): string {
   if (c.type === "group" || c.social?.kind === "group") return c.title || NO_GROUP_TITLE;
   const others = c.type === "direct" ? [c.peerId] : c.type === "agent" ? [c.agentId] : (c.social?.participants ?? []).filter((id) => id !== me);
-  return others.map((id) => names(id)?.name ?? "已退出的成员").join(" 和 ");
+  return others.map((id) => names(id)?.name ?? LEFT).join(" 和 ");
 }

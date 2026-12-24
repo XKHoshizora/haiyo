@@ -658,7 +658,7 @@ describe("下载我的数据 (the profile page)", () => {
 
   it("one tap: asked whether it may start, then saved under the name the service gives it; nothing is asked of the person", async () => {
     const pressed = await open(async () => ({ ok: true }));
-    expect(mainText()).toContain("你的资料、记忆和所有聊天都在一个文件里，解开后不联网也能看。");
+    expect(mainText()).toContain("你的资料、记忆和聊天都在一个文件里，解开后不联网也能看。图片和文件只列名字，已经退出的群不在里面。");
     await tap();
     expect(dialog()).toBeNull();
     expect(pressed).toEqual([["/api/me/data.zip", ""]]);

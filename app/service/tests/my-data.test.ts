@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -8,16 +8,18 @@ import { fsBlobStore } from "../src/attachments/blob.ts";
 import { appendSystem } from "../src/conversations/system.ts";
 import { lockConversation } from "../src/conversations/store.ts";
 import { exactTs } from "../src/memory/write.ts";
-import type { SystemEvent } from "../src/messages/model.ts";
+import { insertMessage, type SystemEvent } from "../src/messages/model.ts";
+import { myData } from "../src/mydata/export.ts";
+import { lineOf, NOTICES, type Place } from "../src/mydata/lines.ts";
 import { dayName } from "../src/mydata/pages.ts";
 import { LOCKED_COLUMNS } from "../src/words/plan.ts";
-import { api, group, signUp, type Actor } from "./helpers/actors.ts";
+import { api, befriend, group, signIn, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { seedErrand } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { multipart, MULTIPART } from "./helpers/multipart.ts";
 import { unzip } from "./helpers/ooxml.ts";
-import { SOCIAL_ON } from "./helpers/social.ts";
+import { seedSocial, seedSocialAgents, SOCIAL_ON } from "./helpers/social.ts";
 import { loseKey } from "./helpers/unopened.ts";
 import { listen } from "./helpers/ws.ts";
 
@@ -30,7 +32,7 @@ const dir = mkdtempSync(path.join(tmpdir(), "af-mydata-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 const { app, db } = useApp({
   blobs: fsBlobStore(dir),
-  env: { ...SITE_ENV, RATE_LIMIT_SCALE: "1000", ERRANDS: JSON.stringify({ enabled: true }) },
+  env: { ...SITE_ENV, RATE_LIMIT_SCALE: "1000", CHAT_CHOICES: "on", ERRANDS: JSON.stringify({ enabled: true }) },
   config: SOCIAL_ON,
   agentWorker: false,
 });
@@ -295,6 +297,231 @@ describe("what is in the zip", () => {
   });
 });
 
+describe("each thing as the app shows it today", () => {
+  /** Rows of a chat, written at once: `body` is SQL of `i`, 1 to `count`. */
+  const many = (conversation: string, sender: string, count: number, kind: "text" | "system", body: string) =>
+    db.query(
+      `with c as (update conversations set seq = seq + $3::int where id = $1 returning seq - $3::int as base)
+       insert into messages (conversation_id, seq, sender_id, kind, body) select $1, c.base + i, $2, $4, ${body} from c, generate_series(1, $3::int) i`,
+      [conversation, sender, count, kind],
+    );
+  type Shown = { n?: number; kind: string; text: string };
+  const chat = (files: Files, title: string): { members: Array<{ name: string }>; lines: Shown[]; gone?: true } => data(files).chats.find((c: { title: string }) => c.title === title);
+
+  it("a suggestion for the notes that was put away is not there, one that ran out says so and no more, one that waits is whole", async () => {
+    const me = await person("mina");
+    const agent = await mustCreateAgent(app, me, { name: "小记" });
+    const suggest = async (status: string | null, about: string) => {
+      // (null: its record is gone, as it is a month after it was over.)
+      const change =
+        status === null
+          ? randomUUID()
+          : await id("insert into memory_changes (owner_id, agent_id, conversation_id, status, ops) values ($1, $2, $3, $4, $5::jsonb) returning id", [me.id, agent.id, agent.conversationId, status, JSON.stringify([{ op: "add", kind: "self", noteId: agent.id, after: about }])]);
+      await notice(agent.conversationId, { event: "memory_changed", actorId: agent.id, changeId: change, lines: [`要记住：${about}`], vaultLines: [false], pending: true, unlock: false, full: false, status: "pending" });
+    };
+    await suggest("discarded", "不用记的事");
+    await suggest(null, "很久以前的事");
+    await suggest("pending", "等我点头的事");
+    const files = await download(me);
+    const all = [...files.values()].join("\n");
+    expect(all).not.toMatch(/不用记的事|很久以前的事/);
+    expect(all).toContain("要记住：等我点头的事");
+    expect(chat(files, "小记").lines.map((l) => l.text)).toEqual(["已过期", "记忆已更新"]);
+  });
+
+  it("a mention says the name of today, in the message and where it is quoted, and of somebody erased what the app calls them", async () => {
+    const [me, friend, left] = [await person("mina"), await person("friend"), await person("left")];
+    const room = await groupOf(me, "点名", [friend, left]);
+    await say(left, room, "我在");
+    const both = await say(me, room, `问 @${friend.handle} 和 @${left.handle} 一声`);
+    await say(friend, room, "好", { replyToSeq: both });
+    await db.query("update principals set display_name = '改过的名字' where id = $1", [friend.id]);
+    await db.query("update principals set display_name = '已注销用户', erased_at = now() where id = $1", [left.id]);
+    let files = await download(me);
+    const now = "问 @改过的名字 和 @已注销用户 一声";
+    expect(page(files, "点名").split(now)).toHaveLength(3);
+    expect(files.get("data.json")!.split(now)).toHaveLength(3);
+    expect(page(files, "点名")).not.toContain(`@${left.handle}`);
+    // My own name for them is mine to read.
+    await db.query("insert into contact_remarks (owner_id, target_id, remark) values ($1, $2, '老同学')", [me.id, friend.id]);
+    files = await download(me);
+    expect(page(files, "点名")).toContain("问 @老同学 和 @已注销用户 一声");
+  });
+
+  it("with Agent social switched off nothing is there that the app then hides", async () => {
+    const [me, friend] = [await person("mina"), await person("friend")];
+    const mine = await mustCreateAgent(app, me, { name: "我的小助" });
+    const hers = await mustCreateAgent(app, friend, { name: "她的小助" });
+    await befriend(app, me, friend);
+    await seedSocial(app, { owner: me, agentId: mine.id, visitor: friend });
+    await seedSocial(app, { owner: friend, agentId: hers.id, visitor: me });
+    const talk = await seedSocialAgents(app, { x: mine.id, y: hers.id });
+    await db.query(
+      `insert into agent_friendships (lo_id, hi_id, state, asked_by, asked_by_person, accepted_at, accepted_how, conversation_id)
+       values (least($1::uuid, $2::uuid), greatest($1::uuid, $2::uuid), 'live', $1, $3, now(), 'setting', $4)`,
+      [mine.id, hers.id, me.id, talk.conversationId],
+    );
+    await notice(mine.conversationId, { event: "persona_fact", actorId: mine.id, agentId: mine.id, sentence: "住在海边", personaVersion: 1, expiresAt: new Date(Date.now() + 86_400_000).toISOString() });
+    const shown = async () => {
+      const files = await download(me);
+      const d = data(files);
+      const [a] = d.agents;
+      return { chats: d.chats.map((c: { title: string }) => c.title).sort(), friends: a.friends.length, contacts: a.contacts.length, mayBeAdded: "mayBeAdded" in a.settings, card: [...files.values()].join("\n").includes("住在海边") };
+    };
+    // (The disclosure of such a chat stands over it in the app, never as a line of it.)
+    expect([...(await download(me)).values()].join("\n")).not.toContain("能看到你们的对话，也可能插话");
+    const withFriend = [friend.handle, "她的小助", "我的小助"];
+    const on = await shown();
+    expect(on).toMatchObject({ friends: 1, mayBeAdded: true, card: true });
+    expect(on.contacts).toBeGreaterThan(0);
+    expect(on.chats).toHaveLength(5);
+    const config = app.deps.config as { social: { enabled: boolean } };
+    const before = config.social;
+    config.social = { enabled: false };
+    try {
+      // The chat I speak in myself stays in my list.
+      expect(await shown()).toEqual({ chats: withFriend.sort(), friends: 0, contacts: 0, mayBeAdded: false, card: false });
+    } finally {
+      config.social = before;
+    }
+  });
+
+  it("every whisper of a long chat is there once, after the message it followed", async () => {
+    const [me, friend] = [await person("mina"), await person("friend")];
+    const room = await groupOf(me, "悄悄话很多", [friend]);
+    const agent = await mustCreateAgent(app, me, { name: "小声" });
+    await api(app, me, "POST", `/api/conversations/${room}/members`, { principalId: agent.id });
+    await many(room, friend.id, 700, "text", "jsonb_build_object('text', '第' || i || '句')");
+    await db.query(
+      `insert into whispers (conversation_id, owner_id, agent_id, after_seq, kind, body, status, created_at, resolved_at)
+       select $1, $2, $3, 1 + (i * 7) % 702, 'tools_off', jsonb_build_object('text', '悄悄话' || i || '#' || 1 + (i * 7) % 702, 'actions', '[]'::jsonb), 'expired', now() - interval '1 day' + i * interval '1 second', now()
+         from generate_series(1, 1200) i`,
+      [room, me.id, agent.id],
+    );
+    const { lines } = chat(await download(me), "悄悄话很多");
+    const whispers = lines.filter((l) => l.kind === "whisper");
+    expect([whispers.length, new Set(whispers.map((l) => l.text)).size]).toEqual([1200, 1200]);
+    let at = 0;
+    const astray = lines.filter((l) => (l.kind === "whisper" ? Number(l.text.split("#")[1]) !== at : ((at = l.n!), false)));
+    expect(astray).toEqual([]);
+  });
+
+  it("a page of which the app shows nothing does not end the chat", async () => {
+    const [me, friend] = [await person("mina"), await person("friend")];
+    const room = await groupOf(me, "中间很空", [friend]);
+    // (Somebody else's cards: a client is sent none of them.)
+    await many(room, friend.id, 1100, "system", `'{"event":"persona_fact","agentId":"00000000-0000-4000-8000-000000000000"}'::jsonb`);
+    await say(friend, room, "空白以后说的");
+    const files = await download(me);
+    expect(page(files, "中间很空")).toContain("空白以后说的");
+    expect(chat(files, "中间很空").lines.map((l) => l.text)).toContain("空白以后说的");
+  });
+
+  it("a note in the vault says whom it may be told, by the name I know them by", async () => {
+    const [me, friend] = [await person("mina"), await person("friend")];
+    await befriend(app, me, friend);
+    await db.query("insert into contact_remarks (owner_id, target_id, remark) values ($1, $2, '老同学')", [me.id, friend.id]);
+    await db.query("insert into owner_notes (owner_id, text, vault) values ($1, '只有我知道的', true)", [me.id]);
+    const says = "标着“可以告诉”的，那个人来问时也会说。";
+    expect((await download(me)).get("关于我的记忆.html")).not.toContain(says);
+    await db.query(
+      `with n as (insert into owner_notes (owner_id, text, vault) values ($1, '下周的行程', true) returning id, updated_at),
+            p as (insert into tell_permits (owner_id, person_id, called, matter, words, created_at) values ($1, $2, 'x', '行程', '行程可以告诉她', clock_timestamp()) returning id)
+       insert into permit_notes (permit_id, note_id, note_version, covers) select p.id, n.id, n.updated_at, true from p, n`,
+      [me.id, friend.id],
+    );
+    const files = await download(me);
+    const notes = data(files).notesAboutYou as Array<{ text: string; toldTo?: string[] }>;
+    expect(Object.fromEntries(notes.map((x) => [x.text, x.toldTo]))).toEqual({ 下周的行程: ["老同学"], 只有我知道的: undefined });
+    expect(files.get("关于我的记忆.html")!.split("可以告诉 老同学")).toHaveLength(2);
+    expect(files.get("关于我的记忆.html")).toContain(says);
+  });
+
+  it("a notice is there only where the app shows it, and the list of them is the web's", () => {
+    const web = readFileSync(new URL("../../web/src/data/viewmodel.js", import.meta.url), "utf8");
+    const said = web.slice(web.indexOf("export function noticeText("), web.indexOf("\n}\n", web.indexOf("export function noticeText(")));
+    const events = [...said.matchAll(/^ {4}case "([a-z_]+)":/gm)].map((m) => m[1]!);
+    expect(events.length).toBeGreaterThan(20);
+    // What the web shows and the file does not know, and the other way round.
+    expect({ missing: events.filter((e) => !(e in NOTICES)), tooMany: Object.keys(NOTICES).filter((e) => !events.includes(e)) }).toEqual({ missing: [], tooMany: [] });
+
+    const line = (event: string, at: Partial<Place> = {}, more: object = {}) =>
+      lineOf({ conversationId: "c", seq: 1, senderId: null, kind: "system", text: "一句话", createdAt: new Date().toISOString(), system: { event, ...more } }, "me", () => undefined, { own: false, agentGroup: false, social: true, groups: true, ...at });
+    for (const event of ["social_opened", "agents_befriended", "friend_line_withheld", "friend_chat_fused", "friend_paused", "friend_idle", "group_line_withheld", "errand", "withheld", "one_of_tomorrow"]) expect([event, line(event)]).toEqual([event, null]);
+    for (const [event, at, more] of [["group_renamed"], ["friend_paused", { agentGroup: true }], ["group_line_withheld", { own: true }], ["errand", { own: true }, { card: {} }], ["social_opened", {}, { external: { agentId: "x" } }]] as Array<[string, Partial<Place>?, object?]>)
+      expect(line(event, at, more)).toMatchObject({ kind: "notice", text: "一句话" });
+    expect(line("group_line_withheld", { own: true, groups: false })).toBeNull();
+  });
+
+  it("whoever only watches a group is not counted, and every vote is there", async () => {
+    const people = [await person("host"), await person("ann"), await person("bea"), await person("cat"), await person("dan"), await person("eve")];
+    const [host, watcher] = [people[0]!, await person("watcher")];
+    const room = await groupOf(host, "投票的群", [...people.slice(1), watcher]);
+    const agent = await mustCreateAgent(app, watcher, { name: "留下的" });
+    await api(app, watcher, "POST", `/api/conversations/${room}/members`, { principalId: agent.id });
+    expect((await api(app, watcher, "POST", `/api/conversations/${room}/leave`, { keepAgents: true })).status).toBeLessThan(300);
+    await db.tx(async (t) => {
+      await lockConversation(t, room);
+      const poll = await insertMessage(t, room, agent.id, "text", { text: "大家来选吧", card: { mode: "vote", askedId: host.id, sourceSeq: 1, question: "哪天去", options: ["周六", "周日"] } }, randomUUID());
+      await t.query("insert into message_cards (message_id, conversation_id, agent_id, asked_id, source_seq, kind, closes_at) values ($1, $2, $3, $4, 1, 'vote', now() + interval '1 day')", [poll.id, room, agent.id, host.id]);
+      await t.query("insert into card_answers (message_id, person_id, options) select $1, x, '{0}' from unnest($2::uuid[]) x", [poll.id, people.map((p) => p.id)]);
+    });
+    const files = await download(host);
+    expect(page(files, "投票的群")).toContain("7 个成员：");
+    expect(chat(files, "投票的群").members.map((m) => m.name).sort()).toEqual([...people.map((p) => p.handle), "留下的"].sort());
+    const votes = /周六（6 人：([^）]*)）/.exec(files.get("data.json")!)?.[1] ?? "";
+    expect(votes.split("、").sort()).toEqual(people.map((p) => p.handle).sort());
+  });
+});
+
+describe("the session is asked again", () => {
+  /** The files of `me` straight from their maker, and a way to end the session between two of them. */
+  async function made(me: Actor) {
+    const sessionId = await id(`select s.id from "session" s join principals p on p.auth_user_id = s."userId" where p.id = $1`, [me.id]);
+    return {
+      files: myData(app.deps, { id: me.id, handle: me.handle, displayName: me.handle, avatarVersion: 0, email: me.email, sessionId }),
+      end: () => db.query(`delete from "session" where id = $1`, [sessionId]),
+    };
+  }
+  const whole = async (text: AsyncIterable<string>): Promise<string> => {
+    let out = "";
+    for await (const x of text) out += x;
+    return out;
+  };
+
+  it("after everything was read, between the files that are no chats, and before the end", async () => {
+    const me = await person("mina");
+    await mustCreateAgent(app, me, { name: "小助" });
+    const early = await made(me);
+    const first = (await early.files.next()).value!;
+    await early.end();
+    await expect(whole(first.text)).rejects.toThrow();
+
+    await signIn(app, me.email, me.password);
+    const between = await made(me);
+    await whole((await between.files.next()).value!.text);
+    const second = (await between.files.next()).value!;
+    await between.end();
+    await expect(whole(second.text)).rejects.toThrow();
+
+    // Somebody without a chat: nothing else asks for them.
+    const alone = await person("alone");
+    const last = await made(alone);
+    for (;;) {
+      const file = (await last.files.next()).value!;
+      if (file.name !== "data.json") {
+        await whole(file.text);
+        continue;
+      }
+      const text = file.text[Symbol.asyncIterator]();
+      expect((await text.next()).value).toContain('"chats":[');
+      await last.end();
+      await expect(text.next()).rejects.toThrow();
+      break;
+    }
+  });
+});
+
 describe("while it is on its way", () => {
   /** A download over a real connection, of which only the first piece is taken. */
   async function begin(who: Actor) {
@@ -398,6 +625,9 @@ describe("while it is on its way", () => {
     expect(data(files).chats[0].lines.length).toBeLessThan(6000);
     expect(page(files, "安静")).toContain("你已经不在这个聊天里了");
     expect(page(files, "安静")).not.toContain("还没有说过什么");
+    // The data says it too, of these two and of no other.
+    expect(data(files).chats.map((c: { title: string; gone?: true }) => [c.title, c.gone])).toEqual(expect.arrayContaining([["说个不停", true], ["安静", true]]));
+    expect(data(files).chats.filter((c: { gone?: true }) => c.gone)).toHaveLength(2);
     d.leave();
   }, 180_000);
 });

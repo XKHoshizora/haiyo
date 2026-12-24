@@ -386,7 +386,7 @@ function DownloadMyData() {
   return (
     <div className="stack-actions row-actions">
       <Btn onClick={start} disabled={busy !== null}>{busy !== null ? "准备中…" : "下载我的数据"}</Btn>
-      <p className="muted">你的资料、记忆和所有聊天都在一个文件里，解开后不联网也能看。</p>
+      <p className="muted">你的资料、记忆和聊天都在一个文件里，解开后不联网也能看。图片和文件只列名字，已经退出的群不在里面。</p>
     </div>
   );
 }

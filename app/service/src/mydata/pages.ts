@@ -1,4 +1,3 @@
-import { zoneFormat } from "../accounts/zone.ts";
 import { ruleWords, wallOf, type Rule } from "../agents/timers/when.ts";
 import { escapeHtml } from "../auth/mail-html.ts";
 import { PRODUCT_NAME } from "../brand.ts";
@@ -58,14 +57,13 @@ summary{cursor:pointer;color:var(--soft)}
 `;
 
 /** A page up to its content. `up`: the way back to the first page, from a page that is not it. */
-export const head = (title: string, up: string | null): string =>
+const head = (title: string, up: string | null): string =>
   `<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="referrer" content="no-referrer">
 <title>${esc(title)}</title>
 <style>${CSS}</style>
 </head>
@@ -104,7 +102,7 @@ export function clockOf(zone: string) {
   };
   return { zone, day, time, date: (iso: string): string => day(iso).split(" ")[0]!, moment: (iso: string): string => `${day(iso).split(" ")[0]} ${time(iso)}` };
 }
-export type Clock = ReturnType<typeof clockOf>;
+type Clock = ReturnType<typeof clockOf>;
 /** The person's day as a file's name has it: `2026-12-24`. */
 export const dayName = (at: Date, zone: string): string => {
   const w = wallOf(at.getTime(), zone);
@@ -135,7 +133,7 @@ export function firstPage(f: Facts, chats: readonly Chat[], clock: Clock): strin
   const { me, settings: s, points: p } = f;
   return [
     head(`${me.name}在 ${PRODUCT_NAME} 的数据`, null),
-    soft(`${clock.moment(f.made)} 下载。这些页不用联网就能看，时间按你的时区写。`),
+    soft(`${clock.moment(f.made)} 下载。这些页不用联网就能看，时间按 ${clock.zone} 时区写。`),
     soft("里面是你下载那一刻在应用里看得到的内容。聊天里的图片和文件只列了名字，要保存的话，在应用里一个一个点开保存。"),
     soft("点下面的名字没有反应的话，先把整个压缩包解开，再打开这一页。"),
     chats.length === 0
@@ -150,7 +148,6 @@ export function firstPage(f: Facts, chats: readonly Chat[], clock: Clock): strin
       ["每天整理一次记忆", onOff(s.tidiesNotesDaily)],
       ["记忆用的语言", languageName(s.notesLanguage)],
       ["整理记忆的模型", s.notesModel ?? "站点默认"],
-      ["时区", clock.zone],
     ])}`,
     part("好友", f.friends.map(who)),
     part("收到的好友申请", f.requests.received.map((r) => `${who(r)}<br><span class="soft">${clock.moment(r.at)}</span>`)),
@@ -170,18 +167,18 @@ export function firstPage(f: Facts, chats: readonly Chat[], clock: Clock): strin
           }),
         )}`,
     part("我的模型服务", f.modelServices.map((m) => `<bdi>${esc(m.name)}</bdi><br><span class="soft">填过密钥。密钥不写在这里。</span>`)),
-    soft("同样的内容也写在 data.json 里，给程序读。"),
+    soft("data.json 是给程序读的一份。"),
     FOOT,
   ].join("");
 }
 
 const note = (n: Facts["notesAboutYou"][number], clock: Clock): string =>
-  `<span class="pre">${esc(n.text)}</span>${n.vault ? tag("保险箱") : ""}<br><span class="soft">${n.from === undefined ? "" : `<bdi>${esc(n.from)}</bdi> · `}${clock.date(n.at)}</span>`;
+  `<span class="pre">${esc(n.text)}</span>${n.vault ? tag("保险箱") : ""}${n.toldTo === undefined ? "" : tag(`可以告诉 ${n.toldTo.join("、")}`)}<br><span class="soft">${n.from === undefined ? "" : `<bdi>${esc(n.from)}</bdi> · `}${clock.date(n.at)}</span>`;
 
 export function aboutPage(f: Facts, clock: Clock): string {
   return [
     head("关于我的记忆", ""),
-    soft("我的 Agent 记着的、关于我的事。标着“保险箱”的，只在我和 Agent 单独聊时用；一条记忆最初产生的那个群里仍会用到。"),
+    soft(`我的 Agent 记着的、关于我的事。标着“保险箱”的，只在我和 Agent 单独聊时用；一条记忆最初产生的那个群里仍会用到。${f.notesAboutYou.some((n) => n.toldTo) ? "标着“可以告诉”的，那个人来问时也会说。" : ""}`),
     f.notesAboutYou.length === 0 ? soft("还没有记下什么。") : list(f.notesAboutYou.map((n) => note(n, clock))),
     part("可以告诉谁", f.mayBeTold.map((p) => `可以告诉 ${who(p.who)}<br><span class="pre">${esc(p.matter)}</span><br><span class="soft">我的原话：<span class="pre">${esc(p.words)}</span> · ${clock.date(p.at)}</span>`)),
     FOOT,
@@ -239,7 +236,7 @@ export const chatGone = soft("你已经不在这个聊天里了，后面的没�
 export const dayLine = (words: string): string => `<h2 class="day">${words}</h2>\n`;
 
 /** A file's size as the app says it. */
-export function sizeWords(bytes: number): string {
+function sizeWords(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   const [n, unit] = bytes < 1024 * 1024 ? [bytes / 1024, "KB"] : [bytes / (1024 * 1024), "MB"];
   return `${n < 10 ? n.toFixed(1) : Math.round(n)} ${unit}`;

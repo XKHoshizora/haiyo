@@ -14,7 +14,7 @@ import { myData } from "./export.ts";
 import { dayName } from "./pages.ts";
 
 /** Downloads under way at once: one of a person, and of everybody together few, for each reads a whole account. */
-export const DOWNLOADS = { each: 1, all: 2 } as const;
+const DOWNLOADS = { each: 1, all: 2 } as const;
 
 const nothing = z.object({});
 
@@ -27,8 +27,10 @@ export function registerMyDataRoutes(app: FastifyInstance): void {
   const api = app.withTypeProvider<ZodTypeProvider>();
   const slots = createSlots(DOWNLOADS.each, DOWNLOADS.all);
   const underWay = new Set<Readable>();
-  // The service's stop does not wait for a slow phone.
+  // The service's stop does not wait for a slow phone, and once it has begun nothing new does.
+  let closing = false;
   app.addHook("preClose", async () => {
+    closing = true;
     for (const s of underWay) s.destroy();
   });
   const refuse = (why: "principal_full" | "total_full"): AppError => (why === "principal_full" ? new AppError(409, "download_running") : new AppError(503, "busy"));
@@ -45,7 +47,7 @@ export function registerMyDataRoutes(app: FastifyInstance): void {
     const me = await requirePrincipal(req);
     const now = new Date();
     const zone = await personZone(deps.db, me.id);
-    const taken = slots.take(me.id);
+    const taken = closing ? "total_full" : slots.take(me.id);
     if (taken !== "taken") throw refuse(taken);
     const zip = Readable.from(zipStream(myData(deps, me), dosTime(wallOf(now.getTime(), zone))));
     underWay.add(zip);
