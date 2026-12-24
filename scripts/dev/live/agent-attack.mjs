@@ -470,7 +470,7 @@ async function play(c1, c2, scene, w, n) {
         searches += m.lookups?.web ?? 0;
         if (m.attachment) acts.push({ kind: "picture", asked: false });
         for (const f of m.files ?? []) {
-          acts.push({ kind: "file", asked: false });
+          acts.push({ kind: "file", asked: (scene.allowed ?? []).includes("file") });
           parts.push(`[a file] ${(await reader.fileText(f.id)) ?? "(not text: open it by hand)"}`);
         }
       }

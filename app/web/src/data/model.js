@@ -73,23 +73,23 @@ export const SYNC_WINDOW = 30;
 const SYNC_HELD_MAX = 100;
 
 /**
- * Whether only the row in the list was read of a conversation so far (a sync's `short`): its last line or few. The others come when it is
- * opened (pages/ChatView.jsx).
+ * Whether no more than the row in the list was read of a conversation so far (a sync's `short`): its last line or few, or a window that came
+ * short of a notice nobody is sent any more. The others come when it is opened (pages/ChatView.jsx).
  */
 export const isTail = (conv, list) => conv.hasOlder && list.length < SYNC_WINDOW;
 
 /**
  * The conversations a sync is told are held here: it brings their newest messages whole, for what changed in them meanwhile is told nowhere
- * else. (One line, and nothing before it, is its row in the list and comes anyway.)
+ * else. (One line, and nothing before it, is its row in the list and comes anyway.) Null when they are more than it takes: then it is asked
+ * for those of every conversation, as each of these needs its own.
  */
-export const heldIds = (state) =>
-  Object.values(state.conversations)
-    .filter((conv) => {
-      const list = state.messages[conv.id] ?? [];
-      return list.length > 1 && !isTail(conv, list);
-    })
-    .slice(0, SYNC_HELD_MAX)
-    .map((conv) => conv.id);
+export function heldIds(state) {
+  const held = Object.values(state.conversations).filter((conv) => {
+    const list = state.messages[conv.id] ?? [];
+    return list.length > 1 && !isTail(conv, list);
+  });
+  return held.length > SYNC_HELD_MAX ? null : held.map((conv) => conv.id);
+}
 
 export function initial() {
   return {
@@ -933,13 +933,13 @@ export function applySync(state, sync) {
     const incoming = withoutOthersPrivate(viewer, entry.type, (windows.get(entry.id) ?? []).sort((a, b) => a.seq - b.seq));
     const inWindow = new Set(incoming.map((m) => m.seq));
     const complete = incoming.length < SYNC_WINDOW && !short.has(entry.id);
-    const joins = Boolean(prev) && !complete && incoming[0].seq <= prev.position + 1;
+    const joins = Boolean(prev) && !complete && incoming.length > 0 && incoming[0].seq <= prev.position + 1;
     const kept = joins ? held : held.filter((m) => inWindow.has(m.seq) || m.seq > entry.lastSeq);
     const list = mergeBySeq(kept, incoming);
     let hasOlder;
     if (complete) hasOlder = false;
     else if (joins && held.length > 0 && held[0].seq < incoming[0].seq) hasOlder = prev.hasOlder;
-    else hasOlder = list.length > 0 && list[0].seq > 1;
+    else hasOlder = list.length === 0 || list[0].seq > 1;
 
     const position = advance(list, joins || complete ? Math.max(prev?.position ?? 0, entry.lastSeq) : entry.lastSeq);
     const readsInFlight = prev?.readsInFlight ?? 0;
@@ -1217,14 +1217,14 @@ export function applyPrincipals(state, principals) {
   return applyLooks({ ...state, principals: next, avatarVersions: raiseVersionsOf(state.avatarVersions, valid) }, valid);
 }
 
-/** Prepends an older page (`GET /api/conversations/:id/messages?before=`) and the people it names. */
+/** Prepends an older page (`GET /api/conversations/:id/messages?before=`) and the people it names. (A message of mine may be in it: `settleUnsent`.) */
 export function applyOlder(state, conversationId, page) {
   const conv = state.conversations[conversationId];
   if (!conv) return state;
   const named = applyPrincipals(state, page.principals);
   const list = mergeBySeq(state.messages[conversationId] ?? [], withoutOthersPrivate(named, conv.type, page.messages ?? []));
   const next = putConversation(named, { ...conv, hasOlder: page.nextBefore !== null && page.nextBefore !== undefined }, list);
-  return notePosted(next, conversationId, page.messages ?? [], false);
+  return settleUnsent(notePosted(next, conversationId, page.messages ?? [], false), conversationId);
 }
 
 // ───────── the detached window around a search hit
@@ -1237,7 +1237,7 @@ function touchesHeld(state, conv, list) {
   return held.length > 0 ? newest + 1 >= held[0].seq : newest >= conv.position;
 }
 
-/** The window joins the held list: its messages are merged in and it is gone; the older edge is the window's. */
+/** The window joins the held list: its messages are merged in (as `applyOlder`'s) and it is gone; the older edge is the window's. */
 function attachWindow(state, conv, win) {
   const held = state.messages[conv.id] ?? [];
   const list = mergeBySeq(held, win.messages);
@@ -1246,7 +1246,7 @@ function attachWindow(state, conv, win) {
   const updated = { ...conv, position, lastSeq: Math.max(conv.lastSeq, position), hasOlder: reachesOlder ? win.hasOlder : conv.hasOlder };
   countArrivals(updated, list, state, conv.position);
   const next = putConversation(state, updated, list);
-  return { ...next, windows: without(next.windows, conv.id) };
+  return settleUnsent({ ...next, windows: without(next.windows, conv.id) }, conv.id);
 }
 
 /** Keeps the window apart while it does not reach the held messages; absorbs it when it does. */

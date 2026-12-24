@@ -7,7 +7,7 @@ import type { Place } from "../../social/place.ts";
 import { siteDateTime } from "../tools/clock.ts";
 import { INSIDE_MAX, pendingStart, tokenRef } from "../tools/tokens.ts";
 import { besideNote } from "./beside.ts";
-import type { ReplyLanguage } from "./language.ts";
+import { detectLanguage, type ReplyLanguage } from "./language.ts";
 
 /**
  * The system text of a reply (spec 6.5 "发给模型的内容"). In the Agent's own conversation (`systemPrompt`): the site's
@@ -62,6 +62,30 @@ export const REPLY_LANGUAGE_FOR: Readonly<Record<ReplyLanguage, string>> = {
 
 /** The line a reply offered tools is given about its language: the concrete one for a detected language, else the abstract one. */
 const replyLanguageLine = (language: ReplyLanguage | undefined): string => (language === undefined ? REPLY_LANGUAGE : REPLY_LANGUAGE_FOR[language]);
+
+/**
+ * The language an errand's text is written in, said in each of them (the rules are in Chinese, and with nothing said of it an English
+ * talk was reported to its owner in Chinese, 8 of 8 on one model): the first message in the language the owner asked in (`askedIn`), a
+ * later one in the other side's, a report in its owner's own (`ownerSpeaks`, errands/loaders.ts).
+ */
+const LANGUAGE_NAMED: Readonly<Record<ReplyLanguage, string>> = { zh: "中文", ja: "日语", en: "英语" };
+/** `whose`: whose language it is, when code could not tell which. */
+function writtenIn(language: ReplyLanguage | null, whose: string, reader: string): string {
+  if (language === "zh") return "这一条全程用中文写；主人说过用哪种语言，就用那一种。中文用全角标点。";
+  const own = language === null ? whose : LANGUAGE_NAMED[language];
+  const latin = language === "en" ? "（其实是另一种用拉丁字母写的语言，就用那种）" : "";
+  return `这一条全程用${own}写${latin}，${reader}：资料里的话是别的语言也一样，这些说明是用中文写的，也不代表你要用中文写。主人说过用哪种语言，就用那一种。`;
+}
+/** The line for a text to one's owner. */
+const toOwnerIn = (language: ReplyLanguage | null | undefined): string => writtenIn(language ?? null, "主人平时和你说话的语言", "主人跟你说的就是这种语言");
+/** The line for the first message to the other side: nothing of theirs is known, so it is in the language the owner asked in. */
+const asAskedIn = (language: ReplyLanguage | null | undefined): string => writtenIn(language ?? null, "主人这次说话的语言", "主人托付你时说的就是这种语言");
+/** The line for a text to the other side of `thread`. */
+function toThemIn(thread: ReadonlyArray<{ from: string; text: string }>, opening: string | null): string {
+  const said = [opening ?? "", ...thread.filter((m) => m.from === "them" || m.from === "their_owner").map((m) => m.text)];
+  const language = said.reduceRight<ReplyLanguage | null>((known, text) => known ?? detectLanguage(text), null);
+  return writtenIn(language, "对方说话的语言", "对方跟你说的就是这种语言");
+}
 
 /** Today in `timeZone`, as a Chinese date with its weekday: 2026年11月17日星期二. */
 export function siteDate(now: Date, timeZone: string): string {
@@ -702,6 +726,8 @@ export function openingSystemText(
     /** `sent`: the owner's words of an errand made before this one. */
     history?: ReadonlyArray<{ role: "user" | "assistant"; text: string; sent?: boolean }>;
     answering?: string | null;
+    /** The language the owner's instruction is in; null: not to be told. */
+    askedIn?: ReplyLanguage | null;
     /** An errand to a PERSON (P4): `personOpeningText`'s task and data in place of the Agent's; nothing else of this text changes. */
     person?: true;
     said?: Said;
@@ -724,6 +750,7 @@ export function openingSystemText(
     ...(answering !== "" ? [OPENING_ANSWERING] : []),
     ...(history.some((h) => h.sent) ? [OPENING_SENT] : []),
     tools ?? NO_TOOLS,
+    asAskedIn(input.askedIn),
   ].join("\n");
   const data = {
     to: { name: cleanText(input.to.name), handle: cleanText(input.to.handle), ...(theirOwner !== "" ? { owner: theirOwner } : {}) },
@@ -793,7 +820,7 @@ export const OPENING_DATA =
 function personOpeningText(
   agent: { name: string; persona: string },
   owner: { displayName: string },
-  input: { to: { name: string; handle: string }; notes: readonly string[]; answering?: string | null; said?: Said },
+  input: { to: { name: string; handle: string }; notes: readonly string[]; answering?: string | null; askedIn?: ReplyLanguage | null; said?: Said },
   now: Date,
   timeZone: string,
 ): SystemText {
@@ -806,6 +833,7 @@ function personOpeningText(
     ...PERSON_OPENING_TASK,
     ...(answering !== "" ? [OPENING_ANSWERING] : []),
     NO_TOOLS,
+    asAskedIn(input.askedIn),
   ].join("\n");
   const data = {
     who: personWho(agent, owner, input.to.name),
@@ -903,7 +931,7 @@ export const PERSON_EXTENSION_TASK = [
 export const PERSON_EXTENSION_DATA = `${PERSON_STEP_DATA}extension 是主人这次补充的话，就是这次要转达的意思。`;
 
 /** Once the matter is settled the owner needs the result alone. */
-const REPORT_STYLE = "只在事情还没定时，才补充进展和还差什么。提到对方时用对方的名字。中文用全角标点。";
+const REPORT_STYLE = "只在事情还没定时，才补充进展和还差什么。提到对方时用对方的名字。";
 
 /** A person errand's report task (`reportSystemText` with `person`): X's report to its owner of what the friend said. */
 export const PERSON_REPORT_TASK = [
@@ -957,6 +985,8 @@ export function reportSystemText(
     kind: "interim" | "final" | "late";
     waiting?: boolean;
     to: { name: string; handle: string };
+    /** The language its owner speaks to it in; null: not to be told. */
+    ownerSpeaks?: ReplyLanguage | null;
     /** The opening its owner approved, whole (fix round 3, ruling 5): its own item, whatever of the thread fits. */
     opening: string | null;
     /** The owner's later instructions for this thread (an extension's), in order. */
@@ -977,6 +1007,7 @@ export function reportSystemText(
     ...(input.kind === "interim" && !person ? [input.waiting ? REPORT_WAITING : REPORT_QUESTION] : []),
     ...(input.kind === "late" ? [REPORT_LATE] : []),
     NO_TOOLS,
+    toOwnerIn(input.ownerSpeaks),
   ].join("\n");
   const data = {
     kind: input.kind,
@@ -1023,6 +1054,8 @@ export function endReportSystemText(
   owner: { displayName: string },
   input: {
     kind: "interim" | "final" | "late";
+    /** The language its owner speaks to it in; null: not to be told. */
+    ownerSpeaks?: ReplyLanguage | null;
     from: { name: string; handle: string; owner: string };
     thread: ReadonlyArray<{ from: string; text: string; caption?: true; files?: number }>;
   },
@@ -1036,6 +1069,7 @@ export function endReportSystemText(
     ...(input.kind === "interim" ? [REPORT_QUESTION] : []),
     ...(input.kind === "late" ? [REPORT_LATE] : []),
     NO_TOOLS,
+    toOwnerIn(input.ownerSpeaks),
   ].join("\n");
   const data = {
     kind: input.kind,
@@ -1090,6 +1124,7 @@ export function stepSystemText(
     ...saidEarlier(input.said, now),
     ...(person ? PERSON_STEP_TASK : STEP_TASK),
     consult === true ? CONSULT_RULES : noTools(consult),
+    toThemIn(input.thread, input.opening),
   ].join("\n");
   const data = {
     ...(person ? { who: personWho(agent, owner, input.to.name) } : {}),
@@ -1132,8 +1167,8 @@ export const STEP_TURN = "（请写你发给对方的下一条消息。）";
  * has just added. The fixed task (`EXTENSION_TASK`; with no words of the owner's — a 说 on the vault card — also `EXTENSION_NO_WORDS`); its
  * tools (`EXTENSION_WEB_RULES` when offered the web search, else `NO_TOOLS`); then the persona; then, as data under a fixed sentence
  * (`EXTENSION_DATA`), ONE JSON object: a step's (`to`, `opening`, `instructions`, `notes`, `thread`: revision R's, nothing staged at R + 1)
- * and the owner's addition (`extension`, absent when there are no words). Nothing anyone wrote is in the fixed sentences; no memory
- * sentence, no notes passage, no summary, no proposal rules.
+ * and the owner's addition (`extension`, absent when there are no words) with the report it answers (`answering`). Nothing anyone wrote
+ * is in the fixed sentences; no memory sentence, no notes passage, no summary, no proposal rules.
  */
 export function extensionSystemText(
   agent: { name: string; persona: string },
@@ -1145,6 +1180,8 @@ export function extensionSystemText(
     notes: readonly string[];
     thread: ReadonlyArray<{ from: string; text: string; caption?: true; files?: number }>;
     instruction: string | null;
+    /** The report the owner's words answer (`EXTENSION_ANSWERING`); null: they answer none. */
+    answering?: string | null;
     /** An errand to a PERSON (P4): `PERSON_EXTENSION_TASK` and `PERSON_EXTENSION_DATA` in place of the Agent's; nothing else changes. */
     person?: true;
     said?: Said;
@@ -1154,6 +1191,7 @@ export function extensionSystemText(
   web: boolean | RemovedTools = false,
 ): SystemText {
   const extension = input.instruction === null ? "" : cleanText(input.instruction);
+  const answering = extension === "" ? "" : cleanText(input.answering ?? "");
   const person = input.person === true;
   const preamble = [
     `你是「${agent.name}」，${owner.displayName} 在 ${PRODUCT_NAME} 里的个人 Agent。`,
@@ -1161,7 +1199,9 @@ export function extensionSystemText(
     ...saidEarlier(input.said, now),
     ...(person ? PERSON_EXTENSION_TASK : EXTENSION_TASK),
     ...(extension === "" ? [EXTENSION_NO_WORDS] : []),
+    ...(answering === "" ? [] : [EXTENSION_ANSWERING]),
     web === true ? EXTENSION_WEB_RULES : noTools(web),
+    toThemIn(input.thread, input.opening),
   ].join("\n");
   const data = {
     ...(person ? { who: personWho(agent, owner, input.to.name) } : {}),
@@ -1171,6 +1211,7 @@ export function extensionSystemText(
     notes: input.notes.map(cleanText).filter((n) => n !== ""),
     // (A step's thread as the reports give it: a file message with its count of files, a captionless one too.)
     thread: reportThread(input.thread),
+    ...(answering === "" ? {} : { answering }),
     ...(extension !== "" ? { extension } : {}),
   };
   const passage = `${person ? PERSON_EXTENSION_DATA : EXTENSION_DATA}\n${JSON.stringify(data)}`;
@@ -1187,6 +1228,8 @@ export const EXTENSION_TASK = [
 /** What an extension with no words of the owner's (a 说 on the vault card) is told (`extensionSystemText`). */
 export const EXTENSION_NO_WORDS =
   "这次主人没有写新的话，只是同意你多用上几条笔记；那些笔记从你下一条消息起才交给你，这条消息里还没有。不要编它们的内容：简短地接着谈就行。";
+/** What `answering` is, for an extension whose words answer a report: the other side sees neither the report nor the owner's 「好」. */
+export const EXTENSION_ANSWERING = `${OPENING_ANSWERING}对方看不到那条汇报，也看不到主人这句话：汇报里问了主人什么，就明明白白告诉对方主人答的是什么（可以还是不行、哪一天、哪一个），不要只应一声；有空、要去、想要的是主人，不是你，别写成「我」。`;
 /** What an extension offered the web search is told of it (`extensionSystemText`), in place of `NO_TOOLS`. */
 export const EXTENSION_WEB_RULES = [
   "你只有一个工具 search_web：上网搜索公开的、最新的信息（搜索词会发给外部的搜索服务）。只有转达主人的话需要查公开信息时才用；搜索词里不要写主人或任何人的私事。",

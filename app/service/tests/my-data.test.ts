@@ -310,8 +310,8 @@ describe("each thing as the app shows it today", () => {
        insert into messages (conversation_id, seq, sender_id, kind, body) select $1, c.base + i, $2, $4, ${body} from c, generate_series(1, $3::int) i`,
       [conversation, sender, count, kind],
     );
-  type Shown = { n?: number; kind: string; text: string };
-  const chat = (files: Files, title: string): { members: Array<{ name: string }>; lines: Shown[]; gone?: true } => data(files).chats.find((c: { title: string }) => c.title === title);
+  type Shown = { n?: number; at: string; kind: string; text: string };
+  const chat = (files: Files, title: string): { members: Array<{ name: string }>; last: string | null; lines: Shown[]; gone?: true } => data(files).chats.find((c: { title: string }) => c.title === title);
 
   it("a suggestion for the notes that was put away is not there, one that ran out says so and no more, one that waits is whole", async () => {
     const me = await person("mina");
@@ -353,6 +353,60 @@ describe("each thing as the app shows it today", () => {
     await db.query("insert into contact_remarks (owner_id, target_id, remark) values ($1, $2, '老同学')", [me.id, friend.id]);
     files = await download(me);
     expect(page(files, "点名")).toContain("问 @老同学 和 @已注销用户 一声");
+  });
+
+  it("who left and erased their account is called so from the first line on, also in what was written long before they said or did anything", async () => {
+    const [me, friend, left] = [await person("mina"), await person("friend"), await person("left")];
+    // (I came later: the line that names everybody of the beginning is not mine to read.)
+    const room = await groupOf(friend, "很久以前", [left]);
+    await befriend(app, friend, me);
+    expect((await api(app, friend, "POST", `/api/conversations/${room}/members`, { principalId: me.id })).status).toBeLessThan(300);
+    await say(me, room, `你好 @${left.handle}`);
+    await many(room, friend.id, 600, "text", "jsonb_build_object('text', '第' || i || '句')");
+    expect((await api(app, left, "POST", `/api/conversations/${room}/leave`, { keepAgents: false })).status).toBeLessThan(300);
+    await many(room, friend.id, 200, "text", "jsonb_build_object('text', '后来第' || i || '句')");
+    await db.query("update principals set display_name = '已注销用户', erased_at = now() where id = $1", [left.id]);
+    const { lines } = chat(await download(me), "很久以前");
+    expect(lines.map((l) => l.text)).toContain("你好 @已注销用户");
+    expect(lines.filter((l) => l.text.includes(`@${left.handle}`))).toEqual([]);
+  });
+
+  it("when something was last said counts what the app shows of a chat, not a notice it hides", async () => {
+    const me = await person("mina");
+    const agent = await mustCreateAgent(app, me, { name: "安静的" });
+    const putAway = async () => {
+      const change = await id("insert into memory_changes (owner_id, agent_id, conversation_id, status, ops) values ($1, $2, $3, 'discarded', $4::jsonb) returning id", [me.id, agent.id, agent.conversationId, JSON.stringify([{ op: "add", kind: "self", noteId: agent.id, after: "x" }])]);
+      await notice(agent.conversationId, { event: "memory_changed", actorId: agent.id, changeId: change, lines: ["要记住：x"], vaultLines: [false], pending: true, unlock: false, full: false, status: "pending" });
+    };
+    await putAway();
+    expect(chat(await download(me), "安静的")).toMatchObject({ last: null, lines: [] });
+    await wrote(agent.conversationId, agent.id, { text: "在的" });
+    await putAway();
+    const { last, lines } = chat(await download(me), "安静的");
+    expect(lines.map((l) => [l.text, l.at])).toEqual([["在的", last]]);
+  });
+
+  it("what is passed on names nobody by my name for them, and who watches a chat of two Agents is there as in the app", async () => {
+    const [me, friend] = [await person("mina"), await person("friend")];
+    const { s, x, y } = await seedErrand(app, { a: me, b: friend, state: "open" });
+    await db.query("update principals set display_name = case id when $1 then '我家的' else '她家的' end where id in ($1, $2)", [x, y]);
+    await db.query("insert into contact_remarks (owner_id, target_id, remark) values ($1, $2, '老同学')", [me.id, friend.id]);
+    const text = `转告 @${friend.handle} 一声`;
+    const mentions = [{ id: friend.id, start: 3, length: friend.handle.length + 1 }];
+    await db.tx(async (t) => {
+      await lockConversation(t, s!);
+      await insertMessage(t, s!, y, "text", { text }, randomUUID(), { mentions, asksAgent: false });
+    });
+    const thread = data(await download(me)).chats.find((c: { kind: string }) => c.kind === "agents") as ReturnType<typeof chat>;
+    expect(thread.lines.map((l) => l.text)).toContain(text);
+    expect(thread.members.map((m) => m.name).sort()).toEqual(["我家的", "她家的", me.handle, "老同学"].sort());
+
+    const says = (over: object, at: Partial<Place>) =>
+      lineOf({ conversationId: "c", seq: 1, senderId: y, kind: "text", text, mentions, createdAt: new Date().toISOString(), ...over }, me.id, () => ({ name: "老同学" }), { own: false, agentGroup: false, social: true, groups: true, ...at })?.text;
+    const called = "转告 @老同学 一声";
+    // An errand's report; an errand's thread, but for my own words; in a person's thread the errand's messages alone.
+    expect([says({ report: true }, { own: true }), says({}, { errand: "agent" }), says({ errandReplyOf: "e" }, { errand: "person" })]).toEqual([text, text, text]);
+    expect([says({}, {}), says({ senderId: me.id }, { errand: "agent" }), says({}, { errand: "person" })]).toEqual([called, called, called]);
   });
 
   it("with Agent social switched off nothing is there that the app then hides", async () => {
@@ -405,9 +459,16 @@ describe("each thing as the app shows it today", () => {
          from generate_series(1, 1200) i`,
       [room, me.id, agent.id],
     );
+    // More behind one message than are read at once, a microsecond apart: at the end of a page of messages, and at the end of the chat.
+    await db.query(
+      `insert into whispers (conversation_id, owner_id, agent_id, after_seq, kind, body, status, created_at, resolved_at)
+       select $1, $2, $3, s, 'tools_off', jsonb_build_object('text', '一起来的' || i || '#' || s, 'actions', '[]'::jsonb), 'expired', now() - interval '1 day' + i * interval '1 microsecond', now()
+         from generate_series(1, 350) i, unnest('{500,702}'::int[]) s`,
+      [room, me.id, agent.id],
+    );
     const { lines } = chat(await download(me), "悄悄话很多");
     const whispers = lines.filter((l) => l.kind === "whisper");
-    expect([whispers.length, new Set(whispers.map((l) => l.text)).size]).toEqual([1200, 1200]);
+    expect([whispers.length, new Set(whispers.map((l) => l.text)).size]).toEqual([1900, 1900]);
     let at = 0;
     const astray = lines.filter((l) => (l.kind === "whisper" ? Number(l.text.split("#")[1]) !== at : ((at = l.n!), false)));
     expect(astray).toEqual([]);

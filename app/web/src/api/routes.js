@@ -147,8 +147,11 @@ export const registerPushDevice = (body) => request("POST", "/api/push/devices",
 export const removePushDevice = (options) => request("DELETE", "/api/push/devices/current", undefined, options);
 
 // ───────── sync, catch-up and the socket
-/** `held`: the ids of the conversations whose messages are here (data/model.js `heldIds`): of others the newest lines alone may come. */
-export const getSync = (held = []) => request("GET", withQuery("/api/sync", { held: held.join(",") }));
+/**
+ * `held`: the ids of the conversations whose messages are here (data/model.js `heldIds`): of others the newest lines alone may come. Null: too
+ * many to name, so the newest messages of every conversation come.
+ */
+export const getSync = (held = []) => request("GET", withQuery("/api/sync", { held: held?.join(",") }));
 /** positions: {[conversationId]: last seq held}. */
 export const catchUp = (positions) => request("POST", "/api/sync/catchup", { positions });
 export const requestWsTicket = () => request("POST", "/api/ws-ticket");

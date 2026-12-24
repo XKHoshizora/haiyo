@@ -125,6 +125,7 @@ const table = [
   ["markRead", () => routes.markRead(ID, 12), "POST", `/api/conversations/${ID}/read`, { seq: 12 }],
   ["getSync", () => routes.getSync(), "GET", "/api/sync?held=", undefined],
   ["getSync (held)", () => routes.getSync([ID, ID2]), "GET", `/api/sync?held=${ID}%2C${ID2}`, undefined],
+  ["getSync (more held than can be named)", () => routes.getSync(null), "GET", "/api/sync", undefined],
   ["catchUp", () => routes.catchUp({ [ID]: 4 }), "POST", "/api/sync/catchup", { positions: { [ID]: 4 } }],
   ["requestWsTicket", () => routes.requestWsTicket(), "POST", "/api/ws-ticket", undefined],
   ["searchConversation", () => routes.searchConversation(ID, { q: "100% 报告" }), "GET", `/api/conversations/${ID}/search?q=100%25+%E6%8A%A5%E5%91%8A`, undefined],

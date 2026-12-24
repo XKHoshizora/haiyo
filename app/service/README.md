@@ -2400,7 +2400,7 @@ settle as any reply. What a greeting said is shown to later calls of the first t
 ```
 <af-intro>一句话简介</af-intro>        (optional, one line; a longer one ends at its last pause within 40 characters)
 <af-field>擅长领域</af-field>          (optional, the same within 20 characters)
-<af-call>怎么称呼你</af-call>           (optional, 1–20 characters, one line; left out when it breaks that, or you have a 称呼)
+<af-call>怎么称呼你</af-call>           (optional, 1–20 characters, one line; left out when it breaks that, you have a 称呼, or it is the Agent's own name)
 <af-about>                             (optional: 关于你, one item a line, list marks taken off, 1–100 characters each,
 一条                                     the first 5 kept, an item that breaks that left out; dropped with memory off)
 </af-about>
@@ -2451,7 +2451,8 @@ proposal's 称呼 taken out) and `about` (at most 5 items of 1–100 characters,
 (400: a confirmation can change nothing else). Under the Agent's lock: the persona, intro and field become your edit where
 given, else the proposal's (an intro or field the proposal does not name stays as it is); the 称呼 (yours, else the
 proposal's) becomes `ownerAppellation`, none leaving it as it is — but a 称呼 you set in the profile after the card was made
-is never overwritten by a suggestion you did not touch (compared under the lock; `keptAppellation` says it was kept);
+is never overwritten by a suggestion you did not touch (compared under the lock; `keptAppellation` says it was kept), and one
+you did not touch that is the Agent's own name by now is no 称呼 of yours;
 `personaVersion` rises by one (also when the persona text is the same); the proposal is `confirmed`, and keeps what you
 confirmed — your edits of the persona, intro, field, 称呼 and 关于你, an item you removed gone — so the card and what the
 model sees of it later show them. In the same transaction the Agent's reply saying so is queued (`agent_runs.confirms`,
@@ -6495,7 +6496,10 @@ calls), so that its owner's answer to a report starts the next errand, as an in-
   (These four output limits are the answer's. No thinking is asked for, but a model that may think can do it all the same, inside the
   output limit: such a one gets the thinking allowance of `low`, `REASONING_ALLOWANCE_TOKENS`, on top, as a reply at that level does. It is held for too.
   Where an errand's words do not fit beside it, half of it is tried, then a quarter, then none: `models/resolve.ts` `heldToAnswer`.)
-- `interimReports` (3; 0–20), `lateReports` (2; 0–20): interim and late reports a side, at most.
+- `lateReports` (2; 0–20): late reports a side, at most.
+- `interimReports`: retired (2026-12-24): it said how many interim reports a side, and limited nothing. A setting that still names the
+  key starts, and the key is ignored. `errands.initiator_reports` and `target_reports`, which counted them, are no longer written; the
+  two columns go with a later release, as the version before this one still writes them.
 - `holdSeconds` (10; 0–600): how long the opening is held on the owner's card before it is sent.
 - `pushQuietMinutes` (10; 0–1440): the quiet window of a phone's errand pushes.
 - `nameQuarantineDays`: retired (2026-12-05). A name given or changed lately is matched as any other — no rule a user cannot
@@ -7553,18 +7557,19 @@ downloads.
   "conversations": [ /* Conversation, see Wire shapes; the ones you are a current member of */ ],
   "principals": [{ "id": "…", "handle": "bob", "displayName": "Bob", "avatarVersion": 0, "kind": "human" | "agent" }],   // Principal, by handle; an Agent adds "ownerId", "intro", "field", and "lookRevision" when it has a look you may see
   "messages": [ /* WireMessage: per conversation its newest 30 visible messages, ascending by seq */ ],
-  "short": [ /* only of a short one: the ids of the conversations that have more than came of them */ ]
+  "short": [ /* only when there are any: the ids of the conversations of which fewer than 30 came though they have older ones */ ]
   // "takenOut": [{ "conversationId", "title": string | null }] only when somebody took you out of a group and you have not said 知道了
 }
 ```
 
 **A short one.** With many conversations most of those messages are never looked at. So a client that can read them later sends `held`: the
-ids of the conversations whose messages it holds, or nothing after the `=` at its start. Then the 20 conversations with the newest messages
-(`SYNC_WHOLE_CONVERSATIONS`) and those in `held` come with their newest 30 as ever, and any other with what its row shows: the newest
-message, and when that is a system notice, back to the newest one somebody sent. Everything else in the answer is the same, `unread` and
-`unreadTotal` too. `short` names the conversations of which older messages were left out: fewer than 30 is not all there is of them, and
-the others are read when the conversation is opened (`GET /api/conversations/:id/messages?before=`). Without `held` nothing is left out
-and there is no `short`.
+ids of the conversations whose messages it holds, or nothing after the `=` at its start. Then the 20 conversations on top of the list
+(`SYNC_WHOLE_CONVERSATIONS`: the pinned first, then by their newest message) and those in `held` come with their newest 30 as ever, and any
+other with what its row shows: the newest message, and when that is a system notice, back to the newest one somebody sent. Everything else
+in the answer is the same, `unread` and `unreadTotal` too. `short` names the conversations of which fewer than 30 came though they have older ones; the others are read when the
+conversation is opened (`GET /api/conversations/:id/messages?before=`), and of a conversation not named fewer than 30 is all there is.
+Without `held` nothing is left out, and `short` names only a conversation with a notice among its newest 30 that nobody is sent any more
+(a weekly note of which no note is left).
 
 `principals` lists you, every member, and everyone a returned message names (sender, a visible
 quote's sender, a system notice's participants) — including people who have since left, but only

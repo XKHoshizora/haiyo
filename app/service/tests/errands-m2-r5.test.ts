@@ -247,6 +247,13 @@ describe("R5: loadEndReport and endReportSystemText (D12, v2 §3.6)", () => {
     expect(loaded.from.name).toBeTruthy();
     expect(loaded.from.handle).toBeTruthy();
     expect(loaded.from.owner).toBeTruthy();
+    // B has said nothing to Y that tells a language yet; then the newest line that tells one, in B's own chat with Y, is the report's.
+    expect(loaded.ownerSpeaks).toBeNull();
+    const ownOfY = (await db.query<{ id: string }>("select conversation_id as id from agent_conversations where agent_id = $1", [t0.y])).rows[0]!.id;
+    await say(ownOfY, t0.b.id, "What did they want?", "r5-lang-1");
+    await say(ownOfY, t0.b.id, "3", "r5-lang-2");
+    const again = await loadEndReport(db, { errandId: t0.errand.id, conversationId: t0.s, upTo: sNext, maxWeight: 10_000, after: null });
+    expect(again).toEqual({ ...loaded, ownerSpeaks: "en" });
     expect(loaded.since).toBeNull();
     expect(loaded.last).toBe(true);
     expect(loaded.cut).toBeNull();

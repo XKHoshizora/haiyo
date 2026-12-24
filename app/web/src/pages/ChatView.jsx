@@ -70,6 +70,9 @@ const TOP_SLACK_PX = 120;
 export const READ_DELAY_MS = 500;
 /** After older (or newer) history failed to load, scrolling asks again only after this long. */
 const OLDER_RETRY_MS = 3000;
+/** The first page of a chat, when it did not come, is asked for again after this long, then after twice as long each time, up to the longest. */
+const FIRST_AGAIN_MS = 1000;
+const FIRST_AGAIN_MAX_MS = 30_000;
 /** A message jumped to stays highlighted this long. */
 const FLASH_MS = 2000;
 /** Search answers that need no word: a newer one replaced them, or the session ended. */
@@ -80,13 +83,18 @@ const newestSeqOf = (messages) => messages.reduce((max, m) => (Number.isSafeInte
 const inView = () => document.visibilityState === "visible" && document.hasFocus() && !pageCovered();
 /** The element is laid out: not inside a `display: none` pane (the phone layout hides the chat while the list shows). */
 const onScreen = (element) => Boolean(element) && element.getClientRects().length > 0;
-const firstMessageNode = (list) => [...list.children].find((li) => li.dataset.msg);
 /** The newest message `from` sent (not a notice), or null. */
 function newestFrom(messages, from) {
   for (let i = messages.length - 1; i >= 0; i -= 1) if (messages[i].from === from && messages[i].kind !== "system") return messages[i];
   return null;
 }
 const topWithin = (node, list) => node.getBoundingClientRect().top - list.getBoundingClientRect().top;
+/** The first message on the screen and where in the list's box it stands; null when none is. */
+function placeIn(list) {
+  const edge = list.getBoundingClientRect().top;
+  const node = [...list.children].find((li) => li.dataset.msg && li.getBoundingClientRect().bottom > edge);
+  return node ? { id: node.dataset.msg, top: topWithin(node, list) } : null;
+}
 /** What is new in a chat as it comes on screen: after which line (the read mark then), and how many the list says; null when nothing is. */
 const newsOf = (conv) => (conv.unread > 0 || conv.hasNew ? { after: conv.readSeq, count: conv.unread } : null);
 
@@ -240,10 +248,17 @@ export function ChatView({ conv, covered = false, shown = true }) {
   const listRef = useRef(null);
   const atBottom = useRef(true);
   const lastSeen = useRef(null);
-  /** While an older page loads: the first message on screen and where it was, to keep it in place. */
-  const anchor = useRef(null);
+  /**
+   * Where the reader is (`placeIn`) as lines come in above the first one: read at that moment, for they may have scrolled or jumped since those
+   * lines were asked for.
+   */
+  const anchor = useRef({ firstId: null, place: null });
   /** The conversation whose older page is loading, and when loading failed per conversation. */
   const older = useRef({ busy: null, failedAt: new Map() });
+  /** How many times in a row it did not come. */
+  const [missed, setMissed] = useState(0);
+  /** How many came for what was shown no longer (a window opened or closed meanwhile): no failure, and what is shown now may need its own. */
+  const [dropped, setDropped] = useState(0);
   /** Loading the messages after a detached window's newest one. */
   const newer = useRef({ busy: false, failedAt: 0 });
   const readFailed = useRef(null);
@@ -275,6 +290,8 @@ export function ChatView({ conv, covered = false, shown = true }) {
   /** Opened for the first time: only what its row in the list showed is here, and the lines before it are on their way. */
   const firstRead = conv.tail && !detached;
   const firstId = messages[0]?.id ?? null;
+  // (Here, while the list is drawn as it was. At its newest message there is no place to keep: it stays there.)
+  if (anchor.current.firstId !== firstId) anchor.current = { firstId, place: listRef.current && (detached || !atBottom.current) ? placeIn(listRef.current) : null };
   const last = messages[messages.length - 1] ?? null;
   const newestSeq = newestSeqOf(conv.messages);
   // Loading history or returning from search must never start a rating animation.
@@ -290,17 +307,19 @@ export function ChatView({ conv, covered = false, shown = true }) {
   const hits = useMemo(() => search.hits.map((m) => searchHitView(m, { meId: state.account?.id ?? null, now: Date.now() })), [search.hits, state.account?.id]);
   const jumpTo = useJumpTo();
   const focus = state.nav.focus;
-  // Where the unread begins (docs/design/2026-12-24-chat-list.md): taken once as the chat comes on screen, before it is marked read, and then
-  // still until it is left. `reached`: the first new line has been in sight, so the button that goes up to it is gone.
-  const [news, setNews] = useState(() => newsOf(conv));
+  // Where the unread begins (docs/design/2026-12-24-chat-list.md): taken once as the chat comes on screen with its lines (nothing new can be
+  // seen before they are here: `firstRead`), before it is marked read, and then still until it is left. `reached`: the first new line has been
+  // in sight, so the button that goes up to it is gone.
+  const open = shown && !firstRead;
+  const [news, setNews] = useState(() => (open ? newsOf(conv) : null));
   const [reached, setReached] = useState(false);
-  const [wasShown, setWasShown] = useState(shown);
+  const [wasOpen, setWasOpen] = useState(open);
   const coming = useRef(true);
-  if (shown !== wasShown) {
-    setWasShown(shown);
-    if (shown) {
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    setNews(open ? newsOf(conv) : null);
+    if (open) {
       coming.current = true;
-      setNews(newsOf(conv));
       setReached(false);
     }
   }
@@ -519,6 +538,14 @@ export function ChatView({ conv, covered = false, shown = true }) {
     setSearching(false);
     setQuery("");
   }, [conv.id]);
+  // Opened for what the list's search found here: with those words already looked for (nav.find, asked for once).
+  const find = state.nav.find;
+  useEffect(() => {
+    if (find?.convId !== conv.id) return;
+    setSearching(true);
+    setQuery(find.q);
+    dispatch({ type: "nav", patch: { find: null } });
+  }, [find, conv.id, dispatch]);
 
   // (A message of mine nobody knows the fate of is asked about by the data layer itself, whichever page is open: data/unsure.js.)
 
@@ -541,15 +568,14 @@ export function ChatView({ conv, covered = false, shown = true }) {
   // A chat opens at its newest message. Opening it is also the person asking again for history that failed.
   useLayoutEffect(() => {
     atBottom.current = true;
-    anchor.current = null;
     readFailed.current = null;
     older.current.failedAt.delete(conv.id);
     const list = listRef.current;
     if (list) list.scrollTop = list.scrollHeight;
   }, [conv.id]);
 
-  // After the list changed: an older page keeps what was on screen where it was; otherwise a list that was at
-  // the newest message stays there, and so does one where I just sent something. Scrolled up: no jump. (The end of
+  // After the list changed: a list that was at the newest message stays there, and so does one where I just sent something. Scrolled up: no
+  // jump, and an older page keeps what was on screen where it was. (The end of
   // the list also changes while an Agent's reply streams in, or its status line comes or goes, or a message changes where it stands — an
   // errand's card written out with its buttons: the same rule.)
   useLayoutEffect(() => {
@@ -557,11 +583,11 @@ export function ChatView({ conv, covered = false, shown = true }) {
     if (!list) return;
     const mineNew = last !== null && last.id !== lastSeen.current && last.from === ME && last.seq === null;
     lastSeen.current = last?.id ?? null;
-    const held = anchor.current;
-    if (held && held.convId === conv.id && firstId !== held.id) {
-      anchor.current = null;
-      const node = [...list.children].find((li) => li.dataset.msg === held.id);
-      if (node) list.scrollTop += topWithin(node, list) - held.top;
+    const { place } = anchor.current;
+    anchor.current.place = null;
+    if (place) {
+      const node = [...list.children].find((li) => li.dataset.msg === place.id);
+      if (node) list.scrollTop += topWithin(node, list) - place.top;
       return;
     }
     // (A detached window is read from where the hit is: it never follows to its end.)
@@ -711,25 +737,29 @@ export function ChatView({ conv, covered = false, shown = true }) {
    * Loads the page before the oldest held message. `byScroll`: the person scrolled to the top — after a failure
    * that asks again once OLDER_RETRY_MS has passed. Otherwise (a history too short to scroll) a failure stops the
    * automatic path for this conversation until the person scrolls or opens the chat again, so nothing repeats on
-   * its own while the service is unreachable. `again`: tried once more by itself, and what was said of the failure is not said twice.
+   * its own while the service is unreachable (but for a chat's first page: `missed`). `again`: that one, asked for once more by itself; what
+   * was said of the failure is not said twice.
    */
   function loadOlder({ byScroll, again = false }) {
     const list = listRef.current;
     const convId = conv.id;
     const { busy, failedAt } = older.current;
     if (!list || q || !hasOlder || busy === convId) return;
-    if (failedAt.has(convId) && (!byScroll || Date.now() - failedAt.get(convId) < OLDER_RETRY_MS)) return;
-    const first = firstMessageNode(list);
-    anchor.current = first ? { convId, id: first.dataset.msg, top: topWithin(first, list) } : null;
+    if (failedAt.has(convId) && !again && (!byScroll || Date.now() - failedAt.get(convId) < OLDER_RETRY_MS)) return;
     older.current.busy = convId;
     actions.loadOlder(convId).then((res) => {
       if (older.current.busy === convId) older.current.busy = null;
-      if (res.ok) older.current.failedAt.delete(convId);
-      else older.current.failedAt.set(convId, Date.now());
-      // Nothing was added: nothing to keep in place.
-      if ((!res.ok || res.loaded === 0) && anchor.current?.convId === convId) anchor.current = null;
-      const quiet = ["stale", "stopped"].includes(res.error?.code) || [401, 404].includes(res.error?.status);
-      if (!res.ok && !quiet && !again) dispatch({ type: "toast", text: "更早的消息加载失败，请稍后再试" });
+      const stale = res.error?.code === "stale";
+      if (stale) setDropped((n) => n + 1);
+      if (res.ok || stale) {
+        older.current.failedAt.delete(convId);
+        setMissed(0);
+        return;
+      }
+      older.current.failedAt.set(convId, Date.now());
+      const refused = [401, 404].includes(res.error?.status);
+      if (!refused) setMissed((n) => n + 1);
+      if (!refused && res.error?.code !== "stopped" && !again) dispatch({ type: "toast", text: "更早的消息加载失败，请稍后再试" });
     });
   }
 
@@ -738,16 +768,18 @@ export function ChatView({ conv, covered = false, shown = true }) {
   useEffect(() => {
     const list = listRef.current;
     if (list && hasOlder && list.clientHeight > 0 && (firstRead || list.scrollHeight <= list.clientHeight)) loadOlder({ byScroll: false });
-  }, [conv.id, hasOlder, messages.length, q, firstRead, shown]);
+  }, [conv.id, hasOlder, messages.length, q, firstRead, shown, dropped]);
 
-  // Without that first page a chat is one line nobody can scroll: while there is a connection it is asked for until it comes.
+  // Without that first page a chat is one line nobody can scroll: while there is a connection it is asked for until it comes, each time after
+  // a longer wait (a short one again once the connection is back) — but not where the service says that there is no such chat for me.
   useEffect(() => {
-    if (!firstRead || !shown || !live) return undefined;
-    const ask = () => older.current.failedAt.has(conv.id) && loadOlder({ byScroll: true, again: true });
-    ask();
-    const timer = setInterval(ask, 1000);
-    return () => clearInterval(timer);
-  }, [conv.id, firstRead, shown, live, q]);
+    setMissed((n) => Math.min(n, 1));
+  }, [shown, live]);
+  useEffect(() => {
+    if (!firstRead || missed === 0 || !shown || !live || q) return undefined;
+    const timer = setTimeout(() => loadOlder({ byScroll: false, again: true }), Math.min(FIRST_AGAIN_MS * 2 ** (missed - 1), FIRST_AGAIN_MAX_MS));
+    return () => clearTimeout(timer);
+  }, [firstRead, missed, shown, live, q]);
 
   /**
    * Loads the messages after a detached window's newest one (the window joins the newest ones when it reaches them).
@@ -826,11 +858,11 @@ export function ChatView({ conv, covered = false, shown = true }) {
 
   // Mark read up to the newest message once the chat has been in view for a moment: the tab is visible, the
   // window focused, nothing open over it (nor the details panel: `covered`), the chat laid out on screen (not behind the phone layout's
-  // list pane), the list at the newest message, no search filtering it. A failed attempt is not repeated until something changes (a new message,
-  // the person looks again, the chat pane is shown again).
+  // list pane), the list at the newest message, no search filtering it, and more of it here than its row in the list showed (`firstRead`). A
+  // failed attempt is not repeated until something changes (a new message, the person looks again, the chat pane is shown again).
   const pane = state.nav.pane;
   useEffect(() => {
-    if (covered || (conv.unread === 0 && !conv.hasNew) || newestSeq === 0 || q || detached) return undefined;
+    if (covered || (conv.unread === 0 && !conv.hasNew) || newestSeq === 0 || q || detached || firstRead) return undefined;
     const key = `${conv.id}:${newestSeq}`;
     if (readFailed.current === key) return undefined;
     const timer = setTimeout(() => {
@@ -841,7 +873,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
       });
     }, READ_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [conv.id, conv.unread, conv.hasNew, newestSeq, q, detached, covered, attention, pane, actions]);
+  }, [conv.id, conv.unread, conv.hasNew, newestSeq, q, detached, firstRead, covered, attention, pane, actions]);
 
   // Files dropped anywhere on the chat are staged like picked ones (`stageAndSay`).
   const hasFiles = (e) => [...(e.dataTransfer?.types ?? [])].includes("Files");
@@ -918,7 +950,8 @@ export function ChatView({ conv, covered = false, shown = true }) {
       {searching && (
         <div className="chat-search">
           <Search size={16} aria-hidden="true" />
-          <input autoFocus value={query} maxLength={100} onChange={(e) => setQuery(e.target.value)} onKeyDown={e=>{if(isEscape(e)){setQuery("");setSearching(false);}}} placeholder="在本会话中搜索" aria-label="在本会话中搜索" />
+          {/* (Opened with words in it there is something to read: no keyboard comes up over it.) */}
+          <input autoFocus={query === ""} value={query} maxLength={100} onChange={(e) => setQuery(e.target.value)} onKeyDown={e=>{if(isEscape(e)){setQuery("");setSearching(false);}}} placeholder="在本会话中搜索" aria-label="在本会话中搜索" />
           <span className="muted">{showHits && search.status === "ready" && (hits.length > 0 || !search.more) ? `${hits.length}${search.more ? "+" : ""} 条结果` : ""}</span>
           <IconBtn label="关闭会话搜索" onClick={()=>{setQuery("");setSearching(false);}}><X size={16}/></IconBtn>
         </div>

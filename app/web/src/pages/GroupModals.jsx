@@ -1,6 +1,6 @@
 // The group dialogs: start a group, add a member, remove a member, leave. Built from the prototype's Modal, Field,
 // Btn and the `.checks` / `.member-rows` classes.
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { groupErrorText, socialErrorText } from "../data/errorTexts.js";
 import { groupTitle } from "../auth/validation.js";
@@ -222,7 +222,8 @@ const namesOf = (state, ids) => ids.slice(0, 3).map((id) => nameOf(state, id)).j
 
 /** The creator removes a member, or an owner their own Agent: confirm first (an Agent in words of its own). A person whose
  * Agents are here too leaves one question, as leaving does (`LeaveModal`). Taking them all comes first: while an Agent
- * stays its owner goes on reading, which is not what taking somebody out sounds like. */
+ * stays its owner goes on reading, which is not what taking somebody out sounds like. Whoever has gone meanwhile leaves nothing
+ * to ask: the dialog closes, with the line pressing it would have brought. */
 export function RemoveMemberModal({ conv, memberId, onClose }) {
   const { state, dispatch, actions } = useStore();
   const { busy, run } = useAction();
@@ -232,14 +233,19 @@ export function RemoveMemberModal({ conv, memberId, onClose }) {
   const agent = isAgent(state, memberId);
   const theirs = agent ? [] : conv.members.filter((id) => isAgent(state, id) && ownerOf(state, id) === memberId);
   const started = conv.social?.kind === "group";
-  const remove = async (keepAgents) => {
-    const send = () => (!agent && (started || theirs.length) ? actions.removePerson(conv.id, memberId, keepAgents) : actions.removeMember(conv.id, memberId));
-    const res = await run("remove", send, (e) => groupErrorText(agent ? "removeAgent" : "remove", e));
-    if (res.ok) {
-      dispatch({ type: "toast", text: `已将${name}移出群聊` });
-      onClose();
-    }
-  };
+  const refused = (e) => groupErrorText(agent ? "removeAgent" : "remove", e);
+  // (Not while my own removal is on its way: its answer says how that went, and closes the dialog before it is over.)
+  const gone = busy === null && !conv.members.includes(memberId);
+  useEffect(() => {
+    if (!gone) return;
+    dispatch({ type: "toast", text: refused({ code: "not_found" }) });
+    onClose();
+  }, [gone]);
+  const remove = (keepAgents) => run("remove", async () => {
+    await (!agent && (started || theirs.length) ? actions.removePerson(conv.id, memberId, keepAgents) : actions.removeMember(conv.id, memberId));
+    dispatch({ type: "toast", text: `已将${name}移出群聊` });
+    onClose();
+  }, refused);
   const confirm = () => remove(false);
   if (theirs.length) {
     const names = namesOf(state, theirs);

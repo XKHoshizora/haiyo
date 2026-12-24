@@ -322,7 +322,6 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 
 body {
   margin: 0;
-  min-width: 320px;
   -webkit-font-smoothing: antialiased;
   /* The gradient is one screen; below it (a scrolled or keyboard-lifted page) the same flat tone, never a lighter strip. */
   background-color: var(--page-bg);
@@ -842,8 +841,9 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 .msg-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 18px; font-size: 12.5px; color: var(--ink-3); }
 .receipt, .failed { display: inline-flex; align-items: center; gap: 3px; }
 .failed { color: var(--danger); font-weight: 600; }
-/* What can be done with a message not sent goes on to the next line together, never one button of it alone. */
-.msg-offers { display: inline-flex; gap: 10px; }
+/* What can be done with a message not sent goes on to the next line together, and only where one line cannot hold it (a narrow phone, enlarged) one
+   under the other. */
+.msg-offers { display: inline-flex; flex-wrap: wrap; gap: 10px; }
 .desk-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; font-size: 12px; }
 .desk-line button { color: var(--purple-text); padding: 6px 8px; font: inherit; background: none; border: none; cursor: pointer; }
 .desk-line button:disabled { opacity: .55; cursor: wait; }
@@ -853,6 +853,7 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 }
 /* Mine: the control sits left of the receipt and takes no room, so 已读 stays under the bubble's right edge. */
 .msg.mine .msg-foot { position: relative; justify-content: flex-end; }
+.msg.mine .msg-offers { justify-content: flex-end; }
 .msg.mine .msg-action { position: absolute; right: 100%; margin-right: 10px; white-space: nowrap; }
 .msg:focus-within .msg-action { opacity: 1; }
 @media (hover: hover) { .msg:hover .msg-action { opacity: 1; } }
@@ -1871,6 +1872,8 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
 @media (max-width: 239px) {
   .row-top { flex-wrap: wrap; }
   .row-top .row-name { flex: 1 0 100%; }
+  /* (Its hint, wrapped, made an empty box as tall as the room its messages had.) */
+  .composer textarea::placeholder { white-space: nowrap; }
 }
 /* A phone on its side has no height for the mark over the rail: without it the last entry (设置) is whole. */
 @media (min-width: 641px) and (max-height: 430px) { .rail .brand-mark { display: none; } }

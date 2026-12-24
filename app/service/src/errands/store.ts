@@ -127,8 +127,6 @@ function toErrand(r: Raw): ErrandRow {
     targetTurns: r.target_turns,
     initiatorSearches: r.initiator_searches,
     targetSearches: r.target_searches,
-    initiatorReports: r.initiator_reports,
-    targetReports: r.target_reports,
     initiatorLate: r.initiator_late,
     targetLate: r.target_late,
     extensions: r.extensions,
@@ -875,8 +873,8 @@ export async function stopListening(t: Tx, x: string, y: string): Promise<void> 
 /**
  * A report of `side`: numbered after that side's reports so far; its endpoint recorded (`upto_seq`, 084: `r.uptoSeq`, else what loaders.ts
  * `reportEndSql` reads for it — the `errand_thread_seq` of the latest report run of its errand, kind and side's Agent begun by now, else
- * the opening message's seq − 1, else 0 — so that the row says what milestone 1 read from its run); `interim` and `late` counted on the
- * row (an interim on its side's fuse too, D3); a `report` delivery to that side's owner (and for the initiator's `final` a `done` line);
+ * the opening message's seq − 1, else 0 — so that the row says what milestone 1 read from its run); a `late` counted on the row, an
+ * `interim` on its side's fuse (D3); a `report` delivery to that side's owner (and for the initiator's `final` a `done` line);
  * and the retry free again (`requeued` cleared: the report's run succeeded). Null, writing nothing, once that side has a `final`. It takes
  * the errand's row first (a no-op when the caller holds it, as the lock order has it), so the number and the one-final check
  * are never read stale by two writers at once.
@@ -905,8 +903,8 @@ export async function addReport(t: Tx, r: { errandId: string; side: Side; kind: 
      returning id`,
     [r.errandId, s, n, r.kind, r.text, r.uptoSeq ?? null],
   );
-  // (One life, §3: an interim of a PERSON card raises its report count only — the fuse counts X's posts to P, never a report to A.)
-  const count = r.kind === "interim" ? `${s}_reports = ${s}_reports + 1, ${s}_fuse = ${s}_fuse + case when ${PERSON_SQL} then 0 else 1 end, ` : r.kind === "late" ? `${s}_late = ${s}_late + 1, ` : "";
+  // (One life, §3: an interim of a PERSON card counts on no fuse — that one counts X's posts to P, never a report to A.)
+  const count = r.kind === "interim" ? `${s}_fuse = ${s}_fuse + case when ${PERSON_SQL} then 0 else 1 end, ` : r.kind === "late" ? `${s}_late = ${s}_late + 1, ` : "";
   // A report written against an obligation leaves the row in place for delivery.
   await t.query(`update errands set ${count}requeued = false where id = $1`, [r.errandId]);
   const who = await t.query<{ owner_id: string; agent_id: string; person: boolean }>(

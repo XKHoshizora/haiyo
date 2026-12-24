@@ -141,6 +141,16 @@ describe("the @ list tells its people apart", () => {
     edit("@阿");
     expect(names()).toEqual(["阿波", "大阿姨"]);
   });
+
+  it.each([
+    ["their account name", "bob", "@Bo"],
+    ["their name", "阿波罗", "@阿波"],
+  ])("who is called exactly what is typed stands first, before a longer name that begins with it: by %s", async (_, longer, typed) => {
+    await openApp({ principals: PRINCIPALS.map((p) => (p.id === ANN ? { ...p, displayName: longer } : p)) });
+    await openChat("周末小组");
+    edit(typed);
+    expect(screen.getAllByRole("option").map((o) => o.querySelector("strong").textContent)).toEqual(["阿波", longer]);
+  });
 });
 
 describe("the composer: a mention picked from the @ list is a tag meaning the one picked", () => {

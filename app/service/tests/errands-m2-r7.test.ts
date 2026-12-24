@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { createAgentPort } from "../src/agents/port-impl.ts";
-import { EXTENSION_NO_WORDS, EXTENSION_TURN } from "../src/agents/runtime/prompt.ts";
+import { EXTENSION_ANSWERING, EXTENSION_NO_WORDS, EXTENSION_TURN } from "../src/agents/runtime/prompt.ts";
 import { createAgentWorker } from "../src/agents/runtime/worker.ts";
 import { createToolbox, SEARCH_WEB } from "../src/agents/tools/index.ts";
 import type { WebEngine } from "../src/agents/tools/web/engine.ts";
@@ -130,7 +130,7 @@ const at = (m: number) => `now() - interval '1 day' + make_interval(mins => ${m}
  */
 async function extensionReady(
   tag: string,
-  o: { words?: boolean; web?: boolean; stagedVault?: boolean; stagedText?: string; caption?: boolean; heavy?: number } = {},
+  o: { words?: boolean; web?: boolean; stagedVault?: boolean; stagedText?: string; caption?: boolean; heavy?: number; report?: string } = {},
 ): Promise<Ready> {
   const a = await signUp(app, `r7a_${tag}`);
   const b = await signUp(app, `r7b_${tag}`);
@@ -164,6 +164,15 @@ async function extensionReady(
   };
   await instruct(NEVER.raw, 0, "started");
   await instruct(ALWAYS.later, 1, "extended");
+  let reportId: string | null = null;
+  if (o.report !== undefined) {
+    reportId = (await db.query<{ id: string }>("insert into errand_reports (errand_id, side, n, kind, text) values ($1, 'initiator', 1, 'interim', $2) returning id", [id, o.report])).rows[0]!.id;
+    const seq = await say(e.own, e.x, o.report, `rep-${tag}`);
+    await db.query(
+      "insert into errand_deliveries (errand_id, owner_id, agent_id, kind, report_id, message_id) select $1, $2, $3, 'report', $4, m.id from messages m where m.conversation_id = $5 and m.seq = $6",
+      [id, a.id, e.x, reportId, e.own, seq],
+    );
+  }
   const extensionSeqs = o.words === false ? null : await instruct(EXTENSION, 2, "extended");
   await say(e.own, a.id, NEVER.other, `o-${tag}`);
   const note = async (text: string, vault: boolean, m: number) =>
@@ -184,7 +193,7 @@ async function extensionReady(
   await listAt(listed, 1, "use", false);
   await listAt(staged, 2, vaultStaged ? "typed" : "use", vaultStaged);
   const queued = await db.tx(async (t) => {
-    await addExtension(t, { errandId: id, revision: 2, callSeqs: extensionSeqs ?? [], reportId: null });
+    await addExtension(t, { errandId: id, revision: 2, callSeqs: extensionSeqs ?? [], reportId });
     if (!(await passExtension(t, id, 2))) throw new Error("extension not passed");
     await lockConversation(t, s);
     return takeOwed(t, { agentId: e.x, conversationId: s }, LIFT20);
@@ -227,6 +236,18 @@ describe("R7 (D7): the extension's input — revision R's set, its own instructi
     for (const t of Object.values(NEVER)) expect(request).not.toContain(t.slice(-6));
     expect(JSON.stringify(w.gateway.calls[0]!.messages)).toContain(EXTENSION_TURN);
     expect(request).not.toContain(EXTENSION_NO_WORDS.slice(0, 12));
+  });
+
+  test("the report the owner's words answer stands beside them: 「好」 says nothing by itself", async () => {
+    const report = "小林的 Agent 说周日中午可以。你周日中午有空一起吃饭吗？";
+    const r = await extensionReady("answers", { report });
+    expect((await loadExtension(db, { errandId: r.errand.id, revision: 2, conversationId: r.s, upTo: 1_000_000, maxWeight: 6000 })).answering).toBe(report);
+    const w = rig();
+    w.gateway.reply("我主人周日中午可以。");
+    expect(await w.worker.runOnce()).toBe(true);
+    const system = JSON.stringify(w.gateway.calls[0]!.system);
+    expect(system).toContain(EXTENSION_ANSWERING);
+    expect(system).toContain(report);
   });
 
   test("a 说 on the vault card (no words of A's): the request says so, and still holds nothing staged", async () => {

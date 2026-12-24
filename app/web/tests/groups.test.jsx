@@ -538,6 +538,40 @@ describe("removing members", () => {
     expect(inSide().getByText("共 2 位成员")).toBeTruthy();
   });
 
+  /** 小安 is out of the group, as the push says it. */
+  const annGone = async (transport) => {
+    transport.handlers.conversation = () => group(G1, { members: [MEMBER(ME_ID, true), MEMBER(BO)], lastSeq: 2, readSeq: 1 });
+    await push(transport, { type: "conversation", id: G1 });
+    await flush();
+  };
+
+  it("whoever leaves while it is asked closes the question, with one line", async () => {
+    const removeMember = vi.fn();
+    const { transport } = await openApp({ sync: baseSync, social: social(), api: { removeMember } });
+    await openProfile();
+    await click(within(memberRow("小安")).getByRole("button", { name: "移除" }));
+    await annGone(transport);
+    expect(dialog()).toBeNull();
+    expect(toastText()).toBe("这位成员已经不在群里了。");
+    expect(removeMember).not.toHaveBeenCalled();
+  });
+
+  it("my own removal, told by the push before its answer, is said by its answer alone", async () => {
+    const answer = deferred();
+    const { transport } = await openApp({ sync: baseSync, social: social(), api: { removeMember: vi.fn(() => answer.promise) } });
+    await openProfile();
+    const toasts = watchToasts();
+    await click(within(memberRow("小安")).getByRole("button", { name: "移除" }));
+    await click(dialogButton("确认移除"));
+    await annGone(transport);
+    expect(dialog()).toBeTruthy();
+    await act(async () => answer.resolve({ ok: true }));
+    await flush();
+    toasts.stop();
+    expect(dialog()).toBeNull();
+    expect(toasts.seen).toEqual(["已将小安移出群聊"]);
+  });
+
   it("a member who is not the creator has no remove or rename controls", async () => {
     await openApp({ sync: othersGroup, social: social() });
     await openProfile();

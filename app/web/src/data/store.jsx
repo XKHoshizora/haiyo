@@ -26,6 +26,8 @@ export function emptyState(me = null) {
       opening: null,
       /** A message to scroll to and highlight once it is shown: {convId, seq, n}. */
       focus: null,
+      /** Words to look for in a chat that is being opened: {convId, q}. */
+      find: null,
       /** The active page from SETTINGS_PAGES. */
       settingsPage: "profile",
       /** The provider form shown on the providers page: "new", a provider id, or null (the list). */
