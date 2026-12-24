@@ -77,12 +77,13 @@ export const RUN_STATUSES = ["queued", "running", "done", "failed", "stopped", "
 export type RunStatus = (typeof RUN_STATUSES)[number];
 
 /**
- * Errors after which trying again unchanged does not help (the key, the address, the Agent itself, a context too small
- * for the persona, a model its interface does not serve — design 2026-12-04 §7: the owner must change something first). A model that is gone (`model_gone`) is `retryable`'s own
+ * Errors after which trying again does not help. What its owner has to put right first (a key, an address, an account without money, a persona
+ * too long) is not one: nothing tells this service that it was, so 重试 is offered from the start and the message need not be written again. A
+ * model that is gone (`model_gone`) is `retryable`'s own
  * case: it follows the Agent's model as it is now. So is a refusal of `REFUSED_THERE` once the Agent's route is known: it is
  * retryable on another route than the one refused (`refusedRoute`).
  */
-const NOT_RETRYABLE: ReadonlySet<string> = new Set(["provider_rejected", "address_not_allowed", "agent_deleted", "context_too_small", "model_refused", "content_refused"]);
+const NOT_RETRYABLE: ReadonlySet<string> = new Set(["agent_deleted", "model_refused", "content_refused"]);
 /** The refusals that say something of the route alone: the model on its interface (`model_refused`), the message to that vendor (`content_refused`). */
 const REFUSED_THERE: ReadonlySet<string> = new Set(["model_refused", "content_refused"]);
 

@@ -107,7 +107,7 @@ describe("a saved key moved to another provider's row", () => {
       expect((await api(app, owner, "GET", `/api/conversations/${agent.conversationId}/run`)).json.run).toMatchObject({
         status: "failed",
         error: "provider_rejected",
-        retryable: false,
+        retryable: true,
       }),
     );
     // Nothing was sent anywhere with the moved key, and the log says why without saying the key.

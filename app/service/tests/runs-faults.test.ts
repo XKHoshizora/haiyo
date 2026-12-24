@@ -148,7 +148,7 @@ describe("a model upstream that misbehaves", () => {
     }
   });
 
-  it("an upstream error: failed with its code; a refused key is not retryable", async () => {
+  it("an upstream error: failed with its code; what its owner can put right (the account, the key) is retryable from the start", async () => {
     const down = await owned("down");
     gateway.fail("provider_unavailable");
     await say(down.owner, down.conv, "你好");
@@ -166,7 +166,7 @@ describe("a model upstream that misbehaves", () => {
     gateway.fail("provider_rejected");
     await say(refused.owner, refused.conv, "你好");
     await app.agentWorker.runOnce();
-    expect(await settled(refused.owner, refused.conv, { status: "failed", error: "provider_rejected", retryable: false, asked: FAST })).toMatchObject({ cost: "0" });
+    expect(await settled(refused.owner, refused.conv, { status: "failed", error: "provider_rejected", retryable: true, asked: FAST })).toMatchObject({ cost: "0" });
     expect(await fromAgent(refused.owner, refused.conv, refused.agent.id)).toEqual([]);
   });
 
@@ -202,7 +202,7 @@ describe("a model upstream that misbehaves", () => {
       gateway.fail(code, status ? { status } : {});
       await say(w.owner, w.conv, "你好");
       await app.agentWorker.runOnce();
-      await settled(w.owner, w.conv, { status: "failed", error: code, retryable: code === "provider_unavailable", asked: FAST });
+      await settled(w.owner, w.conv, { status: "failed", error: code, retryable: true, asked: FAST });
     }
     expect(metrics()).toEqual([]);
   });

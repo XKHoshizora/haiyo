@@ -1594,7 +1594,7 @@ Every error body is `{"error": "<snake_case_code>"}`, sometimes with details nex
 | 400 | `invalid_request` | Malformed or not acceptable input (also 414 for an over-long path parameter, 415 for an unsupported content type) |
 | 400 | `address_not_allowed` | A call to a provider refused by the address guard: not `https`, credentials in the URL, or an address that is not public; or on an origin the provider's saved key was not entered for (see Model providers) |
 | 400 | `key_required` | An edit of a provider without `apiKey` after which its main address or an interface's address is on an origin the saved key was not entered for: send the key again (Model providers) |
-| 400 | `context_too_small` | A run's error (not an HTTP answer there): the model's context, less its output limit and the system text (the persona), cannot hold your newest message, or 200 tokens of it; no call was made. Not retryable: shorten the persona, choose a lower reasoning level (at a level the output limit includes its thinking allowance, so a long persona on a small-context model can fail so where `none` works) or a model with a larger context. As an HTTP answer only from `POST /api/agents/draft-persona`, when the model's context cannot hold the draft's instruction and data |
+| 400 | `context_too_small` | A run's error (not an HTTP answer there): the model's context, less its output limit and the system text (the persona), cannot hold your newest message, or 200 tokens of it; no call was made. Before a retry can help: shorten the persona, choose a lower reasoning level (at a level the output limit includes its thinking allowance, so a long persona on a small-context model can fail so where `none` works) or a model with a larger context. As an HTTP answer only from `POST /api/agents/draft-persona`, when the model's context cannot hold the draft's instruction and data |
 | 401 | `unauthenticated` | No valid session (or a WebSocket ticket that is unknown, used or expired) |
 | 401 | `account_disabled` | Any route with *Session: required*, `GET /api/me` included, when an operator disabled the account (停用账号, Back office): the session is deleted at once. A sign-in with the right password makes one, which its first use ends so; nothing was done |
 | 402 | `no_quota` | A site-model call cannot start: nothing is left to pay for it (see Metering). `reason` `free_and_balance` (a free-tier model: today's free allowance and the balance are both used up; `resetsAt`, the next midnight in `SITE_TIMEZONE`, ISO instant) or `balance` (a paid-tier model: no balance) |
@@ -2591,8 +2591,9 @@ called or charged, and those whose calls it answered read why on their messages,
 others' use;
 or everyone whose call it answered has had a block with you, either way, since the call and before it began — a call from
 such a person is dropped and the others are still answered; with none left nothing was called or charged).
-`retryable`: it failed and trying again as it is may work (false
-for a follow-up to an announcement, after `provider_rejected`, `address_not_allowed` and `context_too_small`, while the Agent's model is not there to call —
+`retryable`: it failed and may be tried again — also after what its owner has to put right first, which nothing says was done:
+a key, an address, an account without money, a persona too long for the model (`provider_rejected`, `address_not_allowed`, `provider_unpaid`,
+`context_too_small`) (false for a follow-up to an announcement, while the Agent's model is not there to call —
 `modelUsable` false (Agent): a `model_gone` failure is retryable again once it is, as read now by `GET …/run` and
 `GET …/runs` —, after `model_refused` and `content_refused` while the Agent's model is still called the same way, and for every run that did
 not fail; true
@@ -4622,7 +4623,7 @@ named `provider:<id>:<via>@<address>`, so each interface and each address is an 
 remembers (below). A model no interface can call (`unavailable`) resolves to nothing: a reply fails `model_gone` and
 nothing is called, also when the provider's saved key cannot be opened. Before anything is called, the interface's
 address must be on an origin the saved key was entered for; else `resolveModel` throws `KeyOriginError` — a reply ends
-`failed`, `address_not_allowed` (not retryable), a persona draft answers 400 `address_not_allowed`, a memory call is not
+`failed`, `address_not_allowed`, a persona draft answers 400 `address_not_allowed`, a memory call is not
 made. The call then carries those origins (`ModelCall.keyOrigins`), and the gateway checks every request of the call on
 the URL it is sent to (`keyBound`, the innermost wrapper of its `fetch`): one on another origin is `address_not_allowed`
 and is not sent. A site model's call carries none.
@@ -8222,8 +8223,8 @@ releases a run and after a persona draft ends, and also looks every 2 s (another
       latest call left — and a run with no call left ends `cancelled` with no error (no call, nothing held or charged, no message,
       nothing to retry; its calls stored as none, a refused one not kept as its), recorded in this step's own transaction with what waited behind it taken, so a process that dies right
       after leaves no running row for recovery to answer or retry. Its lane and caller stay as its row was made. A model that no longer resolves ends `failed`
-      (`model_gone`, not retryable; `provider_rejected`, not retryable, when its provider's saved key cannot be opened;
-      `address_not_allowed`, not retryable, when the model's interface address is on an origin the saved key was not
+      (`model_gone`, not retryable; `provider_rejected` when its provider's saved key cannot be opened;
+      `address_not_allowed` when the model's interface address is on an origin the saved key was not
       entered for: Model providers, Where the saved key may go). The
       run takes on nothing that came after its row was made (a call meanwhile waits for a reply of its own: One identity per
       reply) — and a reply nobody had asked for (lane `proactive`) with a call waiting behind it ends here, `cancelled` with no
@@ -8236,7 +8237,7 @@ releases a run and after a persona draft ends, and also looks every 2 s (another
       before a new topic, it ends
       `cancelled` with no error (the owner started over: nothing failed, nothing to retry); otherwise `failed`, `busy`.
       Nor is it called when the conversation's budget (below) holds neither the owner's newest message whole nor 200
-      tokens of it: `failed`, `context_too_small`, not retryable (the persona is too long for the model's context, or the
+      tokens of it: `failed`, `context_too_small` (the persona is too long for the model's context, or the
       context too small, or at a reasoning level its thinking allowance leaves too little room): nothing is admitted
       or charged. The model resolved here sizes the call — its level, output limit (Calling a model) and so what is
       shown and held — and the call is sent that level, whatever the Agent's is by step 3. The tools the reply is offered
@@ -9368,7 +9369,7 @@ In a group only the call behind a card it posted there can return.
 | Its tools did what was asked, and the round after them finished with no words | what it said before them, which stands already, is the reply (nothing said: it is asked once more, with no tools) | `done` |
 | An empty answer (no visible text, no reasoning; in a group, no visible text) | none | `failed`, `provider_unavailable`; charged only what the upstream reported (a reply with tools: and what its rounds before it used) |
 | Everything it was to answer is before a new topic (started while it was queued, or a retry after one) | none, no call made | `cancelled` with no error, not retryable; charged nothing; what the owner wrote meanwhile gets its own reply |
-| The model's context cannot hold the owner's newest message (or 200 tokens of it) after the system text | none, no call made | `failed`, `context_too_small`, not retryable; charged nothing |
+| The model's context cannot hold the owner's newest message (or 200 tokens of it) after the system text | none, no call made | `failed`, `context_too_small`; charged nothing |
 | Nothing to answer otherwise, or its attachments could not be read (two reads failed before any succeeded, or reading took longer than `AGENT_RUN_TIMEOUT_MS`) | none, no call made | `failed`, `busy`, retryable; charged nothing |
 | `AGENT_RUN_TIMEOUT_MS` (2 minutes) passed, or for a reply with tools `TOOLS.runTimeoutMs` (5 minutes) in all; for a model that may think, `MODEL_CALL_CEILING_MS` (30 minutes) in all, or its tools took `TOOLS.runTimeoutMs` | what had been said, `truncated: true`, without what follows an unfinished proposal block's `<af-` (nothing said, or nothing before that — and ALWAYS when it was `MODEL_CALL_CEILING_MS` that passed, whatever had been said, which is then discarded: `failed`, `took_too_long`, retryable, never tried again by itself (Automatic retry); a reply of one call charged nothing, one with tools what its finished rounds reported and, only if text or thinking of the unfinished round had come, that round's input and what it had written) | `done` |
 | The service closed during the call, or while its attachments were read | none | ended by the closing service itself as recovery ends one (Shutdown, below): `failed`, `provider_unavailable`, retryable; charged nothing. Only if that cannot be written (or the process died): left `running`, then recovered at the next start, or by the stale-run sweep of an instance still running |

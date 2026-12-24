@@ -465,7 +465,7 @@ describe("stopping, pausing, failing", () => {
     expect(await holds()).toBe("0");
   });
 
-  it("the provider refusing the key: no message, the run failed and not retryable", async () => {
+  it("the provider refusing the key: no message, the run failed; with a good key 重试 answers the message, not written again", async () => {
     const { owner, agent, conv } = await owned("fran");
     const s = await connect(app, owner);
     gateway.fail("provider_rejected", { afterText: "部分文字" });
@@ -473,10 +473,17 @@ describe("stopping, pausing, failing", () => {
     await app.agentWorker.runOnce();
     expect(await fromAgent(owner, conv, agent.id)).toEqual([]);
     const run = await latestRun(owner, conv);
-    expect(run).toEqual({ id: run.id, status: "failed", error: "provider_rejected", retryable: false, asked: FAST });
+    expect(run).toEqual({ id: run.id, status: "failed", error: "provider_rejected", retryable: true, asked: FAST });
     expect((await s.next(isRun(conv, "failed"))).run).toEqual(run);
     expect((await usageOf(run.id))[0]).toMatchObject({ outcome: "failed" });
     expect(await holds()).toBe("0");
+
+    // (Not tried again by itself: nothing changed meanwhile that the service knows of.)
+    expect(await app.agentWorker.runOnce()).toBe(false);
+    gateway.reply("现在可以了。");
+    expect((await api(app, owner, "POST", `/api/conversations/${conv}/runs/retry`, { runId: run.id })).status).toBe(201);
+    await app.agentWorker.runOnce();
+    expect((await fromAgent(owner, conv, agent.id)).map((m) => m.text)).toEqual(["现在可以了。"]);
   });
 
   it("an empty answer fails as provider_unavailable, which may be retried; retry posts a reply", async () => {

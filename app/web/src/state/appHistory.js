@@ -227,14 +227,16 @@ const lastOf = { ...ROOTS };
 const remember = (address) => {
   lastOf[sectionOfPath(address.path)] = address.path;
 };
-/** Whether the page the keys name still resolves in `state` (a conversation, a contact, an Agent or a provider that is gone does not). */
+/**
+ * Whether the page the keys name still resolves in `state` (a conversation, a contact or an Agent that is gone does not). A provider's page
+ * answers for itself: which there are is read only as it opens (pages/Providers.jsx), and one that is not here is said there.
+ */
 export function alive(state, page) {
   if (page.section === "chat" && page.view === "visit") return Boolean(state.social?.groups && state.agents[page.agentId]);
   if (page.convId && !state.convs[page.convId]) return false;
   if (page.convId && page.view === "profile" && !isGroupConv(state.convs[page.convId])) return false;
   if (page.contactId && !entity(state, page.contactId)) return false;
   if (page.agentId && page.agentView !== "create" && !isMyAgent(state, page.agentId)) return false;
-  if (page.providerId && page.providerId !== "new" && !state.providers?.[page.providerId]) return false;
   return true;
 }
 /**

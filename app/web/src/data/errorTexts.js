@@ -712,11 +712,12 @@ export const MODEL_GONE = Object.freeze({ tag: "模型不可用", action: "换�
 
 const runFailed = (retry) => ({
   picture_not_made: "这次没有画出图片。",
-  provider_rejected: "供应商拒绝了密钥，这次没有回复。请到设置里检查密钥。",
+  provider_rejected: `供应商拒绝了密钥，这次没有回复。改好密钥后${retry ? "可以重试" : "再发一次"}，或换一个模型。`,
   provider_unpaid: `你在模型供应商那里的余额不足，这次没有回复。充值后${retry ? "可以重试" : "再发一次"}，或换一个模型。`,
   provider_unavailable: `暂时连不上模型服务，这次没有回复。${retry ? "可以重试。" : ""}`,
-  address_not_allowed: "模型的接口地址不被允许，这次没有回复。请到设置里检查地址。",
-  context_too_small: "人设加上你的消息太长，这个模型放不下。请缩短人设，或换一个模型。",
+  address_not_allowed: `模型的接口地址不被允许，这次没有回复。改好地址后${retry ? "可以重试" : "再发一次"}，或换一个模型。`,
+  // (It ends so before any call: which model it was is not said, so neither is it said of the one that stands now.)
+  context_too_small: `人设加上你的消息太长，模型放不下。缩短人设或换一个模型后，${retry ? "可以重试" : "再发一次"}。`,
   thinking_exhausted: `模型把这次的输出额度都用在了思考上，没有写出回答。可以${retry ? "重试，或" : ""}把思考程度调低。`,
   // The reply's own time ran out while its model was still working (most often thinking): it was reached, so never 连不上.
   took_too_long: `这次想得太久，没有等到回复。可以${retry ? "重试，或" : ""}把思考程度调低一些。`,
@@ -739,8 +740,10 @@ const RUN_ENDED_IN_GROUP = {
   halted: "已被群成员叫停。",
   agent_removed: "已不在这个群里，这条回复没有发出。",
 };
-/** The failures that are the Agent's model's own — it refuses, cannot be reached or is not there: its owner may give the Agent another one (换一个模型). */
-export const ANOTHER_MODEL_HELPS = new Set(["provider_rejected", "provider_unpaid", "provider_unavailable", "address_not_allowed", "model_refused", "answer_refused", "model_gone"]);
+/** The failures that are the Agent's model's own — it refuses, cannot be reached, is not there or holds too little: its owner may give the Agent another one (换一个模型). */
+export const ANOTHER_MODEL_HELPS = new Set(["provider_rejected", "provider_unpaid", "provider_unavailable", "address_not_allowed", "model_refused", "answer_refused", "model_gone", "context_too_small"]);
+/** The failures put right on the page of the provider that was asked, by what there is to do there: the way to it on the status line. */
+export const ON_ITS_PROVIDER = Object.freeze({ provider_rejected: "检查密钥", address_not_allowed: "检查地址", model_refused: "换一个接口" });
 /** The failures whose 重试 the service offers only once what refused is no longer in the way (the model is back, or is called another way). */
 export const OVER_ONCE_RETRYABLE = new Set(["model_gone", "model_refused", "content_refused"]);
 /** A site model's key and address are the site's: the owner can only wait or choose another model. */

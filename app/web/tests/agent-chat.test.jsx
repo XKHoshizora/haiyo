@@ -1419,10 +1419,10 @@ it("the box of a chat of two names nobody to @", async () => {
 describe("the status line of a failed reply", () => {
   const tonight = new Date(2026, 10, 17, 0, 0).toISOString();
   const CASES = [
-    ["provider_rejected", false, {}, "供应商拒绝了密钥，这次没有回复。请到设置里检查密钥。"],
+    ["provider_rejected", true, {}, "供应商拒绝了密钥，这次没有回复。改好密钥后可以重试，或换一个模型。"],
     ["provider_unavailable", true, {}, "暂时连不上模型服务，这次没有回复。可以重试。"],
-    ["address_not_allowed", false, {}, "模型的接口地址不被允许，这次没有回复。请到设置里检查地址。"],
-    ["context_too_small", false, {}, "人设加上你的消息太长，这个模型放不下。请缩短人设，或换一个模型。"],
+    ["address_not_allowed", true, {}, "模型的接口地址不被允许，这次没有回复。改好地址后可以重试，或换一个模型。"],
+    ["context_too_small", true, {}, "人设加上你的消息太长，模型放不下。缩短人设或换一个模型后，可以重试。"],
     ["busy", true, {}, "服务出了点问题，这次没有回复，也没有扣费。可以重试。"],
     ["rate_limited", true, {}, "发得太快了，请稍后重试。"],
     ["no_quota", false, { resetsAt: tonight }, "今天的免费额度和余额都已用完，免费额度将在明天 00:00 重置。"],
@@ -1452,20 +1452,34 @@ describe("the status line of a failed reply", () => {
     });
   }
 
-  it("a site model's key, address or outage is not mine to check: one sentence, 重试 only when retryable", async () => {
+  it("a site model's key, address or outage is not mine to check: one sentence, and no way to my providers", async () => {
     const SITE = "站点提供的这个模型暂时用不了，请稍后重试，或换一个模型。";
     const { transport } = await openAgentChat({ agent: { model: SITE_FREE } });
-    for (const [id, code, retryable] of [
-      [R1, "provider_rejected", false],
-      [R2, "provider_unavailable", true],
-      [STRAY, "address_not_allowed", false],
-    ]) {
-      await runPush(transport, runOf(id, "failed", { error: code, retryable, asked: SITE_FREE }));
+    for (const [id, code] of [[R1, "provider_rejected"], [R2, "provider_unavailable"], [STRAY, "address_not_allowed"]]) {
+      await runPush(transport, runOf(id, "failed", { error: code, retryable: true, asked: SITE_FREE }));
       expect(statusLines(), code).toHaveLength(1);
       expect(statusLine().textContent, code).toContain(SITE);
       expect(statusLine().textContent, code).not.toMatch(/检查密钥|检查地址/);
-      expect(within(statusLine()).queryByRole("button", { name: "重试" }) !== null, code).toBe(retryable);
+      expect(within(statusLine()).getByRole("button", { name: "重试" }), code).toBeTruthy();
     }
+  });
+
+  it.each([
+    ["provider_rejected", true, "检查密钥"],
+    ["address_not_allowed", true, "检查地址"],
+    ["model_refused", false, "换一个接口"],
+  ])("%s of my provider: the way to that provider's page stands on the line, and the failure is still there to try again on the way back", async (error, retryable, name) => {
+    const { transport, api } = await openAgentChat({ agent: { model: PROVIDER_MODEL }, providers: [providerOf(), providerOf(STRAY, { name: "另一家" })] });
+    await runPush(transport, runOf(R1, "failed", { error, retryable, asked: PROVIDER_MODEL }));
+    await click(within(statusLine()).getByRole("button", { name }));
+    expect(screen.getByDisplayValue(providerOf().name)).toBeTruthy();
+    // (A page of its own in the history, though my providers were not read before it opened: Back is this chat.)
+    expect(window.location.pathname).toBe(`/settings/providers/${providerOf().id}`);
+    await click(screen.getByRole("button", { name: /^消息/ }));
+    await click(screen.getByText("小助手", { selector: ".list-col .row-name" }));
+    if (!retryable) return expect(statusLine()).toBeTruthy();
+    await click(within(statusLine()).getByRole("button", { name: "重试" }));
+    expect(api.retryRun).toHaveBeenCalledWith(A1, R1);
   });
 
   describe("the model that failed is not the Agent's any more", () => {
@@ -1490,6 +1504,21 @@ describe("the status line of a failed reply", () => {
       expect(buttons()).toEqual(["重试", "关闭提示"]);
       await click(within(statusLine()).getByRole("button", { name: "重试" }));
       expect(api.retryRun).toHaveBeenCalledWith(A1, R1);
+    });
+
+    it.each([
+      ["provider_rejected", ["重试", "检查密钥", "换一个模型", "关闭提示"], ["重试", "关闭提示"]],
+      ["provider_unpaid", ["重试", "换一个模型", "关闭提示"], ["重试", "关闭提示"]],
+    ])("%s is of the provider as a whole: another model of the same one leaves the line as it is, one of another provider does not", async (error, stands, gone) => {
+      for (const [model, expected] of [
+        [{ ...PROVIDER_MODEL, model: "another-model" }, stands],
+        [{ ...PROVIDER_MODEL, providerId: STRAY }, gone],
+      ]) {
+        const { transport } = await openAgentChat({ agent: { model }, providers: [providerOf(), providerOf(STRAY, { name: "另一家" })] });
+        await runPush(transport, runOf(R1, "failed", { error, retryable: true, asked: PROVIDER_MODEL }));
+        expect(buttons()).toEqual(expected);
+        cleanup();
+      }
     });
 
     it("a site model that failed, then another of the site's, or one of mine: the same", async () => {
@@ -1620,7 +1649,9 @@ describe("the status line of a failed reply", () => {
 
   it("context_too_small links to the Agent's edit page", async () => {
     const { transport } = await openAgentChat({ api: { getModels: vi.fn(async () => MODELS), getUsage: vi.fn(() => new Promise(() => {})) } });
-    await runPush(transport, runOf(R1, "failed", { error: "context_too_small", retryable: false }));
+    await runPush(transport, runOf(R1, "failed", { error: "context_too_small", retryable: true }));
+    // (Its sentence names another model too: the way there stands beside.)
+    expect(within(statusLine()).getByRole("button", { name: "换一个模型" })).toBeTruthy();
     await click(within(statusLine()).getByRole("button", { name: "修改 Agent" }));
     expect(screen.getByLabelText("人设")).toBeTruthy();
   });
@@ -1676,17 +1707,17 @@ describe("the status line of a failed reply", () => {
   });
 
   it.each([
-    ["provider_rejected", false],
+    ["provider_rejected", true, "检查密钥"],
     ["provider_unpaid", true],
     ["provider_unavailable", true],
-    ["address_not_allowed", false],
-    ["model_refused", false],
+    ["address_not_allowed", true, "检查地址"],
+    ["model_refused", false, "换一个接口"],
     ["answer_refused", true],
-  ])("%s: its model refuses or is away, so 换一个模型 stands beside 重试 (when there is one) and opens the model menu right here", async (error, retryable) => {
+  ])("%s: its model refuses or is away, so 换一个模型 stands beside 重试 (when there is one) and opens the model menu right here", async (error, retryable, there) => {
     const { transport } = await openAgentChat({ agent: { model: PROVIDER_MODEL }, providers: [providerOf()] });
     await runPush(transport, runOf(R1, "failed", { error, retryable }));
     const names = within(statusLine()).getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent.trim());
-    expect(names).toEqual([...(retryable ? ["重试"] : []), "换一个模型", "关闭提示"]);
+    expect(names).toEqual([...(retryable ? ["重试"] : []), ...(there ? [there] : []), "换一个模型", "关闭提示"]);
     await click(within(statusLine()).getByRole("button", { name: "换一个模型" }));
     expect(pickerList()).toBeTruthy();
   });
