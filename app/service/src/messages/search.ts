@@ -496,9 +496,9 @@ export interface SearchRow {
   matched_files: string[];
   /** Only of a message that does not hold the words as they are written (`SearchRowsOptions.parts`): what it holds of them, the rarest part first (`wordsNear`). */
   around?: string[];
-  /** What was said right before it and right after it, where that was asked for and may be read (`withBeside`). */
-  before?: Beside;
-  after?: Beside;
+  /** What was said before it and after it, the nearest first, where that was asked for and may be read (`withBeside`). */
+  before?: Beside[];
+  after?: Beside[];
   sender_name: string;
   /** As everyone is shown it (`handleOf`: an Agent's is `owner.name`). */
   sender_handle: string;
@@ -516,8 +516,10 @@ export interface FoundRows {
   omitted?: true;
 }
 
-/** The message right before or right after one that was found, in the same chat (`withBeside`). */
+/** A message near one that was found, in the same chat (`withBeside`). */
 export interface Beside {
+  /** How many places from the one found, system lines not counted: 1 is right beside it. */
+  away: number;
   seq: string;
   sender_id: string;
   sender_name: string;
@@ -689,13 +691,14 @@ export async function searchRows(deps: SearchDeps, readerId: string, o: SearchRo
 }
 
 /**
- * `rows` (found by `searchRows` for `readerId` with `o`), each with the message right before it and the one right after it in its chat, in
- * ONE statement: the nearest by number that is no system line. It is held in the statement to exactly what a hit is held to (`agentRange`,
- * VISIBLE_JOIN: membership, the window, what the run answers, reports, threads) but the filters that say what is looked for (`from`, the
- * days): one that may not be read, or that has no words left (taken back, erased), is absent, and nobody steps over it to the next. So is
- * the answer to a question with buttons (`picked`).
+ * `rows` (found by `searchRows` for `readerId` with `o`), each with the `most` messages before it and as many after it in its chat, in
+ * ONE statement: the nearest by number that are no system lines. They are held in the statement to exactly what a hit is held to
+ * (`agentRange`, VISIBLE_JOIN: membership, the window, what the run answers, reports, threads) but the filters that say what is looked for
+ * (`from`, the days). Each is numbered (`away`) before it is known whether it may be read, so one that may not be, or that has no words left
+ * (taken back, erased), leaves a gap in the numbers: nothing beyond a gap is given. The answer to a question with buttons (`picked`) is
+ * held to the same.
  */
-export async function withBeside(deps: SearchDeps, readerId: string, o: SearchRowsOptions, rows: readonly SearchRow[]): Promise<SearchRow[]> {
+export async function withBeside(deps: SearchDeps, readerId: string, o: SearchRowsOptions, rows: readonly SearchRow[], most: number): Promise<SearchRow[]> {
   if (rows.length === 0) return [];
   const r = agentRange(readerId, { ...o, from: null, before: null, after: null });
   const n = r.values.length;
@@ -704,24 +707,28 @@ export async function withBeside(deps: SearchDeps, readerId: string, o: SearchRo
                        else (select ${PICKED} from messages m where m.id = mc.answer_id and ${r.may}${r.within}) end)`;
   const { rows: beside } = await inSearchBudget(deps.db, deps.config.searchStatementTimeoutMs, (t) =>
     t.query<Beside & { chat: string; of: string }>(
-      `${r.first}select hit.id as chat, hit.seq::text as of, m.seq::text as seq, m.sender_id, sp.display_name as sender_name, ${handleOf("sp")} as sender_handle,
+      `${r.first}select hit.id as chat, hit.seq::text as of, next.away, m.seq::text as seq, m.sender_id, sp.display_name as sender_name, ${handleOf("sp")} as sender_handle,
             sp.kind as sender_kind, m.body ->> 'text' as text, ${r.cardsAlso === undefined ? "null::jsonb" : "choice.words"} as card,
             (select coalesce(jsonb_agg(f ->> 'name' order by o), '[]'::jsonb) from jsonb_array_elements(${attachmentsSql("m")}) with ordinality as af (f, o)) as files
        from unnest($${n + 1}::uuid[], $${n + 2}::bigint[]) as hit (id, seq)
       cross join lateral (
-         (select b.id from messages b where b.conversation_id = hit.id and b.seq < hit.seq and b.kind <> 'system' order by b.seq desc limit 1)
+         (select b.id, (row_number() over (order by b.seq desc))::int as away from messages b
+           where b.conversation_id = hit.id and b.seq < hit.seq and b.kind <> 'system' order by b.seq desc limit $${n + 3}::int)
          union all
-         (select b.id from messages b where b.conversation_id = hit.id and b.seq > hit.seq and b.kind <> 'system' order by b.seq limit 1)
+         (select b.id, (row_number() over (order by b.seq))::int as away from messages b
+           where b.conversation_id = hit.id and b.seq > hit.seq and b.kind <> 'system' order by b.seq limit $${n + 3}::int)
        ) as next
        join messages m on m.id = next.id ${VISIBLE_JOIN}${r.joined}${r.cardsAlso === undefined ? "" : cardJoin(r.cardsAlso, card)}
       where ${r.may}${r.within}`,
-      [...r.values, rows.map((row) => row.conversation_id), rows.map((row) => row.seq)],
+      [...r.values, rows.map((row) => row.conversation_id), rows.map((row) => row.seq), most],
     ),
   );
   const said = beside.filter((b) => (b.text ?? "").trim() !== "" || b.card !== null || b.files.length > 0);
   return rows.map((row) => {
-    const next = said.filter((b) => b.chat === row.conversation_id && b.of === row.seq).map(({ chat: _chat, of: _of, ...b }) => b);
-    const [before, after] = [next.find((b) => Number(b.seq) < Number(row.seq)), next.find((b) => Number(b.seq) > Number(row.seq))];
-    return { ...row, ...(before ? { before } : {}), ...(after ? { after } : {}) };
+    const near = said.filter((b) => b.chat === row.conversation_id && b.of === row.seq).map(({ chat: _chat, of: _of, ...b }) => b).sort((a, b) => a.away - b.away);
+    // (Up to the first gap: the k-th there is stands k places away.)
+    const unbroken = (side: Beside[]): Beside[] => side.filter((b, k) => b.away === k + 1);
+    const [before, after] = [unbroken(near.filter((b) => Number(b.seq) < Number(row.seq))), unbroken(near.filter((b) => Number(b.seq) > Number(row.seq)))];
+    return { ...row, ...(before.length > 0 ? { before } : {}), ...(after.length > 0 ? { after } : {}) };
   });
 }

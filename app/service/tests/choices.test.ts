@@ -292,9 +292,11 @@ it("beside a search result a question with buttons is what it asked and what was
   };
   const check = async () => {
     // (Before the first stands the message this reply answers.)
-    expect(await beside("先看看", seq)).toEqual([[undefined, { who: "你自己", text: "样式？ 你喜欢哪种？" }]]);
-    expect(await beside("先看看", picked)).toEqual([[undefined, { who: "你自己", text: "「样式？」选了「素朴」 你喜欢哪种？" }]]);
-    expect(await beside("换个话题", last)).toEqual([[{ who: expect.stringContaining("｜群成员"), text: "「样式？」选了「素朴」" }, undefined]]);
+    const tapped = { who: expect.stringContaining("｜群成员"), text: "「样式？」选了「素朴」" };
+    const question = { who: "你自己", text: "「样式？」选了「素朴」 你喜欢哪种？" };
+    expect(await beside("先看看", seq)).toEqual([[undefined, [{ who: "你自己", text: "样式？ 你喜欢哪种？" }]]]);
+    expect(await beside("先看看", picked)).toEqual([[undefined, [question, tapped]]]);
+    expect(await beside("换个话题", last)).toEqual([[[{ who: "你自己", text: "先看看。" }, question, tapped], undefined]]);
   };
   await check();
   // The same once every word is locked.

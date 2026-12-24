@@ -29,8 +29,10 @@ export * from "./search-words.ts";
 export const SEARCH_RESULTS_MAX = 8;
 /** A result's text is at most this heavy (metering/tokens.ts `weight`): a cut around what matched. */
 export const EXCERPT_MAX_WEIGHT = 200;
-/** What was said right before a result, and right after it, is at most this heavy each: its start. */
+/** What was said before a result, and after it, is at most this heavy each message: its start. */
 export const BESIDE_MAX_WEIGHT = 80;
+/** At most this many messages on either side: asked back "when?", people say what matters two lines after what they began with. */
+export const BESIDE_MAX = 3;
 /** Of a cut excerpt, at most this much comes before what matched. */
 const EXCERPT_BEFORE_WEIGHT = 60;
 /** The words searched for weigh at most this much, once cleaned. */
@@ -208,9 +210,9 @@ interface Result {
   files?: Array<{ ref: string; name: string }>;
   /** How many of an album's files `files` does not list. */
   moreFiles?: number;
-  /** The message right before it in its chat, and the one right after it: an answer often holds none of the words of its question. */
-  said_before?: Said;
-  said_after?: Said;
+  /** The messages before it in its chat, and those after it, each the oldest first: an answer often holds none of the words of its question. Absent when there are none. */
+  said_before?: Said[];
+  said_after?: Said[];
 }
 interface Said {
   who: string;
@@ -256,7 +258,7 @@ export function onlySince(lookedTo: Date, timeZone: string): string {
  * (`answering`, item E: the question is in the model's context already, and would otherwise match itself), so "nothing found" — and the elsewhere
  * hook with it — is decided without them. The output is `{about, more, results}` — `TOOL_MATERIAL`, then the
  * paging flag before the results (so a cut of the result, runtime/loop.ts, keeps it), the newest `SEARCH_RESULTS_MAX`
- * at most, as many as fit `TOOLS.resultMaxWeight`, each with what was said right before and after it (`said_before`, `said_after`) — or,
+ * at most, as many as fit `TOOLS.resultMaxWeight`, each with what was said before and after it (`said_before`, `said_after`) — or,
  * with nothing found, `{results: [], note}`. When no message holds
  * the words as they are written, those that hold every one of them apart or parts of them come instead, the likeliest first, and `note` says so (`ONLY_PARTS`). A
  * search that stopped before the beginning says since when it has looked (`onlySince`: in `note`, and `more` is true). In a group a search
@@ -373,7 +375,7 @@ async function look({ db, searches, config, log }: ToolDeps, scope: RunScope, o:
   const { rows: found, ...rest } = await searchRows({ db, searches, config, signal }, scope.agentId, asked);
   signal.throwIfAborted();
   // What stands beside a result is a help and no answer of its own: where it cannot be read, the results come without it.
-  const rows = await withBeside({ db, searches, config, signal }, scope.agentId, asked, found).catch((err: unknown): SearchRow[] => {
+  const rows = await withBeside({ db, searches, config, signal }, scope.agentId, asked, found, BESIDE_MAX).catch((err: unknown): SearchRow[] => {
     log.warn({ runId: scope.id, kind: (err as { code?: unknown } | null)?.code ?? (err as { name?: unknown } | null)?.name ?? typeof err }, "agent tool: what was said beside the results could not be read");
     return found;
   });
@@ -399,8 +401,8 @@ function besideText(b: Beside, clean: (s: string) => string): string {
 
 /**
  * The results handed over: in the order found (the newest first; of parts, the likeliest), at most `SEARCH_RESULTS_MAX`, each with what was
- * said right before and after it where that is no result itself; then as many as fit `TOOLS.resultMaxWeight` — first what was said beside them
- * goes, the last result's before the others', then results —
+ * said before and after it but what is a result itself or stands beside an earlier one; then as many as fit `TOOLS.resultMaxWeight` — first
+ * what was said beside them goes, the farthest from any result first, of equally far the last result's, then results —
  * whole (measured with the widest numbers and with `said`, the note, then numbered); `more` when any found were left out or not
  * everything was looked at (`cut`). Who wrote each (`name｜
  * role`, as a group's labels name people, `callName`: by account, never by what anyone wrote; `你自己` for the Agent), when (the
@@ -419,8 +421,15 @@ function fit(found: Found, deps: ToolDeps, scope: RunScope, term: string, said: 
     return `${clean(name)}｜${speakerRole(m.sender_id, m.sender_kind, scope.ownerId, scope.place === "social" ? "social" : "group")}`;
   };
   const handed = found.rows.slice(0, SEARCH_RESULTS_MAX);
-  const beside = (row: SearchRow, b: Beside | undefined): Said | null =>
-    b === undefined || handed.some((r) => r.conversation_id === row.conversation_id && r.seq === b.seq) ? null : { who: whoOf(b, row.conversation_id), text: besideText(b, clean) };
+  const placeOfRow = (row: SearchRow, seq = row.seq): string => `${row.conversation_id} ${seq}`;
+  // How far each message is from the result it is nearest to, whichever that is: one that two share stands beside the first, and goes as the nearer's.
+  const away = new Map<string, number>();
+  for (const row of handed) for (const b of [...(row.before ?? []), ...(row.after ?? [])]) away.set(placeOfRow(row, b.seq), Math.min(b.away, away.get(placeOfRow(row, b.seq)) ?? b.away));
+  const shownAlready = new Set(handed.map((row) => placeOfRow(row)));
+  const beside = (row: SearchRow, list: readonly Beside[] = []): Array<{ said: Said; away: number }> =>
+    list
+      .filter((b) => !shownAlready.has(placeOfRow(row, b.seq)) && shownAlready.add(placeOfRow(row, b.seq)))
+      .map((b) => ({ said: { who: whoOf(b, row.conversation_id), text: besideText(b, clean) }, away: away.get(placeOfRow(row, b.seq))! }));
   const drafts = handed.map((row) => {
     const seq = Number(row.seq);
     const { date, time } = siteDateTime(row.created_at, zoneOf(scope));
@@ -442,17 +451,26 @@ function fit(found: Found, deps: ToolDeps, scope: RunScope, term: string, said: 
       ...(file ? { file: { ref: scope.refs.token(WIDEST_FILE), name: file.name } } : {}),
       ...(listed.length > 0 ? { files: listed.map((f) => ({ ref: scope.refs.token(WIDEST_FILE), name: f.name })) } : {}),
       ...(moreFiles > 0 ? { moreFiles } : {}),
-      ...(before ? { said_before: before } : {}),
-      ...(after ? { said_after: after } : {}),
+      ...(before.length > 0 ? { said_before: before.map((b) => b.said).reverse() } : {}),
+      ...(after.length > 0 ? { said_after: after.map((b) => b.said) } : {}),
     };
-    return { result, at: { conversationId: row.conversation_id, seq }, attachmentId: file?.id ?? null, albumIds: listed.map((f) => f.id) };
+    return { result, before, after, at: { conversationId: row.conversation_id, seq }, attachmentId: file?.id ?? null, albumIds: listed.map((f) => f.id) };
   });
   let kept = drafts.length;
   let more = found.rows.length > SEARCH_RESULTS_MAX || cut;
   const max = deps.config.tools.resultMaxWeight;
   const note = said ? { note: said } : {};
   const weighs = (n: number, m: boolean) => weight(JSON.stringify({ about: TOOL_MATERIAL, more: m, ...note, results: drafts.slice(0, n).map((d) => d.result) }));
-  for (const { result } of [...drafts].reverse()) for (const side of ["said_before", "said_after"] as const) if (result[side] && weighs(kept, true) > max) delete result[side];
+  const lines = [...drafts].reverse().flatMap(({ result, before, after }) => [
+    ...before.map((b) => ({ ...b, result, side: "said_before" as const })),
+    ...after.map((b) => ({ ...b, result, side: "said_after" as const })),
+  ]);
+  for (const { said: line, result, side } of lines.sort((a, b) => b.away - a.away)) {
+    if (weighs(kept, true) <= max) break;
+    const left = result[side]!.filter((s) => s !== line);
+    if (left.length > 0) result[side] = left;
+    else delete result[side];
+  }
   while (kept > 1 && weighs(kept, true) > max) {
     kept--;
     more = true;
@@ -474,7 +492,7 @@ function fit(found: Found, deps: ToolDeps, scope: RunScope, term: string, said: 
   }
   // What anyone wrote of what is shown is read for numbers they typed before any is minted (refs.ts `RunRefs.plant`): the
   // results' numbers skip them, and one minted earlier in the run that someone typed here is never cited.
-  for (const { result } of shown) for (const said of [result.text, result.who, result.where ?? "", result.file?.name ?? "", ...(result.files ?? []).map((f) => f.name), ...[result.said_before, result.said_after].flatMap((s) => (s ? [s.who, s.text] : []))]) scope.refs.plant(said);
+  for (const { result } of shown) for (const said of [result.text, result.who, result.where ?? "", result.file?.name ?? "", ...(result.files ?? []).map((f) => f.name), ...[...(result.said_before ?? []), ...(result.said_after ?? [])].flatMap((s) => [s.who, s.text])]) scope.refs.plant(said);
   // Past the largest number a token holds none is handed out (refs.ts `MAX_NUMBER`): the results stop there, `more`
   // saying some were left out, and a file past it is shown with no number of its own (an album's: left out of `files`, counted in
   // `moreFiles`).

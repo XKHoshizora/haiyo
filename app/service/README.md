@@ -8965,15 +8965,17 @@ what looks like one is what someone wrote.
   200 around what matched, `…` where it was cut; `file` for a one-file message — and for an Agent's reply that carries a picture
 (Pictures in chat: its `图片.webp`, so a search by that name finds the reply with its picture, never a result with neither); for an album `files` (`[{"ref", "name"}]`: the
   files whose name holds the words first, the one that holds most of them leading, then the others in the sender's order, at most 3, each
-  with its own number) and `moreFiles` (how many it does not list, absent at 0). **What was said right before and right after it**,
-  `said_before` and `said_after`, each `{"who", "text"}`: an answer often holds none of the words of its question. That is the nearest
-  message by number on either side that is no system line; `text` is on one line, cut from its start at a weight of 80
+  with its own number) and `moreFiles` (how many it does not list, absent at 0). **What was said before and after it**,
+  `said_before` and `said_after`, lists of `{"who", "text"}`, the oldest first (absent when empty): an answer often holds none of the words
+  of its question, and stands two lines after it when somebody asked back. They are the 3 nearest messages by number on either side
+  (`BESIDE_MAX`), system lines not counted; `text` is on one line, cut from its start at a weight of 80
   (`BESIDE_MAX_WEIGHT`), of a question with buttons what it asked and what was picked (`「样式？」选了「素朴」`), of files without words their
-  names. It is held, in the statement, to all that a result is held to (`withBeside`: membership, the asker's line, what the reply had
-  heard, what it answers, taken back), but not to `from`, `before` and `after`, which say what is looked for: one that may not be read is
-  left out, and nobody steps over it to the next. Left out too when it is itself a result. One statement reads them for all the results,
+  names. They are held, in the statement, to all that a result is held to (`withBeside`: membership, the asker's line, what the reply had
+  heard, what it answers, taken back), but not to `from`, `before` and `after`, which say what is looked for: outwards from
+  the result they end at the first that may not be read or has no words left, and nothing beyond it is shown. One that is itself a result, or
+  stands beside an earlier one, is left out, so that no message is shown twice; what lies beyond it, within the 3, still comes. One statement reads them for all the results,
   within the statement timeout of a search; when it fails (logged by its kind only) the results come without them. Where the whole is too heavy they go
-  first, the last result's before the others', then results. The reply keeps none of them (What a reply looked up), and whether it has read
+  first, one by one: the farthest from any result before the nearer, of equally far the last result's before the others'; then results. The reply keeps none of them (What a reply looked up), and whether it has read
   somebody else's text is judged of each by its own `who` (`given.ts`). The tool's description names `files` and `moreFiles` only in a request whose
   context shows an album, in exactly the bytes of the text it replaces; any other request is sent the text as before albums. Its
   text and its files' names are all that is read of a message: never its reasoning, never what an earlier reply looked

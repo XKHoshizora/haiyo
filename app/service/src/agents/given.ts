@@ -90,9 +90,9 @@ export function readResult(given: Given, tool: string, output: unknown, mine: (w
   } else if (tool === SEARCH_WEB) {
     for (const page of listOf(output, "results")) readForeign(given, wordsOf(page));
   } else if (tool === SEARCH_MESSAGES) {
-    // (What was said right before and after a line is somebody's too, and not always of whoever said the line.)
-    for (const { said_before, said_after, ...line } of listOf(output, "results") as Array<{ who?: unknown; said_before?: { who?: unknown }; said_after?: { who?: unknown } }>) {
-      for (const said of [line, said_before, said_after]) if (said !== undefined) readLine(given, wordsOf(said), !mine(String(said.who ?? "")));
+    // (What was said before and after a line is somebody's too, and not always of whoever said the line.)
+    for (const { said_before, said_after, ...line } of listOf(output, "results") as Array<{ who?: unknown; said_before?: Array<{ who?: unknown }>; said_after?: Array<{ who?: unknown }> }>) {
+      for (const said of [line, ...(said_before ?? []), ...(said_after ?? [])]) readLine(given, wordsOf(said), !mine(String(said.who ?? "")));
     }
   }
 }

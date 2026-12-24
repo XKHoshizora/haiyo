@@ -41,7 +41,7 @@ import { CURRENT_TIME, currentTime, siteDateTime } from "../src/agents/tools/clo
 import { READ_FILE, readFile } from "../src/agents/tools/file.ts";
 import { createToolbox, type RunScope, type ToolDeps } from "../src/agents/tools/index.ts";
 import { RunRefs } from "../src/agents/tools/refs.ts";
-import { SEARCH_RESULTS_MAX, searchMessages } from "../src/agents/tools/search.ts";
+import { BESIDE_MAX, SEARCH_RESULTS_MAX, searchMessages } from "../src/agents/tools/search.ts";
 import { SEARCH_MESSAGES } from "../src/agents/tools/search-words.ts";
 import { DEFAULT_MEMORY, DEFAULT_TOOLS } from "../src/config.ts";
 import { createJudge, type Question } from "../src/judge/client.ts";
@@ -351,17 +351,18 @@ async function answered(c: Longer, r: Request, call: ToolCall): Promise<unknown>
     const held = hits.length > 0 ? [] : there.flatMap((l) => { const now = some(texts(l)); return now ? [{ l, ...now }] : []; });
     const near = bestFirst(held.filter((m) => m.every).slice(0, NEAR_MAX).concat(held.filter((m) => !m.every).slice(0, NEAR_MAX))).map(({ l, ...now }) => ({ l, around: wordsNear(term, now) }));
     const sender = (l: Placed) => ({ sender_id: l.who === "owner" ? OWNER : AGENT, sender_name: l.who === "owner" ? c.ownerName : c.agentName, sender_handle: l.who, sender_kind: l.who === "owner" ? ("human" as const) : ("agent" as const) });
-    // (As `withBeside`: the next line on either side; the question being answered, the last there is, is beside nothing.)
-    const beside = (l: Placed | undefined) => l && l !== r.lines.at(-1) ? { seq: String(l.seq), ...sender(l), text: l.text, card: l.tap ? { question: l.tap.question, picked: l.tap.picked } : null, files: l.file ? [l.file.name] : [] } : undefined;
+    // (As `withBeside`: the next lines on either side, the nearest first; the question being answered, the last there is, is beside nothing.)
+    const beside = (l: Placed, away: number) => ({ away, seq: String(l.seq), ...sender(l), text: l.text, card: l.tap ? { question: l.tap.question, picked: l.tap.picked } : null, files: l.file ? [l.file.name] : [] });
     return {
       rows: (hits.length > 0 ? hits : near).slice(0, SEARCH_RESULTS_MAX + 1).map(({ l, around }) => {
         const text = l.tap?.picked ?? l.text;
         const attachments = l.file ? [{ id: fileId(l), name: l.file.name }] : [];
-        const [before, after] = [beside(r.lines[l.seq - 2]), beside(r.lines[l.seq])];
+        const near = (list: Placed[]) => list.slice(0, BESIDE_MAX).map((x, k) => beside(x, k + 1));
+        const [before, after] = [near(r.lines.slice(0, l.seq - 1).reverse()), near(r.lines.slice(l.seq, -1))];
         return {
           conversation_id: "chat", seq: String(l.seq), created_at: l.at, ...sender(l), kind: l.tap ? ("tap" as const) : l.file ? ("file" as const) : ("text" as const),
           text, attachments, text_matched: (around ?? [term]).some((word) => placeOf(text, word) >= 0), matched_files: filesHolding(attachments, term, around ?? []),
-          ...(around ? { around } : {}), ...(before ? { before } : {}), ...(after ? { after } : {}), title: null, conversation_type: "dm",
+          ...(around ? { around } : {}), before, after, title: null, conversation_type: "dm",
         };
       }),
       ...(near.length > SEARCH_RESULTS_MAX + 1 ? { omitted: true as const } : {}), lookedTo: null, whose: { from: from?.name ?? null, fromAccount: false }, ownerAsked: false, namesakes: new Map(),

@@ -89,12 +89,13 @@ it("a model that no longer knows with the window what it knows from every word d
 
 it("the search answers from the invented chat, as the service would, and gives the file the number the list gave it", async () => {
   const { calls } = await run((call) => (call.steps || !textOf(call).includes("魏少华留的手机尾号") ? "好" : { tool: "search_messages", input: { query: "读书会报名" } }));
-  const found = calls.filter((c) => c.steps).map((c) => c.steps![0]!.results[0]!.output as { results: Array<{ who: string; file?: { ref: string; name: string } }> });
+  const found = calls.filter((c) => c.steps).map((c) => c.steps![0]!.results[0]!.output as { results: Array<{ who: string; file?: { ref: string; name: string }; said_after?: Array<{ who: string; text: string }> }> });
   expect(found).toHaveLength(2);
-  // What was said right after it comes with it, as the service gives it.
+  // What was said after it comes with it, as the service gives it.
   const next = TWO[0]!.lines[TWO[0]!.lines.findIndex((l) => l.file) + 1]!;
   expect(next.who).toBe("agent");
-  for (const { results } of found) expect(results).toMatchObject([{ who: "周岚｜你的主人", file: { ref: "〔f1〕", name: FILE.name }, said_after: { who: "你自己", text: expect.stringContaining(next.text.slice(0, 8)) } }]);
+  for (const { results } of found) expect(results).toMatchObject([{ who: "周岚｜你的主人", file: { ref: "〔f1〕", name: FILE.name } }]);
+  for (const { results } of found) expect(results[0]!.said_after![0]).toEqual({ who: "你自己", text: expect.stringContaining(next.text.slice(0, 8)) });
 });
 
 it("words nobody wrote in that order are looked for as the service looks for them, and the transcript says what was looked for and how many it gave", async () => {

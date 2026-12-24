@@ -139,8 +139,8 @@ describe("what a search gives", () => {
     // (Never the question the reply answers: its model is shown it already — item E.)
     expect(out.results.map((r: any) => r.text)).toEqual([10, 9, 8, 7, 6, 5, 4, 3].map((i) => `第${i}次：饺子馆在河边`));
     expect(out.results.map((r: any) => r.ref)).toEqual([1, 2, 3, 4, 5, 6, 7, 8].map((n) => `〔m${n}〕`));
-    // (With what was said right after it; right before it stands the next result.)
-    expect(out.results[0]).toEqual({ ref: "〔m1〕", who: "olive｜你的主人", when: "2026-11-10 12:00 周二", text: "第10次：饺子馆在河边", said_after: { who: "你自己", text: "收到。" } });
+    // (With what was said after it; before it stand the next results.)
+    expect(out.results[0]).toEqual({ ref: "〔m1〕", who: "olive｜你的主人", when: "2026-11-10 12:00 周二", text: "第10次：饺子馆在河边", said_after: [{ who: "你自己", text: "收到。" }] });
     expect(weight(JSON.stringify(out))).toBeLessThanOrEqual(app.deps.config.tools.resultMaxWeight);
     // Smaller results: as many hits as fit, and `more`.
     const small = deps({ config: { ...app.deps.config, tools: { ...app.deps.config.tools, resultMaxWeight: 200 } } });
@@ -259,11 +259,11 @@ describe("what a search gives", () => {
     gateway.reply("收到。");
     expect(await toolWorker().runOnce()).toBe(true);
     const out = await searchOnce(owner, own, "菜单在哪？", { query: "菜单-sr" });
-    expect(out.results).toEqual([{ ref: "〔m1〕", who: "olive｜你的主人", when: expect.any(String), text: "看看这个", file: { ref: "〔f1〕", name: "菜单-sr.txt" }, said_after: { who: "你自己", text: "收到。" } }]);
+    expect(out.results).toEqual([{ ref: "〔m1〕", who: "olive｜你的主人", when: expect.any(String), text: "看看这个", file: { ref: "〔f1〕", name: "菜单-sr.txt" }, said_after: [{ who: "你自己", text: "收到。" }, { who: "你自己", text: "收到。" }] }]);
   });
 });
 
-describe("what was said right before and after a result", () => {
+describe("what was said before and after a result", () => {
   const removed = (conv: string, seq: number) => db.query(`update messages set body = '{"removed":true}', removed_at = now() where conversation_id = $1 and seq = $2`, [conv, seq]);
 
   it("comes with it, on one line cut from its start, whoever said it and whatever the search was narrowed to: the answer often holds none of the words", async () => {
@@ -273,24 +273,34 @@ describe("what was said right before and after a result", () => {
     await postAs(own, agent.id, `白马八方尾根。${"还有很多要说的。".repeat(30)}`, "2026-10-03T04:00:00Z");
     const [hit, ...others] = (await searchOnce(owner, own, "叫什么？", { query: "滑雪场", from: "lena", after: "2026-10-01", before: "2026-10-03" })).results;
     expect(others).toEqual([]);
-    expect(hit).toMatchObject({ text: "滑雪场叫什么来着？", said_before: { who: "lena｜你的主人", text: "先说天气。 再说别的" }, said_after: { who: "你自己", text: expect.stringMatching(/^白马八方尾根。.*…$/) } });
-    expect(weight(hit.said_after.text)).toBeLessThanOrEqual(80);
+    expect(hit).toMatchObject({ text: "滑雪场叫什么来着？", said_before: [{ who: "lena｜你的主人", text: "先说天气。 再说别的" }], said_after: [{ who: "你自己", text: expect.stringMatching(/^白马八方尾根。.*…$/) }, { who: "你自己", text: "收到。" }] });
+    expect(weight(hit.said_after[0].text)).toBeLessThanOrEqual(80);
     // The reply keeps the message that was found, not those beside it.
     expect((await bodyOf(own, await lastOf(own))).found).toHaveLength(1);
   });
 
-  it("one that was taken back is not shown, and nobody steps over it to the next", async () => {
+  it("up to three on either side, the oldest first: asked back, the owner says what matters two lines later", async () => {
+    const { owner, agent, own } = await owned("lena");
+    const said: Array<[string, string]> = [[owner.id, "太早的话"], [owner.id, "早"], [agent.id, "早上好"], [owner.id, "有件事"], [owner.id, "我们有一场合唱演出"], [agent.id, "什么时候？"], [owner.id, "12月20日，在礼堂"]];
+    for (const [who, text] of said) await postAs(own, who, text);
+    const [hit] = (await searchOnce(owner, own, "哪天演出？", { query: "合唱演出" })).results;
+    expect(hit.said_before).toEqual([{ who: "lena｜你的主人", text: "早" }, { who: "你自己", text: "早上好" }, { who: "lena｜你的主人", text: "有件事" }]);
+    expect(hit.said_after).toEqual([{ who: "你自己", text: "什么时候？" }, { who: "lena｜你的主人", text: "12月20日，在礼堂" }, { who: "你自己", text: "收到。" }]);
+  });
+
+  it("they end at the first that was taken back: what lies beyond it is not shown either", async () => {
     const { owner, own } = await owned("lena");
-    await postAs(own, owner.id, "更早的话");
-    const before = await postAs(own, owner.id, "收回的话");
-    await postAs(own, owner.id, "滑雪场在长野");
-    const after = await postAs(own, owner.id, "也收回的话");
-    await postAs(own, owner.id, "后来的话");
-    const full = await searchOnce(owner, own, "在哪？", { query: "滑雪场" });
-    expect(full.results[0]).toMatchObject({ said_before: { text: "收回的话" }, said_after: { text: "也收回的话" } });
-    for (const seq of [before, after]) await removed(own, seq);
-    const [hit] = (await searchOnce(owner, own, "到底在哪？", { query: "滑雪场在" })).results;
-    expect(Object.keys(hit)).toEqual(["ref", "who", "when", "text"]);
+    const at: Record<string, number> = {};
+    for (const text of ["第一句", "第二句", "第三句", "滑雪场在长野", "第四句", "第五句", "第六句"]) at[text] = await postAs(own, owner.id, text);
+    const beside = async (question: string) => {
+      const [hit] = (await searchOnce(owner, own, question, { query: "滑雪场" })).results;
+      return [hit.said_before, hit.said_after].map((side) => side?.map((s: any) => s.text));
+    };
+    expect(await beside("在哪？")).toEqual([["第一句", "第二句", "第三句"], ["第四句", "第五句", "第六句"]]);
+    for (const text of ["第二句", "第五句"]) await removed(own, at[text]!);
+    expect(await beside("到底在哪？")).toEqual([["第三句"], ["第四句"]]);
+    for (const text of ["第三句", "第四句"]) await removed(own, at[text]!);
+    expect(await beside("想起来了吗？")).toEqual([undefined, undefined]);
   });
 
   it("one that is a result itself is not said twice; of one that has no words, its files' names", async () => {
@@ -308,28 +318,49 @@ describe("what was said right before and after a result", () => {
     expect(await toolWorker().runOnce()).toBe(true);
     const { results } = await searchOnce(owner, own, "哪些？", { query: "滑雪场" });
     expect(results.map((r: any) => [r.text, "said_before" in r, r.said_after])).toEqual([
-      ["滑雪场二", false, { who: "lena｜你的主人", text: "长野.txt" }],
+      ["滑雪场二", false, [{ who: "lena｜你的主人", text: "长野.txt" }, { who: "你自己", text: "收到。" }, { who: "你自己", text: "收到。" }]],
       ["滑雪场一", false, undefined],
     ]);
   });
 
-  it("where the whole is too heavy what was said beside the results goes first, the last result's before the others', and only then results", async () => {
+  const long = (what: string) => `${what}${"说来话长。".repeat(40)}`;
+  const within = (max: number) => deps({ config: { ...app.deps.config, tools: { ...app.deps.config.tools, resultMaxWeight: max } } });
+  /** Room for `out` and no line more (each weighs about 80; the results are measured with the widest numbers). */
+  const roomFor = (out: unknown) => within(weight(JSON.stringify(out)) + 20);
+
+  it("between two results three apart each line is shown once, beside the first of them; and where it is too heavy it goes as a line of the one it is nearer to", async () => {
     const { owner, own } = await owned("lena");
-    const long = (what: string) => `${what}${"说来话长。".repeat(40)}`;
-    for (const i of [1, 2, 3]) for (const text of [long(`前${i}`), `第${i}次：滑雪场`, long(`后${i}`)]) await postAs(own, owner.id, text);
-    const within = (max: number) => deps({ config: { ...app.deps.config, tools: { ...app.deps.config.tools, resultMaxWeight: max } } });
-    const sides = (out: any) => out.results.map((r: any) => [r.text, "said_before" in r, "said_after" in r]);
-    const all = await searchOnce(owner, own, "一", { query: "滑雪场" });
-    expect(sides(all)).toEqual([3, 2, 1].map((i) => [`第${i}次：滑雪场`, true, true]));
-    const whole = weight(JSON.stringify(all));
-    const oneLess = await searchOnce(owner, own, "二", { query: "滑雪场" }, within(whole - 5));
-    expect([sides(oneLess), oneLess.more]).toEqual([[["第3次：滑雪场", true, true], ["第2次：滑雪场", true, true], ["第1次：滑雪场", false, true]], false]);
-    // Room for the results alone: all three, and nothing beside them.
-    const bare = weight(JSON.stringify({ ...all, results: all.results.map(({ said_before: _b, said_after: _a, ...r }: any) => r) }));
-    const alone = await searchOnce(owner, own, "三", { query: "滑雪场" }, within(bare + 20));
-    expect([sides(alone), alone.more]).toEqual([[3, 2, 1].map((i) => [`第${i}次：滑雪场`, false, false]), false]);
-    const fewer = await searchOnce(owner, own, "四", { query: "滑雪场" }, within(bare - 5));
-    expect([sides(fewer), fewer.more]).toEqual([[3, 2].map((i) => [`第${i}次：滑雪场`, false, false]), true]);
+    const texts = ["滑雪场一", long("甲"), long("乙"), "滑雪场二", long("丙"), long("丁")];
+    for (const text of texts) await postAs(own, owner.id, text);
+    const signs = (out: any) => out.results.map((r: any) => [r.text, r.said_before?.map((s: any) => s.text[0]), r.said_after?.map((s: any) => s.text[0])]);
+    const all = await searchOnce(owner, own, "哪些？", { query: "滑雪场" });
+    expect(signs(all)).toEqual([["滑雪场二", ["甲", "乙"], ["丙", "丁", "收"]], ["滑雪场一", undefined, undefined]]);
+    // (甲 is two away from the result it stands beside, but right after the other: 丁 goes before it.)
+    const [first, last] = all.results;
+    const less = { ...all, results: [{ ...first, said_after: first.said_after.slice(0, 1) }, last] };
+    expect(signs(await searchOnce(owner, own, "还有哪些？", { query: "滑雪场" }, roomFor(less)))).toEqual([["滑雪场二", ["甲", "乙"], ["丙"]], ["滑雪场一", undefined, undefined]]);
+  });
+
+  it("where the whole is too heavy the farthest lines go first, the last result's before the others', one right beside a result after all that are farther, and only then results", async () => {
+    const { owner, own } = await owned("lena");
+    for (const i of [1, 2]) for (const text of [long(`前三${i}`), long(`前二${i}`), long(`前一${i}`), `第${i}次：滑雪场`, long(`后一${i}`), long(`后二${i}`), long(`后三${i}`)]) await postAs(own, owner.id, text);
+    const all = await searchOnce(owner, own, "零", { query: "滑雪场" });
+    expect(all.results.map((r: any) => [r.said_before.length, r.said_after.length])).toEqual([[3, 3], [3, 3]]);
+    const left = structuredClone(all);
+    let gone = 0;
+    for (const _away of [3, 2, 1]) {
+      for (const result of [left.results[1], left.results[0]]) {
+        for (const side of ["said_before", "said_after"]) {
+          // (The farthest: the oldest of those before it, the newest of those after it.)
+          if (side === "said_before") result[side].shift();
+          else result[side].pop();
+          if (result[side].length === 0) delete result[side];
+          if ([1, 2, 4, 7, 9, 12].includes(++gone)) expect([gone, await searchOnce(owner, own, `少${gone}`, { query: "滑雪场" }, roomFor(left))]).toEqual([gone, left]);
+        }
+      }
+    }
+    const fewer = await searchOnce(owner, own, "更少", { query: "滑雪场" }, within(weight(JSON.stringify(left)) - 5));
+    expect([fewer.results.map((r: any) => Object.keys(r)), fewer.more]).toEqual([[["ref", "who", "when", "text"]], true]);
   });
 
   it("where it cannot be read in time, the results come without it, and the log says no word of them", async () => {
@@ -359,7 +390,7 @@ describe("when no message holds the words as they are written", () => {
       about: TOOL_MATERIAL,
       more: false,
       note: ONLY_PARTS,
-      results: [{ ref: "〔m1〕", who: "lena｜你的主人", when: "2026-10-01 12:00 周四", text: "老师说乐乐这周进步很大", said_after: { who: "lena｜你的主人", text: "老师傅来修水管了" } }],
+      results: [{ ref: "〔m1〕", who: "lena｜你的主人", when: "2026-10-01 12:00 周四", text: "老师说乐乐这周进步很大", said_after: [{ who: "lena｜你的主人", text: "老师傅来修水管了" }, { who: "你自己", text: "收到。" }] }],
     });
     expect((await bodyOf(own, await lastOf(own))).found).toEqual([{ conversationId: own, seq: said }]);
     expect(await searchOnce(owner, own, "修好了吗？", { query: "老师请假" })).toEqual({ results: [], note: "没找到。" });

@@ -197,7 +197,7 @@ describe("a search in a group cannot leave it", () => {
     expect(chatsOf(sent!)).toEqual([w.own, w.a, c].sort());
   });
 
-  it("what was said right before a result is not shown when the Agent had not joined yet; what was said after it is", async () => {
+  it("what was said before a result is not shown when the Agent had not joined yet; what was said after it is", async () => {
     const w = await world();
     const c = await group(app, w.owner, "丙群", [w.mia, w.ned]);
     await say(w.mia, c, "加入之前的话");
@@ -207,7 +207,7 @@ describe("a search in a group cannot leave it", () => {
     const scope: RunScope = { id: randomUUID(), agentId: w.agent.id, ownerId: w.owner.id, conversationId: w.own, place: "own", refs: new RunRefs(), heardTo: await conversationSeq(w.own), mark: null };
     const out = await runTool(deps(), scope, { id: "c1", name: SEARCH_MESSAGES, input: { query: "蓝鲸计划的地点" } }, new AbortController().signal);
     const [hit, ...others] = (out.output as { results: Array<Record<string, unknown>> }).results;
-    expect([others, hit]).toEqual([[], { ref: "〔m1〕", where: "丙群", who: "mia｜群成员", when: expect.any(String), text: "蓝鲸计划的地点", said_after: { who: "ned｜群成员", text: "在三楼" } }]);
+    expect([others, hit]).toEqual([[], { ref: "〔m1〕", where: "丙群", who: "mia｜群成员", when: expect.any(String), text: "蓝鲸计划的地点", said_after: [{ who: "ned｜群成员", text: "在三楼" }] }]);
   });
 
   it("after a new topic the history is still searchable: search is history, not context", async () => {
@@ -270,7 +270,7 @@ describe("a group reply never sees past its asker's line", () => {
     expect((out.output as { results: Array<{ text: string }> }).results.map((r) => r.text)).toEqual(["计划改了：蓝鲸去三楼"]);
   });
 
-  it("what was said right before and after a result is held to the same: nothing from before the line, nothing the reply had not heard, and not the call it answers", async () => {
+  it("what was said before and after a result is held to the same: nothing from before the line, nothing the reply had not heard, and not the call it answers", async () => {
     const w = await world();
     await say(w.mia, w.a, "早期的话");
     const sam = await signUp(app, "sam");
@@ -279,6 +279,7 @@ describe("a group reply never sees past its asker's line", () => {
     await say(w.ned, w.a, "蓝鲸计划改期了");
     await say(sam, w.a, "@scope_bot 怎么了？");
     await say(w.ned, w.a, "蓝鲸计划改到周六");
+    await say(w.ned, w.a, "听到的话");
     const heardTo = await conversationSeq(w.a);
     await say(w.mia, w.a, "后来才说的话");
     const run = (await db.query<{ id: string }>("select id from agent_runs where agent_id = $1 and conversation_id = $2 and status = 'queued'", [w.agent.id, w.a])).rows[0]!.id;
@@ -287,12 +288,12 @@ describe("a group reply never sees past its asker's line", () => {
       const out = await runTool(deps(), scope, { id: "c1", name: SEARCH_MESSAGES, input: { query: "蓝鲸计划" } }, new AbortController().signal);
       return (out.output as { results: Array<{ text: string; said_before?: unknown; said_after?: unknown }> }).results.map((r) => [r.text, r.said_before, r.said_after]);
     };
-    expect(await beside(heardTo)).toEqual([["蓝鲸计划改到周六", undefined, undefined], ["蓝鲸计划改期了", undefined, undefined]]);
+    expect(await beside(heardTo)).toEqual([["蓝鲸计划改到周六", undefined, [{ who: "ned｜群成员", text: "听到的话" }]], ["蓝鲸计划改期了", undefined, undefined]]);
     // The same places, where they may be read: a reply that had heard it, to somebody who was there.
     await db.query("update agent_runs set asker_ids = array[$2::uuid] where id = $1", [run, w.mia.id]);
     expect(await beside(await conversationSeq(w.a))).toEqual([
-      ["蓝鲸计划改到周六", undefined, { who: "mia｜群成员", text: "后来才说的话" }],
-      ["蓝鲸计划改期了", { who: "mia｜群成员", text: "早期的话" }, undefined],
+      ["蓝鲸计划改到周六", undefined, [{ who: "ned｜群成员", text: "听到的话" }, { who: "mia｜群成员", text: "后来才说的话" }]],
+      ["蓝鲸计划改期了", [{ who: "mia｜群成员", text: "甲群里的寻常话" }, { who: "mia｜群成员", text: "早期的话" }], undefined],
     ]);
   });
 
