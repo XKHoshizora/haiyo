@@ -377,6 +377,8 @@ const SPECS = [
     idDigits: 2,
     total: 12,
     langCounts: { zh: 6, ja: 3, en: 3 },
+    // (All of them have been measured with, so none is held out any more, and there are no halves to weigh.)
+    balancedCount: 0,
     fields: ['id', 'heldout', 'lang', 'persona', 'owner', 'lines', 'questions'],
     texts: ['persona', 'owner', 'lines', 'questions'],
     stringTexts: ['persona', 'owner'],
@@ -407,7 +409,10 @@ const SPECS = [
       let prev = 0
       qs.forEach((q, i) => {
         const at = `questions[${i}]`
-        if (!q || Object.keys(q).join(',') !== 'after,text,needs,good,bad,distance') { err(row.id, at, 'must be {after, text, needs, good, bad, distance}'); return }
+        // `open`: it has no one right answer (a greeting, a slogan, tips), so nothing old is needed for it either.
+        const open = q && 'open' in q
+        if (!q || Object.keys(q).join(',') !== `after,text,needs,good,bad,distance${open ? ',open' : ''}`) { err(row.id, at, 'must be {after, text, needs, good, bad, distance}, and open: true where no one answer is right'); return }
+        if (open && (q.open !== true || !Array.isArray(q.needs) || q.needs.length > 0)) err(row.id, at, 'open is true or not there, and only where no line is needed')
         for (const f of ['text', 'good', 'bad']) if (typeof q[f] !== 'string' || !q[f].trim()) err(row.id, at, `${f} must be a non-empty string`)
         if (!Number.isInteger(q.after) || q.after < 1 || q.after > lines.length) { err(row.id, at, 'after must name a line'); return }
         if (q.after < prev) err(row.id, at, 'questions go in the order they are asked')

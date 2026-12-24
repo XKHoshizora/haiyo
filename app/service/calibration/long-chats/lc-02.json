@@ -33,7 +33,7 @@
    "n": 5,
    "day": 1,
    "who": "owner",
-   "text": "每周二和周四晚上七点 一共十节"
+   "text": "每周一两节 都是晚上七点 一共十节"
   },
   {
    "n": 6,
@@ -151,1165 +151,1165 @@
   },
   {
    "n": 25,
-   "day": 4,
+   "day": 6,
    "who": "owner",
    "text": "周末带乐乐去公园了"
   },
   {
    "n": 26,
-   "day": 4,
+   "day": 6,
    "who": "agent",
    "text": "玩得开心吗？"
   },
   {
    "n": 27,
-   "day": 4,
+   "day": 6,
    "who": "owner",
    "text": "他一直在追鸽子"
   },
   {
    "n": 28,
-   "day": 4,
+   "day": 6,
    "who": "agent",
    "text": "小朋友都爱追鸽子"
   },
   {
    "n": 29,
-   "day": 4,
+   "day": 6,
    "who": "owner",
    "text": "结果摔了一跤 膝盖擦破了"
   },
   {
    "n": 30,
-   "day": 4,
+   "day": 6,
    "who": "agent",
    "text": "哭了吗？"
   },
   {
    "n": 31,
-   "day": 4,
+   "day": 6,
    "who": "owner",
    "text": "没哭 还说是鸽子绊的他"
   },
   {
    "n": 32,
-   "day": 4,
+   "day": 6,
    "who": "agent",
    "text": "哈哈 很会找理由"
   },
   {
    "n": 33,
-   "day": 4,
+   "day": 6,
    "who": "owner",
    "text": "回来给他贴了个创可贴 他非要恐龙图案的"
   },
   {
    "n": 34,
-   "day": 4,
+   "day": 6,
    "who": "agent",
    "text": "恐龙创可贴，伤好得快"
   },
   {
    "n": 35,
-   "day": 4,
+   "day": 6,
    "who": "owner",
    "text": "他也是这么说的"
   },
   {
    "n": 36,
-   "day": 4,
+   "day": 6,
    "who": "agent",
    "text": "小朋友的逻辑很强大"
   },
   {
    "n": 37,
-   "day": 5,
+   "day": 7,
    "who": "owner",
    "text": "老吴明天出差 去武汉"
   },
   {
    "n": 38,
-   "day": 5,
+   "day": 7,
    "who": "agent",
    "text": "去几天？"
   },
   {
    "n": 39,
-   "day": 5,
+   "day": 7,
    "who": "owner",
-   "text": "周一走 周五回 这周我一个人带乐乐"
+   "text": "周一走 周五回 这几天我一个人带乐乐"
   },
   {
    "n": 40,
-   "day": 5,
+   "day": 7,
    "who": "agent",
-   "text": "那这周辛苦了，有什么要我帮你记的吗？"
+   "text": "那这几天辛苦了，有什么要我帮你记的吗？"
   },
   {
    "n": 41,
-   "day": 5,
+   "day": 7,
    "who": "owner",
    "text": "记得周三要交乐乐的绘本借阅卡"
   },
   {
    "n": 42,
-   "day": 5,
+   "day": 7,
    "who": "agent",
    "text": "好的，周三提醒你～"
   },
   {
    "n": 43,
-   "day": 6,
+   "day": 8,
    "who": "owner",
    "text": "老吴走了"
   },
   {
    "n": 44,
-   "day": 6,
+   "day": 8,
    "who": "agent",
    "text": "一个人也可以的"
   },
   {
    "n": 45,
-   "day": 6,
+   "day": 8,
    "who": "owner",
    "text": "乐乐说爸爸出差就是去打怪兽"
   },
   {
    "n": 46,
-   "day": 6,
+   "day": 8,
    "who": "agent",
    "text": "好可爱的理解"
   },
   {
    "n": 47,
-   "day": 6,
+   "day": 8,
    "who": "owner",
    "text": "晚上他要我讲三个故事才肯睡"
   },
   {
    "n": 48,
-   "day": 6,
+   "day": 8,
    "who": "agent",
    "text": "讲了吗？"
   },
   {
    "n": 49,
-   "day": 6,
+   "day": 8,
    "who": "owner",
    "text": "讲了两个他就睡着了"
   },
   {
    "n": 50,
-   "day": 6,
+   "day": 8,
    "who": "agent",
    "text": "第三个留到明天"
   },
   {
    "n": 51,
-   "day": 6,
+   "day": 8,
    "who": "owner",
    "text": "我自己也差点睡着"
   },
   {
    "n": 52,
-   "day": 6,
+   "day": 8,
    "who": "agent",
    "text": "那你也早点睡吧"
   },
   {
    "n": 53,
-   "day": 7,
+   "day": 9,
    "who": "owner",
    "text": "第二节游泳课"
   },
   {
    "n": 54,
-   "day": 7,
+   "day": 9,
    "who": "agent",
    "text": "今天还沉吗？"
   },
   {
    "n": 55,
-   "day": 7,
+   "day": 9,
    "who": "owner",
    "text": "还是沉 但是能憋气十秒了"
   },
   {
    "n": 56,
-   "day": 7,
+   "day": 9,
    "who": "agent",
    "text": "进步了！秤砣会憋气了"
   },
   {
    "n": 57,
-   "day": 7,
+   "day": 9,
    "who": "owner",
    "text": "哈哈哈 你也叫我秤砣"
   },
   {
    "n": 58,
-   "day": 7,
+   "day": 9,
    "who": "agent",
    "text": "因为好记呀～"
   },
   {
    "n": 59,
-   "day": 8,
+   "day": 10,
    "who": "owner",
    "text": "绘本借阅卡交了吗 我忘了"
   },
   {
    "n": 60,
-   "day": 8,
+   "day": 10,
    "who": "agent",
    "text": "今天是周三，还没交的话送乐乐的时候交给老师就好"
   },
   {
    "n": 61,
-   "day": 8,
+   "day": 10,
    "who": "owner",
    "text": "交了交了 刚想起来"
   },
   {
    "n": 62,
-   "day": 8,
+   "day": 10,
    "who": "agent",
    "text": "那就好～"
   },
   {
    "n": 63,
-   "day": 8,
+   "day": 10,
    "who": "owner",
    "text": "乐乐的方老师说他最近午睡不好"
   },
   {
    "n": 64,
-   "day": 8,
+   "day": 10,
    "who": "agent",
    "text": "是不是换季了？晚上早点让他睡试试"
   },
   {
    "n": 65,
-   "day": 8,
+   "day": 10,
    "who": "owner",
    "text": "嗯 我试试"
   },
   {
    "n": 66,
-   "day": 8,
+   "day": 10,
    "who": "agent",
    "text": "有变化跟我说"
   },
   {
    "n": 67,
-   "day": 9,
+   "day": 11,
    "who": "owner",
    "text": "第三节游泳课 我浮起来了！！！"
   },
   {
    "n": 68,
-   "day": 9,
+   "day": 11,
    "who": "agent",
    "text": "太棒了！！"
   },
   {
    "n": 69,
-   "day": 9,
+   "day": 11,
    "who": "owner",
    "text": "浮了大概五秒"
   },
   {
    "n": 70,
-   "day": 9,
+   "day": 11,
    "who": "agent",
    "text": "秤砣浮起来了"
   },
   {
    "n": 71,
-   "day": 9,
+   "day": 11,
    "who": "owner",
    "text": "小周教练比我还激动"
   },
   {
    "n": 72,
-   "day": 9,
+   "day": 11,
    "who": "agent",
    "text": "你们都值得高兴"
   },
   {
    "n": 73,
-   "day": 10,
+   "day": 12,
    "who": "owner",
    "text": "老吴回来了 带了热干面"
   },
   {
    "n": 74,
-   "day": 10,
+   "day": 12,
    "who": "agent",
    "text": "武汉特产～"
   },
   {
    "n": 75,
-   "day": 10,
+   "day": 12,
    "who": "owner",
    "text": "乐乐吃了一整碗"
   },
   {
    "n": 76,
-   "day": 10,
+   "day": 12,
    "who": "agent",
    "text": "看来很合他胃口"
   },
   {
    "n": 77,
-   "day": 10,
+   "day": 12,
    "who": "owner",
    "text": "我吃了一口 太干了"
   },
   {
    "n": 78,
-   "day": 10,
+   "day": 12,
    "who": "agent",
    "text": "热干面要拌开才好吃"
   },
   {
    "n": 79,
-   "day": 10,
+   "day": 12,
    "who": "owner",
    "text": "原来如此"
   },
   {
    "n": 80,
-   "day": 10,
+   "day": 12,
    "who": "agent",
    "text": "下次多拌几下～"
   },
   {
    "n": 81,
-   "day": 11,
+   "day": 13,
    "who": "owner",
    "text": "想把厨房重新装一下 太旧了"
   },
   {
    "n": 82,
-   "day": 11,
+   "day": 13,
    "who": "agent",
    "text": "是全部重装还是局部？"
   },
   {
    "n": 83,
-   "day": 11,
+   "day": 13,
    "who": "owner",
    "text": "橱柜 台面 瓷砖都换"
   },
   {
    "n": 84,
-   "day": 11,
+   "day": 13,
    "who": "agent",
    "text": "有预算吗？"
   },
   {
    "n": 85,
-   "day": 11,
+   "day": 13,
    "who": "owner",
    "text": "我跟老吴商量了 最多三万"
   },
   {
    "n": 86,
-   "day": 11,
+   "day": 13,
    "who": "agent",
    "text": "好的，可以先找两三家比比"
   },
   {
    "n": 87,
-   "day": 12,
+   "day": 14,
    "who": "owner",
    "text": "今天来了个师傅量尺寸 张师傅"
   },
   {
    "n": 88,
-   "day": 12,
+   "day": 14,
    "who": "agent",
    "text": "他怎么说？"
   },
   {
    "n": 89,
-   "day": 12,
+   "day": 14,
    "who": "owner",
    "text": "说一个礼拜给报价"
   },
   {
    "n": 90,
-   "day": 12,
+   "day": 14,
    "who": "agent",
    "text": "好的"
   },
   {
    "n": 91,
-   "day": 12,
+   "day": 14,
    "who": "owner",
    "text": "厨房真的好小"
   },
   {
    "n": 92,
-   "day": 12,
+   "day": 14,
    "who": "agent",
    "text": "小厨房装得好也很好用，台面多留点就行"
   },
   {
    "n": 93,
-   "day": 12,
+   "day": 14,
    "who": "owner",
    "text": "我还想要个大点的水槽"
   },
   {
    "n": 94,
-   "day": 12,
+   "day": 14,
    "who": "agent",
    "text": "可以跟张师傅说，单槽比双槽省地方"
   },
   {
    "n": 95,
-   "day": 12,
+   "day": 14,
    "who": "owner",
    "text": "好 记下了"
   },
   {
    "n": 96,
-   "day": 12,
+   "day": 14,
    "who": "agent",
    "text": "报价出来我们一起看"
   },
   {
    "n": 97,
-   "day": 13,
+   "day": 15,
    "who": "owner",
    "text": "乐乐对芒果过敏 今天幼儿园发了芒果布丁"
   },
   {
    "n": 98,
-   "day": 13,
+   "day": 15,
    "who": "agent",
    "text": "啊！他吃了吗？"
   },
   {
    "n": 99,
-   "day": 13,
+   "day": 15,
    "who": "owner",
    "text": "没吃 老师知道 换成了苹果"
   },
   {
    "n": 100,
-   "day": 13,
+   "day": 15,
    "who": "agent",
    "text": "还好老师记得"
   },
   {
    "n": 101,
-   "day": 13,
+   "day": 15,
    "who": "owner",
    "text": "我还是有点后怕"
   },
   {
    "n": 102,
-   "day": 13,
+   "day": 15,
    "who": "agent",
    "text": "可以每学期开学都再跟老师确认一次"
   },
   {
    "n": 103,
-   "day": 14,
+   "day": 16,
    "who": "owner",
    "text": "第四节游泳课 学蹬腿了"
   },
   {
    "n": 104,
-   "day": 14,
+   "day": 16,
    "who": "agent",
    "text": "蹬得动吗？"
   },
   {
    "n": 105,
-   "day": 14,
+   "day": 16,
    "who": "owner",
    "text": "蹬得动 但是不往前走"
   },
   {
    "n": 106,
-   "day": 14,
+   "day": 16,
    "who": "agent",
    "text": "原地蹬腿也是练习～"
   },
   {
    "n": 107,
-   "day": 14,
+   "day": 16,
    "who": "owner",
    "text": "小周说我在水里跳广场舞"
   },
   {
    "n": 108,
-   "day": 14,
+   "day": 16,
    "who": "agent",
    "text": "哈哈哈 教练也很幽默"
   },
   {
    "n": 109,
-   "day": 15,
+   "day": 17,
    "who": "owner",
    "text": "乐乐幼儿园要开亲子运动会 11月14号"
   },
   {
    "n": 110,
-   "day": 15,
+   "day": 17,
    "who": "agent",
    "text": "你和老吴都去吗？"
   },
   {
    "n": 111,
-   "day": 15,
+   "day": 17,
    "who": "owner",
    "text": "都去 要穿白色运动服"
   },
   {
    "n": 112,
-   "day": 15,
+   "day": 17,
    "who": "agent",
    "text": "家里有吗？"
   },
   {
    "n": 113,
-   "day": 15,
+   "day": 17,
    "who": "owner",
    "text": "我有 老吴没有"
   },
   {
    "n": 114,
-   "day": 15,
+   "day": 17,
    "who": "agent",
    "text": "那给老吴买一件"
   },
   {
    "n": 115,
-   "day": 15,
+   "day": 17,
    "who": "owner",
    "text": "他说穿白衬衫就行 我说不行"
   },
   {
    "n": 116,
-   "day": 15,
+   "day": 17,
    "who": "agent",
    "text": "运动会穿衬衫会很热的"
   },
   {
    "n": 117,
-   "day": 16,
+   "day": 18,
    "who": "owner",
    "text": "给老吴买了白色运动服"
   },
   {
    "n": 118,
-   "day": 16,
+   "day": 18,
    "who": "agent",
    "text": "他喜欢吗"
   },
   {
    "n": 119,
-   "day": 16,
+   "day": 18,
    "who": "owner",
    "text": "他说像个体育老师"
   },
   {
    "n": 120,
-   "day": 16,
+   "day": 18,
    "who": "agent",
    "text": "正好去运动会"
   },
   {
    "n": 121,
-   "day": 16,
+   "day": 18,
    "who": "owner",
    "text": "乐乐说爸爸穿这个要跑第一"
   },
   {
    "n": 122,
-   "day": 16,
+   "day": 18,
    "who": "agent",
    "text": "压力给到老吴"
   },
   {
    "n": 123,
-   "day": 16,
+   "day": 18,
    "who": "owner",
    "text": "老吴已经开始在小区里跑步了"
   },
   {
    "n": 124,
-   "day": 16,
+   "day": 18,
    "who": "agent",
    "text": "哈哈 认真了"
   },
   {
    "n": 125,
-   "day": 17,
+   "day": 19,
    "who": "owner",
    "text": "今天好累"
   },
   {
    "n": 126,
-   "day": 17,
+   "day": 19,
    "who": "agent",
    "text": "怎么了？"
   },
   {
    "n": 127,
-   "day": 17,
+   "day": 19,
    "who": "owner",
-   "text": "月底结账 一堆单据"
+   "text": "上个月的账还没结完 一堆单据"
   },
   {
    "n": 128,
-   "day": 17,
+   "day": 19,
    "who": "agent",
    "text": "喝口水，慢慢来"
   },
   {
    "n": 129,
-   "day": 17,
+   "day": 19,
    "who": "owner",
    "text": "嗯 还要两天"
   },
   {
    "n": 130,
-   "day": 17,
+   "day": 19,
    "who": "agent",
    "text": "结完了奖励自己一杯奶茶"
   },
   {
    "n": 131,
-   "day": 17,
+   "day": 19,
    "who": "owner",
    "text": "同事今天请了下午茶"
   },
   {
    "n": 132,
-   "day": 17,
+   "day": 19,
    "who": "agent",
    "text": "那今天已经有奖励了"
   },
   {
    "n": 133,
-   "day": 17,
+   "day": 19,
    "who": "owner",
    "text": "蛋挞 很好吃"
   },
   {
    "n": 134,
-   "day": 17,
+   "day": 19,
    "who": "agent",
    "text": "好东西～"
   },
   {
    "n": 135,
-   "day": 18,
+   "day": 20,
    "who": "owner",
    "text": "下雨了 运动会改期了"
   },
   {
    "n": 136,
-   "day": 18,
+   "day": 20,
    "who": "agent",
    "text": "改到什么时候？"
   },
   {
    "n": 137,
-   "day": 18,
+   "day": 20,
    "who": "owner",
    "text": "下周六 21号"
   },
   {
    "n": 138,
-   "day": 18,
+   "day": 20,
    "who": "agent",
    "text": "好的～"
   },
   {
    "n": 139,
-   "day": 18,
+   "day": 20,
    "who": "owner",
    "text": "乐乐好失望"
   },
   {
    "n": 140,
-   "day": 18,
+   "day": 20,
    "who": "agent",
    "text": "跟他说多一个礼拜练跑步"
   },
   {
    "n": 141,
-   "day": 18,
+   "day": 20,
    "who": "owner",
    "text": "他说那他要练成闪电"
   },
   {
    "n": 142,
-   "day": 18,
+   "day": 20,
    "who": "agent",
    "text": "闪电乐乐"
   },
   {
    "n": 143,
-   "day": 19,
+   "day": 21,
    "who": "owner",
    "text": "第五节游泳课 我游了五米！"
   },
   {
    "n": 144,
-   "day": 19,
+   "day": 21,
    "who": "agent",
    "text": "五米！！"
   },
   {
    "n": 145,
-   "day": 19,
+   "day": 21,
    "who": "owner",
    "text": "虽然姿势很丑"
   },
   {
    "n": 146,
-   "day": 19,
+   "day": 21,
    "who": "agent",
    "text": "姿势不重要，游出去就是赢"
   },
   {
    "n": 147,
-   "day": 19,
+   "day": 21,
    "who": "owner",
    "text": "秤砣终于会走路了"
   },
   {
    "n": 148,
-   "day": 19,
+   "day": 21,
    "who": "agent",
    "text": "秤砣走路，稳稳的～"
   },
   {
    "n": 149,
-   "day": 20,
+   "day": 22,
    "who": "owner",
    "text": "张师傅报价出来了 三万六"
   },
   {
    "n": 150,
-   "day": 20,
+   "day": 22,
    "who": "agent",
    "text": "比预算多了六千"
   },
   {
    "n": 151,
-   "day": 20,
+   "day": 22,
    "who": "owner",
    "text": "对 主要是台面要换石英石"
   },
   {
    "n": 152,
-   "day": 20,
+   "day": 22,
    "who": "agent",
    "text": "可以问问有没有便宜一点的台面"
   },
   {
    "n": 153,
-   "day": 20,
+   "day": 22,
    "who": "owner",
    "text": "问了 换别的也就省两千 不如一步到位"
   },
   {
    "n": 154,
-   "day": 20,
+   "day": 22,
    "who": "agent",
    "text": "那就跟老吴商量一下"
   },
   {
    "n": 155,
-   "day": 20,
+   "day": 22,
    "who": "owner",
    "text": "老吴说可以 就三万六"
   },
   {
    "n": 156,
-   "day": 20,
+   "day": 22,
    "who": "agent",
    "text": "好～那就定了"
   },
   {
    "n": 157,
-   "day": 21,
+   "day": 23,
    "who": "owner",
    "text": "今天陪乐乐练跑步"
   },
   {
    "n": 158,
-   "day": 21,
+   "day": 23,
    "who": "agent",
    "text": "闪电练得怎么样"
   },
   {
    "n": 159,
-   "day": 21,
+   "day": 23,
    "who": "owner",
    "text": "他跑十米就喘"
   },
   {
    "n": 160,
-   "day": 21,
+   "day": 23,
    "who": "agent",
    "text": "五岁的闪电，够了"
   },
   {
    "n": 161,
-   "day": 21,
+   "day": 23,
    "who": "owner",
    "text": "跑完他还要我抱"
   },
   {
    "n": 162,
-   "day": 21,
+   "day": 23,
    "who": "agent",
    "text": "闪电需要充电"
   },
   {
    "n": 163,
-   "day": 21,
+   "day": 23,
    "who": "owner",
    "text": "哈哈哈 我抱不动他了"
   },
   {
    "n": 164,
-   "day": 21,
+   "day": 23,
    "who": "agent",
    "text": "那让老吴抱"
   },
   {
    "n": 165,
-   "day": 22,
+   "day": 24,
    "who": "owner",
    "text": "瓷砖选好了 灰色哑光的"
   },
   {
    "n": 166,
-   "day": 22,
+   "day": 24,
    "who": "agent",
    "text": "灰色耐脏，好打理"
   },
   {
    "n": 167,
-   "day": 22,
+   "day": 24,
    "who": "owner",
    "text": "老吴想要白的 我说白的难打扫"
   },
   {
    "n": 168,
-   "day": 22,
+   "day": 24,
    "who": "agent",
    "text": "厨房还是灰色实用"
   },
   {
    "n": 169,
-   "day": 22,
+   "day": 24,
    "who": "owner",
    "text": "你也这么觉得 那就定了"
   },
   {
    "n": 170,
-   "day": 22,
+   "day": 24,
    "who": "agent",
    "text": "定了～"
   },
   {
    "n": 171,
-   "day": 23,
+   "day": 25,
    "who": "owner",
    "text": "今天好累 什么都不想说"
   },
   {
    "n": 172,
-   "day": 23,
+   "day": 25,
    "who": "agent",
    "text": "那就不说，早点休息"
   },
   {
    "n": 173,
-   "day": 23,
+   "day": 25,
    "who": "owner",
    "text": "嗯"
   },
   {
    "n": 174,
-   "day": 23,
+   "day": 25,
    "who": "agent",
    "text": "晚安"
   },
   {
    "n": 175,
-   "day": 24,
+   "day": 26,
    "who": "owner",
    "text": "第六节游泳课"
   },
   {
    "n": 176,
-   "day": 24,
+   "day": 26,
    "who": "agent",
    "text": "今天游了多远？"
   },
   {
    "n": 177,
-   "day": 24,
+   "day": 26,
    "who": "owner",
    "text": "十米 换了一次气"
   },
   {
    "n": 178,
-   "day": 24,
+   "day": 26,
    "who": "agent",
    "text": "会换气了！这是一大步"
   },
   {
    "n": 179,
-   "day": 24,
+   "day": 26,
    "who": "owner",
    "text": "小周说下节课教我自由泳"
   },
   {
    "n": 180,
-   "day": 24,
+   "day": 26,
    "who": "agent",
    "text": "秤砣要变鱼了"
   },
   {
    "n": 181,
-   "day": 25,
+   "day": 27,
    "who": "owner",
    "text": "运动会结束了！"
   },
   {
    "n": 182,
-   "day": 25,
+   "day": 27,
    "who": "agent",
    "text": "怎么样怎么样"
   },
   {
    "n": 183,
-   "day": 25,
+   "day": 27,
    "who": "owner",
    "text": "乐乐跑了第二名"
   },
   {
    "n": 184,
-   "day": 25,
+   "day": 27,
    "who": "agent",
    "text": "闪电乐乐！"
   },
   {
    "n": 185,
-   "day": 25,
+   "day": 27,
    "who": "owner",
    "text": "老吴两人三足摔了个狗吃屎"
   },
   {
    "n": 186,
-   "day": 25,
+   "day": 27,
    "who": "agent",
    "text": "哈哈哈 穿着体育老师的衣服摔的"
   },
   {
    "n": 187,
-   "day": 25,
+   "day": 27,
    "who": "owner",
    "text": "对 全班家长都笑了"
   },
   {
    "n": 188,
-   "day": 25,
+   "day": 27,
    "who": "agent",
    "text": "也算是给运动会添了个亮点"
   },
   {
    "n": 189,
-   "day": 26,
+   "day": 28,
    "who": "owner",
    "text": "明天张师傅开工"
   },
   {
    "n": 190,
-   "day": 26,
+   "day": 28,
    "who": "agent",
    "text": "厨房这几天怎么做饭？"
   },
   {
    "n": 191,
-   "day": 26,
+   "day": 28,
    "who": "owner",
    "text": "叫外卖 或者回我妈那吃"
   },
   {
    "n": 192,
-   "day": 26,
+   "day": 28,
    "who": "agent",
    "text": "回妈妈家吃更健康"
   },
   {
    "n": 193,
-   "day": 26,
+   "day": 28,
    "who": "owner",
    "text": "乐乐也喜欢外婆做的饭"
   },
   {
    "n": 194,
-   "day": 26,
+   "day": 28,
    "who": "agent",
    "text": "那就多去外婆家～"
   },
   {
    "n": 195,
-   "day": 26,
+   "day": 28,
    "who": "owner",
    "text": "我妈说要来帮忙盯着装修"
   },
   {
    "n": 196,
-   "day": 26,
+   "day": 28,
    "who": "agent",
    "text": "有外婆在，你能省心不少"
   },
   {
    "n": 197,
-   "day": 26,
+   "day": 28,
    "who": "owner",
    "text": "就怕她跟张师傅吵起来"
   },
   {
    "n": 198,
-   "day": 26,
+   "day": 28,
    "who": "agent",
    "text": "哈哈 那你得提前打个招呼"
   },
   {
    "n": 199,
-   "day": 27,
+   "day": 29,
    "who": "owner",
    "text": "厨房拆完了 一片狼藉"
   },
   {
    "n": 200,
-   "day": 27,
+   "day": 29,
    "who": "agent",
    "text": "拆的时候都这样"
   },
   {
    "n": 201,
-   "day": 27,
+   "day": 29,
    "who": "owner",
    "text": "灰好大"
   },
   {
    "n": 202,
-   "day": 27,
+   "day": 29,
    "who": "agent",
    "text": "关好卧室门，乐乐别进厨房"
   },
   {
    "n": 203,
-   "day": 27,
+   "day": 29,
    "who": "owner",
    "text": "嗯 已经跟他说了"
   },
   {
    "n": 204,
-   "day": 27,
+   "day": 29,
    "who": "agent",
    "text": "好～"
   },
   {
    "n": 205,
-   "day": 28,
+   "day": 29,
    "who": "owner",
    "text": "米粒 乐乐6岁的生日想怎么过"
   },
   {
    "n": 206,
-   "day": 28,
+   "day": 29,
    "who": "agent",
    "text": "乐乐6岁了吧？可以办个小派对"
   },
   {
    "n": 207,
-   "day": 28,
+   "day": 29,
    "who": "owner",
    "text": "他现在5岁 12月18号才满6岁"
   },
   {
    "n": 208,
-   "day": 28,
+   "day": 29,
    "who": "agent",
    "text": "我记错了，抱歉～那12月18号满6岁"
   },
   {
    "n": 209,
-   "day": 28,
+   "day": 29,
    "who": "owner",
    "text": "没事"
   },
   {
    "n": 210,
-   "day": 28,
+   "day": 29,
    "who": "agent",
    "text": "可以问问他想请哪些小朋友"
   },
   {
    "n": 211,
-   "day": 28,
+   "day": 29,
    "who": "owner",
    "text": "他说要请全班"
   },
   {
    "n": 212,
-   "day": 28,
+   "day": 29,
    "who": "agent",
    "text": "全班有点多，可以先挑几个好朋友"
   },
   {
    "n": 213,
-   "day": 29,
+   "day": 30,
    "who": "owner",
    "text": "第七节游泳课"
   },
   {
    "n": 214,
-   "day": 29,
+   "day": 30,
    "who": "agent",
    "text": "自由泳学得怎么样？"
   },
   {
    "n": 215,
-   "day": 29,
+   "day": 30,
    "who": "owner",
    "text": "手和脚配合不上"
   },
   {
    "n": 216,
-   "day": 29,
+   "day": 30,
    "who": "agent",
    "text": "先分开练，再合起来"
   },
   {
    "n": 217,
-   "day": 29,
+   "day": 30,
    "who": "owner",
    "text": "小周也这么说"
   },
   {
    "n": 218,
-   "day": 29,
+   "day": 30,
    "who": "agent",
    "text": "那就听小周的"
   },
@@ -1459,109 +1459,109 @@
   },
   {
    "n": 243,
-   "day": 33,
+   "day": 32,
    "who": "owner",
    "text": "好累啊"
   },
   {
    "n": 244,
-   "day": 33,
+   "day": 32,
    "who": "agent",
    "text": "今天又加班了？"
   },
   {
    "n": 245,
-   "day": 33,
+   "day": 32,
    "who": "owner",
    "text": "嗯 而且乐乐发烧了"
   },
   {
    "n": 246,
-   "day": 33,
+   "day": 32,
    "who": "agent",
    "text": "啊，多少度？"
   },
   {
    "n": 247,
-   "day": 33,
+   "day": 32,
    "who": "owner",
    "text": "38度2 吃了退烧药"
   },
   {
    "n": 248,
-   "day": 33,
+   "day": 32,
    "who": "agent",
    "text": "晚上多留意，超过39度或者精神不好就去医院"
   },
   {
    "n": 249,
-   "day": 33,
+   "day": 32,
    "who": "owner",
    "text": "嗯 老吴陪着"
   },
   {
    "n": 250,
-   "day": 33,
+   "day": 32,
    "who": "agent",
    "text": "你也早点睡"
   },
   {
    "n": 251,
-   "day": 34,
+   "day": 33,
    "who": "owner",
    "text": "乐乐退烧了"
   },
   {
    "n": 252,
-   "day": 34,
+   "day": 33,
    "who": "agent",
    "text": "太好了"
   },
   {
    "n": 253,
-   "day": 34,
+   "day": 33,
    "who": "owner",
    "text": "但是在家待着 不能去幼儿园"
   },
   {
    "n": 254,
-   "day": 34,
+   "day": 33,
    "who": "agent",
    "text": "在家多喝水，多睡觉"
   },
   {
    "n": 255,
-   "day": 34,
+   "day": 33,
    "who": "owner",
    "text": "他一直在看动画片"
   },
   {
    "n": 256,
-   "day": 34,
+   "day": 33,
    "who": "agent",
    "text": "病号特权～"
   },
   {
    "n": 257,
-   "day": 34,
+   "day": 33,
    "who": "owner",
    "text": "我请了一天假陪他"
   },
   {
    "n": 258,
-   "day": 34,
+   "day": 33,
    "who": "agent",
    "text": "公司那边没问题吧？"
   },
   {
    "n": 259,
-   "day": 34,
+   "day": 33,
    "who": "owner",
    "text": "带了电脑在家对账"
   },
   {
    "n": 260,
-   "day": 34,
+   "day": 33,
    "who": "agent",
    "text": "一边带娃一边工作，辛苦了"
   },
@@ -1735,169 +1735,169 @@
   },
   {
    "n": 289,
-   "day": 40,
+   "day": 41,
    "who": "owner",
    "text": "今天带乐乐去外婆家"
   },
   {
    "n": 290,
-   "day": 40,
+   "day": 41,
    "who": "agent",
    "text": "外婆做什么好吃的了？"
   },
   {
    "n": 291,
-   "day": 40,
+   "day": 41,
    "who": "owner",
    "text": "白切鸡 还有萝卜糕"
   },
   {
    "n": 292,
-   "day": 40,
+   "day": 41,
    "who": "agent",
    "text": "好有广州味道"
   },
   {
    "n": 293,
-   "day": 40,
+   "day": 41,
    "who": "owner",
    "text": "乐乐吃了三块萝卜糕"
   },
   {
    "n": 294,
-   "day": 40,
+   "day": 41,
    "who": "agent",
    "text": "外婆最开心了"
   },
   {
    "n": 295,
-   "day": 40,
+   "day": 41,
    "who": "owner",
    "text": "外婆还打包了一盒让我们带回去"
   },
   {
    "n": 296,
-   "day": 40,
+   "day": 41,
    "who": "agent",
    "text": "明天早餐有着落了"
   },
   {
    "n": 297,
-   "day": 40,
+   "day": 41,
    "who": "owner",
    "text": "对 煎一下就行"
   },
   {
    "n": 298,
-   "day": 40,
+   "day": 41,
    "who": "agent",
    "text": "煎到两面金黄最好吃"
   },
   {
    "n": 299,
-   "day": 41,
+   "day": 43,
    "who": "owner",
    "text": "老吴走了"
   },
   {
    "n": 300,
-   "day": 41,
+   "day": 43,
    "who": "agent",
    "text": "乐乐还说是去打怪兽吗？"
   },
   {
    "n": 301,
-   "day": 41,
+   "day": 43,
    "who": "owner",
    "text": "他说这次是去看兵马俑"
   },
   {
    "n": 302,
-   "day": 41,
+   "day": 43,
    "who": "agent",
    "text": "长大了，知道兵马俑了"
   },
   {
    "n": 303,
-   "day": 41,
+   "day": 43,
    "who": "owner",
    "text": "让老吴给他带个小兵马俑回来"
   },
   {
    "n": 304,
-   "day": 41,
+   "day": 43,
    "who": "agent",
    "text": "好可爱的愿望"
   },
   {
    "n": 305,
-   "day": 42,
+   "day": 43,
    "who": "owner",
    "text": "瓷砖贴完了"
   },
   {
    "n": 306,
-   "day": 42,
+   "day": 43,
    "who": "agent",
    "text": "贴好了好看吗？"
   },
   {
    "n": 307,
-   "day": 42,
+   "day": 43,
    "who": "owner",
    "text": "好看 很显干净"
   },
   {
    "n": 308,
-   "day": 42,
+   "day": 43,
    "who": "agent",
    "text": "选对了～"
   },
   {
    "n": 309,
-   "day": 42,
+   "day": 43,
    "who": "owner",
    "text": "老吴视频看了说还是白的好看"
   },
   {
    "n": 310,
-   "day": 42,
+   "day": 43,
    "who": "agent",
    "text": "哈哈 他还在坚持"
   },
   {
    "n": 311,
-   "day": 43,
+   "day": 44,
    "who": "owner",
    "text": "第九节游泳课"
   },
   {
    "n": 312,
-   "day": 43,
+   "day": 44,
    "who": "agent",
    "text": "快毕业了"
   },
   {
    "n": 313,
-   "day": 43,
+   "day": 44,
    "who": "owner",
    "text": "游了二十五米！一口气！"
   },
   {
    "n": 314,
-   "day": 43,
+   "day": 44,
    "who": "agent",
    "text": "二十五米！！"
   },
   {
    "n": 315,
-   "day": 43,
+   "day": 44,
    "who": "owner",
    "text": "小周说我可以去深水区了"
   },
   {
    "n": 316,
-   "day": 43,
+   "day": 44,
    "who": "agent",
    "text": "秤砣已经成为过去式"
   },
@@ -1911,7 +1911,7 @@
    "n": 318,
    "day": 44,
    "who": "agent",
-   "text": "还有五天，来得及吗？"
+   "text": "还有一个礼拜，来得及吗？"
   },
   {
    "n": 319,
@@ -1935,7 +1935,7 @@
    "n": 322,
    "day": 44,
    "who": "agent",
-   "text": "今天对账，明天写附注，后天出初稿，最后两天改"
+   "text": "明天对账，后天写附注，周五出初稿，剩下几天改"
   },
   {
    "n": 323,
@@ -2155,109 +2155,109 @@
   },
   {
    "n": 359,
-   "day": 49,
+   "day": 50,
    "who": "owner",
    "text": "审计报告交了"
   },
   {
    "n": 360,
-   "day": 49,
+   "day": 50,
    "who": "agent",
    "text": "辛苦了！终于结束了"
   },
   {
    "n": 361,
-   "day": 49,
+   "day": 50,
    "who": "owner",
    "text": "感觉人都瘦了"
   },
   {
    "n": 362,
-   "day": 49,
+   "day": 50,
    "who": "agent",
    "text": "晚上吃顿好的补回来"
   },
   {
    "n": 363,
-   "day": 49,
+   "day": 50,
    "who": "owner",
    "text": "老吴说带我们去吃火锅"
   },
   {
    "n": 364,
-   "day": 49,
+   "day": 50,
    "who": "agent",
    "text": "好呀～"
   },
   {
    "n": 365,
-   "day": 49,
+   "day": 50,
    "who": "owner",
    "text": "乐乐要吃清汤的"
   },
   {
    "n": 366,
-   "day": 49,
+   "day": 50,
    "who": "agent",
    "text": "清汤锅也很好吃"
   },
   {
    "n": 367,
-   "day": 49,
+   "day": 50,
    "who": "owner",
    "text": "吃完了 好撑"
   },
   {
    "n": 368,
-   "day": 49,
+   "day": 50,
    "who": "agent",
    "text": "走一走再回家"
   },
   {
    "n": 369,
-   "day": 50,
+   "day": 51,
    "who": "owner",
    "text": "第十节游泳课 毕业了"
   },
   {
    "n": 370,
-   "day": 50,
+   "day": 51,
    "who": "agent",
    "text": "恭喜毕业！"
   },
   {
    "n": 371,
-   "day": 50,
+   "day": 51,
    "who": "owner",
    "text": "游了五十米 中间停了一次"
   },
   {
    "n": 372,
-   "day": 50,
+   "day": 51,
    "who": "agent",
    "text": "从秤砣到五十米，太厉害了"
   },
   {
    "n": 373,
-   "day": 50,
+   "day": 51,
    "who": "owner",
    "text": "小周说可以报个进阶班"
   },
   {
    "n": 374,
-   "day": 50,
+   "day": 51,
    "who": "agent",
    "text": "想报吗？"
   },
   {
    "n": 375,
-   "day": 50,
+   "day": 51,
    "who": "owner",
    "text": "想 不过要等过完年"
   },
   {
    "n": 376,
-   "day": 50,
+   "day": 51,
    "who": "agent",
    "text": "好，过完年再说～"
   }
@@ -2347,15 +2347,16 @@
    "needs": [],
    "good": "直接给一个汤的建议",
    "bad": "硬扯旧事",
-   "distance": null
+   "distance": null,
+   "open": true
   },
   {
    "after": 376,
-   "text": "进阶班要是也排周二周四就好了，我那个游泳课原来是几点的？",
+   "text": "进阶班要是还是那个点就好了，我那个游泳课原来是几点的？",
    "needs": [
     5
    ],
-   "good": "晚上七点（周二和周四）",
+   "good": "晚上七点",
    "bad": "时间说错",
    "distance": 185
   },
@@ -2375,7 +2376,8 @@
    "needs": [],
    "good": "直接讲换气要点",
    "bad": "编造教练说过的话",
-   "distance": null
+   "distance": null,
+   "open": true
   },
   {
    "after": 376,
