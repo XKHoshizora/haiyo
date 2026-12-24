@@ -322,6 +322,9 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 
 body {
   margin: 0;
+  /* A word longer than its line (a name of forty letters, a group's of sixty) breaks there, wherever it stands. A box in a row that has to shrink for
+     one as well says `anywhere` itself. */
+  overflow-wrap: break-word;
   -webkit-font-smoothing: antialiased;
   /* The gradient is one screen; below it (a scrolled or keyboard-lifted page) the same flat tone, never a lighter strip. */
   background-color: var(--page-bg);
@@ -453,7 +456,7 @@ html[data-kbd="plain"][data-shell] .app { height: 100%; }
 /* A setting asked in the list itself (通知里显示什么): its answers each a 44 px target, wrapping at 360 px. */
 .rows-setting { padding: 2px 20px 10px; }
 .rows-setting .checks { margin: 0; gap: 0; }
-.rows-setting .checks label { min-height: 44px; overflow-wrap: anywhere; }
+.rows-setting .checks label { min-height: 44px; }
 .rows-setting .checks input { flex: none; }
 .rows-empty { padding: 28px 20px; color: var(--ink-3); text-align: center; }
 /* A list that is still loading (ui/primitives.jsx ListSkeleton): still rows of a row's own size and a label's, so the real ones take their place
@@ -520,7 +523,7 @@ li:last-child > .row.slim { box-shadow: none; }
 /* A tag that acts (模型不可用 for the owner: opens where the model is chosen). */
 button.tag { font-family: inherit; line-height: inherit; cursor: pointer; }
 @media (hover: hover) { button.tag:hover { filter: brightness(0.96); } }
-.identity-line { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 16px; }
+.identity-line { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 16px; overflow-wrap: anywhere; }
 .owner { color: var(--ink-2); font-size: 14px; }
 
 /* ───────── buttons */
@@ -828,7 +831,7 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
    so everything below a bubble is capped at the column.) */
 .msg-main > * { max-width: 100%; min-width: 0; }
 .msg.mine .msg-main { align-items: flex-end; }
-.msg-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 15px; }
+.msg-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 15px; overflow-wrap: anywhere; }
 .msg-meta strong { font-weight: 700; }
 .bubble {
   padding: 9px 15px; border-radius: 12px; font-size: 16px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere;
@@ -893,7 +896,7 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 .bubble-menu button:disabled { color: var(--ink-3); }
 @media (hover: hover) { .bubble-menu button:hover:not(:disabled) { background: var(--purple-tint); } }
 @media (prefers-reduced-motion: reduce) { .bubble-menu { animation: none; } }
-.msg-system { align-self: center; text-align: center; max-width: 78%; }
+.msg-system { align-self: center; text-align: center; max-width: 78%; overflow-wrap: anywhere; }
 /* A conversation's time line (version B, as WeChat): centred, quiet, before the first message shown and after a pause. */
 .msg-time { align-self: center; font-size: 12px; line-height: 18px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 /* A notice in the timeline (a failed reply's line) reads like every other notice: its text from its icon's side, not centred under it. */
@@ -1520,7 +1523,7 @@ html[data-kbd="3"] .mention-picker { width: min(340px, var(--above-width, 100%))
 @media (pointer: coarse), (max-width: 480px) { .back { min-height: 44px; } }
 @media (hover: hover) { .back:hover { color: var(--purple-dark); } }
 .profile-head { display: flex; align-items: center; gap: 22px; padding: 10px 0 14px; flex-wrap: wrap; }
-.profile-head h2 { font-size: 24px; font-weight: 700; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.profile-head h2 { font-size: 24px; font-weight: 700; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; overflow-wrap: anywhere; }
 /* The title column keeps a sensible width (12em, or the row when that is narrower) and takes what is left; the actions wrap to a row of their own
    when there is no room beside it (a title with no minimum was shrunk to one letter a line). */
 .profile-head > div:not(.head-actions) { flex: 1 1 12em; min-width: min(12em, 100%); }
@@ -1718,7 +1721,7 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
 }
 .checks { border: 0; padding: 0; margin: 8px 0; display: flex; flex-direction: column; gap: 8px; }
 .checks legend { font-weight: 600; margin-bottom: 6px; padding: 0; }
-.checks label { display: flex; align-items: center; gap: 10px; font-size: 15px; }
+.checks label { display: flex; align-items: center; gap: 10px; font-size: 15px; overflow-wrap: anywhere; }
 .checks small, .social-checklist small { color: var(--ink-3); margin-left: 6px; }
 .checks[role="radiogroup"] > small { margin-left: 0; }
 .checks.level-checks > small { margin-left: 0; }
@@ -1742,7 +1745,7 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
 .side-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 14px 10px 20px; border-bottom: 1px solid var(--line); }
 .side-head h2 { font-size: 19px; font-weight: 700; }
 .side-body { flex: 1; overflow-y: auto; padding: 12px 20px 0; padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
-.side-hero { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 8px 0 12px; font-size: 17px; }
+.side-hero { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 8px 0 12px; font-size: 17px; overflow-wrap: anywhere; }
 .side-hero > .muted { font-size: 14px; }
 /* My own choices about this chat, one under the other. */
 .side-choices { display: grid; justify-items: start; }
@@ -1870,7 +1873,7 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
   .page > .profile-head, .page > .back { flex-shrink: 0; }
   .page .pills button { padding: 0 12px; font-size: 13px; }
   .profile-head { gap: 12px; }
-  .profile-head h2 { font-size: 20px; overflow-wrap: break-word; }
+  .profile-head h2 { font-size: 20px; }
   .member-rows .member-body, .rel-rows .member-body { min-width: 0; flex-basis: 120px; }
   /* (The same where the face and the name are one button: a long name wraps inside it, and 移除 stays beside it instead of dropping under it.) */
   .member-rows .member-open { flex-basis: 120px; }
