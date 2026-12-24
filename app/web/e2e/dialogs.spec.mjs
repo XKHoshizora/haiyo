@@ -1,14 +1,15 @@
 // Every modal surface in a real browser, on a 402 px phone (touch): the page behind is inert (`#root`), the focus is in
 // the dialog and Tab stays there, Esc closes it and the focus is back on what opened it, and Back closes the dialog only — the
 // address and the page under it stay. One screenshot of each (E2E_DIALOG_SHOTS: the folder; else test-results/dialog-shots).
-// Then, at 375 px, the focus after opening a conversation and after Back, the tab's title, and the toast's live region and taps.
+// Then, at 375 px, the focus after opening a conversation and after Back, the tab's title, and the toast's live region and taps; and the
+// chat's box with the cursor in it where the list stands beside the chat.
 // (Composition — Pinyin, Japanese — is driven by its events in tests/keys.test.jsx; a real input method needs a person.)
 import path from "node:path";
 import { mkdirSync } from "node:fs";
 import { test, expect } from "./support/fixtures.mjs";
 import { befriend, createGroupApi, uniq } from "./support/accounts.mjs";
 import { addApi, agentApi } from "./support/tools.mjs";
-import { chatPane, goTo, listRow, openAgentDetail, openChat, openContact, pickAvatarUi, sendFile } from "./support/app.mjs";
+import { chatPane, composer, goTo, listRow, openAgentDetail, openChat, openContact, pickAvatarUi, sendFile } from "./support/app.mjs";
 import { png } from "./support/files.mjs";
 import { OUTPUT_DIR } from "./support/env.mjs";
 
@@ -310,6 +311,39 @@ test("at 375 px the focus follows the page: a conversation's heading, then the r
   await expect(row).toBeFocused();
   // Nothing is ever left on <body>.
   expect(await page.evaluate(() => document.activeElement !== document.body)).toBe(true);
+});
+
+test("beside its list a chat opened by a click or Enter has the cursor in its box: what is typed next is in it, after a draft; not on a touch screen", async ({ people }) => {
+  const wide = { viewport: { width: 1100, height: 800 } };
+  const ann = await people.member("Ann", { contextOptions: wide });
+  const bo = await people.member("Bo");
+  const cy = await people.member("Cy", { contextOptions: { ...wide, hasTouch: true, isMobile: true } });
+  await befriend(ann, bo);
+  await befriend(ann, cy);
+  const page = ann.page;
+  await goTo(page, "消息");
+  await listRow(page, bo.displayName).first().click();
+  const box = composer(chatPane(page, bo.displayName));
+  await expect(box).toBeFocused();
+  await page.keyboard.type("明天");
+  await expect(box).toHaveValue("明天");
+  await listRow(page, cy.displayName).first().focus();
+  await page.keyboard.press("Enter");
+  await expect(composer(chatPane(page, cy.displayName))).toBeFocused();
+  await expect(composer(chatPane(page, cy.displayName))).toHaveValue("");
+  // Held a little long, the Enter that opens the chat neither sends its draft nor adds a line to it.
+  await listRow(page, bo.displayName).first().focus();
+  for (let i = 0; i < 4; i += 1) await page.keyboard.down("Enter");
+  await page.keyboard.up("Enter");
+  await expect(box).toBeFocused();
+  await page.keyboard.type("见");
+  await expect(box).toHaveValue("明天见");
+
+  await goTo(cy.page, "消息");
+  await listRow(cy.page, ann.displayName).first().tap();
+  const theirs = chatPane(cy.page, ann.displayName);
+  await expect(theirs).toBeVisible();
+  await expect(composer(theirs)).not.toBeFocused();
 });
 
 test("the toast: a live region there before any message, at the top inside the safe area, and a tap goes through it", async ({ people }) => {

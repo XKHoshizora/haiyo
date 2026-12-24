@@ -28,6 +28,8 @@ export function emptyState(me = null) {
       focus: null,
       /** Words to look for in a chat that is being opened: {convId, q}. */
       find: null,
+      /** How many chats were opened to be written in, not only read (state/reducer.js): each puts the cursor in the chat's box (ui/routeFocus.js). */
+      toWrite: 0,
       /** The active page from SETTINGS_PAGES. */
       settingsPage: "profile",
       /** The provider form shown on the providers page: "new", a provider id, or null (the list). */

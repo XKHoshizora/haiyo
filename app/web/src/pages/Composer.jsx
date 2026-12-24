@@ -462,7 +462,8 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
       else if(matches[selected]) chooseMention(matches[selected]);
       return;
     }
-    if(isEnter(e) && !e.shiftKey) {e.preventDefault();send();return;}
+    // (Held down it sends nothing more: it may be the Enter that opened this chat, over a draft.)
+    if(isEnter(e) && !e.shiftKey) {e.preventDefault();if(!e.repeat)send();return;}
     // A tag deletes as a unit: the browser's own Backspace (Delete) takes the selection, so all of the tag is selected first.
     if((e.key==="Backspace" || e.key==="Delete") && !e.ctrlKey && !e.metaKey && !e.altKey) {
       const el = e.currentTarget;
