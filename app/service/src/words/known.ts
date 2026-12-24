@@ -39,16 +39,18 @@ async function recordOpens(q: Queryable): Promise<boolean> {
 }
 
 /**
- * Refuses a database where words were locked with a key this process does not hold. A key's record is made by its first start that locks
- * (`locks`): while nothing is locked, a mistyped key has done no harm and leaves nothing behind that would keep the right one out.
+ * Refuses a database where words were locked with a key this process does not hold, and one that could not say so. A key's record is made by
+ * its first start that locks (`locks`): while nothing is locked, a mistyped key has done no harm and leaves nothing behind that would keep
+ * the right one out.
  */
 export async function checkTextKeys(db: Db, locks: boolean): Promise<void> {
   try {
     if ((await recordOpens(db)) || !locks) return;
   } catch (err) {
-    // (A schema below 177 has no such table, and nothing in it is locked.)
-    if ((err as { code?: unknown }).code === "42P01") return;
-    throw err;
+    // A schema below 177 has no such table, and nothing in it is locked. What would be from here on, nobody could tell the key of.
+    if ((err as { code?: unknown }).code !== "42P01") throw err;
+    if (!locks) return;
+    throw new Error("this database has no text_keys (migration 177), so nothing would say which key its words are locked with: apply the migrations first (`node dist/cli.js migrate`)");
   }
   // Two instances may start for the first time at once, with different keys by mistake: the second sees the first one's record.
   await db.tx(async (t) => {

@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { loadConfig } from "../src/config.ts";
+import { loadConfig, loadWordsConfig } from "../src/config.ts";
 import { AppError } from "../src/errors.ts";
 import {
   admit, bodyIsOpen, MARK, onUnopened, openText, openValue, parseTextKeys, readmitBody, readmitText, seal, sealBody, sealPiece, UNOPENED, UNOPENED_MARK, useTextKeys,
@@ -186,6 +186,11 @@ it("the service does not start without a key, and says how to make one; a config
   expect(loadConfig({ ...base, TEXT_KEYS: `3:${keyOf("a")}` }).textKeys!.locking).toBe(3);
   expect(() => loadConfig({ ...base, TEXT_KEYS: "1:notakeyatall" })).toThrow(/TEXT_KEYS: entry 1 is not/);
   expect(() => loadConfig({ ...base, TEXT_KEYS: "1:notakeyatall" })).not.toThrow(/notakeyatall/);
+  // The command line reads the two alike, and needs none of the others.
+  expect([loadWordsConfig({}), loadWordsConfig({ TEXT_SEAL: "" })]).toEqual([{ textKeys: null, sealWords: true }, { textKeys: null, sealWords: true }]);
+  expect(loadWordsConfig({ TEXT_KEYS: `3:${keyOf("a")}`, TEXT_SEAL: "read" })).toMatchObject({ textKeys: { locking: 3 }, sealWords: false });
+  expect(() => loadWordsConfig({ TEXT_SEAL: "Read" })).toThrow(/^Invalid configuration: TEXT_SEAL/);
+  expect(() => loadWordsConfig({ TEXT_KEYS: "1:notakeyatall" })).toThrow(/^Invalid configuration: TEXT_KEYS: TEXT_KEYS: entry 1 is not/);
   // (A process of its own has no key yet: this one's was given to it before the file.)
   vi.resetModules();
   const fresh = await import("../src/words/known.ts");

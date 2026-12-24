@@ -14,7 +14,7 @@ import { applyDream, applyHearsay, applyOps, closeWaiting, proposeUnlocks, vault
 import type { Op } from "../src/memory/ops.ts";
 import { hearsayCost, type NoteKind, type Rooms } from "../src/memory/store.ts";
 import { listRoomExact } from "../src/memory/write.ts";
-import { UNOPENED } from "../src/words/lock.ts";
+import { lockNewWords, UNOPENED } from "../src/words/lock.ts";
 import { api, befriend, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
@@ -221,7 +221,15 @@ it("the sentence for lost words that a form sends back alone is not written over
   const remark = (text: string) => api(app, a, "PUT", `/api/principals/${b.id}/remark`, { remark: text });
   expect((await remark("老同学")).status).toBe(200);
   const back = await loseKey(db, "contact_remarks.remark", "owner_id = $1", [a.id]);
-  expect(await remark(SENTENCE)).toEqual({ status: 409, json: { error: "words_unopened" } });
+  // (Also where new words are written open, `TEXT_SEAL=read`: what lies there is locked all the same.)
+  for (const locks of [true, false]) {
+    lockNewWords(locks);
+    try {
+      for (const sent of [SENTENCE, UNOPENED, ` ${SENTENCE}\n`]) expect(await remark(sent), `${locks}`).toEqual({ status: 409, json: { error: "words_unopened" } });
+    } finally {
+      lockNewWords(true);
+    }
+  }
   await back();
   expect((await db.query("select remark from contact_remarks where owner_id = $1", [a.id])).rows).toEqual([{ remark: "老同学" }]);
   // In a chat it is a sentence like any other: somebody tells somebody else what they see.

@@ -161,6 +161,22 @@ it("while nothing is locked yet no key leaves a record, so one start with a mist
   expect(await known()).toEqual([]);
 });
 
+it("a database without text_keys is refused while new words are locked, and only then", async () => {
+  await db.tx(async (t) => {
+    await t.query("alter table text_keys rename to text_keys_away");
+    // (A look at a table that is not there ends its transaction: each gets one of its own inside this.)
+    const start = async (locks: boolean) => {
+      await t.query("savepoint looked");
+      const said = await checkTextKeys({ query: t.query.bind(t) } as unknown as typeof db, locks).then(() => "started", (err: Error) => err.message);
+      await t.query("rollback to savepoint looked");
+      return said;
+    };
+    expect(await start(true)).toMatch(/^this database has no text_keys \(migration 177\).*node dist\/cli\.js migrate/);
+    expect(await start(false)).toBe("started");
+    await t.query("alter table text_keys_away rename to text_keys");
+  });
+});
+
 it("the first start that locks with a key keeps its known word; from then on another key under that number, or none, is refused, and told what to do", async () => {
   await db.query("delete from text_keys");
   await checkTextKeys(db, true);

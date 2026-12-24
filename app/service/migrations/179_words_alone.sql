@@ -1,5 +1,5 @@
 -- Up Migration
--- NNN. What stood beside the locked words and gave them away or needed them open (docs/design/2026-12-23-sealed-at-rest.md): the names an
+-- What stood beside the locked words and gave them away or needed them open (docs/design/2026-12-23-sealed-at-rest.md): the names an
 -- ask remembers, the text a running timer is told apart by, and hashes of words, which can be guessed at.
 
 -- An ask's record (src/errands/askback.ts) holds the names its owner typed and those they were matched with. It stood in the key, which is
@@ -36,6 +36,15 @@ create index messages_plain_fingerprint on messages ((0)) where client_fingerpri
 create index external_desk_turns_plain_hash on external_desk_turns ((0)) where hash ~ '^[0-9a-f]{64}$';
 
 -- Down Migration
+-- Refused once words are locked, as 177's: the code it leads back to cannot open them.
+do $$
+declare
+  held bigint := public.words_locked();
+begin
+  if held > 0 then
+    raise exception '179 Down refused: % stored values are locked, and the code before 177 cannot open them', held;
+  end if;
+end $$;
 -- The records go: the code before this reads them out of the keys, and an ask without one is put again. A hash made with a key cannot be made
 -- plain again: a message or a turn at the desk that is sent once more is then refused as another one, never stored twice.
 drop index external_desk_turns_plain_hash;

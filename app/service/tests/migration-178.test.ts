@@ -3,6 +3,7 @@ import { expect, it } from "vitest";
 import { lockConversation } from "../src/conversations/store.ts";
 import type { Queryable } from "../src/db.ts";
 import { insertMessage, type MessageBody } from "../src/messages/model.ts";
+import { lockNewWords } from "../src/words/lock.ts";
 import { signUp } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
@@ -19,6 +20,8 @@ const shape = async (q: Queryable): Promise<string[]> =>
 const trigrams = async (q: Queryable): Promise<string[]> => (await q.query<{ name: string }>("select indexname as name from pg_indexes where indexdef like '%gin_trgm_ops%' order by 1")).rows.map((r) => r.name);
 
 it("no index over words is left; undone, there are the four again and each question's words beside it, and applied again it makes the same", async () => {
+  // (Its Down is for a site whose words are not locked yet: words-migration.test.ts has it refuse once they are.)
+  lockNewWords(false);
   const owner = await signUp(app, "asked");
   const agent = await mustCreateAgent(app, owner);
   const id = await db.tx(async (t) => {

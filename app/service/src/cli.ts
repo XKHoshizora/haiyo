@@ -8,7 +8,7 @@ import { applyLedger, ensureAccount, formatPoints, freshAccountingDay, lockAccou
 import { mailCounts } from "./auth/mail-sender.ts";
 import { INVITE_PREFIX, MAX_INVITE_USES, listInvites } from "./auth/invites.ts";
 import { MAX_INVITE_TTL_HOURS } from "./admin/commands/invites.ts";
-import { loadConfig } from "./config.ts";
+import { loadConfig, loadWordsConfig } from "./config.ts";
 import { createDb, type Db } from "./db.ts";
 import { roleState } from "./db-role.ts";
 import { errorLine, exitOnUncaught } from "./log-errors.ts";
@@ -19,7 +19,6 @@ import { expireWhispers, removeOldWhispers, WHISPER_KEEP_DAYS, WHISPER_OPEN_DAYS
 import { deliverReminders } from "./metering/reminders.ts";
 import { askHidden } from "./prompt.ts";
 import { checkTextKeys, holdTextKeys } from "./words/known.ts";
-import { parseTextKeys } from "./words/lock.ts";
 import { CONFIRM_FLAG, DOWN_REMOVES, PRODUCTION_FLAG, migrateForDeploy, undoMigration } from "./migrate.ts";
 
 // An error a command does not catch is written as the service's log writes one (log-errors.ts): never a database error's row.
@@ -49,11 +48,11 @@ function databaseUrl(): string {
  * key's record. (`migrate` and `database:account` have to do with no word of anybody's, and run without.)
  */
 async function openDb(url: string, options?: Parameters<typeof createDb>[1]): Promise<Db> {
-  const sealWords = process.env.TEXT_SEAL !== "read";
-  holdTextKeys({ textKeys: process.env.TEXT_KEYS ? parseTextKeys(process.env.TEXT_KEYS) : null, sealWords });
+  const words = loadWordsConfig();
+  holdTextKeys(words);
   const db = createDb(url, options);
   try {
-    await checkTextKeys(db, sealWords);
+    await checkTextKeys(db, words.sealWords);
   } catch (err) {
     await db.close().catch(() => {});
     throw err;

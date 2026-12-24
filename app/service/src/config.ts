@@ -2142,13 +2142,22 @@ function mailSettings(e: { MAIL_MODE: string; MAIL_FROM?: string | undefined; MA
   return { from: e.MAIL_FROM, ...(e.MAIL_REPLY_TO === undefined ? {} : { replyTo: e.MAIL_REPLY_TO }) };
 }
 
+/** `env` as `schema` reads it, or an error that names each variable that is wrong. */
+function readEnv<T extends z.ZodType>(schema: T, env: Record<string, string | undefined>): z.output<T> {
+  const parsed = schema.safeParse(env);
+  if (parsed.success) return parsed.data;
+  const issues = parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ");
+  throw new Error(`Invalid configuration: ${issues}`);
+}
+
+const wordsOf = (e: { TEXT_KEYS: TextKeys | null; TEXT_SEAL?: "read" | undefined }): Pick<Config, "textKeys" | "sealWords"> => ({ textKeys: e.TEXT_KEYS, sealWords: e.TEXT_SEAL === undefined });
+
+/** Of the configuration, what opens and locks words: for a command, which needs little else and has to read these as the service does. */
+export const loadWordsConfig = (env: Record<string, string | undefined> = process.env): Pick<Config, "textKeys" | "sealWords"> =>
+  wordsOf(readEnv(envSchema.pick({ TEXT_KEYS: true, TEXT_SEAL: true }), env));
+
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
-  const parsed = envSchema.safeParse(env);
-  if (!parsed.success) {
-    const issues = parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ");
-    throw new Error(`Invalid configuration: ${issues}`);
-  }
-  const e = parsed.data;
+  const e = readEnv(envSchema, env);
   const appOrigin = originAlone("APP_ORIGIN", e.APP_ORIGIN, "https://example.org").origin;
   const s3Fields = [e.S3_ENDPOINT, e.S3_REGION, e.S3_BUCKET, e.S3_ACCESS_KEY_ID, e.S3_SECRET_ACCESS_KEY];
   const anyS3 = s3Fields.some((v) => v !== undefined);
@@ -2275,8 +2284,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     authSecret: e.AUTH_SECRET,
     admin: adminSettings(e),
     providerKeySecret: e.PROVIDER_KEY_SECRET,
-    textKeys: e.TEXT_KEYS,
-    sealWords: e.TEXT_SEAL === undefined,
+    ...wordsOf(e),
     siteModels: e.SITE_MODELS,
     siteModelsWarnUsdPerDay: e.SITE_MODELS_WARN_USD_PER_DAY,
     freeDailyMicro: e.FREE_DAILY_POINTS,

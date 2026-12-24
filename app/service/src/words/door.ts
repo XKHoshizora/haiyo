@@ -48,14 +48,15 @@ function admitted(value: unknown): unknown {
   return admit(JSON.stringify(value));
 }
 
-/** A parameter that goes into a locked column: its words locked. */
+/** A parameter that goes into a locked column: its words locked; with `TEXT_SEAL=read` as they are, and looked at all the same. */
 function locked(value: unknown, carries: Carries): unknown {
   if (value === null || value === undefined) return value;
   if (carries === "text") {
     const text = typeof value === "string" ? value : typeof value === "object" ? JSON.stringify(value) : String(value);
     refuseSentence(text);
-    return admit(seal(text));
+    return admit(locksNewWords() ? seal(text) : text);
   }
+  if (!locksNewWords()) return admitted(value);
   let body = value;
   if (typeof value === "string") {
     try {
@@ -74,9 +75,9 @@ const NOT_A_STATEMENT = "a statement goes to the database as its text and its va
 function admittedValues(text: string, values: unknown): unknown {
   if (values === undefined || values === null) return values;
   if (!Array.isArray(values)) throw new Error(NOT_A_STATEMENT);
-  const words = locksNewWords() ? wordsGoingIn(text) : null;
+  const words = wordsGoingIn(text);
   return values.map((value, i) => {
-    const carries = words?.get(i + 1);
+    const carries = words.get(i + 1);
     return carries ? locked(value, carries) : admitted(value);
   });
 }

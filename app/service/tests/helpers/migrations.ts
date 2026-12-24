@@ -70,16 +70,17 @@ export function migrationBefore(name: string, dir: string = MIGRATIONS_DIR): str
 
 /**
  * Takes back, newest first, every migration applied after `name` (each confirmed, through `undoMigration`, which refuses any but the
- * last applied): `name` is then the last one applied. `runMigrations` puts them back. Where 177 goes, what is locked is opened first: its
- * Down refuses otherwise, and what is under it was written open.
+ * last applied): `name` is then the last one applied. `runMigrations` puts them back. Where 177 or one after it goes, what is locked is
+ * opened first: 177 and the two after it refuse otherwise, and what is under them was written open.
  */
 export async function undoAfter(databaseUrl: string, name: string): Promise<void> {
   const later = migrationsAfter(name).reverse();
-  if (later.includes("177_words_locked")) await openWords(databaseUrl);
+  if (later.some((one) => prefix(one) >= 177)) await openWords(databaseUrl);
   for (const one of later) await undoMigration(databaseUrl, one, { quiet: true, confirmed: true });
 }
 /** As `undoAfter`, and `name` with them. */
 export async function undoFrom(databaseUrl: string, name: string): Promise<void> {
+  if (prefix(name) >= 177) await openWords(databaseUrl);
   await undoAfter(databaseUrl, name);
   await undoMigration(databaseUrl, name, { quiet: true, confirmed: true });
 }

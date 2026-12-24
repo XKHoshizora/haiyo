@@ -173,7 +173,7 @@ const HASHES = [
 
 /**
  * The hashes of words from before they had a key are hashed once more, with it: plain, a short text is found by trying. Two indexes of
- * nothing but those (migration NNN) say where they are. How many there were.
+ * nothing but those (migration 179) say where they are. How many there were.
  */
 export async function keyOldHashes({ db, stop }: Pick<JobDeps, "db" | "stop">, batch = BATCH): Promise<number> {
   let done = 0;

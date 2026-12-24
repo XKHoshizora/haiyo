@@ -9,7 +9,7 @@ import type { Kind, RowKeys } from "./resolve.ts";
  * the earlier keys by it, never by current names), and each judged key with `who` as the judge was shown it, its verdict, its score and ids.
  *
  * WHERE: the row `errand-ask:<instruction id>` of `errand_marks` (079's free key table), its JSON in `record` — a locked column (migration
- * NNN; before it the record stood in the key, in chunks), for it holds the names the owner typed. Written in the transaction that inserts
+ * 179; before it the record stood in the key, in chunks), for it holds the names the owner typed. Written in the transaction that inserts
  * the instruction, only by the copy whose insert won.
  */
 
@@ -59,7 +59,7 @@ export interface AskRecord {
   v: 2;
   reason: RecordReason;
   strong: boolean | null;
-  /** With the service's key (words/lock.ts `keyed`); plain in a record from before migration NNN. */
+  /** With the service's key (words/lock.ts `keyed`); plain in a record from before migration 179. */
   saidSha256: string;
   /** How many of A's turns the instruction joins (1, or 2–3 after clarifications). */
   turns: number;

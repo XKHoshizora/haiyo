@@ -1,5 +1,5 @@
 -- Up Migration
--- NNN. A search no longer asks the database for words, which lie locked: the service goes back through somebody's messages, each chat by
+-- A search no longer asks the database for words, which lie locked: the service goes back through somebody's messages, each chat by
 -- itself and newest first, and looks at what it has opened (docs/design/2026-12-23-sealed-at-rest.md; src/messages/walk.ts).
 --
 -- The way back through one chat by time. No index had it: with (conversation_id, seq) alone the newest eight messages of a hundred chats
@@ -22,8 +22,16 @@ alter table message_cards alter column search_text drop not null;
 update message_cards set search_text = null;
 
 -- Down Migration
--- The copy is made again from the bodies, for the search from before this one looks nowhere else. (177's Down refuses while words are
--- locked; a locked question gives a locked copy, which that search finds as little as any other locked words.)
+-- Refused once words are locked, as 177's: the code it leads back to cannot open them, and its search would find none of them.
+do $$
+declare
+  held bigint := public.words_locked();
+begin
+  if held > 0 then
+    raise exception '178 Down refused: % stored values are locked, and the code before 177 cannot open them', held;
+  end if;
+end $$;
+-- The copy is made again from the bodies, for the search from before this one looks nowhere else.
 update message_cards c set search_text = concat_ws(' ', m.body -> 'card' ->> 'question',
     (select string_agg(o, ' ' order by n) from jsonb_array_elements_text(m.body -> 'card' -> 'options') with ordinality as t (o, n)))
   from messages m where m.id = c.message_id;

@@ -10,8 +10,9 @@ import { useApp } from "./helpers/harness.ts";
 const { app, db } = useApp({ env: SITE_ENV, agentWorker: false });
 const parts = (name: string) => readFileSync(new URL(`../migrations/${name}.sql`, import.meta.url), "utf8").split("-- Down Migration") as [string, string];
 const [up, down] = parts("177_words_locked");
-const ALONE = "178_words_alone";
+const ALONE = "179_words_alone";
 const [upAlone, downAlone] = parts(ALONE);
+const [, downSearch] = parts("178_search_by_time");
 
 /** The columns, indexes, checks, functions and tables of the schema, as Postgres writes them. */
 async function shape(q: Queryable): Promise<string[]> {
@@ -25,7 +26,7 @@ async function shape(q: Queryable): Promise<string[]> {
   return rows.map((r) => r.s).sort();
 }
 
-it("177 and the one after it are undone while nothing is locked, and applied again they make the same", async () => {
+it("177 and 179 are undone while nothing is locked, and applied again they make the same", async () => {
   const before = await shape(db);
   await db.tx(async (t) => {
     await t.query(downAlone);
@@ -34,7 +35,7 @@ it("177 and the one after it are undone while nothing is locked, and applied aga
     expect(alone.filter((s) => /agent_timers_one_per_ask/.test(s))).toEqual([expect.stringMatching(/said_seq, rule, what\)/)]);
     await t.query(down);
     const without = await shape(t);
-    expect(without.filter((s) => /words_open|text_keys|words_found/.test(s))).toEqual([]);
+    expect(without.filter((s) => /words_open|words_locked|text_keys|words_found/.test(s))).toEqual([]);
     expect(without.filter((s) => /char_length\(text\).* 9000/.test(s))).toHaveLength(2);
     await t.query(up);
     expect(await shape(t)).toEqual(alone);
@@ -45,18 +46,24 @@ it("177 and the one after it are undone while nothing is locked, and applied aga
   expect(DOWN_REMOVES[ALONE]).toMatch(/errand_marks\.record.*agent_timers\.what_mac/);
 });
 
-it("177's Down refuses while a text or a body is locked, says how many, and changes nothing", async () => {
+it("the Downs of 177 and of the two after it refuse while a text or a body is locked, say how many, and change nothing", async () => {
   const who = await signUp(app, "undone");
   await db.query("insert into owner_notes (owner_id, text) values ($1, $2)", [who.id, seal("locked")]);
   const agent = await mustCreateAgent(app, who);
   await db.query("insert into memory_changes (owner_id, agent_id, status, ops, resolved_at) values ($1, $2, 'undone', $3::jsonb, now())", [who.id, agent.id, JSON.stringify(sealBody([{ op: "add", text: "locked" }]))]);
   const locked = "(select count(*) from owner_notes) + (select count(*) from memory_changes) + (select 3 * count(*) from mail_outbox) + (select count(*) from agents where persona <> '') + (select count(*) from whispers)";
   const { rows } = await db.query<{ n: string }>(`select (${locked})::text as n`);
-  await expect(db.tx(async (t) => void (await t.query(downAlone), await t.query(down)))).rejects.toThrow(`177 Down refused: ${rows[0]!.n} stored values are locked, and the code before 177 cannot open them`);
+  const before = await shape(db);
+  for (const [number, taken] of [[177, down], [178, downSearch], [179, downAlone]] as const) {
+    // (Before it takes anything away: it is the first thing the Down does.)
+    expect(taken.replace(/^--.*\n/gm, "").trimStart().startsWith("do $$"), `${number}`).toBe(true);
+    await expect(db.query(taken)).rejects.toThrow(`${number} Down refused: ${rows[0]!.n} stored values are locked, and the code before 177 cannot open them`);
+  }
+  expect(await shape(db)).toEqual(before);
   expect((await db.query<{ text: string }>("select text from owner_notes")).rows).toEqual([{ text: "locked" }]);
 });
 
-it("NNN takes what an ask remembers out of its key: whole, whatever its length and the order of its pieces; one that cannot be read goes, and no other mark is touched", async () => {
+it("179 takes what an ask remembers out of its key: whole, whatever its length and the order of its pieces; one that cannot be read goes, and no other mark is touched", async () => {
   const ids = [1, 2, 3].map((n) => `00000000-0000-4000-8000-00000000000${n}`);
   const record = (names: string) => JSON.stringify({ v: 2, asked: [names] });
   const keysOf = (id: string, text: string, pad: number) => {

@@ -75,6 +75,25 @@ create function public.words_open(body jsonb) returns boolean language sql immut
   select public.words_open_under('', body)
 $$;
 
+-- How many stored values are locked, for the Downs of this one and of the two after it, which refuse while there are any. (What the indexes
+-- below are on is every locked column.)
+create function public.words_locked() returns bigint language plpgsql stable as $$
+declare
+  place record;
+  n bigint;
+  held bigint := 0;
+begin
+  for place in
+    select tablename as t, substr(indexname, length(tablename) + 2, length(indexname) - length(tablename) - 1 - length('_open_words')) as c
+      from pg_indexes where schemaname = 'public' and indexname like '%\_open\_words'
+  loop
+    execute format('select count(*) from public.%I where strpos(%I::text, chr(64976)) > 0', place.t, place.c) into n;
+    held := held + n;
+  end loop;
+  return held;
+end
+$$;
+
 -- Lengths are the service's (its schemas and its cuts, which hold each of these already): a locked text is longer than its words. That a
 -- text is there at all stays the column's own to say.
 alter table agent_appellations drop constraint agent_appellations_appellation_check, add constraint agent_appellations_appellation_check check (appellation <> '');
@@ -145,17 +164,8 @@ create index look_reports_note_open_words on look_reports ((0)) where public.wor
 -- Before anything is locked nothing is lost by it. After, the code before 177 would show every locked word as a line of letters: refused.
 do $$
 declare
-  place record;
-  n bigint;
-  held bigint := 0;
+  held bigint := public.words_locked();
 begin
-  for place in
-    select tablename as t, substr(indexname, length(tablename) + 2, length(indexname) - length(tablename) - 1 - length('_open_words')) as c
-      from pg_indexes where schemaname = 'public' and indexname like '%\_open\_words'
-  loop
-    execute format('select count(*) from public.%I where strpos(%I::text, chr(64976)) > 0', place.t, place.c) into n;
-    held := held + n;
-  end loop;
   if held > 0 then
     raise exception '177 Down refused: % stored values are locked, and the code before 177 cannot open them', held;
   end if;
@@ -220,6 +230,7 @@ alter table agent_manners drop constraint if exists agent_manners_text_check, ad
 alter table agent_looks drop constraint if exists agent_looks_description_check, add constraint agent_looks_description_check check (char_length(description) <= 20000);
 alter table agent_hearsay drop constraint if exists agent_hearsay_text_check, add constraint agent_hearsay_text_check check (char_length(text) between 1 and 600);
 alter table agent_appellations drop constraint if exists agent_appellations_appellation_check, add constraint agent_appellations_appellation_check check (char_length(appellation) between 1 and 20);
+drop function public.words_locked();
 drop function public.words_open(jsonb);
 drop function public.words_open_under(text, jsonb);
 drop function public.words_open(text);

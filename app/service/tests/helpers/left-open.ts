@@ -3,14 +3,14 @@ import { expect } from "vitest";
 import type { Db } from "../../src/db.ts";
 import { openPlaces } from "../../src/words/job.ts";
 import { locksNewWords } from "../../src/words/lock.ts";
-import { ownWordsIn } from "../../src/words/statement.ts";
+import { ownWordsIn, unknownIn } from "../../src/words/statement.ts";
 import { textsOf } from "./sql-texts.ts";
 
 /**
  * Whatever a test made the service write is locked: asked after every test of every file (harness.ts), by the indexes of open rows. So each
  * route, worker and command that any test goes through is held to it, those of next year too, and nobody has to think of it.
  *
- * What a test's own statement holds (`insert into owner_notes … values ($1, 'a note')`) is no word of the service's and lies open: the
+ * What a test's own statement holds or makes (`insert into owner_notes … values ($1, 'a note')`, `… 'note ' || i`) is no word of the service's and lies open: the
  * columns such a statement of this file, or of a helper, writes are not asked about. A file that writes open rows on purpose says so
  * (`useApp({ openWords: true })`).
  */
@@ -34,7 +34,7 @@ function ownPlaces(file: string): Set<string> {
       // (What the test puts into its statement with `${…}` stands there too: as a text of its own, or inside one.)
       for (const sql of [text, text.replaceAll(" x_ ", " 'x' ")]) {
         try {
-          for (const place of ownWordsIn(sql)) places.add(place);
+          for (const place of [...ownWordsIn(sql), ...unknownIn(sql)]) places.add(place);
         } catch {
           // (One the door would refuse never ran.)
         }

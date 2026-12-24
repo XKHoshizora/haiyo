@@ -1217,21 +1217,21 @@ without `TEXT_KEYS` (Configuration). On a large site the indexes take a while to
 Its Down refuses while anything is locked (`tests/words-migration.test.ts`):
 `node dist/cli.js migrate:down --name 177_words_locked --i-understand-this-deletes-data --in-production`.
 
-**Migration NNN (`178_words_alone.sql`).** It moves what stood beside the locked words and gave them away (Words are locked where they lie): what an
+**Migration 179 (`179_words_alone.sql`).** It moves what stood beside the locked words and gave them away (Words are locked where they lie): what an
 ask remembers of names goes from `errand_marks.key` into a column of its own, `record`, and the key keeps the instruction's id alone; a running timer is
 told from another by `agent_timers.what_mac`, a hash made with a key, no longer by its text (the unique index `agent_timers_one_per_ask` is made again);
 and two small indexes say which hashes of words are still ones without a key. The version before it reads the asks' records out of the keys: run it
-with the service stopped, or an ask that waits then is put once more. Its Down drops those records, so the asks that wait are put again, and leaves
+with the service stopped, or an ask that waits then is put once more. Its Down refuses while anything is locked, as 177's does. Otherwise it drops those records, so the asks that wait are put again, and leaves
 the hashes as they are: a message or a turn at the desk that is sent once more is then refused as another one, never stored twice
 (`tests/words-migration.test.ts`):
-`node dist/cli.js migrate:down --name 178_words_alone --i-understand-this-deletes-data --in-production`.
+`node dist/cli.js migrate:down --name 179_words_alone --i-understand-this-deletes-data --in-production`.
 
-**Migration NNN (`178_search_by_time.sql`).** It adds the index a search goes back by, `messages_by_time` on `messages`
+**Migration 178 (`178_search_by_time.sql`).** It adds the index a search goes back by, `messages_by_time` on `messages`
 `(conversation_id, created_at, seq)`, and drops the four trigram indexes the search in the database stood on (messages' text, one file's
 name, every file's names, `message_cards.search_text`): on locked words they find nothing. `message_cards.search_text` is no longer written
 and is emptied; its column goes with a later release, as the version before this one still writes it. It makes the index without
 `concurrently`, so messages wait to be written meanwhile (1.2 s for 300 000 of them on a small machine): run it with the service stopped,
-also because a search of the version before it has no index left. `pg_trgm` stays: its Down needs it, which fills `search_text` from the
+also because a search of the version before it has no index left. `pg_trgm` stays: its Down needs it, which refuses while anything is locked, as 177's does, and otherwise fills `search_text` from the
 questions again and rebuilds the four indexes (`tests/migration-178.test.ts`):
 `node dist/cli.js migrate:down --name 178_search_by_time --i-understand-this-deletes-data --in-production`.
 
