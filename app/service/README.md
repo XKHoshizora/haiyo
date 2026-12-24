@@ -5182,6 +5182,19 @@ signed-in person accepts the documents in force (Terms, above); accepting them a
 `{"termsAccepted": true}`. Errors: 409 `terms_outdated` (a version that is not the one in force), 400 `invalid_request`
 (`adult` not `true`, a field missing). Limit: 10 per minute per person.
 
+#### `GET /api/me/data`
+
+*Session: required.* → 200 `{"ok": true}`: a download of one's own data may start now. Errors: 409 `download_running` (one of this
+person's is still under way), 503 `busy` (two are, which is all the site makes at once). The page asks this first, because a refusal of
+the file itself is a page the browser cannot show.
+
+#### `GET /api/me/data.zip`
+
+*Session: required.* 下载我的数据 (`src/mydata/`; what is in it, and how it streams: docs/design/2026-12-24-my-data.md): one zip with
+everything of the caller's that the app shows them at that moment — `打开我.html` and the pages it leads to, one a chat and one an Agent, which
+need neither a network nor a script, and `data.json` for a program. The answer has no length; one that was cut short (the session ended, the
+service stopped) is no zip that opens. Errors, before the first byte: those of `GET /api/me/data`.
+
 #### `POST /api/me/delete`
 
 *Session: required (also before the terms are accepted).* Body `{"password": string}` (1–128). 删除账号 (`src/accounts/deletion.ts`): the

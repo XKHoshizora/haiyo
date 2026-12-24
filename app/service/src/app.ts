@@ -76,6 +76,7 @@ import { buildExternal, externalWanted } from "./agents/external/wire.ts";
 import { registerRunMcp, RUN_MCP_CALLS_PER_MINUTE } from "./mcp/server.ts";
 import { registerAgentRoutes } from "./agents/routes.ts";
 import { registerMemoryRoutes } from "./memory/routes.ts";
+import { registerMyDataRoutes } from "./mydata/routes.ts";
 import { createAgentWorker, SHUTDOWN_GRACE_MS, within, type AgentWorker } from "./agents/runtime/worker.ts";
 import { registerPrincipalRoutes } from "./principals/routes.ts";
 import { createJudge, type Judge } from "./judge/client.ts";
@@ -1392,6 +1393,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   registerAuthRoutes(app, config.rateLimitScale, answerFloor);
   registerSessionRoutes(app);
   registerDeletionRoutes(app);
+  registerMyDataRoutes(app);
   registerPrincipalRoutes(app);
   registerSocialRoutes(app);
   registerAgentContactRoutes(app);

@@ -46,8 +46,8 @@ export const copyAction = (dispatch, words) => ({
   run: async () => dispatch({ type: "toast", text: (await copyText(words)) ? "已复制" : "没能复制，请再试一次" }),
 });
 
-/** Downloads `url` as `name`: a link that is pressed, so nothing navigates and the page stays as it is. */
-function save(url, name) {
+/** Downloads `url` as `name` ("": as the answer calls it): a link that is pressed, so nothing navigates and the page stays as it is. */
+export function save(url, name) {
   const link = document.createElement("a");
   link.href = url;
   link.download = name;
