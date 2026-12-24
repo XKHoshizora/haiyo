@@ -119,6 +119,12 @@ describe("the line under an answer", () => {
     for (const seq of [2, 3]) expect(within(lineIn(seq)).getByRole("button", { name: "停掉" })).toBeTruthy();
   });
 
+  it("one that had paused and is stopped offers no 撤销: taken back it would run, which it did not", async () => {
+    await openChat({ timers: [timer({ state: "paused", why: "unread", next: null })] });
+    await click(within(lineIn(2)).getByRole("button", { name: "停掉" }));
+    expect(toast().textContent).toBe("已停掉");
+  });
+
   it("撤销 that comes too late says why; a 停掉 that did not go through offers none", async () => {
     await openChat({ api: { resumeTimer: vi.fn(async () => Promise.reject(apiError(409, "timer_past"))) } });
     await click(within(lineIn(3)).getByRole("button", { name: "停掉" }));

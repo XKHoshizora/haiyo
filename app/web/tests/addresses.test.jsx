@@ -67,7 +67,7 @@ describe("what is an e-mail address", () => {
   ])("%s", (text, shown) => expect(mails(text)).toEqual([[shown, `mailto:${shown}`]]));
 
   it.each([
-    "@example.org", "me@", "me@example", "me@例.org", "me@1.2.3", "git@github.com:a/b.git", "a@b@example.org", "o'brien@example.org", "josé@example.org", "me@example.org/x", "me@example.org_x",
+    "@example.org", "me@", "me@example", "me@例.org", "me@1.2.3", "git@github.com:a/b.git", "a@b@example.org", "o'brien@example.org", "josé@example.org", "sales=jp@example.org", "me@example.org/x", "me@example.org_x",
     "https://me:secret@example.org", "https://me@example.org/", "ftp://me@example.org", "example.org/@me@example.net", "example.com/?to=me@example.org", `${"a".repeat(70)}@example.org`, "\u017fme@example.org",
   ])("not %s", (text) => expect(mails(text)).toEqual([]));
 

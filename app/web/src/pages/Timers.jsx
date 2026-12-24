@@ -210,8 +210,9 @@ export function TimerLine({ timer, page = false, onChanged }) {
     if (r.ok) done(r.value, null, true);
     else dispatch({ type: "toast", text: r.text });
   };
+  // (Taken back it runs. One that had paused did not: nothing to take back there.)
   const stop = async () => {
-    if (await act(() => actions.stopTimer(timer.id))) dispatch({ type: "toast", text: "已停掉", undo: takeBack });
+    if (await act(() => actions.stopTimer(timer.id))) dispatch({ type: "toast", text: "已停掉", ...(on ? { undo: takeBack } : {}) });
   };
   const timeChanged = (next, error, gone) => {
     done(next, error, gone);

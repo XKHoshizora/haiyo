@@ -228,6 +228,10 @@ describe("the 关于我 room on the Settings page", () => {
     const box = () => inRoom("关于我").queryByRole("searchbox", { name: "搜索记下的内容" });
     typeInto(box(), "第 1");
     expect(rowsOf(room("关于我")).map((li) => li.querySelector(".memory-text").textContent)).toEqual(["第 10 条", "第 1 条"]);
+    // Found in the vault alone: nothing above it says that there is none.
+    typeInto(box(), "第 3");
+    expect(rowsOf(room("关于我"))).toHaveLength(1);
+    expect(inRoom("关于我").queryByText("没有找到")).toBeNull();
     typeInto(box(), "没有这句");
     expect(rowsOf(room("关于我"))).toHaveLength(0);
     expect(inRoom("关于我").getByText("没有找到")).toBeTruthy();

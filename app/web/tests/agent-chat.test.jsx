@@ -1457,6 +1457,12 @@ describe("the status line of a failed reply", () => {
       expect(retry()).toBeNull();
     });
 
+    it("nor does another model that costs nothing bring it for the one that is chosen", async () => {
+      const { transport } = await openAgentChat({ api: { getUsage: vi.fn(async () => usageOf({ ...spent, canStartFreeReply: true })) } });
+      await runPush(transport, short({ resetsAt: RESETS }));
+      expect(retry()).toBeNull();
+    });
+
     it("not while it is not known yet, nor when it could not be read", async () => {
       const { transport } = await openAgentChat({ api: { getUsage: vi.fn(async () => Promise.reject(apiError(500, "internal"))) } });
       await runPush(transport, short({ resetsAt: RESETS }));

@@ -176,8 +176,9 @@ export function registerTimerRoutes(app: FastifyInstance, { now = () => new Date
       if (row === null) throw notFound();
       const clock = await ownerClock(t, row.owner_id);
       const after = await fn(t, row, clock);
-      const stay = row.owner_id === meId ? null : await currentMembership(t, row.conversation_id, meId);
-      return { row: after ?? row, zone: clock.zone, changed: after !== null, seesFrom: stay?.joinedSeq ?? null };
+      // (Taken out of the group meanwhile: nothing there is theirs to read.)
+      const seesFrom = row.owner_id === meId ? null : ((await currentMembership(t, row.conversation_id, meId))?.joinedSeq ?? Infinity);
+      return { row: after ?? row, zone: clock.zone, changed: after !== null, seesFrom };
     });
     if (done.changed) changed(done.row.conversation_id);
     const { rows } = await db.query<ViewRow>(`${VIEW_SQL} where t.id = $1`, [id]);

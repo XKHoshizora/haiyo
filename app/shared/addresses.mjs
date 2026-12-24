@@ -149,7 +149,7 @@ export function writtenAddresses(text) {
 const MAIL_LABEL = "[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?";
 /** An e-mail address as nearly all are written. What touches it and may be a piece of it (`o'brien@…`, `…@github.com:a/b`) makes it none: rather than a letter to somebody else. */
 const MAIL = new RegExp(
-  "(?<![\\p{Script=Latin}\\p{N}._%+@/-]|[\\p{Script=Latin}\\p{N}]['&!#$*^{|}~])" +
+  "(?<![\\p{Script=Latin}\\p{N}._%+=@/-]|[\\p{Script=Latin}\\p{N}]['&!#$*^{|}~])" +
     `[A-Za-z0-9](?:[A-Za-z0-9._+-]{0,62}[A-Za-z0-9_])?@(?:${MAIL_LABEL}\\.)+[A-Za-z]{2,24}` +
     "(?![\\p{Script=Latin}\\p{N}_@/-]|[.:][A-Za-z0-9])",
   "gu",

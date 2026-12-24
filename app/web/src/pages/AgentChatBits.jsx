@@ -570,8 +570,11 @@ export function NoModelNotice({ agent }) {
   );
 }
 
-/** Whether what is left of my points (`usage`, as just read) pays for a reply of a site model of `tier` now. */
-const paysFor = (tier, usage) => tier === "none" || hasBalance(usage?.balance) || (tier === "free" && usage?.canStartFreeReply === true);
+/**
+ * Whether what is left of my points (`usage`, as just read) pays for a reply of a site model of `tier` now. (Not by `canStartFreeReply`: that
+ * is true as well where some other model costs nothing.)
+ */
+const paysFor = (tier, usage) => tier === "none" || hasBalance(usage?.balance) || (tier === "free" && usage?.free?.usedUp === false);
 
 function QuotaAction({ agent }) {
   const { state, dispatch } = useStore();

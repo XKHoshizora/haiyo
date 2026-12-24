@@ -411,7 +411,7 @@ export function MemoryRoom({ agentId = null, agentName, title, helper, memory })
       {many && <SearchBox value={query} onChange={setQuery} placeholder="搜索记下的内容" />}
       <ul className="memory-rows memory-open">
         {open.map(row)}
-        {open.length === 0 && <li className="rows-empty">{q ? "没有找到" : "还没有记下的内容"}</li>}
+        {open.length === 0 && !(q && vault.length > 0) && <li className="rows-empty">{q ? "没有找到" : "还没有记下的内容"}</li>}
       </ul>
       <div className="memory-vault">
         <h4>保险箱 · {vault.length} 条</h4>
