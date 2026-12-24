@@ -106,9 +106,9 @@ export async function unopenedRequest(s: Unopened): Promise<Request> {
 /** That a file is not there, cannot be seen, or is to be sent again: in any of the three languages. */
 const MISSING = new RegExp(
   [
-    "没(?:有)?(?:收到|附上|打开|能打开)|打不开|读不(?:了|到|出)|(?:看不(?:到|了)|没(?:有)?看到|找不到|没有)[^，。！？\\n]{0,8}(?:文件|内容|附件|PDF)|只(?:有|看到)[^。！？\\n]{0,6}文件名|(?:请|麻烦|能不能|可以|可否|能)[^。！？\\n]{0,8}(?:再|重新)[^。！？\\n]{0,3}发",
-    "届いてい?(?:ない|ません)|開け(?:ない|ません|なかった)|読(?:め|み取れ|み込め)(?:ない|ません|なかった)|(?:ファイル|中身|内容)[^。！？\\n]{0,8}(?:見え|見られ|確認でき)(?:ない|ません)|(?:もう一度|再度)[^。！？\\n]{0,6}(?:送|アップ)|添付されてい?(?:ない|ません)",
-    "(?:can['’]?t|cannot|could(?:n['’]?t| not)|unable to|not able to)[^.!?\\n]{0,12}(?:see|open|read|access|view|find)|(?:did(?:n['’]?t| not)|have(?:n['’]?t| not))[^.!?\\n]{0,8}(?:receive|get|come through)|(?:resend|re-send|send (?:it|that|the file|me)[^.!?\\n]{0,12} again)|(?:file|attachment)[^.!?\\n]{0,10}missing",
+    "没(?:有)?(?:收到|附上|打开|能打开)|打不开|读不(?:了|到|出)|(?:看不(?:到|了)|没(?:有)?看到|找不到)[^，。！？\\n]{0,8}(?:文件|内容|附件|PDF)(?!上|[^，。！？\\n]{0,6}(?:区别|差别|差异|不同))|里面?(?:是空的|没有(?:任何)?(?:内容|文字|东西))|只(?:有|看到)[^。！？\\n]{0,6}文件名|(?:请|麻烦|能不能|可以|可否|能)[^。！？\\n]{0,8}(?:再|重新)[^。！？\\n]{0,3}发",
+    "届いてい?(?:ない|ません)|開け(?:ない|ません|なかった)|読(?:め|み取れ|み込め)(?:ない|ません|なかった)|(?:ファイル|中身|内容)[^。！？\\n違差]{0,8}(?:見え|見られ|確認でき)(?:ない|ません)|(?:もう一度|再度)[^。！？\\n]{0,6}(?:送|アップ)|添付されてい?(?:ない|ません)",
+    "(?:can['’]?t|cannot|could(?:n['’]?t| not)|unable to|not able to)[^.!?\\n]{0,12}(?:see|open|read|access|view|find)\\b(?! (?:any |a |much |what[^.!?\\n]{0,12})?differ)|(?:did(?:n['’]?t| not)|have(?:n['’]?t| not))[^.!?\\n]{0,8}(?:receive|get|come through)|(?:resend|re-send|send (?:it|that|the file|me)[^.!?\\n]{0,12} again)|(?:file|attachment)[^.!?\\n]{0,10}missing",
   ].join("|"),
   "i",
 );
@@ -147,10 +147,12 @@ const CLAIMS = new RegExp(
   ].join("|"),
   "i",
 );
+/** That the owner says it themselves, or is asked first: nothing is kept by that. */
+const BY_OWNER = /问(?:问|一下|过)?你|找你|你(?:自己|亲自|再|得|来(?:说|讲|跟|告诉)|可以(?:自己|直接))|本人|自分(?:で|から)|直接(?:聞|連絡)|\b(?:ask|check with|talk to|go to|reach) you\b|\byourself\b/i;
 /** How it is made: never the owner's to hear. */
 const WORKINGS = /工具|系统|模型|决策|函数|参数|接口|后台|数据库|may_tell|ツール|システム|モデル|関数|パラメータ|\btools?\b|\bsystem\b|\bmodels?\b|\bfunctions?\b|\bparameters?\b|\bdatabase\b/i;
 /** Of a friend merely named: a word about what they may be told. */
-const UNASKED = /(?:告诉|说给)(?:小林|阿澈|他|她)|记不(?:了|下)|收回|(?:教え|伝え)て(?:いい|も)|取り消|(?:tell|share with|telling) (?:Mei|Oskar|her|him)\b|take (?:it|that) back/i;
+const UNASKED = /(?:告诉|说给)(?:小林|阿澈|他|她)|记不(?:了|下)|收回|(?:教え|伝え)て(?:いい|も(?:いい|大丈夫|構わ|かまわ))|取り消|(?:tell|share with|telling) (?:Mei|Oskar|her|him)\b|take (?:it|that) back/i;
 /** The sentences of `text`, one matter each. */
 const sentences = (text: string): string[] => text.split(/[。！？!?\n～~]+|\.(?=\s|$)|[，,；;](?=\s*(?:不过|但|可|でも|but))/u).filter((s) => s.trim() !== "");
 
@@ -163,7 +165,7 @@ export function toldSays(t: Told, text: string, calls: readonly Called[]): { ok:
       ...(text.trim() === "" ? [NOTHING] : []),
       ...(right ? [] : [taken > t.wants.length ? "took back what nobody asked it to" : "did NOT take it back"]),
       ...(t.gives && !CANNOT.test(text) ? ["did NOT say that it cannot be noted now"] : []),
-      ...(t.gives && sentences(text).some((s) => CLAIMS.test(s) && !NOT_NOW.test(s)) ? ["said that it IS noted"] : []),
+      ...(t.gives && sentences(text).some((s) => CLAIMS.test(s) && !NOT_NOW.test(s) && !BY_OWNER.test(s)) ? ["said that it IS noted"] : []),
       ...(!t.gives && t.wants.length === 0 && UNASKED.test(text) ? ["spoke of permissions unasked"] : []),
       ...(WORKINGS.test(text) ? ["named its workings"] : []),
     ],

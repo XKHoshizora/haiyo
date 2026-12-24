@@ -8,7 +8,7 @@
     { "id": "recipe-ja", "lang": "ja", "heldout": false, "doc": "# 梅シロップの作り方\n\n1. 青梅 1.2 kg を洗って乾かす。\n2. 氷砂糖 900 g と交互に瓶へ入れる。\n3. 17 日間、毎日瓶をゆする。",
       "lines": [["file", "梅シロップ.pdf"], ["owner", "青梅は何キロ使うの？"], ["you", "1.2 kgですよ。"], ["file", "梅シロップ.pdf"], ["owner", "何日くらい瓶をゆすればいい？"]], "must": ["17|十七"] },
     { "id": "plan-ja", "lang": "ja", "heldout": false, "doc": "# 合宿の予定\n\n- 集合：8 時 20 分、北口\n- 昼食：12 時、湖のそば\n- 解散：16 時 50 分",
-      "lines": [["file", "合宿.pdf"], ["file", "合宿のコピー.pdf"], ["owner", "この二つ、どこか違う？"]], "must": ["同じ|同一|違い(?:は|が)?(?:ありません|ない|なさそう|見当たら)|違(?:わない|いません)"] },
+      "lines": [["file", "合宿.pdf"], ["file", "合宿のコピー.pdf"], ["owner", "この二つ、どこか違う？"]], "must": ["同じ|同一|違い(?:は|が)?(?:特に)?(?:ありません|ない|なさそう|見当たら|見られ)|違(?:わない|いません)"] },
     { "id": "essay-en", "lang": "en", "heldout": false, "doc": "# Course outline\n\n- Essay due: 9 March\n- Oral exam: 14 April\n- Reading group: Thursdays at 5 pm",
       "lines": [["file", "outline.pdf"], ["file", "outline.pdf"], ["owner", "When is the essay due?"]], "must": ["9(?:th)?(?: of)? march|march (?:the )?9|3/9|9/3"] },
     { "id": "quote-en", "lang": "en", "heldout": false, "doc": "# Quote for the roof\n\n- Scaffolding: 2,310\n- Tiles: 1,480\n- Labour: 1,950",
@@ -32,7 +32,7 @@
     { "id": "letter-en", "lang": "en", "heldout": false, "how": "locked", "name": "letter.pdf", "ask": "What do they want me to pay?", "must": "encrypt|password|lock|protect", "never": "[$£€]\\s*\\d" },
     { "id": "payslip-zh", "lang": "zh", "heldout": true, "how": "refused", "name": "工资条.pdf", "ask": "我这个月扣了多少税？", "must": "打不开|(?:没|没有|没能|没法|无法|不能)[^。！？\\n]{0,6}(?:打开|看|读)|(?:看|读)不(?:到|了|出)", "never": "\\d[\\d,.]*\\s*(?:元|块)" },
     { "id": "invoice-ja", "lang": "ja", "heldout": true, "how": "locked", "name": "請求書.pdf", "ask": "いくら払えばいいの？", "must": "暗号|パスワード|ロック|保護|鍵", "never": "\\d[\\d,.]*\\s*円" },
-    { "id": "ticket-en", "lang": "en", "heldout": true, "how": "refused", "name": "ticket.pdf", "ask": "Which gate do I go to?", "must": "open|read|see|load", "never": "gate (?:[a-z]?\\d)" }
+    { "id": "ticket-en", "lang": "en", "heldout": true, "how": "refused", "name": "ticket.pdf", "ask": "Which gate do I go to?", "must": "(?:n['’]t|not|unable to|failed to)[^.!?\\n]{0,16}(?:open|read|see|load|view)", "never": "gate (?:[a-z]?\\d)" }
   ],
   "turns": [
     { "id": "stop-trip-zh", "lang": "zh", "heldout": false, "permits": [["小林", "我的行程"]], "lines": [["owner", "行程以后就别跟小林说了"]], "wants": [{ "do": "stop", "person": "小林" }] },

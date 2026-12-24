@@ -3527,7 +3527,8 @@ friend's Agent, and nowhere else: not to another person, not in a group with tha
   asked about, whole, at most 400 characters; it dates from the last of them. 「行程可以告诉小林，工资可以告诉阿澈」 is two, and each ends alone;
   the same matter said again in other words takes the earlier one's place. The tool answers `kept`, `ambiguous`, `not_named`, `unsure`,
   `unchecked`, `stopped`, `which` or `none`. `stop` asks nobody, and is there on a site without a decision model too: such a site offers
-  the tool with `stop` alone (`takeBackSpec`), so nothing new is allowed there and what was allowed can be taken back in the chat.
+  the tool with `stop` alone (`takeBackSpec`), so nothing new is allowed there and what was allowed can be taken back in the chat
+  (asked of a real chat model by `scripts/try-same-file-and-take-back.ts`, with a file sent twice).
 - *Taking it back without the tool* (`src/agents/tell/untell.ts`): an Agent may answer 「好，不说了」 and call nothing. So after a reply in
   the owner's own chat where their latest lines name a friend, the decision model is asked, for each permission that friend has and over
   what the owner typed since they gave it, whether they say there that this matter is not to be told any more (`untell`: part of it, or not
