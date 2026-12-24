@@ -8,7 +8,8 @@
 // not ASCII belongs to it only in its path or query and only where a word begins there, after `/ = _ -` or a percent-escape
 // (`…/wiki/北京`, `?q=北京&x=1`), and then all that goes on without a space does; anywhere else the address ends before it
 // (`https://example.com看看`, `…/books很好`). An accented letter goes on in its word (`…/café`). A host holds none: rather than a link to a
-// part of it, there is none (`https://bücher.de`). A full stop, a comma, a bracket that closes what stands around it are the sentence's.
+// part of it, there is none (`https://bücher.de`). A full stop, a comma, a bracket that closes what stands around it are the sentence's; so is
+// the comma or semicolon between two addresses written without a space (`https://a.example/x,https://b.example/y`).
 //
 // Without a scheme it has to look like nothing else a chat holds: a file (`report.md`, `main.cc`), a version (`1.2.3`), a name in code or
 // of a product (`logger.info`, `java.io`, `ASP.NET`), an e-mail address. So its ending is one of these lists', in small letters where
@@ -36,6 +37,8 @@ const BEGIN = new RegExp(
 );
 const SCHEME = /https?:\/\//iy;
 const HAS_SCHEME = /^https?:\/\//i;
+/** After which an address with a scheme is one of its own: what lists put between two, and any letter that is not ASCII. */
+const BETWEEN = /[,;\u0080-\uffff]/;
 /** What a host is written with, a port and (to refuse it) a user's name included; what a path is: no quote, no bracket of a tag or a list, no table's bar, no backslash. */
 const IN_HOST = /[a-z0-9_.:@-]/i;
 const IN_PATH = /[a-z0-9!#$%&'()*+,\-./:;=?@^_{}~]/i;
@@ -89,7 +92,7 @@ const schemeAt = (text, i) => {
 /**
  * From `at`, where a host begins, to where the address may go on no further: `end`, and whether there is one (`whole`; not when a letter
  * that is not ASCII stands inside its host: `end` is then after all that touches it, so that no part of it is taken for an address).
- * One without a scheme (`bare`) also stops where one with a scheme begins, as any does after a letter that is not ASCII.
+ * One without a scheme (`bare`) also stops where one with a scheme begins, as any does after a mark `BETWEEN` two.
  */
 function reach(text, at, bare) {
   let i = at;
@@ -100,7 +103,7 @@ function reach(text, at, bare) {
     const c = text[i];
     if (c < "\x80") {
       path ||= whole && (c === "/" || c === "?" || c === "#");
-      if (!(path || !whole ? IN_PATH : IN_HOST).test(c) || ((bare || text[i - 1] > "\x7f") && (c === "h" || c === "H") && schemeAt(text, i))) break;
+      if (!(path || !whole ? IN_PATH : IN_HOST).test(c) || ((bare || BETWEEN.test(text[i - 1])) && (c === "h" || c === "H") && schemeAt(text, i))) break;
       i += 1;
       continue;
     }

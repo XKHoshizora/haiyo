@@ -49,7 +49,7 @@ describe("what is an address", () => {
 
   it("a text made to be slow is read in no time", () => {
     const started = performance.now();
-    for (const piece of ["a.", "a-", "example.org/", "www.", "https://", "example.com(", "https://a，", "www.a，", "例", "https://a.example/?", "https://a/)", "https://a例", "https://a.com例", ".", "?!.,", ")", "("])
+    for (const piece of ["a.", "a-", "example.org/", "www.", "https://", "example.com(", "https://a，", "https://a.example/,", "www.a，", "例", "https://a.example/?", "https://a/)", "https://a例", "https://a.com例", ".", "?!.,", ")", "("])
       for (const whole of ["", "https://a.example/", "www.a.example/", "https://"]) writtenAddresses(`${whole}${piece.repeat(10000)}x`);
     expect(performance.now() - started).toBeLessThan(5000);
   });
