@@ -129,8 +129,8 @@ describe("PATCH /api/me {handle}", () => {
 
     expect((await rename(xiaolin, "lin")).status).toBe(200);
     const isPrincipal = (id: string) => (e: Push) => e.type === "principal" && e.id === id;
-    expect(await sb.next(isPrincipal(xiaolin.id))).toEqual({ type: "principal", id: xiaolin.id, avatarVersion: 0, handle: "lin" });
-    expect(await sb.next(isPrincipal(agent.id))).toEqual({ type: "principal", id: agent.id, avatarVersion: 0, handle: "lin.jarvis" });
+    expect(await sb.next(isPrincipal(xiaolin.id))).toEqual({ type: "principal", id: xiaolin.id, avatarVersion: 0, handle: "lin", displayName: "xiaolin" });
+    expect(await sb.next(isPrincipal(agent.id))).toEqual({ type: "principal", id: agent.id, avatarVersion: 0, handle: "lin.jarvis", displayName: agent.name });
     expect(await sc.next(isPrincipal(xiaolin.id))).toMatchObject({ handle: "lin" });
     expect(await sx.next(isPrincipal(agent.id))).toMatchObject({ handle: "lin.jarvis" });
     await sx.next((e) => e.type === "agent" && e.id === agent.id);

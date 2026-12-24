@@ -975,7 +975,7 @@ describe("avatar changes are announced with a version", () => {
     expect(((await sync(b)).json.principals as any[]).find((p) => p.id === a.id)).toMatchObject({ avatarVersion: 0 });
     expect((await putMine(a)).statusCode).toBe(200);
     for (const who of [a, b, e, f]) {
-      expect(await sockets.get(who)!.next(isPrincipal(a.id))).toEqual({ type: "principal", id: a.id, avatarVersion: 1, handle: a.handle });
+      expect(await sockets.get(who)!.next(isPrincipal(a.id))).toEqual({ type: "principal", id: a.id, avatarVersion: 1, handle: a.handle, displayName: "alice" });
     }
     // A sentinel for the ones that must hear nothing: they receive something later, and by then the push would have come.
     await api(app, c, "POST", "/api/friend-requests", { handle: d.handle });
@@ -1000,6 +1000,31 @@ describe("avatar changes are announced with a version", () => {
     expect([got.statusCode, got.headers["cache-control"]]).toEqual([200, "private, max-age=60"]);
   });
 
+  it("a new name is told to the same people by the same push, an Agent's too", async () => {
+    const [a, b, c, d, e, f] = await people("alice", "bob", "carol", "dave", "erin", "fay");
+    const g = await group(app, b, "team", [a, f]);
+    await befriend(app, a, e);
+    const agent = await mustCreateAgent(app, a, { name: "阿福" });
+    expect((await api(app, a, "POST", `/api/conversations/${g}/members`, { principalId: agent.id })).status).toBe(201);
+    const sockets = new Map<Actor, Awaited<ReturnType<typeof connect>>>();
+    for (const who of [a, b, c, d, e, f]) sockets.set(who, await connect(app, who));
+
+    expect((await api(app, a, "PATCH", "/api/me", { displayName: "爱丽丝" })).status).toBe(200);
+    for (const who of [a, b, e, f]) {
+      expect(await sockets.get(who)!.next(isPrincipal(a.id))).toEqual({ type: "principal", id: a.id, avatarVersion: 0, handle: a.handle, displayName: "爱丽丝" });
+    }
+    // An edit of the Agent that leaves its name is its owner's alone.
+    expect((await api(app, a, "PATCH", `/api/agents/${agent.id}`, { intro: "管家" })).status).toBe(200);
+    expect((await api(app, a, "PATCH", `/api/agents/${agent.id}`, { name: "福伯" })).status).toBe(200);
+    for (const who of [a, b, f]) {
+      expect(await sockets.get(who)!.next(isPrincipal(agent.id))).toEqual({ type: "principal", id: agent.id, avatarVersion: 0, handle: agent.handle, displayName: "福伯" });
+    }
+    await api(app, c, "POST", "/api/friend-requests", { handle: d.handle });
+    await sockets.get(c)!.next((ev) => ev.type === "social");
+    await sockets.get(d)!.next((ev) => ev.type === "social");
+    for (const who of [c, d]) expect(sockets.get(who)!.events.filter((ev) => ev.type === "principal")).toEqual([]);
+  });
+
   it("a peer who shared only a group with the uploader, and has left it, hears nothing of a later change", async () => {
     const [a, b, f, c] = await people("alice", "bob", "fay", "carl");
     const g = await group(app, b, "team", [a, f]); // alice and fay are no friends: they only share this group
@@ -1010,10 +1035,11 @@ describe("avatar changes are announced with a version", () => {
     await sf.next((e) => e.type === "gone" && e.id === g);
 
     expect((await putMine(a)).statusCode).toBe(200);
+    expect((await api(app, a, "PATCH", "/api/me", { displayName: "爱丽丝" })).status).toBe(200);
     // A sentinel: fay receives something sent after the change, and by then its push would have come.
     expect((await api(app, c, "POST", "/api/friend-requests", { handle: f.handle })).status).toBe(201);
     await sf.next((e) => e.type === "social");
-    expect(sf.events.filter(isPrincipal(a.id))).toEqual([{ type: "principal", id: a.id, avatarVersion: 1, handle: a.handle }]);
+    expect(sf.events.filter(isPrincipal(a.id))).toEqual([{ type: "principal", id: a.id, avatarVersion: 1, handle: a.handle, displayName: "alice" }]);
   });
 
   it("a refused upload announces nothing", async () => {
@@ -1021,9 +1047,8 @@ describe("avatar changes are announced with a version", () => {
     await befriend(app, a, b);
     const sb = await connect(app, b);
     expect((await putMine(a, Buffer.from("<svg/>"))).statusCode).toBe(400);
-    await api(app, a, "PATCH", "/api/me", { displayName: "Alice B" }); // no push of its own; sentinel below instead
     expect((await putMine(a)).statusCode).toBe(200);
     await sb.next(isPrincipal(a.id));
-    expect(sb.events.filter(isPrincipal(a.id))).toEqual([{ type: "principal", id: a.id, avatarVersion: 1, handle: a.handle }]);
+    expect(sb.events.filter(isPrincipal(a.id))).toEqual([{ type: "principal", id: a.id, avatarVersion: 1, handle: a.handle, displayName: "alice" }]);
   });
 });

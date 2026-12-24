@@ -63,6 +63,7 @@ import {
   setLookRevision,
   setPeerRead,
   setPrincipalHandle,
+  setPrincipalName,
   setRead,
   setSiteLimits,
   stayOf,
@@ -857,12 +858,14 @@ export function start(
         agentNeed.agentIds.add(event.id);
         agentNeed.cards.add(event.id);
         return;
-      case "principal":
-        // Its avatar or its handle changed (a rename: an owner's also changes their Agents' full handles), or an Agent's look (形象): the
+      case "principal": {
+        // Its avatar, its name or its handle changed (an owner's new handle also changes their Agents' full ones), or an Agent's look (形象): the
         // revision this reader may see now, 0 for none (an open viewer of it closes).
         if (typeof event.id === "string") order.word(lookKey(event.id));
-        setModel(setLookRevision(setPrincipalHandle(setAvatarVersion(model, event.id, event.avatarVersion), event.id, event.handle), event.id, event.lookRevision));
+        const called = setPrincipalName(setPrincipalHandle(model, event.id, event.handle), event.id, event.displayName);
+        setModel(setLookRevision(setAvatarVersion(called, event.id, event.avatarVersion), event.id, event.lookRevision));
         return;
+      }
       case "removed":
         setModel(applyRemoved(model, event.conversationId, event.seq, event.recalled === true, Array.isArray(event.files) ? event.files : null));
         if (!event.files) needsCount(event.conversationId);

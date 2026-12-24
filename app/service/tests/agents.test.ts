@@ -391,7 +391,7 @@ describe("avatar announcements", () => {
     const so = await connect(app, owner);
     const sx = await connect(app, other);
     expect(await putAvatar(owner, agent.id)).toEqual({ status: 200, json: { ok: true } });
-    expect(await so.next((e) => e.type === "principal")).toEqual({ type: "principal", id: agent.id, avatarVersion: 1, handle: agent.handle });
+    expect(await so.next((e) => e.type === "principal")).toEqual({ type: "principal", id: agent.id, avatarVersion: 1, handle: agent.handle, displayName: agent.name });
     await api(app, other, "POST", "/api/friend-requests", { handle: owner.handle });
     await sx.next((e) => e.type === "social");
     expect(sx.events.filter((e) => e.type === "principal")).toEqual([]);

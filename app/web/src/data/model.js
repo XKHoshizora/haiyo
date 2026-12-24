@@ -660,19 +660,21 @@ function raiseVersionsOf(versions, principals) {
 }
 
 /**
- * A `principal` push's `handle` (a rename; an Agent's full handle follows its owner's): the latest word, set wherever the
- * principal is held — its entry, my Agent's record, me. Not a string: no change.
+ * What a `principal` push says a principal is called now (a rename; an Agent's full handle follows its owner's): the latest word, set
+ * wherever the principal is held — its entry, my Agent's record (which keeps it as `agentKey`), me. Not a string: no change.
  */
-export function setPrincipalHandle(state, principalId, handle) {
-  if (typeof principalId !== "string" || typeof handle !== "string" || handle === "") return state;
+function setPrincipalWord(state, principalId, word, key, agentKey = key) {
+  if (typeof principalId !== "string" || typeof word !== "string" || word === "") return state;
   let next = state;
   const entry = next.principals[principalId];
-  if (entry && entry.handle !== handle) next = { ...next, principals: { ...next.principals, [principalId]: { ...entry, handle } } };
+  if (entry && entry[key] !== word) next = { ...next, principals: { ...next.principals, [principalId]: { ...entry, [key]: word } } };
   const agent = next.agents?.[principalId];
-  if (agent && agent.handle !== handle) next = { ...next, agents: { ...next.agents, [principalId]: { ...agent, handle } } };
-  if (next.me?.id === principalId && next.me.handle !== handle) next = { ...next, me: { ...next.me, handle } };
+  if (agent && agent[agentKey] !== word) next = { ...next, agents: { ...next.agents, [principalId]: { ...agent, [agentKey]: word } } };
+  if (next.me?.id === principalId && next.me[key] !== word) next = { ...next, me: { ...next.me, [key]: word } };
   return next;
 }
+export const setPrincipalHandle = (state, principalId, handle) => setPrincipalWord(state, principalId, handle, "handle");
+export const setPrincipalName = (state, principalId, name) => setPrincipalWord(state, principalId, name, "displayName", "name");
 
 /**
  * My 备注名 for principal `principalId` as it is now (`remark`; null: removed) — the answer to my own change (`PUT …/remark`), or a
@@ -1865,10 +1867,7 @@ export function resetKeepingDrafts(state) {
 
 /** `PATCH /api/me` answered: my name as stored, in `me` and in my principal entry (message senders read it). */
 export function applyMyName(state, displayName) {
-  if (!state.me) return state;
-  const me = { ...state.me, displayName };
-  const entry = state.principals[me.id];
-  return { ...state, me, principals: entry ? { ...state.principals, [me.id]: { ...entry, displayName } } : state.principals };
+  return state.me ? setPrincipalName(state, state.me.id, displayName) : state;
 }
 
 /**
