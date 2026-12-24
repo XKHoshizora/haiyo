@@ -303,7 +303,7 @@ test("another person opens the look from the chat header and from its card, repo
 });
 
 // Review findings 5 and 20 (2026-12-07). Cy shares only a group with Ann's Agent (it takes no contacts: not findable by Cy), so its look is
-// hers to see; from the group's 会话资料 she opens it and reports it — with the switch on (the member's sheet: the look and 举报这张形象) and,
+// hers to see; from the group's 群资料 she opens it and reports it — with the switch on (the member's sheet: the look and 举报这张形象) and,
 // last in this file, with it off (the member row is the button that opens the picture). Keys typed into the report's note stay in the note.
 test("a group's member opens the Agent's look from its member row and reports it, with the social switch on and off; keys typed in the note stay there", async ({ people }) => {
   test.skip(!canControlService, "needs the Agent social switch on and off, which only the local suite sets");
@@ -326,7 +326,7 @@ test("a group's member opens the Agent's look from its member row and reports it
     await page.reload();
     await goTo(page, "消息");
     await listRow(page, title).first().click();
-    await chatPane(page, title).getByRole("button", { name: "会话资料" }).click();
+    await chatPane(page, title).getByRole("button", { name: "群资料" }).click();
     return page.locator(".side-col");
   };
   const reportFrom = async (scope, note, notice) => {

@@ -202,11 +202,10 @@ test("a group's avatar: the creator sets and removes it, a member sees it and ha
   await expect(listRow(bo.page, title).first().locator(".group-avatar")).toBeVisible();
   await expect(listPicture(bo.page)).toHaveCount(0);
 
-  // The creator: 群资料 → 群设置 → 更换头像 → adjust → 保存.
+  // The creator: 群资料 → 更换头像 → adjust → 保存.
   await openChat(ann.page, title);
   await chatPane(ann.page, title).getByRole("button", { name: "群资料" }).click();
   const profile = ann.page.getByRole("region", { name: "群资料" });
-  await profile.getByRole("tab", { name: "群设置" }).click();
   await expect(profile.getByRole("button", { name: "移除头像" })).toHaveCount(0);
   await saveAvatarDialog(await pickAvatarUi(ann.page, "更换头像", picture("team.png", 600, 900)));
   await expect(ann.page.getByRole("status").filter({ hasText: "群头像已更新" })).toBeVisible();
@@ -225,8 +224,7 @@ test("a group's avatar: the creator sets and removes it, a member sees it and ha
   // The member has no controls, only the picture in the group's page.
   await chatPane(bo.page, title).getByRole("button", { name: "群资料" }).click();
   const boProfile = bo.page.getByRole("region", { name: "群资料" });
-  await expect(boProfile.locator(".profile-head .group-picture img")).toBeVisible();
-  await boProfile.getByRole("tab", { name: "群设置" }).click();
+  await expect(boProfile.locator(".side-hero .group-picture img")).toBeVisible();
   await expect(boProfile.getByRole("button", { name: "退出群聊", exact: true })).toBeVisible();
   for (const name of ["更换头像", "移除头像"]) await expect(boProfile.getByRole("button", { name })).toHaveCount(0);
   await expect(boProfile.getByLabel("选择头像图片")).toHaveCount(0);

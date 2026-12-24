@@ -63,7 +63,7 @@ it.each(PROTOCOLS)("an Agent that ran at low with 全部档位 still sends low t
     const models = [{ name: model, vision: false, pdf: false, reasoning: true }];
     const made = await api(app, owner, "POST", "/api/providers", providerBody({ protocol, baseUrl: stub.baseUrl, models }));
     expect(made.status).toBe(201);
-    const created = await mustCreateAgent(app, owner, { model: { source: "provider", providerId: made.json.id, model }, proactiveReasoning: "none" });
+    const created = await mustCreateAgent(app, owner, { model: { source: "provider", providerId: made.json.id, model } });
     // The old form left the list out for 全部档位. Set the level as that service saved it: today's
     // check on an Agent save already reads the blank as the catalogue's high alone.
     await db.query("update agents set reasoning = 'low' where principal_id = $1", [created.id]);

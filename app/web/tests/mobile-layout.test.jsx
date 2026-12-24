@@ -435,19 +435,21 @@ describe("the chat header of a group", () => {
     await flush();
   };
 
-  it("on a phone 群资料 is an icon button with its name (the row has room for it beside the search and the menu)", async () => {
+  it("群资料 is the one button about the group, an icon with its name, beside the search: on a phone…", async () => {
     media([PHONE_QUERY, COARSE_QUERY]);
     await open();
     const head = document.querySelector(".chat-head");
     const button = within(head).getByRole("button", { name: "群资料" });
     expect(button.textContent).toBe("");
     expect(button.querySelector("svg")).toBeTruthy();
-    expect(within(head).getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["返回列表", "搜索本会话", "群资料", "会话资料"]);
+    expect(within(head).getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["返回列表", "搜索本会话", "群资料"]);
   });
 
-  it("on a wide screen it is the text button, as before", async () => {
+  it("…and on a wide screen", async () => {
     await open();
-    expect(within(document.querySelector(".chat-head")).getByRole("button", { name: "群资料" }).textContent).toBe("群资料");
+    const buttons = [...document.querySelectorAll(".chat-head-actions button")];
+    expect(buttons.map((b) => b.getAttribute("aria-label"))).toEqual(["搜索本会话", "群资料"]);
+    expect(buttons[1].textContent).toBe("");
   });
 });
 

@@ -142,16 +142,17 @@ export async function sendFile(page, title, file, picker = "选择文件") {
   await expectStored(chat, file.name);
 }
 
-/** The open group's 群资料 page (members tab first). */
-async function openGroupProfile(page, title) {
+/** 群资料 of the open group `title`: beside its chat, over it in a narrow window. */
+export async function openGroupProfile(page, title) {
   await chatPane(page, title).getByRole("button", { name: "群资料" }).click();
   const profile = page.getByRole("region", { name: "群资料" });
   await expect(profile).toBeVisible();
   return profile;
 }
 
-async function backToChat(page, title, profile) {
-  await profile.getByRole("button", { name: "返回群聊" }).click();
+export async function closeGroupProfile(page, title, profile) {
+  await profile.getByRole("button", { name: "关闭", exact: true }).click();
+  await expect(profile).toBeHidden();
   await expect(chatPane(page, title)).toBeVisible();
 }
 
@@ -164,7 +165,7 @@ export async function addMemberUi(page, title, name) {
   // (The row leaves the dialog as soon as the group's new member list arrives.)
   await expect(page.getByRole("status").filter({ hasText: `已添加${name}` })).toBeVisible();
   await dialog.getByRole("button", { name: "完成" }).click();
-  await backToChat(page, title, profile);
+  await closeGroupProfile(page, title, profile);
 }
 
 /** 群资料 → the member named `name` → 移除 → 确认移除 (the creator only). */
@@ -173,7 +174,7 @@ export async function removeMemberUi(page, title, name) {
   await profile.getByRole("listitem").filter({ hasText: name }).getByRole("button", { name: "移除" }).click();
   await page.getByRole("dialog", { name: `移除${name}` }).getByRole("button", { name: "确认移除" }).click();
   await expect(page.getByRole("status").filter({ hasText: `已将${name}移出群聊` })).toBeVisible();
-  await backToChat(page, title, profile);
+  await closeGroupProfile(page, title, profile);
 }
 
 /** Types `term` into the list's search box (contacts, conversations and, below them, 聊天记录). */

@@ -145,24 +145,23 @@ describe("conversation list", () => {
     expect(screen.queryByText("没有符合条件的会话")).toBeNull();
   });
 
-  it("nothing about Agents or owners in the list, its menu, the chat or the details panel", async () => {
+  it("nothing about Agents or owners in the list, its menu, the chat or the page about the group", async () => {
     await openApp();
     fireEvent.click(screen.getByRole("button", { name: "新建" }));
     expect(screen.getByRole("button", { name: /添加好友/ })).toBeTruthy();
     await openChat("周末小组");
-    fireEvent.click(screen.getByRole("button", { name: "会话资料" }));
-    // (the list header's brand name stays)
+    fireEvent.click(screen.getByRole("button", { name: "群资料" }));
+    // (the list header's brand name stays; and 添加成员 says whom its creator can add: friends, and Agents of their own)
     for (const part of [".list-col .menu", ".list-col .search", ".list-col .rows", ".main-col", ".side-col"]) {
       const node = document.querySelector(part);
-      expect(node.textContent + (node.querySelector("input,textarea")?.placeholder ?? "")).not.toMatch(/Agent|主人|插话/);
+      expect((node.textContent + (node.querySelector("input,textarea")?.placeholder ?? "")).replace("只能添加你的好友和你自己的 Agent", "")).not.toMatch(/Agent|主人|插话/);
     }
     type("@");
     expect(document.querySelector(".composer").textContent).not.toMatch(/Agent|主人/);
     expect(screen.getByRole("button", { name: "@ 会话成员" })).toBeTruthy();
     const side = document.querySelector(".side-col");
-    expect(within(side).getByText("群成员")).toBeTruthy();
+    expect(within(side).getByRole("heading", { name: "群成员" })).toBeTruthy();
     expect(within(side).getByText("谁能看到这里的消息")).toBeTruthy();
-    expect(within(side).getByRole("button", { name: "打开群资料" })).toBeTruthy();
   });
 });
 
@@ -192,7 +191,7 @@ describe("reading", () => {
     expect(Boolean(row().querySelector(".watch-dot"))).toBe(true);
     expect(row().querySelector(".badge") === null).toBe(true);
     await openChat(chat.title);
-    fireEvent.click(screen.getByRole("button", { name: "会话资料" }));
+    fireEvent.click(screen.getByRole("button", { name: "群资料" }));
     const toggle = screen.getByRole("switch", { name: "消息免打扰" });
     expect(toggle.checked).toBe(true);
     await act(async () => fireEvent.click(toggle));
@@ -1019,7 +1018,7 @@ describe("being removed while viewing (Review Focus 3)", () => {
   it("the conversation leaves the list, the main pane shows the empty state and a toast says why", async () => {
     const { transport, api } = await openApp();
     await openChat("周末小组");
-    fireEvent.click(screen.getByRole("button", { name: "会话资料" }));
+    fireEvent.click(screen.getByRole("button", { name: "群资料" }));
     expect(document.querySelector(".side-col")).toBeTruthy();
     await push(transport, { type: "gone", id: G1 });
     await flush();
