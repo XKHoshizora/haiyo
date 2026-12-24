@@ -103,10 +103,10 @@ function keep(t: Omit<Trial, "id" | "at" | "tried">, now: number): Trial {
 }
 
 /** The trial `id` of `operatorId`, still within its 10 minutes; else undefined. */
-export function trialOf(id: string, operatorId: string, now = Date.now()): Trial | undefined {
+export function trialOf(id: string, operatorId: string): Trial | undefined {
   const t = trials.get(id);
   if (t === undefined || t.operatorId !== operatorId) return undefined;
-  if (now - t.at >= TRIAL_MS) {
+  if (Date.now() - t.at >= TRIAL_MS) {
     trials.delete(id);
     return undefined;
   }

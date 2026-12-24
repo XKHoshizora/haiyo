@@ -30,7 +30,6 @@ const gateway = scriptedGateway();
 const judge = scriptedJudge();
 const { app, db, clock } = useApp({ env: SITE_ENV, models: gateway, judge, agentWorker: false, memory: true, config: { judge: JUDGE } });
 
-const MIN = 60_000;
 const memory = () => app.deps.memory!;
 const away = () => new JudgeError("network");
 /** Every question about a sorting is answered `p`; everything else a review asks, as it needs. */

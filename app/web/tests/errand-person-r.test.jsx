@@ -5,7 +5,7 @@
 // R3 — P is never told a relationship changed when one question ended; R6 — a fresh card reads 「3 天内可以回答」.
 // Fixtures stand in for the wire, as in errand-person.test.jsx; the canSend a person-card-only S really has is `no_access`.
 import "./markdown-ready.js";
-import { H, AGB, S, SA, E1, QUESTION, PEOPLE, personFixtures, opening, baseApi } from "./person-errand.js";
+import { H, AGB, S, SA, E1, PEOPLE, personFixtures, opening, baseApi } from "./person-errand.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { A1, AG1, ANN, MODELS, ME_ID, PRINCIPALS, agentConv, agentOf, agentPrincipal, syncOf, wire } from "./fixtures.js";

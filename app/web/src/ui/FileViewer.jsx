@@ -29,7 +29,7 @@ const NOT_THIS_PAGE = "这一页显示不出来，下载后查看。";
 const PDF = "application/pdf";
 
 /**
- * Whether a sent file (`data/viewmodel.js` `attachmentOf`) opens here: a PDF, a file of a kind the service can read, or one it did read,
+ * Whether a sent file (`data/viewmodel.js` `attachmentView`) opens here: a PDF, a file of a kind the service can read, or one it did read,
  * whatever its name. (A preview alone does not decide: an Agent's text file has none, nor has a file sent while the reader was busy.)
  */
 export const canOpenFile = (file) => file.mime === PDF || Boolean(file.preview) || isReadable(file.name);

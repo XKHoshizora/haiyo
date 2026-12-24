@@ -31,6 +31,12 @@ export async function remarksGiven(q: Queryable, ownerId: string, ids: readonly 
   return new Map(rows.filter((r) => didOpen(r.remark)).map((r) => [r.target_id, r.remark]));
 }
 
+/** `rows` (`id`: a principal's) as `ownerId` calls them: each with the name `ownerId` gave them, where one was given (`remarksGiven`). */
+export async function withRemarks<T extends { id: string }>(q: Queryable, ownerId: string, rows: readonly T[]): Promise<Array<T & { remark?: string }>> {
+  const remarks = await remarksGiven(q, ownerId, rows.map((r) => r.id));
+  return rows.map((r) => (remarks.has(r.id) ? { ...r, remark: remarks.get(r.id)! } : r));
+}
+
 /**
  * Slice 2: the handle (as everyone is shown it) of the ONE principal `ownerId` calls `remark`, exactly as typed — null when nobody or
  * more than one is called so. For a search's `from` in `ownerId`'s own conversation with their Agent (agents/tools/search.ts).

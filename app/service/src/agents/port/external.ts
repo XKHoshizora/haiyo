@@ -6,9 +6,9 @@ import { placeOf, type Place } from "../../social/place.ts";
 import { OthersLimit } from "../../metering/others.ts";
 import { markRead } from "../../messages/read.ts";
 import type { Ask, ExternalStanding, WithExternal, WithStanding } from "../external/authority.ts";
-import { EXTERNAL_MAY_ASK, profileOf, type ExternalProfile } from "../external/profile.ts";
+import { EXTERNAL_MAY_ASK, profileOf } from "../external/profile.ts";
 import { earlierPage } from "../external/earlier.ts";
-import { type Product, canReply, lockStanding, standingSql } from "../external/kind.ts";
+import { canReply, lockStanding, standingSql } from "../external/kind.ts";
 import type { ReadMore } from "../../mcp/server.ts";
 import { admitExternal, type Billing } from "../external/admit.ts";
 import { settleWaitingRun } from "../external/waiting.ts";
@@ -44,11 +44,11 @@ export const externalMethods = {
    * From here only what the plan itself takes from this port: the profile of the run's product, the group's room, and where a person
    * thread's messages are left out (`planIn`'s `notThreads`).
    */
-  readMore(profile: (product: Product) => ExternalProfile = profileOf): ReadMore {
+  readMore(): ReadMore {
     const { config } = this.deps;
     return (q, run, window) =>
       earlierPage(q, run, window, {
-        profile: profile(run.product),
+        profile: profileOf(run.product),
         groupTokens: config.agentGroupContextTokens,
         notThreads: run.place === "social" && config.errands.enabled,
       });

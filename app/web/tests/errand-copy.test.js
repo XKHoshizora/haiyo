@@ -57,7 +57,7 @@ describe("errandCopy", () => {
     const said = [
       ...copy.LINE_CODES.map((code) => copy.lineText(code, NAMES)),
       ...Object.values(copy).filter((f) => typeof f === "function" && f !== copy.lineText).map((f) => String(f(NAMES, 3))),
-      ...[copy.sentLine, copy.bannerTurn, copy.underReplyNotes].map((f) => f(NAMES.y, 3)),
+      ...[copy.sentLine, copy.bannerTurn].map((f) => f(NAMES.y, 3)),
     ];
     expect(said.length).toBeGreaterThan(60);
     expect(said.filter((s) => spaced.test(s))).toEqual([]);
@@ -152,7 +152,6 @@ describe("errandCopy", () => {
     expect(copy.cardWhose(NAMES, true)).toBe("你的 Agent");
     expect(copy.vaultChipText(1)).toBe("用到了保险箱里的 1 条");
     expect(copy.notesChipText(3)).toBe("参考了 3 条记忆");
-    expect(copy.vaultCountText(1)).toBe("用到了保险箱里的 1 条 ›");
     expect(copy.headerTwoOwners(NAMES)).toBe("这是小林和老周的小米的对话，老周也能看到。你发言时，对方会看到你是小林的主人。");
     expect(copy.contactRow(NAMES)).toBe("小林想和老周的小米对话 · 等待同意");
     expect(copy.receivedCause("others_limit", NAMES)).toBe("今天别人能用的额度用完了");

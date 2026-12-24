@@ -2,7 +2,7 @@ import type { FastifyBaseLogger } from "fastify";
 import { beforeEach, describe, expect, test } from "vitest";
 import { ERRAND_LINES } from "../src/conversations/system.ts";
 import type { Db } from "../src/db.ts";
-import { addAsksYou, addTargetLine, bumpCard, cardPushKey, deliver, deliverPending, errandWireOf, isEndingLine, markCardPush, ownerCardOf, type DeliverDeps } from "../src/errands/deliver.ts";
+import { addAsksYou, addTargetLine, bumpCard, cardPushKey, deliver, deliverPending, errandWireOf, isEndingLine, ownerCardOf, type DeliverDeps } from "../src/errands/deliver.ts";
 import { addDelivery, addReport, claimTurn, endErrand, oweFinal, queueSummary, readErrand } from "../src/errands/store.ts";
 import { exactTs } from "../src/memory/write.ts";
 import { insertMessage, MESSAGE_COLUMNS, toStored, type MessageRow, type StoredMessage } from "../src/messages/model.ts";
@@ -335,7 +335,7 @@ describe("the cards pushed again after every claim", () => {
     const e = (await readErrand(db, s.errand.id))!;
     await db.tx(async (t) => {
       expect(await claimTurn(t, { errandId: e.id, side: "target", turn: 1, revision: e.revision, threadSeq: e.threadSeq, next: "initiator", idle: false })).toBe(true);
-      await markCardPush(t, e.id);
+      await bumpCard(t, e.id);
     });
     pushedAgain = [];
     // No delivery pending: only the mark names the errand.
@@ -354,11 +354,11 @@ describe("the cards pushed again after every claim", () => {
     const e = (await readErrand(db, s.errand.id))!;
     await db.tx(async (t) => {
       await claimTurn(t, { errandId: e.id, side: "target", turn: 1, revision: e.revision, threadSeq: e.threadSeq, next: "initiator", idle: false });
-      await markCardPush(t, e.id);
+      await bumpCard(t, e.id);
     });
     const older = await pushMark(e.id);
     expect(older).not.toBeNull();
-    // S4 K2: what the older push renders carries the older claim's version; the newer claim, scheduled through `markCardPush`, advances it.
+    // S4 K2: what the older push renders carries the older claim's version; the newer claim, scheduled through `bumpCard`, advances it.
     const olderCopy = (await ownerCardOf(db, e.id, { errandsOn: true, socialOn: true }))!;
     // The older push's delivery: just before it lets its mark go, a newer claim commits on another connection and marks again.
     let newer: string | null = null;
@@ -370,7 +370,7 @@ describe("the cards pushed again after every claim", () => {
           await db.tx(async (t) => {
             const now = (await readErrand(t, e.id))!;
             expect(await claimTurn(t, { errandId: e.id, side: "initiator", turn: 1, revision: now.revision, threadSeq: now.threadSeq, next: "target", idle: false })).toBe(true);
-            await markCardPush(t, e.id);
+            await bumpCard(t, e.id);
           });
           newer = await pushMark(e.id);
         }
@@ -408,7 +408,7 @@ describe("the cards pushed again after every claim", () => {
     expect(pushedAgain.length).toBeGreaterThan(0);
     const pushed = await aCard(s);
     expect(pushed).toMatchObject({ turns: { initiator: 0, target: 1 }, nextSide: "initiator" });
-    // The client's rule (web/src/data/model.js `staleErrandCopy`: an incoming copy is stale iff its version is below the one held): the
+    // The client's rule (web/src/data/model.js `staleCopy`: an incoming copy is stale iff its version is below the one held): the
     // delayed copy, arriving after the push, is stale — it can never put back turns 0/0 and nextSide target.
     const stale = (held: { version: unknown }, incoming: { version: unknown }) => (incoming.version as number) < (held.version as number);
     expect(delayed.version).toBeLessThan(pushed.version as number);
@@ -434,7 +434,7 @@ describe("the cards pushed again after every claim", () => {
 
   test("fix round 2, #2: with realtime absent nothing is pushed, so the mark stays", async () => {
     const s = await delivered();
-    await db.tx((t) => markCardPush(t, s.errand.id));
+    await db.tx((t) => bumpCard(t, s.errand.id));
     const { realtime: _r, ...noRealtime } = deps();
     await deliver(noRealtime, s.errand.id);
     await deliverPending(noRealtime);

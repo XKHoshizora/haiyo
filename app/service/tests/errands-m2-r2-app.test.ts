@@ -13,7 +13,7 @@ import { scriptedGateway } from "./helpers/models.ts";
 
 /**
  * Errands milestone 2, R2 fix round 2, F3 (review finding 6): X's step through the APPLICATION as app.ts puts it together — its reply worker,
- * its port, its errands service and outbox — with the clamp lifted (`errandsBuilt`, as I3's flip will). The factory hands the port its
+ * its port, its errands service and outbox. The factory hands the port its
  * privacy judge (`judge: deps.judge`), so a step's `reveals` is judged, not failed closed; with A's judge count used up, the thread ends
  * `unavailable (judge)` and A is told §4's `privacy_spent` — the line DELIVERED into A's own conversation with X once X's final is written
  * (I3: the closing line is held until its side's final).

@@ -212,7 +212,7 @@ const publishing = new WeakMap<object, Promise<unknown>>();
 
 /**
  * Replaces `config.siteNumbers` with what is committed and returns it: at start, after a command's commit, at the page's read. One after
- * another per configuration, so a read that began before a commit never lands after the one that read it (as `publishSiteModels`).
+ * another per configuration, so a read that began before a commit never lands after the one that read it (as site-config.ts `publishSite`).
  */
 export function publishSiteNumbers(q: Queryable, config: Pick<Config, "siteNumbers">, log?: Log): Promise<SiteNumbers> {
   const before = publishing.get(config) ?? Promise.resolve();
