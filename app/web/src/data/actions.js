@@ -893,16 +893,21 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     if (!Number.isSafeInteger(target) || target < 1 || target <= conv.readSeq) return { ok: true, readSeq: conv.readSeq };
     const token = tokenFor(conversationId);
     setModel(markReading(getModel(), conversationId, target));
+    // (Where the lines after the marker are not all held, the service says how many they are: model.js `countUnread`.)
+    const answered = (confirmed) => {
+      setModel(markReadDone(getModel(), conversationId, confirmed));
+      if (getModel().conversations[conversationId]?.recount) request({ conversation: conversationId });
+    };
     try {
       const res = await api.markRead(conversationId, target);
       const confirmed = Number.isSafeInteger(res?.readSeq) ? res.readSeq : target;
-      if (!staleness(token)) setModel(markReadDone(getModel(), conversationId, confirmed));
+      if (!staleness(token)) answered(confirmed);
       return { ok: true, readSeq: confirmed };
     } catch (err) {
       const error = errorOf(err);
       if (token.epoch === epoch() && error.status === 401) signedOut();
       if (!staleness(token)) {
-        setModel(markReadDone(getModel(), conversationId, null));
+        answered(null);
         if (error.status === 404) request({ conversation: conversationId });
       }
       return { ok: false, error };
