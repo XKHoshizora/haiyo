@@ -181,18 +181,20 @@ describe("B's card", () => {
   });
 
   it.each([
-    ["done_b", { state: "done" }, "已谈完"],
-    ["ended_b", { state: "ended", endedBy: "other" }, "对方结束了这次对话。"],
-    ["ended_self", { state: "ended", endedBy: "you" }, "已结束。"],
-    ["stopped_b", { state: "ended", cause: "paused" }, "小助手没能继续回复：小助手已暂停"],
-  ])("how it ended (%s) is said on the card, not again in a line right under it; after other talk the line says it there", async (code, fields, text) => {
+    // (Y's report of it, or my own 结束, told me where I am: never a line. Else what the card says beside the line, once there is one.)
+    ["done_b", { state: "done" }, "已谈完", null],
+    ["ended_self", { state: "ended", endedBy: "you" }, "已结束。", null],
+    ["ended_b", { state: "ended", endedBy: "other" }, "对方结束了这次对话。", "已结束。"],
+    ["stopped_b", { state: "ended", cause: "paused" }, "小助手没能继续回复：小助手已暂停", "小助手已暂停"],
+  ])("how it ended (%s) is said on the card, not again in a line right under it; after other talk the line says it there, and the card no more than it does not", async (code, fields, text, beside) => {
     const line = (seq) => notice(A1, seq, "旧话", { event: "errand_line", actorId: AG1, errandId: E1, code, n: 0, card: { code } });
     await openOwn([...BASE, received(3, fields), line(4)]);
     expect(li(3).querySelector(".errand-received-state").textContent).toBe(text);
     expect(li(4)).toBeNull();
     cleanup();
     await openOwn([...BASE, received(3, fields), wire(A1, 4, ME_ID, "在吗"), line(5)]);
-    expect(li(5) === null).toBe(code === "ended_self");
+    expect(li(5) === null).toBe(beside === null);
+    expect(li(3).querySelector(".errand-received-state").textContent).toBe(beside ?? text);
   });
 
   it("a line that says more than the card (Y could not go on, for a cause the card does not name) stays", async () => {

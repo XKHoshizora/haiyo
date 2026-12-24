@@ -9,11 +9,14 @@ import React, { useEffect, useId, useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { socialErrorText } from "../data/errorTexts.js";
 import { serverNow } from "../api/serverClock.js";
+import { ME } from "../data/identities.js";
 import {
   CHANGED_SINCE,
   END,
+  ENDED_SHORT,
   NEVER_SAY,
   NOTE_GROUPS,
+  NOT_SENT,
   NOT_THIS_TIME,
   SEND_NOW,
   VAULT_NOT_SAID,
@@ -119,6 +122,25 @@ export function errandEnded(conv, errandId) {
         ((m.system.event === "errand" && m.system.card?.state === "ended") || (m.system.event === "errand_line" && ENDING_LINES.has(m.system.card?.code))),
     ),
   );
+}
+
+/** The endings no line repeats, wherever the card stands: I brought them about myself, or the Agent's report of it told me where I am. */
+const CARD_ALONE = new Set(["withdrawn", "ended_self", "done_b"]);
+/**
+ * Whether `m` is other talk to errand `errandId`: my own words, another errand, a new topic, what an Agent said at a time set before. What my
+ * Agent answered as it was asked, and what the site noted, is not.
+ */
+const otherTalk = (m, errandId) => m.from === ME || Boolean(m.timed) || m.system?.event === "topic_reset" || (m.system?.errandId ?? m.errand ?? errandId) !== errandId;
+/**
+ * How an errand ended is said once. On its card, at its foot; but once there has been other talk since the card, in the list shown, it is news
+ * and its line (`code`) says it where the reader is — then this is true, and the card says only that it is over.
+ */
+export function toldByLine(conv, errandId, code) {
+  if (!code || CARD_ALONE.has(code)) return false;
+  const list = conv.window?.messages ?? conv.messages ?? [];
+  const line = list.findLastIndex((m) => m.system?.event === "errand_line" && m.system.errandId === errandId && m.system.card?.code === code);
+  const card = list.findIndex((m) => (m.system?.event === "errand" || m.system?.event === "errand_received") && m.system.errandId === errandId);
+  return line >= 0 && (card < 0 || list.slice(card, line).some((m) => otherTalk(m, errandId)));
 }
 
 /**
@@ -536,15 +558,17 @@ export function ErrandCard({ msg, conv }) {
   const chips = hasOpening && (vaultCount > 0 || memoryCount > 0);
   // Withdrawn or ended before it was posted: the words never left, so they are drawn in the quiet colour.
   const unsent = ended && !sentTo;
+  // How it ended, where a line below says it to me already: only that it is over.
+  const over = toldByLine(conv, errandId, personWire ? card.close : endingCode) ? (unsent ? NOT_SENT : ENDED_SHORT) : null;
   // The footer's left side: the countdown, that it was sent, or how it ended (its line's own sentence).
   const footState = holding ? (
     <span className="errand-foot-state errand-countdown">{holdingLine(left)}</span>
   ) : personOpen && sentTo ? (
     <span className="errand-foot-state errand-sent">{personOpenLine(names, msLeft(card))}</span>
   ) : personClosed ? (
-    <span className="errand-foot-state errand-ending">{personClosed}</span>
+    <span className="errand-foot-state errand-ending">{over ?? personClosed}</span>
   ) : endingCode ? (
-    <span className="errand-foot-state errand-ending">{lineText(endingCode, names)}</span>
+    <span className="errand-foot-state errand-ending">{over ?? lineText(endingCode, names)}</span>
   ) : sentTo ? (
     <span className="errand-foot-state errand-sent">
       <Check size={15} aria-hidden="true" />

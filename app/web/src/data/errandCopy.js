@@ -86,6 +86,9 @@ const LINES = Object.freeze({
   unsettled,
   unsettled_b: unsettled,
 });
+/** What a card says of its end where its line, further down, says how it ended: that it is over, or that its words never left. */
+export const ENDED_SHORT = LINES.ended_self();
+export const NOT_SENT = "没有发出。";
 /** A line whose code this web does not know. */
 export const LINE_OTHER = "托办有了新进展";
 /** A line's sentence (`code`: a `LineCode`). */
