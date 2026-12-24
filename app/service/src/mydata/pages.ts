@@ -135,12 +135,12 @@ export function firstPage(f: Facts, chats: readonly Chat[], clock: Clock): strin
   const { me, settings: s, points: p } = f;
   return [
     head(`${me.name}在 ${PRODUCT_NAME} 的数据`, null),
-    soft(`${clock.moment(f.made)}下载。这些页不用联网就能看。`),
+    soft(`${clock.moment(f.made)} 下载。这些页不用联网就能看，时间按你的时区写。`),
     soft("里面是你下载那一刻在应用里看得到的内容。聊天里的图片和文件只列了名字，要保存的话，在应用里一个一个点开保存。"),
     soft("点下面的名字没有反应的话，先把整个压缩包解开，再打开这一页。"),
     chats.length === 0
       ? ""
-      : `<h2>聊天</h2>\n${list(chats.map((c, i) => `${link(chatPage(i), c.title)}${tag(CHAT_KIND[c.kind])}<br><span class="soft">最近一次 ${clock.moment(c.last)}</span>`))}`,
+      : `<h2>聊天</h2>\n${list(chats.map((c, i) => `${link(chatPage(i), c.title)}${tag(CHAT_KIND[c.kind])}<br><span class="soft">${c.last === null ? "还没有说过什么" : `最近一次 ${clock.moment(c.last)}`}</span>`))}`,
     part("我的 Agent", f.agents.map((a, i) => `${link(agentPage(i), a.name)}${handle(a.handle)}${a.deleted ? tag("已删除") : ""}`)),
     `<h2>记忆</h2>\n${list([`${link(ABOUT_PAGE, "关于我的记忆")}<br><span class="soft">${f.notesAboutYou.length} 条${f.mayBeTold.length > 0 ? `，另有 ${f.mayBeTold.length} 条“可以告诉谁”` : ""}</span>`])}`,
     `<h2>我的资料</h2>\n${rows([["昵称", me.name], ["账号名", `@${me.handle}`], ["登录邮箱", me.email]])}`,
@@ -181,7 +181,7 @@ const note = (n: Facts["notesAboutYou"][number], clock: Clock): string =>
 export function aboutPage(f: Facts, clock: Clock): string {
   return [
     head("关于我的记忆", ""),
-    soft("我的 Agent 记着的、关于我的事。标着“保险箱”的，只在单独和我聊时用。"),
+    soft("我的 Agent 记着的、关于我的事。标着“保险箱”的，只在我和 Agent 单独聊时用；一条记忆最初产生的那个群里仍会用到。"),
     f.notesAboutYou.length === 0 ? soft("还没有记下什么。") : list(f.notesAboutYou.map((n) => note(n, clock))),
     part("可以告诉谁", f.mayBeTold.map((p) => `可以告诉 ${who(p.who)}<br><span class="pre">${esc(p.matter)}</span><br><span class="soft">我的原话：<span class="pre">${esc(p.words)}</span> · ${clock.date(p.at)}</span>`)),
     FOOT,
@@ -225,15 +225,15 @@ export function agentPageOf(a: Facts["agents"][number], clock: Clock): string {
     part(`${a.name}听说的`, a.heard.map((h) => `<span class="pre">${esc(h.text)}</span><br><span class="soft">${who({ name: h.who, ...(h.handle === undefined ? {} : { handle: h.handle }) })}${h.group === undefined ? "" : ` · <bdi>${esc(h.group)}</bdi>`} · ${clock.date(h.at)}</span>`)),
     part(`${a.name}最近学到的`, a.learned.map((l) => `<span class="pre">${esc(l.text)}</span>${l.vault ? tag("保险箱") : ""}<br><span class="soft">${clock.date(l.at)}</span>`)),
     part("怎么跟我说话", a.waysOfSpeaking.map((m) => `<span class="pre">${esc(m.text)}</span>${m.inUse ? "" : tag("还在留意")}${m.said.map((x) => `<br><span class="soft">我说过：${esc(x)}</span>`).join("")}`)),
-    part("提醒", a.reminders.map((t) => `<span class="pre">${esc(t.what)}</span>${tag(TIMER[t.state] ?? t.state)}<br><span class="soft">${esc(ruleText(t.rule, clock))}${t.where === undefined ? "" : ` · <bdi>${esc(t.where)}</bdi>`}${t.next === null ? "" : ` · 下一次 ${clock.moment(t.next)}`}</span>`)),
+    part("提醒", a.reminders.map((t) => `<span class="pre">${esc(t.what)}</span>${tag(TIMER[t.state] ?? t.state)}<br><span class="soft">${esc(ruleText(t.rule, clock))}${t.where === undefined ? "" : ` · <bdi>${esc(t.where)}</bdi>`}${t.next === null || t.rule.repeat === "once" ? "" : ` · 下一次 ${clock.moment(t.next)}`}</span>`)),
     part(`${a.name}的 Agent 好友`, a.friends.map((x) => `${who(x)}<br><span class="soft"><bdi>${esc(x.owner)}</bdi>的 Agent · ${clock.date(x.since)}</span>`)),
     part(`添加了${a.name}的人`, a.contacts.map((x) => `${who(x)}${x.state === "requested" ? tag("等我同意") : ""}<br><span class="soft">${clock.date(x.since)}</span>`)),
     FOOT,
   ].join("");
 }
 
-export const chatHead = (c: Chat, clock: Clock): string =>
-  `${head(c.title, "../")}${soft(esc(CHAT_KIND[c.kind]))}${c.members.length > 2 ? soft(`${c.members.length} 个成员：${c.members.map((m) => `<bdi>${esc(m.name)}</bdi>`).join("、")}`) : ""}${soft(`时间按 ${esc(clock.zone)} 写。`)}`;
+export const chatHead = (c: Chat): string =>
+  `${head(c.title, "../")}${soft(esc(CHAT_KIND[c.kind]))}${c.members.length > 2 ? soft(`${c.members.length} 个成员：${c.members.map((m) => `<bdi>${esc(m.name)}</bdi>`).join("、")}`) : ""}`;
 export const NOTHING_SAID = soft("还没有说过什么。");
 export const chatGone = soft("你已经不在这个聊天里了，后面的没有写进来。");
 export const dayLine = (words: string): string => `<h2 class="day">${words}</h2>\n`;

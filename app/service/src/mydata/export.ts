@@ -67,7 +67,7 @@ export async function* myData(deps: Reading, me: Principal): AsyncGenerator<Data
   for (const [i, a] of facts.agents.entries()) yield { name: agentPage(i), text: one(agentPageOf(a, clock)) };
 
   async function* page(chat: Chat): AsyncGenerator<string> {
-    yield chatHead(chat, clock);
+    yield chatHead(chat);
     let day = "";
     let empty = true;
     for await (const lines of linesOf(deps, me, chat, names)) {

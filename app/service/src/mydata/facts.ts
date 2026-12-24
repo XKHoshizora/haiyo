@@ -123,8 +123,8 @@ export interface Chat {
   kind: "person" | "group" | "agent" | "agents";
   members: Who[];
   made: string;
-  /** When something was last said, of what the person may read. */
-  last: string;
+  /** When something was last said, of what the person may read; null: nothing yet. */
+  last: string | null;
 }
 
 /** The person's chats, the latest first, as their list has them, and the names of everybody in them. */
@@ -140,9 +140,9 @@ export async function readChats(deps: Reading, me: string): Promise<{ chats: Cha
     kind: c.type === "direct" ? "person" : c.type === "agent" ? "agent" : c.type === "group" || c.social?.kind === "group" ? "group" : "agents",
     members: c.members.flatMap((m) => names(m.id) ?? []),
     made: c.createdAt,
-    last: last.get(c.id) ?? c.createdAt,
+    last: last.get(c.id) ?? null,
   }));
-  return { chats: chats.sort((a, b) => Date.parse(b.last) - Date.parse(a.last)), names };
+  return { chats: chats.sort((a, b) => Date.parse(b.last ?? b.made) - Date.parse(a.last ?? a.made)), names };
 }
 
 function titleOf(c: SyncConversation, me: string, names: Names): string {
