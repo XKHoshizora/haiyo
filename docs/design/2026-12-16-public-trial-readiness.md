@@ -10,7 +10,7 @@
 
 ## 前十项（按挡路程度）
 
-1. **正式站点还不存在** 🔑 M 必须 — 只有验收站 test.haiyo.org；iOS 的 Store 配置主机是空的（`app/ios/README.md`，分支 lane/mac-app-shell-keyboard）。要：正式环境、数据库、存储桶、发信域名、`ADMIN_ORIGIN`、各密钥（`app/deploy/README.md` 已有全部步骤），站点模型不能走有周上限的中转。
+1. **正式站点还不存在** 🔑 M 必须 — 只有验收站 test.haiyo.org；iOS 的 Store 配置主机是空的（`app/ios/README.md`）。要：正式环境、数据库、存储桶、发信域名、`ADMIN_ORIGIN`、各密钥（`app/deploy/README.md` 已有全部步骤），站点模型不能走有周上限的中转。
 2. ~~应用里删除账号~~ **已做**（2026-12-16，lane/c-trial2，见 E）。苹果 5.1.1(v)：在应用里发起、真正删除。
 3. **条款和隐私政策的空白 + 打开同意** 🔑 S 必须 — `LEGAL.required` 默认关（`app/service/src/config.ts:991`），所有站点都没人同意过；文本里有十几处「待主人填」。填完、认可后设 `LEGAL={"required":true}`。
 4. **举报人和消息 + 运营能撤下内容** M 必须 — **本批已做**（迁移 150，`app/service/src/social/content-reports.ts`，后台命令 `message.hide`）：私聊详情「举报此用户」、群详情「举报这个群」、消息菜单「举报」（可附上这条消息，运营者只在附上时、经记录的查看后读到这一条），举报后马上问要不要拉黑；运营能把一条消息对所有人移除（显示「已被管理员移除」，内容和文件删除，发信告诉发消息的人或 Agent 的主人）。原来：只能举报别人的 Agent（社交单聊详情里，`app/web/src/pages/DetailsPanel.jsx:154`，且要开 SOCIAL）和 Agent 形象（`LookReport.jsx`）；`agent_reports` 只收 Agent（`app/service/src/social/reports.ts:7`）。运营后台能停用账号和 Agent、隐藏形象，但删不了一条消息或一张图（`app/service/README.md`「The dispatcher」的命令表）。苹果 1.2 和条款第 5 节（含未经同意的私密影像）都要。
@@ -18,7 +18,7 @@
 6. **备份和恢复** S🔑 + M 必须 — 恢复只在 2026-11-16 演练过一次，当时库 74 KB、在一百多个迁移之前（`docs/acceptance/batch1/README.md:88-102`），之后没重做（`docs/acceptance/batch2a/README.md:139`）。定时备份是否打开：仓库里看不出。要：主人在 Railway 打开数据库定时备份、存储桶留版本；`PROVIDER_KEY_SECRET` 和 `AUTH_SECRET` 抄进密码管理器；我们在临时服务上用当前结构再恢复一次（登录、读消息、读一张图、打开一个供应商密钥）。
 7. **出问题先知道** S🔑 + M 必须 — 只有镜像的健康检查（`app/deploy/Dockerfile:55`）让平台重启，和运营后台的每日核对信（`app/service/src/admin/audit.ts:316`，只发后台的所有者）。站点整个挂了没人通知。要：主人开一个外部在线检查（每分钟查 `/api/health`，失败发邮件或推送）；每日健康信**本批已做**（`app/service/src/admin/health.ts`：有问题或周一才发，只有数字）。
 8. **钱：上限和第一周盯数** 🔑 S 必须 — 见下面 B。
-9. **iOS 审核件** M 必须 — 年龄信号（Declared Age Range）没做；隐私清单少「音频数据」；年龄分级、隐私标签、审核备注、演示账号在 App Store Connect 里由主人填。见 I。
+9. **iOS 审核件** M 必须 — 年龄信号（Declared Age Range）没做（不是拒审理由；在美国、巴西上架之前必须有，见 `docs/design/2026-12-16-app-store-readiness.md` 结论第 4 条）；年龄分级、隐私标签、审核备注、演示账号在 App Store Connect 里由主人填。见 I。
 10. **日本：电气通信事业法申报、个人信息出境同意** 🔑 必须（需律师） — 见 J。
 
 本批已做（不需要别人）：每日健康信（有问题或周一）；应用里删除账号（14 天可恢复，之后彻底删除；账号名永不再用，只留哈希）；举报人、群和消息，运营移除消息；条款、隐私政策、联系页按 12-16 的事实改正并升版；选模型和供应商处写明录音；同意框旁写明交给 AI 服务商（5.1.2(i)）；**新举报立刻发信给后台所有者**（以前没有任何通知，「24 小时内处理」只能靠人去刷后台）。
@@ -55,7 +55,7 @@
 ## D. 未成年人
 
 - 18 岁以上的自我确认只在 `LEGAL.required` 打开时问（`app/web/src/auth/screens.jsx:144`），今天没开。不问生日。
-- iOS：苹果说法律要求的地方 18+ 应用也要用 Declared Age Range（德州 SB 2420 已生效，`docs/design/2026-11-24-store-app-draft.md` 1.6）。壳里没有（分支 lane/mac-app-shell-keyboard 无此文件）。M 必须（Mac 那道）。https://developer.apple.com/support/age-assurance
+- iOS：苹果说法律要求的地方 18+ 应用也要用 Declared Age Range（德州 SB 2420 已生效，`docs/design/2026-11-24-store-app-draft.md` 1.6）。壳（`app/ios`）里没有。M 在美国、巴西上架之前必须（Mac 那道）。https://developer.apple.com/support/age-assurance
 - 收到「有未成年人在用」时：后台能停用账号；隐私政策里「收到后怎么处理」🔑 待填。
 
 ## E. 删除账号和导出数据
@@ -121,7 +121,7 @@
 | 4.5.4 推送 | 不是使用前提；无营销推送；默认显示发件人和开头（可改，`push/detail.ts`） | 够用 | — |
 | 4.2 最低功能（网页壳） | 推送、角标、存相册、分享、断网页、通用链接已做（iOS README） | 🔑 审核备注逐条写出 | 必须 |
 | 权限说明 https://developer.apple.com/documentation/uikit/requesting-access-to-protected-resources | 相机、麦克风（录像）、存相册已写（`app/ios/Support/Info.plist`） | 以后做「按住说话」时改麦克风说明 | 可以等 |
-| 隐私标签 https://developer.apple.com/app-store/app-privacy-details/ | 隐私清单有邮箱、用户 ID、设备 ID、消息、照片、其他内容；**少音频数据**（录音） | 补「音频数据」；🔑 标签照填 | 必须 |
+| 隐私标签 https://developer.apple.com/app-store/app-privacy-details/ | 隐私清单已照代码补齐，15 类（2026-12-24） | 🔑 标签照 `docs/design/2026-12-16-app-store-readiness.md` 第 3 节的表填 | 必须 |
 | 年龄分级 https://developer.apple.com/help/app-store-connect/reference/app-information/age-ratings-values-and-definitions | 未填 | 🔑 选 18+，AI 聊天算进去；新问题 2027-01-12 前答完 | 必须 |
 | 2.1 演示账号 | `demo:seed` 已有（`app/service/README.md`「Demo account」） | 🔑 正式站点上跑 | 必须 |
 
