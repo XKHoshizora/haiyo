@@ -35,7 +35,7 @@ describe("GET /api/models", () => {
           othersCeiling: { none: expect.any(String), low: expect.any(String), medium: expect.any(String) },
         },
       ],
-      // (None taken off the shelf: tests/admin-site-models.test.ts has one listed here apart.)
+      // (None taken off the shelf: tests/admin-site.test.ts has one listed here apart.)
       offShelfModels: [],
       othersOwnKeyPoints: "6",
       providerDefaults: { contextTokens: 131000, maxOutputTokens: 2048 },

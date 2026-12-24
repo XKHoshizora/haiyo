@@ -140,7 +140,7 @@ const owedOrRefused = async (errandId: string) =>
 const dropQueued = (errandId: string) => db.query("update agent_runs set status = 'cancelled', finished_at = now() where errand_id = $1 and status = 'queued'", [errandId]);
 const requestOf = (g: ScriptedGateway, i: number) => JSON.stringify({ system: g.calls[i]!.system, messages: g.calls[i]!.messages });
 
-/** Seeds settled micro-points usage today on B's Agent Y for errands started by `askerOwnerId` (for `askerAdmissible` & `othersAdmissible`). */
+/** Seeds settled micro-points usage today on B's Agent Y for errands started by `caller` (A, when none is given; for `askerAdmissible` & `othersAdmissible`). */
 async function seedUsageToday(t0: Thread, points: number, o: { caller?: string; errandId?: string | null; lane?: "others" | "own"; step?: "answer" | "report" } = {}) {
   const micro = BigInt(points) * 1_000_000n;
   const caller = o.caller ?? t0.a.id;

@@ -42,7 +42,7 @@ type Thread = SeededErrand & { s: string; a: Actor; b: Actor; run: string };
 
 /**
  * A cross-owner open thread of A's X with B's Y, X's opening said, Y next at turn `turn` (X at `turn`, Y at `turn` − 1), with `set`
- * written on the errand (counters); Y's answer queued (lifted, or `queueBuilt`) and admitted by hand (running, the thread position read).
+ * written on the errand (counters); Y's answer queued (under `queue`, else `LIFT20`) and admitted by hand (running, the thread position read).
  */
 async function answering(tag: string, o: { turn?: number; set?: Record<string, number | string | null>; queue?: QueueClamp } = {}): Promise<Thread> {
   const a = await signUp(app, `r3a_${tag}`);
