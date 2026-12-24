@@ -615,7 +615,8 @@ export function redrawErrorText(error, name) {
   if (code === "model_cannot_draw") return `${name}现在用的模型不能画图，换一个支持工具的模型后再试。`;
   if (code === "pictures_unavailable") return `画图暂时不可用，过一会儿再让${name}重新生成。`;
   if (code === "invalid_request") return "这张图现在不能重新生成。";
-  if (code === "nothing_to_retry") return "这张图已经重新生成过了。";
+  // (Drawn again since, or its message is from before a new topic: a page that heard of either offers it no more.)
+  if (code === "nothing_to_retry") return `这张图不能再重新生成了。还想要的话，跟${name}再说一次。`;
   return replyErrorText("retry", error);
 }
 

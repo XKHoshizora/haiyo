@@ -21,6 +21,7 @@ import { groupPlaceSql, placeOf, placeOfType, socialPlaceSql, type Place } from 
 import { modelRouteOf, modelRoutes, modelUsable, plainRoute, providerOfRoute } from "../models/resolve.ts";
 import { agentModelOf, lockAgent, type AgentRow } from "./store.ts";
 import { mayTell, tellableRuns } from "../whispers/store.ts";
+import { stayOf } from "./summary/store.ts";
 import { momentPosted } from "./timers/store.ts";
 import { timedOf } from "./timers/words.ts";
 import { endCancelled, errandAsks, keepOwed, retryLostTurn, lateMessage, owedOf, ownerInThread, refuseReport, refuseReports, requeueReport, type CancelledRun } from "../errands/engine.ts";
@@ -3187,6 +3188,13 @@ export async function tellFromWhisper(
   return queued;
 }
 
+/**
+ * Whether all that a reply covering `upTo` would answer in the Agent's own conversation is from before a new topic its owner began since: the
+ * Agent is shown none of it any more, so the reply would end as it begins, with no word to anybody (port/state.ts `STARTED_OVER`).
+ */
+const startedOver = async (t: Tx, place: Place, agentId: string, conversationId: string, upTo: number): Promise<boolean> =>
+  place === "own" && upTo <= ((await stayOf(t, agentId, conversationId))?.topic ?? 0);
+
 /** The failed run a 重试 names (`retryRun`), read under its pair's locks. */
 interface FailedRun {
   id: string;
@@ -3225,7 +3233,7 @@ interface FailedRun {
  * writing again); 409 `agent_deleted` / `agent_paused`; 409 `busy_run` while the Agent has a reply queued or running there; 400
  * `invalid_request` when the run did not fail, it is from before the Agent's current stay in the group, or the Agent has no model;
  * 409 `nothing_to_retry` (the web's quiet answer: the failure is closed) when a later run took it on since or no call of it is left (nor,
- * of a reply nobody asked for, the message it was decided on); 409 `model_gone` while its model is not there to call (`retryable`'s rule); 409
+ * of a reply nobody asked for, the message it was decided on), or its owner began a new topic after all of them; 409 `model_gone` while its model is not there to call (`retryable`'s rule); 409
  * `stale_whisper` for a told reply whose whisper reads open no more; 409 `model_refused` for a run its model's interface refused, and
  * `content_refused` for one whose message its model's provider refused, while the Agent's model's route is still the one refused (`retryable`: a switch of model or interface lets it be tried there) — each after
  * `nothing_to_retry`, which wins when nothing is left to answer;
@@ -3298,7 +3306,10 @@ export async function retryRun(
   if (!failed || failed.status !== "failed" || !canReply(agent) || covers === null) throw new AppError(400, "invalid_request");
   if (place === "group" && (joinedSeq === null || covers <= joinedSeq)) throw new AppError(400, "invalid_request");
   // An external Agent's: its rows copied, THE evaluator's verdict (`externalRetry`, what `groupRuns` offers by too).
-  if (standing !== null) return retryExternal(t, ownerId, conversationId, agent, standing, failed, covers, config);
+  if (standing !== null) {
+    if (await startedOver(t, place, agent.id, conversationId, covers)) throw new AppError(409, "nothing_to_retry");
+    return retryExternal(t, ownerId, conversationId, agent, standing, failed, covers, config);
+  }
   // A later reply took it on (retried, its calls answered): nothing of it is left to answer — the quiet answer (T2 fix 2, R6).
   if (failed.taken) throw new AppError(409, "nothing_to_retry");
   // What it answered that still stands (`standingSeqs`); with nothing left there is nothing to answer again. A told reply and a
@@ -3311,6 +3322,8 @@ export async function retryRun(
   }
   const calls = zeroCall ? [] : ((await standingSeqs(t, failed.id)) ?? [covers]);
   if ((!zeroCall && calls.length === 0) || failed.origin_gone) throw new AppError(409, "nothing_to_retry");
+  // (A timer's is made from its fact, whatever the topic.)
+  if (failed.timed === null && (await startedOver(t, place, agent.id, conversationId, calls.at(-1) ?? covers))) throw new AppError(409, "nothing_to_retry");
   const route = await modelRouteOf(t, config, agent);
   if (route === null) throw new AppError(409, "model_gone");
   // Its model's upstream does not serve it on the route it was called on (design 2026-12-04 §7), or will not take the message: a permanent
@@ -3371,8 +3384,8 @@ export type DrawRefusal = "pictures_off" | "model_cannot_draw" | "model_gone" | 
  * conversation's: never); 409 `agent_deleted` / `agent_paused`; 409 `busy_run` while the Agent has a reply queued or running there (never
  * two attempts in flight); 400 `invalid_request` when the reply carries no failed picture that may be asked for again (its note is not
  * `not_made` or `unavailable`, or says no message), when that message is not the owner's own, is from before the Agent's current stay
- * in the group, or the Agent has no model; 409 `nothing_to_retry` (the quiet answer) when a later reply drew for the same message or its
- * latest record may not be drawn again; 409 `model_gone` while its model is not there to call; 429 over the owner's own
+ * in the group, or the Agent has no model; 409 `nothing_to_retry` (the quiet answer) when a later reply drew for the same message, its
+ * latest record may not be drawn again, or a new topic began after that message; 409 `model_gone` while its model is not there to call; 429 over the owner's own
  * `agentRunsPerMinute`.
  */
 export async function redrawPicture(
@@ -3425,6 +3438,7 @@ export async function redrawPicture(
   if (later.rowCount !== 0) throw new AppError(409, "nothing_to_retry");
   const latest = await recordFor(t, { agentId: agent.id, conversationId, triggerSeq: drewFor });
   if (latest !== null && !REDRAWABLE.has(latest.state)) throw new AppError(409, "nothing_to_retry");
+  if (await startedOver(t, place, agent.id, conversationId, drewFor)) throw new AppError(409, "nothing_to_retry");
   const route = await modelRouteOf(t, config, agent);
   if (route === null) throw new AppError(409, "model_gone");
   // Never a paid reply that cannot draw: what its offer and its drawing would read, asked now (`canDraw`: the port's).

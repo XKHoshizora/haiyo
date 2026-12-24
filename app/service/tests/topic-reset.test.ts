@@ -85,6 +85,26 @@ describe("a new topic", () => {
     await fail("新问题", "new");
   });
 
+  it("重试 pressed on a page that has not heard of it: refused as nothing left to answer, never queued to end without a word; one of the new topic is tried again", async () => {
+    const owner = await signUp(app, "tilda");
+    const conv = (await mustCreateAgent(app, owner, { model: FAST, persona: "简短。" })).conversationId;
+    const fail = async (text: string, clientTxn: string) => {
+      gateway.fail("provider_unavailable");
+      expect((await api(app, owner, "POST", `/api/conversations/${conv}/messages`, { text, clientTxn })).status).toBe(201);
+      await app.agentWorker.runOnce();
+      return (await api(app, owner, "GET", `/api/conversations/${conv}/run`)).json.run.id as string;
+    };
+    const retry = (runId: string) => api(app, owner, "POST", `/api/conversations/${conv}/runs/retry`, { runId });
+    const old = await fail("旧问题", "old");
+    expect((await topic(owner, conv)).status).toBe(201);
+    const runs = await runCount();
+    expect(await retry(old)).toEqual({ status: 409, json: { error: "nothing_to_retry" } });
+    expect(await runCount()).toBe(runs);
+    expect((await retry(await fail("新问题", "new"))).status).toBe(201);
+    gateway.reply("新回答");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+  });
+
   it("is allowed while the Agent is paused and refused once it is deleted", async () => {
     const owner = await signUp(app, "pia");
     const agent = await mustCreateAgent(app, owner, { model: FAST });

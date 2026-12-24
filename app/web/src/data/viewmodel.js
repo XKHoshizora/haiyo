@@ -625,8 +625,8 @@ const POINTS_SHOWN = /^-?\d{1,12}(\.\d{1,6})?$/;
  * (its picture, or its failed card), only the latest shows it; an earlier one whose picture did not come is said to have been drawn again
  * (`pictureRedrawn`: one quiet line in place of its card) — never a second failed card beside the new one. A later reply that drew nothing
  * (a description held back, points short: no card) leaves the card as it was, still to be pressed — the service's rule for a press
- * (agents/runs.ts `redrawPicture`: a later reply WITH a card leaves nothing to redraw). In place, on the views of `messages` (fresh
- * objects); returns them.
+ * (agents/runs.ts `redrawPicture`: a later reply WITH a card leaves nothing to redraw). Nor is one offered again that was drawn for a message
+ * from before a new topic: the Agent is shown that message no more. In place, on the views of `messages` (fresh objects); returns them.
  */
 function latestAttempts(messages) {
   const latest = new Map();
@@ -637,6 +637,8 @@ function latestAttempts(messages) {
     delete m.pictureRetry;
     m.pictureRedrawn = true;
   }
+  const topic = messages.findLast((m) => m.system?.event === "topic_reset")?.seq ?? 0;
+  for (const m of messages) if (m.pictureFor < topic) delete m.pictureRetry;
   return messages;
 }
 

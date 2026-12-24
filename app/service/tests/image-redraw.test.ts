@@ -287,11 +287,16 @@ describe("a press of 重新生成", () => {
     ]);
   });
 
-  it("refused while the Agent is paused (its retry checks: retryRun's), and nothing is drawn", async () => {
+  it("refused while the Agent is paused (its retry checks: retryRun's), and once a new topic began after the message it was for; nothing is drawn", async () => {
     const { owner, agent, conv, failed } = await failedOnce("rd_paused");
     await api(app, owner, "POST", `/api/agents/${agent.id}/pause`);
     const res = await redraw(owner, conv, failed.seq);
     expect([res.status, res.json.error]).toEqual([409, "agent_paused"]);
+    // The Agent is shown that message no more: a new reply to it would end without a word.
+    await api(app, owner, "POST", `/api/agents/${agent.id}/resume`);
+    expect((await api(app, owner, "POST", `/api/conversations/${conv}/topic`)).status).toBe(201);
+    expect(await redraw(owner, conv, failed.seq)).toEqual({ status: 409, json: { error: "nothing_to_retry" } });
+    expect(await app.agentWorker.runOnce()).toBe(false);
     expect((await records(conv)).map((r) => r.n)).toEqual([1]);
   });
 });

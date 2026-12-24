@@ -1868,7 +1868,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
      * Tries the failed reply again (in a group: of my Agent `agentId`) — the failure shown, named by its id (`runId`: the one the
      * line rendered; else the one held), so a later failure pushed meanwhile is never the one answered: the new run replaces the
      * failed one (unless a newer one was pushed meanwhile). Nothing left of it to answer (409 `nothing_to_retry`: its calls refused
-     * since, or a later reply took it on) ends quietly: that failure is closed here, as a dismissal closes it, and the reply's state
+     * since, a later reply took it on, or a new topic began that this page had not heard of) ends quietly: that failure is closed here, as a dismissal closes it, and the reply's state
      * fetched again.
      */
     retryRun: (conversationId, agentId = null, runId = null) => {

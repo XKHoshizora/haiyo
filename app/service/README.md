@@ -1608,7 +1608,7 @@ Every error body is `{"error": "<snake_case_code>"}`, sometimes with details nex
 | 409 | `agent_paused` | Retrying the reply of a paused Agent, or tapping one of its choices |
 | 409 | `account_changed` | Any route with *Session: required*, when the request names another account (`X-Account`) than its session's |
 | 409 | `busy_run` | Retrying while a reply of that Agent is already queued or running |
-| 409 | `nothing_to_retry` | Retrying a failure nothing of which is left to answer: each of its calls refused since, or a later reply took it on (the web closes the failure quietly) |
+| 409 | `nothing_to_retry` | Retrying a failure nothing of which is left to answer: each of its calls refused since, a later reply took it on, or its owner began a new topic after them (the web closes the failure quietly) |
 | 409 | `model_gone` | Retrying while the Agent's model is not there to call (its `modelUsable` is false); also a run's error (Run): its model was not there to call, so no call was made |
 | 409 | `model_refused` | Retrying a reply whose model the provider refused on the interface it was called through, while the Agent's model is still called the same way (Run); also a run's error, and 502 from `POST /api/agents/draft-persona`: the provider does not serve that model on that interface (Calling a model, Failures) |
 | 409 | `content_refused` | Retrying a reply whose message the model's provider would not take, while the Agent's model is still called the same way (Run); also a run's error, and 502 from `POST /api/agents/draft-persona`: the provider does not accept the content it was sent (Calling a model, Failures) |
@@ -2685,7 +2685,8 @@ Agent conversation, or a group you are a current member of with your Agent in it
 409 `busy_run` while the Agent has a reply queued or running there; 409 `agent_paused` / `agent_deleted`; 400
 `invalid_request` unless the reply's picture note is `not_made` or `unavailable` (a picture the provider refused is not
 redrawn) and the message it drew for is your own, written after the Agent joined; 409 `nothing_to_retry` when a later reply
-already shows a card for that message (a picture, or a failed card), or its latest record cannot be redrawn; 409 `pictures_off`,
+already shows a card for that message (a picture, or a failed card), its latest record cannot be redrawn, or a new topic began after
+that message (the Agent is shown it no more; the web offers no 重新生成 there); 409 `pictures_off`,
 `model_cannot_draw`, `pictures_unavailable` (pictures switched off or the tools off; the Agent's model takes no tools; the
 picture engine's breaker open) and 409 `model_gone` — refused BEFORE any reply is queued, so nothing is charged for a redraw that
 could not draw; 429 over your own minute (Rate limits).
@@ -2705,7 +2706,8 @@ current member of that of a conversation that does not exist); 409 `busy_run` wh
 409 `agent_paused` / `agent_deleted`; 409 `model_gone` while the Agent's model is not there to call (`modelUsable` false); 400
 `invalid_request` without `runId`, for a follow-up, when the run did not fail, or when the Agent has no model — in a group also when the Agent is
 not in the group now or the run is from an earlier stay; 409 `nothing_to_retry` when a later reply took it on since (it was
-retried, or its calls answered) or no call of it still stands (each blocked, refused by a limit, or a relay from before a halt since): the web closes that failure quietly;
+retried, or its calls answered) or no call of it still stands (each blocked, refused by a limit, or a relay from before a halt since), or, in an Agent's own
+conversation, a new topic began after all it was to answer (it would end `cancelled` without a word): the web closes that failure quietly;
 409 `model_refused` for a run its model's interface refused, and `content_refused` for one whose message its provider refused, while the
 Agent's model is still called the same way (The route
 a run was admitted on, above) — `nothing_to_retry` comes before `model_gone` and these two.

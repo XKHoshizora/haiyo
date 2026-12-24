@@ -201,6 +201,9 @@ function FailedPicture({ msg, conv, arrives = null, redrawing = false }) {
   const { state, dispatch, actions } = useStore();
   const [drawKey] = useState(() => arrives ?? `message:${msg.id}`);
   const [pressed, setPressed] = useState(false);
+  const retry = msg.pictureRetry === true;
+  // (The card is made with its 重新生成 or without: when it goes, as a new topic begins, the card made with it is shut, never left with a dead button.)
+  const [made] = useState(retry);
   const alive = useMounted();
   // (Its run held: the run says the card waits from now on.)
   useEffect(() => {
@@ -215,8 +218,7 @@ function FailedPicture({ msg, conv, arrives = null, redrawing = false }) {
     setPressed(false);
     dispatch({ type: "toast", text: res.text });
   };
-  const retry = msg.pictureRetry === true;
-  return <PictureWaitBox drawKey={drawKey} shape={state.pictureSize} failed={!waiting} canRetry={retry} onRetry={retry && !waiting ? press : null} />;
+  return <PictureWaitBox drawKey={drawKey} shape={state.pictureSize} failed={!waiting} canRetry={made} onRetry={retry && !waiting ? press : null} />;
 }
 
 /** One picture of an album: a square cell of the grid (cropped from the middle), a button that opens the viewer at it. */

@@ -771,6 +771,23 @@ describe("the run routes (`agents/run-routes.ts`)", () => {
     expect((await on(run)).json.run).toMatchObject({ id: runId, retryable: false });
   });
 
+  it("POST …/runs/retry in an external Agent's own conversation: refused as nothing left to answer once a new topic began after what it was to answer", async () => {
+    const owner = await signUp(app, `rt${tag()}`);
+    const x = await external(owner, "阿外");
+    const runId = await failed(x.id, owner, x.conversationId, await say(x.conversationId, owner.id, "你好"));
+    const retry = () => api<{ error: string }>(app, owner, "POST", `/api/conversations/${x.conversationId}/runs/retry`, { runId });
+    (app.deps.config as WithExternal).external = createWaitingSeam(standingSql, { push: { waitingLeft: () => {} }, log: { warn: () => {} } as never, db });
+    try {
+      await on(async () => {
+        expect((await api(app, owner, "POST", `/api/conversations/${x.conversationId}/topic`)).status).toBe(201);
+        const res = await retry();
+        expect([res.status, res.json.error]).toEqual([409, "nothing_to_retry"]);
+      });
+    } finally {
+      delete (app.deps.config as WithExternal).external;
+    }
+  });
+
   it("IN-SITE AGENTS ARE UNCHANGED: GET …/run of an in-site Agent's failure answers the same with the switch off and on; only the owner query's view column differs", async () => {
     const owner = await signUp(app, `ri${tag()}`);
     const z = (await mustCreateAgent(app, owner, { handle: `wz${tag()}`, model: { source: "site", id: "fast" } })) as { id: string; conversationId: string };
