@@ -210,6 +210,78 @@ describe("where the unread begins", () => {
     expect(list().scrollTop).toBe(list().scrollHeight - BOX);
   });
 
+  /** Such a chat, twenty more said before it is opened: twenty-one lines are here, and the first page is still on its way. */
+  async function opened(over = {}) {
+    const { page, api, sync } = rowOnly(100, 100);
+    const { transport } = await openApp({ sync, api: { ...api, ...over } });
+    for (let seq = 101; seq <= 120; seq += 1) await push(transport, { type: "message", message: wire(G1, seq, ANN, seq === 103 ? "找这句" : `m${seq}`) });
+    return { page };
+  }
+  const topOf = (seq) => line(seq).getBoundingClientRect().top;
+
+  it("scrolled up while the first page is on its way: what is being read stays where it is", async () => {
+    const { page } = await opened();
+    await openChat("周末小组");
+    await scrollTo(105, 80);
+    page.resolve();
+    await flush();
+    expect(line(60)).not.toBeNull();
+    expect(topOf(105)).toBe(80);
+  });
+
+  it("a line looked for and found while the first page is on its way stays where it is", async () => {
+    const { page } = await opened({ searchAll: vi.fn(async () => ({ messages: [wire(G1, 103, ANN, "找这句")], nextBefore: null, principals: {} })) });
+    fireEvent.change(document.querySelector(".list-col input"), { target: { value: "找这句" } });
+    await elapse(1000);
+    await click([...document.querySelectorAll(".list-col button")].filter((b) => b.textContent.includes("找这句")).at(-1));
+    await elapse(10);
+    const there = topOf(103);
+    expect([there >= 0, there < BOX]).toEqual([true, true]);
+    page.resolve();
+    await flush();
+    expect(line(60)).not.toBeNull();
+    expect(topOf(103)).toBe(there);
+  });
+
+  it("back from a line found far above, before the first page had come: the newest lines are asked for at once", async () => {
+    const { page, api, sync } = rowOnly(300, 300);
+    const far = { messages: [wire(G1, 50, ANN, "找这句")], nextBefore: null, principals: {} };
+    const listMessages = vi.fn(async (id, ask) => {
+      if (ask.before !== 300) page.resolve();
+      return api.listMessages(id, ask);
+    });
+    await openApp({ sync, api: { listMessages, searchAll: vi.fn(async () => far) } });
+    fireEvent.change(document.querySelector(".list-col input"), { target: { value: "找这句" } });
+    await elapse(1000);
+    await click([...document.querySelectorAll(".list-col button")].filter((b) => b.textContent.includes("找这句")).at(-1));
+    await flush();
+    expect(line(50)).not.toBeNull();
+    await click(button(/回到最新/));
+    await flush();
+    expect([line(260) !== null, line(300) !== null, document.querySelector(".toast")]).toEqual([true, true, null]);
+  });
+
+  it("opened without a connection: the number is of what is new once its lines are here, not of what was when only one was", async () => {
+    let last = 100;
+    const all = range(G1, 1, 145, [ANN, BO]);
+    const { transport, timers } = await openApp({
+      sync: () => ({ ...syncOf([group(G1, { lastSeq: last, readSeq: 97, unread: last - 97 })], all.slice(last === 100 ? 99 : last - 30, last)), ...(last === 100 ? { short: [G1] } : {}) }),
+      api: { listMessages: vi.fn(async () => Promise.reject(new Error("offline"))) },
+    });
+    transport.autoOpen = false;
+    await act(async () => transport.socket.drop(1006));
+    await openChat("周末小组");
+    expect([list().querySelectorAll("[data-msg]").length, upButton()]).toEqual([1, null]);
+    last = 145;
+    transport.autoOpen = true;
+    for (let i = 0; i < 4; i += 1) {
+      await act(async () => timers.advance(30_000));
+      await flush();
+    }
+    expect(line(145)).not.toBeNull();
+    expect(upButton().textContent.trim()).toBe("48 条新消息");
+  });
+
   it("a group I only watch has no number: the button says there is something new", async () => {
     await openApp(longGroup(20, { fields: { myRole: "observer", unread: 0, watchSeq: 100 } }));
     await openChat("周末小组");

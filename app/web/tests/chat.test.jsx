@@ -556,9 +556,9 @@ describe("older history", () => {
     const list = tallList(2400);
     fireEvent.scroll(list);
     list.scrollTop = 0;
-    const tops = new Map([["m11", 20]]);
+    // — and 520 px once ten older messages of 50 px each sit above it
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function rect() {
-      const top = tops.get(this.dataset?.msg) ?? 0;
+      const top = this.dataset?.msg !== "m11" ? 0 : list.querySelector('[data-msg="m1"]') ? 520 : 20;
       return { top, bottom: top, left: 0, right: 0, width: 0, height: 0, x: 0, y: top, toJSON: () => ({}) };
     });
 
@@ -567,7 +567,6 @@ describe("older history", () => {
     expect(api.listMessages).toHaveBeenCalledTimes(1);
     expect(api.listMessages).toHaveBeenCalledWith(G1, { before: 11, limit: 50 });
 
-    tops.set("m11", 520); // ten older messages of 50 px each now sit above it
     page.resolve({ messages: range(G1, 1, 10, [ANN, BO]), nextBefore: null });
     await flush();
     expect(document.querySelectorAll("ol.messages > li[data-msg]")).toHaveLength(40);
