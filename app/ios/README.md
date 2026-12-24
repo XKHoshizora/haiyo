@@ -347,8 +347,9 @@ no file names, no paths or URLs with ids, no query strings, no message text, no 
 
 ## Still to do before the App Store
 
-- `age.range` (Declared Age Range API, plan §1.6 / §2) is not built: a store blocker, not needed for internal
-  TestFlight.
+- `age.range` (Declared Age Range API, plan §1.6 / §2) is not built. Apple does not name it as a ground for rejection, but
+  where the law asks for it an 18+ app must use it too: it has to be there before the app is offered in the United States
+  or Brazil (`docs/design/2026-12-16-app-store-readiness.md`, 结论 4). Not needed for internal TestFlight.
 - iPad (in the first version, the owner's decision of 2026-11-25): App Store Connect requires at least one 13-inch iPad
   screenshot (2064×2752 or 2048×2732, portrait or landscape; the iPad Pro 13-inch simulator captures 2064×2752), and
   once a version with iPad is on the App Store, later versions cannot drop it

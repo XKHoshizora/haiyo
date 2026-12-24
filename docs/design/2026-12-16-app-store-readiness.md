@@ -4,9 +4,10 @@
 
 ## 结论
 
-1. **提交前必须补的 5 件**，缺一件就会被拒：正式站点和壳的主机地址；内容过滤（1.2）；**单独一步的 AI 许可，写出公司名字，并且能撤回**（5.1.2(i)、5.1.1(ii)）；年龄信号 `age.range`；条款、隐私政策、联系页里 17 处「待主人填」填完并打开 `LEGAL`。
+1. **提交前必须补的 4 件**，缺一件就会被拒：正式站点和壳的主机地址；内容过滤（1.2）；**单独一步的 AI 许可，写出公司名字，并且能撤回**（5.1.2(i)、5.1.1(ii)）；条款、隐私政策、联系页里 17 处「待主人填」填完并打开 `LEGAL`。
 2. **4.2「重新包装的网站」被拒的风险：中等。** 壳已有 8 样网页做不到的东西；提交前再加「发到 Haiyo」共享扩展和主屏快捷操作，审核备注附录屏。
 3. 删除账号、举报人/群/消息、运营移除消息，c-trial2 已做；只差到期时一封「已删除」确认信。
+4. **年龄信号 `age.range` 不是拒审理由，是在一些地方上架的法律义务**（2026-12-24 重读 [AA]）。苹果写明审核流程没有因为它改变；但法律要求的地方，18+ 的应用也必须用 Declared Age Range 查年龄。今天列出的是美国德州（2026-06-04 起）、巴西、美国加州（2027-01-01 起）；阿拉巴马、犹他、路易斯安那写着「即将」。所以在美国或巴西上架之前必须做完。🔑 二选一：先做完再上这两个国家，或者首发先不选它们。
 
 ## 1. 适用的条款
 
@@ -18,7 +19,7 @@
 | 5.1.1(ii) 撤回 | 要容易找到、看得懂的撤回办法 [G1] | 政策自己写着「还没有单独的开关」 | 缺开关 → **问题 2**，「同意」道 |
 | 5.1.1(i) 隐私政策 | 应用内外都有链接；写明第三方给同等保护 | 设置 → 关于 有链接 ✓（c-trial2 `Settings.jsx:31`） | 「同等保护」和空白 → 🔑 |
 | 5.1.1(v) 删除账号 | 应用内发起；可以要时间，但要说多久，**完成时给确认** [D] | ✓ 设置 → 我的资料 → 删除账号，14 天可恢复（`Settings.jsx:305`、`accounts/deletion.ts`），申请时发信 | 到期没有确认信 →「同意」道顺手做（S） |
-| 年龄保障 | 法律要求的地方 18+ 应用也要用 Declared Age Range [AA] | 壳没有 `age.range`（壳 README「Still to do」） | 壳 + 网页 + 服务（M） |
+| 年龄保障 | 审核流程没有因此改变；法律要求的地方 18+ 应用也必须用 Declared Age Range [AA] | 壳没有 `age.range`（壳 README「Still to do」） | 不挡提交；在美国、巴西上架之前必须有（结论第 4 条）→ 壳 + 网页 + 服务（M） |
 | 2.1(a) 完整 | 演示账号不过期、后端开着、**没有占位文字** [G1] | `demo:seed` 已有；文本里有 `{{…}}` | 🔑正式站点上跑。演示账号**不要预先同意 AI 许可**：有人因审核员「没看到同意提示」被拒 8 次 [R1] → 改 `demo:seed`（S） |
 | 2.5.2 / 2.5.19 | 不许下载代码改功能，不许有隐藏功能 | 新功能随网站上线，不经过新版本 | 🔑同意规矩：每批新功能写进下一版「新内容」和备注，不做只给审核看的开关（11-24 草稿 §8-8） |
 | 3.1.1 / 3.1.3(b) | 解锁功能要用内购；网页买的应用里也要能内购买 | 不卖点数（条款第 7 节）✓；用自己的密钥是付给那家服务 | 以后卖点数再接内购 |
@@ -82,7 +83,7 @@
 
 | 部分 | 答 |
 |---|---|
-| 应用内控制 | 家长控制：否。年龄确认：**是**（`age.range` 做完才能这样答，也才能提交） |
+| 应用内控制 | 家长控制：否。年龄确认：今天答**否**（注册时勾「已满 18 岁」不算，苹果指的是能核实年龄的机制 [A2]）；`age.range` 做完改答**是**。答哪个都能提交，分级都是 18+ |
 | 能力 | 不受限网页访问：是（消息里的链接在应用内浏览器打开，不影响结果）。用户生成内容：是。社交媒体：否（没有信息流）。消息与聊天：是。共享位置、广告：否 |
 | 成人主题 | 粗口、恐怖、烟酒毒品：不常见。**约会与恋爱：见问题 3** |
 | 医疗与健康 | 医疗信息、健康话题：不常见 |
@@ -162,7 +163,7 @@
 - [P] 隐私标签 https://developer.apple.com/app-store/app-privacy-details/ （中文页 https://developer.apple.com/cn/app-store/app-privacy-details/ ，2026-12-24 重读）
 - [PM] 清单里的类别和用途名 https://developer.apple.com/documentation/bundleresources/app-privacy-configuration/nsprivacycollecteddatatypes/nsprivacycollecteddatatype 、…/nsprivacycollecteddatatypepurposes（2026-12-24 读）
 - [RR] 要说明理由的接口 https://developer.apple.com/documentation/bundleresources/describing-use-of-required-reason-api（2026-12-24 读）
-- [AA] 年龄保障 https://developer.apple.com/support/age-assurance/
+- [AA] 年龄保障 https://developer.apple.com/support/age-assurance/ （2026-12-24 重读；各地的日期会变，提交前再读一次）
 - [A2] 2025-07-24 AI 助手和聊天算进分级 https://developer.apple.com/news/?id=ks775ehf ；分级定义 https://developer.apple.com/help/app-store-connect/reference/app-information/age-ratings-values-and-definitions
 - [A4] 2026-11-02 约会与恋爱、共享位置 https://developer.apple.com/news/?id=yxkh08us
 - [A5] 2026-02-24 澳、巴、新的 18+ 下载 https://developer.apple.com/news/?id=f5zj08ey

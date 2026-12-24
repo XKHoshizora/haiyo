@@ -18,7 +18,7 @@
 6. **备份和恢复** S🔑 + M 必须 — 恢复只在 2026-11-16 演练过一次，当时库 74 KB、在一百多个迁移之前（`docs/acceptance/batch1/README.md:88-102`），之后没重做（`docs/acceptance/batch2a/README.md:139`）。定时备份是否打开：仓库里看不出。要：主人在 Railway 打开数据库定时备份、存储桶留版本；`PROVIDER_KEY_SECRET` 和 `AUTH_SECRET` 抄进密码管理器；我们在临时服务上用当前结构再恢复一次（登录、读消息、读一张图、打开一个供应商密钥）。
 7. **出问题先知道** S🔑 + M 必须 — 只有镜像的健康检查（`app/deploy/Dockerfile:55`）让平台重启，和运营后台的每日核对信（`app/service/src/admin/audit.ts:316`，只发后台的所有者）。站点整个挂了没人通知。要：主人开一个外部在线检查（每分钟查 `/api/health`，失败发邮件或推送）；每日健康信**本批已做**（`app/service/src/admin/health.ts`：有问题或周一才发，只有数字）。
 8. **钱：上限和第一周盯数** 🔑 S 必须 — 见下面 B。
-9. **iOS 审核件** M 必须 — 年龄信号（Declared Age Range）没做；年龄分级、隐私标签、审核备注、演示账号在 App Store Connect 里由主人填。见 I。
+9. **iOS 审核件** M 必须 — 年龄信号（Declared Age Range）没做（不是拒审理由；在美国、巴西上架之前必须有，见 `docs/design/2026-12-16-app-store-readiness.md` 结论第 4 条）；年龄分级、隐私标签、审核备注、演示账号在 App Store Connect 里由主人填。见 I。
 10. **日本：电气通信事业法申报、个人信息出境同意** 🔑 必须（需律师） — 见 J。
 
 本批已做（不需要别人）：每日健康信（有问题或周一）；应用里删除账号（14 天可恢复，之后彻底删除；账号名永不再用，只留哈希）；举报人、群和消息，运营移除消息；条款、隐私政策、联系页按 12-16 的事实改正并升版；选模型和供应商处写明录音；同意框旁写明交给 AI 服务商（5.1.2(i)）；**新举报立刻发信给后台所有者**（以前没有任何通知，「24 小时内处理」只能靠人去刷后台）。
@@ -55,7 +55,7 @@
 ## D. 未成年人
 
 - 18 岁以上的自我确认只在 `LEGAL.required` 打开时问（`app/web/src/auth/screens.jsx:144`），今天没开。不问生日。
-- iOS：苹果说法律要求的地方 18+ 应用也要用 Declared Age Range（德州 SB 2420 已生效，`docs/design/2026-11-24-store-app-draft.md` 1.6）。壳里没有（分支 lane/mac-app-shell-keyboard 无此文件）。M 必须（Mac 那道）。https://developer.apple.com/support/age-assurance
+- iOS：苹果说法律要求的地方 18+ 应用也要用 Declared Age Range（德州 SB 2420 已生效，`docs/design/2026-11-24-store-app-draft.md` 1.6）。壳（`app/ios`）里没有。M 在美国、巴西上架之前必须（Mac 那道）。https://developer.apple.com/support/age-assurance
 - 收到「有未成年人在用」时：后台能停用账号；隐私政策里「收到后怎么处理」🔑 待填。
 
 ## E. 删除账号和导出数据
