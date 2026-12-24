@@ -1,7 +1,6 @@
-import { directoryEnd } from "../reading/zip.ts";
-import { deflateRawSync, crc32 } from "node:zlib";
 import { PLAIN_DECIMAL } from "./decimal.ts";
 import { cellText, columnLetters, excelShown, formatsOf, isoOfSerial, languageOf, readLink, shownValue, titleShown, wordsOf, type Checked, type ColumnType, type Format as TableFormat, type TotalKind } from "./table.ts";
+import { zipOf } from "./zip.ts";
 
 /**
  * The Excel writer (design 2026-12-16 §1, §5: our own, no package): a checked table (table.ts) laid out (`workbookOf`) and written as
@@ -23,7 +22,7 @@ import { cellText, columnLetters, excelShown, formatsOf, isoOfSerial, languageOf
  *    of `\ / ? * [ ] :`, not starting or ending with `'`, not `History`, unique.
  *  - The font Office uses for the table's language: 等线 for Chinese, 游ゴシック for Japanese, Calibri otherwise.
  *
- * Runs in the making worker (worker.ts): erasable TypeScript only, no import beyond Node, decimal.ts and table.ts.
+ * Runs in the making worker (worker.ts): erasable TypeScript only, no import beyond Node, decimal.ts, table.ts and zip.ts.
  */
 
 /** A number format's code: `General`, `@` (text), or a code of ours (`#,##0.00`, `0.0%`, `yyyy-mm-dd`). */
@@ -373,52 +372,6 @@ export function xlsxParts(book: Workbook): Array<{ name: string; data: string }>
 /** The workbook's bytes: its parts deflated into a zip. */
 export function writeXlsx(book: Workbook): Buffer {
   return zipOf(xlsxParts(book).map((p) => ({ name: p.name, data: Buffer.from(p.data, "utf8") })));
-}
-
-/** 1980-01-01 00:00 in a zip's DOS date and time: a valid date (some readers refuse 0). */
-const DOS_DATE = (0 << 9) | (1 << 5) | 1;
-
-/** A zip of `entries`, each deflated, in their order: local headers, the directory, its end. No Zip64: a workbook is far smaller. */
-export function zipOf(entries: ReadonlyArray<{ name: string; data: Buffer }>): Buffer {
-  const out: Buffer[] = [];
-  const central: Buffer[] = [];
-  let offset = 0;
-  for (const { name, data } of entries) {
-    const nameBytes = Buffer.from(name, "utf8");
-    const packed = deflateRawSync(data, { level: 6 });
-    const crc = crc32(data);
-    const local = Buffer.alloc(30);
-    local.writeUInt32LE(0x04034b50, 0);
-    local.writeUInt16LE(20, 4);
-    local.writeUInt16LE(0x0800, 6);
-    local.writeUInt16LE(8, 8);
-    local.writeUInt16LE(0, 10);
-    local.writeUInt16LE(DOS_DATE, 12);
-    local.writeUInt32LE(crc, 14);
-    local.writeUInt32LE(packed.length, 18);
-    local.writeUInt32LE(data.length, 22);
-    local.writeUInt16LE(nameBytes.length, 26);
-    local.writeUInt16LE(0, 28);
-    const dir = Buffer.alloc(46);
-    dir.writeUInt32LE(0x02014b50, 0);
-    dir.writeUInt16LE(20, 4);
-    dir.writeUInt16LE(20, 6);
-    dir.writeUInt16LE(0x0800, 8);
-    dir.writeUInt16LE(8, 10);
-    dir.writeUInt16LE(0, 12);
-    dir.writeUInt16LE(DOS_DATE, 14);
-    dir.writeUInt32LE(crc, 16);
-    dir.writeUInt32LE(packed.length, 20);
-    dir.writeUInt32LE(data.length, 24);
-    dir.writeUInt16LE(nameBytes.length, 28);
-    dir.writeUInt32LE(offset, 42);
-    out.push(local, nameBytes, packed);
-    central.push(dir, nameBytes);
-    offset += 30 + nameBytes.length + packed.length;
-  }
-  const directory = Buffer.concat(central);
-  const end = directoryEnd(entries.length, directory.length, offset);
-  return Buffer.concat([...out, directory, end]);
 }
 
 /**

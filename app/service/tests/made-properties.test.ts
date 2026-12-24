@@ -5,7 +5,8 @@ import { inflated, readZip } from "../src/attachments/reading/zip.ts";
 import { makeFile } from "../src/attachments/making/run.ts";
 import { checkTable, dateSerial, isoOfSerial, previewOf, readWritten } from "../src/attachments/making/table.ts";
 import type { MakeQuestion, MakeReply } from "../src/attachments/making/worker.ts";
-import { workbookOf, writeXlsx, xlsxParts, zipOf } from "../src/attachments/making/xlsx.ts";
+import { workbookOf, writeXlsx, xlsxParts } from "../src/attachments/making/xlsx.ts";
+import { zipOf } from "../src/attachments/making/zip.ts";
 
 /**
  * Property tests of the files an Agent makes (the third review: stop finding them one at a time). Random tables, workbooks and dates,
