@@ -610,6 +610,8 @@ svg.model-brand { color: var(--ink-3); }
 .model-select .ams-popup.ams-multi:not(.ams-sheet) { width: 400px; }
 .model-select .ams-list { container: model-list / inline-size; }
 .model-select .ams-row:has(.model-marks) .ams-text { min-width: min(10em, 50%); }
+/* The level's words are what its button is for: the name gives way to them, never they to the name. */
+.model-select .ams-row > .ams-pill { flex: none; }
 .model-select .model-marks { flex: none; display: grid; justify-items: center; }
 .model-select .model-more { padding: 0 3px; }
 .model-select .model-mark-ability { padding: 0 5px; }
@@ -624,7 +626,8 @@ svg.model-brand { color: var(--ink-3); }
   }
   .model-select .ams-row:has(.model-marks) .ams-text { grid-column: 2; min-width: 0; }
   .model-select .ams-row:has(.model-marks) .ams-dot { grid-area: 1 / 4; }
-  .model-select .ams-row:has(.model-marks) .ams-pill { grid-area: 1 / 3; }
+  /* (The selector's own limit, half of the row, is here half of the button's own column: it cut the words off and left the arrow.) */
+  .model-select .ams-row:has(.model-marks) .ams-pill { grid-area: 1 / 3; max-width: none; }
   .model-select .model-marks { grid-area: 2 / 2 / 3 / -1; justify-content: start; }
 }
 @container model-list (min-width: 360px) {

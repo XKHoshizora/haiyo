@@ -20,7 +20,7 @@ import { siteNumber } from "../site-numbers.ts";
 import { noticeSchema, siteRecipients } from "../site-recipients.ts";
 import { providerDefaultContext, siteAudio, siteLevels, siteWindow } from "./resolve.ts";
 
-const { reportedTools: _reportedTools, ...siteMediaView } = abilitiesView;
+const { reportedTools: _reportedTools, alwaysThinks: _alwaysThinks, ...siteMediaView } = abilitiesView;
 
 const siteModelView = z.object({
   id: z.string(),
@@ -108,9 +108,9 @@ const modelsResponse = z.object({
  * in both cases only when that is a catalogue model itself, never a name that merely starts with one (`modelHints`) —
  * else nothing. Never `reportedTools`, `vision`, `pdf` or its thinking levels: those are the operator's (`tools`).
  */
-function siteMedia(site: SiteModel): Omit<Abilities, "reportedTools"> {
+function siteMedia(site: SiteModel): Omit<Abilities, "reportedTools" | "alwaysThinks"> {
   const called = modelHints(site.model);
-  const { reportedTools: _tools, audioIn: _audio, ...media } = abilitiesOf(called.known ? called : modelHints(site.id));
+  const { reportedTools: _tools, alwaysThinks: _always, audioIn: _audio, ...media } = abilitiesOf(called.known ? called : modelHints(site.id));
   return siteAudio(site) ? { ...media, audioIn: true } : media;
 }
 

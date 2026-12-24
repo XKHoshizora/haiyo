@@ -26,7 +26,7 @@ describe("modelHints: the catalogue first", () => {
     // The lab's levels when it has them; a model whose levels are a toggle or a token budget has none listed.
     expect(modelHints("gemini-2.5-pro")).toEqual(hintsOf(entryOf("gemini-2.5-pro")));
     expect(modelHints("gemini-2.5-pro")).not.toHaveProperty("reasoningLevels");
-    expect(modelHints("gpt-5.1")).toMatchObject({ known: true, reasoning: true, reasoningLevels: ["low", "medium", "high"] });
+    expect(modelHints("gpt-5.1")).toMatchObject({ known: true, reasoning: true, reasoningLevels: ["none", "low", "medium", "high"] });
     expect(modelHints("minimax/MiniMax-M3")).toMatchObject({ known: true, label: "MiniMax-M3", reasoning: true });
     expect(modelHints("minimax/MiniMax-M3")).not.toHaveProperty("reasoningLevels");
   });
@@ -51,13 +51,14 @@ describe("modelHints: the catalogue first", () => {
     }
   });
 
-  it("abilities: reportedTools, audio and video in, image, video and audio out — only as true, only from the catalogue", () => {
+  it("abilities: reportedTools, audio and video in, image, video and audio out, and that nothing stops it thinking — only as true, only from the catalogue", () => {
     const tools = pick("uses tools", (e) => e.chat && e.tools === true);
     const hears = pick("takes audio", (e) => e.audioIn === true);
     const paints = pick("answers with images", (e) => e.imageOut === true);
     const films = pick("answers with video", (e) => e.videoOut === true);
     const speaks = pick("answers with audio", (e) => e.audioOut === true);
-    for (const e of [tools, hears, paints, films, speaks]) {
+    const thinks = pick("always thinks", (e) => e.alwaysThinks === true);
+    for (const e of [tools, hears, paints, films, speaks, thinks]) {
       expect([e.id, abilitiesOf(modelHints(e.id))]).toEqual([e.id, abilitiesIn(e)]);
       expect([e.id, abilitiesOf(modelHints(`SomeHost/${e.id.toUpperCase()}`))]).toEqual([e.id, abilitiesIn(e)]);
     }
@@ -75,7 +76,7 @@ describe("modelHints: the catalogue first", () => {
       expect([name, unknown.known, ABILITY_KEYS.filter((key) => key in unknown)]).toEqual([name, false, []]);
       expect([name, abilitiesOf(unknown)]).toEqual([name, {}]);
     }
-    expect(ABILITY_KEYS).toEqual(["reportedTools", "audioIn", "videoIn", "imageOut", "videoOut", "audioOut"]);
+    expect(ABILITY_KEYS).toEqual(["reportedTools", "audioIn", "videoIn", "imageOut", "videoOut", "audioOut", "alwaysThinks"]);
   });
 
   it("abilities need the model itself: an exact id, or one without its date or -latest — never a mere prefix", () => {
@@ -115,7 +116,7 @@ describe("modelHints: the catalogue first", () => {
 
   it("the levels need the model itself too: gpt-5.1-mini gets none from gpt-5.1, so what is shown as the catalogue's (资料) means one kind of match", () => {
     // Exact and undated: the entry's levels. (o1 and o3-mini were the examples until the catalogue of 2026-12-12, which lists no levels for them.)
-    expect(entryOf("gpt-5.1").reasoningLevels).toEqual(["low", "medium", "high"]);
+    expect(entryOf("gpt-5.1").reasoningLevels).toEqual(["none", "low", "medium", "high"]);
     for (const name of ["gpt-5.1", "openai/GPT-5.1", "gpt-5.1-latest", "gpt-5.1-2026-11-01"]) expect([name, modelHints(name).reasoningLevels]).toEqual([name, entryOf("gpt-5.1").reasoningLevels]);
     for (const name of ["claude-sonnet-5-5-20261101", "anthropic/claude-sonnet-5-5-latest"]) expect([name, modelHints(name).reasoningLevels]).toEqual([name, entryOf("claude-sonnet-5-5").reasoningLevels]);
     // A prefix: the base lists levels, the variant is told none — while the older hints its owner edits still come from the base.

@@ -234,7 +234,7 @@ const OK_TOOL = { name: "ok", description: "Call this to say the test worked.", 
 
 /** One call of a trial's model; the events read to the end. Throws the gateway's `ModelError`. */
 async function call(deps: TrialDeps, trial: Trial, model: string, parts: ModelCall["messages"][number]["parts"], tools: boolean): Promise<{ text: boolean; tool: boolean; said: string }> {
-  const { reasoning, allowed } = providerAbilities({ name: model }, trial.protocol);
+  const { reasoning, allowed, offByEffort } = providerAbilities({ name: model }, trial.protocol);
   const level: ReasoningLevel = callLevel(allowed, "none");
   let text = false;
   let tool = false;
@@ -250,6 +250,7 @@ async function call(deps: TrialDeps, trial: Trial, model: string, parts: ModelCa
     reasoning: level,
     maxOutputTokens: TRIAL_OUTPUT_TOKENS,
     thinkingSwitch: reasoning,
+    offByEffort: reasoning && offByEffort,
     thinks: reasoning,
     ...(tools ? { tools: [OK_TOOL] } : {}),
     signal: AbortSignal.timeout(TRIAL_CALL_MS),

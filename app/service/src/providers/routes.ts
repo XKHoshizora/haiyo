@@ -600,7 +600,7 @@ export function registerProviderRoutes(
       }
       // The test may name another interface. Use exactly what a reply there would ask for,
       // while keeping the test's own short limit.
-      const { reasoning, allowed } = providerAbilities(saved ?? { name: model }, protocol);
+      const { reasoning, allowed, offByEffort } = providerAbilities(saved ?? { name: model }, protocol);
       const signal = AbortSignal.timeout(CHAT_TEST.timeoutMs);
       // Unlike detection and the list-only test, this sends a real chat request for the selected model through
       // the same streaming gateway as a reply. Require actual output AND finish, never just a 200 or a token limit.
@@ -624,6 +624,7 @@ export function registerProviderRoutes(
           reasoning: callLevel(allowed, "none"),
           maxOutputTokens: CHAT_TEST.maxOutputTokens,
           thinkingSwitch: reasoning,
+          offByEffort: reasoning && offByEffort,
           // As a reply's call says it (`ModelCall.thinks`); the test's own 15 s (`signal`) bound it whatever it allows.
           thinks: reasoning,
           // As a reply names it (src/models/resolve.ts, design §8): what this upstream refused on this interface is remembered for both.

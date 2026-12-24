@@ -98,7 +98,8 @@ catalogue itself.
 Each entry: \`id\` (the model id, lower case), \`lab\`, \`name\` (its display name), \`vision\` (takes images), \`pdf\` (takes
 PDFs), \`reasoning\`, \`chat\` (takes and answers text, and is not an embedding, reranking, speech, transcription, image,
 video or realtime model), \`contextTokens\` (when the catalogue gives one), \`reasoningLevels\` (the lab's \`effort\`
-values among \`low\`, \`medium\`, \`high\`, \`xhigh\`, \`max\`, when it has them), and six abilities that are there only as
+values among \`none\`, \`low\`, \`medium\`, \`high\`, \`xhigh\`, \`max\`, when it has them), \`alwaysThinks\` (only as \`true\`: the lab gives
+no way to stop it thinking, so 不思考 is not offered for it and a reply that asked for it runs at its lowest level), and six abilities that are there only as
 \`true\` (absent: no, or the catalogue does not say): \`tools\` (the catalogue's \`tool_call\`), \`audioIn\` and \`videoIn\`
 (takes audio, video), \`imageOut\`, \`videoOut\` and \`audioOut\` (answers with images, video, audio). And \`cost\`, when the catalogue gives
 both halves: the lab's official price, \`{input, output}\` in US dollars per million tokens (what the site's own models' points

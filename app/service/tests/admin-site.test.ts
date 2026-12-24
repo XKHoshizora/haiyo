@@ -10,7 +10,7 @@ import { mailPolicy } from "../src/auth/mailer.ts";
 import { lookWriterModel } from "../src/agents/look-writer.ts";
 import { memoryModel } from "../src/memory/call.ts";
 import { resolveModel } from "../src/models/resolve.ts";
-import catalogFile from "../src/providers/model-catalog.json" with { type: "json" };
+import vendored from "../src/providers/model-catalog.json" with { type: "json" };
 import providerFile from "../src/providers/provider-catalog.json" with { type: "json" };
 import { catalogue, replaceCatalogue } from "../src/providers/catalogue.ts";
 import type { SiteModel } from "../src/config.ts";
@@ -24,6 +24,9 @@ import { useApp } from "./helpers/harness.ts";
 import { holding } from "./helpers/holding.ts";
 import { cannedStream, protocolStub, type ProtocolStub, type StubRequest } from "./helpers/models.ts";
 import { ADMIN_ENV, clearOperators, enrolledOwner, makePerson, OWNER_EMAIL, setOperatorPassword, type Browser } from "./helpers/operators.ts";
+
+/** The vendored catalogue as one that has read no price yet: the daily update writes the prices of the day into it. */
+const catalogFile = (vendored as Array<Record<string, unknown>>).map(({ cost: _cost, costUpTo: _step, costPartial: _part, ...entry }) => entry);
 
 /**
  * 供应商 and 模型与功能 (docs/design/2026-12-16-admin-models-and-services.md, slice 1, with "After review"), end to end through the admin
@@ -87,7 +90,7 @@ beforeAll(async () => {
   // The official prices this test's models have (the vendored catalogue is refreshed with them in production: catalog-reduction.ts).
   const priced: Record<string, { input: number; output: number }> = { "gpt-4.1-mini": { input: 0.4, output: 1.6 }, "glm-4.7-flash": { input: 0.07, output: 0.4 } };
   replaceCatalogue(
-    (catalogFile as Array<Record<string, unknown>>).map((e) => (typeof e.id === "string" && priced[e.id] ? { ...e, cost: priced[e.id] } : e)),
+    catalogFile.map((e) => (typeof e.id === "string" && priced[e.id] ? { ...e, cost: priced[e.id] } : e)),
     providerFile,
   );
 });

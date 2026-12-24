@@ -290,23 +290,26 @@ export function providerAbilities(model: ProviderModel, protocol: ModelCall["pro
     pdf: model.pdf ?? hints.pdf,
     reasoning,
     levels,
-    allowed: sendableLevels(protocol, levels),
+    allowed: sendableLevels(protocol, levels, hints.alwaysThinks),
+    /** Off is a value of its effort: Chat Completions says it so (`ModelCall.offByEffort`). */
+    offByEffort: hints.reasoningLevels?.includes("none") === true,
   };
 }
 
 /**
  * The levels a model on `protocol` that lists `levels` can RUN at. An empty list is a model that does not reason.
- * The old catalogue reducer and older provider forms could not keep an explicit off. Taking its
- * absence for a refusal would start charging for thinking on an Agent that never asked for it:
- * off is always among them. Where there is no positive level at all we cannot invent one.
+ * The old catalogue reducer and older provider forms could not keep an explicit off, so a list without it says nothing: off is among
+ * them, unless the catalogue says of the model itself that nothing stops it thinking (`alwaysThinks`). Off was offered there too until
+ * 2026-12-24, and the reply then thought at its lab's own default, which can be a high level: such a model runs at its lowest instead
+ * (`callLevel`), which is also what costs least. Where there is no positive level at all we cannot invent one.
  */
-export function sendableLevels(protocol: ModelCall["protocol"], levels: readonly ReasoningLevel[]): ReasoningLevel[] {
+export function sendableLevels(protocol: ModelCall["protocol"], levels: readonly ReasoningLevel[], alwaysThinks = false): ReasoningLevel[] {
   const positive = REASONING_LEVELS.filter((level) => level !== "none" && levels.some((listed) => sentLevel(protocol, listed) === level));
-  return ["none", ...positive];
+  return alwaysThinks && positive.length > 0 ? positive : ["none", ...positive];
 }
 
 /** The picker, the maximum charge shown beside it, a save and the call itself read the same list. */
-export const siteLevels = (site: Pick<SiteModel, "protocol" | "reasoning">): ReasoningLevel[] => sendableLevels(site.protocol, site.reasoning);
+export const siteLevels = (site: Pick<SiteModel, "protocol" | "reasoning" | "model">): ReasoningLevel[] => sendableLevels(site.protocol, site.reasoning, modelHints(site.model).alwaysThinks);
 
 /**
  * The output limit a call at `level` is sent and held for: the reply's own limit (`replyLimit`: a site model's
@@ -487,6 +490,7 @@ export async function resolveForRun(
         thinkingSwitch: site.thinkingSwitch === true,
         // It lists a level other than `none` (which is no thinking level), or takes the thinking switch.
         thinks: site.reasoning.some((level) => level !== "none") || site.thinkingSwitch === true,
+        ...(site.reasoning.length > 0 && modelHints(site.model).reasoningLevels?.includes("none") ? { offByEffort: true } : {}),
         upstreamId: siteUpstream(site.id),
       },
       contextTokens,
@@ -549,6 +553,7 @@ export async function resolveForRun(
       maxOutputTokens: output.maxOutputTokens,
       thinkingSwitch: abilities.reasoning,
       thinks: abilities.reasoning,
+      ...(abilities.reasoning && abilities.offByEffort ? { offByEffort: true } : {}),
       // Its interface and its address too (design §8): what an upstream refused is its own on each interface, and forgotten when
       // the provider is pointed elsewhere.
       upstreamId: providerUpstream(choice.providerId, via, baseUrl),

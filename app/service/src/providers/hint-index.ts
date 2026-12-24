@@ -4,14 +4,15 @@ import { modelLevels } from "./levels.ts";
 /**
  * What only the catalogue says of a model, each there only as `true` (absent: no, or not said — never guessed from a
  * name's wording): `reportedTools` (its replies can call tools: the catalogue's `tools`), `audioIn` / `videoIn` (takes
- * audio, video), `imageOut` / `videoOut` / `audioOut` (answers with images, video, audio).
+ * audio, video), `imageOut` / `videoOut` / `audioOut` (answers with images, video, audio), `alwaysThinks` (its lab gives no way to
+ * stop it thinking: 不思考 is no level of it, models/resolve.ts `sendableLevels`).
  *
  * `reportedTools` is not called `tools` because a saved model stores a `tools` of its own (providers/store.ts: its
  * owner's choice, a failure found, a success found), and the two must stay apart on every wire — like `reportedLevels`
- * beside `reasoningLevels`. The five others are never stored and never accepted from a client, so nothing can be
+ * beside `reasoningLevels`. The others are never stored and never accepted from a client, so nothing can be
  * confused with them and they keep their plain names.
  */
-export const ABILITY_KEYS = ["reportedTools", "audioIn", "videoIn", "imageOut", "videoOut", "audioOut"] as const;
+export const ABILITY_KEYS = ["reportedTools", "audioIn", "videoIn", "imageOut", "videoOut", "audioOut", "alwaysThinks"] as const;
 export type Abilities = { [K in (typeof ABILITY_KEYS)[number]]?: true };
 
 /** The abilities among `from`'s keys (a `ModelHints`'), and nothing else of it. */
@@ -39,6 +40,7 @@ export const catalogEntry = z.strictObject({
   chat: z.boolean(),
   contextTokens: z.number().int().positive().optional(),
   reasoningLevels: modelLevels.optional(),
+  alwaysThinks: z.literal(true).optional(),
   tools: z.literal(true).optional(),
   ...mediaAbilities,
   cost: z.strictObject({ input: z.number().min(0), output: z.number().min(0) }).optional(),
@@ -86,7 +88,7 @@ const DATE_SUFFIX = /-(?:\d{8}|\d{4}-\d{2}-\d{2})$/;
 export const undated = (name: string): string => (name.endsWith("-latest") ? name.slice(0, -"-latest".length) : name).replace(DATE_SUFFIX, "");
 
 /** What a snapshot entry says of the abilities (its `tools` is `reportedTools` from here on). */
-type EntryAbilities = Pick<CatalogEntry, "id" | "tools" | "audioIn" | "videoIn" | "imageOut" | "videoOut" | "audioOut">;
+type EntryAbilities = Pick<CatalogEntry, "id" | "tools" | "audioIn" | "videoIn" | "imageOut" | "videoOut" | "audioOut" | "alwaysThinks">;
 const entryAbilities = (e: EntryAbilities): Abilities => abilitiesOf({ ...e, ...(e.tools === true ? { reportedTools: true as const } : {}) });
 
 /**

@@ -16,6 +16,7 @@ export interface SnapshotEntry {
   chat: boolean;
   contextTokens?: number;
   reasoningLevels?: string[];
+  alwaysThinks?: true;
   tools?: true;
   audioIn?: true;
   videoIn?: true;
@@ -48,17 +49,17 @@ export function pick(what: string, test: (e: SnapshotEntry) => boolean, not: rea
   return found;
 }
 
-/** What the routes answer of an entry's abilities: `reportedTools` for its `tools`, and the five media abilities, each only as true. */
+/** What the routes answer of an entry's abilities: `reportedTools` for its `tools`, the five media abilities and `alwaysThinks`, each only as true. */
 export function abilitiesIn(e: SnapshotEntry): Record<string, true> {
   const out: Record<string, true> = {};
   if (e.tools === true) out.reportedTools = true;
-  for (const key of MEDIA) if (e[key] === true) out[key] = true;
+  for (const key of [...MEDIA, "alwaysThinks"] as const) if (e[key] === true) out[key] = true;
   return out;
 }
 
 /** The media abilities alone (what a site model carries). */
 export function mediaIn(e: SnapshotEntry): Record<string, true> {
-  const { reportedTools: _tools, ...media } = abilitiesIn(e);
+  const { reportedTools: _tools, alwaysThinks: _always, ...media } = abilitiesIn(e);
   return media;
 }
 

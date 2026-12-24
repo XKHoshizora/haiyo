@@ -4049,7 +4049,7 @@ A provider is a person's own account at a model service, which their Agents can 
 Agent cannot be pointed at their provider (400).
 
 **Provider** (owner only): `{"id", "name", "baseUrl", "keyLast4", "endpoints": [{"protocol", "baseUrl", "override"}],
-"models": [{"name", "vision"?, "pdf"?, "reasoning"?, "automaticAbilities", "contextTokens"?, "effectiveContextTokens", "automaticContextTokens"?, "reasoningLevels"?, "reportedLevels"?, "tools"?, "reportedTools"?, "audioIn"?, "videoIn"?, "imageOut"?, "videoOut"?, "audioOut"?, "interface"?, "interfaceBy"?, "via"?, "basis"?, "automaticVia"?, "unavailable"?, "declared"?, "learnedTools"?, "replied"?, "refused"?}]}`.
+"models": [{"name", "vision"?, "pdf"?, "reasoning"?, "automaticAbilities", "contextTokens"?, "effectiveContextTokens", "automaticContextTokens"?, "reasoningLevels"?, "reportedLevels"?, "tools"?, "reportedTools"?, "audioIn"?, "videoIn"?, "imageOut"?, "videoOut"?, "audioOut"?, "alwaysThinks"?, "interface"?, "interfaceBy"?, "via"?, "basis"?, "automaticVia"?, "unavailable"?, "declared"?, "learnedTools"?, "replied"?, "refused"?}]}`.
 A provider has no `protocol` of its own any more: it has one to four **interfaces** (Interfaces, below). `baseUrl` is its
 main address as the form shows it; `endpoints` are its interfaces in the order `openai_chat`, `openai_responses`,
 `anthropic`, `gemini` (`ENDPOINT_ORDER`, `src/providers/interfaces.ts`), each with the address it is called at and
@@ -4158,6 +4158,9 @@ whether that address is its own (`override`).
   Read when the provider is shown, not stored — nothing of them is ever stored, which is why they need no `reported`
   twin. For `audioIn` the selected interface and a refusal learned for this particular upstream model also count
   (`src/models/audio.ts`). Both a fresh listing and a saved provider use this same decision for 听语音.
+  `alwaysThinks` (read only like them): `true` when the lab gives no way to stop the model thinking. Then `none` is no
+  level of it, whatever a saved list says: an Agent saved at `none` runs at the model's lowest level, and the web form
+  and the picker leave 不思考 out.
 
 **Interfaces** (`src/providers/interfaces.ts`; design `docs/design/2026-12-04-provider-endpoints.md`). One provider can
 serve several interfaces: `openai_chat` (OpenAI Chat Completions), `openai_responses` (OpenAI Responses), `anthropic`
@@ -4432,7 +4435,7 @@ until one lists, and the names in its answer read as refresh reads them (below: 
 would not be accepted as a model name — trimmed first —, any containing the key, and repeats skipped). The models are
 not changed. What was read is stored as the listing snapshot, a new revision. → 200 `{"ok": true, "listed": [{"name",
 "vision", "pdf", "reasoning", "chat", "known", "label"?, "contextTokens"?, "reasoningLevels"?, "reportedTools"?,
-"audioIn"?, "videoIn"?, "imageOut"?, "videoOut"?, "audioOut"?, "added", "via"?, "unavailable"?, "declared"?}], "source":
+"audioIn"?, "videoIn"?, "imageOut"?, "videoOut"?, "audioOut"?, "alwaysThinks"?, "added", "via"?, "unavailable"?, "declared"?}], "source":
 "upstream" | "sibling" | "catalogue", "unlisted": [interfaces], "listingRev"}`: every name once, by the order of the
 addresses (their first interface in `ENDPOINT_ORDER`) and then of each list, the complete discovery snapshot (up to 1 000 entries). `added`: the provider's
 saved `models` already has that name. `via`, or `unavailable` with `declared`: how the model would be called once the
@@ -4675,8 +4678,14 @@ same call made again on Chat or at a smaller window — shares three sends, and 
 request's one change. A reply made without its level says so in its line (`via.levelLeftOut`, migration 159).
 
 Older catalogue snapshots and provider editors discarded explicit off. A list of positive levels alone
-cannot say that off is unavailable: off is always offered, and a model's levels are what it declares (its
-owner's list, else the catalogue's), never what an upstream's error seemed to say. Migration 159 drops
+cannot say that off is unavailable, so off is offered with it — unless the catalogue says of the model itself that
+its lab gives no way to stop it thinking (`alwaysThinks`: an `effort` without `none` or `minimal` and no other kind
+of option; grok-4.7, gpt-6.3-astra, claude-opus-5-6). Off is then no level of it: a reply whose Agent asks for none
+runs at the lowest level the model has, where it used to think at the lab's own default, which can be a high one.
+Where the lab's effort does list `none`, Chat Completions says off as `reasoning_effort: "none"` in place of the
+`thinking` switch (`ModelCall.offByEffort`): an upstream that does not know the switch may ignore it and think. A
+model's levels are what it declares (its owner's list, else the catalogue's), never what an upstream's error seemed
+to say. Migration 159 drops
 `site_effort_refusals` (145), and a provider model's `learned[protocol].efforts` of earlier releases is no
 longer read.
 

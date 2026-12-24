@@ -13,6 +13,8 @@ export interface CatalogEntry {
   chat: boolean;
   contextTokens?: number;
   reasoningLevels?: string[];
+  /** The lab gives no way to stop it thinking (`alwaysThinks`). */
+  alwaysThinks?: true;
   tools?: true;
   audioIn?: true;
   videoIn?: true;
@@ -68,6 +70,18 @@ export function levelsOf(entry: unknown): string[] | undefined {
 }
 
 /**
+ * Whether the lab gives no way to stop the model thinking: an `effort` option without `none` (nor `minimal`, which some take for off), and
+ * no other kind of option (a `toggle` or a `budget_tokens` is a way). Asked not to think, such a model refuses the call or thinks at the
+ * lab's own default, which can be a high level. No `effort` option: not said, so nothing is concluded.
+ */
+export function alwaysThinks(entry: unknown): boolean {
+  if (!isObject(entry) || !Array.isArray(entry.reasoning_options)) return false;
+  const options = entry.reasoning_options.filter(isObject);
+  const values = strings(options.find((o) => o.type === "effort")?.values);
+  return levelsOf(entry) !== undefined && options.every((o) => o.type === "effort") && !values.includes("none") && !values.includes("minimal");
+}
+
+/**
  * Where a lab's price steps up: the shortest prompt length of its context tiers (models.dev's `tiers`, each `{input, output, tier: {type:
  * "context", size}}`: its prices are the whole request's once the prompt is longer than `size`) that asks more than `cost`, in or out.
  */
@@ -83,7 +97,7 @@ function stepOf(tiers: unknown, cost: { input: number; output: number }): number
 
 /**
  * The snapshot: for each canonical model `lab/model-id` of models.json, `{id, lab, name, vision, pdf, reasoning, chat,
- * contextTokens?, reasoningLevels?, tools?, audioIn?, videoIn?, imageOut?, videoOut?, audioOut?, cost?, costUpTo?}`, sorted by id (then
+ * contextTokens?, reasoningLevels?, alwaysThinks?, tools?, audioIn?, videoIn?, imageOut?, videoOut?, audioOut?, cost?, costUpTo?}`, sorted by id (then
  * lab). `id` is the key's last segment in lower case; two labs may share it (both are kept). `reasoningLevels`, `cost` and `costUpTo`
  * come from the lab's own entry in api.json (`api[lab].models[id]`): models.json gives no prices, and another seller's is not the lab's. The last six are there only as `true`: `tools` for the
  * catalogue's `tool_call: true`, `audioIn` / `videoIn` for audio / video among its input modalities, `imageOut` /
@@ -119,6 +133,7 @@ export function reduceCatalog(models: unknown, api: unknown = {}): CatalogEntry[
     const own = offered?.[parts.slice(1).join("/")];
     const levels = reduced.reasoning ? levelsOf(own) : undefined;
     if (levels) reduced.reasoningLevels = levels;
+    if (reduced.reasoning && alwaysThinks(own)) reduced.alwaysThinks = true;
     if (entry.tool_call === true) reduced.tools = true;
     if (input.includes("audio")) reduced.audioIn = true;
     if (input.includes("video")) reduced.videoIn = true;

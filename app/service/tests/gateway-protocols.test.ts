@@ -733,6 +733,22 @@ describe("an optional field the upstream refuses (the thinking switch, the reaso
     expect(stub.requests.every((r) => r.body.store === false)).toBe(true);
   });
 
+  it("Chat says off as a value of the effort where the model takes it so, in place of the switch; refused, the reply goes on without it and says so", async () => {
+    const send = (upstreamId: string, over: Partial<ModelCall> = {}) => collect(gateway.stream(call("openai_chat", { upstreamId, thinks: true, thinkingSwitch: true, offByEffort: true, ...over })));
+    const sent = () => stub.requests.map((r) => [r.body.reasoning_effort ?? null, r.body.thinking?.type ?? null]);
+    expect(answered(await send("chat-off"))).toBe(true);
+    // (Only the off value is said so, and the rest of the request is as it is without it: the system text stays a system message.)
+    expect(stub.requests[0]!.body.messages[0].role).toBe("system");
+    expect(answered(await send("chat-off", { reasoning: "high" }))).toBe(true);
+    expect(answered(await send("chat-off", { offByEffort: false }))).toBe(true);
+    expect(sent()).toEqual([["none", null], ["high", "enabled"], [null, "disabled"]]);
+    stub.reset();
+    stub.answer(refusing((b) => b.reasoning_effort === "none", "This model does not support `reasoning_effort` value `none`."));
+    let leftOut = 0;
+    for (let i = 0; i < 2; i++) expect(answered(await send("chat-refuses", { onEffortLeftOut: () => void leftOut++ }))).toBe(true);
+    expect([sent(), leftOut]).toEqual([[["none", null], [null, null], [null, null]], 2]);
+  });
+
   describe("what a refusal teaches: an answer to the request without the one thing changed, kept by this process for an hour", () => {
     const VAGUE = { error: { message: "the upstream provider rejected the request", type: "upstream_error" } };
     /** Answers `body` with 400 to a request carrying the off value, else (`always`: every request) the canned stream. */
