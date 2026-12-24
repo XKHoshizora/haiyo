@@ -474,7 +474,7 @@ describe("a conversion changes the language and nothing else, and says what it c
     await seeded(owner, agent.id, "喜欢喝茶", false);
     expect((await setLanguage(owner, "en")).status).toBe(200);
     const day = siteDay(new Date(), app.deps.config.siteTimezone);
-    await db.query("insert into memory_usage (owner_id, day, used_micro) values ($1, $2::date, 900000000000) on conflict (owner_id, day) do update set used_micro = 900000000000", [owner.id, day]);
+    await db.query("insert into memory_usage (owner_id, day, used_micro) select $1, d::date, 900000000000 from generate_series($2::date, $2::date + 1, interval '1 day') d on conflict (owner_id, day) do update set used_micro = 900000000000", [owner.id, day]);
     const res = await convert(owner);
     expect([res.status, res.json]).toEqual([503, { error: "unavailable" }]);
     expect(await ownerTexts(owner.id)).toEqual([{ text: "喜欢喝茶", vault: false }]);
@@ -548,7 +548,7 @@ describe("a conversion changes the language and nothing else, and says what it c
     expect((await convert(owner)).status).toBe(202);
     await hold.reached;
     const day = siteDay(new Date(), app.deps.config.siteTimezone);
-    await db.query("insert into memory_usage (owner_id, day, used_micro) values ($1, $2::date, 900000000000) on conflict (owner_id, day) do update set used_micro = 900000000000", [owner.id, day]);
+    await db.query("insert into memory_usage (owner_id, day, used_micro) select $1, d::date, 900000000000 from generate_series($2::date, $2::date + 1, interval '1 day') d on conflict (owner_id, day) do update set used_micro = 900000000000", [owner.id, day]);
     hold.release(ops(rewrite("n1", "Likes tea")));
     await memory().idle();
     expect((await conversion(owner)).json).toEqual({ state: "done", result: { rooms: 3, converted: 1, kept: 0, noRoom: 0, failedRooms: 2 } });
@@ -586,7 +586,7 @@ describe("a conversion changes the language and nothing else, and says what it c
       expect(await mine.convert(owner.id, "en")).toBe("started");
       await hold.reached;
       const day = siteDay(new Date(), app.deps.config.siteTimezone);
-      await db.query("insert into memory_usage (owner_id, day, used_micro) values ($1, $2::date, 900000000000) on conflict (owner_id, day) do update set used_micro = 900000000000", [owner.id, day]);
+      await db.query("insert into memory_usage (owner_id, day, used_micro) select $1, d::date, 900000000000 from generate_series($2::date, $2::date + 1, interval '1 day') d on conflict (owner_id, day) do update set used_micro = 900000000000", [owner.id, day]);
       hold.release(ops(rewrite("n1", "Likes tea")));
       await mine.idle();
       expect(mine.conversion(owner.id)).toEqual({ state: "done", result: { rooms: 3, converted: 1, kept: 0, noRoom: 0, failedRooms: 2, unanswered: 2 } });
@@ -632,7 +632,7 @@ describe("a conversion changes the language and nothing else, and says what it c
     expect((await convert(owner)).status).toBe(202);
     await hold.reached;
     const day = siteDay(new Date(), app.deps.config.siteTimezone);
-    await db.query("insert into memory_usage (owner_id, day, used_micro) values ($1, $2::date, 900000000000) on conflict (owner_id, day) do update set used_micro = 900000000000", [owner.id, day]);
+    await db.query("insert into memory_usage (owner_id, day, used_micro) select $1, d::date, 900000000000 from generate_series($2::date, $2::date + 1, interval '1 day') d on conflict (owner_id, day) do update set used_micro = 900000000000", [owner.id, day]);
     hold.release(ops(rewrite("n1", "Likes tea")));
     await memory().idle();
     expect((await conversion(owner)).json).toEqual({ state: "done", result: { rooms: 2, converted: 1, kept: 0, noRoom: 0, failedRooms: 1 } });

@@ -28,7 +28,7 @@ import { GENERATE_IMAGE, generateImageTool, IMAGE_PER_REPLY, imageEditSpec, imag
 import type { Pictures } from "../../images/pipeline.ts";
 import { SEND_FILE, sendFileSpec, sendFileOfficeSpec, sendFileTool, type SendScope } from "./send-file.ts";
 import { mayTellSpec } from "../tell/words.ts";
-import { timerSpec } from "../timers/words.ts";
+import { TIMER, timerSpec } from "../timers/words.ts";
 
 export { ASK_AGENT } from "./ask.ts";
 export { CURRENT_TIME } from "./clock.ts";
@@ -94,6 +94,10 @@ export interface RunScope extends RunTicket {
    * `RunFlags.roundsWithResults`). Above 0, an ask is refused `not_now`. Absent: 0.
    */
   readonly roundsWithResults?: number;
+  /** Errands: an ask-back's choices can hang under this reply as buttons (agents/port/tools.ts). Absent: they are asked in words. */
+  readonly buttons?: true;
+  /** Errands: the tap this ask is for (its message's seq); the service asks, before the model is called (port/begin.ts). */
+  readonly tap?: number;
   /**
    * A run whose record has a file not shown (port-impl.ts `RunFlags.filesRead`): `read_file` returns what its page shows of the file
    * (`ToolOutcome.credit`, file.ts), which the worker credits only once a model call carrying it was answered, for what it was given of it (`AgentPort.credit`).
@@ -372,14 +376,15 @@ export function createToolbox(deps: ToolDeps): Toolbox {
       // (`officeStatus`); every other reply exactly as before.
       const cards = deps.config.chatChoices === "on" && where.choices && (where.place === "own" || where.place === "group") && !where.timed
         ? [choiceSpec, ...(where.place === "group" && where.poll ? [pollSpec] : [])] : [];
-      const withSend = <T extends { tools: ToolSpec[] }>(offer: T): T & { statusOf?: StatusOf } =>
+      // (`timer` answers its own repeats: the number a model guessed may be the one it is then told.)
+      const withSend = <T extends { tools: ToolSpec[] }>(offer: T): T & { statusOf?: StatusOf; repeatsToTool?: readonly string[] } =>
         sending
-          ? { ...offer, tools: [...offer.tools, where.office === true ? sendFileOfficeSpec : sendFileSpec, ...(activity ? [activitySpec] : []), ...(timer ? [timerSpec] : []), ...(tell ? [mayTellSpec] : []), ...cards], ...(where.office === true ? { statusOf: officeStatus } : {}) }
+          ? { ...offer, tools: [...offer.tools, where.office === true ? sendFileOfficeSpec : sendFileSpec, ...(activity ? [activitySpec] : []), ...(timer ? [timerSpec] : []), ...(tell ? [mayTellSpec] : []), ...cards], ...(where.office === true ? { statusOf: officeStatus } : {}), ...(timer ? { repeatsToTool: [TIMER] } : {}) }
           : offer;
       const withDraw = <T extends { tools: ToolSpec[]; perTool: Record<string, number>; kinds: Record<string, Activity> }>(plain: T) => {
         const offer = withSend(plain);
         return drawing
-          ? { ...offer, tools: [...offer.tools, deps.pictures?.edit != null ? imageEditSpec : imageSpec], perTool: { ...offer.perTool, [GENERATE_IMAGE]: IMAGE_PER_REPLY }, kinds: { ...offer.kinds, [GENERATE_IMAGE]: "image" as const }, draw: true as const, repeatsToTool: [GENERATE_IMAGE] }
+          ? { ...offer, tools: [...offer.tools, deps.pictures?.edit != null ? imageEditSpec : imageSpec], perTool: { ...offer.perTool, [GENERATE_IMAGE]: IMAGE_PER_REPLY }, kinds: { ...offer.kinds, [GENERATE_IMAGE]: "image" as const }, draw: true as const, repeatsToTool: [...(offer.repeatsToTool ?? []), GENERATE_IMAGE] }
           : offer;
       };
       if (web === null) return withDraw({ tools: withConsult(toolSpecs({ place: where.place, ask, ...file })), perTool, kinds: kinds(), ...asking });

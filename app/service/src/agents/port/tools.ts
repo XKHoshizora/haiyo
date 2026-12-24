@@ -98,6 +98,8 @@ export const toolsMethods = {
     // stopped (`ToolOutcome.carries` "note": a reply that FAILS still fails, and its files are retired with it).
     if (call.name === OFFER_CHOICES || call.name === START_POLL) {
       if (!flags.tools.source || this.deps.config.chatChoices !== "on") return { output: { error: UNUSABLE } };
+      // (Those an errand may be for hang under this reply already, by the service's own hand: that is what was wanted.)
+      if (flags.choice?.who && call.name === OFFER_CHOICES) return { output: { state: "offered", note: "按钮已经带在这条回复的下方了，就是对得上的那几个，不用再做一遍。只差你用自己的话问一句要找哪一个。" } };
       if (flags.choice) return { output: { state: "already_offered", note: "这条回复已有一组选项，其余内容请用文字说明。" } };
       if (call.name === START_POLL) {
         if (flags.place !== "group" || !flags.tools.poll) return { output: { error: UNUSABLE } };
@@ -207,6 +209,7 @@ export const toolsMethods = {
         { runId: run.id, agentId: run.agentId, ownerId: run.ownerId, conversationId: run.conversationId, place },
         call.input,
         (flags.timers ??= []),
+        (flags.timerNumbers ??= new Set()),
       );
     }
     // Who may be told what (agents/tell/tool.ts): kept or taken back in its own transaction, in the owner's own conversation alone.
@@ -243,7 +246,8 @@ export const toolsMethods = {
         return Promise.resolve({ output: { error: WEB_QUERY_PRIVATE } });
       }
     }
-    const scope: WebScope = { ...run, place: flags.place, refs: flags.tools.refs, heardTo: flags.tools.heardTo, timeZone: flags.tools.timeZone, mark: flags.mark, shownFrom: flags.tools.shownFrom, ...web, ...(rounds > 0 ? { roundsWithResults: rounds } : {}), ...(flags.filesRead ? { creditsFiles: true as const } : {}) };
+    const scope: WebScope = { ...run, place: flags.place, refs: flags.tools.refs, heardTo: flags.tools.heardTo, timeZone: flags.tools.timeZone, mark: flags.mark, shownFrom: flags.tools.shownFrom, ...web, ...(rounds > 0 ? { roundsWithResults: rounds } : {}), ...(flags.filesRead ? { creditsFiles: true as const } : {}),
+      ...(call.name === ASK_AGENT && flags.tools.source && !flags.choice && this.deps.config.chatChoices === "on" ? { buttons: true as const } : {}) };
     if (call.name === "my_activity") {
       if (flags.recent === undefined || flags.place !== "own" || flags.errand !== null || flags.friend !== undefined) return { output: { error: UNUSABLE } };
       // A stopped answer can be posted without its trace. Remember a successful private read on the run
@@ -257,6 +261,8 @@ export const toolsMethods = {
     // What it reads from here on counts too: a file it opens, the pages of a search, somebody else's lines it finds (agents/given.ts).
     if (call.name !== CONSULT_OWNER) return box.run(scope, call, signal).then((out) => {
       if (flags.given) readResult(flags.given, call.name, out.output, (who) => who === BY_YOU || who.endsWith(`｜${"你的主人" satisfies SpeakerRole}`));
+      // Whom an errand may be for hangs under this reply, by the service's own hand: the question is the reply's words (conversation.ts).
+      if (out.buttons && flags.tools?.source) flags.choice = { question: "", ...out.buttons, ...flags.tools.source };
       return out;
     });
     // Milestone 2 (R4, carried K1; D4): `consult_owner` answered `noted` — the post's claim counts the consultation once (`RoutedPost`).

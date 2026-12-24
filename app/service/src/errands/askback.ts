@@ -72,6 +72,11 @@ export interface AskRecord {
   mapped: AskedAgent[];
   keys: KeyVerdict[];
   /**
+   * The instruction joins an earlier turn that was meant for only some of `asked` (one named by the handle, then the name several share):
+   * no button may hand that turn's words to another of them (ask.ts `buttonsFor`). Absent otherwise.
+   */
+  apart?: true;
+  /**
    * F1: an unnamed turn answering a report of an ended thread (ask.ts `Ask.answering`) — the id of that report's message in the asking
    * owner's own conversation: what the new errand's opening is given as what its owner answers (loaders.ts `loadOpening`). Absent otherwise.
    */

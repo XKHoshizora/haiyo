@@ -10,6 +10,7 @@ import type { WithExternal } from "../external/authority.ts";
 import { lockStanding } from "../external/kind.ts";
 import { ledgerLinks, parseLedger } from "../external/tokens.ts";
 import { linksOf } from "../given.ts";
+import { ASK_AGENT } from "../tools/ask.ts";
 import { settleWaitingRun } from "../external/waiting.ts";
 import { withReads } from "../runtime/context.ts";
 import { askedForLook, firstLookFailed } from "../first-look.ts";
@@ -359,6 +360,10 @@ export const postingMethods = {
       // Errands (B3; fix round 1, ruling i): the key reflects the requests that were answered — a told passage always (it is in the
       // system text), replayed material only when it reached the model (`Reply.replayed`: not lowered, not the plain call).
       const { replayed, ...written } = said;
+      // The service's ask for a tap is kept as the call it stands for, so that later replies are shown what came of it as for any ask.
+      if (as === "reply" && flags?.pointed && !written.stopped && !written.toolCalls?.some((c) => c.name === ASK_AGENT)) {
+        written.toolCalls = [{ name: ASK_AGENT, round: 1, outcome: "ok", input: {} }, ...(written.toolCalls ?? [])];
+      }
       const material = flags?.toldMaterial === true || flags?.receivedMaterial === true || flags?.activityMaterial === true || (flags?.material === true && replayed !== false);
       // The owner's note of a picture not made goes with the reply, never with its acknowledgement.
       const noted = as === "reply" && flags?.pictureNote !== undefined && flags.picture === undefined ? { pictureNote: flags.pictureNote } : {};

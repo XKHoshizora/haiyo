@@ -32,6 +32,8 @@ import { couldRead, LINE_YES, lineKey, lineQuestions, MOVE_YES, moveKey, moveQue
  *   one is stopped as this one is saved, never both left; otherwise both stand, and the model is told so (`also`).
  * - What: the Agent's own note of the task (`what`, a few words) — required: it is what the owner is asked about, what is done at the hour
  *   and the label people see; never the owner's sentence copied.
+ * - Which: a timer is changed or stopped by the number this reply was told (`listed`). A model that has not looked writes a number all the
+ *   same, most often 1, and somebody else's reminder would be stopped for it: such a call moves nothing and is given the list (`which`).
  * - Where: a timer is set in the reply's room. From the owner's own chat the Agent reaches all of its timers in rooms it is still in; from
  *   a group, that group's.
  * - When: the server counts the next moment in the OWNER's zone (when.ts); relative times count from the owner's message, so the same
@@ -66,14 +68,20 @@ type Input = Record<string, unknown>;
 
 /** What the model is told when its input does not make a rule (a note, never a sentence to repeat). */
 const NEED = {
+  do: "do 要写 set、list、change 或 stop。",
   repeat: "repeat 要写 once、daily、weekly 或 monthly。",
   time: "time 要写成 HH:MM（24 小时制）。",
   date: "once 要有 date（YYYY-MM-DD）和 time，或者 in_minutes。",
   what: "set 要有 what：要做的事，几个字。",
   weekdays: "weekly 要有 weekdays（1 是周一，7 是周日）。",
   day: "monthly 要有 day（1 到 31）。",
-  number: "change 和 stop 要有 number（list 里的编号）。",
 } as const;
+
+/** The keys that say when. */
+const WHEN = ["repeat", "date", "time", "in_minutes", "weekdays", "day"] as const;
+
+/** What a call is for. Left out, it is what the rest says: a number and a new time change that timer, a task is one to set. */
+const doingOf = (ask: Input): unknown => ask.do ?? (ask.number !== undefined ? (WHEN.some((k) => ask[k] !== undefined) ? "change" : undefined) : ask.what !== undefined ? "set" : undefined);
 
 /**
  * The rule `input` makes, over `base` (a change: what is not written stays as it was), counted from `asked` — the owner's message's own
@@ -169,10 +177,14 @@ async function askedFor(
 /** What saving a timer came to: the timer, and the one of the same talk it replaced; or why there is none. */
 type SetOutcome = ({ made: TimerRow } | { same: TimerRow } | { ended: TimerRow } | { why: "full" | "taken_back" }) & { replaced?: TimerRow };
 
-/** One call of `timer` for `scope`'s reply. `mine`: the timers its calls set, found or changed so far (its reply's line goes under it); this one's is added. */
-export async function timerTool(deps: TimerToolDeps, scope: TimerScope, input: unknown, mine: string[]): Promise<ToolOutcome> {
+/**
+ * One call of `timer` for `scope`'s reply. `mine`: the timers its calls set, found or changed so far (its reply's line goes under it); this
+ * one's is added. `listed`: the numbers its calls have been told, the only ones it changes or stops a timer by.
+ */
+export async function timerTool(deps: TimerToolDeps, scope: TimerScope, input: unknown, mine: string[], listed: Set<number>): Promise<ToolOutcome> {
   if (typeof input !== "object" || input === null) return { output: { error: UNUSABLE } };
   const ask = input as Input;
+  const doing = doingOf(ask);
   const { db } = deps;
   const clock = await ownerClock(db, scope.ownerId);
   const { zone } = clock;
@@ -181,7 +193,12 @@ export async function timerTool(deps: TimerToolDeps, scope: TimerScope, input: u
   // the reply's strictest reader may know it.
   const room = scope.place === "own" ? null : scope.conversationId;
   const line = room === null ? null : await askerLine(db, scope.runId);
-  if (ask.do === "list") {
+  /** `row` as the model is told it, its number one it may use from here on. */
+  const tell = (row: TimerRow) => {
+    listed.add(row.n);
+    return shown(row, zone, line);
+  };
+  const list = async () => {
     // (A group's title as its owner may read it now: never one renamed after the owner left.)
     const { rows } = await db.query<TimerRow & { own: boolean; title: string | null }>(
       `select ${TIMER_COLUMNS}, t.conversation_id = ac.conversation_id as own,
@@ -194,15 +211,20 @@ export async function timerTool(deps: TimerToolDeps, scope: TimerScope, input: u
         order by t.n`,
       [scope.agentId, room],
     );
-    return { output: { timers: rows.map((r) => ({ ...shown(r, zone, line), ...(room === null ? { where: r.own ? "own" : { group: r.title ?? "" } } : {}) })), now: isoIn(now, zone) } };
-  }
-  if (ask.do !== "set" && ask.do !== "change" && ask.do !== "stop") return { output: { error: UNUSABLE } };
+    return { timers: rows.map((r) => ({ ...tell(r), ...(room === null ? { where: r.own ? "own" : { group: r.title ?? "" } } : {}) })), now: isoIn(now, zone) };
+  };
+  if (doing === "list") return { output: await list() };
+  if (doing !== "set" && doing !== "change" && doing !== "stop") return { output: { error: NEED.do } };
   const call = await ownerExchange(db, scope.runId);
   if (call === null) return { output: { state: "owner_only", note: TIMER_NOTES.owner_only } };
   const number = typeof ask.number === "number" && Number.isInteger(ask.number) ? ask.number : null;
-  if (ask.do !== "set" && number === null) return { output: { error: NEED.number } };
+  const which = async (): Promise<ToolOutcome> => {
+    const there = await list();
+    return { output: { state: "which", ...there, note: there.timers.length > 0 ? TIMER_NOTES.which : TIMER_NOTES.none } };
+  };
+  if (doing !== "set" && (number === null || !listed.has(number))) return which();
 
-  if (ask.do === "set") {
+  if (doing === "set") {
     const rule = ruleFrom(ask, null, zone, call.at);
     if (typeof rule === "string") return { output: { error: rule } };
     const what = typeof ask.what === "string" ? cut(ask.what.trim(), WHAT_MAX) : "";
@@ -226,10 +248,10 @@ export async function timerTool(deps: TimerToolDeps, scope: TimerScope, input: u
     const row = "made" in done ? done.made : done.same;
     told(deps, scope, row, mine);
     if (replaced) deps.changed?.(replaced.conversation_id);
-    const also = running.filter((r) => r.id !== replaced?.id && r.id !== row.id).map((r) => shown(r, zone, line));
+    const also = running.filter((r) => r.id !== replaced?.id && r.id !== row.id).map(tell);
     return {
       output: {
-        state: "set", ...shown(row, zone, line), now: isoIn(now, zone),
+        state: "set", ...tell(row), now: isoIn(now, zone),
         ...(replaced ? { replaced: replaced.n } : {}), ...(also.length > 0 ? { also } : {}),
         note: replaced ? TIMER_NOTES.replaced : also.length > 0 ? TIMER_NOTES.beside : TIMER_NOTES.set,
       },
@@ -237,12 +259,12 @@ export async function timerTool(deps: TimerToolDeps, scope: TimerScope, input: u
     };
   }
 
-  if (ask.do === "stop") {
+  if (doing === "stop") {
     const stopped = await db.tx(async (t) => {
       const row = await timerByNumber(t, scope.agentId, number!, room);
       return row === null ? null : stopTimer(t, row.id, "owner");
     });
-    if (stopped === null) return { output: { state: "not_found", note: TIMER_NOTES.not_found } };
+    if (stopped === null) return which();
     told(deps, scope, stopped, mine);
     return { output: { state: "stopped", number: stopped.n, note: TIMER_NOTES.stopped }, changed: true };
   }
@@ -250,7 +272,7 @@ export async function timerTool(deps: TimerToolDeps, scope: TimerScope, input: u
   // A change: the timer as it is now (read first: the decision model is never asked while a row is held), its new rule, the question,
   // then the change under the row's lock — to the same timer, as it was when asked about, and only while the words that ask for it stand.
   const seen = await db.tx((t) => timerByNumber(t, scope.agentId, number!, room));
-  if (seen === null) return { output: { state: "not_found", note: TIMER_NOTES.not_found } };
+  if (seen === null) return which();
   const was = ruleOf(seen.rule);
   const rule = ruleFrom(ask, was, zone, call.at);
   if (typeof rule === "string") return { output: { error: rule } };
@@ -265,10 +287,10 @@ export async function timerTool(deps: TimerToolDeps, scope: TimerScope, input: u
     return changeTimer(t, row, rule, count);
   });
   if (changed === "taken_back") return { output: { state: "owner_only", note: TIMER_NOTES.owner_only } };
-  if (changed === null) return { output: { state: "not_found", note: TIMER_NOTES.not_found } };
-  if ("same" in changed) return { output: { state: "same", number: changed.same.n, note: TIMER_NOTES.same } };
+  if (changed === null) return which();
+  if ("same" in changed) return { output: { state: "same", number: tell(changed.same).number, note: TIMER_NOTES.same } };
   told(deps, scope, changed, mine);
-  return { output: { state: "changed", ...shown(changed, zone, line), now: isoIn(now, zone), note: TIMER_NOTES.changed }, changed: true };
+  return { output: { state: "changed", ...tell(changed), now: isoIn(now, zone), note: TIMER_NOTES.changed }, changed: true };
 }
 
 /** A timer the call set, changed or stopped: its reply's line names it, and whoever sees it is told (after its commit). */
