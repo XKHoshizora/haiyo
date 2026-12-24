@@ -1258,6 +1258,13 @@ function groupRunRows(conv, slots, offersAt, agentOf) {
 }
 
 /**
+ * Whether a reply that was stopped left nothing where it would stand: it posted nothing (`place`: the run, or its group's slot, as model.js
+ * places it), and the newest thing here (`last`) is still a person's message from before it — not one being sent or taken back.
+ */
+const stoppedUnsaid = (model, run, place, last) =>
+  run?.status === "stopped" && !place.posted && typeof last?.seq === "number" && last.seq <= place.since && last.kind !== "system" && !last.removed && model.principals[last.from]?.kind !== "agent";
+
+/**
  * Whether Agents of the group are answering each other (not a reply a person asked for): the newest message is an
  * Agent's (not a notice) and either its stored mentions (decided by the service when it was posted) mean another Agent
  * that is a member of the group now, or an Agent's reply is being written. An acknowledgement never decides it — it calls
@@ -1957,6 +1964,9 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
     const streamed = run && run.status === "running" && !run.posted ? model.streams?.[run.id] : null;
     // A group, or a social conversation: each Agent's reply in progress or failed (never streamed), and (a group only) whether its Agents are talking.
     const agentRuns = conv.type === "group" || socialChat ? groupRunRows(conv, model.groupRuns?.[conv.id], offersAt, (id) => agents[id] ?? null) : [];
+    const newest = messages.findLast((m) => !m.hidden);
+    const slots = conv.type === "group" || socialChat ? Object.entries(model.groupRuns?.[conv.id] ?? {}) : [];
+    const stopped = agentChat ? (stoppedUnsaid(model, run, run, newest) ? [conv.agentId] : []) : slots.filter(([, slot]) => stoppedUnsaid(model, slot.run, slot, newest)).map(([id]) => alias(id));
     // My whispers here, where they sit (`placeWhispers` interleaves them with the messages shown); an open one past its
     // `openUntil` reads expired (`whisperAsOf`).
     const whispers = Object.values(model.whispers?.[conv.id] ?? {})
@@ -1977,6 +1987,8 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
       /** [{agentId, mine, kind: "replying" | "status" | "unavailable", run?, activity?}] (`groupRunRow`); empty but in a group. */
       agentRuns: agentRuns.map((row) => ({ ...row, agentId: alias(row.agentId) })),
       agentsTalking: conv.type === "group" && agentsTalking(model, conv, held, agentRuns),
+      /** My Agents whose stopped reply left nothing here (`stoppedUnsaid`): the page says so in its place. */
+      stopped,
       /** My whispers here (悄悄话), ascending by where they sit: [{id, afterSeq, kind, text, actions, status, createdAt, agentId}]. */
       whispers,
       /** How many of them wait for my answer: open, offering a button (the chat list's mark; one offering none only tells). */

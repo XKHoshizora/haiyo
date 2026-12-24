@@ -498,6 +498,16 @@ export function GroupUnavailable({ agentId }) {
   );
 }
 
+/** A reply of my Agent's that I stopped before its first word: one quiet line where it would stand, or the page would say nothing of it. */
+export function ReplyStopped({ agentId }) {
+  const { state } = useStore();
+  return (
+    <li className="msg-system" role="status">
+      <span>已停止，{nameOf(state, agentId)}没有回复</span>
+    </li>
+  );
+}
+
 /**
  * 让 Agent 停下, above a group's composer while its Agents are talking to each other (any member may press it): their
  * calling each other stops until a person speaks. Disabled while the request is on its way; a refusal says why.

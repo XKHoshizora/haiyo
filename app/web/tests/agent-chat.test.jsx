@@ -1387,6 +1387,37 @@ describe("停止生成", () => {
     expect(within(bubbleLi()).getByRole("button", { name: "停止生成" }).disabled).toBe(false);
   });
 
+  const LEFT = "已停止，小助手没有回复";
+  const leftLine = () => within(timeline()).queryByText(LEFT);
+
+  it("before the first word: one quiet line where the reply would stand, until something is said; after a reload too", async () => {
+    const asked = [wire(A1, 1, AG1, "你好"), wire(A1, 2, ME_ID, "帮我查一下")];
+    const { transport } = await openAgentChat({ messages: asked });
+    await runPush(transport, runOf(R1, "running"));
+    expect(leftLine()).toBeNull();
+    await runPush(transport, runOf(R1, "stopped"));
+    expect(bubbleLi()).toBeNull();
+    expect(leftLine().closest("li").className).toBe("msg-system");
+    expect(timeline().querySelectorAll("li.msg")).toHaveLength(2); // never a line as the Agent
+    // My next message is another question: the line does not wait under it for its reply to begin.
+    await messagePush(transport, wire(A1, 3, ME_ID, "算了，先这样"));
+    expect(leftLine()).toBeNull();
+    cleanup();
+    await openAgentChat({ messages: asked, run: runOf(R1, "stopped") });
+    expect(leftLine()).toBeTruthy();
+  });
+
+  it("nothing more is said of a stopped reply that did say something, nor when what it answered was taken back", async () => {
+    await openAgentChat({ messages: [wire(A1, 1, ME_ID, "帮我查一下"), wire(A1, 2, AG1, "说到一半", { stopped: true })], run: runOf(R1, "stopped") });
+    expect(leftLine()).toBeNull();
+    cleanup();
+    await openAgentChat({ messages: [{ ...wire(A1, 1, ME_ID, ""), removed: true, recalled: true }], run: runOf(R1, "stopped") });
+    expect(leftLine()).toBeNull();
+    cleanup();
+    await openAgentChat({ messages: [wire(A1, 1, ME_ID, "帮我查一下")], run: runOf(R1, "done") });
+    expect(leftLine()).toBeNull();
+  });
+
   it("stopping a reply that has already ended says nothing", async () => {
     const { transport } = await openAgentChat({ api: { stopRun: vi.fn(async () => Promise.reject(apiError(404, "not_found"))) } });
     await runPush(transport, runOf(R1, "running"));
@@ -2699,6 +2730,18 @@ describe("Agents in a group (batch 2C)", () => {
     expect(li.textContent).not.toMatch(/思考过程|不该给别人看|新设定/);
     expect(within(li).queryByRole("button", { name: /重试|停止生成|确认|放弃/ })).toBeNull();
     expect(timeline().querySelector("li.run-status, li.streaming")).toBeNull();
+  });
+
+  it("my Agent's reply stopped before its first word leaves one quiet line in the group, to me, until something is said", async () => {
+    const { transport } = await openGroup([wire(G1, 1, ANN, "@小助手 几点？")]);
+    const line = () => within(timeline()).queryByText("已停止，小助手没有回复");
+    await push(transport, groupRun(AG1, { run: runOf(R1, "running") }));
+    expect(replyingRows()).toHaveLength(1);
+    await push(transport, groupRun(AG1, { run: runOf(R1, "stopped") }));
+    expect(replyingRows()).toHaveLength(0);
+    expect(line()).toBeTruthy();
+    await messagePush(transport, wire(G1, 2, ANN, "我自己看吧"));
+    expect(line()).toBeNull();
   });
 
   it("a stopped or cut reply of an Agent still says so in a group (my own Agent's with its thinking)", async () => {

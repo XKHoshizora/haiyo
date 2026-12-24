@@ -31,6 +31,7 @@ import {
   GroupUnavailable,
   NoModelNotice,
   PausedNotice,
+  ReplyStopped,
   HaltBar,
   IMAGE_HINT,
   RunStatusLine,
@@ -1165,6 +1166,8 @@ export function ChatView({ conv, covered = false, shown = true }) {
                 <GroupUnavailable key={`${row.agentId}:unavailable`} agentId={row.agentId} />
               ),
             )}
+            {/* (What is asked of an Agent on my computer has a line of its own, on the message: Desk.jsx.) */}
+            {!detached && !remote && conv.stopped.map((id) => <ReplyStopped key={`${id}:stopped`} agentId={id} />)}
             <li aria-hidden="true" />
           </ol>
         </MarkdownView>
