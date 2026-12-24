@@ -356,7 +356,6 @@ function memoryChangeView(event) {
 
 /** How many invited members `group_created` names before "等N人" (as the service writes it). */
 const LISTED_NAMES = 10;
-const CANNOT_SEND_ANY_MORE = "双方不能再发送新消息，已有历史不受影响";
 
 /**
  * A system notice's sentence, rendered from its event (`system`, ids aliased) with the names known now ("你"
@@ -419,20 +418,16 @@ export function noticeText(system, fallback, nameOf, where = {}) {
       text = `${n(system.actorId)}将群名改为「${title}」`;
       break;
     case "friendship_ended":
-      text = `${n(system.actorId)}解除了与${n(system.principalId)}的好友关系，${CANNOT_SEND_ANY_MORE}`;
+      text = `${n(system.actorId)}解除了与${n(system.principalId)}的好友关系，双方不能再发送新消息，已有历史不受影响`;
       break;
     case "friendship_restored":
       text = `${n(system.actorId)}和${n(system.principalId)}重新成为好友，可以继续发送消息`;
       break;
-    // A block and its lifting are read by the one who did it: nobody is told that they were blocked (the service sends them no such notice).
+    // No line, as in WeChat: while my block stands the chat says so over it, with 解除拉黑 (`holdOf`), and nobody is told that they were blocked
+    // (the service sends them no such notice).
     case "blocked":
-      if (system.actorId !== ME) return null;
-      text = `${n(system.actorId)}拉黑了${n(system.principalId)}。${CANNOT_SEND_ANY_MORE}`;
-      break;
     case "unblocked":
-      if (system.actorId !== ME) return null;
-      text = `${n(system.actorId)}解除了对${n(system.principalId)}的拉黑`;
-      break;
+      return null;
     case "memory_changed":
       // Only the owner's own conversation with the Agent shows it (the chip), never a group; the lines travel in the event.
       if (!where.agentId || !Array.isArray(system.lines)) return null;

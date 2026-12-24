@@ -171,10 +171,10 @@ describe("messages", () => {
       "小安将群名改为「新名字」",
       "小安解除了与你的好友关系，双方不能再发送新消息，已有历史不受影响",
       "你和小安重新成为好友，可以继续发送消息",
-      // (That she blocked me is not for me to read, whoever sent it.)
+      // (That she blocked me is not for me to read, whoever sent it; my own block is said over the chat, while it stands.)
       "",
-      "你拉黑了小安。双方不能再发送新消息，已有历史不受影响",
-      "你解除了对小安的拉黑",
+      "",
+      "",
       // an event this client does not know: nothing (batch 2C); someone nobody named here, a malformed event: the
       // service's sentence
       "",
@@ -182,7 +182,7 @@ describe("messages", () => {
       "名字缺了",
       `你创建了群聊「大群」，并邀请${["小安", ...Array(9).fill("阿波")].join("、")}等11人加入`,
     ]);
-    expect(v.convs[G1].messages.filter((m) => m.hidden).map((m) => m.seq)).toEqual([9, 12]);
+    expect(v.convs[G1].messages.filter((m) => m.hidden).map((m) => m.seq)).toEqual([9, 10, 11, 12]);
   });
 
   it("the notices of Agents talking to each other in a group (batch 2C); an unknown event shows nothing and never fails", () => {

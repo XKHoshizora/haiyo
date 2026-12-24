@@ -5,7 +5,7 @@
 import "./markdown-ready.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
-import { A1, AG1, ANN, BO, MODELS, ME_ID, PRINCIPALS, agentConv, agentOf, agentPrincipal, notice, syncOf, usageOf, wire } from "./fixtures.js";
+import { A1, AG1, ANN, BO, MODELS, ME_ID, PRINCIPALS, agentConv, agentOf, agentPrincipal, emptySocial, notice, syncOf, usageOf, wire } from "./fixtures.js";
 import { click, flush, inMain, installBrowser, openApp, push } from "./harness.jsx";
 
 beforeEach(installBrowser);
@@ -61,9 +61,11 @@ async function openApp2(convs, messages, extra = {}) {
     sync: () => ({ ...syncOf([agentConv(A1, AG1), ...convs], messages, PEOPLE), social: { enabled: true } }),
     api: { getModels: vi.fn(async () => MODELS), listProviders: vi.fn(async () => ({ providers: [] })), getUsage: vi.fn(async () => usageOf()), listAgents: vi.fn(() => new Promise(() => {})), getAgentContacts: vi.fn(async () => ({ policy: "ask", picked: false, picks: [], rows: [], conversations: [] })), ...extra.api },
     handlers: { agents: () => ({ agents: [agentOf(AG1, { model: { source: "site", id: "free-1" } })] }), models: () => MODELS, ...extra.handlers },
+    ...(extra.social ? { social: extra.social } : {}),
   });
 }
-const openVisitor = async (conv = visiting(), messages = [wire(SV, 1, ME_ID, "你好"), wire(SV, 2, AGB, "你好呀"), wire(SV, 3, BO, "我是它的主人")], extra) => {
+const TALK = [wire(SV, 1, ME_ID, "你好"), wire(SV, 2, AGB, "你好呀"), wire(SV, 3, BO, "我是它的主人")];
+const openVisitor = async (conv = visiting(), messages = TALK, extra) => {
   const app = await openApp2([conv], messages, extra);
   await click(screen.getByText("小帮手", { selector: ".list-col .row-name" }));
   return app;
@@ -167,6 +169,31 @@ describe("the composer", () => {
     expect(screen.getAllByText(text)).toHaveLength(1);
     expect(screen.queryByRole("textbox", { name: "消息内容" })).toBeNull();
     expect(document.querySelector("footer.composer")).toBeNull();
+  });
+
+  it.each([
+    ["the Agent", PEOPLE.find((p) => p.id === AGB), "你拉黑了小帮手。解除拉黑后才能再聊。", "解除拉黑小帮手"],
+    ["its owner", { id: BO, handle: "bo", displayName: "阿波", kind: "human" }, "你拉黑了阿波，也就不能和小帮手聊天了。", "解除拉黑阿波"],
+  ])("my own block of %s shuts it: said once, with 解除拉黑 beside it", async (_whom, blocked, text, dialogName) => {
+    await openVisitor(visiting({ canSend: { ok: false, reason: "blocked" } }), TALK, { social: { ...emptySocial(), blocked: [blocked] } });
+    expect(screen.getAllByText(/拉黑了/)).toHaveLength(1);
+    const over = document.querySelector(".chat > .notice");
+    expect(over.textContent).toContain(text);
+    await click(within(over).getByRole("button", { name: "解除拉黑" }));
+    expect(screen.getByRole("dialog", { name: dialogName })).toBeTruthy();
+  });
+
+  it("ended, whoever ended it: 重新添加 beside it opens the Agent's card, where it is added; nothing to add of one that is not available", async () => {
+    const agentCard = vi.fn(async () => ({ id: AGB, handle: "bo.helper", displayName: "小帮手", kind: "agent", ownerId: BO, ownerName: "阿波", policy: "contacts" }));
+    for (const reason of ["no_access", "blocked"]) {
+      await openVisitor(visiting({ canSend: { ok: false, reason } }), TALK, { api: { agentCard } });
+      await click(within(document.querySelector(".chat > .notice")).getByRole("button", { name: "重新添加" }));
+      expect(agentCard).toHaveBeenLastCalledWith(AGB);
+      expect(screen.getByRole("dialog", { name: "小帮手" })).toBeTruthy();
+      cleanup();
+    }
+    await openVisitor(visiting({ canSend: { ok: false, reason: "agent_unavailable" } }));
+    expect(screen.queryByRole("button", { name: "重新添加" })).toBeNull();
   });
 
   it("never says whose stop or block ended it: the text is the same whichever it was", async () => {
