@@ -160,6 +160,33 @@ describe("said, when it was not kept", () => {
     expect(await told(w)).toMatchObject([{ lines: ["忘掉了：喜欢喝茶"], full: true, notKept: [{ kind: "owner", why: "full", text: long }] }]);
   });
 
+  it("an answer that changes a note and removes it does the first and says what became of the other; a lock beside a new text goes with it", async () => {
+    const w = await world("ni");
+    await seeded(w.owner, "住在北京，前女友叫小雨");
+    await seeded(w.owner, "喜欢喝茶");
+    await seeded(w.owner, "生日是五月");
+    await askFor(
+      w,
+      "前女友的事忘掉吧，记住我改喝咖啡了，生日别告诉别人",
+      ops({ op: "replace", ref: "n1", text: "住在北京" }, { op: "remove", ref: "n1" }, { op: "remove", ref: "n2" }, { op: "replace", ref: "n2", text: "喜欢喝咖啡" }, { op: "lock", ref: "n3" }, { op: "replace", ref: "n3", text: "生日是五月三日" }),
+    );
+    expect((await notesOf(w.owner)).map((n) => [n.text, n.vault])).toEqual([["住在北京", false], ["生日是五月三日", true]]);
+    expect(await told(w)).toMatchObject([
+      {
+        status: "applied",
+        lines: ["改成了：住在北京", "忘掉了：喜欢喝茶", "改成了：生日是五月三日"],
+        notKept: [
+          { kind: "owner", why: "unsure", text: "住在北京" },
+          { kind: "owner", why: "failed", text: "喜欢喝咖啡" },
+        ],
+      },
+    ]);
+    // With no word of forgetting the new text is what they asked for, and there is nothing to say of the other.
+    await askFor(w, "记一下，我搬到上海了", ops({ op: "replace", ref: "n1", text: "住在上海" }, { op: "remove", ref: "n1" }));
+    expect((await told(w))[1]).toMatchObject({ lines: ["改成了：住在上海"] });
+    expect((await told(w))[1].notKept).toBeUndefined();
+  });
+
   it("what the answer says so that nobody can carry it out is said, with what falls with it; when nothing was asked for, it is not", async () => {
     const w = await world("nh");
     await seeded(w.owner, "喜欢喝茶");
@@ -257,6 +284,20 @@ describe("a card that waits about the note", () => {
     await askFor(w, "对，记住我在上海上班", ops(add("在上海上班")));
     expect(await texts(w.owner)).toEqual(["在上海上班"]);
     expect((await told(w)).slice(2)).toMatchObject([{ status: "discarded" }, { status: "applied", lines: ["记住了：在上海上班"] }]);
+  });
+
+  it("with 先问我再记 and nobody to judge which text was asked for, one 「记住」 lets none through: they wait on one card", async () => {
+    const w = await world("cg", "读书会", { memoryAsk: true });
+    await seeded(w.owner, "住在北京");
+    judge.answer(() => ({}));
+    await askFor(w, "记住我养了只猫。最近在看房，工作也忙", ops(add("养了一只猫"), add("最近在看房"), { op: "replace", ref: "n1", text: "住在北京，工作忙" }));
+    expect(await texts(w.owner)).toEqual(["住在北京"]);
+    expect(await told(w)).toMatchObject([{ status: "pending", lines: ["要改成：住在北京，工作忙", "要记住：养了一只猫", "要记住：最近在看房"] }]);
+    // Judged, what was asked for is written now and the rest waits.
+    judge.answer((state) => ({ sort: 0.95, "d*": 0, ...gate(state.includes('"note":"养了一只狗"')) }));
+    await askFor(w, "记住我还养了只狗。周末去爬山", ops(add("养了一只狗"), add("周末去爬山")));
+    expect(await texts(w.owner)).toEqual(["住在北京", "养了一只狗"]);
+    expect((await told(w)).slice(1)).toMatchObject([{ status: "applied", lines: ["记住了：养了一只狗"] }, { status: "pending", lines: ["要记住：周末去爬山"] }]);
   });
 
   it("a card about two notes goes on asking about the one the owner said nothing of", async () => {

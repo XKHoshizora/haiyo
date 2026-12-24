@@ -186,10 +186,10 @@ export interface ApplyOpts {
   asked?: boolean;
 }
 
-/** An op that was not carried out: its room cannot take what it writes (`full`), or a note is not as the review read it (`moved`). */
+/** An op that was not carried out: its room cannot take what it writes (`full`), a note is not as the review read it (`moved`), or another op of the answer changes that note (`twice`). */
 export interface Undone {
   op: Op;
-  why: "full" | "moved";
+  why: "full" | "moved" | "twice";
   /** What the note it was to change says now; null when there is none. */
   now: string | null;
 }
@@ -351,7 +351,7 @@ function countRule(size: { owner: number; self: number }, steps: ReadonlyArray<{
   return rejected;
 }
 
-type Candidate = { index: number; op: "remove" | "lock" | "replace"; note: Note; text: string; growth: number };
+type Candidate = { index: number; op: "remove" | "lock" | "replace"; note: Note; text: string; growth: number; locked?: true };
 type AddStep = { index: number; op: Extract<Op, { op: "add" }>; text: string };
 
 function allowed(who: Who, kind: NoteKind): boolean {
@@ -362,7 +362,7 @@ function allowed(who: Who, kind: NoteKind): boolean {
  * What the operations would do to the rooms as they stand. A change is judged by its net effect: every remove and every
  * shrinking replace is counted first (they free room), then every growth (a growing replace or an add) in the order the
  * ops came, each dropped (and `full` set) when its room would pass its limit. A note is touched by at most one op (the
- * first). When a replace, remove or lock names a note whose `updated_at` is no longer what the review read (`refs`), every replace, remove
+ * first; what another wants of it is listed, `undone`), but a lock beside a new text goes with it: that text is in the vault. When a replace, remove or lock names a note whose `updated_at` is no longer what the review read (`refs`), every replace, remove
  * and lock is dropped (all or nothing); so they are when the room cannot take one of them, unless the owner asked for them (`opts.asked`:
  * then only that one is). What is dropped for either is listed (`undone`). The result lists removes, replaces and locks first, then the adds, so the notes added
  * list in op order; `waiting` holds the adds and replaces whose text waits for its judgement once written. Nothing is written.
@@ -383,49 +383,56 @@ function plan(
     return target && allowed(who, target.kind) ? [{ op, read: target.updatedAt, now: state[target.kind].get(target.id) }] : [];
   });
   const moved = changing.some(({ read, now }) => read !== undefined && now?.updatedAt.getTime() !== read.getTime());
-  const touched = new Set<string>();
   const candidates: Candidate[] = [];
+  const twice: Array<{ op: Op; first: Candidate }> = [];
   const adds: AddStep[] = [];
   const unlocks: string[] = [];
 
-  ops.forEach((op, index) => {
+  // (The locks last, for one may go with a new text that comes after it.)
+  const lockLast = [...ops.entries()].sort(([, a], [, b]) => Number(a.op === "lock") - Number(b.op === "lock"));
+  for (const [index, op] of lockLast) {
     // The owner mentioning a note again is no change (the review counts it, pipeline.ts); a merge is never applied here (pipeline.ts joins
     // its notes and applies it as a dream's merge, `applyDream`).
     // (A `used` changes no note either: the pipeline sets it apart before anything reaches here, memory/used.ts.)
     // (Nor does a `manner`, which is about no note at all: memory/manners.ts.)
-    if (op.op === "seen" || op.op === "merge" || op.op === "used" || op.op === "manner") return;
+    if (op.op === "seen" || op.op === "merge" || op.op === "used" || op.op === "manner") continue;
     if (op.op === "add") {
-      if (!allowed(who, op.kind)) return;
+      if (!allowed(who, op.kind)) continue;
       const text = modelNote(op.text, opts.said);
       if (text !== null && !opts.duplicates.has(text) && !opts.duplicates.has(op.text)) adds.push({ index, op, text });
-      return;
+      continue;
     }
     const target = refs.get(op.ref);
-    if (!target || !allowed(who, target.kind)) return;
+    if (!target || !allowed(who, target.kind)) continue;
     const note = state[target.kind].get(target.id);
-    if (!note || !didOpen(note.text)) return;
+    if (!note || !didOpen(note.text)) continue;
     if (op.op === "unlock") {
       if (note.vault && !unlocks.includes(op.ref)) unlocks.push(op.ref);
-      return;
+      continue;
     }
-    if (touched.has(note.id) || moved) return;
+    if (moved) continue;
+    const first = candidates.find((c) => c.note.id === note.id);
     if (op.op === "lock") {
+      if (first !== undefined) {
+        if (first.op === "replace") first.locked = true;
+        continue;
+      }
       // The owner's choice is final: a note they locked, and — when nobody asks them (`applied`: a lock applies at once) — one they took
       // out of the vault, which the model never puts back (the dream's rule). A pending card still carries it, for their yes. Applied at
       // once, a lock of a note already in the vault is no change at all (the dream's rule too): nothing told, counted or stamped.
-      if (opts.status === "applied" ? note.vault || note.vaultBy === "owner" : note.vault && note.vaultBy === "owner") return;
-      touched.add(note.id);
+      if (opts.status === "applied" ? note.vault || note.vaultBy === "owner" : note.vault && note.vaultBy === "owner") continue;
       candidates.push({ index, op: "lock", note, text: note.text, growth: 0 });
     } else if (op.op === "remove") {
-      touched.add(note.id);
-      candidates.push({ index, op: "remove", note, text: note.text, growth: -weight(note.text) });
+      if (first === undefined) candidates.push({ index, op: "remove", note, text: note.text, growth: -weight(note.text) });
+      else if (first.op !== "remove") twice.push({ op, first });
     } else {
       const text = modelNote(op.text, [...(opts.said ?? []), note.text]);
-      if (text === null || text === note.text) return;
-      touched.add(note.id);
-      candidates.push({ index, op: "replace", note, text, growth: weight(text) - weight(note.text) });
+      if (text === null || text === note.text) continue;
+      if (first === undefined) candidates.push({ index, op: "replace", note, text, growth: weight(text) - weight(note.text) });
+      else if (text !== first.text) twice.push({ op, first });
     }
-  });
+  }
+  candidates.sort((a, b) => a.index - b.index);
 
   const sizeRule = (inPlace: Candidate[]) =>
     netRule(
@@ -459,6 +466,7 @@ function plan(
     ...(moved ? changing.map(({ op, now }): Undone => ({ op, why: "moved", now: now?.text ?? null })) : []),
     ...candidates.filter((c) => !kept.includes(c) || rejected.has(c.index)).map((c): Undone => ({ op: ops[c.index]!, why: "full", now: c.note.text })),
     ...adds.filter((a) => rejected.has(a.index)).map((a): Undone => ({ op: a.op, why: "full", now: null })),
+    ...twice.map(({ op, first }): Undone => ({ op, why: "twice", now: kept.includes(first) && !rejected.has(first.index) ? first.text : first.note.text })),
   ];
 
   const stored: StoredOp[] = [];
@@ -468,7 +476,7 @@ function plan(
   const removed = kept.filter((c) => c.op === "remove" && c.note.vault && !rejected.has(c.index));
   const keptAtAfter = latest([opts.keptAt?.toISOString().replace("Z", "000Z"), ...removed.map((c) => state.exact.get(c.note.id)!.keptAt)]);
   const said = keptAtAfter === null ? {} : { keptAtAfter };
-  for (const { index, op, note, text } of kept) {
+  for (const { index, op, note, text, locked } of kept) {
     if (rejected.has(index)) continue;
     const s = snapshot(base(op, note.kind, note.id), note, state);
     if (op === "remove") {
@@ -477,7 +485,7 @@ function plan(
       // Applied at once nobody chose it (the model's, `auto`); confirmed on a card it is the owner's.
       stored.push({ ...s, after: note.text, vaultAfter: true, vaultByAfter: opts.status === "applied" ? "auto" : "owner", unsureAfter: note.unsure });
     } else {
-      const verdict = opts.vaults.get(vaultKey(note.kind, text));
+      const verdict = locked ? { vault: true, unsure: false } : opts.vaults.get(vaultKey(note.kind, text));
       const vault = intoVaultOnly(note, verdict);
       const originAfter = keptOrigin(note.originConversationId, { from: "conversation", id: opts.originConversationId });
       stored.push({ ...s, after: text, vaultAfter: vault.vault, vaultByAfter: vault.by, unsureAfter: vault.unsure, originBefore: note.originConversationId, originAfter, ...said });

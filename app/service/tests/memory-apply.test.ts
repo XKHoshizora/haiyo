@@ -264,7 +264,7 @@ describe("applyOps", () => {
     expect((await ownerNotes(stranger)).map((n) => [n.text, n.vault])).toEqual([["theirs", true]]);
   });
 
-  it("touches a note at most once per change: the first op on it wins", async () => {
+  it("touches a note at most once per change: the first op on it wins, what another wants of it is listed, and a lock goes with its new text", async () => {
     const w = await world();
     const a = await seed(w, "owner", "first", { vault: false });
     const refs = new Map([["a", ref("owner", a)]]);
@@ -272,7 +272,17 @@ describe("applyOps", () => {
       vaults: new Map([[vaultKey("owner", "second"), OPEN]]),
     });
     expect(r!.applied.map((x) => x.op)).toEqual(["replace"]);
-    expect((await ownerNotes(w)).map((n) => [n.text, n.vault])).toEqual([["second", false]]);
+    expect(r!.undone).toEqual([{ op: { op: "remove", ref: "a" }, why: "twice", now: "second" }]);
+    expect((await ownerNotes(w)).map((n) => [n.text, n.vault, n.unsure])).toEqual([["second", true, false]]);
+
+    // The other way round: the note goes, and the new text is what is not done. A lock of a note that goes is nothing; the same twice is once.
+    const b = new Map([["b", ref("owner", await seed(w, "owner", "third", { vault: false }))]]);
+    const s = await run(w, [{ op: "lock", ref: "b" }, { op: "remove", ref: "b" }, { op: "replace", ref: "b", text: "fourth" }, { op: "remove", ref: "b" }], b);
+    expect(s!.applied.map((x) => x.op)).toEqual(["remove"]);
+    expect(s!.undone).toMatchObject([{ op: { op: "replace" }, why: "twice" }]);
+    // A lock before a new text that changes nothing is a lock.
+    const c = new Map([["c", ref("owner", await seed(w, "owner", "fifth", { vault: false }))]]);
+    expect((await run(w, [{ op: "lock", ref: "c" }, { op: "replace", ref: "c", text: "fifth" }], c))!.applied.map((x) => x.op)).toEqual(["lock"]);
   });
 
   it("answers null and records nothing when nothing is left", async () => {
