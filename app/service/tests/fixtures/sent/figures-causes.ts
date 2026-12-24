@@ -114,7 +114,7 @@ add("M49 only the table below has a title", text([["会员", "金额"], ...paid,
 
 // ---- where a figure once went past the receipt
 const trips: Row[] = [["甲", 1, 1, 50], ["乙", 2, 1, 70], ["丙", 2, 0, 42]];
-add("G7 bars along a column we work out", text([["订单", "Adults", "Children", "Fare"], ...trips]), { sheets: calc("Size", "[Adults]+[Children]"), chart: bar("Size", ["Fare"]) }, { chart: { 2: [50 + 42], 3: [70] } }, { shows: /名字相同的行合在一起了/ });
+add("G7 bars along a column we work out", text([["订单", "Adults", "Children", "Fare"], ...trips]), { sheets: calc("Size", "[Adults]+[Children]"), chart: bar("Size", ["Fare"]) }, { chart: { 2: [50 + 42], 3: [70] } }, { shows: /「Fare」没有写 total，名字相同的行没有合在一起/ });
 const loans: Row[] = [["A", 40, 2], ["B", 15, 1], ["A", 31, 1]];
 add("G15 a running total drawn by names that come back", text([["门店", "进件", "退件"], ...loans]), { sheets: calc("累计", "累计([进件]-[退件])"), chart: bar("门店", ["累计"]) }, { chart: { A: [68], B: [14] } }, { says: /名字相同的行合在一起了[^]*「A」「B」「A」/ });
 

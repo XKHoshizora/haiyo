@@ -101,6 +101,12 @@ export const charCount = (s: string): number => Array.from(s).length;
 
 /** A title or name as it is compared with another: NFKC, trimmed, spaces folded, case folded fully (`Straße` is `STRASSE`). */
 export const key = (s: string): string => s.normalize("NFKC").trim().replace(/\s+/g, " ").toUpperCase().toLowerCase();
+/** What somebody wrote, with full-width letters, digits and signs, and half-width kana, as plain ones; and nothing else as another: `B²` is no `B2`, 「①」 no 1. */
+export const folded = (text: string): string => text.replace(/[\uFF00-\uFFEF\u3000]+/g, (wide) => wide.normalize("NFKC")).trim();
+/** Without white space, but between two digits: 「25 mm」 is 「25mm」, `1 2` is no 12. */
+export const spaceless = (text: string): string => text.replace(/\s+/g, " ").replace(/(?<!\d) | (?!\d)/g, "");
+/** A name in a cell as it is one with another, on a picture or in a filter: in capitals or not. */
+export const nameKey = (text: string): string => spaceless(folded(text)).toUpperCase().toLowerCase();
 
 /** The table's language, by its own words: kana means Japanese, Han Chinese, anything else English. */
 export function languageOf(texts: Iterable<string>): "zh" | "ja" | "en" {
@@ -235,6 +241,10 @@ const RUNNING = /^(?:累[计計]|cumulative|cumsum|running)(?=\s*[(（])/i;
 export const calcOf = (column: { calc?: unknown }): string => (typeof column.calc === "string" ? column.calc.trim() : "");
 /** The titles a calc names. */
 export const titlesIn = (calc: string): string[] => [...calc.matchAll(/[[［]([^\]］]*)[\]］]/g)].map((m) => m[1]!.trim());
+/** What a spreadsheet adds a column up with: no calc has one. */
+const SUMMING = /(?:合[计計]|[总總][计計和数數]|[总総]計|小[计計]|\b(?:sumifs?|sum|subtotal|total))\s*[(（]/i;
+/** A calc that was to add up the rows of a name: what to write instead. `named`: the title of the column of names. */
+const addsNoNames = (named: string): string => `calc 是一行一行算的，没有按名字合计。要每个「${named}」一个合计：不写 calc，chart 写 labels: "${named}" 和 values，名字相同的行会加在一起。只要整列一个合计，在那一列写 total: "sum"。`;
 /** Whether a column has one in it, as the calc is read (one that cannot be read is refused): neither its total nor an average of it says anything. */
 export function isRunning({ calc }: Pick<Column, "calc">): boolean {
   try {
@@ -525,9 +535,10 @@ const UNIT = /^[^\d"'\\[\]()（）\n\t]{1,8}$/u;
  * made when there is one. A table that is `ours` may have more decimals than a model may write (`calculate` gives a division as many as
  * it needs). One that is `theirs` cannot be sent back to be mended, so what its numbers are is taken as it is: a name with 合计 in it is
  * a name (its totals were taken out: sent.ts), more decimals than are shown are kept, a result keeps a spreadsheet's 15 digits, and what
- * cannot be worked out in a row is left empty and told (`left`). `authors`: one for all the sheets, or one for each.
+ * cannot be worked out in a row is left empty and told (`left`). `authors`: one for all the sheets, or one for each. `named`:
+ * the column a chart takes its names from, for what a refusal says.
  */
-export function checkTable(input: unknown, clean: (text: string) => string = (text) => text, authors: Author | readonly Author[] = "model"): CheckOutcome {
+export function checkTable(input: unknown, clean: (text: string) => string = (text) => text, authors: Author | readonly Author[] = "model", named?: unknown): CheckOutcome {
   const problems: Problem[] = [];
   const problem = (check: Check, text: string) => void problems.push({ check, text });
   if (!Array.isArray(input) || input.length === 0) return { ok: false, problems: [{ check: "empty", text: "sheets 是空的：至少要有一张表，每张表写 columns 和 rows。" }] };
@@ -595,6 +606,8 @@ export function checkTable(input: unknown, clean: (text: string) => string = (te
 
     // Calc: parsed against the titles, its columns numeric, no loop.
     const sheetExprs: Array<Expr | undefined> = columns.map(() => undefined);
+    const names = columns.find((c) => typeof named === "string" && key(c.title) === key(clean(named))) ?? columns.find((c) => c.type === "text") ?? columns.find((c) => c.type === "date");
+    const noNames = addsNoNames(names?.title ?? "名字");
     for (const [c, col] of columns.entries()) {
       if (col.calc === undefined) continue;
       if (!NUMERIC.has(col.type)) {
@@ -611,11 +624,15 @@ export function checkTable(input: unknown, clean: (text: string) => string = (te
         else sheetExprs[c] = e;
       } catch (err) {
         if (err instanceof UnknownTitle) problem("formula", `${sheetLabel}「${col.title}」的 calc 里的 [${err.title}] 没有这一列。有的列：${columns.map((x) => x.title).join("、")}。`);
+        else if (SUMMING.test(col.calc.replace(/[[［][^\]］]*[\]］]/g, "[]"))) problem("formula", `${sheetLabel}「${col.title}」的 calc 算不了：${noNames}${titlesIn(col.calc).length > 1 ? `一行里几列相加写 "${titlesIn(col.calc).map((t) => `[${t}]`).join("+")}"。` : ""}`);
         else problem("formula", `${sheetLabel}「${col.title}」的 calc 写不通：只能用 [列名]、数字（如 1.5）、+ - * / 和括号；从第一行累加到这一行写 累计([列名])${RUNNING.test(col.calc) ? "，括号里只能是列的加减；要累加乘出来的数，先加一列算它（如 金额：[数量]*[单价]），再写 累计([金额])" : ""}。`);
       }
     }
     const order = calcOrder(sheetExprs);
-    if (order.loop.length > 0) problem("formula", `${sheetLabel}${order.loop.map((c) => `「${columns[c]!.title}」`).join("和")}的 calc 互相用到对方，算不出来。`);
+    // (One that names itself was to add up what it holds, or to change it.)
+    const own = order.loop.find((c) => refsOf(sheetExprs[c]!).includes(c));
+    if (own !== undefined) problem("formula", `${sheetLabel}「${columns[own]!.title}」的 calc 用到了它自己，算不了：${noNames}要在这一列的数上再算，另起一个列名。`);
+    else if (order.loop.length > 0) problem("formula", `${sheetLabel}${order.loop.map((c) => `「${columns[c]!.title}」`).join("和")}的 calc 互相用到对方，算不出来。`);
 
     // The rows: each as long as the columns (a short row may leave out calc columns at its end), each cell of its column's type. A row
     // with nothing in it holds nothing and is not kept.
@@ -865,7 +882,6 @@ function calculate(sheets: Sheet[], exprs: Array<Array<Expr | undefined>>, exact
       const empty: number[] = [];
       const partly: number[] = [];
       const sums = runningSums(sheet.rows.length, sheet.up === true, (r, k) => held[r]![k] ?? (exact[s]![r]![k] === false ? false : null), add, ZERO);
-      if (sheet.up && isRunning(col)) left.push(`${where}「${col.title}」是从最下面一行（最早的）往上累加的，因为行是从新到旧排的。`);
       for (const r of sheet.rows.keys()) {
         const what = `${where}「${col.title}」第 ${r + 1} 行`;
         const cannot = (text: string): void => {
@@ -917,6 +933,7 @@ function calculate(sheets: Sheet[], exprs: Array<Array<Expr | undefined>>, exact
         formulas[r]![c] = formula;
         sheet.rows[r]![c] = col.type === "date" ? isoOfSerial(Number(own.p)) : toNumber(own);
       }
+      if (isRunning(col)) left.push(...runningSaid(sheet, c, refsOf(e), where));
       const which = (rows: readonly number[]): string => `第 ${rows.slice(0, 5).join("、")}${rows.length > 5 ? " 等" : ""} 行`;
       if (empty.length > 0) left.push(`${where}「${col.title}」有 ${empty.length} 行算不出来（用到的格子没有数、除以 0，或算出来不是日期），空着：新文件数据的${which(empty)}。`);
       if (partly.length > 0) left.push(`${where}「${col.title}」有 ${partly.length} 行用到了空格子，空的当成没有：新文件数据的${which(partly)}。`);
@@ -976,6 +993,17 @@ function calculate(sheets: Sheet[], exprs: Array<Array<Expr | undefined>>, exact
   // (Told by what the cell came as: `undefined` is what could not be read.)
   const missing = exact.flatMap((rows, s) => (whose[s] ? rows.flatMap((row, r) => row.flatMap((v, c): NonNullable<Table["missing"]> => (exprs[s]![c] !== undefined || (v !== undefined && v !== false) ? [] : [v === false ? [s, r, c, 1] : [s, r, c]]))) : []));
   return { ok: true, checked: { table: { kind: "xlsx", sheets, ...(whose.includes(true) ? { sent: true as const } : {}), ...(missing.length > 0 ? { missing } : {}) }, file, totals, left } };
+}
+
+/** What column `c` with a running sum is, for it is often taken for a sum: its first number and its last, and how the sums people mean are had. `refs`: the columns it is made of. */
+function runningSaid(sheet: Sheet, c: number, refs: readonly number[], where: string): string[] {
+  const { title, type } = sheet.columns[c]!;
+  const numbers = sheet.rows.flatMap((row) => (typeof row[c] === "number" ? [`${said(row[c])}${type === "percent" ? "%" : ""}`] : []));
+  if (numbers.length === 0) return [];
+  const [top, bottom] = [numbers[0]!, numbers.at(-1)!];
+  const how = sheet.up ? `从最下面一行（最早的）往上累加的，因为行是从新到旧排的（最下面一行 ${bottom}，最上面一行 ${top}）` : `从上往下一行一行累加的（第一行 ${top}，最后一行 ${bottom}）`;
+  const titles = [...new Set(refs)].map((r) => `[${sheet.columns[r]!.title}]`);
+  return [`${where}「${title}」是${how}；一行里几列相加写 "${titles.length > 1 ? titles.join("+") : "[列名]+[列名]"}"，同名的行相加不写 calc，chart 会加。`];
 }
 
 /**

@@ -96,6 +96,10 @@ const POINTS = [
   ["no year", /没有写年份/],
   ["rows without a day", /没有日期，没有画/],
   ["empty names filled", /算作和上面一行相同/],
+  ["rows without a number", /行没有数（第/],
+  ["words taken that are written otherwise", /没有写着「.+」的，|算作一种/],
+  ["months among days", /格只写了月份/],
+  ["numbers the model wrote itself", /是你自己算的/],
   ["a title there twice", /对上了 \d+ 列/],
   ["other sheets left", /表没有放进新文件|没有叫/],
   ["another table below", /是另一张表/],
@@ -112,6 +116,8 @@ const GENERAL = [
   ["the words added together", /这些行里，/],
   ["the largest rows", /最大的几行/],
   ["how it was put together", /是加起来的；|是算的平均；|取最后一[天行]/],
+  ["what a running sum is", /是从上往下一行一行累加的/],
+  ["columns drawn beside each other", /是分开画的，没有相加/],
 ];
 /** Why the tool made nothing, or no picture, as a key: never a word of the file. */
 const REASONS = [

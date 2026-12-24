@@ -230,7 +230,7 @@ function paged(
   // What the page shows of what anyone wrote is read for numbers they typed (refs.ts `RunRefs.plant`): none is cited.
   const shownPage = page(low);
   scope.refs.plant(shownPage.name);
-  scope.refs.plant(shownPage.text);
+  scope.refs.plant(shownPage.text, isTableName(found.name));
   // And kept for this reply's own checks of what it says came from the file (a table's source column: send-file.ts).
   scope.refs.noteRead(attachmentId, shownPage.text);
   // What this run showed of the file (design 2026-12-01 §6.4), in a run whose record has a file not shown: the characters `[from,

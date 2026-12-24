@@ -3,6 +3,7 @@ import { BOOKS } from "./fixtures/sent/figures-books.ts";
 import { CAUSES } from "./fixtures/sent/figures-causes.ts";
 import { LISTS } from "./fixtures/sent/figures-lists.ts";
 import { RECEIPTS } from "./fixtures/sent/figures-receipt.ts";
+import { SECOND } from "./fixtures/sent/figures-second.ts";
 import { SHORT } from "./fixtures/sent/figures-short.ts";
 import { STATEMENTS } from "./fixtures/sent/figures-statements.ts";
 import { judged } from "./fixtures/sent/figures.ts";
@@ -14,7 +15,7 @@ import { NOT_ORDINARY, SAID } from "./fixtures/sent/figures-said.ts";
  */
 
 const FIRST = [...STATEMENTS, ...BOOKS, ...LISTS, ...SHORT];
-const ALL = [...FIRST, ...RECEIPTS, ...CAUSES];
+const ALL = [...FIRST, ...RECEIPTS, ...CAUSES, ...SECOND];
 
 describe("a figure made of a table somebody sent is right, or what is wrong with it is told", () => {
   it.each(ALL.filter((c) => !(c.id in NOT_ORDINARY)).map((c) => [c.id, c] as const))("%s", async (id, c) => {

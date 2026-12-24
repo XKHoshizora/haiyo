@@ -35,6 +35,8 @@ export interface Figure {
   };
   /** What has to be told even where the figures are right. */
   says?: RegExp;
+  /** What must not be told, for it is not so. */
+  never?: RegExp;
   /** Where they are not, for the code does only what it is told: the words of the receipt that show it. */
   shows?: RegExp;
 }
@@ -107,16 +109,18 @@ function wrongIn(made: Table, chart: Preview["chart"], words: string, want: Figu
 }
 
 /** Asks for a figure's file, and tells what is wrong with it and what the answer says. */
-export async function judged({ id, file, ask, next, want, says }: Figure): Promise<{ wrong: string[]; told: string }> {
+export async function judged({ id, file, ask, next, want, says, never }: Figure): Promise<{ wrong: string[]; told: string }> {
   const first = await answered(ask, { sent: await sentOf(file) });
   const out = next === undefined || !first.ok ? first : await answered(next, { again: first.made as Table });
-  if (!out.ok) return { wrong: want.none ? [] : ["nothing was made"], told: out.why === "problems" ? out.problems.map((p) => p.text).join("\n") : out.why };
+  const untrue = (told: string): string[] => [...(says === undefined || says.test(told) ? [] : [`${id} does not say ${says}`]), ...(never?.test(told) ? [`${id} says ${never}`] : [])];
+  if (!out.ok) {
+    const told = out.why === "problems" ? out.problems.map((p) => p.text).join("\n") : out.why;
+    return { wrong: want.none ? untrue(told) : ["nothing was made"], told };
+  }
   const chart = (out.preview as Preview).chart;
   const said = out.said as { read?: string[]; calculated?: unknown[]; chart?: { why?: string } };
   const told = [...(said.read ?? []), chart?.note ?? "", said.chart?.why ?? "", ...(said.calculated ?? []).map((c) => JSON.stringify(c))].filter((t) => t !== "").join("\n");
   const [zip, sheet] = [readZip(Buffer.from(out.bytes)), [] as Buffer[]];
   if (want.formulas !== undefined) for await (const c of inflated(zip, zip.entries.get("xl/worksheets/sheet1.xml")!)) sheet.push(c);
-  const wrong = wrongIn(out.made as Table, chart, Buffer.concat(sheet).toString("utf8"), want);
-  if (says !== undefined && !says.test(told)) wrong.push(`${id} does not say ${says}`);
-  return { wrong, told };
+  return { wrong: [...wrongIn(out.made as Table, chart, Buffer.concat(sheet).toString("utf8"), want), ...untrue(told)], told };
 }

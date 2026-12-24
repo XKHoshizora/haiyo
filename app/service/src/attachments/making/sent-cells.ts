@@ -1,7 +1,9 @@
 import { SHEETS_MAX_ROWS } from "../reading/xlsx.ts";
 import { DIGITS_MAX, decimalText, div, excelDigits, HUNDRED, mul, neg, parseDecimal, rat, roundHalfAway, significantDigits, ZERO, type Rat } from "./decimal.ts";
 import { MONTHS } from "./chart.ts";
-import { readDate } from "./table.ts";
+import { folded, readDate } from "./table.ts";
+
+export { folded, spaceless } from "./table.ts";
 
 /**
  * The cells of a table somebody sent (docs/design/2026-12-24-own-chart.md): the reader's text of a workbook (reading/xlsx.ts, `raw`) or a
@@ -201,6 +203,7 @@ function delimitedGrid(text: string, name: string): Grid[] | "long" {
  * and `mark`: the CR or DR behind it, of which its column says what they mean (`settledIn`); `turned`: `n` is not what the cell shows.
  */
 export type Amount = { n: string; form: "number" | "money" | "percent"; unit?: string; places: number; letter?: string; mark?: string; turned?: true };
+export const isAmount = (a: Amount | "empty" | null | undefined): a is Amount => a !== null && a !== undefined && a !== "empty";
 
 const CURRENCIES = String.raw`(?:us|hk|nt|au|ca|sg|[acs])?\$|[€£¥₩₹₽฿₫₱]|rmb|cny|usd|eur|gbp|jpy|hkd|twd|krw|sgd|aud|cad|chf|元|円|圓|圆|块|塊|원`;
 const SCALES: Readonly<Record<string, bigint>> = { 千: 1_000n, 万: 10_000n, 萬: 10_000n, 百万: 1_000_000n, 百萬: 1_000_000n, 千万: 10_000_000n, 千萬: 10_000_000n, 亿: 100_000_000n, 億: 100_000_000n, k: 1_000n, thousand: 1_000n, w: 10_000n, m: 1_000_000n, mn: 1_000_000n, million: 1_000_000n, b: 1_000_000_000n, bn: 1_000_000_000n, billion: 1_000_000_000n };
@@ -234,7 +237,7 @@ const KINDS = new Map<string, Kind>([
   ...MEASURES.flatMap((units, i) => units.flatMap(([by, words]) => words.split(" ").map((w): [string, Kind] => [w, { kind: `measure ${i}`, by: BigInt(by), known: true }]))),
 ]);
 function kindOf(unit: string): Kind {
-  const u = folded(unit).toLowerCase();
+  const u = unit.normalize("NFKC").trim().toLowerCase();
   const coin = COINS.find(([written]) => written.test(u))?.[1];
   return KINDS.get(u) ?? KINDS.get(u.replace(/(?:(?<=x)es|(?<=[a-z]{2})s)$/, "")) ?? { kind: coin ?? u, by: 1n, known: coin !== undefined || CURRENCY.test(u) };
 }
@@ -272,8 +275,6 @@ function plain(written: string, mark: "," | "."): { digits: string; grouped: boo
   return { digits: fraction === "" ? joined : `${joined}.${fraction}`, grouped: /\D/.test(whole) };
 }
 
-/** What a cell's text is compared and taken apart by: full-width signs and digits as plain ones. */
-export const folded = (text: string): string => text.normalize("NFKC").trim();
 const parted = (text: string): RegExpExecArray | null => (text.length > 60 ? null : AMOUNT.exec(folded(text).replace(/\s+(?=[^\d\s])|(?<=[^\d\s])\s+/g, "")));
 
 /** The numbers among `cells` that have a `,` or a `.` in them: which cell, its digits, and which of the two begins its decimals (null: it may be either). */
@@ -431,6 +432,47 @@ export function unitIn(title: string, counted?: string): string | null {
   const text = folded(title);
   const words = counted !== undefined ? [folded(counted).replace(new RegExp(`${MANY}|'?000s?|(?:thousand|million|billion)s?(?:\\s+of)?`, "iu"), "").replace(/(?<=[^a-z])(?:k|mn?|bn?)$|^(?:k|mn?|bn?)(?=[^a-z])/i, "")] : [/[([【]([^()[\]【】]+)[)\]】]$/, /(?:^|[\s/_])([a-z]{2,}|[^\s\w/]+)$/i, /([$%€£¥])$/].flatMap((p) => p.exec(text)?.[1] ?? []);
   return words.map((w) => w.trim()).find((w) => w === "%" || kindOf(w).known) ?? null;
+}
+
+/** Whether a title counts its numbers for each of something, in brackets: 「（円/L）」, `(km/h)`. (`(USD/EUR)` is one or the other.) */
+export function isRate(title: string): boolean {
+  const written = /[([【〔]([^()[\]【】〔〕\s/]{1,8}(?:\/[^()[\]【】〔〕\s/]{1,8})+)[)\]】〕]/.exec(title.normalize("NFKC"))?.[1];
+  const [of, ...per] = (written?.split("/") ?? []).map((unit) => ({ unit, ...kindOf(unit) }));
+  const isCoin = (kind: string): boolean => COINS.some(([, coin]) => coin === kind) || CURRENCY.test(kind);
+  return of !== undefined && of.known && per.every((p) => p.kind !== of.kind && !(isCoin(p.kind) && isCoin(of.kind)) && (p.known || /^(?:s|sec|秒|ha|dl|m[23]|坪|亩|\d+\S*)$/i.test(p.unit)));
+}
+/** Every number a file holds, their signs aside, in each way its cells may be read; null when it is no table. */
+export function numbersOf(file: SentFile): Set<string> | null {
+  const grids = gridsOf(file);
+  if (grids === null || grids === "long") return null;
+  // (A cell with nothing in it is a zero to many.)
+  const [out, seen] = [new Set(["0"]), new Set<string>()];
+  const put = (n: Rat | null): void => void (n !== null && out.add(decimalText(n).replace("-", "")));
+  const look = (cell: SentCell): void => {
+    const read = [false, true].map((comma) => amountOf(cell, { asked: true, comma })).filter(isAmount);
+    for (const { n, form, letter } of read) {
+      const value = parseDecimal(n)!;
+      put(value);
+      if (form === "percent") put(div(value, HUNDRED));
+      if (letter !== undefined) put(mul(value, rat(SCALES[letter.toLowerCase()] ?? 1n)));
+    }
+    // (「1.2万」 is 1.2 as well, under a title that counts so.)
+    for (const mark of [",", "."] as const) put(parseDecimal(plain(parted(cell.text)?.[5] ?? "", mark)?.digits ?? ""));
+    if (cell.raw !== undefined) put(digitsOf(cell.raw));
+    // (「3-5」, a day, a remark: whatever digits stand in it.)
+    if (read.length === 0) for (const digits of folded(cell.text).match(/\d{1,15}(?:\.\d{1,15})?/g) ?? []) put(parseDecimal(digits.replace(/^0+(?=\d)/, "")));
+  };
+  for (const grid of grids) {
+    for (let i = 0; i < grid.size; i++) {
+      for (const cell of grid.row(i).cells) {
+        const as = `${cell.raw ?? ""}\n${cell.text}`;
+        if (isEmpty(cell) || seen.has(as)) continue;
+        seen.add(as);
+        look(cell);
+      }
+    }
+  }
+  return out;
 }
 
 // --- a day --------------------------------------------------------------------------------------------------------------------------

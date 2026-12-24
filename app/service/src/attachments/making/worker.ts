@@ -1,7 +1,9 @@
 import { parentPort, workerData } from "node:worker_threads";
+import { isRecord } from "../../record.ts";
 import type { GuardedText } from "../../vault/verbatim.ts";
 import { Emitter } from "../reading/scan.ts";
 import { chartOf, chartSeen, type ChartOutcome } from "./chart.ts";
+import { decimalText, div, rat, shortestDecimal, ZERO, type Rat } from "./decimal.ts";
 import { readXlsx } from "../reading/xlsx.ts";
 import { readZip } from "../reading/zip.ts";
 import { checkDocument, documentChanges, documentPreview, glyphsMissing, linkText, pictureRefs, plainOf, storedContent, textsOf, type Doc, type DocumentKind, type DocumentPreview, type MadeDocument } from "./document.ts";
@@ -9,8 +11,9 @@ import type { Picture } from "./docx.ts";
 import { documentVisible, guardFile, workbookVisible, type GuardWhere, type Seen, type Visible } from "./guard.ts";
 import { withoutMarkToken } from "./mark.ts";
 import { madeOver, ONLY_OF_FROM, picksRows, SENT_CELLS_MAX, sentTables, withoutRows } from "./sent.ts";
-import type { SentFile } from "./sent-cells.ts";
-import { calculatedSaid, changesSince, checkTable, citedFiles, previewOf, readWritten, sizeSaid, sourceMisses, totalsSaid, withFileNames, type Author, type Preview, type Problem, type Table } from "./table.ts";
+import { numbersOf, type SentFile } from "./sent-cells.ts";
+import { drawnSaid, told, type Fact } from "./sent-receipt.ts";
+import { calculatedSaid, changesSince, checkTable, citedFiles, previewOf, readNumber, readWritten, sizeSaid, sourceMisses, totalsSaid, withFileNames, type Author, type Preview, type Problem, type Table } from "./table.ts";
 import { expectedText, workbookOf, writeXlsx } from "./xlsx.ts";
 
 /**
@@ -26,12 +29,14 @@ import { expectedText, workbookOf, writeXlsx } from "./xlsx.ts";
  * Erasable TypeScript only: in tests Node runs this file as it is.
  */
 
+/** Numbers the model wrote into a table (`15%` in a column of percents), and the tables it had opened in the same reply, by their numbers: somebody's files, and ones made here. */
+export type TypedNumbers = { numbers: string[]; refs: string[]; files: SentFile[]; tables: Table[] };
 /**
  * What is to be made: the model's own input for a table or a document, and what it replaces; the chart asked of a table (chart.ts), and
  * the table whose rows are not the model's to write: one made here (`again`), or a file somebody sent (`sent`), and which of its rows are
- * wanted (`only`, `without`: sent.ts).
+ * wanted (`only`, `without`: sent.ts); or numbers the model wrote itself with tables open before it (`typed`).
  */
-export type MakeWork = { kind: "xlsx"; sheets: unknown; written?: string; earlier: Table | null; chart?: unknown; only?: unknown; without?: unknown; again?: Table; sent?: SentFile } | { kind: DocumentKind; content: unknown; earlier: string | null };
+export type MakeWork = { kind: "xlsx"; sheets: unknown; written?: string; earlier: Table | null; chart?: unknown; only?: unknown; without?: unknown; again?: Table; sent?: SentFile; typed?: TypedNumbers } | { kind: DocumentKind; content: unknown; earlier: string | null };
 /**
  * The job a worker is given: the work; the file's name (cleaned); the largest the file may be; the run's mark outside the Agent's own
  * conversation (taken out of text where it stands as itself); the place's vault notes (none in the Agent's own conversation); the
@@ -97,7 +102,38 @@ interface Asked {
   of?: number;
   /** Too large to be written again: only what the chart is made of is. */
   large?: boolean;
-  read?: string[];
+  read?: Fact[];
+}
+
+/** The most numbers named that the model wrote and no file has. */
+const TYPED_MAX = 10;
+/** What the model is told of the numbers it wrote that stand in none of the files it had opened: nothing where one of those cannot be read. */
+function typedSaid({ numbers, refs, files, tables }: TypedNumbers): string[] {
+  const plain = (n: Rat): string => decimalText(n).replace("-", "");
+  const held = new Set<string>();
+  try {
+    for (const file of files) {
+      const own = numbersOf(file);
+      if (own === null) return [];
+      for (const n of own) held.add(n);
+    }
+  } catch {
+    return [];
+  }
+  for (const table of tables) {
+    for (const { value } of totalsSaid(table)) held.add(plain(shortestDecimal(value)));
+    for (const cell of table.sheets.flatMap((s) => s.rows.flat())) {
+      if (typeof cell === "number") held.add(plain(shortestDecimal(cell)));
+      else if (cell !== null) for (const digits of cell.match(/\d+(?:\.\d+)?/g) ?? []) held.add(plain(readNumber(digits) ?? ZERO));
+    }
+  }
+  const strange = [...new Set(numbers)].filter((written) => {
+    const n = readNumber(written.replace(/[,，\s]|%$/g, ""));
+    return n !== null && !held.has(plain(n)) && !(written.endsWith("%") && held.has(plain(div(n, rat(100n)))));
+  });
+  if (strange.length === 0) return [];
+  const from = refs.length === 1 ? `from: "${refs[0]}"` : "from（数在哪个文件就写哪个的编号）";
+  return [`这些数${refs.map((f) => `〔${f}〕`).join("")}里没有，是你自己算的，系统没有核对过：${strange.slice(0, TYPED_MAX).join("、")}${strange.length > TYPED_MAX ? ` 等 ${strange.length} 个` : ""}。要系统算，就写 ${from} 再发一次，会换掉这一个。`];
 }
 
 /** What is asked for, its rows from where they are: the model's own input, a table made here, or a file somebody sent. */
@@ -124,9 +160,9 @@ async function makeTable(job: TableJob, ask: (q: MakeQuestion) => Promise<MakeRe
   const clean = cleanerOf(job.mark);
   const asked = askedOf(job, clean);
   if ("why" in asked) return { ok: false, why: "problems", problems: [{ check: "source", text: clean(asked.why) }] };
-  let checked = checkTable(asked.sheets, clean, asked.by);
+  let checked = checkTable(asked.sheets, clean, asked.by, isRecord(asked.chart) ? asked.chart.labels : undefined);
   if (!checked.ok) return { ok: false, why: "problems", problems: checked.problems };
-  const facts = [...(asked.read ?? []), ...checked.checked.left];
+  const left: string[] = [...checked.checked.left];
   const draw = (table: Table): ChartOutcome | null => (asked.chart === undefined ? null : chartOf(asked.chart, asked.of === undefined ? table : { ...table, sheets: [table.sheets[asked.of]!] }, clean, asked.large ? SENT_CELLS_MAX : undefined));
   let chart: ChartOutcome | null = null;
   if (asked.large) {
@@ -134,7 +170,7 @@ async function makeTable(job: TableJob, ask: (q: MakeQuestion) => Promise<MakeRe
     chart = draw(checked.checked.table);
     if (chart?.rows === undefined) return { ok: false, why: "problems", problems: [{ check: "source", text: clean(chart?.said.why ?? "") }] };
     const { columns, rows } = chart.rows;
-    facts.push(`原表有 ${checked.checked.table.sheets[0]!.rows.length} 行，太大，没有整张放进新文件：新文件里只有图用到的数，${rows.length} 行。`);
+    left.push(`原表有 ${checked.checked.table.sheets[0]!.rows.length} 行，太大，没有整张放进新文件：新文件里只有图用到的数，${rows.length} 行。`);
     checked = checkTable([{ name: checked.checked.table.sheets[0]!.name, columns, rows }], (text) => text, "theirs");
     if (!checked.ok) return { ok: false, why: "problems", problems: checked.problems };
   }
@@ -168,12 +204,14 @@ async function makeTable(job: TableJob, ask: (q: MakeQuestion) => Promise<MakeRe
   }
   const totals = totalsSaid(table);
   const calculated = calculatedSaid(table);
+  const facts = [...(chart === null ? [] : drawnSaid(chart)), ...told(asked.read ?? [], chart), ...left, ...(job.typed === undefined ? [] : typedSaid(job.typed))];
   return {
     ok: true,
     bytes: new Uint8Array(bytes),
     made: { ...table, ...(chart?.chart ? { chart: chart.said } : {}) },
     preview: { ...previewOf(table), ...(chart?.chart ? { chart: chart.chart } : {}) },
-    said: { table: sizeSaid(table), ...(chart === null ? {} : { chart: chart.said }), ...(totals.length > 0 ? { totals } : {}), ...(calculated.length > 0 ? { calculated } : {}), ...(facts.length > 0 ? { read: facts.map(clean) } : {}) },
+    // (An answer that is too long is cut at its end: what the figures are made of stands before them, and those of single rows give way first.)
+    said: { table: sizeSaid(table), ...(facts.length > 0 ? { read: facts.map(clean) } : {}), ...(chart === null ? {} : { chart: chart.said }), ...(totals.length > 0 ? { totals } : {}), ...(calculated.length > 0 ? { calculated } : {}) },
     changes: job.earlier === null ? null : changesSince(job.earlier, table),
     counts: { sheets: table.sheets.length, rows: table.sheets.reduce((n, sh) => n + sh.rows.length, 0), source_misses: misses, ...(chart === null ? {} : { charts: chart.chart === null ? 0 : 1 }) },
   };

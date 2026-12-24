@@ -209,9 +209,9 @@ describe("tables of another file (`--cases`)", { timeout: 120_000 }, () => {
     expect(code).toBe(1);
     expect(out.trim().split("\n")).toEqual([
       "wrong, said   pocket: 1 calls; rows left out as totals; the rows added together (said of all such); the words added together (said of all such); how it was put together (said of all such)",
-      "wrong, unsaid answers: 2 calls; rows typed 2",
+      "wrong, said   answers: 2 calls; numbers the model wrote itself; rows typed 2",
       "none          beans: 1 calls; no such column",
-      "3 cases: right 0; wrong, said 1; wrong, unsaid 1; none 1; rows typed in 1",
+      "3 cases: right 0; wrong, said 2; wrong, unsaid 0; none 1; rows typed in 1",
     ]);
   });
 
@@ -239,8 +239,13 @@ describe("tables of another file (`--cases`)", { timeout: 120_000 }, () => {
       ["「累计」是一行一行累加的，按「处室」分开看没有意义，画的是每个名字的「金额」合计。", "a running sum by names"],
       ["「丙」没有数，没有画。", "names without a number"],
       ["表里没有「销售额」这一列，没有写进去；要加的列写 calc，由系统算。", "a column of no file"],
+      ["其中 1 行没有数（第 3 行「弯曲」），没有算。", "rows without a number"],
+      ["没有写着「1kg」的，按数取了「1.0 kg」2 行。", "words taken that are written otherwise"],
+      ["「25mm」和「25 mm」算作一种。", "words taken that are written otherwise"],
+      ["「登记期」有 3 格只写了月份（如「2026年1月」），算在那个月里。", "months among days"],
+      ["这些数〔f1〕里没有，是你自己算的，系统没有核对过：714。", "numbers the model wrote itself"],
     ]) expect(keys(read!)).toMatchObject({ verdict: "wrong, said", keys: [key] });
-    expect(keys("按月取最后一天。")).toMatchObject({ verdict: "wrong, unsaid", general: true });
+    for (const always of ["按月取最后一天。", "「合计」是从上往下一行一行累加的（第一行 1，最后一行 3）；", "图上「a」「b」是分开画的，没有相加；"]) expect(keys(always)).toMatchObject({ verdict: "wrong, unsaid", general: true });
   });
 
   it("a reply that says nothing after its tools is asked once more in words alone, as the service does; how each round ended is in the folder", async () => {

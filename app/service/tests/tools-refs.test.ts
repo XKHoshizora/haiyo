@@ -178,6 +178,13 @@ describe("a number someone typed is never this run's (N-1)", () => {
     expect(refs.fileOf("f1")).toBeNull();
   });
 
+  it("a number in the page of a table it read was shown to it, and is nobody's word", () => {
+    const refs = new RunRefs();
+    refs.plant("店,件\n东,1,466\n", true);
+    refs.plant("目标 800 件");
+    expect(["466", "1,466", "800", "714"].map((n) => [refs.hasNumbers(n), refs.hasNumbers(n, true)])).toEqual([[true, false], [true, false], [true, true], [false, false]]);
+  });
+
   it("a token cites only a number the run handed out that nobody typed; one typed after it was handed out cites nothing; every one goes from the text", () => {
     const refs = new RunRefs();
     refs.plant("〔m1〕");

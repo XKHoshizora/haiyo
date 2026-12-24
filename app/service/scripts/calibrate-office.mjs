@@ -265,7 +265,7 @@ async function runCall(S, req, run, turn, call) {
     const page = pageOf(S, f, Number.isSafeInteger(input?.from) && input.from > 0 ? input.from : 0);
     if (page.text !== undefined) {
       req.refs.noteRead(id, page.text);
-      req.refs.plant(page.text);
+      req.refs.plant(page.text, S.file.isTableName(f.name));
     }
     return page;
   }
@@ -325,9 +325,13 @@ async function runCall(S, req, run, turn, call) {
     } else if (named.sent) theirs = named;
     else return { error: S.send.chartNoTable(from) };
     // Other rows, or a column put together another way, under the name of one drawn a moment ago (send-file.ts `named`).
-    if (instead === null && named.thisTurn !== true && name.toLowerCase() === named.name.toLowerCase()) name = S.send.nextName(name);
-    if (instead === null && (S.sent.picksRows(input) || (input.sheets ?? []).some((s) => (s?.columns ?? []).length > 0))) {
-      const before = [...req.files].find(([, f]) => f.thisTurn === true && f.name.toLowerCase() === name.toLowerCase() && f.table.sent === true);
+    // And one whose numbers the model had written itself gives its place to one that has them out of the file.
+    const asked = name.toLowerCase();
+    if (instead === null && named.thisTurn !== true && asked === named.name.toLowerCase()) name = S.send.nextName(name);
+    if (instead === null) {
+      const otherwise = S.sent.picksRows(input) || (input.sheets ?? []).some((s) => (s?.columns ?? []).length > 0);
+      const fits = (called) => ([, f]) => f.thisTurn === true && f.name.toLowerCase() === called && (f.table.sent === true ? otherwise && called === name.toLowerCase() : named.thisTurn !== true);
+      const before = [...req.files].find(fits(name.toLowerCase())) ?? [...req.files].find(fits(asked));
       if (before !== undefined) [place, instead] = before;
     }
   } else if (named?.thisTurn === true) instead = named;
@@ -349,6 +353,10 @@ async function runCall(S, req, run, turn, call) {
     }
     return { kind: "table", names, read };
   };
+  // Numbers the model wrote itself, with the tables open that they may be out of (send-file.ts `typedBeside`).
+  const opened = laid || from !== "" ? [] : req.refs.fileRefs(false).flatMap((ref) => ((id) => (req.refs.opened.has(id) ? [{ ref, f: req.files.get(id) }] : []))(req.refs.fileOf(ref))).filter(({ f }) => S.file.isTableName(f.name) && f.thisTurn !== true && (f.table || f.sent));
+  const numbers = opened.length === 0 ? [] : S.send.numbersToLookUp(Array.isArray(input.sheets) ? input.sheets : [], req.refs);
+  const typed = numbers.length === 0 ? null : { numbers, refs: opened.map(({ ref }) => ref), files: opened.flatMap(({ f }) => (f.table ? [] : [{ ...f.sent, name: f.name }])), tables: opened.flatMap(({ f }) => (f.table ? [f.table] : [])) };
   // (With the arguments' own text, as the service reads a provider that streams it: every number as written.)
   const job = {
     kind: "xlsx",
@@ -356,6 +364,7 @@ async function runCall(S, req, run, turn, call) {
     ...(typeof call.raw === "string" ? { written: call.raw } : {}),
     ...(again === null ? {} : { again: again.table }),
     ...(theirs === null ? {} : { sent: { ...theirs.sent, name: theirs.name.replace(/\.[^.]*$/, "") } }),
+    ...(typed === null ? {} : { typed }),
     earlier: earlier?.table ?? null,
     ...(chart === undefined ? {} : { chart }),
     only: input.only,
@@ -393,14 +402,16 @@ async function runCall(S, req, run, turn, call) {
   const file = req.refs.file(id, { conversationId: CONVERSATION, seq: 0 });
   const changes = fromSaid ?? (theirs !== null ? `${S.send.sentUntouched(from)}${instead === null ? "" : S.send.fileReplaced(file.replace(/[〔〕]/g, ""))}` : null) ?? (instead !== null ? S.send.fileReplaced(from) : null) ?? (earlier !== null && built.changes !== null ? `比 ${earlier.ref}：${built.changes.join("；")}。` : null);
   const note = chart === undefined ? S.send.TABLE_ATTACHED : built.said.chart?.drawn ? S.send.CHART_ATTACHED : S.send.CHART_NOT_DRAWN;
+  const { calculated, ...told } = built.said;
   return {
     ...material,
     file,
     name,
-    ...built.said,
+    ...told,
     ...(changes === null ? {} : { changes }),
     ...(chart === undefined && hadChart ? { chart: S.send.CHART_LEFT_OUT } : {}),
     note: built.said.read === undefined ? note : `${note}${S.send.READ_SAID}`,
+    ...(calculated === undefined ? {} : { calculated }),
   };
 }
 

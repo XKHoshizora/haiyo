@@ -1,6 +1,6 @@
 import { isRecord } from "../../record.ts";
 import { add, decimalText, div, exactScale, fifteen, fixed, HUNDRED, mul, rat, roundHalfAway, roundHalfEven, shortestDecimal, sub, toNumber, ZERO, type Rat } from "./decimal.ts";
-import { DECIMALS_DEFAULT, formatsOf, isRunning, key, languageOf, PREVIEW_CELL_MAX, shortenCell, shownExact, shownValue, titleShown, wordsOf, type Column, type Format, type Sheet, type Table } from "./table.ts";
+import { DECIMALS_DEFAULT, formatsOf, isRunning, key, languageOf, nameKey, PREVIEW_CELL_MAX, shortenCell, shownExact, shownValue, titleShown, wordsOf, type Column, type Format, type Sheet, type Table } from "./table.ts";
 
 /**
  * A chart of a table an Agent makes (design 2026-12-23, docs/design/2026-12-23-charts.md). The model says a kind and names columns;
@@ -75,6 +75,10 @@ export interface ChartOutcome {
    * large to be written again (sent.ts). Where those are more cells than the caller's `max`, only the names drawn by themselves, and the rest.
    */
   rows?: { columns: Column[]; rows: Array<Array<string | null>> };
+  /** Rows of one name were put together. */
+  combined?: true;
+  /** Of these, the names that are not written alike (`25mm`, `25 mm`), as they stand in the cells. */
+  alike?: string[][];
 }
 
 // The words a chart puts beside the table's own are the page's, which is Chinese; the names of months alone follow the table.
@@ -207,10 +211,12 @@ export function chartOf(asked: unknown, table: Table, clean: (text: string) => s
     if (dated) return { label: String(cell), at: byMonth ? `${String(cell).slice(0, 7)}-01` : String(cell), blank: false, rows: [], values: [] };
     return { label: shortenCell(shownValue(nameFormat, cell).replace(/\n/g, " "), PREVIEW_CELL_MAX), at: null, blank: false, rows: [], values: [] };
   };
-  const idOf = (r: number, name: Name): string => (name.blank ? "" : name.at ?? key(shownValue(nameFormat, sheet.rows[r]![names] ?? null)));
+  const idOf = (r: number, name: Name): string => (name.blank ? "" : name.at ?? nameKey(shownValue(nameFormat, sheet.rows[r]![names] ?? null)));
+  const written = new Map<string, Set<string>>();
   for (const r of sheet.rows.keys()) {
     const name = nameOf(r);
     const id = idOf(r, name);
+    if (!dated && !name.blank) written.set(id, (written.get(id) ?? new Set<string>()).add(name.label.trim()));
     const before = groups.get(id);
     if (before) before.rows.push(r);
     else groups.set(id, { ...name, rows: [r] });
@@ -378,7 +384,8 @@ export function chartOf(asked: unknown, table: Table, clean: (text: string) => s
     return { title, type, ...(unit === undefined ? {} : { unit }), ...(decimals === undefined ? {} : { decimals }), ...(total === "sum" ? { total } : {}) };
   })];
   const rows = { columns, rows: (everywhere ? everyone.map((n) => n.label) : labels).map((label, i) => [label, ...numbersOf.map((n) => n[i]!)]) };
-  return { chart, rows, said: { drawn: as, labels: chart.names, ...(byMonth ? { by: "month" as const } : {}), numbers: said, ...(note === undefined ? {} : { note }), ...(why.length === 0 ? {} : { why: why.join("") }) } };
+  const alike = combined ? [...written.values()].filter((names) => names.size > 1).map((names) => [...names]) : [];
+  return { chart, rows, ...(combined ? { combined } : {}), ...(alike.length > 0 ? { alike } : {}), said: { drawn: as, labels: chart.names, ...(byMonth ? { by: "month" as const } : {}), numbers: said, ...(note === undefined ? {} : { note }), ...(why.length === 0 ? {} : { why: why.join("") }) } };
 }
 
 const same = (a: Rat, b: Rat): boolean => a.p * b.q === b.p * a.q;

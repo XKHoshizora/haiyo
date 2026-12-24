@@ -45,6 +45,8 @@ export class RunRefs {
   readonly opened = new Set<string>();
   /** The numbers in what the run was shown (`plant`), without their sign; what commas part may be one or several. */
   private readonly numbers = new Set<string>();
+  /** Those of them that stand anywhere but in the pages of a table it read. */
+  private readonly said = new Set<string>();
 
   /**
    * `start`: the last number already given of each kind (none: 0), so a test can number near the ceiling. `webOffered`:
@@ -60,18 +62,18 @@ export class RunRefs {
   /**
    * Reads `text` (what the run is shown that its model did not write) for numbers someone typed (`tokensIn`): as written,
    * and NFKC-normalised as a whole — so a look-alike bracket (`﹝m1﹞`) a model might write back as the real one is planted
-   * too. Planting more than was typed only skips a number.
+   * too. Planting more than was typed only skips a number. `table`: it is a page of a table's own cells.
    */
-  plant(text: string): void {
+  plant(text: string, table = false): void {
     const normalised = text.normalize("NFKC");
     for (const ref of tokensIn(text, this.webOffered)) this.planted.add(ref);
     if (normalised !== text) for (const ref of tokensIn(normalised, this.webOffered)) this.planted.add(ref);
-    for (const n of numbersIn(normalised)) for (const one of [n, ...n.split(",")]) this.numbers.add(plainNumber(one));
+    for (const n of numbersIn(normalised)) for (const one of [n, ...n.split(",")]) for (const among of table ? [this.numbers] : [this.numbers, this.said]) among.add(plainNumber(one));
   }
 
-  /** Whether every number of `text` stands in what the run was shown. */
-  hasNumbers(text: string): boolean {
-    return numbersIn(text.normalize("NFKC")).every((n) => this.numbers.has(plainNumber(n)));
+  /** Whether every number of `text` stands in what the run was shown; `besides`: elsewhere than in the pages of a table. */
+  hasNumbers(text: string, besides = false): boolean {
+    return numbersIn(text.normalize("NFKC")).every((n) => (besides ? this.said : this.numbers).has(plainNumber(n)));
   }
 
   /** Whether `ref` (`m1`, as a token holds it) can become a citation: a number the run gave, and nobody typed. */

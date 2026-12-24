@@ -177,7 +177,10 @@ describe("checking and calculating a table", () => {
     expect(problems(sheet([{ title: "名", type: "text" }, { title: "合", type: "money", calc: "[名]*2" }], [["x"]]))).toEqual(["「合」的 calc 用到的 [名] 不是数字列，算不了。"]);
     expect(problems(sheet([{ title: "a", type: "number", calc: "[b]+1" }, { title: "b", type: "number", calc: "[a]+1" }, { title: "c", type: "number" }], [[null, null, 1]]))).toEqual(["「a」和「b」的 calc 互相用到对方，算不出来。"]);
     expect(problems(sheet([{ title: "a", type: "number" }, { title: "b", type: "number" }, { title: "c", type: "number", calc: "[a]/[b]" }], [[1, 2], [1, 0]]))).toEqual(["「c」第 2 行要除以 0，算不出来。"]);
-    expect(problems(sheet([{ title: "a", type: "number" }, { title: "c", type: "number", calc: "SUM([a])" }], [[1]]))).toEqual(["「c」的 calc 写不通：只能用 [列名]、数字（如 1.5）、+ - * / 和括号；从第一行累加到这一行写 累计([列名])。"]);
+    expect(problems(sheet([{ title: "a", type: "number" }, { title: "c", type: "number", calc: "SUM([a])" }], [[1]]))).toEqual(["「c」的 calc 算不了：calc 是一行一行算的，没有按名字合计。要每个「名字」一个合计：不写 calc，chart 写 labels: \"名字\" 和 values，名字相同的行会加在一起。只要整列一个合计，在那一列写 total: \"sum\"。"]);
+    // The names' column by its own title, where there is one; and the same words for a column whose calc names itself.
+    const people = [{ title: "番組名", type: "text" }, { title: "はがき", type: "number" }];
+    for (const [title, calc] of [["計", "合計([はがき])"], ["計", "合计([はがき])"], ["計", "[計]+[はがき]"]] as const) expect(problems(sheet([...people, { title, type: "number", calc }], [["朝", 3], ["夜", 5]]))).toEqual([expect.stringContaining('要每个「番組名」一个合计：不写 calc，chart 写 labels: "番組名" 和 values')]);
     expect(problems(sheet([{ title: "a", type: "number" }, { title: "c", type: "number", calc: "[a]*１．５" }], [[1]]))).toHaveLength(1);
   });
 

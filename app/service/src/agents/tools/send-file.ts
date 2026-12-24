@@ -9,7 +9,7 @@ import type { Picture } from "../../attachments/making/docx.ts";
 import { makeFile } from "../../attachments/making/run.ts";
 import { isMadeDocument, isTable, madeOf, nameMade, type Made } from "../../attachments/making/store.ts";
 import type { GuardWhere } from "../../attachments/making/guard.ts";
-import type { MakeJob, MakeQuestion, MakeReply } from "../../attachments/making/worker.ts";
+import type { MakeJob, MakeQuestion, MakeReply, TypedNumbers } from "../../attachments/making/worker.ts";
 import { reencodeImage } from "../../attachments/reencode.ts";
 import { COLUMN_TYPES, DECIMALS_MAX, problemLines, TOTAL_KINDS, XLSX_MIME, type Problem, type Table } from "../../attachments/making/table.ts";
 import { sanitizeFileName } from "../../attachments/names.ts";
@@ -309,7 +309,7 @@ export const fileReplaced = (ref: string): string => `换掉了这条回复里�
 /** The rows came out of a file somebody sent: what became of theirs. */
 export const sentUntouched = (ref: string): string => `${ref} 没有动过：这是照它里面的内容新做的一个文件，原来的格式和公式没有带过来。`;
 /** What `read` is, where there is something in it. */
-export const READ_SAID = "read 写的是用了原来那张表的哪些内容、什么没算进去；会让对方看错结果的，用一句话告诉对方。";
+export const READ_SAID = "read 写的是数从哪几行来、怎么合在一起的、什么没算进去；会让对方看错结果的，用一句话告诉对方。";
 /** `from` named a file somebody sent: there is no structure to compare with. */
 export const fromNotMade = (ref: string): string => `${ref} 不是你做的文件，新文件是重新做的，原来的格式没有保留。`;
 /** A row the model wrote as its own total matched the rows above it: made a real total, said so. */
@@ -411,13 +411,21 @@ export const hollow = (table: Table, asked: boolean): boolean =>
     return empty.some((c) => c.calc !== undefined) || (asked && numbers.length > 0 && numbers.every((c) => empty.includes(c)));
   });
 
+/** The numbers a model wrote into the columns of `sheets` that hold them, those of a `calc` aside; one in a column of percents as `15%`. */
+function* typedIn(sheets: readonly unknown[]): Generator<string> {
+  for (const sheet of sheets) {
+    if (!isRecord(sheet) || !Array.isArray(sheet.columns) || !Array.isArray(sheet.rows)) continue;
+    const typed = sheet.columns.flatMap((c, i) => (isRecord(c) && ["number", "money", "percent"].includes(String(c.type)) && (c.calc ?? "") === "" ? [[i, c.type === "percent" ? "%" : ""] as const] : []));
+    for (const row of sheet.rows) if (Array.isArray(row)) for (const [i, sign] of typed) if (typeof row[i] === "number" || (typeof row[i] === "string" && row[i].trim() !== "")) yield `${String(row[i]).trim().replace(/%$/, "")}${sign}`;
+  }
+}
 /** Whether a table written out by a model has a number that stands nowhere in what the run was shown: read out of nothing it was given. */
-export const numbersOfNobody = (sheets: readonly unknown[], refs: Pick<RunRefs, "hasNumbers">): boolean =>
-  sheets.some((sheet) => {
-    if (!isRecord(sheet) || !Array.isArray(sheet.columns) || !Array.isArray(sheet.rows)) return false;
-    const typed = sheet.columns.flatMap((c, i) => (isRecord(c) && ["number", "money", "percent"].includes(String(c.type)) && (c.calc ?? "") === "" ? [i] : []));
-    return sheet.rows.some((row) => Array.isArray(row) && typed.some((i) => (typeof row[i] === "number" || typeof row[i] === "string") && !refs.hasNumbers(String(row[i]))));
-  });
+export const numbersOfNobody = (sheets: readonly unknown[], refs: Pick<RunRefs, "hasNumbers">): boolean => {
+  for (const n of typedIn(sheets)) if (!refs.hasNumbers(n)) return true;
+  return false;
+};
+/** The numbers of a table written out by a model that nobody said and no text has: to be looked up in the tables it opened. */
+export const numbersToLookUp = (sheets: readonly unknown[], refs: Pick<RunRefs, "hasNumbers">): string[] => [...new Set(typedIn(sheets))].filter((n) => !refs.hasNumbers(n, true));
 
 /** The most files looked at for the table that is meant. */
 const IN_REACH_MAX = 20;
@@ -432,6 +440,30 @@ async function tablesInReach(deps: Deps, scope: Scope, sent: boolean, among: rea
     if (found.length > 0) return found;
   }
   return [];
+}
+/** The tables this reply opened, with the numbers `sheets` has beside them, for the worker to look up; null where there are none, or one of them cannot be read now. */
+async function typedBeside(deps: Deps, scope: Scope, sheets: readonly unknown[], signal: AbortSignal): Promise<TypedNumbers | null> {
+  const opened = scope.refs.fileRefs(false).filter((ref) => scope.refs.opened.has(scope.refs.fileOf(ref)!)).slice(-IN_REACH_MAX);
+  const numbers = opened.length === 0 ? [] : numbersToLookUp(sheets, scope.refs);
+  const out: TypedNumbers = { numbers, refs: [], files: [], tables: [] };
+  for (const ref of numbers.length === 0 ? [] : opened) {
+    const id = scope.refs.fileOf(ref)!;
+    const file = scope.send?.mine(id) ? null : await visibleFile(deps, scope, id);
+    // (One this very reply made is its own numbers again.)
+    if (file === null || !isTableName(file.name)) continue;
+    const made = await madeOf(deps.db, id);
+    if (made !== null && isTable(made)) out.tables.push(made);
+    else {
+      const got = await readTable(deps.blobs, file, signal, {
+        recheck: () => visibleFile(deps, scope, id),
+        onChild: (code, ms) => deps.log.info({ attachmentId: id, code, ms }, "send_file: a reading child"),
+      }).catch(() => null);
+      if (got === null || !got.ok) return null;
+      out.files.push({ kind: got.kind, bytes: got.bytes, name: file.name });
+    }
+    out.refs.push(ref);
+  }
+  return out.refs.length === 0 ? null : out;
 }
 /**
  * One call of `send_file` for `scope`'s reply. Every check comes before anything is written, in this order: the name's kind, the
@@ -542,12 +574,15 @@ export async function sendFileTool(deps: Deps, scope: Scope, input: SendInput, s
     } else if (made !== null || seen === null || seen.inline || seen.mime === PDF_MIME) return refused("chart_from", chartNoTable(from));
     else theirs = { id, file: seen };
     const same = name.toLowerCase() === sanitizeFileName(found.name).toLowerCase();
+    const asked = name;
     if (instead === null && same && mine === null) name = nextName(name);
-    // Asked again with other rows, or a column put together another way, under the name of one drawn a moment ago: that one was wrong, and gives its place.
-    if (instead === null && (picksRows(input) || items.some((i) => isRecord(i) && Array.isArray(i.columns) && i.columns.length > 0))) {
-      const before = send.named(name);
+    // Asked again with other rows, or a column put together another way, under the name of one drawn a moment ago: that one was wrong, and gives its
+    // place; and so does one whose numbers the model had written itself, now that they come out of the file.
+    const otherwise = picksRows(input) || items.some((i) => isRecord(i) && Array.isArray(i.columns) && i.columns.length > 0);
+    for (const called of instead === null ? new Set([name, asked]) : []) {
+      const before = send.named(called);
       const drawn = before === null ? null : await madeOf(deps.db, before.id);
-      if (drawn !== null && isTable(drawn) && drawn.sent === true) instead = before;
+      if (instead === null && drawn !== null && isTable(drawn) && (drawn.sent === true ? otherwise && called === name : mine === null)) instead = before;
     }
     if (instead === null && same && mine !== null) name = nextName(name);
   } else if (mine !== null && mine.mime === mime) {
@@ -601,6 +636,10 @@ export async function sendFileTool(deps: Deps, scope: Scope, input: SendInput, s
     sent = { kind: got.kind, bytes: got.bytes, name: partsOf(clean(file.name))?.stem ?? clean(file.name) };
   }
 
+  // Numbers the model wrote itself, with the tables open that they may be out of.
+  const typed = office === "xlsx" && !laid && from === "" ? await typedBeside(deps, scope, items, signal) : null;
+  if (signal.aborted) return error(UNUSABLE);
+
   const pictureIds: string[] = [];
   // (The arguments' own text, where the provider streamed it: the worker reads a table's numbers from it as the model wrote them.)
   const common = { name, mark, notes, maxBytes: send.maxBytes ?? Number.MAX_SAFE_INTEGER };
@@ -612,6 +651,7 @@ export async function sendFileTool(deps: Deps, scope: Scope, input: SendInput, s
           ...(written === undefined ? {} : { written }),
           ...(again === null ? {} : { again }),
           ...(sent === null ? {} : { sent }),
+          ...(typed === null ? {} : { typed }),
           earlier: earlier !== null && isTable(earlier.made) ? earlier.made : null,
           ...(chart === undefined ? {} : { chart }),
           only: input.only,
@@ -661,16 +701,19 @@ export async function sendFileTool(deps: Deps, scope: Scope, input: SendInput, s
   const placeOf = (ref: string | null): string => ref?.replace(/[〔〕]/g, "") ?? from;
   const changes = fromSaid ?? (theirs !== null ? `${sentUntouched(from)}${instead === null ? "" : fileReplaced(placeOf(out.ref))}` : null) ?? (instead !== null ? fileReplaced(placeOf(out.ref)) : null) ?? (earlier !== null && built.changes !== null ? `比 ${earlier.ref}：${built.changes.join("；")}。` : null);
   const note = office !== "xlsx" ? DOCUMENT_ATTACHED : said === null ? TABLE_ATTACHED : said.drawn === null ? CHART_NOT_DRAWN : CHART_ATTACHED;
+  // (The numbers of single rows come last: an answer that is too long is cut at its end, runtime/loop.ts `cutResult`.)
+  const { calculated, ...told } = built.said;
   return material({
     output: {
       ...(out.ref === null ? {} : { file: out.ref }),
       name,
-      ...built.said,
+      ...told,
       ...(built.pages === undefined ? {} : { pages: built.pages }),
       ...(changes === null ? {} : { changes }),
       ...(chart !== undefined && office !== "xlsx" ? { chart: CHART_ONLY_TABLES } : {}),
       ...(chart === undefined && hadChart ? { chart: CHART_LEFT_OUT } : {}),
       note: built.said.read === undefined ? note : `${note}${READ_SAID}`,
+      ...(calculated === undefined ? {} : { calculated }),
     },
   });
 }

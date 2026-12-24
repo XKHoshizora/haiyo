@@ -235,6 +235,46 @@ describe("a column more on the table somebody sent", () => {
   });
 });
 
+describe("what the model gets of a long answer, and of numbers it wrote itself", () => {
+  it("an answer cut at its end keeps what the total is made of: the numbers of single rows give way first", async () => {
+    const w = await owned("ot_cut");
+    const site = "京西新城一期公共照明设施维修与保养项目（地";
+    await sendFile(w.owner, w.conv, "工程.csv", `工地,工时,时薪,件数,单价\n${Array.from({ length: 30 }, (_, i) => `${site}${i + 1},2,30,1,12\n`).join("")}其中楼梯间,1,30,1,12\n`, "text/csv");
+    const columns = [["人工", "[工时]*[时薪]"], ["材料费", "[件数]*[单价]"], ["税前", "[人工]+[材料费]"], ["含税", "[税前]*1.1"]].map(([title, calc]) => ({ title, type: "number", calc, ...(title === "含税" ? { total: "sum" } : {}) }));
+    const told = (await replies(w.owner, w.conv, "算出每个工地的含税价和合计", { name: "工程.xlsx", from: "f1", sheets: [{ columns }] }))[0] as unknown;
+    expect(told).toEqual(expect.stringContaining("（结果太长，后面的省略了）"));
+    for (const part of ["第 32 行「其中楼梯间」1", "看一下：", '"total":"sum","value":2422.2', READ_SAID]) expect(told).toEqual(expect.stringContaining(part));
+  });
+
+  it("numbers made up in its head beside a table it opened are named; asked again with `from` the file's own take their place, on the same card", async () => {
+    const w = await owned("ot_head");
+    await sendFile(w.owner, w.conv, "销量.csv", "店,件\n东,466\n西,300\n东,500\n", "text/csv");
+    const chart = { kind: "bar", labels: "店", values: ["件"] };
+    const typed = (...rows: Array<[string, string]>) => make({ name: "销量.xlsx", sheets: [{ columns: [{ title: "店", type: "text" }, { title: "件", type: "number" }], rows }], chart });
+    await say(w.owner, w.conv, "每家店多少件，画成图，再画上目标 800 件");
+    gateway
+      .callTools([{ name: READ_FILE, input: { file: "f1" } }])
+      .callTools([typed(["东", "714"], ["西", "300"], ["目标", "800"])])
+      .callTools([make({ name: "销量.xlsx", from: "f1", chart })])
+      .reply("东店多。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    const first = resultsOf(gateway.calls[2]!)[0]!;
+    expect(first.read).toEqual(['这些数〔f1〕里没有，是你自己算的，系统没有核对过：714。要系统算，就写 from: "f1" 再发一次，会换掉这一个。']);
+    expect(first.note).toBe(`${CHART_ATTACHED}${READ_SAID}`);
+    expect(resultsOf(gateway.calls[3]!)[0]).toMatchObject({ file: first.file, name: "销量.xlsx", changes: `${sentUntouched("f1")}${fileReplaced("f2")}` });
+    const files = (await filesOf(w.agent.id, w.conv)).filter((f) => f.linked);
+    expect(files.map((f) => [f.name, f.preview.chart.labels, f.preview.chart.series[0].values])).toEqual([["销量.xlsx", ["东", "西"], ["966", "300"]]]);
+    // Every number there: nothing is said. And nothing is where no table was opened in this reply.
+    await say(w.owner, w.conv, "只要这两行的表");
+    gateway.callTools([{ name: READ_FILE, input: { file: "f1" } }]).callTools([typed(["东", "466"], ["西", "300"])]).reply("好了。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    expect(resultsOf(gateway.calls.at(-1)!)[0]).toMatchObject({ chart: { drawn: "bar" }, note: CHART_ATTACHED });
+    expect(resultsOf(gateway.calls.at(-1)!)[0]).not.toHaveProperty("read");
+    const [unread] = await replies(w.owner, w.conv, "再来一张", { name: "别的.xlsx", sheets: [{ columns: [{ title: "店", type: "text" }, { title: "件", type: "number" }], rows: [["东", "714"]] }] });
+    expect(unread).not.toHaveProperty("read");
+  });
+});
+
 /** Point 2 of the third round: what three models did instead of naming the file. */
 describe("a table written out without its numbers, though somebody sent them", () => {
   const SALES = "伝票,日付,担当,金額\n0001,2026/10/1,佐々木,1000\n0002,2026/10/1,森,2400\n0003,2026/10/2,佐々木,500\n";
