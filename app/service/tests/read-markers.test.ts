@@ -3,6 +3,7 @@ import { buildApp } from "../src/app.ts";
 import { ReadMarkers } from "../src/messages/read-markers.ts";
 import { api, befriend, group, signUp, type Actor } from "./helpers/actors.ts";
 import { NO_ANSWER_FLOOR, useApp } from "./helpers/harness.ts";
+import { inOneMoment } from "./helpers/markers.ts";
 import { statements } from "./helpers/statements.ts";
 import { closeAllSockets, connect } from "./helpers/ws.ts";
 
@@ -33,7 +34,7 @@ it("several markers of one person in one chat are one write of the newest, and e
   const { bob, cid, dm, team } = await world();
   const answers: Array<{ status: number; json: any }> = [];
   const texts = await statements(async () => {
-    answers.push(...(await Promise.all([read(bob, dm, 2), read(bob, dm, 5), read(bob, dm, 3), read(bob, team, 4), read(cid, team, 2)])));
+    answers.push(...(await inOneMoment(5, () => Promise.all([read(bob, dm, 2), read(bob, dm, 5), read(bob, dm, 3), read(bob, team, 4), read(cid, team, 2)]))));
   });
   expect(writes(texts)).toHaveLength(1);
   expect(answers.map((a) => [a.status, a.json.readSeq])).toEqual([[200, 5], [200, 5], [200, 5], [200, 4], [200, 2]]);
@@ -44,7 +45,7 @@ it("the reader's other screen and the friend hear of it once, with the newest", 
   const { ann, bob, dm } = await world();
   const phone = await connect(app, bob);
   const friend = await connect(app, ann);
-  await Promise.all([read(bob, dm, 2), read(bob, dm, 5), read(bob, dm, 3)]);
+  await inOneMoment(3, () => Promise.all([read(bob, dm, 2), read(bob, dm, 5), read(bob, dm, 3)]));
   const event = { type: "read", conversationId: dm, principalId: bob.id, seq: 5 };
   for (const socket of [phone, friend]) await socket.waitFor((e) => e.type === "read");
   await app.realtime.idle();

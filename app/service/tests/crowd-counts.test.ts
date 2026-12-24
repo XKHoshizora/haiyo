@@ -3,6 +3,7 @@ import { hermetic } from "./errands-b-config.ts";
 import { api, befriend, group, seatPerson, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
+import { inOneMoment } from "./helpers/markers.ts";
 import { scriptedGateway } from "./helpers/models.ts";
 import { seedSocial } from "./helpers/social.ts";
 import { statements } from "./helpers/statements.ts";
@@ -52,7 +53,7 @@ it("a sync, a message in a chat of two and in a group of twenty, and a read mark
   for (let i = 0; i < 17; i++) await seatPerson(app, big, `P${i}`, 0);
   const inTwenty = await counted(() => say(bob, big, "now"));
 
-  const reads = await counted(() => Promise.all([1, 2, 3, 4].map((seq) => api(app, me, "POST", `/api/conversations/${team}/read`, { seq }))));
+  const reads = await counted(() => inOneMoment(4, () => Promise.all([1, 2, 3, 4].map((seq) => api(app, me, "POST", `/api/conversations/${team}/read`, { seq })))));
   const writes = reads.filter((text) => text.includes("update memberships ms set read_seq"));
 
   expect({ sync: syncs.length, inTwo: inTwo.length, inTwenty: inTwenty.length, writesOfFourMarkers: writes.length }).toEqual({
