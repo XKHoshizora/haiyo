@@ -13,7 +13,7 @@ import { runInTransaction } from "./auth.ts";
 import { countReplacedTry, earlierTryHolding, inviteUsable, rememberInvite } from "./invites.ts";
 import { registrationAttemptMail } from "./mail-copy.ts";
 import { mailPolicy, sendMail, type MailPolicy } from "./mailer.ts";
-import { newSignupBrowser, rememberSignupBrowser } from "./signup-browser.ts";
+import { madeInBrowser, newSignupBrowser, rememberSignupBrowser } from "./signup-browser.ts";
 
 const UNIQUE_VIOLATION = "23505";
 
@@ -35,6 +35,8 @@ export const registerBody = z.object({
   termsVersion: acceptanceFields.termsVersion.optional(),
   privacyVersion: acceptanceFields.privacyVersion.optional(),
   adult: z.boolean().optional(),
+  /** The address of this browser's sign-up before, which was wrong: this one takes its place (`madeInBrowser`). */
+  replaces: accountFields.email.optional(),
 });
 
 /** How often, at most, the owner of an address hears that someone tried to register it again. */
@@ -77,7 +79,7 @@ export function registerRegistrationRoutes(
       },
     },
     async (req, reply) => {
-      const { inviteCode, email, password, displayName, handle } = req.body;
+      const { inviteCode, email, password, displayName, handle, replaces } = req.body;
       const needsInvite = config.registrationMode === "invite";
       // Before anything is locked or used up: a page older than the documents in force is told to reload (409).
       const asksTerms = config.legal.required;
@@ -101,19 +103,27 @@ export function registerRegistrationRoutes(
 
           // Whoever holds the handle — also an unverified account this registration would replace — or gave it up
           // (`reserved_handles`: theirs for good), it is taken: the answer must not depend on whose e-mail is being registered.
-          // One holder gives way: this code's own earlier try (`earlierTryHolding`), so a mistyped address does not keep the name.
-          const earlier = needsInvite ? await earlierTryHolding(client, inviteCode!, handle) : null;
-          if (earlier === null && !(await handleFree(client, handle, null))) throw new AppError(409, "handle_taken");
+          // The person's own earlier try gives way, so that a mistyped address does not keep the name: the one this browser says was wrong
+          // (`madeInBrowser`, under whatever name), and the one this code made under the same name (`earlierTryHolding`).
+          const earlierTries = async () => [
+            ...new Set([
+              replaces === undefined ? null : await madeInBrowser(client, req.headers.cookie, replaces),
+              needsInvite ? await earlierTryHolding(client, inviteCode!, handle) : null,
+            ]),
+          ].filter((address) => address !== null);
+          const earlier = await earlierTries();
+          if (earlier.length === 0 && !(await handleFree(client, handle, null))) throw new AppError(409, "handle_taken");
 
-          // Both addresses' locks, always in one order: two tries whose addresses cross cannot wait for each other.
-          for (const address of [...new Set([email, earlier ?? email].map((e) => e.toLowerCase()))].sort()) await lockAccountEmail(client, address);
+          // Every address's lock, always in one order: two tries whose addresses cross cannot wait for each other.
+          for (const address of [...new Set([email, ...earlier].map((e) => e.toLowerCase()))].sort()) await lockAccountEmail(client, address);
           const affected: string[] = [];
-          if (earlier !== null) {
+          if (earlier.length > 0) {
             // Asked again now that nothing can change it: its link may have been opened, or another try taken its place, meanwhile.
-            if ((await earlierTryHolding(client, inviteCode!, handle)) === earlier) {
-              const old = await findAccountByEmail(client, earlier);
+            const still = await earlierTries();
+            for (const address of earlier.filter((e) => still.includes(e))) {
+              const old = await findAccountByEmail(client, address);
               // The same address again mails nobody new (its mails have a cap of their own); another one is one more the code has mailed.
-              if (old?.principalId && earlier.toLowerCase() !== email.toLowerCase()) await countReplacedTry(client, old.principalId);
+              if (old?.principalId && address.toLowerCase() !== email.toLowerCase()) await countReplacedTry(client, old.principalId);
               if (old) affected.push(...(await removeUnverifiedAccount(client, old)));
             }
             if (!(await handleFree(client, handle, null))) throw new AppError(409, "handle_taken");

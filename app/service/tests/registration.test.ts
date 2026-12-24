@@ -66,7 +66,7 @@ describe("the verification mail's link in the browser that registered", () => {
     expect(taken(await open(p.email))).toEqual([]);
     expect(taken(await open(theirs.email, p.cookie))).toEqual([]);
     const res = await open(p.email, p.cookie);
-    expect(taken(res)).toEqual(["signup_browser=; Path=/api/auth/verify-email; Max-Age=0; HttpOnly; SameSite=Lax"]);
+    expect(taken(res)).toEqual(["signup_browser=; Path=/api; Max-Age=0; HttpOnly; SameSite=Lax"]);
     expect([res.headers.location, await whoIsIn(res)]).toEqual([`${origin()}/verify?verified=1`, p.handle]);
     // Also where the link fails for its invitation: the account is gone, and its record with it.
     const late = await register();
@@ -108,12 +108,12 @@ describe("the verification mail's link in the browser that registered", () => {
     expect([res.statusCode, await whoIsIn(res)]).toEqual([302, null]);
   });
 
-  test("the cookie is the same for every address, for no script, for the link's path alone, and lives as long as the link", async () => {
+  test("the cookie is the same for every address, for no script, and lives as long as the link", async () => {
     const owner = await signUp(app, "cookie_owner");
     const fresh = await register();
     const taken = await register({ email: owner.email });
     const shape = (sent: string) => sent.replace(/=[A-Za-z0-9_-]{43};/, "=…;");
-    expect(shape(fresh.sent)).toBe("signup_browser=…; Path=/api/auth/verify-email; Max-Age=86400; HttpOnly; SameSite=Lax");
+    expect(shape(fresh.sent)).toBe("signup_browser=…; Path=/api; Max-Age=86400; HttpOnly; SameSite=Lax");
     expect(shape(taken.sent)).toBe(shape(fresh.sent));
   });
 });
@@ -279,6 +279,64 @@ describe("registering an e-mail that already has an account", () => {
     expect((await app.inject({ method: "GET", url: await mailLink(app, "right@example.test", "verify_email") })).headers.location).toBe("http://localhost:5173/verify?verified=1#right%40example.test");
     expect((await inviteState(code))!.used).toBe(true);
     expect((await signIn(app, "right@example.test", PASSWORD)).statusCode).toBe(200);
+  });
+
+  describe("the address was wrong, says the page of the browser that registered (`replaces`)", () => {
+    /** Registers in a browser that holds `cookie`; what it holds afterwards. */
+    const registerIn = async (cookie: string, body: Record<string, unknown>) => {
+      const res = await app.inject({ method: "POST", url: "/api/register", headers: { cookie }, payload: { password: PASSWORD, displayName: "Probe", ...TERMS, ...body } });
+      return { answer: { status: res.statusCode, json: res.json() as unknown }, cookie: cookieHeaderFrom(res.headers["set-cookie"]) };
+    };
+
+    test.each([
+      { what: "a code for several people, the same name", uses: 3, second: "way_back" },
+      { what: "a code for one, another name", uses: 1, second: "way_back_2" },
+    ])("$what: the first try is gone, and its mail opens nothing", async ({ uses, second }) => {
+      const { code } = await makeInvite(db, { ttlHours: 1, uses });
+      const first = await registerIn("", { inviteCode: code, email: "Wrong@example.test", handle: "way_back" });
+      expect(first.answer).toEqual(CREATED);
+      const deadLink = await mailLink(app, "wrong@example.test", "verify_email");
+      const again = await registerIn(first.cookie, { inviteCode: code, email: "right@example.test", handle: second, replaces: "Wrong@example.test" });
+      expect(again.answer).toEqual(CREATED);
+      expect(await accountOf("wrong@example.test")).toEqual([]);
+      const dead = await app.inject({ method: "GET", url: deadLink, headers: { cookie: again.cookie } });
+      expect([dead.headers.location, dead.headers["set-cookie"]]).toEqual([expect.stringMatching(/\/verify\?error=/), undefined]);
+      const right = await app.inject({ method: "GET", url: await mailLink(app, "right@example.test", "verify_email"), headers: { cookie: again.cookie } });
+      expect(right.headers.location).toBe("http://localhost:5173/verify?verified=1");
+      expect(await accountOf("right@example.test")).toMatchObject([{ verified: true, handle: second }]);
+      // The first try mailed somebody all the same: it counts against the code as every replaced one does.
+      expect(await count("select count(*) n from verification where identifier = $1", [`invite-replaced:${hashInviteCode(code)}`])).toBe(1);
+    });
+
+    test("only the sign-up this browser made, and only at the address it names: anybody else's stays, and so does the name it holds", async () => {
+      const TAKEN = { status: 409, json: { error: "handle_taken" } };
+      const { code } = await makeInvite(db, { ttlHours: 1, uses: 5 });
+      const mine = await registerIn("", { inviteCode: code, email: "mine@example.test", handle: "mine_name" });
+      const [account] = await accountOf("mine@example.test");
+      const elsewhere = await registerIn("", { inviteCode: code, email: "else@example.test", handle: "else_name" });
+      // Another browser, or none, that names my address.
+      for (const cookie of ["", elsewhere.cookie]) {
+        expect((await registerIn(cookie, { inviteCode: code, email: "taker@example.test", handle: "mine_name", replaces: "mine@example.test" })).answer).toEqual(TAKEN);
+      }
+      // Somebody else registers in my browser after me, their page naming nothing or an address of their own.
+      for (const [i, replaces] of [undefined, "theirs@example.test"].entries()) {
+        expect((await registerIn(mine.cookie, { inviteCode: code, email: `housemate${i}@example.test`, handle: `mate_name${i}`, replaces })).answer).toEqual(CREATED);
+      }
+      expect(await accountOf("mine@example.test")).toEqual([account]);
+      // One that is verified is an account: it stays, whoever made it.
+      await app.inject({ method: "GET", url: await mailLink(app, "mine@example.test", "verify_email") });
+      expect((await registerIn(mine.cookie, { inviteCode: code, email: "later@example.test", handle: "mine_name", replaces: "mine@example.test" })).answer).toEqual(TAKEN);
+      expect(await accountOf("mine@example.test")).toMatchObject([{ verified: true, handle: "mine_name" }]);
+    });
+
+    test("a name somebody else holds is refused, and the first try stands as it was", async () => {
+      const person = await signUp(app, "name_holder");
+      const code = await invite();
+      const first = await registerIn("", { inviteCode: code, email: "stands@example.test", handle: "stands_name" });
+      const [account] = await accountOf("stands@example.test");
+      expect((await registerIn(first.cookie, { inviteCode: code, email: "moved@example.test", handle: person.handle, replaces: "stands@example.test" })).answer).toEqual({ status: 409, json: { error: "handle_taken" } });
+      expect(await accountOf("stands@example.test")).toEqual([account]);
+    });
   });
 
   test("one code for one account and one name mail seven addresses at most: the 8th is refused until a day has passed, and one address again and again is one", async () => {

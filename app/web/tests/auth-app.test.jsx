@@ -390,6 +390,14 @@ describe("register", () => {
       expect(place()).toBe("/register");
       await waitFor(() => expect(location.hash).toBe(""));
       expect(history.length).toBe(entries);
+      // An address that was wrong: the code is still the invitation's, and still not asked for.
+      submit("邮箱写错了？改一下");
+      expect(screen.queryByLabelText("邀请码")).toBeNull();
+      typeInto("邮箱", "ann@y.com");
+      typeInto("密码", "0123456789");
+      submit("注册");
+      await screen.findByText(/新账号请到 ann@y.com 查收验证邮件/);
+      expect(api.register.mock.calls[1][0]).toMatchObject({ inviteCode: CODE, email: "ann@y.com", replaces: "ann@x.com" });
     });
 
     it("a reload after an address that was mistyped finds the code again; the page opened anew does not", async () => {
@@ -507,6 +515,31 @@ describe("register", () => {
     submit("注册");
     await screen.findByText(/新账号请到 ann@x.com 查收验证邮件/);
     expect(api.register).toHaveBeenCalledWith({ inviteCode: "inv-1", email: "ann@x.com", password: "0123456789", displayName: "小安", handle: "ann_1", ...ACCEPTANCE });
+  });
+
+  it("an address that was wrong: 邮箱写错了？改一下 opens the form with everything as it was typed but the password, and the next registration names the wrong address", async () => {
+    const api = await open(outApi({ register: vi.fn().mockResolvedValueOnce({ ok: true }).mockRejectedValueOnce(new ApiError(409, "handle_taken")).mockResolvedValue({ ok: true }) }));
+    fill({ 邮箱: "ann@gmial.com" });
+    submit("注册");
+    await screen.findByText(/新账号请到 ann@gmial.com 查收验证邮件/);
+    expect(api.register.mock.calls[0][0]).not.toHaveProperty("replaces");
+    submit("邮箱写错了？改一下");
+    const typed = () => ["邀请码", "邮箱", "密码", "昵称", "账号名"].map((label) => screen.getByLabelText(label).value);
+    expect(typed()).toEqual(["inv-1", "ann@gmial.com", "", "小安", "ann_1"]);
+    for (const name of [ADULT_LABEL, AGREE_LABEL]) expect(screen.getByRole("checkbox", { name }).checked).toBe(true);
+    expect(document.activeElement).toBe(screen.getByLabelText("邮箱"));
+    typeInto("邮箱", "ann@gmail.com");
+    submit("注册");
+    await screen.findByText("密码至少 10 位");
+    expect(api.register).toHaveBeenCalledTimes(1);
+    typeInto("密码", "0123456789");
+    submit("注册");
+    await screen.findByText("这个账号名已被占用，换一个试试。");
+    typeInto("账号名", "ann_2");
+    submit("注册");
+    await screen.findByText(/新账号请到 ann@gmail.com 查收验证邮件/);
+    expect(api.register).toHaveBeenCalledTimes(3);
+    expect(api.register).toHaveBeenLastCalledWith({ inviteCode: "inv-1", email: "ann@gmail.com", password: "0123456789", displayName: "小安", handle: "ann_2", ...ACCEPTANCE, replaces: "ann@gmial.com" });
   });
 
   it("without the 18+ declaration and the agreement nothing is sent; each box says what it needs and the first is focused", async () => {

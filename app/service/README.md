@@ -5023,7 +5023,8 @@ session's sockets close within 30 s. (`tests/session-rolling.test.ts`.)
   (`LEGAL.required`): one missing, or `adult` not `true`, is 400 `terms_required` (a code of its own: the registration page,
   which shows the two boxes only once it knows the site asks for them, shows them on this answer, keeping what was typed);
   a value of the wrong type is 400 `invalid_request`. With it off they may be sent or left out, and are not read: no
-  version is checked and nothing is recorded.
+  version is checked and nothing is recorded. `replaces` (optional, an e-mail address): the address this browser registered
+  with just before, which was wrong (the page's 「邮箱写错了？改一下」; below).
 - 201 `{"ok": true}` whether or not the e-mail already has an account, and the invite is untouched either way: a use of
   it is taken when the account becomes real, at e-mail verification (in the same transaction; a code that has run out
   or been revoked since the sign-up refuses that verification — the link redirects to `/verify?error=INVITE_USED_UP`
@@ -5060,15 +5061,19 @@ session's sockets close within 30 s. (`tests/session-rolling.test.ts`.)
   So with a code that makes one account, an unverified account that holds the `handle` asked for and signed up with that
   same code is replaced in the same way, whatever its address (only one of such a code's sign-ups can ever become real).
   With any other code — another one, or one for several people, whose holder may be somebody else — the name stays taken.
+  Whatever the code and the name, the unverified account at the address in `replaces` is replaced in the same way when this browser
+  made it (its `signup_browser` cookie, below): so the mail that went to the wrong address opens nothing. Anything else in `replaces`
+  — another browser's sign-up, a verified account, nobody — changes nothing and is not told.
 
   Registrations of one address are decided one at a time, and a verification link for that address waits
   until they are done (so a link mailed for a replaced account can never verify its replacement).
 - Mail (`verify_email`): `<APP_ORIGIN>/api/auth/verify-email?token=…&callbackURL=<APP_ORIGIN>/verify` (the
   callback URL-encoded), valid 24 h; opening it lands on the client's `<APP_ORIGIN>/verify?verified=1` (or
   `/verify?error=CODE`). A link only ever verifies the account it was mailed for.
-- Cookie `signup_browser` (`src/auth/signup-browser.ts`; HttpOnly, SameSite=Lax, Path `/api/auth/verify-email`, 24 h): a random
+- Cookie `signup_browser` (`src/auth/signup-browser.ts`; HttpOnly, SameSite=Lax, Path `/api`, 24 h): a random
   secret, set by every 201 (also when nothing was created, so the answers are alike); the account made keeps its SHA-256, in
-  `verification`. The mail's link opened with it signs the person in (`GET /api/auth/verify-email`), once: both are gone then.
+  `verification`. The mail's link opened with it signs the person in (`GET /api/auth/verify-email`), once: both are gone then. It also
+  shows which sign-up is this browser's own (`replaces`, above).
   The e-mail must be verified before sign-in works.
 - While the site requires the terms, the account made records the acceptance with it (Terms, below), in the same
   transaction; an address that already had a verified account gets nothing recorded (nothing was made).
@@ -5076,7 +5081,7 @@ session's sockets close within 30 s. (`tests/session-rolling.test.ts`.)
   before anything else, nothing is used up), 409 `terms_outdated` (`termsVersion` or `privacyVersion` is not the version in force: the page is older than
   the documents; checked before anything else, nothing is used up), 400 `invalid_invite` (missing, unknown, expired, revoked or used-up invite — a code made with `--uses n` admits n sign-ups, then it is used up; checked first, so without a usable
   invite nothing else — not even whether the handle is taken — is revealed), 409 `handle_taken` (a person holds
-  the handle, also an unverified account this registration would otherwise replace, unless it is the same code's own
+  the handle, also an unverified account this registration would otherwise replace, unless it is the same code's or browser's own
   earlier try, above, or gave it up — Handles; an
   Agent's name part is no person's handle; the invite is untouched), 400 `invalid_request` (shape, or a value
   Better Auth refuses).
