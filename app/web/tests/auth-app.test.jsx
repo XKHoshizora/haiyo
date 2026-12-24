@@ -433,6 +433,27 @@ describe("register", () => {
       expect(register.mock.calls[1][0]).toMatchObject({ inviteCode: "Zyxwvutsrq9876543210", email: "ann@x.com", handle: "ann_1" });
     });
 
+    it("where another code was typed in place of a refused one, a reload finds the one that was taken", async () => {
+      await openLink(outApi({ register: vi.fn().mockRejectedValueOnce(new ApiError(400, "invalid_invite")).mockResolvedValue({ ok: true }) }));
+      fillRest();
+      submit("注册");
+      await screen.findByText("邀请码无效、已过期或已用完，请向邀请你的人确认。");
+      typeInto("邀请码", " Zyxwvutsrq9876543210 ");
+      submit("注册");
+      await screen.findByText(/新账号请到 ann@x.com 查收验证邮件/);
+      await waitFor(() => expect(location.hash).toBe(""));
+
+      cleanup();
+      const api = outApi();
+      mount(api);
+      await screen.findByRole("checkbox", { name: ADULT_LABEL });
+      expect(screen.queryByLabelText("邀请码")).toBeNull();
+      fillRest();
+      submit("注册");
+      await screen.findByText(/新账号请到 ann@x.com 查收验证邮件/);
+      expect(api.register.mock.calls[0][0]).toMatchObject({ inviteCode: "Zyxwvutsrq9876543210" });
+    });
+
     it.each(["/register", "/register#", "/register#%E4%BD%A0"])("%s holds no code: the field is there", async (path) => {
       await openLink(outApi(), path);
       expect(screen.getByLabelText("邀请码").value).toBe("");
