@@ -27,6 +27,7 @@ import { mailOwners } from "./owners.ts";
 import { bindOperation, inputHash, storeReceipt, type Receipt } from "./operations.ts";
 import { can, type Role } from "./permissions.ts";
 import { CommandRefused, type Command, type CommandContext, type CommandResult, type CommandServices, type Registry } from "./registry.ts";
+import { announcePresence } from "../accounts/announce.ts";
 import { announceTimers } from "../agents/timers/announce.ts";
 import { discardRemovedFiles } from "../messages/removed.ts";
 import { requireOperator, type OperatorSession } from "./sessions.ts";
@@ -299,6 +300,7 @@ export function registerCommandRoutes(app: FastifyInstance, op: OperatorAuth, su
   const noticeAgain = (conversationId: string, ownerId: string, seq: number) => {
     if (app.hasDecorator("realtime")) void app.realtime.pushNoticeAgain(conversationId, ownerId, seq);
   };
+  const presence = (personId: string) => announcePresence(app.deps, app.log, personId);
   // (The reply worker's port is decorated before the back office's routes are registered, app.ts.)
   // (外部服务: the app's key lookup, and `secret.test`'s one cheap call per use of a name.)
   const { siteKeys, testSiteKey } = app.deps;
@@ -307,7 +309,7 @@ export function registerCommandRoutes(app: FastifyInstance, op: OperatorAuth, su
   // (每日额度: the app's numbers published from what is committed, tried again until that succeeds, src/site-numbers.ts.)
   const siteNumbers = { publish: () => republishSiteNumbers(db, config, app.log) };
   const services: CommandServices = {
-    config, runs: app.agentPort ?? null, errands, sessions, removed, noticeAgain, timersChanged, log: app.log, siteKeys, testSiteKey, siteModels, siteNumbers,
+    config, runs: app.agentPort ?? null, errands, sessions, removed, noticeAgain, presence, timersChanged, log: app.log, siteKeys, testSiteKey, siteModels, siteNumbers,
   };
   const env: DispatchEnv = { db, op, log: app.log, mailPolicy: op.mailPolicy, config, services };
   const per = (n: number) => Math.max(1, Math.round(n * app.deps.config.rateLimitScale));

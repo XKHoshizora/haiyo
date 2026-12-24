@@ -583,7 +583,8 @@ come from the session, never from the request.
   receipt says what was ended under the disable's own locks: `{personId, alreadyDisabled, ended: {running, queued,
   errands}, sessions}`; the audit row `{alreadyDisabled, running, queued, errands, sessions}`.
 - `person.restore {personId}` (`normal`) lifts the person's disable alone: nothing that was ended resumes, and an Agent's
-  own operator ban stays. Receipt `{personId, wasDisabled}`.
+  own operator ban stays. Receipt `{personId, wasDisabled}`. After a disable and after a restore, whoever has a chat with the
+  person or one of their Agents is told it changed (`src/accounts/announce.ts`).
 
 **The owners' notice of a report** (`src/admin/report-notice.ts`). The terms promise that a person reads and handles a report within 24
 hours; until this, the only way to learn of one was to open the queue. A new report — of an Agent (`POST /api/reports`) or of a look
@@ -5272,7 +5273,9 @@ person's password, checked against their login (403 `wrong_password`, nothing ch
 (`principals.deletion_requested_at`; asked again, it stays), everything of theirs at work stopped as an operator's disable stops it — their
 live errands end as an Agent's deletion ends them (`unavailable`, cause `deleted`: the other owner reads that the other side cannot go on) —,
 every session deleted (their push devices with them; after commit the sockets close) and one mail (`account_deletion`) saying until when a
-sign-in brings it back. → 200 `{"ok": true, "finalAt": ISO}` (14 days on). Limit: 5 a minute per person.
+sign-in brings it back. → 200 `{"ok": true, "finalAt": ISO}` (14 days on). Limit: 5 a minute per person. After the commit, and again after
+the sign-in that brings them back, everyone who has a direct chat with them, or a chat with one of their Agents, is told that chat changed
+(`{"type": "conversation"}`; `src/accounts/announce.ts`), so an open page says who is gone, and who is back, without a reload.
 
 **Deleting an account** (the owner's rulings of 2026-12-16, after WeChat's 注销; docs/design/2026-12-16-public-trial-readiness.md). From the
 request on, the person is not there to anyone: `principals/active.ts` `principalDisabledSql` — the one "is this person active" every boundary

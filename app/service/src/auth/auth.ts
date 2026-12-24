@@ -14,6 +14,7 @@ import type { Db, Queryable, Tx } from "../db.ts";
 import { AppError, isBusy } from "../errors.ts";
 import { PRODUCT_NAME } from "../brand.ts";
 import { addressKey, failureLock } from "../limits.ts";
+import { announcePresence } from "../accounts/announce.ts";
 import { withdrawDeletion } from "../accounts/withdraw.ts";
 import { hubControl } from "../agents/external/contracts.ts";
 import { afterConnectionsEnded, endConnections, lockConnectedAgents } from "../agents/external/detach.ts";
@@ -93,8 +94,8 @@ interface Watch {
   failure?: unknown;
   /** The user a verification link signs in: it was opened in the browser that registered them (signup-browser.ts). */
   signsIn?: string;
-  /** The sign-in took back a request to delete the account (`session.create.before`): its answer says so. */
-  deletionWithdrawn?: boolean;
+  /** The person whose request to delete their account this sign-in took back (`session.create.before`): its answer says so. */
+  deletionWithdrawn?: string;
 }
 
 const watches = new AsyncLocalStorage<Watch>();
@@ -355,8 +356,8 @@ export function createAuth(config: Config, db: Db, sessions: SessionEvents, log:
         // with.
         create: {
           before: async (session) => {
-            const { rows } = await currentDb(db).query<{ disabled: boolean; leaving: boolean }>(
-              `select ${operatorDisabledSql("p")} as disabled, ${leavingSql("p")} as leaving from principals p where p.auth_user_id = $1`,
+            const { rows } = await currentDb(db).query<{ id: string; disabled: boolean; leaving: boolean }>(
+              `select p.id, ${operatorDisabledSql("p")} as disabled, ${leavingSql("p")} as leaving from principals p where p.auth_user_id = $1`,
               [session.userId],
             );
             if (rows[0]?.disabled) throw new APIError("UNAUTHORIZED", { code: "ACCOUNT_DISABLED", message: "account disabled" });
@@ -364,7 +365,7 @@ export function createAuth(config: Config, db: Db, sessions: SessionEvents, log:
             if (rows[0]?.leaving) {
               if (!(await withdrawDeletion(currentDb(db), session.userId))) throw new APIError("UNAUTHORIZED", { code: "ACCOUNT_DELETED", message: "account deleted" });
               const watch = watches.getStore();
-              if (watch) watch.deletionWithdrawn = true;
+              if (watch) watch.deletionWithdrawn = rows[0].id;
             }
           },
         },
@@ -798,6 +799,8 @@ export function registerAuthRoutes(app: FastifyInstance, rateLimitScale: number,
       if (work) return answerInTransaction(app.deps.db, (t) => work(t, handle));
       return endpoint.around ? endpoint.around(req, handle) : handle();
     });
+    // They are there again: whoever has a chat with them is told, as when they left (accounts/deletion.ts).
+    if (watch.deletionWithdrawn !== undefined) await announcePresence(app.deps, req.log, watch.deletionWithdrawn);
     if (response.status >= 400) {
       const body = await response.text();
       // To the error handler (errors.ts): a busy database is 503 `busy`, anything else a logged 500 `internal`.

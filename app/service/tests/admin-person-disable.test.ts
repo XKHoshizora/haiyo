@@ -329,6 +329,31 @@ describe("person.restore", () => {
   }, 120_000);
 });
 
+describe("a disable and a restore are told to whoever has a chat with the person or their Agent", () => {
+  it("the visitor's chat with X and the friends' direct chats changed, once for each; no group, and not the person", async () => {
+    const owner = await enrolledOwner(app, db);
+    const w = await world();
+    const direct = async (who: string) =>
+      (await db.query<{ id: string }>(`select c.id from conversations c join memberships m on m.conversation_id = c.id join memberships o on o.conversation_id = c.id where c.type = 'direct' and m.principal_id = $1 and o.principal_id = $2`, [w.p.id, who])).rows[0]!.id;
+    const chats = [[w.social, [w.v.id]], [await direct(w.v.id), [w.v.id]], [await direct(w.stranger.id), [w.stranger.id]]].sort();
+    const told: Array<[string, string[]]> = [];
+    const stop = app.deps.conversations.onMembershipChanged((id, people) => void told.push([id, people]));
+    try {
+      expect((await send(owner, "person.disable", { personId: w.p.id })).status).toBe(200);
+      await until(async () => told.length > 0);
+      expect(told.splice(0).sort()).toEqual(chats);
+      expect((await send(owner, "person.restore", { personId: w.p.id })).status).toBe(200);
+      await until(async () => told.length > 0);
+      expect(told.splice(0).sort()).toEqual(chats);
+      // Restored again: nothing changed.
+      expect((await send(owner, "person.restore", { personId: w.p.id })).status).toBe(200);
+      expect(told).toEqual([]);
+    } finally {
+      stop();
+    }
+  }, 120_000);
+});
+
 describe("person.disable and the finals of an errand it ends (B34 re-review R1)", () => {
   it("the asker disabled on an opened cross-owner thread: the other owner's Agent still writes its final for its own owner, then 「这次托办已被管理员结束。」; the disabled side gets nothing", async () => {
     const owner = await enrolledOwner(app, db);

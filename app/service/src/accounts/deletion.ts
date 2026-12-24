@@ -9,6 +9,7 @@ import { AppError } from "../errors.ts";
 import { perPrincipalLimit } from "../limits.ts";
 import { requirePrincipal } from "../session.ts";
 import { stopPersonWork } from "../social/agent-contacts.ts";
+import { announcePresence } from "./announce.ts";
 import { dateWords, personZone } from "./zone.ts";
 import { finalAt } from "./withdraw.ts";
 
@@ -76,9 +77,16 @@ export function registerDeletionRoutes(app: FastifyInstance): void {
       const ctx = await app.auth.$context;
       if (hash === null || !(await ctx.password.verify({ hash, password: req.body.password }))) throw new AppError(403, "wrong_password");
       const done = await db.tx((t) => request(t, app, me.id, me.email));
-      // After commit: their sessions' sockets closed, what was at work announced, their errands' lines delivered (as after a disable).
+      // After commit: their sessions' sockets closed, what was at work announced, their errands' lines delivered, and those who have a chat
+      // with them told (as after a disable).
       await afterPersonStopped(
-        { sessions: app.deps.sessions, runs: app.hasDecorator("agentPort") ? app.agentPort : null, errands: app.deps.errands, log: req.log },
+        {
+          sessions: app.deps.sessions,
+          runs: app.hasDecorator("agentPort") ? app.agentPort : null,
+          errands: app.deps.errands,
+          presence: (id) => announcePresence(app.deps, req.log, id),
+          log: req.log,
+        },
         me.id,
         done.sessions,
         done.stopped,

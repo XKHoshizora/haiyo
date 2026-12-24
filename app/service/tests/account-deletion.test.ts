@@ -9,6 +9,7 @@ import { makeInvite } from "../src/auth/invites.ts";
 import { api, befriend, cookieHeaderFrom, group, signIn, signUp, TERMS, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
+import { connect } from "./helpers/ws.ts";
 
 /**
  * Deleting one's own account (docs/design/2026-12-16-public-trial-readiness.md, "Deleting an account"; the owner's rulings of 2026-12-16,
@@ -119,6 +120,35 @@ describe("POST /api/me/delete", () => {
     expect((await db.query("select deletion_requested_at from principals where id = $1", [w.p.id])).rows[0].deletion_requested_at).toBeNull();
     expect((await say(w.f, w.direct, "回来啦", `db${w.tag}`)).status).toBe(201);
     expect((await api(app, w.g, "GET", `/api/principals/lookup?handle=${w.p.handle}`)).status).toBe(200);
+  });
+
+  it("a friend with their chat open is told at once that they left, and that they are back; what the chat says is asked again and right", async () => {
+    const w = await world();
+    const friend = await connect(app, w.f);
+    // (In a group with them, and no more.)
+    const other = await signUp(app, `do${w.tag}`);
+    await befriend(app, w.f, other);
+    await group(app, w.f, "一起吃饭", [w.p, other]);
+    const inGroup = await connect(app, other);
+    const canSend = async () => (await api(app, w.f, "GET", `/api/conversations/${w.direct}`)).json.canSend;
+    const told = (from: number) => friend.waitFor((e) => e.type === "conversation" && e.id === w.direct, { from, timeoutMs: 3000 });
+    expect(await canSend()).toEqual({ ok: true });
+
+    let from = friend.events.length;
+    expect((await del(w.p, w.p.password)).status).toBe(200);
+    await told(from);
+    expect(await canSend()).toEqual({ ok: false, reason: "account_closed" });
+
+    from = friend.events.length;
+    expect((await signIn(app, w.p.email, w.p.password)).statusCode).toBe(200);
+    await told(from);
+    expect(await canSend()).toEqual({ ok: true });
+    // The next sign-in brings nobody back, and is told to nobody; who has no chat with them is told nothing at all.
+    from = friend.events.length;
+    expect((await signIn(app, w.p.email, w.p.password)).statusCode).toBe(200);
+    await new Promise((r) => setTimeout(r, 200));
+    expect(friend.events.slice(from).filter((e) => e.type === "conversation")).toEqual([]);
+    expect(inGroup.events.filter((e) => e.type === "conversation")).toEqual([]);
   });
 
   it("the back office sees the request and its date (personSummary)", async () => {
