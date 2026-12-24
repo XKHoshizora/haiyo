@@ -103,7 +103,8 @@ files have one each and `image-viewer.spec.mjs` has two. Registration defaults t
   and ends the worker when an answer has not come after 250 ms in which the page itself was running (the text is then plain
   with a note, and remembered for the tab by a digest: `src/ui/slowTexts.jsx`); `src/ui/markdownTree.js` checks every tree that comes back; `src/ui/Markdown.jsx` (its
   own chunk, with KaTeX's styles) turns it into React elements. `src/ui/AgentText.jsx` shows the plain text until the
-  tree has come; `src/ui/markdownView.jsx` renders only texts near the visible part of a conversation, within 30 000
+  tree has come; of a reply being written, what comes after the newest tree goes on in that tree's last block (`src/ui/growingEnd.js`), and
+  nothing of the tree is drawn again for it; `src/ui/markdownView.jsx` renders only texts near the visible part of a conversation, within 30 000
   elements per conversation, and turns texts rich at most 3 000 elements per animation frame (also when the tree was
   already kept: a conversation opened again). No raw HTML, http(s) links only (and an
   e-mail address that is itself the text), images as links, nothing fetched; maths is `$$…$$` only. A link's content is one plain text, always followed by one space and its real host in ASCII brackets
@@ -116,7 +117,8 @@ files have one each and `image-viewer.spec.mjs` has two. Registration defaults t
   page alone (`writtenLinks`, `mailOf` there): it begins a letter to exactly the address that is read, with no subject or words, and no other
   text can stand for it; in a reply whose links are held it is text. A reply being written keeps and
   shows its first 20 000 characters
-  (`src/data/model.js` `STREAM_CHARS`). The chat list's preview of an Agent's message has its Markdown markers taken
+  (`STREAM_CHARS`, `app/shared/stream.mjs`); a page that comes back or is loaded while it is written has them again from the
+  service, and keeps its own in sight until then. The chat list's preview of an Agent's message has its Markdown markers taken
   out by `src/ui/markdownPreview.js` (no library).
 
 - Brand marks (`src/assets/model-brands/*.svg`, lobe-icons, MIT: their source and licence are beside them): the app's one

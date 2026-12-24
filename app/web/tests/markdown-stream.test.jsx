@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 // A reply being written (StreamingAgentText): every piece is shown at once as plain text; the worker is asked for a
 // tree at most every 300 ms, never twice at the same time; a tree is taken only if the text has not changed while it
-// was being made (a stale one is dropped), and what came after the taken tree is shown after it, plain, until the next;
-// two late answers in a row and the rest of the reply is plain, with the note. The same rules paced, as the bubble
+// was being made (a stale one is dropped), and what came after the taken tree goes on where that one ends, plain, until the
+// next; two late answers in a row and the rest of the reply is plain, with the note. The same rules paced, as the bubble
 // shows a reply (revealed at frames, asked for what is shown).
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -152,6 +152,92 @@ describe("a reply being written", () => {
     await settle();
     expect(container.querySelector(".md em").textContent).toBe("斜体");
     expect(container.textContent).toBe("粗体 然后 斜体");
+  });
+
+  describe("what is written after a taken tree goes on where that one ends, as it will stand there", () => {
+    /** The bubble once the tree of `text` is taken and `more` has come after it. */
+    async function grown(text, more) {
+      const { container, rerender } = render(bubble(text));
+      await settle();
+      workers[0].answer(0);
+      await settle();
+      expect(container.querySelector(".md")).not.toBeNull();
+      rerender(bubble(text + more));
+      await settle();
+      expect(sentTexts()).toEqual([text]); // (no tree was asked for these words)
+      return { container, more: (next) => rerender(bubble(text + more + next)) };
+    }
+    /** What stands under the tree. */
+    const under = (container) => [...container.querySelectorAll(".md-text > :not(.md)")].map((el) => el.textContent).join("");
+
+    it.each([
+      ["a sentence", "先说第一天", "。先说第二天", "p", "先说第一天。先说第二天"],
+      ["a sentence after bold words", "先说 **第一天**", "。", "p", "先说 第一天。"],
+      ["words with a space between them", "one two ", "three", "p", "one two three"],
+      ["a new line of the same paragraph", "第一行", "\n第二行", "p", "第一行\n第二行"],
+      ["a point of a list", "要带：\n\n- 雨伞\n- 充电", "器", "li:last-child", "充电器"],
+      ["a point of a list inside a point", "- 要带\n  1. 雨", "伞", "li li", "雨伞"],
+      ["a point of a list of paragraphs", "- 一\n\n- 二", "号", "li:last-child p", "二号"],
+      ["a quotation", "> 他说", "好", "blockquote p", "他说好"],
+      ["a heading", "## 第一", "天", "h2", "第一天"],
+      ["code", "```js\nconst a", " = 1;\nconst b", "pre code", "const a = 1;\nconst b"],
+      ["code, at a new line", "```js\nconst a\n", "const b", "pre code", "const a\nconst b"],
+      ["code whose first line is still written", "```j", "s\nconst a", "pre code", "const a"],
+    ])("%s", async (_what, text, more, where, whole) => {
+      const { container } = await grown(text, more);
+      expect(container.querySelector(`.md ${where}`).textContent).toBe(whole);
+      expect(under(container)).toBe("");
+    });
+
+    it.each([
+      ["a new paragraph", "第一段。", "\n\n第二段", "p", "第一段。", "第二段"],
+      ["the end of a paragraph and a new one", "第一", "段。\n\n第二段", "p", "第一段。", "第二段"],
+      ["a paragraph after the blank line was drawn", "第一段。\n\n", "第二段", "p", "第一段。", "第二段"],
+      ["the words under a heading", "# 标", "题\n正文", "h1", "标题", "正文"],
+      ["the words after code that closes", "```\nconst a", ";\n```\n\n然后", "pre code", "const a;", "然后"],
+      ["the words after closed code", "```\nconst a\n```", "\n然后", "pre code", "const a\n", "然后"],
+      ["the words after code whose closing line was half written", "```\nconst a\n``", "`\n然后", "pre code", "const a\n``", "然后"],
+      ["the words after indented code", "看：\n\n    const a", "\n\n然后", "pre code", "const a\n", "然后"],
+      ["the next row of a table", "|一|二|\n|-|-|\n|1|2|", "\n|3", "td:last-child", "2", "|3"],
+    ])("under it: %s", async (_what, text, more, where, whole, below) => {
+      const { container } = await grown(text, more);
+      expect(container.querySelector(`.md ${where}`).textContent).toBe(whole);
+      expect(under(container)).toBe(below);
+    });
+
+    it("a card being written is under it, never in a sentence", async () => {
+      const { container } = await grown("看图：", "\n```mermaid\nflowchart LR");
+      expect(container.querySelector(".md p").textContent.trim()).toBe("看图：");
+      expect(container.querySelector('.md-text > [aria-busy="true"]').textContent).toBe("图");
+    });
+
+    it("a card under a sentence keeps its place while the stored message takes the bubble's", async () => {
+      const whole = "看图：\n```mermaid\nflowchart LR\nA-->B\n```";
+      const { container, rerender } = render(<StreamingAgentText key="writing" text="看图：" />);
+      await settle();
+      workers[0].answer(0);
+      await settle();
+      rerender(<StreamingAgentText key="writing" text={whole} />);
+      await settle();
+      rerender(<AgentText key="stored" text={whole} />);
+      expect(container.querySelector('.md-text > [aria-busy="true"]').textContent).toBe("图");
+      expect(container.textContent).not.toContain("flowchart");
+      await settle();
+      expect(container.querySelector('.md-text > [aria-busy="true"]').textContent).toBe("图");
+      expect(container.textContent).not.toContain("flowchart");
+    });
+
+    it("costs the words that came, however long the answer is: nothing of the tree is touched", async () => {
+      const { container, more } = await grown(`${"一段话。\n\n".repeat(200)}最后`, "一");
+      const seen = [];
+      const watch = new MutationObserver((changes) => seen.push(...changes));
+      watch.observe(container, { subtree: true, childList: true, characterData: true, attributes: true });
+      more("句");
+      await settle();
+      watch.disconnect();
+      expect(seen.map((change) => [change.type, change.target.data])).toEqual([["characterData", "一句"]]);
+      expect([...container.querySelectorAll(".md p")].at(-1).textContent).toBe("最后一句");
+    });
   });
 
   it("two late answers in a row: the rest of the reply is plain with the note, and nothing more is asked", async () => {

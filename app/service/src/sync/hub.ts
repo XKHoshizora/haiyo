@@ -1,5 +1,6 @@
 import type { WebSocket } from "@fastify/websocket";
 import type { FastifyBaseLogger } from "fastify";
+import { STREAM_CHARS } from "../../../shared/stream.mjs";
 import type { WithExternal } from "../agents/external/authority.ts";
 import { runAudience, toldSlotOf, type GroupRunState, type RunAudience, type WireRun } from "../agents/runs.ts";
 import type { Activity, Delta } from "../agents/runtime/port.ts";
@@ -10,7 +11,7 @@ import { takenOutOf } from "../conversations/taken-out.ts";
 import type { Db, Queryable } from "../db.ts";
 import type { LookState } from "../agents/look-store.ts";
 import { closePolls } from "../messages/polls.ts";
-import { MESSAGE_COLUMNS, toStored, type MessageRow, type StoredMessage, type WireMessage } from "../messages/model.ts";
+import { acknowledgementTxn, MESSAGE_COLUMNS, toStored, type MessageRow, type StoredMessage, type WireMessage } from "../messages/model.ts";
 import { hasReceiptUpdate, toWireForReaders, type ReadEvents, type ReadMarker } from "../messages/read.ts";
 import { agentKnownSql, handleOf } from "../principals/store.ts";
 import { liveSessions } from "../session.ts";
@@ -28,6 +29,8 @@ const WHISPER_QUEUE = "whispers:";
  * under way, whose own deliveries say so.
  */
 const ENDED: ReadonlySet<string> = new Set(["told", "declined", "expired"]);
+/** The states a run ends in. */
+const RUN_OVER: ReadonlySet<WireRun["status"]> = new Set(["done", "failed", "stopped", "cancelled"]);
 /** Errands: the system events of an errand's cards and lines, pushed again to an open page when published again (`pushCharged`). */
 const ERRAND_EVENTS: ReadonlySet<string> = new Set(["errand", "errand_line", "errand_received", "errand_vault"]);
 /** Per connected (lower-cased) person a look change concerns, the revision of the look they may see (0: none): `Hub.lookAudience`. */
@@ -91,8 +94,9 @@ export type PushEvent =
   | { type: "principal"; id: string; lookRevision: 0; avatarVersion?: never; handle?: never; displayName?: never }
   // 备注名: the recipient's own private name for principal `id` changed (null: removed) — to its owner's sockets alone, never anyone else's.
   | { type: "remark"; id: string; remark: string | null }
-  // An Agent's own conversation: to its owner. `activity`: what its running reply's tool is doing (`pushActivity`).
-  | { type: "run"; conversationId: string; run: WireRun; activity?: Activity | "gist" | null; gistAt?: number | null; progress?: number }
+  // An Agent's own conversation: to its owner. `activity`: what its running reply's tool is doing (`pushActivity`). `after`, of a
+  // running one: its message, when it is posted, has a seq above this one.
+  | { type: "run"; conversationId: string; run: WireRun; activity?: Activity | "gist" | null; gistAt?: number | null; progress?: number; after?: number }
   // A group: to the Agent's owner, and what every other current member is told of it.
   | { type: "run"; conversationId: string; agentId: string; run: WireRun; activity?: Activity | null; progress?: number }
   | { type: "run"; conversationId: string; agentId: string; state: GroupRunState; activity?: Activity | null; progress?: number }
@@ -108,6 +112,18 @@ export type PushEvent =
   // With `files` (ids) the message stays and those files of it are gone.
   | { type: "removed"; conversationId: string; seq: number; recalled?: true; files?: string[] }
   | { type: "pong" };
+
+/** A reply being written in an Agent's own conversation, as a page of its owner's that was there all along holds it (`Hub.writing`). */
+interface Writing {
+  readonly ownerId: string;
+  /** Its `run` as last delivered: what its tool does with it, and `after`. */
+  run: Extract<PushEvent, { type: "run"; agentId?: never }>;
+  /** What of its words and thinking was delivered since they last began, each at most one character more than a page keeps. */
+  text: string;
+  reasoning: string;
+  /** The newest delivered piece's: no once the reply was interrupted. */
+  wanted?: () => boolean;
+}
 
 export interface Connection {
   readonly ws: WebSocket;
@@ -133,6 +149,8 @@ type Task =
   | { kind: "charged"; principalId: string; seq: number; done?: (completed: boolean) => void }
   /** Whisper `whisperId` of `principalId`'s, as it is when delivered (`pushWhisper`). */
   | { kind: "whisper"; principalId: string; whisperId: string }
+  /** The reply being written in the conversation, to the one page that has just come (`confirmSession`). */
+  | { kind: "writing"; conn: Connection }
   /** `principalId`'s whispers that point into `conversationId`, found and pushed when delivered (`pushWhispersPointingInto`). */
   | { kind: "pointing"; principalId: string; conversationId: string }
   /**
@@ -178,7 +196,8 @@ export interface HubDeps {
  * - a reply's progress (`run`, `delta`), in order with the conversation's messages: `delta` to the Agent's owner only;
  *   `run` to the owner the run's row names (also after they left a group), and in a group also its state
  *   (`replying` / `unavailable` / null) to every other current member, read once per delivery whatever their number
- *   (`announceRun`); what its tool is doing (`pushActivity`) with both, as a kind only;
+ *   (`announceRun`); what its tool is doing (`pushActivity`) with both, as a kind only. A page that comes while a reply is
+ *   written in an Agent's own conversation is sent what is written so far (`writing`), its owner's alone;
  * - a whisper (`pushWhisper`): to its owner only, as it is when delivered (whispers/wire.ts `wireWhispers`: a
  *   `found_elsewhere` one's state derived then, its hits read as she may read them then), on a queue of that owner's
  *   whispers alone; and, after each delivery of a run that tells one (`告诉他们`'s told reply, `agent_runs.whisper_id`),
@@ -196,6 +215,14 @@ export class Hub {
   private readonly queues = new Map<string, Queue>();
   /** The last seq fanned out per conversation. */
   private readonly fanned = new Map<string, number>();
+  /**
+   * The reply being written in each Agent's own conversation (one at a time: migration 016), for a page that comes meanwhile
+   * (`tellWriting`). In this memory only, never stored nor logged; brought up to date as things are DELIVERED, never when they are queued, so
+   * it is what a page that was there all along holds. Its words begin anew where that page's do: at a `reset`, and once they are posted
+   * ahead of a tool. It goes when the reply is posted, when its run ends, and when another run waits or writes there (of an attempt that
+   * failed and is made again nobody is told the end).
+   */
+  private readonly writing = new Map<string, Writing>();
   /**
    * The highest read marker announced so far, per conversation and (lower-cased) principal, so that what is pushed for one
    * reader only ever moves forward. Bounded: at most `READ_GUARD_CONVERSATIONS` conversations, the oldest dropped first (a
@@ -246,6 +273,7 @@ export class Hub {
 
   stop(): void {
     this.stopped = true;
+    this.writing.clear();
     for (const { timer } of this.polls.values()) clearTimeout(timer);
     this.polls.clear();
     if (this.timer) clearInterval(this.timer);
@@ -458,8 +486,8 @@ export class Hub {
    * Tells the run's owner — the one its row names, read at delivery — how a reply of their Agent stands, and in a group
    * every other current member what they may know of it (`announceRun`). Through the conversation's queue, so it
    * reaches them in order with that conversation's messages (`running` after the message it answers, `done` after the
-   * reply). Not stored, not replayed: a client that reconnects asks `GET /api/conversations/:id/run` (an Agent's own
-   * conversation) or `…/runs` (a group).
+   * reply). Nothing of it is stored: a client that reconnects asks `GET /api/conversations/:id/run` (an Agent's own
+   * conversation) or `…/runs` (a group); a reply being written in an Agent's own conversation is told it anyway (`writing`).
    */
   pushRun(conversationId: string, run: WireRun): void {
     this.enqueue(conversationId, { kind: "run", conversationId, runId: run.id, run });
@@ -593,11 +621,13 @@ export class Hub {
 
   /**
    * Closes the socket if its session no longer exists. Called right after `attach`: a session that ended
-   * before the socket was registered is caught here, one that ends later by `endSession`.
+   * before the socket was registered is caught here, one that ends later by `endSession`. One that lasts is told what is being
+   * written to its person now (`tellWriting`) — only now, so that nothing of it reaches a browser that was signed out.
    */
   async confirmSession(conn: Connection): Promise<void> {
     const live = await liveSessions(this.deps.db, [conn.sessionId]);
-    if (!live.has(conn.sessionId)) this.drop(conn, CLOSE_CODES.sessionEnded, "session_ended");
+    if (!live.has(conn.sessionId)) return this.drop(conn, CLOSE_CODES.sessionEnded, "session_ended");
+    for (const [id, { ownerId }] of this.writing) if (ownerId === conn.principalId) this.enqueue(id, { kind: "writing", conn });
   }
 
   /**
@@ -793,11 +823,16 @@ export class Hub {
       case "read":
         return this.announceRead(conversationId, task.marker);
       case "push":
-        if (task.wanted?.() !== false) this.push(task.principalId, task.event);
+        if (task.wanted?.() === false) return Promise.resolve();
+        if (task.event.type === "delta") this.noteDelta(conversationId, task.event, task.wanted);
+        this.push(task.principalId, task.event);
         return Promise.resolve();
       case "run":
         if (task.wanted?.() === false) return Promise.resolve();
-        return this.announceRun(task);
+        return this.announceRun(conversationId, task);
+      case "writing":
+        this.tellWriting(conversationId, task.conn);
+        return Promise.resolve();
       case "charged":
         return this.pushCharged(conversationId, task.principalId, task.seq);
       case "whisper":
@@ -805,6 +840,46 @@ export class Hub {
       case "pointing":
         return this.pushPointingNow(task.principalId, task.conversationId);
     }
+  }
+
+  /**
+   * The reply being written in the conversation, to `conn` alone: its run, a reset, and all that is written so far — so it holds what a
+   * page that was there all along holds, and what is delivered next goes on from it.
+   */
+  private tellWriting(id: string, conn: Connection): void {
+    const held = this.writing.get(id);
+    if (!held || held.ownerId !== conn.principalId || held.wanted?.() === false) return;
+    const { conversationId, run } = held.run;
+    this.send(conn, held.run);
+    this.send(conn, { type: "delta", conversationId, runId: run.id, reset: true });
+    this.send(conn, { type: "delta", conversationId, runId: run.id, text: held.text, reasoning: held.reasoning });
+  }
+
+  /** A piece of the reply being written goes out now (`writing`). */
+  private noteDelta(id: string, delta: Extract<PushEvent, { type: "delta" }>, wanted?: () => boolean): void {
+    const held = this.writing.get(id);
+    if (held?.run.run.id !== delta.runId) return;
+    held.wanted = wanted;
+    if (delta.reset) held.text = held.reasoning = "";
+    const more = (kept: string, added = "") => (kept.length > STREAM_CHARS ? kept : (kept + added).slice(0, STREAM_CHARS + 1));
+    held.text = more(held.text, delta.text);
+    held.reasoning = more(held.reasoning, delta.reasoning);
+  }
+
+  /**
+   * A run of an Agent's own conversation goes out to its owner now, running (`writing`): the event as it is sent, with `after`. What a tool
+   * does (`live`) begins no entry: words of the reply may have gone out before it, which nobody holds here.
+   */
+  private noteRun(id: string, event: Writing["run"], { ownerId, seq }: { ownerId: string; seq: number }, live: boolean): PushEvent {
+    let held = this.writing.get(id);
+    if (!held) {
+      if (live) return event;
+      this.writing.set(id, (held = { ownerId, run: { ...event, after: seq }, text: "", reasoning: "" }));
+    }
+    const sent = { ...event, after: held.run.after! };
+    // (What a tool does is told with a bare run: what the run itself said of the reply stays — but that it is tried again: it has answered.)
+    held.run = { ...sent, run: { ...held.run.run, ...(live ? { again: undefined } : {}), ...event.run } };
+    return sent;
   }
 
   /** `pushWhispersPointingInto`'s delivery: each of her whispers that point there, as it reads now, when she is connected. */
@@ -910,16 +985,20 @@ export class Hub {
    * run itself goes to its owner as its row names it — whoever announced it. That read is tried once more when it
    * fails; failing again, this delivery is dropped (logged) and the conversation's queue goes on: a client learns the
    * state from the next delivery or `GET …/run` / `…/runs`.
-   * - An Agent's own conversation: `{type, conversationId, run}` to its owner, as it always was.
+   * - An Agent's own conversation: `{type, conversationId, run}` to its owner, a running one with `after` and remembered (`writing`).
    * - A group, or a social conversation (its members are its participants and its supervising owners): `{…, agentId, run}` to the Agent's owner — also when they have just left the group with it, so its last
    *   run there ends what their client showed —; `{…, agentId, state}` to every other current member, the Agent's state
    *   there now (wire contract "Run state": never the run, its id, `error`, `retryable` or `resetsAt`); nobody else.
    * - What a running reply's tool is doing (`pushActivity`): `activity` with each of those, the kind only; to the others
    *   only while the Agent's state there is `replying` (it is that reply's, then).
    */
-  private async announceRun(task: Extract<Task, { kind: "run" }>): Promise<void> {
-    if (this.byPrincipal.size === 0) return;
+  private async announceRun(id: string, task: Extract<Task, { kind: "run" }>): Promise<void> {
     const { conversationId, runId, run } = task;
+    // The reply remembered here is over with its own end, and with another run that waits or writes. (An end of another run may come late.)
+    const over = run !== null && RUN_OVER.has(run.status);
+    if (run && this.writing.has(id) && (this.writing.get(id)!.run.run.id === runId) === over) this.writing.delete(id);
+    // (With nobody connected, only a reply that begins to be written is of any use to a page that comes later.)
+    if (this.byPrincipal.size === 0 && run?.status !== "running") return;
     const tool = task.activity === undefined ? {} : { activity: task.activity, ...(task.progress === undefined ? {} : { progress: task.progress }) };
     const read = () => runAudience(this.deps.db, conversationId, runId, this.deps.config.external);
     let audience: RunAudience | null;
@@ -942,7 +1021,9 @@ export class Hub {
       // ... but nothing of a run serving an errand there (an opening, errands B4a): not queued, running, held back, ended or recovered,
       // nor what its tool does — whoever announced it (`pushRun`, `pushRunToOwner`, `pushActivity`).
       if (audience.errand) return;
-      if (run) this.push(ownerId, { type: "run", conversationId, run, ...tool, ...task.gist });
+      if (!run) return;
+      const event = { type: "run" as const, conversationId, run, ...tool, ...task.gist };
+      this.push(ownerId, run.status === "running" ? this.noteRun(id, event, { ownerId, seq: audience.seq }, task.activity !== undefined || task.gist !== undefined) : event);
       return;
     }
     // Even the owner gets no activity or place in a group. Only the final reply may carry the private caption.
@@ -969,15 +1050,19 @@ export class Hub {
     const after = Math.max(this.fanned.get(conversationId) ?? fromSeq - 1, toSeq - FANOUT_MAX_RANGE);
     if (toSeq <= after) return;
     const readers = this.connectedAmong(await currentMemberIds(this.deps.db, conversationId));
-    if (readers.length > 0) {
+    const held = this.writing.get(conversationId);
+    if (readers.length > 0 || held) {
       const { rows } = await this.deps.db.query<MessageRow>(
         // Raw rows: they leave this function only through toWireForReaders, which applies the visibility rule.
         `select ${MESSAGE_COLUMNS} from messages m
           where m.conversation_id = $1 and m.seq > $2 and m.seq <= $3 order by m.seq`,
         [conversationId, after, toSeq],
       );
-      const perReader = await toWireForReaders(this.deps.db, readers, rows.map(toStored), this.deps.config);
+      const perReader = readers.length > 0 ? await toWireForReaders(this.deps.db, readers, rows.map(toStored), this.deps.config) : [];
       for (const [reader, messages] of perReader) for (const message of messages) this.push(reader, { type: "message", message });
+      // The reply being written is posted, or what it said ahead of a tool is (`writing`).
+      if (held && rows.some((r) => r.client_txn === held.run.run.id)) this.writing.delete(conversationId);
+      else if (held && rows.some((r) => r.client_txn === acknowledgementTxn(held.run.run.id))) held.text = held.reasoning = "";
     }
     this.fanned.delete(conversationId);
     this.fanned.set(conversationId, toSeq);

@@ -196,6 +196,21 @@ describe("a reply's stream (Review Focus 1 and 2)", () => {
     expect(s.runs[A1]).toMatchObject({ id: R2, status: "queued" });
   });
 
+  it("a push that says what its reply comes after is right over the place taken before it: an earlier answer in the snapshot is not this one's", () => {
+    // Queued while the snapshot was fetched (no floor): the Agent's reply of before is held and looks like this run's.
+    let s = M.applyRun(loaded(), A1, runOf(R1, "running"));
+    s = M.applyRun(STEPS.message(s), A1, runOf(R1, "done"));
+    const { lastSeq } = s.conversations[A1];
+    s = M.applyRun(s, A1, runOf(R2, "queued"), { since: 0 });
+    s = M.applyRun(s, A1, runOf(R2, "running"), { since: lastSeq, after: lastSeq });
+    expect(s.runs[A1]).toMatchObject({ id: R2, since: lastSeq });
+    expect(s.runs[A1].posted).toBeUndefined();
+    s = M.applyDelta(s, { conversationId: A1, runId: R2, text: "正在写", reasoning: "" });
+    expect(s.streams).toEqual({ [R2]: { text: "正在写", reasoning: "" } });
+    // An earlier run's end that comes late takes nothing from it.
+    expect(M.applyRun(s, A1, runOf(R1, "failed", { error: "busy", retryable: true }))).toBe(s);
+  });
+
   it("a run's status never goes back (an HTTP answer that overtook the push), and null means no run to show", () => {
     let s = M.applyRun(loaded(), A1, runOf(R1, "running"));
     expect(M.applyRun(s, A1, runOf(R1, "queued"))).toBe(s);
@@ -205,11 +220,76 @@ describe("a reply's stream (Review Focus 1 and 2)", () => {
     expect(M.applyRun(s, "00000000-0000-4000-8000-0000000000ff", runOf(R2, "queued"))).toBe(s);
   });
 
-  it("clearStreams forgets every stream (a reconnect) and keeps the runs", () => {
-    const s = M.clearStreams(STEPS.d1(STEPS.running(loaded())));
-    expect(s.streams).toEqual({});
-    expect(s.runs[A1]).toMatchObject({ id: R1, status: "running" });
-    expect(M.clearStreams(s)).toBe(s);
+  /** What the service tells a page that comes while R1 is written: the run (its reply comes after seq 2), a reset, all of it so far. */
+  const told = {
+    run: (s) => M.applyRun(s, A1, runOf(R1, "running"), { since: 2 }),
+    reset: (s) => M.applyDelta(s, { conversationId: A1, runId: R1, reset: true }),
+    all: (text, reasoning = "") => (s) => M.applyDelta(s, { conversationId: A1, runId: R1, text, reasoning }),
+  };
+  const all = (s, ...steps) => steps.reduce((x, step) => step(x), s);
+  const shown = (s) => view(s).convs[A1].stream?.text ?? null;
+
+  it("a reconnect leaves the words in sight; all that is written so far takes their place at once, and grows on", () => {
+    let s = M.clearStreams(all(loaded(), STEPS.running, STEPS.d1, STEPS.d2));
+    expect(view(s).convs[A1]).toMatchObject({ run: { id: R1, status: "running" }, stream: { text: "你好", reasoning: "想一想" } });
+    // A piece alone says nothing of what was missed: not added.
+    expect(STEPS.d3(s)).toBe(s);
+    s = told.run(s);
+    expect(STEPS.d3(s)).toBe(s);
+    s = told.reset(s);
+    expect(shown(s)).toBe("你好");
+    s = told.all("你好呀，今天", "想一想，再想")(s);
+    expect(s.streams[R1]).toEqual({ text: "你好呀，今天", reasoning: "想一想，再想" });
+    expect(STEPS.late(s).streams[R1].text).toBe("你好呀，今天！");
+    // A draft written anew after that begins empty, as ever.
+    expect(told.reset(s).streams).toEqual({});
+  });
+
+  it("a second break right after the first, at any moment of it, still ends with all of it once", () => {
+    const steps = [told.run, told.reset, told.all("你好呀")];
+    for (let at = 0; at <= steps.length; at += 1) {
+      let s = M.clearStreams(all(loaded(), STEPS.running, STEPS.d1));
+      s = M.clearStreams(all(s, ...steps.slice(0, at)));
+      expect(shown(s)).toBe(at === steps.length ? "你好呀" : "你");
+      expect(STEPS.d2(s)).toBe(s);
+      expect(shown(all(s, ...steps, STEPS.late))).toBe("你好呀！");
+    }
+  });
+
+  it("the reply posted while the page was away: its message alone, and no piece brings a bubble back", () => {
+    const away = M.clearStreams(all(loaded(), STEPS.running, STEPS.d1));
+    const back = M.applySync(away, syncOf([agentConv(A1, AG1, { lastSeq: 3 }), direct(D1, ANN)], [wire(A1, 1, AG1, "你好，我是小助手"), wire(A1, 2, ME_ID, "在吗"), wire(A1, 3, AG1, "你好呀")], [...PRINCIPALS, agentPrincipal()]));
+    expect(shown(back)).toBeNull();
+    expect(back.runs[A1].posted).toBe(true);
+    expect(shown(all(back, told.run, told.reset, told.all("你好呀")))).toBeNull();
+  });
+
+  it("words posted ahead of a tool while the page was away are the message's alone; what is written after them stands", () => {
+    const away = M.clearStreams(all(loaded(), STEPS.running, STEPS.d1));
+    const back = M.applySync(away, syncOf([agentConv(A1, AG1, { lastSeq: 3 }), direct(D1, ANN)], [wire(A1, 1, AG1, "你好，我是小助手"), wire(A1, 2, ME_ID, "在吗"), wire(A1, 3, AG1, "你先等等", { ack: true })], [...PRINCIPALS, agentPrincipal()]));
+    expect(shown(back)).toBeNull();
+    expect(back.runs[A1].posted).toBeUndefined();
+    expect(shown(all(back, told.run, told.reset, told.all("")))).toBeNull();
+    expect(shown(all(back, told.run, told.reset, told.all("查到了：")))).toBe("查到了：");
+    // The page was there when they were posted, and nothing is written since: its old words go with the empty ones.
+    expect(shown(all(away, told.run, told.reset, told.all("")))).toBeNull();
+  });
+
+  it("stopped, failed, or made anew by another run while the page was away: no words of the old one stay", () => {
+    const away = M.clearStreams(all(loaded(), STEPS.running, STEPS.d1));
+    for (const answer of [runOf(R1, "stopped"), runOf(R1, "failed", { error: "provider_unavailable", retryable: true }), runOf(R2, "queued"), runOf(R2, "running"), null]) {
+      expect(M.applyRun(away, A1, answer, { ordered: false }).streams).toEqual({});
+    }
+    expect(M.markRunUnknown(away, A1).streams).toEqual({});
+    // Still written, says the answer: they stay, as they are.
+    expect(shown(M.applyRun(away, A1, runOf(R1, "running"), { ordered: false }))).toBe("你");
+  });
+
+  it("a very long reply comes back up to the same end, and says so", () => {
+    const long = "长".repeat(M.STREAM_CHARS);
+    const away = M.clearStreams(all(loaded(), STEPS.running, STEPS.d1));
+    expect(view(all(away, told.run, told.reset, told.all(long))).convs[A1].stream).toMatchObject({ text: long, cut: false });
+    expect(view(all(away, told.run, told.reset, told.all(`${long}长`))).convs[A1].stream).toMatchObject({ text: long, cut: true });
   });
 
   it("clearStreams also forgets what a run's tool was doing: known only from before the reconnect, it is not shown until a push says it again", () => {
@@ -253,6 +333,25 @@ describe("a reply's stream across reconnects, duplicates, a follow-up run and go
   const FULL = { [R1]: R1_TEXT, [R2]: R2_TEXT };
   const BASE = [wire(A1, 1, AG1, "你好，我是小助手"), wire(A1, 2, ME_ID, "在吗")];
 
+  const AFTER = { [R1]: 2, [R2]: 4 };
+
+  /** The reply being written after the first `k` events, as a page that saw them all holds it; null when none is. */
+  function written(k) {
+    let held = null;
+    for (const e of T.slice(0, k)) {
+      if (e.run) held = e.run.status === "running" ? { runId: e.run.id, text: "" } : null;
+      else if (e.delta) held.text += e.delta.text;
+      else if (held && e.message.seq === REPLY_SEQ[held.runId]) held = null;
+    }
+    return held;
+  }
+
+  /** What a page that connects after the first `k` events is told of it. */
+  function toldAt(k) {
+    const held = written(k);
+    return held ? [{ run: runOf(held.runId, "running") }, { delta: { runId: held.runId, reset: true } }, { delta: { ...held, reasoning: "" } }] : [];
+  }
+
   /** What the service holds after the first `k` events: the messages, and the run `GET .../run` answers. */
   function serverAfter(k) {
     const messages = [...BASE, ...T.slice(0, k).filter((e) => e.message).map((e) => e.message)];
@@ -261,7 +360,7 @@ describe("a reply's stream across reconnects, duplicates, a follow-up run and go
   }
 
   function push(state, e, since) {
-    if (e.run) return M.applyRun(state, A1, e.run, { since });
+    if (e.run) return M.applyRun(state, A1, e.run, { since: e.run.status === "running" ? AFTER[e.run.id] : since });
     if (e.delta) return M.applyDelta(state, { conversationId: A1, ...e.delta });
     return M.applyMessage(state, e.message).state;
   }
@@ -275,7 +374,7 @@ describe("a reply's stream across reconnects, duplicates, a follow-up run and go
     expect(FULL[runId].startsWith(text), `${label}: bubble "${text}" of ${runId}`).toBe(true);
   }
 
-  it("live on one connection with a reconnect anywhere: buffered duplicates, a late GET .../run answer, the follow-up run", () => {
+  it("live on one connection with a reconnect anywhere: buffered duplicates, a late GET .../run answer, the follow-up run; all that is written stands", () => {
     let cases = 0;
     const n = T.length;
     for (let L = 0; L <= n; L += 1) {
@@ -286,28 +385,33 @@ describe("a reply's stream across reconnects, duplicates, a follow-up run and go
         for (let s = o; s <= Math.min(o + 2, n); s += 1) {
           for (let b = s; b <= Math.min(s + 2, n); b += 1) {
             for (const g of new Set([b, n])) {
-              for (let a = b - o; a <= n - o; a += 1) {
+              const back = toldAt(o);
+              for (let a = back.length + b - o; a <= back.length + n - o; a += 1) {
                 const label = `L${L} o${o} s${s} b${b} g${g} a${a}`;
                 let state = loaded();
                 for (const e of T.slice(0, L)) {
                   state = push(state, e);
                   check(state, `${label} old`);
                 }
+                const words = view(state).convs[A1].stream?.text;
                 state = M.clearStreams(state);
-                check(state, `${label} reconnect`);
+                expect(view(state).convs[A1].stream?.text, `${label} reconnect`).toBe(words);
                 const floor = state.conversations[A1].lastSeq;
                 const snap = serverAfter(s);
                 state = M.applySync(state, syncOf([agentConv(A1, AG1, { lastSeq: snap.messages.at(-1).seq }), direct(D1, ANN)], snap.messages, [...PRINCIPALS, agentPrincipal()]));
                 check(state, `${label} snapshot`);
-                const rest = T.slice(o);
+                const rest = [...back, ...T.slice(o)];
                 for (let i = 0; i <= rest.length; i += 1) {
                   if (i === a) {
                     state = M.applyRun(state, A1, serverAfter(g).run, { ordered: false });
                     check(state, `${label} answer`);
                   }
                   if (i === rest.length) break;
-                  state = push(state, rest[i], o + i < b ? floor : undefined);
-                  check(state, `${label} push ${o + i}`);
+                  const at = o + i + 1 - back.length;
+                  state = push(state, rest[i], at <= b ? floor : undefined);
+                  check(state, `${label} push ${at}`);
+                  // (An answer read at the very end is ahead of the pushes: it may end the bubble sooner.)
+                  if (at >= b && (g === b || i < a)) expect(view(state).convs[A1].stream?.text ?? "", `${label} written ${at}`).toBe(written(at)?.text ?? "");
                 }
                 const conv = view(state).convs[A1];
                 for (const seq of [3, 4, 5]) expect(conv.messages.filter((m) => m.seq === seq), `${label} seq ${seq}`).toHaveLength(1);
@@ -408,7 +512,7 @@ describe("a reply's stream across reconnects, duplicates, a follow-up run and go
 });
 
 describe("the rules for runs known from an answer", () => {
-  it("an answer brings a joined run: shown, never streamed; a push of the same run puts it in order with the pushes", () => {
+  it("an answer brings a joined run: shown, no piece of it taken; a push of the same run puts it in order with the pushes", () => {
     let s = M.applyRun(loaded(), A1, runOf(R1, "running"), { ordered: false });
     expect(s.runs[A1]).toMatchObject({ id: R1, status: "running", joined: true });
     expect(M.applyDelta(s, { conversationId: A1, runId: R1, text: "x" })).toBe(s);
@@ -436,6 +540,18 @@ describe("the rules for runs known from an answer", () => {
   it("a reconnect makes every held run joined and drops its since", () => {
     const s = M.clearStreams(M.applyRun(loaded(), A1, runOf(R1, "running")));
     expect(s.runs[A1]).toEqual({ ...runOf(R1, "running"), joined: true });
+  });
+
+  it("a reply tried again by itself (`again`): an answer says so of a run nobody pushed, and never again once a push says it no more", () => {
+    const trying = (status) => runOf(R1, status, { again: true });
+    let s = M.applyRun(loaded(), A1, trying("queued"), { ordered: false });
+    expect(s.runs[A1]).toMatchObject({ id: R1, again: true, joined: true });
+    s = M.applyRun(s, A1, trying("running"));
+    expect(M.applyRun(s, A1, trying("running"), { ordered: false }).runs[A1].again).toBe(true);
+    // What its tool does is told without it: it has answered. An answer read of its row says it still.
+    s = M.applyRun(s, A1, runOf(R1, "running"), { activity: "search" });
+    expect(s.runs[A1].again).toBeUndefined();
+    expect(M.applyRun(s, A1, trying("running"), { ordered: false }).runs[A1].again).toBeUndefined();
   });
 
   it("a dismissed failed run does not come back with a late answer", () => {

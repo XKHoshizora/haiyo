@@ -478,9 +478,15 @@ describe("in the Agent's own conversation", () => {
     const [first, retry] = await runsOf(conv);
     expect(first).toMatchObject({ status: "failed", error: "provider_unavailable", auto_attempt: 0 });
     expect(retry).toMatchObject({ status: "queued", auto_attempt: 1, retry_of: first!.id, lane: "own", covers: first!.covers });
-    expect(await slot(owner, conv)).toEqual({ id: retry!.id, status: "queued", retryable: false });
+    // Its owner is told that it is tried again, asked for or pushed: the wait is up to minutes long.
+    expect(await slot(owner, conv)).toEqual({ id: retry!.id, status: "queued", retryable: false, again: true });
     await app.realtime.idle();
-    expect(s.events.filter((e: Push) => e.type === "run" && e.run.status === "failed")).toEqual([]);
+    const told = () => s.events.filter((e: Push) => e.type === "run").map((e: Push) => [e.run.id === retry!.id, e.run.status, e.run.again]);
+    expect(told()).toEqual([
+      [false, "queued", undefined],
+      [false, "running", undefined],
+      [true, "queued", true],
+    ]);
     expect(metrics("auto_retry_scheduled")).toBe(1);
 
     advance(19_000);
@@ -490,6 +496,8 @@ describe("in the Agent's own conversation", () => {
     expect(await worker.runOnce()).toBe(true);
     expect((await runsOf(conv)).map((r) => r.status)).toEqual(["failed", "done"]);
     expect(metrics("auto_retry_ran")).toBe(1);
+    await app.realtime.idle();
+    expect(told().slice(3)).toEqual([[true, "running", true]]); // (its reply ends it)
     expect(await agentSaid(owner, conv, agent.id)).toEqual(["晴，二十度。"]);
     expect((await db.query("select 1 from usage_records u join agent_runs r on r.id = u.run_id where r.conversation_id = $1", [conv])).rowCount).toBe(2);
   });
@@ -531,6 +539,8 @@ describe("in the Agent's own conversation", () => {
     gateway.fail("provider_unavailable", { status: 503 });
     expect(await worker.runOnce()).toBe(true);
     expect((await api(app, owner, "POST", `/api/conversations/${conv}/runs/retry`, { runId: await latestRunId(db, conv) })).status).toBe(201);
+    // (A new try the owner asked for: not said to be tried again by itself.)
+    expect(await slot(owner, conv)).toEqual({ id: await latestRunId(db, conv), status: "queued", retryable: false });
     gateway.fail("provider_unavailable", { status: 503 });
     expect(await worker.runOnce()).toBe(true);
     advance(600_000);
@@ -904,12 +914,16 @@ describe("in a group", () => {
     expect(retry).toMatchObject({ status: "queued", lane: "others", auto_attempt: 1, calls: [String(asked)] });
     expect(failed!.lane).toBe("others");
     expect((await api(app, second.mia, "GET", `/api/conversations/${second.g}/runs`)).json.runs).toEqual([{ agentId: second.agent.id, state: "replying" }]);
+    expect((await api(app, second.owner, "GET", `/api/conversations/${second.g}/runs`)).json.runs).toMatchObject([{ agentId: second.agent.id, run: { id: retry!.id, status: "queued", retryable: false, again: true } }]);
     advance(20_000);
     gateway.reply("12345。");
     expect(await w2.worker.runOnce()).toBe(true);
     await app.realtime.idle();
     expect(shapes(s2.events, second.g, second.agent.id)).toEqual(atOnce);
+    // That it is tried again is its owner's to know: no word of it goes to anybody else.
+    expect(JSON.stringify(s2.events)).not.toContain('"again"');
     expect(o2.events.filter((e: Push) => e.type === "run" && e.run?.status === "failed")).toEqual([]);
+    expect(o2.events.filter((e: Push) => e.type === "run" && e.run?.again === true).map((e: Push) => e.run.status)).toEqual(["queued", "running"]);
   });
 
   /** The calls waiting behind the Agent's reply in `g` (`deferred_calls`), oldest first. */

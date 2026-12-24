@@ -124,9 +124,9 @@ const texts = (text, plain, ids, cites, key) =>
 
 /**
  * One checked element as React's: the app's parts for links, code blocks and tables; classes joined; a cell's alignment;
- * in its text (not in code or a formula) its mentions as tags and what the message cites as links.
+ * in its text (not in code or a formula) its mentions as tags and what the message cites as links. `end`: `RichTree`'s.
  */
-function toElement(node, katex, ids, code = false, cites = null, held = null) {
+function toElement(node, katex, ids, code = false, cites = null, held = null, end = null) {
   const inKatex = katex || isKatexRoot(node);
   const inCode = code || node.tag === "code" || node.tag === "pre";
   const { className, align, ...rest } = node.props ?? {};
@@ -135,8 +135,13 @@ function toElement(node, katex, ids, code = false, cites = null, held = null) {
   const diagram = !inKatex && node.tag === "pre" ? diagramOf(node) : null;
   if (diagram) return createElement(DiagramBlock, diagram);
   const children = (node.children ?? []).flatMap((child, i) =>
-    typeof child === "string" ? texts(child, inKatex || inCode, ids, cites, `c${i}`) : [toElement(child, inKatex, ids, inCode, cites, held)],
+    typeof child === "string" ? texts(child, inKatex || inCode, ids, cites, `c${i}`) : [toElement(child, inKatex, ids, inCode, cites, held, end)],
   );
+  if (end?.node === node) {
+    // (The parser ends every block of code with a line break: what is written next comes before it.)
+    if (inCode && typeof children.at(-1) === "string") children.push(children.pop().replace(/\n$/, ""));
+    children.push(createElement("span", { key: "end", className: "md-grow", ref: end.ref }));
+  }
   if (!inKatex && node.tag === "pre") return createElement(CodeBlock, null, ...children);
   if (!inKatex && node.tag === "table") return createElement(Table, null, ...children);
   const props = { ...rest };
@@ -149,15 +154,18 @@ function toElement(node, katex, ids, code = false, cites = null, held = null) {
 /**
  * A checked tree (markdownTree.js `validateTree`), shown; made again only when the tree, or what its message cites,
  * changes. `mentionIds`: who each marked mention means, by its index; `citeList`: each marked citation, by its index
- * (numbered, cites.jsx `numberedCites`), whose links jump as the message's `CitesContext` says.
+ * (numbered, cites.jsx `numberedCites`), whose links jump as the message's `CitesContext` says. While its text is still being written,
+ * `endNode` is the block that goes on (growingEnd.js), and `endRef` is given the empty place at that block's end — or, without one, the
+ * tree's own element: what comes next is put there by the reply being written (AgentText.jsx), and no tree is drawn again for it.
  */
-export const RichTree = memo(function RichTree({ tree, mentionIds = [], citeList = [] }) {
+export const RichTree = memo(function RichTree({ tree, mentionIds = [], citeList = [], endNode = null, endRef = null }) {
   const value = useContext(CitesContext);
   const cites = citeList.length > 0 ? { list: citeList, onJump: value?.onJump ?? null } : null;
   const held = value?.plainLinks === true ? value : null;
+  const end = endNode ? { node: endNode, ref: endRef } : null;
   return createElement(
     "div",
-    { className: "md" },
-    ...tree.flatMap((node, i) => (typeof node === "string" ? texts(node, false, mentionIds, cites, `c${i}`) : [toElement(node, false, mentionIds, false, cites, held)])),
+    { className: "md", ref: endNode ? null : endRef },
+    ...tree.flatMap((node, i) => (typeof node === "string" ? texts(node, false, mentionIds, cites, `c${i}`) : [toElement(node, false, mentionIds, false, cites, held, end)])),
   );
 });

@@ -1956,10 +1956,10 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
     const activity = timeOf(last?.createdAt) ?? timeOf(conv.createdAt) ?? 0;
     ranking.push({ id: conv.id, pinned: conv.pinned === true, activity, index: conv.syncIndex ?? 0 });
     // The reply in progress: its run (none while its state is unknown), and its streamed text as one bubble while it
-    // runs in order with the pushes and its message has not come (never both: the stored message replaces the bubble).
+    // runs and its message has not come (never both: the stored message replaces the bubble).
     const heldRun = model.runs?.[conv.id] ?? null;
     const run = heldRun && !heldRun.unknown ? offerAsOf(heldRun, offersAt) : null;
-    const streamed = run && run.status === "running" && !run.posted && !run.joined ? model.streams?.[run.id] : null;
+    const streamed = run && run.status === "running" && !run.posted ? model.streams?.[run.id] : null;
     // A group, or a social conversation: each Agent's reply in progress or failed (never streamed), and (a group only) whether its Agents are talking.
     const agentRuns = conv.type === "group" || socialChat ? groupRunRows(conv, model.groupRuns?.[conv.id], offersAt, (id) => agents[id] ?? null) : [];
     // My whispers here, where they sit (`placeWhispers` interleaves them with the messages shown); an open one past its

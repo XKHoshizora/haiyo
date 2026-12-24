@@ -2543,8 +2543,9 @@ not overlap: no other reply answers its calls); a timer's also when any attempt 
 meanwhile. A chain never holds an
 acknowledgement (one posted makes the failure not passing), and it makes no second found-elsewhere whisper about the same
 asking message (a run lost between its whisper and its round's record is tried again). While it
-waits the run slot reads `queued` (there is no separate "trying again" state: everyone sees 正在回复…, up to about
-2.5 minutes): its owner is pushed the queued retry and its claim alone, never the failure; the other members of a group,
+waits the run slot reads `queued`, up to about 2.5 minutes, and its owner's Run says `again`: until something of the
+answer comes their page says 没等到模型的回应，正在重试… where 正在回复… stood, with 停止生成 as ever. They are pushed the
+queued retry and its claim alone, never the failure; the other members of a group,
 told `replying`, are told nothing more until the answer — the same frames as an answer at the first try (for a reply
 that ran tools before it failed, the tool-activity frames come again with the retry's tools: kinds only, nothing of
 them). Only when the system has given up is the failure shown, with 重试 as ever; `POST …/runs/retry` while a retry
@@ -2552,7 +2553,8 @@ waits is 409 `busy_run` (no second run). A 429 is passing whatever its cause, al
 an owner's own key: that owner learns why after the retries (about 2.3 minutes).
 
 **Run**: `{"id", "status": "queued" | "running" | "done" | "failed" | "stopped" | "cancelled", "error"?, "retryable",
-"retryableUntil"?, "resetsAt"?, "greets"?}`. `greets` (only ever `true`): a new Agent's first reply (Agents, `POST /api/agents`):
+"retryableUntil"?, "resetsAt"?, "greets"?, "again"?}`. `again` (only ever `true`, while `queued` or `running`): an automatic retry, for no
+answer came the time before (Automatic retry); a `run` push with `activity` leaves it out, the model having answered. `greets` (only ever `true`): a new Agent's first reply (Agents, `POST /api/agents`):
 the client says the Agent is greeting you while it is written; such a run is never `retryable`. `error`: for `failed` why (`provider_rejected`, `provider_unpaid`, `provider_unavailable`, `address_not_allowed`, `no_quota`,
 `context_too_small` — the model's context cannot hold your newest message, or 200 tokens of it, after the persona —,
 `picture_not_made` — the reply finished with a drawing label alone and no picture, retryable by its owner —,
@@ -7518,8 +7520,9 @@ Clients must ignore fields and events they do not know: later batches add more.
 { "type": "removed", "conversationId": "…", "seq": 7 }   // an operator removed this message (message.hide): drop its words from
                                         // the copy you hold and from every quote of it; show 已被管理员移除. To current members.
                                         // With "files": ["…"] (ids) the message stays: drop those files of it alone.
-{ "type": "run", "conversationId": "…", "run": Run }   // your Agent's own conversation: a reply of it was queued,
-                                        // started or ended (Replies)
+{ "type": "run", "conversationId": "…", "run": Run, "after"?: 41 }   // your Agent's own conversation: a reply of it was queued,
+                                        // started or ended (Replies). While it runs "after": the reply's message, when it is
+                                        // posted, has a seq above this one
 { "type": "run", "conversationId": "…", "agentId": "…", "run": Run }   // a group: the same, for a reply there of
                                         // your Agent `agentId` (Replies, In a group)
 { "type": "run", "conversationId": "…", "agentId": "…", "state": "replying" | "unavailable" | null }
@@ -7559,9 +7562,17 @@ Anybody else, a former member included, gets nothing. When its owner dismisses a
 `"state": null` (the owner is not told). The same state may come again unchanged (an Agent over its owner's replies a
 minute keeps one `rate_limited` run in a group, announced again at each mention): apply it as a state. That read is
 tried once more when it fails; failing again, that one delivery is dropped for everyone (and logged), so a line may
-stay as it was until the next `run` of that Agent there or a reload. None of this is stored or replayed: after a
-reconnect, `GET /api/conversations/:id/run` (an Agent's own conversation) says whether a reply is still under way (its
-text so far is not sent again; the posted message follows), and `GET /api/conversations/:id/runs` what a group shows.
+stay as it was until the next `run` of that Agent there or a reload. None of this is stored: after a
+reconnect, `GET /api/conversations/:id/run` (an Agent's own conversation) says whether a reply is still under way,
+and `GET /api/conversations/:id/runs` what a group shows.
+
+A socket that connects while a reply is being written in an Agent's own conversation of its person's — after a break, a reload, or as a
+second tab — is sent, that socket alone and in order with every later piece: the `run` as it stands (what its tool does, `after`), a
+`delta` with `reset`, and one `delta` with all the text and thinking written since they last began (after a `reset`, or after an
+acknowledgement was posted), each at most one character more than the 20 000 a page keeps (`shared/stream.mjs` `STREAM_CHARS`). So it
+goes on from there as if it had been open all along; until then keep in sight what you held. The hub holds this in memory only, as it
+was delivered (`src/sync/hub.ts` `writing`): a service that restarts has none of it. Nothing is sent for a reply that is posted, ended or
+interrupted, one in a group, or one that serves an errand.
 
 While a reply runs tools (Agents and runs, Tools in a reply) its `run` comes again whenever what it is doing changes, with
 `activity`: as a tool starts, the kind of its work — `"search"` (the chat history), `"file"`, `"time"`, `"web"` (the web search), `"ask"` (an errand),
@@ -7706,7 +7717,7 @@ starts at the join notice, nothing from before it or from your earlier stay is s
 **Reconnect.** 1. Get a ticket and open the socket; buffer pushes. 2. `GET /api/sync`: the newest messages, metadata, members,
 read markers and principals, and the conversations you are in now (drop the others); with `held`, name in it those whose messages you
 hold (of any other you hold no more than its row: begin it anew from what comes) — `conversation`, `social`, `read`, `run` and
-`delta` events sent while you were offline are not replayed. 3. Its 30 messages reach what you hold of a conversation unless more than
+`delta` events sent while you were offline are not replayed (but a reply being written now is told as it stands: Pushes). 3. Its 30 messages reach what you hold of a conversation unless more than
 that was said meanwhile. After a short break that is none, and the sync is applied. Otherwise, only for those where the first of the 30
 comes after your position: `POST /api/sync/catchup` with that position; append, advance, drop the `gone` ones; repeat while `more`; then
 `GET /api/sync` once more, and apply that one: the first is older than what you caught up, and its markers, numbers and conversations

@@ -118,8 +118,8 @@ describe("while a reply's tool runs, and what the reply keeps of it", () => {
 
     const running = { id: runId, status: "running", retryable: false };
     expect(activityFrames(socket, own)).toEqual([
-      { type: "run", conversationId: own, run: running, activity: "search" },
-      { type: "run", conversationId: own, run: running, activity: null },
+      { type: "run", conversationId: own, run: running, activity: "search", after: askSeq },
+      { type: "run", conversationId: own, run: running, activity: null, after: askSeq },
     ]);
     // In order with the reply: what it said before the tool (its acknowledgement, a message of its own), the kind while
     // the tool ran, none once the model wrote again, then the reply.

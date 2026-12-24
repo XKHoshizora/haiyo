@@ -175,6 +175,8 @@ export const wireRunSchema = z.object({
    * card of that message's latest reply waiting meanwhile (docs/design/2026-12-08-picture-retry.md). Absent on any other run.
    */
   redraws: z.number().optional(),
+  /** Queued or running, and an automatic retry (`agent_runs.auto_attempt`): no answer came the time before. Absent on any other run. */
+  again: z.literal(true).optional(),
 });
 export type WireRun = z.infer<typeof wireRunSchema>;
 
@@ -202,10 +204,12 @@ export interface RunRow {
   follow_up_of?: string | null;
   /** The owner message a redraw draws for again (`agent_runs.redraw_seq`, as text); null or absent: not one. */
   redraw_seq?: string | null;
+  /** Which automatic retry it is (`agent_runs.auto_attempt`); 0 or absent: none. */
+  auto_attempt?: number;
 }
 
 /** Columns of `agent_runs r` in the shape of `RunRow`. */
-export const RUN_COLUMNS = "r.id, r.status, r.error, r.resets_at, r.dismissed_at, r.greets, r.follow_up_of, r.redraw_seq::text as redraw_seq";
+export const RUN_COLUMNS = "r.id, r.status, r.error, r.resets_at, r.dismissed_at, r.greets, r.follow_up_of, r.redraw_seq::text as redraw_seq, r.auto_attempt";
 
 /**
  * Each failed one of `rows` refused by one of `REFUSED_THERE` gets its `route` (`RunRow.route`), in place: so `retryable` can tell whether the
@@ -240,6 +244,7 @@ export function toWireRun(r: RunRow, route?: string | null, here?: { social: boo
     ...(r.error === "no_quota" && r.resets_at ? { resetsAt: r.resets_at.toISOString() } : {}),
     ...(r.greets === true ? { greets: true as const } : {}),
     ...(typeof r.redraw_seq === "string" ? { redraws: Number(r.redraw_seq) } : {}),
+    ...((r.auto_attempt ?? 0) > 0 && (r.status === "queued" || r.status === "running") ? { again: true as const } : {}),
   };
 }
 
@@ -293,7 +298,7 @@ export async function runSitePlace(q: Queryable, conversationId: string): Promis
  */
 type StayAlias = "m" | "am";
 const latestInStay = (m: StayAlias): string =>
-  `lateral (select x.id, x.status, x.error, x.resets_at, x.dismissed_at, x.greets, x.follow_up_of, x.redraw_seq, x.lane, x.triggered_by, x.group_cause from agent_runs x
+  `lateral (select x.id, x.status, x.error, x.resets_at, x.dismissed_at, x.greets, x.follow_up_of, x.redraw_seq, x.auto_attempt, x.lane, x.triggered_by, x.group_cause from agent_runs x
              where x.agent_id = ${m}.principal_id and x.conversation_id = ${m}.conversation_id and x.purpose = 'reply'
                and x.errand_report is null
                and x.covers_seq > ${m}.joined_seq
@@ -448,6 +453,8 @@ export interface RunAudience {
   errand: boolean;
   /** The run is an Agent's report of an errand (`errand_report`): it posts nothing where it runs, and nothing of it is pushed anywhere (B9). */
   report: boolean;
+  /** The conversation's last seq now. */
+  seq: number;
 }
 
 /**
@@ -472,9 +479,10 @@ export async function runAudience(q: Queryable, conversationId: string, runId: s
     whisper_id: string | null;
     errand: boolean;
     report: boolean;
+    seq: string;
     external?: boolean;
   }>(
-    `select c.type, a.agent_id, a.owner_id, a.whisper_id, a.errand_id is not null as errand, a.errand_report is not null as report,
+    `select c.type, c.seq, a.agent_id, a.owner_id, a.whisper_id, a.errand_id is not null as errand, a.errand_report is not null as report,
             case when ${groupPlaceSql("c")} or ${socialPlaceSql("c")}
                  then array(select ms.principal_id from memberships ms where ms.conversation_id = c.id and ms.left_seq is null) end as members,
             r.status, r.dismissed_at, r.lane, r.triggered_by, r.group_cause${external ? `, (${external.standingSql("a.agent_id")}) is not null as external` : ""},
@@ -489,7 +497,7 @@ export async function runAudience(q: Queryable, conversationId: string, runId: s
   const row = rows[0];
   if (!row) return null;
   const latest = row.status === null || row.lane === null ? null : { status: row.status, dismissed_at: row.dismissed_at, lane: row.lane, triggered_by: row.triggered_by, group_cause: row.group_cause, external: row.external === true };
-  return { place: placeOfType(row.type, conversationId, { conversationId: row.own_conversation ?? "" }), agentId: row.agent_id, ownerId: row.owner_id, memberIds: row.members ?? [], state: groupRunState(latest, "member"), whisperId: row.whisper_id, errand: row.errand, report: row.report };
+  return { place: placeOfType(row.type, conversationId, { conversationId: row.own_conversation ?? "" }), agentId: row.agent_id, ownerId: row.owner_id, memberIds: row.members ?? [], state: groupRunState(latest, "member"), whisperId: row.whisper_id, errand: row.errand, report: row.report, seq: Number(row.seq) };
 }
 
 /** A run to push to its owner after the transaction that changed it commits. */

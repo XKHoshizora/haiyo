@@ -17,15 +17,18 @@
 //
 // Agents (batch 2A). `runs[conversationId]` is the latest reply of the Agent of that conversation: the service's Run plus
 // what the client knows of it —
-//   `since`   the conversation's lastSeq when a push of this connection first named the run: its reply is the first
-//             message of the Agent after it (pushes are in order with the conversation's messages);
-//   `joined`  known only from an answer (`GET .../run`) or from before this connection, not in order with the pushes: it
-//             is never streamed (its text so far is not sent again, and its reply may already be held);
+//   `since`   the seq after which its reply comes, as a push of this connection says it (`after`), or the conversation's
+//             lastSeq when one first named the run: its reply is the first message of the Agent after it (pushes are in
+//             order with the conversation's messages);
+//   `joined`  known only from an answer (`GET .../run`) or from before this connection, not in order with the pushes: no
+//             piece of it is taken (its reply may already be held) until a push names it;
 //   `posted`  its reply (the stored message) is held;
 //   `unknown` its state could not be fetched (a queued or running run that may long have ended): not shown.
-// `streams[runId]` is the text and reasoning streamed so far (`delta` pushes) of a run that is running, in order and not
-// posted: transient, never a message, never in search, unread or the preview, and gone when the message, a terminal
-// `run`, a `gone` or a reconnect arrives. `dismissed[conversationId]` is the failed run I closed: an answer that still
+// `streams[runId]` is the text and reasoning streamed so far (`delta` pushes) of a run that is running and not posted:
+// transient, never a message, never in search, unread or the preview, and gone when the message, a terminal `run` or a
+// `gone` arrives. A reconnect leaves it in sight (`before`: the position then) until the service, which tells every page that
+// comes what is written so far (the run, a reset, all of it), has put that in its place.
+// `dismissed[conversationId]` is the failed run I closed: an answer that still
 // carries it does not bring it back. `avatarVersions[id]` is the version put in a principal's avatar URL: set by
 // /api/sync and `principal` pushes, raised by every other answer that names one — the service's numbers only. `avatarBusts[id]`
 // is a token of my own last change of that avatar in this tab (`bumpAvatar`), put in its URL beside the version: never one of the
@@ -58,6 +61,7 @@ import { INTERFACE_NAMES, isInterface } from "./errorTexts.js";
 import { isMemoryLanguage } from "./memoryLanguages.js";
 import { mentionsIn } from "./mentions.js";
 import { openingOf, personErrandFields } from "./personErrand.js";
+import { STREAM_CHARS } from "../../../shared/stream.mjs";
 import { reportedOf } from "./reported.js";
 import { lostFilesText, retryHopeless } from "./uploadErrors.js";
 
@@ -186,7 +190,7 @@ export function initial() {
     greetings: {},
     /** conversation id → the id of the failed run I dismissed (see the header). */
     dismissed: {},
-    /** run id → {text, reasoning, cut?, reasoningCut?} streamed so far, each up to STREAM_CHARS (see the header). */
+    /** run id → {text, reasoning, cut?, reasoningCut?, before?, anew?} streamed so far, each up to STREAM_CHARS (see the header). */
     streams: {},
     /** group id → Agent id → its latest reply there, as this reader may know it (see the header). */
     groupRuns: {},
@@ -821,7 +825,8 @@ const fromAgent = (conv, m) => conv.type === "agent" && Boolean(conv.agentId) &&
  * message of the Agent after it is the reply. Messages from a snapshot or a page (sync, catch-up, history) are not in
  * that order: there the reply is a message of the Agent after the run's `since`. An acknowledgement (`ack`: what the
  * Agent said before it looked something up, posted as its own message while the reply goes on) is never the reply: a
- * pushed one only takes the place of what was streamed so far, and the run goes on being written.
+ * pushed one only takes the place of what was streamed so far, and the run goes on being written. So does one that came
+ * while this page was away (after `before`, the position when it left): its words stand in the bubble no longer.
  */
 function notePosted(state, conversationId, arrived, pushed) {
   return noteGroupPosted(noteRunPosted(state, conversationId, arrived, pushed), conversationId, arrived, pushed);
@@ -831,10 +836,11 @@ function noteRunPosted(state, conversationId, arrived, pushed) {
   const conv = state.conversations[conversationId];
   const run = state.runs[conversationId];
   if (!conv || !run || run.status !== "running" || run.posted) return state;
-  const said = arrived.filter((m) => fromAgent(conv, m));
-  const replies = said.filter((m) => m.ack !== true);
-  const isReply = pushed ? replies.length > 0 : typeof run.since === "number" && replies.some((m) => m.seq > run.since);
-  if (!isReply) return pushed && said.length > 0 ? { ...state, streams: without(state.streams, run.id) } : state;
+  const before = state.streams[run.id]?.before;
+  const from = pushed ? 0 : run.since ?? before ?? Infinity;
+  const said = arrived.filter((m) => fromAgent(conv, m) && m.seq > from);
+  const isReply = said.some((m) => m.ack !== true);
+  if (!isReply) return said.length > 0 && (pushed || before !== undefined) ? { ...state, streams: without(state.streams, run.id) } : state;
   return { ...state, runs: { ...state.runs, [conversationId]: { ...run, posted: true } }, streams: without(state.streams, run.id) };
 }
 
@@ -2445,6 +2451,8 @@ function wireRun(run) {
   if (isMoment(run.retryableUntil)) out.retryableUntil = run.retryableUntil;
   // The owner's 重新生成 (`redraws`): the owner message whose picture this reply draws again.
   if (Number.isSafeInteger(run.redraws) && run.redraws > 0) out.redraws = run.redraws;
+  // No answer came the time before: it is being tried again by itself. (A push of what its tool does says it no more: it has answered.)
+  if (run.again === true) out.again = true;
   return out;
 }
 
@@ -2479,16 +2487,17 @@ function heldReplyAfter(state, conversationId, since) {
  * (`GET .../run`) that may be older than the pushes already applied, so:
  * - it never replaces a run named by a push of this connection with another run or with none (a `null` read before
  *   that run existed would hide it; a failure dismissed in another tab stays here until dismissed here or reconnected);
- * - the run it brings is `joined` (never streamed: its text so far is not sent again, its reply may already be held).
- * An ordered run gets its `since`: the conversation's lastSeq now, or for a push that waited while a snapshot was
- * fetched (`since` given) the lastSeq from before that snapshot; a message of the Agent already held after it is the
- * run's reply (the snapshot brought it), so the run is posted at once.
+ * - the run it brings is `joined` (no piece of it is taken: its reply may already be held).
+ * An ordered run gets its `since`: the conversation's lastSeq now, or (`since` given) the seq the push says its reply comes
+ * after, or for a push that waited while a snapshot was fetched the lastSeq from before that snapshot; a message of the
+ * Agent already held after it is the run's reply (the snapshot brought it), so the run is posted at once. `after`, the seq the push
+ * itself says its reply comes after, is right over any place taken before it: an answer to an earlier message is not this one's.
  * Either way the same run's status only moves forward and it keeps what is known of it (`posted`, `since`); a failed
- * run I dismissed does not come back; a run that is not running, or not in order, has no stream; a newer run ends the
+ * run I dismissed does not come back; a run that is not running, or is posted, has no stream; a newer run ends the
  * older one's stream. `activity`: what the push says its tool is doing now (`search`, `file`, `time`), kept on a run
  * that is running and in order only; every push says it anew (one without it: nothing is being looked at).
  */
-export function applyRun(state, conversationId, run, { ordered = true, since, activity, progress, gistAt } = {}) {
+export function applyRun(state, conversationId, run, { ordered = true, since, after, activity, progress, gistAt } = {}) {
   const conv = state.conversations[conversationId];
   if (!conv) return state;
   if (run !== null && !(run && typeof run.id === "string" && typeof run.status === "string")) return state;
@@ -2496,15 +2505,23 @@ export function applyRun(state, conversationId, run, { ordered = true, since, ac
   let next = run === null ? null : wireRun(run);
   if (next && next.status === "failed" && state.dismissed[conversationId] === next.id) next = null;
   if (!ordered && prev && !prev.joined && (next === null || next.id !== prev.id)) return state;
+  // (An older frame, as `ownerSlot` says: none ends while another is active.)
+  if (ordered && next && prev && next.id !== prev.id && isActive(prev.status) && !isActive(next.status)) return state;
   const from = typeof since === "number" ? since : conv.lastSeq;
   let placed = false;
   if (next && prev && prev.id === next.id) {
     if (runRank(next.status) < runRank(prev.status)) return state;
     if (prev.posted) next.posted = true;
     if (prev.greets) next.greets = true;
-    if (ordered && prev.joined) placed = true; // from now on in order with the pushes
+    if (ordered && Number.isSafeInteger(after) && after !== prev.since) {
+      placed = true;
+      delete next.posted;
+    } else if (ordered && prev.joined) placed = true; // from now on in order with the pushes
     else if (prev.joined) next.joined = true;
-    else next.since = prev.since;
+    else {
+      next.since = prev.since;
+      if (!ordered && !prev.again) delete next.again; // (it has answered since: the pushes say so)
+    }
   } else if (next) {
     if (ordered) placed = true;
     else next.joined = true;
@@ -2514,9 +2531,9 @@ export function applyRun(state, conversationId, run, { ordered = true, since, ac
     if (!next.posted && heldReplyAfter(state, conversationId, from)) next.posted = true;
   }
   if (next && ordered && !next.joined && next.status === "running" && isActivity(activity)) next.activity = activity;
-  // A GET of this same running reply has no live fields. It may have left before the drawing even started.
+  // A GET of this same running reply has no live fields. It may have left before the tool even started.
   // Keep what this connection actually saw. A reconnect has already dropped it (clearStreams).
-  if (!ordered && next?.status === "running" && !next.joined && prev?.id === next.id && DRAWING.has(prev.activity)) {
+  if (!ordered && next?.status === "running" && !next.joined && prev?.id === next.id && prev.activity) {
     next.activity = prev.activity;
     if (prev.progress !== undefined) next.progress = prev.progress;
   }
@@ -2536,7 +2553,7 @@ export function applyRun(state, conversationId, run, { ordered = true, since, ac
   }
   let streams = state.streams;
   if (prev && prev.id !== next?.id) streams = without(streams, prev.id);
-  if (next && (next.status !== "running" || next.joined)) streams = without(streams, next.id);
+  if (next && (next.status !== "running" || next.posted)) streams = without(streams, next.id);
   return { ...state, runs: { ...state.runs, [conversationId]: next }, streams };
 }
 
@@ -2573,7 +2590,7 @@ function placeGreetings(state, kept = {}) {
  * dropped. The bubble lays out its whole text on every piece, so its text has an end; the stored message, when it
  * arrives, replaces the bubble whatever was kept here.
  */
-export const STREAM_CHARS = 20000;
+export { STREAM_CHARS };
 
 /**
  * `kept` with `added` after it: `[text, cut]`. Up to STREAM_CHARS, never ending in half a surrogate pair; `cut` when
@@ -2596,18 +2613,25 @@ function streamedUpTo(kept, added, wasCut) {
  * connection's pushes, and its message has not arrived; anything else (an unknown, joined or finished run, another
  * conversation's) is ignored. The stream keeps the first STREAM_CHARS characters of the text and of the thinking;
  * `cut` / `reasoningCut` (only when true) say that more came and was dropped. A delta that changes nothing that is
- * kept returns the same state.
+ * kept returns the same state. What stands there from before this connection (`before`) takes no piece, for some may be
+ * missing between: it stays until the piece after a reset (`anew`) — all that is written so far — takes its place at once.
  */
 export function applyDelta(state, { conversationId, runId, text, reasoning, reset } = {}) {
   const run = state.runs[conversationId];
   if (!run || run.id !== runId || run.status !== "running" || run.posted || run.joined || run.unknown) return state;
   // A replacement draft, unlike an acknowledgement, has no message to clear the bubble. Both the words
   // and thinking (including their length limits) start afresh. The run still accepts the very next piece.
-  if (reset === true) return state.streams[runId] ? { ...state, streams: without(state.streams, runId) } : state;
+  const held = state.streams[runId];
+  const old = held?.before !== undefined;
+  if (reset === true) {
+    if (!held) return state;
+    return { ...state, streams: old ? { ...state.streams, [runId]: { ...held, anew: true } } : without(state.streams, runId) };
+  }
+  if (old && !held.anew) return state;
   const addText = typeof text === "string" ? text : "";
   const addReasoning = typeof reasoning === "string" ? reasoning : "";
-  if (!addText && !addReasoning) return state;
-  const prev = state.streams[runId] ?? { text: "", reasoning: "" };
+  if (!addText && !addReasoning) return old ? { ...state, streams: without(state.streams, runId) } : state;
+  const prev = held && !old ? held : { text: "", reasoning: "" };
   const [nextText, cut] = streamedUpTo(prev.text, addText, Boolean(prev.cut));
   const [nextReasoning, reasoningCut] = streamedUpTo(prev.reasoning, addReasoning, Boolean(prev.reasoningCut));
   const next = { text: nextText, reasoning: nextReasoning };
@@ -2618,17 +2642,24 @@ export function applyDelta(state, { conversationId, runId, text, reasoning, rese
 }
 
 /**
- * A new connection: what was streamed before it is not sent again, so every stream goes; and every run held — in an
- * Agent's conversation or in a group — is known only from before it (`joined`) until a push of this connection names it
- * again, and what its tool was doing then (`activity`) is not shown any more. (A group slot that then says nothing at
- * all is forgotten.)
+ * A new connection: every run held — in an Agent's conversation or in a group — is known only from before it (`joined`)
+ * until a push of this connection names it again, and what its tool was doing then (`activity`) is not shown any more. (A
+ * group slot that then says nothing at all is forgotten.) What was streamed of a reply that was still being written stays
+ * in sight, marked with the position now (`before`): what of the Agent comes after it was posted meanwhile (noteRunPosted),
+ * and all that is written so far takes its place (applyDelta).
  */
 export function clearStreams(state) {
   const settled = Object.values(state.runs).every((r) => !r || r.joined);
   const groupsSettled = Object.values(state.groupRuns).every((slots) => Object.values(slots).every((slot) => slot.joined));
   if (settled && groupsSettled && Object.keys(state.streams).length === 0) return state;
   const runs = {};
+  const streams = {};
   for (const [id, r] of Object.entries(state.runs)) {
+    const stream = r && state.streams[r.id];
+    if (stream) {
+      const { anew: _anew, ...words } = stream;
+      streams[r.id] = { ...words, before: state.conversations[id].position };
+    }
     if (!r || r.joined) runs[id] = r;
     else {
       const { since: _since, activity: _activity, tidyingAt: _tidyingAt, ...rest } = r;
@@ -2645,7 +2676,7 @@ export function clearStreams(state) {
     }
     if (Object.keys(kept).length > 0) groupRuns[id] = kept;
   }
-  return { ...state, runs, streams: {}, groupRuns };
+  return { ...state, runs, streams, groupRuns };
 }
 
 /**
@@ -2729,7 +2760,10 @@ function ownerSlot(prev, run, ordered, from, heldReply, activity, progress) {
     if (prev.posted) slot.posted = true;
     if (ordered && prev.joined) placed = true;
     else if (prev.joined) slot.joined = true;
-    else slot.since = prev.since;
+    else {
+      slot.since = prev.since;
+      if (!ordered && !prevRun.again) delete next.again;
+    }
   } else if (next) {
     if (ordered) placed = true;
     else slot.joined = true;

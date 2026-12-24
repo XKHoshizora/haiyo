@@ -114,7 +114,7 @@ export const APP_CLASSES = new Set(
   form-actions form-first form-later form-more net-line password-input form-status agent-form form-columns form-col form-card form-card-title form-card-icon form-card-sub form-card-head
   gist-back gist-band gist-divider gist-fold gist-leaving gist-rail gist-words
   form-card-toggle form-card-chevron form-card-body form-card-label form-card-summary form-note switch-row form-bar group-avatar group-picture grow head-actions head-dot head-model human-input icon-btn identity-line info-lines inline interfaces-summary interfaces-toggle kv kv-row lab-logo lead
-  list-col list-head list-note list-title lookup-rows lookup-words main-col md md-code md-copy md-host md-link md-note md-plain md-table md-text
+  list-col list-head list-note list-title lookup-rows lookup-words main-col md md-code md-copy md-grow md-host md-link md-note md-plain md-table md-text
   member-actions member-body member-open member-rows people-rows contact-main contact-go contact-quiet quiet-action quiet-danger start-here start-line start-actions in-list row-skeleton rows-skeleton sk-face sk-lines mention-copied mention-empty mention-heading mention-picker mention-shown menu menu-anchor messages mine
   mini-kv modal modal-backdrop modal-body modal-foot modal-head modal-steady modal-wide model-panel msg msg-action msg-divider msg-foot msg-lookups msg-main msg-meta msg-offers msg-time msg-via
   msg-system muted n2 n3 n4 notice notice-actions notice-body notice-ok notice-pause notice-sub notice-warn only-mobile
