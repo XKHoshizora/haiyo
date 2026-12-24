@@ -581,7 +581,8 @@ describe("a reply's citations are beside its text: wherever its text is shown bu
     fireEvent.change(screen.getByLabelText("搜索联系人、群聊、聊天记录"), { target: { value: "春熙路" } });
     await elapse(300);
     const rows = [...document.querySelectorAll(".list-col .row-preview mark")].map((m) => m.closest("button").querySelector(".row-preview").textContent);
-    expect(rows.sort()).toEqual([`安的助手：${STORED}`, `小安：${TYPED}`].sort());
+    // (In a chat between two the row's own name says who the other is.)
+    expect(rows.sort()).toEqual([`安的助手：${STORED}`, TYPED].sort());
   });
 });
 
