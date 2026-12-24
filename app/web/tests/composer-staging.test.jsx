@@ -394,7 +394,7 @@ describe("发送 and why it waits", () => {
     await flush();
     expect(box().value).toBe("下一条");
     expect(chipRow()).toBeNull();
-    expect(within(mine()[0]).getByText(/发送失败/)).toBeTruthy();
+    expect(within(mine()[0]).getByText(/没发出去/)).toBeTruthy();
   });
 
   it("sent here, another conversation opened before it is stored: 已发送 is not said there", async () => {

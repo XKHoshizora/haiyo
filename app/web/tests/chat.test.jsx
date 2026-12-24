@@ -761,7 +761,7 @@ describe("composer", () => {
     expect(document.querySelector(".chat > .notice")).toBeNull();
     const item = screen.getByText("还能发吗", { selector: ".bubble" }).closest("li");
     expect(within(document.querySelector("section.chat")).getAllByText("消息已发出，但被对方拒收了")).toHaveLength(1);
-    expect(item.textContent).not.toMatch(/发送失败|拉黑/);
+    expect(item.textContent).not.toMatch(/没发出去|拉黑/);
     expect(within(item).getAllByRole("button").map((b) => b.textContent.trim())).toEqual(["重试", "删除"]);
     // It is nobody's verdict on the conversation: the next one can be written.
     expect(layer.getSnapshot().model.conversations[D1].canSend).toEqual({ ok: true });
