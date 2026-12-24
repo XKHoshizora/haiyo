@@ -498,7 +498,7 @@ describe("a social conversation I watch (fix round 1, finding 1)", () => {
     fireRail();
     await flush();
     await click(inList().getByText("小助手", { selector: ".row-name" }));
-    await click(inMain().getByRole("tab", { name: "别人" }));
+    await click(inMain().getByRole("tab", { name: "参与的会话" }));
     await click(within(inMain().getByRole("list", { name: "小助手和别人的对话" })).getByText("安的助手", { selector: ".row-name" }).closest("button"));
   }
 

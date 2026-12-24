@@ -234,7 +234,7 @@ export function waitingForMe(state, now = Date.now()) {
   return incomingRequests(state).filter((r) => !isPast(r.expiresAt, now)).length + agentContactsOf(state).waiting.filter((w) => !isPast(w.until, now)).length;
 }
 
-/** Watched groups stay here. A pair I supervise is only in the Agent's 「别人」 tab. */
+/** Watched groups stay here. A pair I supervise is only on the Agent's page, under 参与的会话. */
 export const listedConvs = (state) => state.order.map((id) => state.convs[id]).filter((c) => c && (!isObserved(c) || c.social?.kind === "group"));
 
 /** Why a social conversation cannot be written in, by the service's reason (the plan's error texts); null when it can. */

@@ -70,7 +70,7 @@ async function openAsA(conv) {
   fireEvent.click(within(screen.getByRole("navigation", { name: "主导航" })).getByRole("button", { name: /^Agent/ }));
   await flush();
   await click(within(document.querySelector(".list-col")).getByText("小助手", { selector: ".row-name" }));
-  await click(inMain().getByRole("tab", { name: "别人" }));
+  await click(inMain().getByRole("tab", { name: "参与的会话" }));
   await click(within(inMain().getByRole("list", { name: "小助手和别人的对话" })).getAllByRole("button")[0]);
   return app;
 }

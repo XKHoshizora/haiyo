@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // Agent social, A11b: the 「别人」 tab of an Agent's page: the one question and its three answers, the dry run before a save that would end
-// accesses, the people in, the requests, and 「小助手和别人的对话」 (only the conversations I watch for this Agent). Every line names the Agent (design §8).
+// accesses, the people in, the requests; and 「小助手和别人的对话」 (only the conversations I watch for this Agent), which stands under
+// 参与的会话 and not here. Every line names the Agent (design §8).
 import "./markdown-ready.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
@@ -273,17 +274,36 @@ describe("the people, the requests and the conversations", () => {
     const another = watched(2, AGX, BO);
     const visiting = { ...watched(3, AGX, ANN), myRole: "speaker", social: { participants: ["00000000-0000-4000-8000-0000000000a1", AGX], agents: [{ id: AGX, ownerId: BO }] } };
     await openTab({ convs: [mine, another, visiting] });
+    // (With who may add it, no chats: they would stand twice, and here at the end of the last tab nobody found them.)
+    expect(inMain().queryByRole("list", { name: "小助手和别人的对话" })).toBeNull();
+    await click(inMain().getByRole("tab", { name: "参与的会话" }));
+    expect(inMain().getAllByRole("listitem")[0].textContent).toContain("Agent 私聊");
     const list = inMain().getByRole("list", { name: "小助手和别人的对话" });
     expect(within(list).getAllByRole("button")).toHaveLength(1);
     expect(within(list).getByText("小安")).toBeTruthy();
     expect(within(list).getByText("小安：你好")).toBeTruthy();
+    await click(within(list).getByRole("button"));
+    expect(document.querySelector(".chat")).toBeTruthy();
+  });
+
+  it("a deleted Agent's chats with others are still found on its page, though its 「别人」 is gone", async () => {
+    await openTab({
+      convs: [watched(2, AGX, BO)],
+      more: [{ agent: agentOf(AGX, { handle: "old", name: "老伙计", deleted: true }), principal: { ...agentPrincipal(AGX, "old", "老伙计"), deleted: true } }],
+    });
+    await click(within(document.querySelector(".list-col")).getByRole("button", { name: /^已删除/ }));
+    await click(within(document.querySelector(".list-col")).getByText("老伙计", { selector: ".row-name" }));
+    expect(inMain().queryByRole("tab", { name: "别人" })).toBeNull();
+    await click(inMain().getByRole("tab", { name: "参与的会话" }));
+    expect(within(inMain().getByRole("list", { name: "老伙计和别人的对话" })).getByText("阿波")).toBeTruthy();
   });
 
   it("with nothing yet, it says so; nothing of this is asked while the switch is off (the pill is not even there)", async () => {
     await openTab({ contacts: contactsOf({ rows: [] }) });
     expect(inMain().getByText("还没有人添加小助手。")).toBeTruthy();
     expect(inMain().getByText("没有等你同意的申请。")).toBeTruthy();
-    expect(inMain().getByText("小助手还没有和别人聊过。")).toBeTruthy();
+    await click(inMain().getByRole("tab", { name: "参与的会话" }));
+    expect(inMain().queryByText("小助手和别人的对话")).toBeNull();
   });
 });
 

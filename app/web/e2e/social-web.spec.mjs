@@ -127,7 +127,7 @@ test(`${size}: an owner's Agent is found by its full handle, added with the disc
   await shot(bo.page, "10-remove-agent-dialog");
   await leaveAsk.getByRole("button", { name: "取消" }).click();
 
-  // ── Ann watches it in the Agent's 「别人」 tab, and writes as 主人.
+  // ── Ann finds who may add it in the Agent's 「别人」 tab, and the chat itself under 参与的会话; she writes in it as 主人.
   await openAgentDetail(ann.page, name);
   await ann.page.getByRole("tab", { name: "别人" }).click();
   const tab = ann.page.getByRole("region", { name: "Agent 管理" });
@@ -136,6 +136,7 @@ test(`${size}: an owner's Agent is found by its full handle, added with the disc
   await tall(tab.getByRole("radio").locator(".."));
   expect(await noSideways(ann.page)).toBe(true);
   await shot(ann.page, "11-agent-others-tab");
+  await ann.page.getByRole("tab", { name: "参与的会话" }).click();
   await tab.getByRole("list", { name: `${name}和别人的对话` }).getByRole("button").first().click();
   const watched = chatPane(ann.page, `${name}和${bo.displayName}`);
   await expect(watched).toBeVisible();

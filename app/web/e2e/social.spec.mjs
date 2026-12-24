@@ -111,12 +111,12 @@ for (const [size, contextOptions] of SIZES) {
     // What Bo is sent of the reply is its text: no reasoning, no model, no search words.
     const sent = (await (await bo.request.get(`/api/conversations/${social}/messages`)).json()).messages.find((m) => m.senderId === agent.id);
     for (const key of ["reasoning", "via", "queries"]) expect(sent, key).not.toHaveProperty(key);
-    // Ann: not a row of her main list, and no unread there; it is under the Agent's 「别人」 tab.
+    // Ann: not a row of her main list, and no unread there; it is on the Agent's page, under 参与的会话.
     await ann.page.reload();
     await goTo(ann.page, "消息");
     await expect(listRow(ann.page, `${name}和${bo.displayName}`)).toHaveCount(0);
     await openAgentDetail(ann.page, name);
-    await ann.page.getByRole("tab", { name: "别人" }).click();
+    await ann.page.getByRole("tab", { name: "参与的会话" }).click();
     const tab = ann.page.getByRole("region", { name: "Agent 管理" });
     await tab.getByRole("list", { name: `${name}和别人的对话` }).getByRole("button").first().click();
     const watched = chatPane(ann.page, `${name}和${bo.displayName}`);

@@ -386,6 +386,7 @@ describe("Agent groups", () => {
     const chat = group(BO_OWNER);
     chat.members.find((m) => m.id === BO_OWNER).role = "speaker";
     await openOthersTab({ groups: true, chat });
+    await click(inMain().getByRole("tab", { name: "参与的会话" }));
     const row = screen.getByText(chat.title).closest("button");
     expect(within(row).getByText("群 · 3")).toBeTruthy();
     await click(row);
@@ -777,6 +778,7 @@ describe("my Agent's friends, on its 「别人」 tab", () => {
     expect(lane.removeAgentFriend).toHaveBeenCalledWith(FID);
     expect(toastText()).toBe("已删除。想再聊，可以重新加好友。");
     // The friend chat is among the Agent's conversations, tagged.
+    await click(inMain().getByRole("tab", { name: "参与的会话" }));
     const convs = within(inMain().getByRole("list", { name: "小助手和别人的对话" }));
     expect(convs.getByText("好友")).toBeTruthy();
   });
@@ -838,6 +840,7 @@ describe("the friend chat", () => {
   // (A chat I only watch is reached from my Agent's page: 「打开聊天」 beside the friend, or its row among the Agent's conversations.)
   const openChat = async (options) => {
     const app = await openOthersTab(options);
+    await click(inMain().getByRole("tab", { name: "参与的会话" }));
     await click(within(inMain().getByRole("list", { name: "小助手和别人的对话" })).getByRole("button"));
     return app;
   };

@@ -1233,6 +1233,11 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 }
 .wide-table:is([data-cut="before"], [data-cut="both"]) { --cut-before: 28px; }
 .wide-table:is([data-cut="after"], [data-cut="both"]) { --cut-after: 28px; }
+/* Between the words of two tabs nothing is drawn for 30px and more: a row cut there would fade nothing, and its last word would look like the
+   last. The fade of a row of tabs reaches into that word; a tab the keyboard goes to stops clear of it. */
+.pills { scroll-padding-inline: 56px; }
+.pills:is([data-cut="before"], [data-cut="both"]) { --cut-before: 56px; }
+.pills:is([data-cut="after"], [data-cut="both"]) { --cut-after: 56px; }
 .md table { border-collapse: collapse; font-size: 14px; line-height: 1.45; }
 .md :is(th, td) { min-width: 5em; padding: 5px 10px; border: 1px solid var(--line-strong); text-align: left; vertical-align: top; }
 .md th { background: rgba(var(--purple-soft-rgb), 0.45); font-weight: 600; white-space: nowrap; }

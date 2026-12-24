@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // Errands (托办), W4: S, the conversation of the two Agents, as either owner watches it (plan "The web: every screen state, final copy", S),
-// and where it is listed. The row under the Agent's 「别人」 tab carries the 托办 tag; the header says who can see it (both Agents mine, or two
+// and where it is listed. The row under the Agent's 参与的会话 carries the 托办 tag; the header says who can see it (both Agents mine, or two
 // owners); the banner says whose turn it is, that it is done or ended, with 结束 while it is open; an owner's own words carry 主人. All of it
 // reads the service's `errand` field of S (sync, plan A8b) and nothing else: a social conversation without it is drawn exactly as before.
 import "./markdown-ready.js";
@@ -87,7 +87,7 @@ async function openS(convs, messages, { pick = "小米", api = {} } = {}) {
   fireEvent.click(within(screen.getByRole("navigation", { name: "主导航" })).getByRole("button", { name: /^Agent/ }));
   await flush();
   await click(within(document.querySelector(".list-col")).getByText("小助手", { selector: ".row-name" }));
-  await click(inMain().getByRole("tab", { name: "别人" }));
+  await click(inMain().getByRole("tab", { name: "参与的会话" }));
   const list = () => within(inMain().getByRole("list", { name: "小助手和别人的对话" }));
   if (pick) await click(list().getByText(pick, { selector: ".row-name" }).closest("button"));
   return { ...app, env, list };
@@ -138,7 +138,7 @@ describe("what is said in S is inert (fix round 1, finding 2)", () => {
   });
 });
 
-describe("the row under the Agent's 「别人」 tab", () => {
+describe("the row under the Agent's 参与的会话", () => {
   it("a thread's row carries the Agent tag and the tag 托办; a social conversation that is no errand's has no 托办", async () => {
     const { list } = await openS([twoOwners(), plain()], [wire(S1, 1, AG1, "你好"), wire(S3, 1, AGB, "在吗")], { pick: null });
     const rows = list().getAllByRole("button");

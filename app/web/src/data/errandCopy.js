@@ -164,7 +164,7 @@ export const waitsText = (n) => `${n.y}说要先问问你。`;
 export const endReportLabel = (n) => `转述 · ${n.a}的${n.x}来谈的事 ›`;
 
 // ── S, for either owner as observer
-/** The tag on the list row under the Agent's 「别人」 tab. */
+/** The tag on the list row under the Agent's 参与的会话. */
 export const LIST_TAG = "托办";
 /** The header: both Agents mine, or two owners. */
 export const headerMine = (n) => `这是${n.x}和${n.y}的对话，只有你能看到。`;

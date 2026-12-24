@@ -25,7 +25,7 @@ import { LearnedStrip } from "./LearnedStrip.jsx";
 import { SelfText } from "./SelfText.jsx";
 import { AgentActivity } from "./AgentActivity.jsx";
 import { AgentTimers } from "./Timers.jsx";
-import { AgentOthersTab } from "./AgentOthers.jsx";
+import { AgentOthersChats, AgentOthersTab } from "./AgentOthers.jsx";
 import { CloudStep, CONNECT_COPY, CONNECT_FORGET_COMMAND, CONNECT_ROUTES, PairingStep, RestartLine, connectCopyOf, connectsVia, useHandedOut } from "./ConnectAgent.jsx";
 import { AgentLook } from "./LookPicture.jsx";
 import { Plus, ChevronLeft, Pencil, Pause, Play, Trash2 } from "../icons.js";
@@ -675,8 +675,8 @@ export function AgentsList() {
 }
 
 /**
- * Where it talks: its conversation with me, and the groups it is a member of now (as the conversations held here say,
- * in the chat list's order).
+ * Where it talks: its conversation with me, the groups it is a member of now, and its chats with others, which stand nowhere else (as the
+ * conversations held here say, in the chat list's order).
  */
 function Conversations({ agent }) {
   const { state, dispatch, actions } = useStore();
@@ -717,6 +717,7 @@ function Conversations({ agent }) {
         ))}
         {!id && groups.length === 0 && <li className="rows-empty">{`${agent.name}还没有参与任何会话`}</li>}
       </ul>
+      <AgentOthersChats agent={agent} />
     </>
   );
 }

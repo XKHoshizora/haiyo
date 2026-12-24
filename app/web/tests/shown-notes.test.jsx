@@ -81,17 +81,17 @@ async function openApp2(convs, messages, api = {}, contacts = { mine: [], waitin
     handlers: { agents: () => ({ agents: [agentOf(AG1, { model: { source: "site", id: "free-1" } })] }), models: () => MODELS, agentContacts: () => contacts },
   });
 }
-/** My Agent's page, its 「别人」 tab. */
-async function othersTab() {
+/** My Agent's page, one of its tabs. */
+async function agentTab(name) {
   fireEvent.click(rail(/^Agent/));
   await flush();
   await click(within(document.querySelector(".list-col")).getByText("小助手", { selector: ".row-name" }));
-  await click(inMain().getByRole("tab", { name: "别人" }));
+  await click(inMain().getByRole("tab", { name }));
 }
-/** The social conversation I watch, opened from my Agent's 「别人」 tab. */
+/** The social conversation I watch, opened from my Agent's page. */
 async function openWatched(shownNotes = SHOWN, api) {
   const app = await openApp2([watched()], [wire(SO, 1, ANN, "你知道他爱吃什么吗"), wire(SO, 2, AG1, "他爱吃辣。", shownNotes === null ? {} : { shownNotes })], api);
-  await othersTab();
+  await agentTab("参与的会话");
   await click(within(document.querySelector(".social-convs")).getAllByRole("button")[0]);
   return app;
 }
@@ -158,7 +158,7 @@ describe("the line under my Agent's reply", () => {
       [wire(SO, 1, ANN, "你知道他爱吃什么吗"), wire(SO, 2, AG1, "他爱吃辣。", { shownNotes: SHOWN }), wire(SO, 3, ANN, "还有呢"), wire(SO, 4, AG1, "也爱吃甜。", { shownNotes: [SHOWN[0], SHOWN[1]] })],
       { patchMemoryNote },
     );
-    await othersTab();
+    await agentTab("参与的会话");
     await click(within(document.querySelector(".social-convs")).getAllByRole("button")[0]);
     const item = (seq) => document.querySelector(`ol.messages li[data-msg="m${seq}"]`);
     const rowsOf = (seq) => [...item(seq).querySelectorAll(".shown-notes-block li")];
@@ -188,7 +188,7 @@ describe("the line under my Agent's reply", () => {
 describe("the disclosure where I let people in", () => {
   it("the 「别人」 tab says it once, in the Agent's name, with the way to its memory", async () => {
     await openApp2([], []);
-    await othersTab();
+    await agentTab("别人");
     const line = inMain().getByText(/可能用到保险箱以外的记忆/);
     expect(line.textContent).toBe("小助手和别人聊天时，可能用到保险箱以外的记忆。去记忆宫殿看看");
     expect(within(line).getByRole("link", { name: "去记忆宫殿看看" }).getAttribute("href")).toBe(`/agents/${AG1}`);

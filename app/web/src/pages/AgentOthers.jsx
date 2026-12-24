@@ -1,6 +1,6 @@
-// The 「别人」 tab of an Agent's page (plan A11b; design §1): who may add it (the one question), the people in, the requests waiting, and
-// 「它和别人的对话」. Step 0 mounts it (Agents.jsx, while the site's Agent social switch is on and the Agent is live). Nothing here is drawn
-// or asked while the switch is off; a save that would end accesses is asked first (`dryRun`) and says how many.
+// The 「别人」 tab of an Agent's page (plan A11b; design §1): who may add it (the one question), the people in and the requests waiting; and
+// 「它和别人的对话」, which its tab 参与的会话 shows. Step 0 mounts the tab (Agents.jsx, while the site's Agent social switch is on and the Agent
+// is live). Nothing here is drawn or asked while the switch is off; a save that would end accesses is asked first (`dryRun`) and says how many.
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { isPast } from "../data/deadline.js";
@@ -49,6 +49,49 @@ function ContactIdentity({ subject }) {
   );
 }
 
+/**
+ * 「{名字}和别人的对话」: the chats of this Agent I only watch — with people, with its Agent friends, an errand's — newest first, as rows that
+ * open them. They stand under 参与的会话, below its groups (Agents.jsx), of a deleted Agent too; nothing while there is none.
+ */
+export function AgentOthersChats({ agent }) {
+  const { state, dispatch } = useStore();
+  const observed = state.order
+    .map((id) => state.convs[id])
+    .filter((c) => c && isObserved(c) && (c.social?.agents ?? []).some((a) => a.id === agent.id));
+  if (!socialOn(state) || observed.length === 0) return null;
+  return (
+    <>
+      <h3>{`${agent.name}和别人的对话`}</h3>
+      <ul className="rows social-convs" aria-label={`${agent.name}和别人的对话`}>
+        {observed.map((c) => {
+          const other = (c.social?.participants ?? []).find((id) => id !== agent.id) ?? agent.id;
+          return (
+            <li key={c.id}>
+              <button type="button" className="row" onClick={() => dispatch({ type: "nav/openConv", convId: c.id })}>
+                <Avatar id={other} size={44} />
+                <span className="row-body">
+                  <span className="row-top">
+                    <span className="row-name">{c.social?.kind === "group" ? c.title : nameOf(state, other)}</span>
+                    {c.social?.kind === "group" ? <Tag>群 · {c.members.length}</Tag> : other && state.agents[other] ? <Tag>Agent</Tag> : null}
+                    {/* An errand's thread (托办, W4): the service's `errand` field of S says so, or (until that field comes) one of my
+                        own errand cards names it (viewmodel's `errandThread`, which also draws it inert; re-review M6). */}
+                    {c.errand || c.errandThread ? <Tag>{LIST_TAG}</Tag> : null}
+                    {c.social?.kind === "friends" ? <Tag>{FRIEND_TAG}</Tag> : null}
+                    <time>{c.at}</time>
+                  </span>
+                  <span className="row-sub">
+                    <span className="row-preview">{lastPreview(state, c)}</span>
+                  </span>
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </>
+  );
+}
+
 /** @param {{agent: {id: string, name: string}}} props */
 export function AgentOthersTab({ agent }) {
   const { state, dispatch, actions } = useStore();
@@ -88,13 +131,6 @@ export function AgentOthersTab({ agent }) {
   }, [on, actions, agent.id, stamp, attempt]);
 
   const friends = useMemo(() => friendIds(state).filter((id) => state.people[id]), [state]);
-  const observed = useMemo(
-    () =>
-      state.order
-        .map((id) => state.convs[id])
-        .filter((c) => c && isObserved(c) && (c.social?.agents ?? []).some((a) => a.id === agent.id)),
-    [state.order, state.convs, agent.id],
-  );
   if (!on) return null;
   if (held === "failed") return <ReadFailure retry={() => { setHeld(null); setAttempt((n) => n + 1); }} />;
   if (held === null || form === null) return <p className="muted">正在读取…</p>;
@@ -237,38 +273,6 @@ export function AgentOthersTab({ agent }) {
 
       {/* Agent friends: its friends, what it asked for and who asks it (pages/AgentFriends.jsx). */}
       <AgentFriends agent={agent} />
-
-      <h3>{`${agent.name}和别人的对话`}</h3>
-      {observed.length === 0 ? (
-        <p className="muted">{`${agent.name}还没有和别人聊过。`}</p>
-      ) : (
-        <ul className="rows social-convs" aria-label={`${agent.name}和别人的对话`}>
-          {observed.map((c) => {
-            const other = (c.social?.participants ?? []).find((id) => id !== agent.id) ?? agent.id;
-            return (
-              <li key={c.id}>
-                <button type="button" className="row" onClick={() => dispatch({ type: "nav/openConv", convId: c.id })}>
-                  <Avatar id={other} size={44} />
-                  <span className="row-body">
-                    <span className="row-top">
-                      <span className="row-name">{c.social?.kind === "group" ? c.title : nameOf(state, other)}</span>
-                      {c.social?.kind === "group" ? <Tag>群 · {c.members.length}</Tag> : other && state.agents[other] ? <Tag>Agent</Tag> : null}
-                      {/* An errand's thread (托办, W4): the service's `errand` field of S says so, or (until that field comes) one of my
-                          own errand cards names it (viewmodel's `errandThread`, which also draws it inert; re-review M6). */}
-                      {c.errand || c.errandThread ? <Tag>{LIST_TAG}</Tag> : null}
-                      {c.social?.kind === "friends" ? <Tag>{FRIEND_TAG}</Tag> : null}
-                      <time>{c.at}</time>
-                    </span>
-                    <span className="row-sub">
-                      <span className="row-preview">{lastPreview(state, c)}</span>
-                    </span>
-                  </span>
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      )}
 
       {ask !== null && (
         <Modal

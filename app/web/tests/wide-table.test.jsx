@@ -93,5 +93,8 @@ describe("a table that goes on past its box", () => {
     expect(said(".wide-table[data-cut]", "--cut-after")).toEqual(["0px"]);
     expect(said('.wide-table:is([data-cut="before"], [data-cut="both"])', "--cut-before")).toEqual(["28px"]);
     expect(said('.wide-table:is([data-cut="after"], [data-cut="both"])', "--cut-after")).toEqual(["28px"]);
+    // Two tabs' words stand 30px apart and more: the fade is wider than that, so there is always a word in it.
+    expect(said('.pills:is([data-cut="after"], [data-cut="both"])', "--cut-after")).toEqual(["56px"]);
+    expect(said('.pills:is([data-cut="before"], [data-cut="both"])', "--cut-before")).toEqual(["56px"]);
   });
 });
