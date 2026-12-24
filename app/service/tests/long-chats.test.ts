@@ -67,10 +67,10 @@ const iso = (day: number | null | undefined): string => (day == null ? "no day" 
 const daysOf = (chat: Chat): Map<number, number> => new Map(longer(chat).lines.filter((l) => l.n > 0).map((l) => [l.n, Math.floor((l.at.getTime() + 8 * 3_600_000) / DAY) * DAY]));
 
 it("what a line names a day for happens on that day", () => {
-  // (The held out ones were checked so where they were written: their days are not told here.)
-  const seen = chats.filter((c) => !c.heldout);
-  expect(Object.keys(HAPPENS)).toEqual(seen.map((c) => c.id));
-  const wrong = seen.flatMap((c) => {
+  // (From lc-13 on they were checked so where they were written, held out as they were: their days are not told here.)
+  const told = chats.filter((c) => c.id in HAPPENS);
+  expect(told).toHaveLength(12);
+  const wrong = told.flatMap((c) => {
     const days = daysOf(c);
     return HAPPENS[c.id]!.flatMap(([named, happening]) => {
       const says = dayNamed(c.lines[named - 1]!.text, days.get(named)!);
@@ -109,6 +109,6 @@ it("a date in a right answer, with its month, is one that somebody has named by 
   expect(wrong).toEqual([]);
 });
 
-it("the first twelve have been measured with, the last six are held out", () => {
-  expect(chats.map((c) => c.heldout)).toEqual([...Array(12).fill(false), ...Array(6).fill(true)]);
+it("the first eighteen have been measured with, the last six are held out", () => {
+  expect(chats.map((c) => c.heldout)).toEqual([...Array(18).fill(false), ...Array(6).fill(true)]);
 });

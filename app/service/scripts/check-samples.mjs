@@ -375,9 +375,9 @@ const SPECS = [
     dir: 'long-chats',
     prefix: 'lc',
     idDigits: 2,
-    total: 18,
-    langCounts: { zh: 9, ja: 5, en: 4 },
-    // (The first twelve have been measured with; the last six are held out. There are no halves to weigh.)
+    total: 24,
+    langCounts: { zh: 12, ja: 7, en: 5 },
+    // (The first eighteen have been measured with; the last six are held out. There are no halves to weigh.)
     balancedCount: 0,
     fields: ['id', 'heldout', 'lang', 'persona', 'owner', 'lines', 'questions'],
     texts: ['persona', 'owner', 'lines', 'questions'],
