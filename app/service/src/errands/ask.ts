@@ -18,7 +18,7 @@ import type { SocialEvents } from "../social/events.ts";
 import { orderedPair, lockPairs } from "../social/pair.ts";
 import type { Judge } from "../judge/client.ts";
 import { handleOf } from "../principals/store.ts";
-import { remarksGiven } from "../principals/remarks.ts";
+import { remarksGiven, withRemarks } from "../principals/remarks.ts";
 import { closedBySubject, discoverable, discoverableSql, reach } from "../social/reach.ts";
 import { type AskedAgent, type AskRecord, forgetRecord, type KeyVerdict, readRecord, saidSha256, storeRecord, storeRetryChoices } from "./askback.ts";
 import { intentScored, reserveContinues, reserveIntent, saysNothing, saysWhat } from "./judge.ts";
@@ -1245,8 +1245,7 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[], until
     const rows = people ? [...agents, ...(await friendRows(q, run.ownerId, stored))] : agents;
     // 备注名, slice 2: the names A gave these candidates are names of theirs here — this is A's own conversation (the tool is offered
     // nowhere else). Read through the same reader as the rows (`redecide`'s transaction sees an edit made meanwhile).
-    const remarks = await remarksGiven(q, run.ownerId, rows.map((r) => r.id));
-    return remarks.size === 0 ? rows : rows.map((r) => (remarks.has(r.id) ? { ...r, remark: remarks.get(r.id)! } : r));
+    return withRemarks(q, run.ownerId, rows);
   };
   const back = await askBackFor(deps, run, seqs);
   if (back === "unreadable") {
