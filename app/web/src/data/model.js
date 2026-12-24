@@ -2023,13 +2023,15 @@ export const selfTextOf = (answer) => (Array.isArray(answer?.lines) ? answer.lin
 /** How my new notes are sorted, as `GET /api/me` says it: "auto" (the default), "vault" or "open". */
 export const newNotesOf = (me) => (me?.newNotes === "vault" || me?.newNotes === "open" ? me.newNotes : "auto");
 
-/** The model I chose to tidy my memory, as `GET /api/me` says it: a site or a provider model, else null (the site's). */
-export const memoryModelOf = (me) => {
-  const m = me?.memoryModel;
+/** A model as the service names it: a site or a provider model, else null. */
+const wireModel = (m) => {
   if (m?.source === "site" && typeof m.id === "string") return { source: "site", id: m.id };
   if (m?.source === "provider" && typeof m.providerId === "string" && typeof m.model === "string") return { source: "provider", providerId: m.providerId, model: m.model };
   return null;
 };
+
+/** The model I chose to tidy my memory, as `GET /api/me` says it; null: the site's. */
+export const memoryModelOf = (me) => wireModel(me?.memoryModel);
 
 /** The one language my notes are written in, as `GET /api/me` says it: one of the codes, else null (automatic). */
 export const memoryLanguageOf = (me) => (isMemoryLanguage(me?.memoryLanguage) ? me.memoryLanguage : null);
@@ -2453,6 +2455,9 @@ function wireRun(run) {
   if (Number.isSafeInteger(run.redraws) && run.redraws > 0) out.redraws = run.redraws;
   // No answer came the time before: it is being tried again by itself. (A push of what its tool does says it no more: it has answered.)
   if (run.again === true) out.again = true;
+  // The model a failed reply asked, which need not be the Agent's now. (Of a site model another one stood in for: only that it was the site's.)
+  const asked = wireModel(run.asked) ?? (run.asked?.source === "site" ? { source: "site" } : null);
+  if (asked) out.asked = asked;
   return out;
 }
 

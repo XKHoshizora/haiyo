@@ -2553,7 +2553,10 @@ waits is 409 `busy_run` (no second run). A 429 is passing whatever its cause, al
 an owner's own key: that owner learns why after the retries (about 2.3 minutes).
 
 **Run**: `{"id", "status": "queued" | "running" | "done" | "failed" | "stopped" | "cancelled", "error"?, "retryable",
-"retryableUntil"?, "resetsAt"?, "greets"?, "again"?}`. `again` (only ever `true`, while `queued` or `running`): an automatic retry, for no
+"retryableUntil"?, "resetsAt"?, "greets"?, "again"?, "asked"?}`. `asked` (only when `failed`): the model its call was made to, written as an Agent's
+`model` is, which the Agent may have been given another of since — word the failure by this one. Absent when no call of it was admitted (a key that
+cannot be used is then a provider's: only its owner's own provider has one to refuse) and for an external Agent's; a site model's `id` is absent when
+another of the site's models was answering in its place. `again` (only ever `true`, while `queued` or `running`): an automatic retry, for no
 answer came the time before (Automatic retry); a `run` push with `activity` leaves it out, the model having answered. `greets` (only ever `true`): a new Agent's first reply (Agents, `POST /api/agents`):
 the client says the Agent is greeting you while it is written; such a run is never `retryable`. `error`: for `failed` why (`provider_rejected`, `provider_unpaid`, `provider_unavailable`, `address_not_allowed`, `no_quota`,
 `context_too_small` — the model's context cannot hold your newest message, or 200 tokens of it, after the persona —,

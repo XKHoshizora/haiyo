@@ -137,7 +137,7 @@ describe("a new Agent's greeting", () => {
     expect(await messagesOf(owner, agent.conversationId)).toEqual([]);
     expect(await runsOf(agent.conversationId)).toEqual([{ status: "failed", error: "provider_rejected", greets: true, lane: "own" }]);
     const shown = (await api(app, owner, "GET", `/api/conversations/${agent.conversationId}/run`)).json.run;
-    expect(shown).toEqual({ id: expect.any(String), status: "failed", error: "provider_rejected", retryable: false, greets: true });
+    expect(shown).toEqual({ id: expect.any(String), status: "failed", error: "provider_rejected", retryable: false, greets: true, asked: FAST });
     // Its owner's message starts the set-up: an ordinary reply, told nothing of greeting.
     expect((await api(app, owner, "POST", `/api/conversations/${agent.conversationId}/messages`, { text: "你好", clientTxn: "g-c-1" })).status).toBe(201);
     gateway.reply("你好！你最想让我帮你做什么？");

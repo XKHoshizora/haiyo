@@ -522,7 +522,7 @@ describe("in the Agent's own conversation", () => {
       ["failed", 1, runs[0]!.id],
       ["failed", 2, runs[0]!.id],
     ]);
-    expect(await slot(owner, conv)).toEqual({ id: runs[2]!.id, status: "failed", error: "provider_unavailable", retryable: true });
+    expect(await slot(owner, conv)).toEqual({ id: runs[2]!.id, status: "failed", error: "provider_unavailable", retryable: true, asked: FAST });
     expect([metrics("auto_retry_scheduled"), metrics("auto_retry_ran"), metrics("auto_retry_gave_up", '"why":"attempts"')]).toEqual([2, 2, 1]);
   });
 

@@ -14,7 +14,7 @@ import { externalViewSql } from "./routes.ts";
 import { readOwnedAgent } from "./store.ts";
 import { placeOfType, type Place } from "../social/place.ts";
 import type { ConversationType } from "../conversations/store.ts";
-import { dismissRun, externalRoute, groupRuns, groupRunsIn, haltAgents, latestOwnRuns, redrawPicture, retryRun, stopRun, toWireRun, wireRunSchema, withRefusedRoutes, type RunRow, type StopResult } from "./runs.ts";
+import { dismissRun, externalRoute, groupRuns, groupRunsIn, haltAgents, latestOwnRuns, redrawPicture, retryRun, stopRun, toWireRun, wireRunSchema, type RunRow, type StopResult } from "./runs.ts";
 
 const RUN_BATCH_SIZE = 128;
 const empty = z.object({});
@@ -81,7 +81,6 @@ export function registerRunRoutes(app: FastifyInstance, { readLimit }: { readLim
     return answers;
   };
   const failedOwn = async (q: Queryable, readerId: string, agentId: string, run: RunRow) => {
-    await withRefusedRoutes(q, [run]);
     // External Agents (S8, its switch on): the same owner query carries the Agent's standing (S1's expression, through the owner's view
     // column); an external Agent's failure is retryable while it can reply — bound (`canReply`, §2.2), never by a model's route.
     if (externalWire() !== null) {

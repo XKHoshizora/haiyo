@@ -141,6 +141,9 @@ export async function modelUsable(q: Queryable, config: RouteConfig, agent: Pick
 /** The upstream a provider model is called at: its provider, its interface and that interface's address (design §8). */
 export const providerUpstream = (providerId: string, via: ModelCall["protocol"], baseUrl: string): string => `provider:${providerId}:${via}@${baseUrl}`;
 
+/** The provider a recorded route (`routeOf`) called; null for a site model's, or none. */
+export const providerOfRoute = (route: string | null | undefined): string | null => /^provider:([^:]+):/.exec(route ?? "")?.[1] ?? null;
+
 
 /** The mark asks the same question as a reply carrying a recording. A relay answered 200 on
  * Chat having silently dropped the recording. Discovery's saved interfaces (provider_endpoints)

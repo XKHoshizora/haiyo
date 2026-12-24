@@ -323,7 +323,7 @@ describe("stopping, pausing, failing", () => {
     expect(await holds()).not.toBe("0");
 
     expect(await api(app, owner, "POST", `/api/conversations/${conv}/runs/${ticket.id}/stop`)).toEqual({ status: 200, json: { ok: true } });
-    expect(await latestRun(owner, conv)).toEqual({ id: ticket.id, status: "failed", error: "provider_unavailable", retryable: true });
+    expect(await latestRun(owner, conv)).toEqual({ id: ticket.id, status: "failed", error: "provider_unavailable", retryable: true, asked: FAST });
     await s.next((e) => isRun(conv, "failed")(e) && e.run.id === ticket.id);
     expect(await holds()).toBe("0");
     expect(await usageOf(ticket.id)).toEqual([{ outcome: "failed", source: "site", model: "fast", estimated: true }]);
@@ -452,7 +452,7 @@ describe("stopping, pausing, failing", () => {
     }
     expect(await fromAgent(owner, conv, agent.id)).toEqual([]);
     const run = await latestRun(owner, conv);
-    expect(run).toEqual({ id: run.id, status: "failed", error: "busy", retryable: true });
+    expect(run).toEqual({ id: run.id, status: "failed", error: "busy", retryable: true, asked: FAST });
     // The true cost (100 × 1 + 20 × 2 micro-points) is recorded and wholly forgiven: no allowance, no balance used.
     const records = await db.query(
       `select outcome, cost_micro::text as cost, free_micro::text as free, balance_micro::text as balance, forgiven_micro::text as forgiven
@@ -473,7 +473,7 @@ describe("stopping, pausing, failing", () => {
     await app.agentWorker.runOnce();
     expect(await fromAgent(owner, conv, agent.id)).toEqual([]);
     const run = await latestRun(owner, conv);
-    expect(run).toEqual({ id: run.id, status: "failed", error: "provider_rejected", retryable: false });
+    expect(run).toEqual({ id: run.id, status: "failed", error: "provider_rejected", retryable: false, asked: FAST });
     expect((await s.next(isRun(conv, "failed"))).run).toEqual(run);
     expect((await usageOf(run.id))[0]).toMatchObject({ outcome: "failed" });
     expect(await holds()).toBe("0");
@@ -486,7 +486,7 @@ describe("stopping, pausing, failing", () => {
     await app.agentWorker.runOnce();
     expect(await fromAgent(owner, conv, agent.id)).toEqual([]);
     const failed = await latestRun(owner, conv);
-    expect(failed).toEqual({ id: failed.id, status: "failed", error: "provider_unavailable", retryable: true });
+    expect(failed).toEqual({ id: failed.id, status: "failed", error: "provider_unavailable", retryable: true, asked: FAST });
 
     gateway.reply("这次好了。");
     const retried = await api(app, owner, "POST", `/api/conversations/${conv}/runs/retry`, { runId: await latestRunId(db, conv) });

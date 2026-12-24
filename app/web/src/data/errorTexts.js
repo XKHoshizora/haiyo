@@ -741,6 +741,8 @@ const RUN_ENDED_IN_GROUP = {
 };
 /** The failures that are the Agent's model's own — it refuses, cannot be reached or is not there: its owner may give the Agent another one (换一个模型). */
 export const ANOTHER_MODEL_HELPS = new Set(["provider_rejected", "provider_unpaid", "provider_unavailable", "address_not_allowed", "model_refused", "answer_refused", "model_gone"]);
+/** The failures whose 重试 the service offers only once what refused is no longer in the way (the model is back, or is called another way). */
+export const OVER_ONCE_RETRYABLE = new Set(["model_gone", "model_refused", "content_refused"]);
 /** A site model's key and address are the site's: the owner can only wait or choose another model. */
 const siteModelFailed = (retry) => `站点提供的这个模型暂时用不了，请${retry ? "稍后重试，或" : ""}换一个模型。`;
 const SITE_MODEL_CODES = ["provider_rejected", "provider_unpaid", "provider_unavailable", "address_not_allowed"];
@@ -752,11 +754,13 @@ const RUN_CANCELLED = {
 /**
  * The status line of a reply that failed or was cancelled (`Run`): why, in Chinese; "" when nothing went wrong (done,
  * stopped, running, or cancelled with no reason: a new topic left it nothing to answer, or the Agent's others' daily
- * budget was spent by the time a reply someone else called for was to start). `source` is where the Agent's model
+ * budget was spent by the time a reply someone else called for was to start). `source` is where the model it asked
  * comes from ("site" | "provider"; unknown: as for a provider): a site model's key or address is not the owner's to fix.
+ * `over`: what stopped it is gone since (another model, points again) — nothing is left to see to, and no model of now is spoken of.
  */
-export function runFailureText(run, now = Date.now(), source = null, suggestRetry = true) {
+export function runFailureText(run, now = Date.now(), source = null, suggestRetry = true, over = false) {
   if (!run) return "";
+  if (over) return `${run.error === "no_quota" ? "当时点数不够，这次没有回复。" : "当时用的模型没能回复。"}${suggestRetry ? "现在可以重试。" : ""}`;
   if ((run.status === "failed" || run.status === "cancelled") && Object.hasOwn(RUN_ENDED_IN_GROUP, run.error ?? "")) return RUN_ENDED_IN_GROUP[run.error];
   if (run.status === "failed") {
     if (run.error === "no_quota") return noQuotaText({ resetsAt: run.resetsAt ?? null }, now);

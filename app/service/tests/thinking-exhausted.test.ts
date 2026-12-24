@@ -48,7 +48,7 @@ describe("thinking_exhausted", () => {
     expect(await app.agentWorker.runOnce()).toBe(true);
 
     const run = (await api(app, owner, "GET", `/api/conversations/${agent.conversationId}/run`)).json.run;
-    expect(run).toEqual({ id: run.id, status: "failed", error: "thinking_exhausted", retryable: true });
+    expect(run).toEqual({ id: run.id, status: "failed", error: "thinking_exhausted", retryable: true, asked: expect.objectContaining({ source: "site" }) });
     const messages = (await api(app, owner, "GET", `/api/conversations/${agent.conversationId}/messages`)).json.messages;
     expect(messages.filter((m: { senderId: string }) => m.senderId === agent.id)).toEqual([]);
     expect(await recordsOf(owner.id)).toEqual([{ purpose: "reply", outcome: "failed", estimated: false, input: 11, output: 19, cost: String(11 * 1 + 19 * 2) }]);

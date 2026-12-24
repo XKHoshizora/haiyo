@@ -126,7 +126,7 @@ describe("a model upstream that misbehaves", () => {
     expect(await timed.agentWorker.runOnce()).toBe(true);
     expect((await hold.reached).signal.aborted).toBe(true);
     expect(await fromAgent(owner, conv, agent.id, timed)).toEqual([]);
-    expect(await settled(owner, conv, { status: "failed", error: "took_too_long", retryable: true }, timed)).toMatchObject({ cost: "0" });
+    expect(await settled(owner, conv, { status: "failed", error: "took_too_long", retryable: true, asked: FAST }, timed)).toMatchObject({ cost: "0" });
   });
 
   it("a stream the upstream cuts off midway: what it said is discarded, nothing posted, failed; no usage reported: it costs nothing", async () => {
@@ -143,7 +143,7 @@ describe("a model upstream that misbehaves", () => {
       // The owner saw it streaming; it is not kept.
       expect(s.events.filter((e) => e.type === "delta").map((e) => e.text).join("")).toBe("说到一半就断了，");
       expect([name, await fromAgent(owner, conv, agent.id)]).toEqual([name, []]);
-      const record = await settled(owner, conv, { status: "failed", error: "provider_unavailable", retryable: true });
+      const record = await settled(owner, conv, { status: "failed", error: "provider_unavailable", retryable: true, asked: FAST });
       expect([name, record]).toMatchObject([name, { estimated: true, output: 0, cost: "0" }]);
     }
   });
@@ -153,20 +153,20 @@ describe("a model upstream that misbehaves", () => {
     gateway.fail("provider_unavailable");
     await say(down.owner, down.conv, "你好");
     await app.agentWorker.runOnce();
-    expect(await settled(down.owner, down.conv, { status: "failed", error: "provider_unavailable", retryable: true })).toMatchObject({ cost: "0" });
+    expect(await settled(down.owner, down.conv, { status: "failed", error: "provider_unavailable", retryable: true, asked: FAST })).toMatchObject({ cost: "0" });
 
     // Nothing to change on this side: once the account has money again, 重试 is the way.
     const unpaid = await owned("unpaid");
     gateway.fail("provider_unpaid");
     await say(unpaid.owner, unpaid.conv, "你好");
     await app.agentWorker.runOnce();
-    expect(await settled(unpaid.owner, unpaid.conv, { status: "failed", error: "provider_unpaid", retryable: true })).toMatchObject({ cost: "0" });
+    expect(await settled(unpaid.owner, unpaid.conv, { status: "failed", error: "provider_unpaid", retryable: true, asked: FAST })).toMatchObject({ cost: "0" });
 
     const refused = await owned("refused");
     gateway.fail("provider_rejected");
     await say(refused.owner, refused.conv, "你好");
     await app.agentWorker.runOnce();
-    expect(await settled(refused.owner, refused.conv, { status: "failed", error: "provider_rejected", retryable: false })).toMatchObject({ cost: "0" });
+    expect(await settled(refused.owner, refused.conv, { status: "failed", error: "provider_rejected", retryable: false, asked: FAST })).toMatchObject({ cost: "0" });
     expect(await fromAgent(refused.owner, refused.conv, refused.agent.id)).toEqual([]);
   });
 
@@ -186,7 +186,7 @@ describe("a model upstream that misbehaves", () => {
       gateway.fail(code, { status });
       await say(w.owner, w.conv, "你好");
       await app.agentWorker.runOnce();
-      expect([name, await settled(w.owner, w.conv, { status: "failed", error: code, retryable: true })]).toMatchObject([name, { cost: "0" }]);
+      expect([name, await settled(w.owner, w.conv, { status: "failed", error: code, retryable: true, asked: FAST })]).toMatchObject([name, { cost: "0" }]);
     }
     expect(metrics()).toEqual([
       { metric: "upstream_refused", status: 429 },
@@ -202,7 +202,7 @@ describe("a model upstream that misbehaves", () => {
       gateway.fail(code, status ? { status } : {});
       await say(w.owner, w.conv, "你好");
       await app.agentWorker.runOnce();
-      await settled(w.owner, w.conv, { status: "failed", error: code, retryable: code === "provider_unavailable" });
+      await settled(w.owner, w.conv, { status: "failed", error: code, retryable: code === "provider_unavailable", asked: FAST });
     }
     expect(metrics()).toEqual([]);
   });
@@ -213,7 +213,7 @@ describe("a model upstream that misbehaves", () => {
     await say(owner, conv, "你好");
     await app.agentWorker.runOnce();
     expect(await fromAgent(owner, conv, agent.id)).toEqual([]);
-    expect(await settled(owner, conv, { status: "failed", error: "provider_unavailable", retryable: true })).toMatchObject({ cost: "0" });
+    expect(await settled(owner, conv, { status: "failed", error: "provider_unavailable", retryable: true, asked: FAST })).toMatchObject({ cost: "0" });
   });
 
   it("a 50 000-character answer: its first 8 000 characters are posted, marked truncated; settled on what was produced", async () => {
