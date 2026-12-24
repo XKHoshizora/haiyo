@@ -3,7 +3,7 @@
 //   node scripts/dev/load/run.mjs --people 200 --online 60 [--minutes 4] [--seed 1] [--out result.json]
 //
 // It makes a throwaway database of its own beside the test database (database.mjs: runs side by side do not touch each other's), writes a
-// world into it (world.mjs, seed.mjs), starts the service as the browser suite does (one process, its default 10 connections and 16 replies
+// world into it (world.mjs, seed.mjs), starts the service as the browser suite does (one process, its own number of connections and 16 replies
 // at once) with a model and a judgement model of its own (stubs.mjs), lets people in one after another, plays the evening (evening.mjs,
 // client.mjs: the web client's own engine), has the service say goodbye to every page at the same moment as a deploy does, and writes what it
 // measured: one JSON (--out) and a short table — times, and how many statements a sync, a message and a read marker ask (counts.mjs), which

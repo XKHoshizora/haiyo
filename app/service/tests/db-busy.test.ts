@@ -3,15 +3,15 @@ import { loadConfig } from "../src/config.ts";
 import { api, signUp } from "./helpers/actors.ts";
 import { useApp } from "./helpers/harness.ts";
 
-/** The pool has 10 connections; a request that cannot get one within DB_ACQUIRE_TIMEOUT_MS is 503 busy. */
+/** The pool has so many connections (db.ts); a request that cannot get one within DB_ACQUIRE_TIMEOUT_MS is 503 busy. */
 const ACQUIRE_MS = 300;
 const { app, db } = useApp({ env: { DB_ACQUIRE_TIMEOUT_MS: String(ACQUIRE_MS) } });
 
 const BUSY = { status: 503, json: { error: "busy" } };
 
-/** Takes every connection of the app's pool until the returned function gives them back. */
-async function drainPool(): Promise<() => void> {
-  const held = await Promise.all(Array.from({ length: 10 }, () => db.pool.connect()));
+/** Takes `count` connections of the app's pool, every one unless said, until the returned function gives them back. */
+async function drainPool(count = db.pool.options.max!): Promise<() => void> {
+  const held = await Promise.all(Array.from({ length: count }, () => db.pool.connect()));
   return () => {
     for (const c of held) c.release();
   };
@@ -37,6 +37,16 @@ describe("waiting for a database connection (DB_ACQUIRE_TIMEOUT_MS)", () => {
       release();
     }
     expect(await api(app, null, "GET", "/api/health")).toEqual({ status: 200, json: { ok: true } });
+  });
+
+  it("ten who wait for one another, each with a connection in hand (as they write into one chat at once), leave the rest of the site served", async () => {
+    const a = await signUp(app, "alice");
+    const release = await drainPool(10);
+    try {
+      expect((await api(app, a, "GET", "/api/sync")).status).toBe(200);
+    } finally {
+      release();
+    }
   });
 
   it("also where Better Auth meets it first — looking up the session, signing in — : 503 busy, not 401 or 500", async () => {

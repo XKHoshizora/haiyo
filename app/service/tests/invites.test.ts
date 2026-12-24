@@ -135,13 +135,16 @@ describe("invite codes good for several sign-ups", () => {
     }
   });
 
-  test("a burst of 20 verifications on a pool of 10 connections for a code with 5 uses: exactly 5 succeed, all answer, none times out", async () => {
+  test("a burst of 20 verifications with 10 connections for a code with 5 uses: exactly 5 succeed, all answer, none times out", async () => {
     // Twenty sign-ups would not fit under the cap of a 5-use code: made on a 20-use one, narrowed to 5 before the links.
     const { code } = await makeInvite(db, { ttlHours: 1, uses: 20 });
     for (let i = 0; i < 20; i++) expect(await register(code, `b${i}`)).toEqual(CREATED);
     await db.query("update invites set max_uses = 5 where code_hash = $1", [hashInviteCode(code)]);
+    // (Twice as many as there are connections: one that needed a second to go on would wait for ever.)
+    const taken = await Promise.all(Array.from({ length: db.pool.options.max! - 10 }, () => db.pool.connect()));
     const started = Date.now();
     const results = await Promise.all(Array.from({ length: 20 }, (_, i) => verify(`b${i}`)));
+    for (const c of taken) c.release();
     expect(results.map((r) => r.status)).toEqual(Array(20).fill(302));
     expect(results.filter((r) => OK(r.to))).toHaveLength(5);
     expect(results.filter((r) => r.to.includes("error=INVITE_USED_UP"))).toHaveLength(15);

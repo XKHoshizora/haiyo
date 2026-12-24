@@ -935,16 +935,19 @@ export class DbAgentPort implements AgentPort {
       consulting = offer?.tools.some((t) => t.name === CONSULT_OWNER) === true;
       // Only a reply offered tools says its language (`REPLY_LANGUAGE`), and not one nobody called for. The message answered: in
       // the Agent's own conversation its owner's latest at or before what the run covers; in a group the latest call it answers.
-      if (offer !== null && !unasked && state.tap_only) {
-        replyLanguage = detectLanguage(continued?.text ?? "") ?? undefined;
-      } else if (offer !== null && !unasked) {
-        const answered = await t.query<{ text: string | null }>(
+      if (offer !== null && !unasked) {
+        const answered = state.tap_only ? continued : (await t.query<{ text: string | null }>(
           away
             ? "select body ->> 'text' as text from messages where conversation_id = $1 and seq = $2"
             : "select body ->> 'text' as text from messages where conversation_id = $1 and sender_id = $3 and kind in ('text', 'file') and (body -> 'fixed') is distinct from 'true'::jsonb and seq <= $2 order by seq desc limit 1",
           away ? [run.conversationId, calls[calls.length - 1] ?? 0] : [run.conversationId, covers, agent.ownerId],
-        );
-        replyLanguage = detectLanguage(answered.rows[0]?.text ?? "") ?? undefined;
+        )).rows[0];
+        // Without the names in it, as far as this reply has read them for something else: whoever is here, and in the Agent's own
+        // conversation its owner's friends and whomever they gave a name. Nobody is read for this alone.
+        replyLanguage = detectLanguage(answered?.text ?? "", [
+          agent.name, displayName, ...[...(scene?.agents ?? []), ...(scene?.members ?? [])].map((m) => m.name), socialScene?.other.name ?? null,
+          ...(remarkedRead?.names ?? []).flatMap((n) => [n.remark, n.name]), ...(friendsRead?.names.flat() ?? []),
+        ]) ?? undefined;
       }
       // A reply offered tools numbers the files its context labels (`[文件 〔f1〕：name]`), so that its file tool can name
       // them and its text cite them (tools/refs.ts) — afresh for each plan, and in a plan only those of the messages it can
@@ -1122,12 +1125,12 @@ export class DbAgentPort implements AgentPort {
     if (cause && !opening && !unprompted && !answer) return { end: NOTHING_LEFT };
     const person = answer && !answer.agent ? answer.senderId : null;
     if (person && person !== agent.ownerId) zone = await personZone(t, person);
-    const language = answer ? detectLanguage(answer.text) ?? undefined : undefined;
+    const ownName = owner.rows[0]!.display_name;
+    const language = answer ? detectLanguage(answer.text, [agent.name, ownName, ...roster.map((m) => m.name), ...people.map((p) => p.name)]) ?? undefined : undefined;
     const { look, groupLook } = person ? replyLook(state, "group", false, null) : { look: "", groupLook: {} };
     const title = friend ? null : await loadGroupTitle(t, run.conversationId);
     // What it has to talk about: its own notes outside the vault, as any conversation with others is shown them (never those about
     // its owner, never hearsay), recorded for its owner like a visitor's reply; and what it did in this room, never elsewhere.
-    const ownName = owner.rows[0]!.display_name;
     const own = start ? await loadNotes(t, { ...agent, sharedNotes: false }, { place: "social", to: null }) : null;
     const notes = own && fitNotes(own, "social", zone, ownName, passageBudget(resolved.contextTokens, resolved.call.maxOutputTokens, config.memory.passageShare), planned).notes.self;
     const quiet = start ? quietLabel(await quietHours(t, run.conversationId)) : "";

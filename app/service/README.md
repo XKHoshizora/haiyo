@@ -370,8 +370,8 @@ answered 503 `busy`. Only statements count, not the time between them, so a long
 blobs is not cut off; migrations run on their own connection and are not subject to it.
 Every connection of the pool has Postgres' `jit` off: compiling a statement took seconds where running it takes milliseconds.
 `SEARCH_STATEMENT_TIMEOUT_MS` (default 3 s) is the same for each batch of a search (see Search).
-`DB_ACQUIRE_TIMEOUT_MS` (default 10 s): the pool has 10 connections; a request that cannot get one within
-this long (or whose new connection takes longer to open) is answered 503 `busy`.
+`DB_ACQUIRE_TIMEOUT_MS` (default 10 s): the pool has 20 connections (`src/db.ts`, which says why so many); a request that
+cannot get one within this long (or whose new connection takes longer to open) is answered 503 `busy`.
 An invalid value stops the service at start-up with a message naming the variable.
 
 `buildApp(deps?: Partial<Deps>, options?: { logStream, sweepInitialDelayMs, answerFloor, allowInsecureLocal, agentWorker, staleRunSweep, proactive })` takes `{ config, db }`;
@@ -844,7 +844,7 @@ amount changes at the next reset (nobody's today moves); a price at once, and a 
 
 **Reads** (task B2, `src/admin/reads/`): each read checks its one permission and runs as a function of declared columns in
 a read-only transaction under `SEARCH_STATEMENT_TIMEOUT_MS` (past it: 503 `busy`), holding one of the admin reads' two
-slots (a third at once: 429 `rate_limited`): the pool keeps 8 connections for people. A lookup writes one audit row
+slots (a third at once: 429 `rate_limited`): the rest of the pool is for people. A lookup writes one audit row
 (`person.lookup`) with its count only; opening a person page one (`person.view`) with the person's id; a refusal of
 either a row with its code. The summary: `{id, handle, disabled, disableMail, displayName, email, emailVerified, joinedAt, invite (hash prefix),
 tier, agents, balance, unreserved, held, free: {used, allowance}, ownAccount, grantLeft, grantBlocked}` — the e-mail and the display
@@ -4749,7 +4749,8 @@ thinking had come carries, with the switch on, the usage the vendor reported in 
 which the reply is charged. One that breaks before that, with nothing or with a tool call opened or half written, costs its person
 nothing, however often it is tried again (Metering, Forgiveness): what the vendor said it read is the site's cost. The same two cases
 hold for what a vendor counts as it breaks off (an OpenAI-compatible stream that ends without its finish).
-Reasoning, tools and everything after work as above. Judgements, summaries, memory and errand steps never ask for a cache.
+Reasoning, tools and everything after work as above. Judgements, summaries, memory and errands never ask for a cache. An errand's texts are in
+the same order all the same, whatever the switch says (`prompt.ts` `errandText`), so that the vendors that reuse a start by themselves can.
 
 What follows for a person choosing a model and a level:
 
@@ -8273,8 +8274,8 @@ releases a run and after a persona draft ends, and also looks every 2 s (another
 - The system text (`runtime/prompt.ts`), the site's fixed part always first: who the Agent is and whose, the owner's
   name, today's date in `SITE_TIMEZONE`, for a reply offered tools the language it replies in — every sentence in that of
   the message it answers, the instructions being Chinese no hint to reply in Chinese (`REPLY_LANGUAGE`, made concrete by `detectLanguage`
-  (`runtime/language.ts`, by script) from the message the run answers — its owner's that triggered it, in a group the
-  mention —: `REPLY_LANGUAGE_FOR`, one sentence naming zh / ja / en, only the code crossing into the text; a message with no
+  (`runtime/language.ts`, by script, without the names in it that the reply knows: a name in kana makes a Chinese line no Japanese one)
+  from the message the run answers — its owner's that triggered it, in a group the mention —: `REPLY_LANGUAGE_FOR`, one sentence naming zh / ja / en, only the code crossing into the text; a message with no
   language in it keeps the abstract line; never for a reply offered none, whose text is exactly as it was, nor for a
   reply nobody called for) —, that it has no tools and must not
   claim what it cannot do (a reply offered tools,
