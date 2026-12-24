@@ -487,6 +487,9 @@ li:last-child > .row.slim { box-shadow: none; }
 .row-draft { color: var(--danger-row); }
 .row-preview, .row-account { flex: 1; min-width: 0; font-size: 14px; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+/* (Who said a line that was found: cut short, so that the words found are in sight beside a long name.) */
+.hit-sender { display: inline-block; max-width: 5em; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+
 /* ───────── avatars & tags */
 .avatar { position: relative; display: inline-block; flex: none; }
 .avatar-img { display: block; border-radius: 50%; background-color: var(--avatar-bg); background-repeat: no-repeat; }
