@@ -12,7 +12,7 @@ import {
   openWindow,
 } from "../src/data/model.js";
 import { toView } from "../src/data/viewmodel.js";
-import { ANN, BO, G1, apiError, deferred, fakeTimers, fakeTransport, group, range, syncOf, wire } from "./fixtures.js";
+import { ANN, BO, G1, apiError, deferred, fakeTimers, fakeTransport, group, notice, range, syncOf, wire } from "./fixtures.js";
 
 const SENDERS = [ANN, BO];
 const held = () => applySync(initial(), syncOf([group(G1, { lastSeq: 200, readSeq: 200 })], range(G1, 171, 200, SENDERS)));
@@ -67,6 +67,14 @@ describe("the window in the model", () => {
     state = applyNewerInWindow(state, G1, { messages: [], nextBefore: null, principals: {} }, 1);
     expect(state.windows[G1]).toBeUndefined();
     expect(seqs(state.messages[G1]).slice(0, 2)).toEqual([25, 26]);
+  });
+
+  it("a newer page whose lines an older one has brought meanwhile does not join it over what still lies between", () => {
+    let state = openWindow(held(), G1, page(25, 74, 25), { focusSeq: 50, n: 1 });
+    state = applyOlder(state, G1, page(75, 124, 75), 125);
+    state = applyNewerInWindow(state, G1, page(75, 124, 75), 1, 74);
+    expect(seqs(state.windows[G1].messages)).toEqual(seqs(range(G1, 25, 124, SENDERS)));
+    expect(state.messages[G1][0].seq).toBe(171);
   });
 
   it("newer messages for another window are ignored", () => {
@@ -156,6 +164,44 @@ describe("the actions that load a window", () => {
     slow.resolve(page(25, 74, 25));
     expect((await far).error.code).toBe("superseded");
     expect(layer.getSnapshot().model.windows[G1]).toBeUndefined();
+  });
+
+  describe("the first new line lies behind more notices than a page holds", () => {
+    /** Read up to `read`, notices up to `noticed`. Every page but the one around the mark is held back until `come(its before)`. */
+    async function begin(read, noticed) {
+      const all = range(G1, 1, 200, SENDERS).map((m) => (m.seq > read && m.seq <= noticed ? notice(G1, m.seq, "阿波加入了群聊", { event: "member_joined", actorId: ANN, principalId: BO }) : m));
+      const waiting = new Map();
+      const api = fakeApi({
+        listMessages: vi.fn(async (_id, { before, limit = 50 }) => {
+          if (before !== read + 26) await new Promise((resolve) => waiting.set(before, resolve));
+          const messages = all.filter((m) => m.seq < before).slice(-limit);
+          return { messages, nextBefore: messages[0].seq > 1 ? messages[0].seq : null, principals: {} };
+        }),
+      });
+      const { layer } = await start(api);
+      return { layer, asked: (before) => vi.waitFor(() => expect([...waiting.keys()]).toContain(before)), come: (before) => waiting.get(before)() };
+    }
+
+    it("a line picked meanwhile, in the very same window, is not left again", async () => {
+      const { layer, asked, come } = await begin(20, 110);
+      const jump = layer.actions.jumpToUnread(G1, 20);
+      await asked(96);
+      expect(await layer.actions.jumpToMessage(G1, 12)).toEqual({ ok: true });
+      come(96);
+      expect((await jump).error.code).toBe("superseded");
+    });
+
+    it("an older page joined the window to the newest messages meanwhile: it is found among them", async () => {
+      const { layer, asked, come } = await begin(120, 170);
+      const older = layer.actions.loadOlder(G1);
+      const jump = layer.actions.jumpToUnread(G1, 120);
+      await asked(196);
+      come(171);
+      expect(await older).toMatchObject({ ok: true });
+      expect(layer.getSnapshot().model.windows[G1]).toBeUndefined();
+      come(196);
+      expect(await jump).toEqual({ ok: true, seq: 171 });
+    });
   });
 
   it("a held message needs no request, and closes a window that is open", async () => {

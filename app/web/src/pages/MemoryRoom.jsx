@@ -245,11 +245,11 @@ function NoteRow({ hidden, agentId, agentName, note, draft, setDraft, told, left
   // Its own weight is the room it may use again.
   const over = tooLong(typed, left + weight(note.text));
 
-  // Back from the box: the focus is on this row's 编辑 again.
+  // Back from the box: the focus is on this row's 编辑 again, unless it has gone elsewhere while the note was being saved.
   useEffect(() => {
     if (!editing && returnFocus.current) {
       returnFocus.current = false;
-      editButton.current?.focus();
+      if (document.activeElement === document.body) editButton.current?.focus();
     }
   }, [editing]);
   const closeEdit = () => {

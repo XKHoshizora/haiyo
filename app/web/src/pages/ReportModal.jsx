@@ -1,7 +1,7 @@
 // Report someone: an Agent (plan A12b; design §1.3), a person, a group or one message (migration 150; the owner's rulings of 2026-12-16).
 // One of four reasons and an optional note of at most 500 characters; a message may be attached, so the operator can read it. Whoever is
 // reported is told nothing, and never who reported. After a person or a message is reported, blocking that person is offered at once.
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { BLOCK_MEANS } from "../data/blockCopy.js";
 import { friendErrorText, socialErrorText } from "../data/errorTexts.js";
@@ -59,14 +59,9 @@ export function ReportModal({ target: given, agentId, onClose, returnTo }) {
   const writer = target.kind === "person" ? target.personId : target.kind === "message" ? ownerOf(state, target.senderId) : null;
   const blockable = writer && writer !== ME && !iBlocked(state, writer) ? writer : null;
 
-  // What is reported went while this was open: nothing is left to fill in, and 提交举报 could only fail. (Not while my report is on its way,
-  // whose answer says how that went, nor once it is made: blocking is still offered.)
-  const gone = busy === null && !offer ? goneText(state, target) : "";
-  useEffect(() => {
-    if (!gone) return;
-    dispatch({ type: "toast", text: gone });
-    onClose();
-  }, [gone]);
+  // What is reported went while this was open: 提交举报 could only fail. What I have written stays, to be used elsewhere. (Not while my report
+  // is on its way, whose answer says how that went.)
+  const gone = busy === null ? goneText(state, target) : "";
 
   const send = () => {
     const extra = note.trim() ? { note: note.trim() } : {};
@@ -81,7 +76,6 @@ export function ReportModal({ target: given, agentId, onClose, returnTo }) {
   };
   const refused = (e) =>
     e?.code !== "not_found" ? socialErrorText(e) : target.kind === "agent" ? "举报没有提交成功，这个 Agent 可能已被删除。" : "举报没有提交成功，可能已经看不到了。";
-  // (The dialog closes, or goes on to its offer, before the action is over: `gone` finds nothing in between.)
   const submit = () => run("report", async () => {
     const notice = reportNotice(await send());
     dispatch({ type: "toast", text: notice });
@@ -125,7 +119,7 @@ export function ReportModal({ target: given, agentId, onClose, returnTo }) {
       footer={
         <>
           <Btn data-autofocus disabled={busy !== null} onClick={onClose}>取消</Btn>
-          <Btn variant="primary" disabled={busy !== null} onClick={submit}>
+          <Btn variant="primary" disabled={busy !== null || gone !== ""} onClick={submit}>
             {busy !== null ? "提交中…" : "提交举报"}
           </Btn>
         </>
@@ -153,7 +147,7 @@ export function ReportModal({ target: given, agentId, onClose, returnTo }) {
           {ATTACH_LINE}
         </label>
       )}
-      <p className="muted">{ownAgent ? "管理员看不到这个聊天里的其他内容。" : "被举报的人不会知道是谁举报的。"}</p>
+      <p className="muted" aria-live="polite">{gone ? gone : ownAgent ? "管理员看不到这个聊天里的其他内容。" : "被举报的人不会知道是谁举报的。"}</p>
     </Modal>
   );
 }

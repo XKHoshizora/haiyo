@@ -160,24 +160,27 @@ describe("what is reported goes while its report is open", () => {
     return transport;
   };
 
-  it("a group I am out of: the form goes with the group's page, and it is said", async () => {
+  it("a group I am out of: it says so and cannot be sent", async () => {
     const transport = await openGroupReport();
     await push(transport, { type: "gone", id: G1 });
     await flush();
-    expect(dialog()).toBeNull();
-    expect(toastText()).toBe("你已不在该会话中");
+    expect(inDialog().getByText("你已不在这个群里，不能再举报。")).toBeTruthy();
+    expect(inDialog().getByRole("button", { name: "提交举报" }).disabled).toBe(true);
   });
 
-  it("a message taken back: the form closes with one line; another message going leaves it", async () => {
+  it("a message taken back: it says so and cannot be sent, and what I have written stays; another message going changes nothing", async () => {
     const transport = await openMessageReport();
     await push(transport, { type: "message", message: wire(G1, 2, BO, "回一句") });
     await push(transport, { type: "removed", conversationId: G1, seq: 2, recalled: true });
     await flush();
-    expect(dialog()).toBeTruthy();
+    const note = () => inDialog().getByRole("textbox");
+    fireEvent.change(note(), { target: { value: "他骂了人" } });
+    expect(inDialog().getByRole("button", { name: "提交举报" }).disabled).toBe(false);
     await push(transport, { type: "removed", conversationId: G1, seq: 1, recalled: true });
     await flush();
-    expect(dialog()).toBeNull();
-    expect(toastText()).toBe("这条消息已经看不到了，不能再举报。");
+    expect(inDialog().getByText("这条消息已经看不到了，不能再举报。")).toBeTruthy();
+    expect(inDialog().getByRole("button", { name: "提交举报" }).disabled).toBe(true);
+    expect(note().value).toBe("他骂了人");
   });
 
   it("not while my report is on its way: its answer says how it went, and blocking is offered as ever", async () => {

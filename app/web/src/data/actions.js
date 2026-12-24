@@ -1094,7 +1094,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
         if (why) return { ok: false, error: dropped(why) };
         if (replaced()) return { ok: false, error: dropped("stale") };
         const had = getModel().windows[conversationId].messages.length;
-        setModel(applyWhispers(applyNewerInWindow(getModel(), conversationId, page, win.n), whispers));
+        setModel(applyWhispers(applyNewerInWindow(getModel(), conversationId, page, win.n, newest), whispers));
         const now = getModel().windows[conversationId];
         return { ok: true, loaded: now ? now.messages.length - had : page.messages.length, attached: !now };
       } catch (err) {
@@ -1199,9 +1199,11 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     first = firstUnread(getModel(), conversationId, after);
     while (res.ok && first === null && getModel().windows[conversationId]?.n === n) {
       res = await loadNewer(conversationId);
+      if (jumps.get(conversationId) !== n) return { ok: false, error: dropped("superseded") };
       first = firstUnread(getModel(), conversationId, after);
     }
-    return res.ok ? { ok: true, seq: first ?? near } : res;
+    // (Found all the same where the last page came too late: an older one may have joined the window to the newest messages meanwhile.)
+    return res.ok || first !== null ? { ok: true, seq: first ?? near } : res;
   }
 
   /** Loads the window around `seq` for jump `n` and shows it, when `has` finds in it what the jump is for. */

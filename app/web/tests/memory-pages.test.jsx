@@ -271,6 +271,7 @@ describe("the 关于我 room on the Settings page", () => {
     await flush();
     expect(patchMemoryNote).toHaveBeenCalledTimes(1);
     expect(inRoom("关于我").queryByRole("textbox", { name: "编辑这条笔记" })).toBeNull();
+    expect(document.activeElement).toBe(search);
   });
 
   it("an empty vault still says 保险箱 · 0 条", async () => {

@@ -1301,17 +1301,19 @@ export function openWindow(state, conversationId, page, { focusSeq, n }) {
 }
 
 /**
- * A newer page for window `n` (the messages after its newest one). The window joins the held messages once it reaches
- * them, or when the page holds nothing new (what lies between is then not visible to me).
+ * A newer page for window `n`: the messages after `after`, which was its newest one when the page was asked for (not given: is now). The window
+ * joins the held messages once it reaches them, or when the page holds nothing after that one (what lies between is then not visible to me).
+ * The window may have grown meanwhile (`applyOlder`): that the page adds nothing to it then says nothing of what lies beyond.
  */
-export function applyNewerInWindow(state, conversationId, page, n) {
+export function applyNewerInWindow(state, conversationId, page, n, after) {
   const win = state.windows[conversationId];
   const conv = state.conversations[conversationId];
   if (!win || !conv || win.n !== n) return state;
   const named = applyPrincipals(state, page.principals);
-  const messages = mergeBySeq(win.messages, withoutOthersPrivate(named, conv.type, page.messages ?? []));
-  const next = { ...win, messages };
-  const settled = messages.length > win.messages.length ? settleWindow(named, conv, next) : attachWindow(named, conv, next);
+  const lines = withoutOthersPrivate(named, conv.type, page.messages ?? []);
+  const next = { ...win, messages: mergeBySeq(win.messages, lines) };
+  const from = after ?? win.messages.at(-1)?.seq ?? win.focusSeq;
+  const settled = lines.some((m) => m.seq > from) ? settleWindow(named, conv, next) : attachWindow(named, conv, next);
   return notePosted(settled, conversationId, page.messages ?? [], false);
 }
 
