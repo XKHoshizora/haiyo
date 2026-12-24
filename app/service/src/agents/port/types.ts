@@ -184,11 +184,15 @@ export interface RunFlags {
   /** The owner's stop won the post lock after the worker's last check. */
   stoppedAtPost?: true;
   choice?: Choice;
+  /** The service asked for its owner's taps (begin.ts `askPointed`): what each came to, for the note beside them and every later plan. */
+  pointed?: unknown[];
   pollPoint?: number;
   /** A reply a timer made (agents/timers): the fact it was made from, for its last turn and its post's mark. */
   timed?: Timed;
   /** The timers this reply's `timer` calls set or changed: its post carries them, and the line goes under it. */
   timers?: string[];
+  /** The numbers those calls were told, the only ones a later one may name (agents/timers/tool.ts). */
+  timerNumbers?: Set<number>;
   /** Only for an ordinary answer to a person or a turn kept by an Agent room. The last
    * round and the actual post supply the remaining two facts. None goes in diagnostics. */
   ending?: {
@@ -296,7 +300,8 @@ export interface RunFlags {
    * keep nothing).
    */
   filesRead: Map<string, FileReads> | null;
-  audioOmitted?: true;
+  /** The gateway took recordings or PDFs out of the call (`onAudioOmitted`, `onPdfsOmitted`): the record is written again with the post. */
+  contentsOmitted?: true;
   /** A request of the reply answered without its thinking level (gateway.ts `onEffortLeftOut`): its post says so (`reasoning`). */
   effortLeftOut?: true;
   /** When none of this assignment's recordings fitted, keep why while planning the ordinary request. */
@@ -455,14 +460,14 @@ export type ExternalOffer<O> = (
 ) => Promise<O>;
 /**
  * External Agents (S1, design §3.2): what the plan reads of the model it is planned for — its room (`contextTokens`), its output limit
- * (`call.maxOutputTokens`) and whether it is shown images and PDFs (`vision`, `pdf`). A site model (`Resolved`) and an external Agent's
+ * (`call.maxOutputTokens`), whether it may think unasked (`call.thinks`) and whether it is shown images and PDFs (`vision`, `pdf`). A site model (`Resolved`) and an external Agent's
  * product profile (agents/external/profile.ts `ExternalProfile`) both are.
  */
 export interface Plannable {
   contextTokens: number;
   vision: boolean;
   pdf: boolean;
-  call: { maxOutputTokens: number };
+  call: { maxOutputTokens: number; thinks?: boolean };
 }
 /**
  * Where `planIn` (and an errand's `openingPlan` and `reportPlan`) reads its model: `resolve` it (null: none — `model_gone`), its learned
@@ -487,6 +492,10 @@ export interface FirstPlan {
   reported?: readonly string[];
   /** How the owner likes to be spoken to (`mannersNote`), for the end of the message being answered; "" with none. */
   speaking?: string;
+  /** Its owner's taps the service has to ask for before this plan is any good (`RunFlags.pointed`), and the zone the answer is told in. */
+  pointed?: { taps: number[]; timeZone: string };
+  /** What those asks came to, as a note (tools/ask.ts `tapNote`), for right after the tap; "" until they were made. */
+  pointedNote?: string;
   lookOffer?: string;
   portrait?: Portrait;
   /** What the plan was made for (its calls left, the Agent's settings): step 3 admits it only for the same. */
@@ -543,7 +552,8 @@ export interface PlanRetry {
  */
 export interface StepPending {
   basis: PlanBasis;
-  resolved: ResolvedRun;
+  /** The model, with less and less room to think (models/resolve.ts `heldToAnswer`): the first the step's words fit beside. */
+  sizes: readonly ResolvedRun[];
   key: string;
   learned: Learned;
   covers: number;

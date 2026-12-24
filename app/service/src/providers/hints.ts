@@ -103,6 +103,9 @@ function findEntry(name: string): { entry: CatalogEntry; itself?: CatalogEntry }
 export const modelLab = (raw: string): string | undefined => findEntry(lastPart(raw))?.itself?.lab;
 export const isOpenAIModel = (raw: string): boolean => modelLab(raw) === "openai";
 
+/** What the catalogue calls the model itself (`deepseek/deepseek-v4-pro` is "DeepSeek V4 Pro"); undefined for one it only guesses at. */
+export const catalogueName = (raw: string): string | undefined => findEntry(lastPart(raw))?.itself?.name;
+
 /** A prefix can lend its window to a variant, but cannot promise the variant has that much room.
  * Ask while resolving the model: an hourly refresh could change the answer before the request comes back. */
 export function contextByPrefix(raw: string): boolean {

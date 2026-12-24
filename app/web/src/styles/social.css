@@ -150,6 +150,9 @@
 .poll-faces { display: inline-flex; padding-left: 4px; }
 .poll-face { margin-left: -4px; box-shadow: 0 0 0 1px var(--surface-solid); border-radius: 50%; }
 .choice-buttons { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.choice-who { display: grid; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
+.choice-who .poll-button, .choice-who .errand-head { align-items: center; }
+.choice-who .errand-who-2 { font-weight: 400; }
 .choice-buttons .btn { flex: 1 1 auto; height: auto; min-height: 38px; padding: 7px 12px; white-space: normal; overflow-wrap: anywhere; }
 .choice-buttons .btn:disabled { opacity: 1; color: var(--ink-3); background: var(--surface-solid); }
 .choice-buttons .btn[aria-pressed="true"] { color: var(--on-accent); background: var(--purple); border-color: var(--purple); }

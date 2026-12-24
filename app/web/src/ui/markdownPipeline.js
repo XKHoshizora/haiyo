@@ -35,6 +35,7 @@ import shell from "highlight.js/lib/languages/shell";
 import sql from "highlight.js/lib/languages/sql";
 import typescript from "highlight.js/lib/languages/typescript";
 import yaml from "highlight.js/lib/languages/yaml";
+import { writtenAddresses } from "../../../shared/addresses.mjs";
 import { fitsMarkdown } from "./markdownLimits.js";
 import {
   ALIGN, APP_CLASSES, CLASS, ELEMENTS, KATEX_CLASS, KATEX_ELEMENTS, KATEX_PROPS, TREE_DEPTH, TREE_ELEMENTS, isKatexRootClass,
@@ -166,10 +167,32 @@ function withBreaks(text) {
 }
 
 /**
+ * Whether a link is an address GFM found written out, not one the text makes itself (`[…](…)`, `<…>`), which stays whole. GFM takes the
+ * Chinese right after an address into it, and knows none without a scheme: these are read again by the rule all addresses are read by.
+ */
+const isWrittenOut = (node) =>
+  node?.type === "link" && node.children.length === 1 && [node.url, node.url.replace("http://", "")].includes(node.children[0].value) &&
+  (node.position === undefined || !/[[<]/.test(current.source[node.position.start.offset]));
+
+/** A text with the addresses written in it as links (app/shared/addresses.mjs), read on into an address GFM has found right after it. */
+function withAddresses({ value }, next) {
+  const out = [];
+  let from = 0;
+  for (const { at, length, href } of writtenAddresses(isWrittenOut(next) ? value + next.children[0].value : value)) {
+    if (at + length > value.length) break;
+    if (at > from) out.push({ type: "text", value: value.slice(from, at) });
+    out.push({ type: "link", url: href, children: [{ type: "text", value: value.slice(at, at + length) }] });
+    from = at + length;
+  }
+  if (from < value.length) out.push({ type: "text", value: value.slice(from) });
+  return out;
+}
+
+/**
  * The first step after parsing. A text that nests too deeply, or whose tables would have more than `cells` cells, is
- * shown plain. A maths block still open at the end (a reply being written) is its plain text until it closes, and a
- * code fence still open is not highlighted. Maths that is too long, beyond the count, or that defines macros becomes
- * code before KaTeX sees it.
+ * shown plain. An address written out is a link (`withAddresses`), never in code or in another link. A maths block
+ * still open at the end (a reply being written) is its plain text until it closes, and a code fence still open is not
+ * highlighted. Maths that is too long, beyond the count, or that defines macros becomes code before KaTeX sees it.
  */
 function remarkLimits() {
   return (tree) => {
@@ -180,14 +203,16 @@ function remarkLimits() {
       return;
     }
     let formulas = 0;
-    const walk = (node) => {
+    const walk = (node, inLink = false) => {
       if (!Array.isArray(node.children)) return;
-      node.children = node.children.flatMap((child) => {
+      node.children = node.children.flatMap((child, i, all) => {
+        const written = isWrittenOut(child) ? child.children[0] : child.type === "text" && !inLink ? child : null;
+        if (written) return withAddresses(written, all[i + 1]).flatMap((part) => (part.type === "text" ? withBreaks(part) : [part]));
         if (child.type === "text") return withBreaks(child);
         const block = child.type === "math" || (child.type === "code" && child.lang === "math");
         if (child.type === "code" && !block) return [closed(child, source) ? child : { ...child, lang: null, meta: null }];
         if (!block && child.type !== "inlineMath") {
-          walk(child);
+          walk(child, inLink || child.type === "link" || child.type === "linkReference");
           return [child];
         }
         if (block && !closed(child, source)) return [plainParagraph(source.slice(child.position.start.offset, child.position.end.offset))];

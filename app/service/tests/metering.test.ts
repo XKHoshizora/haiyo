@@ -5,7 +5,7 @@ import { AppError } from "../src/errors.ts";
 import { siteSpend } from "../src/metering/site-spend.ts";
 import { othersUseToday, OWN_KEY_NOMINAL_MICRO } from "../src/metering/others.ts";
 import { admit, admitRun, HeldBack } from "../src/metering/admit.ts";
-import { IMAGE_TOKENS, maxCostMicro, PDF_TOKENS_PER_KB, pdfTokens } from "../src/metering/prices.ts";
+import { IMAGE_TOKENS, maxCostMicro, PDF_TOKENS_PER_KB, PDF_TOKENS_PER_PAGE, pdfTokens } from "../src/metering/prices.ts";
 import { estimateTokens } from "../src/metering/tokens.ts";
 import { settle, type Outcome, type SettleLog } from "../src/metering/settle.ts";
 import type { Estimated, Usage } from "../src/agents/runtime/port.ts";
@@ -129,6 +129,7 @@ describe("prices", () => {
     expect(estimateTokens("你好，世界")).toBe(5); // 15 bytes
     expect(estimateTokens("😀👍🏽")).toBe(4); // three code points of 4 bytes each, five UTF-16 units
     expect(IMAGE_TOKENS).toBe(1500);
+    expect(PDF_TOKENS_PER_PAGE).toBe(3000);
     expect(PDF_TOKENS_PER_KB).toBe(300);
   });
 
@@ -148,7 +149,14 @@ describe("prices", () => {
     }
   });
 
-  it("a PDF is counted at 300 tokens per 1 000 bytes, rounded up", () => {
+  it("a PDF is counted at 3 000 tokens a page, whatever its size", () => {
+    expect(pdfTokens(90_507, 1)).toBe(3000);
+    expect(pdfTokens(2_000_000, 10)).toBe(30_000);
+    expect(pdfTokens(100, 50)).toBe(150_000);
+  });
+
+  it("a PDF whose pages cannot be told is counted at 300 tokens per 1 000 bytes, rounded up", () => {
+    expect(pdfTokens(1000, null)).toBe(300);
     expect(pdfTokens(0)).toBe(0);
     expect(pdfTokens(1)).toBe(1);
     expect(pdfTokens(1000)).toBe(300);

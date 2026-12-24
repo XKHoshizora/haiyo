@@ -4,6 +4,7 @@ import { UNKNOWN_ZONE, zoneFormat } from "../../accounts/zone.ts";
 import { PRODUCT_NAME } from "../../brand.ts";
 import { estimateTokens } from "../../metering/tokens.ts";
 import type { Place } from "../../social/place.ts";
+import { siteDateTime } from "../tools/clock.ts";
 import { INSIDE_MAX, pendingStart, tokenRef } from "../tools/tokens.ts";
 import { besideNote } from "./beside.ts";
 import type { ReplyLanguage } from "./language.ts";
@@ -78,6 +79,26 @@ export function recipientNow(now: Date, timeZone: string): string {
   const time = zoneFormat("en-US", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(now);
   const whose = timeZone === UNKNOWN_ZONE ? "UTC 时间" : "对方那里的时间";
   return `今天是${siteDate(now, timeZone)}，现在是${time}（${whose}）。`;
+}
+
+/** When the owner said the words an errand's message is written from, one time for each instruction in order, and the owner's zone (errands/loaders.ts `saidWhen`). */
+export interface Said {
+  at: readonly Date[];
+  timeZone: string;
+}
+
+/**
+ * The day the owner said it, where some of it was said on an earlier day than `now` on the owner's clock: a button lives a day, so 「明天」
+ * typed at ten in the evening can be written to the other side the next morning. Nothing for words of today: the ordinary case.
+ */
+function saidEarlier(said: Said | undefined, now: Date): string[] {
+  if (said === undefined) return [];
+  const day = (at: Date): string => siteDateTime(at, said.timeZone).date;
+  if (!said.at.some((at) => day(at) < day(now))) return [];
+  const days = said.at.map((at) => siteDate(at, said.timeZone));
+  return [new Set(days).size === 1
+    ? `主人的话是在${days[0]}说的：话里的「今天」「明天」这类词都从那一天算起，写给对方时换成对的日子。`
+    : `主人的话依次是在${days.join("、")}说的：每一句里的「今天」「明天」这类词都从说那句话的那一天算起，写给对方时换成对的日子。`];
 }
 
 /** What a reply without tools cannot do, on a line of its own in every conversation. */
@@ -512,10 +533,11 @@ export function helloLine(ownerAppellation: string | null): string {
 
 /**
  * What an Agent with memory on is told in its own conversation (in onboarding too, where reviews run as well; not in a group), notes or
- * not: that it has memory, so that it never tells its owner it cannot keep anything.
+ * not: that it has memory, so that it never tells its owner it cannot keep anything; and what is never
+ * kept (memory/clean.ts `holdsSecret`), so that it does not say it has kept a password while the line under its answer says it was not.
  */
 const MEMORY_ON =
-  "你有记忆：每次聊完，系统会把值得长期记住的事整理成笔记，以后的对话里会交给你。主人让你记住或忘掉什么时，自然地答应就行，不要说自己没有记忆、记不住或没法保存，也不要逐条复述你的笔记来证明。";
+  "你有记忆：每次聊完，系统会把值得长期记住的事整理成笔记，以后的对话里会交给你。主人让你记住或忘掉什么时，自然地答应就行，不要说自己没有记忆、记不住或没法保存，也不要逐条复述你的笔记来证明。只有密码、密钥和卡号，系统从来不记：主人要你记这些时，照实说不会记下来。";
 
 /**
  * A system text as it was composed: the whole `text`, and its notes passage (`notesPassage`; "" when there is none) apart from the
@@ -669,6 +691,7 @@ export function openingSystemText(
     answering?: string | null;
     /** An errand to a PERSON (P4): `personOpeningText`'s task and data in place of the Agent's; nothing else of this text changes. */
     person?: true;
+    said?: Said;
   },
   now: Date,
   timeZone: string,
@@ -681,6 +704,7 @@ export function openingSystemText(
   const preamble = [
     `你是「${agent.name}」，${owner.displayName} 在 ${PRODUCT_NAME} 里的个人 Agent。`,
     `今天是${siteDate(now, timeZone)}。`,
+    ...saidEarlier(input.said, now),
     ...OPENING_TASK,
     // F1 fix round 1, item 6: each only when its field is there.
     ...(theirOwner !== "" ? [OPENING_THEIR_OWNER] : []),
@@ -756,7 +780,7 @@ export const OPENING_DATA =
 function personOpeningText(
   agent: { name: string; persona: string },
   owner: { displayName: string },
-  input: { to: { name: string; handle: string }; notes: readonly string[]; answering?: string | null },
+  input: { to: { name: string; handle: string }; notes: readonly string[]; answering?: string | null; said?: Said },
   now: Date,
   timeZone: string,
 ): SystemText {
@@ -765,6 +789,7 @@ function personOpeningText(
     `你是「${agent.name}」，${owner.displayName} 在 ${PRODUCT_NAME} 里的个人 Agent。`,
     // (Task TZ, 6b: the friend's date and clock — `timeZone` is the friend's here, port-impl.ts `hearerOf`.)
     recipientNow(now, timeZone),
+    ...saidEarlier(input.said, now),
     ...PERSON_OPENING_TASK,
     ...(answering !== "" ? [OPENING_ANSWERING] : []),
     NO_TOOLS,
@@ -1039,6 +1064,7 @@ export function stepSystemText(
     thread: ReadonlyArray<{ from: string; text: string; caption?: true; files?: number }>;
     /** An errand to a PERSON (P4): `PERSON_STEP_TASK` and `PERSON_STEP_DATA` in place of the Agent's; nothing else changes. */
     person?: true;
+    said?: Said;
   },
   now: Date,
   timeZone: string,
@@ -1048,6 +1074,7 @@ export function stepSystemText(
   const preamble = [
     `你是「${agent.name}」，${owner.displayName} 在 ${PRODUCT_NAME} 里的个人 Agent。`,
     `今天是${siteDate(now, timeZone)}。`,
+    ...saidEarlier(input.said, now),
     ...(person ? PERSON_STEP_TASK : STEP_TASK),
     consult === true ? CONSULT_RULES : noTools(consult),
   ].join("\n");
@@ -1107,6 +1134,7 @@ export function extensionSystemText(
     instruction: string | null;
     /** An errand to a PERSON (P4): `PERSON_EXTENSION_TASK` and `PERSON_EXTENSION_DATA` in place of the Agent's; nothing else changes. */
     person?: true;
+    said?: Said;
   },
   now: Date,
   timeZone: string,
@@ -1117,6 +1145,7 @@ export function extensionSystemText(
   const preamble = [
     `你是「${agent.name}」，${owner.displayName} 在 ${PRODUCT_NAME} 里的个人 Agent。`,
     `今天是${siteDate(now, timeZone)}。`,
+    ...saidEarlier(input.said, now),
     ...(person ? PERSON_EXTENSION_TASK : EXTENSION_TASK),
     ...(extension === "" ? [EXTENSION_NO_WORDS] : []),
     web === true ? EXTENSION_WEB_RULES : noTools(web),

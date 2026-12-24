@@ -332,6 +332,7 @@ export const COVERAGE_REASONS = [
   "no_vision",
   "pdf_size",
   "no_pdf",
+  "pdf_locked",
   "no_audio",
   "audio_format",
   "audio_size",
@@ -697,6 +698,10 @@ const wireShape = {
     eligible: z.number().optional(), version: z.number().optional(), participants: z.number().optional(),
     counts: z.array(z.number()).optional(), picks: z.array(z.number()).optional(),
     voters: z.array(z.object({ id: z.string(), name: z.string(), options: z.array(z.number()) })).optional(),
+    /** Whom an errand is for (choices.ts `Choice.who`), to the one asked alone: who each option stands for as they may see them now; null, no more. */
+    who: z.array(z.object({
+      id: z.string(), name: z.string(), handle: z.string(), type: z.enum(["好友", "Agent"]), owner: z.string().optional(), remark: z.string().optional(),
+    }).nullable()).optional(),
   }).optional(),
   tap: z.never().optional(),
   /**

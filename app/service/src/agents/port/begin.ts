@@ -10,13 +10,14 @@ import { correctedEstimate, estimateTokens, holdTokens, planRatio, TOOL_PREAMBLE
 import { choiceCalls, OFFER_CHOICES } from "../../messages/choices.ts";
 import { markRead } from "../../messages/read.ts";
 import { refusedAudio } from "../../models/audio.ts";
-import { withoutAudio } from "../../models/gateway.ts";
+import { withoutAudio, withoutPdfs } from "../../models/gateway.ts";
 import { currentSitePlan, halfWindow, routeOf } from "../../models/resolve.ts";
 import { diagnosticsOf, type RunDiagnostics } from "../diagnostics.ts";
 import { canCheck } from "../promise.ts";
 import { comingTimers, ownerClock } from "../timers/store.ts";
 import { ruleOf } from "../timers/when.ts";
 import { CLAIM_STANDING_MAX, claimQuestions, couldRead } from "../timers/words.ts";
+import { ASK_AGENT, runAskAgent } from "../tools/ask.ts";
 import { withAlbumWording } from "../tools/index.ts";
 import { markRouteResult } from "../../providers/store.ts";
 import {
@@ -25,6 +26,7 @@ import {
   withAlbumNote,
   BlobStoreDown,
   buildContext,
+  fileKey,
   SummaryReadFailed,
   historySystem,
   type BuiltContext,
@@ -77,7 +79,7 @@ import {
   runAccess,
   keptAction,
 } from "./state.ts";
-import { basisOf, sameBasis, levelOf } from "./planning.ts";
+import { basisOf, fitting, sameBasis, levelOf } from "./planning.ts";
 import { givenOf } from "../given.ts";
 import type { PortContext } from "./methods.ts";
 
@@ -278,6 +280,12 @@ export const beginMethods = {
       return read();
     });
     let opened = await preview();
+    // Its owner tapped whom an errand is for: the service asks now, with no transaction open, and the plan is made once more with what
+    // came of it. (A reply planned for the first time only: a later plan of this attempt has the answer, a later attempt finds it stored.)
+    if ("loaded" in opened && opened.pointed && !mine.pointed) {
+      mine.pointed = await this.askPointed(run, opened.pointed);
+      opened = await preview();
+    }
     // Where other people are, a turn that holds a recording this Agent was never given may need the interface that hears it: the
     // plan is made once more there. A reply in a room without one, or on a route that hears already, makes no statement more.
     if ("loaded" in opened && !retry && !mine.audioRoute && !mine.audioOmissions && opened.resolved.hearsElsewhere && opened.loaded.audioSeqs === "turn") {
@@ -289,6 +297,18 @@ export const beginMethods = {
     }
     if ("loaded" in opened && await this.tidy(run, mine, opened.loaded, closing, retry)) opened = await preview();
     return this.afterPlan(run, opened, mine, closing, retry);
+  },
+
+  /**
+   * `ask_agent` for its owner's taps on whom an errand is for: run by the service, one after the other, as the tool runs it. Its answers
+   * are the tool's. An errand it makes owes its opening here, which this reply's end takes (`RunFlags.asked`).
+   */
+  async askPointed(run: RunTicket, { taps, timeZone }: NonNullable<FirstPlan["pointed"]>): Promise<unknown[]> {
+    const { db, config, errands } = this.deps;
+    this.flagsOf(run.id).asked = true;
+    const outputs: unknown[] = [];
+    for (const tap of taps) outputs.push((await runAskAgent({ db, errands, siteTimezone: config.siteTimezone, now: () => this.now() }, { ...run, timeZone, tap })).output);
+    return outputs;
   },
 
   async tidy(run: RunTicket, mine: RunFlags, loaded: LoadedContext, closing?: AbortSignal, retry?: PlanRetry, rendered?: BuiltContext): Promise<boolean> {
@@ -391,7 +411,8 @@ export const beginMethods = {
     // A lifted step: its input and the guard state read now, in ONE snapshot (D6); a request that cannot fit ends `context_too_small`.
     let first: FirstPlan;
     if ("pending" in opened) {
-      const planned = await this.stepSnapshot(opened.pending);
+      const { pending } = opened;
+      const planned = await fitting(pending.sizes, (resolved) => this.stepSnapshot(pending, resolved));
       if ("end" in planned) return planned.end;
       first = planned;
     } else first = opened;
@@ -488,6 +509,11 @@ export const beginMethods = {
     // What it did since its last answer happened before these words, and stands before them. How its owner likes to be spoken to stands last
     // of all, so that no earlier reply that speaks the old way is nearer to the one being written (runtime/prompt.ts `mannersNote`).
     if (last?.role === "user") {
+      const { pointedNote = "" } = first;
+      if (pointedNote) {
+        putBeside(last.parts, { after: pointedNote });
+        context.inputTokensEstimate += estimateTokens(pointedNote);
+      }
       // The reports the replayed calls give are gone where the request is sent without them; their room is free then for the facts.
       const beside = { before: besideNote(recent), ...(context.reported.length > 0 ? { beforeLowered: besideNote(news(reported)) } : {}), after: first.speaking ?? "" };
       putBeside(last.parts, beside);
@@ -535,7 +561,8 @@ export const beginMethods = {
               perTool: offer.perTool,
               kinds: offer.kinds,
               ...(offer.draw ? { settlePicture: (stopped: boolean) => this.settlePicture(run, mine, stopped) } : {}),
-              checkEnding: (used) => { if (mine.ending) mine.ending.used = used; },
+              // (The service's own ask, for a tap, is something this reply did: nothing it says of it is a promise not kept.)
+              checkEnding: (used) => { if (mine.ending) mine.ending.used = mine.pointed ? [...used, ASK_AGENT] : used; },
               ...(mine.ending?.card && (config.chatChoicesHollow === "on" || config.chatChoicesPick === "on") ? {
                 checkCard: (text, shutdown, deadline) => this.beforeCard(mine, text, shutdown, deadline),
               } : {}),
@@ -874,7 +901,7 @@ export const beginMethods = {
     flags.shownNotes = first.social?.shown.length ?? 0;
     // Its record, and — when a file of it was not shown — what its `read_file` calls reach, to finalise it at the post.
     flags.coverage = result.coverage;
-    delete flags.audioOmitted;
+    delete flags.contentsOmitted;
     delete flags.effortLeftOut;
     // The upstream refused the level and the reply was made without it: the line under the reply says the model's own default.
     result.prepared.call.onEffortLeftOut = () => {
@@ -906,17 +933,37 @@ export const beginMethods = {
       }
       return outcomes.length ? outcomes : null;
     };
-    if (sounds.length) result.prepared.call.onAudioOmitted = (reason) => {
-      // The ordinary fallback and each tool round share these messages. Replace the parts once,
-      // leaving the other files and all tool state in place. Finalise the record with the post.
-      const messages = result.prepared.call.messages;
-      messages.splice(0, messages.length, ...withoutAudio(messages));
+    /** What the call's text and its files are counted as now, once the gateway put lines in the place of `parts` (`instead`). */
+    const counted = { input: context.inputTokensEstimate, fixed: context.fixedTokens, extra, lines: 0 };
+    const recount = (tokens: number, lines: readonly string[]): void => {
       // The worker has already taken the texts for future holds. Add the replacement labels at
       // their bytes there. The estimate used only in the absence of reported usage takes their
       // ordinary text weight instead. Earlier rounds keep the estimates they already recorded.
-      const fixed = context.fixedTokens - audioWindow;
-      roundFixed = fixed + sounds.reduce((n, p) => n + Buffer.byteLength(p.label), 0);
-      inputChars = correctedEstimate(context.inputTokensEstimate - audioWindow + sounds.reduce((n, p) => n + estimateTokens(p.label), 0), fixed, learned.ratio, learned.added);
+      counted.fixed -= tokens;
+      counted.input += lines.reduce((n, line) => n + estimateTokens(line), -tokens);
+      counted.lines += lines.reduce((n, line) => n + Buffer.byteLength(line), 0);
+      roundFixed = counted.fixed + counted.extra + counted.lines;
+      inputChars = correctedEstimate(counted.input, counted.fixed, learned.ratio, learned.added) + counted.extra;
+    };
+    const { messages: sending } = result.prepared.call;
+    const pdfParts = sending.flatMap((m) => m.parts.filter((p) => p.type === "file"));
+    if (pdfParts.length) result.prepared.call.onPdfsOmitted = (seen) => {
+      // (As a recording's below: every later round goes without them too, and the record says they were not read, if no round had them.)
+      sending.splice(0, sending.length, ...withoutPdfs(sending));
+      recount(pdfParts.reduce((n, p) => n + partTokens(p), 0), pdfParts.map((p) => p.instead ?? ""));
+      if (seen || !flags.coverage) return;
+      flags.coverage = flags.coverage.map((entry) => ({
+        ...entry,
+        items: entry.items.map((item) => item.state === "shown" && loaded.attachments.get(fileKey(entry.seq, item.id))?.mime === "application/pdf" ? { ...item, state: "omitted", reason: "read_failed" } : item),
+      }));
+      flags.contentsOmitted = true;
+    };
+    if (sounds.length) result.prepared.call.onAudioOmitted = (reason) => {
+      // The ordinary fallback and each tool round share these messages. Replace the parts once,
+      // leaving the other files and all tool state in place. Finalise the record with the post.
+      sending.splice(0, sending.length, ...withoutAudio(sending));
+      counted.extra = 0;
+      recount(audioWindow, sounds.map((p) => p.label));
       delete flags.clipMicro;
       // An earlier call of this reply already carried them and was answered: the vendor heard them. Only the later calls go without.
       if (flags.clipsDelivered) return;
@@ -926,7 +973,7 @@ export const beginMethods = {
         ...entry,
         items: entry.items.map((item) => item.state === "shown" && clips.has(item.id) ? { ...item, state: "omitted", reason } : item),
       }));
-      flags.audioOmitted = true;
+      flags.contentsOmitted = true;
       if (diagnostics.shown_entries !== null) diagnostics.audio = audio();
     };
     flags.filesRead = result.coverage?.some((e) => e.items.some((it) => it.state !== "shown")) ? new Map() : null;

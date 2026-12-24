@@ -34,7 +34,7 @@ COPY app/service/package.json app/service/package-lock.json ./
 RUN npm ci
 COPY app/service/tsconfig.json app/service/tsconfig.build.json ./
 COPY app/service/src ./src
-# What the service shares with the web client as code (app/shared/display-fences.mjs), beside app/service as in the repository.
+# What the service shares with the web client as code (app/shared/display-fences.mjs, addresses.mjs), beside app/service as in the repository.
 COPY app/shared/ /build/app/shared/
 RUN npm run build
 

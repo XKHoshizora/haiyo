@@ -141,7 +141,7 @@ export interface ContextEntry {
 export type AttachmentContent =
   | Omit<Extract<Part, { type: "audio" }>, "label">
   | { type: "image"; mime: string; data: Uint8Array }
-  | { type: "pdf"; data: Uint8Array }
+  | { type: "pdf"; data: Uint8Array; pages?: number }
   | { type: "text"; text: string; chars: number; cut?: boolean };
 
 /** What a numbered picture's label calls it, by its place in what the reply answers (`ContextAttachment.of`). */
@@ -171,6 +171,7 @@ const NOT_SHOWN: Readonly<Record<CoverageReason, string>> = {
   no_vision: "当前模型看不了图片",
   pdf_size: "PDF 超过 10 MB",
   no_pdf: "当前模型读不了 PDF",
+  pdf_locked: "这个 PDF 是加密的，打不开",
   no_audio: "本轮未附上这段录音",
   audio_format: "不支持这种音频格式",
   audio_size: "音频超过本次附件大小上限",
@@ -205,6 +206,12 @@ export const NOT_SHOWN_MARK = "（未展示）";
 export const OPEN_FIRST = "（这里只有文件名，先用 read_file 读内容）";
 export const OPEN_WANTED = "（这里只有文件名，要看内容就用 read_file 读）";
 type OpenNote = typeof OPEN_FIRST | typeof OPEN_WANTED;
+
+/** What stands in a PDF's place in a request made again without it, after the vendor refused the one that carried it (models/gateway.ts `instead`). */
+export const PDF_NOT_OPENED = "（未展示：这个 PDF 这次没能打开）";
+
+/** After a file whose very content the call shows once already, at `label`: `where` it is from here (`ContextPlan.sameAs`). */
+export const sameFileNote = (where: "上面" | "下面", label: string): string => `（和${where}的${label}是同一份文件，内容只在那里）`;
 
 /**
  * The one sentence a system text gains when the call shows an album (agents/context.ts `loadContext`; design §6.2): what the
@@ -285,7 +292,7 @@ export function partText(p: TurnPart): string | null {
 /**
  * Tokens a part is counted as (metering/tokens.ts, prices.ts): a text its weight times `ratio` (the plan's); a replayed
  * call or result its `partText` at `ratio` times `TOOL_TEXT_FACTOR`, as every tool text is planned; an image
- * `IMAGE_TOKENS`, a PDF `pdfTokens` — constants, at any ratio.
+ * `IMAGE_TOKENS`, a PDF `pdfTokens` (by its pages, where they are known) — constants, at any ratio.
  */
 export function partTokens(p: TurnPart, ratio = 1): number {
   switch (p.type) {
@@ -299,7 +306,7 @@ export function partTokens(p: TurnPart, ratio = 1): number {
     case "image":
       return IMAGE_TOKENS;
     case "file":
-      return pdfTokens(p.data.length);
+      return pdfTokens(p.data.length, p.pages ?? null);
   }
 }
 
@@ -314,7 +321,7 @@ function attachmentPart(a: ContextAttachment, content: AttachmentContent): Part 
     case "image":
       return { type: "image", mime: content.mime, data: content.data };
     case "pdf":
-      return { type: "file", mime: "application/pdf", name: a.name, data: content.data };
+      return { type: "file", mime: "application/pdf", name: a.name, instead: attachmentLabel(a) + PDF_NOT_OPENED, data: content.data, ...(content.pages === undefined ? {} : { pages: content.pages }) };
     case "text":
       return { type: "text", text: `${attachmentLabel(a)}\n${content.text}` };
   }
@@ -350,7 +357,9 @@ function albumFileParts(a: ContextAttachment, content: AttachmentContent | null,
   if (content === null) return [namePart(a, note, NOT_SHOWN_MARK)];
   const label = attachmentLabel(a);
   if (content.type === "audio") return [{ type: "text", text: label }, { ...content, label: AUDIO_LABEL.omitted }];
-  return [{ type: "text", text: label }, content.type === "text" ? { type: "text", text: content.text } : attachmentPart(a, content)];
+  const part = content.type === "text" ? { type: "text" as const, text: content.text } : attachmentPart(a, content);
+  // (Its label stands before it already.)
+  return [{ type: "text", text: label }, part.type === "file" ? { ...part, instead: PDF_NOT_OPENED } : part];
 }
 
 /**
@@ -501,6 +510,8 @@ interface Kept {
   notes: string[];
   /** For each of its files `read_file` reaches, how to say so (`toOpen`); null: it does not. */
   opens: Array<OpenNote | null>;
+  /** For each of its files that is another copy of one shown already, that one's content (`sameAs`); null: it is not. */
+  same: Array<AttachmentContent | null>;
   /**
    * An album's files left out of a pinned album that did not fit whole (`keepPinned`): neither label nor content is shown, and the
    * record has each as the budget's. All false otherwise.
@@ -548,6 +559,7 @@ const kept = (entry: ContextEntry, at: number): Kept => {
     reasons: new Array<null>(n).fill(null),
     notes: new Array<string>(n).fill(""),
     opens: new Array<null>(n).fill(null),
+    same: new Array<null>(n).fill(null),
     dropped: new Array<boolean>(n).fill(false),
     at,
   };
@@ -749,7 +761,9 @@ export class ContextPlan {
       const old = byEntry.get(next.kept[slot]!.at);
       const content = old?.contents[index];
       next.toOpen(slot, index, old?.opens[index] ?? null);
+      const same = old?.same[index];
       if (content) next.offer(slot, content, index);
+      else if (same) next.sameAs(slot, index, same);
       else next.omit(slot, index, old?.reasons[index] ?? "budget");
     }
     next.keepOlder();
@@ -826,6 +840,25 @@ export class ContextPlan {
     this.kept[slot]!.opens[index] = note;
   }
 
+  /**
+   * File `index` of the message at `slot` is another copy of a file the call shows already, with `content`: it is not sent twice. Its place
+   * says which one it is the same as (`sameFileNote`), where what is left holds that, and it counts as shown (`coverage`).
+   */
+  sameAs(slot: number, index: number, content: AttachmentContent): void {
+    this.kept[slot]!.same[index] = content;
+  }
+
+  /** Where the call shows the content file `at` of `k` is a copy of, from its place; null: it is no copy, or that one is not shown after all. */
+  private shownCopy(k: Kept, at: number): { where: "上面" | "下面"; file: ContextAttachment } | null {
+    const content = k.same[at];
+    if (!content) return null;
+    for (const o of this.kept) {
+      const i = o.contents.indexOf(content);
+      if (i >= 0) return { where: o.at > k.at || (o === k && i > at) ? "下面" : "上面", file: filesOf(o.entry)[i]! };
+    }
+    return null;
+  }
+
   /** Tokens `text` is planned at (its weight at the plan's ratio): what the caller compares with `room`. */
   textTokens(text: string): number {
     return estimateTokens(text, this.ratio);
@@ -891,7 +924,7 @@ export class ContextPlan {
    * Once every content is placed, what is left is spent on an album's files not shown — the newest message first, within an album
    * first to last: first each one's mark (`NOT_SHOWN_MARK`) where it holds it, then, where it holds that too, why instead
    * (`notShownSuffix`; the budget's when nothing was found out), or how to open it (`toOpen`: a message's one file too, which has no
-   * mark). Their labels were planned alone (`nameText`): each step is charged to what is left, so the call stays within the budget; a file
+   * mark; so is a locked one's reason said: its sender can do something about it). Their labels were planned alone (`nameText`): each step is charged to what is left, so the call stays within the budget; a file
    * it holds no mark for is its label alone.
    */
   private noteNotShown(): void {
@@ -900,10 +933,14 @@ export class ContextPlan {
     // An earlier recording already says what was sent. The album's optional mark would tell
     // the model it never saw the contents, even for a recording the earlier reply was given.
     const notShown = this.kept.flatMap((k) => {
-      const mark = isAlbumEntry(k.entry) ? NOT_SHOWN_MARK : "";
-      return filesOf(k.entry).flatMap((a, at) =>
-        k.contents[at] === null && !k.dropped[at] && a.audioHistory === undefined ? [{ k, a, at, mark, whole: k.opens[at] ?? (mark && notShownSuffix(k.reasons[at] ?? "budget")) }] : [],
-      );
+      return filesOf(k.entry).flatMap((a, at) => {
+        if (k.contents[at] !== null || k.dropped[at] || a.audioHistory !== undefined) return [];
+        const copy = this.shownCopy(k, at);
+        if (copy) return [{ k, a, at, mark: "", whole: sameFileNote(copy.where, attachmentLabel(copy.file)) }];
+        const mark = isAlbumEntry(k.entry) ? NOT_SHOWN_MARK : "";
+        const why = k.reasons[at] ?? "budget";
+        return [{ k, a, at, mark, whole: k.opens[at] ?? (mark !== "" || why === "pdf_locked" ? notShownSuffix(why) : "") }];
+      });
     });
     for (const step of ["mark", "whole"] as const) {
       for (const { k, a, at, ...said } of notShown) {
@@ -933,8 +970,9 @@ export class ContextPlan {
         const i = at + 1;
         const content = whole ? k.contents[at] : null;
         if (content) return content.type === "text" && content.cut === true ? { i, id: a.id, state: "truncated" } : { i, id: a.id, state: "shown" };
-        // A recording the Agent was given with a posted answer is heard, though this call carries only its label.
-        if (whole && a.audioHistory === "sent") return { i, id: a.id, state: "shown" };
+        // A recording the Agent was given with a posted answer is heard, though this call carries only its label; another copy of a file
+        // shown is that file (`sameAs`).
+        if (whole && (a.audioHistory === "sent" || this.shownCopy(k, at))) return { i, id: a.id, state: "shown" };
         return { i, id: a.id, state: "omitted", reason: (whole ? k.reasons[at] : null) ?? "budget" };
       });
       out.push({ seq: p.entry.source.seq, senderId: p.entry.source.senderId, n: files.length, items });

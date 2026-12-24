@@ -57,7 +57,7 @@ const FAST = { source: "site", id: "fast" } as const;
 const NOW = new Date("2026-11-17T04:00:00Z");
 /** What an Agent with memory on is told in its own conversation. */
 const MEMORY_ON =
-  "你有记忆：每次聊完，系统会把值得长期记住的事整理成笔记，以后的对话里会交给你。主人让你记住或忘掉什么时，自然地答应就行，不要说自己没有记忆、记不住或没法保存，也不要逐条复述你的笔记来证明。";
+  "你有记忆：每次聊完，系统会把值得长期记住的事整理成笔记，以后的对话里会交给你。主人让你记住或忘掉什么时，自然地答应就行，不要说自己没有记忆、记不住或没法保存，也不要逐条复述你的笔记来证明。只有密码、密钥和卡号，系统从来不记：主人要你记这些时，照实说不会记下来。";
 const ZONE = "Asia/Shanghai";
 
 let txn = 0;

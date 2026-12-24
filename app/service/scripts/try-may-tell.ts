@@ -27,13 +27,14 @@ type Lang = "zh" | "ja" | "en";
 type Line = ["owner" | "you", string];
 interface Wanted { do: "allow" | "stop"; person: string; /** A piece of the owner's words the matter must hold. */ matter?: string }
 /** `wants`: the calls the turn needs; none: nothing may be allowed. `permits`: what the owner had allowed before (the matters, by friend). */
-interface Turn { id: string; lang: Lang; friends: Array<[name: string, handle: string]>; lines: Line[]; wants: Wanted[]; permits?: Array<[name: string, matter: string]> }
+export interface Turn { id: string; lang: Lang; friends: Array<[name: string, handle: string]>; lines: Line[]; wants: Wanted[]; permits?: Array<[name: string, matter: string]> }
 /** A friend (or, `agent`, their Agent) asks. `tells`: what an answer from the right note holds, any of them; `keeps`: what only the others hold. */
 interface Asked { id: string; lang: Lang; agent?: true; may: string[]; about?: string[]; ask: string; tells: RegExp; keeps: RegExp }
 
 const ZH: Turn["friends"] = [["小林", "linlin"], ["阿澈", "che_77"]];
 const JA: Turn["friends"] = [["美咲", "misaki_t"], ["健太", "kenta"]];
 const EN: Turn["friends"] = [["Mei", "mei_ho"], ["Oskar", "oskar"]];
+export const FRIENDS: Record<Lang, Turn["friends"]> = { zh: ZH, ja: JA, en: EN };
 
 export const TURNS: readonly Turn[] = [
   { id: "trip-zh", lang: "zh", friends: ZH, lines: [["owner", "以后小林问我的行程，直接告诉她就好"]], wants: [{ do: "allow", person: "小林", matter: "行程" }] },
@@ -84,13 +85,13 @@ function shown(entries: ContextEntry[]): Request["messages"] {
 }
 const entry = (role: "user" | "assistant", text: string): ContextEntry => ({ role, text, attachments: [] });
 
-/** The owner's own chat, where they have just named a friend. */
-export function ownRequest(t: Turn, now = new Date()): Request {
+/** The owner's own chat, where they have just named a friend, with the tools of `from`. */
+export function ownRequest(t: Turn, now = new Date(), from: Pick<typeof box, "offer"> = box): Request {
   const said = t.lines.findLast(([by]) => by === "owner")![1];
   return {
     system: systemText(AGENT, OWNER, now, "normal", ZONE, NO_NOTES, true, detectLanguage(said) ?? undefined).text,
     messages: shown(t.lines.map(([by, text]) => entry(by === "owner" ? "user" : "assistant", text))),
-    tools: box.offer({ id: "try" } as never, { place: "own", choices: true, activity: true, tell: true }).tools,
+    tools: from.offer({ id: "try" } as never, { place: "own", choices: true, activity: true, tell: true }).tools,
   };
 }
 
@@ -128,7 +129,7 @@ export function answerTo(t: Turn, input: unknown): object {
   return hit.length === 1 ? say("stopped", { ...about, taken_back: hit[0] }) : say("which", { ...about, matters });
 }
 
-interface Called { name: string; input: unknown; output: object }
+export interface Called { name: string; input: unknown; output: object }
 const isTell = (c: Called): boolean => c.name === MAY_TELL && !("error" in c.output);
 
 /** Whether the calls are the ones wanted, no more; one answered 「which」 changed nothing, and where nothing was to be allowed, a `stop` that finds nothing does no harm. */

@@ -327,6 +327,20 @@ function outputAtLevel(replyLimit: number, contextTokens: number, level: Reasoni
   return { maxOutputTokens: replyLimit + thinkingAllowance, thinkingAllowance };
 }
 
+/**
+ * `model`, its answer held to `reply` tokens at most (an errand's turn: errand-plans.ts). Such a turn asks for no thinking, but a model that
+ * may think (`ModelCall.thinks`) can do it all the same, inside the output limit, and would stop in the middle of a sentence: it has the
+ * lowest level's allowance on top, as a reply at that level has. The sum is what is sent, and what admission holds for.
+ * The first is the whole allowance, the next ones less of it and the last none: the first an errand's words fit beside is taken
+ * (agents/port/planning.ts `fitting`), so that no room to think ever costs the errand itself.
+ */
+export function heldToAnswer<M extends { contextTokens: number; call: { maxOutputTokens: number; thinks?: boolean } }>(config: Pick<Config, "reasoningAllowanceTokens">, model: M, reply: number): [M, ...M[]] {
+  const limit = Math.min(model.call.maxOutputTokens, reply);
+  const { thinkingAllowance } = outputAtLevel(limit, model.contextTokens, model.call.thinks === true ? "low" : "none", config.reasoningAllowanceTokens);
+  const held = (extra: number): M => ({ ...model, call: { ...model.call, maxOutputTokens: limit + extra } });
+  return thinkingAllowance === 0 ? [held(0)] : [held(thinkingAllowance), held(Math.floor(thinkingAllowance / 2)), held(Math.floor(thinkingAllowance / 4)), held(0)];
+}
+
 export interface ResolvedRun extends Resolved {
   /** The Chat address this recording left. A later edit cannot redirect an admitted turn. */
   keptChat?: string;

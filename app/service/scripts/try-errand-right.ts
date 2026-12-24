@@ -157,14 +157,14 @@ const answerTool = (e: Errand | null, call: { name: string; input: unknown }): o
 /** Room for a model that thinks here though asked not to: cut short, it would be judged on half a sentence. */
 const MAX_OUTPUT = 2048;
 
-/** One answer, its lookups and all; null when the model gave none. The guard on what goes out is the service's. */
-async function answer(round: ReturnType<typeof chatRounds>, at: Endpoint, req: Request, e: Errand | null): Promise<string | null> {
+/** One answer, its lookups and all (`tool` answers each); null when the model gave none. The guard on what goes out is the service's. */
+export async function answer(round: ReturnType<typeof chatRounds>, at: Endpoint, req: Request, tool: (call: { name: string; input: unknown }) => object): Promise<string | null> {
   const steps: NonNullable<ModelCall["steps"]> = [];
   for (let i = 0; ; i++) {
     const done = await round({ ...at, ...req, ...(steps.length ? { steps: [...steps] } : {}), ...(i === DEFAULT_TOOLS.maxRounds ? { toolChoice: "none" as const } : {}), reasoning: "none", maxOutputTokens: MAX_OUTPUT, signal: AbortSignal.timeout(180_000) });
     if (done === null) return null;
     if (done.finish.toolCalls.length === 0 || i === DEFAULT_TOOLS.maxRounds) return withoutDeliveryLabels(done.text, notesIn(req.messages));
-    steps.push({ assistant: done.finish.assistant, results: done.finish.toolCalls.map((c) => ({ id: c.id, name: c.name, output: answerTool(e, c) })) });
+    steps.push({ assistant: done.finish.assistant, results: done.finish.toolCalls.map((c) => ({ id: c.id, name: c.name, output: tool(c) })) });
   }
 }
 
@@ -258,7 +258,7 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv, say: (line: s
   let missed = false;
   const each = async (sum: string, name: string, req: Request, e: Errand | null, judged: (text: string) => { ok: boolean; why: string }, counts: boolean) => {
     for (let i = 0; i < times; i++) {
-      const text = await answer(round, at, req, e);
+      const text = await answer(round, at, req, (call) => answerTool(e, call));
       const { ok, why } = text === null ? { ok: false, why: "the model gave no answer" } : judged(text);
       const so = sums.get(sum) ?? { ok: 0, of: 0 };
       sums.set(sum, { ok: so.ok + Number(ok), of: so.of + 1 });
