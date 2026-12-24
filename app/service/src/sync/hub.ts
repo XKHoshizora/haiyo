@@ -1,5 +1,6 @@
 import type { WebSocket } from "@fastify/websocket";
 import type { FastifyBaseLogger } from "fastify";
+import type { WithExternal } from "../agents/external/authority.ts";
 import { runAudience, toldSlotOf, type GroupRunState, type RunAudience, type WireRun } from "../agents/runs.ts";
 import type { Activity, Delta } from "../agents/runtime/port.ts";
 import type { Config } from "../config.ts";
@@ -143,8 +144,11 @@ interface Queue {
 
 export interface HubDeps {
   db: Db;
-  /** The site models' labels, read when a message is rendered (`via`); the site's time zone and `WHISPERS`, a whisper's copy. */
-  config: Pick<Config, "siteModels" | "siteTimezone" | "whispers" | "social"> & Partial<Pick<Config, "chatChoices">>;
+  /**
+   * The site models' labels, read when a message is rendered (`via`); the site's time zone and `WHISPERS`, a whisper's copy; the
+   * external seam, so that a run's push tells its members what `groupRuns` answers them.
+   */
+  config: Pick<Config, "siteModels" | "siteTimezone" | "whispers" | "social"> & Partial<Pick<Config, "chatChoices">> & WithExternal;
   conversations: ConversationEvents;
   social: SocialEvents;
   reads: ReadEvents;
@@ -912,12 +916,13 @@ export class Hub {
     if (this.byPrincipal.size === 0) return;
     const { conversationId, runId, run } = task;
     const tool = task.activity === undefined ? {} : { activity: task.activity, ...(task.progress === undefined ? {} : { progress: task.progress }) };
+    const read = () => runAudience(this.deps.db, conversationId, runId, this.deps.config.external);
     let audience: RunAudience | null;
     try {
-      audience = await runAudience(this.deps.db, conversationId, runId);
+      audience = await read();
     } catch {
       try {
-        audience = await runAudience(this.deps.db, conversationId, runId);
+        audience = await read();
       } catch (err) {
         this.deps.log.error({ err, conversationId, runId }, "realtime: a run push was dropped: who is told what could not be read (twice)");
         return;
