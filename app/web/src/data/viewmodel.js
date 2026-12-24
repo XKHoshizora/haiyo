@@ -12,7 +12,7 @@ import { mentionsIn } from "./mentions.js";
 import { isPersonThread, openingOf, replyOfMessage } from "./personErrand.js";
 import { remarkOf, shownName } from "./remarks.js";
 import { LINE_CODES } from "./errandCopy.js";
-import { ERRAND_UNREAD, albumOffers, applyRemoved, composerEmpty, isTwin, messageOffers, ownsAgent } from "./model.js";
+import { ERRAND_UNREAD, albumOffers, applyRemoved, composerEmpty, isTail, isTwin, messageOffers, ownsAgent } from "./model.js";
 import { attachmentsPerMessage } from "./sync.js";
 import { blockedLine } from "./blockCopy.js";
 import { ONE_FILE_ONLY_TEXT, albumRefusalText, chipFailureText, failedChipsText, failureText, isTurnedAway, textFailureText, uploadingText } from "./uploadErrors.js";
@@ -1963,6 +1963,8 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
       lastSeq: conv.lastSeq,
       peerReadSeq: conv.peerReadSeq,
       hasOlder: conv.hasOlder,
+      /** Only its newest line or few came with the list: the others are read when it is opened. */
+      tail: isTail(conv, held),
       /** A detached window around a search hit, shown instead of `messages` (the newest ones) while it exists: {messages, hasOlder, focusSeq} or null. */
       window: win ? { messages: win.messages.map(viewOf), hasOlder: win.hasOlder, focusSeq: win.focusSeq } : null,
       detached: Boolean(win),

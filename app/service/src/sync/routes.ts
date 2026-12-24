@@ -11,7 +11,7 @@ import { wireWhisperSchema } from "../whispers/wire.ts";
 import { Hub } from "./hub.ts";
 import { notFound } from "../errors.ts";
 import { uuidParam } from "../schemas.ts";
-import { CATCHUP_MAX_POSITIONS, catchUp, syncConversation, syncView } from "./read.ts";
+import { CATCHUP_MAX_POSITIONS, catchUp, SYNC_HELD_MAX, syncConversation, syncView } from "./read.ts";
 import { createTicketStore, type TicketStore } from "./tickets.ts";
 import { registerWebSocketRoute, type OtherSocket } from "./ws.ts";
 
@@ -93,8 +93,15 @@ const syncResponse = z.object({
   principals: z.array(syncPrincipalSchema),
   removed: z.array(z.object({ conversationId: z.string(), seq: z.number().int().positive(), recalled: z.literal(true).optional() })).optional(),
   messages: z.array(wireMessageSchema),
+  short: z.array(z.string()).optional(),
   whispers: z.array(wireWhisperSchema).optional(),
 });
+
+/** `held` of a short sync: the ids of the conversations whose messages the client holds, with commas; empty when it holds none. */
+const heldConversations = z
+  .string()
+  .transform((s) => (s === "" ? [] : s.split(",")))
+  .pipe(z.array(z.uuid()).max(SYNC_HELD_MAX));
 
 /** `{conversationId: lastSeqTheClientHas}`: ≤ 500 uuid keys (case-insensitive, lower-cased), bounded non-negative integers. */
 const positions = z
@@ -115,11 +122,11 @@ function registerSyncRoutes(app: FastifyInstance, tickets: TicketStore): void {
 
   api.get(
     "/api/sync",
-    { schema: { params: empty, querystring: empty, response: { 200: syncResponse } } },
+    { schema: { params: empty, querystring: z.object({ held: heldConversations.optional() }), response: { 200: syncResponse } } },
     async (req) => {
       const me = await requirePrincipal(req);
       await syncLimit(req, me.id);
-      const { timeZone, ...view } = await syncView(db, me.id, config);
+      const { timeZone, ...view } = await syncView(db, me.id, config, req.query.held);
       // Each (re)connection says the client's zone again (`X-Time-Zone`): a traveller's new one is kept (accounts/zone.ts).
       await noteTimeZone(db, req, me.id, timeZone);
       return { me: { id: me.id, handle: me.handle, displayName: me.displayName, avatarVersion: me.avatarVersion, email: me.email }, ...view };

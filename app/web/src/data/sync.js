@@ -52,6 +52,7 @@ import {
   awaitsAnswer,
   behindSync,
   clearStreams,
+  heldIds,
   markGroupRunsUnknown,
   markRunUnknown,
   openAcks,
@@ -166,7 +167,7 @@ function safeClose(socket) {
  * screen. `order`: the order of answers about records, shared with the actions (data/order.js): the Agents' records it reads are held only
  * when no later answer is, and a look push is the latest word.
  *
- * @param transport {connect({onEvent, onClose}) → Promise<{close()}>, getSync(), catchUp(positions),
+ * @param transport {connect({onEvent, onClose}) → Promise<{close()}>, getSync(heldIds), catchUp(positions),
  *   getConversation(id), getSocial(), listAgents(), getAgent(id), getMessage(conversationId, seq),
  *   getRuns(), getRun(conversationId), getGroupRuns(conversationId), getModels()}
  */
@@ -386,7 +387,7 @@ export function start(
   async function snapshot(my) {
     need.sync = false;
     need.convs.clear(); // a full sync refreshes every conversation
-    const res = await transport.getSync();
+    const res = await transport.getSync(heldIds(getModel()));
     if (my !== conn) return null;
     // Another account than this layer runs for (a tab that reconnects after someone else signed in in this browser): nothing of it
     // is applied here. The engine stops, and the sign-in gate gives that account a layer of its own (AuthRoot `confirm`).

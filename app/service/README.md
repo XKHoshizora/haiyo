@@ -5985,8 +5985,9 @@ How they work together is under Sync and realtime below.
 
 #### `GET /api/sync`
 
-*Session: required.* Everything a client loads at start → 200 `{"me", "social", "unreadTotal", "conversations", "principals",
-"messages", "whispers"?}` (shape under Wire shapes). `unreadTotal` is the number on the app icon (Push notifications, The number). `social` is `{"enabled": boolean}`: the site's Agent social switch
+*Session: required.* Query: `held` (optional: the ids of at most 100 conversations, with commas between them; it may be empty): asks for a short
+one (First load). Everything a client loads at start → 200 `{"me", "social", "unreadTotal", "conversations", "principals",
+"messages", "short"?, "whispers"?}` (shape under Wire shapes). `unreadTotal` is the number on the app icon (Push notifications, The number). `social` is `{"enabled": boolean}`: the site's Agent social switch
 (`SOCIAL.enabled`); a client shows nothing of Agent social while it is false. `whispers` (only when there are any): your own whispers (Whispers)
 — every open one, and the answered or expired ones that follow a message `messages` holds (all of a conversation whose
 messages are all there) —, at most 500 (every open one first, then the newest answered or expired ones), ascending by
@@ -7488,9 +7489,18 @@ downloads.
   "unreadTotal": 0,                                  // chat and 通讯录 together, including what is older than the window
   "conversations": [ /* Conversation, see Wire shapes; the ones you are a current member of */ ],
   "principals": [{ "id": "…", "handle": "bob", "displayName": "Bob", "avatarVersion": 0, "kind": "human" | "agent" }],   // Principal, by handle; an Agent adds "ownerId", "intro", "field", and "lookRevision" when it has a look you may see
-  "messages": [ /* WireMessage: per conversation its newest 30 visible messages, ascending by seq */ ]
+  "messages": [ /* WireMessage: per conversation its newest 30 visible messages, ascending by seq */ ],
+  "short": [ /* only of a short one: the ids of the conversations that have more than came of them */ ]
 }
 ```
+
+**A short one.** With many conversations most of those messages are never looked at. So a client that can read them later sends `held`: the
+ids of the conversations whose messages it holds, or nothing after the `=` at its start. Then the 20 conversations with the newest messages
+(`SYNC_WHOLE_CONVERSATIONS`) and those in `held` come with their newest 30 as ever, and any other with what its row shows: the newest
+message, and when that is a system notice, back to the newest one somebody sent. Everything else in the answer is the same, `unread` and
+`unreadTotal` too. `short` names the conversations of which older messages were left out: fewer than 30 is not all there is of them, and
+the others are read when the conversation is opened (`GET /api/conversations/:id/messages?before=`). Without `held` nothing is left out
+and there is no `short`.
 
 `principals` lists you, every member, and everyone a returned message names (sender, a visible
 quote's sender, a system notice's participants) — including people who have since left, but only
@@ -7572,7 +7582,8 @@ you — unless you are added again: then it reappears with a `conversation` even
 starts at the join notice, nothing from before it or from your earlier stay is shown).
 
 **Reconnect.** 1. Get a ticket and open the socket; buffer pushes. 2. `GET /api/sync`: the newest messages, metadata, members,
-read markers and principals, and the conversations you are in now (drop the others) — `conversation`, `social`, `read`, `run` and
+read markers and principals, and the conversations you are in now (drop the others); with `held`, name in it those whose messages you
+hold (of any other you hold no more than its row: begin it anew from what comes) — `conversation`, `social`, `read`, `run` and
 `delta` events sent while you were offline are not replayed. 3. Its 30 messages reach what you hold of a conversation unless more than
 that was said meanwhile. After a short break that is none, and the sync is applied. Otherwise, only for those where the first of the 30
 comes after your position: `POST /api/sync/catchup` with that position; append, advance, drop the `gone` ones; repeat while `more`; then

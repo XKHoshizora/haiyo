@@ -71,6 +71,29 @@ describe("applySync", () => {
     expect(s.conversations[D1]).toMatchObject({ hasOlder: false });
   });
 
+  it("of a conversation the sync names in `short` only the newest lines came: older ones are there to load, its unread number is the service's, and it is not among the held", () => {
+    const tail = (last, from) => ({ ...syncOf([direct(D1, ANN, { lastSeq: last, readSeq: 3, unread: last - 3 }), group(G1, { lastSeq: 2 })], [...range(D1, from, last), ...range(G1, 1, 2)]), short: [D1] });
+    let s = M.applySync(M.initial(), tail(40, 40));
+    expect(s.conversations[D1]).toMatchObject({ hasOlder: true, position: 40, unread: 37 });
+    expect([M.isTail(s.conversations[D1], s.messages[D1]), M.heldIds(s)]).toEqual([true, [G1]]);
+    s = M.applyMessage(s, wire(D1, 41, ANN)).state;
+    expect([seqs(s, D1), s.conversations[D1].unread]).toEqual([[40, 41], 38]);
+
+    // Nobody has opened it: a later sync is not joined to that one line, nor is what came between asked for. It begins anew.
+    expect(M.behindSync(s, tail(60, 59))).toEqual([]);
+    const later = M.applySync(s, tail(60, 59));
+    expect(seqs(later, D1)).toEqual([59, 60]);
+    expect(later.conversations[D1]).toMatchObject({ hasOlder: true, position: 60, unread: 57 });
+    expect(M.behindSync(s, syncOf([direct(D1, ANN, { lastSeq: 90 })], range(D1, 61, 90)))).toEqual([]);
+
+    // Opened, it is held like any other: what a sync brings joins it, or what lies between is caught up first.
+    s = M.applyOlder(s, D1, { messages: range(D1, 1, 39), nextBefore: null });
+    expect([M.isTail(s.conversations[D1], s.messages[D1]), M.heldIds(s)]).toEqual([false, [D1, G1]]);
+    expect(seqs(M.applySync(s, tail(42, 42)), D1)).toHaveLength(42);
+    expect(M.behindSync(s, tail(42, 41))).toEqual([]);
+    expect(M.behindSync(s, tail(60, 60))).toEqual([D1]);
+  });
+
   it("replaces held messages when the new window does not join up with them (no hole is kept)", () => {
     let s = M.applySync(M.initial(), syncOf([direct(D1, ANN, { lastSeq: 3 })], range(D1, 1, 3)));
     s = M.applySync(s, syncOf([direct(D1, ANN, { lastSeq: 100 })], range(D1, 71, 100)));

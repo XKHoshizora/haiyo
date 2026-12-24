@@ -292,6 +292,24 @@ describe("reading and history", () => {
     await actions.loadOlder(G1);
     expect(api.listMessages).toHaveBeenCalledTimes(1);
   });
+
+  it("loadOlder asks once more when a sync began the list anew meanwhile: no line between is left out", async () => {
+    const api = fakeApi();
+    const page = deferred();
+    api.listMessages.mockReturnValueOnce(page.promise).mockResolvedValueOnce({ messages: range(G1, 1, 59), nextBefore: null });
+    const tail = (seq) => ({ ...syncOf([group(G1, { lastSeq: seq })], range(G1, seq, seq)), short: [G1] });
+    const transport = fakeTransport({ sync: () => tail(40) });
+    const { actions, messages, timers } = await loaded({ api, transport });
+    const older = actions.loadOlder(G1);
+    transport.handlers.sync = () => tail(60);
+    transport.socket.drop(1006);
+    timers.advance(timers.delays()[0]);
+    await settle();
+    page.resolve({ messages: range(G1, 1, 39), nextBefore: null });
+    await expect(older).resolves.toMatchObject({ ok: true, loaded: 59 });
+    expect(api.listMessages.mock.calls.map(([, asked]) => asked.before)).toEqual([40, 60]);
+    expect(messages(G1).map((m) => m.seq)).toEqual(range(G1, 1, 60).map((m) => m.seq));
+  });
 });
 
 describe("social and group wrappers", () => {

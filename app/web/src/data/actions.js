@@ -944,6 +944,11 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
         const why = staleness(token);
         if (why) return { ok: false, error: dropped(why) };
         if ((getModel().windows[conversationId]?.n ?? 0) !== (win?.n ?? 0)) return { ok: false, error: dropped("stale") };
+        // (A sync began the list anew meanwhile, from a newer line: this page above it would leave out what lies between.)
+        if (!win && (getModel().messages[conversationId]?.[0]?.seq ?? before) > before) {
+          olderInFlight.delete(key);
+          return loadOlder(conversationId, { limit });
+        }
         const next = win ? applyOlderInWindow(getModel(), conversationId, page, win.n) : applyOlder(getModel(), conversationId, page);
         setModel(applyWhispers(next, whispers));
         return { ok: true, loaded: page.messages.length, hasOlder: page.nextBefore !== null };

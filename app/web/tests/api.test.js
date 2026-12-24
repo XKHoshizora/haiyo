@@ -123,7 +123,8 @@ const table = [
   ["listMessages (page)", () => routes.listMessages(ID, { before: 31, limit: 30 }), "GET", `/api/conversations/${ID}/messages?before=31&limit=30`, undefined],
   ["getMessage", () => routes.getMessage(ID, 7), "GET", `/api/conversations/${ID}/messages/7`, undefined],
   ["markRead", () => routes.markRead(ID, 12), "POST", `/api/conversations/${ID}/read`, { seq: 12 }],
-  ["getSync", () => routes.getSync(), "GET", "/api/sync", undefined],
+  ["getSync", () => routes.getSync(), "GET", "/api/sync?held=", undefined],
+  ["getSync (held)", () => routes.getSync([ID, ID2]), "GET", `/api/sync?held=${ID}%2C${ID2}`, undefined],
   ["catchUp", () => routes.catchUp({ [ID]: 4 }), "POST", "/api/sync/catchup", { positions: { [ID]: 4 } }],
   ["requestWsTicket", () => routes.requestWsTicket(), "POST", "/api/ws-ticket", undefined],
   ["searchConversation", () => routes.searchConversation(ID, { q: "100% 报告" }), "GET", `/api/conversations/${ID}/search?q=100%25+%E6%8A%A5%E5%91%8A`, undefined],
@@ -448,7 +449,7 @@ describe("the account a request is made for (T2 fix 3, S1)", () => {
     spy.mockRestore();
     const sent = fetchMock.mock.calls.map(([path, init]) => `${init.method} ${path} ${init.headers["X-Time-Zone"]}`);
     expect(sent).toEqual([
-      "GET /api/sync Asia/Tokyo",
+      "GET /api/sync?held= Asia/Tokyo",
       `GET /api/conversations/${ID}/messages America/Los_Angeles`,
       "GET /api/me America/Los_Angeles",
       `POST /api/conversations/${ID}/messages America/Los_Angeles`,

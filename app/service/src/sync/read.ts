@@ -19,6 +19,13 @@ const wireOptions = (config: SyncConfig): WireOptions => ({ elsewhereTtlHours: c
 
 /** How many of the newest visible messages per conversation `GET /api/sync` returns. */
 export const SYNC_MESSAGES_PER_CONVERSATION = 30;
+/**
+ * How many conversations, those with the newest messages, bring that many also in a short sync: more than the first screen of the list
+ * shows, and most often the one that is opened next.
+ */
+export const SYNC_WHOLE_CONVERSATIONS = 20;
+/** At most this many conversations a client names as held in a short sync (they fit into an address). */
+export const SYNC_HELD_MAX = 100;
 /** At most this many messages per catch-up response. */
 export const CATCHUP_MAX_MESSAGES = 500;
 /** At most this many conversations per catch-up request. */
@@ -126,6 +133,11 @@ export interface SyncView {
   principals: SyncPrincipal[];
   /** Per conversation (in `conversations` order) its newest visible messages, ascending by seq. */
   messages: WireMessage[];
+  /**
+   * A short sync only, and only when there are any: the conversations of which `messages` holds no more than their row in the list needs,
+   * and that have older ones. Of any other conversation fewer than SYNC_MESSAGES_PER_CONVERSATION are all there are.
+   */
+  short?: string[];
   /**
    * The caller's own whispers (src/whispers/): every open one, and the answered or expired ones that follow a message
    * `messages` holds (all of a conversation whose messages are all there); only when there are any.
@@ -450,30 +462,60 @@ export async function syncConversation(db: Db, me: string, conversationId: strin
  * Everything the web client loads at start: the caller's current conversations and what they may read of them. `built` (milestone 2,
  * errands/basis.ts; absent: the constants): what of milestone 2's sync fields is sent (S's `consulting`). `timeZone`: the caller's zone as
  * stored, for the route (accounts/zone.ts `noteTimeZone`), never sent.
+ *
+ * `held`: a short sync, for somebody in many conversations who looks at the first screen of a list and opens one of them: thirty messages
+ * of each were six thousand to read, to open and to send before anything was seen. The SYNC_WHOLE_CONVERSATIONS with the newest messages
+ * and those named in `held` (their messages are on the page already, and may have changed) come as ever; of every other what its row in the
+ * list is made of, back to what was last said there. The rest is read when it is opened, as any older page is. Without `held`: everything,
+ * for a client that takes fewer than thirty for all there are.
  */
-export async function syncView(db: Db, me: string, config: SyncConfig): Promise<SyncView & { timeZone: string | null }> {
+export async function syncView(db: Db, me: string, config: SyncConfig, held?: readonly string[]): Promise<SyncView & { timeZone: string | null }> {
   return onSnapshot(db, async (t) => {
     const mine = await readMine(t, me, config);
     const out = mine.entries;
 
-    const recent = await t.query<MessageRow>(
-      `select ${MESSAGE_COLUMNS}
-         from memberships me
+    // (Where the newest message was said by somebody it is all the row needs, and the only one read. After a notice it is not known yet how
+    // far back the last said one is.)
+    const recent = await t.query<MessageRow & { whole: boolean; joined_seq: string }>(
+      `select ${MESSAGE_COLUMNS}, chat.whole, chat.joined_seq
+         from (
+           select me.conversation_id, me.joined_seq, newest.seq, newest.kind,
+                  $2::uuid[] is null or me.conversation_id = any($2::uuid[])
+                    or row_number() over (order by newest.created_at desc nulls last, me.conversation_id) <= ${SYNC_WHOLE_CONVERSATIONS} as whole
+             from memberships me
+             left join lateral (
+               select m.seq, m.kind, m.created_at from messages m ${VISIBLE_JOIN}
+                where m.conversation_id = me.conversation_id
+                order by m.seq desc limit 1
+             ) newest on true
+            where me.principal_id = $1 and me.left_seq is null
+         ) chat
          cross join lateral (
            select m.* from messages m ${VISIBLE_JOIN}
-            where m.conversation_id = me.conversation_id
+            where m.conversation_id = chat.conversation_id and m.seq >= case when chat.whole or chat.kind = 'system' then 0 else chat.seq end
             order by m.seq desc limit ${SYNC_MESSAGES_PER_CONVERSATION}
-         ) m
-        where me.principal_id = $1 and me.left_seq is null`,
-      [me],
+         ) m`,
+      [me, held ?? null],
     );
     const recentOf = new Map<string, StoredMessage[]>();
-    for (const m of recent.rows.map(toStored)) {
+    const joinedAt = new Map<string, number>();
+    for (const row of recent.rows) {
+      const m = toStored(row);
       const list = recentOf.get(m.conversationId) ?? [];
       list.push(m);
       recentOf.set(m.conversationId, list);
+      if (!row.whole) joinedAt.set(m.conversationId, Number(row.joined_seq));
     }
-    const ordered = out.flatMap((c) => (recentOf.get(c.id) ?? []).sort((x, y) => x.seq - y.seq));
+    for (const list of recentOf.values()) list.sort((x, y) => x.seq - y.seq);
+    const short: string[] = [];
+    for (const [id, joined] of joinedAt) {
+      const list = recentOf.get(id)!;
+      const tail = list.slice(Math.max(0, list.findLastIndex((m) => m.kind !== "system")));
+      recentOf.set(id, tail);
+      if (tail.length < SYNC_MESSAGES_PER_CONVERSATION && tail[0]!.seq > joined + 1) short.push(id);
+    }
+    const isShort = new Set(short);
+    const ordered = out.flatMap((c) => recentOf.get(c.id) ?? []);
     // The messages' cards of the same milestone as the entries (S2 fix round 2, #7).
     const messages = await toWireFor(t, me, ordered, config);
     // The caller's whispers: open ones, and those that follow a message returned here (of a conversation whose visible
@@ -482,8 +524,8 @@ export async function syncView(db: Db, me: string, config: SyncConfig): Promise<
       t,
       me,
       (mine.whispered ? out : []).map((c) => {
-        const held = recentOf.get(c.id) ?? [];
-        return { conversationId: c.id, seq: held.length < SYNC_MESSAGES_PER_CONVERSATION ? 0 : Math.min(...held.map((m) => m.seq)) };
+        const sent = recentOf.get(c.id) ?? [];
+        return { conversationId: c.id, seq: sent.length < SYNC_MESSAGES_PER_CONVERSATION && !isShort.has(c.id) ? 0 : sent[0]!.seq };
       }),
       config.whispers.elsewhereTtlHours,
     );
@@ -499,6 +541,7 @@ export async function syncView(db: Db, me: string, config: SyncConfig): Promise<
       conversations: out,
       principals,
       messages,
+      ...(short.length > 0 ? { short } : {}),
       ...(whispers.length > 0 ? { whispers: await wireWhispers(t, whispers, wireOptions(config)) } : {}),
       ...(mine.removed.length > 0 ? { removed: mine.removed } : {}),
       timeZone: mine.timeZone,

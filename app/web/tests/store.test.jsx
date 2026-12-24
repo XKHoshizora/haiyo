@@ -250,7 +250,7 @@ describe("StoreProvider", () => {
       const named = init.headers["X-Account"];
       if (named !== undefined && named !== cookie) return reply(409, { error: "account_changed" });
       if (path === "/api/ws-ticket") return reply(200, { ticket: "tk" });
-      if (path === "/api/sync") return reply(200, cookie === ME_ID ? syncOf([group(G1, { lastSeq: 2 })], range(G1, 1, 2)) : { ...syncOf([]), me: { id: BO } });
+      if (path.startsWith("/api/sync?")) return reply(200, cookie === ME_ID ? syncOf([group(G1, { lastSeq: 2 })], range(G1, 1, 2)) : { ...syncOf([]), me: { id: BO } });
       if (path === "/api/sync/catchup") return reply(200, { messages: cookie === BO ? [wire(G1, 3, BO, "BO-WHISPER 只给阿波看")] : [], gone: [], more: false });
       if (path === "/api/social") return reply(200, emptySocial());
       if (path === "/api/agent-contacts") return reply(200, { mine: [], waiting: [] });

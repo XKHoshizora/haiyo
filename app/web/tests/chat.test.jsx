@@ -605,6 +605,52 @@ describe("older history", () => {
     expect(api.listMessages).toHaveBeenCalledTimes(3);
   });
 
+  describe("a chat of which only the newest line came with the list (a sync's `short`)", () => {
+    const tailSync = () => ({ ...syncOf([direct(D1, ANN, { lastSeq: 40, readSeq: 3, unread: 37 }), group(G1, { lastSeq: 40, readSeq: 40 })], [...range(D1, 40, 40), ...range(G1, 11, 40, [ANN, BO])]), short: [D1] });
+    // (That one line can be taller than the screen: it is not for want of height that the others are asked for.)
+    beforeEach(() => {
+      vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(function height() {
+        return this.matches("ol.messages") ? 600 : 0;
+      });
+      vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(function height() {
+        return this.matches("ol.messages") ? 3000 : 0;
+      });
+    });
+
+    it("shows its row as ever, and reads the lines before it in one go when it is opened", async () => {
+      const page = deferred();
+      const { api } = await openApp({ sync: tailSync, api: { listMessages: vi.fn(() => page.promise) } });
+      const row = screen.getByText("小安", { selector: ".row-name" }).closest("button");
+      expect(within(row).getByText("m40")).toBeTruthy();
+      expect(within(row).getByText("37", { selector: ".badge" })).toBeTruthy();
+      expect(api.listMessages).not.toHaveBeenCalled();
+
+      await openChat("小安");
+      expect(api.listMessages.mock.calls).toEqual([[D1, { before: 40, limit: 50 }]]);
+      expect([timeline().className, timeline().querySelectorAll("li[data-msg]").length]).toEqual(["messages first-read", 1]);
+      page.resolve({ messages: range(D1, 1, 39), nextBefore: null });
+      await flush();
+      expect([timeline().className, timeline().querySelectorAll("li[data-msg]").length]).toEqual(["messages", 40]);
+      await elapse(10_000);
+      expect(api.listMessages).toHaveBeenCalledTimes(1);
+    });
+
+    it("asks again by itself when that failed, and says so once", async () => {
+      const listMessages = vi.fn(async () => Promise.reject(apiError(503, "busy")));
+      await openApp({ sync: tailSync, api: { listMessages } });
+      await openChat("小安");
+      expect([listMessages.mock.calls.length, toastText()]).toEqual([1, "更早的消息加载失败，请稍后再试"]);
+      await elapse(6_000);
+      expect([listMessages.mock.calls.length > 1, toastText()]).toEqual([true, null]);
+      listMessages.mockResolvedValue({ messages: range(D1, 1, 39), nextBefore: null });
+      await elapse(6_000);
+      expect(timeline().querySelectorAll("li[data-msg]")).toHaveLength(40);
+      const asked = listMessages.mock.calls.length;
+      await elapse(10_000);
+      expect([listMessages.mock.calls.length, toastText()]).toEqual([asked, null]);
+    });
+  });
+
   it("scrolled up: a message arriving does not move the list; at the bottom it follows", async () => {
     const { transport } = await openApp();
     await openChat("周末小组");

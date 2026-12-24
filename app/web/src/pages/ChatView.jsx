@@ -266,6 +266,8 @@ export function ChatView({ conv, covered = false, shown = true }) {
   const detached = Boolean(conv.detached);
   const messages = conv.window ? conv.window.messages : conv.messages;
   const hasOlder = conv.window ? conv.window.hasOlder : conv.hasOlder;
+  /** Opened for the first time: only what its row in the list showed is here, and the lines before it are on their way. */
+  const firstRead = conv.tail && !detached;
   const firstId = messages[0]?.id ?? null;
   const last = messages[messages.length - 1] ?? null;
   const newestSeq = newestSeqOf(conv.messages);
@@ -493,7 +495,8 @@ export function ChatView({ conv, covered = false, shown = true }) {
   useEffect(() => {
     const seq = newestReply?.seq ?? 0;
     if (announced.current.convId !== conv.id) {
-      announced.current = { convId: conv.id, seq };
+      // (From the newest line held: a reply before it may come only now, with the older lines, and is not new.)
+      announced.current = { convId: conv.id, seq: Math.max(seq, newestSeq) };
       setAnnouncement("");
     } else if (seq > announced.current.seq) {
       announced.current.seq = seq;
@@ -639,9 +642,9 @@ export function ChatView({ conv, covered = false, shown = true }) {
    * Loads the page before the oldest held message. `byScroll`: the person scrolled to the top — after a failure
    * that asks again once OLDER_RETRY_MS has passed. Otherwise (a history too short to scroll) a failure stops the
    * automatic path for this conversation until the person scrolls or opens the chat again, so nothing repeats on
-   * its own while the service is unreachable.
+   * its own while the service is unreachable. `again`: tried once more by itself, and what was said of the failure is not said twice.
    */
-  function loadOlder({ byScroll }) {
+  function loadOlder({ byScroll, again = false }) {
     const list = listRef.current;
     const convId = conv.id;
     const { busy, failedAt } = older.current;
@@ -657,16 +660,25 @@ export function ChatView({ conv, covered = false, shown = true }) {
       // Nothing was added: nothing to keep in place.
       if ((!res.ok || res.loaded === 0) && anchor.current?.convId === convId) anchor.current = null;
       const quiet = ["stale", "stopped"].includes(res.error?.code) || [401, 404].includes(res.error?.status);
-      if (!res.ok && !quiet) dispatch({ type: "toast", text: "更早的消息加载失败，请稍后再试" });
+      if (!res.ok && !quiet && !again) dispatch({ type: "toast", text: "更早的消息加载失败，请稍后再试" });
     });
   }
 
-  // History shorter than the list's height cannot be scrolled: ask for older messages straight away (once per
-  // page; not again on its own after a failure, see loadOlder).
+  // History shorter than the list's height cannot be scrolled, and that of a chat opened for the first time is not here yet: ask for older
+  // messages straight away (once per page; not again on its own after a failure, see loadOlder).
   useEffect(() => {
     const list = listRef.current;
-    if (list && hasOlder && list.clientHeight > 0 && list.scrollHeight <= list.clientHeight) loadOlder({ byScroll: false });
-  }, [conv.id, hasOlder, messages.length, q]);
+    if (list && hasOlder && list.clientHeight > 0 && (firstRead || list.scrollHeight <= list.clientHeight)) loadOlder({ byScroll: false });
+  }, [conv.id, hasOlder, messages.length, q, firstRead, shown]);
+
+  // Without that first page a chat is one line nobody can scroll: while there is a connection it is asked for until it comes.
+  useEffect(() => {
+    if (!firstRead || !shown || !live) return undefined;
+    const ask = () => older.current.failedAt.has(conv.id) && loadOlder({ byScroll: true, again: true });
+    ask();
+    const timer = setInterval(ask, 1000);
+    return () => clearInterval(timer);
+  }, [conv.id, firstRead, shown, live, q]);
 
   /**
    * Loads the messages after a detached window's newest one (the window joins the newest ones when it reaches them).
@@ -879,7 +891,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
       <ImageViewerProvider messages={messages}>
        <GrowContext.Provider value={keepNewestInView}>
         <MarkdownView listRef={listRef} newest={newestAgentTexts} onChange={keepNewestInView}>
-          <ol className="messages" data-testid="message-list" ref={listRef} onScroll={onScroll} style={showHits ? { display: "none" } : undefined}>
+          <ol className={`messages${firstRead ? " first-read" : ""}`} data-testid="message-list" ref={listRef} onScroll={onScroll} style={showHits ? { display: "none" } : undefined}>
             {/* A new Agent greeting its owner (owner, 2026-12-04): one quiet line of the page above the reply being written — never a
                 message, never the Agent speaking; gone with the first message, and once the greeting is no longer being written
                 (a failed set-up greeting then shows the failed-reply line instead). */}

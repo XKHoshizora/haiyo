@@ -69,6 +69,27 @@ export const holdsGroupRuns = (type) => type === "group" || type === "agent_soci
 
 /** How many of its newest messages `GET /api/sync` returns per conversation (service: SYNC_MESSAGES_PER_CONVERSATION). */
 export const SYNC_WINDOW = 30;
+/** At most this many conversations are named to it as held (service: SYNC_HELD_MAX). */
+const SYNC_HELD_MAX = 100;
+
+/**
+ * Whether only the row in the list was read of a conversation so far (a sync's `short`): its last line or few. The others come when it is
+ * opened (pages/ChatView.jsx).
+ */
+export const isTail = (conv, list) => conv.hasOlder && list.length < SYNC_WINDOW;
+
+/**
+ * The conversations a sync is told are held here: it brings their newest messages whole, for what changed in them meanwhile is told nowhere
+ * else. (One line, and nothing before it, is its row in the list and comes anyway.)
+ */
+export const heldIds = (state) =>
+  Object.values(state.conversations)
+    .filter((conv) => {
+      const list = state.messages[conv.id] ?? [];
+      return list.length > 1 && !isTail(conv, list);
+    })
+    .slice(0, SYNC_HELD_MAX)
+    .map((conv) => conv.id);
 
 export function initial() {
   return {
@@ -844,8 +865,8 @@ function putConversation(state, conv, list) {
 
 /**
  * Applies `GET /api/sync`. Conversations it does not list are dropped. A window of fewer than
- * SYNC_WINDOW messages is everything visible, so it replaces what is held; a full window is merged when
- * it joins up with the held messages and otherwise replaces them (no hole is kept). My own messages
+ * SYNC_WINDOW messages is everything visible (unless `short` names the conversation: `isTail`), so it replaces what is held; any other
+ * is merged when it joins up with the held messages and otherwise replaces them (no hole is kept). My own messages
  * confirmed over HTTP after the snapshot are kept either way. Drafts and unsent messages of another
  * account are dropped.
  */
@@ -879,6 +900,7 @@ export function applySync(state, sync) {
   const socialOn = sync.social?.enabled === true;
   const agentGroups = socialOn && sync.social?.groups === true;
   const viewer = { ...state, me: sync.me, principals, socialOn, agentGroups };
+  const short = new Set(sync.short);
 
   const conversations = {};
   const messages = {};
@@ -887,7 +909,7 @@ export function applySync(state, sync) {
     const held = prev ? state.messages[entry.id] ?? [] : [];
     const incoming = withoutOthersPrivate(viewer, entry.type, (windows.get(entry.id) ?? []).sort((a, b) => a.seq - b.seq));
     const inWindow = new Set(incoming.map((m) => m.seq));
-    const complete = incoming.length < SYNC_WINDOW;
+    const complete = incoming.length < SYNC_WINDOW && !short.has(entry.id);
     const joins = Boolean(prev) && !complete && incoming[0].seq <= prev.position + 1;
     const kept = joins ? held : held.filter((m) => inWindow.has(m.seq) || m.seq > entry.lastSeq);
     const list = mergeBySeq(kept, incoming);
@@ -1281,8 +1303,9 @@ export function closeWindow(state, conversationId) {
 /**
  * The held conversations of which more was said since than a sync's window shows (ids): only these are caught up, and the sync is asked for
  * again after that. The window of any other joins the messages held, and brings what happened to the whispers after them as well. A window
- * that is not full is all there is to see: where it begins past the next message I was removed and added again, which the catch-up settles
- * (`applyCatchup`).
+ * that is not full is all there is to see (but for one named in `short`): where it begins past the next message I was removed and added
+ * again, which the catch-up settles (`applyCatchup`). One nobody has opened yet (`isTail`) is not caught up: nobody has read a line of it
+ * that it would have to join, so it begins anew from the window.
  */
 export function behindSync(state, sync) {
   const windows = new Map();
@@ -1291,12 +1314,14 @@ export function behindSync(state, sync) {
     if (w) Object.assign(w, { count: w.count + 1, first: Math.min(w.first, m.seq) });
     else windows.set(m.conversationId, { count: 1, first: m.seq });
   }
+  const short = new Set(sync.short);
   return sync.conversations
     .filter((entry) => {
       const held = state.conversations[entry.id];
       const w = windows.get(entry.id);
+      if (!held || !w || isTail(held, state.messages[entry.id] ?? [])) return false;
       // (A later stay the snapshot names starts anew: `applySync`.)
-      return held && w && !(entry.joinedSeq > held.joinedSeq) && w.first > held.position + (w.count < SYNC_WINDOW ? 1 : 0);
+      return !(entry.joinedSeq > held.joinedSeq) && w.first > held.position + (w.count < SYNC_WINDOW && !short.has(entry.id) ? 1 : 0);
     })
     .map((entry) => entry.id);
 }
