@@ -623,13 +623,19 @@ export function ChatView({ conv, covered = false, shown = true }) {
   // composer in the same frame; a list scrolled up keeps its first rows where they were (ui/listFollow.js: a grown list at its end is moved by a real
   // change of position, which iPhone Safari's scroller is sent — the end written again was not).
   const listGeom = useRef(null);
+  /**
+   * Keeps the list's geometry to compare the next one with. A hidden list (no box) is no reading. Nor is a detached window's: its end is not the
+   * chat's, and as the window joins the newest messages the notice over it goes, the list grows, and whoever had read to that end stays there.
+   */
+  const noteGeometry = (geometry) => {
+    if (geometry.client > 0) listGeom.current = detached ? null : geometry;
+  };
   const followResize = () => {
     const list = listRef.current;
     if (!list) return;
     const was = listGeom.current;
     const now = listGeometry(list);
-    // (A hidden list — no box — is no reading to compare the next one with.)
-    if (now.client > 0) listGeom.current = now;
+    noteGeometry(now);
     if (detached || showHits) return;
     const to = afterListResize(was, now, atBottom.current);
     if (!to) return;
@@ -637,7 +643,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
     list.scrollTop = to.top;
     lastTop.current = list.scrollTop;
     if (to.end) atBottom.current = true;
-    if (now.client > 0) listGeom.current = { ...now, top: list.scrollTop };
+    noteGeometry({ ...now, top: list.scrollTop });
   };
   const followRef = useRef(followResize);
   followRef.current = followResize;
@@ -846,7 +852,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
     lastTop.current = top;
     // Where it is before its box changes (`followResize`) — read only where the heights were read anyway: the list's own follow (still following) needs
     // no reading, and its box did not change with it.
-    if (!own && list.clientHeight > 0) listGeom.current = listGeometry(list);
+    if (!own) noteGeometry(listGeometry(list));
     if (!own && !reached) lookForNews();
     if (top <= TOP_SLACK_PX) loadOlder({ byScroll: true });
     if (bottom) loadNewer({ byScroll: true });

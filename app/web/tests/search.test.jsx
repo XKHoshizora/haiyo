@@ -17,6 +17,7 @@ beforeEach(installBrowser);
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
@@ -754,7 +755,17 @@ describe("a detached window", () => {
     expect(list.scrollTop).toBe(1000);
   });
 
-  it("keeps the place when the window joins the newest messages while reading forward", async () => {
+  it("keeps the place when the window joins the newest messages while reading forward, though its notice goes and the list grows", async () => {
+    const watching = new Map();
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(tell) {
+        this.tell = tell;
+      }
+      observe(node) {
+        watching.set(node, this.tell);
+      }
+      disconnect() {}
+    });
     const { listMessages } = await detached();
     const list = tallList(2400);
     fireEvent.scroll(list);
@@ -763,6 +774,8 @@ describe("a detached window", () => {
     await flush();
     expect(listMessages).toHaveBeenLastCalledWith(G1, { before: 175, limit: 50 });
     expect(bar()).toBeNull();
+    tallList(2400, { scrollHeight: 6000, clientHeight: 640 });
+    act(() => watching.get(list)());
     expect(list.scrollTop).toBe(2400);
   });
 
