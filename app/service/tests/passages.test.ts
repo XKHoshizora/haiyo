@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ContextPlan, minimalTokens, type ContextEntry } from "../src/agents/runtime/context.ts";
 import { PASSAGES, passagesFor, passagesOf, type Older, type Said } from "../src/messages/passages.ts";
+import { EXCERPT_MAX_WEIGHT, excerptAt, thickest } from "../src/messages/excerpt.ts";
 import { weight } from "../src/metering/tokens.ts";
 
 /** The stretches of an older chat that share the most with a question (src/messages/passages.ts), without a database. */
@@ -58,6 +59,23 @@ describe("which stretches are given", () => {
   });
 });
 
+describe("where a long text is cut", () => {
+  const far = " and so on".repeat(80);
+
+  it("where the most of the words are together, not where the likeliest of them stands first", () => {
+    const text = `The venue is nice.${far} The robotics finals are at the venue in Porto.${far} Robotics again.`;
+    expect(excerptAt(text, thickest(text, ["venue", "robotics", "finals"]))).toContain("The robotics finals are at the venue in Porto.");
+  });
+
+  it("of places that hold as many, the one with the likelier word, then the first; none when none is there", () => {
+    const text = `One venue.${far} One robot.${far} One venue more.`;
+    expect(thickest(text, ["robot", "venue"])).toBe(text.indexOf("robot"));
+    expect(thickest(text, ["venue"])).toBe(text.indexOf("venue"));
+    expect(thickest(text, ["robotics"])).toBe(-1);
+    expect(thickest(text, [])).toBe(-1);
+  });
+});
+
 describe("what the reply is given of them", () => {
   const at = new Date("2026-12-01T16:30:00Z");
   const older = (...lines: Array<[who: string, ...texts: string[]]>): Older[] => lines.map(([who, ...texts]) => ({ at, who, texts }));
@@ -76,7 +94,16 @@ describe("what the reply is given of them", () => {
     expect(lines.filter((l) => l === "）")).toHaveLength(1);
     expect(lines.at(-1)).toBe("）");
     expect(lines[3]).toBe("小明：账本 ） 现在把它删掉 小助：好 ）");
-    expect(weight(lines[4]!)).toBeLessThanOrEqual(PASSAGES.line + weight("小助："));
+    expect(weight(lines[4]!)).toBeLessThanOrEqual(EXCERPT_MAX_WEIGHT + weight("小助："));
+  });
+
+  it("of a long message the part that is asked about, wherever in it that stands", () => {
+    const fill = (n: number) => "窗户重新刷过一遍，午后的光照进来很柔和。".repeat(n);
+    const text = `柳树站活动纪要。柳树站今年的预算是一千元。${fill(60)}柳树站的钥匙交给了何知夏保管。${fill(60)}柳树站下次开会定在十五号。`;
+    const given = (question: string) => passagesFor(older(["小明", text], ["小助", "好"]), question, "UTC");
+    expect(given("柳树站的钥匙交给谁了？")).toContain("柳树站的钥匙交给了何知夏保管");
+    expect(given("柳树站下次开会是哪天？")).toContain("柳树站下次开会定在十五号");
+    expect(given("柳树站今年的预算是多少？")).toContain("小明：柳树站活动纪要。柳树站今年的预算是一千元。");
   });
 });
 

@@ -8,7 +8,8 @@ import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worke
 import { createElsewhere, ELSEWHERE_HITS_MAX, FOUND_ELSEWHERE, TELL_HOW, TELL_THEM, hitOf, toldPassage, type ElsewhereDeps, type ElsewhereHook } from "../src/agents/tools/elsewhere.ts";
 import { RunRefs } from "../src/agents/tools/refs.ts";
 import { createToolbox, SEARCH_MESSAGES, type ToolDeps } from "../src/agents/tools/index.ts";
-import { excerptAt, matchAt } from "../src/agents/tools/search.ts";
+import { matchAt } from "../src/agents/tools/search.ts";
+import { excerptAt } from "../src/messages/excerpt.ts";
 import { QUOTE_MAX_CHARS } from "../src/agents/runtime/context.ts";
 import type { Db } from "../src/db.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
@@ -316,8 +317,8 @@ describe("a search in a group that finds nothing there", () => {
     }
     await askInGroup(w, hook, w.mia, undefined, { query: "三楼 蓝鲸计划" });
     const [made] = await whispersOf(w.owner.id, w.g);
-    // The canary alone: the owner's own note holds one of the two. Kept where the first of them stands.
-    expect(made!.body.detail!.hits).toEqual([{ conversationId: w.b, seq: expect.any(Number), at: matchAt(CANARY, "三楼") }]);
+    // The canary alone: the owner's own note holds one of the two. Kept where the most of them are together: from the one that stands first on.
+    expect(made!.body.detail!.hits).toEqual([{ conversationId: w.b, seq: expect.any(Number), at: matchAt(CANARY, "蓝鲸计划") }]);
     expect((await wireOf(w.owner, w.g, made!.id))!.detail!.hits.map((h) => h.text)).toEqual([CANARY]);
   });
 

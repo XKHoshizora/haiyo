@@ -1,6 +1,7 @@
 import { oneLine } from "../agents/runtime/prompt.ts";
 import { siteDateTime } from "../agents/tools/clock.ts";
-import { cutToWeight, weight } from "../metering/tokens.ts";
+import { weight } from "../metering/tokens.ts";
+import { EXCERPT_MAX_WEIGHT, excerptAt, thickest } from "./excerpt.ts";
 import { holdsParts, partsOf } from "./search.ts";
 
 /**
@@ -9,10 +10,10 @@ import { holdsParts, partsOf } from "./search.ts";
  * words at a time, and the line that holds the answer seldom holds a word of the question. In code, not settings, as `WINDOW` is: change
  * them after a measurement (scripts/try-window.ts).
  *
- * `size` messages of one day are a stretch, another begins every `step`; `weight` is about how much is given in all, `line` the most of
- * one message; `long`: how far a stretch heavier than most counts for less (0: not at all, 1: in proportion).
+ * `size` messages of one day are a stretch, another begins every `step`; `weight` is about how much is given in all (of one message at
+ * most an excerpt, excerpt.ts); `long`: how far a stretch heavier than most counts for less (0: not at all, 1: in proportion).
  */
-export const PASSAGES = { size: 6, step: 2, weight: 1_200, line: 200, long: 0.3 } as const;
+export const PASSAGES = { size: 6, step: 2, weight: 1_200, long: 0.3 } as const;
 
 /** One message, in the order they were said: `day` parts the stretches, `texts` are what is looked at, `weight` what giving it takes. */
 export interface Said { day: string; texts: ReadonlyArray<string | null>; weight: number }
@@ -75,16 +76,18 @@ export interface Older { at: Date; who: string; texts: readonly string[] }
 
 /**
  * `passagesText` of the stretches of `older` (in the order they were said) that share the most with `question`; "" when nothing is shared.
- * Each message is one line behind its sender's name, cut to `PASSAGES.line`: whatever its writer put in it, nothing of it stands on a line
+ * Each message is one line behind its sender's name, a long one cut around where the most of the question's words are together
+ * (excerpt.ts): whatever its writer put in it, nothing of it stands on a line
  * of its own, so nothing in it reads as the end of the bracket or as what is asked now.
  */
 export function passagesFor(older: readonly Older[], question: string, timeZone: string): string {
-  const cut = (s: string): string => (weight(s) <= PASSAGES.line ? s : `${cutToWeight(s, PASSAGES.line - 1)}…`);
+  const words = partsOf(question).map((part) => part.text);
+  const cut = (s: string): string => (weight(s) <= EXCERPT_MAX_WEIGHT ? s : excerptAt(s, thickest(s, words)));
   const says = older.map(({ at, who, texts }) => {
     const { date, time } = siteDateTime(at, timeZone);
     return { day: date, time, who, text: oneLine(texts.filter((s) => s !== "").join(" ")) };
   });
   // (6: about what the name and the line break take. Only what is given is cut: that takes longer than all the rest.)
-  const runs = passagesOf(older.map(({ texts }, i) => ({ day: says[i]!.day, texts, weight: Math.min(PASSAGES.line, weight(says[i]!.text)) + 6 })), question);
+  const runs = passagesOf(older.map(({ texts }, i) => ({ day: says[i]!.day, texts, weight: Math.min(EXCERPT_MAX_WEIGHT, weight(says[i]!.text)) + 6 })), question);
   return passagesText(runs.map((run) => run.map((i) => ({ ...says[i]!, text: cut(says[i]!.text) }))));
 }

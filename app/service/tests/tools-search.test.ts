@@ -449,6 +449,14 @@ describe("when no message holds the words as they are written", () => {
     expect(weight(first)).toBeLessThanOrEqual(200);
   });
 
+  it("a long message that names the matter all over is cut where the words searched for are together", async () => {
+    const { owner, own } = await owned("lena");
+    await postAs(own, owner.id, `柳树站纪要。${"中间很长。".repeat(100)}柳树站的钥匙给了何知夏。${"后面也长。".repeat(100)}钥匙。`, "2026-10-01T04:00:00Z");
+    await postAs(own, owner.id, "青竹站的钥匙给了周大海。", "2026-10-02T04:00:00Z");
+    const [first] = texts(await searchOnce(owner, own, "钥匙在谁那里？", { query: "柳树站 钥匙" }));
+    expect(first).toContain("柳树站的钥匙给了何知夏");
+  });
+
   it("cut around that part by the rule it was found by, whatever its capitals are", async () => {
     const { owner, own } = await owned("lena");
     await postAs(own, owner.id, `${"长".repeat(380)}İstanbul, Dolapdere`);

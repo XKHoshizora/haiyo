@@ -49,13 +49,14 @@ export function holds(term: string): (text: string | null) => boolean {
  * nothing but Latin letters and digits must begin where a word begins, and one of three signs or fewer must end where it ends too: "art" is
  * not in "departs", nor "ai" in "Train", but "robot" is in "robotics". Letters beside digits are two words ("8" is in "8pm"). Any other word
  * is there when its signs are: in Han and kana nothing says where a word begins.
+ * `from`: looked for from there on.
  */
-function finder(word: string): (small: string) => number {
+function finder(word: string): (small: string, from?: number) => number {
   const looked = lower(word);
-  if (!/^[\p{Script=Latin}\p{Nd}]+$/u.test(looked)) return (small) => small.indexOf(looked);
+  if (!/^[\p{Script=Latin}\p{Nd}]+$/u.test(looked)) return (small, from) => small.indexOf(looked, from);
   const [first, last] = [signKind(looked[0]!), Array.from(looked).length <= 3 ? signKind(looked.at(-1)!) : null];
-  return (small) => {
-    let at = small.indexOf(looked);
+  return (small, from) => {
+    let at = small.indexOf(looked, from);
     while (at >= 0 && ((at > 0 && signKind(small[at - 1]!) === first) || (last !== null && at + looked.length < small.length && signKind(small[at + looked.length]!) === last))) at = small.indexOf(looked, at + 1);
     return at;
   };
@@ -70,6 +71,12 @@ const smallOf = (texts: ReadonlyArray<string | null>): string[] => texts.flatMap
 
 /** Where `word` stands in `text` (`finder`); -1 when nowhere. */
 export const placeOf = (text: string, word: string): number => finder(word)(lower(text));
+/** Every place `word` stands at in `text` (`finder`). */
+export function placesOf(text: string, word: string): number[] {
+  const [at, small, places] = [finder(word), lower(text), [] as number[]];
+  for (let place = at(small); place >= 0; place = at(small, place + 1)) places.push(place);
+  return places;
+}
 
 /** The words of `term`, as white space parts them; one written twice, in any case, is one. */
 export const wordsOf = (term: string): string[] => {
@@ -156,7 +163,7 @@ export function holdsNear(term: string): (texts: ReadonlyArray<string | null>) =
   };
 }
 
-/** The words an excerpt of such a message may be cut around, the likeliest to be the matter first (`ranking` puts the rarest part first). */
+/** The words an excerpt of such a message is cut around (excerpt.ts `thickest`), the likeliest to be the matter first (`ranking` puts the rarest part first). */
 export const wordsNear = (term: string, near: Near): string[] => [...new Set([...near.parts.map((part) => part.text), ...(near.every ? wordsOf(term) : [])])];
 
 /** Largest first, equal ones left as they stand. */

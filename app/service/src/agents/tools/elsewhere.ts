@@ -1,7 +1,8 @@
 import type { FastifyBaseLogger } from "fastify";
 import type { Config } from "../../config.ts";
 import type { Db, Queryable, Tx } from "../../db.ts";
-import { placeOf, searchRows, wordsOf, type SearchRow } from "../../messages/search.ts";
+import { searchRows, wordsOf, type SearchRow } from "../../messages/search.ts";
+import { ELLIPSIS, excerptWindow, shownOf, thickest } from "../../messages/excerpt.ts";
 import type { Searches } from "../../messages/walk.ts";
 import type { Hub } from "../../sync/hub.ts";
 import { createWhisper, foundElsewhereAbout, mayTell, readableHits, roomForFoundElsewhere, whisperOfRun, type HitRow, type Whisper } from "../../whispers/store.ts";
@@ -13,7 +14,7 @@ import type { Mention } from "../../messages/model.ts";
 import { lockAgent } from "../store.ts";
 import { siteDateTime, zoneOf } from "./clock.ts";
 import type { ElsewhereAsk, RunScope } from "./index.ts";
-import { ELLIPSIS, excerptWindow, matchAt, shownOf } from "./search.ts";
+import { matchAt } from "./search.ts";
 
 /**
  * "Not in this group, but I have it elsewhere" (Task 8; design rules 17, 18, decision 9). A search of a reply in a group
@@ -174,7 +175,7 @@ async function lookFor(deps: ElsewhereDeps, scope: RunScope, ask: ElsewhereAsk):
 const hitLine = (text: string | null): string => text ?? "";
 
 /**
- * What the whisper keeps of a row: where it points, and where in its text (as a hit shows it) the words are, or else the first of them that is there; for an album whose text
+ * What the whisper keeps of a row: where it points, and where in its text (as a hit shows it) the words are, or else where the most of them are together; for an album whose text
  * does not hold them, the file whose name holds most of them (`SearchRow.matched_files`, the first; `HitRef.file`).
  */
 export function refOf(
@@ -182,7 +183,7 @@ export function refOf(
   term: string,
 ): HitRef {
   const line = oneLine(hitLine(row.text));
-  const at = [matchAt(line, term), ...wordsOf(term).map((word) => placeOf(line, word))].find((place) => place >= 0) ?? 0;
+  const at = [matchAt(line, term), thickest(line, wordsOf(term))].find((place) => place >= 0) ?? 0;
   const ref: HitRef = { conversationId: row.conversation_id, seq: Number(row.seq), at };
   // Whether the caption holds the words, and which file's name does, is what the search itself matched (`SearchRow.text_matched`) — never
   // decided again here on the text's one-line form (`matchAt`, for the excerpt only: `spring\nbudget` does not hold `spring budget`).

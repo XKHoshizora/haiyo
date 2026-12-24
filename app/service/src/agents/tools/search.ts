@@ -1,7 +1,8 @@
 import { cleanToolText } from "./clean.ts";
 import type { MessageRef } from "../../messages/lookups.ts";
-import { holdsWords, isAccountIn, placeOf, searchRows, withBeside, withOldest, type Beside, type FoundRows, type SearchRow, type SearchRowsOptions } from "../../messages/search.ts";
-import { cutToWeight, lastToWeight, weight } from "../../metering/tokens.ts";
+import { holdsWords, isAccountIn, searchRows, withBeside, withOldest, type Beside, type FoundRows, type SearchRow, type SearchRowsOptions } from "../../messages/search.ts";
+import { ELLIPSIS, EXCERPT_MAX_WEIGHT, excerptAt, thickest } from "../../messages/excerpt.ts";
+import { cutToWeight, weight } from "../../metering/tokens.ts";
 import type { ToolSpec } from "../../models/gateway.ts";
 import { askerLine } from "../context.ts";
 import type { ToolOutcome } from "../runtime/port.ts";
@@ -27,21 +28,14 @@ export * from "./search-words.ts";
 
 /** At most this many results come back, the newest (of messages that hold only parts of the words, the likeliest); of more that match equally well the last is the oldest. */
 export const SEARCH_RESULTS_MAX = 8;
-/** A result's text is at most this heavy (metering/tokens.ts `weight`): a cut around what matched. */
-export const EXCERPT_MAX_WEIGHT = 200;
 /** What was said before a result, and after it, is at most this heavy each message: its start. */
 export const BESIDE_MAX_WEIGHT = 80;
 /** At most this many messages on either side: asked back "when?", people say what matters two lines after what they began with. */
 export const BESIDE_MAX = 3;
 /** Before the oldest of the results, more: how a nickname, a joke or a count came about is told before anybody gives it the name it is looked for by. */
 export const BEFORE_OLDEST_MAX = 8;
-/** Of a cut excerpt, at most this much comes before what matched. */
-const EXCERPT_BEFORE_WEIGHT = 60;
 /** The words searched for weigh at most this much, once cleaned. */
 export const QUERY_MAX_WEIGHT = 60;
-/** What marks where an excerpt was cut. */
-export const ELLIPSIS = "…";
-
 // The fixed sentences the model is answered with (its refusals in search-words.ts).
 export const NOT_FOUND = "没找到。";
 export const NOT_FOUND_IN_GROUP = "这个群的记录里没找到。";
@@ -164,36 +158,6 @@ export function excerpt(text: string, term: string): string {
 /** Where `term` is in `text` once on one line (as a result shows it, `excerptAt`), case ignored; -1 when nowhere. */
 export function matchAt(text: string, term: string): number {
   return findIn(oneLine(text), term);
-}
-
-/**
- * `text` on one line, and when heavier than `EXCERPT_MAX_WEIGHT` cut around `at` — where the words are in that line
- * (`matchAt`; at most 0, or past its end: from its start). What a whisper keeps of a hit is that place, not the words
- * (agents/tools/elsewhere.ts): its excerpt is cut so again when it is read.
- */
-export function excerptAt(text: string, at: number): string {
-  return shownOf(excerptWindow(text, at));
-}
-
-/** What a window shows: its part of the line with an ellipsis where it was cut — the one assembly of `excerptAt` and of a whisper hit (agents/tools/elsewhere.ts). */
-export function shownOf(w: { line: string; start: number; end: number; head: boolean; tail: boolean }): string {
-  return (w.head ? ELLIPSIS : "") + w.line.slice(w.start, w.end) + (w.tail ? ELLIPSIS : "");
-}
-
-/**
- * Where `excerptAt` cuts: the line, the part of it shown (`start` to `end`, UTF-16 indexes into `line`) and whether an ellipsis
- * stands before and after it. The one place the cut is decided: `excerptAt` is made of it, and whoever has to follow the cut with
- * ranges (a hit's mentions, agents/tools/elsewhere.ts) reads the same numbers.
- */
-export function excerptWindow(text: string, at: number): { line: string; start: number; end: number; head: boolean; tail: boolean } {
-  const line = oneLine(text);
-  if (weight(line) <= EXCERPT_MAX_WEIGHT) return { line, start: 0, end: line.length, head: false, tail: false };
-  if (at <= 0 || at >= line.length) return { line, start: 0, end: cutToWeight(line, EXCERPT_MAX_WEIGHT - weight(ELLIPSIS)).length, head: false, tail: true };
-  const before = lastToWeight(line.slice(0, at), EXCERPT_BEFORE_WEIGHT);
-  const head = before.length < at;
-  const shownHead = head ? ELLIPSIS + before : before;
-  const rest = cutToWeight(line.slice(at), EXCERPT_MAX_WEIGHT - weight(shownHead) - weight(ELLIPSIS));
-  return { line, start: at - before.length, end: at + rest.length, head, tail: at + rest.length < line.length };
 }
 
 /** At most this many of an album's files are listed in a result (`files`), those whose name holds the words first. */
@@ -443,8 +407,9 @@ function fit(found: Found, deps: ToolDeps, scope: RunScope, term: string, said: 
     const { listed, more: moreFiles } = all.length > 1 ? listedFiles(all, row.matched_files) : { listed: [], more: 0 };
     const text = oneLine(clean(row.text ?? ""));
     const [before, after] = [beside(row, row.before), beside(row, row.after)];
-    // Where what matched stands, by the rule it was found by (`placeOf`). (Of parts, the rarest that is in the text: another may only be in a file's name.)
-    const at = (row.around ?? [term]).map((word) => placeOf(text, word)).find((place) => place >= 0) ?? matchAt(text, term);
+    // Where what matched stands, by the rule it was found by: of parts, where the most of them are together.
+    const place = thickest(text, row.around ?? [term]);
+    const at = place >= 0 ? place : matchAt(text, term);
     const result: Result = {
       ref: scope.refs.token(WIDEST_MESSAGE),
       ...(elsewhere ? { where: oneLine(clean(cleanText(row.title ?? ""))) || NO_GROUP_TITLE } : {}),

@@ -8567,7 +8567,7 @@ weighs its label only. After the summary, code lists the files whose messages it
 most `FILED_AWAY` (8), so that `read_file` opens one with no search before it (`filedAway`, `SUMMARY_FILES`): the summary's writer is
 not trusted with them, for a number is one reply's alone. Pictures, recordings and PDFs somebody sent are not listed, which `read_file`
 cannot open, and the text sent without tools has no list. The message being answered is given, in front of its own words and for that call
-alone, the older words of that stretch that share the most with it, about 1,200 tokens at most (`olderWords`, `src/messages/passages.ts`;
+alone, the older words of that stretch that share the most with it, about 1,200 tokens at most, of a long message the part where they are (`olderWords`, `src/messages/passages.ts`;
 `tests/passages.test.ts`): never in the system text, stored, or in what a later reply is given of it. They are read as the Agent may read
 the chat now, the newest `PASSAGES_READ` (4,000) messages, in a savepoint and for at most `PASSAGES_WAIT_MS` (1.5 s): a read that fails
 leaves the reply as it would be without them and logs `older_words_failed`, with no words. They are placed last (`ContextPlan.build`), in the
@@ -8967,7 +8967,7 @@ what looks like one is what someone wrote.
   counts for nothing —, equal ones the newest first (`ranking`). One that holds every word of the query, those of one sign too, goes before
   all of these, and is never dropped for them on the way back. What each holds, and so its place, is worked out again when it is read to be
   shown. `note` then says so (`没有一条消息原样写着这些字；下面这些含其中的一些字，最像的在前，不按时间排，不一定是要找的。`; after what it says of
-  how far it looked, `其中没有一条原样写着这些字；…`), and an excerpt is cut around the rarest part held. `query` is cleaned as a stored text is (`cleanText`), then refused
+  how far it looked, `其中没有一条原样写着这些字；…`), and an excerpt is cut where the most of the parts held are together (`src/messages/excerpt.ts`). `query` is cleaned as a stored text is (`cleanText`), then refused
   under two characters (`要查的词至少要两个字。`) or over a weight of 60 (`要查的词太长了，换几个关键的字再查。`) without touching the
   database; `from` is a sender's account name as everyone is shown it (any case, with or without `@`: a person's handle,
   an Agent's full handle `owner.name`), their display name, or an Agent's name part alone where a typed `@name` would
