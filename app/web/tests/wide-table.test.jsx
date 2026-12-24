@@ -66,6 +66,23 @@ describe("a table that goes on past its box", () => {
     expect(cut(row)).toBeUndefined();
   });
 
+  it("a tab chosen at the faded edge comes clear of it, by the finger as by the keys", () => {
+    const shown = [];
+    Element.prototype.scrollIntoView = function (how) {
+      shown.push([this.textContent, how]);
+    };
+    try {
+      const picked = vi.fn();
+      const { getByRole } = render(<Pills label="Agent 的资料" options={[["a", "资料"], ["b", "别人"]]} value="a" onChange={picked} />);
+      fireEvent.click(getByRole("tab", { name: "别人" }));
+      fireEvent.keyDown(getByRole("tab", { name: "资料" }), { key: "End" });
+      expect(picked.mock.calls).toEqual([["b"], ["b"]]);
+      expect(shown).toEqual([["别人", { block: "nearest", inline: "nearest" }], ["别人", { block: "nearest", inline: "nearest" }]]);
+    } finally {
+      delete Element.prototype.scrollIntoView;
+    }
+  });
+
   it("a diagram taller than its box says it goes on below, and above once scrolled; the stylesheet fades those edges", () => {
     vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(400);
     vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(900);
@@ -93,8 +110,9 @@ describe("a table that goes on past its box", () => {
     expect(said(".wide-table[data-cut]", "--cut-after")).toEqual(["0px"]);
     expect(said('.wide-table:is([data-cut="before"], [data-cut="both"])', "--cut-before")).toEqual(["28px"]);
     expect(said('.wide-table:is([data-cut="after"], [data-cut="both"])', "--cut-after")).toEqual(["28px"]);
-    // Two tabs' words stand 30px apart and more: the fade is wider than that, so there is always a word in it.
-    expect(said('.pills:is([data-cut="after"], [data-cut="both"])', "--cut-after")).toEqual(["56px"]);
-    expect(said('.pills:is([data-cut="before"], [data-cut="both"])', "--cut-before")).toEqual(["56px"]);
+    // Two tabs' words stand 30px apart and more: the fade is wider than that, so there is always a word in it. A chosen tab comes clear of it.
+    expect(said('.pills:is([data-cut="after"], [data-cut="both"])', "--cut-after")).toEqual(["72px"]);
+    expect(said('.pills:is([data-cut="before"], [data-cut="both"])', "--cut-before")).toEqual(["72px"]);
+    expect(said(".pills", "scroll-padding-inline")).toEqual(["72px"]);
   });
 });
