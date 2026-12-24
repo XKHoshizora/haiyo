@@ -494,22 +494,22 @@ describe.each(KINDS)("$kind the network kept back", ({ route, words, send, store
 });
 
 describe("several lines the network kept back", () => {
-  /** A service that is reachable while `net.up`: what it stores, in the order it came, and how many requests it had at once. */
+  /** A service that is reachable while `net.up`: what it stores, in the order it came, and how many requests of one chat it had at once. */
   const service = (net) => {
     const stored = [];
     const seqs = { [D1]: 3, [G1]: 40 };
-    let now = 0;
+    const now = { [D1]: 0, [G1]: 0 };
     net.most = 0;
-    const answer = async (make) => {
-      now += 1;
-      net.most = Math.max(net.most, now);
+    const answer = async (id, make) => {
+      now[id] += 1;
+      net.most = Math.max(net.most, now[id]);
       await Promise.resolve();
-      now -= 1;
+      now[id] -= 1;
       if (!net.up) throw lost();
       return make();
     };
     const sendMessage = vi.fn((id, body) =>
-      answer(() => {
+      answer(id, () => {
         if (net.refuses?.(body)) throw apiError(403, "cannot_send", "refused");
         const old = stored.find((m) => m.clientTxn === body.clientTxn);
         if (old) return { message: old.message, duplicate: true };
@@ -518,8 +518,8 @@ describe("several lines the network kept back", () => {
         return { message, duplicate: false };
       }),
     );
-    const sentByTxn = vi.fn((_id, clientTxn) =>
-      answer(() => {
+    const sentByTxn = vi.fn((id, clientTxn) =>
+      answer(id, () => {
         const old = stored.find((m) => m.clientTxn === clientTxn);
         if (!old) throw notFound();
         return { message: old.message };
@@ -534,7 +534,7 @@ describe("several lines the network kept back", () => {
   it.each([
     ["the browser says it is offline", { onLine: false }],
     ["the browser knows of nothing", { onLine: true }],
-  ])("%s: they go out in the order they were written, one at a time, each once", async (_how, navigator) => {
+  ])("%s: each chat's go out in the order they were written, one at a time, each once", async (_how, navigator) => {
     const net = { up: false };
     const { api, words } = service(net);
     const env = await loaded({ api, navigator });
@@ -633,6 +633,22 @@ describe("several lines the network kept back", () => {
     expect(words()).toEqual(["群里"]);
     await end(held, net);
     expect(words()).toEqual(["群里", ...all]);
+  });
+
+  it("one on its way for long, an album say, holds up what waits in its own chat, and nothing in another", async () => {
+    const net = { up: false };
+    const { api, words } = service(net);
+    const env = await loaded({ api });
+    await write(env, D1, "一", "二");
+    await write(env, G1, "群里", "再一条");
+    net.up = true;
+    const slow = hold(api.sendMessage);
+    await env.online();
+    await settle();
+    expect(words()).toEqual(["群里", "再一条"]);
+    expect(env.messages().slice(3).map((m) => [m.text, m.status, m.waits])).toEqual([["一", "sending", undefined], ["二", "failed", true]]);
+    await slow.answer();
+    expect(words()).toEqual(["群里", "再一条", "一", "二"]);
   });
 
   it("it gets no answer again: the line written meanwhile still goes after it", async () => {

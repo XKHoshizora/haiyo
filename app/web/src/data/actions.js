@@ -287,12 +287,12 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
 
   // ───────── what waits for the network goes out by itself (design 2026-12-24 C)
 
-  /** The waiting line `settleLine` has in hand, and the end of that: `{clientTxn, done}`. It reads as being sent while its request is out. */
-  let going = null;
+  /** clientTxn → the end of that, for each waiting line `settleLine` has in hand (one in a chat). It reads as being sent while its request is out. */
+  const going = new Map();
   /** The lines 改一下 was pressed on and is asking about (`reviseAsking`): they are the edit's, and do not go out by themselves. */
   const editing = new Set();
   /** Whether `p` holds up what was written after it in its chat: it waits for the network, or is on its way after having waited. */
-  const holdsUp = (p) => waitsForNetwork(p, now()) || going?.clientTxn === p.clientTxn;
+  const holdsUp = (p) => waitsForNetwork(p, now()) || going.has(p.clientTxn);
 
   /**
    * The lines `unsure` settles, as they were written: those nobody knows the fate of, and of those that wait for the network each chat's
@@ -324,12 +324,12 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       return !waits();
     };
     if (!waits()) return settle();
-    const mine = { clientTxn, done: settle() };
-    going = mine;
+    const done = settle();
+    going.set(clientTxn, done);
     try {
-      return await mine.done;
+      return await done;
     } finally {
-      if (going === mine) going = null;
+      if (going.get(clientTxn) === done) going.delete(clientTxn);
     }
   }
 
@@ -918,8 +918,8 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     const token = tokenFor(p.conversationId);
     editing.add(clientTxn);
     try {
-      if (going?.clientTxn === clientTxn && (p.lost || p.status !== "failed")) {
-        await going.done;
+      if (going.has(clientTxn) && (p.lost || p.status !== "failed")) {
+        await going.get(clientTxn);
         if (staleness(token) || getModel().pending[clientTxn]?.status !== "failed") return { ok: false, error: dropped("stale") };
       }
       return await takeBack(clientTxn, token);
@@ -1169,22 +1169,27 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
 
   /**
    * Makes the first unread line after `after` (a read mark) shown, as `jumpToMessage` does a line whose seq is known: when it is not held, the
-   * window around that mark is loaded. Resolves {ok: true, seq}: that line (model.js `firstUnread`), or the last of the lines just
-   * after the mark when none of those counts.
+   * window around that mark is loaded, and what follows it until a line counts (a group may have taken in thirty people meanwhile, a notice
+   * each). Resolves {ok: true, seq}: that line (model.js `firstUnread`), or the last of the lines just after the mark when none counts.
    */
   async function jumpToUnread(conversationId, after) {
     const conv = getModel().conversations[conversationId];
     if (!conv) return { ok: false, error: dropped("not_found") };
     const n = ++windowCounter;
     jumps.set(conversationId, n);
-    const held = firstUnread(getModel(), conversationId, after);
-    if (held !== null) return { ok: true, seq: held };
+    let first = firstUnread(getModel(), conversationId, after);
+    if (first !== null) return { ok: true, seq: first };
     let near = null;
-    const res = await loadAround(conversationId, Math.max(after, attentionAfter(conv)) + 1, n, (messages) => {
+    let res = await loadAround(conversationId, Math.max(after, attentionAfter(conv)) + 1, n, (messages) => {
       near = messages.at(-1)?.seq ?? null;
       return near !== null;
     });
-    return res.ok ? { ok: true, seq: firstUnread(getModel(), conversationId, after) ?? near } : res;
+    first = firstUnread(getModel(), conversationId, after);
+    while (res.ok && first === null && getModel().windows[conversationId]?.n === n) {
+      res = await loadNewer(conversationId);
+      first = firstUnread(getModel(), conversationId, after);
+    }
+    return res.ok ? { ok: true, seq: first ?? near } : res;
   }
 
   /** Loads the window around `seq` for jump `n` and shows it, when `has` finds in it what the jump is for. */
@@ -2111,7 +2116,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
      */
     reviseFailed: (clientTxn) => {
       const p = getModel().pending[clientTxn];
-      if (p?.attachments || p?.file || p?.lost === "unknown" || (p?.status === "sending" && going?.clientTxn === clientTxn)) return reviseAsking(clientTxn);
+      if (p?.attachments || p?.file || p?.lost === "unknown" || (p?.status === "sending" && going.has(clientTxn))) return reviseAsking(clientTxn);
       return setModel(refillComposer(getModel(), clientTxn));
     },
     // Several files in one message (design 2026-12-01 §5; the composer is T8's).
@@ -2358,7 +2363,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       newerInFlight.clear();
       jumps.clear();
       unsure.stop();
-      going = null;
+      going.clear();
       editing.clear();
       // Uploads stop; their entries become failed (the model's reset) and can be retried from the files kept here.
       for (const [clientTxn, job] of jobs) {

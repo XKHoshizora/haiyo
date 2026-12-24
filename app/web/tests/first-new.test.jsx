@@ -3,7 +3,7 @@
 // chat opened with more new lines than it shows.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
-import { AG1, ANN, BO, D1, G1, ME_ID, at, deferred, direct, group, range, syncOf, wire } from "./fixtures.js";
+import { AG1, ANN, BO, D1, G1, ME_ID, at, deferred, direct, group, notice, range, syncOf, wire } from "./fixtures.js";
 import { button, click, elapse, flush, installBrowser, openApp, push } from "./harness.jsx";
 import { BOX, ROW, isList, layOutList, messageList as list } from "./list-layout.js";
 
@@ -243,6 +243,31 @@ describe("where the unread begins", () => {
     }
     expect(line(145)).not.toBeNull();
     expect(upButton().textContent.trim()).toBe("48 条新消息");
+  });
+
+  it.each([
+    ["further on", 90],
+    ["among the lines held", 60],
+  ])("more notices than a page after what I read: the button goes past them to the first line that is new, %s", async (_where, notices) => {
+    const all = range(G1, 1, 200, [ANN, BO]).map((m) =>
+      m.seq > 20 && m.seq <= 20 + notices ? notice(G1, m.seq, "小安邀请Bo加入了群聊", { event: "member_joined", actorId: ANN, principalId: BO }) : m,
+    );
+    const listMessages = vi.fn(async (_id, { before, limit }) => {
+      const page = all.filter((m) => m.seq < before).slice(-limit);
+      return { messages: page, nextBefore: page[0]?.seq > 1 ? page[0].seq : null };
+    });
+    const held = notices === 60 ? 125 : 30;
+    await openApp({ sync: () => syncOf([group(G1, { lastSeq: 200, readSeq: 20, unread: 180 - notices })], all.slice(-held)), api: { listMessages } });
+    await openChat("周末小组");
+    expect(upButton().textContent.trim()).toBe(`${180 - notices} 条新消息`);
+    await click(upButton());
+    await flush();
+    const first = 21 + notices;
+    expect(under()).toBe(`m${first}`);
+    expect(line(first).className).toContain("flash");
+    expect(line(first).getBoundingClientRect().top).toBeGreaterThanOrEqual(0);
+    expect(line(first).getBoundingClientRect().bottom).toBeLessThanOrEqual(BOX);
+    expect(upButton()).toBeNull();
   });
 
   it("a group I only watch has no number: the button says there is something new", async () => {
