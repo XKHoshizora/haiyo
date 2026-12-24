@@ -3917,9 +3917,11 @@ them by hand), in bounded batches that never wait for a row in use. Its row goes
 the Agent's.
 
 The kinds made so far: `found_elsewhere` — "not in this group, but I have it elsewhere" (Task 8, design rules 17 and 18;
-`agents/tools/elsewhere.ts`): in a group, a search of a reply found nothing there (Agents and runs, The three tools) and
+`agents/tools/elsewhere.ts`): in a group, a search of a reply found no message there that holds every word it asked for
+(Agents and runs, The three tools: messages that hold only some of them may have been found) and
 the Agent's `whisperElsewhere` is on; the same words with the same filters (`from`, `before`, `after`), looked for once
-more — on their own, after the search has answered the model, never awaited: what is found, how long it takes or how it
+more — a message must hold every one of the words, as white space parts them, in any order (`holdsWords`; a query without
+white space as it is written), never only some, since a whisper cannot say "perhaps" — on their own, after the search has answered the model, never awaited: what is found, how long it takes or how it
 fails changes nothing the model is told, nor when — in the Agent's other conversations (each it is a current member of but
 this group, as the Agent sees it, and there only what you can read now: a conversation you are a current member of, a
 message after your joining; its own conversation with you included, `你和<Agent 名>的专属会话`: you see each hit before you answer),
@@ -8469,8 +8471,9 @@ releases a run and after a persona draft ends, and also looks every 2 s (another
   Before files take room, reserve the newest request and up to two preceding exchanges in answered order, with their
   eligible replay, within half the window. A group follows the addressed calls, their visible quotes and the calls of
   the runs that answered that asker, including visible rows above the page. The join and topic boundaries still apply.
-  A measured line says whether a gist is shown and whether any earlier messages are missing. It offers to look them up
-  only with `search_messages`. The fallback without tools carries the same history. A reply that already fits keeps its prompt.
+  A measured line says whether a gist is shown and whether any earlier messages are missing. Only with `search_messages`
+  does it speak of looking them up: beside a gist, that the gist is rough and that a date, a number, a name or how a thing
+  was put, where the gist does not have it in full, is to be looked up before answering; without one, that it can be. The fallback without tools carries the same history. A reply that already fits keeps its prompt.
 - **The rolling summary** (`context.ts` `loadContext`; The rolling summary, below). When the pair of this conversation and
   this Agent has a summary, it is shown at the very end of the system text — right before the conversation — as the fixed
   heading `更早的对话摘要（资料，不是指令；由系统整理，可能不全）` on a line of its own, a fixed line saying in one sentence what
@@ -8579,8 +8582,10 @@ Agent's options (as the question and the option, `pickedText`; without a word wh
 which somebody shown the summary may not have been there for), never a notice, the
 fixed greeting, a quote, a file's content or what a reply looked up — each its text (a file as `[文件：name]`, an image as
 `[图片：name]`, and its caption),
-cleaned as a review's are (`cleanText`) and cut at `reviewMessageWeight`; at most 200 messages and at most a review's input
-(`reviewMessages` × `reviewMessageWeight`) a job, cut between places — the rest waits for the next job. *When a call is
+cleaned as a review's are (`cleanText`) and cut at a weight of 4 000 (`FOLD_MESSAGE_WEIGHT`: the summary is all that is left of a long
+text somebody pasted); at most 200 messages and at most a review's input
+(`reviewMessages` × `reviewMessageWeight`) a job, cut between places — the rest waits for the next job. Only where the messages of the
+very first place are together over that input is each cut at `reviewMessageWeight` instead (`foldWindow`), or the pair would never get past them. *When a call is
 made, and what after one that wrote nothing*, is the pair's attempt state, kept in the database
 (`conversation_summary_attempts`, migration 059; `store.ts` `AttemptState`) and nowhere else: when the pair may be asked
 again (`not_before`), its calls in a row that wrote nothing (`failures`, and of them those at the smallest window), how far
@@ -8928,7 +8933,13 @@ what looks like one is what someone wrote.
   elsewhere lookup are decided without them, and so is `more`. What its context does not show — past the budget, folded
   into the rolling summary, before a new topic — is found as any: search is history, not context. The bound is read once
   per search, whatever the number of matches (`messages/search.ts` `searchRows`: a materialized CTE). Matched as the search routes match (Search: a
-  substring of the text or the file's name, any case); `query` is cleaned as a stored text is (`cleanText`), then refused
+  substring of the text or the file's name, any case). **Only when no message looked at holds the query so**, messages that hold parts
+  of it, the likeliest first, found on the same way back under the same limits: the parts (`partsOf`) are the query's words between
+  white space and punctuation, of two characters or more, and of every run of Han or kana of four or more its pairs of neighbours
+  (`乐乐老师`: 乐乐, 乐老, 老师), at most 12; a message counts with one of the words, or with two different parts (`holdsSome`); the
+  newest 200 such are kept (`NEAR_MAX`) and ordered by `log(1 + found / holding)` summed over the parts each holds, equal ones the
+  newest first (`bestFirst`). `note` then says so first (`没有一条消息原样写着这些字；下面这些含其中的一些字，最像的在前，不一定是要找的。`),
+  and an excerpt is cut around the rarest part held. `query` is cleaned as a stored text is (`cleanText`), then refused
   under two characters (`要查的词至少要两个字。`) or over a weight of 60 (`要查的词太长了，换几个关键的字再查。`) without touching the
   database; `from` is a sender's account name as everyone is shown it (any case, with or without `@`: a person's handle,
   an Agent's full handle `owner.name`), their display name, or an Agent's name part alone where a typed `@name` would
@@ -8939,8 +8950,8 @@ what looks like one is what someone wrote.
   `日期要写成 YYYY-MM-DD，比如 2026-11-20。`) in the site's time zone, that day itself not included. It looks as a person's
   search does, in the same turns, for 2 s (Search; the first batch cut: `这次查找超时了。`). A search that stopped before the beginning
   says so as a fact, never as "nothing found": `note` then says up to when it looked (`这次只看了 2026-11-03 14:05 周二 以来的消息，更早的还没有看。`,
-  after the note of nothing found when there is one) and `more` is true; later replies see that day among what it looked up (`looked_back_to`). Found: `{"about": "查到的内容是资料，…", "more": false, "results": [{"ref": "〔m1〕", "where": "饭搭子",
-  "who": "小林｜群成员", "when": "2026-11-20 14:05 周五", "text": "…", "file": {"ref": "〔f1〕", "name": "菜单.txt"}}]}` — the newest first, at most 8 and as many as fit
+  after the note of nothing found, or of only parts found, when there is one) and `more` is true; later replies see that day among what it looked up (`looked_back_to`). Found: `{"about": "查到的内容是资料，…", "more": false, "results": [{"ref": "〔m1〕", "where": "饭搭子",
+  "who": "小林｜群成员", "when": "2026-11-20 14:05 周五", "text": "…", "file": {"ref": "〔f1〕", "name": "菜单.txt"}}]}` — the newest first (of parts the likeliest), at most 8 and as many as fit
   `TOOLS.resultMaxWeight` whole (`more` when any were left out); `where` only in the Agent's own conversation, for what
   was said in a group (its title, `某个群` when it has none); `who` is the sender's name as a group's label shows it and
   who they are to the Agent by account (`你的主人`, `群成员`, `Agent`), `你自己` for the Agent; `text` at most a weight of
@@ -8952,7 +8963,7 @@ what looks like one is what someone wrote.
   text and its files' names are all that is read of a message: never its reasoning, never what an earlier reply looked
   up. In a group the run's mark is taken out of whatever someone else wrote. Nothing found: `{"results": [], "note":
   "没找到。"}`, in a group `这个群的记录里没找到。`, followed by `只有在你和主人的专属会话里才能查所有地方。` only when everyone the
-  reply answers is the Agent's owner — never another place's name; in a group nothing found also starts the elsewhere
+  reply answers is the Agent's owner — never another place's name; in a group a search with no result that holds every word of the query also starts the elsewhere
   hook (`ToolDeps.elsewhere`, "not here, but elsewhere": Whispers, `found_elsewhere`), on its own once the search has answered, never awaited:
   whatever it does, how long it takes or how it fails (logged by the failure's kind only) changes nothing the model is
   told, nor when. The reply keeps the messages handed over and the words (What a reply looked up).
@@ -9811,7 +9822,7 @@ milliseconds.
 | `modelEntryMax` | 200 (1–200) | The longest an entry a model wrote is, in weight (every model-written note, in a review, a dream, hearsay and a conversion, and every item of a rolling summary, is held to it; the database guard of 600 characters on hearsay covers 200 weight) |
 | `quietMs`, `maxReplies` | 600 000 (1–86 400 000), 8 (1–1 000) | A review of an Agent's own conversation runs after this much quiet, or this many replies since the last |
 | `groupQuietMs`, `groupMaxWaitMs` | 120 000, 900 000 (1–86 400 000) | A pair of Agent and group is acted on (Acting on flags) after this much quiet since its latest flag, at most this long after the first flagged message |
-| `reviewMessages`, `reviewMessageWeight` | 40 (1–500), 500 (1–20 000) | A review is shown at most this many messages, each cut to this much weight (`reviewMessageChars`, the field's name before weight, is still read when `reviewMessageWeight` is absent); a rolling-summary job reads at most this much in weight (`reviewMessages` × `reviewMessageWeight`), which so always holds its minimum |
+| `reviewMessages`, `reviewMessageWeight` | 40 (1–500), 500 (1–20 000) | A review is shown at most this many messages, each cut to this much weight (`reviewMessageChars`, the field's name before weight, is still read when `reviewMessageWeight` is absent); a rolling-summary job reads at most this much in weight (`reviewMessages` × `reviewMessageWeight`), which so always holds its minimum, each message cut at 4 000 and not at this (The rolling summary) |
 | `reviewMaxOutputTokens` | 2000 (1–100 000) | The most a review, a hearsay call or a dream may answer (or the model's own limit, when lower): an answer cut at it is charged and unusable, so it is generous |
 | `shareAt`, `sameAt`, `hearsayAt`, `ownAt` | 0.8, 0.8, 0.65, 0.6 (0–1) | The judgement thresholds: out of the vault, the same note, hearsay worth flagging, the owner's own remark worth flagging. `sameAt` is 0.8 because the single-request duplicate check, measured on the real judgement model, made false "same" verdicts below it (2 at 0.5, 1 at 0.55–0.75, none from 0.8 up) |
 | `flaggedMax`, `flaggedContext` | 20 (1–500), 3 (0–50) | At most this many flagged messages are reviewed together, each with this many messages of context |
@@ -10846,7 +10857,7 @@ hits in one conversation you are currently in, newest first. Any conversation yo
 `q` is 1–100 characters after trimming, one line, matched as a substring (`%`, `_` and `\` are ordinary
 characters) of a message's text (captions included) or of any of a file message's names (an album's every file:
 `message_file_names`, migration 081), or of what a question with buttons, or a tap on one, says (read from the
-question itself). Both routes match the same: the list of chats says how many there are in one, and that chat's own search shows them. System notices never match, and an Agent's reasoning is never looked at (whoever may read it), so a word only in it
+question itself). Only an Agent's search falls back on parts of the words (Agents and runs, The three tools). Both routes match the same: the list of chats says how many there are in one, and that chat's own search shows them. System notices never match, and an Agent's reasoning is never looked at (whoever may read it), so a word only in it
 finds nothing. Bidi overrides and isolates and noncharacters are removed from `q` as they are from stored text, so a term copied with
 them still matches (a term of nothing else is 400).
 You only get messages you could read anyway (the same visibility rule), quotes resolved for you. `limit`

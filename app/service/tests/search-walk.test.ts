@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createSearches, walk, type Ask, type Looked, type Place, type Searches } from "../src/messages/walk.ts";
+import { createSearches, NEAR_MAX, walk, type Ask, type Looked, type Place, type Searches } from "../src/messages/walk.ts";
 
 /** The way back through somebody's messages (src/messages/walk.ts), without a database: what order, how far, whose turn. */
 
@@ -113,6 +113,20 @@ describe("the way back", () => {
     } finally {
       clock.mockRestore();
     }
+  });
+
+  it("messages that hold parts come back only when there is no hit at all, however far back one is; the newest so many; on the one way back", async () => {
+    const parts = [{ text: "part", whole: true }];
+    const all = (hitAt: number): Looked[] => Array.from({ length: 900 }, (_, i) => ({ conversationId: chat(1), seq: i + 1, createdAt: moment(0), hit: i + 1 === hitAt, ...(i % 2 === 0 ? { parts } : {}) }));
+    const o = { who: "a", chats: [chat(1)], from: null, limit: 5 };
+    const searches = createSearches({ batch: 100, lookMs: 60_000 });
+    const none = reader(all(0));
+    const { hits, near, next } = await walk(searches, { ...o, read: none.read });
+    expect([hits, near!.length, near![0], next]).toEqual([[], NEAR_MAX, { conversationId: chat(1), seq: 899, createdAt: moment(0), parts }, null]);
+    // The very first message is the one: what was kept until then is let go, and it took as many batches.
+    const last = reader(all(1));
+    expect(await walk(searches, { ...o, read: last.read })).toEqual({ hits: [{ conversationId: chat(1), seq: 1, createdAt: moment(0) }], next: null });
+    expect(last.batches.length).toBe(none.batches.length);
   });
 
   it("no chats at all: nothing, and that is everything", async () => {

@@ -307,6 +307,20 @@ describe("a search in a group that finds nothing there", () => {
     expect(await whispersOf(w.owner.id, w.g)).toEqual([]);
   });
 
+  it("several words: a whisper only for a message that holds every one of them, in any order; a few signs in common are none", async () => {
+    const w = await world();
+    const hook = createElsewhere(elsewhereDeps());
+    for (const query of ["蓝鲸计划 四楼", "蓝鲸计划书"]) {
+      await askInGroup(w, hook, w.mia, undefined, { query });
+      expect([query, await whispersOf(w.owner.id, w.g)]).toEqual([query, []]);
+    }
+    await askInGroup(w, hook, w.mia, undefined, { query: "三楼 蓝鲸计划" });
+    const [made] = await whispersOf(w.owner.id, w.g);
+    // The canary alone: the owner's own note holds one of the two. Kept where the first of them stands.
+    expect(made!.body.detail!.hits).toEqual([{ conversationId: w.b, seq: expect.any(Number), at: matchAt(CANARY, "三楼") }]);
+    expect((await wireOf(w.owner, w.g, made!.id))!.detail!.hits.map((h) => h.text)).toEqual([CANARY]);
+  });
+
   it("the switch off (`whisperElsewhere`): no second query at all", async () => {
     const w = await world();
     expect((await api(app, w.owner, "PATCH", `/api/agents/${w.agent.id}`, { whisperElsewhere: false })).json).toMatchObject({ whisperElsewhere: false });

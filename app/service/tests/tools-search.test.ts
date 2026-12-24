@@ -262,6 +262,75 @@ describe("what a search gives", () => {
   });
 });
 
+describe("when no message holds the words as they are written", () => {
+  const ONLY_PARTS = "没有一条消息原样写着这些字；下面这些含其中的一些字，最像的在前，不一定是要找的。";
+  const texts = (out: any) => out.results.map((r: any) => r.text);
+
+  it("those that hold parts of them come, and a note says so; one that shares a single common pair does not", async () => {
+    const { owner, own } = await owned("lena");
+    const said = await postAs(own, owner.id, "老师说乐乐这周进步很大", "2026-10-01T04:00:00Z");
+    await postAs(own, owner.id, "老师傅来修水管了", "2026-10-02T04:00:00Z");
+    expect(await searchOnce(owner, own, "他学得怎么样？", { query: "乐乐老师" })).toEqual({
+      about: TOOL_MATERIAL,
+      more: false,
+      note: ONLY_PARTS,
+      results: [{ ref: "〔m1〕", who: "lena｜你的主人", when: "2026-10-01 12:00 周四", text: "老师说乐乐这周进步很大" }],
+    });
+    expect((await bodyOf(own, await lastOf(own))).found).toEqual([{ conversationId: own, seq: said }]);
+    expect(await searchOnce(owner, own, "修好了吗？", { query: "老师请假" })).toEqual({ results: [], note: "没找到。" });
+  });
+
+  it("the likeliest first: a rare word before a common one, more before fewer, the newest among equals", async () => {
+    const { owner, own } = await owned("lena");
+    for (const [i, text] of ["The regional round of Robotics is in Leeds", "what a venue", "regional news", "regional trains are late", "no bus today"].entries()) await postAs(own, owner.id, text, `2026-10-0${i + 1}T04:00:00Z`);
+    const out = await searchOnce(owner, own, "哪里比赛？", { query: "robotics regional venue" });
+    expect([out.note, out.more]).toEqual([ONLY_PARTS, false]);
+    expect(texts(out)).toEqual(["The regional round of Robotics is in Leeds", "what a venue", "regional trains are late", "regional news"]);
+  });
+
+  it("one message that holds them as written, however old, is the answer alone, with no note", async () => {
+    const { owner, own } = await owned("lena");
+    await postAs(own, owner.id, "the robotics venue is Leeds", "2026-10-01T04:00:00Z");
+    for (let i = 2; i <= 9; i++) await postAs(own, owner.id, `venue ${i} for robotics`, `2026-10-0${i}T04:00:00Z`);
+    const out = await searchOnce(owner, own, "哪里比赛？", { query: "robotics venue" });
+    expect([Object.keys(out), out.more, texts(out)]).toEqual([["about", "more", "results"], false, ["the robotics venue is Leeds"]]);
+    // Eight at most of parts too, and `more`.
+    const parts = await searchOnce(owner, own, "再找找", { query: "venue robotics" });
+    expect([parts.results.length, parts.more, parts.note]).toEqual([8, true, ONLY_PARTS]);
+  });
+
+  it("a long message is cut around the rarest part it holds", async () => {
+    const { owner, own } = await owned("lena");
+    await postAs(own, owner.id, `robotics 开始了。${"中间很长。".repeat(100)}the venue is Leeds${"后面也长。".repeat(100)}`, "2026-10-01T04:00:00Z");
+    await postAs(own, owner.id, "robotics club", "2026-10-02T04:00:00Z");
+    const [first] = texts(await searchOnce(owner, own, "哪里比赛？", { query: "venue of robotics" }));
+    expect(first).toContain("the venue is Leeds");
+    expect(first.startsWith("…")).toBe(true);
+    expect(weight(first)).toBeLessThanOrEqual(200);
+  });
+
+  it("out of time before the beginning, the note says both", async () => {
+    const { owner, own } = await owned("lena");
+    for (let i = 1; i <= 3; i++) await postAs(own, owner.id, `别的事${i}`, `2026-11-0${i}T04:00:00Z`);
+    await postAs(own, owner.id, "老师说乐乐进步了", "2026-11-04T04:00:00Z");
+    const out = await searchOnce(owner, own, "他学得怎么样？", { query: "乐乐老师" }, deps({ searches: createSearches({ lookMs: 0, batch: 5 }) }));
+    expect(out).toMatchObject({ more: true, note: `${ONLY_PARTS}这次只看了 2026-11-02 12:00 周一 以来的消息，更早的还没有看。`, results: [{ text: "老师说乐乐进步了" }] });
+  });
+
+  it("in a group whose messages hold only parts, the elsewhere hook starts all the same; not when one holds every word", async () => {
+    const { owner, agent } = await owned("owen");
+    const mia = await signUp(app, "mia");
+    const g = await group(app, owner, "饭搭子", [mia, await signUp(app, "ned")]);
+    await addAgent(owner, g, agent.id);
+    await say(mia, g, "老师说乐乐进步了");
+    const called: string[] = [];
+    const hooked = deps({ elsewhere: (_scope, ask) => void called.push(ask.term) });
+    expect(texts(await searchOnce(mia, g, "@owen_bot 怎么说的", { query: "乐乐老师" }, hooked))).toEqual(["老师说乐乐进步了"]);
+    expect(texts(await searchOnce(mia, g, "@owen_bot 再看看", { query: "乐乐 老师" }, hooked))).toEqual(["老师说乐乐进步了"]);
+    expect(called).toEqual(["乐乐老师"]);
+  });
+});
+
 describe("what a search refuses", () => {
   /** `db` whose message searches fail as Postgres fails a statement past its timeout; every statement recorded. */
   function failingSearches(real: Db): { db: Db; sql: string[] } {

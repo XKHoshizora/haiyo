@@ -236,6 +236,27 @@ describe("a group reply never sees past its asker's line", () => {
     expect(early).toBeGreaterThan(0);
   });
 
+  it("parts of the words are held to the same line, and to what the reply had heard", async () => {
+    const w = await world();
+    await say(w.mia, w.a, "计划改了：蓝鲸去三楼");
+    const sam = await signUp(app, "sam");
+    await befriend(app, w.owner, sam);
+    expect((await api(app, w.owner, "POST", `/api/conversations/${w.a}/members`, { principalId: sam.id })).status).toBe(201);
+    await say(sam, w.a, "@scope_bot 在哪？");
+    gateway.callTools([{ name: SEARCH_MESSAGES, input: { query: "蓝鲸计划" } }]).reply("没查到。");
+    expect(await toolWorker().runOnce()).toBe(true);
+    expect(outputs(gateway.calls.at(-1)!)[0]).toEqual({ results: [], note: "这个群的记录里没找到。" });
+
+    await say(w.mia, w.a, "@scope_bot 我问的，在哪？");
+    const run = (await db.query<{ id: string }>("select id from agent_runs where agent_id = $1 and conversation_id = $2 and status = 'queued'", [w.agent.id, w.a])).rows[0]!.id;
+    const heardTo = await conversationSeq(w.a);
+    await say(w.ned, w.a, "计划又改了：蓝鲸去五楼");
+    const scope: RunScope = { id: run, agentId: w.agent.id, ownerId: w.owner.id, conversationId: w.a, place: "group", refs: new RunRefs(), heardTo, mark: null };
+    const out = await runTool(deps(), scope, { id: "c1", name: SEARCH_MESSAGES, input: { query: "蓝鲸计划" } }, new AbortController().signal);
+    // (Nor the other group's, where the words stand as they are asked for.)
+    expect((out.output as { results: Array<{ text: string }> }).results.map((r) => r.text)).toEqual(["计划改了：蓝鲸去三楼"]);
+  });
+
   it("a call at or before the line is never found — the reply answers it (item E) — not by its text, nor by its file's name", async () => {
     const w = await world();
     const uploaded = await app.inject({

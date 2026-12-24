@@ -35,11 +35,12 @@ afterEach(() => {
 });
 
 const FAST = { source: "site", id: "fast" } as const;
-// A canary is searched for by its key; what follows the key in the stored text (its tail) is what must never come back.
-const OWN_CANARY = "OWN-CANARY 保险库口令 TAIL-OWN";
-const GROUP_CANARY = "GROUP-CANARY 群里的暗号 TAIL-GROUP";
-const OTHER_SOCIAL_CANARY = "OTHER-SOCIAL-CANARY 另一位访客的话 TAIL-OTHER";
-const VISITOR_CANARY = "VISITOR-CANARY 访客说的事 TAIL-VISITOR";
+// A canary is searched for by its key; what follows the key in the stored text (its tail) is what must never come back. (Each key is one
+// word of its own: a word two of them shared would be a part of the one that is found in the other.)
+const OWN_CANARY = "OWNCANARY 保险库口令 TAIL-OWN";
+const GROUP_CANARY = "GROUPCANARY 群里的暗号 TAIL-GROUP";
+const OTHER_SOCIAL_CANARY = "OTHERSOCIALCANARY 另一位访客的话 TAIL-OTHER";
+const VISITOR_CANARY = "VISITORCANARY 访客说的事 TAIL-VISITOR";
 const TAILS = ["TAIL-OWN", "TAIL-GROUP", "TAIL-OTHER", "TAIL-VISITOR"];
 const leaked = (call: ModelCall): string[] => TAILS.filter((t) => JSON.stringify(call.steps).includes(t));
 
@@ -117,9 +118,9 @@ async function world() {
 
 describe("a tool call in a social run names only that conversation", () => {
   it.each([
-    ["the owner's own conversation", "OWN-CANARY"],
-    ["a group of the Agent's", "GROUP-CANARY"],
-    ["a second social conversation of the Agent's", "OTHER-SOCIAL-CANARY"],
+    ["the owner's own conversation", "OWNCANARY"],
+    ["a group of the Agent's", "GROUPCANARY"],
+    ["a second social conversation of the Agent's", "OTHERSOCIALCANARY"],
   ])("searching for what is in %s finds nothing; the search's statement names only this conversation", async (_where, canary) => {
     const x = await world();
     await say(x.v, x.s1, "帮我查一下");
@@ -140,7 +141,7 @@ describe("a tool call in a social run names only that conversation", () => {
   it("what was said in this conversation is found, with no `where`; the elsewhere hook is never called", async () => {
     const x = await world();
     await say(x.v, x.s1, "再问你一件事");
-    gateway.callTools([{ name: SEARCH_MESSAGES, input: { query: "VISITOR-CANARY" } }]).reply("你说过。");
+    gateway.callTools([{ name: SEARCH_MESSAGES, input: { query: "VISITORCANARY" } }]).reply("你说过。");
     const calls: unknown[] = [];
     expect(await toolWorker(deps({ elsewhere: (scope, ask) => void calls.push([scope, ask]) })).runOnce()).toBe(true);
     const [result] = outputs(gateway.calls.at(-1)!) as [{ results: Array<Record<string, unknown>> }];
@@ -206,7 +207,7 @@ describe("the own conversation's tools never see a social conversation (the quer
     const x = await world();
     await say(x.owner, x.own, "查查看");
     const spy = spyDb(app.deps.db);
-    gateway.callTools([{ name: SEARCH_MESSAGES, input: { query: "VISITOR-CANARY" } }]).reply("没找到。");
+    gateway.callTools([{ name: SEARCH_MESSAGES, input: { query: "VISITORCANARY" } }]).reply("没找到。");
     expect(await toolWorker(deps({ db: spy.db })).runOnce()).toBe(true);
     const found = outputs(gateway.calls.at(-1)!)[0] as { results: unknown[] };
     expect(found.results).toEqual([]);
@@ -217,12 +218,12 @@ describe("the own conversation's tools never see a social conversation (the quer
     expect(chatsOf(sent[0]!)).toEqual([x.own, x.g].sort());
     // The other canaries: the group's is found, from where it was said.
     await say(x.owner, x.own, "再查查");
-    gateway.callTools([{ name: SEARCH_MESSAGES, input: { query: "GROUP-CANARY" } }]).reply("在群里。");
+    gateway.callTools([{ name: SEARCH_MESSAGES, input: { query: "GROUPCANARY" } }]).reply("在群里。");
     expect(await toolWorker().runOnce()).toBe(true);
     const [group] = outputs(gateway.calls.at(-1)!) as [{ results: Array<{ where?: string }> }];
     expect(group.results.map((r) => r.where)).toEqual(["楼里的群"]);
     await say(x.owner, x.own, "还有");
-    gateway.callTools([{ name: SEARCH_MESSAGES, input: { query: "OTHER-SOCIAL-CANARY" } }]).reply("没有。");
+    gateway.callTools([{ name: SEARCH_MESSAGES, input: { query: "OTHERSOCIALCANARY" } }]).reply("没有。");
     expect(await toolWorker().runOnce()).toBe(true);
     expect(outputs(gateway.calls.at(-1)!)[0]).toEqual({ results: [], note: "没找到。" });
   });
@@ -247,10 +248,10 @@ describe("a social run uses its tools as any reply for others: round by round, i
     await say(x.v, x.s1, "帮我查");
     gateway
       .callTools([
-        { name: SEARCH_MESSAGES, input: { query: "VISITOR-CANARY" } },
-        { name: SEARCH_MESSAGES, input: { query: "OWN-CANARY" } },
+        { name: SEARCH_MESSAGES, input: { query: "VISITORCANARY" } },
+        { name: SEARCH_MESSAGES, input: { query: "OWNCANARY" } },
       ])
-      .callTools([{ name: SEARCH_MESSAGES, input: { query: "GROUP-CANARY" } }])
+      .callTools([{ name: SEARCH_MESSAGES, input: { query: "GROUPCANARY" } }])
       .reply("好的。");
     expect(await toolWorker().runOnce()).toBe(true);
     const last = gateway.calls.at(-1)!;

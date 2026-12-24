@@ -17,9 +17,17 @@ export interface Place {
   seq: number;
 }
 
+/** A part of the words looked for (search.ts `partsOf`). `whole`: one of the words themselves, not only two neighbouring signs of one. */
+export interface Part {
+  text: string;
+  whole: boolean;
+}
+
 /** A message that was looked at, found or not. */
 export interface Looked extends Place {
   hit: boolean;
+  /** Of one that is no hit: the parts of the words it holds, when that is asked for and they are enough to be shown (search.ts `holdsSome`). */
+  parts?: readonly Part[];
 }
 
 /** What a batch asks of one chat: its next `rows` messages before this place, newest first. */
@@ -109,9 +117,14 @@ export interface Walk {
   signal?: AbortSignal;
 }
 
+/** At most this many messages that hold only parts of the words are kept on one way back, the newest. */
+export const NEAR_MAX = 200;
+
 export interface Walked {
   /** What was found, newest first. */
   hits: Place[];
+  /** Only with no hit at all: the messages that hold parts of the words, newest first, at most `NEAR_MAX`. Absent when there are none. */
+  near?: Array<Place & { parts: readonly Part[] }>;
   /** The last message looked at, when there may be more behind it; null when the beginning was reached. */
   next: Place | null;
 }
@@ -142,6 +155,7 @@ export async function walk(searches: Searches, w: Walk): Promise<Walked> {
   /** Read already, but a chat not read as far back may still have something newer. */
   let held: Looked[] = [];
   const hits: Place[] = [];
+  const near: NonNullable<Walked["near"]> = [];
   let last: Place | null = null;
 
   while (open.length > 0) {
@@ -182,12 +196,13 @@ export async function walk(searches: Searches, w: Walk): Promise<Walked> {
     const edge = open.map((chat) => chat.read!).sort(order)[0];
     const known = edge === undefined ? held : held.filter((row) => order(row, edge) <= 0);
     held = edge === undefined ? [] : held.filter((row) => order(row, edge) > 0);
-    for (const { hit, ...place } of known.sort(order)) {
+    for (const { hit, parts, ...place } of known.sort(order)) {
       if (hit && hits.length === w.limit) return { hits, next: last };
       if (hit) hits.push(place);
+      else if (parts?.length && hits.length === 0 && near.length < NEAR_MAX) near.push({ ...place, parts });
       last = place;
     }
     if (open.length > 0 && (hits.length === w.limit || Date.now() >= until)) break;
   }
-  return { hits, next: open.length > 0 ? last : null };
+  return { hits, ...(hits.length === 0 && near.length > 0 ? { near } : {}), next: open.length > 0 ? last : null };
 }

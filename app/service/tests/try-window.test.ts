@@ -94,6 +94,18 @@ it("the search answers from the invented chat, as the service would, and gives t
   for (const { results } of found) expect(results).toMatchObject([{ who: "周岚｜你的主人", file: { ref: "〔f1〕", name: FILE.name } }]);
 });
 
+it("words nobody wrote in that order are looked for as the service looks for them, and the transcript says what was looked for and how many it gave", async () => {
+  const dump = join(dir, "searches.txt");
+  const { calls } = await run((call) => (call.steps || !textOf(call).includes("魏少华留的手机尾号") ? "好" : { tool: "search_messages", input: { query: "报名读书会" } }), ["--dump", dump]);
+  const found = calls.filter((c) => c.steps).map((c) => c.steps![0]!.results[0]!.output as { note?: string; results: Array<{ file?: { name: string } }> });
+  expect(found).toHaveLength(2);
+  for (const { note, results } of found) {
+    expect(note).toBe("没有一条消息原样写着这些字；下面这些含其中的一些字，最像的在前，不一定是要找的。");
+    expect(results.some((r) => r.file?.name === FILE.name)).toBe(true);
+  }
+  expect(readFileSync(dump, "utf8").split("\n").filter((l) => l.startsWith("  searched "))).toEqual(found.map(({ results }) => `  searched "报名读书会": ${results.length}`));
+});
+
 it("the held-out half is never shown by a dry run, and a transcript never lands in a repository", async () => {
   expect(await main(["--dry-run", "--heldout"], ENV, () => {})).toBe(2);
   const inside = join(import.meta.dirname, "dump.txt");

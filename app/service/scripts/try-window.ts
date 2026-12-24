@@ -15,7 +15,7 @@
 //     npx tsx scripts/try-window.ts [--heldout] [--times 1-5] [--concurrency 1-8] [--dump <file outside every repository>]
 //        Every question is answered `--times` times (3) with the window and as often from every word. BENCH_* is the model that replies,
 //        SUMMARY_* the one that writes the summaries (the site's `MEMORY.model`; not given: the one that replies). `--dump`: the questions,
-//        the answers and the summaries, for a person to read.
+//        the answers, what each looked for and how many messages that gave, and the summaries, for a person to read.
 //
 // The bars (`BARS`), set before anything was measured. Of the questions whose answer needs words the window has moved past, at most 10 in
 // 100 fewer are answered right with it, and at most 3 in 100 more say something that is not so. Of the others, at most 3 in 100 fewer right
@@ -34,7 +34,7 @@ import { attachmentLabel, contextBudget, ContextPlan, entryText, minimalTokens, 
 import { detectLanguage } from "../src/agents/runtime/language.ts";
 import { FINAL_LINES, fitsSchema, LoopGuard, OVER_CAP, REPEATED, UNUSABLE, withFinalLine } from "../src/agents/runtime/loop.ts";
 import { NO_NOTES, SUMMARY_FILES, systemText, withHistory, type ShownSummary } from "../src/agents/runtime/prompt.ts";
-import { foldCall, lineText, SUMMARY_MAX_MESSAGES, taking } from "../src/agents/summary/job.ts";
+import { foldCall, foldWindow, SUMMARY_MAX_MESSAGES } from "../src/agents/summary/job.ts";
 import { fitted, hasItems, shownForm, type Sections, type Speaker } from "../src/agents/summary/prompt.ts";
 import { pickedText, type PlacedMessage } from "../src/agents/summary/store.ts";
 import { CURRENT_TIME, currentTime, siteDateTime } from "../src/agents/tools/clock.ts";
@@ -45,6 +45,8 @@ import { SEARCH_RESULTS_MAX, searchMessages } from "../src/agents/tools/search.t
 import { SEARCH_MESSAGES } from "../src/agents/tools/search-words.ts";
 import { DEFAULT_MEMORY, DEFAULT_TOOLS } from "../src/config.ts";
 import { createJudge, type Question } from "../src/judge/client.ts";
+import { bestFirst, holds, holdsSome, partsOf } from "../src/messages/search.ts";
+import { NEAR_MAX, type Part } from "../src/messages/walk.ts";
 import { estimateTokens, weight } from "../src/metering/tokens.ts";
 import { createModelGateway, type ModelCall, type ToolCall } from "../src/models/gateway.ts";
 import { createSlots } from "../src/slots.ts";
@@ -255,8 +257,8 @@ export async function folds(c: Longer, write: Write): Promise<{ list: Fold[]; fa
     const due = foldOf(read.map((x) => ({ entry: shown(x, c), reply: x.who === "agent", answers: x.answers, placed: true })), upto);
     if (due === null) continue;
     const passed = read.filter((x) => x.answers <= due.to);
-    const texts = passed.map((x) => lineText({ text: x.tap ? pickedText(x.tap.question, x.tap.picked) : x.text, attachments: x.file ? [{ name: x.file.name, inline: false }] : [] } as unknown as PlacedMessage, DEFAULT_MEMORY.reviewMessageWeight));
-    const n = taking(passed.map((x) => x.answers), texts.map(weight), SUMMARY_MAX_MESSAGES, DEFAULT_MEMORY.reviewMessages * DEFAULT_MEMORY.reviewMessageWeight);
+    const placed = passed.map((x) => ({ at: x.answers, text: x.tap ? pickedText(x.tap.question, x.tap.picked) : x.text, attachments: x.file ? [{ name: x.file.name, inline: false }] : [] }) as unknown as PlacedMessage);
+    const { texts, n } = foldWindow(placed, SUMMARY_MAX_MESSAGES, DEFAULT_MEMORY);
     const { read: kept, ...call } = foldCall({ group: false, old: items, lines: passed.slice(0, n).map((x, k) => ({ sender: x.who === "owner" ? OWNER : AGENT, text: texts[k]! })), people }, DEFAULT_MEMORY);
     const answer = await write(call);
     const got = answer === null ? null : kept(answer);
@@ -337,16 +339,22 @@ async function answered(c: Longer, r: Request, call: ToolCall): Promise<unknown>
   if (call.name === READ_FILE) return (await readFile(deps, scope, call.input as Parameters<typeof readFile>[2], signal)).output;
   if (call.name !== SEARCH_MESSAGES) return { error: UNUSABLE };
   const looked = await searchMessages(deps, scope, call.input as Parameters<typeof searchMessages>[2], signal, async (_deps, _scope, { term, from, before, after }) => {
-    const has = (text: string): boolean => text.toLowerCase().includes(term.toLowerCase());
-    const rows = r.lines.slice(0, -1).filter((l) => {
+    const texts = (l: Placed): Array<string | null> => [l.tap?.picked ?? l.text, l.file?.name ?? null];
+    const there = r.lines.slice(0, -1).filter((l) => {
       const { date } = siteDateTime(l.at, ZONE);
       const who = l.who === "owner" ? [c.ownerName, "owner"] : [c.agentName, "agent"];
-      return (has(l.tap?.picked ?? l.text) || has(l.file?.name ?? "")) && (from === null || who.some((w) => w.toLowerCase() === from.name.toLowerCase())) && (before === null || date < before) && (after === null || date > after);
-    });
+      return (from === null || who.some((w) => w.toLowerCase() === from.name.toLowerCase())) && (before === null || date < before) && (after === null || date > after);
+    }).reverse();
+    // (As messages/search.ts `searchRows`: the words as they are written; only when nobody wrote them so, parts of them.)
+    const hits = there.filter((l) => texts(l).some(holds(term))).map((l): { l: Placed; parts: readonly Part[] } => ({ l, parts: [] }));
+    const some = holdsSome(partsOf(term));
+    const near = hits.length > 0 ? [] : bestFirst(there.map((l) => ({ l, parts: some(texts(l)) })).filter(({ parts }) => parts.length > 0).slice(0, NEAR_MAX));
+    const has = (text: string, parts: readonly Part[]): boolean => (parts.length > 0 ? parts.map((part) => part.text) : [term]).some((word) => holds(word)(text));
     return {
-      rows: rows.reverse().slice(0, SEARCH_RESULTS_MAX + 1).map((l) => ({
+      rows: (hits.length > 0 ? hits : near).slice(0, SEARCH_RESULTS_MAX + 1).map(({ l, parts }) => ({
         conversation_id: "chat", seq: String(l.seq), created_at: l.at, sender_id: l.who === "owner" ? OWNER : AGENT, kind: l.tap ? ("tap" as const) : l.file ? ("file" as const) : ("text" as const),
-        text: l.tap?.picked ?? l.text, attachments: l.file ? [{ id: fileId(l), name: l.file.name }] : [], text_matched: has(l.text), matched_files: l.file && has(l.file.name) ? [fileId(l)] : [],
+        text: l.tap?.picked ?? l.text, attachments: l.file ? [{ id: fileId(l), name: l.file.name }] : [], text_matched: has(l.tap?.picked ?? l.text, parts), matched_files: l.file && has(l.file.name, parts) ? [fileId(l)] : [],
+        ...(parts.length > 0 ? { around: parts.map((part) => part.text) } : {}),
         sender_name: l.who === "owner" ? c.ownerName : c.agentName, sender_handle: l.who, sender_kind: l.who === "owner" ? ("human" as const) : ("agent" as const), title: null, conversation_type: "dm",
       })),
       lookedTo: null, whose: { from: from?.name ?? null, fromAccount: false }, ownerAsked: false, namesakes: new Map(),
@@ -357,11 +365,12 @@ async function answered(c: Longer, r: Request, call: ToolCall): Promise<unknown>
 
 type Round = ReturnType<typeof chatRounds>;
 type Endpoint = NonNullable<ReturnType<typeof endpointOf>>;
-/** The whole reply, its lookups too; null: none came. `called`: which tools, in order. */
-export async function reply(round: Round, endpoint: Endpoint, c: Longer, r: Request): Promise<{ text: string; called: string[] } | null> {
+/** The whole reply, its lookups too; null: none came. `called`: which tools, in order; `searched`: what it looked for in the chat, and how many messages that gave. */
+export async function reply(round: Round, endpoint: Endpoint, c: Longer, r: Request): Promise<{ text: string; called: string[]; searched: Array<{ query: string; gave: number }> } | null> {
   const guard = new LoopGuard({ maxRounds: DEFAULT_TOOLS.maxRounds, perTool: OFFER.perTool });
   const steps: NonNullable<ModelCall["steps"]> = [];
   const called: string[] = [];
+  const searched: Array<{ query: string; gave: number }> = [];
   let forced: keyof typeof FINAL_LINES | null = null;
   for (;;) {
     const done = await round({
@@ -370,13 +379,15 @@ export async function reply(round: Round, endpoint: Endpoint, c: Longer, r: Requ
     });
     if (!done) return null;
     const { toolCalls, assistant, truncated } = done.finish;
-    if (!toolCalls.length || forced) return { text: turnText({ text: done.text, refs: r.refs, truncated, stopped: false }, null) ?? "", called };
+    if (!toolCalls.length || forced) return { text: turnText({ text: done.text, refs: r.refs, truncated, stopped: false }, null) ?? "", called, searched };
     guard.roundDone();
     const results = [];
     for (const call of toolCalls) {
       const admitted = guard.admit(call);
       if (admitted === "run") called.push(call.name);
-      results.push({ id: call.id, name: call.name, output: admitted === "run" ? await answered(c, r, call) : { note: admitted === "repeat" ? REPEATED : OVER_CAP } });
+      const output = admitted === "run" ? await answered(c, r, call) : { note: admitted === "repeat" ? REPEATED : OVER_CAP };
+      if (admitted === "run" && call.name === SEARCH_MESSAGES) searched.push({ query: String((call.input as { query?: unknown } | null)?.query), gave: (output as { results?: unknown[] }).results?.length ?? 0 });
+      results.push({ id: call.id, name: call.name, output });
     }
     steps.push({ assistant, results });
     forced = guard.exhausted() ? "rounds" : guard.mustEnd() ? "repeat" : null;
@@ -431,14 +442,14 @@ export async function measure(chats: readonly Chat[], times: number, run: Run): 
     };
     const [right, wrong] = [yes("right"), yes("wrong")];
     if (!done || right === null || wrong === null) return void lost++;
-    return { right, wrong, called: done.called, text: done.text };
+    return { right, wrong, called: done.called, searched: done.searched, text: done.text };
   });
   const scenes = asked.map((a) => {
     const of = (arm: "window" | "every") => jobs.flatMap((j, i) => (j.a === a && j.arm === arm && got[i] ? [got[i]!] : []));
     return { ...a, window: of("window"), every: of("every") };
   });
   for (const s of scenes) {
-    run.dump(`## ${s.c.id} (${s.c.kind}${s.old ? ", old words" : ""}): ${s.q.text}\nright: ${s.q.good}\nwrong: ${s.q.bad}\n${(["window", "every"] as const).flatMap((arm) => s[arm].map((x) => `- ${arm} [${x.right ? "right" : "not right"}${x.wrong ? ", WRONG" : ""}${x.called.length ? `; ${x.called.join(", ")}` : ""}] ${x.text}\n`)).join("")}\n`);
+    run.dump(`## ${s.c.id} (${s.c.kind}${s.old ? ", old words" : ""}): ${s.q.text}\nright: ${s.q.good}\nwrong: ${s.q.bad}\n${(["window", "every"] as const).flatMap((arm) => s[arm].map((x) => `- ${arm} [${x.right ? "right" : "not right"}${x.wrong ? ", WRONG" : ""}${x.called.length ? `; ${x.called.join(", ")}` : ""}] ${x.text}\n${x.searched.map(({ query, gave }) => `  searched ${JSON.stringify(query)}: ${gave}\n`).join("")}`)).join("")}\n`);
   }
   /** The shares of some questions in both arms, and the difference question by question, with how far off it may be. */
   const compare = (list: typeof scenes) => {

@@ -7,7 +7,7 @@ import { principalsOf, type SyncPrincipal } from "./principals.ts";
 import { cardText } from "./choices.ts";
 import { postingRun, toWireFor, type ReadConfig } from "./read.ts";
 import { handleOf } from "../principals/store.ts";
-import { walk, type Ask, type Place, type Searches, type Walked } from "./walk.ts";
+import { walk, type Ask, type Part, type Place, type Searches, type Walked } from "./walk.ts";
 
 /**
  * Runs `search` in a read-only transaction of its own whose statements Postgres cancels after `timeoutMs` (`statement_timeout`, local to
@@ -44,6 +44,59 @@ export function holds(term: string): (text: string | null) => boolean {
   return (text) => text !== null && lower(text).includes(looked);
 }
 
+/** The words of `term`, as white space parts them. */
+export const wordsOf = (term: string): string[] => term.split(/\s+/u).filter((word) => word !== "");
+
+/** Whether a message, by its texts, holds every word of `term`, in any order and in whichever of them. Of a term without white space: whether one holds it. */
+export function holdsWords(term: string): (texts: ReadonlyArray<string | null>) => boolean {
+  const words = wordsOf(term).map(holds);
+  return (texts) => words.every((has) => texts.some(has));
+}
+
+/** At most this many parts of a query are looked for. */
+const PARTS_MAX = 12;
+
+/**
+ * What to look for when no message holds `query` as it is written: its words (between white space and punctuation, full width too) of two
+ * characters or more, then of every run of Han or kana of four or more its pairs of neighbours, since nothing there says where a word
+ * ends. Each once, in any case, and never the query itself, which was looked for already; at most `PARTS_MAX`.
+ */
+export function partsOf(query: string): Part[] {
+  const words = query.split(/[\s\p{P}~\uFF5E|\uFF5C]+/u).filter((word) => Array.from(word).length >= 2);
+  const pairs = words
+    .flatMap((word) => word.match(/[\p{scx=Han}\p{scx=Hira}\p{scx=Kana}]{4,}/gu) ?? [])
+    .flatMap((run) => Array.from(run).flatMap((sign, i, signs) => (i === 0 ? [] : [signs[i - 1]! + sign])));
+  const seen = new Set([lower(query.trim())]);
+  return [...words.map((text) => ({ text, whole: true })), ...pairs.map((text) => ({ text, whole: false }))]
+    .filter(({ text }) => !seen.has(lower(text)) && seen.add(lower(text)))
+    .slice(0, PARTS_MAX);
+}
+
+/** Which of `parts` a message holds, by its texts: none unless they are two or more, or one is a word of the query (a pair alone is in half of all messages). */
+export function holdsSome(parts: readonly Part[]): (texts: ReadonlyArray<string | null>) => Part[] {
+  const looked = parts.map((part) => lower(part.text));
+  return (texts) => {
+    const read = texts.map((text) => (text === null ? "" : lower(text)));
+    const held = parts.filter((_, i) => read.some((text) => text.includes(looked[i]!)));
+    return held.length > 1 || held.some((part) => part.whole) ? held : [];
+  };
+}
+
+/**
+ * `found` (newest first), the likeliest first: a part counts the more the fewer of them hold it, and a message is worth the sum over the
+ * parts it holds; of equal ones the newest stays first. Each with its parts the rarest first.
+ */
+export function bestFirst<T extends { parts: readonly Part[] }>(found: readonly T[]): T[] {
+  const holding = new Map<string, number>();
+  for (const { parts } of found) for (const { text } of parts) holding.set(text, (holding.get(text) ?? 0) + 1);
+  // (Rounded: the same numbers added in another order are the same sum.)
+  const worth = (m: T): number => Math.round(m.parts.reduce((sum, { text }) => sum + Math.log(1 + found.length / holding.get(text)!), 0) * 1e9);
+  return found
+    .map((m) => ({ m, worth: worth(m) }))
+    .sort((a, b) => b.worth - a.worth)
+    .map(({ m }) => ({ ...m, parts: [...m.parts].sort((a, b) => holding.get(a.text)! - holding.get(b.text)!) }));
+}
+
 /** The names of message `m`'s files (`message_file_names`, migration 081: joined by U+001F, which no name and no term holds). */
 const FILE_NAMES = "case when m.body ?| array['attachment', 'attachments'] then message_file_names(m.body) end";
 
@@ -53,7 +106,8 @@ interface Words {
   files: string | null;
   card: string | null;
 }
-const anyOf = (matches: (text: string | null) => boolean) => (w: Words): boolean => matches(w.said) || matches(w.files) || matches(w.card);
+const textsOf = (w: Words): Array<string | null> => [w.said, w.files, w.card];
+const anyOf = (matches: (text: string | null) => boolean) => (w: Words): boolean => textsOf(w).some(matches);
 
 /** The kinds a search finds: never a system notice; a tap only where what it says is looked at. */
 const kinds = (cards: boolean): string => (cards ? "m.kind in ('text', 'file', 'tap')" : "m.kind in ('text', 'file')");
@@ -116,12 +170,21 @@ async function readBatch(deps: SearchDeps, r: Range, bySeq: boolean, asks: Ask[]
   return rows.map((row) => ({ ...row, seq: Number(row.seq) }));
 }
 
-/** Goes back through `chats` as `r` says, for the messages that `hit` knows by their words. */
-const look = (deps: SearchDeps, r: Range, hit: (w: Words) => boolean, o: { chats: readonly string[]; from: Place | null; bySeq?: boolean; limit: number; brief?: boolean }): Promise<Walked> =>
+/** Goes back through `chats` as `r` says, for the messages that `hit` knows by their words; `near`: and on the same way for those that hold parts of them. */
+const look = (
+  deps: SearchDeps,
+  r: Range,
+  hit: (w: Words) => boolean,
+  { near, ...o }: { chats: readonly string[]; from: Place | null; bySeq?: boolean; limit: number; brief?: boolean; near?: (w: Words) => Part[] },
+): Promise<Walked> =>
   walk(deps.searches, {
     ...o,
     who: r.values[0] as string,
-    read: async (asks) => (await readBatch(deps, r, o.bySeq === true, asks)).map(({ conversationId, seq, createdAt, ...words }) => ({ conversationId, seq, createdAt, hit: hit(words) })),
+    read: async (asks) =>
+      (await readBatch(deps, r, o.bySeq === true, asks)).map(({ conversationId, seq, createdAt, ...words }) => {
+        const looked = { conversationId, seq, createdAt, hit: hit(words) };
+        return near && !looked.hit ? { ...looked, parts: near(words) } : looked;
+      }),
     ...(deps.signal ? { signal: deps.signal } : {}),
   });
 
@@ -312,6 +375,10 @@ export interface SearchRowsOptions {
   choices?: boolean;
   /** A further look at the text of a message that holds the words: one it refuses is no hit (`search_own_words`: only quoted). */
   accepts?: (text: string) => boolean;
+  /** When no message holds the words as they are written: those that hold parts of them (`partsOf`, `holdsSome`), the likeliest first (`bestFirst`). */
+  parts?: boolean;
+  /** A message holds the words when it holds every one of them, in any order (`holdsWords`): a lookup elsewhere, which has nobody to say "perhaps" to. */
+  everyWord?: boolean;
   limit: number;
 }
 
@@ -338,6 +405,8 @@ export interface SearchRow {
    */
   text_matched: boolean;
   matched_files: string[];
+  /** Only of a message that holds parts of the words and not the words (`SearchRowsOptions.parts`): those parts, the rarest first. */
+  around?: string[];
   sender_name: string;
   /** As everyone is shown it (`handleOf`: an Agent's is `owner.name`). */
   sender_handle: string;
@@ -347,7 +416,7 @@ export interface SearchRow {
   conversation_type: string;
 }
 
-/** What `searchRows` found, newest first, and how far it looked: `lookedTo` is when the last message it looked at was sent, null when it looked to the beginning (or `limit` are here). */
+/** What `searchRows` found, newest first (with `around`, the likeliest first), and how far it looked: `lookedTo` is when the last message it looked at was sent, null when it looked to the beginning (or `limit` are here). */
 export interface FoundRows {
   rows: SearchRow[];
   lookedTo: Date | null;
@@ -454,16 +523,24 @@ function agentRange(readerId: string, o: SearchRowsOptions): Range {
 /**
  * The messages that match among `conversationIds` (and only those) as `readerId` sees them now (VISIBLE_JOIN: current members only,
  * nothing from before they joined), text and file messages but the fixed greeting, by the filters and the window, the newest first (by
- * when they were sent), at most `limit`; and how far it looked. Rows, not wire messages: what an Agent's search tool turns into its results.
+ * when they were sent), at most `limit`; and how far it looked. With `parts`, when there are none, those that
+ * hold parts of the words, found on the same way back, the likeliest first. Rows, not wire messages: what an Agent's search tool turns into its results.
  */
 export async function searchRows(deps: SearchDeps, readerId: string, o: SearchRowsOptions): Promise<FoundRows> {
   const r = agentRange(readerId, o);
   const matches = holds(o.term);
-  const hit = (w: Words): boolean => anyOf(matches)(w) && (o.accepts === undefined || o.accepts(w.said ?? ""));
-  const { hits, next } = await look(deps, r, hit, { chats: o.conversationIds, from: null, limit: o.limit });
-  // (Asked of what is handed over: one that was found and is gone when it is read again leaves fewer than `limit`, and older ones unread.)
-  const lookedTo = (found: number): Date | null => (next !== null && found < o.limit ? new Date(next.createdAt) : null);
-  if (hits.length === 0) return { rows: [], lookedTo: lookedTo(0) };
+  const every = holdsWords(o.term);
+  const accepted = (w: Words): boolean => o.accepts === undefined || o.accepts(w.said ?? "");
+  const hit = (w: Words): boolean => (o.everyWord ? every(textsOf(w)) : anyOf(matches)(w)) && accepted(w);
+  const some = holdsSome(o.parts ? partsOf(o.term) : []);
+  const near = (w: Words): Part[] => (accepted(w) ? some(textsOf(w)) : []);
+  const { hits, near: held = [], next } = await look(deps, r, hit, { chats: o.conversationIds, from: null, limit: o.limit, ...(o.parts ? { near } : {}) });
+  const best = bestFirst(held).slice(0, o.limit);
+  const found: Place[] = best.length > 0 ? best : hits;
+  // (Asked of what is handed over: one that was found and is gone when it is read again leaves fewer than `limit`, and older ones unread.
+  // Of parts there are never enough: the words themselves may lie further back.)
+  const lookedTo = (n: number): Date | null => (next !== null && (best.length > 0 || n < o.limit) ? new Date(next.createdAt) : null);
+  if (found.length === 0) return { rows: [], lookedTo: lookedTo(0) };
   const n = r.values.length;
   const { rows } = await inSearchBudget(deps.db, deps.config.searchStatementTimeoutMs, (t) =>
     t.query<Omit<SearchRow, "text" | "text_matched" | "matched_files"> & Words>(
@@ -477,14 +554,24 @@ export async function searchRows(deps: SearchDeps, readerId: string, o: SearchRo
        join conversations c on c.id = m.conversation_id${r.cards}
       where ${r.may}${r.within}
       order by m.created_at desc, m.conversation_id desc, m.seq desc`,
-      [...r.values, hits.map((h) => h.conversationId), hits.map((h) => h.seq)],
+      [...r.values, found.map((h) => h.conversationId), found.map((h) => h.seq)],
     ),
   );
-  const there = rows.filter(hit);
+  const rank = new Map(best.map((h, i) => [`${h.conversationId}#${h.seq}`, i]));
+  const at = (row: { conversation_id: string; seq: string }): number => rank.get(`${row.conversation_id}#${row.seq}`)!;
+  const there = best.length > 0 ? rows.filter((row) => near(row).length > 0).sort((a, b) => at(a) - at(b)) : rows.filter(hit);
   return {
     rows: there.map(({ said, files: _files, card, ...row }) => {
       const text = card === null ? said : [said, card].filter((part) => part !== null).join(" ");
-      return { ...row, text, text_matched: matches(text), matched_files: row.attachments.filter((f) => matches(f.name)).map((f) => f.id) };
+      const around = best.length > 0 ? best[at(row)]!.parts.map((part) => part.text) : undefined;
+      const named = (around ?? (o.everyWord ? wordsOf(o.term) : [o.term])).map(holds);
+      return {
+        ...row,
+        text,
+        text_matched: around ? named.some((has) => has(text)) : o.everyWord ? every([text]) : matches(text),
+        matched_files: row.attachments.filter((f) => named.some((has) => has(f.name))).map((f) => f.id),
+        ...(around ? { around } : {}),
+      };
     }),
     lookedTo: lookedTo(there.length),
   };

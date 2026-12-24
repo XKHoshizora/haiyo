@@ -1697,7 +1697,8 @@ export function withHistory(system: SystemText, summary: ShownSummary | null, ga
   if (summary === null && !gap) return system;
   const carried = summary === null ? "" : "前面的对话有一部分整理成了摘要。";
   const missing = gap ? "有些较早的消息没有展示。" : "";
-  const lookup = search ? "需要原话时，可以用 search_messages 查聊天记录。" : "";
+  // (Beside a summary a model answers from it, or says it was never told: so it is told what a summary leaves out. With a gap alone there is none.)
+  const lookup = !search ? "" : summary === null ? "需要原话时，可以用 search_messages 查聊天记录。" : "摘要只记了大概：问到日期、数字、名字或当初怎么说的，而摘要里没写全，先用 search_messages 查一下再答。";
   const line = `\n\n${carried}${missing}${lookup}`;
   const told = withSummary({ ...system, text: system.text + line, rest: system.rest + line }, summary);
   if (summary === null || files.length === 0) return told;

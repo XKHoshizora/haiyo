@@ -76,6 +76,8 @@ export type SummaryDeps = MemoryCallDeps & { now?: () => number };
 
 /** The most messages one job reads; the rest waits for the next job. */
 export const SUMMARY_MAX_MESSAGES = 200;
+/** The most weight a fold is shown of one message: what somebody pasted leaves the window for good, and only the writer still reads it. */
+export const FOLD_MESSAGE_WEIGHT = 4_000;
 /** The fewest messages a halved window takes (`nextWindow`). */
 export const SUMMARY_MIN_WINDOW = 10;
 
@@ -294,6 +296,21 @@ export function taking(at: readonly number[], weights: readonly number[], limit:
 }
 
 /**
+ * What a fold is shown of `messages` (oldest first): the text of each, cut at `FOLD_MESSAGE_WEIGHT`, and how many it takes (`taking`), at
+ * most a review's input in weight. When the first place alone is more than that — several long texts sent before one answer — each is cut as
+ * a review cuts it (`reviewMessageWeight`) instead: a place that is never taken would hold back everything after it.
+ */
+export function foldWindow(messages: readonly PlacedMessage[], limit: number, memory: Pick<SummaryDeps["config"]["memory"], "reviewMessages" | "reviewMessageWeight">): { texts: string[]; n: number } {
+  const most = memory.reviewMessages * memory.reviewMessageWeight;
+  const cutAt = (max: number) => {
+    const texts = messages.map((m) => lineText(m, max));
+    return { texts, n: taking(messages.map((m) => m.at), texts.map(weight), limit, most) };
+  };
+  const long = cutAt(Math.min(FOLD_MESSAGE_WEIGHT, most));
+  return long.n > 0 ? long : cutAt(memory.reviewMessageWeight);
+}
+
+/**
  * The call that folds `lines` (each with its sender's account) into `old`, and how its answer is read: all of it but the database and the
  * model (`runSummary`; scripts/try-window.ts). `people`: everyone the two name, as they are now.
  */
@@ -357,7 +374,7 @@ function outcomeOf(report: MemoryCallReport, answer: string | null): "unchanged"
  * The job: what to read, whether to call, the call, what to keep. The window is the pair's messages placed after what its
  * summary covers (or, with none, after where the Agent may be shown the conversation from: `summaryBase`) and up to
  * `job.upTo`, at most `SUMMARY_MAX_MESSAGES` of them — or the fewer its streak allows — and at most what a review is shown
- * in weight (`reviewMessages` × `reviewMessageWeight`, each cut at `reviewMessageWeight`), cut between places, so that an
+ * in weight (`reviewMessages` × `reviewMessageWeight`, each cut at `FOLD_MESSAGE_WEIGHT`: `foldWindow`), cut between places, so that an
  * exchange is never split; the rest waits for the next job. A summary written before migration 059 (text only) is none to
  * build on: the window starts where a first summary's would. One whose words did not open is left as it lies, and no window is folded
  * into it: nobody could say what it held.
@@ -413,8 +430,7 @@ export async function runSummary(deps: SummaryDeps, job: SummaryJob, ctx: Summar
     const read = placed.map((m) => ({ ...m, text: sayWhich(m.text, m.mentions, namesakes) }));
     return { read, people: await peopleNow(t, reader, [...new Set([...(old === null ? [] : whoIn(old.items)), ...read.map((m) => m.senderId)])]) };
   });
-  const texts = read.map((m) => lineText(m, memory.reviewMessageWeight));
-  const n = taking(read.map((m) => m.at), texts.map(weight), limit, memory.reviewMessages * memory.reviewMessageWeight);
+  const { texts, n } = foldWindow(read, limit, memory);
   const full = n < read.length;
   if (n === 0) return;
   const upto = full ? read[n - 1]!.at : job.upTo;
