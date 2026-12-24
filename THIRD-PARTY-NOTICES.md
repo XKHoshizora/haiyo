@@ -1,6 +1,6 @@
 # 开源组件与许可
 
-Haiyo 自有代码采用 MIT（见 [LICENSE](LICENSE)）。第三方组件的版权声明、许可正文和来源见 [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt)。
+第三方组件的版权声明、许可正文和来源见 [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt)。
 
 按许可分组，同一包的相同版本只列一次。生产依赖包括间接依赖和各平台的可选包，浏览器打包时可能只用到其中一部分。仅用于开发、测试和构建的工具不计入。
 
