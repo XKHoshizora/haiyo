@@ -6477,7 +6477,10 @@ calls), so that its owner's answer to a report starts the next errand, as an in-
   (These four output limits are the answer's. No thinking is asked for, but a model that may think can do it all the same, inside the
   output limit: such a one gets the thinking allowance of `low`, `REASONING_ALLOWANCE_TOKENS`, on top, as a reply at that level does. It is held for too.
   Where an errand's words do not fit beside it, half of it is tried, then a quarter, then none: `models/resolve.ts` `heldToAnswer`.)
-- `interimReports` (3; 0–20), `lateReports` (2; 0–20): interim and late reports a side, at most.
+- `lateReports` (2; 0–20): late reports a side, at most.
+- `interimReports`: retired (2026-12-24): it said how many interim reports a side, and limited nothing. A setting that still names the
+  key starts, and the key is ignored. `errands.initiator_reports` and `target_reports`, which counted them, are no longer written; the
+  two columns go with a later release, as the version before this one still writes them.
 - `holdSeconds` (10; 0–600): how long the opening is held on the owner's card before it is sent.
 - `pushQuietMinutes` (10; 0–1440): the quiet window of a phone's errand pushes.
 - `nameQuarantineDays`: retired (2026-12-05). A name given or changed lately is matched as any other — no rule a user cannot
