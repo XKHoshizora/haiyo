@@ -42,6 +42,8 @@ export const FROM_PAST_END = "from 超出了文件的长度。";
 export const BAD_FROM = "from 要写 0 或更大的整数。";
 export const FROM_TOO_FAR = "这个文件太长了，只能读前 100 万个字。";
 export const READ_ON = "只读了一部分，可以用 from 接着读。";
+/** On every page of a table but the last, to a reply that may make one: told only to read on, a model reads a long table to the end of its rounds and draws nothing. */
+export const TABLE_READ_ON = "后面还有没读的。要加总、画图或加一列，现在就能用 send_file 做，系统会用上全部的行，不用读完；只有要看后面写了什么，才用 from 接着读。";
 // Reading Word, Excel, PowerPoint and old encodings (design 2026-12-09 §6): one fact each. Busy and not-now say nothing about the file.
 export const TOO_BIG = "这个文件太大了，读不了。";
 export const TOO_SLOW = "读这个文件花的时间太长，没读出来。";
@@ -192,7 +194,8 @@ export async function readFile(deps: ToolDeps, scope: RunScope, input: FileInput
     onChild: (code, ms) => deps.log.info({ attachmentId, code, ms }, "read_file: a reading child"),
   });
   if (!page.ok) return { output: { error: FAILED_AS[page.code] } };
-  return paged(deps, scope, { attachmentId, found, from }, Array.from(page.text), !page.end, `${page.kind === "text" ? "" : VISIBLE_ONLY}${scope.tables && isTableName(found.name) ? SENT_TABLE_NOTE : ""}`);
+  const table = scope.tables === true && isTableName(found.name);
+  return paged(deps, scope, { attachmentId, found, from }, Array.from(page.text), !page.end, `${page.kind === "text" ? "" : VISIBLE_ONLY}${table ? SENT_TABLE_NOTE : ""}`, table ? TABLE_READ_ON : READ_ON);
 }
 
 /**
@@ -207,6 +210,7 @@ function paged(
   rest: string[],
   more: boolean,
   firstNote: string,
+  readOn = READ_ON,
 ): ToolOutcome {
   const first = firstNote !== "" && from === 0;
   if (rest.length === 0 && !first) return { output: { error: FROM_PAST_END } };
@@ -217,7 +221,7 @@ function paged(
   const name = clean(found.name);
   const page = (n: number): Page => {
     const next = n < rest.length || more ? from + n : null;
-    const note = (first ? firstNote : "") + (next === null ? "" : READ_ON);
+    const note = (first ? firstNote : "") + (next === null ? "" : readOn);
     return { about: TOOL_MATERIAL, name, from, next, ...(note === "" ? {} : { note }), text: clean(rest.slice(0, n).join("")) };
   };
   // The most characters whose page fits (JSON escapes count): found by halving.

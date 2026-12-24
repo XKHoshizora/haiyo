@@ -240,7 +240,7 @@ function pageOf(S, f, from) {
   if (rest.length === 0 && from > 0) return { error: S.file.FROM_PAST_END };
   const page = (n) => {
     const next = n < rest.length ? from + n : null;
-    const note = (from === 0 ? `${f.office ? S.file.VISIBLE_ONLY : ""}${S.file.isTableName(f.name) ? S.file.SENT_TABLE_NOTE : ""}` : "") + (next === null ? "" : S.file.READ_ON);
+    const note = (from === 0 ? `${f.office ? S.file.VISIBLE_ONLY : ""}${S.file.isTableName(f.name) ? S.file.SENT_TABLE_NOTE : ""}` : "") + (next === null ? "" : S.file.isTableName(f.name) ? S.file.TABLE_READ_ON : S.file.READ_ON);
     return { about: S.prompt.TOOL_MATERIAL, name: f.name, from, next, ...(note === "" ? {} : { note }), text: rest.slice(0, n).join("") };
   };
   let [low, high] = [0, rest.length];

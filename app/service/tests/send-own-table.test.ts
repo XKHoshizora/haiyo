@@ -3,7 +3,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { TABLE_WORDS } from "../src/agents/runtime/context.ts";
 import { TOOL_MATERIAL } from "../src/agents/runtime/prompt.ts";
 import { runTool, type ToolDeps } from "../src/agents/tools/index.ts";
-import { ENCRYPTED_OFFICE, FILE_NOT_SEEN, OFFICE_OFF, OLD_OFFICE, READ_FILE, SENT_TABLE_NOTE, TOO_SLOW, VISIBLE_ONLY } from "../src/agents/tools/file.ts";
+import { ENCRYPTED_OFFICE, FILE_NOT_SEEN, OFFICE_OFF, OLD_OFFICE, READ_FILE, READ_ON, SENT_TABLE_NOTE, TABLE_READ_ON, TOO_SLOW, VISIBLE_ONLY } from "../src/agents/tools/file.ts";
 import { RunRefs } from "../src/agents/tools/refs.ts";
 import { CHART_ATTACHED, CHART_NOT_DRAWN, chartNoTable, chartNotSent, fileNotHere, fileReplaced, NO_SUCH_FROM, NOTHING_NEW, numbersAreIn, READ_SAID, SEND_FILE, sentUntouched, TABLE_ATTACHED, TABLE_NEEDS_SHEETS, TABLE_NOT_MADE, TOO_MUCH } from "../src/agents/tools/send-file.ts";
 import { ONLY_OF_FROM } from "../src/attachments/making/sent.ts";
@@ -341,6 +341,17 @@ describe("a table written out without its numbers, though somebody sent them", (
     } finally {
       Object.assign(config, { siteModelOffice: "on" });
     }
+  });
+
+  it("every page of a long table but the last says that it need not be read to its end; a long text only that there is more", async () => {
+    const w = await owned("ot_long");
+    const rows = Array.from({ length: 900 }, (_, i) => `2026-0${1 + (i % 9)}-11,店${i},${100 + i}`);
+    await sendFile(w.owner, w.conv, "明細.csv", `日付,店,金額\n${rows.join("\n")}\n`, "text/csv");
+    await sendFile(w.owner, w.conv, "日記.txt", rows.join("\n"), "text/plain");
+    await say(w.owner, w.conv, "読んで");
+    gateway.callTools([{ name: READ_FILE, input: { file: "f1" } }, { name: READ_FILE, input: { file: "f1", from: 500 } }, { name: READ_FILE, input: { file: "f2" } }]).reply("はい。");
+    await app.agentWorker.runOnce();
+    expect(resultsOf(gateway.calls.at(-1)!).map((r) => r.note)).toEqual([`${SENT_TABLE_NOTE}${TABLE_READ_ON}`, TABLE_READ_ON, READ_ON]);
   });
 
   it("a CSV stands in the conversation by its words, and the way on right after its label: only there, and only to a reply that may make a table", async () => {
