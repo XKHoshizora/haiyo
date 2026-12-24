@@ -1,7 +1,7 @@
 // docs/design/2026-12-24-chat-list.md, A: a chat opened with more new lines than fit says where they begin, and one button goes up there.
 import { test, expect } from "./support/fixtures.mjs";
 import { befriend, sendApi, uniq } from "./support/accounts.mjs";
-import { chatPane, listRow, messageList, messagesWith, openChat, scrollState, sendText } from "./support/app.mjs";
+import { chatPane, messageList, messagesWith, openChat, scrollState, sendText } from "./support/app.mjs";
 
 const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 };
 const NEW = 60;
@@ -21,10 +21,20 @@ for (const [where, contextOptions] of [["a wide window", undefined], ["a phone",
     const up = chat.getByRole("button", { name: `${NEW} 条新消息`, exact: true });
     await expect(up).toBeVisible();
     await expect(messagesWith(chat, `新的第${NEW}条 ${tag}`)).toBeInViewport();
-    // Reading it all does not take the place away, nor does what comes now change the number.
-    await expect(listRow(ann.page, bo.displayName).locator(".badge")).toHaveCount(0);
+    // Reading it all does not take the place away, nor does what comes now change the number. (The service is asked whether it is read: a phone
+    // has no list beside the chat, and a chat is read only once its newest message has been on screen for a moment.)
+    const allRead = () =>
+      expect
+        .poll(async () => {
+          const { conversations } = await (await ann.request.get("/api/sync")).json();
+          const { readSeq, lastSeq } = conversations.find((c) => c.id === conversationId);
+          return lastSeq - readSeq;
+        })
+        .toBe(0);
+    await allRead();
     await sendApi(bo, conversationId, `又来一条 ${tag}`);
     await expect(messagesWith(chat, `又来一条 ${tag}`)).toBeInViewport();
+    await allRead();
     await expect(up).toBeVisible();
 
     await up.click();
