@@ -9,11 +9,13 @@
 // shown at an animation frame, a few per frame (markdownView.jsx `inFrame`). Bidirectional controls are taken out of
 // the text before it is shown either way.
 import React, { Suspense, memo, use, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { displayFences } from "../../../shared/display-fences.mjs";
 import { CardMotion, CardPlaceholder } from "./DisplayCards.jsx";
 import { ChunkBoundary } from "./ChunkBoundary.jsx";
 import { CitesContext, numberedCites } from "./cites.jsx";
 import { addressRanges, mentionsIn, outsideAddresses } from "../data/mentions.js";
+import { growingEnd, splitRest } from "./growingEnd.js";
 import { markMentions, withoutMarks, withoutMarksKeeping } from "./mentionMarks.js";
 import { MentionText } from "./MentionText.jsx";
 import { DROPPED, markdownClient, withNote } from "./markdownClient.js";
@@ -51,22 +53,23 @@ export function loadMarkdown(load = () => import("./Markdown.jsx")) {
 }
 
 /** The tree, once its chunk is here (suspends until then); says when it is shown (its height changed). */
-function LoadedTree({ tree, view, mentionIds, citeList }) {
+function LoadedTree({ tree, view, mentionIds, citeList, endNode, endRef }) {
   const { RichTree } = use(loadMarkdown());
   useLayoutEffect(() => view.changed(), [view, tree]);
-  return <RichTree tree={tree} mentionIds={mentionIds} citeList={citeList} />;
+  return <RichTree tree={tree} mentionIds={mentionIds} citeList={citeList} endNode={endNode} endRef={endRef} />;
 }
 
 /**
  * A checked tree shown, or `plain` while its chunk loads, if it cannot be loaded, or if showing it fails. `mentionIds`:
- * who each marked mention means, by its index; `citeList`: each marked citation, by its index (mentionMarks.js).
+ * who each marked mention means, by its index; `citeList`: each marked citation, by its index (mentionMarks.js); `endNode`, `endRef`:
+ * of a text still being written (`useRest`).
  */
-function Rich({ tree, plain, view, mentionIds = NO_IDS, citeList = NO_IDS }) {
+function Rich({ tree, plain, view, mentionIds = NO_IDS, citeList = NO_IDS, endNode = null, endRef = null }) {
   if (markdownChunk?.status === "rejected") return plain;
   return (
     <ChunkBoundary fallback={plain} resetKey={tree}>
       <Suspense fallback={plain}>
-        <LoadedTree tree={tree} view={view} mentionIds={mentionIds} citeList={citeList} />
+        <LoadedTree tree={tree} view={view} mentionIds={mentionIds} citeList={citeList} endNode={endNode} endRef={endRef} />
       </Suspense>
     </ChunkBoundary>
   );
@@ -213,6 +216,8 @@ export const AgentText = memo(function AgentText({ text, id = null, mentions = n
   }, [client, view, asked, near, result]);
 
   const granted = useBudget(view, host, prior?.result ?? result, epoch, !streamMotion);
+  const written = shown.trimStart();
+  const rest = useRest(prior && granted ? prior.result.tree : null, prior?.prefix.trimStart() ?? "", written, written.length);
   // A stored card or diagram is plain text until the worker has answered (a chat just opened, a message scrolled near).
   // Its source would flash where the card is about to be: hold the card's place instead, as while it streamed.
   const fenced = useMemo(() => displayFences(shown).next().done !== true, [shown]);
@@ -221,8 +226,9 @@ export const AgentText = memo(function AgentText({ text, id = null, mentions = n
   if (prior && granted) {
     body = (
       <>
-        <Rich tree={prior.result.tree} plain={<StreamTail source={prior.prefix} />} view={view} />
-        <StreamTail source={shown.trimStart()} from={prior.prefix.trimStart().length} />
+        <Rich tree={prior.result.tree} plain={<StreamTail source={prior.prefix} />} view={view} endNode={rest.endNode} endRef={rest.endRef} />
+        {rest.goesOn}
+        <StreamTail source={written} from={rest.after} />
       </>
     );
     kind = "rich";
@@ -299,6 +305,24 @@ function StreamTail({ source, from = 0, to = source.length, epoch = 0, fences = 
 }
 
 /**
+ * What of `source` (up to `to`) comes after a drawn `tree`, made of its beginning (`text`; both null and "": none is drawn): `goesOn`, the
+ * words that go on in the tree's last block, put into the place the tree keeps for them there (`endNode`, `endRef`: `Rich`'s) — nothing of
+ * the tree is drawn again for them —, and `after`, where what comes under the tree begins. While the tree is not in the page (its chunk
+ * is on its way, or could not be loaded: its text is there plain) everything comes right after it.
+ */
+function useRest(tree, text, source, to, epoch = 0, fences = NO_IDS) {
+  const [place, setPlace] = useState(null);
+  const end = useMemo(() => (tree ? growingEnd(tree, text) : null), [tree, text]);
+  const rest = tree && place ? splitRest(end, source, text.length, to, fences) : { after: text.length };
+  return {
+    endNode: end?.node ?? null,
+    endRef: setPlace,
+    goesOn: rest.from < rest.until ? createPortal(<PlainTail source={source} from={rest.from} to={rest.until} epoch={epoch} />, place, "goes-on") : null,
+    after: rest.after,
+  };
+}
+
+/**
  * A text that grows by its pieces (the thinking of a reply being written), shown as PlainTail shows the end of a
  * reply: what was added is appended to its one text node; any other change sets it once.
  */
@@ -308,8 +332,8 @@ export function GrowingText({ text }) {
 }
 
 /** A taken tree, shown again only when it changes (not at every frame of a reply being revealed). */
-const StreamRich = memo(function StreamRich({ current, view }) {
-  return <Rich tree={current.result.tree} plain={<StreamTail source={current.text} />} view={view} />;
+const StreamRich = memo(function StreamRich({ current, view, endNode, endRef }) {
+  return <Rich tree={current.result.tree} plain={<StreamTail source={current.text} />} view={view} endNode={endNode} endRef={endRef} />;
 });
 
 /**
@@ -320,8 +344,8 @@ const StreamRich = memo(function StreamRich({ current, view }) {
  * changes. The tree is asked for what is shown,
  * at most every STREAM_EVERY_MS, one request at a time, and is shown at an animation frame, like every tree. A tree is
  * taken only if what is shown still is the text it was made for — unpaced, unchanged; paced, the same text grown by
- * the frames since (any other text is a stale tree, dropped). Until the next tree, what is shown after the taken one is
- * shown after it, plain. After STREAM_LATE_MAX late answers in a row the rest of the reply is plain (with the note).
+ * the frames since (any other text is a stale tree, dropped). Until the next tree, what is shown after the taken one
+ * goes on where that one ends, plain (`useRest`). After STREAM_LATE_MAX late answers in a row the rest of the reply is plain (with the note).
  * The stored message that replaces this is rendered on its own.
  */
 export function StreamingAgentText({ text, paced = false, ended = false, endWithin = undefined, all = false, resumeAt = 0, placeholder = null, onShown = null }) {
@@ -425,9 +449,12 @@ export function StreamingAgentText({ text, paced = false, ended = false, endWith
     told.current?.(upTo, received.length);
   }, [upTo, received.length]);
 
+  const tree = !plainRest && granted ? (current?.result.tree ?? null) : null;
+  // If the worker has given up, closed blocks get the same plain fallback as the rest of the text.
+  const previews = plainRest || current?.result.plain ? (pending ? [pending] : []) : fences;
+  const rest = useRest(tree, tree ? current.text : "", received, upTo, epoch, previews);
   let rich = null;
   let note = false;
-  let from = 0;
   let kind = "plain";
   if (plainRest) {
     note = true;
@@ -435,14 +462,11 @@ export function StreamingAgentText({ text, paced = false, ended = false, endWith
   } else if (current?.result.plain) {
     note = withNote(current.result);
     kind = note ? "note" : "plain";
-  } else if (current?.result.tree && granted) {
-    rich = <StreamRich key="rich" current={current} view={view} />;
-    from = current.text.length;
+  } else if (tree) {
+    rich = <StreamRich key="rich" current={current} view={view} endNode={rest.endNode} endRef={rest.endRef} />;
     kind = "rich";
   }
   useShownKind(view, kind);
-  // If the worker has given up, closed blocks get the same plain fallback as the rest of the text.
-  const previews = plainRest || current?.result.plain ? (pending ? [pending] : []) : fences;
   const showingCards = previews[0]?.start < upTo;
   // This belongs only to the active stream in this view. Leaving it removes the handover immediately.
   useLayoutEffect(() => {
@@ -457,7 +481,8 @@ export function StreamingAgentText({ text, paced = false, ended = false, endWith
         ? placeholder
         : [
             <CardMotion.Provider key="cards" value={motion}>{rich}</CardMotion.Provider>,
-            <StreamTail key="tail" source={received} from={from} to={upTo} epoch={epoch} fences={previews} />,
+            rest.goesOn,
+            <StreamTail key="tail" source={received} from={rest.after} to={upTo} epoch={epoch} fences={previews} />,
             note ? (
               <span key="note" className="md-note">
                 {SLOW_TEXT_NOTE}

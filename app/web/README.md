@@ -103,7 +103,8 @@ files have one each and `image-viewer.spec.mjs` has two. Registration defaults t
   and ends the worker when an answer has not come after 250 ms in which the page itself was running (the text is then plain
   with a note, and remembered for the tab by a digest: `src/ui/slowTexts.jsx`); `src/ui/markdownTree.js` checks every tree that comes back; `src/ui/Markdown.jsx` (its
   own chunk, with KaTeX's styles) turns it into React elements. `src/ui/AgentText.jsx` shows the plain text until the
-  tree has come; `src/ui/markdownView.jsx` renders only texts near the visible part of a conversation, within 30 000
+  tree has come; of a reply being written, what comes after the newest tree goes on in that tree's last block (`src/ui/growingEnd.js`), and
+  nothing of the tree is drawn again for it; `src/ui/markdownView.jsx` renders only texts near the visible part of a conversation, within 30 000
   elements per conversation, and turns texts rich at most 3 000 elements per animation frame (also when the tree was
   already kept: a conversation opened again). No raw HTML, http(s) links only (and an
   e-mail address that is itself the text), images as links, nothing fetched; maths is `$$…$$` only. A link's content is one plain text, always followed by one space and its real host in ASCII brackets

@@ -1,0 +1,61 @@
+// Where the words that come after a drawn tree go while a reply is written (ui/AgentText.jsx): a tree is made a few times a second, and
+// what is written until the next one goes on in the tree's last block, as it will stand there — not under it, on a line of its own that
+// begins in the middle of a sentence.
+
+const HOLDERS = new Set(["ul", "ol", "li", "blockquote"]);
+/** What ends a block: a blank line; for a heading its line's end; for code the line that closes it. */
+const BLANK_LINE = /\n[^\S\n]*\n/;
+const LINE_END = /\n/;
+const CLOSING_LINE = /\n[ \t>]*(?:`{3,}|~{3,})[^\S\n]*(?:\n|$)/;
+const LINES = { p: BLANK_LINE, h1: LINE_END, h2: LINE_END, h3: LINE_END, h4: LINE_END, h5: LINE_END, h6: LINE_END };
+
+/**
+ * Of a checked tree (markdownTree.js) made of `text`, the block that is still being written: `node`, that element of the tree; `from`, where
+ * in the text the words begin that it does not hold yet (`opening`: code whose first line may still be written — they begin after it); and
+ * `over`, what ends it. Null where the tree ends in something words cannot go on in: a table, a formula, code that is closed.
+ */
+export function growingEnd(tree, text) {
+  let end = text.length;
+  while (end > 0 && " \t\r\n".includes(text[end - 1])) end -= 1; // (white space at its end is in no block)
+  let holder = null;
+  for (let children = tree; ; children = holder.children ?? []) {
+    const last = children.findLast((child) => typeof child !== "string" || child.trim() !== "");
+    if (HOLDERS.has(last?.tag)) {
+      holder = last;
+      continue;
+    }
+    const code = last?.tag === "pre" ? last.children?.[0] : null;
+    if (code?.tag === "code") {
+      if (!code.children) return { node: code, from: end, opening: true, over: CLOSING_LINE };
+      if (CLOSING_LINE.test(text.slice(text.lastIndexOf("\n", end - 1), end))) return null;
+      return { node: code, from: text.endsWith("\n") ? text.length - 1 : text.length, over: CLOSING_LINE };
+    }
+    if (LINES[last?.tag]) return { node: last, from: end, over: LINES[last.tag] };
+    return holder?.tag === "li" ? { node: holder, from: end, over: BLANK_LINE } : null;
+  }
+}
+
+/** Past the blank lines at `at`: where the next line with something on it begins (`to` when there is none). */
+function nextLine(source, at, to) {
+  let line = at;
+  for (let i = at; i < to; i += 1) {
+    if (source[i] === "\n") line = i + 1;
+    else if (source[i].trim() !== "") return line;
+  }
+  return to;
+}
+
+/**
+ * `source` up to `to`, from where the tree's text (its first `length` characters) is over, in two: `from`–`until` go on in the block
+ * being written (`end`: `growingEnd` of the tree), and what begins at `after` comes under the tree. A card (`fences`,
+ * display-fences.mjs) is a block of its own.
+ */
+export function splitRest(end, source, length, to, fences) {
+  if (!end) return { from: length, until: length, after: nextLine(source, length, to) };
+  const from = Math.min(end.opening ? source.indexOf("\n", end.from) + 1 || to : end.from, to);
+  const over = end.over.exec(source.slice(from, to));
+  const card = fences.find(({ start }) => start >= from)?.start ?? to;
+  if (!over || from + over.index >= card) return { from, until: Math.min(card, to), after: Math.min(card, to) };
+  const until = from + over.index;
+  return { from, until, after: nextLine(source, end.over === CLOSING_LINE ? until + over[0].length : until, to) };
+}
