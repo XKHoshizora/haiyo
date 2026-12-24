@@ -170,6 +170,13 @@ describe("nothing is sent again", () => {
     const again = (await app.agentPort.claimNext())!;
     expect(again.id).not.toBe(run.id);
     await app.agentPort.begin(again);
+    // The page is told that it is tried again (`again`), until its tool has done something: it has answered then.
+    const told = async () => (await page(owner)).frames.filter((f) => f.type === "run").map((f) => [f.run.id === again.id, f.run.again]);
+    expect(await told()).toEqual([[true, true]]);
+    app.agentPort.activity(again, "search");
+    app.agentPort.activity(again, null);
+    await app.realtime.idle();
+    expect(await told()).toEqual([[true, undefined]]);
     write(again, { text: "重新写" });
     const { frames } = await page(owner);
     expect(frames.some((f) => f.runId === run.id || f.run?.id === run.id)).toBe(false);

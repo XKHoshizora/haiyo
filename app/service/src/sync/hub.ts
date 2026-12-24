@@ -876,8 +876,8 @@ export class Hub {
       this.writing.set(id, (held = { ownerId, run: { ...event, after: seq }, text: "", reasoning: "" }));
     }
     const sent = { ...event, after: held.run.after! };
-    // (What a tool does is told with a bare run: what the run itself said of the reply stays.)
-    held.run = { ...sent, run: { ...held.run.run, ...event.run } };
+    // (What a tool does is told with a bare run: what the run itself said of the reply stays — but that it is tried again: it has answered.)
+    held.run = { ...sent, run: { ...held.run.run, ...(live ? { again: undefined } : {}), ...event.run } };
     return sent;
   }
 

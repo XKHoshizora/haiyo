@@ -171,7 +171,7 @@ export const queueMethods = {
           for update of q skip locked
        )
        update agent_runs as r set status = 'running', started_at = now() from next where r.id = next.id
-       returning ${RUN_COLUMNS}, r.agent_id, r.owner_id, r.conversation_id, r.lane, r.held_back_by is not null as again, r.auto_attempt, r.errand_id,
+       returning ${RUN_COLUMNS}, r.agent_id, r.owner_id, r.conversation_id, r.lane, r.held_back_by is not null as again, r.errand_id,
                  (extract(epoch from (r.started_at - r.created_at)) * 1000)::int as wait_ms`,
       [
         config.agentMaxConcurrentRuns,

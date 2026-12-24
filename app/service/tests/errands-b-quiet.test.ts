@@ -146,15 +146,15 @@ const BEFORE_SHAPES: Record<string, string> = {
   // match: one statement for one, so the counts are unchanged; no lock. (Found something, it would read that in one statement more.)
   // 2026-12-25 (a reply being written is remembered, the counts above): the two reads of the hub are new in each of these five; without
   // them each set is the one before (f51bb7579a7e328e, fe73883a44111cd8, 0ff4f16a398effbe, 0a6b4d8d5466652e).
-  own: "8945b683ea835711",
-  ownTool: "89add18bc0540b88",
-  ownAsk: "8945b683ea835711",
-  group: "2885cf66a3fd5907",
+  own: "4ea95c2ced941630",
+  ownTool: "9ad6ca19500cf14c",
+  ownAsk: "4ea95c2ced941630",
+  group: "3236681b900052fb",
   // 2026-12-23 (who may be told what, migration 175): measured before and after — the counts are unchanged and only the TEXT of the two
   // reads of the notes changed (memory/passage.ts `socialNotes`): the owner's room also says which of its notes the person there may be
   // told (`coveredIdsSql`, a subselect of the same statement, no lock), and both return the one stamp the reply records, not three. With
   // the two old texts put back, the set is the one before (07915c72cd2964ff).
-  social: "7a5139e1f70d09d3",
+  social: "149c7482dc03a9c5",
   pause: "cc2fe76c00b69a49",
   interjection: "77948c951509df7e",
   socialOff: "64031ddbc4b8d7c7",
@@ -379,6 +379,10 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
   ["$18, $19, $20, $21) returning id::text", "$18, $19) returning id::text", "settlement records the cache counts in its one insert"],
   [", output_micro_per_token = $11, cached_input_micro_per_token = $12 where id = $1", ", output_micro_per_token = $11 where id = $1", "admission writes the price for cached input with the two others"],
   [", cached_input_micro_per_token::text as admitted_cached", "", "the admitted prices are read with the price for cached input (metering/prices.ts `ADMITTED_PRICE_SQL`)"],
+  // A run's owner is told that it is an automatic retry (runs.ts `toWireRun` `again`): the run columns return it, the claim no longer beside them.
+  ["r.redraw_seq::text as redraw_seq, r.auto_attempt", "r.redraw_seq::text as redraw_seq", "the run columns also return which automatic retry it is — a column more, no statement more"],
+  ["x.redraw_seq, x.auto_attempt, x.lane", "x.redraw_seq, x.lane", "the same, of an Agent's latest run in a group (runs.ts `latestInStay`)"],
+  ["r.held_back_by is not null as again, r.errand_id,", "r.held_back_by is not null as again, r.auto_attempt, r.errand_id,", "the claim reads that among the run columns now"],
   // These changes precede the post or share an existing read. In particular even the
   // tool reply still posts and settles with the same statements and locks as before.
   ["r.greets, r.follow_up_of, r.redraw_seq::text as redraw_seq", "r.greets, r.redraw_seq::text as redraw_seq", "the same run read also rules out offering a follow-up for retry"],

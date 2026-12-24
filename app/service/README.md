@@ -2543,8 +2543,9 @@ not overlap: no other reply answers its calls); a timer's also when any attempt 
 meanwhile. A chain never holds an
 acknowledgement (one posted makes the failure not passing), and it makes no second found-elsewhere whisper about the same
 asking message (a run lost between its whisper and its round's record is tried again). While it
-waits the run slot reads `queued` (there is no separate "trying again" state: everyone sees 正在回复…, up to about
-2.5 minutes): its owner is pushed the queued retry and its claim alone, never the failure; the other members of a group,
+waits the run slot reads `queued`, up to about 2.5 minutes, and its owner's Run says `again`: until something of the
+answer comes their page says 没等到模型的回应，正在重试… where 正在回复… stood, with 停止生成 as ever. They are pushed the
+queued retry and its claim alone, never the failure; the other members of a group,
 told `replying`, are told nothing more until the answer — the same frames as an answer at the first try (for a reply
 that ran tools before it failed, the tool-activity frames come again with the retry's tools: kinds only, nothing of
 them). Only when the system has given up is the failure shown, with 重试 as ever; `POST …/runs/retry` while a retry
@@ -2552,7 +2553,8 @@ waits is 409 `busy_run` (no second run). A 429 is passing whatever its cause, al
 an owner's own key: that owner learns why after the retries (about 2.3 minutes).
 
 **Run**: `{"id", "status": "queued" | "running" | "done" | "failed" | "stopped" | "cancelled", "error"?, "retryable",
-"retryableUntil"?, "resetsAt"?, "greets"?}`. `greets` (only ever `true`): a new Agent's first reply (Agents, `POST /api/agents`):
+"retryableUntil"?, "resetsAt"?, "greets"?, "again"?}`. `again` (only ever `true`, while `queued` or `running`): an automatic retry, for no
+answer came the time before (Automatic retry); a `run` push with `activity` leaves it out, the model having answered. `greets` (only ever `true`): a new Agent's first reply (Agents, `POST /api/agents`):
 the client says the Agent is greeting you while it is written; such a run is never `retryable`. `error`: for `failed` why (`provider_rejected`, `provider_unpaid`, `provider_unavailable`, `address_not_allowed`, `no_quota`,
 `context_too_small` — the model's context cannot hold your newest message, or 200 tokens of it, after the persona —,
 `picture_not_made` — the reply finished with a drawing label alone and no picture, retryable by its owner —,

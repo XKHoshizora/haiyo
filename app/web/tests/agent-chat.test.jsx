@@ -606,6 +606,37 @@ describe("the streaming bubble", () => {
     expect(thinking().querySelector(".md-note")).not.toBeNull();
   });
 
+  it("no answer came and it is tried again by itself: the line says so, 停止生成 stays, and the first of the answer ends it", async () => {
+    const { transport } = await openAgentChat();
+    await runPush(transport, runOf(R1, "running"));
+    expect(bubbleText()).toBe("正在回复…");
+    await runPush(transport, runOf(R2, "queued", { again: true }));
+    expect(bubbleText()).toBe("没等到模型的回应，正在重试…");
+    expect(within(bubbleLi()).getByRole("button", { name: "停止生成" }).disabled).toBe(false);
+    await runPush(transport, runOf(R2, "running", { again: true }));
+    expect(bubbleText()).toBe("没等到模型的回应，正在重试…");
+    // (Thinking that came is an answer too, of an Agent that shows none.)
+    await deltaPush(transport, { runId: R2, reasoning: "想" });
+    expect(bubbleText()).toBe("正在回复…");
+    await deltaPush(transport, { runId: R2, text: "好了" });
+    await revealed();
+    expect(bubbleText()).toBe("好了");
+  });
+
+  it("tried again, it looks something up: that is what the line says, and after it 正在回复… — it has answered", async () => {
+    const { transport } = await openAgentChat();
+    await runPush(transport, runOf(R1, "running", { again: true }));
+    await push(transport, { type: "run", conversationId: A1, run: runOf(R1, "running"), activity: "search" });
+    expect(bubbleText()).toContain("正在查聊天记录…");
+    await push(transport, { type: "run", conversationId: A1, run: runOf(R1, "running"), activity: null });
+    expect(bubbleText()).toBe("正在回复…");
+  });
+
+  it("the page loads while it is tried again: the line says so", async () => {
+    await openAgentChat({ run: runOf(R1, "queued", { again: true }) });
+    expect(bubbleText()).toBe("没等到模型的回应，正在重试…");
+  });
+
   it("thinking sits above the answer in a collapsed 思考过程; with only thinking so far it says 正在回复…", async () => {
     const { transport } = await openAgentChat();
     await runPush(transport, runOf(R1, "running"));
@@ -1021,6 +1052,15 @@ describe("thinking (an Agent whose reasoning level is not none)", () => {
     const { transport } = await openAgentChat({ agent: { model: SITE_PAID, reasoning: "max" } });
     await runPush(transport, runOf(R1, "running"));
     expect(bubbleText()).toContain("正在思考…");
+  });
+
+  it("tried again by itself, it does not claim to think: the line says that, until its thinking comes", async () => {
+    const { transport } = await openAgentChat({ agent: THINKS });
+    await runPush(transport, runOf(R1, "running", { again: true }));
+    expect(bubbleText()).toBe("没等到模型的回应，正在重试…");
+    await deltaPush(transport, { reasoning: "先想一想" });
+    expect(bubbleLi().textContent).not.toContain("重试");
+    expect(thinkingSummary()).toContain("正在思考…");
   });
 
   it("正在思考… counts whole seconds until the first piece of the reply; streamed thinking takes the line as its header", async () => {
@@ -2633,6 +2673,15 @@ describe("Agents in a group (batch 2C)", () => {
     await push(transport, groupRun(AG1, { run: runOf(R1, "stopped") }));
     expect(replyingRows()).toHaveLength(0);
     expect(within(storedLi(2)).getByText("已停止")).toBeTruthy();
+  });
+
+  it("a reply tried again by itself: its owner's row says so, with 停止生成; of somebody else's Agent it is 正在回复… as ever", async () => {
+    const { transport } = await openGroup([]);
+    await push(transport, groupRun(OAG, { state: "replying" }));
+    await push(transport, groupRun(AG1, { run: runOf(R1, "queued", { again: true }) }));
+    const rows = replyingRows();
+    expect(rows.map((li) => li.querySelector(".bubble").textContent)).toEqual(["没等到模型的回应，正在重试…", "正在回复…"]);
+    expect(within(rows[0]).getByRole("button", { name: "停止生成" }).disabled).toBe(false);
   });
 
   it("a failed reply: its owner gets the status line with why, 重试 and 关闭; everyone else one muted line, no reason", async () => {

@@ -103,6 +103,8 @@ const activityStatus = (activity) => {
 };
 /** A reply that writes, before its first piece of text (and with nothing else to say). */
 const REPLYING = Object.freeze({ label: "正在回复…", icon: "write" });
+/** The same while it is tried again by itself, no answer having come the time before (`run.again`: its owner's page alone is told). */
+const TRYING_AGAIN = Object.freeze({ label: "没等到模型的回应，正在重试…", icon: "think" });
 // Thinking back belongs to the owner alone. It is a choice on the bubble in the Agent's own chat (`activity="gist"`),
 // deliberately absent from ACTIVITY_LINES: those are the activities a run can say to everyone, in a group too.
 const THINKING_BACK = Object.freeze({ label: "正在整理前面的对话…", icon: "think" });
@@ -328,7 +330,8 @@ function StopButton({ conversationId, agentId = null, runId, disabled = false, o
  * The reply being written, at the end of the list: its text so far, revealed a little at every frame (ui/reveal.js;
  * the text received is kept as it comes, model.js), its thinking, and 停止生成. Before the first piece of its text it says
  * 正在回复…, or for an Agent that thinks (its reasoning level is not none) 正在思考… and the whole seconds since this page first saw
- * the reply (queued or thinking). While such a reply's thinking streams, that line heads its thinking instead (the same
+ * the reply (queued or thinking); while it is tried again by itself, that (`TRYING_AGAIN`). While such a reply's thinking
+ * streams, that line heads its thinking instead (the same
  * count, from the same start); once its text starts the header reads 思考了 N 秒 — from that start to its first piece of
  * text; 思考过程 when this page did not see when its text started. The thinking is folded all along, while it thinks
  * too: only the reader opens it, and it stays as the reader left it for that reply (LiveThinking). The stored reply's
@@ -379,8 +382,9 @@ export function StreamBubble({ conv, finishing = null, onReveal = null, onFinish
   // says it is drawing.)
   let status = REPLYING;
   if (doing) status = doing;
-  else if (picture.line) status = null;
-  else if (thinking) status = reasoning ? null : thinkingStatus(seconds);
+  else if (picture.line || (thinking && reasoning)) status = null;
+  else if (run.again && !reasoning) status = TRYING_AGAIN;
+  else if (thinking) status = thinkingStatus(seconds);
   const waiting = <Writing status={status} />;
   return (
     <li className="msg theirs streaming" aria-busy="true">
@@ -436,8 +440,8 @@ export function StreamBubble({ conv, finishing = null, onReveal = null, onFinish
 /**
  * An Agent's reply being written in a group (`row` of `conv.agentRuns`): its identity line as a finished Agent message has it
  * (name, Agent tag, 主人：<name>), then 正在回复… only — or, while its tool runs (`row.activity`), what kind of thing it
- * looks at (`activityLine`) — nothing streams in a group, nor is any thinking shown. Its owner may stop it; nobody else
- * has a control. A reply that draws (`row.reply`) gets the same waiting box as in an Agent's own conversation, under its name
+ * looks at (`activityLine`), or, for its owner alone, that it is tried again (`TRYING_AGAIN`) — nothing streams in a group,
+ * nor is any thinking shown. Its owner may stop it; nobody else has a control. A reply that draws (`row.reply`) gets the same waiting box as in an Agent's own conversation, under its name
  * line where its stored reply has its picture (`usePictureWait`): every member who sees the row sees it — and while its line says it
  * is drawing, no bubble under it.
  */
@@ -457,7 +461,7 @@ export function GroupReplying({ conv, row }) {
         {/* (While the box's line says it is drawing, the box is the one sign of the wait: no bubble.) */}
         {!picture.line && (
           <div className="bubble">
-            <Writing status={activityStatus(row.activity) ?? REPLYING} />
+            <Writing status={activityStatus(row.activity) ?? (row.run?.again ? TRYING_AGAIN : REPLYING)} />
           </div>
         )}
         {row.mine && (

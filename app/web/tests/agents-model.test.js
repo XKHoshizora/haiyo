@@ -527,6 +527,18 @@ describe("the rules for runs known from an answer", () => {
     expect(s.runs[A1]).toEqual({ ...runOf(R1, "running"), joined: true });
   });
 
+  it("a reply tried again by itself (`again`): an answer says so of a run nobody pushed, and never again once a push says it no more", () => {
+    const trying = (status) => runOf(R1, status, { again: true });
+    let s = M.applyRun(loaded(), A1, trying("queued"), { ordered: false });
+    expect(s.runs[A1]).toMatchObject({ id: R1, again: true, joined: true });
+    s = M.applyRun(s, A1, trying("running"));
+    expect(M.applyRun(s, A1, trying("running"), { ordered: false }).runs[A1].again).toBe(true);
+    // What its tool does is told without it: it has answered. An answer read of its row says it still.
+    s = M.applyRun(s, A1, runOf(R1, "running"), { activity: "search" });
+    expect(s.runs[A1].again).toBeUndefined();
+    expect(M.applyRun(s, A1, trying("running"), { ordered: false }).runs[A1].again).toBeUndefined();
+  });
+
   it("a dismissed failed run does not come back with a late answer", () => {
     const failed = runOf(R1, "failed", { error: "provider_unavailable", retryable: true });
     let s = M.dismissRunOf(M.applyRun(loaded(), A1, failed, { ordered: false }), A1, R1);

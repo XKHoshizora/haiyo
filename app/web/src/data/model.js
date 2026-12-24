@@ -2409,6 +2409,8 @@ function wireRun(run) {
   if (isMoment(run.retryableUntil)) out.retryableUntil = run.retryableUntil;
   // The owner's 重新生成 (`redraws`): the owner message whose picture this reply draws again.
   if (Number.isSafeInteger(run.redraws) && run.redraws > 0) out.redraws = run.redraws;
+  // No answer came the time before: it is being tried again by itself. (A push of what its tool does says it no more: it has answered.)
+  if (run.again === true) out.again = true;
   return out;
 }
 
@@ -2468,7 +2470,10 @@ export function applyRun(state, conversationId, run, { ordered = true, since, ac
     if (prev.greets) next.greets = true;
     if (ordered && prev.joined) placed = true; // from now on in order with the pushes
     else if (prev.joined) next.joined = true;
-    else next.since = prev.since;
+    else {
+      next.since = prev.since;
+      if (!ordered && !prev.again) delete next.again; // (it has answered since: the pushes say so)
+    }
   } else if (next) {
     if (ordered) placed = true;
     else next.joined = true;
@@ -2707,7 +2712,10 @@ function ownerSlot(prev, run, ordered, from, heldReply, activity, progress) {
     if (prev.posted) slot.posted = true;
     if (ordered && prev.joined) placed = true;
     else if (prev.joined) slot.joined = true;
-    else slot.since = prev.since;
+    else {
+      slot.since = prev.since;
+      if (!ordered && !prevRun.again) delete next.again;
+    }
   } else if (next) {
     if (ordered) placed = true;
     else slot.joined = true;
