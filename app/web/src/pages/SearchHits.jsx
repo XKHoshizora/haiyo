@@ -3,7 +3,7 @@ import { searchErrorText } from "../data/errorTexts.js";
 import { convTitle, drawnTextOf, senderName } from "../state/selectors.js";
 import { useStore } from "../data/store.jsx";
 import { formatDay, hitText, withPictureLabel } from "../data/viewmodel.js";
-import { Avatar, Btn, ConvAvatar } from "../ui/primitives.jsx";
+import { Avatar, Btn, ConvAvatar, Tag } from "../ui/primitives.jsx";
 
 const escapePattern = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -69,11 +69,12 @@ function hitLine(state, hit, q) {
   return hit.picture ? withPictureLabel(line) : line;
 }
 
-function HitBody({ state, hit, q, title, showSender = false }) {
+function HitBody({ state, hit, q, title, count = null, showSender = false }) {
   return (
     <span className="row-body">
       <span className="row-top">
         <span className="row-name">{title}</span>
+        {count !== null && <Tag>{count} 条</Tag>}
         <time>{hit.at}</time>
       </span>
       <span className="row-sub">
@@ -86,16 +87,29 @@ function HitBody({ state, hit, q, title, showSender = false }) {
   );
 }
 
-/** A hit of the global search: the conversation, the sender and the text with the match emphasised (an album's: the files it matched first). */
-export function GlobalHitRow({ hit, q, onPick }) {
+/** The hits of the global search (newest first), by the chat they are in: a chat stands where its newest hit does. */
+export function hitsByChat(hits) {
+  const chats = new Map();
+  for (const hit of hits) chats.set(hit.conversationId, [...(chats.get(hit.conversationId) ?? []), hit]);
+  return [...chats.values()];
+}
+
+/**
+ * What the global search found in one chat (`hits`, newest first): the chat, how many lines, and the newest of them — its sender and its text
+ * with the match emphasised (an album's: the files it matched first). `all`: everything has been looked at; until then nobody knows how many
+ * there are, and no number is said. The only one there is opens at its message, more than one open that chat's own results.
+ */
+export function ChatHitsRow({ hits, all, q, onMessage, onChat }) {
   const { state } = useStore();
-  const conv = state.convs[hit.conversationId];
+  const [newest] = hits;
+  const conv = state.convs[newest.conversationId];
   if (!conv) return null;
+  const only = all && hits.length === 1;
   return (
     <li>
-      <button type="button" className="row" onClick={() => onPick(hit)}>
+      <button type="button" className="row" onClick={() => (only ? onMessage(newest) : onChat(conv.id))}>
         <ConvAvatar conv={conv} size={48} />
-        <HitBody state={state} hit={hit} q={q} title={convTitle(state, conv)} showSender />
+        <HitBody state={state} hit={newest} q={q} title={convTitle(state, conv)} count={all && !only ? hits.length : null} showSender />
       </button>
     </li>
   );
