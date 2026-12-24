@@ -268,7 +268,9 @@ it("the sentence for lost words that a form sends back alone is not written over
   for (const locks of [true, false]) {
     lockNewWords(locks);
     try {
-      for (const sent of [SENTENCE, UNOPENED, ` ${SENTENCE}\n`]) expect(await remark(sent), `${locks}`).toEqual({ status: 409, json: { error: "words_unopened" } });
+      for (const sent of [SENTENCE, ` ${SENTENCE}\n`]) expect(await remark(sent), `${locks}`).toEqual({ status: 409, json: { error: "words_unopened" } });
+      // (With its mark it is what was read, unchanged: nothing is written, as when any name is saved again.)
+      expect((await remark(UNOPENED)).status).toBe(200);
     } finally {
       lockNewWords(true);
     }

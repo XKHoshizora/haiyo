@@ -24,7 +24,7 @@ WORKDIR /build/app/admin
 COPY app/admin/package.json app/admin/package-lock.json ./
 RUN npm ci
 COPY app/admin/ ./
-COPY app/shared/admin-copy.mjs /build/app/shared/admin-copy.mjs
+COPY app/shared/admin-copy.mjs app/shared/answers.mjs /build/app/shared/
 RUN npm run build
 
 # --- 2. the service: app/service (TypeScript) -> dist/ ------------------------------------

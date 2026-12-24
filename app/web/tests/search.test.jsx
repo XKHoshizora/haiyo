@@ -2,12 +2,13 @@
 // Message search: the list's global search, the search inside a chat, and jumping to a hit (a detached window of messages).
 import React from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import { ANN, BO, D1, G1, ME_ID, apiError, at, deferred, direct, group, range, syncOf, wire } from "./fixtures.js";
 import { NOW, button, click, elapse, flush, installBrowser, openApp, push, toastText } from "./harness.jsx";
 import { Highlight, excerpt } from "../src/pages/SearchHits.jsx";
 import { searchHitView } from "../src/data/viewmodel.js";
 import { READ_DELAY_MS } from "../src/pages/ChatView.jsx";
+import { useMessageSearch } from "../src/pages/useMessageSearch.js";
 
 beforeAll(() => {
   Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
@@ -77,6 +78,31 @@ describe("the view of a hit keeps its mentions for the list to draw", () => {
   it("ids are mapped (mine is me) and a file hit has none", () => {
     const view = searchHitView(wire(G1, 5, ANN, "@bo 好", { mentions: [{ id: ME_ID, start: 0, length: 3 }] }), { meId: ME_ID, now: Date.now() });
     expect(view.mentions).toEqual([{ id: "me", start: 0, length: 3 }]);
+  });
+});
+
+describe("an answer belongs to the query it was asked for", () => {
+  it("one that comes when the next query is already shown, and its own request not yet ended, is nobody's", async () => {
+    const waiting = [];
+    const search = vi.fn((q) => ({ then: (answer) => waiting.push(() => answer({ ok: true, hits: [{ conversationId: G1, seq: 1, text: q }], nextBefore: null })) }));
+    const { result, rerender } = renderHook(
+      ({ q }) => {
+        const found = useMessageSearch(q, search);
+        // (Before the effects of the same render, which end the older request.)
+        React.useLayoutEffect(() => {
+          if (found.q === "新词" && waiting.length === 1) waiting[0]();
+        });
+        return found;
+      },
+      { initialProps: { q: "旧词" } },
+    );
+    await elapse(300);
+    expect(search).toHaveBeenCalledTimes(1);
+    rerender({ q: "新词" });
+    expect(result.current).toMatchObject({ status: "loading", q: "新词", hits: [] });
+    await elapse(300);
+    act(() => waiting[1]());
+    expect(result.current).toMatchObject({ status: "ready", q: "新词", hits: [{ text: "新词" }] });
   });
 });
 

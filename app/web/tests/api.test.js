@@ -19,6 +19,14 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("what is shown for words that did not open comes without the service's own mark, which a browser draws as an empty box; any other text comes as it is", async () => {
+  const shown = "（这段内容打不开了）";
+  fetchMock.mockImplementation(async () => reply(200, { remark: `${shown}\uFDD2`, messages: [{ body: { text: `甲：${shown}\uFDD2，乙\uFDD2` } }] }));
+  expect(await request("GET", "/api/x")).toEqual({ remark: shown, messages: [{ body: { text: `甲：${shown}，乙\uFDD2` } }] });
+  fetchMock.mockImplementation(async () => reply(409, { error: "x", reason: `${shown}\uFDD2` }));
+  await expect(request("GET", "/api/x")).rejects.toMatchObject({ code: "x", reason: shown });
+});
+
 describe("a send, and the question what became of it, that never get an answer (a phone changing networks)", () => {
   /** A request that hangs until it is cut. */
   const hangs = (_path, { signal } = {}) => new Promise((_resolve, reject) => signal?.addEventListener("abort", () => reject(signal.reason)));

@@ -15,6 +15,11 @@ describe("the API client", () => {
     await expect(api.get("/api/me")).rejects.toThrow(/not an admin path/);
   });
 
+  it("shows words that did not open without the service's own mark, which a browser draws as an empty box", async () => {
+    const server = fakeServer({ "GET /api/admin/me": () => ({ json: { text: "（这段内容打不开了）\uFDD2" } }) });
+    expect(await createApi({ fetchImpl: server.fetchImpl }).get("/api/admin/me")).toEqual({ text: "（这段内容打不开了）" });
+  });
+
   it("marks a request the app makes by itself, so it never moves the idle clock", async () => {
     const server = fakeServer({ "GET /api/admin/session": () => ({ json: {} }) });
     const api = createApi({ fetchImpl: server.fetchImpl });

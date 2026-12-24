@@ -64,7 +64,8 @@ export function useMessageSearch(query, search, { scope = "", recalls, shown = t
     if (!running) return undefined;
     const stop = new AbortController();
     search(state.q, state.nextBefore, stop.signal).then((res) => {
-      if (!stop.signal.aborted) setState((c) => answered(c, res));
+      // (By the query it was asked for: the next one may stand in the box before this request has been ended.)
+      if (!stop.signal.aborted) setState((c) => (c.q === state.q && c.asking ? answered(c, res) : c));
     });
     return () => stop.abort();
     // (`search` is made anew by every render and is the same question: only the query and the place make a request.)

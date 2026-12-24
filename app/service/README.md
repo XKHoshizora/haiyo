@@ -10431,8 +10431,11 @@ What people write, and what is written for them, lies locked in the database and
 **What to know when writing a statement:** nothing, mostly. Read and write words as if they lay open; the door opens and locks them. But the database
 sees only tokens, and two tokens of the same words are never equal. So no statement cuts, measures, compares, sorts, groups, joins or searches words:
 read them and do it in the service (`tests/words-statements.test.ts` reads every statement of the source and fails on one that does, with a short list of
-the uses that are right). To write words, name the column and give them as a parameter of their own; a statement put together so that the door cannot
-see which column a parameter goes to leaves an open row, and every test of the service that uses the database ends by looking for one
+the uses that are right). To write words, name the column and give them as a parameter of their own. Around it may stand `coalesce`, `nullif(…, '')`,
+`jsonb_set`, `to_jsonb`, `jsonb_build_object`, `||`, the branches of a `case`, and casts to `text`, `json` and `jsonb`; the door refuses anything else, since a
+token that is cut is lost for good, and refuses words that come by way of a `with`, a `select` in brackets, `values` or `unnest` of a `from`. The same test fails
+for a write of a locked column in which the door finds no parameter and which is no literal, null or column. A statement put together so that
+neither can see it leaves an open row, and every test of the service that uses the database ends by looking for one
 (`tests/helpers/left-open.ts`), as does a run of the browser tests (`app/web/e2e/support/words.mjs`).
 
 - **The lock** (`lock.ts`): `seal(text)` gives a token that stands where the words stood: a mark (U+FDD0, a noncharacter, which no text and no encoding means anything by), its kind, the number of the key, and nonce,
@@ -10450,22 +10453,29 @@ see which column a parameter goes to leaves an open row, and every test of the s
   `client_fingerprint`, a desk turn's `hash`, a timer's `what_mac`, the sentence an errand's ask was put for): a hash without a key gives a short text away to
   whoever tries. Ones from before are accepted, and the job makes them again.
 - **Words that do not open** (another key, a damaged row) are shown as （这段内容打不开了） and a one-piece value is absent; the log says how many, by the
-  key's number (`words_unopened`). They carry a second mark (U+FDD2), and a statement whose parameter holds the sentence with it is refused (409
-  `words_unopened`): what a restored key could still open is never written over. Whoever reads words, has them rewritten and saves the result (a
-  dream, a review, a summary, an edit in a form) leaves a row alone whose words did not open (`tests/words-unopened.test.ts`).
+  key's number (`words_unopened`). They carry a second mark (U+FDD2), and a statement whose parameter holds the sentence with it is refused, as is the sentence alone for a whole
+  text column (409 `words_unopened`; with `TEXT_SEAL=read` too): what a restored key could still open is never written over. (A page never sees
+  the mark: `app/shared/answers.mjs`.) Whoever reads words, has them rewritten and saves the result (a dream, a review, a summary, an edit in a
+  form) leaves a row alone whose words did not open. Such a row spoils only itself: a mail or a desk command is marked failed and not
+  handed over, a remark is left out of the search for people. The exception is what has to go, when an account is erased or a message taken back:
+  what cannot be read may hold it, so that one entry of a record says the sentence for good (`givenUp`), and the entries beside it stay as
+  they lie (`tests/words-unopened.test.ts`).
 - **What is locked** is decided for every column in `WORDS_PLAN` (`src/words/plan.ts`): `locked`, or `stays, because …`. Who, where, when, what
   kind and how many stay readable; names, handles and what an Agent says of itself to everybody do too. A column that becomes `locked` needs a
   migration with its index, and a key added to `READABLE_KEYS` one that replaces `public.words_readable_keys` and makes the indexes on JSON
   columns again (`tests/words-list.test.ts` holds the lists to each other).
-- **The job** (`job.ts`): `lockOpenWords` asks each index whether its column has a row with open words and locks what it finds, 500 rows a
-  transaction, passing over rows somebody else holds. The first pass that finds nothing notes it (`text_keys.words_done_at`); from then on
+- **The job** (`job.ts`): `lockOpenWords` asks each index whether its column has a row with open words and locks what it finds, 100 rows a
+  transaction, passing over rows somebody else holds. The first pass that finds none, and no hash made without a key, notes it (`text_keys.words_done_at`,
+  `words_all_locked`); from then on
   an open row means a statement that forgot to lock: it is locked, logged as an error (`words_found_open`, the column and a count) and shown to the
   operators on 模型与功能 (`GET /api/admin/site` `openWords`). `lockOldFiles` writes each file that is not locked again in its place, from where it
   last stopped; after a whole pass (`text_keys.files_done_at`) each one looks again at what was stored since an hour before the last, so an open
   file of the version before is found too. While it writes one it holds the file's record (Attachments, *Blobs nothing references*), which a
   deletion waits for: a file deleted at that moment does not come back. A row or a file that cannot be locked is passed over, counted (`words_not_locked`,
-  `files_not_locked`, with the error's code) and tried again, and nothing is called done while there is one. `lockWhatIsOpen` does both, and makes the
-  hashes from before again (`keyOldHashes`), in one copy of the service at a time: a minute after a start, then every ten minutes. With
+  `files_not_locked`, with the error's code) and tried again, and nothing is called done while there is one. A file that an attachment names and
+  the store does not have is not locked but lost: `files_all_locked` says how many (`missing`). `lockWhatIsOpen` does both, and makes the
+  hashes from before again (`keyOldHashes`), in one copy of the service at a time: a minute after a start, then every ten minutes. Each of the three goes
+  on when another fails (`words_job_failed`, with the part). With
   `TEXT_SEAL=read` it rests, and what it finds after that is a conversion again. A second key locks new words and all files; words locked with the first
   stay so, and need it.
 - **Files** (`files.ts`): a wrapper round the blob store. A locked file has a header (a sign, the key's number, a salt) and pieces of 64 KiB, each with
@@ -10474,7 +10484,8 @@ see which column a parameter goes to leaves an open row, and every test of the s
   number, time and size): when the job has put another in its place it begins again. Whoever writes a file writes it apart, under a name of their
   own, and it takes its place when it is whole. The erasure list (`erasures-list`) is never locked.
 - **The key** (`known.ts`): `TEXT_KEYS` (Configuration). The first start that locks with a key keeps one known word locked with it (`text_keys`);
-  each later start, and each command, opens every such word and stops when one does not open. While nothing is locked yet nothing is kept, so a
+  each later start, and each command, opens every such word and stops when one does not open. Where new words are locked, both stop at a database
+  that has no `text_keys` too (a schema before 177): nothing there could say with which key. While nothing is locked yet nothing is kept, so a
   mistyped key does no harm. After that a start that is refused has the wrong `TEXT_KEYS`: give it the key it had, under its number, and put a new
   one behind it under the next. Only when that key's first start was itself the mistake, and nobody has written anything since, forget it:
   `delete from text_keys where number = <n>`. (If somebody has, their words open with that key alone: it stays listed, and the right one goes

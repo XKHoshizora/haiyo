@@ -298,30 +298,41 @@ Words and files lie locked in the database and the file store, and only the runn
 open what the database holds.
 
 - **A new site:** `openssl rand -base64 32`, then `TEXT_KEYS=1:<what it printed>`. Put it in the password manager before the first start. Nothing else.
-- **An existing one**, in this order:
-  1. Make the key as above, put it in the password manager, and set `TEXT_KEYS` **before** the deploy. Without it the release does not start, and the
-     one before it goes on serving.
-  2. Take a database dump. (It is the last one with open words: step 6 deletes it.)
-  3. Set `TEXT_SEAL=read` too, stop the service and deploy the release: its migrations (177 and the two after it, `app/service/README.md`, Database) want
-     nobody writing. Look round: chats, a search, a file. Nothing is locked yet, so the way back to the release before is still open: undo the three
-     migrations, the last first (their commands stand there), and deploy that release.
-  4. Take `TEXT_SEAL` away and restart. From this start new words and files are locked, and a minute later a job begins to lock what was there, in small
-     steps, beside the ordinary work. Now the only step back is the one below.
-  5. Wait for two lines in the log, `words_all_locked` and `files_all_locked`: the first comes with the pass after the one that locked the last row, ten
-     minutes later. A line `words_not_locked` or `files_not_locked` says that some could not be: nothing is called done while there are any.
+- **An existing one**, in this order. The service's commands (`node dist/cli.js …`) are run inside the container and nowhere else: there the
+  variables are the service's own, and a command that writes with other ones would lock with another key.
+  1. Make the key as above, put it in the password manager, and set `TEXT_KEYS` and `TEXT_SEAL=read` **before** the deploy. Without the key the
+     release does not start, and the one before it goes on serving.
+  2. Stop the service, and only then take a database dump: what is written after it is not in it. (It is the last one with open words: step 6 deletes it.)
+  3. Deploy the release: its migrations (177, 178 and 179, `app/service/README.md`, Database) want nobody writing. Look round: chats, a search, a file.
+     Nothing is locked yet, so the way back to the release before is still open: undo the migrations that one does not have, the last first, and
+     deploy it. How many those are depends on which release it was: compare its `app/service/migrations` with
+     `select name from pgmigrations order by run_on desc, id desc`. (Each one's command, and how to run it while nothing serves:
+     `app/service/README.md`, Database and Deployment.)
+  4. Take `TEXT_SEAL` away, set `TEXT_KEYS` once more by pasting it **from the password manager**, and start. What locks is then the key you kept, not
+     one you believe you kept. The service has to have started with it before anything open is deleted. From this start new words and files are locked,
+     and a minute later a job begins to lock what was there, in small steps, beside the ordinary work. Now the only step back is the one below.
+  5. Wait for two lines in the log, `words_all_locked` and `files_all_locked`: the first comes with the pass after the one that locked the last row and
+     made the last hash with the key, ten minutes later. A line `words_not_locked`, `files_not_locked` or `words_job_failed` says that some could not
+     be: nothing is called done while there are any. `files_all_locked` also says how many files are `missing`: an attachment names them and the store
+     does not have them. Look at that number before step 6 deletes older copies: they may be the only place where those files still are.
   6. What was open is still there: in the rows' old versions on the database's disk, in its backups, and in the file store if it keeps old versions
-     of an object. Take a dump, restore it into a **new** database (Backup and restore, above), point the service at that one, and delete the old
-     database with its backups, the dump of step 2 and the store's old versions. (Hold the service while the dump is taken and restored: what is written
-     meanwhile would be lost.) Until this is done a backup from before can be read by anybody who has it,
-     and the privacy policy says that none can.
+     of an object. Stop the service, take a dump, restore it into a **new** database (Backup and restore, above), point the service at that one and
+     start it. (It is stopped meanwhile because what is written after the dump would be lost.) When it has started and you have looked round, delete the
+     old database with its backups, the dump of step 2 and the store's old versions. Until this is done a backup from before can be read by anybody
+     who has it, and the privacy policy says that none can.
   7. Look for yourself: `node scripts/dev/words-in-dump.mjs --words <a list> --dump <af.sql> --files <a folder>` counts how many of the words you know
      somebody wrote (a line each) lie open in a dump written out as plain SQL (`pg_restore -f af.sql af.dump`), and in a folder with a copy of the files and a
      day of logs. It prints numbers and tables' names, never a word.
 - **The one step back** is `TEXT_SEAL=read` and a restart: new words are written open, locked ones are still opened. The releases before this one do not
   know the lock and would show people signs in place of words: never go back to one. Taken away again, the job locks what was written meanwhile.
 - **Later**, words found without a lock are a fault of a statement: they are locked, and the back office names the column on 模型与功能.
-- **A second key** (the first may have been seen): add it behind a comma with the next number, `1:<old>,2:<new>`. The last one locks from then on; the old
-  one must stay in the list as long as anything is locked with it.
+- **A second key** (the first may have been seen), in two starts. First put it **in front**, with the next number: `2:<new>,1:<old>`. The last one in the
+  list locks, so nothing changes yet, but every copy of the service can open what the new one will lock. With the next start move it to the end,
+  `1:<old>,2:<new>`: from then on it locks. The old one must stay in the list as long as anything is locked with it.
+- **An older copy of the file store, brought back,** may hold files from before the lock, and the job does not look at old files again once it is done. Start the
+  service once with `TEXT_SEAL=read`, then without: it goes through all of them anew.
+- **The release after this one** drops `message_cards.search_text` (178 emptied it, and nothing writes it) and deletes what is left of the
+  `errand-ask:` records in the old form, those with names in `errand_marks.key` (179 moved them; only a release from before it wrote more).
 
 ## Changing the sending domain
 
