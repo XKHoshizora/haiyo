@@ -140,6 +140,20 @@ export function modelAlertMail(id: string, failed: number, reason: string) {
   };
 }
 
+/** A vendor that refuses the site's key or account, told once for all the models called there. */
+export function vendorAlertMail(vendor: string, refused: number, reason: string, models: readonly string[]) {
+  return {
+    subject: `${PRODUCT_NAME} 运营后台：供应商 ${vendor} 拒绝了站点的请求`,
+    body: [
+      "你好，",
+      `供应商 ${vendor} 接连拒绝了站点的 ${refused} 次请求，中间没有一次成功。`,
+      `原因：${reason}。`,
+      `站点在这家用的模型：${models.join("、")}。设了备用模型的，先由备用模型回答；其余的现在回答不了。`,
+      "请到对方网站查看账户；密钥在运营后台的「供应商」或「外部服务」里，可以在那里更换。",
+    ].join("\n"),
+  };
+}
+
 /** Channels of the judgement model that stopped answering, each with why; `none`: no other is left to answer. */
 export function judgeAlertMail(down: ReadonlyArray<{ host: string; reason: string }>, none: boolean) {
   return {

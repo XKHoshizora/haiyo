@@ -335,17 +335,16 @@ test("a member's call whose tool reply uses up its owner's free allowance still 
   await expect(agentMessagesWith(own, "好的，收到。")).toHaveCount(1);
   await expect(whispers(own)).toHaveCount(0);
 
-  // Bo calls the Agent in the group; its tool reply is two calls of 0.2002 points: the allowance is gone before it ends.
+  // Bo calls the Agent in the group; its tool reply is a call of 0.3002 points, which uses up the rest of the allowance, and its answer.
   const groupChat = await openChat(ann.page, title);
   const boChat = await openChat(bo.page, title);
   const tag = uniq(4);
   const answer = `聚餐定在周五晚上七点，吃火锅。${tag}`;
-  const used = { usage: { input: 20, output: 20 } };
-  await modelStub.callTools(searchFor(word), used);
-  await modelStub.reply(answer, used);
+  await modelStub.callTools(searchFor(word), { usage: { input: 20, output: 30 } });
+  await modelStub.reply(answer, { usage: { input: 20, output: 20 } });
   await sendText(bo.page, title, `@${agent.handle} 聚餐是什么时候？${tag}`);
   for (const chat of [groupChat, boChat]) await expect(agentMessagesWith(chat, answer)).toHaveCount(1);
-  // The answer is whole, and it was the model's last call (what is left of the allowance covers no other round).
+  // The answer is whole, and it was the model's last call (nothing of the allowance is left for another round).
   const calls = await modelStub.calls();
   expect(calls).toHaveLength(3);
   expect(calls[2].body.tool_choice).toBe("none");

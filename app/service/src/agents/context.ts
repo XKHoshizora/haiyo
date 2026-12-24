@@ -94,6 +94,11 @@ import {
 
 /** In the Agent's own conversation, messages read per query, newest first, until the budget is passed. */
 const PAGE = 200;
+/**
+ * How far the messages a context left out are counted, above those it loaded: what reads the number asks only whether there are more
+ * than it loaded, and the run's record says how many, or at least so many. A conversation of 100 000 messages is not read for it.
+ */
+export const COUNTED_LEFT_OUT = 1000;
 /** In a group, the most of its latest messages a reply is shown (with `AGENT_GROUP_CONTEXT_TOKENS`, `ContextRun.group`). */
 export const GROUP_CONTEXT_MESSAGES = 80;
 /** The first bytes of a file looked at before the rest is read as text (`startsLikeText`). */
@@ -332,7 +337,7 @@ export interface LoadedContext {
   hidden?: AttachmentCoverage;
 }
 
-/** What a conversation part left out (`LoadedContext.leftOut`). */
+/** What a conversation part left out (`LoadedContext.leftOut`): up to which place, and how many messages (`COUNTED_LEFT_OUT`). */
 export interface LeftOut {
   to: number;
   messages: number;
@@ -1728,7 +1733,7 @@ export async function loadContext(
     // (every message after it is among those loaded) whose place is not — of what a summary is made of only (`placed`).
     const late = loaded.filter((l) => l.placed && l.seq > to && l.answers > after && l.answers <= to).length;
     if (run.skipSummary) return null;
-    const messages = (await countPlaced(db, reader, after, to, to).catch(() => { throw new SummaryReadFailed(); })) + late;
+    const messages = (await countPlaced(db, reader, after, to, to, ordered.length + COUNTED_LEFT_OUT).catch(() => { throw new SummaryReadFailed(); })) + late;
     // The count reaches above the page. A quote or an addressed exchange can have brought back
     // every one of those rows. Only actual entries in the rendered order count, and only once:
     // never pay the writer for them or reserve a line claiming that anything is missing.

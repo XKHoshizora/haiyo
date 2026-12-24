@@ -47,13 +47,15 @@ const placedParams = (r: PlacedReader, after: number, upto: number) => [r.agentI
 
 /**
  * How many messages `r` reads whose place is after `after` and at most `upto` — of them, with `maxSeq`, only those stored at
- * or before seq `maxSeq` (a read bounded on both sides; agents/context.ts counts the rest from what it loaded).
+ * or before seq `maxSeq` (a read bounded on both sides; agents/context.ts counts the rest from what it loaded). With `most`
+ * it stops there: that many or more, however long the conversation.
  */
-export async function countPlaced(q: Queryable, r: PlacedReader, after: number, upto: number, maxSeq?: number): Promise<number> {
+export async function countPlaced(q: Queryable, r: PlacedReader, after: number, upto: number, maxSeq?: number, most?: number): Promise<number> {
   if (upto <= after) return 0;
-  const { rows } = await q.query<{ n: number }>(`select count(*)::int as n ${PLACED_FROM} ${PLACED_WHERE} and ($7::bigint is null or m.seq <= $7::bigint)`, [
+  const { rows } = await q.query<{ n: number }>(`select count(*)::int as n from (select 1 ${PLACED_FROM} ${PLACED_WHERE} and ($7::bigint is null or m.seq <= $7::bigint) limit $8::bigint) x`, [
     ...placedParams(r, after, upto),
     maxSeq ?? null,
+    most ?? null,
   ]);
   return rows[0]?.n ?? 0;
 }
