@@ -679,21 +679,23 @@ it("reconnecting refreshes old and detached polls once in each group, including 
   expect(t.agentLog.filter(([kind]) => kind === "message")).toHaveLength(3);
 });
 
-it("the settings of a chat change while what its Agent said becomes the answer: its unread is the service's number, once", async () => {
-  const chat = (over) => agentConv(A1, AG1, { lastSeq: 2, readSeq: 2, ...over });
-  const t = fakeTransport({ sync: () => syncOf([chat()], range(A1, 1, 2), [...PRINCIPALS, agentPrincipal(AG1)]) });
-  const { box } = run(t);
-  await settle();
-  t.socket.emit(push(wire(A1, 3, AG1, "好的，我来定。", { ack: true })));
-  expect(box.model.conversations[A1].unread).toBe(0);
-  t.handlers.conversation = () => chat({ lastSeq: 3, muted: true, seatVersion: 2, unread: 1 });
-  t.socket.emit({ type: "conversation", id: A1 });
-  t.socket.emit(push(wire(A1, 3, AG1, "好的，我来定。")));
-  await settle();
-  expect(box.model.conversations[A1]).toMatchObject({ unread: 1, muted: true });
-  expect(box.model.messages[A1].at(-1).ack).toBeUndefined();
-  // Asked once for the settings and once for the number, and then no more.
-  expect(t.log.filter((e) => e[0] === "conversation")).toHaveLength(2);
+it("the settings of a chat change while what its Agent said becomes the answer: it is one unread line, whether or not the service had counted it", async () => {
+  for (const counted of [0, 1]) {
+    const chat = (over) => agentConv(A1, AG1, { lastSeq: 2, readSeq: 2, ...over });
+    const t = fakeTransport({ sync: () => syncOf([chat()], range(A1, 1, 2), [...PRINCIPALS, agentPrincipal(AG1)]) });
+    const { box } = run(t);
+    await settle();
+    t.socket.emit(push(wire(A1, 3, AG1, "好的，我来定。", { ack: true })));
+    expect(box.model.conversations[A1].unread).toBe(0);
+    t.handlers.conversation = () => chat({ lastSeq: 3, muted: true, seatVersion: 2, unread: counted });
+    t.socket.emit({ type: "conversation", id: A1 });
+    t.socket.emit(push(wire(A1, 3, AG1, "好的，我来定。")));
+    await settle();
+    expect(box.model.conversations[A1]).toMatchObject({ unread: 1, muted: true });
+    expect(box.model.messages[A1].at(-1).ack).toBeUndefined();
+    // Asked for the settings alone: every line there is to count is held here.
+    expect(t.log.filter((e) => e[0] === "conversation")).toHaveLength(1);
+  }
 });
 
 it("words said before a tool that became the answer while this client was away are read again, however far back they are", async () => {
