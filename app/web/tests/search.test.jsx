@@ -539,6 +539,23 @@ describe("search inside a conversation", () => {
     expect(await shown("haiyo.example")).toEqual([["看[官网](https://haiyo.example/menu)", "haiyo.example"]]);
   });
 
+  it("an Agent's hit keeps its files' names as they are, every match in view, and the end of a long line whole", async () => {
+    const file = { id: "00000000-0000-4000-8000-000000000001", name: "预算_2026.csv", size: 2048, inline: false, mime: "text/csv" };
+    const long = `目标${"字".repeat(117)}目标`;
+    const texts = { 预算: wire(G1, 150, AG1, "**做好了**", { files: [file] }), foo: wire(G1, 150, AG1, "[主页](https://foo.example) 说明，再看 foo"), 目标: wire(G1, 150, AG1, long) };
+    await inChat({ searchConversation: vi.fn(async (_id, { q }) => ({ ...page([texts[q]]), principals: { [AG1]: agentPrincipal(AG1) } })) });
+    const shown = async (q) => {
+      typeInChat(q);
+      await elapse(300);
+      const row = document.querySelector(".search-hits .row-preview");
+      return [row.textContent, row.querySelectorAll("mark").length];
+    };
+    expect(await shown("预算")).toEqual(["预算_2026.csv · 做好了", 1]);
+    expect(await shown("foo")).toEqual(["[主页](https://foo.example) 说明，再看 foo", 2]);
+    const [text, marks] = await shown("目标");
+    expect([marks, /目…?$/.test(text)]).toEqual([1, false]);
+  });
+
   it("r7: a hit is highlighted on the text as drawn: a query that matches only a handle (the service matched the stored text) highlights nothing and the hit is shown from its start", async () => {
     const typed = "聚餐 @bo 来";
     const searchConversation = vi.fn(async () => page([hit(150, typed, { mentions: [{ id: BO, start: 3, length: 3 }] })]));

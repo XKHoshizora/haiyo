@@ -791,7 +791,7 @@ svg.model-brand { color: var(--ink-3); }
 /* The network is gone (ui/NetLine.jsx): one thin line from side to side, under the header of the list or of a phone's chat. */
 .net-line { flex: none; margin: 0; padding: 4px 16px; background: var(--warn-bg); color: var(--warn-ink); font-size: 13px; line-height: 1.5; text-align: center; }
 .notice svg { flex: none; margin-top: 2px; }
-.notice-body { flex: 1; min-width: 0; }
+.notice-body { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .notice-sub { display: block; color: var(--ink-2); font-size: 13px; margin-top: 2px; }
 .notice-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .notice-pause { background: rgba(var(--banner-rgb), 0.6); border-color: rgba(var(--purple-rgb), 0.25); }
@@ -1877,11 +1877,12 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
   .notice { flex-wrap: wrap; }
   .notice-body { flex-basis: 150px; min-width: 0; }
   .notice-actions { max-width: 100%; flex-wrap: wrap; }
-  /* Its × would stand alone on a second row: it is in the corner, as a card's is, and the buttons have the row. */
-  .notice:has(> .notice-actions > .icon-btn) { position: relative; }
-  .notice:has(> .notice-actions > .icon-btn) > .notice-body { padding-inline-end: 34px; }
-  .notice:has(> .notice-actions > .btn ~ .icon-btn) > .notice-actions { flex: 1 1 100%; }
-  .notice-actions > .icon-btn { position: absolute; top: 0; right: 0; }
+  /* A failed reply's × would stand alone on a second row: it is in the corner, as a card's is, and the buttons, if any, have the row. */
+  .run-status > .notice { position: relative; row-gap: 0; }
+  .run-status > .notice > .notice-body { padding-inline-end: 34px; }
+  .run-status > .notice > .notice-actions { flex: 1 1 100%; row-gap: 0; }
+  .run-status > .notice > .notice-actions > :not(.icon-btn) { margin-top: 10px; }
+  .run-status > .notice > .notice-actions > .icon-btn { position: absolute; top: 0; right: 0; }
   /* A title and the actions beside it: the actions have a row of their own (a long description is not squeezed into half a screen by a button). */
   .profile-head > .head-actions { flex: 1 1 100%; }
   /* The product's name over every tab page's own title says nothing on a phone (the tab bar is the place). */
