@@ -1021,6 +1021,8 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 .memory-vault .memory-row { background: rgba(var(--glass-rgb), 0.7); }
 .memory-vault .memory-rows:empty { display: none; }
 .memory-permits { margin: 18px 0; }
+/* Its search is as wide as the notes under it (in the lists it keeps their margins). */
+.memory-room .search { margin: 0 0 12px; }
 .memory-permits h4 { margin: 0 0 8px; font-size: 14px; color: var(--ink-2); }
 /* What I said over two messages stands on two lines. */
 .memory-permits .memory-said { margin: 2px 0 0; white-space: pre-line; overflow-wrap: anywhere; }

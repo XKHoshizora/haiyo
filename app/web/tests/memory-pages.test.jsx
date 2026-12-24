@@ -8,6 +8,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { A1, A2, AG1, AG2, MODELS, P1, PRINCIPALS, ME, agentConv, agentOf, agentPrincipal, apiError, deferred, providerOf, syncOf } from "./fixtures.js";
+import { rulesFor, stylesheet } from "./css-rules.js";
 import { click, elapse, flush, inMain, installBrowser, mainText, openApp, push } from "./harness.jsx";
 import { optionsOf, pickOption } from "./select-helpers.js";
 import { checkedRow, pickerButton, pickerList, pickerPanel, pickerRow, pickerTabs, pickerTabsShown, rowName, rowNote, rowText, showTab } from "./model-select-helpers.js";
@@ -232,6 +233,8 @@ describe("the 关于我 room on the Settings page", () => {
     expect(inRoom("关于我").getByText("没有找到")).toBeTruthy();
     typeInto(box(), "");
     expect(rowsOf(room("关于我"))).toHaveLength(11);
+    // As wide as the notes under it: the lists' own margins at its sides are not kept here.
+    expect(rulesFor(stylesheet(), ".memory-room .search", null)[0]?.decl.margin).toBe("0 0 12px");
     cleanup();
     await openPalace(service({ notes: many.slice(0, 10), limit: 1000 }));
     expect(box()).toBeNull();
