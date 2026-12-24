@@ -1933,7 +1933,7 @@ describe("the proposal card", () => {
     await flush();
     const menu = screen.getByRole("menu", { name: "消息操作" });
     expect(menu.querySelector(".bubble-menu-note").textContent).toBe(storedLi(3).querySelector(".msg-main").title);
-    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["回复"]);
+    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["回复", "举报"]);
   });
 
   it("a quote of a proposal-only reply, and the chip while replying to one, say [新设定] instead of nothing", async () => {
