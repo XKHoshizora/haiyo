@@ -63,10 +63,10 @@ it("when the disclosure displaces a file both prompts describe the messages that
   const h = loaded.history!;
   h.floor.units = [[2]];
   h.ordinary = [0, 1, 2];
-  const bytes = Buffer.from("字".repeat(100));
+  const bytes = Buffer.from("字".repeat(200));
   loaded.attachments.set("3:1", { blobKey: "1", size: bytes.length, inline: false, mime: "text/plain" } as never);
   const blobs = { get: async () => Readable.from([bytes]) };
-  loaded.budget = minimalTokens(entries[2]!) + 105;
+  loaded.budget = minimalTokens(entries[2]!) + 205;
   const built = await buildContext(blobs as never, loaded, { vision: false, pdf: false }, {} as never);
   expect(built.stamps.map((s) => s.at)).toEqual([0, 1, 2]);
   expect(built.system === system).toBe(true);
