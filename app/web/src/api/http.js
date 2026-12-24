@@ -1,4 +1,5 @@
 // The one place that talks to the service over HTTP. Same-origin, cookie session, JSON in and out.
+import { parseAnswer } from "../../../shared/answers.mjs";
 import { noteServerDate } from "./serverClock.js";
 
 export class ApiError extends Error {
@@ -331,7 +332,7 @@ function apiErrorOf(status, data, path, epoch) {
 function parseJson(text) {
   if (!text) return null;
   try {
-    return JSON.parse(text);
+    return parseAnswer(text);
   } catch {
     return null;
   }

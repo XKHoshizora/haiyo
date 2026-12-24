@@ -9,6 +9,7 @@ import { BACKOFF_SECONDS, REFUSED_PAUSE_MS, createMailSender, mailCounts } from 
 import { mailPolicy, sendMail, type MailKind, type MailPolicy } from "../src/auth/mailer.ts";
 import { api, signUp, TERMS } from "./helpers/actors.ts";
 import { NO_ANSWER_FLOOR, useApp } from "./helpers/harness.ts";
+import { loseKey } from "./helpers/unopened.ts";
 
 const KEY = "re_test_key_that_must_never_be_printed";
 const TO = "reader@example.test";
@@ -148,6 +149,21 @@ describe("mail is really sent", () => {
     expect(kinds.length).toBeGreaterThan(0);
     for (const k of kinds) expect([k.kind, k.html?.startsWith("<!doctype html>")]).toEqual([k.kind, true]);
     for (const s of seen) expect([typeof s.json.text, typeof s.json.html]).toEqual(["string", "string"]);
+  });
+
+  test("a mail of which a part did not open is failed and not sent, and those behind it go out", async () => {
+    const lost: string[] = [];
+    for (const part of ["subject", "body", "html"]) {
+      await sendMail(db, "verify_email", TO, "Subject line", "plain text", OPEN, "<p>html body</p>");
+      const id = (await db.query<{ id: string }>("select max(id)::text as id from mail_outbox")).rows[0]!.id;
+      await loseKey(db, `mail_outbox.${part}`, "id = $1", [id]);
+      lost.push(id);
+    }
+    const id = await queue();
+    expect(await app.mailSender.runOnce()).toBe(1);
+    expect(seen.map((s) => s.json.text)).toEqual(["link https://app.example/verify?token=abc"]);
+    for (const l of lost) expect(await row(l)).toMatchObject({ status: "failed", last_error: "words_unopened", sent_at: null, provider_id: null });
+    expect(await row(id)).toMatchObject({ status: "sent" });
   });
 
   test("the idempotency key follows the content: same id with other content is another key; a retry of one row keeps its key", async () => {

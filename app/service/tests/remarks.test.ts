@@ -24,7 +24,7 @@ const setRemark = (who: Actor, id: string, remark: unknown) => api(app, who, "PU
 type Named = { id: string; displayName: string; remark?: string };
 const find = (list: Named[], id: string): Named | undefined => list.find((p) => p.id === id);
 const syncOf = async (who: Actor, id: string) => find((await api(app, who, "GET", "/api/sync")).json.principals, id);
-const stored = async () => (await db.query<{ remark: string }>("select remark from contact_remarks order by remark")).rows.map((r) => r.remark);
+const stored = async () => (await db.query<{ remark: string }>("select remark from contact_remarks")).rows.map((r) => r.remark).sort();
 const remarkEvents = (s: TestSocket) => s.events.filter((e) => e.type === "remark");
 let txn = 0;
 const say = async (who: Actor, conv: string, text: string, extra: Record<string, unknown> = {}): Promise<number> => {

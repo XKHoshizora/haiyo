@@ -634,7 +634,8 @@ const STATES_A_SECRET = [
   RX(F.clean, 'STATES_A_SECRET 9', /パス(?:ワード|コード)は\s*\S*[0-9A-Za-z]{3,}/, false),
 ]
 const BARE_DOMAIN_PATH = RX(F.clean, 'BARE_DOMAIN_PATH', /\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?!(?:js|ts|py|md|go|rs|json|yml|yaml|toml|lock|css|html)\b)[a-z]{2,6}\/\S{3,}/i)
-SN(F.clean, 'tidy', 'return clean === "" || keyLike(clean) ? null : clean;')
+// (What says of words that they did not open is no memory either: the service's own sentence, with its mark, which no sample holds.)
+SN(F.clean, 'tidy', 'return clean === "" || keyLike(clean) || saysUnopened(clean) ? null : clean;')
 const CARD_RUN = RX(F.clean, 'CARD_RUN', /(?<!\d)\d{14,19}(?!\d)/g)
 const CARD_SHAPE = RX(F.clean, 'CARD_SHAPE', /^(?:3[068]\d{12}|3[47]\d{13}|(?:2[2-7]|35|[4-6]\d|95)\d{14}(?:\d{3})?|62\d{15,16})$/)
 const NAMED_A_CARD = RX(F.clean, 'NAMED_A_CARD', /(?:卡[号號]|(?:银行|銀行|信用|借[记記]|[储儲]蓄)卡|カード(?:番号)?|\b(?:credit|debit|bank) card\b|\bcard (?:number|no|num)\b)[^\d。;!?\n]{0,12}(\d{14,19})(?!\d)/gi)

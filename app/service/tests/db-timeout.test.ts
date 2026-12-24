@@ -26,6 +26,8 @@ describe("the pool's statement timeout (DB_STATEMENT_TIMEOUT_MS)", () => {
     const clients = await Promise.all(Array.from({ length: 5 }, () => db.pool.connect()));
     try {
       for (const c of clients) expect((await c.query<{ t: string }>("select setting t from pg_settings where name = 'statement_timeout'")).rows[0]!.t).toBe(String(POOL_MS));
+      // Nor does any of them compile a statement: with gathered statistics the read of a whole page was compiled for seconds before it ran.
+      for (const c of clients) expect((await c.query("show jit")).rows).toEqual([{ jit: "off" }]);
     } finally {
       for (const c of clients) c.release();
     }

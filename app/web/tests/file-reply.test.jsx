@@ -5,7 +5,7 @@
 import "./markdown-ready.js";
 import { openReplyChat as openChat, row } from "./message-chat.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, screen } from "@testing-library/react";
+import { cleanup } from "@testing-library/react";
 import { album } from "./albums.js";
 import { A1, AG1, ME_ID, PRINCIPALS, agentConv, agentOf, agentPrincipal, syncOf, wire } from "./fixtures.js";
 import { installBrowser } from "./harness.jsx";

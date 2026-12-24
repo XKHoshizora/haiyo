@@ -2,6 +2,7 @@
 import React from "react";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { Pills } from "../src/ui/Pills.jsx";
 import { TablePreview } from "../src/ui/TablePreview.jsx";
 import { WideTable } from "../src/ui/WideTable.jsx";
 import { rulesFor, stylesheet } from "./css-rules.js";
@@ -52,6 +53,36 @@ describe("a table that goes on past its box", () => {
     const box = container.querySelector(".table-preview-scroll");
     expect(cut(box)).toBe("after");
     expect([box.tabIndex, box.getAttribute("role"), box.getAttribute("aria-label")]).toEqual([0, "region", "报价.xlsx 的前几行"]);
+  });
+
+  it("a row of tabs says so too: on a phone the last ones may stand outside, and no tab is cut to show it", () => {
+    widths(300, 700);
+    const { container, rerender } = render(<Pills label="Agent 的资料" options={[["a", "资料"], ["b", "别人"]]} value="a" onChange={() => {}} />);
+    const row = container.querySelector(".pills");
+    expect([cut(row), row.getAttribute("role"), row.getAttribute("aria-label")]).toEqual(["after", "tablist", "Agent 的资料"]);
+    // A tab more or less is measured again, without a scroll or a change of the row's own box.
+    widths(300, 300);
+    rerender(<Pills label="Agent 的资料" options={[["a", "资料"]]} value="a" onChange={() => {}} />);
+    expect(cut(row)).toBeUndefined();
+  });
+
+  it("a diagram taller than its box says it goes on below, and above once scrolled; the stylesheet fades those edges", () => {
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(400);
+    vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(900);
+    const { container } = render(<WideTable data-diagram-scroll=""><button type="button" /></WideTable>);
+    const box = container.querySelector("[data-diagram-scroll]");
+    expect([box.dataset.cutY, cut(box)]).toEqual(["after", undefined]);
+    act(() => {
+      box.scrollTop = 200;
+      fireEvent.scroll(box);
+    });
+    expect(box.dataset.cutY).toBe("both");
+    const rules = stylesheet();
+    const said = (selector, name) => rulesFor(rules, selector, null).map((r) => r.decl[name]).filter(Boolean);
+    expect(said(".diagram [data-cut-y]", "mask-image")[0]).toMatch(/var\(--cut-before, 0px\).*var\(--cut-above, 0px\).*var\(--cut-below, 0px\)/);
+    expect(said(".diagram [data-cut-y]", "mask-composite")).toEqual(["intersect"]);
+    expect(said('.diagram :is([data-cut-y="after"], [data-cut-y="both"])', "--cut-below")).toEqual(["28px"]);
+    expect(said('.diagram :is([data-cut-y="before"], [data-cut-y="both"])', "--cut-above")).toEqual(["28px"]);
   });
 
   it("the stylesheet fades the side that is cut, and only that one", () => {

@@ -3,7 +3,9 @@ import { describe, expect, it, vi } from "vitest";
 import { api, befriend, group, signUp, type Actor, type ApiResult } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
+import { lockRemarks } from "./helpers/searches.ts";
 import { seedSocialAgents, SOCIAL_ON } from "./helpers/social.ts";
+import { loseKey } from "./helpers/unopened.ts";
 
 // Finding someone's Agent (find-agent design, rulings D1, D4–D8): `GET /api/principals/search` — the caller's circle by any
 // fragment of a name, and, asked explicitly (`exact=1`), one person by their exact handle with their Agents, or one Agent by its
@@ -309,6 +311,54 @@ describe("the circle: what is hidden, and its order", () => {
     await sql("update agents set contact_policy = 'none' where principal_id = $1", [first.id]);
     expect(circleIds(await search(me, "lim"))).toEqual(made.slice(0, 20).map((a) => a.id));
   }, 60_000);
+
+  it("the names I gave: found by any part of one, in any case, and in its place by it, one of the twenty like any other, open and locked; nobody else finds by them", async () => {
+    const me = await signUp(app, "rme");
+    const other = await signUp(app, "rother");
+    /** A person called `name`, friends with `friends`; their id. (Straight in the database: they never sign in.) */
+    const person = async (name: string, friends: Actor[]) => {
+      const { rows } = await db.query<{ id: string }>(
+        `with u as (insert into "user" (id, name, email, "emailVerified") values ($1, $2, $1 || '@example.test', true) returning id)
+         insert into principals (kind, handle, display_name, auth_user_id) select 'human', $1, $2, id from u returning id`,
+        [`rp_${name.slice(-2)}`, name],
+      );
+      for (const f of friends) await sql("insert into friendships (a_id, b_id) values (least($1::uuid, $2::uuid), greatest($1::uuid, $2::uuid))", [f.id, rows[0]!.id]);
+      return rows[0]!.id;
+    };
+    const first = await person("Row 10", [me, other]);
+    const between: string[] = [];
+    for (let i = 11; i <= 30; i++) between.push(await person(`Row ${i}`, [me]));
+    const last = await person("Row 31", [me]);
+    const call = async (id: string, remark: string) => expect((await api(app, me, "PUT", `/api/principals/${id}/remark`, { remark })).status).toBeLessThan(300);
+    await call(first, "Zoe"); // by their own name before everybody, by mine behind
+    await call(last, "Row 105 的_阿Ü"); // and the other way round
+    const look = async () => {
+      // Twenty-two are found, and twenty shown: by the names I see.
+      expect(circleIds(await search(me, "row"))).toEqual([last, ...between.slice(0, 19)]);
+      for (const q of ["ROW 105", "的_", "阿ü"]) expect([q, circleIds(await search(me, q))]).toEqual([q, [last]]);
+      expect((await search(me, "zoe")).json.circle).toEqual([expect.objectContaining({ id: first, displayName: "Row 10", remark: "Zoe" })]);
+      expect(circleIds(await search(me, "row 10"))).toEqual([last, first]);
+      for (const q of ["zoe", "的_"]) expect([q, circleIds(await search(other, q))]).toEqual([q, []]);
+      expect((await search(other, "row 10")).json.circle).toEqual([expect.not.objectContaining({ remark: expect.anything() })]);
+    };
+    await look();
+    await lockRemarks(db);
+    expect((await sql("select strpos(remark, 'Zoe') + strpos(remark, 'Row') as at from contact_remarks")).rows).toEqual([{ at: 0 }, { at: 0 }]);
+    await look();
+  });
+
+  it("a name I gave that did not open is left out: they are found and shown by their own, and everybody else as before", async () => {
+    const [me, lost, kept] = [await signUp(app, "uome"), await signUp(app, "uolost"), await signUp(app, "uokept")];
+    for (const [who, remark] of [[lost, "Uo Old Friend"], [kept, "Uo Aunt"]] as const) {
+      await befriend(app, me, who);
+      expect((await api(app, me, "PUT", `/api/principals/${who.id}/remark`, { remark })).status).toBeLessThan(300);
+    }
+    await loseKey(db, "contact_remarks.remark", "target_id = $1", [lost.id]);
+    const r = await search(me, "uo");
+    expect(r.status).toBe(200);
+    expect(r.json.circle.map((c: { id: string; remark?: string }) => [c.id, c.remark])).toEqual([[kept.id, "Uo Aunt"], [lost.id, undefined]]);
+    expect(circleIds(await search(me, "打不开"))).toEqual([]);
+  });
 
   it("the wildcards of LIKE are plain characters", async () => {
     const me = await signUp(app, "wme");

@@ -46,6 +46,7 @@ import {
 } from "./model.ts";
 export { acknowledgementTxn, postingRun } from "./model.ts";
 import { externalWire, principalsOf, PRODUCT_NAMES, type SyncPrincipal } from "./principals.ts";
+import { didOpen } from "../words/lock.ts";
 
 /**
  * What rendering a message needs of the configuration: the site models, whose labels `via` names them by when a message
@@ -736,7 +737,7 @@ export async function toWireForReaders(
   // a conversation they are not in, or that is not there. One query for every reader and reply, both together.
   const replies = msgs.filter((m) => m.kind === "text" && shownToAnyone.has(m.id));
   const foundIn = new Map(replies.map((m) => [m.id, foundOf(m.body.found)]));
-  const citesOfReply = new Map(replies.map((m) => [m.id, citesOf(m.body.cites, undefined, wireText(m).length)]));
+  const citesOfReply = new Map(replies.map((m) => [m.id, citesOf(m.body.cites, wireText(m).length)]));
   const refs = new Map<string, MessageRef>();
   for (const list of foundIn.values()) for (const r of list) refs.set(`${r.conversationId}|${r.seq}`, r);
   for (const cited of citesOfReply.values()) for (const { ref: r } of cited) refs.set(`${r.conversationId}|${r.seq}`, r);
@@ -785,7 +786,7 @@ export async function toWireForReaders(
   // be shown any more keeps the words of then.
   const pointed = new Map<string, { who: NonNullable<NonNullable<WireMessage["card"]>["who"]>; options: string[] }>();
   for (const [key, { card, askedId }] of cards) {
-    if (!card.who || !key.startsWith(`${askedId}|`)) continue;
+    if (!card.who || !didOpen(card.who) || !key.startsWith(`${askedId}|`)) continue;
     const { buttonWords, pointedAt } = await import("../errands/ask.ts");
     const deps = { db: q, config: { social: { enabled: config.social?.enabled === true }, errands: { crossOwner: config.errands?.crossOwner === true } } };
     const seen = new Map((await pointedAt(deps, askedId, card.who)).map((w) => [w.id, w]));

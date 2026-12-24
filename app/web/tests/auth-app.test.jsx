@@ -5,7 +5,6 @@ import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } f
 import { ApiError, bumpSessionEpoch, request, setUnauthenticatedHandler } from "../src/api/http.js";
 import { deferred, fakeTimers, fakeTransport, settle, syncOf } from "./fixtures.js";
 import { AuthRoot, useSession } from "../src/auth/AuthRoot.jsx";
-import { titled } from "../src/brand.js";
 import { RETURN_KEY, clearResetToken, takeReturn } from "../src/auth/router.js";
 import { signInLockedText } from "../src/auth/errors.js";
 import { LEGAL_CHANGES, LEGAL_VERSIONS } from "../src/legal/versions.js";
@@ -773,6 +772,20 @@ describe("verification landing", () => {
     await screen.findByRole("heading", { name: "邮箱没有验证成功" });
     fireEvent.click(screen.getByRole("link", { name: "重新注册" }));
     await screen.findByRole("button", { name: "注册" });
+  });
+
+  it("a link pressed in the very moment it is there leads on: the page puts its own address right before it is shown", async () => {
+    at("/verify?error=USER_NOT_FOUND");
+    const pressed = new MutationObserver(() => {
+      const link = document.querySelector('a[href="/register"]');
+      if (!link) return;
+      pressed.disconnect();
+      link.click();
+    });
+    pressed.observe(document.body, { childList: true, subtree: true });
+    mount(outApi());
+    await screen.findByRole("button", { name: "注册" });
+    expect(place()).toBe("/register");
   });
 
   it.each([[outApi, true], [outApi, false], [fakeApi, true]])("an unusable invitation leads straight to registration with a new code", async (createApi, mailDelivered) => {

@@ -881,7 +881,7 @@ describe("the card and its answer", () => {
   it("a room that cannot take the note refuses the move and changes nothing; the card can be answered again", async () => {
     const w = await carded();
     const limit = app.deps.config.memory.roomNotes;
-    await db.query(`insert into owner_notes (owner_id, text, vault, vault_by, unsure, origin) select $1, 'n' || g, false, 'auto', false, 'owner' from generate_series(1, $2) g`, [w.owner.id, limit]);
+    await db.query(`insert into owner_notes (owner_id, text, vault, vault_by, unsure, origin) select $1, 'n' || g, false, 'auto', false, 'owner' from generate_series(1, $2::int) g`, [w.owner.id, limit]);
     const full = await answer(w.owner, w.agent.id, w.seq, true);
     expect([full.status, full.json.error]).toEqual([409, "room_full"]);
     expect(await personaOf(w.agent.id)).toMatchObject({ persona: PERSONA, persona_version: 1 });

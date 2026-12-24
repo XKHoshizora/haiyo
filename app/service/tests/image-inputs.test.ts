@@ -295,10 +295,10 @@ describe("the Agent passes the pictures it means, the engine gets them", () => {
     gateway.reply("好。");
     await app.agentWorker.runOnce();
     const inputs = gateway.calls.at(-1)!.messages.flatMap((m) => m.parts.flatMap((p) => p.type === "tool-call" && p.name === GENERATE_IMAGE ? [p.input] : []));
-    const { rows } = await db.query<{ input: { prompt: string; images?: string[] } }>(
-      "select body #> '{toolCalls,0,input}' as input from messages where conversation_id = $1 and body ? 'toolCalls' order by seq",
+    const rows = (await db.query<{ calls: Array<{ input: { prompt: string; images?: string[] } }> }>(
+      "select body -> 'toolCalls' as calls from messages where conversation_id = $1 and body ? 'toolCalls' order by seq",
       [w.conv],
-    );
+    )).rows.map((r) => r.calls[0]!);
     expect(rows.length === 2 && rows[1]!.input.prompt === prompt && JSON.stringify(rows[1]!.input.images) === JSON.stringify([number])).toBe(true);
     expect(inputs.length === rows.length && inputs.every((input, i) => JSON.stringify(input) === JSON.stringify(rows[i]!.input))).toBe(true);
     // The displayed argument must still select the very first picture. Checking just the bytes above

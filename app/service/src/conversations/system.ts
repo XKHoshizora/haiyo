@@ -3,6 +3,7 @@ import type { Db, Queryable, Tx } from "../db.ts";
 import { exactTs } from "../memory/write.ts";
 import { insertMessage, type StoredMessage, type SystemEvent } from "../messages/model.ts";
 import { externalWire, PRODUCT_NAMES } from "../messages/principals.ts";
+import { givenUp } from "../words/lock.ts";
 import { lockConversation } from "./store.ts";
 
 const LISTED_NAMES = 10;
@@ -214,7 +215,8 @@ export async function renderNotice(q: Queryable, conversationId: string, e: Syst
 /**
  * The stored sentences of the notices that name one of `ids` (an erased account: accounts/erase.ts, after its tombstones are written), made
  * again from their events with the names of now. A reader's client draws a notice from its event; the sentence is what is left where it
- * cannot, and it keeps no name of someone who is gone. By the ids in the event, never by a name found in the words.
+ * cannot, and it keeps no name of someone who is gone. By the ids in the event, never by a name found in the words: so also where the
+ * sentence itself did not open. (Another word of the event that did not, a group's title, is quoted as the sentence for that.)
  */
 export async function renameInNotices(t: Tx, ids: readonly string[]): Promise<void> {
   const { rows } = await t.query<{ id: string; conversation_id: string; body: SystemEvent & { text: string } }>(
@@ -228,7 +230,7 @@ export async function renameInNotices(t: Tx, ids: readonly string[]): Promise<vo
   for (const r of rows) {
     // (An event no code writes any more has no sentence to be made again: left as it is.)
     const text = ((await renderNoticeDetail(t, r.conversation_id, r.body)) as { text?: string } | undefined)?.text;
-    if (text !== undefined && text !== r.body.text) await t.query("update messages set body = jsonb_set(body, '{text}', to_jsonb($2::text)) where id = $1", [r.id, text]);
+    if (text !== undefined && text !== r.body.text) await t.query("update messages set body = jsonb_set(body, '{text}', to_jsonb($2::text)) where id = $1", [r.id, givenUp(text)]);
   }
 }
 
@@ -421,25 +423,28 @@ export const ERRAND_LINES: Readonly<Record<string, string>> = {
   unsettled_b: "先谈到这里，还有没定的。",
 };
 /** What a line whose code is not in `ERRAND_LINES` says. */
-export const ERRAND_LINE_OTHER = "托办有了新进展";
+const ERRAND_LINE_OTHER = "托办有了新进展";
 
-type ErrandEvent = Extract<SystemEvent, { event: "errand" | "errand_received" | "errand_vault" | "errand_line" }>;
+export type ErrandEvent = Extract<SystemEvent, { event: "errand" | "errand_received" | "errand_vault" | "errand_line" }>;
+
+/** What an errand's notice says, {A}, {B}, {X} and {Y} where its names go: those of now (below), or those of the ask (errands/deliver.ts). */
+export const errandTemplate = (e: ErrandEvent): string =>
+  e.event === "errand"
+    ? "托办：{X}去找{Y}"
+    : e.event === "errand_received"
+      ? "{A}的{X}替{A}来找{Y}谈一件事"
+      : e.event === "errand_vault"
+        ? "保险箱里有几条这次可能用得上"
+        : Object.hasOwn(ERRAND_LINES, e.code)
+          ? ERRAND_LINES[e.code]!
+          : ERRAND_LINE_OTHER;
 
 /**
  * The sentence of an errand's notice: the four display names now, read by `errandId` in one statement; `某人` for one that is gone (no
  * such errand, or a deleted Agent).
  */
 async function errandNoticeDetail(q: Queryable, e: ErrandEvent): Promise<{ text: string; external?: ExternalNoticeMeta | ExternalNoticeMeta[] }> {
-  const template =
-    e.event === "errand"
-      ? "托办：{X}去找{Y}"
-      : e.event === "errand_received"
-        ? "{A}的{X}替{A}来找{Y}谈一件事"
-        : e.event === "errand_vault"
-          ? "保险箱里有几条这次可能用得上"
-          : Object.hasOwn(ERRAND_LINES, e.code)
-            ? ERRAND_LINES[e.code]!
-            : ERRAND_LINE_OTHER;
+  const template = errandTemplate(e);
   if (!/\{[ABXY]\}/.test(template)) return { text: template };
   // S8 (its switch on): B's card says what an external initiator or recipient is (§3.5), the line beside each — read by the same statement.
   const lined = e.event === "errand_received" && externalWire() !== null;

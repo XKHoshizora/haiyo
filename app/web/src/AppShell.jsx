@@ -340,7 +340,7 @@ export default function Shell() {
   let side = null;
 
   if (nav.section === "chat") {
-    list = <ChatList />;
+    list = <ChatList shown={!oneColumn || pane === "list"} />;
     if (visiting) main = <VisitChat key={nav.agentId} id={nav.agentId} />;
     // (Nothing to choose — a new account — the main pane offers the two next steps instead of 「选择一个会话开始聊天」.)
     else if (!conv)
@@ -349,7 +349,7 @@ export default function Shell() {
     // what was open or under way in them — a message's menu, whose 撤回 then took back a message of the chat before.)
     else if (nav.view === "profile") main = <GroupProfile key={conv.id} conv={conv} />;
     else {
-      main = <ChatView key={conv.id} conv={conv} covered={sideOver && nav.detailsOpen} />;
+      main = <ChatView key={conv.id} conv={conv} covered={sideOver && nav.detailsOpen} shown={!oneColumn || pane === "main"} />;
       if (nav.detailsOpen) side = <DetailsPanel conv={conv} />;
     }
   } else if (nav.section === "contacts") {

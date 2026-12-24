@@ -4,6 +4,7 @@ import { createReviewer } from "../src/memory/reviewer.ts";
 import { weight } from "../src/memory/weight.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
+import { saying } from "./helpers/holding.ts";
 import { scriptedJudge, type ScriptedAnswers } from "./helpers/judge.ts";
 import { holdGroupThenAgent, someoneWaits } from "./helpers/locks.ts";
 import { scriptedGateway } from "./helpers/models.ts";
@@ -1365,8 +1366,10 @@ describe("loose ends of the last review", () => {
     await night();
     const [chip] = await chips(w.owner, w.conv);
     // The owner mentions the parts again: +2 on one (seen on the 15th), +1 on the other (the 14th).
-    await db.query("update owner_notes set strength = strength + 2, seen_at = '2026-11-15 00:00:00+00' where owner_id = $1 and text = '喜欢茶'", [w.owner.id]);
-    await db.query("update owner_notes set strength = strength + 1, seen_at = '2026-11-14 00:00:00+00' where owner_id = $1 and text = '对花生过敏'", [w.owner.id]);
+    const again = async (part: string, more: number, seen: string) =>
+      db.query("update owner_notes set strength = strength + $2, seen_at = $3 where id = any($1::uuid[])", [await saying(db, part, "select id, text as words from owner_notes where owner_id = $1", [w.owner.id]), more, seen]);
+    expect((await again("喜欢茶", 2, "2026-11-15 00:00:00+00")).rowCount).toBe(1);
+    expect((await again("对花生过敏", 1, "2026-11-14 00:00:00+00")).rowCount).toBe(1);
     expect((await api(app, w.owner, "POST", `/api/agents/${w.agent.id}/memory/changes/${chip.system.changeId}/undo`)).status).toBe(200);
     const rows = await ownerNotes(w.owner.id);
     expect(rows.map((r) => r.text)).toEqual([SRC]);

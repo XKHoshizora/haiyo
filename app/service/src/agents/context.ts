@@ -23,7 +23,6 @@ import {
   GROUP_AGENTS_NAMED,
   GROUP_PEOPLE_NAMED,
   labelName,
-  labelSafe,
   newMark,
   NO_NAMESAKES,
   sameNamed,
@@ -47,6 +46,7 @@ import { baseOf, countPlaced, readSummary, shownSummary, stayOf, type PlacedRead
 import { askResultOf, hasExcerpt, mostRecent, toolCallsOf, withDeliveries, withReplay, type AskedFacts, type ReplayFacts, type ReplayScope } from "./replay.ts";
 import { DOCX_MIME, PDF_MIME } from "../attachments/making/document.ts";
 import { madeFiles } from "../attachments/making/store.ts";
+import { spokenSince, yourTurn } from "./friends/said-before.ts";
 import { XLSX_MIME } from "../attachments/making/table.ts";
 import { ASK_AGENT } from "./tools/ask.ts";
 import { GENERATE_IMAGE } from "./tools/image-words.ts";
@@ -66,11 +66,11 @@ import {
   entryText,
   FILE_MAX_CHARS,
   filesOf,
+  fitsWhole,
   fileText,
   IMAGE_MAX_BYTES,
   isAlbumEntry,
   holdsNewest,
-  minimalTokens,
   OPEN_FIRST,
   OPEN_WANTED,
   MODEL_IMAGE_MIMES,
@@ -163,6 +163,8 @@ export interface ContextRun {
     place?: "group" | "social";
     /** Those of the conversation who share a name (agents/names.ts `namesakesHere`): how everybody in it is called (`callName`). */
     namesakes?: Namesakes;
+    /** The one call the reply answers, when it does nothing else: other Agents who have just spoken are named to it, last (friends/said-before.ts). */
+    turn?: number;
   } | null;
   /**
    * The ratio the context is planned at (metering/tokens.ts `planRatio` of the model's learned ratio, read once by the
@@ -1356,8 +1358,8 @@ function speakersOf(list: readonly Loaded[]): Speaker[] {
 /** In the order things were answered: by `answers`, a reply after the owner's message it answers, then by seq. */
 const inAnsweredOrder = (list: readonly Loaded[]): Loaded[] => [...list].sort((a, b) => a.answers - b.answers || Number(a.reply) - Number(b.reply) || a.seq - b.seq);
 
-/** `inAnsweredOrder`, each as `shown` with `mark` (none: without labels). */
-const answeredOrder = (list: readonly Loaded[], mark: string | null = null): ContextEntry[] => inAnsweredOrder(list).map((l) => shown(l, mark));
+/** `inAnsweredOrder`, each as `shown`, without labels. */
+const answeredOrder = (list: readonly Loaded[]): ContextEntry[] => inAnsweredOrder(list).map((l) => shown(l, null));
 
 /** The indices promised to this question, before either file numbers or the merging of consecutive turns.
  * In the owner's chat a turn can span several lines, with an acknowledgement beside the answer. In a group adjacency
@@ -1448,8 +1450,7 @@ export function measureHistory(h: HistoryPlan, entries: ContextEntry[], ratio: n
     system = historySystem(h, h.base);
     budget = budgetWith(system);
   }
-  const newest = entries.findLast((e) => e.role === "user");
-  if (h.shown && newest && minimalTokens(newest, ratio) > budget) {
+  if (h.shown && !fitsWhole(entries, budget, ratio)) {
     h.shown = null;
     h.gap = h.earlier = true;
     system = historySystem(h, h.base);
@@ -1633,12 +1634,15 @@ export async function loadContext(
   // still here with a description to show. Weigh that whole call before fitting history and again with its number.
   for (const l of mostRecent(ordered, (l) => l.drawing)) l.drawn = true;
   for (const l of ordered) if (l.real || l.asked || l.drawn) l.entry = l.build(null, l);
-  let entries = ordered.map((l) => shown(l, mark));
+  // (An old message a call quotes, brought back from before the page, was not said just now.)
+  const spoken = ordered.filter((l) => ordinary.has(l)).map((l) => ({ seq: l.seq, agent: l.speaker === null || l.speaker.role === "Agent", as: l.speaker?.as ?? null }));
+  const last = run.group?.turn === undefined ? [] : yourTurn(spokenSince(spoken, run.group.turn));
+  const asShown = (): ContextEntry[] => [...ordered.map((l) => shown(l, mark)), ...last];
+  let entries = asShown();
   // The summary's passage goes first when, with it, the newest message would not fit whole (the mark, drawn with it there,
   // is in no part of what is left).
   let carried = summary;
-  const newest = [...entries].reverse().find((e) => e.role === "user");
-  if (summary !== null && newest !== undefined && minimalTokens(newest, ratio) > budget) {
+  if (summary !== null && !fitsWhole(entries, budget, ratio)) {
     carried = null;
     text = carrying(null)(mark ?? "", speakers);
     budget = budgetWith(text);
@@ -1661,7 +1665,7 @@ export async function loadContext(
     if (given.length > 0) {
       for (const r of given) earlierFiles.heard.add(r.id);
       for (const l of ordered) if (filesOf(l.entry).some((a) => earlierFiles.heard.has(a.id))) l.entry = l.build(null, l);
-      entries = ordered.map((l) => shown(l, mark));
+      entries = asShown();
       could = new ContextPlan(entries, budget, ratio, floor);
       could.keepOlder();
     }
@@ -1674,7 +1678,7 @@ export async function loadContext(
     // reading stopped. (The plan is made again with the labels as they are now: they are a little longer.)
     reserveCitations(run.refs, text, kept);
     for (const at of could.shownAt()) ordered[at]!.entry = ordered[at]!.build(run.refs, ordered[at]!);
-    entries = ordered.map((l) => shown(l, mark));
+    entries = asShown();
     could = new ContextPlan(entries, budget, ratio, floor);
     could.keepOlder();
   }
@@ -1708,8 +1712,8 @@ export async function loadContext(
     // never pay the writer for them or reserve a line claiming that anything is missing.
     if (reader.group && floor && messages > 0) {
       const restored = shownAt.filter((at) => {
-        const l = ordered[at]!;
-        return l.placed && l.answers > after && l.answers <= to;
+        const l = ordered[at];
+        return l !== undefined && l.placed && l.answers > after && l.answers <= to;
       });
       if (restored.length === messages) return null;
     }
@@ -2175,7 +2179,7 @@ export async function buildContext(
   // Search uses a single lower bound for what this run answers. An earlier exchange kept
   // word for word across a gap must not take the unseen part of the current turn out of
   // search too. Walk only the unbroken tail, before neighbouring messages merge into turns.
-  let first = stamps.length - 1;
+  let first = stamps.findLastIndex((s) => !loaded.entries[s.at]!.closes);
   while (first > 0 && stamps[first - 1]!.at + 1 === stamps[first]!.at) first--;
   const shownFrom = first < 0 ? null : (loaded.places[stamps[first]!.at] ?? null);
   // The record: what the turn left unread, then the plan's, then the calls kept from the model as their text only (recorded apart from what it

@@ -28,6 +28,7 @@ import {
   EmptyAgentHint,
   GroupReplying,
   GroupUnavailable,
+  NoModelNotice,
   HaltBar,
   IMAGE_HINT,
   RunStatusLine,
@@ -224,8 +225,8 @@ function useRoomForGroupName(head, title, picture) {
   }, [head, title, picture]);
 }
 
-/** `covered`: the details panel lies over the chat (AppShell.jsx `sideOver`). */
-export function ChatView({ conv, covered = false }) {
+/** `covered`: the details panel lies over the chat (AppShell.jsx `sideOver`); `shown`: on screen, not behind a phone's list. */
+export function ChatView({ conv, covered = false, shown = true }) {
   const { state, dispatch, actions } = useStore();
   const phone = usePhone();
   const oneColumn = useOneColumn();
@@ -276,7 +277,7 @@ export function ChatView({ conv, covered = false }) {
   useLayoutEffect(() => {
     previous.current = { id: conv.id, seq: conv.lastSeq, sending: last?.seq === null };
   }, [conv.id, conv.lastSeq, last?.seq]);
-  const search = useMessageSearch(searching ? query : "", (term, before) => actions.searchConversation(conv.id, { q: term, before }), conv.id, state.recalls);
+  const search = useMessageSearch(searching ? query : "", (term, before, signal) => actions.searchConversation(conv.id, { q: term, before, signal }), { scope: conv.id, recalls: state.recalls, shown });
   const showHits = searching && q !== "";
   const hits = useMemo(() => search.hits.map((m) => searchHitView(m, { meId: state.account?.id ?? null, now: Date.now() })), [search.hits, state.account?.id]);
   const jumpTo = useJumpTo();
@@ -516,7 +517,8 @@ export function ChatView({ conv, covered = false }) {
 
   // After the list changed: an older page keeps what was on screen where it was; otherwise a list that was at
   // the newest message stays there, and so does one where I just sent something. Scrolled up: no jump. (The end of
-  // the list also changes while an Agent's reply streams in, or its status line comes or goes: the same rule.)
+  // the list also changes while an Agent's reply streams in, or its status line comes or goes, or a message changes where it stands — an
+  // errand's card written out with its buttons: the same rule.)
   useLayoutEffect(() => {
     const list = listRef.current;
     if (!list) return;
@@ -535,7 +537,7 @@ export function ChatView({ conv, covered = false }) {
       lastTop.current = list.scrollTop;
       atBottom.current = true;
     }
-  }, [conv.id, firstId, last?.id, messages.length, detached, tail]);
+  }, [conv.id, firstId, last?.id, messages, detached, tail]);
 
   // An Agent's text shown rich once its tree has come (or plain again), and a reply being revealed at every frame,
   // change its height: a list that was at the newest message stays there — one read of its height, then the scroll (its
@@ -549,6 +551,8 @@ export function ChatView({ conv, covered = false }) {
     const end = list.scrollHeight;
     list.scrollTop = keep ? Math.min(end, list.scrollTop + Math.max(0, keep.getBoundingClientRect().top - list.getBoundingClientRect().top)) : end;
     lastTop.current = list.scrollTop;
+    // (Stopped short of the end for what is being read: it is read from here now, and the next change of the list leaves it alone.)
+    if (keep && list.scrollTop + list.clientHeight < end - 1) atBottom.current = false;
     return true;
   };
 
@@ -842,7 +846,7 @@ export function ChatView({ conv, covered = false }) {
         <div className="chat-search">
           <Search size={16} aria-hidden="true" />
           <input autoFocus value={query} maxLength={100} onChange={(e) => setQuery(e.target.value)} onKeyDown={e=>{if(isEscape(e)){setQuery("");setSearching(false);}}} placeholder="在本会话中搜索" aria-label="在本会话中搜索" />
-          <span className="muted">{showHits && search.status === "ready" ? `${hits.length}${search.more ? "+" : ""} 条结果` : ""}</span>
+          <span className="muted">{showHits && search.status === "ready" && (hits.length > 0 || !search.more) ? `${hits.length}${search.more ? "+" : ""} 条结果` : ""}</span>
           <IconBtn label="关闭会话搜索" onClick={()=>{setQuery("");setSearching(false);}}><X size={16}/></IconBtn>
         </div>
       )}
@@ -962,6 +966,7 @@ export function ChatView({ conv, covered = false }) {
       {watchingGroup && <AgentGroupBar key={`agent-group:${conv.id}`} conv={conv} />}
       {isObserved(conv) && conv.social?.kind === "friends" && <FriendChatBar key={`friends:${conv.id}`} conv={conv} />}
       {paused && <Notice tone="pause">{AGENT_PAUSED_TEXT}</Notice>}
+      {agentChat && !block && !paused && agent && <NoModelNotice agent={agent} />}
       {group && conv.agentsTalking && <HaltBar key={conv.id} conv={conv} />}
       {block?.reason === "no_access" && state.social?.groups && headAgentId && state.nav.visit?.id === headAgentId
         ? <VisitApproval key={conv.id} id={headAgentId} name={nameOf(state, headAgentId)} inChat />

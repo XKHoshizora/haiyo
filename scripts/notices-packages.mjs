@@ -69,11 +69,8 @@ const shared = {
   "@ant-design/icons-svg": "@ant-design/icons",
 };
 
-function mitTerms() {
-  const terms = read("LICENSE").match(/Permission is hereby granted[\s\S]+/);
-  if (!terms) throw new Error("The root MIT licence has changed. Review the fallback terms.");
-  return terms[0];
-}
+/** The MIT terms as everyone writes them, for a package that names that licence and ships no text. */
+const mitTerms = () => read("scripts/notices/mit-terms.txt");
 
 function packageNotice(app, key, entry) {
   const name = entry.name ?? key.split("node_modules/").at(-1);

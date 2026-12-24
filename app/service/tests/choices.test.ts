@@ -16,6 +16,7 @@ import { searchMessages } from "../src/agents/tools/search.ts";
 import { WEB_QUERY_PRIVATE } from "../src/agents/tools/web/tool.ts";
 import { api, befriend, group, signUp, type Actor } from "./helpers/actors.ts";
 import { latestRunId, mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
+import { lockMessages } from "./helpers/searches.ts";
 import { closeAllSockets, connect } from "./helpers/ws.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedGateway } from "./helpers/models.ts";
@@ -158,11 +159,15 @@ it("the label is plain in a push and quote, searchable with the question only he
   expect(line.text).toBe("[选项] 典雅");
   expect((await say(owner, room, "好", seq + 1)).replyTo.text).toBe(line.text);
   const search = "/search?q=" + encodeURIComponent("典雅");
-  const local = await api(app, owner, "GET", "/api/conversations/" + room + search);
-  expect(local.json.messages.map((x: {seq: number}) => x.seq)).toEqual([seq + 1, seq]);
-  expect((await api(app, owner, "GET", "/api" + search)).json.messages).toHaveLength(0);
-  const across = await api(app, owner, "GET", "/api/search?q=" + encodeURIComponent("你喜欢"));
-  expect(across.json.messages[0].card).toBeUndefined();
+  // (On words that lie open, and again on the same words locked.)
+  for (const lock of [false, true]) {
+    if (lock) await lockMessages(db);
+    const local = await api(app, owner, "GET", "/api/conversations/" + room + search);
+    expect(local.json.messages.map((x: {seq: number}) => x.seq)).toEqual([seq + 1, seq]);
+    expect((await api(app, owner, "GET", "/api" + search)).json.messages).toHaveLength(0);
+    const across = await api(app, owner, "GET", "/api/search?q=" + encodeURIComponent("你喜欢"));
+    expect(across.json.messages[0].card).toBeUndefined();
+  }
 });
 
 it("the next reply sees an expired unanswered card as a dated input fact", async () => {
@@ -264,6 +269,11 @@ it("later members cannot read a pre-join question through a tap, its quote or it
     id, agentId: agent.id, conversationId: where, ownerId: owner.id, place: where === room ? "group" : "own",
     refs: new RunRefs(), heardTo: quote.seq, mark: null,
   }, { query: "素朴" }, new AbortController().signal);
+  expect((await look(room)).found?.length).toBe(1);
+  expect((await look(agent.conversationId)).found).toBeUndefined();
+  // The same once every word is locked.
+  await lockMessages(db);
+  expect((await api(app, late, "GET", "/api/conversations/" + room + "/search?q=" + encodeURIComponent("典雅"))).json.messages).toHaveLength(0);
   expect((await look(room)).found?.length).toBe(1);
   expect((await look(agent.conversationId)).found).toBeUndefined();
 });
@@ -460,7 +470,8 @@ it("keeps both lone card calls privately and shows each once on the third reques
 
 it("retains the full dated fact without guessing an old call, even beside another replay", async () => {
   const { owner, room, seq } = await offer();
-  await db.query("update messages set body=jsonb_set(body,'{toolCalls}',(select jsonb_agg(c) from jsonb_array_elements(body->'toolCalls') c where c->>'name'='search_messages')) where conversation_id=$1 and seq=$2", [room, seq]);
+  const { body } = (await db.query<{ body: { toolCalls: Array<{ name: string }> } }>("select body from messages where conversation_id=$1 and seq=$2", [room, seq])).rows[0]!;
+  await db.query("update messages set body=$3::jsonb where conversation_id=$1 and seq=$2", [room, seq, JSON.stringify({ ...body, toolCalls: body.toolCalls.filter(c => c.name === "search_messages") })]);
   await say(owner, room, "再来");
   gateway.reply("好");
   await run();

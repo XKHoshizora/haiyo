@@ -1,9 +1,11 @@
 /* Several files in one message (design 2026-12-01 §7.3; pages/Messages.jsx `AlbumBody`). Its pictures in a grid of square cells cropped
-   from the middle, 2 px apart, inside the bubble's radius: 2 → two columns; 3 → one wide over two; 4 → two by two; 5-10 → three columns.
+   from the middle, 2 px apart, inside the bubble's radius: 1 (beside other files) → the whole width; 2 → two columns; 3 → one wide over two; 4 → two by two; 5-10 → three columns.
    On a phone the grid takes the bubble column (82% of the list); on a wider screen at most 480 px. Its other files are cards under it. */
 .album { display: flex; flex-direction: column; gap: 6px; width: 480px; max-width: 100%; min-width: 0; }
 .msg.mine .album { align-items: flex-end; }
 .album-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px; width: 100%; border-radius: 12px; overflow: hidden; background: var(--surface-solid); }
+.album-grid[data-cells="1"] { grid-template-columns: minmax(0, 1fr); }
+.album-grid[data-cells="1"] > .album-cell { aspect-ratio: 4 / 3; }
 .album-grid[data-cells="2"], .album-grid[data-cells="4"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .album-grid[data-cells="3"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .album-grid[data-cells="3"] > :first-child { grid-column: 1 / -1; aspect-ratio: 2 / 1; }

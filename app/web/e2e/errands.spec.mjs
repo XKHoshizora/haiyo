@@ -54,8 +54,7 @@ for (const [size, contextOptions] of SIZES) {
     const ann = await people.member("errA", { displayName: "阿夏", contextOptions });
     const bo = await people.member("errB", { displayName: "小林", contextOptions });
     await befriend(ann, bo);
-    // Milestone 2: X takes a further step only while A's points cover that step and one final page at their largest (limits.ts
-    // `stepCovered`; with the stub's prices about 17 points) — far above the suite's 1-point day, so A is given points for it.
+    // X's steps and its report are paid from A's points: more than the suite's 1-point day, so A is given some.
     await grantPoints(ann, "100");
     const x = await agentApi(ann, { name: "小记" });
     const y = await agentApi(bo, { name: "阿默" });

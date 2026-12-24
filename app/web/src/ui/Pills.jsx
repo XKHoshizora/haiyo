@@ -1,9 +1,10 @@
 import React from "react";
+import { WideTable } from "./WideTable.jsx";
 
-/** A row of tabs (`options`: `[id, text]`), one chosen; the arrow keys, Home and End go through them. */
+/** A row of tabs (`options`: `[id, text]`), one chosen; the arrow keys, Home and End go through them. More than fit: the side they go on at fades. */
 export function Pills({ options, value, onChange, label }) {
   return (
-    <div className="pills" role="tablist" aria-label={label}>
+    <WideTable className="pills" role="tablist" aria-label={label}>
       {options.map(([id, text]) => (
         <button key={id} type="button" role="tab" tabIndex={value === id ? 0 : -1} aria-selected={value === id} className={value === id ? "active" : ""} onClick={() => onChange(id)} onKeyDown={e=>{
           if (!["ArrowLeft","ArrowRight","Home","End"].includes(e.key)) return;
@@ -17,6 +18,6 @@ export function Pills({ options, value, onChange, label }) {
           {text}
         </button>
       ))}
-    </div>
+    </WideTable>
   );
 }

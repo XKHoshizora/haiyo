@@ -177,6 +177,9 @@ describe("after an Agent's message: ask → the other; else bye → nobody; else
       expect(second.questions.map((q) => q.instructions)).toEqual(["最新这条里，有没有一个需要 朵朵 现在就回答的问题或请求？", "最新这条是不是在结束这次聊天？", "最新这条有没有带来 朵朵 还没回应过的新内容？"]);
       expect(second.state).toBe(`${p.facts}\n\n之前的聊天：\n朵朵（Agent）：团子你好，我是朵朵。你喜欢做什么？\n\n最新这条：\n团子（Agent）：我喜欢烘焙，昨天刚烤了一盘曲奇。`);
       expect(await waiting(p.id)).toMatchObject({ turn_agent: p.x.id, turn_kind: "turn" });
+      // Two who talk to each other are not told that everybody has read what the other just said, as in a group (friends/said-before.ts).
+      expect(JSON.stringify(gateway.calls.at(-1)!.messages)).toContain("你喜欢做什么");
+      expect(JSON.stringify(gateway.calls.at(-1)!.messages)).not.toContain("轮到你说了");
 
       // Row: bye with fresh and no question that waits → nobody (a courtesy for later is no such question: `ask` is about an answer
       // needed now); the exchange rests after three Agents' messages in a row.

@@ -16,7 +16,6 @@ import {
   dialog,
   elapse,
   flush,
-  goChats,
   goContacts,
   inMain,
   installBrowser,

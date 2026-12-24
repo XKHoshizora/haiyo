@@ -1,3 +1,4 @@
+import { addressRanges, inAddress } from "../../../shared/mention-addresses.mjs";
 import type { ConversationType } from "../conversations/store.ts";
 import type { Queryable } from "../db.ts";
 import { AppError } from "../errors.ts";
@@ -5,6 +6,8 @@ import type { Mention, MentionsRead } from "../messages/model.ts";
 import { principalDisabledSql } from "../principals/active.ts";
 import { handleOf } from "../principals/store.ts";
 import { labelName } from "./runtime/prompt.ts";
+
+export { ADDRESS_PATTERN, addressRanges, inAddress } from "../../../shared/mention-addresses.mjs";
 
 /**
  * Who a mention means (Task M): decided once, when a message is sent — or, for an Agent's reply, posted — and stored
@@ -137,53 +140,6 @@ export function codeRanges(text: string): Range[] {
     if (start < to) out.push(...backtickSpans(text, start, to));
   }
   return out.sort((a, b) => a[0] - b[0]);
-}
-
-/**
- * The addresses of `text`, in which an `@name` is part of the address and names nobody (fix round 1, I-3: a name inside
- * an address is not someone being addressed): a URL — a scheme and `://`, or `www.`, then everything up to white space,
- * `<` `>` or a Chinese or Japanese mark (，。、）」“…, which nobody puts a space before: shared/addresses.mjs ends a link there
- * too) — and a Markdown link's target, `](` up to its `)` or white space. (An `@` right after `/` is an address too,
- * wherever it is: `inAddress`.) A scheme is tried only where a run of its characters begins (the lookbehind), so
- * a long run of letters is passed once: linear in the text (fix round 2, I-4; it was tried at every character of a run,
- * to the run's end each time). The web's copy (app/web/src/data/mentions.js) is this text exactly: both test suites
- * assert the shared table app/shared/address-cases.json (the pattern, and every case of `addressRanges` and
- * `inAddress`).
- */
-export const ADDRESS_PATTERN = /(?:(?<![A-Za-z0-9+.-])[A-Za-z][A-Za-z0-9+.-]*:\/\/|www\.)[^\s<>\u2010-\u2027\u3001-\u3003\u3008-\u3011\u3014-\u301f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65]*|\]\([^)\s]*/g;
-
-/**
- * `text` with every character of `taken` (the picked tags' ranges) as `_`: a tag's own text is never read as an address
- * — a person named `www.anna` or `a://b` is picked like anyone, the tag is decided by its id (tidy round, m-6) — while an
- * address that runs into a tag still holds it (`_` is no scheme character, no white space, no `<` `>` `)`). Ranges are
- * clamped to the text.
- */
-function withTagsHidden(text: string, taken: readonly Range[]): string {
-  if (taken.length === 0) return text;
-  let out = "";
-  let at = 0;
-  for (const [a, b] of [...taken].sort((x, y) => x[0] - y[0])) {
-    const from = Math.max(a, at);
-    const to = Math.min(b, text.length);
-    if (to <= from) continue;
-    out += text.slice(at, from) + "_".repeat(to - from);
-    at = to;
-  }
-  return out + text.slice(at);
-}
-
-/** The addresses of `text` (`ADDRESS_PATTERN`), in order; the text of `taken` (picked tags) is never read as one. */
-export function addressRanges(text: string, taken: readonly Range[] = []): Range[] {
-  return [...withTagsHidden(text, taken).matchAll(ADDRESS_PATTERN)].map((m) => [m.index!, m.index! + m[0].length] as const);
-}
-
-/**
- * Whether `[start, start + length)` of `text` is part of an address: right after a `/` (`example.org/@anna`), or
- * overlapping one of `ranges` (the text's `addressRanges`, found once for all its mentions). The web's `inAddress` is
- * the same test (the shared table).
- */
-export function inAddress(text: string, start: number, length: number, ranges: readonly Range[]): boolean {
-  return text[start - 1] === "/" || ranges.some(([a, b]) => start < b && start + length > a);
 }
 
 /** The backtick spans of `text` in `[from, to)` (`codeRanges`): an opening run's next run of the same length closes it. */

@@ -5,6 +5,7 @@ import { postingRun } from "../../messages/read.ts";
 import { handleOf } from "../../principals/store.ts";
 import { DISPLAY_NAME_MAX } from "../../schemas.ts";
 import { labelName, speakerRole } from "../runtime/prompt.ts";
+import { didOpen } from "../../words/lock.ts";
 import { fitted, hasItems, SECTIONS, shownForm, whoIn, type Item, type Passage, type Sections, type Speaker } from "./prompt.ts";
 
 /**
@@ -146,6 +147,8 @@ export interface Summary {
   fromSeq: number;
   uptoSeq: number;
   items: Sections | null;
+  /** Its words did not open (words/lock.ts): nothing is shown of it, and no job builds on it or writes over it. */
+  lost?: true;
 }
 
 /** An account id as `items` holds one (anything else is no account: such an item is not read). */
@@ -175,7 +178,7 @@ export async function readSummary(q: Queryable, conversationId: string, agentId:
     [conversationId, agentId],
   );
   const row = rows[0];
-  return row ? { fromSeq: Number(row.from_seq), uptoSeq: Number(row.upto_seq), items: storedItems(row.items) } : null;
+  return row ? { fromSeq: Number(row.from_seq), uptoSeq: Number(row.upto_seq), items: storedItems(row.items), ...(didOpen(row.items) ? {} : { lost: true }) } : null;
 }
 
 /**
@@ -226,7 +229,7 @@ export async function peopleNow(q: Queryable, r: PlacedReader, ids: readonly str
  * nothing of it fits. Read only: the row is never written back.
  */
 export async function shownSummary(q: Queryable, r: PlacedReader, s: Summary, maxWeight: number): Promise<Passage | null> {
-  if (s.items === null || !hasItems(s.items)) return null;
+  if (s.lost || s.items === null || !hasItems(s.items)) return null;
   const { items, people } = fitted(s.items, await peopleNow(q, r, whoIn(s.items)), maxWeight);
   return hasItems(items) ? shownForm(items, people) : null;
 }

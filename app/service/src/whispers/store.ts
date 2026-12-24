@@ -313,7 +313,7 @@ const mayTellSql = (w: string, ttlHours: number, ownRun: string): string =>
 
 /**
  * THE rule for whether a told reply of `found_elsewhere` whisper `w` may begin now — a press of 告诉他们
- * (`resolveWhisper`), a retry of its failed told reply (agents/runs.ts `retryInGroup`) and the told reply's own beginning
+ * (`resolveWhisper`), a retry of its failed told reply (agents/runs.ts `retryRun`) and the told reply's own beginning
  * (agents/tools/elsewhere.ts `toldHits`) all ask this, and nothing else: it reads open (stored open, not told, not
  * telling, not `ttlHours` old, a hit left to read), or `ownRunId` is the told reply that is telling it (a day may have
  * passed since its owner pressed). `telling` and `told` say why not, for the answer's refusal. Declined and expired are so

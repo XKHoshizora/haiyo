@@ -26,7 +26,7 @@ export async function runSweep(
   config: { uploadTotalTimeoutMs: number },
   log: SweepLogger,
   olderThanMinutes: number = DEFAULT_UNSENT_AFTER_MINUTES,
-  /** Pictures in chat: `keepStoredPictures` while the picture ledger is read (attachments/store.ts `retireOrphan`). */
+  /** Pictures in chat: `keepStoredPictures` while the picture ledger is read (attachments/store.ts `sweepOrphans`). */
   o: { keepStoredPictures?: boolean } = {},
 ): Promise<SweepCounts> {
   const unsent = await sweepOrphans(

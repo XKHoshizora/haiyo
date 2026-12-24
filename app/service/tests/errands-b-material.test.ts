@@ -158,7 +158,7 @@ describe("the material key", () => {
 
   it("a told reply (a told passage in its system text) is stored with material", async () => {
     const gateway = scriptedGateway();
-    const hook = createElsewhere({ db, config: app.deps.config, realtime: app.realtime, log: app.log });
+    const hook = createElsewhere({ db, searches: app.deps.searches, config: app.deps.config, realtime: app.realtime, log: app.log });
     const w = worker(gateway, hook);
     const { owner, agent, own } = await owned("emd");
     const mia = await signUp(app, "mia");
@@ -257,7 +257,7 @@ describe("a report in the run path", () => {
 
   it("is in no lookup elsewhere: a group's search that finds nothing finds no report either (no whisper)", async () => {
     const gateway = scriptedGateway();
-    const hook = createElsewhere({ db, config: app.deps.config, realtime: app.realtime, log: app.log });
+    const hook = createElsewhere({ db, searches: app.deps.searches, config: app.deps.config, realtime: app.realtime, log: app.log });
     const w = worker(gateway, hook);
     const { owner, agent, own } = await owned("emh");
     const mia = await signUp(app, "mia");

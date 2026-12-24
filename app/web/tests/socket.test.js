@@ -68,7 +68,9 @@ describe("openSocket", () => {
     ws.serverSend("not json");
     ws.serverSend(JSON.stringify([1, 2]));
     ws.serverSend(new ArrayBuffer(2));
-    expect(onEvent.mock.calls).toEqual([[{ type: "social" }]]);
+    // (Words that did not open: without the service's mark, as in an answer.)
+    ws.serverSend(JSON.stringify({ type: "remark", remark: "（这段内容打不开了）\uFDD2" }));
+    expect(onEvent.mock.calls).toEqual([[{ type: "social" }], [{ type: "remark", remark: "（这段内容打不开了）" }]]);
   });
 
   it("pings every 25 s and gives up on a socket that stayed silent for a whole interval", async () => {

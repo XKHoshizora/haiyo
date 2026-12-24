@@ -12,6 +12,7 @@ import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge, type ScriptedAnswers } from "./helpers/judge.ts";
 import { scriptedGateway } from "./helpers/models.ts";
+import { loseKey } from "./helpers/unopened.ts";
 import { closeAllSockets } from "./helpers/ws.ts";
 
 /**
@@ -29,7 +30,6 @@ const gateway = scriptedGateway();
 const judge = scriptedJudge();
 const { app, db, clock } = useApp({ env: SITE_ENV, models: gateway, judge, agentWorker: false, memory: true, config: { judge: JUDGE } });
 
-const MIN = 60_000;
 const memory = () => app.deps.memory!;
 const away = () => new JudgeError("network");
 /** Every question about a sorting is answered `p`; everything else a review asks, as it needs. */
@@ -160,6 +160,22 @@ describe("once it answers again", () => {
     const before = judge.calls.length;
     await sweep();
     expect(judge.calls).toHaveLength(before);
+  });
+
+  it("one whose words did not open is not asked about, and waits on until they do", async () => {
+    const w = await world();
+    const note = await write(w, "在看心理医生");
+    const back = await loseKey(db, "owner_notes.text", "id = $1", [note.id]);
+    // (Of the sentence that stands for the words the judgement would say that anybody may read it.)
+    judge.answer((state) => ({ sort: state.includes("医生") ? 0.05 : 0.95 }));
+    const before = judge.calls.length;
+    await sweep();
+    expect(judge.calls).toHaveLength(before);
+    expect(await row(note.id)).toMatchObject({ vault: true, waiting: true });
+    await back();
+    await sweep();
+    expect(sorted(before)).toEqual(["在看心理医生"]);
+    expect(await row(note.id)).toMatchObject({ vault: true, waiting: false });
   });
 
   it("the oldest comes first, whoever's it is, an Agent's own notes among them, each asked its own question", async () => {

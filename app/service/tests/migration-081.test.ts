@@ -27,7 +27,7 @@ const column = async (table: string, name: string) =>
   (await db.query<{ data_type: string; is_nullable: string }>("select data_type, is_nullable from information_schema.columns where table_schema = 'public' and table_name = $1 and column_name = $2", [table, name])).rows[0] ?? null;
 const relation = async (name: string) => (await db.query<{ t: string | null }>("select to_regclass($1)::text as t", [`public.${name}`])).rows[0]!.t !== null;
 const fn = async () => ((await db.query("select 1 from pg_proc where proname = 'message_file_names'")).rowCount ?? 0) > 0;
-/** What 081 adds, as one comparable picture. */
+/** What 081 adds, as one comparable picture. (Its index is there until 178 takes it: a search looks into no index of words any more.) */
 const picture = async () => ({
   coverage: await column("agent_runs", "attachment_coverage"),
   fingerprint: await column("messages", "client_fingerprint"),
@@ -36,7 +36,7 @@ const picture = async () => ({
   fn: await fn(),
   old007: await relation("messages_attachment_name_trgm_idx"),
 });
-const UP = { coverage: { data_type: "jsonb", is_nullable: "YES" }, fingerprint: { data_type: "text", is_nullable: "YES" }, expiries: true, index: true, fn: true, old007: true };
+const UP = { coverage: { data_type: "jsonb", is_nullable: "YES" }, fingerprint: { data_type: "text", is_nullable: "YES" }, expiries: true, index: false, fn: true, old007: false };
 const DOWN = { coverage: null, fingerprint: null, expiries: false, index: false, fn: false, old007: true };
 
 /** The file's Up section, as the runner reads it. */
@@ -111,9 +111,6 @@ describe("081: the files' names, the coverage record, the fingerprint and the to
       expect(names.rows.map((r) => r.names)).toEqual([null, "doc-1.pdf", "doc-2.pdf\x1fdoc-3.pdf"]);
       const hit = await db.query<{ seq: string }>("select seq::text from messages where conversation_id = $1 and message_file_names(body) ilike '%doc-3%'", [conv]);
       expect(hit.rows.map((r) => Number(r.seq))).toEqual([album.seq]);
-      // The index is the function's, with trigram ops (what search.ts will match on).
-      const def = (await db.query<{ indexdef: string }>("select indexdef from pg_indexes where indexname = 'messages_file_names_trgm_idx'")).rows[0]!.indexdef;
-      expect(def).toMatch(/gin \(message_file_names\(body\) gin_trgm_ops\)/);
     } finally {
       await runMigrations(url, { quiet: true });
     }

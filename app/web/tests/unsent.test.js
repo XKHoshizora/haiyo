@@ -440,7 +440,7 @@ describe("my message comes late, after the lookup had said there is none", () =>
     expect(env.model().pending).toEqual({});
   });
 
-  it("with the sync of the page loaded again, while the lookup is refused: one row, never 发送失败 beside it", async () => {
+  it("with the sync of the page loaded again, while the lookup is refused: one row, never 没发出去 beside it", async () => {
     const storage = memoryStorage();
     await (await saidAbsent(storage)).actions.sendStaged(D1, "你好");
     const sync = () => syncOf([direct(D1, ANN, { lastSeq: 4 })], [...range(D1, 1, 3), late()]);
@@ -452,7 +452,7 @@ describe("my message comes late, after the lookup had said there is none", () =>
     expect(again.model().pending).toEqual({});
   });
 
-  it("the page loaded again without it: still 发送失败, and nobody is asked again", async () => {
+  it("the page loaded again without it: still 没发出去, and nobody is asked again", async () => {
     const storage = memoryStorage();
     await (await saidAbsent(storage)).actions.sendStaged(D1, "你好");
     const again = await loaded({ storage });

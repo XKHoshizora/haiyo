@@ -130,7 +130,7 @@ export const REFUSAL_NOTE = "只限那次回复";
 type CardInput = z.input<typeof choiceInput> | z.input<typeof pollInput>;
 type StoredInput = Record<string, string> | DrawingInput | CardInput;
 export type StoredToolCall =
-  | { name: string; round: number; outcome: "ok"; terminal?: true; input?: StoredInput; bindings?: Record<string, string>; found?: number; pages?: number[]; excerpts?: Excerpt[] }
+  | { name: string; round: number; outcome: "ok"; terminal?: true; input?: StoredInput; bindings?: Record<string, string>; found?: number; lookedTo?: string; pages?: number[]; excerpts?: Excerpt[] }
   | { name: string; round: number; outcome: "refused"; error: string };
 /** A page's title and snippet as the model was handed them, cut (web text: untrusted, shown only inside a tool result). */
 export interface Excerpt {
@@ -295,7 +295,7 @@ export function storedToolCalls(trace: readonly ToolTrace[], refs: RunRefs | nul
   if (!trace.every((c, i) => Number.isSafeInteger(c.round) && c.round >= 1 && c.round <= ROUNDS_MAX && (i === 0 || c.round >= trace[i - 1]!.round))) return null;
   return trace.map((c): StoredToolCall => {
     if (c.outcome !== "ok") return { name: c.name, round: c.round, outcome: "refused", error: c.said !== undefined && REFUSAL_SENTENCES.has(c.said) ? c.said : UNUSABLE };
-    const found = c.name === SEARCH_MESSAGES ? { found: isCount(c.found, FOUND_MAX) ? c.found : 0 } : {};
+    const found = c.name === SEARCH_MESSAGES ? { found: isCount(c.found, FOUND_MAX) ? c.found : 0, ...(c.lookedTo === undefined ? {} : { lookedTo: c.lookedTo }) } : {};
     const pages = c.name === SEARCH_WEB ? { pages: (c.pages ?? []).filter((n) => Number.isSafeInteger(n) && n >= 1).slice(0, PAGES_MAX) } : {};
     // Of what a web search found, only its excerpt.
     const excerpts = c.name === SEARCH_WEB && Array.isArray(c.excerpts) && c.excerpts.length > 0 ? { excerpts: keptExcerpts(c.excerpts, refs) } : {};
@@ -328,7 +328,10 @@ function storedCall(v: unknown): StoredToolCall | null {
     call.input = v.input;
     if (isRecord(v.bindings) && Object.values(v.bindings).every((id) => typeof id === "string" && id !== "")) call.bindings = v.bindings as Record<string, string>;
   }
-  if (name === SEARCH_MESSAGES) return isCount(v.found, FOUND_MAX) ? { ...call, found: v.found } : null;
+  if (name === SEARCH_MESSAGES) {
+    if (!isCount(v.found, FOUND_MAX) || (v.lookedTo !== undefined && (typeof v.lookedTo !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(v.lookedTo)))) return null;
+    return { ...call, found: v.found, ...(v.lookedTo === undefined ? {} : { lookedTo: v.lookedTo }) };
+  }
   if (name === SEARCH_WEB) {
     const pages = v.pages ?? [];
     if (!Array.isArray(pages) || pages.length > PAGES_MAX || !pages.every((n) => Number.isSafeInteger(n) && n >= 1)) return null;
@@ -477,7 +480,8 @@ function resultOf(c: StoredToolCall, facts: ReplayFacts, real: boolean): unknown
     if (real && (c.excerpts ?? []).length > 0) return { about: TOOL_MATERIAL, results_returned_then: returned, excerpts: excerptsOf(c, facts), note: EXCERPT_NOTE, date: facts.day };
     return { results_returned_then: returned, text_kept_here: false, note: WEB_NOTE, sites: sitesOf(c.pages ?? [], facts), date: facts.day };
   }
-  if (c.name === SEARCH_MESSAGES) return { messages_found_then: c.found ?? 0, text_kept_here: false, note: MESSAGES_NOTE, date: facts.day };
+  // (Without the day a search came back to, "0 found" would read as "there is none".)
+  if (c.name === SEARCH_MESSAGES) return { messages_found_then: c.found ?? 0, ...(c.lookedTo === undefined ? {} : { looked_back_to: c.lookedTo }), text_kept_here: false, note: MESSAGES_NOTE, date: facts.day };
   if (c.name === MY_ACTIVITY) return { text_kept_here: false, note: "当时查过自己做过的事，详情需要重新查。", date: facts.day };
   if (c.name === ASK_AGENT) return askResultOf(facts.asked, facts.day);
   if (isCard(c.name)) return { state: "offered", date: facts.day };

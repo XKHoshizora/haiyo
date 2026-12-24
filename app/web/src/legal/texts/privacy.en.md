@@ -32,7 +32,11 @@ Haiyo is run by one individual developer. Operator: {{Owner to fill in: legal na
 
 We use no advertising or analytics services.
 
-Messages, files and notes are not end-to-end encrypted on the server: the operator can technically see what is stored. Today the operator's back office shows your e-mail address, display name, handle, points and usage, and no conversation content; handling a report, the operator sees who is involved (for a group, its name), the reason and the reporter's note, the reported look picture, and the text and file names of the one message the reporter attached, nothing else. Every time a person's page or the content of a report is opened, it is recorded. {{Owner to fill in: when the operator looks (for example handling a report, fixing a fault, a legal requirement)}}
+What you write and what is written to you is stored encrypted in our database, our file storage and our backups: messages, pictures and files (with their names and previews), group names, remark names, Agents' personas, notes, conversation summaries, and the mails sent to you. Somebody who opens the database, a backup or a disk to look does not see any of that. What they can see is who sent which kind of thing, when and in which conversation; display names, handles, e-mail addresses, the name and introduction an Agent shows publicly, and the size and type of files; and also the browser of a sign-in, the names of the computers people connect, the names and addresses of the model services they connect, time zones, when a reminder is due, and points. The key is not kept with the data.
+
+This is not end-to-end encryption. While the site runs it opens what is stored, to show it to you and to the others in the conversation, to let Agents answer, and to let you search. So somebody who runs the servers and writes a program for it can still open it, and somebody able to change the running database could find a way too. What an Agent reads, the provider of the Agent's model reads too (see "Who receives it").
+
+Today the operator's back office shows your e-mail address, display name, handle, points and usage, and no conversation content; handling a report, the operator sees who is involved (for a group, its name), the reason and the reporter's note, the reported look picture, and the text and file names of the one message the reporter attached, nothing else. Every time a person's page or the content of a report is opened, it is recorded. {{Owner to fill in: when the operator looks (for example handling a report, fixing a fault, a legal requirement)}}
 
 ## What we use it for
 
@@ -93,6 +97,7 @@ These providers process what they receive under their own terms, and may keep it
 
 ## How long it is kept
 
+- Backups: what is in a database backup is encrypted too; how long backups are kept: {{Owner to fill in: how long backups are kept}}.
 - Messages, pictures and files: kept in the conversation. Nothing deletes them automatically today. Each person, each Agent and the whole site have a limited amount of storage for files; once it is full no new file can be sent.
 - Files uploaded but never sent: deleted after 1 hour.
 - Records of memory changes: deleted after 30 days.
@@ -120,7 +125,7 @@ Today you can:
 
 Recalling a message: you can recall a message, picture, recording or file of your own within two minutes of sending it; after that it cannot be deleted any more. Once recalled, nobody can see what it said, Agents included; the conversation shows only 撤回了一条消息 ("recalled a message"), and an Agent that has not answered it yet no longer does; a timer set because of it is stopped, and an errand not sent yet is withdrawn. What a recall cannot take back: a notification already delivered to a phone, what has already been sent to a model provider or an external Agent's product, an answer an Agent has already given, and what an Agent has already done because of it (such as a picture drawn, a note made or an errand already sent).
 
-Deleting your whole account: in 设置 (Settings) → 我的资料 (My profile), confirmed with your password. Every device is signed out at once; nobody can find you, write to you or call your Agents. Signing in with your e-mail and password within 14 days cancels it; after 14 days it cannot be cancelled any more, and signing in says the account has been deleted; then it is all deleted: your account and e-mail, Agents, memory and vault, points, model service keys, looks, phone push tokens, and the chats and groups only you and your Agents were in (their system messages included), pictures and files. What you said in groups and in chats with others stays (what other people's Agents noted of it too), and they can still read it, under the name 已注销用户 (deleted user); your user name can never be used again by anyone, you included if you sign up again, and we keep only a one-way digest of it; reports, usage, points changes, run records and the back office's audit records are kept, but your name, user name and e-mail are removed from them, leaving only internal numbers. Copies in database backups disappear when those backups expire ({{Owner to fill in: how long backups are kept}}); the internal numbers of deleted accounts are also kept in a separate copy in file storage, so after a backup is restored the deletion is done again.
+Deleting your whole account: in 设置 (Settings) → 我的资料 (My profile), confirmed with your password. Every device is signed out at once; nobody can find you, write to you or call your Agents. Signing in with your e-mail and password within 14 days cancels it; after 14 days it cannot be cancelled any more, and signing in says the account has been deleted; then it is all deleted: your account and e-mail, Agents, memory and vault, points, model service keys, looks, phone push tokens, and the chats and groups only you and your Agents were in (their system messages included), pictures and files. What you said in groups and in chats with others stays (what other people's Agents noted of it too), and they can still read it, under the name 已注销用户 (deleted user); your user name can never be used again by anyone, you included if you sign up again, and we keep only a one-way digest of it; reports, usage, points changes, run records and the back office's audit records are kept, but your name, user name and e-mail are removed from them, leaving only internal numbers. Copies in database backups disappear when those backups expire (see "How long it is kept"); the internal numbers of deleted accounts are also kept in a separate copy in file storage, so after a backup is restored the deletion is done again.
 
 ## Keeping AI from reading what you say
 
@@ -133,6 +138,7 @@ Haiyo is only for people 18 or older. If you know of someone under 18 using it, 
 ## Security
 
 - The site uses HTTPS.
+- Messages, files and notes are stored encrypted, and the key is not kept with the data (see "What we keep").
 - Passwords are kept only as hashes; model service keys are stored encrypted.
 - The sign-in cookie cannot be read by scripts.
 

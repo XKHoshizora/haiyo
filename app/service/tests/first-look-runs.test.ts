@@ -123,6 +123,9 @@ async function confirm(a: Made, said = "现在可以出发了。想看看我的�
   gateway.reply(said);
   return run();
 }
+/** Of each reply with a picture, whether the call that made it was for the Agent's look. */
+const flagsOf = async (a: Made) =>
+  (await db.query<{ calls: Array<{ input: { as_look?: boolean } }> }>("select body -> 'toolCalls' as calls from messages where conversation_id = $1 and body ? 'attachment'", [a.conv])).rows.map((r) => r.calls[0]!.input.as_look);
 const lookRow = async (a: Made) => (await db.query<{ status: string; offer_seq: string | null }>("select status, offer_seq::text from agent_first_looks where agent_id = $1", [a.id])).rows[0];
 const latestRun = async (a: Made) => (await db.query<{ id: string }>("select id from agent_runs where conversation_id = $1 order by created_at desc limit 1", [a.conv])).rows[0]!.id;
 async function interviewing() {
@@ -384,8 +387,7 @@ describe("a look at creation", () => {
     await app.agentWorker.idle();
     expect((await siteJudged()) - before[0]!).toBe(judge.calls.length - before[1]!);
     expect(judge.calls.slice(before[1]).map((c) => c.questions[0]!.key)).toEqual(expect.arrayContaining(["asks", "portrait"]));
-    const saved = await db.query("select body #> '{toolCalls,0,input,as_look}' as flag from messages where conversation_id = $1 and body ? 'attachment'", [a.conv]);
-    expect(saved.rows.length === 1 && saved.rows[0]?.flag === true).toBe(true);
+    expect(await flagsOf(a)).toEqual([true]);
     await answer(a, "接着聊");
     gateway.reply("好。");
     const later = await run();
@@ -427,8 +429,7 @@ describe("a look at creation", () => {
     expect((await reply(a.owner, a.conv)).lookOffer).toBeUndefined();
     expect((await read(a)).look).toBeNull();
     expect(draws).toBe(1);
-    const saved = await db.query("select body #> '{toolCalls,0,input,as_look}' as flag from messages where conversation_id = $1 and body ? 'attachment'", [a.conv]);
-    expect(saved.rows.length === 1 && saved.rows[0]?.flag === false).toBe(true);
+    expect(await flagsOf(a)).toEqual([false]);
   });
 
   it("a decline cannot be turned into a portrait even by a mistaken tool call; every later reply is told it is over, and a later picture is ordinary", async () => {

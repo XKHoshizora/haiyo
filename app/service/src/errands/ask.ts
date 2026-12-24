@@ -8,17 +8,19 @@ import { agentModelOf, lockAgents } from "../agents/store.ts";
 import type { Config } from "../config.ts";
 import { lockConversation, lockConversationKeys, takenBack } from "../conversations/store.ts";
 import type { Db, Queryable, Tx } from "../db.ts";
+import type { Choice } from "../messages/choices.ts";
 import { notDesk } from "../messages/model.ts";
 import { modelUsable } from "../models/resolve.ts";
+import { didOpen, keyed } from "../words/lock.ts";
 import type { Notifier } from "../push/notify.ts";
 import { addContact } from "../social/agent-contacts.ts";
 import type { SocialEvents } from "../social/events.ts";
 import { orderedPair, lockPairs } from "../social/pair.ts";
 import type { Judge } from "../judge/client.ts";
 import { handleOf } from "../principals/store.ts";
-import { remarksGiven } from "../principals/remarks.ts";
+import { remarksGiven, withRemarks } from "../principals/remarks.ts";
 import { closedBySubject, discoverable, discoverableSql, reach } from "../social/reach.ts";
-import { type AskedAgent, type AskRecord, type KeyVerdict, readRecord, saidSha256, storeRecord, storeRetryChoices } from "./askback.ts";
+import { type AskedAgent, type AskRecord, forgetRecord, type KeyVerdict, readRecord, saidSha256, storeRecord, storeRetryChoices } from "./askback.ts";
 import { intentScored, reserveContinues, reserveIntent, saysNothing, saysWhat } from "./judge.ts";
 import { askerAdmissible, threadsReached } from "./limits.ts";
 import { ownerMayErrand } from "./owners.ts";
@@ -523,14 +525,11 @@ async function typedBy(deps: AskDeps, conversationId: string, ownerId: string, s
 }
 
 /**
- * What the tool answers: the seam's states (types.ts `ToolState`) and `with_files` (design 2026-12-01 §7.2) — the asking run's calls hold
- * the owner's messages with files and no text message: nothing is read, decided or stored (a 重试 answers it again). `with_files` belongs
- * in `ToolState` (types.ts, not this file's: the T6 report's written need); until it is there, `createAskTool` hands it through the seam's
- * narrower type. `person` (user test 2026-12-04, person.ts): no Agent was read and the words name the owner's friend, a person — stored
- * as a `not_named` row with the record's reason `person` (079's outcome check is frozen), answered `person` with `handles` (at most
- * `PERSON_HANDLES_MAX` of that friend's Agents the asking Agent could be sent to).
+ * What the tool answers: the seam's states (types.ts `ToolState`), and two of an errand to a person (`personAnswered`): `unreachable`, a
+ * friend no way leads to (stored as `not_named`, the record's reason `unreachable`: 079's outcome check is frozen), and `held`, the card
+ * to them waiting for the owner's look (not stored).
  */
-export type AskState = ToolState | "with_files" | "unreachable" | "held";
+export type AskState = ToolState | "unreachable" | "held";
 
 /**
  * An errand to a person, P1: who an answer is about, for the Agent to tell its owner — every choice of an
@@ -601,8 +600,7 @@ export function createAskTool(deps: AskToolDeps): AskTool {
     const answer = { ...decided, ...(pointed ? { buttons: pointed } : {}) };
     deps.log.info({ metric: "errand_gate", state: answer.state, ...(reason ? { reason } : {}) }, "an errand was asked for");
     // R-a: a first contact reaches the asking Agent as such, so that it asks in its own words whether to contact that Agent (the seam's
-    // `AskTool` type has no field for it yet — the lane report's need; the object carries it). (`with_files` is not in the seam's
-    // `ToolState` yet: `AskState`.)
+    // `AskTool` type has no field for it: the object carries it).
     // P1: several recipients named (`several`) reach it as such too: it is told one
     // at a time.
     // P1 fix round 1, F: `not_named` with cross-owner errands off reaches it as `own_only` — it can
@@ -629,17 +627,23 @@ interface Tapped {
 }
 
 async function tappedOf(q: Queryable, run: Run, seq: number): Promise<Tapped | null> {
-  const { rows } = await q.query<{ id: string; kind: string; ask: string; call_seqs: string[] }>(
-    `select p.id, p.kind, i.id as ask, i.call_seqs::text[] as call_seqs
+  const { rows: [tap] } = await q.query<{ card: Pick<Choice, "ask" | "who"> | null; option: number | null }>(
+    `select q.body -> 'card' as card, (a.body ->> 'option')::int as option
        from messages a
        join message_cards c on c.answer_id = a.id and c.conversation_id = a.conversation_id and c.agent_id = $3 and c.asked_id = $4
        join messages q on q.id = c.message_id
-       join errand_instructions i on i.id::text = q.body -> 'card' ->> 'ask' and i.own_conversation_id = a.conversation_id and i.outcome = 'ambiguous'
-       join principals p on p.id::text = q.body -> 'card' -> 'who' ->> (a.body ->> 'option')::int
       where a.conversation_id = $1 and a.seq = $2 and a.kind = 'tap' and a.sender_id = $4`,
     [run.conversationId, seq, run.agentId, run.ownerId],
   );
-  const r = rows[0];
+  const who = tap?.card?.who?.[tap.option ?? -1];
+  if (!tap?.card?.ask || !who || !didOpen([tap.card.ask, who])) return null;
+  // (By the card as it was read: what a card keeps is locked in the database, and no statement can join by it.)
+  const { rows: [r] } = await q.query<{ id: string; kind: string; ask: string; call_seqs: string[] }>(
+    `select p.id, p.kind, i.id as ask, i.call_seqs::text[] as call_seqs
+       from errand_instructions i join principals p on p.id = $3
+      where i.id = $1 and i.own_conversation_id = $2 and i.outcome = 'ambiguous'`,
+    [tap.card.ask, run.conversationId, who],
+  );
   if (r === undefined) return null;
   return { id: r.id, person: r.kind === "human", callSeqs: r.call_seqs.map(Number), turns: (await readRecord(q, r.ask))?.turns ?? 1 };
 }
@@ -876,7 +880,7 @@ async function dropInterim(deps: AskDeps, run: Run, row: StoredRow, maxSeq: numb
   await deps.db.tx(async (t) => {
     await lockInstruction(t, run.conversationId, maxSeq);
     const gone = await t.query("delete from errand_instructions where id = $1 and outcome = 'not_named' returning id", [row.id]);
-    if (gone.rows.length > 0) await t.query("delete from errand_marks where key like $1", [`errand-ask:${row.id}:%`]);
+    if (gone.rows.length > 0) await forgetRecord(t, row.id);
   });
 }
 
@@ -1090,7 +1094,7 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[], until
   let whole: string | null = null;
   /** An earlier turn it joins was meant for one of those it now fits only (`AskRecord.apart`). */
   let apart = false;
-  const digest = (): string => saidSha256(whole ?? said);
+  const digest = (): string => keyed(run.conversationId, saidSha256(whole ?? said));
   let reading: Reading;
   let clarify: Clarify | undefined;
   /** R-f: the ask-back's mapping — every Agent it holds with its keys as shown — when this turn answers it. */
@@ -1136,7 +1140,7 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[], until
   /**
    * Stores a terminal outcome for this instruction, with its record, under its lock (`lockInstruction`) — the copy whose insert wins keeps
    * its outcome (the unique row decides) — and answers what is stored, whole. `outcome`: what the row stores, when the answer's state is
-   * not one (`person` is stored `not_named`, its record saying `person`). Recalled while it was being understood: nothing is stored, as
+   * not one (`unreachable` is stored `not_named`, its record saying `unreachable`). Recalled while it was being understood: nothing is stored, as
    * `askForAgent` asks of nobody. A recall forgets the names typed in a message only from the records it finds (askback.ts `forgetAskedFrom`),
    * so one stored after it would keep them.
    */
@@ -1241,8 +1245,7 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[], until
     const rows = people ? [...agents, ...(await friendRows(q, run.ownerId, stored))] : agents;
     // 备注名, slice 2: the names A gave these candidates are names of theirs here — this is A's own conversation (the tool is offered
     // nowhere else). Read through the same reader as the rows (`redecide`'s transaction sees an edit made meanwhile).
-    const remarks = await remarksGiven(q, run.ownerId, rows.map((r) => r.id));
-    return remarks.size === 0 ? rows : rows.map((r) => (remarks.has(r.id) ? { ...r, remark: remarks.get(r.id)! } : r));
+    return withRemarks(q, run.ownerId, rows);
   };
   const back = await askBackFor(deps, run, seqs);
   if (back === "unreadable") {

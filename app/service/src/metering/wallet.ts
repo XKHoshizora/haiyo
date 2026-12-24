@@ -57,13 +57,10 @@ export function modelPartOf(row: PoolRow): Part | null {
   return partsOf(row)[0] ?? null;
 }
 
-/** The columns `rowOf` reads, of `agent_runs` (`a` its alias, or none). */
-export const poolColumns = (a = ""): string => {
-  const p = a === "" ? "" : `${a}.`;
-  return `${p}id, ${p}money_rule, ${p}charge_to, ${p}hold_micro::text as hold, ${p}web_micro::text as web, ${p}hold_over_micro::text as over`;
-};
+/** The columns `rowOf` reads, of `agent_runs`. */
+export const POOL_COLUMNS = "id, money_rule, charge_to, hold_micro::text as hold, web_micro::text as web, hold_over_micro::text as over";
 
-/** What `poolColumns` selects. */
+/** What `POOL_COLUMNS` selects. */
 export interface PoolColumns {
   id: string;
   money_rule: number;
@@ -73,7 +70,7 @@ export interface PoolColumns {
   over: string;
 }
 
-/** A row `poolColumns` selected, as the pool reads it. */
+/** A row `POOL_COLUMNS` selected, as the pool reads it. */
 export const rowOf = (r: PoolColumns): PoolRow => ({
   id: r.id,
   moneyRule: Number(r.money_rule),
@@ -93,7 +90,7 @@ export const rowOf = (r: PoolColumns): PoolRow => ({
  */
 export async function readParts(q: Queryable, ownerId: string, except: string | null = null, pictures = false): Promise<Part[]> {
   const { rows } = await q.query<PoolColumns>(
-    `select ${poolColumns()} from agent_runs
+    `select ${POOL_COLUMNS} from agent_runs
       where owner_id = $1 and status = 'running' and hold_micro > 0 and charge_to is distinct from 'memory' and id is distinct from $2::uuid
       order by id`,
     [ownerId, except],

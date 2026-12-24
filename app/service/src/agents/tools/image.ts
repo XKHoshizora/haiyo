@@ -15,6 +15,7 @@ import type { ToolSpec } from "../../models/gateway.ts";
 import { cleanModelText } from "../../schemas.ts";
 import { guardHitBeyond, type GuardedText } from "../../vault/verbatim.ts";
 import { askerLine, readPrefix } from "../context.ts";
+import { cut } from "../exchange.ts";
 import { UNUSABLE } from "../runtime/loop.ts";
 import type { ToolOutcome } from "../runtime/port.ts";
 import { fileNumber, type RunRefs } from "./refs.ts";
@@ -428,13 +429,13 @@ async function tellsWhich(judge: Judge | null | undefined, pictures: number, own
 /** What others in the group (not the owner, not this Agent) said in text shortly before the message at `seq`, oldest first. */
 async function othersSaid(db: Pick<Db, "query">, scope: Scope, seq: number): Promise<string[]> {
   const { rows } = await db.query<{ text: string }>(
-    `select left(m.body->>'text', $6) as text from messages m
+    `select m.body->>'text' as text from messages m
       where m.conversation_id = $1 and m.seq < $2 and m.seq >= $2 - $5::int and m.sender_id <> $3 and m.sender_id <> $4
         and m.kind <> 'system' and coalesce(m.body->>'text', '') <> ''
-      order by m.seq desc limit $7`,
-    [scope.conversationId, seq, scope.ownerId, scope.agentId, OTHERS_WINDOW, OTHERS_LINE_MAX, OTHERS_LINES],
+      order by m.seq desc limit $6`,
+    [scope.conversationId, seq, scope.ownerId, scope.agentId, OTHERS_WINDOW, OTHERS_LINES],
   );
-  return rows.map((r) => r.text).reverse();
+  return rows.map((r) => cut(r.text, OTHERS_LINE_MAX)).reverse();
 }
 
 /**

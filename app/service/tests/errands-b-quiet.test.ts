@@ -139,8 +139,10 @@ const BEFORE_SHAPES: Record<string, string> = {
   // `socialOff` keep their fingerprints.
   // 2026-12-24: a signed-in request reads its session and its login in one statement where it took two (auth/auth.ts): one statement less
   // and one TEXT changed in each of these but `pause` and `socialOff`, which make no request. Locks unchanged.
+  // 2026-12-24 (a search of locked words, messages/search.ts): `ownTool`'s search reads one batch of messages where it asked for those that
+  // match: one statement for one, so the counts are unchanged; no lock. (Found something, it would read that in one statement more.)
   own: "f51bb7579a7e328e",
-  ownTool: "6fc79b84e7f189f9",
+  ownTool: "fe73883a44111cd8",
   ownAsk: "f51bb7579a7e328e",
   group: "0ff4f16a398effbe",
   // 2026-12-23 (who may be told what, migration 175): measured before and after — the counts are unchanged and only the TEXT of the two
@@ -153,7 +155,8 @@ const BEFORE_SHAPES: Record<string, string> = {
   socialOff: "64031ddbc4b8d7c7",
 };
 /**
- * Several attachments in one message, step 0 (design 2026-12-01; integrated by T4). Six statements' TEXT changed on these paths; each
+ * Several attachments in one message, step 0 (design 2026-12-01; integrated by T4). Six statements' TEXT changed on these paths (one of them the
+ * search's, which is another since 2026-12-24); each
  * scenario still makes 070c83b's (and 40fd7def's) statement count and lock count, measured equal before these entries were added: own
  * 90/24, ownTool 109/28, ownAsk 90/24, group 121/28, social 116/29, interjection 19/4. None of the new text takes a row lock (no
  * `for update` / `for share` in it). The fragments are written out here as in the source, with only the helpers that are older than
@@ -180,25 +183,6 @@ const MULTIATTACH_KNOWN: ReadonlyArray<readonly [now: string, before: string, wh
        ) covered on true`)}`,
     "",
     "multiattach T1 (S4): the coverage projection's lateral join, read-only, inside the same statement",
-  ],
-  // T1, messages/search.ts `searchRows` (S5, S6; the search tool's round in ownTool): the kind, every file's id and name, the names'
-  // match through 081's indexed `message_file_names` in place of 007's single name.
-  ["m.sender_id, m.kind, m.body ->> ? as text,", "m.sender_id, m.body ->> ? as text,", "multiattach T1 (S6): searchRows returns the kind"],
-  [
-    // (Pictures in chat, IMG-17a: for every kind — a reply's picture is a text message's file — the same one statement, no lock.)
-    `${shapeOf(`(select coalesce(jsonb_agg(jsonb_build_object('id', f ->> 'id', 'name', f ->> 'name') order by o), '[]'::jsonb)
-               from jsonb_array_elements(${attachmentsSql("m")}) with ordinality as af (f, o)) as attachments,`)}`,
-    "case when m.kind = ? then m.body -> ? end as attachment,",
-    "multiattach T1 (S6): searchRows returns every file's id and name (attachmentsSql) in place of the one attachment",
-  ],
-  ["or message_file_names(m.body) ilike $", "or ((m.body -> ?) ->> ?) ilike $", "multiattach T1 (S5): the names are matched through 081's message_file_names"],
-  [
-    `conversation_type, ${shapeOf(`coalesce((m.body ->> 'text') ilike $3 escape '\\', false) as text_matched,
-            (select coalesce(jsonb_agg(f ->> 'id' order by o), '[]'::jsonb)
-               from jsonb_array_elements(${attachmentsSql("m")}) with ordinality as af (f, o)
-              where (f ->> 'name') ilike $3 escape '\\') as matched_files`)}`,
-    "conversation_type",
-    "multiattach T4 part 3 item 6: the search tool's statement also says what it matched of each row (searchRows `matched`), read-only",
   ],
   // T2, agents/context.ts `loadPage`: the context's page read.
   [
@@ -685,6 +669,11 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
     "select ratio, samples, line_samples, est_mean, rep_mean, est_var, est_cov from token_ratios where key = $1",
     "select ratio, samples from token_ratios where key = $1",
     "a model's ratio is read with how its count grows (metering/tokens.ts `readRatio`, migration 176): the same one row, no statement more",
+  ],
+  [
+    "select id, conversation_id, principal_id, role, joined_seq, read_seq from memberships",
+    "select id, conversation_id, principal_id, role, joined_seq, left_seq, read_seq from memberships",
+    "a current membership is read without `left_seq`, which is null in every row read (conversations/store.ts `currentMembership`): a column less",
   ],
   // (Last: the entries above spell some statements by calling today's helpers — L3's `lookSeenSql` — whose text holds the disable's
   // predicate; these then take it out of the statements no entry above rewrote.)

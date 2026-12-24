@@ -408,9 +408,7 @@ export function start(
     }
     if (!res) return;
     const before = getModel();
-    // What was removed while this client was away (a recall, an operator's removal) is not among the newest messages it just read:
-    // the service lists the recent removals, and a copy held anywhere, however old, loses its words like on the live push.
-    setModel((res.removed ?? []).reduce((m, r) => applyRemoved(m, r.conversationId, r.seq, r.recalled === true), applySync(before, res)));
+    setModel(applySync(before, res));
     // Agent conversations: the run of each new one (of every one, the first time on this connection), the Agent of
     // one not known yet (made in another tab), and on a reconnect the cards still open.
     // (Only noted here; they are loaded once the connection is live, see `pumpAgents`.)
@@ -674,9 +672,10 @@ export function start(
     await refreshMessages(my, conversationId, seqs);
   }
 
-  /** Whether the service is to be asked how much is unread there (model.js `countAnswered`); noted among the needs. */
+  /** Whether the service is to be asked how much is unread there (model.js `countUnread`: only once it has my marker); noted among the needs. */
   function needsCount(id) {
-    const asked = getModel().conversations[id]?.recount === true;
+    const conv = getModel().conversations[id];
+    const asked = conv?.recount === true && conv.readSeq <= conv.serverReadSeq;
     if (asked) need.convs.add(id);
     return asked;
   }
@@ -847,6 +846,7 @@ export function start(
         const mine = event.principalId === model.me?.id;
         const next = mine ? setRead(model, event.conversationId, event.seq) : setPeerRead(model, event.conversationId, event.seq);
         if (next !== model) setModel(next);
+        needsCount(event.conversationId);
         return;
       }
       case "agent":
@@ -863,6 +863,7 @@ export function start(
         return;
       case "removed":
         setModel(applyRemoved(model, event.conversationId, event.seq, event.recalled === true));
+        needsCount(event.conversationId);
         return;
       case "remark":
         // My own 备注名 for someone, changed on another device of mine (or this one): as it is now, wherever they are held. Only my own
