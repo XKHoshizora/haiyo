@@ -44,7 +44,7 @@ export const SAID_AT = 0.75;
 /** From here on it was for this one time, and nothing is kept, however sure it is that they agreed. */
 export const ONCE_AT = 0.5;
 /** Either question without an answer: no. */
-export const saidSo = (answers: Answers, at: number = SAID_AT): boolean => read(answers, "said") >= at && read(answers, "once") < ONCE_AT;
+export const saidSo = (answers: Answers): boolean => read(answers, "said") >= SAID_AT && read(answers, "once") < ONCE_AT;
 
 /**
  * Do they say in these lines, over the same state, that `person` is not to be told of `matter` any more? Asked where the Agent answered them
@@ -74,7 +74,7 @@ export const UNTELL_QUESTIONS: readonly Question[] = [
 ];
 export const UNTELL_AT = 0.5;
 /** Either is enough; one without an answer ends nothing by itself. */
-export const untold = (answers: Answers, at: number = UNTELL_AT): boolean => read(answers, "untell") >= at || read(answers, "nothing") >= at;
+export const untold = (answers: Answers): boolean => read(answers, "untell") >= UNTELL_AT || read(answers, "nothing") >= UNTELL_AT;
 
 /**
  * Does everything in a note fall within what the owner allowed this person about this matter? Three questions for each note
