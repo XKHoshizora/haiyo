@@ -1,8 +1,8 @@
 // What a finger really has of the small controls of an Agent's chat, at the narrowest phone and at an ordinary one: 44 px each way, by the point it
 // touches (support/touch.mjs). They are drawn smaller, and reach further than they are drawn: whether that reach is there, only the page can say.
 import { test, expect } from "./support/fixtures.mjs";
-import { uniq } from "./support/accounts.mjs";
-import { agentMessagesWith, openChat, sendText } from "./support/app.mjs";
+import { befriend, uniq } from "./support/accounts.mjs";
+import { agentMessagesWith, goTo, openChat, sendText } from "./support/app.mjs";
 import { canControlService } from "./support/control.mjs";
 import { modelStub } from "./support/model-stub.mjs";
 import { agentApi } from "./support/tools.mjs";
@@ -35,3 +35,49 @@ for (const width of [320, 390]) {
     }
   });
 }
+
+/** Ann on a phone of 390 px, and three friends of hers. */
+async function withFriends(people) {
+  const ann = await people.member("Ann", { contextOptions: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 } });
+  const names = [];
+  for (const label of ["Bo", "Cy", "Di"]) {
+    const friend = await people.member(label, { open: false });
+    await befriend(ann, friend);
+    names.push(friend.displayName);
+  }
+  return { page: ann.page, names };
+}
+
+/** 新建 → 发起群聊: the rows of its list. */
+async function openPicker(page) {
+  await goTo(page, "消息");
+  await page.getByRole("button", { name: "新建", exact: true }).click();
+  await page.getByRole("button", { name: "发起群聊" }).click();
+  const rows = page.getByRole("dialog", { name: "发起群聊" }).locator(".checks label");
+  await expect(rows).toHaveCount(3);
+  return rows;
+}
+
+test("of boxes one under another each takes a finger, and none of its neighbour's", async ({ people }) => {
+  const { page, names } = await withFriends(people);
+  const rows = await openPicker(page);
+  for (const row of await rows.all()) expect((await hitArea(row)).height).toBeGreaterThanOrEqual(43);
+  await page.keyboard.press("Escape");
+
+  await openChat(page, names[0]);
+  await page.getByRole("button", { name: "会话资料" }).click();
+  const choices = page.locator(".side-choices > .check");
+  await expect(choices).toHaveText(["消息免打扰", "置顶聊天"]);
+  for (const row of await choices.all()) expect((await hitArea(row)).height).toBeGreaterThanOrEqual(43);
+});
+test("the list of 发起群聊 keeps its place while one ticks", async ({ people }) => {
+  const { page } = await withFriends(people);
+  const rows = await openPicker(page);
+  // Three taps where the rows stood before the first of them.
+  const places = await rows.evaluateAll((all) => all.map((row) => row.getBoundingClientRect().toJSON()));
+  for (const [i, place] of places.entries()) {
+    await page.touchscreen.tap(place.x + 60, place.y + place.height / 2);
+    await expect(rows.nth(i).getByRole("checkbox")).toBeChecked();
+  }
+  expect(await rows.evaluateAll((all) => all.map((row) => row.getBoundingClientRect().toJSON()))).toEqual(places);
+});

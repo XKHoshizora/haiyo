@@ -341,6 +341,24 @@ it("a closed poll is sent again on departure and on erasure after departure", as
   expect((await changed(left.version)).message.card.voters[0].name === "已注销用户").toBe(true);
 });
 
+it("one who was taken out and brought back is not called 已退群, and is still neither awaited nor able to answer", async () => {
+  const { owner, guest, other, room, ask } = await prepare();
+  const seq = await ask(owner);
+  await answer(guest, room, seq, 0);
+  const socket = await connect(app, owner);
+  const next = async (old: number) => (await socket.next(f => f.cardUpdate && f.message?.seq === seq && f.message.card.version > old, { timeoutMs: 5000 })).message.card;
+  const { version } = (await read(owner, room, seq)).card;
+  const { name } = (await read(owner, room, seq)).card.voters[0];
+  for (const who of [guest, other]) expect((await api(app, owner, "DELETE", "/api/conversations/" + room + "/members/" + who.id)).status).toBe(200);
+  let card = await next(version);
+  while (card.eligible !== 2) card = await next(card.version);
+  expect(card.voters[0].name).toBe(name + "（已退群）");
+  for (const who of [guest, other]) expect((await api(app, owner, "POST", "/api/conversations/" + room + "/members", { principalId: who.id })).status).toBe(201);
+  while (card.voters[0].name !== name) card = await next(card.version);
+  expect([card.eligible, card.counts]).toEqual([2, [1, 0]]);
+  expect((await answer(other, room, seq, 1)).status).toBe(409);
+});
+
 it("a different asker gets the open poll and latest recent result once each beyond a busy page", async () => {
   const { owner, guest, other, room, ask } = await prepare();
   await ask(guest, { ...input, question: "最早" });

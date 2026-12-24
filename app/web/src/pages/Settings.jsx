@@ -10,7 +10,7 @@ import { ME } from "../data/identities.js";
 import { BLOCK_MEANS } from "../data/blockCopy.js";
 import { dayText, profileErrorText } from "../data/errorTexts.js";
 import { displayName as displayNameProblem, handle as handleProblem } from "../auth/validation.js";
-import { entity, nameOf } from "../state/selectors.js";
+import { entity, hasUnsent, nameOf } from "../state/selectors.js";
 import { Avatar, Btn, Field, KV, Modal, Reason, Switch, Tag } from "../ui/primitives.jsx";
 import { ListHeader } from "./ChatList.jsx";
 import { BlockModal } from "./BlockModal.jsx";
@@ -41,15 +41,40 @@ const LEGAL_ROWS = [
   ["contact", "support@haiyo.org、举报"],
 ];
 
-/** What signs the account out (the profile page's button, and the 设置 list where it stands alone): null outside the sign-in gate. */
+/**
+ * What signs the account out, asked about once (the profile page's button, and the 设置 list where it stands alone): `ask()`, and the
+ * `dialog` to draw; null outside the sign-in gate. It says what is lost only when something is.
+ */
 function useSignOut() {
-  const { dispatch } = useStore();
+  const { state, dispatch } = useStore();
   const session = useSession();
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
   if (!session) return null;
-  return async () => {
+  const close = () => !busy && setAsking(false);
+  const signOut = async () => {
+    setBusy(true);
     const result = await session.signOut();
-    if (!result.ok) dispatch({ type: "toast", text: "退出登录失败，请检查网络后重试" });
+    if (result.ok) return;
+    setBusy(false);
+    dispatch({ type: "toast", text: "退出登录失败，请检查网络后重试" });
   };
+  const dialog = asking && (
+    <Modal
+      title="退出登录？"
+      onClose={close}
+      locked={busy}
+      footer={
+        <>
+          <Btn data-autofocus onClick={close} disabled={busy}>取消</Btn>
+          <Btn variant="danger" onClick={signOut} disabled={busy}>{busy ? "退出中…" : "退出登录"}</Btn>
+        </>
+      }
+    >
+      {hasUnsent(state) && <p>还没发出的内容会丢失。</p>}
+    </Modal>
+  );
+  return { ask: () => setAsking(true), dialog };
 }
 
 /** A settings entry: a row of the list's own style, its chevron saying that it opens. With `href` it is a link to a public page, in a new tab. */
@@ -191,11 +216,12 @@ export function SettingsList() {
         {/* (In one column no profile page is open beside this list: the way out of the account is here.) */}
         {oneColumn && signOut && (
           <li>
-            <button type="button" className="row slim danger-row" onClick={signOut}>
+            <button type="button" className="row slim danger-row" onClick={signOut.ask}>
               <span className="row-body">
                 <span className="row-name">退出登录</span>
               </span>
             </button>
+            {signOut.dialog}
           </li>
         )}
         {/* The public pages (src/legal/), in a new tab: the app stays where it was. */}
@@ -422,7 +448,8 @@ function ProfilePage() {
         <DownloadMyData />
         {signOut && (
           <div className="stack-actions row-actions">
-            <Btn variant="danger" onClick={signOut}>退出登录</Btn>
+            <Btn variant="danger" onClick={signOut.ask}>退出登录</Btn>
+            {signOut.dialog}
             <DeleteAccount />
           </div>
         )}

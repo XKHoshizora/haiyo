@@ -181,11 +181,37 @@ describe("starting a group", () => {
     await openMenuItem("发起群聊");
     expect(dialogButton("发起群聊").disabled).toBe(true);
     fireEvent.click(within(pickRow("小安")).getByRole("checkbox"));
-    expect(within(dialog()).queryByLabelText("群名称")).toBeNull();
+    expect(within(dialog()).getByLabelText("群名称").value).toBe("");
     await click(dialogButton("打开对话"));
     expect(dialog()).toBeNull();
     expect(window.location.pathname).toBe(`/chat/${D1}`);
     expect(createGroup).not.toHaveBeenCalled();
+  });
+
+  it("nothing over the list comes or goes while I tick; what there is to say about the choice stands over the buttons", async () => {
+    const other = agentOf(AG2, { handle: "second", name: "助手二", conversationId: A2 });
+    await openApp({
+      sync: () => syncOf([agentConv(A1, AG1), agentConv(A2, AG2)], [], [...PRINCIPALS, agentPrincipal(AG1), agentPrincipal(AG2, other.handle, other.name)]),
+      handlers: { agents: () => ({ agents: [agentOf(AG1), other] }) },
+      social: social(),
+    });
+    await openMenuItem("发起群聊");
+    const over = () => {
+      const rows = [...dialog().querySelectorAll(".modal-body form > *")];
+      return rows.slice(0, rows.findIndex((el) => el.matches("fieldset")));
+    };
+    const before = over();
+    const lines = before.map((el) => el.textContent);
+    // (Two Agents alone are refused in words; a friend with them is a group with its suggested name.)
+    for (const name of [other.name, agentOf(AG1).name, "小安"]) {
+      fireEvent.click(within(pickRow(name)).getByRole("checkbox"));
+      expect(over()).toEqual(before);
+      expect(over().map((el) => el.textContent)).toEqual(lines);
+      const said = within(dialog()).queryByRole("alert");
+      expect(Boolean(said)).toBe(name === agentOf(AG1).name);
+      if (said) expect(said.closest(".modal-foot")).toBeTruthy();
+    }
+    expect(within(dialog()).getByLabelText("群名称").value).toBe(["助手二", agentOf(AG1).name, "小安"].join("、"));
   });
 
   it("my private remark is searchable but never suggested to the whole group as its name", async () => {
@@ -261,7 +287,7 @@ describe("starting a group", () => {
     expect(createGroup).toHaveBeenCalledWith({ title: [other.name, agentOf(AG1).name].join("、"), memberIds: [], agentIds: [AG2, AG1], clientTxn: expect.any(String) });
   });
 
-  it("a group needs a visible name of one to sixty characters", async () => {
+  it("the name may be left out: a group with its field emptied gets the suggested one", async () => {
     const createGroup = vi.fn(async () => ({ id: G2 }));
     await openApp({ sync: baseSync, social: social(), api: { createGroup } });
     await openMenuItem("发起群聊");
@@ -269,7 +295,15 @@ describe("starting a group", () => {
     fireEvent.click(within(pickRow("阿波")).getByRole("checkbox"));
     setName("   ");
     await click(dialogButton("发起群聊"));
-    expect(dialog().textContent).toContain("请输入群名称");
+    expect(createGroup).toHaveBeenCalledWith({ title: "小安、阿波", memberIds: [ANN, BO], clientTxn: expect.any(String) });
+  });
+
+  it("a name that is given is a visible one of at most sixty characters", async () => {
+    const createGroup = vi.fn(async () => ({ id: G2 }));
+    await openApp({ sync: baseSync, social: social(), api: { createGroup } });
+    await openMenuItem("发起群聊");
+    fireEvent.click(within(pickRow("小安")).getByRole("checkbox"));
+    fireEvent.click(within(pickRow("阿波")).getByRole("checkbox"));
     setName("字".repeat(61));
     await click(dialogButton("发起群聊"));
     expect(dialog().textContent).toContain("群名称最多 60 个字");

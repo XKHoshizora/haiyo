@@ -7,7 +7,7 @@
 import "./markdown-ready.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
-import { A1, AG1, ANN, BO, G1, ME_ID, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, deferred, group, syncOf, wire } from "./fixtures.js";
+import { A1, AG1, ANN, BO, D1, G1, ME_ID, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, deferred, direct, group, syncOf, wire } from "./fixtures.js";
 import { DORA, NOW, PEOPLE, button, click, dialog, elapse, flush, goContacts, inMain, inSide, installBrowser, openApp, push, toastText } from "./harness.jsx";
 
 beforeEach(installBrowser);
@@ -653,14 +653,36 @@ describe("an Agent in a group (D1, D10)", () => {
     expect(top().getByRole("button", { name: "拉黑阿波" })).toBeTruthy();
   });
 
-  it("my own Agent: its card without a button, and nothing is asked", async () => {
+  it("my own Agent: its card with 发消息, which opens its chat; nothing is asked", async () => {
     const api = routes();
     await open({ api, convs: [groupWith([AG1]), agentConv(A1, AG1)], principals: GROUP_PRINCIPALS, handlers: { agents: () => ({ agents: [agentOf(AG1)] }) } });
     await openMembers();
     await click(within(memberRow("小助手")).getAllByRole("button")[0]);
     expect(api.agentCard).not.toHaveBeenCalled();
     expect(top().getByText("小助手", { selector: "strong" })).toBeTruthy();
-    expect(top().getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["关闭"]);
+    expect(top().getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["关闭", "发消息"]);
+    await click(top().getByRole("button", { name: "发消息" }));
+    expect(dialogs()).toHaveLength(0);
+    expect(document.querySelector(".main-col header").textContent).toContain("小助手");
+  });
+
+  it("a friend in the group: their profile offers 发消息, which opens our chat, and says nothing of being friends", async () => {
+    const social = { friends: [PEOPLE[ANN]], incoming: [], outgoing: [], blocked: [] };
+    const app = await open({ convs: [groupWith(), direct(D1, ANN, { lastSeq: 1, readSeq: 1 })], messages: [wire(D1, 1, ANN, "早")], principals: GROUP_PRINCIPALS, social });
+    await openMembers();
+    await click(within(memberRow("小安")).getAllByRole("button")[0]);
+    expect(top().queryByRole("button", { name: "发送好友申请" })).toBeNull();
+    expect(dialogs().at(-1).textContent).not.toContain("好友");
+    await click(top().getByRole("button", { name: "发消息" }));
+    expect(dialogs()).toHaveLength(0);
+    expect(document.querySelector(".main-col").textContent).toContain("早");
+    // One I blocked: nothing can be sent, and the reason is said.
+    app.env.social = { ...social, blocked: [PEOPLE[ANN]] };
+    await push(app.transport, { type: "social" });
+    await openMembers();
+    await click(within(memberRow("小安")).getAllByRole("button")[0]);
+    expect(top().getByRole("button", { name: "发消息" }).disabled).toBe(true);
+    expect(top().getByText("你已拉黑对方，需先解除拉黑。")).toBeTruthy();
   });
 
   it("a person in the group: their profile, with how we stand and their Agents", async () => {
@@ -838,7 +860,7 @@ describe("a share link /a/<id> (D2, D3)", () => {
     expect(top().getByRole("button", { name: "添加厨师" })).toBeTruthy();
   });
 
-  it("my own Agent's link: its card without a button, nothing asked", async () => {
+  it("my own Agent's link: its card without 添加, nothing asked", async () => {
     history.replaceState(null, "", `/a/${AG1}`);
     const api = routes();
     await open({ api, convs: [agentConv(A1, AG1)], handlers: { agents: () => ({ agents: [agentOf(AG1)] }) } });

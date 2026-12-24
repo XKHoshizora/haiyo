@@ -648,7 +648,7 @@ export function registerAgentRoutes(
           muted = (turned.rowCount ?? 0) > 0 && !learnedDigest;
         }
         if (switching) await memorySwitched(t, current, req.body.memory === true, catchUp === true, { groups: groups ?? [], wait: last });
-        return { agent: updated, external, muted, switched: switching ? { lookBack: req.body.memory === true && catchUp === true } : null };
+        return { agent: updated, external, muted, renamed: updated.name !== current.name, switched: switching ? { lookBack: req.body.memory === true && catchUp === true } : null };
       });
       let done: Awaited<ReturnType<typeof once>> | undefined;
       for (let attempt = 1; done === undefined; attempt++) {
@@ -665,6 +665,8 @@ export function registerAgentRoutes(
       if (switched) app.deps.memory?.switched(agent.id, agent.conversationId, switched.lookBack);
       conversations.publish({ messages: [], conversations: [{ conversationId: agent.conversationId, principalIds: [me.id] }] }, req.log);
       app.realtime.pushAgentChanged(me.id, agent.id);
+      // Its new name, to everyone it is shown to (a group's members, its friends' owners), as a new avatar is told.
+      if (done.renamed) await app.realtime.pushPrincipalChanged(agent.id);
       return viewOf(agent, external);
     },
   );

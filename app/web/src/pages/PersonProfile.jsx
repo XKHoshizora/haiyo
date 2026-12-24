@@ -1,4 +1,4 @@
-// A person's profile (find-agent A, D10): their picture, name and account name, how we stand (the friend request), 「{name}的 Agent」 —
+// A person's profile (find-agent A, D10): their picture, name and account name, 发消息 or the friend request, 「{name}的 Agent」 —
 // the Agents of theirs I may see, for whoever knows their account name (R2), each opening the one card (AgentCard.jsx) — and, last, 拉黑 and
 // 举报: it is the only page of a stranger met in a group, so it is there whatever the site's social switch says; only their Agents wait for
 // it. Also for a person this page holds nothing of (a search's result): the person is what the caller hands in.
@@ -8,29 +8,41 @@ import { ReadFailure } from "./ReadFailure.jsx";
 import { friendErrorText } from "../data/errorTexts.js";
 import { ME } from "../data/identities.js";
 import { isAgent, nameOf, shownNameOf } from "../state/selectors.js";
-import { dealtWith, iBlocked, relationOf, socialOn } from "../state/social.js";
+import { dealtWith, directConvWith, iBlocked, relationOf, socialOn } from "../state/social.js";
 import { Avatar, Btn, Modal, Reason } from "../ui/primitives.jsx";
 import { useAction } from "./useAction.js";
 import { BlockAndReport, BlockModal } from "./BlockModal.jsx";
 import { AgentRow, AgentSheet, OfferedScope, agentIdsOf, useOfferedAgents } from "./AgentCard.jsx";
 import { RealNameLine, RemarkRow, useSavedProfile } from "./RemarkRow.jsx";
 
-/** What stops me from sending this person a request, or "" when I can. */
+/** What stops me from writing to this person (a friend) or sending them a request (anyone else), or "" when I can. */
 export function whyNot(state, person) {
   if (person.id === state.account?.id) return "这是你自己的账号。";
   if (iBlocked(state, person.id)) return "你已拉黑对方，需先解除拉黑。";
   const rel = relationOf(state, person.id);
-  if (rel === "friend") return "你们已经是好友了。";
   if (rel === "outgoing") return "申请已发送，等待对方确认。";
   if (rel === "incoming") return "对方已向你发来申请，请在通讯录里处理。";
   return "";
 }
 
+/** Opens the direct chat with my friend `id`, or — it exists once we are friends, but this client has not heard of it yet — fetches, and opens it when it arrives. */
+export function openPersonChat(state, dispatch, actions, id) {
+  const conv = directConvWith(state, id);
+  if (conv) {
+    dispatch({ type: "nav/openConv", convId: conv.id });
+    return;
+  }
+  dispatch({ type: "nav", patch: { opening: { peerId: id } } });
+  actions.syncNow();
+}
+
 /**
- * 发送好友申请 to `person` ({id, handle}); disabled, with the reason as its title, when it cannot be sent (the caller shows `whyNot` under it).
- * `action`: the `useAction()` of the dialog it is in, when one action at a time is the dialog's (the add dialog's 查找 waits for it too).
+ * The one thing to do with `person` ({id, handle}): 发消息 with a friend, as on their card in the address book; 发送好友申请 to anyone else.
+ * Disabled, with the reason as its title, when it cannot be done (the caller shows `whyNot` under it). `action`: the `useAction()` of the
+ * dialog it is in, when one action at a time is the dialog's (the add dialog's 查找 waits for it too). `onOpen()`: the chat opens (the
+ * dialogs it is in close).
  */
-export function FriendRequestButton({ person, action }) {
+export function PersonButton({ person, action, onOpen }) {
   const { state, actions, dispatch } = useStore();
   const own = useAction();
   const { busy, run } = action ?? own;
@@ -39,6 +51,16 @@ export function FriendRequestButton({ person, action }) {
     const res = await run("send", () => actions.sendFriendRequest(person.handle), (e) => friendErrorText("sendRequest", e));
     if (res.ok) dispatch({ type: "toast", text: "好友申请已发送" });
   };
+  if (relationOf(state, person.id) === "friend") {
+    return (
+      <Btn small variant="primary" disabled={Boolean(reason) || busy !== null} reason={reason} onClick={() => {
+        onOpen();
+        openPersonChat(state, dispatch, actions, person.id);
+      }}>
+        发消息
+      </Btn>
+    );
+  }
   return (
     <Btn small variant="primary" disabled={Boolean(reason) || busy !== null} reason={reason} onClick={send}>
       {busy === "send" ? "发送中…" : "发送好友申请"}
@@ -141,7 +163,7 @@ export function PersonProfile({ person: given, agents = null, onClose, onLive, r
               <p className="muted">@{person.handle}</p>
             </div>
             <div className="member-actions">
-              <FriendRequestButton person={person} />
+              <PersonButton person={person} onOpen={live} />
             </div>
           </li>
         </ul>

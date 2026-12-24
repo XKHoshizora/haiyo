@@ -1714,6 +1714,11 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
 .level-boxes label { min-width: 44px; min-height: 44px; white-space: nowrap; }
 .model-panel .level-boxes label span { flex: none; }
 .checks > .tools-unknown { margin: -4px 0 0 26px; font-size: 13px; }
+/* (Boxes one under another have no room for a reach round them: on touch each of the rows is a finger tall itself.) */
+@media (pointer: coarse), (max-width: 480px) {
+  .checks { gap: 0; }
+  .checks label, .side-choices > .check, .connect-which label { min-height: 44px; }
+}
 
 .avatar-editor { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
 .avatar-editor > p { flex-basis: 100%; margin: 0; }
@@ -1769,6 +1774,10 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
 .modal-foot { display: flex; flex-shrink: 0; flex-wrap: wrap; justify-content: flex-end; gap: 10px; padding: 12px 22px 18px; }
 .modal-foot .btn { max-width: 100%; height: auto; min-height: 38px; white-space: normal; padding-top: 8px; padding-bottom: 8px; }
 .modal-wide { width: min(640px, 100%); }
+.modal-steady { height: 640px; }
+.modal-steady > .modal-body { flex: 1; }
+/* A line about what is chosen, over the buttons. */
+.modal-steady > .modal-foot > p { flex: 1 1 100%; margin: 0; font-size: 14px; overflow-wrap: anywhere; }
 /* 保存 -> 保存中…: the button keeps the width of the longer one, so 重置 / 取消 beside it do not move. */
 .btn-save { min-width: calc(4em + 34px); }
 /* 同步模型: the provider's own model list */

@@ -1044,6 +1044,57 @@ describe("forgot and reset password", () => {
     expect(place()).toBe("/reset-password");
   });
 
+  it("reset: the page loaded again before the password is set still has its link; used, it is gone", async () => {
+    /** The page as a phone loads it again: its modules anew, the address and the tab's storage as they were. */
+    const loadedAgain = async (api) => {
+      cleanup();
+      vi.resetModules();
+      const { AuthRoot: Again } = await import("../src/auth/AuthRoot.jsx");
+      render(<Again api={api} createLayer={() => fakeLayer()}>{() => <p data-testid="app" />}</Again>);
+    };
+    at("/reset-password?token=tok-123");
+    mount(outApi());
+    await screen.findByRole("button", { name: "重置密码" });
+    const api = outApi();
+    await loadedAgain(api);
+    await screen.findByRole("button", { name: "重置密码" });
+    expect(place()).toBe("/reset-password");
+    // (Left for the sign-in by mistake, and back: the link still works too.)
+    const entry = window.history.state;
+    fireEvent.click(screen.getByRole("link", { name: "回到登录" }));
+    await screen.findByRole("button", { name: "登录" });
+    act(() => {
+      window.history.replaceState(entry, "", "/reset-password");
+      window.dispatchEvent(new PopStateEvent("popstate", { state: entry }));
+    });
+    await screen.findByRole("button", { name: "重置密码" });
+    typeInto("新密码", "a-long-new-password");
+    submit("重置密码");
+    await screen.findByText("密码已重置，请用新密码登录。");
+    expect(api.resetPassword).toHaveBeenCalledWith({ newPassword: "a-long-new-password", token: "tok-123" });
+    await loadedAgain(outApi());
+    await screen.findByText("链接无效或已过期，请重新申请。");
+  });
+
+  it("reset: back on the page of an older link and loaded again, it never takes the token of the newer one", async () => {
+    at("/reset-password?token=tok-of-ann");
+    mount(outApi());
+    await screen.findByRole("button", { name: "重置密码" });
+    const older = window.history.state;
+    cleanup();
+    vi.resetModules();
+    const { captureResetToken } = await import("../src/auth/router.js");
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 5_000);
+    at("/reset-password?token=tok-of-bo");
+    expect(captureResetToken()).toBe("tok-of-bo");
+    Date.now.mockRestore();
+    vi.resetModules();
+    const { AuthRoot: Again } = await import("../src/auth/AuthRoot.jsx");
+    window.history.replaceState(older, "", "/reset-password");
+    render(<Again api={outApi()} createLayer={() => fakeLayer()}>{() => <p data-testid="app" />}</Again>);
+    await screen.findByText("链接无效或已过期，请重新申请。");
+  });
+
   it("reset: an owner whose computer or assistant was connected is told to connect it again", async () => {
     at("/reset-password?token=tok-123");
     mount(outApi({ resetPassword: vi.fn(async () => ({ status: true, disconnected: true })) }));
@@ -1171,6 +1222,8 @@ describe("session lifecycle", () => {
       </StoreProvider>
     ));
     fireEvent.click(await screen.findByRole("button", { name: "退出登录" }));
+    expect(api.signOut).not.toHaveBeenCalled();
+    fireEvent.click(within(screen.getByRole("dialog", { name: "退出登录？" })).getByRole("button", { name: "退出登录" }));
     await screen.findByRole("button", { name: "登录" });
     expect(api.signOut).toHaveBeenCalledTimes(1);
     expect(layers[0].stop).toHaveBeenCalledTimes(1);
@@ -1186,6 +1239,8 @@ describe("session lifecycle", () => {
         </StoreProvider>
       ));
       fireEvent.click(await screen.findByRole("button", { name: "退出登录" }));
+      expect(api.signOut).not.toHaveBeenCalled();
+      fireEvent.click(within(screen.getByRole("dialog", { name: "退出登录？" })).getByRole("button", { name: "退出登录" }));
       await screen.findByRole("button", { name: "登录" });
       expect(api.signOut).toHaveBeenCalledTimes(1);
     } finally {

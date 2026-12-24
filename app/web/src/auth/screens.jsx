@@ -428,18 +428,18 @@ export function Forgot({ api, signedIn, email: mine = "" }) {
   );
 }
 
-/** The token was taken from the address (captureResetToken) before this renders; it lives only in this state. */
+/** The token was taken from the address (router.js `captureResetToken`) before this renders; this tab keeps it until it is used or refused, an hour at most. */
 export function ResetPassword({ api }) {
   const [token, setToken] = useState(takeResetToken);
   /** What the reset answered, once it is done. */
   const [done, setDone] = useState(null);
-  useEffect(() => clearResetToken, []);
   const form = useAuthForm({
     initial: { password: "" },
     rules: { password: rules.newPassword },
     submit: async ({ password }) => {
       try {
         setDone(await api.resetPassword({ newPassword: password, token }));
+        clearResetToken();
       } catch (err) {
         if (err?.code !== "invalid_token") throw err;
         clearResetToken();

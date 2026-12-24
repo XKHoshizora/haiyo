@@ -84,6 +84,15 @@ export function draftLines(state) {
   return lines;
 }
 
+/**
+ * Whether anything I wrote is not sent: words in a composer, a file added to one, a message still on its way or not delivered. It is on this
+ * device alone, and goes with a sign-out.
+ */
+export const hasUnsent = (state) =>
+  Object.keys(draftLines(state)).length > 0 ||
+  Object.values(state.staged ?? {}).some((s) => s.count > 0) ||
+  Object.values(state.convs).some((c) => c.messages.some((m) => m.seq === null && Boolean(m.clientTxn)));
+
 /** The chat header's line: an Agent conversation says what it is; any other has none (null). */
 export function convSubtitle(state, conv) {
   // (A deleted Agent's line says what the conversation is now — read only — and no model: it can no longer reply, so its model is of no use there.)

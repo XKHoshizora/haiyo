@@ -20,6 +20,7 @@ import { forgetSelf } from "../memory/self.ts";
 import { leaveAgentGroups, lockGroupsForDeletion } from "../social/agent-groups.ts";
 import { endFriendshipsOfAgent } from "../social/friendships.ts";
 import { forgetSpeakers, type NoticeChanged } from "../memory/heard-notices.ts";
+import { pollsNaming } from "../messages/polls.ts";
 import { handleHash } from "../principals/store.ts";
 import { expireOfAgent } from "../whispers/store.ts";
 import { didOpen, givenUp } from "../words/lock.ts";
@@ -492,12 +493,7 @@ export async function eraseAccount(deps: EraseDeps, personId: string): Promise<{
   // the tombstone so a slower read cannot put the old name back.
   const { notices, polls, ...done } = await deps.db.tx(async t => {
     const result = await eraseRows(t, personId, told ? null : mailPolicy(deps.config, deps.log));
-    const polls = result.erased ? (await t.query<{ room: string; id: string }>(
-      `update message_cards c set version=version+1
-        where c.kind <> 'choices' and (c.asked_id=$1 or c.message_id in
-          (select message_id from card_answers where person_id=$1))
-        returning c.conversation_id as room, c.message_id as id`, [personId])).rows : [];
-    return { ...result, polls };
+    return { ...result, polls: result.erased ? await pollsNaming(t, personId) : [] };
   });
   // After the commit, so an erasure that failed still writes when it succeeds. (Lost between the two, a restored backup writes once more.)
   if (done.erased && !told) {

@@ -32,6 +32,7 @@ const ENDED: ReadonlySet<string> = new Set(["told", "declined", "expired"]);
 const ERRAND_EVENTS: ReadonlySet<string> = new Set(["errand", "errand_line", "errand_received", "errand_vault"]);
 /** Per connected (lower-cased) person a look change concerns, the revision of the look they may see (0: none): `Hub.lookAudience`. */
 export type LookAudience = ReadonlyMap<string, number>;
+type LookAudienceRow = { recipient: string; version: number; handle: string; name: string; look: number };
 /** A principal's 6th socket closes its oldest. */
 export const MAX_SOCKETS_PER_PRINCIPAL = 5;
 /** WebSocket-level ping interval; a socket that has not answered the previous ping by the next one is dropped. */
@@ -83,11 +84,11 @@ export type PushEvent =
   | { type: "gone"; id: string; takenOut?: { title: string | null } }
   | { type: "social" }
   | { type: "agent"; id: string }
-  // `lookRevision`: the revision of an Agent's look this recipient may see. On an avatar or handle change only when > 0 (absent: 0);
+  // `lookRevision`: the revision of an Agent's look this recipient may see. On an avatar, name or handle change only when > 0 (absent: 0);
   // on a look change (`pushLookChanged`) when what you may see changed, 0 included (none for you now: close any viewer).
-  | { type: "principal"; id: string; avatarVersion: number; handle: string; lookRevision?: number }
+  | { type: "principal"; id: string; avatarVersion: number; handle: string; displayName: string; lookRevision?: number }
   // For a former viewer: a withdrawal alone. Knowing the id once gives no access to a later rename or avatar.
-  | { type: "principal"; id: string; lookRevision: 0; avatarVersion?: never; handle?: never }
+  | { type: "principal"; id: string; lookRevision: 0; avatarVersion?: never; handle?: never; displayName?: never }
   // 备注名: the recipient's own private name for principal `id` changed (null: removed) — to its owner's sockets alone, never anyone else's.
   | { type: "remark"; id: string; remark: string | null }
   // An Agent's own conversation: to its owner. `activity`: what its running reply's tool is doing (`pushActivity`).
@@ -301,9 +302,9 @@ export class Hub {
   }
 
   /**
-   * After a committed avatar or handle change of `principalId`: tells everyone who can see that principal (they themselves,
-   * whoever shares a conversation with them now, their friends, and an Agent's owner) the new `avatarVersion` and `handle`
-   * (an Agent's full one, `handleOf`), so their clients load the image again and show the handle. Recipients and version are read in one query, so nobody who shares nothing with them hears of it.
+   * After a committed avatar, name or handle change of `principalId`: tells everyone who can see that principal (they themselves,
+   * whoever shares a conversation with them now, their friends, and an Agent's owner) the new `avatarVersion`, `displayName` and `handle`
+   * (an Agent's full one, `handleOf`), so their clients load the image again and show the name and handle. Recipients and version are read in one query, so nobody who shares nothing with them hears of it.
    * Never throws: the change is already committed, and a client that missed the push learns the version at its next sync.
    */
   async pushPrincipalChanged(principalId: string): Promise<void> {
@@ -311,7 +312,7 @@ export class Hub {
     try {
       // Each recipient with the revision of the Agent's look they may see (`lookRevisionSql`; 0 — absent from the event — for a
       // person, an Agent without a look, and whoever may not see it).
-      const { rows } = await this.deps.db.query<{ version: number | null; handle: string; recipients: Array<{ id: string; look: number }> }>(
+      const { rows } = await this.deps.db.query<{ version: number | null; handle: string; name: string; recipients: Array<{ id: string; look: number }> }>(
         `with seen as (
            select $1::uuid as id
            union select m2.principal_id
@@ -321,7 +322,7 @@ export class Hub {
            union select case when f.a_id = $1 then f.b_id else f.a_id end from friendships f where f.a_id = $1 or f.b_id = $1
            union select owner_id from principals where id = $1 and owner_id is not null
          )
-         select p.avatar_version as version, ${handleOf("p")} as handle,
+         select p.avatar_version as version, ${handleOf("p")} as handle, p.display_name as name,
                 array(select json_build_object('id', s.id, 'look', case when p.kind = 'agent' then ${lookRevisionSql({ agent: "p.id", viewer: "s.id", socialOn: socialOnSql(this.deps.config) })} else 0 end)
                         from seen s where s.id = any($2::uuid[])) as recipients
            from principals p where p.id = $1`,
@@ -332,10 +333,10 @@ export class Hub {
       const looks = new Map(rows[0]!.recipients.map((r) => [r.id.toLowerCase(), r.look]));
       for (const id of this.connectedAmong(rows[0]!.recipients.map((r) => r.id))) {
         const look = looks.get(id.toLowerCase()) ?? 0;
-        this.push(id, { type: "principal", id: principalId.toLowerCase(), avatarVersion: version, handle: rows[0]!.handle, ...(look > 0 ? { lookRevision: look } : {}) });
+        this.push(id, { type: "principal", id: principalId.toLowerCase(), avatarVersion: version, handle: rows[0]!.handle, displayName: rows[0]!.name, ...(look > 0 ? { lookRevision: look } : {}) });
       }
     } catch (err) {
-      this.deps.log.error({ err, principalId }, "avatar announcement failed");
+      this.deps.log.error({ err, principalId }, "profile announcement failed");
     }
   }
 
@@ -356,10 +357,10 @@ export class Hub {
    * The connected people a change of Agent `agentId`'s look concerns — whoever already knows the Agent (`agentKnownSql`: its owner,
    * whoever shares a conversation with it now, whoever blocks it) and whoever was served its look while connected (`noteLookOpened`),
    * never someone it is merely discoverable to (a push names it) — each with the revision of its look they may see (`lookSeenSql`; 0:
-   * none for them), its `avatarVersion` and `handle`. The look as it stands in `q` (a change's own transaction reads it before the
+   * none for them), its `avatarVersion`, `handle` and name. The look as it stands in `q` (a change's own transaction reads it before the
    * change), or `as` it stood: its state and revision before a change another process made, with everything else as it is now.
    */
-  private async lookAudienceRows(q: Queryable, agentId: string, as?: { state: LookState; revision: number }): Promise<Array<{ recipient: string; version: number; handle: string; look: number }>> {
+  private async lookAudienceRows(q: Queryable, agentId: string, as?: { state: LookState; revision: number }): Promise<LookAudienceRow[]> {
     const social = socialOnSql(this.deps.config);
     const agent = agentId.toLowerCase();
     const openers = [...this.lookOpened].filter(([, opened]) => opened.has(agent)).map(([viewer]) => viewer);
@@ -367,8 +368,8 @@ export class Hub {
       ? `(select case when ${lookSeenSql({ look: "prev", viewer: "v.id", socialOn: social })} then $5::int else 0 end
             from (select p.id as agent_id, $4::text as state) prev)`
       : lookRevisionSql({ agent: "p.id", viewer: "v.id", socialOn: social });
-    const { rows } = await q.query<{ recipient: string; version: number; handle: string; look: number }>(
-      `select v.id as recipient, p.avatar_version as version, ${handleOf("p")} as handle, ${look} as look
+    const { rows } = await q.query<LookAudienceRow>(
+      `select v.id as recipient, p.avatar_version as version, ${handleOf("p")} as handle, p.display_name as name, ${look} as look
          from principals p
          cross join unnest($2::uuid[]) as v (id)
         where p.id = $1 and p.kind = 'agent' and (v.id = any($3::uuid[]) or ${agentKnownSql("p", "v.id")})`,
@@ -388,19 +389,19 @@ export class Hub {
   }
 
   /** A block can land between the audience read and fanout just as it can while a listener is offline.
-   * Both paths withdraw by known id alone. The handle and avatar at delivery belong only on a positive
+   * Both paths withdraw by known id alone. The name, handle and avatar at delivery belong only on a positive
    * revision here. Ordinary profile changes have their own audience and announcement.
    */
-  private pushLook(agentId: string, r: { recipient: string; version: number; handle: string; look: number }): void {
+  private pushLook(agentId: string, r: LookAudienceRow): void {
     const id = agentId.toLowerCase();
     if (r.look === 0) this.push(r.recipient, { type: "principal", id, lookRevision: 0 });
-    else this.push(r.recipient, { type: "principal", id, avatarVersion: r.version, handle: r.handle, lookRevision: r.look });
+    else this.push(r.recipient, { type: "principal", id, avatarVersion: r.version, handle: r.handle, displayName: r.name, lookRevision: r.look });
   }
 
   /**
    * After a committed change of Agent `agentId`'s look (an upload, a removal, its Agent's deletion, a takedown, a release): tells each
    * connected person it concerns (`lookAudience`) the revision of its look THEY may see now — 0: none for them, so an open viewer
-   * closes — with its `avatarVersion` and `handle` only for a positive revision, and only when that differs from what they could see
+   * closes — with its `avatarVersion`, `handle` and name only for a positive revision, and only when that differs from what they could see
    * before (`before`, `lookAudience` read before the change): a 0 withdraws only what they could see, and someone whose view did not
    * change (blocked, the look private) learns nothing of it (review finding 2). Someone not in `before` (connected, or served the look,
    * since) is told what they may see. Decided per recipient, in one query at delivery.
@@ -440,8 +441,8 @@ export class Hub {
     }
     if (viewers.length === 0) return;
     try {
-      const { rows } = await this.deps.db.query<{ recipient: string; agent: string; version: number; handle: string; look: number }>(
-        `select v.viewer as recipient, p.id as agent, p.avatar_version as version, ${handleOf("p")} as handle,
+      const { rows } = await this.deps.db.query<LookAudienceRow & { agent: string }>(
+        `select v.viewer as recipient, p.id as agent, p.avatar_version as version, ${handleOf("p")} as handle, p.display_name as name,
                 ${lookRevisionSql({ agent: "p.id", viewer: "v.viewer", socialOn: socialOnSql(this.deps.config) })} as look
            from unnest($1::uuid[], $2::uuid[]) as v (viewer, agent)
            join principals p on p.id = v.agent and p.kind = 'agent'`,

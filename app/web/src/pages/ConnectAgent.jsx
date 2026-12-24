@@ -946,12 +946,12 @@ export function ConnectAgent({ routes = CONNECT_ROUTES, pollMs = 2000, onBack, o
 
         {step === "billing" && chosen && (
           <section aria-label="付费方式">
-            <fieldset className="connect-billing">
+            <fieldset className="connect-which">
               <legend>
                 <h3>{CONNECT_COPY.billingQuestion(name)}</h3>
               </legend>
               {billings.map((b) => (
-                <label key={b} className="connect-billing-option">
+                <label key={b}>
                   <input type="radio" name="billing" value={b} checked={picked === b} onChange={() => setPicked(b)} />
                   <span>
                     <strong>{b === "key" ? CONNECT_COPY.billingKey(chosen.vendor) : CONNECT_COPY.billingSubscription}</strong>

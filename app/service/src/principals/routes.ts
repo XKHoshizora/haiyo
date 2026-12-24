@@ -140,22 +140,20 @@ export function registerPrincipalRoutes(app: FastifyInstance): void {
         );
         return { agents: agents.rows };
       });
-      if (renamed) {
-        // Whoever sees them, or one of their Agents that is not deleted (a deleted one is in no group), is told the new
-        // handle, as an avatar change is told (`pushPrincipalChanged`); their own clients refetch each Agent. Best effort:
-        // the change has committed, and a client that missed a push reads the handle at its next sync.
-        const announce = async (push: () => unknown): Promise<void> => {
-          try {
-            await push();
-          } catch (err) {
-            req.log.error({ err }, "handle change announcement failed");
-          }
-        };
-        await announce(() => app.realtime.pushPrincipalChanged(me.id));
-        for (const { id, deleted } of renamed.agents) {
-          if (!deleted) await announce(() => app.realtime.pushPrincipalChanged(id));
-          await announce(() => app.realtime.pushAgentChanged(me.id, id));
+      // Whoever sees them is told the new name and handle, as an avatar change is told (`pushPrincipalChanged`); a new handle is one of
+      // their Agents' too: whoever sees one that is not deleted (a deleted one is in no group) is told, and their own clients refetch
+      // each. Best effort: the change has committed, and a client that missed a push reads it at its next sync.
+      const announce = async (push: () => unknown): Promise<void> => {
+        try {
+          await push();
+        } catch (err) {
+          req.log.error({ err }, "profile change announcement failed");
         }
+      };
+      if (renamed || name !== undefined) await announce(() => app.realtime.pushPrincipalChanged(me.id));
+      for (const { id, deleted } of renamed?.agents ?? []) {
+        if (!deleted) await announce(() => app.realtime.pushPrincipalChanged(id));
+        await announce(() => app.realtime.pushAgentChanged(me.id, id));
       }
       return { id: me.id, handle: renamed ? handle! : me.handle, displayName: name ?? me.displayName, avatarVersion: me.avatarVersion };
     },

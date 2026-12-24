@@ -48,6 +48,7 @@ export function emptyState(me = null) {
     agents: {},
     convs: {},
     order: [],
+    drafts: {},
     relations: {},
     blocks: [],
     seq: 0,

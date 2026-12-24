@@ -416,6 +416,29 @@ describe("principal pushes (spec 6.11 item 1)", () => {
     expect(view.account.handle).toBe("mei_2");
     expect(t.log).toEqual(["connect", "sync", "social"]);
   });
+
+  it("carries the name now: shown everywhere at once, mine included — and my 备注名 for them stays before it", async () => {
+    const t = agentsTransport();
+    const { box } = run(t);
+    await settle();
+    t.socket.emit({ type: "principal", id: ANN, avatarVersion: 0, handle: "ann", displayName: "安安" });
+    t.socket.emit({ type: "principal", id: AG1, avatarVersion: 0, handle: "mei.helper", displayName: "福伯" });
+    t.socket.emit({ type: "principal", id: ME_ID, avatarVersion: 0, handle: "mei", displayName: "梅梅" });
+    // A withdrawal of a look names nobody; a malformed name is none.
+    t.socket.emit({ type: "principal", id: ANN, lookRevision: 0 });
+    t.socket.emit({ type: "principal", id: ANN, avatarVersion: 0, handle: "ann", displayName: 7 });
+    let view = toView(box.model, { now: 0 });
+    expect(view.people[ANN].name).toBe("安安");
+    expect(view.agents[AG1].name).toBe("福伯");
+    expect(box.model.agents[AG1].name).toBe("福伯");
+    expect(view.people[ME].displayName ?? view.people[ME].name).toBe("梅梅");
+    expect(box.model.me.displayName).toBe("梅梅");
+    t.socket.emit({ type: "remark", id: ANN, remark: "大阿姨" });
+    t.socket.emit({ type: "principal", id: ANN, avatarVersion: 0, handle: "ann", displayName: "安小安" });
+    view = toView(box.model, { now: 0 });
+    expect(view.people[ANN]).toMatchObject({ name: "大阿姨", displayName: "安小安" });
+    expect(t.log).toEqual(["connect", "sync", "social"]);
+  });
 });
 
 describe("agent pushes", () => {

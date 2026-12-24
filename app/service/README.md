@@ -1953,8 +1953,8 @@ field, owner, the current ones. Only its avatar stops: once either membership en
 id that does not exist (old messages then show the generated initial). Nobody but the owner ever receives its persona, persona version, model, `modelUsable`, reasoning
 level, reply mode, `groupMentions`, `chainBudget`, `proactive`, `proactiveLevel`, `memory`, `memoryAsk`, `sharedNotes`, `whisperElsewhere`, `webSearch`, `ownerAppellation`, `appellations`, provider, pause or persona proposals, whether a reply of it was one nobody called for (Proactive replies), or the reasoning of its replies there (A reply
 there), or which model and reasoning level a reply of it used and what it cost (`via`, Wire shapes), in any response,
-push or error. Fellow members see a changed name, intro or field the next time they load
-principals, as for people; a changed avatar, or a handle its owner's rename changed, is pushed to them (`principal`).
+push or error. Fellow members see a changed intro or field the next time they load
+principals; a changed avatar or name, or a handle its owner's rename changed, is pushed to them (`principal`), as for people.
 
 **Agent** (owner only): `{"id", "handle", "name", "avatarVersion", "intro", "field", "persona", "personaVersion", "replyMode":
 "always" | "mention", "groupMentions": "members" | "owner", "chainBudget", "proactive", "proactiveLevel": "less" | "normal" | "more", "operatorDisabled": boolean, "othersReasoning", "proactiveReasoning", "memory", "memoryAsk", "sharedNotes", "whisperElsewhere", "webSearch"?, "ownerAppellation": string | null, "appellations": [{"principalId", "kind": "human" | "agent", "handle", "name", "appellation"}], "reasoning": "none" | "low" | "medium" | "high" |
@@ -5347,8 +5347,8 @@ the letter itself: restored within the three days, it goes out again, unless tha
   text (`POST /api/conversations/:id/messages`: not white space, a control, a default-ignorable code point such
   as a joiner, variation selector or Hangul filler, or the Braille blank); otherwise 400 `invalid_request`. The
   same rule applies on registration and, with 1–60 characters, to group titles.
-- 200 `{"id", "handle", "displayName", "avatarVersion"}` with the name and handle as stored (the current one when only `newNotes`, `memoryModel`, `dream`, `memoryLanguage` or `notificationDetail` was sent). Other members see a new name the next time they
-  load principals (`/api/sync`); system notices keep the name they were written with.
+- 200 `{"id", "handle", "displayName", "avatarVersion"}` with the name and handle as stored (the current one when only `newNotes`, `memoryModel`, `dream`, `memoryLanguage` or `notificationDetail` was sent). A new name is pushed as a
+  new handle is (`principal`, with the new `displayName`), as an Agent's is when its owner changes it; system notices keep the name they were written with.
 - Limit: 10 per minute.
 
 #### `PUT /api/me/avatar`
@@ -7501,17 +7501,17 @@ Clients must ignore fields and events they do not know: later batches add more.
 { "type": "agent", "id": "…" }          // one of your Agents changed (edit, pause, resume, delete, avatar), or one of its
                                         // persona proposals was made, confirmed or discarded: GET /api/agents/:id, and
                                         // the messages you show with a proposal card (Persona proposals)
-{ "type": "principal", "id": "…", "avatarVersion": 3, "handle": "…", "lookRevision"?: 2 }   // someone's avatar or handle changed (yours, a
+{ "type": "principal", "id": "…", "avatarVersion": 3, "handle": "…", "displayName": "…", "lookRevision"?: 2 }   // someone's avatar, name or handle changed (yours, a
                                         // friend's, anyone who shares a conversation with you; for your Agent, to you
                                         // only; an owner's rename changes each of their Agents' full handles): show the
-                                        // new version and handle (Principal). Not replayed: /api/sync carries the current ones.
+                                        // new version, name and handle (Principal). Not replayed: /api/sync carries the current ones.
                                         // An Agent's `lookRevision`: the revision of its look YOU may load (The Agent's look),
                                         // when there is one. A change of the look itself (its Agent's deletion included) is
                                         // pushed the same way to whoever already knows the Agent (its owner, a co-member, a
                                         // blocker, whoever was served its look while connected), `lookRevision` always
                                         // present (0: none for you now)
 { "type": "principal", "id": "…", "lookRevision": 0 } // a live change or catch-up withdraws an open look. Close the viewer,
-                                        // leaving the handle and avatar as they were. The opener may have lost access.
+                                        // leaving the name, handle and avatar as they were. The opener may have lost access.
 { "type": "remark", "id": "…", "remark": "…" | null }   // your own 备注名 for principal `id` is now this (null: removed), set on
                                         // one of your devices: show it where you show their name. To your sockets alone.
 { "type": "removed", "conversationId": "…", "seq": 7 }   // an operator removed this message (message.hide): drop its words from
