@@ -19,7 +19,7 @@ a throwaway Postgres that each job starts for itself.
 | DSH plugin tests | Install the web bundler and run `npm ci`, `npm run build` and `npm test` in `app/dsh-plugin` so the bundle tests run | under 1 min |
 | third-party notices | Install the five locked trees and run `node scripts/generate-notices.mjs --check` from the root. Regenerate both files locally by omitting `--check`. | under 1 min |
 | browser suite (Chromium, parts 1/4 .. 4/4) | a quarter of the Playwright spec files in `app/web/e2e` per part (`--shard=i/4`), each against its own Postgres and a service the suite starts itself | 6 to 9 min each |
-| browser suite (WebKit) | same suite in WebKit; only when started by hand | not on a push |
+| browser suite (WebKit, parts 1/4 .. 4/4) | the same job and the same four parts in WebKit (Safari's engine); only when started by hand | not on a push |
 
 Why 6 service shards: the service suite is about 9,900 tests in 620 files. Each shard's global setup migrates its
 database once and copies it for each of its three workers (`app/service/tests/helpers/global-setup.ts`), so three files
