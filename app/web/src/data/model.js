@@ -527,6 +527,21 @@ export function firstUnread(state, conversationId, after) {
   return list.find((m) => asksForAttention(conv, m, state, after))?.seq ?? null;
 }
 
+/**
+ * What the number on a chat counts below `seen` (the last line of its newest ones that was in sight), and is not read: `{count, call}`, null when
+ * there is nothing. `count` is 0 where there is no number (a group I only watch); `call` is the first of them that calls me, by its seq, or null.
+ */
+export function unreadBelow(state, conversationId, seen) {
+  const conv = state.conversations[conversationId];
+  if (!conv) return null;
+  const list = state.messages[conversationId] ?? [];
+  const after = Math.max(seen, conv.readSeq, attentionAfter(conv));
+  const lines = list.filter((m) => asksForAttention(conv, m, state, after));
+  const count = holdsAfter(conv, list, after) ? lines.length : Math.max(conv.unread, lines.length);
+  if (count === 0) return null;
+  return { count: watchesGroup(conv) ? 0 : count, call: lines.find((m) => callsMe(m, state))?.seq ?? null };
+}
+
 function metadata(entry) {
   const isGroup = entry.type === "group";
   const isAgent = entry.type === "agent";
@@ -1594,11 +1609,20 @@ export function setStagedItem(state, conversationId, key, patch) {
   return putStaged(state, conversationId, { ...held, items });
 }
 
+/** The way to the service is there again: each staged file may go up by itself once more (`again`: it has, and is 重试's if it fails). */
+export function chipsMayGoAgain(state) {
+  let next = state;
+  for (const [id, { items }] of Object.entries(state.staged ?? {})) for (const i of items) if (i.again) next = setStagedItem(next, id, i.key, { again: false });
+  return next;
+}
+
 /** One chip taken away (×). */
 export function unstageItem(state, conversationId, key) {
   const held = stagedOf(state, conversationId);
   if (!held.items.some((i) => i.key === key)) return state;
-  return putStaged(state, conversationId, { ...held, items: held.items.filter((i) => i.key !== key) });
+  const items = held.items.filter((i) => i.key !== key);
+  // (The last one gone, a line that said how many were left out is about nothing.)
+  return putStaged(state, conversationId, { ...held, items, notice: items.length === 0 ? null : held.notice });
 }
 
 /** The message the next one replies to (its seq), or null: kept with the conversation, through a switch to another. */
@@ -1609,19 +1633,16 @@ export function setStagedQuote(state, conversationId, seq) {
   return held.quote === quote ? state : putStaged(state, conversationId, { ...held, quote });
 }
 
-/** A line for the composer to show and say (`text`), or none (null). */
-export function setStagedNotice(state, conversationId, text) {
+/** A line for the composer to show and say (`text`), or none (null). `lost`: how many files it says must be picked again (kept over a reload, data/unsent.js). */
+export function setStagedNotice(state, conversationId, text, lost = 0) {
   const held = stagedOf(state, conversationId);
   if (text === null) return held.notice === null ? state : putStaged(state, conversationId, { ...held, notice: null });
   if (!state.conversations[conversationId]) return state;
-  return putStaged(state, conversationId, { ...held, notice: { n: (held.notice?.n ?? 0) + 1, text } });
+  return putStaged(state, conversationId, { ...held, notice: { n: (held.notice?.n ?? 0) + 1, text, ...(lost > 0 ? { lost } : {}) } });
 }
 
-/** 发送 took the chips and the quote (the composer clears at once); a notice stays until it is read. */
-export function clearStaged(state, conversationId) {
-  const held = stagedOf(state, conversationId);
-  return putStaged(state, conversationId, { ...held, items: [], quote: null });
-}
+/** 发送 took the chips and the quote (the composer clears at once), and what a notice said was said of that message. */
+export const clearStaged = (state, conversationId) => putStaged(state, conversationId, NO_STAGED);
 
 /** Whether nothing waits in the composer: no chip, no quote, no text draft (what a refused album may come back into). */
 export function composerEmpty(state, conversationId) {
@@ -1642,13 +1663,14 @@ export function markSendingAlbum(state, { clientTxn, conversationId, text = "", 
 }
 
 /**
- * What was unsent before a reload (data/unsent.js) is held again: the words in the composers, and my messages not stored — one nobody
- * knows the fate of is asked about before anything is said of it (`checking`; §4.3), any other is as it was, unless its message is here now
+ * What was unsent before a reload (data/unsent.js) is held again: the words and the uploaded files in the composers, and my messages not
+ * stored — one nobody knows the fate of is asked about before anything is said of it (`checking`; §4.3), any other is as it was, unless its message is here now
  * (`settleUnsent`). Only into a conversation held now and of the stay it was written in, never over what is held already. No File survives a
  * reload: an album's files get keys of their own, so none meets a chip of this page, and one file that would have to go up again is said to
  * be gone.
  */
 export function restoreUnsent(state, { pending: messages, drafts }) {
+  const keptFiles = (list, of) => list.map((f, i) => ({ key: `kept:${of}:${i}`, id: f.id, name: f.name, size: f.size, inline: Boolean(f.inline), mime: f.mime ?? null, thumb: null }));
   const here = (id, joinedSeq) => id in state.conversations && !(state.conversations[id].joinedSeq > joinedSeq);
   let pending = state.pending;
   for (const a of messages) {
@@ -1663,7 +1685,7 @@ export function restoreUnsent(state, { pending: messages, drafts }) {
         replyToSeq: a.replyToSeq ?? null,
         mentions: a.mentions,
         attachment: a.attachment ?? null,
-        ...(a.attachments ? { attachments: a.attachments.map((f, i) => ({ key: `kept:${a.clientTxn}:${i}`, id: f.id, name: f.name, size: f.size, inline: Boolean(f.inline), mime: f.mime ?? null, thumb: null })) } : {}),
+        ...(a.attachments ? { attachments: keptFiles(a.attachments, a.clientTxn) } : {}),
         ...(a.file ? { file: a.file } : {}),
         ...(typeof a.errandReplyOf === "string" ? { errandReplyOf: a.errandReplyOf } : {}),
         ...(a.lost === "unknown" || a.lost === "absent" ? { lost: a.lost } : {}),
@@ -1680,6 +1702,8 @@ export function restoreUnsent(state, { pending: messages, drafts }) {
     if (!here(id, d.joinedSeq) || id in next.drafts) continue;
     next = setDraft(next, id, d.text, d.mentions);
     if (d.quote !== undefined) next = setStagedQuote(next, id, d.quote);
+    if (d.files) next = putStaged(next, id, { ...stagedOf(next, id), items: keptFiles(d.files, id).map((f) => ({ ...f, status: "done", progress: 1, error: null })) });
+    if (d.lostFiles > 0) next = setStagedNotice(next, id, lostFilesText(d.lostFiles), d.lostFiles);
     if (d.question !== undefined) next = setReplyTo(next, id, d.question);
   }
   return next;

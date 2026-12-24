@@ -119,8 +119,8 @@ export function createDataLayer({
       restored = true;
       model = restoreUnsent(model, unsent.load(model.owner));
     }
-    // (A send nobody knows the fate of is asked about whichever page is open.)
-    if (engine && model.pending !== before.pending) unsure.changed();
+    // (A send nobody knows the fate of is asked about whichever page is open; a staged file the network kept back goes up again.)
+    if (engine && (model.pending !== before.pending || model.staged !== before.staged)) unsure.changed();
     // (Written for a reload whenever any of it changes: words and ids only.)
     if (keeping && model.synced && ["owner", "pending", "drafts", "refills", "staged", "replyTo"].some((k) => model[k] !== before[k])) unsent.save(model);
     emit();
@@ -153,7 +153,7 @@ export function createDataLayer({
   };
   /** The way to the service is there again: the socket is live, or the browser says it is online (the socket may never have closed). */
   const backAgain = () => {
-    if (engine && !dead) unsure.wake();
+    if (engine && !dead) sendWaiting();
   };
   /** The browser says the network is back: the next attempt does not wait for its back-off. */
   const online = () => {
@@ -222,7 +222,7 @@ export function createDataLayer({
 
   /** The order of answers about records (data/order.js): one for this layer, the actions' and every sync engine's alike. */
   const order = createOrder();
-  const { actions, unsure, reset: forgetRequests } = createActions({
+  const { actions, unsure, backAgain: sendWaiting, reset: forgetRequests } = createActions({
     order,
     timers,
     getModel,

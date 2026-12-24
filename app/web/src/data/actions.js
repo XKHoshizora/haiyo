@@ -5,6 +5,7 @@
 // The Agent, proposal, reply, provider, usage and model actions (batch 2A) never throw: each resolves
 // `{ok: true, value}` or `{ok: false, error: {code, reason, status, resetsAt?, agents?}, text}`, `text` being the Chinese
 // sentence for the refusal (errorTexts.js). A provider's API key goes into its request body and nowhere else.
+import { ASK_LIMIT_MS } from "../api/http.js";
 import * as routes from "../api/routes.js";
 import { defaultTimers } from "../timers.js";
 import { hasVisibleText, messageText } from "../auth/validation.js";
@@ -16,9 +17,10 @@ import { agentErrorText, commonErrorText, draftErrorText, isInterface, otherInte
 import { attachmentsPerMessage } from "./sync.js";
 import { createUnsure } from "./unsure.js";
 import { agentKey, createOrder, holdAgent, holdAgentList, failedAgentList, holdAgentLook, holdLooks } from "./order.js";
-import { ALBUMS_OFF_REFILL_TEXT, ignoredText, isTurnedAway, retryHopeless } from "./uploadErrors.js";
+import { ALBUMS_OFF_REFILL_TEXT, goesAgain, ignoredText, isTurnedAway, retryHopeless } from "./uploadErrors.js";
 import {
   albumOffers,
+  chipsMayGoAgain,
   clearStaged,
   composerEmpty,
   heldFilesTwin,
@@ -68,6 +70,7 @@ import {
   dismissRunOf,
   dropWhisper,
   firstUnread,
+  unreadBelow,
   forgetShownNote,
   isUnsure,
   waitsForNetwork,
@@ -167,7 +170,7 @@ const dropped = (code) => ({ code, reason: null, status: 0 });
  * @param {object} [deps.order] the order of answers about records, shared with the sync engine (data/order.js)
  * @param {object} [deps.timers]
  * @param {() => boolean} [deps.offline] whether the browser itself says that there is no network
- * @returns {{actions: object, unsure: object, reset: () => void}} `unsure`: the owner of the sends nobody knows the fate of
+ * @returns {{actions: object, unsure: object, backAgain: () => void, reset: () => void}} `unsure`: the owner of the sends nobody knows the fate of
  *   (data/unsure.js); `reset()` forgets requests in flight (call it on stop).
  */
 export function createActions({ getModel, setModel, api = routes, uuid, now, epoch, request, signedOut, order = createOrder(), timers = defaultTimers, offline = () => false }) {
@@ -294,18 +297,48 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
   /** Whether `p` holds up what was written after it in its chat: it waits for the network, or is on its way after having waited. */
   const holdsUp = (p) => waitsForNetwork(p, now()) || going.has(p.clientTxn);
 
+  /** The staged files only the network kept back, as `unsure` takes its lines (`chip`). */
+  const chipsToSettle = () =>
+    Object.entries(getModel().staged ?? {}).flatMap(([conversationId, { items }]) =>
+      items
+        .filter((i) => i.status === "failed" && goesAgain(i) && stagedFiles.has(i.key))
+        .map((i) => ({ clientTxn: i.key, conversationId, status: i.status, chip: true })),
+    );
+
   /**
    * The lines `unsure` settles, as they were written: those nobody knows the fate of, and of those that wait for the network each chat's
-   * first. The next one has its turn when that one is gone: a chat's lines go out in the order they were written.
+   * first. The next one has its turn when that one is gone: a chat's lines go out in the order they were written. Then the staged files
+   * that wait for the same.
    */
   function linesToSettle() {
     const heldUp = new Set();
-    return Object.values(getModel().pending).filter((p) => {
+    const lines = Object.values(getModel().pending).filter((p) => {
       if (!holdsUp(p)) return isUnsure(p);
       const first = !heldUp.has(p.conversationId);
       heldUp.add(p.conversationId);
       return first && waitsForNetwork(p, now()) && !editing.has(p.clientTxn);
     });
+    return [...lines, ...chipsToSettle()];
+  }
+
+  /**
+   * Staged files that wait for the network: all go up again once the service answers a small question. Where it does not, nothing of them
+   * moves on the page and no file is sent for nothing. → whether it answered.
+   */
+  async function settleChips() {
+    if (offline()) return false;
+    const at = epoch();
+    try {
+      await api.getSite?.({ within: ASK_LIMIT_MS });
+    } catch (err) {
+      if (lostAnswer(errorOf(err))) return false;
+    }
+    if (at !== epoch()) return false;
+    for (const { clientTxn: key, conversationId } of chipsToSettle()) {
+      setModel(setStagedItem(getModel(), conversationId, key, { again: true }));
+      uploadChip(conversationId, key);
+    }
+    return true;
   }
 
   /**
@@ -314,6 +347,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
    * the same key: the service stores it once, whatever became of the attempts before. A refusal is the line's own from then on.
    */
   async function settleLine(line) {
+    if (line.chip) return settleChips();
     const { clientTxn } = line;
     const held = () => getModel().pending[clientTxn];
     const waits = () => Boolean(held()) && waitsForNetwork(held(), now());
@@ -1150,8 +1184,9 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     if (!staleness(token)) setModel(applyWhispers(getModel(), found));
   }
 
-  /** Back to the newest messages: the detached window (if any) is dropped. */
+  /** Back to the newest messages: the detached window (if any) is dropped, and so is a jump still on its way. */
   function closeWindowOf(conversationId) {
+    jumps.set(conversationId, ++windowCounter);
     setModel(closeWindow(getModel(), conversationId));
   }
 
@@ -2115,6 +2150,8 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     jumpToUnread,
     /** The first line shown after `after` that the number on the chat counts (model.js `firstUnread`), or null. */
     firstUnread: (conversationId, after) => firstUnread(getModel(), conversationId, after),
+    /** What is new in the chat below the line `seen` (model.js `unreadBelow`): `{count, call}`, or null. */
+    unreadBelow: (conversationId, seen) => unreadBelow(getModel(), conversationId, seen),
     foundMessage,
     closeWindow: closeWindowOf,
     /** `before`: the previous page's `nextBefore` (a seq here). */
@@ -2370,6 +2407,11 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
   return {
     actions,
     unsure,
+    /** The way to the service is there again: what waited for it goes. */
+    backAgain() {
+      setModel(chipsMayGoAgain(getModel()));
+      unsure.wake();
+    },
     reset() {
       // (A 不回答 still in its 撤销 window was P's decision: it goes now, never lost with the page's state.)
       declineNow();

@@ -188,6 +188,19 @@ it("a withdrawal asks for that state and announces the selection the server actu
   await screen.findByText("已认领：周六");
 });
 
+it("claiming one more says all that are mine now; one given back is said alone", async () => {
+  const pick = vi.fn().mockResolvedValueOnce({ ok: true, picks: [1, 0] }).mockResolvedValueOnce({ ok: true, picks: [0] });
+  const draw = (picks) => <StoreProvider initialState={{ people: {}, agents: {} }}>
+    <ChoiceCard card={{ ...poll, mode: "signup", picks }} maker="向导" onPick={pick} />
+  </StoreProvider>;
+  const { rerender } = render(draw([0]));
+  fireEvent.click(screen.getByRole("button", { name: /周日/ }));
+  await screen.findByText("已认领：周六、周日");
+  rerender(draw([0, 1]));
+  fireEvent.click(screen.getByRole("button", { name: /周日/ }));
+  await screen.findByText("已撤回：周日");
+});
+
 it("those an errand may be for are told apart on their buttons, and one no longer found keeps the words it was shown with", async () => {
   const pick = vi.fn().mockResolvedValue({ ok: true });
   const who = [

@@ -55,7 +55,9 @@ export function ChoiceCard({ card, mine, maker, asked, gone = false, onPick, onN
     const result = card.mode ? await onPick(index, chosen) : await onPick(index);
     if (result?.ok) {
       const action = !card.mode ? "已选" : !result.picks.includes(index) ? "已撤回" : card.mode === "signup" ? "已认领" : "已投";
-      setNotice(`${action}：${card.options[index]}`);
+      // (Several may be mine: all of them are said, or the one before would seem lost.)
+      const said = result.picks?.includes(index) ? result.picks : [index];
+      setNotice(`${action}：${card.options.filter((_, i) => said.includes(i)).join("、")}`);
     } else if (result?.code === "closed") {
       setExpired(true);
       setNotice("刚刚结束了");

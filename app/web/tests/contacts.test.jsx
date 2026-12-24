@@ -282,10 +282,34 @@ describe("adding a friend", () => {
     fireEvent.click(button("会话资料"));
     await flush();
     await click(within(document.querySelector(".side-col")).getByRole("button", { name: "查看联系人卡片" }));
-    expect(mainText()).toContain("你们还没有建立联系。");
+    expect(mainText()).toContain("你们现在不是好友。");
     await click(inMain().getByRole("button", { name: "添加好友" }));
     expect(sendFriendRequest).toHaveBeenCalledWith("ann");
     expect(toastText()).toBe("好友申请已发送");
+  });
+
+  it("the chat with a former friend offers 添加好友 where it says why nothing can be sent, then says where the request stands", async () => {
+    const sync = () => syncOf([direct(D1, ANN, { lastSeq: 1, readSeq: 1, canSend: { ok: false, reason: "not_friends" } })], [wire(D1, 1, ANN, "早")]);
+    const { env, transport, api } = await openApp({ sync, api: { sendFriendRequest: vi.fn(async () => ({ id: "r1" })) } });
+    const social = async (over) => {
+      env.social = { ...emptySocial(), ...over };
+      await push(transport, { type: "social" });
+      await flush();
+    };
+    await openRow("小安");
+    const notice = () => within(document.querySelector(".chat > .notice"));
+    await click(notice().getByRole("button", { name: "添加好友" }));
+    expect(api.sendFriendRequest).toHaveBeenCalledWith("ann");
+    expect(toastText()).toBe("好友申请已发送");
+    // (Until the list of requests has it: not to be asked twice.)
+    expect(notice().getByRole("button", { name: "添加好友" }).disabled).toBe(true);
+    await social({ outgoing: [request("r1", PEOPLE[ANN])] });
+    expect(notice().getByText("待对方确认")).toBeTruthy();
+    expect(notice().queryByRole("button")).toBeNull();
+    // (Asked by the other person: it is answered on their card.)
+    await social({ incoming: [request("r2", PEOPLE[ANN])] });
+    await click(notice().getByRole("button", { name: "查看好友申请" }));
+    expect(inMain().getByRole("button", { name: "同意" })).toBeTruthy();
   });
 
   it("someone I blocked cannot be sent a request from their card until the block is lifted", async () => {

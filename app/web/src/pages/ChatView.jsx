@@ -4,10 +4,11 @@ import { useStore } from "../data/store.jsx";
 import { ME } from "../data/identities.js";
 import { convTitle, convSubtitle, drawnTextOf, groupCounts, isAgent, nameOf, publishBlock } from "../state/selectors.js";
 import { FriendChatBar, WatcherBar } from "./AgentFriends.jsx";
+import { FriendAgain } from "./Contacts.jsx";
 import { VisitApproval } from "./VisitChat.jsx";
 import { disclosureOf, errandBanner, isGroupConv, isObserved, isSocialConv, pictureConv, socialEnds, socialOn, supervisionText, visitHint } from "../state/social.js";
 import { END } from "../data/errandCopy.js";
-import { composerQuestion } from "../state/question.js";
+import { composerQuestion, writingHeld } from "../state/question.js";
 import { useExpiryTick } from "./ErrandQuestion.jsx";
 import { socialErrorText } from "../data/errorTexts.js";
 import { ConvAvatar, Btn, HeadCounts, IconBtn, Notice, Tag } from "../ui/primitives.jsx";
@@ -47,7 +48,7 @@ import { useMessageSearch } from "./useMessageSearch.js";
 import { externalRunLine, isReplying, placeWhispers, searchHitView, whispersBeside } from "../data/viewmodel.js";
 import { Whisper } from "./Whisper.jsx";
 import { LookAvatarButton, lookAgentOf } from "./LookPicture.jsx";
-import { Search, Menu, ChevronLeft, ChevronsUp, X } from "../icons.js";
+import { Search, Menu, ChevronLeft, ChevronsDown, ChevronsUp, X } from "../icons.js";
 import { NetLine } from "../ui/NetLine.jsx";
 import { useOneColumn } from "../ui/pointer.js";
 import { afterListResize, listGeometry } from "../ui/listFollow.js";
@@ -95,6 +96,21 @@ function placeIn(list) {
   const node = [...list.children].find((li) => li.dataset.msg && li.getBoundingClientRect().bottom > edge);
   return node ? { id: node.dataset.msg, top: topWithin(node, list) } : null;
 }
+/**
+ * The button over the list's corner to what is new: up to where it begins or, `down`, to what came below, over the composer (styles.css
+ * `.first-new`). `count` 0 has no number to say; `called`: one of them calls me, and it goes there.
+ */
+function NewPill({ count, called = false, down = false, onClick }) {
+  const Arrow = down ? ChevronsDown : ChevronsUp;
+  return (
+    <div className={`first-new${down ? " first-new-down" : ""}`}>
+      <button type="button" onClick={onClick}>
+        <Arrow size={16} aria-hidden="true" /> {called ? "有人 @ 你" : count > 0 ? `${count} 条新消息` : "新消息"}
+      </button>
+    </div>
+  );
+}
+
 /** What is new in a chat as it comes on screen: after which line (the read mark then), and how many the list says; null when nothing is. */
 const newsOf = (conv) => (conv.unread > 0 || conv.hasNew ? { after: conv.readSeq, count: conv.unread } : null);
 
@@ -246,6 +262,8 @@ export function ChatView({ conv, covered = false, shown = true }) {
   const [attention, setAttention] = useState(0);
   const listRef = useRef(null);
   const atBottom = useRef(true);
+  /** The last of the newest messages that has been in sight, by its seq (`sight`): what is new after it is `below`. */
+  const seen = useRef(0);
   const lastSeen = useRef(null);
   /**
    * Where the reader is (`placeIn`) as lines come in above the first one: read at that moment, for they may have scrolled or jumped since those
@@ -276,8 +294,8 @@ export function ChatView({ conv, covered = false, shown = true }) {
   useEffect(() => () => actions.declineNow(conv.id), [conv.id]);
   const question = composerQuestion(state, conv);
   // Closed to ordinary messages (`canSend.ok` false) while P's card is open: the composer stays, for the answer alone (text, with the chip).
-  const answerOnly = sendBlock?.kind === "social" && question?.openId != null;
-  const block = answerOnly ? null : sendBlock;
+  const block = writingHeld(state, conv, question);
+  const answerOnly = sendBlock !== null && block === null;
   const group = conv.type === "group";
   const watchingGroup = (group || (conv.social?.kind === "group" && state.social?.groups)) && conv.myRole === "observer";
   /** The page about this chat, behind the head's one button: a group's 群资料 (an address of its own), any other chat's 会话资料. */
@@ -340,6 +358,9 @@ export function ChatView({ conv, covered = false, shown = true }) {
   if (news) firstNew.current.seq ??= actions.firstUnread(conv.id, news.after);
   /** The list's last known scroll position, kept by `onScroll`: a list hidden by the results reports 0, so it is never read then. */
   const lastTop = useRef(0);
+
+  /** What others wrote below while I read further up; not at the newest message, which the list follows. */
+  const below = detached || showHits || atBottom.current ? null : actions.unreadBelow(conv.id, seen.current);
 
   // An Agent's conversation: its reply being written (a bubble at the end) or its failed reply (a status line at the
   // end), as the view model says; neither under a detached window, which does not reach the end.
@@ -658,7 +679,10 @@ export function ChatView({ conv, covered = false, shown = true }) {
     if (to.nudge) list.scrollTop = to.top - 1;
     list.scrollTop = to.top;
     lastTop.current = list.scrollTop;
-    if (to.end) atBottom.current = true;
+    if (to.end) {
+      atBottom.current = true;
+      sight();
+    }
     noteGeometry({ ...now, top: list.scrollTop });
   };
   const followRef = useRef(followResize);
@@ -695,6 +719,26 @@ export function ChatView({ conv, covered = false, shown = true }) {
     if (coming.current && news && atBottom.current && !detached && onScreen(list)) list.scrollTop = list.scrollHeight;
     if (!reached) lookForNews();
   }, [news, reached, newLine, messages, detached, showHits, shown]);
+  /** What is on the screen now has been in sight (at the newest message: all there is), and is no longer `below`. */
+  function sight() {
+    const list = listRef.current;
+    if (detached || showHits || newestSeq <= seen.current || !onScreen(list)) return;
+    let to = newestSeq;
+    if (!atBottom.current) {
+      const lowest = [...list.children].findLast((li) => li.dataset.msg && topWithin(li, list) < list.clientHeight);
+      to = newestSeqOf(messages.slice(0, messages.findIndex((m) => m.id === lowest?.dataset.msg) + 1));
+    }
+    if (to <= seen.current) return;
+    seen.current = to;
+    if (below) setAttention((n) => n + 1);
+  }
+  useLayoutEffect(sight, [messages, detached, showHits, shown]);
+  const toBelow = () => {
+    if (below.call !== null) return jumpTo(conv.id, below.call);
+    const list = listRef.current;
+    list.scrollTop = list.scrollHeight;
+    return backToNewest();
+  };
   const toFirstNew = async () => {
     const there = await (firstNew.current.seq === null ? jumpTo(conv.id, news.after, null, { firstUnread: true }) : jumpTo(conv.id, firstNew.current.seq));
     if (there) setReached(true);
@@ -733,6 +777,9 @@ export function ChatView({ conv, covered = false, shown = true }) {
     };
     land(node);
     setFlash(seq);
+    // (The chat was opened a moment ago for just this: its newest messages were passed, not seen.)
+    if (focus.opened) seen.current = 0;
+    sight();
     const msg = focus.attachmentId ? messages.find((m) => m.seq === focus.seq && m.kind === "album") : null;
     const item = msg?.attachments.find((a) => a.id === focus.attachmentId) ?? null;
     if (!item) return;
@@ -864,6 +911,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
     // no reading, and its box did not change with it.
     if (!own) noteGeometry(listGeometry(list));
     if (!own && !reached) lookForNews();
+    if (!own) sight();
     if (top <= TOP_SLACK_PX) loadOlder({ byScroll: true });
     if (bottom) loadNewer({ byScroll: true });
   }
@@ -985,7 +1033,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
       )}
       {/* (While P's question card is open in a conversation closed to ordinary messages, nothing says a rule: the chip is simply the way.) */}
       {block && (
-        <Notice tone="pause">
+        <Notice tone="pause" action={block.reason === "not_friends" && conv.type === "human" ? <FriendAgain id={conv.peerId} /> : null}>
           <strong>{block.text}</strong>
         </Notice>
       )}
@@ -1012,11 +1060,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
         </ul>
       )}
       {news && !reached && !detached && !showHits && (
-        <div className="first-new">
-          <button type="button" onClick={toFirstNew}>
-            <ChevronsUp size={16} aria-hidden="true" /> {news.count > 0 ? `${news.count} 条新消息` : "新消息"}
-          </button>
-        </div>
+        <NewPill count={news.count} onClick={toFirstNew} />
       )}
       <ImageViewerProvider messages={messages}>
        <GrowContext.Provider value={keepNewestInView}>
@@ -1102,6 +1146,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
         </MarkdownView>
        </GrowContext.Provider>
       </ImageViewerProvider>
+      {below && <NewPill down count={below.count} called={below.call !== null} onClick={toBelow} />}
 
       {isObserved(conv) && <ErrandBanner key={conv.id} conv={conv} />}
       {watchingGroup && <WatcherBar key={`watcher:${conv.id}`} conv={conv} />}

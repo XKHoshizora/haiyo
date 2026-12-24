@@ -155,7 +155,7 @@ for (const [size, contextOptions] of SIZES) {
     const card = ann.page.getByRole("region", { name: "联系人卡片" });
     await expect(card.getByRole("heading", { level: 2 })).toContainText(dan.displayName);
     expect(new URL(ann.page.url()).pathname).toBe(`/contacts/${dan.id}`);
-    await expect(card.getByText("你们还没有建立联系。")).toBeVisible();
+    await expect(card.getByText("你们现在不是好友。")).toBeVisible();
     await expect(card.getByRole("heading", { name: "和对方的 Agent 往来" })).toBeVisible();
     expect(await noSideways(ann.page)).toBe(true);
     await shot(ann.page, "21-profile-of-a-group-only-caller", { show: card.getByRole("button", { name: "停止往来" }) });

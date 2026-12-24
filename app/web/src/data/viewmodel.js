@@ -2114,13 +2114,13 @@ function stagedView(s, conv, perMessage) {
     id: i.id ?? null,
     inline: Boolean(i.inline),
     error: i.error ?? null,
-    text: i.status === "failed" ? chipFailureText(i.error, formatSize(i.error?.maxBytes)) : null,
+    text: i.status === "failed" ? chipFailureText(i.error, formatSize(i.error?.maxBytes), i.again) : null,
   }));
   const done = items.filter((i) => i.status === "done").length;
   const failed = items.filter((i) => i.status === "failed").length;
   let block = null;
   if (done + failed < items.length) block = uploadingText(done, items.length);
-  else if (failed > 0) block = failedChipsText(failed, items);
+  else if (failed > 0) block = failedChipsText(failed, s.items);
   else if (items.length > 1 && items.length > perMessage) block = ONE_FILE_ONLY_TEXT;
   const quote = s.quote === null ? null : [...(conv.window?.messages ?? []), ...conv.messages].find((m) => m.seq === s.quote) ?? null;
   return { quoteSeq: s.quote, quote, items, count: items.length, done, failed, block, ready: items.length > 0 && block === null, notice: s.notice ?? null };

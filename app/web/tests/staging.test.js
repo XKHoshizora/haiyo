@@ -2,7 +2,7 @@
 // 发送 by how many chips there are and what the site allows, the frozen payload, the sender's lookup before anything returns to the
 // composer, the refusals and their details. The composer itself is T8's; here the data layer is driven as it will drive it.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError } from "../src/api/http.js";
+import { ASK_LIMIT_MS, ApiError } from "../src/api/http.js";
 import * as routes from "../src/api/routes.js";
 import { createDataLayer } from "../src/data/store.jsx";
 import { STAGE_MAX, BUSY_RETRY_MS, BUSY_RETRIES } from "../src/data/actions.js";
@@ -133,7 +133,7 @@ describe("what a chip and a refused album say", () => {
     expect(chipFailureText({ code: "rate_limited" })).toBe("上传太频繁，稍后重试");
     expect(chipFailureText({ code: "rate_limited", reason: "busy" })).toBe("同时上传的文件太多，稍后重试");
     expect(chipFailureText({ code: "expired" })).toBe("这个附件已失效，重试会重新上传");
-    expect(chipFailureText({ code: "network_error" })).toBe("网络不通，连上后点重试");
+    expect(chipFailureText({ code: "network_error" })).toBe("等网络恢复后自动上传");
   });
 
   it("a refused album counts its files by state, in the order sent, expired, not yours", () => {
@@ -185,6 +185,26 @@ describe("stage: pick, paste and drop", () => {
     expect(env.staged(D1).notice).toMatchObject({ text: "一条消息最多 10 个附件，已忽略 3 个" });
     env.actions.clearNotice(D1);
     expect(env.staged(D1).notice).toBeNull();
+  });
+
+  it("what was said of the files left out goes with the message it was about: sent, or its last file taken away", async () => {
+    const env = await loaded();
+    const eleven = Array.from({ length: 11 }, (_, i) => `f${i}`);
+    env.actions.stage(D1, eleven.map((n) => fakeFile(n)));
+    for (let i = 0; i < 10; i += 1) {
+      env.up.finish(i);
+      await settle();
+    }
+    expect(env.staged(D1)).toMatchObject({ ready: true, notice: { text: "一条消息最多 10 个附件，已忽略 1 个" } });
+    void env.actions.sendStaged(D1, "");
+    expect(env.staged(D1)).toBeNull();
+
+    env.actions.stage(G1, eleven.map((n) => fakeFile(n)));
+    const { items } = env.staged(G1);
+    for (const { key } of items.slice(1)) env.actions.unstage(G1, key);
+    expect(env.staged(G1).notice).not.toBeNull();
+    env.actions.unstage(G1, items[0].key);
+    expect(env.staged(G1)).toBeNull();
   });
 
   it("uses the site's file size for both staging and the refusal", async () => {
@@ -270,7 +290,7 @@ describe("a chip's upload", () => {
     env.up.finish(1);
     await settle();
     const [a, b] = env.staged(D1).items;
-    expect(a).toMatchObject({ status: "failed", error: { code: "network_error" }, text: "网络不通，连上后点重试" });
+    expect(a).toMatchObject({ status: "failed", error: { code: "network_error" }, text: "等网络恢复后自动上传" });
     expect(b).toMatchObject({ status: "done" });
     expect(env.actions.retryStaged(D1, a.key)).toMatchObject({ ok: true });
     await settle();
@@ -278,6 +298,56 @@ describe("a chip's upload", () => {
     env.up.finish(2);
     await settle();
     expect(env.staged(D1).items[0]).toMatchObject({ status: "done", id: ATT(3).id, error: null });
+  });
+
+  it("kept back by the network alone, files go up again by themselves once the service answers; what else failed waits for 重试", async () => {
+    let there = false;
+    const getSite = vi.fn(async () => (there ? { attachmentsPerMessage: 10 } : Promise.reject(lost())));
+    const env = await loaded({ getSite, sendAlbum: vi.fn(async (_id, body) => ({ message: album(D1, 4, ME_ID, ["a", "b"], { clientTxn: body.clientTxn }) })) });
+    const sent = () => env.up.calls.map((c) => c.file.name);
+    const states = () => env.staged(D1).items.map((i) => i.status);
+    env.actions.stage(D1, ["a", "b", "c"].map((name) => fakeFile(name)));
+    env.up.fail(0, lost());
+    env.up.fail(1, lost());
+    await settle();
+    expect(env.staged(D1).block).toBe("附件还在上传（0/3）");
+    env.up.fail(2, apiError(429, "rate_limited"));
+    await settle();
+    expect(env.staged(D1).block).toBe("有 3 个附件上传失败：重试或移除后再发送");
+    env.actions.unstage(D1, env.staged(D1).items[2].key);
+    expect(env.staged(D1).block).toBe("网络恢复后会自动上传 2 个附件，传完就能发送");
+
+    // Asked for a small thing first: while there is no answer nothing moves in the page.
+    env.timers.advance(5_000);
+    await settle();
+    expect([getSite.mock.calls.length, sent(), states()]).toEqual([1, ["a", "b", "c"], ["failed", "failed"]]);
+    // (Cut when it hangs: a text of this chat would wait behind it.)
+    expect(getSite).toHaveBeenLastCalledWith({ within: ASK_LIMIT_MS });
+    there = true;
+    env.actions.stage(D1, [fakeFile("d")]);
+    env.up.fail(3, apiError(429, "rate_limited"));
+    env.timers.advance(10_000);
+    await settle();
+    expect([sent(), states()]).toEqual([["a", "b", "c", "d", "a", "b"], ["uploading", "uploading", "failed"]]);
+
+    // One that fails once more though the service answers is not sent over and over; the network back, it goes again.
+    env.up.finish(4);
+    env.up.fail(5, lost());
+    await settle();
+    env.timers.advance(600_000);
+    await settle();
+    expect([sent().length, states()]).toEqual([6, ["done", "failed", "failed"]]);
+    // (Nor is it said that it goes by itself: it is 重试's now.)
+    expect(env.staged(D1).items[1].text).not.toContain("自动");
+    env.actions.unstage(D1, env.staged(D1).items[2].key);
+    expect(env.staged(D1).block).toBe("有 1 个附件上传失败：重试或移除后再发送");
+    env.transport.socket.drop(1006);
+    env.timers.advance(60_000);
+    await settle();
+    expect(sent().slice(6)).toEqual(["b"]);
+    env.up.finish(6);
+    await settle();
+    expect(env.staged(D1).ready).toBe(true);
   });
 
   it("the hourly 429 fails the chip at once 「上传太频繁，稍后重试」", async () => {
@@ -383,7 +453,7 @@ describe("发送: whether it may go (the staged view)", () => {
     env.up.finish(0);
     await settle();
     expect(env.staged(D1)).toMatchObject({ ready: false, block: "附件还在上传（1/3）" });
-    env.up.fail(1, apiError(0, "network_error"));
+    env.up.fail(1, apiError(429, "rate_limited"));
     env.up.finish(2);
     await settle();
     expect(env.staged(D1)).toMatchObject({ ready: false, block: "有 1 个附件上传失败：重试或移除后再发送" });
