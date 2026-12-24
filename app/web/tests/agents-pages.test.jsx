@@ -2575,6 +2575,15 @@ describe("the Agent's page", () => {
     expect(toastText()).toBe("这个 Agent 已删除。");
   });
 
+  it("the question before deleting names the things it was still to do at a set time", async () => {
+    const getAgentTimers = vi.fn(async () => ({ timers: [{ id: "t1", state: "on" }, { id: "t2", state: "paused" }, { id: "t3", state: "stopped" }, { id: "t4", state: "done" }] }));
+    await openAgents({ agents: [live()], api: { getAgentTimers } });
+    await openRow("小助手");
+    await click(inMain().getByRole("button", { name: /删除 Agent/ }));
+    expect(getAgentTimers).toHaveBeenCalledWith(AG1);
+    expect(within(dialog()).getByText("2 件到点做的事会一起停掉。")).toBeTruthy();
+  });
+
   it("delete asks first, then the Agent is listed last as 已删除 and offers no actions; its chat stays reachable", async () => {
     const other = agentOf(AG2, { handle: "cook", name: "厨师", conversationId: A2, model: SITE_MODEL, createdAt: at(5) });
     const deleteAgent = vi.fn(async () => ({ ...live(), deleted: true }));
@@ -2584,6 +2593,8 @@ describe("the Agent's page", () => {
     await click(inMain().getByRole("button", { name: /删除 Agent/ }));
     expect(dialog().textContent).toContain("删除后不可恢复。");
     expect(dialog().textContent).toContain("聊天记录会保留，只能查看。");
+    // (Nothing set for a time: not a word of it.)
+    expect(dialog().textContent).not.toContain("到点做的事");
     await click(within(dialog()).getByRole("button", { name: "取消" }));
     expect(deleteAgent).not.toHaveBeenCalled();
     await click(inMain().getByRole("button", { name: /删除 Agent/ }));

@@ -2211,7 +2211,8 @@ a queued reply is `cancelled` `agent_paused` (`run` pushed), a running one is ne
 conversation and history stay readable, sending there is 403 `cannot_send` `{"reason": "agent_deleted"}`; its reply in
 progress ends as on a pause, with `agent_deleted`; its memory changes still waiting for your decision — pending cards — are
 discarded in the same transaction, so no card of it is left with actions, its appellations are deleted there too: the
-Agent then answers with `appellations` empty, and so is its rolling summary of its own conversation, Agents and runs). → 200 Agent; 404 `not_found` unless yours.
+Agent then answers with `appellations` empty, and so is its rolling summary of its own conversation, Agents and runs; its timers
+stop there, `why` `deleted`: An Agent's timers). → 200 Agent; 404 `not_found` unless yours.
 
 It also leaves every group it is in, before the answer: once the delete itself has committed, one transaction per group
 appends a `member_left` notice there (`actorId` you, `principalId` the Agent; pushed as any leaving) whose seq ends its
@@ -3160,8 +3161,8 @@ the owner's lines only where it came from; later replies see it,
 short, before the answer — the lines only to a reply whose readers could see them all where they were said — never as if the owner had just
 written. The answer is an ordinary message (it rings as any message there does) marked `timed`. A service that was down fires once, late.
 With a reply of the Agent queued or running there, or the owner's replies of the minute used, it stays due and goes after. The Agent
-paused or without a model: that moment is skipped quietly (`missed`; a once ends `done` with why); deleted, or the room closed or gone:
-the timer stops. A reply that fails for a passing reason, or is lost with the service, is tried again by the system as any reply is
+paused or without a model: that moment is skipped quietly (`missed`; a once ends `done` with why); the room closed or gone:
+the timer stops. Deleting the Agent stops all of its timers in the delete itself. A reply that fails for a passing reason, or is lost with the service, is tried again by the system as any reply is
 (Automatic retry: the same waits, the same step to a site model's backup), from the same fact; the timer's next moment waits behind it. An Agent's stay in a room ending (taken out, or leaving with its owner) ends its timers there at that moment (a trigger
 on `memberships`). Its reply refused for the owner's points ends `cancelled` with nothing shown (`missed` `points`); one that failed, the
 system's own tries used up, is its owner's to see (`missed` `failed`, also when the last try was lost with the service) and nothing to the

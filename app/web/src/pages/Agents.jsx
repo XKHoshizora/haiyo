@@ -753,6 +753,15 @@ function ProfileWithLook({ agent, children }) {
 function DeleteModal({ agent, onClose }) {
   const { actions, dispatch } = useStore();
   const { busy, run } = useAction();
+  /** How many things it was still to do at a set time. (Not read: the question stands without them.) */
+  const [due, setDue] = useState(0);
+  useEffect(() => {
+    let here = true;
+    actions.loadAgentTimers(agent.id).then((r) => here && r.ok && setDue(r.value.filter((t) => t.state === "on" || t.state === "paused").length));
+    return () => {
+      here = false;
+    };
+  }, [actions, agent.id]);
   const confirm = async () => {
     const res = await run("delete", () => settled(actions.deleteAgent(agent.id)), refusalText);
     if (!res.ok) return;
@@ -779,6 +788,7 @@ function DeleteModal({ agent, onClose }) {
         <li>删除后不可恢复。</li>
         <li>聊天记录会保留，只能查看。</li>
         <li>{agent.name}不会再回复。账号名 {agent.handle} 可以给你的新 Agent 再用。</li>
+        {due > 0 && <li>{due} 件到点做的事会一起停掉。</li>}
       </ul>
     </Modal>
   );
