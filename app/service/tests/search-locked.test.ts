@@ -269,4 +269,15 @@ describe("what an Agent may find", () => {
       expect([whole.rows.map((r) => Number(r.seq)), whole.lookedTo]).toEqual([[newest, first], null]);
     });
   });
+
+  it("a search that had found enough says there is more, also when one of them was gone before it was read again", async () => {
+    const w = await places();
+    const seqs: number[] = [];
+    for (const text of ["needle one", "needle two", "needle gone", "needle newest"]) seqs.push(await store(w.own, w.owner.id, { text }));
+    const at = async (seq: number) => (await db.query<{ created_at: Date }>("select created_at from messages where conversation_id = $1 and seq = $2", [w.own, seq])).rows[0]!.created_at;
+    let asked = 0;
+    const accepts = (text: string) => text !== "needle gone" || asked++ === 0;
+    const got = await searchRows(app.deps, w.agent.id, { ...base([w.own]), limit: 2, accepts });
+    expect([asked, got.rows.map((r) => Number(r.seq)), got.lookedTo]).toEqual([2, [seqs[3]], await at(seqs[2]!)]);
+  });
 });

@@ -216,10 +216,10 @@ function openingRange(name: string, h: Header, stored: number, range: ByteRange)
 }
 
 export interface WordsFiles extends BlobStore {
-  /** Whether the stored file `key` is still to be locked with the key that locks now. False also when there is no such file. */
-  unlocked(key: string): Promise<boolean>;
-  /** Locks the stored file `key` with the key that locks now, unless it is; whether it did. False also when there is no such file. */
-  relock(key: string): Promise<boolean>;
+  /** Whether the stored file `key` is still to be locked with the key that locks now; null when there is no such file. */
+  unlocked(key: string): Promise<boolean | null>;
+  /** Locks the stored file `key` with the key that locks now, unless it is; whether it did, and null when there is no such file. */
+  relock(key: string): Promise<boolean | null>;
 }
 
 /** Whether `store` locks its files. (The service's own does; one a test gives the app may not.) */
@@ -259,7 +259,7 @@ export function lockedFiles(store: RawBlobStore, o: { lock: boolean; readable: r
       try {
         return headerOf((await store.start(key, HEADER_BYTES)).bytes)?.key !== textKeys().locking;
       } catch (err) {
-        if (isMissingBlob(err)) return false;
+        if (isMissingBlob(err)) return null;
         throw err;
       }
     },
@@ -272,7 +272,7 @@ export function lockedFiles(store: RawBlobStore, o: { lock: boolean; readable: r
         if (headerOf(start.bytes)?.key === textKeys().locking) return false;
         raw = await store.get(key);
       } catch (err) {
-        if (isMissingBlob(err)) return false;
+        if (isMissingBlob(err)) return null;
         throw err;
       }
       // The new file takes the old one's place as it is finished, and Windows gives the place only once the old one is closed. This is

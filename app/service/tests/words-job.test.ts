@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeEach, expect, it } from "vitest";
@@ -7,6 +7,7 @@ import { discardBlob, holdBlob, sweepPendingBlobs } from "../src/attachments/pen
 import { lockedFiles, type WordsFiles } from "../src/words/files.ts";
 import { foundOpen, forgetLocked, keyOldHashes, lockOldFiles, lockOpenWords, lockWhatIsOpen, openPlaces } from "../src/words/job.ts";
 import { buildApp } from "../src/app.ts";
+import type { Db } from "../src/db.ts";
 import { sendFingerprint } from "../src/messages/send.ts";
 import { checkTextKeys } from "../src/words/known.ts";
 import { isKeyed, keyed, lockNewWords, parseTextKeys, seal, useTextKeys } from "../src/words/lock.ts";
@@ -160,6 +161,71 @@ it("a row that cannot be locked is passed over and counted: the rest are locked,
   expect(await words()).toEqual({ "owner_notes.text": 1 });
   await words();
   expect(await keys()).toMatchObject([{ words: true }]);
+});
+
+it("a column, the hashes or the files that fail for any reason keep nothing else from being locked, and are said by an error's code alone", async () => {
+  const [a, b, c] = [await signUp(app, "jobza1"), await signUp(app, "jobza2"), await signUp(app, "jobza3")];
+  await note(a, "canaryleft");
+  const conv = await group(app, a, "canaryafter", [b, c]);
+  await api(app, a, "POST", `/api/conversations/${conv}/messages`, { text: "canarysaid", clientTxn: "x1" });
+  await upload(a, conv, "one.bin", Buffer.from("canarybytes"));
+  await db.query("update messages set client_fingerprint = $1 where client_fingerprint is not null", ["a".repeat(64)]);
+  /** The database, but for what is read by a statement with `part` in it: as where a page of it is damaged. */
+  const damaged = (part: string): Db =>
+    Object.assign(Object.create(db), {
+      tx: <T>(work: Parameters<Db["tx"]>[0]) =>
+        db.tx((t) =>
+          work({
+            query: (q: string | { text: string }, values?: unknown[]) => {
+              if ((typeof q === "string" ? q : q.text).includes(part)) throw Object.assign(new Error("canary page"), { code: "XX001" });
+              return t.query(q as string, values);
+            },
+          } as never),
+        ) as Promise<T>,
+    }) as Db;
+  const errors = () => said.splice(0).filter((l) => l.level === "error");
+  said.length = 0;
+  const first = await lockWhatIsOpen({ db: damaged("from owner_notes where public.words_open(text) and"), blobs: files, log });
+  expect(errors()).toEqual([{ level: "error", metric: "words_not_locked", column: "owner_notes.text", rows: 0, code: "XX001" }]);
+  expect([first!.words["conversations.title"], first!.words["owner_notes.text"], first!.files]).toEqual([1, undefined, 1]);
+  expect(first!.hashes).toBeGreaterThan(0);
+  expect(await openPlaces(db)).toEqual(["owner_notes.text"]);
+
+  await db.query("update messages set client_fingerprint = $1 where client_fingerprint is not null", ["a".repeat(64)]);
+  await upload(a, conv, "two.bin", Buffer.from("canarybytes"));
+  expect(await lockWhatIsOpen({ db: damaged("as whose, client_fingerprint"), blobs: files, log })).toMatchObject({ words: { "owner_notes.text": 1 }, hashes: 0, files: 1 });
+  expect(errors()).toEqual([{ level: "error", metric: "words_job_failed", part: "hashes", code: "XX001" }]);
+});
+
+it("words are not called locked while a plain hash of them is left", async () => {
+  const a = await signUp(app, "jobzh");
+  const conv = await group(app, a, "hashes", [await signUp(app, "jobzi"), await signUp(app, "jobzj")]);
+  await api(app, a, "POST", `/api/conversations/${conv}/messages`, { text: "hello", clientTxn: "p1" });
+  await db.query("update messages set client_fingerprint = $1 where client_fingerprint is not null", ["b".repeat(64)]);
+  await words();
+  expect(await openPlaces(db)).toEqual([]);
+  await words();
+  expect([(await keys())[0].words, said.some((l) => l.metric === "words_all_locked")]).toEqual([false, false]);
+  await keyOldHashes({ db });
+  await words();
+  expect([(await keys())[0].words, said.some((l) => l.metric === "words_all_locked")]).toEqual([true, true]);
+});
+
+it("a file that is not in the store and is still named is counted as missing: it does not hold the job up, and nobody takes it for locked", async () => {
+  const [a, b, c] = [await signUp(app, "jobzk"), await signUp(app, "jobzl"), await signUp(app, "jobzm")];
+  const conv = await group(app, a, "missing", [b, c]);
+  for (const name of ["one.bin", "two.bin"]) await upload(a, conv, name, Buffer.from(name));
+  const [lost] = await storedKeys();
+  unlinkSync(path.join(dir, lost!));
+  // (A picture too: a row that does not say when it was stored.)
+  const avatar = newBlobKey("avatar");
+  await db.query("update principals set avatar_key = $2 where id = $1", [a.id, avatar]);
+  expect(await lockOldFiles({ db, blobs: files, log })).toBe(1);
+  expect(said.filter((l) => String(l.metric).startsWith("files_"))).toEqual([
+    { level: "info", metric: "files_locked", files: 1 },
+    { level: "info", metric: "files_all_locked", missing: 2 },
+  ]);
+  expect(await keys()).toMatchObject([{ after: "", files: true }]);
 });
 
 it("every file is written again under its lock; people download the same bytes, and a new key does it once more", async () => {
@@ -332,7 +398,8 @@ it("one copy of the service at a time does both; another that finds it at work g
   await other.done;
   expect(await lockWhatIsOpen({ db, blobs: files, log })).toMatchObject({ words: { "owner_notes.text": 1 }, files: 0 });
   // (The lock is let go of with the pass, also with one that fails.)
-  await expect(lockWhatIsOpen({ db, blobs: files, log: { ...log, info: () => { throw new Error("no log"); } } })).rejects.toThrow("no log");
+  const noLog = () => { throw new Error("no log"); };
+  await expect(lockWhatIsOpen({ db, blobs: files, log: { info: noLog, error: noLog } })).rejects.toThrow("no log");
   expect(await lockWhatIsOpen({ db, blobs: files, log })).toEqual({ words: {}, hashes: 0, files: 0 });
 });
 

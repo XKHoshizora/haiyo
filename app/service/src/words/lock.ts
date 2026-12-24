@@ -23,6 +23,11 @@ export const UNOPENED = `${SENTENCE}${UNOPENED_MARK}`;
 /** Whether everything in a text or a JSON value that was read did open. One that did not is left as it lies: a key put back may still open it. */
 export const didOpen = (value: unknown): boolean => !(typeof value === "string" ? value : (JSON.stringify(value) ?? "")).includes(UNOPENED);
 /**
+ * `value` with the sentence for good where words did not open, which can be written. For the one entry that has to lose somebody's words or
+ * name: what nobody can read may hold them, so it goes, and a key put back does not bring it back.
+ */
+export const givenUp = <T>(value: T): T => (didOpen(value) ? value : (JSON.parse(JSON.stringify(value).replaceAll(UNOPENED_MARK, "")) as T));
+/**
  * Whether a text says that something did not open, with the mark or without: a model writes the sentence as it read it, and a form sends it
  * back cleaned. For where such a text would stand for the words themselves; a chat may quote the sentence as it likes.
  */

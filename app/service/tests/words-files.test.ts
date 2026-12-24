@@ -197,7 +197,7 @@ it("a reader who goes away ends the reading of the disk", async () => {
   }
 });
 
-it("relocking locks an old file in its place, once, and again under a new key; the erasure list is never locked; a file that is gone is nothing", async () => {
+it("relocking locks an old file in its place, once, and again under a new key; the erasure list is never locked; one that is not there is said to be missing", async () => {
   for (const size of [0, 10, PIECE, 2 * PIECE + 9]) {
     const bytes = randomBytes(size);
     lay("att-o", bytes);
@@ -216,7 +216,7 @@ it("relocking locks an old file in its place, once, and again under a new key; t
   await files.put(ERASURE_LIST_KEY, Buffer.from("an-id\n"));
   expect(await files.relock(ERASURE_LIST_KEY)).toBe(false);
   expect(lies(ERASURE_LIST_KEY).toString()).toBe("an-id\n");
-  expect(await files.relock("att-none")).toBe(false);
+  expect([await files.unlocked("att-none"), await files.relock("att-none")]).toEqual([null, null]);
   expect(readdirSync(path.join(dir, ".writing"))).toEqual([]);
 });
 

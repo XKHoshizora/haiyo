@@ -343,7 +343,7 @@ export interface SearchRow {
   conversation_type: string;
 }
 
-/** What `searchRows` found, newest first, and how far it looked: `lookedTo` is when the last message it looked at was sent, null when it looked to the beginning (or `limit` were found). */
+/** What `searchRows` found, newest first, and how far it looked: `lookedTo` is when the last message it looked at was sent, null when it looked to the beginning (or `limit` are here). */
 export interface FoundRows {
   rows: SearchRow[];
   lookedTo: Date | null;
@@ -456,8 +456,9 @@ export async function searchRows(deps: SearchDeps, readerId: string, o: SearchRo
   const matches = holds(o.term);
   const hit = (w: Words): boolean => anyOf(matches)(w) && (o.accepts === undefined || o.accepts(w.said ?? ""));
   const { hits, next } = await look(deps, r, hit, { chats: o.conversationIds, from: null, limit: o.limit });
-  const lookedTo = next !== null && hits.length < o.limit ? new Date(next.createdAt) : null;
-  if (hits.length === 0) return { rows: [], lookedTo };
+  // (Asked of what is handed over: one that was found and is gone when it is read again leaves fewer than `limit`, and older ones unread.)
+  const lookedTo = (found: number): Date | null => (next !== null && found < o.limit ? new Date(next.createdAt) : null);
+  if (hits.length === 0) return { rows: [], lookedTo: lookedTo(0) };
   const n = r.values.length;
   const { rows } = await inSearchBudget(deps.db, deps.config.searchStatementTimeoutMs, (t) =>
     t.query<Omit<SearchRow, "text" | "text_matched" | "matched_files"> & Words>(
@@ -474,11 +475,12 @@ export async function searchRows(deps: SearchDeps, readerId: string, o: SearchRo
       [...r.values, hits.map((h) => h.conversationId), hits.map((h) => h.seq)],
     ),
   );
+  const there = rows.filter(hit);
   return {
-    rows: rows.filter(hit).map(({ said, files: _files, card, ...row }) => {
+    rows: there.map(({ said, files: _files, card, ...row }) => {
       const text = card === null ? said : [said, card].filter((part) => part !== null).join(" ");
       return { ...row, text, text_matched: matches(text), matched_files: row.attachments.filter((f) => matches(f.name)).map((f) => f.id) };
     }),
-    lookedTo,
+    lookedTo: lookedTo(there.length),
   };
 }

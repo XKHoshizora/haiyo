@@ -11,6 +11,7 @@ import type { ConversationEvents } from "../conversations/events.ts";
 import { removeMember } from "../conversations/groups.ts";
 import { renameInNotices } from "../conversations/system.ts";
 import type { Db, Tx } from "../db.ts";
+import { WAITING_COPY } from "../agents/external/waiting.ts";
 import { forgetAsked } from "../errands/askback.ts";
 import { discardPendingOf } from "../memory/apply.ts";
 import { leaveAgentGroups, lockGroupsForDeletion } from "../social/agent-groups.ts";
@@ -18,7 +19,7 @@ import { endFriendshipsOfAgent } from "../social/friendships.ts";
 import { forgetSpeakers, type NoticeChanged } from "../memory/heard-notices.ts";
 import { handleHash } from "../principals/store.ts";
 import { expireOfAgent } from "../whispers/store.ts";
-import { didOpen } from "../words/lock.ts";
+import { didOpen, givenUp } from "../words/lock.ts";
 import { wordsStatements } from "../words/plan.ts";
 import { DELETION_GRACE_DAYS } from "./withdraw.ts";
 
@@ -400,11 +401,14 @@ async function eraseRows(t: Tx, personId: string): Promise<{ erased: boolean; fi
   await t.query("update errands set initiator_name = $2 where initiator_id = any($1::uuid[]) and initiator_name is not null", [ids, ERASED_NAME]);
   await t.query("update errands set target_name = $2 where target_id = any($1::uuid[]) and target_name is not null", [ids, ERASED_NAME]);
   // (Another owner's 留言 notice begins with who left it: agents/external/waiting.ts `WAITING_COPY.notice`, `.noticeGroup`. The fold line
-  // names nobody and is left as it is.)
-  const left = await t.query<{ id: string; text: string }>("select id, text from external_waiting_notices where sender_id = any($1::uuid[]) for update", [ids]);
-  for (const { id, text } of left.rows) {
-    const renamed = text.replace(/^[\s\S]+?( 在「| 给 你的 )/, (_, then: string) => ERASED_NAME + then);
-    if (renamed !== text && didOpen(text)) await t.query("update external_waiting_notices set text = $2 where id = $1", [id, renamed]);
+  // names nobody and is left as it is. One that did not open is said anew, without the place it may have named.)
+  const left = await t.query<{ id: string; text: string; agent: string }>(
+    "select n.id, n.text, p.display_name as agent from external_waiting_notices n join principals p on p.id = n.agent_id where n.sender_id = any($1::uuid[]) for update of n",
+    [ids],
+  );
+  for (const { id, text, agent } of left.rows) {
+    const renamed = didOpen(text) ? text.replace(/^[\s\S]+?( 在「| 给 你的 )/, (_, then: string) => ERASED_NAME + then) : WAITING_COPY.notice(ERASED_NAME, agent);
+    if (renamed !== text) await t.query("update external_waiting_notices set text = $2 where id = $1", [id, renamed]);
   }
 
   // Step "login": the e-mail, its mails and links, the sessions and the password go; the address can make a new account.
@@ -510,7 +514,8 @@ export function scrubReceiptValue(v: string, o: { handles: readonly string[]; na
 /**
  * The back office's receipts (`admin_operations.receipt`: a grant's, a link's) name the person by handle in their words; at erasure each
  * string in a receipt that is about them — it names an id of theirs or their e-mail — loses the e-mail, every handle of theirs
- * and their Agents' (whole words only: never inside an id) and a value that is exactly one of their names; ids stay as they were.
+ * and their Agents' (whole words only: never inside an id) and a value that is exactly one of their names; ids stay as they were. A string
+ * that did not open may be about them, in any receipt, and goes.
  */
 async function scrubReceipts(t: Tx, personId: string, ids: string[], authUserId: string | null): Promise<void> {
   const { rows: names } = await t.query<{ handle: string; full: string | null; display_name: string }>(
@@ -539,9 +544,10 @@ async function scrubReceipts(t: Tx, personId: string, ids: string[], authUserId:
     );
     for (const r of rows) {
       const said = JSON.stringify(r.receipt);
-      const about = said.toLowerCase();
-      if (!needles.some((n) => about.includes(n)) || !didOpen(said)) continue;
-      await t.query("update admin_operations set receipt = $2::jsonb where id = $1", [r.id, JSON.stringify(scrub(r.receipt))]);
+      const lower = said.toLowerCase();
+      const about = needles.some((n) => lower.includes(n));
+      if (!about && didOpen(said)) continue;
+      await t.query("update admin_operations set receipt = $2::jsonb where id = $1", [r.id, JSON.stringify(givenUp(about ? scrub(r.receipt) : r.receipt))]);
     }
     if (rows.length < 500) return;
     after = rows.at(-1)!.id;

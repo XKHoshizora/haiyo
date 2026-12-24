@@ -17,6 +17,7 @@ import { seedErrand } from "./helpers/errands.ts";
 import { NO_ANSWER_FLOOR, useApp } from "./helpers/harness.ts";
 import { holding } from "./helpers/holding.ts";
 import { ADMIN_ENV, clearOperators, enrolledOwner, makePerson } from "./helpers/operators.ts";
+import { loseKey } from "./helpers/unopened.ts";
 
 /**
  * The erasure of a deleted account, against the independent review of 2026-12-16 (its nine findings) and the owner's rulings on it: the
@@ -126,6 +127,27 @@ describe("the erasure completes whatever the person did", () => {
       `${other} · @${ERASED_NAME} 现在有 5 点 · @${p.handle}x`,
     );
   });
+});
+
+it("a receipt of which a part did not open keeps its ids and loses that part: it may be about them", async () => {
+  const o = await enrolledOwner(app, db);
+  await setCeiling(db, "owner", 10_000n * 1_000_000n);
+  const [p, other] = [await person(), await person()];
+  const granted = async (id: string) => {
+    const b = { operationId: randomUUID(), input: { principalId: id, points: "5" }, reasonCategory: "trial", caseRef: "R-1224-1" };
+    expect((await o.b.call("POST", "/api/admin/commands/account.grant", b)).status).toBe(200);
+    return b.operationId;
+  };
+  const [lost, read, theirs] = [await granted(p.id), await granted(p.id), await granted(other.id)];
+  const back = await loseKey(db, "admin_operations.receipt", "id = any($1::uuid[])", [[lost, theirs]]);
+  expect((await del(p)).status).toBe(200);
+  await due(p.id);
+  await eraseDue(deps());
+  expect(await erased(p.id)).toBe(true);
+  await expect(back()).resolves.toBeUndefined();
+  const receipt = async (id: string) => (await db.query<{ r: string }>("select receipt::text as r from admin_operations where id = $1", [id])).rows[0]!.r;
+  for (const id of [lost, read]) expect([(await receipt(id)).includes(p.id), (await receipt(id)).includes(p.handle)]).toEqual([true, false]);
+  expect((await receipt(theirs)).includes(other.handle)).toBe(false);
 });
 
 describe("everything they owned goes", () => {

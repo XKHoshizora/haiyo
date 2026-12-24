@@ -10,6 +10,7 @@ import { group } from "../helpers/actors.ts";
 import { useApp } from "../helpers/harness.ts";
 import { SOCIAL_ON } from "../helpers/social.ts";
 import { ownerChatKit } from "../helpers/owner-chat.ts";
+import { loseKey } from "../helpers/unopened.ts";
 
 /**
  * The only way IN is the signed-in owner's fresh send. Exercise the two HTTP surfaces together: the computer has a real pairing key but
@@ -282,6 +283,18 @@ describe("one delivery, by request id, in order, or an honest reason under the m
     expect((await db.query("select 1 from messages where conversation_id = $1 and body ->> 'desk' = 'true'", [agent.conversationId])).rowCount).toBe(3);
     expect((await db.query("select 1 from agent_runs where agent_id = $1", [agent.id])).rowCount).toBe(0);
     expect(await money()).toEqual(before);
+  });
+
+  it("a line that did not open is not handed over and not counted as handed: its owner sees that it failed, and the next one goes", async () => {
+    const { agent, send, turn, view, take } = await setup();
+    await turn(true);
+    await send("lost");
+    await send("next", { text: "2" });
+    await loseKey(db, "external_desk_jobs.command", "agent_id = $1 and request_id = 'lost'", [agent.id]);
+    expect((await take()).json).toMatchObject({ deliver: null, leaseUntil: null });
+    expect((await view()).jobs.map((j: any) => [j.requestId, j.state])).toEqual([["lost", "failed"], ["next", "waiting"]]);
+    expect((await db.query("select command, handed_at from external_desk_jobs where request_id = 'lost' and agent_id = $1", [agent.id])).rows).toEqual([{ command: null, handed_at: null }]);
+    expect((await take()).json.deliver).toEqual({ requestId: "next", text: "2" });
   });
 
   it("a turn holding native input too shows the phone line once, at its own seq, then only what was typed natively, then the answer", async () => {

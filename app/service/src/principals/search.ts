@@ -3,6 +3,7 @@ import type { Queryable } from "../db.ts";
 import { externalCardColumn } from "../messages/principals.ts";
 import { principalDisabledSql } from "./active.ts";
 import { discoverableSql, lookRevisionSql } from "../social/reach.ts";
+import { didOpen } from "../words/lock.ts";
 import { remarkColumn, remarkOf, remarksGiven, remarksThere } from "./remarks.ts";
 import {
   agentCardColumnsFor,
@@ -130,7 +131,8 @@ export async function exactMatch(q: Queryable, viewerId: string, term: string, c
  * groups, about 30 ms).
  */
 export async function circleOf(q: Queryable, viewerId: string, term: string, config: Pick<Config, "social">): Promise<CircleEntry[]> {
-  const called = await remarksGiven(q, viewerId, "all");
+  // (One that did not open is nobody's name: whom it was given to is found, shown and ordered by their own.)
+  const called = [...(await remarksGiven(q, viewerId, "all"))].filter(([, remark]) => didOpen(remark));
   const { rows } = await q.query<Omit<AgentCardRow, "owner_id" | "owner_name" | "intro" | "field"> & {
     rank: number;
     owner_id: string | null;
@@ -178,7 +180,7 @@ export async function circleOf(q: Queryable, viewerId: string, term: string, con
         and (n.rank = 0 or ${discoverableSql({ agent: "n.id", viewer: "$1::uuid", socialOn: socialOn(config) })})
       order by n.rank, coalesce(n.own_name, n.display_name), n.id
       limit ${CIRCLE_MAX}`,
-    [viewerId, term, [...called.keys()], [...called.values()]],
+    [viewerId, term, called.map(([id]) => id), called.map(([, remark]) => remark)],
   );
   return rows.map((r): CircleEntry => {
     if (r.rank === 0) return { id: r.id, handle: r.handle, displayName: r.display_name, avatarVersion: r.avatar_version, ...remarkOf(r) };

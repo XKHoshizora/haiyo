@@ -5,6 +5,7 @@ import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { lockRemarks } from "./helpers/searches.ts";
 import { seedSocialAgents, SOCIAL_ON } from "./helpers/social.ts";
+import { loseKey } from "./helpers/unopened.ts";
 
 // Finding someone's Agent (find-agent design, rulings D1, D4–D8): `GET /api/principals/search` — the caller's circle by any
 // fragment of a name, and, asked explicitly (`exact=1`), one person by their exact handle with their Agents, or one Agent by its
@@ -344,6 +345,19 @@ describe("the circle: what is hidden, and its order", () => {
     await lockRemarks(db);
     expect((await sql("select strpos(remark, 'Zoe') + strpos(remark, 'Row') as at from contact_remarks")).rows).toEqual([{ at: 0 }, { at: 0 }]);
     await look();
+  });
+
+  it("a name I gave that did not open is left out: they are found and shown by their own, and everybody else as before", async () => {
+    const [me, lost, kept] = [await signUp(app, "uome"), await signUp(app, "uolost"), await signUp(app, "uokept")];
+    for (const [who, remark] of [[lost, "Uo Old Friend"], [kept, "Uo Aunt"]] as const) {
+      await befriend(app, me, who);
+      expect((await api(app, me, "PUT", `/api/principals/${who.id}/remark`, { remark })).status).toBeLessThan(300);
+    }
+    await loseKey(db, "contact_remarks.remark", "target_id = $1", [lost.id]);
+    const r = await search(me, "uo");
+    expect(r.status).toBe(200);
+    expect(r.json.circle.map((c: { id: string; remark?: string }) => [c.id, c.remark])).toEqual([[kept.id, "Uo Aunt"], [lost.id, undefined]]);
+    expect(circleIds(await search(me, "打不开"))).toEqual([]);
   });
 
   it("the wildcards of LIKE are plain characters", async () => {

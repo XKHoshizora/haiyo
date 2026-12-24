@@ -174,45 +174,88 @@ it("a rolling summary that did not open is not built upon, nor written over", as
   expect(JSON.stringify(gateway.calls.at(-1)!.messages)).toContain("在准备搬家");
 });
 
-it("an account is erased although others' records and notices of it did not open; these stay as they lie, and the readable ones lose its name", async () => {
-  const w = await world();
-  const gone = await signUp(app, `unopgone${n}`);
-  await befriend(app, w.owner, gone);
-  const g = await group(app, w.owner, "读书会", [gone, await signUp(app, `unopby${n}`)]);
-  const name = (await db.query<{ n: string }>("select display_name as n from principals where id = $1", [gone.id])).rows[0]!.n;
-  const saidAt = new Date().toISOString();
-  const change = async () =>
-    (
-      await db.query<{ id: string }>("insert into memory_changes (owner_id, agent_id, conversation_id, status, ops) values ($1, $2, $3, 'applied', $4::jsonb) returning id::text", [
-        w.owner.id, w.id, w.conv, JSON.stringify([{ op: "hearsay_add", hearsayId: randomUUID(), conversationId: g, speakerId: gone.id, speakerName: name, text: "说了一句", saidAt, createdAt: null }]),
-      ])
-    ).rows[0]!.id;
-  const changes = [await change(), await change()] as const;
-  const line = (who: string) => `听说：「${who}」在「群」里说：说了一句`;
-  const notice = async (changeId: string) =>
-    (await db.tx((t) => appendSystem(t, w.conv, { event: "memory_changed", actorId: w.id, changeId, lines: [line(name)], vaultLines: [false], heard: [{ conversationId: g, speakerId: gone.id, saidAt }], pending: false, unlock: false, full: false, status: "applied" } as never))).seq;
-  const seqs = [await notice(changes[0]), await notice(changes[1])] as const;
-  // The group's notices: the one that says who was in it from the start, and one more with their name.
-  const system = async () => (await db.query<{ seq: string; body: { text: string } }>("select seq::text, body from messages where conversation_id = $1 and kind = 'system' order by seq", [g])).rows;
-  await api(app, w.owner, "PATCH", `/api/conversations/${g}`, { title: "周末读书会" });
-  const before = await system();
-  expect(before[0]!.body.text).toContain(name);
+/** Heard in `g`, as a change's record and a notice's line have it: who said what, by whom's name. */
+interface HeardHere { speakerId: string; name: string; text: string; saidAt: string }
+const line = (h: { name: string; text: string }) => `听说：「${h.name}」在「读书会」里说：${h.text}`;
+/** The record of one memory change with these heard things, and the notice of it to the Agent's owner. What each holds is read by `ops` and `lines`. */
+async function heardIn(w: World, g: string, heard: HeardHere[]) {
+  const ops = heard.map((h) => ({ op: "hearsay_add", hearsayId: randomUUID(), conversationId: g, speakerId: h.speakerId, speakerName: h.name, text: h.text, saidAt: h.saidAt, createdAt: null }));
+  const changeId = (
+    await db.query<{ id: string }>("insert into memory_changes (owner_id, agent_id, conversation_id, status, ops) values ($1, $2, $3, 'applied', $4::jsonb) returning id::text", [w.owner.id, w.id, w.conv, JSON.stringify(ops)])
+  ).rows[0]!.id;
+  const { seq } = await db.tx((t) =>
+    appendSystem(t, w.conv, {
+      event: "memory_changed", actorId: w.id, changeId, lines: heard.map(line), vaultLines: heard.map(() => false), heard: heard.map(({ speakerId, saidAt }) => ({ conversationId: g, speakerId, saidAt })), pending: false, unlock: false, full: false, status: "applied",
+    } as never),
+  );
+  /** What stands at `i` in both did not open, until what comes back is called. */
+  const lose = async (i: number) => {
+    const back = [
+      await loseKey(db, "memory_changes.ops", "id = $1", [changeId], `{${i}}`),
+      await loseKey(db, "messages.body", "conversation_id = $1 and seq = $2", [w.conv, seq], `{lines,${i}}`),
+    ];
+    return async () => {
+      for (const b of back) await b();
+    };
+  };
+  return {
+    lose,
+    ops: async () => (await db.query<{ ops: Array<{ speakerName: string; text: string }> }>("select ops from memory_changes where id = $1", [changeId])).rows[0]!.ops.map((o) => [o.speakerName, o.text]),
+    lines: async () => (await db.query<{ lines: string[] }>("select body -> 'lines' as lines from messages where conversation_id = $1 and seq = $2", [w.conv, seq])).rows[0]!.lines,
+  };
+}
 
-  const back = [
-    await loseKey(db, "memory_changes.ops", "id = $1", [changes[0]]),
-    await loseKey(db, "messages.body", "conversation_id = $1 and seq = $2", [w.conv, seqs[0]]),
-    await loseKey(db, "messages.body", "conversation_id = $1 and seq = $2", [g, before[0]!.seq]),
-  ];
+it("an erased account leaves its name in no record or notice, whatever of them did not open: that one entry goes, and those beside it stay as they are", async () => {
+  const w = await world();
+  const [gone, stays] = [await signUp(app, `unopgone${n}`), await signUp(app, `unopstays${n}`)];
+  await befriend(app, w.owner, gone);
+  const g = await group(app, w.owner, "读书会", [gone, stays]);
+  const [name, other] = [`unopgone${n}`, `unopstays${n}`];
+  const saidAt = new Date().toISOString();
+  const heard = await heardIn(w, g, [
+    { speakerId: gone.id, name, text: "说了一句", saidAt },
+    { speakerId: gone.id, name, text: "又说了一句", saidAt },
+    { speakerId: stays.id, name: other, text: "也说了一句", saidAt },
+  ]);
+  // The group's first notice says who was in it, and its title; a message they left for the Agent is a notice to its owner.
+  const first = async () => (await db.query<{ seq: string; body: { text: string; title: string } }>("select seq::text, body from messages where conversation_id = $1 and kind = 'system' order by seq limit 1", [g])).rows[0]!;
+  const before = await first();
+  expect(before.body.text).toContain(name);
+  const left = `${name} 在「读书会」里找 你的 助手`;
+  await db.query("insert into external_waiting_notices (owner_id, agent_id, sender_id, conversation_id, text, pushed) values ($1, $2, $3, $4, $5, true)", [w.owner.id, w.id, gone.id, g, left]);
+
+  const back = [await heard.lose(0), await heard.lose(2), await loseKey(db, "messages.body", "conversation_id = $1 and seq = $2", [g, before.seq]), await loseKey(db, "external_waiting_notices.text", "sender_id = $1", [gone.id])];
   await db.query("update principals set deletion_requested_at = now() - make_interval(days => $2 + 1) where id = $1", [gone.id, DELETION_GRACE_DAYS]);
   await eraseDue({ db, blobs, conversations: app.deps.conversations, log: app.log, config: app.deps.config });
   expect((await db.query("select erased_at from principals where id = $1", [gone.id])).rows[0].erased_at).not.toBeNull();
   for (const b of back) await b();
 
-  const speakers = async (id: string) => (await db.query<{ ops: Array<{ speakerName: string }> }>("select ops from memory_changes where id = $1", [id])).rows[0]!.ops.map((o) => o.speakerName);
-  expect([await speakers(changes[0]), await speakers(changes[1])]).toEqual([[name], [ERASED_NAME]]);
-  const lines = async (seq: number) => (await db.query<{ lines: string[] }>("select body -> 'lines' as lines from messages where conversation_id = $1 and seq = $2", [w.conv, seq])).rows[0]!.lines;
-  expect([await lines(seqs[0]), await lines(seqs[1])]).toEqual([[line(name)], [line(ERASED_NAME)]]);
-  expect((await system())[0]!.body).toEqual(before[0]!.body);
+  expect(await heard.ops()).toEqual([[ERASED_NAME, SENTENCE], [ERASED_NAME, "又说了一句"], [other, "也说了一句"]]);
+  expect(await heard.lines()).toEqual([SENTENCE, line({ name: ERASED_NAME, text: "又说了一句" }), line({ name: other, text: "也说了一句" })]);
+  const after = await first();
+  expect([after.body.title, after.body.text.includes(name), after.body.text.includes(ERASED_NAME), after.body.text.includes(other)]).toEqual([before.body.title, false, true, true]);
+  const agent = (await db.query<{ name: string }>("select display_name as name from principals where id = $1", [w.id])).rows[0]!.name;
+  expect((await db.query<{ text: string }>("select text from external_waiting_notices where sender_id = $1", [gone.id])).rows).toEqual([{ text: `${ERASED_NAME} 给 你的 ${agent} 留了言` }]);
+});
+
+it("a message taken back is taken out of what an Agent heard of it, also where that did not open and beside something else that did not", async () => {
+  const w = await world();
+  const [speaker, other] = [await signUp(app, `unoprec${n}`), await signUp(app, `unopoth${n}`)];
+  const g = await group(app, w.owner, "读书会", [speaker, other]);
+  const seq = await say(speaker, g, "说错的一句");
+  const saidAt = (await db.query<{ at: Date }>("select created_at as at from messages where conversation_id = $1 and seq = $2", [g, seq])).rows[0]!.at.toISOString();
+  const recalled = { speakerId: speaker.id, name: "小林", text: "说错的一句", saidAt };
+  const kept = { speakerId: other.id, name: "小周", text: "另一句", saidAt };
+  const read = await heardIn(w, g, [kept, recalled]);
+  const lost = await heardIn(w, g, [recalled, kept]);
+  const back = [await read.lose(0), await lost.lose(0)];
+  expect((await api(app, speaker, "POST", `/api/conversations/${g}/messages/${seq}/recall`, {})).status).toBe(200);
+  for (const b of back) await b();
+  expect([await read.ops(), await lost.ops()]).toEqual([
+    [["小周", "另一句"], ["小林", "（已撤回）"]],
+    [[SENTENCE, "（已撤回）"], ["小周", "另一句"]],
+  ]);
+  expect([await read.lines(), await lost.lines()]).toEqual([[line(kept), "听说的一句话已被撤回"], ["听说的一句话已被撤回", line(kept)]]);
 });
 
 it("the sentence for lost words that a form sends back alone is not written over them", async () => {
