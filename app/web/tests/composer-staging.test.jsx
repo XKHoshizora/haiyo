@@ -198,6 +198,22 @@ describe("a chip's buttons", () => {
     expect(chipNames()).toEqual(["文件 a.txt，5 B，上传中 0%", "文件 b.txt，5 B，已上传"]);
   });
 
+  it("what the live region said of a failed upload is gone once the file is on its way again", async () => {
+    const { uploads } = await openApp();
+    await openChat("小安");
+    await pick([fakeFile("a.txt", 5)]);
+    await act(async () => uploads.fail(0, apiError(0, "network_error")));
+    await flush();
+    expect(said()).toContain("a.txt 上传失败");
+    fireEvent.click(within(chips()[0]).getByRole("button", { name: "重试 a.txt" }));
+    await flush();
+    expect(said()).toBe("");
+    await act(async () => uploads.finish(1));
+    await flush();
+    expect(chipNames()).toEqual(["文件 a.txt，5 B，已上传"]);
+    expect(said()).toBe("");
+  });
+
   it("an image chip shows its picture; a file chip its kind", async () => {
     const made = [];
     URL.createObjectURL = (f) => (made.push(f.name), `blob:${f.name}`);

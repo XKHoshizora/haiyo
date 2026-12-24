@@ -169,7 +169,7 @@ describe("messages", () => {
       "你退出了群聊，小安成为新的创建者",
       "你将阿波移出了群聊",
       "小安将群名改为「新名字」",
-      "小安解除了与你的好友关系，双方不能再发送新消息，已有历史不受影响",
+      "小安解除了与你的好友关系",
       "你和小安重新成为好友，可以继续发送消息",
       // (That she blocked me is not for me to read, whoever sent it; my own block is said over the chat, while it stands.)
       "",

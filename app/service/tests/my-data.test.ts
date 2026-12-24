@@ -644,7 +644,7 @@ describe("each thing as the app shows it today", () => {
     // (My block and its lifting are no line of the chat: whom I blocked has a part of its own.)
     expect(shown.slice(1, 3)).toEqual([null, null]);
     expect(told).toEqual(shown.filter((x: string | null) => x !== null));
-    expect(told[0]).toBe("老同学解除了与你的好友关系，双方不能再发送新消息，已有历史不受影响");
+    expect(told[0]).toBe("老同学解除了与你的好友关系");
   });
 
   it("a notice is there only where the app shows it, and the list of them is the web's", () => {

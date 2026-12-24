@@ -212,7 +212,7 @@ export function FriendOffer({ agent, owner, onLive }) {
           <select value={me.id} onChange={(e) => (setChosen(e.target.value), setOutcome(null))}>
             {mine.map((a) => (
               <option key={a.id} value={a.id}>
-                {a.name}
+                {mine.some((b) => b.id !== a.id && b.name === a.name) ? `${a.name}（${a.handle}）` : a.name}
               </option>
             ))}
           </select>

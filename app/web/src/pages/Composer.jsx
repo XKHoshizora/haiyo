@@ -293,7 +293,9 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     if (said && said.n !== was.said) lines.push(said.text);
     if (noticeKey !== null && noticeKey !== was.notice) lines.push(staged.notice.text);
     for (const c of chips) if (c.status === "failed" && !was.failed.has(c.key)) lines.push(`${c.name} 上传失败：${c.text}`);
+    // (One that failed and went up after all, or was taken away: what was said of it is over.)
     if (lines.length > 0) setTold(lines.join("。"));
+    else if ([...was.failed].some((key) => !failedNow.has(key))) setTold("");
   }, [conv.id, said?.n, noticeKey, failedKeys]);
   useEffect(() => { if(disabled) { setEmojiOpen(false); setMention(null); } }, [disabled]);
   useEffect(() => {
