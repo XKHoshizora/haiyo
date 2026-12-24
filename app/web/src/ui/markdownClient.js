@@ -1,8 +1,9 @@
 // The main thread's link to the Markdown worker (markdownWorker.js). The main thread never parses Markdown, typesets
 // or highlights: it sends a text, waits a short while for the worker's tree, checks it (markdownTree.js), and keeps it.
 //   - One dedicated module worker, made the first time it is needed and kept. Its answers are waited for at most
-//     DEADLINE_MS from the moment the text is sent: a late answer ends the worker (a new one is made for the next text),
-//     the text is shown plain, and it is remembered as slow (slowTexts.jsx) so that it is never sent again.
+//     DEADLINE_MS from the moment the text is sent, counted while this page runs (`whileRunning`): a late answer ends the
+//     worker (a new one is made for the next text), the text is shown plain, and it is remembered as slow (slowTexts.jsx)
+//     so that it is never sent again.
 //   - One text at a time, the most needed first (the caller says how much); a text no one wants any more by the time
 //     it would be sent is dropped. Texts asked for twice share one answer.
 //   - Answers for stored messages are kept, by the text's digest and with the text itself (a kept answer is used only
@@ -40,19 +41,38 @@ export const withNote = (result) => result?.plain === true && (result.reason ===
 
 const newWorker = () => new Worker(new URL("./markdownWorker.js", import.meta.url), { type: "module" });
 
+/** The steps a wait is counted in. */
+const STEPS = 5;
+/**
+ * Calls `then` once this page has been running for `ms`; returns what calls it off. A page that was held up (a long
+ * conversation being drawn), or put away with its app on a phone, was not waiting: its timer is due the moment it goes on, and
+ * WebKit runs it before the answer that has been lying there. So the wait goes in steps, and a step counts as itself however
+ * long it really took.
+ */
+function whileRunning(ms, then) {
+  let left = STEPS;
+  let timer;
+  const step = () => {
+    left -= 1;
+    timer = setTimeout(left > 0 ? step : then, ms / STEPS);
+  };
+  step();
+  return () => clearTimeout(timer);
+}
+
 /**
  * A client. `createWorker`, `deadlineMs`, `startupMs`, `retryMs`: tests. `request(text, { wanted, priority, remember })`
  * resolves with `{ tree, elements, rendered }`, a plain result, or DROPPED; `peek(text)` is what is known now (or null).
  */
 export function createMarkdownClient({ createWorker = newWorker, deadlineMs = DEADLINE_MS, startupMs = STARTUP_MS, retryMs = RETRY_MS } = {}) {
-  /** The worker: `{ worker, ready, startTimer }`, or null (none yet, or ended). */
+  /** The worker: `{ worker, ready, stopStartWait }`, or null (none yet, or ended). */
   let live = null;
   /** When a worker may be tried again (a time, by Date.now()), or null while workers are not known to fail. */
   let unavailableUntil = null;
   let failures = 0;
   /** Texts waiting, by their text: `{ text, digest, waiters: [{ resolve, wanted, priority, remember }] }`. */
   const queue = new Map();
-  /** The text sent and not answered yet: `{ job, id, timer }`. */
+  /** The text sent and not answered yet: `{ job, id, stopWait }`. */
   let inFlight = null;
   let nextId = 1;
   /** Answers kept, by digest: `{ text, result, elements, chars }` (the oldest first). */
@@ -106,7 +126,7 @@ export function createMarkdownClient({ createWorker = newWorker, deadlineMs = DE
 
   function endWorker() {
     if (!live) return;
-    clearTimeout(live.startTimer);
+    live.stopStartWait();
     live.worker.onmessage = null;
     live.worker.onerror = null;
     live.worker.onmessageerror = null;
@@ -122,7 +142,7 @@ export function createMarkdownClient({ createWorker = newWorker, deadlineMs = DE
     unavailableUntil = Date.now() + retryMs;
     endWorker();
     if (inFlight) {
-      clearTimeout(inFlight.timer);
+      inFlight.stopWait();
       settle(inFlight.job, UNAVAILABLE);
       inFlight = null;
     }
@@ -144,7 +164,7 @@ export function createMarkdownClient({ createWorker = newWorker, deadlineMs = DE
       return;
     }
     if (inFlight) {
-      clearTimeout(inFlight.timer);
+      inFlight.stopWait();
       settle(inFlight.job, FAILED);
       inFlight = null;
     }
@@ -160,13 +180,13 @@ export function createMarkdownClient({ createWorker = newWorker, deadlineMs = DE
       becomeUnavailable();
       return null;
     }
-    const entry = { worker, ready: false, startTimer: null };
-    entry.startTimer = setTimeout(() => {
+    const entry = { worker, ready: false, stopStartWait: null };
+    entry.stopStartWait = whileRunning(startupMs, () => {
       if (live === entry && !entry.ready) {
         endWorker();
         becomeUnavailable();
       }
-    }, startupMs);
+    });
     worker.onmessage = (event) => answered(entry, event.data);
     worker.onerror = (event) => {
       event?.preventDefault?.();
@@ -181,12 +201,12 @@ export function createMarkdownClient({ createWorker = newWorker, deadlineMs = DE
     if (live !== entry) return;
     if (data?.ready === true) {
       entry.ready = true;
-      clearTimeout(entry.startTimer);
+      entry.stopStartWait();
       pump();
       return;
     }
     if (!inFlight || data?.id !== inFlight.id) return;
-    clearTimeout(inFlight.timer);
+    inFlight.stopWait();
     const { job } = inFlight;
     inFlight = null;
     failures = 0;
@@ -252,7 +272,7 @@ export function createMarkdownClient({ createWorker = newWorker, deadlineMs = DE
     queue.delete(next.text);
     const id = nextId;
     nextId += 1;
-    inFlight = { job: next, id, timer: setTimeout(() => late(id), deadlineMs) };
+    inFlight = { job: next, id, stopWait: whileRunning(deadlineMs, () => late(id)) };
     try {
       entry.worker.postMessage({ id, text: next.text });
     } catch {

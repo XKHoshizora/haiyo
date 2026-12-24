@@ -118,6 +118,22 @@ describe("the deadline", () => {
     expect(client.peek("迟到")).toEqual({ plain: true, reason: "slow" });
   });
 
+  // Seen in WebKit: a long reply is stored, the page is held for 300 ms and more while it is drawn, and the reply stayed plain for good
+  // under 这条回复内容过于复杂, though the worker had answered in 80 ms: the timer was run first, then the answer that had been waiting.
+  it("the time the page itself is held up is not the worker's: an answer that waited behind the timer is taken, and the text is not remembered as slow", async () => {
+    vi.useRealTimers();
+    const workers = [];
+    const client = createMarkdownClient({ createWorker: () => workers[workers.push(new HeldWorker()) - 1] });
+    const answer = client.request("**不慢**");
+    await settle();
+    setTimeout(() => workers[0].answer(0, { tree: ["不慢"], elements: 0 }), DEADLINE_MS + 10);
+    const heldUntil = performance.now() + DEADLINE_MS + 100;
+    while (performance.now() < heldUntil);
+    expect((await answer).tree).toEqual(["不慢"]);
+    expect(workers[0].terminated).toBe(false);
+    expect(isSlowText("**不慢**")).toBe(false);
+  });
+
   it("the time a new worker takes to load is not the text's: the deadline starts when the text is sent", async () => {
     const workers = [];
     const client = createMarkdownClient({ createWorker: () => workers[workers.push(new InProcessWorker({ ready: false })) - 1] });

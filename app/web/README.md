@@ -100,8 +100,8 @@ files have one each and `image-viewer.spec.mjs` has two. Registration defaults t
   `src/ui/markdownWorker.js` runs the whole pipeline (`src/ui/markdownPipeline.js` `renderToTree`: the raw-text checks of
   `src/ui/markdownLimits.js`, micromark/remark, KaTeX, highlighting, the allow-list of `src/ui/markdownRules.js`, caps of
   600 table cells and 3 000 elements per text) in a module worker; `src/ui/markdownClient.js` sends one text at a time
-  and ends the worker when an answer is 250 ms late (the text is then plain with a note, and remembered for the tab by a
-  digest: `src/ui/slowTexts.jsx`); `src/ui/markdownTree.js` checks every tree that comes back; `src/ui/Markdown.jsx` (its
+  and ends the worker when an answer has not come after 250 ms in which the page itself was running (the text is then plain
+  with a note, and remembered for the tab by a digest: `src/ui/slowTexts.jsx`); `src/ui/markdownTree.js` checks every tree that comes back; `src/ui/Markdown.jsx` (its
   own chunk, with KaTeX's styles) turns it into React elements. `src/ui/AgentText.jsx` shows the plain text until the
   tree has come; `src/ui/markdownView.jsx` renders only texts near the visible part of a conversation, within 30 000
   elements per conversation, and turns texts rich at most 3 000 elements per animation frame (also when the tree was
