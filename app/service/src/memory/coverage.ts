@@ -53,6 +53,8 @@ function filled(asked: readonly string[], others: readonly string[]): string[] {
 
 /** Whose permissions are being asked about, and by the last in line. */
 const line = new Map<string, Promise<unknown>>();
+/** How many owners have somebody in line: none once everything asked for has ended, however it ended. */
+export const coversInLine = (): number => line.size;
 
 /**
  * `coverNow`, one at a time for each owner, whoever asks: a job of now and the late pass find the same rows, and would both ask about a note
