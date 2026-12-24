@@ -1,3 +1,4 @@
+import { unescapeCell } from "../../../../shared/reader-cell.mjs";
 import { PREVIEW_LINES, shorten, type DocumentPreview } from "../making/document.ts";
 import { PREVIEW_CELL_MAX, PREVIEW_COLUMNS, PREVIEW_ROWS, shortenCell, type Preview } from "../making/table.ts";
 import { withoutText } from "../names.ts";
@@ -5,11 +6,6 @@ import type { ReadKind } from "./launch.ts";
 
 /** How much of a file's text its preview is made from. */
 export const PREVIEW_CHARS = 8_000;
-
-/** Undo xlsx.ts's escaping in one pass so a literal backslash followed by a letter stays literal. */
-function unescapeCell(value: string): string {
-  return value.replace(/\\([tn\\])/g, (_, c) => (c === "t" ? "\t" : c === "n" ? "\n" : "\\"));
-}
 
 const blank = (s: string): boolean => s.trim() === "";
 
