@@ -3,7 +3,7 @@ import { useUp } from "../state/appHistory.js";
 import { useStore } from "../data/store.jsx";
 import { agentDeleted, convTitle, isAgent, isMyAgent, lookRevisionFor, TYPE_LABEL, nameOf, otherMember } from "../state/selectors.js";
 import { iBlocked, isObserved, isSocialConv, pictureConv, socialEnds, socialOn } from "../state/social.js";
-import { Avatar, ConvAvatar, IdentityLine, IconBtn, Btn, Tag, KV, Reason, Switch } from "../ui/primitives.jsx";
+import { Avatar, ConvAvatar, IdentityLine, IconBtn, Btn, Tag, KV, Switch } from "../ui/primitives.jsx";
 import { externalOf } from "../data/viewmodel.js";
 import { BlockModal } from "./BlockModal.jsx";
 import { LeaveAgentModal } from "./LeaveAgentModal.jsx";
@@ -13,7 +13,6 @@ import { AgentModelSwitch, everywhereNote } from "./ModelPicker.jsx";
 import { MemberSheet, memberOpens } from "./PersonProfile.jsx";
 import { AgentLook, LookAvatarButton, lookAgentOf } from "./LookPicture.jsx";
 import { RealNameLine, RemarkRow } from "./RemarkRow.jsx";
-import { ME } from "../data/identities.js";
 import { groupMembers } from "../state/nameOrder.js";
 import { X } from "../icons.js";
 

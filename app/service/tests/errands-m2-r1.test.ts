@@ -1537,7 +1537,7 @@ describe("R2, carried C2: a discharge keeps the listening cutoff it needs", () =
     const late = (await runsOf(t0.errand.id)).at(-1)!;
     expect([late.status, late.errand_report, late.covers]).toEqual(["queued", "late", String(first)]);
     await db.query("update agent_runs set status = 'failed', error = 'no_quota', finished_at = now() where id = $1", [late.id]);
-    expect(await db.tx((t) => refuseOwed(t, late.id, { code: "late_spent", n: first }, { config: { errands: { lateReports: 2 } }, clamp: LIFT20 }))).toBe(true);
+    expect(await db.tx((t) => refuseOwed(t, late.id, { code: "late_spent", n: first }))).toBe(true);
     // Refused, its line in the outbox: still owed, refused; B's later words not derived yet.
     expect((await oweds(db, t0.errand.id)).map((o) => [o.kind, o.uptoSeq, o.refusedAt !== null])).toEqual([["late", first, true]]);
     const told = await db.query<{ n: string; key: string | null }>("select n::text as n, owed_key as key from errand_deliveries where errand_id = $1 and code = 'late_spent'", [t0.errand.id]);
@@ -1565,7 +1565,7 @@ describe("R2, carried C2: a discharge keeps the listening cutoff it needs", () =
     // (The sweep's clock an hour on: past the cutoff whatever the two clocks say.)
     await sweep({ db, config: config(), log, notesPass: () => {}, post: async () => {}, now: () => Date.now() + 3_600_000 });
     await db.query("update agent_runs set status = 'failed', error = 'no_quota', finished_at = now() where id = $1", [late.id]);
-    expect(await db.tx((t) => refuseOwed(t, late.id, { code: "late_spent", n: first }, { config: { errands: { lateReports: 2 } }, clamp: LIFT20 }))).toBe(true);
+    expect(await db.tx((t) => refuseOwed(t, late.id, { code: "late_spent", n: first }))).toBe(true);
     // (R2S, D2: discharged, and derived, where its line is stored.)
     await deliverPending({ db, config: config({ lateReports: 2 }), log });
     expect((await oweds(db, t0.errand.id)).map((o) => [o.kind, o.uptoSeq, o.refusedAt])).toEqual([["late", second, null]]);
@@ -1584,7 +1584,7 @@ describe("R2, carried C2: a discharge keeps the listening cutoff it needs", () =
     const second = await lastSeq(t0.s);
     const late = (await runsOf(t0.errand.id)).at(-1)!;
     await db.query("update agent_runs set status = 'failed', error = 'no_quota', finished_at = now() where id = $1", [late.id]);
-    const refuse = () => db.tx((t) => refuseOwed(t, late.id, { code: "late_spent", n: first }, { config: { errands: { lateReports: 2 } }, clamp: LIFT20 }));
+    const refuse = () => db.tx((t) => refuseOwed(t, late.id, { code: "late_spent", n: first }));
     expect(await refuse()).toBe(true);
     // (R2S, D2: the line stored — the first discharged, the second derived.)
     await deliverPending({ db, config: config({ lateReports: 2 }), log });

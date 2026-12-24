@@ -51,20 +51,6 @@ export async function dropDatabase(name) {
   }
 }
 
-/** Milliseconds of `fn`, run `times` times after `warm` runs that are not counted: median and the 95th of a hundred. */
-export async function timed(fn, { times = 30, warm = 3 } = {}) {
-  for (let i = 0; i < warm; i++) await fn(i);
-  const ms = [];
-  for (let i = 0; i < times; i++) {
-    const from = process.hrtime.bigint();
-    await fn(i + warm);
-    ms.push(Number(process.hrtime.bigint() - from) / 1e6);
-  }
-  ms.sort((a, b) => a - b);
-  const at = (p) => ms[Math.min(ms.length - 1, Math.floor(ms.length * p))];
-  return { median: round(at(0.5)), p95: round(at(0.95)) };
-}
-
 export const round = (n) => (n >= 100 ? Math.round(n) : n >= 10 ? Math.round(n * 10) / 10 : Math.round(n * 100) / 100);
 
 // --- the cipher of src/providers/crypto.ts: version(1) | nonce(12) | tag(16) | ciphertext -------------------------------

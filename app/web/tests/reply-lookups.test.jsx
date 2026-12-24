@@ -889,8 +889,11 @@ describe("a reply that searched the web (its webSources and webCites)", () => {
     const end = (at) => Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: at });
     const moved = async (press, rects, { from = 4400, to = 4700 } = {}) => {
       now = rects;
-      end(to);
+      // (At the newest message each time, as a reader who scrolled back down there.)
+      end(from);
       scroller.scrollTop = from;
+      fireEvent.scroll(scroller);
+      end(to);
       await click(press());
       return scroller.scrollTop - from;
     };
@@ -899,6 +902,12 @@ describe("a reply that searched the web (its webSources and webCites)", () => {
     await click(toggle(3));
     // A block taller than what is left above the button: as far as puts the button at the top, no further.
     expect(await moved(() => toggle(3), { toggle: rect(100, 118) })).toBe(100);
+    // It is read from there now: what the reader types meanwhile does not take the list to its end.
+    fireEvent.change(screen.getByLabelText("消息内容"), { target: { value: "好" } });
+    await flush();
+    expect(scroller.scrollTop).toBe(4500);
+    fireEvent.change(screen.getByLabelText("消息内容"), { target: { value: "" } });
+    await flush();
     await click(toggle(3));
     // The button already above the edge: nothing moves further.
     expect(await moved(() => toggle(3), { toggle: rect(-40, -22) })).toBe(0);

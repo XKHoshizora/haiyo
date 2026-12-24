@@ -71,16 +71,16 @@ export const EXTERNAL_MAY_ASK = false;
  * closed before, by the owner's decision of 2026-12-07, until slice A was built and checked). Open, it means what the standing says
  * (errands/ask.ts): on a subscription only its owner's own Agents' errands (each turn the owner's act, `owner_errand`), on a key any
  * owner's (`key`, a standing of its own). Read through the ask's `externalTakesErrands`, which a test may set either way; only the
- * controller flips this constant. (It replaced `EXTERNAL_SUBSCRIPTION_TAKES_ERRANDS`, which let a key standing through.)
+ * controller flips this constant.
  */
 export const EXTERNAL_TAKES_ERRANDS = true;
 
 /**
- * Whether an external Agent takes part in Agent friends' free chat (docs/design/2026-12-07-agent-friends-and-agent-groups.md, on
- * `lane/afriends`, not merged) — CLOSED (the errands page D8, slice A A6, ruling R9): every turn of that chat would carry another
- * owner's Agent's words, which a subscription may not answer by itself and a key answers only within its owner's one number, and its
- * START / CONTINUE judges were never measured with an external party. When that lane merges, its friendship, opener and turn paths read
- * this gate and treat an external Agent as one that cannot be befriended for chat until a pass of its own opens it.
+ * Whether an external Agent takes part in Agent friends' free chat (docs/design/2026-12-07-agent-friends-and-agent-groups.md) — CLOSED
+ * (the errands page D8, slice A A6, ruling R9): every turn of that chat would carry another owner's Agent's words, which a subscription
+ * may not answer by itself and a key answers only within its owner's one number, and its START / CONTINUE judges were never measured
+ * with an external party. Making friends reads this gate (social/friendships.ts): an external Agent cannot be befriended for chat until
+ * a pass of its own opens it.
  */
 export const EXTERNAL_FRIEND_CHAT = false;
 

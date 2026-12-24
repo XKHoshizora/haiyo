@@ -21,6 +21,7 @@ import { actOnTriggered, afterWaiting } from "../runs.ts";
 import { lockAgent, lockAgentsOf } from "../store.ts";
 import type { RouteChecks } from "../../errands/seams.ts";
 import { lockMemoryOf } from "../../errands/basis.ts";
+import { addAsksYou } from "../../errands/deliver.ts";
 import type { NextAdmissible } from "../../errands/engine.ts";
 import { errandGuardCount } from "../../errands/judge.ts";
 import { lockErrand } from "../../errands/store.ts";
@@ -34,7 +35,7 @@ import { appendSystem } from "../../conversations/system.ts";
 import type { ErrandStep } from "../../errands/types.ts";
 import type { RunFlags, ErrandNext, Recorded } from "./types.ts";
 import { REFUSED, type RunState, RUN_STATE, type RunIdentity, RUN_IDENTITY, ticketIsRow } from "./state.ts";
-import { isNotBuilt, asksYouLine, lockOwedHere } from "./errands.ts";
+import { isNotBuilt, lockOwedHere } from "./errands.ts";
 import type { PortContext } from "./methods.ts";
 
 export const postingMethods = {
@@ -322,11 +323,11 @@ export const postingMethods = {
   /**
    * `post` and `acknowledge`: `postAsAgent` with the run's mark and, for a reply offered tools, its numbers — the port's
    * own copies, kept from `begin` (`RunFlags`), never what the worker could hand it: its text and reasoning lose their
-   * run's tokens, its text's kept beside it as citations — announced after commit, its refusals told apart. `given`: an external
-   * run's, read from its row by `postExternal`; otherwise the flags of this process, as always.
+   * run's tokens, its text's kept beside it as citations — announced after commit, its refusals told apart. (An external run's
+   * reply goes by `postExternal`.)
    */
-  async posting(run: RunTicket, said: Reply, as: "reply" | "ack", given?: RunFlags): Promise<"posted" | "refused" | "empty"> {
-    const flags = given ?? this.flags.get(run.id);
+  async posting(run: RunTicket, said: Reply, as: "reply" | "ack"): Promise<"posted" | "refused" | "empty"> {
+    const flags = this.flags.get(run.id);
     let errand = flags?.errand ?? null;
     let errandId = flags?.errandId;
     // (S2 fix round 1, K4) Without local flags (e.g., an in-site run posted without `begin` in this process), read `errand_id` and
@@ -396,7 +397,7 @@ export const postingMethods = {
       if (step === null) return "empty";
       // Milestone 2 (R4, carried K1; D2): a lifted turn's route, asked HERE, outside any transaction, on the text the post writes (a step's
       // checked text, an answer's `turnText`), handed to the claim with whether the run consulted its owner (`consult_owner` noted) and the
-      // hand that tells B (`asksYouLine`). No turn: nothing is asked (`routeBeforePost` answers undefined).
+      // hand that tells B (`addAsksYou`). No turn: nothing is asked (`routeBeforePost` answers undefined).
       // Only a text that may be posted is routed: a step the guard or `reveals` refused (`hit`, `no_count`) goes to no further model call —
       // its post refuses it under its locks — so a quoted vault note never reaches the route's judge (R4 review 1). And only a lifted turn
       // has its text taken out here: every other reply (all of milestone 1) is not parsed a second time.
@@ -562,7 +563,7 @@ export const postingMethods = {
     const errands = this.deps.errands;
     const nextAdmissible: NextAdmissible | undefined =
       errands === undefined ? undefined : (t, e, now) => errands.askerAdmissible(t, this.deps.config, e, now, {}).catch((err: unknown) => (isNotBuilt(err) ? "ok" : Promise.reject(err)));
-    return { route, ...(flags.consulted ? { consulted: true } : {}), asksYou: asksYouLine, ...(nextAdmissible ? { nextAdmissible } : {}) };
+    return { route, ...(flags.consulted ? { consulted: true } : {}), asksYou: addAsksYou, ...(nextAdmissible ? { nextAdmissible } : {}) };
   },
 
   /**

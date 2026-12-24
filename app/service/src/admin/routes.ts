@@ -470,7 +470,7 @@ export function registerAdminRoutes(app: FastifyInstance, op: OperatorAuth, opts
     },
   );
 
-  // The signed-in operator and what their role may do (the admin app's `canAccess`, §2b): a full session only.
+  // The signed-in operator and what their role may do (`permissions`: the pages the admin app offers, §2b): a full session only.
   typed.get(
     "/api/admin/me",
     {

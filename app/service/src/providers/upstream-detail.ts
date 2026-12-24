@@ -114,14 +114,14 @@ export function upstreamDetail(status: number | undefined, body: string | null, 
   return message === "" ? upstreamStatus : { ...upstreamStatus, message };
 }
 
-/** Up to `limit` bytes of a response's body as text (the rest cancelled); null when it cannot be read. */
-export async function readHead(res: Response, limit = DETAIL_BODY_BYTES): Promise<string | null> {
+/** Up to `DETAIL_BODY_BYTES` of a response's body as text (the rest cancelled); null when it cannot be read. */
+export async function readHead(res: Response): Promise<string | null> {
   if (res.body === null) return "";
   const reader = res.body.getReader();
   const parts: Uint8Array[] = [];
   let size = 0;
   try {
-    while (size < limit) {
+    while (size < DETAIL_BODY_BYTES) {
       const { done, value } = await reader.read();
       if (done) break;
       parts.push(value);
@@ -132,7 +132,7 @@ export async function readHead(res: Response, limit = DETAIL_BODY_BYTES): Promis
   } finally {
     void reader.cancel().catch(() => {});
   }
-  const bytes = new Uint8Array(Math.min(size, limit));
+  const bytes = new Uint8Array(Math.min(size, DETAIL_BODY_BYTES));
   let at = 0;
   for (const p of parts) {
     const take = p.subarray(0, bytes.length - at);

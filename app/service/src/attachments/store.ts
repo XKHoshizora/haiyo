@@ -218,14 +218,13 @@ export interface SweepLog {
  * send holds is passed over), records its blob as possibly unreferenced (`holdBlob`, pending.ts), writes the `attachment_expiries`
  * tombstone, deletes the row and COMMITS; only then is the blob deleted (`discardBlob`). A crash or a failing delete after the commit
  * leaves a held blob, which `sweepPendingBlobs` deletes after the upload deadline; a failure before it leaves the row and its bytes as
- * they were. A picture's original (migration 094) is held and deleted with it, the same way. `keepStoredPictures` (pictures in chat, design 2026-12-07 §8; passed only while `IMAGES.enabled`): a row a `stored`
- * picture record still names is passed over too — it is that record's to post or discard. Whether it was retired; throws when the
+ * they were. A picture's original (migration 094) is held and deleted with it, the same way. Whether it was retired; throws when the
  * transaction fails (nothing changed).
  */
-export async function retireOrphan(deps: { db: Db; blobs: BlobStore }, id: string, log: SweepLog, o: { keepStoredPictures?: boolean } = {}): Promise<boolean> {
+export async function retireOrphan(deps: { db: Db; blobs: BlobStore }, id: string, log: SweepLog): Promise<boolean> {
   const of = (await deps.db.query<{ conversation_id: string; uploader_id: string }>("select conversation_id, uploader_id from attachments where id = $1 and message_id is null", [id])).rows[0];
   if (!of) return false;
-  return retire(deps, { id, conversationId: of.conversation_id, uploaderId: of.uploader_id }, log, o, true);
+  return retire(deps, { id, conversationId: of.conversation_id, uploaderId: of.uploader_id }, log, {}, true);
 }
 
 /**

@@ -103,11 +103,9 @@ export const openingLead = (n) => `${n.x}要说：`;
 /** The card's header (design A, 2026-11-30): to whom it goes, and whose Agent that is (the handle is in `cardTitle`, the card's label). */
 export const cardTo = (n) => `发给${n.y}`;
 export const cardWhose = (n, mine) => (mine ? "你的 Agent" : n.b ? `${n.b}的 Agent` : "Agent");
-/** The card's two counters (each opens the note list); as chips, their words without the ›, and only when there is something to open. */
+/** The card's two counters, as chips (each opens the note list): only when there is something to open. */
 export const vaultChipText = (count) => `用到了保险箱里的 ${count} 条`;
 export const notesChipText = (count) => `参考了 ${count} 条记忆`;
-export const vaultCountText = (count) => `${vaultChipText(count)} ›`;
-export const notesCountText = (count) => `${notesChipText(count)} ›`;
 /** The countdown before the opening is sent. */
 export const holdingLine = (seconds) => `${seconds} 秒后发出`;
 export const WITHDRAW = "撤回";
@@ -135,8 +133,6 @@ export const VAULT_AFTER_SENT = "这次已经发出，下次会用上。";
 export const VAULT_LAPSED = "这次已经结束，不用选了。";
 /** A report's label (above X's text, drawn plain). */
 export const reportLabel = (n) => `转述 · 和${n.y}的对话 ›`;
-/** Under A's message, an extension (M2). */
-export const extensionLead = (n) => `${n.x}说：`;
 /** Shown once, at the first errand. */
 export const firstErrandText = (n) => `${n.x}只会说卡片上给你看过的内容；要保密的事，会先问你。`;
 
@@ -170,9 +166,8 @@ export const endReportLabel = (n) => `转述 · ${n.a}的${n.x}来谈的事 ›`
 // ── S, for either owner as observer
 /** The tag on the list row under the Agent's 「别人」 tab. */
 export const LIST_TAG = "托办";
-/** The header: both Agents mine (M2 adds `HEADER_MINE_M2`), or two owners. */
+/** The header: both Agents mine, or two owners. */
 export const headerMine = (n) => `这是${n.x}和${n.y}的对话，只有你能看到。`;
-export const HEADER_MINE_M2 = "你在这里说的话，也算在这次对话里。";
 export const headerTwoOwners = (n) => `这是${n.x}和${n.b}的${n.y}的对话，${n.b}也能看到。你发言时，对方会看到你是${n.x}的主人。`;
 /** The banner: a turn due (the Agent whose turn it is), done (while it listens, then not), ended, idle (M2). */
 export const bannerTurn = (name) => `${name}正在回复…`;
@@ -183,8 +178,6 @@ export const BANNER_ENDED = "这次已结束。";
 export const REPORT_QUOTE = "转述";
 /** An open thread with no turn due that is not idle: still open, and 结束 is offered. */
 export const BANNER_OPEN = "对话进行中。";
-/** Under Y's messages, for B only (as built: 「以后别说」 on each note). */
-export const underReplyNotes = (y, count) => `${y}这次能参考 ${count} 条记忆`;
 
 // ── An errand to a person (design 2026-12-04 Revision 2). Names: `a` the asking owner A, `x` A's Agent, `y` the friend asked (P),
 // `yHandle` P's handle. The question is X's own words, drawn whole as plain text; everything else here is the page's.

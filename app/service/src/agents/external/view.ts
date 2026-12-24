@@ -57,7 +57,7 @@ export const NO_MARK_ECHO =
  * What the renderer reads of a prepared plan (`ExternalPrepared.plan`). `ownerWordsOnly`: planning narrowed the plan to the owner's own words
  * (§4.5's `owner_words`; written need, S1/S4: planning sets it) — absent, it did not.
  */
-export type PlanView = Pick<Extract<ExternalPlanned, { planned: true }>, "system" | "messages" | "mark" | "loaded" | "place" | "mayAsk"> & {
+export type PlanView = Pick<Extract<ExternalPlanned, { planned: true }>, "system" | "messages" | "mark" | "loaded" | "place"> & {
   /** What `buildContext` made of `loaded`: only its stamps are read (`BuiltContext.stamps`). */
   context: { stamps: readonly PlanStamp[] };
   ownerWordsOnly?: boolean;
@@ -105,7 +105,6 @@ export interface Projection {
   system: string;
   mark: string | null;
   place: Place;
-  mayAsk: boolean;
   /** Planning narrowed the plan to the owner's own words (`PlanView.ownerWordsOnly`). */
   ownerWordsOnly: boolean;
   /** The plan's turns, as `buildContext` made them. */
@@ -281,7 +280,6 @@ export function project(plan: PlanView, o: { tools?: string | null; material?: s
     system,
     mark: plan.mark,
     place: plan.place,
-    mayAsk: plan.mayAsk,
     ownerWordsOnly: plan.ownerWordsOnly === true,
     messages: plan.messages,
     entries,

@@ -8,7 +8,6 @@ import type { RunEnd, RunTicket } from "../runtime/port.ts";
 import { originOnly } from "../origin.ts";
 import type { AgentRow } from "../store.ts";
 import { queueClamp } from "../../errands/basis.ts";
-import { addAsksYou } from "../../errands/deliver.ts";
 import { recoverExtension } from "../../errands/extension.ts";
 import { fuseMet, settleAtPost, oweUnread, reportEnded, runEnded } from "../../errands/engine.ts";
 import { crossSwitchOff } from "../../errands/limits.ts";
@@ -22,14 +21,6 @@ import type { PortContext } from "./methods.ts";
 
 /** Whether `err` is a seam's "not built" (seams.ts `errandsNotBuilt`). */
 export const isNotBuilt = (err: unknown): boolean => err instanceof Error && err.message === "errands: not built";
-
-/**
- * Milestone 2 (R4, carried K1; D4): B's `asks_you` line for Y's post that consults B, in the post's transaction — linked to that message's
- * S seq (`n`). The store checks the run that wrote it (another errand can share S) and raises B's card in the same transaction.
- */
-export async function asksYouLine(t: Tx, errandId: string, seq: number): Promise<void> {
-  await addAsksYou(t, errandId, seq);
-}
 
 /**
  * Errands (plan B2b), in the transaction that wrote run `run`'s end (its row no longer active; `recordIn`, `recoverRun`), under its
@@ -265,7 +256,7 @@ const ADMITTED_BY_OBLIGATION = admittedSql(`((r.agent_id = e.initiator_id
  * - always: its caller the errand's owner, its lane the one the errand gives (`own`; `others` for the target's side across owners) — except
  *   B's press of 「让 {Y} 总结一下」 (R5, D12: target `final` across owners, caller B, lane `own`).
  * The run's own tuple is never changed to fit: a run keeps the revision it was queued for (`takeOwed`), and what the errand must be for
- * it is ONE statement on the two locked rows (`ADMITTED`, fix round 1 ruling d), which at begin's first step (`read`) also records the
+ * it is ONE statement on the two locked rows (`admittedSql`, fix round 1 ruling d), which at begin's first step (`read`) also records the
  * thread position it read, and at its admission (`read` false) holds a turn to that position too.
  * "no_access" for any of that; then "switch" when either switch is off (`ERRANDS.enabled`, `SOCIAL.enabled`) — or `ERRANDS.crossOwner`
  * for a cross-owner errand's run other than X's own reports (`crossSwitchOff`) —, and, once S exists,
