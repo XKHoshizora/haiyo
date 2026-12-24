@@ -55,10 +55,11 @@ const run = async (text: string) => {
 };
 const eventCount = async (id: string, event: string) => (await db.query("select 1 from messages where conversation_id = $1 and body ->> 'event' = $2", [id, event])).rowCount;
 
-it("a mention of a paused Agent says so on the message, to its writer alone; a line that calls nobody says nothing", async () => {
+it.each(["everywhere", "in this group alone"])("a mention of an Agent its owner paused %s says so on the message, to its writer alone; a line that calls nobody says nothing", async (where) => {
   const { a, b, y, id } = await group();
   judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 1, addressed_0: 0, addressed_1: 0 }));
-  expect((await api(app, b, "POST", `/api/agents/${y.id}/pause`)).status).toBe(200);
+  if (where === "everywhere") expect((await api(app, b, "POST", `/api/agents/${y.id}/pause`)).status).toBe(200);
+  else await db.query("update memberships set group_stopped = true where conversation_id = $1 and principal_id = $2", [id, y.id]);
   const name = (await db.query<{ name: string }>("select display_name as name from principals where id = $1", [y.id])).rows[0]!.name;
   const text = `@${name} 你看呢`;
   const send = (said: object) => api(app, a, "POST", `/api/conversations/${id}/messages`, { clientTxn: `said${++n}`, ...said });
