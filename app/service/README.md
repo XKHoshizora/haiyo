@@ -9293,12 +9293,14 @@ every string of both, by itself and joined (`chartSeen`): a hit there is a hit o
 be drawn never fails its table, whatever is written there (`ToolSpec.asWritten`): `said.chart.why` says why in one sentence, and what to
 write instead. `from` and `chart` without `sheets` draws an earlier table's stored rows as a new file. A `from` that names a file of the
 same reply (`SendScope.mine`) puts the new one in its place, under its number (`RunRefs.refile`), so that a second try leaves one card;
-only a drawing asked of a table that has one already is a second card. **A table somebody sent** (design `docs/design/2026-12-24-own-chart.md`;
+only a drawing asked of a table that has one already is a second card, and one of a sent table asked for again under the same name with other rows or columns takes the first one's place. **A table somebody sent** (design `docs/design/2026-12-24-own-chart.md`;
 `tests/send-own-table.test.ts`, `tests/sent-table.test.ts`): `from` may name an `.xlsx`, a `.csv` or a `.tsv` a person sent, decided by `visibleFile` as for `read_file`,
 again if the call waited for the reader and once more before the new file is stored. An entry of `sheets` without `rows` takes its rows from the file `from` names
 (one made here, too) and only adds or changes columns. The reading child gives the cells with the numbers the file holds (`readXlsx`, `raw`: never shown to
-a model), the making worker finds the table by the words the model named, the header being the row that has them all (`making/sent.ts`), and hands it to the same
-checks, arithmetic and writer: no value passes through the model. What was used and what was not (totals, notes, cells that are no number, by their count) is
+a model), the making worker finds the table by the words the model named, the header being the row that has them all (`making/sent.ts`; what a cell says is `sent-cells.ts`), and hands it to the same
+checks, arithmetic and writer: the model types no value of it. Which rows count is the model's to say, with `only` (a column and the words wanted there) and `without` (words). The code
+leaves out by itself only a row whose name is a total's word or whose formula adds up those above it, headings, notes and what stands below the last total; a number that merely equals a sum is told and kept.
+Words that stand on several sheets, none of them named, draw nothing. What was used, what was not, and which words were added together is
 `read`, behind `TOOL_MATERIAL`, as every answer about such a file is, the later record of the reply included (`made.sent`). Above `SENT_CELLS_MAX` cells only what the
 picture is made of goes into the new file. Theirs is never changed. Only a reply offered `chart` is
 told to put real numbers into one (`DIAGRAM_LINE_CHART`, `offersChart`). `node scripts/try-charts.mjs` asks a real model fourteen invented

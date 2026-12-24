@@ -149,7 +149,7 @@ describe("a chart of the table a reply makes", () => {
       .reply("十一月最多。");
     expect(await app.agentWorker.runOnce()).toBe(true);
     const first = resultsOf(gateway.calls[1]!)[0]!;
-    expect(first).toMatchObject({ chart: { drawn: null, why: expect.stringContaining('就在这一列写 total（数字和金额写 "sum"') }, note: CHART_NOT_DRAWN });
+    expect(first).toMatchObject({ chart: { drawn: null, why: expect.stringContaining('就在这一列写 total（要加起来写 "sum"') }, note: CHART_NOT_DRAWN });
     expect(resultsOf(gateway.calls[2]!)[0]).toMatchObject({ file: first.file, name: "开销.xlsx", chart: SAID, changes: fileReplaced("f1"), note: CHART_ATTACHED });
     // The one it took the place of went with the run's end.
     expect((await filesOf(w.agent.id, w.conv)).map((f) => [f.name, f.linked, f.preview.chart])).toEqual([["开销.xlsx", true, DRAWN]]);
@@ -223,7 +223,7 @@ describe("an earlier table, drawn without being written again", () => {
     await app.agentWorker.runOnce();
     expect(resultsOf(gateway.calls.at(-1)!)).toEqual([
       { error: `${NO_SUCH_FILE}${NOTHING_NEW}` },
-      { about: TOOL_MATERIAL, error: TABLE_NOT_MADE, problems: ["文件里没有对上「日期」「支出」这几列。文件里有的列：a、b。用文件里的列名再发一次。"] },
+      { about: TOOL_MATERIAL, error: TABLE_NOT_MADE, problems: ["文件里没有对上「日期」「支出」这几列。文件里有的列：a、b。用文件里的列名再发一次；要加新的列，写 calc。"] },
       { error: chartNotSent("「项目」不是数字列，图没有画。数字列有：支出。") },
       { error: TABLE_NEEDS_SHEETS },
     ]);

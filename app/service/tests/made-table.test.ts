@@ -176,7 +176,7 @@ describe("totals: only by declaration", () => {
     const c = ok(sheet([{ title: "项", type: "text" }, { title: "金额", type: "money", total: "sum" }, { title: "税率", type: "percent", total: "avg" }], [["a", 100, 15], ["b", 200, 20]]));
     expect(c.table.sheets[0]!.totals).toEqual({ 金额: 300, 税率: 17.5 });
     expect(c.totals[0]).toEqual([undefined, { v: "300", f: "SUM(B2:B3)" }, { v: "0.175", f: "ROUND(AVERAGE(C2:C3),4)" }]);
-    expect(problems(sheet([{ title: "税率", type: "percent", total: "sum" }], [[15]]))).toEqual(['「税率」的 total：数字和金额列写 "sum"，百分比列写 "avg"，别的列不写。']);
+    expect(problems(sheet([{ title: "税率", type: "percent", total: "sum" }], [[15]]))).toEqual(['「税率」的 total：要加起来写 "sum"（数字和金额列），要平均写 "avg"（数字、金额和百分比列），别的列不写。']);
     expect(problems(sheet([{ title: "名", type: "text", total: "count" }], [["x"]]))).toHaveLength(1);
     expect(problems(sheet([{ title: "金额", type: "money", total: "min" }], [[1]]))).toHaveLength(1);
   });
@@ -188,7 +188,7 @@ describe("totals: only by declaration", () => {
   });
 
   it("a row labelled as a total is refused even with brackets and units", () => {
-    const said = (row: number) => `第 ${row} 行是合计行：合计由系统算，不要自己写。删掉这一行，在要合计的列上写 total（数字和金额列 "sum"，百分比列 "avg"）。`;
+    const said = (row: number) => `第 ${row} 行是合计行：合计由系统算，不要自己写。删掉这一行，在要合计的列上写 total（要加起来写 "sum"，要平均写 "avg"）。`;
     expect(problems(sheet(cols, [["房租", 3000], ["水电", 400], ["合计（元）", 3400]]))).toEqual([said(3)]);
     expect(problems(sheet(cols, [["房租", 3000], ["水电", 400], ["Grand Total", 1]]))).toEqual([said(3)]);
     // By its words only: a row with no words is a row (1, 2, 3, zeros are data).

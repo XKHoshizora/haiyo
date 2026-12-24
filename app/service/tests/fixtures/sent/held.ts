@@ -102,11 +102,13 @@ export const HELD: Sample[] = [
         ["全体", 630, 635, 762, 891],
       ],
     }),
+    // (全体 is no word the code knows for certain: drawn first, and told to be the sum of those above; the model leaves it out.)
     chart: { kind: "bar", labels: "店舗", values: ["7月", "8月"] },
+    without: ["全体"],
     drawn: { labels: ["本店", "駅前店"], values: [["502", "260"], ["610", "281"]] },
     rows: 2,
     columns: ["店舗", "4月", "5月", "7月", "8月"],
-    says: ["第 6 行是合计"],
+    says: ["写着「全体」的去掉了 1 行（第 6 行）"],
   },
   {
     name: "zh: a table beside another with an empty column between, shares that make a hundred",
@@ -125,7 +127,7 @@ export const HELD: Sample[] = [
     columns: ["来源", "比例"],
   },
   {
-    name: "zh: a balance by month is not added up, and the reason is told",
+    name: "zh: a balance by month is averaged, not added up, and that is told",
     file: book({
       name: "账户",
       rows: [
@@ -136,7 +138,8 @@ export const HELD: Sample[] = [
       ],
     }),
     chart: { kind: "line", labels: "日期", values: ["余额"], by: "month" },
-    refused: ["「余额」", "没有写 total"],
+    drawn: { labels: ["9月", "10月"], values: [["875", "650"]] },
+    says: ["「余额」是算的平均"],
   },
   {
     name: "ja: an empty column at the left, days of 令和, a loss with ▲, full-width digits, a note in the middle and one at the end",
@@ -158,8 +161,10 @@ export const HELD: Sample[] = [
       ],
     }),
     chart: { kind: "bar", labels: "日付", values: ["収支"], by: "month" },
+    // (What is left, 差引残高, stands in no month. It stays in the new table, and is told.)
     drawn: { labels: ["4月", "5月"], values: [["41,500", "-2,300"]] },
-    rows: 4,
+    rows: 5,
+    says: ["第 9 行，如「差引残高」", "第 9 行（「差引残高」）的「収支（円）」正好是上面几行加起来的数"],
     columns: ["日付", "内容", "収支（円）", "担当"],
     cells: { 1: ["2026-04-22", "楽譜", -6500, "阿部"] },
   },

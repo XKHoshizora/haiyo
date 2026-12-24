@@ -149,12 +149,13 @@ export const sendFileSpec: ToolSpec = {
  * `sheets` — typed columns and rows, `calc` and `total` for what is calculated — never as content; a `.docx` or `.pdf` as Markdown in
  * `content`; `chart` draws a table's columns in the chat (design 2026-12-23), so that no number of a drawing is typed a second time;
  * `from` names the earlier file it replaces, or the table — made here or sent by somebody (design 2026-12-24) — it draws or adds a column to,
- * whose rows are then never written out. Everything a weak model could get wrong is a word from a list or a key it may leave out.
+ * whose rows are then never written out; `only` and `without` say which of those rows count (sent.ts), for the model has read them and what was
+ * asked. Everything a weak model could get wrong is a word from a list or a key it may leave out.
  */
 export const sendFileOfficeSpec: ToolSpec = {
   name: SEND_FILE,
   description:
-    "发一个文件：要给出的是一份文件（文档、表格、网页、代码）而不是一段聊天文字时用。文件会作为附件显示在你这条回复里，回复里说一句它是什么就行，不要把内容再贴一遍。文本类文件（.md、.csv 等）、Word（.docx）和 PDF（.pdf）写 content；Word 和 PDF 的 content 用 Markdown：# 标题、列表、| 表格 |、**粗体**，对话里的图片单独一行写 ![说明](f3)。Excel（.xlsx）写 sheets 不写 content；数字用引号写成文字（如 “1234.5”），单位和货币写在列的 unit 上；要算的数不要自己算，写 calc，要合计就在列上写 total，系统算好告诉你，不要自己写合计行。要把数字画成图就发 .xlsx 并写 chart，图会显示在聊天里。改你做过的文件：先 read_file 读它，改好整个再发，from 写它的编号。给表加列，sheets 只写那一列、不写 rows；别人发来的 .xlsx、.csv 也一样，数由系统取，不要抄。别人的文件改了再发，格式不会保留。PPT 发不了。",
+    "发一个文件：要给出的是一份文件而不是一段聊天文字时用。文件会附在你这条回复里，内容不要再贴一遍。文本类文件（.md、.csv 等）、Word（.docx）和 PDF（.pdf）写 content；Word 和 PDF 的 content 用 Markdown，对话里的图片单独一行写 ![说明](f3)。Excel（.xlsx）写 sheets 不写 content；数字用引号写成文字，单位和货币写在 unit 上；要算的数不要自己算，写 calc，要合计就在列上写 total，不要自己写合计行。要把数字画成图就发 .xlsx 并写 chart。改你做过的文件：先 read_file 读它，改好整个再发，from 写它的编号。给表加列，sheets 只写那一列、不写 rows；别人发来的 .xlsx、.csv 也一样，数由系统取，不要抄；只要一部分行就写 only 或 without。PPT 发不了。",
   parameters: {
     type: "object",
     properties: {
@@ -163,7 +164,7 @@ export const sendFileOfficeSpec: ToolSpec = {
       sheets: {
         type: "array",
         minItems: 1,
-        description: "只用于 .xlsx，每张表一项",
+        description: "每张表一项",
         items: {
           type: "object",
           properties: {
@@ -175,10 +176,10 @@ export const sendFileOfficeSpec: ToolSpec = {
                 properties: {
                   title: { type: "string" },
                   type: { type: "string", enum: [...COLUMN_TYPES], description: "number 数字、money 金额：数字加引号；percent 写 “15” 表示 15%；date 写 2026-12-16；source 出处，如 f1 第4行" },
-                  unit: { type: "string", description: "如 元、kg、USD" },
+                  unit: { type: "string", description: "如 元、kg" },
                   decimals: { type: "integer", minimum: 0, maximum: DECIMALS_MAX, description: "数字列显示几位小数；有除法的 calc 按它取整" },
                   calc: { type: "string", description: "按算式算这一列：[列名]、数字、+ - * / ( )，如 [单价]*[数量]；格子写 null" },
-                  total: { type: "string", enum: [...TOTAL_KINDS], description: "合计这一列：数字和金额 sum，百分比 avg" },
+                  total: { type: "string", enum: [...TOTAL_KINDS], description: "sum 合计，avg 平均；百分比只用 avg" },
                 },
                 required: ["title", "type"],
               },
@@ -191,22 +192,25 @@ export const sendFileOfficeSpec: ToolSpec = {
       chart: {
         type: "object",
         description:
-          "要图就写，不写没图。流水账一笔一行带日期，不要月份列和小计；要相加或算占比的列写 total。画做过的或别人发来的表、换画法：只写 name、from、chart",
+          "要图就写。流水账一笔一行带日期，不要月份列和小计；要相加或算占比的列写 total。画做过的或别人发来的表、换画法：只写 name、from、chart",
         properties: {
           kind: { type: "string", enum: [...CHART_KINDS] },
           labels: { type: "string", description: "名字列或日期列的 title" },
           values: { type: "array", items: { type: "string" }, description: "数字列的 title" },
-          by: { type: "string", enum: ["month"], description: "把日期列按月合起来" },
+          by: { type: "string", enum: ["month"], description: "按月合起来" },
         },
         required: ["kind", "labels", "values"],
       },
-      from: { type: "string", description: "改或画哪个文件：它的编号，如 f5" },
+      from: { type: "string", description: "改或画的文件的编号，如 f5" },
+      only: { type: "object", description: "只用 from 的这些行：column 列里写着 words 之一", properties: { column: { type: "string" }, words: { type: "array", items: { type: "string" } } } },
+      without: { type: "array", items: { type: "string" }, description: "去掉 from 里写着这些词的行" },
     },
     required: ["name"],
     additionalProperties: false,
   },
-  // (A chart is an extra: one written in any other shape is a chart that is not drawn, and the table goes out all the same.)
-  asWritten: ["chart"],
+  // (A chart is an extra: one written in any other shape is a chart that is not drawn, and the table goes out all the same. Which rows are wanted
+  // is read in every way it may be written, and one that cannot be is told: sent.ts.)
+  asWritten: ["chart", "only", "without"],
 };
 
 /** Whether a reply with `tools` may draw a chart: then real numbers go into one, and its prompt says so (runtime/prompt.ts). */
@@ -323,6 +327,8 @@ export interface SendScope {
   held(): number;
   /** The file `id` of this reply (`RunFlags.files`), which no message carries yet, or null for any other. */
   mine(id: string): AttachmentRef | null;
+  /** The file of this reply that is called `name`, or null. */
+  named(name: string): AttachmentRef | null;
   /** Whether this reply holds a picture, or a call of it is still drawing one (`RunFlags.picture`, `drawing`): it takes one place. */
   pictured(): boolean;
   /** One transaction under the run's locks (as `DrawScope.locked`): the run `running`, else it rejects with `RunNotRunning`. */
@@ -366,6 +372,8 @@ interface SendInput {
   sheets?: unknown;
   chart?: unknown;
   from?: unknown;
+  only?: unknown;
+  without?: unknown;
 }
 
 /**
@@ -464,7 +472,15 @@ export async function sendFileTool(deps: Deps, scope: Scope, input: SendInput, s
       if (mine !== null && (!redrawn || !hadChart)) instead = mine;
     } else if (made !== null || seen === null || seen.inline || seen.mime === PDF_MIME) return refused("chart_from", chartNoTable(from));
     else theirs = { id, file: seen };
-    if (instead === null && name.toLowerCase() === sanitizeFileName(found.name).toLowerCase()) name = nextName(name);
+    const same = name.toLowerCase() === sanitizeFileName(found.name).toLowerCase();
+    if (instead === null && same && mine === null) name = nextName(name);
+    // Asked again with other rows, or a column put together another way, under the name of one drawn a moment ago: that one was wrong, and gives its place.
+    if (instead === null && ((input.only ?? input.without ?? null) !== null || items.some((i) => isRecord(i) && Array.isArray(i.columns) && i.columns.length > 0))) {
+      const before = send.named(name);
+      const drawn = before === null ? null : await madeOf(deps.db, before.id);
+      if (drawn !== null && isTable(drawn) && drawn.sent === true) instead = before;
+    }
+    if (instead === null && same && mine !== null) name = nextName(name);
   } else if (mine !== null && mine.mime === mime) {
     instead = mine;
     const made = await madeOf(deps.db, mine.id);
@@ -473,7 +489,9 @@ export async function sendFileTool(deps: Deps, scope: Scope, input: SendInput, s
     const found = id === null ? null : await visibleFile(deps, scope, id);
     const family = (m: string) => (m === XLSX_MIME ? "table" : m === DOCX_MIME || m === PDF_MIME ? "document" : null);
     const made = found === null || family(found.mime) !== family(mime) ? null : await madeOf(deps.db, id!);
-    if (found === null || family(found.mime) !== family(mime)) fromSaid = fromUnknown(from);
+    // (A new document or table beside a file of another kind: there is nothing to compare, and nothing to say.)
+    if (found === null) fromSaid = fromUnknown(from);
+    else if (family(found.mime) !== family(mime)) fromSaid = null;
     else if (made === null) fromSaid = fromNotMade(from);
     else {
       earlier = { ref: from, made };
@@ -527,6 +545,8 @@ export async function sendFileTool(deps: Deps, scope: Scope, input: SendInput, s
           ...(sent === null ? {} : { sent }),
           earlier: earlier !== null && isTable(earlier.made) ? earlier.made : null,
           ...(chart === undefined ? {} : { chart }),
+          only: input.only,
+          without: input.without,
           ...common,
         }
       : { kind: office, content: input.content, earlier: earlier !== null && isMadeDocument(earlier.made) ? earlier.made.content : null, ...common };
@@ -563,7 +583,9 @@ export async function sendFileTool(deps: Deps, scope: Scope, input: SendInput, s
   const out = await store(deps, scope, send, { name, bytes: built.bytes, mime }, signal, fullText, refused, { beside: (t, stored) => nameMade(t, stored, made, built.preview), instead });
   if ("output" in out) return out;
   counted("made", { ...built.counts, ...(laid ? { [redrawn ? "drawn" : "laid"]: theirs !== null ? "sent" : instead === null ? "earlier" : "same_reply" } : {}), ...(built.pages === undefined ? {} : { pages: built.pages }) });
-  const changes = fromSaid ?? (theirs !== null ? sentUntouched(from) : null) ?? (instead !== null ? fileReplaced(from) : null) ?? (earlier !== null && built.changes !== null ? `比 ${earlier.ref}：${built.changes.join("；")}。` : null);
+  /** The number of the place the new file took, as the model writes it. */
+  const placeOf = (ref: string | null): string => ref?.replace(/[〔〕]/g, "") ?? from;
+  const changes = fromSaid ?? (theirs !== null ? `${sentUntouched(from)}${instead === null ? "" : fileReplaced(placeOf(out.ref))}` : null) ?? (instead !== null ? fileReplaced(placeOf(out.ref)) : null) ?? (earlier !== null && built.changes !== null ? `比 ${earlier.ref}：${built.changes.join("；")}。` : null);
   const note = office !== "xlsx" ? DOCUMENT_ATTACHED : said === null ? TABLE_ATTACHED : said.drawn === null ? CHART_NOT_DRAWN : CHART_ATTACHED;
   return material({
     output: {

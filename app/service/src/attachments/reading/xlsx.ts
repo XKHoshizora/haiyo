@@ -15,9 +15,9 @@ import type { Zip } from "./zip.ts";
  *
  * `raw`: the same text for our own code to take a table out of (making/sent.ts), never shown to anybody. Beside what a cell shows it says
  * what a person sees in Excel and the text cannot: after the field, `\=` and the number the file holds where that is not what is shown
- * (`1.2万` is 12000), or `\?` for a formula saved without its value, and before either `\+` or `\~` for a formula that adds up, or averages,
+ * (`1.2万` is 12000; nothing, for a formula that gives an empty text), or `\?` for a formula saved without its value, and before either `\+` or `\~` for a formula that adds up, or averages,
  * other rows of its own column: a total, whatever its row is called; after a sheet's rows, a line `\m` with the first row, the column and the
- * last row of each merge that spans rows (its column counted as the fields are), and a line `\h` with how many rows and columns with
+ * last row and the last column of each merge (its columns counted as the fields are), and a line `\h` with how many rows and columns with
  * something in them are hidden. (A backslash of the cell's own is written `\\`, so none of these can be a cell's words.)
  */
 
@@ -71,23 +71,30 @@ function rowsAdded(formula: string, column: number, row: number): "" | "\\+" | "
   const says = m[2] !== undefined || m[3] === "1" ? "\\~" : "\\+";
   if (m[3] !== undefined && /\[[^[\]]+\]\s*$/.test(m[4]!)) return says;
   const ranges = m[4]!.split(",").map((r) => /^\s*\$?([A-Z]{1,3})\$?([0-9]+):\$?([A-Z]{1,3})\$?([0-9]+)\s*$/i.exec(r));
-  const own = ranges.some((r) => r !== null && r[1]!.toUpperCase() === r[3]!.toUpperCase() && columnOf(`${r[1]!.toUpperCase()}1`) === column && Number(r[2]) < Number(r[4]) && (row < Number(r[2]) || row > Number(r[4])));
+  const own = ranges.some((r) => r !== null && r[1]!.toUpperCase() === r[3]!.toUpperCase() && columnOf(`${r[1]!.toUpperCase()}1`) === column && Number(r[2]) <= Number(r[4]) && (row < Number(r[2]) || row > Number(r[4])));
   return own ? says : "";
 }
 
 /** What stands beside a field that shows `text` (`raw`): the number the file holds, where the text is not its digits; a formula without a value; a total. */
 function besideOf(cell: { type: string; value: string; formula: string | null; valued: boolean }, text: string, added: string): string {
-  if (cell.formula !== null && !cell.valued) return `${added}\\?`;
+  // (Some programs write an empty value for one they did not work out. An empty text is one a formula may well give: no number stands there.)
+  if (cell.formula !== null && cell.value.trim() === "") return `${added}${cell.valued && cell.type !== "n" ? "\\=" : "\\?"}`;
   // (Digits with a point, too: beside a text "1.234" somebody typed, that may be a thousand, they are a number whatever the column says.)
   return added + (cell.type === "n" && text !== "" && (cell.value !== text || text.includes(".")) && cell.value.trim() !== "" && Number.isFinite(Number(cell.value)) ? `\\=${cell.value.trim()}` : "");
 }
 
-/** The rows and the first column of a merge (`B3:B5` → 3, 2, 5), when it spans rows. */
-function mergeOf(ref: string): { top: number; column: number; bottom: number } | null {
+interface Merged {
+  top: number;
+  column: number;
+  bottom: number;
+  right: number;
+}
+/** The rows and columns of a merge (`B3:C5` → 3, 2, 5, 3). */
+function mergeOf(ref: string): Merged | null {
   const [from, to] = ref.split(":");
-  const column = columnOf(from ?? "");
+  const [column, right] = [columnOf(from ?? ""), columnOf(to ?? "")];
   const [top, bottom] = [from, to].map((r) => Number(/[0-9]+$/.exec(r ?? "")?.[0] ?? 0)) as [number, number];
-  return column === null || top < 1 || bottom <= top ? null : { top, column, bottom };
+  return column === null || right === null || top < 1 || bottom < top || right < column ? null : { top, column, bottom, right };
 }
 
 /** Column number of a cell reference (`AB12` → 28), or null. */
@@ -189,9 +196,9 @@ export async function readXlsx(zip: Zip, out: Emitter, raw = false): Promise<voi
     let row = 0;
     let rowHidden = false;
     let values = new Map<number, string>();
-    // (For `raw`: what stands beside a field, the merges that span rows, and what is hidden with something in it.)
+    // (For `raw`: what stands beside a field, the merges, and what is hidden with something in it.)
     let beside = new Map<number, string>();
-    const merges: Array<{ top: number; column: number; bottom: number }> = [];
+    const merges: Merged[] = [];
     /** (A formula drawn over several cells stands in the first of them alone: what it was there, by its number.) */
     const drawnOver = new Map<string, string>();
     let hiddenRows = 0;
@@ -311,9 +318,13 @@ export async function readXlsx(zip: Zip, out: Emitter, raw = false): Promise<voi
       },
     });
     for (const m of merges) {
-      let field = m.column;
-      for (let c = 1; c < m.column; c++) if (columnHidden(c)) field--;
-      out.emit(`\\m\t${m.top}\t${field}\t${m.bottom}\n`);
+      let [field, right] = [m.column, m.right];
+      for (let c = 1; c <= m.right; c++) {
+        if (!columnHidden(c)) continue;
+        if (c < m.column) field--;
+        right--;
+      }
+      out.emit(`\\m\t${m.top}\t${field}\t${m.bottom}\t${right}\n`);
     }
     if (raw && hiddenRows + hiddenHeld.size > 0) out.emit(`\\h\t${hiddenRows}\t${hiddenHeld.size}\n`);
   }

@@ -76,7 +76,7 @@ describe("months come from dates", () => {
     const weights = [sheet([DATE, { title: "体重", type: "number", unit: "kg" }, SPENT], [["2026-09-01", "60.5", "1"], ["2026-09-02", "60.1", "2"]])];
     // What to do about it can be done: the table with `total`, in the place of this one; or no months.
     expect(draw(weights, { kind: "line", labels: "日期", values: ["体重"], by: "month" }).said.why).toBe(
-      '「体重（kg）」没有写 total，同一个月的几行不能合在一起，图没有画。这些数能合在一起，就在这一列写 total（数字和金额写 "sum"，百分比写 "avg"），sheets 里只写要改的列、不写 rows，和 chart 一起再发一次，from 写这个文件的编号。不能合在一起，就去掉 by，一行一行画。',
+      '「体重（kg）」没有写 total，同一个月的几行不能合在一起，图没有画。这些数能合在一起，就在这一列写 total（要加起来写 "sum"，要平均写 "avg"），sheets 里只写要改的列、不写 rows，和 chart 一起再发一次，from 写这个文件的编号。不能合在一起，就去掉 by，一行一行画。',
     );
     expect(draw(weights, { kind: "line", labels: "日期", values: ["体重"] }).chart!.kind).toBe("line");
     const both = draw(weights, { kind: "bar", labels: "日期", values: ["体重", "支出"], by: "month" });

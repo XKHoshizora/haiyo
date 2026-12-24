@@ -8,7 +8,7 @@ import { checkDocument, documentChanges, documentPreview, glyphsMissing, linkTex
 import type { Picture } from "./docx.ts";
 import { documentVisible, guardFile, workbookVisible, type GuardWhere, type Seen, type Visible } from "./guard.ts";
 import { withoutMarkToken } from "./mark.ts";
-import { madeOver, SENT_CELLS_MAX, sentTables, withoutRows } from "./sent.ts";
+import { madeOver, ONLY_OF_FROM, SENT_CELLS_MAX, sentTables, withoutRows } from "./sent.ts";
 import type { SentFile } from "./sent-cells.ts";
 import { calculatedSaid, changesSince, checkTable, citedFiles, previewOf, readWritten, sizeSaid, sourceMisses, totalsSaid, withFileNames, type Author, type Preview, type Problem, type Table } from "./table.ts";
 import { expectedText, workbookOf, writeXlsx } from "./xlsx.ts";
@@ -28,9 +28,10 @@ import { expectedText, workbookOf, writeXlsx } from "./xlsx.ts";
 
 /**
  * What is to be made: the model's own input for a table or a document, and what it replaces; the chart asked of a table (chart.ts), and
- * the table whose rows are not the model's to write: one made here (`again`), or a file somebody sent (`sent`: sent.ts).
+ * the table whose rows are not the model's to write: one made here (`again`), or a file somebody sent (`sent`), and which of its rows are
+ * wanted (`only`, `without`: sent.ts).
  */
-export type MakeWork = { kind: "xlsx"; sheets: unknown; written?: string; earlier: Table | null; chart?: unknown; again?: Table; sent?: SentFile } | { kind: DocumentKind; content: unknown; earlier: string | null };
+export type MakeWork = { kind: "xlsx"; sheets: unknown; written?: string; earlier: Table | null; chart?: unknown; only?: unknown; without?: unknown; again?: Table; sent?: SentFile } | { kind: DocumentKind; content: unknown; earlier: string | null };
 /**
  * The job a worker is given: the work; the file's name (cleaned); the largest the file may be; the run's mark outside the Agent's own
  * conversation (taken out of text where it stands as itself); the place's vault notes (none in the Agent's own conversation); the
@@ -87,10 +88,10 @@ const documentText = (doc: Doc): string =>
     .replace(/\s+/g, "");
 
 type TableJob = Extract<MakeJob, { kind: "xlsx" }>;
-/** The tables asked for, and by whom their numbers are; of a file somebody sent also what was read of it, and the chart by its titles. */
+/** The tables asked for, and by whom each one's numbers are; of a file somebody sent also what was read of it, and the chart by its titles. */
 interface Asked {
   sheets: unknown;
-  by: Author;
+  by: Author | readonly Author[];
   chart: unknown;
   /** The one sheet the chart is of, where that is known already. */
   of?: number;
@@ -106,15 +107,15 @@ function askedOf(job: TableJob, clean: (text: string) => string): Asked | { why:
   const text = job.written === undefined ? null : readWritten(job.written);
   const sheets = text !== null && typeof text === "object" && "sheets" in text ? (text as { sheets: unknown }).sheets : job.sheets;
   if (job.sent !== undefined) {
-    const got = sentTables(job.sent, { sheets, chart: job.chart }, clean);
-    if (!got.ok) return got;
-    return { ...got, by: "theirs", chart: got.chart?.asked ?? job.chart, ...(got.chart === null ? {} : { of: got.chart.of }) };
+    const got = sentTables(job.sent, { ...job, sheets, chart: job.chart }, clean);
+    if ("why" in got) return got;
+    return { ...got, chart: got.chart?.asked ?? job.chart, ...(got.chart === null ? {} : { of: got.chart.of }) };
   }
-  if (job.again === undefined) return { sheets, by: "model", chart: job.chart };
+  if (job.again === undefined) return (job.only ?? job.without ?? null) === null ? { sheets, by: "model", chart: job.chart } : { why: ONLY_OF_FROM };
   // (A stored table is read back the same way, each number from its own digits: checked, calculated and guarded like a new one.)
   const stored = (readWritten(JSON.stringify(job.again.sheets)) ?? []) as Parameters<typeof madeOver>[0];
-  const laid = madeOver(stored, Array.isArray(sheets) ? sheets : [], clean);
-  return "why" in laid ? laid : { ...laid, by: job.again.sent ? "theirs" : "ours", chart: job.chart };
+  const laid = madeOver(stored, { ...job, sheets }, job.again.sent ? "theirs" : "ours", clean);
+  return "why" in laid ? laid : { ...laid, chart: job.chart };
 }
 
 async function makeTable(job: TableJob, ask: (q: MakeQuestion) => Promise<MakeReply>): Promise<MakeAnswer> {

@@ -51,11 +51,15 @@ export interface Sample {
   file: Buffer | string;
   sheets?: unknown;
   chart?: unknown;
+  only?: unknown;
+  without?: unknown;
   /** What is drawn: its names, and each column's numbers as they are shown. */
   drawn?: { labels: string[]; values: string[][] };
   /** What the new file holds. */
   rows?: number;
   columns?: string[];
+  /** The totals under it. */
+  totals?: Record<string, number>;
   /** Whole rows of the new file's first sheet, by their place. */
   cells?: Record<number, unknown[]>;
   /** What the model has to be told, and what it must not be. */

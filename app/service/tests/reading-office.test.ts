@@ -290,7 +290,7 @@ describe("Excel", () => {
     expect(got.text).toBe("## 表一\n1\t可见\t\tE 列\n3\t2\n4\t\t5\t漢字\n");
   });
 
-  it("for our own code (`raw`): the number the file holds beside what a cell shows, a formula without its value, merges down rows, how much is hidden; a person's text cannot be any of them, and nobody else is given it", async () => {
+  it("for our own code (`raw`): the number the file holds beside what a cell shows, a formula without its value, merges with the columns that are seen, how much is hidden; a person's text cannot be any of them, and nobody else is given it", async () => {
     const file = xlsx({
       shared: ["项目", "\\=5", "a\\?"],
       xfs: [0, 164, 14],
@@ -308,7 +308,7 @@ describe("Excel", () => {
         },
       ],
     });
-    expect((await read(file, 0, 1_000_000, true)).text).toBe("## 账\n1\t项目\t\\\\=5\ta\\\\?\n2\t12\t12.3千\\=12345\t0.3\\=0.30000000000000004\t2026-09-01\\=46266\n5\t\\+\\?\t12\n\\m\t2\t2\t5\n\\h\t1\t1\n");
+    expect((await read(file, 0, 1_000_000, true)).text).toBe("## 账\n1\t项目\t\\\\=5\ta\\\\?\n2\t12\t12.3千\\=12345\t0.3\\=0.30000000000000004\t2026-09-01\\=46266\n5\t\\+\\?\t12\n\\m\t2\t2\t5\t2\n\\m\t1\t1\t1\t2\n\\h\t1\t1\n");
     expect((await read(file)).text).toBe("## 账\n1\t项目\t\\\\=5\ta\\\\?\n2\t12\t12.3千\t0.3\t2026-09-01\n5\t\t12\n");
     expect(await read(docx(para(run("一"))), 0, 1_000_000, true)).toMatchObject({ ok: false, code: "not_document" });
   });
@@ -328,6 +328,14 @@ describe("Excel", () => {
     });
     expect((await read(file, 0, 1_000_000, true)).text).toBe("## 账\n1\t1\\+\t1\\+\t1\\~\t1\\+\t1\\~\n2\t1\t1\t1\t1\t1\n9\t1\\+\t1\\+\t1\n");
     expect((await read(file)).text).toBe("## 账\n1\t1\t1\t1\t1\t1\n2\t1\t1\t1\t1\t1\n9\t1\t1\t1\n");
+  });
+
+  it("for our own code: an empty saved value is a missing one for a number, an empty text for a formula that gives a text", async () => {
+    const file = xlsx({
+      sheets: [{ name: "账", xml: '<sheetData><row r="1"><c r="A1"><f>B1*2</f><v></v></c><c r="B1" t="str"><f>IF(C1="","",C1)</f><v></v></c><c r="C1"><f>SUM(C2:C2)</f><v>5</v></c></row><row r="2"><c r="C2"><v>5</v></c></row></sheetData>' }],
+    });
+    expect((await read(file, 0, 1_000_000, true)).text).toBe("## 账\n1\t\\?\t\\=\t5\\+\n2\t\t\t5\n");
+    expect((await read(file)).text).toBe("## 账\n1\t\t\t5\n2\t\t\t5\n");
   });
 
   it("the shared strings' phonetic guides are not read either", async () => {

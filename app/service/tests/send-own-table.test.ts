@@ -4,7 +4,8 @@ import { TOOL_MATERIAL } from "../src/agents/runtime/prompt.ts";
 import { runTool, type ToolDeps } from "../src/agents/tools/index.ts";
 import { ENCRYPTED_OFFICE, FILE_NOT_SEEN, NO_SUCH_FILE, OFFICE_OFF, OLD_OFFICE, TOO_SLOW } from "../src/agents/tools/file.ts";
 import { RunRefs } from "../src/agents/tools/refs.ts";
-import { CHART_ATTACHED, CHART_NOT_DRAWN, chartNoTable, chartNotSent, fileNotHere, NOTHING_NEW, READ_SAID, SEND_FILE, sentUntouched, TABLE_ATTACHED, TABLE_NOT_MADE } from "../src/agents/tools/send-file.ts";
+import { CHART_ATTACHED, CHART_NOT_DRAWN, chartNoTable, chartNotSent, fileNotHere, fileReplaced, NOTHING_NEW, READ_SAID, SEND_FILE, sentUntouched, TABLE_ATTACHED, TABLE_NOT_MADE } from "../src/agents/tools/send-file.ts";
+import { ONLY_OF_FROM } from "../src/attachments/making/sent.ts";
 import { startReading } from "../src/attachments/reading/gate.ts";
 import { callsWaiting, childrenStarted, takeSlot } from "../src/attachments/reading/launch.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
@@ -143,9 +144,59 @@ describe("a chart of the table somebody sent", () => {
     const w = await owned("ot_words");
     await sendFile(w.owner, w.conv, "账本.xlsx", LEDGER, XLSX);
     const told = await replies(w.owner, w.conv, "画收入", { name: "a.xlsx", from: "f1", chart: { ...MONTHLY, values: ["收入"] } }, { name: "a.xlsx", from: "f1", chart: { kind: "bar", labels: "日期", values: ["项目"] } });
-    expect(told[0]).toEqual({ about: TOOL_MATERIAL, error: TABLE_NOT_MADE, problems: ["文件里没有对上「收入」这一列。文件里有的列：日期、项目、支出（元）。用文件里的列名再发一次。"] });
+    expect(told[0]).toEqual({ about: TOOL_MATERIAL, error: TABLE_NOT_MADE, problems: ["文件里没有对上「收入」这一列。文件里有的列：日期、项目、支出（元）。用文件里的列名再发一次；要加新的列，写 calc。"] });
     expect(told[1]).toEqual({ about: TOOL_MATERIAL, error: chartNotSent("「项目」不是数字列，图没有画。数字列有：支出（元）。") });
     expect(await filesOf(w.agent.id, w.conv)).toEqual([]);
+  });
+});
+
+describe("which rows count is the model's to say", () => {
+  const MIXED = "日期,类型,金额\n2026-09-01,收入,9000\n2026-09-03,支出,1200\n2026-10-02,支出,700\n2026-10-08,小计,1900\n";
+  const chart = { kind: "bar", labels: "日期", values: ["金额"], by: "month" };
+
+  it("told what was added together it asks again under the same name: one card, of the rows it chose", async () => {
+    const w = await owned("ot_only");
+    await sendFile(w.owner, w.conv, "流水.csv", MIXED, "text/csv");
+    await say(w.owner, w.conv, "把每个月的支出画成图");
+    gateway
+      .callTools([make({ name: "支出.xlsx", from: "f1", chart })])
+      .callTools([make({ name: "支出.xlsx", from: "f1", chart, only: { column: "类型", words: ["支出"] } })])
+      .reply("九月最多。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    const first = resultsOf(gateway.calls[1]!)[0]!;
+    expect(first.read.join("\n")).toContain("类型：支出 2 行、收入 1 行");
+    const second = resultsOf(gateway.calls[2]!)[0]!;
+    expect(second).toMatchObject({ file: first.file, name: "支出.xlsx", changes: `${sentUntouched("f1")}${fileReplaced("f2")}` });
+    expect(second.read.join("\n")).toContain("只用了「类型」是「支出」的 2 行。");
+    const files = (await filesOf(w.agent.id, w.conv)).filter((f) => f.linked);
+    expect(files.map((f) => [f.name, f.preview.chart.labels, f.preview.chart.series[0].values])).toEqual([["支出.xlsx", ["9月", "10月"], ["1200", "700"]]]);
+  });
+
+  it("under another name it is a second card; written beside rows of the model's own it is refused, for nothing would be chosen", async () => {
+    const w = await owned("ot_only2");
+    await sendFile(w.owner, w.conv, "流水.csv", MIXED, "text/csv");
+    const [spent, earned, own] = await replies(
+      w.owner,
+      w.conv,
+      "收入和支出各画一张",
+      { name: "支出.xlsx", from: "f1", chart, only: { column: "类型", words: ["支出"] } },
+      { name: "收入.xlsx", from: "f1", chart: { ...chart, kind: "line" }, only: { column: "类型", words: ["收入"] } },
+      { name: "我的.xlsx", sheets: [{ columns: [{ title: "名", type: "text" }], rows: [["甲"], ["小计"]] }], without: ["小计"] },
+    );
+    expect([spent!.name, earned!.name]).toEqual(["支出.xlsx", "收入.xlsx"]);
+    expect(own).toEqual({ error: TABLE_NOT_MADE, problems: [ONLY_OF_FROM] });
+    expect(await filesOf(w.agent.id, w.conv)).toHaveLength(2);
+  });
+
+  it("a text or a document written anew beside a `from` that names their file is made, and nothing is said of the number", async () => {
+    const w = await owned("ot_words_new");
+    await sendFile(w.owner, w.conv, "流水.csv", MIXED, "text/csv");
+    const told = await replies(w.owner, w.conv, "写一份说明", { name: "说明.md", content: "# 说明\n九月花得多。", from: "f1" }, { name: "说明.docx", content: "# 说明\n九月花得多。", from: "f1" });
+    for (const one of told) {
+      expect(one).toMatchObject({ file: expect.any(String) });
+      expect(one).not.toHaveProperty("changes");
+    }
+    expect((await filesOf(w.agent.id, w.conv)).map((f) => f.name)).toEqual(["说明.md", "说明.docx"]);
   });
 });
 
@@ -222,7 +273,7 @@ describe("whose file may be used", () => {
   const deps = (): ToolDeps => ({ db: app.deps.db, blobs: app.deps.blobs, searches: app.deps.searches, config: app.deps.config, log: app.log });
   const heard = async (conv: string) => Number((await db.query<{ seq: string }>("select seq::text from conversations where id = $1", [conv])).rows[0]!.seq);
   /** A hand for the tool alone: what it stores is never reached here. */
-  const send = () => ({ perMessage: 10, quotas: { perUser: 1e9, site: 1e9 } as never, office: "site" as const, held: () => 0, mine: () => null, pictured: () => false, locked: () => Promise.reject(new Error("nothing may be stored")), stored: () => true });
+  const send = () => ({ perMessage: 10, quotas: { perUser: 1e9, site: 1e9 } as never, office: "site" as const, held: () => 0, mine: () => null, named: () => null, pictured: () => false, locked: () => Promise.reject(new Error("nothing may be stored")), stored: () => true });
 
   it("withdrawn while the call waited for the reader: not seen any more, and no child starts", async () => {
     const w = await owned("ot_gone");

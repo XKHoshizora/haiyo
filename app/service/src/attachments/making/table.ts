@@ -320,11 +320,13 @@ export function formulaOf(e: Expr, row: number): string {
 }
 
 class DivisionByZero extends Error {}
+/** A value a calc needs is missing: a person's cell that could not be read, or a formula of theirs without its value. */
+class Missing extends Error {}
 /**
- * `e` for one row, exactly, by the values of `value(col)` (null when a cell it uses is empty: then it is empty too; `nothing`: an empty
- * cell adds nothing to another that is there, as in every spreadsheet).
+ * `e` for one row, exactly, by the values of `value(col)` (null when a cell it uses is empty: then it is empty too). `nothing`: called where an
+ * empty cell adds nothing to another that is there, as in every spreadsheet; without it, no such thing is done.
  */
-function evaluate(e: Expr, value: (col: number) => Rat | null, nothing: boolean): Rat | null {
+function evaluate(e: Expr, value: (col: number) => Rat | null, nothing: (() => void) | null): Rat | null {
   switch (e.k) {
     case "num":
       return parseDecimal(e.text)!;
@@ -339,7 +341,10 @@ function evaluate(e: Expr, value: (col: number) => Rat | null, nothing: boolean)
     case "op": {
       const a = evaluate(e.a, value, nothing);
       const b = evaluate(e.b, value, nothing);
-      if (nothing && (e.op === "+" || e.op === "-") && (a === null) !== (b === null)) return a ?? (e.op === "-" ? neg(b!) : b);
+      if (nothing !== null && (e.op === "+" || e.op === "-") && (a === null) !== (b === null)) {
+        nothing();
+        return a ?? (e.op === "-" ? neg(b!) : b);
+      }
       if (a === null || b === null) return null;
       if (e.op === "/" && b.p === 0n) throw new DivisionByZero();
       return e.op === "+" ? add(a, b) : e.op === "-" ? sub(a, b) : e.op === "*" ? mul(a, b) : div(a, b);
@@ -414,6 +419,9 @@ export interface Checked {
  */
 export type Author = "model" | "ours" | "theirs";
 
+/** Each row's numbers exactly: null for a cell with nothing in it, undefined for one of `theirs` that is missing. */
+type Exact = Array<Array<Rat | null | undefined>>;
+
 export type CheckOutcome = { ok: true; checked: Checked } | { ok: false; problems: Problem[] };
 
 /** What a wrong value is said as: its first 20 characters. */
@@ -451,17 +459,19 @@ const UNIT = /^[^\d"'\\[\]()（）\n\t]{1,8}$/u;
  * made when there is one. A table that is `ours` may have more decimals than a model may write (`calculate` gives a division as many as
  * it needs). One that is `theirs` cannot be sent back to be mended, so what its numbers are is taken as it is: a name with 合计 in it is
  * a name (its totals were taken out: sent.ts), more decimals than are shown are kept, a result keeps a spreadsheet's 15 digits, and what
- * cannot be worked out in a row is left empty and told (`left`).
+ * cannot be worked out in a row is left empty and told (`left`). `authors`: one for all the sheets, or one for each.
  */
-export function checkTable(input: unknown, clean: (text: string) => string = (text) => text, by: Author = "model"): CheckOutcome {
+export function checkTable(input: unknown, clean: (text: string) => string = (text) => text, authors: Author | readonly Author[] = "model"): CheckOutcome {
   const problems: Problem[] = [];
   const problem = (check: Check, text: string) => void problems.push({ check, text });
   if (!Array.isArray(input) || input.length === 0) return { ok: false, problems: [{ check: "empty", text: "sheets 是空的：至少要有一张表，每张表写 columns 和 rows。" }] };
   const sheets: Sheet[] = [];
   const exprs: Array<Array<Expr | undefined>> = [];
-  const exactSheets: Array<Array<Array<Rat | null>>> = [];
+  const exactSheets: Exact[] = [];
+  const theirs: boolean[] = [];
   const taken = new Set<string>();
   for (const [s, raw] of input.entries()) {
+    const by = typeof authors === "string" ? authors : authors[s]!;
     if (!isRecord(raw) || !Array.isArray(raw.columns) || !Array.isArray(raw.rows)) {
       problem("shape", `第 ${s + 1} 张表要有 columns 和 rows 两个列表。`);
       continue;
@@ -505,7 +515,7 @@ export function checkTable(input: unknown, clean: (text: string) => string = (te
       if (col.total !== undefined && col.total !== null && col.total !== "") {
         if (col.total === "sum" && (type === "number" || type === "money")) column.total = "sum";
         else if (col.total === "avg" && numeric) column.total = "avg";
-        else problem("formula", `${sheetLabel}「${title}」的 total：数字和金额列写 "sum"，百分比列写 "avg"，别的列不写。`);
+        else problem("formula", `${sheetLabel}「${title}」的 total：要加起来写 "sum"（数字和金额列），要平均写 "avg"（数字、金额和百分比列），别的列不写。`);
       }
       columns.push(column);
     }
@@ -541,7 +551,7 @@ export function checkTable(input: unknown, clean: (text: string) => string = (te
     // The rows: each as long as the columns (a short row may leave out calc columns at its end), each cell of its column's type. A row
     // with nothing in it holds nothing and is not kept.
     const rows: Array<{ cells: Cell[]; at: number }> = [];
-    const exact: Array<Array<Rat | null>> = [];
+    const exact: Exact = [];
     for (const [r, row] of raw.rows.entries()) {
       if (!Array.isArray(row)) {
         problem("shape", `${sheetLabel}rows 的第 ${r + 1} 行不是一个列表。`);
@@ -553,7 +563,7 @@ export function checkTable(input: unknown, clean: (text: string) => string = (te
         continue;
       }
       const cells: Cell[] = [];
-      const numbers: Array<Rat | null> = [];
+      const numbers: Exact[number] = [];
       for (const [c, col] of columns.entries()) {
         const v: unknown = c < row.length ? row[c] : null;
         // A calc column's cells are ours: whatever was written there is not read.
@@ -567,7 +577,7 @@ export function checkTable(input: unknown, clean: (text: string) => string = (te
           numbers.push(read.rat);
         } else {
           cells.push(read);
-          numbers.push(null);
+          numbers.push(v === undefined ? undefined : null);
         }
       }
       if (cells.some((v) => v !== null)) {
@@ -580,7 +590,7 @@ export function checkTable(input: unknown, clean: (text: string) => string = (te
     // with "Total" under the description is one). By its words only: numbers alone never make a total (1, 2, 3 are numbers).
     for (const row of by === "theirs" ? [] : rows) {
       if (row.cells.some((v, c) => columns[c]!.type === "text" && typeof v === "string" && totalWord(v))) {
-        problem("total_claim", `${sheetLabel}第 ${row.at} 行是合计行：合计由系统算，不要自己写。删掉这一行，在要合计的列上写 total（数字和金额列 "sum"，百分比列 "avg"）。`);
+        problem("total_claim", `${sheetLabel}第 ${row.at} 行是合计行：合计由系统算，不要自己写。删掉这一行，在要合计的列上写 total（要加起来写 "sum"，要平均写 "avg"）。`);
       }
     }
 
@@ -589,9 +599,10 @@ export function checkTable(input: unknown, clean: (text: string) => string = (te
     sheets.push({ name, columns, rows: rows.map((row) => row.cells) });
     exprs.push(sheetExprs);
     exactSheets.push(exact);
+    theirs.push(by === "theirs");
   }
   if (problems.length > 0) return { ok: false, problems };
-  return calculate(sheets, exprs, exactSheets, by === "theirs");
+  return calculate(sheets, exprs, exactSheets, theirs);
 }
 
 /**
@@ -734,7 +745,7 @@ export function excelShown(format: Format, x: number): string {
  * than cached with a value Excel would replace. Of a table that is `theirs` no row can be sent back for it: its result keeps the 15
  * digits, or is left empty.
  */
-function calculate(sheets: Sheet[], exprs: Array<Array<Expr | undefined>>, exact: Array<Array<Array<Rat | null>>>, theirs: boolean): CheckOutcome {
+function calculate(sheets: Sheet[], exprs: Array<Array<Expr | undefined>>, exact: readonly Exact[], whose: readonly boolean[]): CheckOutcome {
   const problems: Problem[] = [];
   const left: string[] = [];
   const problem = (text: string) => void problems.push({ check: "formula", text });
@@ -742,6 +753,7 @@ function calculate(sheets: Sheet[], exprs: Array<Array<Expr | undefined>>, exact
   const totals: Checked["totals"] = [];
   const many = sheets.length > 1;
   for (const [s, sheet] of sheets.entries()) {
+    const theirs = whose[s]!;
     const where = many ? `「${sheet.name}」表的` : "";
     const sheetExprs = exprs[s]!;
     // Each cell's value in the file's terms (a percent as its fraction, a date as its serial), as the formulas see it.
@@ -776,6 +788,7 @@ function calculate(sheets: Sheet[], exprs: Array<Array<Expr | undefined>>, exact
         col.decimals = required;
       }
       const empty: number[] = [];
+      const partly: number[] = [];
       for (const r of sheet.rows.keys()) {
         const what = `${where}「${col.title}」第 ${r + 1} 行`;
         const cannot = (text: string): void => {
@@ -784,7 +797,12 @@ function calculate(sheets: Sheet[], exprs: Array<Array<Expr | undefined>>, exact
         };
         let v: Rat | null;
         try {
-          v = evaluate(e, (k) => held[r]![k] ?? null, theirs);
+          const value = (k: number): Rat | null => {
+            // (One that is missing makes no number of what is worked out from it.)
+            if (theirs && held[r]![k] == null && (exact[s]![r]![k] === undefined || empty.includes(r + 1))) throw new Missing();
+            return held[r]![k] ?? null;
+          };
+          v = evaluate(e, value, theirs ? () => void (partly.at(-1) === r + 1 || partly.push(r + 1)) : null);
         } catch {
           cannot(`${what}要除以 0，算不出来。`);
           continue;
@@ -820,7 +838,9 @@ function calculate(sheets: Sheet[], exprs: Array<Array<Expr | undefined>>, exact
         formulas[r]![c] = formula;
         sheet.rows[r]![c] = col.type === "date" ? isoOfSerial(Number(own.p)) : toNumber(own);
       }
-      if (empty.length > 0) left.push(`${where}「${col.title}」有 ${empty.length} 行算不出来（除以 0，或算出来不是日期），空着：第 ${empty.slice(0, 5).join("、")}${empty.length > 5 ? " 等" : ""} 行。`);
+      const which = (rows: readonly number[]): string => `第 ${rows.slice(0, 5).join("、")}${rows.length > 5 ? " 等" : ""} 行`;
+      if (empty.length > 0) left.push(`${where}「${col.title}」有 ${empty.length} 行算不出来（用到的格子没有数、除以 0，或算出来不是日期），空着：新文件数据的${which(empty)}。`);
+      if (partly.length > 0) left.push(`${where}「${col.title}」有 ${partly.length} 行用到了空格子，空的当成没有：新文件数据的${which(partly)}。`);
     }
     const last = sheet.rows.length + 1;
     const sheetTotals: Array<FileNumber | undefined> = [];
@@ -874,7 +894,7 @@ function calculate(sheets: Sheet[], exprs: Array<Array<Expr | undefined>>, exact
     if (problems.length === before && !theirs) excelAgrees(sheet, sheetExprs, file.at(-1)!, sheetTotals, where, problem);
   }
   if (problems.length > 0) return { ok: false, problems };
-  return { ok: true, checked: { table: { kind: "xlsx", sheets, ...(theirs ? { sent: true as const } : {}) }, file, totals, left } };
+  return { ok: true, checked: { table: { kind: "xlsx", sheets, ...(whose.includes(true) ? { sent: true as const } : {}) }, file, totals, left } };
 }
 
 /**

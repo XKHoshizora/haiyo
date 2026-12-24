@@ -6,9 +6,10 @@ import { Emitter } from "../src/attachments/reading/scan.ts";
 import { readXlsx } from "../src/attachments/reading/xlsx.ts";
 import { readZip } from "../src/attachments/reading/zip.ts";
 import { namesTotal } from "../src/attachments/making/sent.ts";
-import { amountOf, commaDecimals, dayFirstOf, dayOf } from "../src/attachments/making/sent-cells.ts";
+import { amountOf, commaDecimals, dayOf, dayWaysOf } from "../src/attachments/making/sent-cells.ts";
 import { book, type Sample } from "./fixtures/sent/book.ts";
 import { HELD, LATE } from "./fixtures/sent/held.ts";
+import { RIGHT, TOLD } from "./fixtures/sent/reviews.ts";
 import { TUNED } from "./fixtures/sent/tuned.ts";
 
 /**
@@ -22,9 +23,9 @@ async function textOf(file: Buffer): Promise<Uint8Array> {
   await readXlsx(readZip(file), out, true);
   return Buffer.from(out.page, "utf8");
 }
-async function madeOf(file: Buffer | string, asked: { sheets?: unknown; chart?: unknown; again?: Table; mark?: string }): Promise<MakeAnswer> {
+async function madeOf(file: Buffer | string, asked: { sheets?: unknown; chart?: unknown; only?: unknown; without?: unknown; mark?: string }): Promise<MakeAnswer> {
   const sent = { kind: typeof file === "string" ? ("text" as const) : ("xlsx" as const), bytes: typeof file === "string" ? Buffer.from(file, "utf8") : await textOf(file), name: "data" };
-  const job: MakeJob = { kind: "xlsx", sheets: asked.sheets, ...(asked.chart === undefined ? {} : { chart: asked.chart }), earlier: null, sent, name: "新表.xlsx", maxBytes: 20 * 1024 * 1024, mark: asked.mark ?? null, notes: [] };
+  const job: MakeJob = { kind: "xlsx", sheets: asked.sheets, ...(asked.chart === undefined ? {} : { chart: asked.chart }), only: asked.only, without: asked.without, earlier: null, sent, name: "新表.xlsx", maxBytes: 20 * 1024 * 1024, mark: asked.mark ?? null, notes: [] };
   return make(job, async () => ({ kind: "table", names: {}, read: {} }));
 }
 
@@ -44,6 +45,7 @@ async function holds(s: Sample): Promise<void> {
   if (s.drawn !== undefined) expect({ labels: chart?.labels, values: chart?.series.map((x) => x.values), read }).toMatchObject(s.drawn);
   if (s.columns !== undefined) expect(sheet.columns.map((c) => c.title)).toEqual(s.columns);
   if (s.rows !== undefined) expect(sheet.rows.length, read).toBe(s.rows);
+  if (s.totals !== undefined) expect(sheet.totals).toEqual(s.totals);
   for (const [r, row] of Object.entries(s.cells ?? {})) expect(sheet.rows[Number(r)]).toEqual(row);
   for (const part of s.says ?? []) expect(read).toContain(part);
   for (const part of s.never ?? []) expect(read).not.toContain(part);
@@ -54,6 +56,11 @@ describe("a table somebody sent: the sheets looked at while it was written", () 
 });
 describe("a table somebody sent: the sheets held back", () => {
   it.each([...HELD, ...LATE].map((s) => [s.name, s] as const))("%s", async (_, s) => holds(s));
+});
+
+describe("a table somebody sent: the sheets two reviews read wrong", () => {
+  it.each(RIGHT.map((s) => [s.name, s] as const))("%s", async (_, s) => holds(s));
+  it.each(TOLD.map((s) => [s.name, s] as const))("the model chooses: %s", async (_, s) => holds(s));
 });
 
 /** What a new file of `asked` holds and what was read, or why there is none. */
@@ -125,7 +132,9 @@ describe("what a cell says", () => {
     expect(dayOf(text(written))?.day ?? null).toBeNull();
   });
   it("which way round, by the column; a two-digit year first where people write it so; eight digits where a day is asked for", () => {
-    expect(dayFirstOf([text("03/09/2026"), text("17/09/2026")])).toBe(true);
+    expect(dayWaysOf([text("03/09/2026"), text("17/09/2026")], true)).toMatchObject({ dayFirst: true });
+    expect(dayWaysOf([text("03/09"), text("17/09")], false)).toMatchObject({ dayFirst: true });
+    expect(dayWaysOf([text("26/09/03"), text("26/09/17"), text("27/01/05")], true)).toMatchObject({ yearFirst: true });
     expect(dayOf(text("03/09/2026"), { dayFirst: true })?.day).toBe("2026-09-03");
     expect(dayOf(text("26/09/03"), { yearFirst: true })?.day).toBe("2026-09-03");
     expect(dayOf(text("20260903"), { digits: true })?.day).toBe("2026-09-03");
@@ -135,22 +144,23 @@ describe("what a cell says", () => {
 
 describe("which rows are data", () => {
   it("a row's words name a total, or a product that only sounds like one", () => {
-    for (const s of ["合计", "合计：", "九月合计", "小計", "総合計", "Total", "Grand Total", "SUBTOTAL", "Total sales", "平均", "合计（元）", "East total"]) expect(namesTotal(s), s).toBe(true);
-    for (const s of ["小计算器", "合计划", "Totally Spies DVD", "Dim Sum", "总务部", "平均律钢琴曲集"]) expect(namesTotal(s), s).toBe(false);
+    for (const s of ["合计", "合计：", "九月合计", "小計", "総合計", "Total", "Grand Total", "SUBTOTAL", "Total sales", "平均", "合计（元）", "East total", "总支出", "平均分", "日計", "9月計", "Total hours", "Class average"]) expect(namesTotal(s), s).not.toBeNull();
+    for (const s of ["小计算器", "合计划", "Totally Spies DVD", "Dim Sum", "总务部", "平均律钢琴曲集", "结余", "全部", "总统套房", "Max", "Totals reviewed by Ann"]) expect(namesTotal(s), s).toBeNull();
   });
-  it("a product called 小计算器 is drawn, and a last row that only looks like a total is kept when it is none", async () => {
+  it("a product called 小计算器 is drawn, and a last row that only looks like a total is a row", async () => {
     const got = await told("商品,数量\n小计算器,3\n本子,10\n笔,12\n", { chart: bar("商品", "数量") });
     expect(got.drawn).toEqual({ labels: ["小计算器", "本子", "笔"], values: [["3", "10", "12"]] });
-    const year = await told("地区,数量\n华北,3\n华东,10\n全部,99\n", { chart: bar("地区", "数量") });
-    expect(year.sheet?.rows).toHaveLength(3);
-    const sum = await told("地区,数量\n华北,3\n华东,10\n全部,13\n", { chart: bar("地区", "数量") });
-    expect(sum.sheet?.rows).toHaveLength(2);
+    const all = "地区,数量\n华北,3\n华东,10\n全部,13\n";
+    const sum = await told(all, { chart: bar("地区", "数量") });
+    expect(sum.sheet?.rows).toHaveLength(3);
+    expect(sum.read).toContain("第 4 行（「全部」）的「数量」正好是上面几行加起来的数");
+    expect((await told(all, { chart: bar("地区", "数量"), without: "全部" })).drawn?.labels).toEqual(["华北", "华东"]);
   });
   it("a section's title, an empty row, a second header and a note are no data; a table below ends this one", async () => {
     const file = "项目,金额,经手\n一、办公,,\n纸,20,小川\n笔,5,阿离\n\n项目,金额,经手\n二、差旅,,\n车票,130,团子\n注：都已报销,,\n\n姓名,部门,电话\n小川,销售,1380000\n";
     const got = await told(file, { chart: bar("项目", "金额") });
     expect(got.drawn).toEqual({ labels: ["纸", "笔", "车票"], values: [["20", "5", "130"]] });
-    expect(got.read).toContain("第 2、7、9 行是小标题或备注");
+    expect(got.read).toContain("第 2、6、7、9 行是小标题或备注");
     expect(got.read).toContain("第 11 行起是另一张表");
   });
   it("a merged amount counts once, a date written once is every row's below it", async () => {
@@ -209,12 +219,14 @@ describe("which columns are meant", () => {
     expect(got.drawn).toEqual({ labels: ["北京", "上海"], values: [["3", "4"], ["5", "6"]] });
     expect(got.read).toContain("名字那一列没有列名");
   });
-  it("the same words on several sheets: the first, and how to choose another", async () => {
+  it("the same words on several sheets and none named: nothing is drawn, and which there are is told", async () => {
     const rows = [["项目", "金额"], ["甲", 1], ["乙", 2]];
-    const got = await told(book({ name: "说明", rows: [["这是账本"]] }, { name: "1月", rows }, { name: "2月", rows }), { chart: bar("项目", "金额") });
-    expect(got.read).toContain("用的是「1月」表");
-    expect(got.read).toContain("「2月」表也有这些列");
-    expect(got.read).toContain("「说明」表没有放进新文件");
+    const file = book({ name: "说明", rows: [["这是账本"]] }, { name: "1月", rows }, { name: "2月", rows });
+    expect((await told(file, { chart: bar("项目", "金额") })).why).toContain("有 2 张表都有这些列：1月、2月");
+    expect((await told(file, { chart: bar("项目", "金额"), sheets: [{ name: "三月" }] })).why).toContain("没有叫「三月」的表");
+    const got = await told(file, { chart: bar("项目", "金额"), sheets: [{ name: "2月" }] });
+    expect(got.read).toContain("用的是「2月」表");
+    expect(got.read).toContain("「说明」「1月」表没有放进新文件");
   });
   it("days without a year are put together by month, and no year is made up", async () => {
     const got = await told("日期,金额\n9月3日,10\n9月20日,5\n10月1日,7\n", { chart: { ...bar("日期", "金额"), by: "month" } });
@@ -258,10 +270,13 @@ describe("a column laid over the table", () => {
   });
 });
 
-describe("a last row that only its numbers tell for a total", () => {
-  it("what is left of what came in and went out; and the same word on a row that adds nothing up is a row", async () => {
-    expect((await told("项目,金额\n工资,9000\n房租,-3000\n吃饭,-1200\n结余,4800\n", { chart: bar("项目", "金额") })).drawn?.labels).toEqual(["工资", "房租", "吃饭"]);
-    expect((await told("项目,金额\n工资,9000\n房租,-3000\n吃饭,-1200\n利润,5000\n", { chart: bar("项目", "金额") })).drawn?.labels).toEqual(["工资", "房租", "吃饭", "利润"]);
+describe("a row that only its numbers or its formula tell for a total", () => {
+  it("what is left of what came in and went out is a row, and that it adds up is told", async () => {
+    const file = "项目,金额\n工资,9000\n房租,-3000\n吃饭,-1200\n结余,4800\n";
+    const got = await told(file, { chart: bar("项目", "金额") });
+    expect(got.drawn?.labels).toEqual(["工资", "房租", "吃饭", "结余"]);
+    expect(got.read).toContain("第 5 行（「结余」）的「金额」正好是上面几行加起来的数");
+    expect((await told(file, { chart: bar("项目", "金额"), without: ["结余"] })).drawn?.labels).toEqual(["工资", "房租", "吃饭"]);
   });
   it("a formula that adds up the rows above is a total whatever its row is called, in the middle too; quarters that are nothing else are a table", async () => {
     const sum = (f: string, v: number) => ({ f, v });
@@ -274,10 +289,10 @@ describe("a last row that only its numbers tell for a total", () => {
     expect(mean.sheet?.totals).toEqual({ 体重: 61 });
     expect(mean.drawn?.labels).toEqual(["一", "二"]);
   });
-  it("a name nobody knows for one, exactly the sum of three rows or more: taken for a total, and that is said; of two rows it is a row", async () => {
+  it("a name nobody knows for one, exactly the sum of those above: a row, and that is said", async () => {
     const sum = await told("Ort,Wert\nKöln,12\nBonn,30\nUlm,8\nSumme,50\n", { chart: bar("Ort", "Wert") });
-    expect(sum.drawn?.labels).toEqual(["Köln", "Bonn", "Ulm"]);
-    expect(sum.read).toContain("最后一行「Summe」正好是上面各行加起来的数，当成了合计");
+    expect(sum.drawn?.labels).toEqual(["Köln", "Bonn", "Ulm", "Summe"]);
+    expect(sum.read).toContain("第 5 行（「Summe」）的「Wert」正好是上面几行加起来的数");
     expect((await told("组,分\n甲,1\n乙,2\n丙,3\n", { chart: bar("组", "分") })).drawn?.labels).toEqual(["甲", "乙", "丙"]);
   });
   it("under the total of everything, a row without a number is a note; under a part's total it is a row", async () => {
@@ -292,11 +307,42 @@ describe("a last row that only its numbers tell for a total", () => {
     expect(two.drawn?.values).toEqual([["12", "8", ""]]);
     expect(two.read).toContain("有 1 格不是$的数");
   });
-  it("any word at the end of a column of days, when it adds up; a day there is a day", async () => {
+  it("any word at the end of a column of days is a row when it adds up, and told; a day there is a day", async () => {
     const read = await told("日期,支出\n2026-09-01,10\n2026-09-02,20\n9月花的,30\n", { chart: bar("日期", "支出") });
-    expect(read.drawn).toEqual({ labels: ["2026-09-01", "2026-09-02"], values: [["10", "20"]] });
-    expect(read.read).toContain("第 4 行是合计或平均");
+    expect(read.drawn?.labels).toEqual(["2026-09-01", "2026-09-02", "9月花的"]);
+    expect(read.read).toContain("第 4 行（「9月花的」）的「支出」正好是上面几行加起来的数");
     expect((await told("日期,支出\n2026-09-01,10\n2026-09-02,20\n2026-09-03,30\n", { chart: bar("日期", "支出") })).drawn?.labels).toHaveLength(3);
+  });
+});
+
+describe("which rows count is the model's to say", () => {
+  it("one month of a column of days, by its number or by its beginning", async () => {
+    const file = "日期,项目,金额\n2026-08-03,买菜,100\n2026-09-04,买菜,300\n2026-09-30,打车,20\n";
+    for (const word of ["2026-09", "9月"]) expect((await told(file, { chart: bar("项目", "金额"), only: { column: "日期", words: [word] } })).drawn, word).toEqual({ labels: ["买菜", "打车"], values: [["300", "20"]] });
+  });
+  it("a word written once above its rows is theirs too", async () => {
+    const got = await told("类别,项目,金额\n吃,买菜,100\n,外卖,30\n行,打车,20\n,地铁,5\n", { chart: bar("项目", "金额"), only: { column: "类别", words: ["吃"] } });
+    expect(got.drawn).toEqual({ labels: ["买菜", "外卖"], values: [["100", "30"]] });
+    expect(got.read).toContain("「类别」有 2 行是空的（第 3、5 行），算作和上面一行相同");
+  });
+  it("written inside the chart, or as one word, it means the same; a column there is none of is refused; a word nothing says is told", async () => {
+    const file = "类型,项目,金额\n支出,买菜,100\n收入,工资,900\n";
+    expect((await told(file, { chart: { ...bar("项目", "金额"), only: { 类型: "支出" } } })).drawn?.labels).toEqual(["买菜"]);
+    expect((await told(file, { chart: bar("项目", "金额"), only: { column: "种类", words: ["支出"] } })).why).toContain("没有对上「种类」这一列");
+    expect((await told(file, { chart: bar("项目", "金额"), only: { column: "类型" } })).why).toContain("only 要写成");
+    expect((await told(file, { chart: bar("项目", "金额"), without: ["退款"] })).read).toContain("没有一行写着「退款」");
+  });
+  it("in a table made here as well, by its stored rows", async () => {
+    const made = await told("类型,项目,金额\n支出,买菜,100\n收入,工资,900\n支出,打车,20\n", { sheets: [{}] });
+    const again = await make({ kind: "xlsx", sheets: undefined, chart: bar("项目", "金额"), only: { column: "类型", words: ["支出"] }, earlier: null, again: made.table!, name: "x.xlsx", maxBytes: 1e7, mark: null, notes: [] }, async () => ({ kind: "table", names: {}, read: {} }));
+    if (!again.ok) throw new Error(JSON.stringify(again));
+    expect((again.preview as Preview).chart?.labels).toEqual(["买菜", "打车"]);
+    expect((again.said.read as string[]).join("")).toContain("只用了「类型」是「支出」的 2 行");
+  });
+  it("a sheet the model wrote whole is checked as one, beside one of theirs", async () => {
+    const own = { name: "笔记", columns: [{ title: "项目", type: "text" }, { title: "数", type: "number", total: "sum" }], rows: [["甲", 1], ["合计", 1]] };
+    const got = await told("项目,金额\n甲,10\n合计,35\n", { sheets: [{}, own] });
+    expect(got.why).toMatch(/合计/);
   });
 });
 

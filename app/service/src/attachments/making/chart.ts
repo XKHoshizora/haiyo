@@ -82,7 +82,8 @@ const BLANK = "（空）";
 const ELSEWHERE = "在表格里";
 /** The same where the file made has the drawn names alone. */
 const IN_THEIRS = "在原来的表里";
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/** The names of months as an English table has them. */
+export const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 /** A name that is a time as people write one: a year, a month, a day, a quarter, a week, a weekday (zh, ja, en). */
 const TIME = new RegExp(
@@ -198,7 +199,7 @@ export function chartOf(asked: unknown, table: Table, clean: (text: string) => s
       // Rows of one month cannot stand apart, and a column nobody said may be added is not added.
       drawn = drawn.filter((c) => !alone.includes(c));
       const which = `${quoted(alone.map(titleOf))}没有写 total，同一个月的几行不能合在一起，`;
-      if (drawn.length === 0) return none(`${which}图没有画。这些数能合在一起，就在这一列写 total（数字和金额写 "sum"，百分比写 "avg"），${COLUMN_AGAIN}不能合在一起，就去掉 by，一行一行画。`);
+      if (drawn.length === 0) return none(`${which}图没有画。这些数能合在一起，就在这一列写 total（要加起来写 "sum"，要平均写 "avg"），${COLUMN_AGAIN}不能合在一起，就去掉 by，一行一行画。`);
       why.push(`${which}没有画${alone.length > 1 ? "这几列" : "这一列"}。`);
     } else {
       list = [...groups.values()].flatMap((g) => g.rows.map((r) => ({ ...g, rows: [r] }))).sort((a, b) => a.rows[0]! - b.rows[0]!);
@@ -224,15 +225,16 @@ export function chartOf(asked: unknown, table: Table, clean: (text: string) => s
 
   let as: ChartKind = kind;
   let undated = 0;
+  // (A line has no place for a row without its day; nor has a month, where the rows are somebody's own: a budget below them is of none.)
+  if (dated && (as === "line" || (byMonth && table.sent)) && list.some((n) => n.blank)) {
+    undated = list.reduce((n, x) => n + (x.blank ? x.rows.length : 0), 0);
+    list = list.filter((n) => !n.blank);
+    if (list.length === 0) return none(`「${titleOf(names)}」里一个日期都没有，线画不了，图没有画。`);
+    const pointless = drawn.filter((_, i) => list.every((n) => n.values[i] === null));
+    if (pointless.length > 0) return none(`${quoted(pointless.map(titleOf))}在有日期的行里一个数都没有，图没有画。`);
+    why.push(`有 ${undated} 行没有日期，没有画在${as === "line" ? "线上" : "图里"}。`);
+  }
   if (as === "line") {
-    if (dated && list.some((n) => n.blank)) {
-      undated = list.reduce((n, x) => n + (x.blank ? x.rows.length : 0), 0);
-      list = list.filter((n) => !n.blank);
-      if (list.length === 0) return none(`「${titleOf(names)}」里一个日期都没有，线画不了，图没有画。`);
-      const pointless = drawn.filter((_, i) => list.every((n) => n.values[i] === null));
-      if (pointless.length > 0) return none(`${quoted(pointless.map(titleOf))}在有日期的行里一个数都没有，图没有画。`);
-      why.push(`有 ${undated} 行没有日期，没有画在线上。`);
-    }
     if (list.length > CHART_POINTS) {
       // (Of a file somebody sent, a column put together by the month is added up without being asked to be.)
       const monthly = dated && !byMonth && (table.sent === true || drawn.some((c) => sheet.columns[c]!.total !== undefined));
