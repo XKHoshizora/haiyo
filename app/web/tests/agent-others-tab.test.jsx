@@ -103,6 +103,12 @@ describe("the question", () => {
     expect(lane.putContactPolicy).toHaveBeenNthCalledWith(2, AG1, { policy: "ask", picked: false, picks: [] });
   });
 
+  it("「只让其中几位好友」 stands right under 「我的好友可以直接添加」, the answer it narrows, before 「不让别人添加」", async () => {
+    await openTab();
+    const question = inMain().getByRole("group", { name: policyQuestion("小助手") });
+    expect([...question.querySelectorAll("label")].map((l) => l.textContent)).toEqual(["需要我同意", "我的好友可以直接添加", "只让其中几位好友", "不让别人添加"]);
+  });
+
   it("under 「我的好友可以直接添加」, 「只让其中几位好友」 opens the checklist of my friends, as 通讯录 orders them; the picks are sent", async () => {
     const friends = [
       { id: ANN, handle: "ann", displayName: "小安", avatarVersion: 0 },

@@ -179,33 +179,36 @@ export function AgentOthersTab({ agent }) {
       <fieldset className="social-policy">
         <legend>{policyQuestion(agent.name)}</legend>
         {POLICY_OPTIONS.map(([value, label]) => (
-          <label key={value} className="social-option">
-            <input type="radio" name={`policy-${agent.id}`} value={value} checked={form.policy === value} onChange={() => setForm({ ...form, policy: value })} />
-            <span>{label}</span>
-          </label>
-        ))}
-        {form.policy === "contacts" && (
-          <div className="social-picks">
+          <React.Fragment key={value}>
             <label className="social-option">
-              <input type="checkbox" checked={form.picked} onChange={(e) => setForm({ ...form, picked: e.target.checked })} />
-              <span>{PICKED_LABEL}</span>
+              <input type="radio" name={`policy-${agent.id}`} value={value} checked={form.policy === value} onChange={() => setForm({ ...form, policy: value })} />
+              <span>{label}</span>
             </label>
-            {form.picked && (
-              <ul className="social-checklist" aria-label="可以直接添加的好友">
-                {friends.length === 0 && <li className="muted">你还没有好友。</li>}
-                {friends.map((id) => (
-                  <li key={id}>
-                    <label className="social-option">
-                      <input type="checkbox" checked={form.picks.includes(id)} onChange={() => pick(id)} />
-                      <Avatar id={id} size={28} />
-                      <span>{nameOf(state, id)}<small>{entity(state, id)?.handle}</small></span>
-                    </label>
-                  </li>
-                ))}
-              </ul>
+            {/* (Under the answer it narrows, not after the last one.) */}
+            {value === "contacts" && form.policy === "contacts" && (
+              <div className="social-picks">
+                <label className="social-option">
+                  <input type="checkbox" checked={form.picked} onChange={(e) => setForm({ ...form, picked: e.target.checked })} />
+                  <span>{PICKED_LABEL}</span>
+                </label>
+                {form.picked && (
+                  <ul className="social-checklist" aria-label="可以直接添加的好友">
+                    {friends.length === 0 && <li className="muted">你还没有好友。</li>}
+                    {friends.map((id) => (
+                      <li key={id}>
+                        <label className="social-option">
+                          <input type="checkbox" checked={form.picks.includes(id)} onChange={() => pick(id)} />
+                          <Avatar id={id} size={28} />
+                          <span>{nameOf(state, id)}<small>{entity(state, id)?.handle}</small></span>
+                        </label>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
             )}
-          </div>
-        )}
+          </React.Fragment>
+        ))}
         <div className="social-save">
           <Btn variant="primary" disabled={!changed || busy !== null} onClick={save}>
             {busy === "check" || busy === "save" ? "处理中…" : "保存"}
