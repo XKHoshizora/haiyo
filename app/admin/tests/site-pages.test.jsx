@@ -124,7 +124,7 @@ describe("模型与功能", () => {
   it("lists every model with its vendor, 免费/付费, what one ordinary reply costs, its Agents and whom it is offered to; the jobs; 历史版本", async () => {
     const server = siteServer();
     renderApp(server, "/models");
-    expect(await screen.findByRole("heading", { name: "模型与功能" }, { timeout: 5000 })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "模型与功能" })).toBeTruthy();
     const small = screen.getAllByText("小快模型")[0].closest("tr");
     expect(within(small).getByText("免费")).toBeTruthy();
     expect(within(small).getByText("一条约 0.4 点")).toBeTruthy();
@@ -164,7 +164,7 @@ describe("模型与功能", () => {
       "POST /api/admin/commands/site.publish": ({ body }) => receipt(body, "site.publish", { version: "8", changed: 1, recipients: [] }),
     });
     renderApp(server, "/models");
-    await screen.findAllByText("小快模型", {}, { timeout: 5000 });
+    await screen.findAllByText("小快模型");
     fireEvent.click(within(screen.getAllByText("小快模型")[0].closest("tr")).getByRole("button", { name: "设置" }));
     fireEvent.click(await screen.findByRole("radio", { name: /不再给新的人选/ }));
     click("保存");
@@ -248,7 +248,7 @@ describe("模型与功能: versions", () => {
       "POST /api/admin/commands/site.restore": ({ body }) => receipt(body, "site.restore", { version: "8", restored: "0", kept: ["chat-small"], recipients: [] }),
     });
     renderApp(server, "/models");
-    await screen.findAllByText("小快模型", {}, { timeout: 5000 });
+    await screen.findAllByText("小快模型");
     click("历史版本");
     expect(await screen.findByText("现在用的")).toBeTruthy();
     expect(screen.getByText("部署时的设置")).toBeTruthy();
@@ -267,7 +267,7 @@ describe("模型与功能: versions", () => {
       "GET /api/admin/site": () => ({ json: { ...PAGE, linked: true, models: [...PAGE.models, model("mine", { label: "我的试用模型", audience: "me" })] } }),
     });
     renderApp(server, "/models");
-    await screen.findAllByText("小快模型", {}, { timeout: 5000 });
+    await screen.findAllByText("小快模型");
     fireEvent.click(within(screen.getAllByText("小快模型")[0].closest("tr")).getByRole("button", { name: "设置" }));
     expect((await screen.findByRole("radio", { name: /只给我自己试/ })).disabled).toBe(true);
     expect(screen.getByText("「记忆、整理长聊天」在用它，先在下面给它换一个模型")).toBeTruthy();
@@ -385,7 +385,7 @@ describe("供应商", () => {
       }),
     });
     renderApp(server, "/models");
-    await screen.findAllByText("小快模型", {}, { timeout: 5000 });
+    await screen.findAllByText("小快模型");
     click("添加模型");
     expect(await screen.findByText("已经接上的，直接挑模型")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /^api\.z\.ai/ }));
