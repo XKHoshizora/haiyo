@@ -120,10 +120,11 @@ describe("the live region (fix round 1, finding 9)", () => {
  * with Y (W2's page and tests). Every other code reaches A.
  */
 const TO_B_ONLY = new Set(["provisional_b", "unsettled_b", "done_b", "ended_b", "peer_stopped", "stopped_b", "no_summary_b"]);
-const TO_A = LINE_CODES.filter((code) => !TO_B_ONLY.has(code));
+/** (`withdrawn` stands on the card alone while the card is here: errand-card.test.jsx.) */
+const TO_A = LINE_CODES.filter((code) => !TO_B_ONLY.has(code) && code !== "withdrawn");
 
 describe("the errand's lines", () => {
-  it("every LineCode A receives draws its sentence, with the names now; 已办完 with 查看对话", async () => {
+  it("every LineCode A receives but `withdrawn` draws its sentence, with the names now; 已办完 with 查看对话", async () => {
     const messages = [...BASE, ...TO_A.map((code, i) => line(4 + i, code, E1, `（旧名字）${code}`))];
     await openChat(messages);
     TO_A.forEach((code, i) => {
