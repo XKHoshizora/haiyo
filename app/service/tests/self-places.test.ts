@@ -30,11 +30,11 @@ describe("the shape of the code", () => {
     expect(lines("words/plan.ts")).toEqual([expect.stringMatching(/^\s*\{ table: "agent_self_lines", columns: \["text"\], act: "whole", lock: "locked", /)]);
   });
 
-  it("one reader for replies, called in one place and only for the owner's own turn there; one for the owner's page", () => {
+  it("one reader for replies, called in one place and only for the owner's own turn there; one for the owner's page and their own data", () => {
     expect(naming(/\bselfFor\b/)).toEqual(["agents/port-impl.ts", "memory/self.ts"]);
     expect(codeOf("agents/port-impl.ts").match(/.*\bselfFor\(.*/g)).toEqual(["      const self = activity ? await selfFor(t, config, agent) : [];"]);
     expect(naming(/\bselfPassage\b/)).toEqual(["agents/runtime/prompt.ts"]);
-    expect(naming(/\bselfPage\b/)).toEqual(["memory/routes.ts", "memory/self.ts"]);
+    expect(naming(/\bselfPage\b/)).toEqual(["memory/routes.ts", "memory/self.ts", "mydata/facts.ts"]);
     // The writer reads what it is to add to, and nothing else does.
     expect(naming(/\breadSelf\b/)).toEqual(["memory/self-writer.ts", "memory/self.ts"]);
     expect(naming(/from "(?:\.\.?\/)+(?:memory\/)?self\.ts"/)).toEqual([
@@ -46,6 +46,7 @@ describe("the shape of the code", () => {
       "memory/routes.ts",
       "memory/self-writer.ts",
       "memory/sweep.ts",
+      "mydata/facts.ts",
     ]);
   });
 });
