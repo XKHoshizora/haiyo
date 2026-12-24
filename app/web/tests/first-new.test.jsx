@@ -3,7 +3,7 @@
 // chat opened with more new lines than it shows.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
-import { ANN, BO, D1, G1, ME_ID, direct, group, range, syncOf, wire } from "./fixtures.js";
+import { ANN, BO, D1, G1, ME_ID, deferred, direct, group, range, syncOf, wire } from "./fixtures.js";
 import { button, click, elapse, flush, installBrowser, openApp, push } from "./harness.jsx";
 
 const ROW = 50;
@@ -11,7 +11,10 @@ const BOX = 600;
 const list = () => document.querySelector("ol.messages");
 const isList = (node) => node.matches?.("ol.messages");
 
-/** What jsdom lacks: a message list 600 px high whose rows are 50 px each, which can be scrolled as far as its rows reach. */
+/**
+ * What jsdom lacks: a message list 600 px high whose rows are 50 px each, which can be scrolled as far as its rows reach. (While the first page
+ * is on its way its few rows stand at the bottom: styles.css `.first-read`.)
+ */
 function layOut() {
   const top = new WeakMap();
   const end = (node) => Math.max(0, node.children.length * ROW - BOX);
@@ -29,7 +32,8 @@ function layOut() {
   });
   vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function rect() {
     const row = isList(this.parentNode ?? {}) ? [...this.parentNode.children].indexOf(this) : -1;
-    const y = row < 0 ? 0 : row * ROW - this.parentNode.scrollTop;
+    const above = row >= 0 && this.parentNode.classList.contains("first-read") ? Math.max(0, BOX - this.parentNode.children.length * ROW) : 0;
+    const y = row < 0 ? 0 : above + row * ROW - this.parentNode.scrollTop;
     return { top: y, bottom: y + (row < 0 ? 0 : ROW), left: 0, right: 0, width: 0, height: row < 0 ? 0 : ROW, x: 0, y, toJSON: () => ({}) };
   });
   // (A browser tells of the scroll after the frame, not within the call.)
@@ -82,6 +86,34 @@ function longGroup(read, { senders = [ANN, BO], fields = {} } = {}) {
       }),
     },
   };
+}
+
+/** A group of `last` messages, read up to `read`, of which the sync brought no more than its row shows (`short`): the others come with the page. */
+function rowOnly(read, last) {
+  const all = range(G1, 1, last, [ANN, BO]);
+  const page = deferred();
+  return {
+    page,
+    sync: () => ({ ...syncOf([group(G1, { lastSeq: last, readSeq: read, unread: last - read })], all.slice(-1)), short: [G1] }),
+    api: {
+      listMessages: vi.fn(async (_id, { before, limit }) => {
+        await page.promise;
+        const rows = all.filter((m) => m.seq < before).slice(-limit);
+        return { messages: rows, nextBefore: rows[0]?.seq > 1 ? rows[0].seq : null };
+      }),
+    },
+  };
+}
+/** Opens it and lets the page come; nothing is said of the unread before that. */
+async function openRowOnly(read, last) {
+  const { page, ...over } = rowOnly(read, last);
+  const app = await openApp(over);
+  await openChat("周末小组");
+  expect([list().querySelectorAll("[data-msg]").length, dividers().length, upButton()]).toEqual([1, 0, null]);
+  page.resolve();
+  await flush();
+  expect(line(last).getBoundingClientRect().bottom).toBeLessThanOrEqual(BOX);
+  return app;
 }
 
 describe("where the unread begins", () => {
@@ -139,6 +171,43 @@ describe("where the unread begins", () => {
       expect(dividers()).toHaveLength(0);
       expect(upButton()).toBeNull();
     }
+  });
+
+  it.each([1, 3])("a chat of which only the newest line was here, %i new and all in sight once the others are: no line and no button", async (n) => {
+    await openRowOnly(40 - n, 40);
+    expect(line(38)).not.toBeNull();
+    expect(dividers()).toHaveLength(0);
+    expect(upButton()).toBeNull();
+  });
+
+  it("a chat of which only the newest line was here, more new than fits: the line and the button, once the others are here", async () => {
+    await openRowOnly(70, 100);
+    expect(under()).toBe("m71");
+    expect(upButton().textContent.trim()).toBe("30 条新消息");
+    await click(upButton());
+    expect(line(71).getBoundingClientRect().top).toBeGreaterThanOrEqual(0);
+    expect(upButton()).toBeNull();
+  });
+
+  it("a chat of which only the newest line was here, more new than come with the others: the button has the whole number and goes to the first", async () => {
+    await openRowOnly(70, 200);
+    expect(dividers()).toHaveLength(0);
+    expect(upButton().textContent.trim()).toBe("130 条新消息");
+    await click(upButton());
+    expect(under()).toBe("m71");
+    expect(upButton()).toBeNull();
+  });
+
+  it("said while the first page is on its way: the chat is at its end when that is here", async () => {
+    const { page, ...over } = rowOnly(100, 100);
+    const { transport } = await openApp(over);
+    await openChat("周末小组");
+    await push(transport, { type: "message", message: wire(G1, 101, ANN, "又一条") });
+    await flush();
+    page.resolve();
+    await flush();
+    expect(line(60)).not.toBeNull();
+    expect(list().scrollTop).toBe(list().scrollHeight - BOX);
   });
 
   it("a group I only watch has no number: the button says there is something new", async () => {

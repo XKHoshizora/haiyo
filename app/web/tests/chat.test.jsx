@@ -553,7 +553,9 @@ describe("older history", () => {
     const { api } = await openApp({ api: { listMessages: vi.fn(() => page.promise) } });
     await openChat("周末小组");
     // a tall list scrolled to the top: m11 is 20 px below the list's top edge
-    const list = tallList(0);
+    const list = tallList(2400);
+    fireEvent.scroll(list);
+    list.scrollTop = 0;
     const tops = new Map([["m11", 20]]);
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function rect() {
       const top = tops.get(this.dataset?.msg) ?? 0;
@@ -645,26 +647,43 @@ describe("older history", () => {
       await openChat("小安");
       expect(api.listMessages.mock.calls).toEqual([[D1, { before: 40, limit: 50 }]]);
       expect([timeline().className, timeline().querySelectorAll("li[data-msg]").length]).toEqual(["messages first-read", 1]);
+      // Nobody has read thirty-seven lines of which one is here.
+      await elapse(2_000);
+      expect(api.markRead).not.toHaveBeenCalled();
       page.resolve({ messages: range(D1, 1, 39), nextBefore: null });
       await flush();
       expect([timeline().className, timeline().querySelectorAll("li[data-msg]").length]).toEqual(["messages", 40]);
       await elapse(10_000);
+      expect(api.markRead.mock.calls).toEqual([[D1, 40]]);
       expect(api.listMessages).toHaveBeenCalledTimes(1);
     });
 
-    it("asks again by itself when that failed, and says so once", async () => {
+    it("asks again by itself when that failed, after a longer wait each time, and says so once", async () => {
       const listMessages = vi.fn(async () => Promise.reject(apiError(503, "busy")));
       await openApp({ sync: tailSync, api: { listMessages } });
       await openChat("小安");
       expect([listMessages.mock.calls.length, toastText()]).toEqual([1, "更早的消息加载失败，请稍后再试"]);
-      await elapse(6_000);
-      expect([listMessages.mock.calls.length > 1, toastText()]).toEqual([true, null]);
+      let asked = 1;
+      for (const seconds of [1, 2, 4, 8, 16, 30, 30]) {
+        await elapse(seconds * 1000 - 1);
+        expect(listMessages).toHaveBeenCalledTimes(asked);
+        await elapse(1);
+        expect(listMessages).toHaveBeenCalledTimes((asked += 1));
+      }
+      expect(toastText()).toBeNull();
       listMessages.mockResolvedValue({ messages: range(D1, 1, 39), nextBefore: null });
-      await elapse(6_000);
+      await elapse(30_000);
       expect(timeline().querySelectorAll("li[data-msg]")).toHaveLength(40);
-      const asked = listMessages.mock.calls.length;
-      await elapse(10_000);
-      expect([listMessages.mock.calls.length, toastText()]).toEqual([asked, null]);
+      await elapse(60_000);
+      expect([listMessages.mock.calls.length, toastText()]).toEqual([asked + 1, null]);
+    });
+
+    it("does not ask again where the service says there is no such chat for me", async () => {
+      const listMessages = vi.fn(async () => Promise.reject(apiError(404, "not_found")));
+      await openApp({ sync: tailSync, api: { listMessages } });
+      await openChat("小安");
+      for (let i = 0; i < 5; i++) await elapse(30_000);
+      expect([listMessages.mock.calls.length, toastText()]).toEqual([1, null]);
     });
   });
 
