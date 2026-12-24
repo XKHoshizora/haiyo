@@ -19,10 +19,10 @@ export const row = (seq) => document.querySelector(`ol.messages li[data-msg="m${
 
 export const SITE_FREE = { source: "site", id: "free-1" };
 
-export async function openCardChat(messages, api, social = { enabled: true }) {
+export async function openCardChat(messages, api, social = { enabled: true }, fields = {}) {
   const record = agentOf(AG1, { model: SITE_FREE });
   const lastSeq = messages.reduce((max, m) => Math.max(max, m.seq), 0);
-  const conversation = agentConv(A1, AG1, { lastSeq, readSeq: lastSeq, agent: { paused: false, deleted: false }, canSend: { ok: true } });
+  const conversation = agentConv(A1, AG1, { lastSeq, readSeq: lastSeq, agent: { paused: false, deleted: false }, canSend: { ok: true }, ...fields });
   const app = await openApp({
     sync: () => ({ ...syncOf([conversation], messages, [...PRINCIPALS, agentPrincipal()]), social }),
     api,

@@ -48,7 +48,7 @@ const rightUnderCard = (conv, msg) =>
     const { errandId } = msg.system;
     const at = list.findIndex((m) => m.id === msg.id);
     const card = list.findLastIndex((m, i) => i < at && CARD_EVENTS.has(m.system?.event) && m.system.errandId === errandId);
-    return card >= 0 && list.slice(card, at).every((m) => m.kind === "system" || m.errand === errandId);
+    return card >= 0 && list.slice(card, at).every((m) => m.system?.errandId === errandId || m.errand === errandId);
   });
 /**
  * Whether the errand's card held here says already, at its foot, what line `msg` tells: it is not said a second time under it. An ending that

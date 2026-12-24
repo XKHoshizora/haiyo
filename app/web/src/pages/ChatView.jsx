@@ -498,10 +498,10 @@ export function ChatView({ conv, covered = false, shown = true }) {
   // Only a message that draws a row counts (a pause is measured between what is seen): a hidden notice, a memory chip its owner put away,
   // a card that shows nothing in its state count for nothing — by the rules the rows themselves draw by (Messages.jsx `drawsRow`).
   const drawn = (m) => drawsRow(state, conv, m);
-  /** Message `seq` among those shown, or the first drawn after it when it draws nothing itself; null when it is not among them. */
+  /** Message `seq` among those shown, or, when it draws nothing itself, the first drawn after it, else the last before it; null when it is not among them. */
   const drawnFrom = (seq) => {
     const at = messages.findIndex((m) => m.seq === seq);
-    return at < 0 ? null : messages.slice(at).find(drawn) ?? messages[at];
+    return at < 0 ? null : messages.slice(at).find(drawn) ?? messages.slice(0, at).findLast(drawn) ?? null;
   };
   const newLine = firstNew.current.seq === null ? null : drawnFrom(firstNew.current.seq)?.seq ?? null;
   const timeLines = useMemo(() => timeLinesFor(messages, { drawn: (m) => drawsRow(state, conv, m) }), [messages, state, conv]);
@@ -747,7 +747,10 @@ export function ChatView({ conv, covered = false, shown = true }) {
     let to = newestSeq;
     if (!atBottom.current) {
       const lowest = [...list.children].findLast((li) => li.dataset.msg && topWithin(li, list) < list.clientHeight);
-      to = newestSeqOf(messages.slice(0, messages.findIndex((m) => m.id === lowest?.dataset.msg) + 1));
+      // (With those after it that draw nothing: there is no more of them to see.)
+      const at = messages.findIndex((m) => m.id === lowest?.dataset.msg);
+      const next = messages.findIndex((m, i) => i > at && drawn(m));
+      to = newestSeqOf(next < 0 ? messages : messages.slice(0, next));
     }
     if (to <= seen.current) return;
     seen.current = to;
@@ -1120,7 +1123,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
               ] : whisper ? (
                 <Whisper key={`w:${whisper.id}`} whisper={whisper} conv={conv} />
               ) : [
-                news && msg.seq !== null && msg.seq === newLine ? <li key="first-new" className="msg-divider">以下是新消息</li> : null,
+                news && msg.seq !== null && msg.seq === newLine && newLine >= firstNew.current.seq ? <li key="first-new" className="msg-divider">以下是新消息</li> : null,
                 timeLine(`t:${msg.id}`, timeLines.get(msg.id)),
                 <MessageItem key={msg.id} fresh={fresh(msg)} remote={remote} msg={msg} conv={conv} thinkingOpen={msg.id === openThinkingOf} pictureArrives={arrivals.get(msg.id) ?? null} pictureRedrawing={Boolean(msg.pictureFailed) && redrawing.has(`${msg.from}:${msg.pictureFor}`)} flash={flash !== null && msg.seq === flash} onReply={block ? null : quote} onJump={jumpTo} onOpenMember={setMemberOpen} />,
                 gistAfterId !== null && msg.id === gistAfterId ? <GistDivider key={`gist:${gistAt}`} state="done" agentName={agent?.name ?? convTitle(state, conv)} /> : null,

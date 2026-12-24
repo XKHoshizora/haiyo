@@ -55,6 +55,9 @@ describe("an answer still being written when its question ends", () => {
     expect(document.querySelector(".chat-title").textContent).toContain("阿波");
     expect(box().value).toBe("晚上吃什么\n周六可以，\n几点？");
     expect(app.api.sendMessage).not.toHaveBeenCalled();
+    // (Return still held down from that press sends nothing; pressed again it does.)
+    fireEvent.keyDown(box(), { key: "Enter", repeat: true });
+    expect(app.api.sendMessage).not.toHaveBeenCalled();
     // (They are there now, and no longer here.)
     await row("小帮手");
     expect(kept()).toBeNull();
@@ -144,6 +147,30 @@ describe("an answer still being written when its question ends", () => {
     await click(screen.getByRole("button", { name: "撤销" }));
     expect(box().value).toBe("周六可以");
     expect(composer().querySelector(".errand-reply-chip")).not.toBeNull();
+  });
+
+  it("only to be read: a press beside an @ in them opens no list that would hold the Tab key", async () => {
+    const app = await openAsP();
+    type("问问@");
+    await becomes(app, over());
+    kept().setSelectionRange(3, 3);
+    fireEvent.mouseUp(kept());
+    await flush();
+    expect(kept().getAttribute("aria-expanded")).toBe("false");
+    expect(fireEvent.keyDown(kept(), { key: "Tab" })).toBe(true);
+  });
+
+  it("what they were a reply to does not stay behind for the next question", async () => {
+    const app = await openAsP();
+    await act(async () => app.layer.actions.setQuote(S, 1));
+    type("周六可以");
+    expect(composer().querySelector(".reply-chip:not(.errand-reply-chip)")).not.toBeNull();
+    await becomes(app, over());
+    await click(within(composer()).getByRole("button", { name: "发给阿波" }));
+    await row("小帮手");
+    await becomes(app, open());
+    expect(box()).not.toBeNull();
+    expect(composer().querySelector(".reply-chip:not(.errand-reply-chip)")).toBeNull();
   });
 
   it("files picked with the words: said that they have to be picked again there; they stay to be seen here", async () => {

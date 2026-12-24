@@ -444,7 +444,8 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
   /** Where the caret was when a key that moves it went down (`settleCaret` takes it to the far edge of a tag it entered). */
   const keyFrom = useRef(null);
   const keyDown = e => {
-    if(composing(e)) return;
+    // (Words that only stand here to be read: the keys are the page's.)
+    if(composing(e) || disabled) return;
     // Leave Return to the textarea, even with the mention picker open: on a phone there is no Shift+Return to
     // fall back on. The browser inserts the break at the selection and keeps its own history for Undo.
     if(onScreen && isEnter(e)) return;
@@ -458,7 +459,8 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
       else if(matches[selected]) chooseMention(matches[selected]);
       return;
     }
-    if(isEnter(e) && !e.shiftKey) {e.preventDefault();send();return;}
+    // (Return still held down from the button that brought words here does not send them.)
+    if(isEnter(e) && !e.shiftKey) {e.preventDefault();if(!e.repeat) send();return;}
     // A tag deletes as a unit: the browser's own Backspace (Delete) takes the selection, so all of the tag is selected first.
     if((e.key==="Backspace" || e.key==="Delete") && !e.ctrlKey && !e.metaKey && !e.altKey) {
       const el = e.currentTarget;
@@ -514,6 +516,7 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
   const handOn = () => {
     actions.handWords(asker.id, text);
     setDraft({ text: "", tags: [], removals: [] }); saveDraft();
+    setReplyTo(null);
     openAsker();
   };
   return <footer className="composer" ref={rootRef} onKeyDown={e=>{if(isEscape(e)){closeEmoji();setMention(null);}}}>
@@ -565,7 +568,7 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
           {/* On a phone the chosen height is the minimum. Size to the contents up to the existing CSS limit. For web views
               without field-sizing, one row per explicit line also counts the empty line after Return, before the next key. */}
           <textarea ref={inputRef} rows={onScreen ? text.split("\n").length : 1} enterKeyHint={onScreen ? "enter" : undefined}
-            value={text} style={onScreen ? {minHeight:height,fieldSizing:"content"} : {height}} readOnly={disabled} placeholder={conv.myRole==="observer"?"以主人的身份发言":conv.type==="group"?"发送消息，或 @ 会话成员":"发送消息"} aria-label={disabled?"没有发出去的话":"消息内容"} aria-autocomplete="list" aria-controls={mention?"mention-picker":undefined} aria-expanded={Boolean(mention)} aria-activedescendant={mention&&matches[selected]?`mention-${matches[selected]}`:undefined} aria-describedby={tags.length>0?tagsId:undefined}
+            value={text} style={onScreen ? {minHeight:height,fieldSizing:"content"} : {height}} readOnly={disabled} placeholder={conv.myRole==="observer"?"以主人的身份发言":conv.type==="group"?"发送消息，或 @ 会话成员":"发送消息"} aria-label={disabled?"没有发出去的话":"消息内容"} aria-autocomplete="list" aria-controls={mention&&!disabled?"mention-picker":undefined} aria-expanded={Boolean(mention)&&!disabled} aria-activedescendant={mention&&matches[selected]?`mention-${matches[selected]}`:undefined} aria-describedby={tags.length>0?tagsId:undefined}
             onChange={e=>{const kept=changed(e.target.value,e.nativeEvent?.inputType);const caret=kept===e.target.value?e.target.selectionStart:caretAfter.current;const end=kept===e.target.value?e.target.selectionEnd:caret;detect(kept,caret,end,current.current.tags);}}
             onSelect={e=>{selection.current={start:e.target.selectionStart,end:e.target.selectionEnd};}}
             onMouseUp={e=>settleCaret(e.currentTarget)}
