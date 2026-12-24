@@ -726,13 +726,14 @@ async function answeringOf(q: Queryable, errandId: string, ownConversationId: st
 }
 
 /**
- * When the owner said the words an opening, a step or a supplement is written from (runtime/prompt.ts `Said`): the time of the newest typed
- * line of each instruction of revisions `from` to `to` that has words, in their order, and the owner's zone. A tap says no words of its own:
- * those it is about can be a day old by then (docs/design/2026-12-24-errand-by-tap.md).
+ * When the owner said the words an opening, a step or a supplement is written from (runtime/prompt.ts `Said`): the time of the first typed
+ * line of each instruction of revisions `from` to `to` that has words, in their order, and the owner's zone. The first says the matter, the
+ * ones after it whom it is for; a tap says no words of its own, and those it is about can be a day old by then
+ * (docs/design/2026-12-24-errand-by-tap.md).
  */
 export async function saidWhen(q: Queryable, o: { errandId: string; ownerId: string; from: number; to: number }): Promise<{ at: Date[]; timeZone: string }> {
   const { rows } = await q.query<{ at: Date }>(
-    `select max(m.created_at) as at
+    `select min(m.created_at) as at
        from errand_instructions i join messages m on m.conversation_id = i.own_conversation_id and m.seq = any(i.call_seqs)
       where i.errand_id = $1 and i.revision between $2 and $3 and m.sender_id = $4 and m.kind = 'text' and coalesce(m.body ->> 'text', '') <> ''
       group by i.id order by i.revision, i.created_at, i.id`,

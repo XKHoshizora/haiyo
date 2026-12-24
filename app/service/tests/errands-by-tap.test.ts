@@ -365,6 +365,19 @@ describe("the day it was said", () => {
     expect(early.system).toContain(`主人的话是在${early.date}说的`);
   });
 
+  it("a name typed after midnight does not move the day of the words it is for", async () => {
+    const { line } = await offered();
+    await db.query(YESTERDAY, [x.own, line]);
+    const name = await say(`@${ming.handle}`);
+    gateway.callTools([{ name: ASK_AGENT, input: {} }]).reply("好，我这就去问。");
+    await run();
+    expect(await errands()).toMatchObject([{ target: ming.id, seqs: [line, name] }]);
+    gateway.reply("你好，想问你一件事。");
+    await run();
+    const at = (await db.query<{ at: Date }>("select created_at as at from messages where conversation_id = $1 and seq = $2", [x.own, line])).rows[0]!.at;
+    expect(gateway.calls.at(-1)!.system).toContain(`主人的话是在${siteDate(at, app.deps.config.siteTimezone)}说的`);
+  });
+
   it("words of today are written with nothing added", async () => {
     expect((await written(HIKE, () => ming.id, "today")).system).not.toContain("主人的话是在");
   });
