@@ -26,6 +26,14 @@ export function casesOf(sheets) {
 }
 
 const fold = (s) => String(s).normalize("NFKC").toLowerCase().replace(/\s+/g, "");
+/** The day a name says, with its year where it has one: 2026-12-01, 12/1, 「12月1日」, `Dec 1`, `1 Dec 2026`. */
+const dayIn = (s) => {
+  const m = /^(?:(\d{4})[-/.年])?0?(\d{1,2})[-/.月]0?(\d{1,2})日?$/.exec(fold(s));
+  if (m !== null) return { year: m[1], day: Number(m[2]) * 100 + Number(m[3]) };
+  const word = /^(\d{1,2})?(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?(\d{1,2})?(?:st|nd|rd|th)?(?:,?(\d{4}))?$/.exec(fold(s));
+  const date = word?.[1] ?? word?.[3];
+  return date === undefined ? null : { year: word[4], day: ("janfebmaraprmayjunjulaugsepoctnovdec".indexOf(word[2]) / 3 + 1) * 100 + Number(date) };
+};
 /** The month a name says, with its year where it has one: 「8月」, 2026-08, `Aug 2026`. */
 const monthIn = (s) => {
   const m = /^(?:(\d{4})[-/.年])?0?(\d{1,2})月?(?:份)?$/.exec(fold(s));
@@ -37,6 +45,8 @@ const monthIn = (s) => {
 const named = (shown, meant) => {
   const [a, b, m, n] = [fold(shown), fold(meant), monthIn(shown), monthIn(meant)];
   if (m !== null && n !== null) return m.month === n.month && (m.year === undefined || n.year === undefined || m.year === n.year);
+  const [d, e] = [dayIn(shown), dayIn(meant)];
+  if (d !== null && e !== null) return d.day === e.day && (d.year === undefined || e.year === undefined || d.year === e.year);
   return a === b || (b !== "" && (a.endsWith(b) ? !/\d$/.test(a.slice(0, -b.length)) || !/^\d/.test(b) : a.startsWith(b) && !(/\d$/.test(b) && /^\d/.test(a.slice(b.length)))));
 };
 /** A number as it is printed: its value, how far rounding may have moved it, and whether it is a percent. */
@@ -89,6 +99,11 @@ const POINTS = [
   ["hidden", /文件里隐藏的/],
   ["a word not found", /没有一行写着|里没有「/],
   ["a column without a title", /没有列名/],
+  ["rows of several years", /这些行有 .* 年的/],
+  ["a name put together with its year", /合成了一个名字/],
+  ["the unit written above", /表上面写着单位/],
+  ["numbers above and below zero", /行是正数、\d+ 行是负数/],
+  ["a bar for every day", /图上一天一个/],
 ];
 const GENERAL = [
   ["the words added together", /这些行里，/],
@@ -97,6 +112,8 @@ const GENERAL = [
 ];
 /** Why the tool made nothing, or no picture, as a key: never a word of the file. */
 const REASONS = [
+  ["no numbers in it, and where they are", /一个数都没有。数在/],
+  ["the file is too long", /太长/],
   ["several sheets have the columns", /张表都有这些列/],
   ["no such column", /没有对上|不在同一张表|表里没有|这张表里没有/],
   ["a title over several columns", /下面还分了几列/],
@@ -130,5 +147,6 @@ export function judgedCase(request, turn, calls, typed) {
   const meant = request.right.filter((r) => !Array.isArray(r)).flatMap(Object.keys);
   if (meant.length > 0 && request.want !== "column" && shown[0].some((b) => b.numbers.length > 0 && !meant.some((name) => named(b.names[0] ?? "", name)))) points.push("a name that should not be there");
   const general = keysFor(GENERAL, read);
-  return { verdict: points.length + general.length > 0 ? "wrong, said" : "wrong, unsaid", keys: [...points, ...general.map((k) => `${k} (said of all such)`)], general: points.length === 0 && general.length > 0, typed };
+  // (What is said of every such picture says nothing of this one: named beside, and not counted.)
+  return { verdict: points.length > 0 ? "wrong, said" : "wrong, unsaid", keys: [...points, ...general.map((k) => `${k} (said of all such)`)], general: points.length === 0 && general.length > 0, typed };
 }

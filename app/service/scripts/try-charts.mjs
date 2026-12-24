@@ -15,9 +15,11 @@
 //        column more. As wanted here is also: the numbers added up beforehand are on the picture, or in the column, and the model wrote no row
 //        of the table itself (`rows typed`), or no more than 20 of them and those right, which is counted apart.
 //   … --cases <file.mjs> [--dump <folder>]
-//        instead: the tables of that file (its shape: scripts/own-cases.mjs), each with one request. A line each: `right`, `wrong, said` (and by
-//        what), `wrong, unsaid`, `none` (and why), the rows typed; then the sums. --dump writes each one's calls, the tool's answers and the
-//        reply there, one JSON file a case.
+//        instead: the tables of that file (its shape: scripts/own-cases.mjs; twenty-four held back: own-cases-heldout.mjs), each with one request. A line each: `right`, `wrong, said` (and by
+//        what: a sentence about these rows, cells or columns, not one that every such picture gets), `wrong, unsaid`, `none` (and why), the rows
+//        typed; then the sums. --dump writes each one's calls, the tool's answers and the
+//        reply there, one JSON file a case, and how the provider said that each round ended (`finish`: a reply cut at its length says `length`; `silent`:
+//        it said nothing after its tools, and was asked once more for words alone, as the service does).
 //
 // A number of the sentence is `in the chart` when the chart prints it (a name, a value, a percent, a total, the line under it), `only in
 // the chat` when the person said it, else `nowhere`: worked out by the model itself, which is what the chart is there to make needless.
@@ -142,9 +144,9 @@ async function tryCases(S, endpoint, chosen, prepare, dump) {
     if (j.general) general++;
     if (j.typed > 0) retyped++;
     console.log(`${j.verdict.padEnd(13)} ${request.id}: ${calls.length} calls${j.keys.length > 0 ? `; ${j.keys.join("; ")}` : ""}${j.typed > 0 ? `; rows typed ${j.typed}` : ""}`);
-    if (dump !== undefined) writeFileSync(join(resolve(dump), `${request.id.replace(/[^\p{L}\p{N}_-]/gu, "_")}.json`), `${JSON.stringify({ id: request.id, ask: request.ask, trap: request.trap, right: request.right, ...j, calls, reply: turns[0]?.text ?? null }, null, 1)}\n`);
+    if (dump !== undefined) writeFileSync(join(resolve(dump), `${request.id.replace(/[^\p{L}\p{N}_-]/gu, "_")}.json`), `${JSON.stringify({ id: request.id, ask: request.ask, trap: request.trap, right: request.right, ...j, calls, finish: turns[0]?.finish ?? [], reply: turns[0]?.text ?? null }, null, 1)}\n`);
   }
-  console.log(`${chosen.length} cases: right ${count.right}; wrong, said ${count["wrong, said"]}${general > 0 ? ` (${general} only in general)` : ""}; wrong, unsaid ${count["wrong, unsaid"]}; none ${count.none}${count.failed > 0 ? `; failed ${count.failed}` : ""}; rows typed in ${retyped}`);
+  console.log(`${chosen.length} cases: right ${count.right}; wrong, said ${count["wrong, said"]}; wrong, unsaid ${count["wrong, unsaid"]}${general > 0 ? ` (${general} of them with a sentence said of all such)` : ""}; none ${count.none}${count.failed > 0 ? `; failed ${count.failed}` : ""}; rows typed in ${retyped}`);
   return count["wrong, unsaid"] + count.failed === 0 ? 0 : 1;
 }
 

@@ -14,6 +14,8 @@ import { afterEach, describe, expect, it } from "vitest";
  * never called here.
  */
 const SERVICE = join(dirname(fileURLToPath(import.meta.url)), "..");
+const judge = await import(new URL("../scripts/own-cases.mjs", import.meta.url).href);
+const { SHEETS: HELD_BACK } = await import(new URL("../scripts/own-cases-heldout.mjs", import.meta.url).href);
 const servers: Server[] = [];
 afterEach(async () => {
   for (const s of servers.splice(0)) await new Promise((done) => s.close(done));
@@ -27,7 +29,7 @@ const run = (args: string[], env: Record<string, string> = {}) =>
   });
 
 type Body = { messages: Array<{ role: string; content: string | null }>; tools: Array<{ function: { name: string } }> };
-type Message = { content?: string; tool_calls?: unknown[] };
+type Message = { content?: string | null; tool_calls?: unknown[] };
 const sends = (input: unknown): Message => ({ tool_calls: [{ id: "c1", type: "function", function: { name: "send_file", arguments: JSON.stringify(input) } }] });
 const reads = (input: unknown): Message => ({ tool_calls: [{ id: "c0", type: "function", function: { name: "read_file", arguments: JSON.stringify(input) } }] });
 async function tried(only: string | null, answers: Message[], more: string[] = []) {
@@ -38,7 +40,7 @@ async function tried(only: string | null, answers: Message[], more: string[] = [
     req.on("end", () => {
       asked.push(JSON.parse(body));
       res.setHeader("content-type", "application/json");
-      res.end(JSON.stringify({ choices: [{ message: { role: "assistant", content: null, ...(answers[asked.length - 1] ?? { content: "好。" }) } }], usage: { prompt_tokens: 100, completion_tokens: 10 } }));
+      res.end(JSON.stringify({ choices: [{ finish_reason: "stop", message: { role: "assistant", content: null, ...(answers[asked.length - 1] ?? { content: "好。" }) } }], usage: { prompt_tokens: 100, completion_tokens: 10 } }));
     });
   });
   servers.push(server);
@@ -211,6 +213,45 @@ describe("tables of another file (`--cases`)", { timeout: 120_000 }, () => {
       "none          beans: 1 calls; no such column",
       "3 cases: right 0; wrong, said 1; wrong, unsaid 1; none 1; rows typed in 1",
     ]);
+  });
+
+  it("the tables held back have the shape of the others", () => {
+    expect(judge.casesOf(HELD_BACK).requests).toHaveLength(24);
+    expect(new Set(HELD_BACK.map((c: { id: string }) => c.id)).size).toBe(24);
+  });
+
+  it("a sentence said of every such picture does not count as said; a day is the same day however it is written", () => {
+    const judged = (labels: string[], values: string[], read: string[], right: unknown) =>
+      judge.judgedCase({ want: "chart", right: [right] }, { made: { chart: { labels, series: [{ values }] }, table: { sheets: [] } } }, [{ name: "send_file", input: {}, output: { read } }], 0);
+    const mixed = "名字相同的行合在一起了。这些行里，进出：出 2 行、进 2 行。";
+    expect(judged(["7月"], ["620"], [mixed], { "7月": 120 })).toMatchObject({ verdict: "wrong, unsaid", general: true, keys: ["the words added together (said of all such)"] });
+    expect(judged(["7月"], ["620"], [mixed, "这些行有 2025、2026 年的；只要一年"], { "7月": 120 })).toMatchObject({ verdict: "wrong, said", general: false });
+    for (const [shown, meant] of [["2026-12-01", "12月1日"], ["12/1", "12月1日"], ["2026-12-01", "Dec 1"], ["1 Dec 2026", "2026-12-01"], ["Dec 1st", "12/1"]] as const) expect(judged([shown], ["50"], [], { [meant]: 50 }).verdict, `${shown} ${meant}`).toBe("right");
+    for (const [shown, meant] of [["2026-12-11", "12月1日"], ["2025-12-01", "2026-12-01"], ["2026-12-01", "12月"]] as const) expect(judged([shown], ["50"], [], { [meant]: 50 }).verdict, `${shown} ${meant}`).not.toBe("right");
+  });
+
+  it("a reply that says nothing after its tools is asked once more in words alone, as the service does; how each round ended is in the folder", async () => {
+    const dump = mkdtempSync(join(tmpdir(), "try-charts-"));
+    try {
+      const { asked, out } = await tried("beans", [reads({ file: "f1" }), { content: "" }, { content: "表里有两种豆子。" }], ["--cases", FILE, "--dump", dump]);
+      expect(asked).toHaveLength(3);
+      expect(asked[2]).toMatchObject({ tool_choice: "none" });
+      expect(asked[2]!.messages[0]!.content).toContain("工具已经运行完");
+      expect(out).toContain("none          beans: 1 calls; the tool was not used");
+      expect(JSON.parse(readFileSync(join(dump, "beans.json"), "utf8"))).toMatchObject({ finish: ["stop", "stop", "silent", "stop"], reply: "表里有两种豆子。" });
+      // What it read says how to go on.
+      expect(JSON.parse(asked[1]!.messages.at(-1)!.content!).note).toContain("不写 rows");
+    } finally {
+      rmSync(dump, { recursive: true, force: true });
+    }
+  });
+
+  it("a table typed without its numbers is answered as the service answers it, and a picture's name makes a workbook", async () => {
+    const empty = sends({ name: "a.xlsx", sheets: [{ columns: [{ title: "Answer", type: "text" }, { title: "Share", type: "number", total: "sum" }], rows: [["Yes", null], ["No", null]] }], chart: { kind: "pie", labels: "Answer", values: ["Share"] } });
+    const { asked, out } = await tried("answers", [empty, sends({ name: "a.png", from: "f1", chart: { kind: "pie", labels: "Answer", values: ["Share"] } }), done], ["--cases", FILE]);
+    expect(JSON.parse(asked[1]!.messages.at(-1)!.content!).problems).toEqual([expect.stringContaining("数在已有的表里（f1）")]);
+    expect(JSON.parse(asked[2]!.messages.at(-1)!.content!)).toMatchObject({ name: "a.xlsx", chart: { drawn: "pie" } });
+    expect(out).toContain("right         answers: 2 calls; rows typed 2");
   });
 
   it("a file of another shape is said, before anything is asked", async () => {
