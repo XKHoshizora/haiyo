@@ -52,8 +52,9 @@ Railway's commands name the service: `P="--project <id> --environment <id> --ser
    - The back office's, which few people use, may stay behind the proxy. SSL must then be Full, and the name one level deep
      (`admin.haiyo.org`, `test-admin.haiyo.org`): deeper names need a paid certificate. The security log then holds Cloudflare's
      address for each sign-in, not the operator's.
-2. **The variables** (Environment, below): the four required ones, `CLIENT_IP_HEADER`, the attachment store, `ADMIN_ORIGIN` with the
-   back office's address and `ADMIN_AUTH_SECRET` with a new secret. Give the platform its draining time as well (Must hold, One replica).
+2. **The variables** (Environment, below): the five required ones, `CLIENT_IP_HEADER`, the attachment store, `ADMIN_ORIGIN` with the
+   back office's address and `ADMIN_AUTH_SECRET` with a new secret. Give the platform its draining time as well (Must hold, One replica),
+   and switch the database's backups on (Backup and restore, below).
 3. **Mail, before anybody needs it:** `MAIL_MODE=resend`, `MAIL_FROM` on a domain verified at the provider, and `RESEND_API_KEY`. Deploy.
    `curl -s https://<site>/api/site` then says `"mailDelivered":true`. `false` means that no mail goes out: the mode or the key is missing.
 4. **The first operator:** `railway ssh $P -- node dist/cli.js operator:bootstrap --email <the owner's address>`. It works once, and mails a
@@ -271,7 +272,7 @@ deployment most often sets; every variable there is, with its default and its ra
 - **The `Host` header reaches the service as the browser sent it** (Railway passes it through, and so does Cloudflare's proxy
   where the back office stands behind it): with `ADMIN_ORIGIN` set it decides which address a request is for, so a proxy must
   not rewrite it.
-- The server sweeps unsent uploads itself (`SWEEP_INTERVAL_MINUTES`); `attachments:sweep` is only for running it by hand. Back up the database (and the bucket), and keep `PROVIDER_KEY_SECRET` with the backups.
+- The server sweeps unsent uploads itself (`SWEEP_INTERVAL_MINUTES`); `attachments:sweep` is only for running it by hand.
 
 ## Backup and restore
 
@@ -279,17 +280,29 @@ Two things hold all state: the Postgres database and the attachment store (the b
 must travel with them: `PROVIDER_KEY_SECRET`, which the providers' saved keys in the database are encrypted under. A fourth must be kept, and
 kept **apart** from them: `TEXT_KEYS`, which opens what people wrote.
 
+**Backups are the host's**, and a new database has none until somebody switches them on: on Railway, in the Postgres service, the daily, the
+weekly and the monthly one. They are kept 6, 27 and 89 days, which is what the privacy policy tells people (`app/web/src/legal/texts`):
+change both together. One made by hand has no end of its own, so delete it within those 89 days. They hold the database alone: the
+attachment store is copied by nobody but you. The service cannot see any of them, and its health mail says so.
+
+**To restore**, or to move:
+
 - Database: `pg_dump -Fc -d <db> -f af.dump`, restore into an empty database with
   `pg_restore --no-owner --no-acl -d <newdb> af.dump` (the dump carries the three extensions; `--no-acl` leaves out the
-  small account's rights, which the new server may not know yet: the next deploy's `migrate` makes the account and gives them).
-- Attachments: copy every object to the new bucket under the same key (or copy `BLOB_DIR`).
+  small account's rights, which the new server may not know yet: the next deploy's `migrate` makes the account and gives them). A dump
+  from before migration 180 is restored in sections (`app/service/README.md`, Migration 180).
+- Attachments: copy every object to the new bucket under the same key (or copy `BLOB_DIR`). One of them, `erasures-list`, names the accounts
+  that were deleted: always the newest copy, whatever the age of the backup. When it starts, the service deletes again those the backup brought back.
 - Start the service against the restored pair with the **same `AUTH_SECRET`** and **the same `PROVIDER_KEY_SECRET`**
   (without it the providers' saved keys cannot be opened), **the same `TEXT_KEYS`** (without it the service does not start) and the new
   `APP_ORIGIN`.
 
 Take the database dump first and the objects second: an object without a row is swept later, a row without an
-object is a broken attachment. Rehearsed on the acceptance environment on 2026-11-16
-(`docs/acceptance/batch1/README.md`); nothing is scheduled yet.
+object is a broken attachment. If the site goes on at the new place, stop the service before the dump: what is written after it is not in it.
+
+Done twice on the acceptance environment: on 2026-11-16 with the database and the files, into a second site
+(`docs/acceptance/batch1/README.md`), and on 2026-12-24 with the whole database as it had become, which the site has run on since. It
+stood still for about two minutes, and tables, sequences, indexes, triggers, rules and functions were compared one by one and were equal.
 
 ## What people write is locked
 
