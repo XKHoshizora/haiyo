@@ -180,6 +180,8 @@ describe("the owner-facing lines", () => {
     // (A picture not made is said by the reply's failed card — `pictureFailed` — never again in a line: tests/picture-wait-chat.test.jsx.)
     expect(pictureNoteLine({ status: "not_made" }, now)).toBeNull();
     expect(pictureNoteLine({ status: "no_points", quote: "6", freeLeft: "4.5", balance: "0", resetsAt: "2026-11-16T16:00:00.000Z" }, now, "Asia/Shanghai")).toBe("约 6 点：今日免费剩 4.5、余额 0，明天 00:00重置");
+    // The line stays in the history: once that day is over it is no longer today's, and nothing is promised.
+    expect(pictureNoteLine({ status: "no_points", quote: "6", freeLeft: "4.5", balance: "0", resetsAt: "2026-11-16T02:00:00.000Z" }, now, "Asia/Shanghai")).toBe("约 6 点：当时免费剩 4.5、余额 0");
     // Anything else says nothing.
     for (const junk of [null, undefined, {}, { status: "drawn" }, { status: "no_points", quote: 6 }, "vault"]) expect(pictureNoteLine(junk, now)).toBeNull();
   });

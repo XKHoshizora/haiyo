@@ -231,6 +231,10 @@ describe("the sentences batch 2A names", () => {
     expect(noQuotaText({ reason: "free_and_balance", resetsAt: tonight }, NOW)).toBe("今天的免费额度和余额都已用完，免费额度将在明天 00:00 重置。");
     expect(noQuotaText({ reason: "free_and_balance", resetsAt: new Date(2026, 10, 16, 16, 0).toISOString() }, NOW)).toBe("今天的免费额度和余额都已用完，免费额度将在今天 16:00 重置。");
     expect(noQuotaText({ reason: "free_and_balance", resetsAt: new Date(2026, 10, 20, 8, 5).toISOString() }, NOW)).toBe("今天的免费额度和余额都已用完，免费额度将在 11月20日 08:05 重置。");
+    // A card of yesterday, read once the allowance is back: what was, and no promise of a time that is over.
+    for (const over of [NOW, NOW - 60_000, NOW - 40 * 3_600_000]) {
+      expect(noQuotaText({ reason: "free_and_balance", resetsAt: new Date(over).toISOString() }, NOW)).toBe("当时免费额度和余额都用完了，现在免费额度已经重置。");
+    }
     // Task TZ: with no time, no clock time is named (the day ends at the site's accounting midnight, not the viewer's).
     expect(noQuotaText({ reason: "free_and_balance" }, NOW)).toBe("今天的免费额度和余额都已用完，免费额度会在每天重置。");
     expect(noQuotaText({ reason: "balance" }, NOW)).toBe("余额不足：这个模型需要余额才能使用。");

@@ -13,7 +13,7 @@ import { closeAllSockets, connect } from "./helpers/ws.ts";
 /**
  * Reminders to the owner (Task H, rule 6; README "Metering", Reminders; src/metering/reminders.ts): a whisper of kind
  * `allowance`, no button, in the replying Agent's own conversation, seen by its owner alone — when the day's free allowance
- * is 80 % used (`ALLOWANCE.warnAt`), when it is used up and the balance is at or below zero (it comes back at the site's
+ * is 80 % used (`ALLOWANCE.warnAt`) and no balance goes on after it, when it is used up and the balance is at or below zero (it comes back at the site's
  * midnight), at most one of each per owner and site day, whichever Agent replied; and `余额用完了。` each time a reply takes
  * the balance from above zero to zero or below. Counters only in the log. On the real port and database with the meter
  * models (3 free points a day; 1 000 micro-points an output token).
@@ -31,7 +31,6 @@ afterEach(async () => {
 const FREE = { source: "site", id: "meter_free" } as const;
 const PAID = { source: "site", id: "meter_paid" } as const;
 const POINT = 1_000_000n;
-const WARN = "这个周期的额度已经用了 80%。";
 /**
  * When the allowance comes back — the end of the accounting day (METER_ENV's `SITE_TIMEZONE`, Asia/Shanghai) — written as the web writes a
  * date ("M月D日 HH:MM", app/web/src/data/errorTexts.js `resetTimeText`) in the OWNER's clock (task TZ: here not known, so UTC; `zone`
@@ -45,6 +44,7 @@ const resetText = (zone = "UTC"): string => {
   );
   return `${Number(parts.month)}月${Number(parts.day)}日 ${parts.hour}:${parts.minute}`;
 };
+const WARN = `每日免费额度已经用了 80%，${resetText()} 重置。`;
 const EMPTY = `额度用完了，${resetText()} 恢复。`;
 const BALANCE = "余额用完了。";
 /** `n` output tokens: n × 1 000 micro-points on a meter model. */
@@ -140,6 +140,25 @@ describe("reminders of the day's free allowance and of the balance", () => {
     // Yesterday's are gone: one row, today's warning.
     expect((await db.query("select threshold from allowance_reminders where owner_id = $1", [owner.id])).rows).toEqual([{ threshold: "warn" }]);
     expect(gateway.pending()).toBe(0);
+  });
+
+  it("at 80 % with a balance that goes on after it nothing is said; it is once the balance is gone", async () => {
+    const gateway = scriptedGateway();
+    for (let i = 0; i < 2; i++) gateway.reply("好。", { usage: out(100) });
+    const worker = workerWith(gateway);
+    const owner = await signUp(app, "goeson");
+    const ann = await mustCreateAgent(app, owner, { model: FREE, name: "Ann", persona: "简短地回答。" });
+    const reply = async () => {
+      await say(owner, ann.conversationId, "你好");
+      expect(await worker.runOnce()).toBe(true);
+    };
+    await setFreeUsed(owner.id, (12n * POINT) / 5n);
+    await grant(app.deps.db, owner.id, 5n * POINT);
+    await reply(); // 2.5 of 3, and 5 points to go on from
+    expect(await whispersIn(owner, ann.conversationId)).toEqual([]);
+    await grant(app.deps.db, owner.id, -5n * POINT);
+    await reply(); // 2.6 of 3, and nothing after it
+    expect(await whispersIn(owner, ann.conversationId)).toEqual([WARN]);
   });
 
   it("余额用完了 each time a reply takes the balance from above zero to zero or below — and not while it stays there", async () => {
@@ -443,7 +462,7 @@ describe("reminders of the day's free allowance and of the balance", () => {
     // (The words stored are written in the zone the owner was in when it was made: what a client that does not read the instant shows.)
     expect(empty).toMatchObject({ kind: "allowance", text: `额度用完了，${resetText("Asia/Tokyo")} 恢复。`, detail: { resetsAt: nextSiteMidnight(new Date(), "Asia/Shanghai").toISOString() } });
     const [warn] = await wire(bob.conversationId);
-    expect(warn).toMatchObject({ kind: "allowance", text: WARN });
+    expect(warn).toMatchObject({ kind: "allowance", text: WARN.replace(resetText(), resetText("Asia/Tokyo")) });
     expect(warn).not.toHaveProperty("detail");
   });
 

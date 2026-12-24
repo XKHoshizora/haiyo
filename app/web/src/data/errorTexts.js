@@ -4,6 +4,7 @@
 
 import { COMMON } from "../auth/commonErrors.js";
 import { pad } from "./date.js";
+import { isPast } from "./deadline.js";
 import { HANDLE_WRONG, APPELLATION_WRONG } from "../auth/validation.js";
 
 const GENERIC = "操作没有成功，请稍后再试。";
@@ -373,12 +374,14 @@ export function dateTimeText(at, timeZone) {
 
 /**
  * Why a site-model call could not start (`no_quota`): the free allowance and the balance are both used up (a free-tier
- * model; `resetsAt` says when the allowance comes back), or there is no balance (a paid-tier model).
+ * model; `resetsAt` says when the allowance comes back — once it has, a card still there says so and promises no more), or there is
+ * no balance (a paid-tier model).
  * @param {{reason?: string|null, resetsAt?: string|null}} details the error's (an HTTP 402) or the run's
  */
 export function noQuotaText(details, now = Date.now()) {
   const free = details?.reason === "free_and_balance" || (details?.reason !== "balance" && Boolean(details?.resetsAt));
   if (!free) return "余额不足：这个模型需要余额才能使用。";
+  if (isPast(details?.resetsAt, now)) return "当时免费额度和余额都用完了，现在免费额度已经重置。";
   return `今天的免费额度和余额都已用完，${freeAgainText(details?.resetsAt, now)}`;
 }
 

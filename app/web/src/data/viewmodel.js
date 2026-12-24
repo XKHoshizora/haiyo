@@ -654,7 +654,7 @@ const drewFor = (m) => (Number.isSafeInteger(m.pictureFor) && m.pictureFor > 0 ?
 
 /**
  * The owner's ONE quiet line under a reply whose picture was not made (`pictureNote`, sent to the Agent's owner alone; pictures in
- * chat, design 2026-12-07 §3): the fact only — 没发出：含锁起来的笔记 · 约 6 点：今日免费剩 x、余额 y，{when}重置 · 服务商拒绝（{类别}） ·
+ * chat, design 2026-12-07 §3): the fact only — 没发出：含锁起来的笔记 · 约 6 点：今日免费剩 x、余额 y，{when}重置 (当时免费剩 x once that is past) · 服务商拒绝（{类别}） ·
  * 画图暂时不可用. Null for anything that is not one of them — and for `not_made`, which the reply's failed card says itself (创作失败:
  * `pictureFailed`, ui/PictureWait.jsx), never twice. `timeZone` is for tests (the page uses the browser's).
  */
@@ -665,6 +665,7 @@ export function pictureNoteLine(note, now = Date.now(), timeZone) {
   if (note.status === "refused") return typeof note.category === "string" && note.category !== "" ? `服务商拒绝（${note.category}）` : "服务商拒绝";
   if (note.status === "no_points") {
     if (![note.quote, note.freeLeft, note.balance].every((v) => typeof v === "string" && POINTS_SHOWN.test(v))) return null;
+    if (isPast(note.resetsAt, now)) return `约 ${note.quote} 点：当时免费剩 ${note.freeLeft}、余额 ${note.balance}`;
     const when = resetTimeText(note.resetsAt, now, timeZone);
     return `约 ${note.quote} 点：今日免费剩 ${note.freeLeft}、余额 ${note.balance}${when ? `，${when}重置` : ""}`;
   }
