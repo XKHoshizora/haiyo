@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { nextSiteMidnight, siteDay } from "../src/accounts/store.ts";
+import { insertMessage } from "../src/messages/model.ts";
 import { api, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
@@ -160,7 +161,7 @@ describe("said, when it was not kept", () => {
     expect(await told(w)).toMatchObject([{ lines: ["忘掉了：喜欢喝茶"], full: true, notKept: [{ kind: "owner", why: "full", text: long }] }]);
   });
 
-  it("an answer that changes a note and removes it does the first and says what became of the other; a lock beside a new text goes with it", async () => {
+  it("an answer that removes a note and writes it anew means the new text in its place, in whatever order it says so; a lock beside a new text goes with it", async () => {
     const w = await world("ni");
     await seeded(w.owner, "住在北京，前女友叫小雨");
     await seeded(w.owner, "喜欢喝茶");
@@ -170,21 +171,41 @@ describe("said, when it was not kept", () => {
       "前女友的事忘掉吧，记住我改喝咖啡了，生日别告诉别人",
       ops({ op: "replace", ref: "n1", text: "住在北京" }, { op: "remove", ref: "n1" }, { op: "remove", ref: "n2" }, { op: "replace", ref: "n2", text: "喜欢喝咖啡" }, { op: "lock", ref: "n3" }, { op: "replace", ref: "n3", text: "生日是五月三日" }),
     );
-    expect((await notesOf(w.owner)).map((n) => [n.text, n.vault])).toEqual([["住在北京", false], ["生日是五月三日", true]]);
-    expect(await told(w)).toMatchObject([
-      {
-        status: "applied",
-        lines: ["改成了：住在北京", "忘掉了：喜欢喝茶", "改成了：生日是五月三日"],
-        notKept: [
-          { kind: "owner", why: "unsure", text: "住在北京" },
-          { kind: "owner", why: "failed", text: "喜欢喝咖啡" },
-        ],
-      },
-    ]);
-    // With no word of forgetting the new text is what they asked for, and there is nothing to say of the other.
-    await askFor(w, "记一下，我搬到上海了", ops({ op: "replace", ref: "n1", text: "住在上海" }, { op: "remove", ref: "n1" }));
-    expect((await told(w))[1]).toMatchObject({ lines: ["改成了：住在上海"] });
+    expect((await notesOf(w.owner)).map((n) => [n.text, n.vault])).toEqual([["住在北京", false], ["喜欢喝咖啡", false], ["生日是五月三日", true]]);
+    expect(await told(w)).toMatchObject([{ status: "applied", lines: ["改成了：住在北京", "改成了：喜欢喝咖啡", "改成了：生日是五月三日"] }]);
+    expect((await told(w))[0].notKept).toBeUndefined();
+    // Nobody asked to forget, and the judgement hears no such thing: still no card that would take the note and lose the new text.
+    judge.answer(() => ({ sort: 0.95, "d*": 0, explicit_forget: 0.1, ...gate(false) }));
+    await chat(w, "我搬到上海了", ops({ op: "remove", ref: "n1" }, { op: "replace", ref: "n1", text: "住在上海" }));
+    expect((await told(w))[1]).toMatchObject({ status: "applied", lines: ["改成了：住在上海"] });
     expect((await told(w))[1].notKept).toBeUndefined();
+  });
+
+  it("with 先问我再记 the two are one line of the card, and a yes keeps the new text; a new text that is the old one leaves the removal", async () => {
+    const w = await world("nj", "读书会", { memoryAsk: true });
+    await seeded(w.owner, "喜欢喝茶");
+    await seeded(w.owner, "住在北京");
+    judge.answer(() => ({ sort: 0.95, "d*": 0, explicit_forget: 0.95, ...gate(false) }));
+    await askFor(w, "喝茶那条忘掉吧，我现在喝咖啡。住址也忘掉", ops({ op: "remove", ref: "n1" }, { op: "replace", ref: "n1", text: "喜欢喝咖啡" }, { op: "replace", ref: "n2", text: "住在北京" }, { op: "remove", ref: "n2" }));
+    expect(await texts(w.owner)).toEqual(["喜欢喝茶"]);
+    const [done, card] = await told(w);
+    expect([done, card]).toMatchObject([{ status: "applied", lines: ["忘掉了：住在北京"] }, { status: "pending", lines: ["要改成：喜欢喝咖啡"] }]);
+    expect([done.notKept, card.notKept]).toEqual([undefined, undefined]);
+    expect((await decide(w, w.agent, card.changeId, "confirm")).status).toBe(200);
+    expect(await texts(w.owner)).toEqual(["喜欢喝咖啡"]);
+  });
+
+  it("a note they want locked is locked even when the new text beside it finds no room, and the text is named", async () => {
+    const w = await world("nk");
+    // 1100 + 850 + 4 of the room's 2000.
+    await seeded(w.owner, "b".repeat(3300));
+    await seeded(w.owner, "c".repeat(2550));
+    // (Not one they took out of the vault themselves: that choice is final.)
+    await db.query("update owner_notes set vault_by = 'auto' where id = $1", [(await seeded(w.owner, "住在北京")).id]);
+    const long = `住在${"很".repeat(80)}远的地方`;
+    await askFor(w, "记住我搬家了，新地址锁起来别告诉别人", ops({ op: "lock", ref: "n3" }, { op: "replace", ref: "n3", text: long }));
+    expect((await notesOf(w.owner)).slice(2).map((n) => [n.text, n.vault])).toEqual([["住在北京", true]]);
+    expect(await told(w)).toMatchObject([{ status: "applied", count: 1, full: true, notKept: [{ kind: "owner", why: "full", text: long }] }]);
   });
 
   it("what the answer says so that nobody can carry it out is said, with what falls with it; when nothing was asked for, it is not", async () => {
@@ -298,6 +319,28 @@ describe("a card that waits about the note", () => {
     await askFor(w, "记住我还养了只狗。周末去爬山", ops(add("养了一只狗"), add("周末去爬山")));
     expect(await texts(w.owner)).toEqual(["住在北京", "养了一只狗"]);
     expect((await told(w)).slice(1)).toMatchObject([{ status: "applied", lines: ["记住了：养了一只狗"] }, { status: "pending", lines: ["要记住：周末去爬山"] }]);
+  });
+
+  it("with 先问我再记 and nobody there to be asked — the gate off, no judge, a last line too far on to be shown whole — 「记住」 is written now, as their words say", async () => {
+    const { config } = app.deps;
+    const { judge: asks, memory: { writeGate, reviewMessages } } = config;
+    try {
+      for (const [i, off] of [() => (config.memory.writeGate = "off"), () => (config.judge = null), () => (config.memory.reviewMessages = 2)].entries()) {
+        const w = await world(`ch${i}`, "读书会", { memoryAsk: true });
+        await seeded(w.owner, "住在北京");
+        off();
+        // (A picture before the line is a turn of its own: two of them fill the room for two, and the line is past it.)
+        for (let n = 0; i === 2 && n < 2; n++) await db.tx((t) => insertMessage(t, own(w.agent), w.owner.id, "file", { attachment: { id: crypto.randomUUID(), name: "x", size: 1, inline: true } }, null));
+        await askFor(w, "记住我养了只猫", ops(add("养了一只猫")));
+        expect([i, await texts(w.owner)]).toEqual([i, ["住在北京", "养了一只猫"]]);
+        expect(await told(w)).toMatchObject([{ status: "applied", lines: ["记住了：养了一只猫"] }]);
+        Object.assign(config, { judge: asks });
+        Object.assign(config.memory, { writeGate, reviewMessages });
+      }
+    } finally {
+      Object.assign(config, { judge: asks });
+      Object.assign(config.memory, { writeGate, reviewMessages });
+    }
   });
 
   it("a card about two notes goes on asking about the one the owner said nothing of", async () => {

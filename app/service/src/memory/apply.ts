@@ -351,7 +351,8 @@ function countRule(size: { owner: number; self: number }, steps: ReadonlyArray<{
   return rejected;
 }
 
-type Candidate = { index: number; op: "remove" | "lock" | "replace"; note: Note; text: string; growth: number; locked?: true };
+/** `lock`: the place of a lock in the answer that goes with this new text. */
+type Candidate = { index: number; op: "remove" | "lock" | "replace"; note: Note; text: string; growth: number; lock?: number };
 type AddStep = { index: number; op: Extract<Op, { op: "add" }>; text: string };
 
 function allowed(who: Who, kind: NoteKind): boolean {
@@ -362,8 +363,9 @@ function allowed(who: Who, kind: NoteKind): boolean {
  * What the operations would do to the rooms as they stand. A change is judged by its net effect: every remove and every
  * shrinking replace is counted first (they free room), then every growth (a growing replace or an add) in the order the
  * ops came, each dropped (and `full` set) when its room would pass its limit. A note is touched by at most one op (the
- * first; what another wants of it is listed, `undone`), but a lock beside a new text goes with it: that text is in the vault. When a replace, remove or lock names a note whose `updated_at` is no longer what the review read (`refs`), every replace, remove
- * and lock is dropped (all or nothing); so they are when the room cannot take one of them, unless the owner asked for them (`opts.asked`:
+ * first; another new text for it is listed, `undone`, and a removal beside a new text is done by it: pipeline.ts), but a lock beside a new
+ * text goes with it: that text is in the vault — or, when the room cannot take that text alone, the note as it is. When a replace, remove
+ * or lock names a note whose `updated_at` is no longer what the review read (`refs`), every replace, remove and lock is dropped (all or nothing); so they are when the room cannot take one of them, unless the owner asked for them (`opts.asked`:
  * then only that one is). What is dropped for either is listed (`undone`). The result lists removes, replaces and locks first, then the adds, so the notes added
  * list in op order; `waiting` holds the adds and replaces whose text waits for its judgement once written. Nothing is written.
  * A note whose words did not open (words/lock.ts) is touched by nobody but its owner: what a model says of it, it says of a sentence that
@@ -385,6 +387,11 @@ function plan(
   const moved = changing.some(({ read, now }) => read !== undefined && now?.updatedAt.getTime() !== read.getTime());
   const candidates: Candidate[] = [];
   const twice: Array<{ op: Op; first: Candidate }> = [];
+  const lock = (index: number, note: Note): Candidate[] =>
+    // The owner's choice is final: a note they locked, and — when nobody asks them (`applied`: a lock applies at once) — one they took
+    // out of the vault, which the model never puts back (the dream's rule). A pending card still carries it, for their yes. Applied at
+    // once, a lock of a note already in the vault is no change at all (the dream's rule too): nothing told, counted or stamped.
+    (opts.status === "applied" ? note.vault || note.vaultBy === "owner" : note.vault && note.vaultBy === "owner") ? [] : [{ index, op: "lock", note, text: note.text, growth: 0 }];
   const adds: AddStep[] = [];
   const unlocks: string[] = [];
 
@@ -413,18 +420,10 @@ function plan(
     if (moved) continue;
     const first = candidates.find((c) => c.note.id === note.id);
     if (op.op === "lock") {
-      if (first !== undefined) {
-        if (first.op === "replace") first.locked = true;
-        continue;
-      }
-      // The owner's choice is final: a note they locked, and — when nobody asks them (`applied`: a lock applies at once) — one they took
-      // out of the vault, which the model never puts back (the dream's rule). A pending card still carries it, for their yes. Applied at
-      // once, a lock of a note already in the vault is no change at all (the dream's rule too): nothing told, counted or stamped.
-      if (opts.status === "applied" ? note.vault || note.vaultBy === "owner" : note.vault && note.vaultBy === "owner") continue;
-      candidates.push({ index, op: "lock", note, text: note.text, growth: 0 });
+      if (first === undefined) candidates.push(...lock(index, note));
+      else if (first.op === "replace") first.lock ??= index;
     } else if (op.op === "remove") {
       if (first === undefined) candidates.push({ index, op: "remove", note, text: note.text, growth: -weight(note.text) });
-      else if (first.op !== "remove") twice.push({ op, first });
     } else {
       const text = modelNote(op.text, [...(opts.said ?? []), note.text]);
       if (text === null || text === note.text) continue;
@@ -462,9 +461,12 @@ function plan(
   );
   const rejected = new Set([...sized.rejected, ...tooMany]);
   const full = sized.full || tooMany.size > 0;
+  // The room cannot take a new text, though it takes the rest of what was asked for: the lock that came with that text is the note's.
+  const alone = kept.flatMap((c) => (c.lock !== undefined && rejected.has(c.index) ? lock(c.lock, c.note) : []));
   const undone: Undone[] = [
     ...(moved ? changing.map(({ op, now }): Undone => ({ op, why: "moved", now: now?.text ?? null })) : []),
     ...candidates.filter((c) => !kept.includes(c) || rejected.has(c.index)).map((c): Undone => ({ op: ops[c.index]!, why: "full", now: c.note.text })),
+    ...candidates.flatMap((c) => (c.lock !== undefined && !kept.includes(c) ? lock(c.lock, c.note) : [])).map((c): Undone => ({ op: ops[c.index]!, why: "full", now: c.note.text })),
     ...adds.filter((a) => rejected.has(a.index)).map((a): Undone => ({ op: a.op, why: "full", now: null })),
     ...twice.map(({ op, first }): Undone => ({ op, why: "twice", now: kept.includes(first) && !rejected.has(first.index) ? first.text : first.note.text })),
   ];
@@ -476,8 +478,7 @@ function plan(
   const removed = kept.filter((c) => c.op === "remove" && c.note.vault && !rejected.has(c.index));
   const keptAtAfter = latest([opts.keptAt?.toISOString().replace("Z", "000Z"), ...removed.map((c) => state.exact.get(c.note.id)!.keptAt)]);
   const said = keptAtAfter === null ? {} : { keptAtAfter };
-  for (const { index, op, note, text, locked } of kept) {
-    if (rejected.has(index)) continue;
+  for (const { op, note, text, lock: locked } of [...kept.filter((c) => !rejected.has(c.index)), ...alone].sort((a, b) => a.index - b.index)) {
     const s = snapshot(base(op, note.kind, note.id), note, state);
     if (op === "remove") {
       stored.push({ ...s, originConversationId: note.originConversationId, origin: note.origin, createdAt: state.exact.get(note.id)!.createdAt });
@@ -485,7 +486,7 @@ function plan(
       // Applied at once nobody chose it (the model's, `auto`); confirmed on a card it is the owner's.
       stored.push({ ...s, after: note.text, vaultAfter: true, vaultByAfter: opts.status === "applied" ? "auto" : "owner", unsureAfter: note.unsure });
     } else {
-      const verdict = locked ? { vault: true, unsure: false } : opts.vaults.get(vaultKey(note.kind, text));
+      const verdict = locked !== undefined ? { vault: true, unsure: false } : opts.vaults.get(vaultKey(note.kind, text));
       const vault = intoVaultOnly(note, verdict);
       const originAfter = keptOrigin(note.originConversationId, { from: "conversation", id: opts.originConversationId });
       stored.push({ ...s, after: text, vaultAfter: vault.vault, vaultByAfter: vault.by, unsureAfter: vault.unsure, originBefore: note.originConversationId, originAfter, ...said });

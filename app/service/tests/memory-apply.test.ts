@@ -264,7 +264,7 @@ describe("applyOps", () => {
     expect((await ownerNotes(stranger)).map((n) => [n.text, n.vault])).toEqual([["theirs", true]]);
   });
 
-  it("touches a note at most once per change: the first op on it wins, what another wants of it is listed, and a lock goes with its new text", async () => {
+  it("touches a note at most once per change: the first op on it wins, another new text for it is listed, and a lock goes with its new text", async () => {
     const w = await world();
     const a = await seed(w, "owner", "first", { vault: false });
     const refs = new Map([["a", ref("owner", a)]]);
@@ -272,7 +272,8 @@ describe("applyOps", () => {
       vaults: new Map([[vaultKey("owner", "second"), OPEN]]),
     });
     expect(r!.applied.map((x) => x.op)).toEqual(["replace"]);
-    expect(r!.undone).toEqual([{ op: { op: "remove", ref: "a" }, why: "twice", now: "second" }]);
+    // (A removal beside a new text is done by it: pipeline.ts.)
+    expect(r!.undone).toEqual([]);
     expect((await ownerNotes(w)).map((n) => [n.text, n.vault, n.unsure])).toEqual([["second", true, false]]);
 
     // The other way round: the note goes, and the new text is what is not done. A lock of a note that goes is nothing; the same twice is once.
@@ -283,6 +284,21 @@ describe("applyOps", () => {
     // A lock before a new text that changes nothing is a lock.
     const c = new Map([["c", ref("owner", await seed(w, "owner", "fifth", { vault: false }))]]);
     expect((await run(w, [{ op: "lock", ref: "c" }, { op: "replace", ref: "c", text: "fifth" }], c))!.applied.map((x) => x.op)).toEqual(["lock"]);
+  });
+
+  it("a lock beside a new text that falls with it, nobody having asked, is listed with it; one that would have changed nothing is not", async () => {
+    const w = await world();
+    const [a, b] = [await seed(w, "owner", "first", { vault: false }), await seed(w, "owner", "second", { vault: true })];
+    const refs = new Map([["a", ref("owner", a)], ["b", ref("owner", b)]]);
+    const long = "玄".repeat(30);
+    const both = (at: string): Op[] => [{ op: "lock", ref: at }, { op: "replace", ref: at, text: long }];
+    const r = await run(w, [...both("a"), ...both("b"), { op: "add", kind: "self", text: "fits" }], refs, { rooms: { ...ROOMS, owner: 20 } });
+    expect(r!.undone).toEqual([
+      { op: { op: "replace", ref: "a", text: long }, why: "full", now: "first" },
+      { op: { op: "replace", ref: "b", text: long }, why: "full", now: "second" },
+      { op: { op: "lock", ref: "a" }, why: "full", now: "first" },
+    ]);
+    expect((await ownerNotes(w)).map((n) => [n.text, n.vault])).toEqual([["first", false], ["second", true]]);
   });
 
   it("answers null and records nothing when nothing is left", async () => {

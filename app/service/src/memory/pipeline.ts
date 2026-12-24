@@ -522,7 +522,11 @@ async function review(deps: PipelineDeps, job: ReviewJob, ctx: ReviewContext): P
         return pending.touched.has(noteKey(note.kind, note.id));
       }),
   );
-  const ops = answered.filter((op) => op.op !== "merge" && !falls(op));
+  // A note taken out and written anew in one answer is the new text in its place, in whatever order the two came: the removal is done by it,
+  // and nobody is asked, or told, of it apart. A new text that is the old one is none. (Here, for the one could wait on a card while the
+  // other is done.)
+  const anew = new Set(answered.flatMap((op) => (op.op === "replace" && !falls(op) && op.text !== input.refs.get(op.ref)?.text ? [op.ref] : [])));
+  const ops = answered.filter((op) => op.op !== "merge" && !falls(op) && (op.op === "remove" ? !anew.has(op.ref) : op.op !== "replace" || anew.has(op.ref)));
   // With MEMORY.mergeAuto "on" (the default) a merge's notes are joined in their own words, oldest first (`joinedMerges`), nobody is asked.
   // One whose notes say one same thing is no merge, and one whose joined note cannot be written is skipped: either way nothing happens to
   // its notes. With "off" a merge is ignored. The joined notes are not sorted (no judge): their vault state follows their notes'.
@@ -620,7 +624,8 @@ async function review(deps: PipelineDeps, job: ReviewJob, ctx: ReviewContext): P
     // the other frees): when ANY of them is held ALL of them are, together in one pending change, the card 先问我再记 produces. Adds apply at
     // once. From a group nothing in place comes this far without the owner's words (`byTheirWord`). With 先问我再记 on everything waits, in a
     // group too, but what they ask for now in so many words, which is done now: a remove or a lock they asked for, a text the judgement heard
-    // them ask for. With nobody to judge which one that is, one 「记住」 would let every text of the answer through: they wait on the card.
+    // them ask for. Where it gave no answer, one 「记住」 would let every text of the answer through: they wait on the card. Where there is
+    // nobody to ask, their words are all there is to go by, and it is written now (`gateOps`).
     const auto = !group && !locked.memoryAsk;
     const left = inPlaceLeft(changing, auto);
     const held: Op[] = auto && left.some((op) => needsWords(op, input, asked)) ? left : [];
@@ -975,7 +980,8 @@ function vaultBesideVaultRemoves(ops: readonly Op[], answered: readonly Op[], re
  * A repeat already went to strength. Leave it to the usual duplicate handling, and leave an unjudged addition to the usual
  * write. Only a settled no with the gate on removes an op, before room, cards and notices are worked out from the same list.
  * `asked`: what the owner asked to be kept (`askedToKeep`), an addition or the new text of a note: an addition their room cannot take is
- * named. `heard`: those of them the judgement itself says so of; with 先问我再记 only they are written now.
+ * named. `heard`: those of them the judgement itself says so of, or that nobody is there to be asked about — the gate off, no judge, a
+ * last line of theirs too far on to be shown whole (`turns` null); with 先问我再记 only they are written now.
  */
 async function gateOps(deps: SortDeps, ops: Op[], duplicates: ReadonlySet<string>, input: ReviewInput, closing: AbortSignal): Promise<{ ops: Op[]; asked: ReadonlySet<Op>; heard: ReadonlySet<Op> }> {
   const { turns } = input;
@@ -983,16 +989,21 @@ async function gateOps(deps: SortDeps, ops: Op[], duplicates: ReadonlySet<string
   const dropped = new Set<Op>();
   const asked = new Set<Op>();
   const heard = new Set<Op>();
+  const nobody = turns === null || deps.judge === null || deps.config.judge === null;
+  const hear = (op: Op, result: Awaited<ReturnType<typeof worthKeeping>>, unasked: boolean): void => {
+    if (!askedToKeep(result, input)) return;
+    asked.add(op);
+    if (result === "asked" || unasked) heard.add(op);
+  };
   for (const op of ops) {
     if (closing.aborted) break;
     if (op.op !== "add" || duplicates.has(op.text)) continue;
     // Switched off, nobody judges: the owner's words say what they asked for.
-    if (mode === "off" && askedToKeep("unjudged", input)) asked.add(op);
-    if (mode !== "off") {
+    if (mode === "off") hear(op, "unjudged", true);
+    else {
       count(deps.db, "gate_candidates");
       const result = await worthKeeping(deps, turns, op.text, closing);
-      if (askedToKeep(result, input)) asked.add(op);
-      if (result === "asked") heard.add(op);
+      hear(op, result, nobody);
       if (result === "drop") {
         count(deps.db, "gate_would_drop");
         if (mode === "on") dropped.add(op);
@@ -1005,8 +1016,7 @@ async function gateOps(deps: SortDeps, ops: Op[], duplicates: ReadonlySet<string
     if (closing.aborted) break;
     if (op.op !== "replace") continue;
     const result = await worthKeeping(deps, turns, op.text, closing);
-    if (askedToKeep(result, input)) asked.add(op);
-    if (result === "asked") heard.add(op);
+    hear(op, result, nobody);
     if (result === "drop") count(deps.db, "gate_replace_would_drop");
   }
   return { ops: dropped.size === 0 ? ops : ops.filter((op) => !dropped.has(op)), asked, heard };
