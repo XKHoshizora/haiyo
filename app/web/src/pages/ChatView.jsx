@@ -294,8 +294,13 @@ export function ChatView({ conv, covered = false, shown = true }) {
   /** Opened for the first time: only what its row in the list showed is here, and the lines before it are on their way. */
   const firstRead = conv.tail && !detached;
   const firstId = messages[0]?.id ?? null;
-  // (Here, while the list is drawn as it was. At its newest message there is no place to keep: it stays there.)
-  if (anchor.current.firstId !== firstId) anchor.current = { firstId, place: listRef.current && (detached || !atBottom.current) ? placeIn(listRef.current) : null };
+  const showHits = searching && q !== "";
+  const wasShowingHits = useRef(false);
+  // (Here, while the list is drawn as it was. At its newest message there is no place to keep: it stays there. Under the results nothing is drawn:
+  // the place is the one it had as they came, kept until they go.)
+  if (!wasShowingHits.current && (showHits || anchor.current.firstId !== firstId)) {
+    anchor.current = { firstId, place: listRef.current && (detached || !atBottom.current) ? placeIn(listRef.current) : null };
+  }
   const last = messages[messages.length - 1] ?? null;
   const newestSeq = newestSeqOf(conv.messages);
   // Loading history or returning from search must never start a rating animation.
@@ -307,7 +312,6 @@ export function ChatView({ conv, covered = false, shown = true }) {
     previous.current = { id: conv.id, seq: conv.lastSeq, sending: last?.seq === null };
   }, [conv.id, conv.lastSeq, last?.seq]);
   const search = useMessageSearch(searching ? query : "", (term, before, signal) => actions.searchConversation(conv.id, { q: term, before, signal }), { scope: conv.id, recalls: state.recalls, shown });
-  const showHits = searching && q !== "";
   const hits = useMemo(() => search.hits.map((m) => searchHitView(m, { meId: state.account?.id ?? null, now: Date.now() })), [search.hits, state.account?.id]);
   const jumpTo = useJumpTo();
   const focus = state.nav.focus;
@@ -333,7 +337,6 @@ export function ChatView({ conv, covered = false, shown = true }) {
   if (news) firstNew.current.seq ??= actions.firstUnread(conv.id, news.after);
   /** The list's last known scroll position, kept by `onScroll`: a list hidden by the results reports 0, so it is never read then. */
   const lastTop = useRef(0);
-  const wasShowingHits = useRef(false);
 
   // An Agent's conversation: its reply being written (a bubble at the end) or its failed reply (a status line at the
   // end), as the view model says; neither under a detached window, which does not reach the end.
@@ -580,14 +583,23 @@ export function ChatView({ conv, covered = false, shown = true }) {
   // After the list changed: a list that was at the newest message stays there, and so does one where I just sent something. Scrolled up: no
   // jump, and an older page keeps what was on screen where it was. (The end of
   // the list also changes while an Agent's reply streams in, or its status line comes or goes, or a message changes where it stands — an
-  // errand's card written out with its buttons: the same rule.)
+  // errand's card written out with its buttons: the same rule.) While there is a query the results cover the list, and it cannot be scrolled: it is
+  // put where it belongs, by the same rule, as they go away.
   useLayoutEffect(() => {
     const list = listRef.current;
+    const returning = wasShowingHits.current && !showHits;
+    wasShowingHits.current = showHits;
     if (!list) return;
     const mineNew = last !== null && last.id !== lastSeen.current && last.from === ME && last.seq === null;
     lastSeen.current = last?.id ?? null;
-    const { place } = anchor.current;
-    anchor.current.place = null;
+    if (showHits) {
+      if (mineNew && !detached) atBottom.current = true;
+      return;
+    }
+    if (returning) list.scrollTop = lastTop.current;
+    // (Under the results the reader may have gone to the newest message, or sent one: that is where they are then.)
+    const place = detached || !atBottom.current ? anchor.current.place : null;
+    anchor.current = { firstId, place: null };
     if (place) {
       const node = [...list.children].find((li) => li.dataset.msg === place.id);
       if (node) list.scrollTop += topWithin(node, list) - place.top;
@@ -599,7 +611,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
       lastTop.current = list.scrollTop;
       atBottom.current = true;
     }
-  }, [conv.id, firstId, last?.id, messages, detached, tail]);
+  }, [conv.id, firstId, last?.id, messages, detached, tail, showHits]);
 
   // An Agent's text shown rich once its tree has come (or plain again), and a reply being revealed at every frame,
   // change its height: a list that was at the newest message stays there — one read of its height, then the scroll (its
@@ -683,16 +695,6 @@ export function ChatView({ conv, covered = false, shown = true }) {
     const there = await (firstNew.current.seq === null ? jumpTo(conv.id, news.after, null, { firstUnread: true }) : jumpTo(conv.id, firstNew.current.seq));
     if (there) setReached(true);
   };
-
-  // The results cover the list while there is a query: its scroll position is kept for when they go away.
-  useLayoutEffect(() => {
-    const list = listRef.current;
-    const returning = wasShowingHits.current && !showHits;
-    wasShowingHits.current = showHits;
-    if (!list || !returning) return;
-    // (Messages may have arrived while the results covered the list: at the newest ones, stay at the newest.)
-    list.scrollTop = atBottom.current && !detached ? list.scrollHeight : lastTop.current;
-  }, [showHits]);
 
   // A jump (nav.focus) scrolls to the message once it is shown, and highlights it for a moment. A jump to one file of an
   // album (`attachmentId`, a reply's file citation: design 2026-12-01 §7.1) opens it there: a picture in the viewer, another

@@ -5,6 +5,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { act, cleanup, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import { ANN, BO, D1, G1, ME_ID, apiError, at, deferred, direct, group, range, syncOf, wire } from "./fixtures.js";
 import { NOW, button, click, elapse, flush, installBrowser, openApp, push, toastText } from "./harness.jsx";
+import { layOutList } from "./list-layout.js";
 import { Highlight, excerpt } from "../src/pages/SearchHits.jsx";
 import { searchHitView } from "../src/data/viewmodel.js";
 import { READ_DELAY_MS } from "../src/pages/ChatView.jsx";
@@ -547,6 +548,53 @@ describe("search inside a conversation", () => {
     list.forget();
     await click(button("关闭会话搜索"));
     expect(list.scrollTop).toBe(500);
+  });
+
+  describe("older messages that come while the results cover the list", () => {
+    const row = (seq) => listEl().querySelector(`[data-msg="m${seq}"]`);
+    const under = (seq) => row(seq).getBoundingClientRect().top;
+
+    /** Scrolled to the top, whose older page is on its way; then a little down again, and a search. */
+    async function covered() {
+      const older = deferred();
+      const listMessages = history();
+      listMessages.mockImplementationOnce(() => older.promise);
+      layOutList();
+      await inChat({ searchConversation: vi.fn(async () => page([hit(50, "周末聚餐")])), listMessages });
+      const scrollTo = (to) => {
+        listEl().scrollTop = to;
+        fireEvent.scroll(listEl());
+      };
+      scrollTo(0);
+      scrollTo(220);
+      const was = under(176);
+      typeInChat("聚餐");
+      await elapse(300);
+      expect(listEl().style.display).toBe("none");
+      const come = async () => {
+        await act(async () => older.resolve(await history()(G1, { before: 171 })));
+        expect(row(121)).not.toBeNull();
+      };
+      return { was, come };
+    }
+
+    it("the reader is where they left it once the search is closed", async () => {
+      const { was, come } = await covered();
+      await come();
+      await click(button("关闭会话搜索"));
+      expect(under(176)).toBe(was);
+    });
+
+    it("the same when only the words are taken out, and searched for once more", async () => {
+      const { was, come } = await covered();
+      typeInChat("");
+      expect(under(176)).toBe(was);
+      typeInChat("聚餐");
+      await elapse(300);
+      await come();
+      typeInChat("");
+      expect(under(176)).toBe(was);
+    });
   });
 
   it("pages with nextBefore", async () => {
