@@ -33,7 +33,7 @@ test("spec §7.5: offline, the peer's five messages arrive once; the failed send
   expect(order.map((t) => burst.findIndex((b) => t.includes(b)))).toEqual([0, 1, 2, 3, 4]);
 
   // Back online it was asked about by itself: it never left this browser.
-  await expect(failed.getByText("发送失败，未发布")).toBeVisible({ timeout: RECONNECT_MS });
+  await expect(failed.getByText("没发出去")).toBeVisible({ timeout: RECONNECT_MS });
   await failed.getByRole("button", { name: "重试" }).click();
   await expectStored(annChat, mine);
   await expectStored(boChat, mine);

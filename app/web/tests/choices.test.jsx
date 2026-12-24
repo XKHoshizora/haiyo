@@ -45,7 +45,7 @@ it("only the person asked can use the labelled buttons and a choice stays checke
   rerender(draw(true));
   fireEvent.click(screen.getByRole("button", { name: "周日" }));
   expect(pick).toHaveBeenCalledWith(1);
-  await screen.findByText("已选周日");
+  await screen.findByText("已选：周日");
   rerender(draw(true, 1));
   expect(screen.getByRole("button", { pressed: true }).disabled).toBe(true);
 });
@@ -101,14 +101,14 @@ it("a poll shows names, counts and at most five faces, announces a vote and expl
   expect(names).toHaveBeenCalledTimes(1);
   fireEvent.click(row);
   expect(pick).toHaveBeenCalledWith(0, true);
-  expect((await screen.findByText("已投周六")).closest('[aria-live="polite"]')).toBeTruthy();
+  expect((await screen.findByText("已投：周六")).closest('[aria-live="polite"]')).toBeTruthy();
   rerender(draw({ closed: "replaced", picks: [0] }));
   expect(screen.getByText("已被新的投票代替")).toBeTruthy();
   expect(screen.getByRole("button", { pressed: true }).disabled).toBe(true);
   rerender(draw({ mode: "signup", picks: [0,1] }));
   expect(screen.getAllByRole("button", { pressed: true })).toHaveLength(2);
-  expect(screen.getByText(/认领/)).toBeTruthy();
-  expect(screen.getAllByText(/我带/).length).toBeGreaterThan(0);
+  // A row that is mine says so; what a tap on any other does is another word, so that who brings what is read at a glance.
+  expect(screen.getAllByText(/ · (我带|认领)$/).map((el) => el.textContent.split(" · ")[1])).toEqual(["我带", "我带", ...Array(poll.options.length - 2).fill("认领")]);
 });
 
 it.each([true, false])("clears the retry only when a refresh confirms the requested selection (%s)", async chosen => {
@@ -167,7 +167,7 @@ it("a withdrawal asks for that state and announces the selection the server actu
   </StoreProvider>);
   fireEvent.click(screen.getByRole("button", { pressed: true }));
   expect(pick).toHaveBeenCalledWith(0, false);
-  await screen.findByText("已认领周六");
+  await screen.findByText("已认领：周六");
 });
 
 it("those an errand may be for are told apart on their buttons, and one no longer found keeps the words it was shown with", async () => {
@@ -198,7 +198,7 @@ it("those an errand may be for are told apart on their buttons, and one no longe
   expect(screen.getByRole("group", { name: "你说的是哪一个？" })).toBeTruthy();
   fireEvent.click(buttons[1]);
   expect(pick).toHaveBeenCalledWith(1);
-  await screen.findByText("已选爬山的小明（好友） @ming_wang");
+  await screen.findByText("已选：爬山的小明（好友） @ming_wang");
   // Nor said twice where the message is found.
   const found = wire(A1, 2, AG1, "你说的是哪一个？", { card: { ...card, question: "你说的是哪一个？", options: options.slice(0, 2), who: who.slice(0, 2) } });
   expect(hitText(searchHitView(found, { meId: ME_ID, now: Date.now() }), "小明")).toBe("你说的是哪一个？ · 小明（好友） @ming_li · 爬山的小明（好友） @ming_wang");

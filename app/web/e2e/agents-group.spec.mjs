@@ -575,7 +575,7 @@ test("the creator takes out a person and leaves their Agent: the person watches,
   const ask = async () => {
     await memberRow(cy.page, profile, ann.displayName).getByRole("button", { name: "移除" }).click();
     const dialog = cy.page.getByRole("dialog", { name: `移除${ann.displayName}` });
-    await expect(dialog).toContainText(`${ann.displayName}的 Agent（${agent.name}）也在群里，要一起移出吗？`);
+    await expect(dialog).toContainText(`${ann.displayName}（@${ann.handle}）的 Agent（${agent.name}）也在群里，要一起移出吗？`);
     return dialog;
   };
   await (await ask()).getByRole("button", { name: `只移出${ann.displayName}，Agent 留下` }).click();

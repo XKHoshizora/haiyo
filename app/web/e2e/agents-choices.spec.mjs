@@ -65,8 +65,8 @@ test("a single reply carries a named group poll and a sign-up changes live witho
   await sendText(member, group.title, `@${agent.handle} 换成认领物品`);
   await expect(row.getByText("已被新的投票代替")).toBeVisible();
   const form = hostChat.getByRole("group", { name: signup.question });
-  await form.getByRole("button", { name: /相机.*我带/ }).click();
-  await form.getByRole("button", { name: /水.*我带/ }).click();
+  await form.getByRole("button", { name: /相机.*认领/ }).click();
+  await form.getByRole("button", { name: /水.*认领/ }).click();
   await expect(form.getByRole("button", { pressed: true })).toHaveCount(2);
   await expect(guestChat.getByRole("group", { name: signup.question }).getByRole("button", { name: /1 人/ })).toHaveCount(2);
 });

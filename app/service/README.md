@@ -368,6 +368,7 @@ upgrade has no body).
 pool (and of the CLI's): a statement running longer, lock waits included, is cancelled and the request
 answered 503 `busy`. Only statements count, not the time between them, so a long upload or a sweep deleting
 blobs is not cut off; migrations run on their own connection and are not subject to it.
+Every connection of the pool has Postgres' `jit` off: compiling a statement took seconds where running it takes milliseconds.
 `SEARCH_STATEMENT_TIMEOUT_MS` (default 3 s) is the same for each batch of a search (see Search).
 `DB_ACQUIRE_TIMEOUT_MS` (default 10 s): the pool has 10 connections; a request that cannot get one within
 this long (or whose new connection takes longer to open) is answered 503 `busy`.
@@ -3165,7 +3166,8 @@ on or paused → 200 `{"timers": [Timer]}`. 404 `not_found` unless you are a cur
 
 #### `GET /api/agents/:id/timers`
 
-*Session: required.* Your Agent's timers in the rooms it is still in: on and paused first, then the latest that ended (at most 60) →
+*Session: required.* Your Agent's timers in the rooms it is still in: on and paused first, the next one due
+first, then the latest that ended (at most 60) →
 200 `{"timers": [Timer]}`. 404 for anyone else's Agent or a deleted one.
 
 #### `POST /api/timers/:id/stop`

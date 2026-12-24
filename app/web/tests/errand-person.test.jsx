@@ -159,7 +159,7 @@ describe("the chip 「回复 {A} 的问题」 (R2-1)", () => {
     const hint = [...document.querySelectorAll(".composer .composer-hint")].map((p) => p.textContent);
     expect(hint).toContain("这个问题已经结束");
     expect(document.querySelector(".composer [role='status']")?.textContent).toBe("这个问题已经结束");
-    expect(screen.queryByText(/发送失败/)).toBeNull();
+    expect(screen.queryByText(/没发出去/)).toBeNull();
     expect(questionCard().querySelector(".errand-foot-state").textContent).toBe("这个问题已经结束");
     expect(within(questionCard()).queryByRole("button")).toBeNull();
   });
