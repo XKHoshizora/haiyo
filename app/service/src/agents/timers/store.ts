@@ -238,10 +238,13 @@ export async function stopTimer(t: Tx, id: string, why: StopWhy): Promise<TimerR
 /** One at a time over all of an Agent's timers: a new one set, all of them stopped. */
 const lockTimersOf = (t: Tx, agentId: string) => t.query("select pg_advisory_xact_lock(hashtextextended('agent_timers:' || $1::text, 0))", [agentId]);
 
-/** All of `agentId`'s timers stopped for good with the Agent itself (agents/store.ts `setAgentState`), there and then: none is left that looks as if it would come. */
+/**
+ * All of `agentId`'s timers stopped for good with the Agent itself (agents/store.ts `setAgentState`), there and then: none is left that looks as if
+ * it would come. One stopped a moment before is stopped by this too: its 撤销 would start what no Agent is there to do.
+ */
 export async function stopTimersOf(t: Tx, agentId: string): Promise<void> {
   await lockTimersOf(t, agentId);
-  await t.query("update agent_timers set state = 'stopped', why = 'deleted', next_at = null, changed_at = now() where agent_id = $1 and state in ('on', 'paused')", [agentId]);
+  await t.query("update agent_timers set state = 'stopped', why = 'deleted', next_at = null, changed_at = now() where agent_id = $1 and state <> 'done'", [agentId]);
 }
 
 /** What a timer set from a message that is gone says it was about: the Agent's note of it was made from that message's words. */

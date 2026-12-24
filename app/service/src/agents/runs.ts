@@ -14,7 +14,7 @@ import { othersLimitOf, othersReached } from "../metering/others.ts";
 import { reach } from "../social/reach.ts";
 import { disabledSql } from "../principals/active.ts";
 import { originOnlySql } from "./origin.ts";
-import type { GroupCause } from "./friends/groups.ts";
+import { shutTo, type GroupCause } from "./friends/groups.ts";
 import type { FriendChatMessage } from "./friends/worker.ts";
 import { refusedInGroup } from "./refusal.ts";
 import { groupPlaceSql, placeOf, placeOfType, socialPlaceSql, type Place } from "../social/place.ts";
@@ -2541,7 +2541,10 @@ export async function triggerInSocial(t: Tx, lock: WriteLock, message: StoredMes
     );
     const here = agents.rows.map((m) => m.principal_id);
     const ended = await stopRunsIn(t, conversationId, here, "owner_spoke");
-    const refused = await refuseSilent(t, conversationId, Number(message.seq), mentionedIds(message).filter((id) => here.includes(id)));
+    const called = mentionedIds(message).filter((id) => here.includes(id));
+    // (One the writer may not call is silent whatever its state, as in every group: nobody is told why.)
+    const shut = called.length === 0 ? null : await shutTo(t, conversationId, { seq: Number(message.seq), sender: message.senderId!, human: true, mentions: message.mentions, wrote: null });
+    const refused = await refuseSilent(t, conversationId, Number(message.seq), called.filter((id) => !shut!.has(id)));
     return { ...noneTriggered(), runs: ended.cancelled, stopped: ended.running, refused, friendChat: { group: true, conversationId, seq: Number(message.seq) } };
   }
   const agents = parts.filter((p) => p.kind === "agent");

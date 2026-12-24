@@ -412,7 +412,7 @@ export const ERRAND_LINES: Readonly<Record<string, string>> = {
   points_self: "{X}能用的点数用完了，这次先停在这里。",
   share_self: "你今天能用{Y}的额度用完了，这次先停在这里。",
   privacy_spent: "今天的隐私核对次数用完了，{X}先不发新内容，这次先停在这里。",
-  peer_stopped: "对方今天没法继续，这次先停在这里。",
+  peer_stopped: "对方现在没法继续，这次先停在这里。",
   stopped_b: "{Y}没能继续回复，这次先停在这里。",
   // D12: a final that could not be paid (never an Agent's text).
   no_summary: "对话已结束，今天的额度不够{X}写总结了。",

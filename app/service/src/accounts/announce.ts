@@ -22,7 +22,8 @@ export async function announcePresence(
           and m.conversation_id in (
             select x.conversation_id from memberships x join principals xp on xp.id = x.principal_id
               join conversations c on c.id = x.conversation_id and c.type in ('direct', 'agent_social')
-             where x.left_seq is null and (xp.id = $1 or xp.owner_id = $1))
+             where x.left_seq is null and (xp.id = $1 or xp.owner_id = $1)
+               and not exists (select 1 from agent_groups g where g.conversation_id = c.id))
         group by m.conversation_id`,
       [personId],
     );

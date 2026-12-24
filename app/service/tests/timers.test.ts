@@ -540,6 +540,13 @@ describe("at the hour", () => {
     expect(line).toMatchObject({ state: "stopped", next: null });
     expect((await api(app, d.owner, "POST", `/api/timers/${line.id}/resume`, {})).status).toBe(409);
     expect((await api(app, d.owner, "PATCH", `/api/timers/${line.id}`, { time: "08:00" })).status).toBe(409);
+    // One stopped a moment before goes with it: no 撤销 starts it again.
+    const u = await owned("tm_deleted_undo");
+    await sets(u, "每天晚上九点提醒我吃药", { do: "set", repeat: "daily", time: "21:00", what: "吃药" }, "好。");
+    const stopped = (await timersOf(u.agent.id))[0]!.id;
+    expect((await api(app, u.owner, "POST", `/api/timers/${stopped}/stop`, {})).status).toBe(200);
+    expect((await api(app, u.owner, "DELETE", `/api/agents/${u.agent.id}`)).status).toBe(200);
+    expect((await api(app, u.owner, "POST", `/api/timers/${stopped}/resume`, {})).json).toMatchObject({ error: "timer_ended" });
 
     const c = await grouped("tm_gone", "tmgone");
     await sets(c, "@tmgone 每晚九点提醒大家打卡", { do: "set", repeat: "daily", time: "21:00", what: "打卡" }, "好。");

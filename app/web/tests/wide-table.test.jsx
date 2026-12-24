@@ -66,21 +66,22 @@ describe("a table that goes on past its box", () => {
     expect(cut(row)).toBeUndefined();
   });
 
-  it("a tab chosen at the faded edge comes clear of it, by the finger as by the keys", () => {
-    const shown = [];
-    Element.prototype.scrollIntoView = function (how) {
-      shown.push([this.textContent, how]);
-    };
-    try {
-      const picked = vi.fn();
-      const { getByRole } = render(<Pills label="Agent 的资料" options={[["a", "资料"], ["b", "别人"]]} value="a" onChange={picked} />);
-      fireEvent.click(getByRole("tab", { name: "别人" }));
-      fireEvent.keyDown(getByRole("tab", { name: "资料" }), { key: "End" });
-      expect(picked.mock.calls).toEqual([["b"], ["b"]]);
-      expect(shown).toEqual([["别人", { block: "nearest", inline: "nearest" }], ["别人", { block: "nearest", inline: "nearest" }]]);
-    } finally {
-      delete Element.prototype.scrollIntoView;
-    }
+  it("the chosen tab stands clear of the faded edge: when the page opens at it, by the finger and by the keys", () => {
+    // Three tabs of 100px in a row of 150px.
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function () {
+      const row = this.getAttribute("role") === "tablist" ? this : this.parentElement;
+      return this === row ? { left: 0, width: 150 } : { left: [...row.children].indexOf(this) * 100 - row.scrollLeft, width: 100 };
+    });
+    const tabs = [["a", "资料"], ["b", "记忆宫殿"], ["c", "别人"]];
+    const picked = vi.fn();
+    const { getByRole, rerender } = render(<Pills label="Agent 的资料" options={tabs} value="c" onChange={picked} />);
+    const row = getByRole("tablist");
+    expect(row.scrollLeft).toBe(175);
+    fireEvent.click(getByRole("tab", { name: "记忆宫殿" }));
+    fireEvent.keyDown(getByRole("tab", { name: "记忆宫殿" }), { key: "Home" });
+    expect(picked.mock.calls).toEqual([["b"], ["a"]]);
+    rerender(<Pills label="Agent 的资料" options={tabs} value="b" onChange={picked} />);
+    expect(row.scrollLeft).toBe(75);
   });
 
   it("a diagram taller than its box says it goes on below, and above once scrolled; the stylesheet fades those edges", () => {
