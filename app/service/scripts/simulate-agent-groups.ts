@@ -25,8 +25,8 @@ import { GROUP_CONTEXT_MESSAGES, labelledEntry, reserveCitations } from "../src/
 import { turnText } from "../src/agents/conversation.ts";
 import { decisionLines, HUSH, YES, type TranscriptLine } from "../src/agents/friends/continue.ts";
 import { candidates, closes, decideLine, EACH, GROUP_ASKED, groupQuestions, groupState, nothingToAdd, ROOM, rulesFor, toldToStop, waitingQuestion, whomItCalls } from "../src/agents/friends/group-decision.ts";
-import { answeredBy, owesPerson, placesAfter, placesToCheck, publicCard, type GroupCause } from "../src/agents/friends/groups.ts";
-import { saidOnce } from "../src/agents/friends/said-before.ts";
+import { answeredBy, owesPerson, placesAfter, placesToCheck, publicCard, seqsOf, type GroupCause } from "../src/agents/friends/groups.ts";
+import { saidOnce, spokenSince, yourTurn } from "../src/agents/friends/said-before.ts";
 import { contextBudget, ContextPlan, type ContextEntry } from "../src/agents/runtime/context.ts";
 import { detectLanguage } from "../src/agents/runtime/language.ts";
 import { FINAL_LINES, fitsSchema, LoopGuard, OVER_CAP, REPEATED, UNUSABLE, withFinalLine } from "../src/agents/runtime/loop.ts";
@@ -148,8 +148,9 @@ export interface Line { seq: number; who: string; agent: boolean; name: string; 
 export interface Turn { system: string; withoutTools: string; messages: ModelCall["messages"]; refs: RunRefs; mark: string }
 
 /** The request of one Agent's turn: the service's own system text, labels and context plan, put together as port-impl.ts `friendPlan` does
- * with what it reads from the database. An Agent here has the clock, no web search, no look and no notes. */
-export function groupTurn(room: Room, lines: readonly Line[], speaker: Member, cause: GroupCause, now: Date, once: (lines: readonly Line[]) => string[] = saidOnce): Turn {
+ * with what it reads from the database. An Agent here has the clock, no web search, no look and no notes. `told` false: without the line
+ * that names the Agents who have just spoken (scripts/try-echo.mjs). */
+export function groupTurn(room: Room, lines: readonly Line[], speaker: Member, cause: GroupCause, now: Date, once: (lines: readonly Line[]) => string[] = saidOnce, told = true): Turn {
   const seen = lines.slice(-GROUP_CONTEXT_MESSAGES);
   const words = once(seen);
   const shown = seen.map((l, i) => ({ ...l, text: words[i]! }));
@@ -172,6 +173,7 @@ export function groupTurn(room: Room, lines: readonly Line[], speaker: Member, c
   const system = systemFor(true, mark);
   const refs = new RunRefs({}, false);
   reserveCitations(refs, system, entries.map((entry, i) => ({ entry, speaker: shown[i]! })));
+  if (told && seqsOf(cause).length === 1) entries.push(...yourTurn(spokenSince(shown.map((l) => ({ seq: l.seq, agent: l.agent, as: l.who === speaker.id ? null : labelName(l.name, l.handle) })), cause.seq)));
   const context = new ContextPlan(entries, Math.min(contextBudget(100_000, MAX_OUTPUT, system), TURN_TOKENS));
   context.keepOlder();
   return { system: system.text, withoutTools: systemFor(false, mark).text, messages: context.build().messages, refs, mark };

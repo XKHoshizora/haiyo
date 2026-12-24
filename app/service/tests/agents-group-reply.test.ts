@@ -1,5 +1,6 @@
 import { noActivity } from "./helpers/no-activity.ts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { yourTurn } from "../src/agents/friends/said-before.ts";
 import { partTokens } from "../src/agents/runtime/context.ts";
 import { isRunEnd, NOTHING, type RunEnd, type RunTicket } from "../src/agents/runtime/port.ts";
 import { CARE, groupSystemText, systemPrompt, UNASKED_PASSAGE } from "../src/agents/runtime/prompt.ts";
@@ -882,6 +883,8 @@ describe("an Agent's reply that mentions another Agent", () => {
         parts: [
           { type: "text", text: `〔${m} mia｜群成员〕@helper_bot 请找人查一下` },
           { type: "text", text: `〔${m} 小助手｜Agent〕@other_bot 帮忙查一下明天的天气` },
+          // (The one who called it has just spoken: friends/said-before.ts.)
+          { type: "text", text: yourTurn(["小助手"])[0]!.text },
         ],
       },
     ]);

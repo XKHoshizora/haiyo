@@ -229,6 +229,8 @@ describe("as shipped", () => {
     expect(system.includes("OPEN_OWN_NOTE") && system.includes("安静了约 30 小时") && system.includes("下午茶")).toBe(true);
     expect(/VAULT_OWN_NOTE|ABOUT_OWNER_NOTE|ANOTHER_ROOM/.test(system + chat)).toBe(false);
     expect(chat.includes("新炉子到了。")).toBe(true);
+    // It answers no line, so it is not told that what the others said has been read (friends/said-before.ts).
+    expect(chat.includes("轮到你说了")).toBe(false);
     // The owner can see which note went out with it, as for any conversation with others.
     expect((await db.query("select jsonb_array_length(shown_notes)::int as n from agent_runs where id = $1", [run.id])).rows).toEqual([{ n: 1 }]);
     // Nobody took it up: the next look waits twice as long as this one did. Somebody answering ends that.
