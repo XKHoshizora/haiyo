@@ -142,7 +142,7 @@ async function openAgentPalace(svc, record = AGENT, others = []) {
 
 const room = (name) => document.querySelector(`section[aria-label="${name}"]`);
 const inRoom = (name) => within(room(name));
-const rowsOf = (scope) => [...scope.querySelectorAll("li.memory-row")];
+const rowsOf = (scope) => [...scope.querySelectorAll("li.memory-row")].filter((li) => !li.hidden);
 const rowWith = (scope, text) => rowsOf(scope).find((li) => li.textContent.includes(text));
 /** Deletes a row the two-step way: 删除, then 确定删除. */
 const del = async (row) => {
@@ -237,11 +237,40 @@ describe("the 关于我 room on the Settings page", () => {
     expect(inRoom("关于我").getByText("没有找到")).toBeTruthy();
     typeInto(box(), "");
     expect(rowsOf(room("关于我"))).toHaveLength(11);
+    // (Those not found are hidden, against the row's own `display`.)
+    expect(rulesFor(stylesheet(), ".memory-row[hidden]", null)[0]?.decl.display).toBe("none");
     // As wide as the notes under it: the lists' own margins at its sides are not kept here.
     expect(rulesFor(stylesheet(), ".memory-room .search", null)[0]?.decl.margin).toBe("0 0 12px");
     cleanup();
     await openPalace(service({ notes: many.slice(0, 10), limit: 1000 }));
     expect(box()).toBeNull();
+  });
+
+  it("a note I am changing that the search hides and shows again is as I left it: still being saved, still locked, the search still mine to type in", async () => {
+    const answer = deferred();
+    const many = Array.from({ length: 11 }, (_, i) => note(`n${i}`, `第 ${i} 条`));
+    const patchMemoryNote = vi.fn(() => answer.promise);
+    await openPalace(service({ notes: many, limit: 1000, over: { patchMemoryNote } }));
+    const scope = room("关于我");
+    const search = inRoom("关于我").getByRole("searchbox", { name: "搜索记下的内容" });
+    await click(within(rowWith(scope, "第 3 条")).getByRole("button", { name: "编辑" }));
+    const box = () => inRoom("关于我").getByRole("textbox", { name: "编辑这条笔记" });
+    typeInto(box(), "第三条，改过");
+    await click(inRoom("关于我").getByRole("button", { name: "保存" }));
+    expect(box().readOnly).toBe(true);
+    search.focus();
+    typeInto(search, "第 5");
+    expect(rowsOf(scope)).toHaveLength(1);
+    typeInto(search, "");
+    expect(rowsOf(scope)).toHaveLength(11);
+    expect(document.activeElement).toBe(search);
+    expect(box().value).toBe("第三条，改过");
+    expect(box().readOnly).toBe(true);
+    expect(inRoom("关于我").getByRole("button", { name: "保存" }).disabled).toBe(true);
+    await act(async () => answer.resolve({}));
+    await flush();
+    expect(patchMemoryNote).toHaveBeenCalledTimes(1);
+    expect(inRoom("关于我").queryByRole("textbox", { name: "编辑这条笔记" })).toBeNull();
   });
 
   it("an empty vault still says 保险箱 · 0 条", async () => {
