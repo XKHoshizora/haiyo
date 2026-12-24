@@ -160,7 +160,8 @@ export function ContactsList() {
                 </span>
                 <span className="row-sub">
                   <span className="row-preview">
-                    {r.kind === "incoming" ? "申请添加你为好友" : "你发起的申请"} · {expiryText(r.expiresAt, now, r.createdAt)}
+                    {/* (A lapsed one says so once, in its tag.) */}
+                    {r.kind === "incoming" ? "申请添加你为好友" : "你发起的申请"}{lapsed(r) ? "" : ` · ${expiryText(r.expiresAt, now, r.createdAt)}`}
                   </span>
                 </span>
               </span>
@@ -289,7 +290,7 @@ export function ContactCard() {
               <Avatar id={id} size={36} />
               <div className="member-body">
                 <strong>{request.mine ? `你申请加${who.name}为好友` : "申请添加你为好友"}</strong>
-                <p className="muted">{`${request.at} · ${lapsed ? LAPSED : expiryText(request.expiresAt, now, request.createdAt)}`}</p>
+                <p className="muted">{lapsed ? request.at : `${request.at} · ${expiryText(request.expiresAt, now, request.createdAt)}`}</p>
               </div>
               {lapsed ? <Tag tone="muted">{LAPSED}</Tag> : <Tag tone={REL[rel][1]}>{REL[rel][0]}</Tag>}
               <div className="member-actions">

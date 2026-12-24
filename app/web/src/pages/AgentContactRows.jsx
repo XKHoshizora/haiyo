@@ -76,7 +76,7 @@ function AgentsAskRow({ row, now }) {
           <span className="row-name">{askText(state, row, lapsed)}</span>
           {lapsed && <Tag tone="muted">已过期</Tag>}
         </span>
-        {row.until && (
+        {row.until && !lapsed && (
           <span className="row-sub">
             <span className="row-preview">{untilText(row.until, now)}</span>
           </span>
@@ -149,13 +149,18 @@ export function AgentContactRows({ query }) {
           </span>
         </li>
       ))}
+      {/* (One past its deadline, held until the next fetch drops it, waits for nobody: its tag says 已过期, and only that.) */}
       {asked.map((r) => (
         <li key={`asked:${r.agentId}`} className="social-row">
-          {identity(r, <Tag tone="pending">等主人同意</Tag>,
-            <span className="row-sub">
-              <span className="row-preview">{r.until ? untilText(r.until, now) : "等主人同意"}</span>
-            </span>
-          )}
+          {isPast(r.until, now)
+            ? identity(r, <Tag tone="muted">已过期</Tag>)
+            : identity(r, <Tag tone="pending">等主人同意</Tag>,
+                r.until && (
+                  <span className="row-sub">
+                    <span className="row-preview">{untilText(r.until, now)}</span>
+                  </span>
+                ),
+              )}
         </li>
       ))}
       {agentsAsks.length > 0 && <li className="rows-label">{CONTACTS_SENT_TITLE}</li>}

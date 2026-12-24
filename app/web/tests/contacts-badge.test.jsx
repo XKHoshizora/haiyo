@@ -167,17 +167,17 @@ describe("the number on 通讯录", () => {
     expect(badgeOf(contactsEntry())).toBeNull();
     expect(transport.log.filter((x) => x === "social").length).toBe(fetches);
     await goContacts();
-    expect(screen.getByText("小陈", { selector: ".row-name" }).closest("button").querySelector(".row-preview").textContent).toBe("申请添加你为好友 · 已过期");
+    expect(screen.getByText("小陈", { selector: ".row-name" }).closest("button").querySelector(".tag").textContent).toBe("已过期");
   });
 
   it("the number and the list opened 30 s later agree about 已过期 at every instant (one clock for both)", async () => {
     await openApp({ sync: baseSync, social: socialWith({ incoming: [request("r1", PEOPLE[CY], { expiresAt: at(70_000) })] }) });
     await elapse(30_000);
     await goContacts();
-    const preview = () => screen.getByText("小陈", { selector: ".row-name" }).closest("button").querySelector(".row-preview").textContent;
+    const tag = () => screen.getByText("小陈", { selector: ".row-name" }).closest("button").querySelector(".tag").textContent;
     const seen = [];
     for (let step = 0; step < 10; step += 1) {
-      const expired = preview().endsWith("已过期");
+      const expired = tag() === "已过期";
       expect(badgeOf(contactsEntry()) === null, `at ${30 + step * 10} s`).toBe(expired);
       seen.push(expired);
       await elapse(10_000);

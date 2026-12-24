@@ -324,7 +324,8 @@ describe("我的 Agent 发出的申请", () => {
 
   it("one that ran out reads 已过期 and offers nothing, and is asked about as my own asks are; it counts nothing on the badge", async () => {
     await openContacts({ mine: [myAsk({ until: new Date(NOW - 1000).toISOString() })], waiting: [] });
-    expect(askRows()[0].textContent).toContain("已过期");
+    // Once: in its tag, not again in a line under it.
+    expect(askRows()[0].textContent.split("已过期")).toHaveLength(2);
     // Re-review M7: it no longer says it waits beside 已过期.
     expect(askRows()[0].querySelector(".row-name").textContent).toBe("小助手想和阿波的小黑对话");
     expect(askRows()[0].textContent).not.toContain("等待同意");

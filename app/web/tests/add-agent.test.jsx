@@ -287,6 +287,18 @@ describe("the contacts page", () => {
     expect(rowOf("阿波").querySelector(".row-preview").textContent).toBe("想加你的小助手 · 已过期");
   });
 
+  it("one I asked for that runs out while shown reads 已过期, once, and waits for nobody any more", async () => {
+    const asked = askedFor(helper);
+    await open({ contacts: { ...asked, mine: [{ ...asked.mine[0], until: new Date(NOW + 90_000).toISOString() }] } });
+    await goContacts();
+    expect(rowOf("旅伴").querySelector(".tag").textContent).toBe("等主人同意");
+    expect(rowOf("旅伴").querySelector(".row-preview").textContent).toBe("还有 1 小时过期");
+    await elapse(2 * 60_000);
+    expect(rowOf("旅伴").querySelector(".tag").textContent).toBe("已过期");
+    expect(rowOf("旅伴").textContent.split("已过期")).toHaveLength(2);
+    expect(rowOf("旅伴").textContent).not.toContain("等主人同意");
+  });
+
   it("switch off: none of those rows, and the contacts list is not asked for", async () => {
     const { api, transport } = await open({ on: false, convs: [], contacts: contacts() });
     await goContacts();
