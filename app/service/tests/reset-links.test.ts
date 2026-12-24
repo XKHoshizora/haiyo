@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { keptResetLink } from "../src/auth/reset-links.ts";
+import { keptResetLink, RESET_LINKS } from "../src/auth/reset-links.ts";
 import { api, mailLink, signIn, signUp } from "./helpers/actors.ts";
 import { useApp } from "./helpers/harness.ts";
 
@@ -17,7 +17,8 @@ async function askedFor(handle: string) {
   return { person, token: new URLSearchParams(link.split("?")[1]).get("token")! };
 }
 const reset = (token: string, newPassword = NEW) => api(app, null, "POST", "/api/auth/reset-password", { newPassword, token });
-const kept = async () => (await db.query<{ identifier: string }>(`select identifier from verification order by "createdAt"`)).rows.map((r) => r.identifier);
+/** The reset links that stand there; the table notes other things too (the browser somebody registered in: src/auth/signup-browser.ts). */
+const kept = async () => (await db.query<{ identifier: string }>(`select identifier from verification where ${RESET_LINKS} order by "createdAt"`)).rows.map((r) => r.identifier);
 
 test("the table keeps the hash of a reset link, and the link in the mail works", async () => {
   const { person, token } = await askedFor("kept_hashed");
@@ -42,7 +43,7 @@ test("nothing that stands in the table is accepted as a link, whole or in part",
 
 test("a link asked for before links were hashed still works once, and ends the account's others of both forms", async () => {
   const { person, token } = await askedFor("asked_before");
-  await db.query("update verification set identifier = $1", [`reset-password:${token}`]);
+  await db.query(`update verification set identifier = $1 where ${RESET_LINKS}`, [`reset-password:${token}`]);
   await api(app, null, "POST", "/api/auth/request-password-reset", { email: person.email });
   expect(await kept()).toHaveLength(2);
   expect((await reset(token)).status).toBe(200);

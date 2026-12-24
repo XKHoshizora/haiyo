@@ -87,11 +87,12 @@ export async function markUsed(q: Queryable, agent: Learner, conversationId: str
   return { marked, refused: claims.length - marked };
 }
 
-/** A used note as its owner is shown it under the reply: in the words the reply was given. */
+/** A used note as its owner is shown it under the reply: in the words the reply was given, with its version for what they do to it there. */
 export interface UsedNote {
   kind: NoteKind;
   id: string;
   text: string;
+  updatedAt: string;
 }
 
 /**
@@ -107,8 +108,8 @@ export interface UsedNote {
 export async function usedNotesOf(q: Queryable, readerIds: ReadonlyArray<string>, messageIds: ReadonlyArray<string>): Promise<Map<string, UsedNote[]>> {
   const out = new Map<string, UsedNote[]>();
   if (readerIds.length === 0 || messageIds.length === 0) return out;
-  const { rows } = await q.query<{ reader_id: string; message_id: string; kind: NoteKind; id: string; text: string }>(
-    `select a.owner_id as reader_id, u.message_id::text as message_id, n.kind, n.id, n.text
+  const { rows } = await q.query<{ reader_id: string; message_id: string; kind: NoteKind; id: string; text: string; updated_at: Date }>(
+    `select a.owner_id as reader_id, u.message_id::text as message_id, n.kind, n.id, n.text, n.updated_at
        from note_uses u
        join principals a on a.id = u.agent_id and a.owner_id = any($1::uuid[])
        join agents keeps on keeps.principal_id = u.agent_id and keeps.memory
@@ -116,9 +117,9 @@ export async function usedNotesOf(q: Queryable, readerIds: ReadonlyArray<string>
        join agent_conversations ac on ac.agent_id = u.agent_id and ac.conversation_id = m.conversation_id
        join agent_runs run on ${postingRun("m", "run")} and m.client_txn = run.id::text
        join lateral (
-         select 'owner' as kind, o.id, o.text, ${exactTs("o.updated_at")} as version from owner_notes o where o.id = u.owner_note_id and o.owner_id = a.owner_id
+         select 'owner' as kind, o.id, o.text, o.updated_at, ${exactTs("o.updated_at")} as version from owner_notes o where o.id = u.owner_note_id and o.owner_id = a.owner_id
          union all
-         select 'self', g.id, g.text, ${exactTs("g.updated_at")} from agent_notes g where g.id = u.agent_note_id and g.agent_id = u.agent_id
+         select 'self', g.id, g.text, g.updated_at, ${exactTs("g.updated_at")} from agent_notes g where g.id = u.agent_note_id and g.agent_id = u.agent_id
        ) n on run.shown_notes @> jsonb_build_array(jsonb_build_object('kind', n.kind, 'id', n.id, 'version', n.version))
       where u.message_id = any($2::bigint[])
       order by u.created_at, n.id`,
@@ -126,7 +127,7 @@ export async function usedNotesOf(q: Queryable, readerIds: ReadonlyArray<string>
   );
   for (const r of rows) {
     const key = `${r.reader_id}|${r.message_id}`;
-    out.set(key, [...(out.get(key) ?? []), { kind: r.kind, id: r.id, text: r.text }]);
+    out.set(key, [...(out.get(key) ?? []), { kind: r.kind, id: r.id, text: r.text, updatedAt: r.updated_at.toISOString() }]);
   }
   return out;
 }

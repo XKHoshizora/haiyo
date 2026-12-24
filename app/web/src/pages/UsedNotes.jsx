@@ -3,13 +3,16 @@
 // already do to a note: 改一下 (its text) and 忘掉 (delete it, in two steps). The service sends the list to the Agent's owner alone, only
 // here, and only once the mark was proved (the reply's run carried that note); it appears after the Agent's next review, some minutes
 // after the reply — nothing here says "now" — and is not sent any more once the note was changed (改一下 too: the reply never saw the new
-// words), so after an edit the line stays as it is until the messages are read again, and is then gone. Unlike a social reply's 「能参考」 line, this one does say used: there the claim could not be
-// tied to anything, here it is one note, checked against what the reply was given.
+// words), so after an edit the line stays as it is until the messages are read again, and is then gone. Both writes are held to the version
+// the reply was given (409 `note_changed`: changed since — nothing is written, what was typed stays, and the row says where the note is as it
+// is now). Unlike a social reply's 「能参考」 line, this one does say used: there the claim could not be tied to anything, here it is one
+// note, checked against what the reply was given.
 import React, { useId, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { Btn } from "../ui/primitives.jsx";
 import { ChevronDown } from "../icons.js";
 import { useConfirmClick } from "../ui/useConfirmClick.js";
+import { CHANGED_SINCE, MemoryLink, SEE_IN_MEMORY } from "./ShownNotes.jsx";
 
 /** The collapsed line: the note itself when it is one, else how many. */
 export const usedLine = (notes) => (notes.length === 1 ? `用上了刚记下的：${notes[0].text}` : `用上了刚记下的 ${notes.length} 条记忆`);
@@ -32,6 +35,7 @@ function ForgetButton({ disabled, onForget }) {
 function UsedNoteRow({ note, agentId }) {
   const { actions } = useStore();
   const [text, setText] = useState(note.text);
+  const [version, setVersion] = useState(note.updatedAt);
   const [draft, setDraft] = useState(null);
   const [gone, setGone] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -44,7 +48,16 @@ function UsedNoteRow({ note, agentId }) {
     const res = await call();
     setBusy(false);
     if (res.ok) done(res.value);
-    else setError(res.text ?? "");
+    else if (res.error?.code === "note_changed") {
+      setError(
+        <>
+          {CHANGED_SINCE} ·{" "}
+          <MemoryLink kind={note.kind} agentId={agentId}>
+            {SEE_IN_MEMORY}
+          </MemoryLink>
+        </>,
+      );
+    } else setError(res.text ?? "");
   };
   if (gone) {
     return (
@@ -58,9 +71,10 @@ function UsedNoteRow({ note, agentId }) {
     event.preventDefault();
     if (!typed || typed === text) return setDraft(null);
     run(
-      () => actions.patchMemoryNote(room, note.id, { text: typed }),
+      () => actions.patchMemoryNote(room, note.id, { text: typed, updatedAt: version }),
       (saved) => {
         setText(typeof saved?.text === "string" ? saved.text : typed);
+        setVersion(saved?.updatedAt);
         setDraft(null);
       },
     );
@@ -71,7 +85,7 @@ function UsedNoteRow({ note, agentId }) {
         <>
           <span className="shown-note-text">{text}</span>
           <Btn small disabled={busy} onClick={() => setDraft(text)}>{EDIT}</Btn>
-          <ForgetButton disabled={busy} onForget={() => run(() => actions.deleteMemoryNote(room, note.id), () => setGone(true))} />
+          <ForgetButton disabled={busy} onForget={() => run(() => actions.deleteMemoryNote(room, note.id, version), () => setGone(true))} />
         </>
       ) : (
         <form className="shown-note-edit" onSubmit={save}>
