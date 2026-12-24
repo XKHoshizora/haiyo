@@ -1930,6 +1930,22 @@ describe("a new topic", () => {
     expect(divider.textContent).toBe("新话题");
   });
 
+  it("then the chat is shown at it: the panel that lies over the chat on a phone is gone, and the reader scrolled up is taken there", async () => {
+    await openAgentChat();
+    await openDetails();
+    expect(document.querySelector(".side-col")).not.toBeNull();
+    const shown = vi.fn();
+    vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function here() {
+      shown(this.dataset?.msg);
+    });
+    await click(within(document.querySelector(".side-col")).getByRole("button", { name: "开始新话题" }));
+    await click(within(dialog()).getByRole("button", { name: "开始新话题" }));
+    await elapse(60);
+    expect(document.querySelector(".side-col")).toBeNull();
+    expect(storedLi(3).textContent).toBe("新话题");
+    expect(shown).toHaveBeenCalledWith("m3");
+  });
+
   it("a topic notice from the history is a divider too; a deleted Agent offers no new topic", async () => {
     await openAgentChat({
       agent: { deleted: true },

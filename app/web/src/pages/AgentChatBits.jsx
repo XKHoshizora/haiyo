@@ -14,6 +14,7 @@ import { ENDED_IN_GROUP, externalFailureText, retryOffered } from "../data/viewm
 import { ACTIVITY_ASK } from "../data/errandCopy.js";
 import { notKeptLine } from "../data/memoryPhrases.js";
 import { nameOf, ownerOf, publishBlock } from "../state/selectors.js";
+import { useUp } from "../state/appHistory.js";
 import { GrowingText, StreamingAgentText } from "../ui/AgentText.jsx";
 import { CitesContext } from "../ui/cites.jsx";
 import { PictureWaitBox } from "../ui/PictureWait.jsx";
@@ -22,6 +23,7 @@ import { DRAWING_LINE, PICTURE_BOX_AFTER_MS, PICTURE_USUAL_MS, pictureArrives, p
 import { REVEAL_END_MS, REVEAL_FINISH_MS } from "../ui/reveal.js";
 import { Avatar, Btn, Field, IconBtn, Modal, Notice, Reason, Tag, focusInvalid } from "../ui/primitives.jsx";
 import { refusalText, settled, useAction, useNow } from "./useAction.js";
+import { useJumpTo } from "./useJumpTo.js";
 import { PROVIDERS_PAGE, agentLevel, hasBalance, modelKey, openModelChoice, siteModelOf } from "./ModelPicker.jsx";
 import { RotateCw, Sparkles, Square, X } from "../icons.js";
 import { PERSONA_MAX, chars, profileProblems } from "./agentProfile.js";
@@ -733,13 +735,19 @@ export function TopicDivider({ msg }) {
   );
 }
 
-/** Asks before starting a new topic in the Agent's conversation. */
+/** Asks before starting a new topic in the Agent's conversation; then the chat is shown where it began, without the panel it was asked in. */
 export function NewTopicModal({ conv, onClose }) {
   const { state, actions } = useStore();
   const { busy, run } = useAction();
+  const up = useUp();
+  const jumpTo = useJumpTo();
+  const here = useMounted();
   const confirm = async () => {
     const res = await run("topic", () => settled(actions.resetTopic(conv.id)), refusalText);
-    if (res.ok) onClose();
+    if (!res.ok || !here.current) return;
+    if (state.nav.detailsOpen) up();
+    onClose();
+    jumpTo(conv.id, res.value.message.seq);
   };
   return (
     <Modal

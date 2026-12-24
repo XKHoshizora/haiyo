@@ -2724,8 +2724,9 @@ Agent (you are told nothing: you closed it). A group you are not a current membe
 
 *Session: required.* Body: none or `{}`. Starts a new topic (spec 6.2 "新话题"): a `topic_reset` notice from you is
 appended (see System notices), and from then on the Agent's replies are given only what comes after the latest such
-notice (Agents and runs). History, search and unread counts are unchanged; two in a row are fine. → 201
-`{"message": WireMessage}` (the notice; it is also pushed). Allowed while the Agent is paused; 403 `cannot_send`
+notice (Agents and runs). History, search and unread counts are unchanged. With nothing said since the last one, that one is the
+answer and nothing is written: pressed twice, on one device or two, it is one new topic. → 201
+`{"message": WireMessage}` (the notice; a new one is also pushed). Allowed while the Agent is paused; 403 `cannot_send`
 `{"reason": "agent_deleted"}` once it is deleted. It starts no reply, and a reply already under way goes on with what it
 was given (the old topic); a reply still queued is given the new topic, so one with nothing after the notice to answer
 ends `cancelled` with no error. The Agent's rolling summary of the conversation (Agents and runs, The rolling summary) is
