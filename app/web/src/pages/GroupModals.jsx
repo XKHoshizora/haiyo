@@ -162,11 +162,11 @@ export function AddMemberModal({ conv, onClose }) {
   const shown = offered.filter((id) => matchesPerson(state.people[id], query));
   const agents = friendsOnly ? [] : myAgents(state).filter((a) => !a.deleted && !conv.members.includes(a.id));
   const shownAgents = agents.filter((a) => matchesPerson(a, query));
+  // (The service refuses the 501st without a reason. The page sees it coming: the last place may have been taken while this list was open.)
+  const full = groupFull(conv.members.length);
 
-  /** Why a person was not added. The service refuses without a reason; that the group is full is the one the page sees for itself. */
-  const personRefused = (e) => groupErrorText("add", e?.code === "forbidden" && groupFull(conv.members.length) ? { ...e, code: "group_full" } : e);
   const add = async (id) => {
-    const res = await run(id, () => actions.addMember(conv.id, id), (e) => (isAgent(state, id) ? groupErrorText("addAgent", e) : personRefused(e)));
+    const res = await run(id, () => actions.addMember(conv.id, id), (e) => groupErrorText(isAgent(state, id) ? "addAgent" : "add", e));
     if (res.ok) {
       setAdded((list) => [...list, id]);
       dispatch({ type: "toast", text: `已添加${nameOf(state, id)}` });
@@ -174,7 +174,7 @@ export function AddMemberModal({ conv, onClose }) {
   };
   const addButton = (id) => (
     <div className="member-actions">
-      <Btn small variant="primary" disabled={busy !== null || added.includes(id)} onClick={() => add(id)}>
+      <Btn small variant="primary" disabled={full || busy !== null || added.includes(id)} onClick={() => add(id)}>
         {added.includes(id) ? "已添加" : busy === id ? "添加中…" : "添加"}
       </Btn>
     </div>
@@ -182,6 +182,7 @@ export function AddMemberModal({ conv, onClose }) {
   return (
     <Modal title="添加成员" onClose={onClose} footer={<Btn onClick={onClose}>完成</Btn>}>
       <SearchField value={query} onChange={setQuery} label={friendsOnly ? "搜索好友" : "搜索好友或我的 Agent"} />
+      {full && <p className="muted" role="status">{groupErrorText("add", { code: "group_full" })}</p>}
       {offered.length === 0 && agents.length === 0 && <p className="muted">{friendsOnly ? "没有可以添加的好友：你的好友都已在群里，或被你拉黑了。" : "没有可以添加的好友或 Agent：你的好友都已在群里，或被你拉黑了，你的 Agent 也都已在群里。"}</p>}
       {offered.length + agents.length > 0 && shown.length + shownAgents.length === 0 && <p className="muted">{friendsOnly ? "没有找到匹配的好友。" : "没有找到匹配的好友或 Agent。"}</p>}
       <ul className="member-rows people-rows" aria-label="可添加的好友">

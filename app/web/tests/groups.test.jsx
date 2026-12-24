@@ -510,14 +510,36 @@ describe("adding members", () => {
     expect(within(dialog()).getByRole("button", { name: "添加" }).disabled).toBe(false);
   });
 
-  it("a group that the page sees is full says so: that is no news of the person", async () => {
-    const crowd = Array.from({ length: 499 }, (_, i) => MEMBER(`00000000-0000-4000-8000-1${String(i).padStart(11, "0")}`));
-    const full = () => syncOf([direct(D1, ANN), group(G1, { members: [MEMBER(ME_ID, true), ...crowd], lastSeq: 1, readSeq: 1 })], [wire(G1, 1, ANN, "大家好")]);
-    await openApp({ sync: full, social: social(), api: { addMember: vi.fn(async () => Promise.reject(apiError(403, "forbidden"))) } });
+  const FULL = "群里已满 500 人，不能再添加。";
+  /** The group with `count` members, me its creator, nobody else known by name. */
+  const crowded = (count) => () => {
+    const others = Array.from({ length: count - 1 }, (_, i) => MEMBER(`00000000-0000-4000-8000-1${String(i).padStart(11, "0")}`));
+    return syncOf([direct(D1, ANN), group(G1, { members: [MEMBER(ME_ID, true), ...others], lastSeq: 1, readSeq: 1 })], [wire(G1, 1, ANN, "大家好")]);
+  };
+
+  it("a full group offers no 添加成员 and says why in its place; with a place free it is there again", async () => {
+    const { env, transport } = await openApp({ sync: crowded(500), social: social() });
+    await openProfile();
+    expect(inSide().queryByRole("button", { name: "添加成员" })).toBeNull();
+    expect(sideText()).toContain(FULL);
+    env.sync = crowded(499);
+    await push(transport, { type: "conversation", id: G1 });
+    await flush();
+    expect(button("添加成员")).toBeTruthy();
+    expect(sideText()).not.toContain(FULL);
+  });
+
+  it("the last place taken while the list is open: the list says so and nobody in it can be pressed", async () => {
+    const addMember = vi.fn();
+    const { env, transport } = await openApp({ sync: crowded(499), social: social(), api: { addMember } });
     await openProfile();
     await click(button("添加成员"));
-    await click(within(dialog()).getAllByRole("button", { name: "添加" })[0]);
-    expect(toastText()).toBe("群里已满 500 人，不能再添加。");
+    expect(dialog().textContent).not.toContain(FULL);
+    env.sync = crowded(500);
+    await push(transport, { type: "conversation", id: G1 });
+    await flush();
+    expect(dialog().textContent).toContain(FULL);
+    for (const add of within(dialog()).getAllByRole("button", { name: "添加" })) expect(add.disabled).toBe(true);
   });
 });
 
