@@ -68,7 +68,7 @@ describe("找人", () => {
     it(`a reader of the person's page without ${permission} sees no control for ${command}`, async () => {
       const server = peopleServer({ [`GET /api/admin/people/${MIKA}`]: () => ({ json: { ...SUMMARY, disabled } }) }, ALL_PERMISSIONS.filter((p) => p !== permission));
       renderApp(server, `/people/${MIKA}`);
-      await screen.findByText("+500", {}, { timeout: 4000 });
+      await screen.findByText("+500");
       expect(screen.queryByRole("button", { name: label })).toBeNull();
       expect(server.to("POST", `/api/admin/commands/${command}`)).toHaveLength(0);
     });

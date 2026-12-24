@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import { calibrate as run, CALIBRATE as SCRIPT } from "./helpers/calibrate-errands.ts";
 
 /**
  * scripts/calibrate-errands.mjs: `--check` over a checkout of its own (`--root`), with tiny synthetic bench files; and
@@ -14,7 +15,6 @@ import { afterEach, describe, expect, it } from "vitest";
  */
 
 const SERVICE = join(dirname(fileURLToPath(import.meta.url)), "..");
-const SCRIPT = join(SERVICE, "scripts", "calibrate-errands.mjs");
 const REAL_CLASSES = JSON.parse(readFileSync(join(SERVICE, "calibration", "errand-classes.json"), "utf8")) as Classes;
 
 type ClassEntry = {
@@ -183,11 +183,6 @@ function writeContinuesClassesFile(root: string, c: Classes, lines?: string[]): 
   writeFileSync(join(root, "app", "service", "calibration", "errand-continues.jsonl.classes.txt"), (lines ?? c.benches.continues.classes.map((x) => `${x.key}\t${x.description}`)).join("\n") + "\n");
 }
 
-function run(root: string, ...args: string[]): { status: number | null; out: string } {
-  const r = spawnSync(process.execPath, [SCRIPT, "--root", root, ...args], { encoding: "utf8" });
-  return { status: r.status, out: `${r.stdout}${r.stderr}` };
-}
-
 /**
  * calibration.md with bounds filled in, as the controller does: the value at the end of the bound's row under "## 上限"
  * replaced (whatever it was: `—`, or the registered number the route rows come with).
@@ -217,7 +212,7 @@ type Wording = {
   thresholds: string[];
 };
 type Wordings = { _doc: string[]; file: string; wordings: Record<string, Wording>; pieces: { name: string; raw: string }[]; thresholds: Record<string, { wording: string; rule: string }> };
-const wordings = (): Wordings => JSON.parse(spawnSync(process.execPath, [SCRIPT, "--wordings"], { encoding: "utf8" }).stdout) as Wordings;
+const wordings = (): Wordings => JSON.parse(run(join(SERVICE, "..", ".."), "--wordings").out) as Wordings;
 
 /**
  * A judge.ts as the export asks: every wording's instructions as a double-quoted constant, a choice's options as an object
@@ -840,8 +835,7 @@ describe("calibrate-errands --check", () => {
     const good = run(root, "--check");
     expect(good.status, good.out).toBe(0);
     expect(good.out).toMatch(/\[wording\] 和 src\/errands\/judge\.ts 一致（检查了 \d+ 处）/);
-    // (Twenty runs of the script, each a process of its own: allowed longer than the default under load.)
-  }, 60_000);
+  });
 
   it("compares calibration/errand-wordings.json with the script's export when it is there", () => {
     const { root } = checkout();
@@ -2886,7 +2880,7 @@ describe("the continuation bench (J2)", () => {
     }, "日文的样本要至少 1 条");
     failsWith("class", (root, c) => writeContinuesClassesFile(root, c, c.benches.continues.classes.map((x) => x.key).reverse()), "errand-continues.jsonl.classes.txt");
     failsWith("class", (root) => rmSync(join(cal(root), "errand-continues.jsonl.classes.txt")), "缺少 errand-continues.jsonl.classes.txt");
-  }, 60_000);
+  });
 
   it("--wordings exports CONTINUES: the controller's question, seven options in order, positive answer, state { report, said }, continuesAt by the lowest step with zero wrong pass; judge.ts holds it", () => {
     const w = wordings();
@@ -2918,7 +2912,7 @@ describe("the continuation bench (J2)", () => {
     expect(run(root, "--check").status).toBe(0);
     // The real judge.ts holds it (the real checkout's --check compares every wording).
     expect(readFileSync(join(SERVICE, "src", "errands", "judge.ts"), "utf8")).toContain(JSON.stringify(x.instructions));
-  }, 60_000);
+  });
 
   const measure = (root: string, url: string, ...args: string[]) =>
     new Promise<{ code: number; out: string }>((done) => {

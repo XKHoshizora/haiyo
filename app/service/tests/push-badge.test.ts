@@ -6,7 +6,7 @@ import { createApnsClient, type ApnsClient, type ApnsNotification } from "../src
 import { BADGE_COUNTS_MAX, BADGE_DEBOUNCE_MS, BADGE_QUIET_MS, BADGE_TIMERS_MAX, BANNER_KEPT_MS, createNotifier, namedPayload, type Notifier, type NotifierDeps, type PushStats } from "../src/push/notify.ts";
 import { PUSH_PAYLOAD_BYTES } from "../src/push/preview.ts";
 import { unreadTotal } from "../src/sync/unread.ts";
-import { api, befriend, cookieHeaderFrom, group, signIn, signUp, type Actor } from "./helpers/actors.ts";
+import { api, befriend, cookieHeaderFrom, group as newGroup, signIn, signUp, type Actor } from "./helpers/actors.ts";
 import { fakeApns, type FakeApns } from "./helpers/apns.ts";
 import { testClock, useApp } from "./helpers/harness.ts";
 import { connect } from "./helpers/ws.ts";
@@ -55,6 +55,12 @@ const anotherSession = async (who: Actor): Promise<Actor> => ({ ...who, cookie: 
 const phone = async (who: Actor, token = randomBytes(32).toString("hex")): Promise<string> => {
   expect((await api(app, who, "POST", "/api/push/devices", { token, env: "production" })).status).toBe(200);
   return token;
+};
+/** A group whose invitations were announced: none of them reaches a phone registered after it. */
+const group = async (...o: Parameters<typeof newGroup>): Promise<string> => {
+  const id = await newGroup(...o);
+  await app.push.idle();
+  return id;
 };
 let txn = 0;
 const say = async (who: Actor, conv: string, text: string): Promise<number> => {

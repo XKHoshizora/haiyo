@@ -1,4 +1,4 @@
-import { execFile, spawnSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import { calibrate as run, CALIBRATE as SCRIPT } from "./helpers/calibrate-errands.ts";
 
 /**
  * J3a: the recipient bench (calibration/errand-who.jsonl) and `--experiment-who` of scripts/calibrate-errands.mjs — `--check` of the
@@ -14,7 +15,6 @@ import { afterEach, describe, expect, it } from "vitest";
  */
 
 const SERVICE = join(dirname(fileURLToPath(import.meta.url)), "..");
-const SCRIPT = join(SERVICE, "scripts", "calibrate-errands.mjs");
 const REAL = JSON.parse(readFileSync(join(SERVICE, "calibration", "errand-classes.json"), "utf8")) as { benches: Record<string, WhoSpec> };
 
 type Cls = { key: string; description: string; aliases: string[]; named: [number, number]; recipients: [number, number]; fewer?: boolean; ambiguous?: boolean; groups?: boolean };
@@ -38,11 +38,6 @@ afterEach(() => {
 const langOf = (t: string) => (/[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(t) ? "ja" : /\p{Script=Han}/u.test(t) ? "zh" : /[A-Za-z]{2,}/.test(t) ? "en" : "");
 const fold = (s: string) => s.normalize("NFKC").toLowerCase().replace(/[\s\p{P}\p{S}]/gu, "");
 const template = (r: Row) => fold([...r.named].sort((a, b) => b.length - a.length).reduce((s, span) => s.split(span).join(""), r.said));
-
-const run = (root: string, ...args: string[]) => {
-  const r = spawnSync(process.execPath, [SCRIPT, "--root", root, ...args], { encoding: "utf8" });
-  return { status: r.status, out: `${r.stdout}${r.stderr}` };
-};
 
 /** A table of three classes from the real one (plain_single, common_word_alone, reordered), four items a class. */
 function smallSpec(): WhoSpec {
@@ -206,7 +201,7 @@ describe("the recipient bench (J3a): errand-who.jsonl", () => {
     failsWith("held-out", "要正好留出一半", change("a1", (r) => ({ ...r, heldout: true })));
     // The classes file.
     failsWith("class", "errand-who.jsonl.classes.txt", FIXTURE, undefined, ["reordered", "plain_single", "common_word_alone"]);
-  }, 60_000);
+  });
 });
 
 // ---------- --experiment-who against a scripted judge
@@ -256,7 +251,7 @@ type Reading = { reading: string; at: number; missed: number; false: number; los
 type Out = { calls: { intent: number; who: number; intent_others: number; whoNeeded: number; missing: { intent: number; who: number; intent_others: number } }; readings: Reading[]; rule: { b: number | null; c: number | null }; items: { id: string; who: unknown }[] };
 
 describe("calibrate-errands --experiment-who (J3a)", () => {
-  const intentText = (): string => JSON.parse(spawnSync(process.execPath, [SCRIPT, "--wordings"], { encoding: "utf8" }).stdout).wordings.INTENT.instructions as string;
+  const intentText = (): string => JSON.parse(run(join(SERVICE, "..", ".."), "--wordings").out).wordings.INTENT.instructions as string;
 
   it("asks the three kinds in their forms on the tuning half only, reads every answer whole, and counts each reading against the labels", async () => {
     const { root } = checkout();

@@ -7,7 +7,7 @@ import { RESTORED_DEALINGS } from "../data/othersCopy.js";
 import React, { useEffect, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { socialErrorText } from "../data/errorTexts.js";
-import { readOthersUse, storeOf } from "../data/othersUseCache.js";
+import { readLatestOthersUse, readOthersUse, storeOf } from "../data/othersUseCache.js";
 import { socialOn } from "../state/social.js";
 import { Btn, Modal, Notice } from "../ui/primitives.jsx";
 import { useAction } from "./useAction.js";
@@ -35,7 +35,8 @@ export function DealingsSection({ personId, name }) {
     // (Read with the switch off too: a stop I made while it was on is still mine to lift. The route is live whatever the switch says.)
     let alive = true;
     const store = storeOf(actions);
-    readOthersUse(actions, store).then(() => {
+    // (Asked again when the switch is heard of: the answer to that may come after a press here, and must not bring back what it changed.)
+    readLatestOthersUse(actions, store).then(() => {
       if (alive && !store.failed && Array.isArray(store.use?.stopped)) setAnswer({ id: personId, value: store.use.stopped.some((s) => s?.person?.id === personId) });
     });
     return () => {

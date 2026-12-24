@@ -3554,8 +3554,8 @@ friend's Agent, and nowhere else: not to another person, not in a group with tha
   that friend (their id: who takes the name later has nothing), the matter, a piece of what the owner typed, and the lines the question was
   asked about, whole, at most 400 characters; it dates from the last of them. 「行程可以告诉小林，工资可以告诉阿澈」 is two, and each ends alone;
   the same matter said again in other words takes the earlier one's place. The tool answers `kept`, `ambiguous`, `not_named`, `unsure`,
-  `unchecked`, `stopped`, `which` or `none`. `stop` asks nobody, and is there on a site without a decision model too: such a site offers
-  the tool with `stop` alone (`takeBackSpec`), so nothing new is allowed there and what was allowed can be taken back in the chat
+  `unchecked`, `stopped`, `which` or `none`. `stop` asks nobody, and works on a site without a decision model too; there `allow` answers
+  `unchecked` at once, as it does while the decision model gives no answer: it cannot be noted now, and the Agent says so
   (asked of a real chat model by `scripts/try-same-file-and-take-back.ts`, with a file sent twice).
 - *Taking it back without the tool* (`src/agents/tell/untell.ts`): an Agent may answer 「好，不说了」 and call nothing. So after a reply in
   the owner's own chat where their latest lines name a friend, the decision model is asked, for each permission that friend has and over
@@ -4679,7 +4679,11 @@ after the fields and the replayed tool use above were tried, or together with th
 named nothing. The tools and
 everything else stay. The answer's later rounds go without the files too, its input is counted without them (Metering), and the run's
 record says they could not be read, unless an earlier round was answered with them. A refused request is billed by nobody, and nothing had
-been posted. It is not remembered: the next reply sends the file again (`tests/gateway-protocols.test.ts` "a PDF the upstream refuses").
+been posted (`tests/gateway-protocols.test.ts` "a PDF the upstream refuses"). When the request carried one PDF, that record says it was
+refused (`pdf_refused` in `agent_runs.attachment_coverage`), and the Agent's later replies in that conversation on the same vendor and model
+go without it at once, with the same line in its place (`refusedPdfs`, `src/agents/context.ts`; `tests/context.test.ts`). The same file sent
+again is tried, and so is another model. Not remembered, so that each later reply asks once more: several PDFs in one request, of which nobody
+says which was refused, and one first refused when it no longer belonged to the messages being answered (the record names only theirs).
 
 **Prompt caching** (`REPLY.promptCache`, on by default since 2026-12-21; `prompt.ts` `arranged`, `gateway.ts` `PromptCaches`). Vendors reuse only
 the start of a request that did not change since the last one. With the switch on, the system text of a reply puts what stays (who

@@ -59,7 +59,7 @@ describe("举报", () => {
   ]) {
     it(`a reader of the queue without ${permission} sees no control for ${command}`, async () => {
       const server = reports({ [`GET ${BASE}`]: () => page([{ ...ROW, disabled }]) }, ALL_PERMISSIONS.filter((p) => p !== permission));
-      await screen.findByRole("button", { name: permission === "agents.moderate" ? "查看举报材料" : "驳回举报" }, { timeout: 4000 });
+      await screen.findByRole("button", { name: permission === "agents.moderate" ? "查看举报材料" : "驳回举报" });
       expect(screen.queryByRole("button", { name: label })).toBeNull();
       expect(server.to("POST", `/api/admin/commands/${command}`)).toHaveLength(0);
     });

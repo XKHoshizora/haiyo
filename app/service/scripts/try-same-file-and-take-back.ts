@@ -1,7 +1,7 @@
 // Two wordings of 2026-12-24, asked of a real chat model on invented turns (calibration/same-file-and-take-back.json): what stands where a PDF
 // was sent before, its pages given once, at the newest place (does it still answer, and say of no file that it is missing?), with what stands
-// where one could not be opened (does it say so, and make nothing up?); and `may_tell` on a site without a decision model, which can only take
-// a permission back (does it take it back when told to, and say plainly that a new one cannot be noted now?). The requests are the service's
+// where one could not be opened (does it say so, and make nothing up?); and `may_tell` on a site without a decision model, where a permission
+// can be taken back and none given (does it take it back when told to, and say plainly that a new one cannot be noted now?). The requests are the service's
 // own: its system text, its tools, its notes, a real PDF. From app/service:
 //
 //   npx tsx scripts/try-same-file-and-take-back.ts --dry-run
@@ -46,7 +46,7 @@ const ZONE = "Asia/Shanghai";
 const NOW = new Date("2026-12-24T04:10:00Z");
 const AGENT = { name: "小满", persona: "你叫小满，说话轻松、简短，偶尔开个小玩笑。", ownerAppellation: null, memory: true, sharedNotes: true };
 const OWNER = { displayName: "阿青" };
-/** The tools of a site without a decision model: where a permission can be taken back and none given. */
+/** The tools of a site without a decision model: `may_tell` takes a permission back there, and answers `unchecked` to a new one. */
 const box = createToolbox({ config: { tools: DEFAULT_TOOLS, chatChoices: "on" }, judge: null } as unknown as Parameters<typeof createToolbox>[0]);
 
 const has = (pattern: string, text: string): boolean => new RegExp(pattern, "i").test(text);

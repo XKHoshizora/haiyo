@@ -62,7 +62,7 @@ describe("每日额度: the list", () => {
     const server = numbersServer();
     renderApp(server, "/site-numbers");
     // (The first screen of the file loads the app: given more than the default second on a busy machine.)
-    expect(await screen.findByRole("heading", { name: "每日额度" }, { timeout: 5000 })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "每日额度" })).toBeTruthy();
     expect(screen.getByRole("menuitem", { name: "每日额度" })).toBeTruthy();
     // How today is going, before the numbers that may be changed because of it.
     expect(screen.getByText("今天来过 41 人，有 1 人用完了免费点数。")).toBeTruthy();

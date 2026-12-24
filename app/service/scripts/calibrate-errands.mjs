@@ -103,7 +103,7 @@
 // Every wording below is this script's own copy; src/errands/judge.ts must hold the same text (read as text, never imported).
 // Side effects: stdout; calibration.md under --measure; the files given to --json, --errors and --scores.
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 
@@ -3173,8 +3173,9 @@ function exportOf(floor = evidenceFloor(loadClasses(paths(resolve(HERE, '..', '.
 
 // ---------- main
 
-async function main() {
-  const args = parseArgs(process.argv.slice(2))
+/** What the program does with `argv`. All but --measure and the experiments, which ask a model, is done when it returns. */
+export function main(argv) {
+  const args = parseArgs(argv)
   if (args.wordings) {
     const text = JSON.stringify(exportOf(evidenceFloor(loadClasses(paths(args.root)).benches.route)), null, 2) + '\n'
     process.stdout.write(text)
@@ -3247,7 +3248,11 @@ async function main() {
   throw new Error('需要 --check、--measure <bench>、--experiment <file> --bench <bench>、--experiment-who、--wordings、--doc、--procedure、--labels <路径> 或 --compare')
 }
 
-main().catch((e) => {
-  console.error(String(e?.message ?? e))
-  process.exitCode = 1
-})
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try {
+    await main(process.argv.slice(2))
+  } catch (e) {
+    console.error(String(e?.message ?? e))
+    process.exitCode = 1
+  }
+}
