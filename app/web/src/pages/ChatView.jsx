@@ -4,10 +4,11 @@ import { useStore } from "../data/store.jsx";
 import { ME } from "../data/identities.js";
 import { convTitle, convSubtitle, drawnTextOf, groupCounts, isAgent, nameOf, publishBlock } from "../state/selectors.js";
 import { FriendChatBar, WatcherBar } from "./AgentFriends.jsx";
+import { FriendAgain } from "./Contacts.jsx";
 import { VisitApproval } from "./VisitChat.jsx";
 import { disclosureOf, errandBanner, isGroupConv, isObserved, isSocialConv, pictureConv, socialEnds, socialOn, supervisionText, visitHint } from "../state/social.js";
 import { END } from "../data/errandCopy.js";
-import { composerQuestion } from "../state/question.js";
+import { composerQuestion, writingHeld } from "../state/question.js";
 import { useExpiryTick } from "./ErrandQuestion.jsx";
 import { socialErrorText } from "../data/errorTexts.js";
 import { ConvAvatar, Btn, HeadCounts, IconBtn, Notice, Tag } from "../ui/primitives.jsx";
@@ -293,8 +294,8 @@ export function ChatView({ conv, covered = false, shown = true }) {
   useEffect(() => () => actions.declineNow(conv.id), [conv.id]);
   const question = composerQuestion(state, conv);
   // Closed to ordinary messages (`canSend.ok` false) while P's card is open: the composer stays, for the answer alone (text, with the chip).
-  const answerOnly = sendBlock?.kind === "social" && question?.openId != null;
-  const block = answerOnly ? null : sendBlock;
+  const block = writingHeld(state, conv, question);
+  const answerOnly = sendBlock !== null && block === null;
   const group = conv.type === "group";
   const watchingGroup = (group || (conv.social?.kind === "group" && state.social?.groups)) && conv.myRole === "observer";
   /** The page about this chat, behind the head's one button: a group's 群资料 (an address of its own), any other chat's 会话资料. */
@@ -1031,7 +1032,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
       )}
       {/* (While P's question card is open in a conversation closed to ordinary messages, nothing says a rule: the chip is simply the way.) */}
       {block && (
-        <Notice tone="pause">
+        <Notice tone="pause" action={block.reason === "not_friends" && conv.type === "human" ? <FriendAgain id={conv.peerId} /> : null}>
           <strong>{block.text}</strong>
         </Notice>
       )}

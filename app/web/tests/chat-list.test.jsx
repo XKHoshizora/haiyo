@@ -55,6 +55,27 @@ describe("[草稿]", () => {
     expect(preview("小安")).toBe("早上说的");
   });
 
+  it("not shown while nothing can be written there, nor found by; there again once it can", async () => {
+    const { conversations, sync } = world();
+    const { transport } = await openApp({ sync });
+    const canWrite = async (canSend) => {
+      conversations[0] = { ...conversations[0], canSend };
+      await push(transport, { type: "conversation", id: D1 });
+      await flush();
+    };
+    await open("小安");
+    await type("明天早上八点");
+    await open("阿波");
+    expect(preview("小安")).toBe("[草稿] 明天早上八点");
+    await canWrite({ ok: false, reason: "not_friends" });
+    expect(preview("小安")).toBe("早上说的");
+    fireEvent.change(screen.getByLabelText("搜索联系人、群聊、聊天记录"), { target: { value: "早上八点" } });
+    expect(rowNames()).toEqual([]);
+    fireEvent.change(screen.getByLabelText("搜索联系人、群聊、聊天记录"), { target: { value: "" } });
+    await canWrite({ ok: true });
+    expect(preview("小安")).toBe("[草稿] 明天早上八点");
+  });
+
   it("only spaces are no draft, and nothing is sent to the service", async () => {
     const { api } = await openApp(world());
     await open("小安");

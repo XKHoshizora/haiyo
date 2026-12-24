@@ -62,6 +62,34 @@ export function addressBookEmpty(state) {
   return friendIds(state).length === 0 && incomingRequests(state).length === 0 && outgoingRequests(state).length === 0 && !myAgents(state).some((a) => !a.deleted) && socialRows === 0;
 }
 
+/** 添加好友: asks this person to be my friend. On their card, and over a chat with somebody who is no friend any more. */
+function AddFriendBtn({ id, ...rest }) {
+  const { state, dispatch, actions } = useStore();
+  const { busy, run } = useAction();
+  const ask = async () => {
+    const res = await run("apply", () => actions.sendFriendRequest(entity(state, id).handle.replace(/^@/, "")), (e) => friendErrorText("sendRequest", e));
+    if (res.ok) dispatch({ type: "toast", text: "好友申请已发送" });
+  };
+  return (
+    <Btn variant="primary" {...rest} disabled={rest.disabled || busy !== null} onClick={ask}>
+      <UserPlus size={16} aria-hidden="true" /> {busy !== null ? "发送中…" : "添加好友"}
+    </Btn>
+  );
+}
+
+/** Over a chat with somebody who is no friend any more: 添加好友, or where a request between us stands (it is answered on their card). */
+export function FriendAgain({ id }) {
+  const { state, dispatch } = useStore();
+  const now = useNow();
+  const rel = relationOf(state, id);
+  // (Before friends and requests are read nothing is known of a request.)
+  if (!state.socialLoaded || rel === "friend") return null;
+  if (rel === null) return <AddFriendBtn id={id} small />;
+  if (isPast(requestWith(state, id)?.expiresAt, now)) return <Tag tone="muted">{LAPSED}</Tag>;
+  if (rel === "outgoing") return <Tag tone={REL.outgoing[1]}>{REL.outgoing[0]}</Tag>;
+  return <Btn small variant="primary" onClick={() => dispatch({ type: "nav", patch: { section: "contacts", contactId: id, pane: "main" } })}>查看好友申请</Btn>;
+}
+
 export function ContactsList() {
   const { state, dispatch, actions } = useStore();
   const [query, setQuery] = useState("");
@@ -289,16 +317,8 @@ export function ContactCard() {
         )}
         {!rel && (
           <div className="contact-main">
-            <p className="muted">你们还没有建立联系。</p>
-            <Btn
-              variant="primary"
-              className="contact-go"
-              disabled={Boolean(applyReason) || busy !== null}
-              reason={applyReason}
-              onClick={() => go("apply", () => actions.sendFriendRequest(handle), "sendRequest", "好友申请已发送")}
-            >
-              <UserPlus size={16} aria-hidden="true" /> {busy === "apply" ? "发送中…" : "添加好友"}
-            </Btn>
+            <p className="muted">你们现在不是好友。</p>
+            <AddFriendBtn id={id} className="contact-go" disabled={Boolean(applyReason)} reason={applyReason} />
             <Reason>{applyReason}</Reason>
           </div>
         )}

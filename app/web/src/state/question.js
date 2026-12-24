@@ -5,7 +5,7 @@
 import { serverNow } from "../api/serverClock.js";
 import { isPersonThread } from "../data/personErrand.js";
 import { THREAD_TAG_MINE, threadTag } from "../data/errandCopy.js";
-import { nameOf, ownerOf } from "./selectors.js";
+import { nameOf, ownerOf, publishBlock } from "./selectors.js";
 import { isObserved, socialEnds } from "./social.js";
 import { questionStatus } from "./questionOpen.js";
 
@@ -70,6 +70,15 @@ export function composerQuestion(state, conv, now = serverNow()) {
     offered: memoryOf(state, conv)?.offered ?? null,
     pressed: memoryOf(state, conv)?.pressed ?? 0,
   };
+}
+
+/**
+ * Why there is no box to write in, in `conv` (`publishBlock`), or null when there is one. Closed to ordinary messages while a question card
+ * is open to me there, the box stays, for the answer alone.
+ */
+export function writingHeld(state, conv, question = composerQuestion(state, conv)) {
+  const block = publishBlock(state, conv);
+  return block?.kind === "social" && question?.openId != null ? null : block;
 }
 
 /** The quiet tag on a message of a question's thread (`errandReplyOf`), or null: 「{A} 的问题」; A, who asked, reads 你的问题. */
