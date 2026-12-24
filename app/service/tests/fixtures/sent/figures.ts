@@ -7,7 +7,7 @@ import { readXlsx } from "../../../src/attachments/reading/xlsx.ts";
 import { inflated, readZip } from "../../../src/attachments/reading/zip.ts";
 
 /**
- * What the sheets of tests/sent-figures.test.ts are written with: those that two reviewers of round 3 made of what ordinary people keep (bank,
+ * What the sheets of tests/sent-figures.test.ts are written with: those that the reviewers of rounds 3 and 4 made of what ordinary people keep (bank,
  * card and wallet exports, household books, marks, shifts, stock, invoices), each with its call and what is right. Invented, every one.
  */
 
@@ -24,8 +24,12 @@ export interface Figure {
     chart?: Record<string, Array<number | null>>;
     /** Columns of the new file, row by row; its totals; how many rows it has. */
     col?: Record<string, Array<number | null>>;
-    totals?: Record<string, number>;
+    totals?: Record<string, number | undefined>;
+    /** The totals of its other sheets, by their names. */
+    others?: Record<string, Record<string, number>>;
     rows?: number;
+    /** Nothing is made of it: the answer (`says`) has why. */
+    none?: true;
     /** Formulas that stand in it. */
     formulas?: string[];
   };
@@ -93,6 +97,10 @@ function wrongIn(made: Table, chart: Preview["chart"], words: string, want: Figu
     if (got.length !== numbers.length || got.some((x, i) => !near(x, numbers[i]))) wrong.push(`${title}: ${JSON.stringify(got)}, not ${JSON.stringify(numbers)}`);
   }
   for (const [title, n] of Object.entries(want.totals ?? {})) if (!near(sheet.totals?.[title], n)) wrong.push(`${title}: ${sheet.totals?.[title]}, not ${n}`);
+  for (const [name, totals] of Object.entries(want.others ?? {})) for (const [title, n] of Object.entries(totals)) {
+    const got = made.sheets.find((s) => s.name === name)?.totals?.[title];
+    if (!near(got, n)) wrong.push(`${name}, ${title}: ${got}, not ${n}`);
+  }
   if (want.rows !== undefined && sheet.rows.length !== want.rows) wrong.push(`${sheet.rows.length} rows, not ${want.rows}`);
   for (const f of want.formulas ?? []) if (!words.includes(`<f>${f}</f>`)) wrong.push(`no formula ${f}`);
   return wrong;
@@ -102,13 +110,16 @@ function wrongIn(made: Table, chart: Preview["chart"], words: string, want: Figu
 export async function judged({ id, file, ask, next, want, says }: Figure): Promise<{ wrong: string[]; told: string }> {
   const first = await answered(ask, { sent: await sentOf(file) });
   const out = next === undefined || !first.ok ? first : await answered(next, { again: first.made as Table });
-  if (!out.ok) return { wrong: ["nothing was made"], told: out.why === "problems" ? out.problems.map((p) => p.text).join("\n") : out.why };
+  const unsaid = (told: string): string[] => (says === undefined || says.test(told) ? [] : [`${id} does not say ${says}`]);
+  if (!out.ok) {
+    const why = out.why === "problems" ? out.problems.map((p) => p.text).join("\n") : out.why;
+    return { wrong: want.none ? unsaid(why) : ["nothing was made"], told: why };
+  }
   const chart = (out.preview as Preview).chart;
   const said = out.said as { read?: string[]; calculated?: unknown[]; chart?: { why?: string } };
   const told = [...(said.read ?? []), chart?.note ?? "", said.chart?.why ?? "", ...(said.calculated ?? []).map((c) => JSON.stringify(c))].filter((t) => t !== "").join("\n");
   const [zip, sheet] = [readZip(Buffer.from(out.bytes)), [] as Buffer[]];
   if (want.formulas !== undefined) for await (const c of inflated(zip, zip.entries.get("xl/worksheets/sheet1.xml")!)) sheet.push(c);
   const wrong = wrongIn(out.made as Table, chart, Buffer.concat(sheet).toString("utf8"), want);
-  if (says !== undefined && !says.test(told)) wrong.push(`${id} does not say ${says}`);
-  return { wrong, told };
+  return { wrong: [...(want.none ? ["a figure was made"] : wrong), ...unsaid(told)], told };
 }

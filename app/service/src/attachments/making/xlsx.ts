@@ -140,14 +140,14 @@ export function workbookOf(checked: Checked): Workbook {
     );
     // The totals row, ours: under the rows; the first text column left of every total names their kind (one word for one kind, Excel's
     // own word for both), when there is such a column.
-    const kinds = [...new Set(sheet.columns.flatMap((c) => (c.total === undefined ? [] : [c.total])))];
+    const kinds = [...new Set(sheet.columns.flatMap((c) => (c.total === undefined || c.apart ? [] : [c.total])))];
     let totalRow: WSheet["totals"] = null;
     if (kinds.length > 0) {
       totalRow = sheet.columns.map((col, c): WCell | null => {
         const t = totals[s]![c];
         return t === undefined ? null : { v: t.v, f: t.f, format: formats[c]!, font: "bold" };
       });
-      const firstTotal = sheet.columns.findIndex((c) => c.total !== undefined);
+      const firstTotal = sheet.columns.findIndex((c) => c.total !== undefined && !c.apart);
       const labelAt = sheet.columns.findIndex((c, i) => i < firstTotal && c.type === "text" && c.calc === undefined);
       if (labelAt >= 0) totalRow[labelAt] = { s: TOTAL_WORDS[language][kinds.length === 1 ? kinds[0]! : "mixed"], format: "@", font: "bold" };
     }

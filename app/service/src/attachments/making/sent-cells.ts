@@ -216,7 +216,12 @@ const NOTHING = /^(?:[-−–—―ー/\\]+|n\/?a|nil|none|null|nan|无|無|な�
 /** What a spreadsheet shows in the place of a value it could not work out. */
 const FAULT = /^#(?:DIV\/0!|N\/A|NAME\?|NULL!|NUM!|REF!|VALUE!|SPILL!|CALC!|GETTING_DATA|#+)$/i;
 
-const COINS: ReadonlyArray<[RegExp, string]> = [[/^(?:元|圆|圓|块|塊|rmb|cny|人民币)$/, "yuan"], [/^(?:円|jpy|日元)$/, "yen"], [/^(?:(?:us)?\$|usd|美元)$/, "dollar"], [/^(?:€|eur|欧元)$/, "euro"], [/^(?:£|gbp)$/, "pound"], [/^(?:₩|원|krw)$/, "won"], [/^(?:hk\$|hkd|港元|港币)$/, "hkd"]];
+const COINS: ReadonlyArray<[RegExp, string]> = [[/^(?:元|圆|圓|块|塊|rmb|cny|人民[币幣元])$/, "yuan"], [/^(?:円|jpy|日[元圆円幣币])$/, "yen"], [/^(?:(?:us)?\$|usd|美[元金])$/, "dollar"], [/^(?:€|eur|欧元|歐元|ユーロ)$/, "euro"], [/^(?:£|gbp|英[镑鎊])$/, "pound"], [/^(?:₩|원|krw|[韩韓][元币幣])$/, "won"], [/^(?:hk\$|hkd|港[元币幣])$/, "hkd"]];
+/** The money `text` is a sign, a code or a name of; null where it is none. */
+export function moneyOf(text: string): string | null {
+  const u = folded(text).toLowerCase();
+  return COINS.find(([written]) => written.test(u))?.[1] ?? (CURRENCY.test(u) ? u : null);
+}
 /** Measures of one kind, each as many of the smallest as it is: 500 m under km is 0.5. */
 const MEASURES: ReadonlyArray<ReadonlyArray<readonly [number, string]>> = [
   [[1, "mm 毫米"], [10, "cm 厘米 公分"], [1e3, "m 米"], [1e6, "km 公里 千米"]],
@@ -234,9 +239,17 @@ const KINDS = new Map<string, Kind>([
   ...MEASURES.flatMap((units, i) => units.flatMap(([by, words]) => words.split(" ").map((w): [string, Kind] => [w, { kind: `measure ${i}`, by: BigInt(by), known: true }]))),
 ]);
 function kindOf(unit: string): Kind {
-  const u = folded(unit).toLowerCase();
-  const coin = COINS.find(([written]) => written.test(u))?.[1];
-  return KINDS.get(u) ?? KINDS.get(u.replace(/(?:(?<=x)es|(?<=[a-z]{2})s)$/, "")) ?? { kind: coin ?? u, by: 1n, known: coin !== undefined || CURRENCY.test(u) };
+  const [u, coin] = [folded(unit).toLowerCase(), moneyOf(unit)];
+  return KINDS.get(u) ?? KINDS.get(u.replace(/(?:(?<=x)es|(?<=[a-z]{2})s)$/, "")) ?? { kind: coin ?? u, by: 1n, known: coin !== null };
+}
+/** Whether two amounts are one: the same number of the same thing, a money by whichever of its signs, 500 g as 0.5 kg. `unit`: what the first is counted in where it does not say; a unit only one of them has makes them two, unless it is the first one's own. */
+export function sameAmount(a: Amount, b: Amount, unit: string | null): boolean {
+  const [own, asked] = [a.form === "percent" ? "%" : (a.unit ?? unit), b.form === "percent" ? "%" : b.unit];
+  if (asked === undefined) return a.n === b.n;
+  if (own === null) return false;
+  const [x, y] = [own, asked].map(unitsApart([own, asked])) as [Kind, Kind];
+  const [p, q] = [mul(parseDecimal(a.n)!, rat(x.by)), mul(parseDecimal(b.n)!, rat(y.by))];
+  return x.kind === y.kind && p.p === q.p && p.q === q.q;
 }
 /** What tells the units of a column apart: one money is one, however it is written. The sign ¥ is of the one that is named beside it, the yuan or the yen; where both are, of neither. */
 export function unitsApart(units: Iterable<string>): (unit: string) => Kind {
@@ -276,21 +289,34 @@ function plain(written: string, mark: "," | "."): { digits: string; grouped: boo
 const folded = (text: string): string => text.normalize("NFKC").trim();
 const parted = (text: string): RegExpExecArray | null => (text.length > 60 ? null : AMOUNT.exec(folded(text).replace(/\s+(?=[^\d\s])|(?<=[^\d\s])\s+/g, "")));
 
-/** Whether what these cells show is written with a decimal comma, by the cells that say so; undefined when none does. (A comma before three digits, in every cell that has one, marks thousands.) */
-export function commaDecimals(cells: Iterable<SentCell>): boolean | undefined {
-  let [commas, points, thousands] = [0, 0, 0];
+/** The digits a cell of text shows, with a `,` or a `.` in them; null for any other. */
+function markedDigits(cell: SentCell): string | null {
+  if (cell.raw !== undefined || !/[.,]/.test(cell.text)) return null;
+  // (A day written 01.09.2026 has points too, and is no number.)
+  const digits = parted(cell.text)?.[5]?.trim();
+  return digits !== undefined && /[.,]/.test(digits) && plain(digits, ".") !== null ? digits : null;
+}
+/** The sign in a cell that may begin decimals as well as mark thousands: the point of `2.125`. */
+export function eitherIn(cell: SentCell): string | null {
+  const digits = markedDigits(cell);
+  return digits === null || decimalMark(digits) !== null ? null : digits.includes(",") ? "," : ".";
+}
+/** Whether what these cells show is written with a decimal comma (`comma`), by the cells that say so; undefined when none does. (A comma before three digits, in every cell that has one, marks thousands.) `either`: the sign that no cell decides. */
+export function marksIn(cells: Iterable<SentCell>): { comma?: boolean; either?: "," | "." } {
+  let [commas, points, thousands, open] = [0, 0, 0, 0];
   for (const cell of cells) {
-    if (cell.raw !== undefined || !/[.,]/.test(cell.text)) continue;
-    const digits = parted(cell.text)?.[5];
-    // (A day written 01.09.2026 has points too, and is no number.)
-    if (digits === undefined || plain(digits, ".") === null) continue;
-    const mark = decimalMark(digits.trim());
+    const digits = markedDigits(cell);
+    if (digits === null) continue;
+    const mark = decimalMark(digits);
     if (mark === ",") commas++;
     else if (mark === ".") points++;
     else if (digits.includes(",")) thousands++;
+    else open++;
   }
-  return commas + points > 0 ? commas > points : thousands > 0 ? false : undefined;
+  if (commas + points > 0) return { comma: commas > points };
+  return thousands > 0 ? { comma: false, either: "," } : open > 0 ? { either: "." } : {};
 }
+export const commaDecimals = (cells: Iterable<SentCell>): boolean | undefined => marksIn(cells).comma;
 
 const placesOf = (n: string): number => (n.split(".")[1] ?? "").length;
 /** A number the file holds as Excel shows it: its 15 digits, no exponent. */
@@ -510,8 +536,8 @@ export function dayWaysOf(cells: Iterable<SentCell>, eastern: boolean): DayWays 
   return days + months === 0 ? {} : { dayFirst: days > months };
 }
 
-/** A year, a month or a day, as far as a cell or a word says it. */
-export type Time = { year?: number; month?: number; date?: number };
+/** A year, a month or a day, as far as a cell or a word says it; of a day also its `clock`, midnight where it has none. */
+export type Time = { year?: number; month?: number; date?: number; clock?: string };
 /** A name that is a month and nothing smaller: 「9月」, `2026-09`, `Sep 2026`, `Sep-26`. */
 export function monthSaid(text: string): Time | null {
   const s = folded(text);
@@ -524,6 +550,6 @@ export function monthSaid(text: string): Time | null {
 export const isYear = (text: string): boolean => /^(?:19|20)\d{2}\s*(?:年|年度|年份)?$/.test(folded(text));
 /** What `text` says of when it was; `day`: what it says as a day, as its column writes them. */
 export const timeSaid = (text: string, day: Day | null): Time | null =>
-  day !== null ? { month: day.month, date: day.date, ...(day.day === null ? {} : { year: Number(day.day.slice(0, 4)) }) } : (monthSaid(text) ?? (isYear(text) ? { year: Number(folded(text).slice(0, 4)) } : null));
+  day !== null ? { month: day.month, date: day.date, clock: day.clock, ...(day.day === null ? {} : { year: Number(day.day.slice(0, 4)) }) } : (monthSaid(text) ?? (isYear(text) ? { year: Number(folded(text).slice(0, 4)) } : null));
 /** A cell's words as they stand in a column of words: a day with its time as people write it. */
 export const wordsOfCell = (cell: SentCell): string => (/^\d{4}-\d{2}-\d{2}T\d/.test(cell.text) ? cell.text.replace("T", " ") : cell.text);

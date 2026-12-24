@@ -234,11 +234,11 @@ export const TOLD: Sample[] = [
   { name: "money in and out in one column, by its sign: added, and told", file: SIGNED, chart: monthly("Date", "Amount"), drawn: { labels: ["Sep", "Oct"], values: [["5000", "5500"]] }, says: ["2 行是正数、2 行是负数", '["负数"]'] },
   { name: "money out alone, by its sign", file: SIGNED, only: { Amount: ["负数"] }, chart: monthly("Date", "Amount"), drawn: { labels: ["Sep", "Oct"], values: [["-3000", "-2500"]] }, says: ["是「负数」的 2 行"], never: ["行是正数"] },
   {
-    name: "two months' tables one under the other, each with its header: added, and the second header told",
+    name: "two months' tables one under the other, each with its title and header: the first, and the second told",
     file: "九月,\n项目,金额\n房租,3000\n买菜,900\n合计,3900\n,\n十月,\n项目,金额\n房租,3000\n买菜,1100\n合计,4100\n",
     chart: bar("项目", ["金额"]),
-    drawn: { labels: ["房租", "买菜"], values: [["6000", "2000"]] },
-    says: ["第 7、8 行是小标题或备注（如「十月」）", "名字相同的行合在一起了"],
+    drawn: { labels: ["房租", "买菜"], values: [["3000", "900"]] },
+    says: ["下面还有「十月」（第 7 行起，2 行）"],
   },
   {
     name: "the last row has no name: it is nobody else's, and that it adds up is told",

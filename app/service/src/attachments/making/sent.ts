@@ -1,8 +1,8 @@
 import { isRecord } from "../../record.ts";
-import { CHART_SHAPE, isState, isTime, MONTHS } from "./chart.ts";
-import { add, decimalText, exactScale, parseDecimal, ZERO } from "./decimal.ts";
-import { amountOf, cellAt, commaDecimals, countedIn, countsAll, dayOf, dayWaysOf, gridsOf, isEmpty, isYear, monthSaid, scaled, settledIn, shownBelow, timeSaid, unitIn, unitsApart, wordsOfCell, type Amount, type Day, type Grid, type Kind, type SentCell, type SentFile, type SentRow, type Time } from "./sent-cells.ts";
-import { CELL_MAX_CHARS, cellText, columnLetters, DECIMALS_MAX, isRunning, isWritten, key, languageOf, orderOf, readDate, readNumber, said, sheetName, shortenCell, SOURCE, type Author, type Column } from "./table.ts";
+import { CHART_SHAPE, columnNamed, isState, isTime, MONTHS } from "./chart.ts";
+import { add, decimalText, exactScale, mul, parseDecimal, shortestDecimal, sub, ZERO, type Rat } from "./decimal.ts";
+import { amountOf, cellAt, commaDecimals, countedIn, countsAll, dayOf, dayWaysOf, eitherIn, gridsOf, isEmpty, isYear, marksIn, moneyOf, monthSaid, sameAmount, scaled, settledIn, shownBelow, timeSaid, unitIn, unitsApart, wordsOfCell, type Amount, type Day, type Grid, type Kind, type SentCell, type SentFile, type SentRow, type Time, type Ways } from "./sent-cells.ts";
+import { CELL_MAX_CHARS, cellText, checkTable, columnLetters, DECIMALS_MAX, isRunning, isWritten, key, languageOf, orderOf, readDate, readNumber, said, sheetName, shortenCell, SOURCE, type Author, type Column } from "./table.ts";
 
 /**
  * A table out of a file somebody sent (docs/design/2026-12-24-own-chart.md): `send_file`'s `from` names their workbook or delimited text, the
@@ -17,8 +17,9 @@ import { CELL_MAX_CHARS, cellText, columnLetters, DECIMALS_MAX, isRunning, isWri
  *  6. every figure made of more than one row — a bar, a slice, a total, a running total, an average —, and what is told of it (`figured`).
  *
  * Which rows count is the model's to say: it has read the sheet and the request. Left out here is only what is as good as certain — a cell that is
- * a total's word, a formula that adds up the rows above — and that is said by row number. What was added together is told with it, and so is a
- * number that equals the sum of those above it: said, never acted on. A column nobody asked about is copied as it shows. What says no number is
+ * a total's word, a formula that adds up the rows above — and that is said by row number; so is a
+ * row that is the sum of others in each of several columns, and a part of the row above (其中). What was added together is told with it, and so is
+ * one number alone that equals the sum of others: said, never acted on. A column nobody asked about is copied as it shows. What says no number is
  * empty; no value is guessed.
  *
  * Pure: no database, no clock, no I/O. Runs in the making worker. Erasable TypeScript only.
@@ -57,6 +58,11 @@ const cut = (s: string): string => shortenCell(s.replace(/\s+/g, " ").trim(), 20
 const quoted = (texts: readonly string[]): string => texts.map((t) => `「${cut(t)}」`).join("");
 const listed = (names: readonly string[], most = NAMED_MAX): string => names.slice(0, most).map(cut).join("、") + (names.length > most ? " 等" : "");
 const rowsSaid = (ats: readonly number[]): string => `第 ${ats.slice(0, FEW).join("、")}${ats.length > FEW ? ` 等 ${ats.length}` : ""} 行`;
+/** What `make` gives, made when it is first asked for. */
+function once<T>(make: () => T): () => T {
+  let made: { it: T } | undefined;
+  return () => (made ??= { it: make() }).it;
+}
 /** How often each of `items` is there, until there are more kinds than `max`. */
 function tally<T>(items: Iterable<T>, max = Infinity): Map<T, number> {
   const count = new Map<T, number>();
@@ -325,11 +331,22 @@ function settled(found: Found, clean: Clean): (Found & Beside) | Refused {
 
 /** A row under the header: its number in the file, how many of its cells say something and which is the first, whether an empty row stands above it, and its formulas over other rows, by column. */
 type Line = { at: number; filled: number; first: number; gap: boolean; adds: Array<[number, "sum" | "avg"]> | null };
-/** The rows under a header down to the next table, whose first row is `end`: `cells`, column by column. */
-type Block = { lines: Line[]; cells: SentCell[][]; notes: Note[]; end?: number };
+/** Another table below under the same titles: its own title, the row of that, and how many rows it has. */
+type Other = { name: string; at: number; rows: number };
+/** The rows under a header down to the next table, whose first row is `end`: `cells`, column by column. `pages`: the rows where the header stands once more and the table goes on; `others`: the tables below that have a title of their own. */
+type Block = { lines: Line[]; cells: SentCell[][]; notes: Note[]; end?: number; pages: number[]; others: Other[] };
+/** What an export writes between two pages: 「第 2 页」, 「续表」, Page 2 of 3. */
+const PAGE = /^[-–—(\s]*(?:第?\s*\d+\s*(?:页|頁|ページ)(?:\s*[/,]?\s*共?\s*\d+\s*(?:页|頁|ページ))?|page\s*\d+(?:\s*(?:of|\/)\s*\d+)?|p\.\s*\d+|-\s*\d+\s*-|[续續]表?|[接续續]上[页頁表]|continued|cont'd)[-–—)\s]*$/;
+/** A title without what says that it goes on. */
+const untitled = (text: string): string => key(text).replace(/\s*\(?(?:[续續]表?|continued|cont'd|第?\s*\d+\s*[页頁])\)?$/, "");
+/**
+ * A header that stands once more goes on with its table where a page ends. Below a line of its own (a title, one filled cell) it begins another
+ * table, and this one ends above that line; unless the line is what is written between pages, or the title this table has itself.
+ */
 function blockUnder(grid: Grid, { index, at, lo, hi, own }: Header, headless: boolean): Block {
-  const out: Block = { lines: [], cells: Array.from({ length: hi + 1 }, () => []), notes: [] };
+  const out: Block = { lines: [], cells: Array.from({ length: hi + 1 }, () => []), notes: [], pages: [], others: [] };
   const titles = own.map(key);
+  const above = new Set(Array.from({ length: Math.min(FEW, index) }, (_, i) => grid.row(index - 1 - i).cells.map((c) => untitled(c.text))).flat());
   // (One cell for every word there is: 200,000 rows say the same few over and over.)
   const words = new Map<string, SentCell>();
   const once = (cell: SentCell): SentCell => {
@@ -337,8 +354,13 @@ function blockUnder(grid: Grid, { index, at, lo, hi, own }: Header, headless: bo
     if (before === undefined && words.size < 10_000) words.set(cell.text, cell);
     return before ?? cell;
   };
-  // `gap`: an empty row stands right above; `apart`: one has, since the last row of the table.
+  const cutTo = (lines: number): void => {
+    out.lines.length = lines;
+    for (let c = lo; c <= hi; c++) out.cells[c]!.length = lines;
+  };
+  // `gap`: an empty row stands right above; `apart`: one has, since the last row of the table; `lone`: the line of its own above this row, and its place.
   let [gap, apart, last, begun] = [false, false, at, false];
+  let lone: (Note & { line: number }) | null = null;
   for (let i = index + 1; i < grid.size; i++) {
     const row = grid.row(i);
     const inside = row.cells.slice(0, hi + 1).flatMap((cell, c) => (c < lo || isEmpty(cell) ? [] : [c]));
@@ -347,14 +369,42 @@ function blockUnder(grid: Grid, { index, at, lo, hi, own }: Header, headless: bo
     last = row.at;
     if (inside.length === 0) continue;
     const text = (c: number): string => row.cells[c]!.text;
-    // The same header once more, where a page begins.
-    if (!headless && inside.length > 1 && inside.every((c) => key(text(c)) === (titles[c] ?? ""))) {
+    const single = !headless && hi > lo && inside.length === 1 && (isWords(row.cells[inside[0]!]!) || dayOf(row.cells[inside[0]!]!) !== null || isYear(text(inside[0]!)));
+    if (single && PAGE.test(key(text(inside[0]!)))) {
       out.notes.push({ at: row.at, text: text(inside[0]!) });
+      continue;
+    }
+    const same = headless || inside.length < 2 ? 0 : inside.filter((c) => key(text(c)) === (titles[c] ?? "")).length;
+    const worded = (gap || apart || same > 0) && inside.every((c) => isWords(row.cells[c]!) && !counts(row.cells[c]!));
+    const repeated = same > 0 && same === inside.length;
+    if (lone !== null && (repeated || (same > 0 && worded))) {
+      if (!above.has(untitled(lone.text))) {
+        if (out.others.length === 0) cutTo(lone.line);
+        out.others.push({ name: lone.text, at: lone.at, rows: 0 });
+        [gap, lone] = [false, null];
+        continue;
+      }
+      out.notes.push({ at: lone.at, text: lone.text });
+      if (out.others.length === 0) cutTo(lone.line);
+    }
+    // (What a line above the titles is counted in is no title.)
+    if (!single) lone = null;
+    else if (lone === null || !countsAll(text(inside[0]!))) lone = { at: row.at, text: text(inside[0]!), line: out.lines.length };
+    if (repeated) {
+      if (out.others.length === 0) {
+        out.notes.push({ at: row.at, text: text(inside[0]!) });
+        out.pages.push(row.at);
+      }
       gap = apart = false;
       continue;
     }
+    if (out.others.length > 0) {
+      if (gap && worded) break;
+      if (!single && !inside.some((c) => namesTotal(text(c)) !== null)) out.others.at(-1)!.rows++;
+      gap = false;
+      continue;
+    }
     if (gap || apart) {
-      const worded = inside.every((c) => isWords(row.cells[c]!) && !counts(row.cells[c]!));
       // A row of words alone after an empty one begins the next table.
       if (worded && inside.length > 1 && begun) return { ...out, end: row.at };
       apart = worded || inside.some((c) => namesTotal(text(c)) !== null);
@@ -371,27 +421,31 @@ function blockUnder(grid: Grid, { index, at, lo, hi, own }: Header, headless: bo
 // --- 2. what the cells of a column mean, from all of them ---------------------------------------------------------------------------
 
 const isAmount = (a: Amount | "empty" | null | undefined): a is Amount => a !== null && a !== undefined && a !== "empty";
-/** A column's numbers, one by one: null where a cell says nothing, undefined where it says no number. `own`: the unit its title is in; `kind`: what each unit is one of. */
-type Read = { title: string; cells: readonly SentCell[]; amounts: Array<Amount | null | undefined>; head: Unit | null; own: string | null; kind: (unit: string) => Kind; minus?: "CR" | "DR" | "" };
+/** A column's numbers, one by one: null where a cell says nothing, undefined where it says no number. `how` they are read, `either`: the sign in them that no cell shows to be a decimal mark or none; `own`: the unit its title is in; `kind`: what each unit is one of. */
+type Read = { title: string; how: Ways; either?: "," | "."; cells: readonly SentCell[]; amounts: Array<Amount | null | undefined>; head: Unit | null; own: string | null; kind: (unit: string) => Kind; minus?: "CR" | "DR" | "" };
+/** A title that says its numbers have decimals: 「保留三位小数」, `kg to 3 decimals`. */
+const DECIMALS_IN = /小数|\bdecimals?\b|\bdp\b/i;
 /**
- * A column's cells as numbers, from all of them: one decimal mark (`comma`: the sheet's, where the column's own do not say) and one scale. `head`:
+ * A column's cells as numbers, from all of them: one decimal mark (its title's to say where its cells do not; `comma`: else the sheet's) and one scale. `head`:
  * what its title, or the words by it, count in. What stands behind a number and is no unit makes the cell none, unless most of them have it.
  */
 function understood(title: string, cells: readonly SentCell[], comma: boolean, asked: boolean, head: Unit | null): Read {
   const by = head?.by ?? 1n;
-  const how = { comma: commaDecimals(cells) ?? comma, asked, below: shownBelow(cells, by), by };
+  const signs = marksIn(cells);
+  const titled = signs.either !== undefined && DECIMALS_IN.test(title);
+  const how = { comma: titled ? signs.either === "," : (signs.comma ?? comma), asked, below: shownBelow(cells, by), by };
   const own = asked ? unitIn(title, head?.unit) : null;
   const { amounts, ...marks } = settledIn(cells.map((c) => amountOf(c, how)), isAmount, by, own === "%" ? null : own);
   const units = tally(amounts.flatMap((a) => (isAmount(a) ? (a.unit ?? []) : [])));
   const kind = unitsApart([...units.keys(), ...(own === null ? [] : [own])]);
   const there = amounts.reduce((n, a) => n + (isAmount(a) ? 1 : 0), 0);
   const counts = (a: Amount): boolean => a.unit === undefined || kind(a.unit).known || units.get(a.unit)! * 2 >= there || a.unit === head?.unit;
-  return { title, cells, amounts: amounts.map((a) => (a === "empty" ? null : a !== null && counts(a) ? a : undefined)), head, own, kind, ...marks };
+  return { title, how, ...(signs.either === undefined || titled ? {} : { either: signs.either }), cells, amounts: amounts.map((a) => (a === "empty" ? null : a !== null && counts(a) ? a : undefined)), head, own, kind, ...marks };
 }
 /** The same as numbers that go together: undefined where a cell says something else than the column. `apart`: some are of another unit. `notes`: how some were read. */
 type Numbers = { amounts: Array<Amount | null | undefined>; percent: boolean; unit?: string; apart: string | null; notes: string[] };
 /** `read` as the numbers of one column: of two forms or units its title's, else the commoner of `rows`, for a percent is never added to a number nor a dollar to a yen; one measure is counted over into another (500 m under km). */
-function agreed({ title, cells, amounts, head, own, kind, minus }: Read, rows: readonly number[]): Numbers {
+function agreed({ title, how, either, cells, amounts, head, own, kind, minus }: Read, rows: readonly number[]): Numbers {
   const there = rows.flatMap((r) => amounts[r] ?? []);
   const percent = own === "%" || most(there.map((a) => a.form === "percent")) === true;
   const units = there.flatMap((a) => a.unit ?? []);
@@ -405,6 +459,8 @@ function agreed({ title, cells, amounts, head, own, kind, minus }: Read, rows: r
     return its.kind !== money?.kind ? undefined : its.by === money.by ? a : (scaled(a, its.by, money.by) ?? undefined);
   });
   const [turned, bare] = [rows.find((r) => kept[r]?.turned), own === "%" ? rows.find((r) => amounts[r]?.form !== "percent" && kept[r]) : undefined];
+  // (One nobody asked for, and that is read as it shows, is nothing to tell.)
+  const open = either === undefined ? undefined : rows.find((r) => kept[r] && eitherIn(cells[r]!) !== null && (how.asked || kept[r]!.n !== cells[r]!.text.trim()));
   const marked = minus === undefined ? "" : minus === "" ? "写着 DR 的是按正数" : `写着 ${minus} 的是按负数`;
   return {
     amounts: kept,
@@ -414,6 +470,7 @@ function agreed({ title, cells, amounts, head, own, kind, minus }: Read, rows: r
     notes: [
       ...(turned === undefined ? [] : [`「${cut(title)}」里的 ${cut(cells[turned]!.text)} 是按 ${said(parseDecimal(kept[turned]!.n)!)} 读的。`]),
       ...(bare === undefined ? [] : [`「${cut(title)}」里的 ${cut(cells[bare]!.text)} 是按 ${kept[bare]!.n}% 读的，写进 calc 就是 ${decimalText(parseDecimal(kept[bare]!.n)!)}/100。`]),
+      ...(open === undefined ? [] : [`「${cut(title)}」里的「${cut(cells[open]!.text)}」是按 ${kept[open]!.n} 读的：这一列看不出「${either!}」是小数点还是千位的分隔。不对就加一列，calc 写 [${title}]${(either === ",") === how.comma ? "*" : "/"}1000，用那一列。`]),
       ...(marked === "" ? [] : [`「${cut(title)}」里${marked}读的。`]),
     ],
   };
@@ -455,13 +512,18 @@ const EXTREME = /^(?:max|min|median|maximum|minimum)$/;
 const REMARKS = /^(?:备注|備註|備考|メモ|notes?|remarks?|comments?)$/;
 const isDay = (cell: SentCell): boolean => !isEmpty(cell) && dayOf(cell, { digits: true }) !== null;
 
+/** The start of a label that says its row is a part of the one above (「其中：儿童」, うち女性, of which), and no line of its own; 其中一次, うちわ and 内科 are names. */
+const PART = /^[\s([【「・•\-–—*]*(?:其中(?!之一|[一二两兩三四五六七八九十几幾某\d]+\s*[次回个個项項件名位人天场場笔筆份种種])|内(?=\s*[:、,)\]】]|\s\S|訳|译)|うち(?!\p{Script=Hiragana}|飲)|of wh(?:ich|om)\b|including\b)/u;
+/** The same with a colon behind it, which is one in whatever column it stands. */
+const PARTED = /^[\s([【]*(?:其中|内訳?|うち|of which|including)\s*[:、]/;
+
 /** `r`: a row's place among the lines. */
 type Total = { r: number; word: string } & TotalWord;
-/** `below`: rows below the last total or an empty row that do not go on as those above do (a budget, what is left); `heads`: a name alone above its rows. */
-type Rows = { data: number[]; totals: Total[]; below: number[]; notes: Note[]; heads: number[] };
+/** `below`: rows below the last total or an empty row that do not go on as those above do (a budget, what is left); `heads`: a name alone above its rows; `parts`: rows that are a part of the one above. */
+type Rows = { data: number[]; totals: Total[]; parts: number[]; below: number[]; notes: Note[]; heads: number[] };
 /** What each row of `block` is; `numbers`: the columns asked for as such, `names`: the one whose cells name the rows (the first of words, where none is asked for). `merged`: whether a merge from above reaches into a row. */
 function sorted({ lines, cells }: Block, { hi, lo, titles }: Header, numbers: ReadonlyMap<number, Read>, names: number | undefined, merged: (at: number) => boolean): Rows {
-  const out: Rows = { data: [], totals: [], below: [], notes: [], heads: [] };
+  const out: Rows = { data: [], totals: [], parts: [], below: [], notes: [], heads: [] };
   const first = Math.min(hi + 1, ...numbers.keys());
   const naming = Array.from({ length: hi + 1 }, (_, c) => c).filter((c) => c >= lo && (c < first || c === names));
   const telling = cells.flatMap((_, c) => (c >= lo && !REMARKS.test(key(titles[c]!)) ? [c] : []));
@@ -481,6 +543,25 @@ function sorted({ lines, cells }: Block, { hi, lo, titles }: Header, numbers: Re
     const total = known.get(word)!;
     return total === null || (total.figure && !naming.includes(c)) ? null : { ...total, word };
   };
+  const partly = (r: number): boolean => {
+    const label = names !== undefined && isWords(cells[names]![r]!) ? names : telling.find((c) => isWords(cells[c]![r]!));
+    return telling.some((c) => cells[c]![r]!.raw === undefined && cells[c]![r]!.text.length <= 40 && (c === label ? PART : PARTED).test(key(cells[c]![r]!.text)));
+  };
+  const amountAt = (r: number): Rat | null => ((a) => (isAmount(a) ? parseDecimal(a.n) : null))([...numbers.values()][0]?.amounts[r]);
+  /** The last row of the parts that begin with row `r`, of row `whole`: those below it that make up the rest of that one; below 「其中：」 alone, all down to an empty row or a total. */
+  const partsTo = (r: number, whole: number): number => {
+    const [bare, own] = [numbers.size > 0 && lines[r]!.filled === 1, amountAt(r)];
+    let left = amountAt(whole);
+    if (left !== null && own !== null) left = sub(left, own);
+    let to = r;
+    for (let j = r + 1; left !== null && j < lines.length && !lines[j]!.gap && !telling.some((c) => says(c, j) !== null) && (bare || left.p > 0n); j++) {
+      left = sub(left, amountAt(j) ?? ZERO);
+      if (left.p === 0n) return j;
+      if (bare) to = j;
+    }
+    return to;
+  };
+  let [whole, partsEnd] = [-1, -1];
   /** Rows under a total that name nothing: a tax, what is left. */
   const aside: number[] = [];
   let [gap, closed, summed, naming1, named] = [false, false, false, names, false];
@@ -488,6 +569,12 @@ function sorted({ lines, cells }: Block, { hi, lo, titles }: Header, numbers: Re
   let daily: number | null | undefined;
   for (const [r, line] of lines.entries()) {
     gap ||= line.gap;
+    if (r > partsEnd && whole >= 0 && partly(r)) partsEnd = partsTo(r, whole);
+    if (r <= partsEnd) {
+      out.parts.push(r);
+      continue;
+    }
+    whole = r;
     const numbered = (): boolean => [...numbers].some(([c, { amounts }]) => cells[c]![r]!.lost === true || isAmount(amounts[r]));
     // A total by its word; or by a formula that adds up others in a column asked for, or where those have nothing.
     const own = line.adds?.filter(([c]) => numbers.has(c)) ?? [];
@@ -541,60 +628,115 @@ function sorted({ lines, cells }: Block, { hi, lo, titles }: Header, numbers: Re
 
 /** What `only` calls the numbers above zero, and those below it: money in and out in one column. */
 const SIGNS = ["正数", "负数"];
-/** A column as rows are chosen by it: how a row's cell shows, its number where it is one, and when it was; and what a word says as a day, as this column writes them. */
-type Choice = { title: string; text(r: number): string; number(r: number): string | null | undefined; time(r: number): Time | null; day(word: string): Day | null };
+/** A column as rows are chosen by it: how a row's cell shows, what it is as a number (counted in `unit` where it does not say) and when it was; what a word says as either, as this column writes them; and how a day was read that is one either way round. */
+type Choice = { title: string; text(r: number): string; amount(r: number): Amount | null | undefined; unit: string | null; time(r: number): Time | null; number(word: string): Amount | null; day(word: string): Day | null; guessed(r: number): string | null };
+function choiceOf(title: string, cells: readonly SentCell[], read: () => Read, days: () => Days, time: (r: number) => Time | null, unit?: string): Choice {
+  return {
+    title,
+    text: (r) => cells[r]!.text,
+    amount: (r) => read().amounts[r],
+    get unit() {
+      return unit ?? unitIn(title, read().head?.unit);
+    },
+    time,
+    number: (word) => ((a) => (isAmount(a) ? a : null))(amountOf({ text: word }, read().how)),
+    day: (word) => days().of({ text: word }),
+    guessed(r) {
+      const day = days().dayFirst === undefined ? days().of(cells[r]!) : null;
+      return day?.twoWays ? `「${cut(title)}」里的 ${cut(cells[r]!.text)} 是按 ${day.day ?? `${day.month}月${day.date}日`} 读的。` : null;
+    },
+  };
+}
+/** How a cell says by its value what `word` says; null for a word that is no value. A day is also called by its month or its year, a number by its sign: then it is not `one`. A time in the word is asked for as well. `differs`: the cell is a number, and another. */
+function holding(word: string, { amount, unit, time, number, day }: Choice): { one: boolean; is(r: number): boolean; differs(r: number): boolean } | null {
+  const [sign, asked, when] = [SIGNS.indexOf(word), number(word), timeSaid(word, day(word))];
+  if (sign < 0 && asked === null && when === null) return null;
+  const clock = /:\d{2}:\d{2}/.test(key(word)) ? 8 : /\d:\d{2}/.test(key(word)) ? 5 : 0;
+  const same = (n: Amount): boolean => (sign < 0 ? sameAmount(n, asked!, unit) : n.n !== "0" && n.n.startsWith("-") === (sign === 1));
+  return {
+    one: sign < 0 && (asked !== null || when!.date !== undefined),
+    is: (r) => {
+      const n = amount(r);
+      if (isAmount(n) && (sign >= 0 || asked !== null)) return same(n);
+      const was = when === null ? null : time(r);
+      return was !== null && (["year", "month", "date"] as const).every((part) => when![part] === undefined || when![part] === was[part]) && (was.clock ?? "").slice(0, clock) === (when!.clock ?? "").slice(0, clock);
+    },
+    differs: (r) => ((n) => asked !== null && isAmount(n) && !same(n))(amount(r)),
+  };
+}
 /** How a word of `without` may stand in a cell: as all of it, as a word in it, at its start or its end; each only where none is met as the one before. (转账 is no 转账红包, where there are both.) */
 const parts = (text: string): string => ` ${text.replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
 const STANDS: ReadonlyArray<(text: string, word: string) => boolean> = [(t, w) => t === w, (t, w) => parts(t).includes(parts(w)), (t, w) => t.startsWith(w) || t.endsWith(w)];
 /**
- * The rows of `data` the model wants. A word none of them has may be one of `spare`, the rows left out as totals: then it wants those. A day is also
- * called by its month or its year, a number by its sign. What a cell holds decides, and what it shows only where none holds it (0.4 shown as 0
- * is no 0, where there is one). `texts`: how all cells of a row show; `at`: its number.
+ * The rows of `data` the model wants: those whose cell shows the word, and only where none does those that say it by their value. A cell that is one
+ * by its value and shows it in another way is told, for the model to ask for as well (01-02 is another class than 1-2, or the same day). A word
+ * none of them has may be one of `spare`, the rows left out as totals: then it wants those. `columns`: all of a row's; `at`: its number.
  */
-function chosen(rule: Rule, data: readonly number[], spare: readonly number[], choice: (title: string) => Choice, texts: (r: number) => readonly string[], at: (r: number) => number): { rows: number[]; read: string[] } | Refused {
+function chosen(rule: Rule, data: readonly number[], spare: readonly number[], choice: (title: string) => Choice, columns: readonly Choice[], at: (r: number) => number): { rows: number[]; read: string[] } | Refused {
   const read: string[] = [];
-  let rows = [...data];
-  for (const { title: asked, words } of rule.only) {
-    const { title, text, number, time, day } = choice(asked);
-    const whens = words.map((w) => timeSaid(w, day(w)));
-    const shows = (w: string) => (r: number): boolean => key(text(r)) === key(w);
-    const holds = (w: string, k: number) => {
-      const [sign, when, amount] = [SIGNS.indexOf(w), whens[k]!, amountOf({ text: w })];
-      return (r: number): boolean => {
-        const n = number(r);
-        if (typeof n === "string" && (sign >= 0 || isAmount(amount))) return sign < 0 ? n === (amount as Amount).n : n !== "0" && n.startsWith("-") === (sign === 1);
-        const was = when === null ? null : time(r);
-        return was === null ? shows(w)(r) : (["year", "month", "date"] as const).every((part) => when![part] === undefined || when![part] === was[part]);
-      };
-    };
-    const found = words.map((w, k) => [holds(w, k), shows(w)].flatMap((says) => [rows, spare].map((all) => all.filter(says))).find((all) => all.length > 0) ?? []);
-    const missing = words.filter((_, k) => found[k]!.length === 0);
-    const none = missing.length === 0 ? "" : `「${cut(title)}」里没有${quoted(missing)}。这一列有：${counted(tally(rows.map((r) => cut(text(r)) || "（空）")))}。`;
-    if (missing.length === words.length) return { why: `${none}用这一列里的词再发一次；日期列可以写 2026-09 这样的月份。` };
-    rows = [...new Set(found.flat())].sort((a, b) => a - b);
-    const years = whens.some((t) => t !== null && t.year === undefined) ? [...new Set(rows.flatMap((r) => time(r)?.year ?? []))].sort() : [];
-    read.push(`只用了「${cut(title)}」是${quoted(words.filter((w) => !missing.includes(w)))}的 ${rows.length} 行。${years.length > 1 ? `这些行有 ${years.join("、")} 年的；只要一年，就写 "${years.at(-1)}-09" 这样的月份。` : ""}${none}`);
-  }
-  if (rule.without.length === 0) return { rows, read };
   // (The words of a column are few and come back: each is folded once.)
   const known = new Map<string, string>();
   const plain = (text: string): string => known.get(text) ?? (known.size < 10_000 && known.set(text, key(text)), key(text));
+  /** How the cells of `rows` are written; one that shows `word` and holds another number, by that. */
+  const spelled = (c: Choice, rows: readonly number[], word: string): string => counted(tally(rows.map((r) => (plain(c.text(r)) === key(word) ? (c.amount(r)?.n ?? c.text(r)) : c.text(r)))));
+  let rows = [...data];
+  for (const { title: asked, words } of rule.only) {
+    const c = choice(asked);
+    const found = words.map((w) => {
+      const [k, holds] = [key(w), holding(w, c)];
+      const shows = (r: number): boolean => plain(c.text(r)) === k;
+      // (0.4 shown as 0 is no 0, where there is one.)
+      const ways = [(r: number) => shows(r) && !holds?.differs(r), shows, (r: number) => holds?.is(r) ?? false];
+      for (const all of [rows, spare]) for (const [way, is] of ways.entries()) {
+        const those = all.filter(is);
+        if (those.length > 0) return { w, holds, those, shown: way < 2, like: way < 2 && all === rows ? rows.filter((r) => shows(r) || holds?.is(r)) : [] };
+      }
+      return { w, holds, those: [], shown: false, like: [] };
+    });
+    const missing = found.filter((f) => f.those.length === 0).map((f) => f.w);
+    const none = missing.length === 0 ? "" : `「${cut(c.title)}」里没有${quoted(missing)}。这一列有：${counted(tally(rows.map((r) => cut(c.text(r)) || "（空）")))}。`;
+    if (missing.length === words.length) return { why: `${none}用这一列里的词再发一次；日期列可以写 2026-09 这样的月份。` };
+    const taken = new Set(found.flatMap((f) => f.those));
+    const before = rows;
+    rows = [...taken].sort((a, b) => a - b);
+    const years = found.some(({ w }) => ((t) => t !== null && t.year === undefined)(timeSaid(w, c.day(w)))) ? [...new Set(rows.flatMap((r) => c.time(r)?.year ?? []))].sort() : [];
+    read.push(`只用了「${cut(c.title)}」是${quoted(words.filter((w) => !missing.includes(w)))}的 ${rows.length} 行。${years.length > 1 ? `这些行有 ${years.join("、")} 年的；只要一年，就写 "${years.at(-1)}-09" 这样的月份。` : ""}${none}`);
+    for (const { w, holds, those, shown, like } of found) {
+      const left = like.filter((r) => !taken.has(r));
+      if (left.length > 0) read.push(`「${cut(c.title)}」还有写法不同、可能也是「${cut(w)}」的：${spelled(c, left, w)}，没有算进去；也要的话，把这些写法一起写进 words 再发一次。`);
+      if (those.length > 0 && !shown && holds?.one) read.push(`「${cut(c.title)}」没有一格写的就是「${cut(w)}」，按日期或数对上的是：${spelled(c, those, w)}；不对就用这一列里的写法再发一次。`);
+    }
+    const guess = found.some((f) => f.those.length > 0 && !f.shown) ? before.map(c.guessed).find((g) => g !== null) : undefined;
+    if (guess !== undefined && guess !== null) read.push(guess);
+  }
+  if (rule.without.length === 0) return { rows, read };
   const gone = new Set<number>();
+  const how: string[] = [];
   const idle = rule.without.filter((word) => {
     const w = key(word);
     // (What has not the word's first part has it in no way: of 200,000 rows few cells are looked at further.)
     const part = parts(w).trim().split(" ")[0]!;
     const met: number[][] = STANDS.map(() => []);
     for (const r of [...rows, ...spare]) {
-      const ways = texts(r).map(plain).filter((t) => t.includes(part)).map((t) => STANDS.findIndex((stands) => stands(t, w)));
+      const ways = columns.map((c) => plain(c.text(r))).filter((t) => t.includes(part)).map((t) => STANDS.findIndex((stands) => stands(t, w)));
       met[Math.min(...ways.filter((way) => way >= 0))]?.push(r);
     }
-    const those = met.find((all) => all.length > 0) ?? [];
+    const way = met.findIndex((all) => all.length > 0);
+    const those = new Set(met[way] ?? []);
+    // By its value, where no cell shows it; where one does, what is the same in its column is told.
+    for (const c of way > 0 || SIGNS.includes(word) ? [] : way < 0 ? columns : columns.filter((c) => met[0]!.some((r) => plain(c.text(r)) === w))) {
+      const holds = holding(word, c);
+      const like = holds === null || (way === 0 && !holds.one) ? [] : rows.filter((r) => holds.is(r) && !(way === 0 && those.has(r)));
+      if (like.length === 0) continue;
+      how.push(way < 0 ? `没有一格写的就是「${cut(word)}」，去掉的是「${cut(c.title)}」写着 ${spelled(c, like, word)}的；不对就用这一列里的写法再发一次。` : `「${cut(c.title)}」还有写法不同、可能也是「${cut(word)}」的：${spelled(c, like, word)}，没有去掉；也不要的话，把这些写法一起写进 without 再发一次。`);
+      if (way < 0) for (const r of like) those.add(r);
+    }
+    if (way > 0) how.push(`「${cut(word)}」是在这些格子里找到的：${counted(tally([...those].map((r) => columns.map((c) => c.text(r)).find((t) => STANDS[way]!(plain(t), w))!)))}。`);
     for (const r of those) if (!spare.includes(r)) gone.add(r);
-    return those.length === 0;
+    return those.size === 0;
   });
   if (gone.size === rows.length) return { why: `去掉写着${quoted(rule.without)}的，一行都不剩了。without 只写不要的那几行里的词，再发一次。` };
-  if (gone.size > 0) read.push(`写着${quoted(rule.without.filter((w) => !idle.includes(w)))}的去掉了 ${gone.size} 行（${rowsSaid([...gone].map(at))}）。`);
+  if (gone.size > 0) read.push(`写着${quoted(rule.without.filter((w) => !idle.includes(w)))}的去掉了 ${gone.size} 行（${rowsSaid([...gone].sort((a, b) => a - b).map(at))}）。`, ...how);
   if (idle.length > 0) read.push(`没有一行写着${quoted(idle)}。`);
   return { rows: rows.filter((r) => !gone.has(r)), read };
 }
@@ -707,6 +849,27 @@ function sumsAmong(values: readonly Value[]): number[] {
   });
 }
 
+/** The same of those below, as they are from the last one up: a group's total may stand above its parts. */
+function sumsAround(values: readonly Value[]): { above: number[]; below: number[] } {
+  const above = sumsAmong(values);
+  return { above, below: sumsAmong([...values].reverse()).map((i) => values.length - 1 - i).reverse().filter((i) => !above.includes(i)) };
+}
+/** The title of a column that says of which money each row is. */
+const MONEY_TITLE = /币种|幣種|币别|幣別|货币|貨幣|通貨|\bcurrency\b|\bccy\b/;
+/** The title of a number that is no amount of money, or one that is counted over into one money already. */
+const NO_AMOUNT = /(?:[张張件个個人次天晚份箱瓶枚本泊]|\b(?:nights?|tickets?|people|guests?|persons?|days?|times|pax|visitors?|pieces|pcs))$|折合|折算|换算|換算|本位|人民[币幣]|[美日欧歐]元|港[币幣]|\b(?:equivalent|converted|base)\b/;
+const RATE = /[汇匯]率|為替|レート|\brate\b|\bfx\b|\bexchange\b/;
+/** What the columns of `sheet` that a calc works out come to, row by row (null: a running total, or one that cannot be worked out, which the check tells). */
+function workedOut(sheet: SheetInput): Map<number, Typed | null> {
+  const [n, calcs] = [sheet.columns.length, [...sheet.columns.keys()].filter((i) => calcOf(sheet.columns[i]!) !== "")];
+  if (calcs.length === 0) return new Map();
+  // (A row with nothing in it is not kept: each has its number beside it.)
+  const got = checkTable([{ ...sheet, columns: [...sheet.columns, { title: "\u2060row", type: "text" }], rows: sheet.rows.map((row, r) => [...Array.from({ length: n }, (_, c) => (c < row.length ? row[c] : null)), String(r)]) }], asIs, "theirs");
+  const rows = new Map(got.ok ? got.checked.table.sheets[0]!.rows.map((row) => [Number(row[n]), row]) : []);
+  const valued = (v: unknown): Value => (typeof v === "number" ? decimalText(shortestDecimal(v)) : null);
+  return new Map(calcs.map((i) => [i, !got.ok || isRunning(sheet.columns[i] as Column) ? null : { column: sheet.columns[i] as Column, values: sheet.rows.map((_, r) => valued(rows.get(r)?.[i])), not: [], notes: [] }]));
+}
+
 /** A table whose rows are chosen: `made`, its columns as they are written, `at`, the number a row is called by. */
 type Chosen = Cells & { rows: readonly number[]; made: ReadonlyMap<number, Typed>; at(r: number): number };
 /** What a chart puts together: the column of its names, those of its numbers (`worked`: also some that a calc makes), and whether by the month or as parts of a whole. */
@@ -717,10 +880,12 @@ type Theirs = { of(c: number, averaged: boolean): "sum" | "avg" | undefined; who
  * Every figure that comes out of more than one row, and what was in the hands of who made it: a bar with rows of one name, a slice, a total, a
  * running one, an average. It is settled here how each column is put together (`total`), and told what that mixes: other words, sums of other
  * rows, money in and out. For the model to judge: nothing told here is acted on. (Which cells had no number is told with their column: `lacks`.)
- * `along`: the rows go along days, `apart`: the years beside the names.
+ * `along`: the rows go along days, `beside`: the years beside the names. Amounts of two currencies are never one figure: refused, or, where each
+ * name of the picture has its own, never added up over all of them (`apart`: the titles of those columns).
  */
-function figured({ titles, cells, daysOf, rows, made, at }: Chosen, over: Over, chart: Drawn | null, theirs: Theirs | null, along: boolean, apart: number | null): string[] {
+function figured({ titles, cells, daysOf, rows, made, at }: Chosen, over: Over, chart: Drawn | null, theirs: Theirs | null, along: boolean, beside: number | null): { read: string[]; apart: ReadonlySet<string> } | Refused {
   const read: string[] = [];
+  const apart = new Set<string>();
   const isNumber = (c: number): boolean => made.has(c) && ["number", "money", "percent"].includes(made.get(c)!.column.type);
   const state = (c: number): boolean => isState({ title: titles[c]! });
   // (The balances of four accounts add up; those of one along days do not.)
@@ -745,18 +910,32 @@ function figured({ titles, cells, daysOf, rows, made, at }: Chosen, over: Over, 
   const own = [...made.keys()].filter((c) => isNumber(c) && (values.includes(c) || made.get(c)!.column.total !== undefined || stated.has(loose(titles[c]!)) || running.has(loose(titles[c]!))));
   const drawn = chart !== null && (together || chart.pie);
   const put = own.filter((c) => (drawn && values.includes(c)) || stated.has(loose(titles[c]!)) || running.has(loose(titles[c]!)));
+  for (const [c, there] of rows.length < 2 ? [] : moneys()) {
+    const kinds = new Set(there.values());
+    if (kinds.size < 2) continue;
+    const said = `「${cut(titles[c]!)}」有 ${counted(tally([...there.keys()].map((r) => cells[c]![r]!.text.trim())))}`;
+    const pure = new Set(rows.map((r, i) => `${called[i]} ${there.get(r) ?? ""}`)).size === new Set(called).size;
+    for (const v of own.filter((v) => ofMoney(titles[v]!))) {
+      const [named, title] = [together && values.includes(v), titles[v]!];
+      if (running.has(loose(title)) || (chart?.pie && values.includes(v)) || (named ? !pure : stated.has(loose(title)))) return { why: `「${cut(title)}」不是同一种钱：${said}，加在一起不是一个数，所以没有做。只要一种，写 only，如 {"column": "${cut(titles[c]!)}", "words": ["${cut(cells[c]![[...there.keys()][0]!]!.text.trim())}"]}，再发一次；几种都要看，画柱状图，labels 写「${cut(titles[c]!)}」。` };
+      if (made.get(v)!.column.total !== undefined || named) apart.add(title);
+    }
+    if (apart.size > 0) read.push(`${said}，不是同一种钱，各算各的，没有总的合计。`);
+  }
   const words = (r: number): string => cut(cells[cells.findIndex((of) => of.length > 0 && isWords(of[r]!))]?.[r]!.text ?? cells.find((of) => of.length > 0 && !isEmpty(of[r]!))?.[r]!.text ?? "");
   for (const c of own.filter((c) => !averaged(c))) {
     const ours = made.get(c)!.values;
     const [whole, sum] = [theirs?.wholes.length === 1 ? theirs.wholes[0]! : null, ours.reduce((n, v) => (v ? add(n, parseDecimal(v)!) : n), ZERO)];
     const n = whole?.n(c) ?? null;
     if (n !== null && n !== decimalText(sum)) read.push(`原表第 ${whole!.at} 行的合计，「${cut(titles[c]!)}」写的是 ${said(parseDecimal(n)!)}，一行一行加起来是 ${said(sum)}。`);
-    const same = sumsAmong(ours).map((i) => rows[i]!);
-    if (same.length > 0) read.push(`${rowsSaid(same.map(at))}（${quoted([...new Set(same.slice(0, FEW).map(words))])}）的「${cut(titles[c]!)}」正好是上面几行加起来的数；要是合计，写 without 去掉。`);
+    for (const [where, sums] of Object.entries(sumsAround(ours))) {
+      const same = sums.map((i) => rows[i]!);
+      if (same.length > 0) read.push(`${rowsSaid(same.map(at))}（${quoted([...new Set(same.slice(0, FEW).map(words))])}）的「${cut(titles[c]!)}」正好是${where === "above" ? "上面" : "下面"}几行加起来的数；要是合计，写 without 去掉。`);
+    }
   }
-  if (rows.length < 2 || !(put.length > 0 || (drawn && chart.worked) || over.columns.some((c) => calcOf(c) !== "" && (c.total || running.size > 0)))) return read;
+  if (rows.length < 2 || !(put.length > 0 || (drawn && chart.worked) || over.columns.some((c) => calcOf(c) !== "" && (c.total || running.size > 0)))) return { read, apart };
   const used = new Set(worked.flatMap((calc) => titlesIn(calc).map(loose)));
-  const mixed = mixedIn(new Set([...own, ...cells.keys()].filter((c) => own.includes(c) || c === chart?.names || c === apart || used.has(loose(titles[c]!)))));
+  const mixed = mixedIn(new Set([...own, ...cells.keys()].filter((c) => own.includes(c) || c === chart?.names || c === beside || used.has(loose(titles[c]!)))));
   if (together || mixed !== "") read.push(`${together ? "名字相同的行合在一起了。" : "要加在一起的有好几种行。"}${mixed}`);
   if (theirs !== null && theirs.parts.length > 1) read.push(`原表是分开合计的（${quoted(theirs.parts.slice(0, FEW))}），这里算在一起了；只要一种，写 without 去掉别的。`);
   if (together && values.length > 0 && rows.length > FEW) {
@@ -771,8 +950,34 @@ function figured({ titles, cells, daysOf, rows, made, at }: Chosen, over: Over, 
     const asked = together ? values.filter((c) => made.get(c)!.column.total === how && !stated.has(loose(titles[c]!))) : [];
     if (asked.length > 0) read.push(`${quoted(asked.map((c) => titles[c]!))}是${done}，就在 sheets 的 columns 里写这一列的 total: "${other}"。`);
   }
-  return read;
+  return { read, apart };
 
+  /** The columns that say of which money each row is, by a sign, a code or a name in every cell, or by their title; and what each row says. */
+  function moneys(): Array<[number, Map<number, string>]> {
+    return [...cells.keys()].flatMap((c): Array<[number, Map<number, string>]> => {
+      const [there, titled] = [new Map<number, string>(), MONEY_TITLE.test(key(titles[c]!))];
+      for (const r of cells[c]!.length === 0 ? [] : rows) {
+        const cell = cells[c]![r]!;
+        if (isEmpty(cell)) continue;
+        const money = moneyOf(cell.text) ?? (titled && isWords(cell) ? key(cell.text) : null);
+        if (money === null) return [];
+        there.set(r, money);
+      }
+      return [[c, there]];
+    });
+  }
+  /** Whether a column is money of the row's own currency: no count, no percent, and none its title says to be in one already; one worked out is when what it is worked out from is, and no rate counts it over. */
+  function ofMoney(title: string, seen: readonly string[] = []): boolean {
+    const c = [key, loose].map((as) => titles.findIndex((t) => as(t) === as(title))).find((c) => c >= 0);
+    const calc = over.columns.find((o) => calcOf(o) !== "" && loose(String(o.title)) === loose(title));
+    const plain = key(title).replace(/\([^)]*\)/g, "").trim();
+    if (NO_MONEY.test(plain) || NO_AMOUNT.test(plain) || (c !== undefined && made.get(c)?.column.type === "percent")) return false;
+    const unit = unitIn(title);
+    if (unit !== null && !/^[元圆圓円¥]$/.test(unit.normalize("NFKC"))) return false;
+    if (calc === undefined || seen.includes(title)) return true;
+    const from = titlesIn(calcOf(calc));
+    return !from.some((t) => RATE.test(key(t))) && from.some((t) => ofMoney(t, [...seen, title]));
+  }
   /** What else tells apart the rows put together: the years first, then words, then numbers there are few of (a type's code). A column that says one thing, or another in every row, mixes nothing. */
   function mixedIn(but: ReadonlySet<number>): string {
     const kinds = [...cells.keys()]
@@ -784,7 +989,9 @@ function figured({ titles, cells, daysOf, rows, made, at }: Chosen, over: Over, 
         // (Read out of its first rows: ten columns of 200,000 numbers would take the time there is for the whole file.)
         const words = !days && there.slice(0, 2_000).some(isWords);
         const few = days || there.every((cell) => isYear(cell.text)) || (words ? all.size <= NAMED_MAX || (all.size <= WORDS_MAX && all.size * 2 <= rows.length) : all.size <= NAMED_MAX && all.size * 2 <= rows.length && there.every((cell) => /^\d+$/.test(cell.text)));
-        return all.size < 2 || (!days && all.size === there.length && (!together || all.size > FEW)) || (!words && !few) ? [] : [{ c, all, few, rank: days || there.every((cell) => isYear(cell.text)) ? 0 : words ? 1 : 2 }];
+        // (Of which money or in which unit each is, tells them apart however seldom each is there.)
+        const units = words && there.every((cell) => moneyOf(cell.text) !== null || unitsApart([])(cell.text).known || MONEY_TITLE.test(key(titles[c]!)));
+        return all.size < 2 || (!days && !units && all.size === there.length && (!together || all.size > FEW)) || (!words && !few) ? [] : [{ c, all, few, rank: days || there.every((cell) => isYear(cell.text)) ? 0 : words ? 1 : 2 }];
       })
       .sort((a, b) => a.rank - b.rank || a.all.size - b.all.size);
     const told = kinds.filter((k) => k.few).slice(0, 4);
@@ -808,7 +1015,6 @@ function take(at: Found, over: Over, chart: ChartWords | null, rule: Rule, clean
   const roles = new Map<number, Role>();
   for (const [w, c] of asked) if (!roles.has(c) || roles.get(c) === "any") roles.set(c, w.role);
   const names = [...roles].find(([, role]) => role === "names")?.[0];
-  const values = chart === null ? [] : [...new Set(chart.values.map(column))].filter((c) => c >= 0);
   const read: string[] = [];
 
   // 2. Every column from all its cells, when it is first looked at.
@@ -848,9 +1054,31 @@ function take(at: Found, over: Over, chart: ChartWords | null, rule: Rule, clean
 
   // 4. Which rows are lines; and what is written once above several of them: a name, or the word they are chosen by.
   const numbers = new Map([...roles].flatMap(([c, role]) => (role === "number" || role === "calc" ? [[c, readOf(c)] as const] : [])));
-  let { data, totals, below, ...rest } = sorted(block, header, numbers, names, (row) => down.some((m) => m.top < row && m.bottom >= row));
+  let { data, totals, below, parts: inside, ...rest } = sorted(block, header, numbers, names, (row) => down.some((m) => m.top < row && m.bottom >= row));
   if (data.length === 0) return { why: `文件里「${cut(header.titles.find((t) => t !== "") ?? "")}」这些列名下面没有数据。用 read_file 看看数据在哪几列下面，用那里的列名再发一次。` };
   const ats = (rows: readonly number[]): number[] => rows.map((r) => lines[r]!.at);
+  // (A row that is the sum of others in every column of numbers, two or more that do not go up and down together, is no line, whatever it is called.)
+  const adding = numbers.size === 0 || data.length * every.length > SENT_CELLS_MAX ? [] : every.filter((c) => !AVERAGED.test(key(titleOf(c))) && !isState({ title: titleOf(c) }) && data.filter((r) => isAmount(readOf(c).amounts[r])).length * 2 > data.length);
+  let summed: number[] = [];
+  if (adding.length > 1) {
+    const amounts = (c: number): Value[] => data.map((r) => ((a) => (isAmount(a) && a.form !== "percent" ? a.n : null))(readOf(c).amounts[r]));
+    const all = new Map(adding.map((c) => [c, amounts(c)]));
+    const sums = adding.map((c) => ((s) => ({ above: new Set(s.above), below: new Set(s.below) }))(sumsAround(all.get(c)!)));
+    const added = data.filter((r, i) => {
+      const own = adding.flatMap((c, k) => (all.get(c)![i] && all.get(c)![i] !== "0" ? [k] : []));
+      if (own.length < 2 || !(["above", "below"] as const).some((way) => own.every((k) => sums[k]![way].has(i)))) return false;
+      const words = every.filter((c) => !isEmpty(cells[c]![r]!) && !isAmount(readOf(c).amounts[r]));
+      const [a, b] = own.map((k) => all.get(adding[k]!)!);
+      const alike = data.every((_, j) => ((x, y) => x.p === y.p && x.q === y.q)(mul(parseDecimal(a![j] || "0")!, parseDecimal(b![i] || "0")!), mul(parseDecimal(b![j] || "0")!, parseDecimal(a![i] || "0")!)));
+      return words.length === 0 || (!alike && !words.some((c) => isDay(cells[c]![r]!) || isTime(cells[c]![r]!.text)));
+    });
+    const gone = new Set(added);
+    if (gone.size < data.length) {
+      summed = added;
+      data = data.filter((r) => !gone.has(r));
+      totals = [...totals, ...added.map((r): Total => ({ r, word: cells[every.find((c) => isWords(cells[c]![r]!)) ?? lo]![r]!.text, kind: "sum", whole: false, figure: false }))].sort((x, y) => x.r - y.r);
+    }
+  }
   /** (Also a name alone in a row of its own, above those it is for. The last row alone may be a total; and a column that is nearly full has holes, not names written once.) */
   const fill = (c: number): void => {
     const [bare, above] = [data.filter((r) => isEmpty(cells[c]![r]!)), [...data, ...rest.heads].sort((a, b) => a - b).filter((r) => !isEmpty(cells[c]![r]!))];
@@ -883,16 +1111,13 @@ function take(at: Found, over: Over, chart: ChartWords | null, rule: Rule, clean
   // 5. The rows the model wants.
   const picked = rule.only.length + rule.without.length > 0;
   if (picked) {
-    const choice = (title: string): Choice => {
-      const c = column(title);
-      return { title: titleOf(c), text: (r) => cells[c]![r]!.text, number: (r) => readOf(c).amounts[r]?.n, time: (r) => timeOf(c, r), day: (w) => daysOf(c).of({ text: w }) };
-    };
-    const got = chosen(rule, data, [...totals.map((t) => t.r), ...below], choice, (r) => every.map((c) => cells[c]![r]!.text), (r) => lines[r]!.at);
+    const choices = every.map((c) => choiceOf(titleOf(c), cells[c]!, () => readOf(c), () => daysOf(c), (r) => timeOf(c, r)));
+    const got = chosen(rule, data, [...totals.map((t) => t.r), ...below, ...inside], (title) => choices[column(title) - lo]!, choices, (r) => lines[r]!.at);
     if ("why" in got) return got;
     data = got.rows;
     read.push(...got.read);
     const used = new Set(data);
-    [totals, below] = [totals.filter((t) => !used.has(t.r)), below.filter((r) => !used.has(r))];
+    [totals, below, inside] = [totals.filter((t) => !used.has(t.r)), below.filter((r) => !used.has(r)), inside.filter((r) => !used.has(r))];
   }
   // Of which money a column is, or whether of percents, these rows say.
   const settledOf = new Map<number, Numbers>();
@@ -949,12 +1174,18 @@ function take(at: Found, over: Over, chart: ChartWords | null, rule: Rule, clean
     const of = columns.filter((c) => isNumber(c) && beside(c) && countedIn(titleOf(c)) === null && !found.units.has(c));
     read.push(`表上面写着单位是${cut(found.all.unit)}${of.length > 0 ? `，算作${quoted(of.map(titleOf))}的单位；不是就在 columns 里写这一列的 unit` : ""}。`);
   }
-  const words = [...new Set(totals.flatMap((t) => t.word || []))].slice(0, FEW);
-  if (totals.length > 0) read.push(`${rowsSaid(ats(totals.map((t) => t.r)))}是合计或平均${words.length > 0 ? `（${quoted(words)}）` : ""}，没有当成数据。`);
+  const [worded, alike] = [totals.filter((t) => !summed.includes(t.r)), totals.filter((t) => summed.includes(t.r))];
+  const words = [...new Set(worded.flatMap((t) => t.word || []))].slice(0, FEW);
+  if (worded.length > 0) read.push(`${rowsSaid(ats(worded.map((t) => t.r)))}是合计或平均${words.length > 0 ? `（${quoted(words)}）` : ""}，没有当成数据。`);
+  if (alike.length > 0) read.push(`${rowsSaid(ats(alike.map((t) => t.r)))}${alike.some((t) => t.word) ? `（${quoted(alike.flatMap((t) => t.word || []).slice(0, FEW))}）` : ""}每一列都正好是别的几行加起来的数，当成合计，没有算进去；要是它也是一行数据，写 only，把要的行的名字都写上，再发一次。`);
+  if (inside.length > 0) read.push(`${rowsSaid(ats(inside))}是它上面一行里的一部分（${quoted(inside.slice(0, FEW).map((r) => cells[every.find((c) => isWords(cells[c]![r]!)) ?? lo]![r]!.text))}），没有当成数据；只要看这几行，就用 only 写它们的名字再发一次。`);
   if (below.length > 0) read.push(`${rowsSaid(ats(below))}在最后的合计下面，或者空行下面，和上面的行不一样，没有当成数据。`);
   const notes = [...found.notes, ...block.notes, ...rest.notes].sort((a, b) => a.at - b.at);
   if (notes.length > 0) read.push(`${rowsSaid(notes.map((n) => n.at))}是小标题或备注（如${quoted([notes[0]!.text])}），没有当成数据。`);
   if (block.end !== undefined) read.push(`第 ${block.end} 行起是另一张表，没有算进去。`);
+  const paged = data.filter((r) => lines[r]!.at > (block.pages[0] ?? Infinity)).length;
+  if (paged > 0) read.push(`${rowsSaid(block.pages)}又是一遍列名，当成同一张表的下一页，下面的 ${paged} 行也算进去了；要是另一张表，请对方把两张表分开放再发一次。`);
+  if (block.others.length > 0) read.push(`下面还有${block.others.slice(0, FEW).map((o) => `「${cut(o.name)}」（第 ${o.at} 行起，${o.rows} 行）`).join("、")}${block.others.length > FEW ? ` 等 ${block.others.length} 张` : ""}，是另外的表，没有算进去；要用那里的数，请对方把它单独放一张表再发一次。`);
   if (grid.hidden.rows + grid.hidden.columns > 0) read.push(`文件里隐藏的 ${[[grid.hidden.rows, "行"], [grid.hidden.columns, "列"]].flatMap(([n, what]) => (n ? [`${n} ${what}`] : [])).join("、")}没有读。`);
 
   // And every figure out of more than one of these rows.
@@ -972,21 +1203,37 @@ function take(at: Found, over: Over, chart: ChartWords | null, rule: Rule, clean
     wholes: picked ? [] : sums.filter((t) => t.whole).map(({ r }) => ({ at: lines[r]!.at, n: (c) => (numbers.has(c) ? (numbersOf(c).amounts[r]?.n ?? null) : null) })),
     parts: picked ? [] : [...new Set(sums.filter((t) => !t.whole).map((t) => t.word))].filter((w) => !["", "小计", "小計", "subtotal"].includes(key(w)) && !isTime(key(w).replace(/(?:合计|小计|合計|小計|計|total)$/, ""))),
   };
-  const drawn = chart === null || names === undefined ? null : { names, called: (months ?? made.get(names)!).values, values, worked: chart.values.some((v) => column(v) < 0), month: by, pie: chart.pie };
-  const facts = figured({ ...sheet, rows: data, made, at: (r) => lines[r]!.at }, over, drawn, theirs, order.along, names === undefined ? null : (years.get(names) ?? null));
-  read.push(...facts);
-  if (chart !== null && names !== undefined && !by && made.get(names)!.column.type === "date" && tally(made.get(names)!.values.map((v) => (v || "").slice(0, 7))).size > 1) read.push('图上一天一个；要按月合起来，chart 里写 by: "month"。');
-  if (chart !== null || facts.length > 0) read.push(lookSaid(chart !== null));
-
   const typed = columns.flatMap((c) => (c === names && months !== null ? [made.get(c)!, months] : [made.get(c)!]));
   const exact = (title: string): string => (column(title) < 0 ? title : titleOf(column(title)));
-  const table = laidOver({ name: grid.name, columns: typed.map((t) => t.column), rows: data.map((_, i) => typed.map((t) => t.values[i])), ...(order.up ? { up: true } : {}) }, over, clean, chart !== null, exact);
+  const laid = () => laidOver({ name: grid.name, columns: typed.map((t) => t.column), rows: data.map((_, i) => typed.map((t) => t.values[i])), ...(order.up ? { up: true as const } : {}) }, over, clean, chart !== null, exact);
+  // (What is worked out is there before any row is judged by it. Its columns stand behind theirs, or in the place of the one it takes.)
+  const worked = laid();
+  if ("why" in worked) return worked;
+  const view = { ...sheet, titles: [...sheet.titles], cells: [...cells], rows: data, made: new Map(made), at: (r: number) => lines[r]!.at };
+  const places = columns.flatMap((c) => (c === names && months !== null ? [c, c] : [c]));
+  for (const [i, figures] of workedOut(worked.sheet)) {
+    const c = places[i] ?? cells.length + i - places.length;
+    [view.titles[c], view.cells[c]] = [worked.sheet.columns[i]!.title as string, []];
+    if (figures === null) view.made.delete(c);
+    else view.made.set(c, figures);
+  }
+  const placeOf = (title: string): number => (column(title) >= 0 ? column(title) : view.titles.findIndex((t) => key(t) === key(title)));
+  const shown = chart === null ? [] : [...new Set(chart.values.map(placeOf))];
+  const drawn = chart === null || names === undefined ? null : { names, called: (months ?? made.get(names)!).values, values: shown.filter((c) => view.made.has(c)), worked: shown.some((c) => !view.made.has(c)), month: by, pie: chart.pie };
+  const facts = figured(view, over, drawn, theirs, order.along, names === undefined ? null : (years.get(names) ?? null));
+  if ("why" in facts) return facts;
+  read.push(...facts.read);
+  if (chart !== null && names !== undefined && !by && made.get(names)!.column.type === "date" && tally(made.get(names)!.values.map((v) => (v || "").slice(0, 7))).size > 1) read.push('图上一天一个；要按月合起来，chart 里写 by: "month"。');
+  if (chart !== null || facts.read.length > 0) read.push(lookSaid(chart !== null));
+
+  const table = laid();
   if ("why" in table) return table;
+  for (const c of table.sheet.columns) if (facts.apart.has(String(c.title))) c.apart = true;
   return {
     sheet: table.sheet,
     chart: chart === null ? null : { ...chart.asked, labels: months?.column.title ?? exact(chart.labels), values: chart.values.map(exact), by: by ? "month" : chart.month ? undefined : chart.asked.by },
     large,
-    read: [...read, ...table.read],
+    read: [...new Set([...read, ...table.read])],
   };
 }
 /** A month or a day with its year: 「2025年1月」, `Jan 2025`; a day so that its column still reads it as one. */
@@ -1043,6 +1290,7 @@ export function sentTables(file: SentFile, asked: Asked, clean: Clean = asIs): S
   if (grids.length === 0) return { why: NOTHING_IN_IT };
   const out: SentTables = { sheets: [], by: [], chart: null, large: false, read: [] };
   const used = new Set<string>();
+  let unfit: Refused | null = null;
   for (const item of items) {
     out.by.push(withoutRows(item) ? "theirs" : "model");
     if (!withoutRows(item)) {
@@ -1054,7 +1302,7 @@ export function sentTables(file: SentFile, asked: Asked, clean: Clean = asIs): S
     let drawn = out.chart === null ? chart : null;
     const looked = (c: ChartWords | null) => find(grids, over.name, wantedOf(over, (drawn = c), rule, clean), clean);
     let got = looked(drawn);
-    if ("why" in got && drawn !== null && items.length > 1) got = looked(null);
+    if ("why" in got && drawn !== null && items.length > 1) [unfit, got] = [got, looked(null)];
     if ("why" in got) return got;
     const table = take(got, over, drawn, rule, clean);
     if ("why" in table) return table;
@@ -1070,53 +1318,55 @@ export function sentTables(file: SentFile, asked: Asked, clean: Clean = asIs): S
     out.sheets.push(table.sheet);
     used.add(got.grid.name);
   }
+  // (No picture is drawn of a sheet whose figures were judged without it.)
+  if (unfit !== null && out.chart === null && !out.by.includes("model")) return unfit;
   const left = grids.map((g) => g.name).filter((n) => !used.has(n));
   if (left.length > 0) out.read.push(`文件里的${quoted(left.slice(0, FEW))}${left.length > FEW ? `等 ${left.length} 张` : ""}表没有放进新文件。`);
   return out;
 }
 
 type Stored = { name: string; columns: readonly unknown[]; rows: readonly unknown[] };
-/** A table made of theirs is drawn or added up again: in the order it goes, and with all that is to be told of its figures, as when it was made. */
-function again(sheet: SheetInput, over: Over, chart: ChartWords | null): string[] {
+/** The column a word names in a table made before: the one a picture of it would take, else by the title without its unit. */
+function placeIn({ columns }: { columns: readonly unknown[] }, title: string): number {
+  const c = columnNamed({ columns: columns as Column[] }, title);
+  return c >= 0 ? c : columns.findIndex((x) => loose((x as Column).title) === loose(title));
+}
+/** A table made of theirs is drawn or added up again, or kept: in the order it goes, and with all that is to be told of its figures, as when it was made. */
+function again(sheet: SheetInput, asked: Over, chart: ChartWords | null): string[] | Refused {
+  const over: Over = { ...asked, columns: [...asked.columns, ...sheet.columns.filter((c) => (c.total || calcOf(c) !== "") && !asked.columns.some((o) => loose(String(o.title)) === loose(String(c.title)))).map((c) => ({ ...c }))] };
   const titles = sheet.columns.map((c) => String(c.title));
   const cells = sheet.columns.map((c, i) => (calcOf(c) !== "" ? [] : sheet.rows.map((row): SentCell => ({ text: word(row[i], asIs) }))));
   const view = cellsOf(titles, cells, (c) => daysIn(cells[c]!, false, true, true));
-  const at = (title: string): number => [key, loose].map((as) => titles.findIndex((t) => as(t) === as(title))).find((c) => c >= 0) ?? -1;
+  const at = (title: string): number => placeIn(sheet, title);
   const order = inOrder(view, [...sheet.rows.keys()], chart === null ? undefined : at(chart.labels), over);
-  const valued = (v: unknown): Value => (v === undefined || v === false ? v : ((n) => (n === null ? null : decimalText(n)))(readNumber(v)));
-  const made = new Map(sheet.columns.flatMap((c, i): Array<[number, Typed]> => (calcOf(c) !== "" ? [] : [[i, { column: c as Column, values: order.rows.map((r) => valued(sheet.rows[r]![i])), not: [], notes: [] }]])));
-  const values = chart?.values.map(at) ?? [];
-  const drawn = chart === null ? null : { names: at(chart.labels), called: order.rows.map((r) => word(sheet.rows[r]![at(chart.labels)], asIs)), values: values.filter((c) => made.has(c)), worked: values.some((c) => !made.has(c)), month: chart.month, pie: chart.pie };
-  const told = [...made].flatMap(([c, { values: all }]) => lacks(titles[c]!, all.flatMap((v, i) => (v === false ? [i + 1] : [])), all.flatMap((v, i) => (v === undefined ? [i + 1] : [])), "一个数"));
-  const facts = figured({ ...view, rows: order.rows, made, at: (r) => r + 1 }, over, drawn, null, order.along, null);
   sheet.rows = order.rows.map((r) => sheet.rows[r]!);
   if (order.up) sheet.up = true;
-  return [...order.read, ...told, ...facts, ...(chart !== null || facts.length > 0 ? [lookSaid(chart !== null)] : [])];
+  const valued = (v: unknown): Value => (v === undefined || v === false ? v : ((n) => (n === null ? null : decimalText(n)))(readNumber(v)));
+  const made = new Map(sheet.columns.flatMap((c, i): Array<[number, Typed]> => (calcOf(c) !== "" ? [] : [[i, { column: c as Column, values: sheet.rows.map((row) => valued(row[i])), not: [], notes: [] }]])));
+  const told = [...made].flatMap(([c, { values: all }]) => lacks(titles[c]!, all.flatMap((v, i) => (v === false ? [i + 1] : [])), all.flatMap((v, i) => (v === undefined ? [i + 1] : [])), "一个数"));
+  for (const [i, typed] of workedOut(sheet)) if (typed !== null) made.set(i, typed);
+  const values = chart?.values.map(at) ?? [];
+  const drawn = chart === null ? null : { names: at(chart.labels), called: sheet.rows.map((row) => word(row[at(chart.labels)], asIs)), values: values.filter((c) => made.has(c)), worked: values.some((c) => !made.has(c)), month: chart.month, pie: chart.pie };
+  const facts = figured({ ...view, rows: order.rows, made, at: (r) => r + 1 }, over, drawn, null, order.along, null);
+  if ("why" in facts) return facts;
+  for (const c of sheet.columns) if (facts.apart.has(String(c.title))) c.apart = true;
+  return [...order.read, ...told, ...facts.read];
 }
-/** The same of a table made here; every sheet not named stays. `theirs`: whose its numbers are. */
+/**
+ * The same of a table made here. `theirs`: whose its numbers are. `only` and `without` are for the sheets that are drawn or named; every other stays as it
+ * is. What is to be told of theirs is told of each sheet there is, for the numbers of each are in the answer.
+ */
 export function madeOver(made: readonly Stored[], asked: Asked, theirs: Author, clean: Clean = asIs): { sheets: unknown[]; by: Author[]; read: string[] } | Refused {
   const rule = ruleOf(asked, clean);
   if (rule === null) return { why: ONLY_SHAPE };
-  const has = (s: Stored, title: string): number => [key, loose].map((as) => s.columns.findIndex((c) => isRecord(c) && as(String(c.title)) === as(title))).find((c) => c >= 0) ?? -1;
   const read: string[] = [];
-  const sheets: unknown[] = [];
-  const ruled = made.filter((s) => rule.only.every((o) => has(s, o.title) >= 0));
-  if (ruled.length === 0) return { why: `这张表里没有${quoted(rule.only.map((o) => o.title))}这一列。有的列：${listed(made.flatMap((s) => s.columns.flatMap((c) => (isRecord(c) ? [String(c.title)] : []))))}。要用原来文件里的列，from 写原来的文件。` };
-  for (const s of made) {
-    const cell = (r: number, c: number): unknown => (s.rows[r] as unknown[])[c];
-    const choice = (title: string): Choice => {
-      const c = has(s, title);
-      const text = (r: number): string => word(cell(r, c), asIs);
-      return { title, text, number: (r) => (typeof cell(r, c) === "string" ? undefined : text(r) || null), time: (r) => timeSaid(text(r), dayOf({ text: text(r) })), day: (w) => dayOf({ text: w }, { digits: true }) };
-    };
-    const got = rule.only.length + rule.without.length === 0 || !ruled.includes(s) ? null : chosen(rule, s.rows.map((_, r) => r), [], choice, (r) => s.columns.map((_, c) => word(cell(r, c), asIs)), (r) => r + 1);
-    if (got !== null && "why" in got) return got;
-    read.push(...(got?.read ?? []));
-    sheets.push(got === null ? s : { ...s, rows: got.rows.map((r) => s.rows[r]) });
-  }
+  // (Whether a column of several currencies may be added up is asked anew, of the rows there are now.)
+  const sheets: unknown[] = made.map((s) => ({ ...s, columns: s.columns.map((c) => (isRecord(c) && c.apart ? { ...c, apart: undefined, total: undefined } : c)) }));
   const by: Author[] = made.map(() => theirs);
   const chart = asked.chart === undefined ? null : chartWords(asked.chart, clean);
-  const overs = new Map<number, Over>();
+  const places = (which: readonly number[]): string => listed(which.map((k) => made[k]!.name));
+  // 1. Which sheets are meant.
+  const overs: Array<[number, Over]> = [];
   const named = (s: Stored, name: string): boolean => name !== "" && key(s.name) === key(sheetName(name, 0, new Set()));
   for (const item of Array.isArray(asked.sheets) ? asked.sheets : []) {
     const over = isRecord(item) ? overOf(item, clean) : { name: "", columns: [] };
@@ -1128,23 +1378,52 @@ export function madeOver(made: readonly Stored[], asked: Asked, theirs: Author, 
     }
     if (at < 0) {
       const wanted = wantedOf(over, chart, rule, clean).filter((w) => !w.spare);
-      const fits = made.flatMap((s, k) => (wanted.every((w) => has(s, w.title) >= 0) ? [k] : []));
-      if (fits.length > 1) return { why: `这个文件里有 ${fits.length} 张表都有这些列：${listed(fits.map((k) => made[k]!.name))}。没有写用哪一张，所以没有做。在 sheets 里写上 name 再发一次。` };
+      const fits = made.flatMap((s, k) => (wanted.every((w) => placeIn(s, w.title) >= 0) ? [k] : []));
+      if (fits.length > 1) return { why: `这个文件里有 ${fits.length} 张表都有这些列：${places(fits)}。没有写用哪一张，所以没有做。在 sheets 里写上 name 再发一次。` };
       at = fits[0] ?? 0;
     }
+    overs.push([at, over]);
+  }
+  // 2. Their rows.
+  if (rule.only.length + rule.without.length > 0) {
+    const holds = (as: Clean): number[] => (chart === null ? [] : made.flatMap((s, k) => ([chart.labels, ...chart.values].every((t) => s.columns.some((c) => isRecord(c) && as(String(c.title)) === as(t))) ? [k] : [])));
+    const meant = new Set([...overs.map(([k]) => k), ...([key, loose].map(holds).find((all) => all.length > 0) ?? [])]);
+    const ruled = made.flatMap((s, k) => ((meant.size === 0 || meant.has(k)) && by[k] !== "model" && rule.only.every((o) => placeIn(s, o.title) >= 0) ? [k] : []));
+    if (ruled.length === 0) return { why: `这张表里没有${quoted(rule.only.map((o) => o.title))}这一列。有的列：${listed(made.flatMap((s) => s.columns.flatMap((c) => (isRecord(c) ? [String(c.title)] : []))))}。要用原来文件里的列，from 写原来的文件。` };
+    if (meant.size === 0 && ruled.length > 1) return { why: `这个文件里有 ${ruled.length} 张表都能这样挑行：${places(ruled)}。没有写挑哪一张，所以没有做。在 sheets 里写 [{"name": "表名"}] 再发一次。` };
+    for (const k of ruled) {
+      const s = sheets[k] as Stored;
+      const rows = s.rows as ReadonlyArray<readonly unknown[]>;
+      const choices = s.columns.map((column, c): Choice => {
+        const { title, type, unit } = column as Column;
+        const cells = rows.map((row): SentCell => ({ text: word(row[c], asIs) }));
+        const [numbers, days] = [once(() => understood(title, cells, false, type !== "text" && type !== "date", countedIn(title))), once(() => daysIn(cells, false, true, true))];
+        return choiceOf(title, cells, numbers, days, (r) => timeSaid(cells[r]!.text, days().of(cells[r]!)), unit);
+      });
+      const got = chosen(rule, rows.map((_, r) => r), [], (title) => choices[placeIn(s, title)]!, choices, (r) => r + 1);
+      if ("why" in got) return got;
+      sheets[k] = { ...s, rows: got.rows.map((r) => rows[r]) };
+      read.push(...got.read);
+    }
+    if (ruled.length < made.length) read.push(`只挑了${ruled.map((k) => `「${cut(made[k]!.name)}」`).join("")}表的行，别的表没有动。`);
+  }
+  // 3. What is laid over them, and every figure of every sheet of theirs.
+  for (const [at, over] of overs) {
     const laid = laidOver(sheets[at] as SheetInput, over, clean, chart !== null);
     if ("why" in laid) return laid;
     sheets[at] = laid.sheet;
-    overs.set(at, over);
     read.push(...laid.read);
   }
+  let look: boolean | null = null;
   for (const [k, sheet] of sheets.entries()) {
     if (by[k] !== "theirs") continue;
-    const drawn = chart !== null && [chart.labels, ...chart.values].every((t) => has(sheet as Stored, t) >= 0) ? chart : null;
-    if (drawn === null && !overs.has(k)) continue;
+    const drawn = chart !== null && [chart.labels, ...chart.values].every((t) => placeIn(sheet as Stored, t) >= 0) ? chart : null;
     const own = { ...(sheet as SheetInput), columns: (sheet as SheetInput).columns.map((c) => ({ ...c })) };
-    read.push(...again(own, overs.get(k) ?? { name: "", columns: [] }, drawn));
+    const facts = again(own, { name: "", columns: overs.filter(([at]) => at === k).flatMap(([, over]) => over.columns) }, drawn);
+    if ("why" in facts) return facts;
+    read.push(...facts.map((fact) => (made.length > 1 ? `「${cut(own.name)}」表：${fact}` : fact)));
+    if (drawn !== null || facts.length > 0) look = look === true || drawn !== null;
     sheets[k] = own;
   }
-  return { sheets, by, read };
+  return { sheets, by, read: look === null ? read : [...read, lookSaid(look)] };
 }

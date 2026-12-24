@@ -43,6 +43,8 @@ export interface Column {
   /** `[column title]`, numbers, `+ - * / ( )`, and `累计([column title])`: calculated for every row by us. */
   calc?: string;
   total?: TotalKind;
+  /** Its rows are of several currencies: put together name by name in a picture, and never over all of them (sent.ts `figured`). */
+  apart?: true;
 }
 /**
  * A cell as it is stored, in the model's terms: text (text, link, source) or null; a number (number, money; a percent as its number of
@@ -574,6 +576,7 @@ export function checkTable(input: unknown, clean: (text: string) => string = (te
         else if (col.total === "avg" && numeric) column.total = "avg";
         else problem("formula", `${sheetLabel}「${title}」的 total：要加起来写 "sum"（数字和金额列），要平均写 "avg"（数字、金额和百分比列），别的列不写。`);
       }
+      if (by !== "model" && col.apart === true) column.apart = true;
       columns.push(column);
     }
     if (columns.length === 0) {
@@ -916,7 +919,7 @@ function calculate(sheets: Sheet[], exprs: Array<Array<Expr | undefined>>, exact
     const sheetTotals: Array<FileNumber | undefined> = [];
     const stored: Record<string, number> = {};
     for (const [c, col] of sheet.columns.entries()) {
-      if (col.total === undefined) {
+      if (col.total === undefined || col.apart) {
         sheetTotals.push(undefined);
         continue;
       }

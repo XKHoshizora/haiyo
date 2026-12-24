@@ -102,13 +102,13 @@ export const HELD: Sample[] = [
         ["全体", 630, 635, 762, 891],
       ],
     }),
-    // (全体 is no word the code knows for certain: drawn first, and told to be the sum of those above; the model leaves it out.)
+    // (全体 is no word the code knows for certain: left out because it is the sum of those above in every column.)
     chart: { kind: "bar", labels: "店舗", values: ["7月", "8月"] },
     without: ["全体"],
     drawn: { labels: ["本店", "駅前店"], values: [["502", "260"], ["610", "281"]] },
     rows: 2,
     columns: ["店舗", "4月", "5月", "7月", "8月"],
-    says: ["写着「全体」的去掉了 1 行（第 6 行）"],
+    says: ["第 6 行（「全体」）每一列都正好是别的几行加起来的数"],
   },
   {
     name: "zh: a table beside another with an empty column between, shares that make a hundred",

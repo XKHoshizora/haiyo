@@ -132,7 +132,7 @@ const quoted = (titles: readonly string[]): string => titles.map((t) => `「${t}
 const listed = (cols: readonly Column[]): string => cols.slice(0, 20).map((c) => shortenCell(c.title, 20)).join("、") + (cols.length > 20 ? " 等" : "");
 
 /** The one column `title` names in `sheet`, by its title or by its title as the file shows it, unit and all; -1 for none. */
-function columnNamed(sheet: Sheet, title: string): number {
+export function columnNamed(sheet: Pick<Sheet, "columns">, title: string): number {
   const wanted = key(title);
   const exact = sheet.columns.findIndex((c) => key(c.title) === wanted);
   if (exact >= 0) return exact;
@@ -288,7 +288,7 @@ export function chartOf(asked: unknown, table: Table, clean: (text: string) => s
     }
   }
   // A share is of the whole: only what may be added has one, and nothing below zero is a part of it.
-  const summed = (i: number): boolean => sheet.columns[drawn[i]!]!.total === "sum";
+  const summed = (i: number): boolean => sheet.columns[drawn[i]!]!.total === "sum" && !sheet.columns[drawn[i]!]!.apart;
   const hundred = (i: number): boolean => !combined && sheet.columns[drawn[i]!]!.type === "percent" && same(sumOf(list.map((n) => n.values[i]!)), HUNDRED);
   if (as === "pie") {
     for (const i of drawn.keys()) {
@@ -374,8 +374,8 @@ export function chartOf(asked: unknown, table: Table, clean: (text: string) => s
   // (Days stay days: the names of a chart by the day.)
   const days = dated && !byMonth && rest.length === 0 && everyone.every((n) => !n.blank);
   const columns: Column[] = [{ title: sheet.columns[names]!.title, type: days ? "date" : "text" }, ...drawn.map((c): Column => {
-    const { title, type, unit, decimals, total } = sheet.columns[c]!;
-    return { title, type, ...(unit === undefined ? {} : { unit }), ...(decimals === undefined ? {} : { decimals }), ...(total === "sum" ? { total } : {}) };
+    const { title, type, unit, decimals, total, apart } = sheet.columns[c]!;
+    return { title, type, ...(unit === undefined ? {} : { unit }), ...(decimals === undefined ? {} : { decimals }), ...(total === "sum" ? { total } : {}), ...(apart ? { apart } : {}) };
   })];
   const rows = { columns, rows: (everywhere ? everyone.map((n) => n.label) : labels).map((label, i) => [label, ...numbersOf.map((n) => n[i]!)]) };
   return { chart, rows, said: { drawn: as, labels: chart.names, ...(byMonth ? { by: "month" as const } : {}), numbers: said, ...(note === undefined ? {} : { note }), ...(why.length === 0 ? {} : { why: why.join("") }) } };
