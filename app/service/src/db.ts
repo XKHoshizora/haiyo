@@ -70,6 +70,8 @@ export const DEFAULT_ACQUIRE_TIMEOUT_MS = 10_000;
  * `set_config(…, true)`. Time between statements does not count: an upload streaming its body, or a sweep
  * deleting a blob inside its transaction, is not cut off by it. Whoever waits longer than `acquireTimeoutMs`
  * for a connection gets an error instead (`isBusy`, errors.ts). Migrations run on their own connection.
+ * Postgres compiles no statement here (`jit` off): it compiles one whose estimated cost is high, which takes seconds, and the app's statements
+ * read few rows whatever the estimate says — the first read of a page (`/api/sync`) went from 60 ms to several seconds with it on.
  */
 export function createDb(
   databaseUrl: string,
@@ -83,6 +85,7 @@ export function createDb(
     max: 10,
     statement_timeout: statementTimeoutMs,
     connectionTimeoutMillis: acquireTimeoutMs,
+    options: "-c jit=off",
   });
   // An idle client error must not crash the process.
   pool.on("error", () => {});
