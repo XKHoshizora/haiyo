@@ -5,7 +5,7 @@ import {
   applyGone,
   applyMessage,
   applyNewerInWindow,
-  applyOlderInWindow,
+  applyOlder,
   applySync,
   closeWindow,
   initial,
@@ -69,11 +69,35 @@ describe("the window in the model", () => {
     expect(seqs(state.messages[G1]).slice(0, 2)).toEqual([25, 26]);
   });
 
-  it("answers for another window are ignored", () => {
+  it("newer messages for another window are ignored", () => {
     const state = openWindow(held(), G1, page(25, 74, 25), { focusSeq: 50, n: 2 });
     expect(applyNewerInWindow(state, G1, page(75, 124), 1)).toBe(state);
-    expect(applyOlderInWindow(state, G1, page(1, 24), 1)).toBe(state);
-    expect(applyOlderInWindow(state, G1, page(1, 24), 2).windows[G1].messages[0].seq).toBe(1);
+  });
+
+  describe("an older page goes where it lies", () => {
+    const shown = () => openWindow(held(), G1, page(75, 124, 75), { focusSeq: 100, n: 1 });
+    const from = (state) => [state.windows[G1]?.messages[0].seq ?? null, state.messages[G1][0].seq];
+
+    it("above the window, above the messages held, or, between two places, to nobody", () => {
+      const state = shown();
+      expect(from(applyOlder(state, G1, page(25, 74, 25), 75))).toEqual([25, 171]);
+      expect(from(applyOlder(state, G1, page(151, 170, 151), 171))).toEqual([75, 151]);
+      expect(applyOlder(state, G1, page(1, 49), 50)).toBe(state);
+    });
+
+    it("from the messages held down to the window: they are one from then on, and what is above it is as it was", () => {
+      const next = applyOlder(shown(), G1, page(121, 170, 121), 171);
+      expect(from(next)).toEqual([null, 75]);
+      expect(seqs(next.messages[G1])).toEqual(seqs(range(G1, 75, 200, SENDERS)));
+      expect(next.conversations[G1].hasOlder).toBe(true);
+    });
+
+    it("a list that begins further back by now is told nothing of what is above it", () => {
+      const whole = applyOlder(held(), G1, page(1, 170));
+      const next = applyOlder(whole, G1, page(121, 170, 121), 171);
+      expect(next.conversations[G1].hasOlder).toBe(false);
+      expect(seqs(next.messages[G1])).toEqual(seqs(range(G1, 1, 200, SENDERS)));
+    });
   });
 
   it("is dropped when the conversation goes, on a sync that omits it, and on request", () => {
@@ -183,6 +207,59 @@ describe("the actions that load a window", () => {
     slow.resolve(page(75, 124));
     expect((await newer).error.code).toBe("stale");
     expect(layer.getSnapshot().model.windows[G1].focusSeq).toBe(120);
+  });
+
+  describe("an older page still on its way when what is shown changes", () => {
+    const first = (layer) => layer.getSnapshot().model.messages[G1][0].seq;
+    /** The next page asked for is held back until `come(from, to)`. */
+    const hold = (api) => {
+      const slow = deferred();
+      api.listMessages.mockImplementationOnce(() => slow.promise);
+      return (from, to) => slow.resolve(page(from, to, from));
+    };
+
+    it("a jump that wants the same page does not ask for it again, and reading on goes from its first line", async () => {
+      const api = fakeApi();
+      const { layer } = await start(api);
+      const come = hold(api);
+      const older = layer.actions.loadOlder(G1);
+      const jump = layer.actions.jumpToMessage(G1, 146);
+      expect(api.listMessages).toHaveBeenCalledTimes(1);
+      come(121, 170);
+      expect(await older).toMatchObject({ ok: true });
+      expect(await jump).toEqual({ ok: true });
+      expect([layer.getSnapshot().model.windows[G1], first(layer)]).toEqual([undefined, 121]);
+      expect(await layer.actions.loadOlder(G1)).toMatchObject({ ok: true, loaded: 50 });
+      expect(api.listMessages).toHaveBeenLastCalledWith(G1, { before: 121, limit: 50 });
+    });
+
+    it("the newer messages joined the window to the newest ones before it came: it is there all the same", async () => {
+      const api = fakeApi();
+      const { layer } = await start(api);
+      await layer.actions.jumpToMessage(G1, 130);
+      const come = hold(api);
+      const older = layer.actions.loadOlder(G1);
+      expect(api.listMessages).toHaveBeenLastCalledWith(G1, { before: 105, limit: 50 });
+      expect(await layer.actions.loadNewer(G1)).toMatchObject({ ok: true, attached: true });
+      come(55, 104);
+      expect(await older).toMatchObject({ ok: true, loaded: 50, hasOlder: true });
+      expect(first(layer)).toBe(55);
+    });
+
+    it("a line looked for in another place meanwhile: it is nobody's, and that it does not come nobody's failure", async () => {
+      const api = fakeApi();
+      const { layer } = await start(api);
+      for (const end of [(late) => late.resolve(page(55, 104, 55)), (late) => late.reject(apiError(0, "network_error"))]) {
+        await layer.actions.jumpToMessage(G1, 130);
+        const late = deferred();
+        api.listMessages.mockImplementationOnce(() => late.promise);
+        const older = layer.actions.loadOlder(G1);
+        await layer.actions.jumpToMessage(G1, 10);
+        end(late);
+        expect((await older).error.code).toBe("stale");
+        expect(seqs(layer.getSnapshot().model.windows[G1].messages)).toEqual(seqs(range(G1, 1, 34, SENDERS)));
+      }
+    });
   });
 
   it("markRead sends nothing while a window is open", async () => {

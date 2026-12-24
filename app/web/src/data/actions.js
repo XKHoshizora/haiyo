@@ -43,7 +43,6 @@ import {
   applyMyName,
   applyNewerInWindow,
   applyOlder,
-  applyOlderInWindow,
   applyPosted,
   applyMessageUpdate,
   applyPrincipals,
@@ -96,6 +95,7 @@ import {
   setProposalStatus,
   setUploaded,
   setUploadProgress,
+  shownFrom,
   stayOf,
 } from "./model.js";
 
@@ -1005,51 +1005,61 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     }
   }
 
-  /** Whether window `n` of the conversation (0: the held messages) is no longer what is shown: a page asked for it is nobody's then, nor is its failure. */
-  const replaced = (conversationId, n) => (getModel().windows[conversationId]?.n ?? 0) !== n;
-
-  /** `n`: the window the page was asked for, where it was asked for one. */
-  function historyFailure(err, token, conversationId, n = null) {
+  /** `gone`: the place the page was asked for is no longer shown, and that it did not come is nobody's failure. */
+  function historyFailure(err, token, conversationId, gone = false) {
     const error = errorOf(err);
     if (token.epoch === epoch() && error.status === 401) signedOut();
     if (!staleness(token) && error.status === 404) request({ conversation: conversationId });
-    return { ok: false, error: n !== null && replaced(conversationId, n) ? dropped("stale") : error };
+    return { ok: false, error: gone ? dropped("stale") : error };
   }
 
-  /** `conversation id#window number` → {promise} of the older-history request in flight (window 0: the held messages). */
+  /** What was asked for and is on its way, by the page it is: a scroll and a jump that want the same one share it. */
+  const pagesInFlight = new Map();
+  function pageBefore(conversationId, before, limit) {
+    const key = `${conversationId}#${stayOf(getModel(), conversationId)}#${before}#${limit}`;
+    const asked = pagesInFlight.get(key) ?? api.listMessages(conversationId, { before, limit });
+    pagesInFlight.set(key, asked);
+    const done = () => {
+      if (pagesInFlight.get(key) === asked) pagesInFlight.delete(key);
+    };
+    asked.then(done, done);
+    return asked;
+  }
+
+  /** `conversation id#seq` → {promise} of the request in flight for the messages before that one. */
   const olderInFlight = new Map();
-  /** Loads the page before the oldest message shown (the window's, when one is open); one request at a time per list. */
+  /**
+   * Loads the page before the oldest message shown (the window's, when one is open); one request at a time for a place. What is shown may be
+   * another list by the time it comes, or the same one reaching further: whose page it is then, model.js `applyOlder` says.
+   */
   function loadOlder(conversationId, { limit = 50 } = {}) {
     const win = getModel().windows[conversationId] ?? null;
-    const n = win?.n ?? 0;
-    const key = `${conversationId}#${n}`;
+    const conv = getModel().conversations[conversationId];
+    if (!conv || !(win ?? conv).hasOlder) return Promise.resolve({ ok: true, loaded: 0, hasOlder: false });
+    const before = shownFrom(getModel(), conversationId);
+    const key = `${conversationId}#${before}`;
     const inFlight = olderInFlight.get(key);
     if (inFlight) return inFlight.promise;
-    const conv = getModel().conversations[conversationId];
-    if (!conv || !(win ? win.hasOlder : conv.hasOlder)) return Promise.resolve({ ok: true, loaded: 0, hasOlder: false });
-    const held = win ? win.messages : getModel().messages[conversationId] ?? [];
-    const before = held.length > 0 ? held[0].seq : conv.position + 1;
     const token = tokenFor(conversationId);
     const entry = { promise: null };
     olderInFlight.set(key, entry);
     entry.promise = (async () => {
       try {
-        const page = await api.listMessages(conversationId, { before, limit });
+        const page = await pageBefore(conversationId, before, limit);
         // My whispers that follow these messages come with them (one update: nothing moves under the place kept).
         const whispers = staleness(token) ? [] : await whispersBefore(conversationId, before, page.messages?.[0]?.seq ?? 0, token);
         const why = staleness(token);
         if (why) return { ok: false, error: dropped(why) };
-        if (replaced(conversationId, n)) return { ok: false, error: dropped("stale") };
-        // (A sync began the list anew meanwhile, from a newer line: this page above it would leave out what lies between.)
-        if (!win && (getModel().messages[conversationId]?.[0]?.seq ?? before) > before) {
-          olderInFlight.delete(key);
-          return loadOlder(conversationId, { limit });
+        const next = applyOlder(getModel(), conversationId, page, before);
+        if (next === getModel()) {
+          // (A sync began the list anew meanwhile, from a newer line: this page above it would leave out what lies between.)
+          if (!win && !getModel().windows[conversationId]) return loadOlder(conversationId, { limit });
+          return { ok: false, error: dropped("stale") };
         }
-        const next = win ? applyOlderInWindow(getModel(), conversationId, page, n) : applyOlder(getModel(), conversationId, page);
         setModel(applyWhispers(next, whispers));
         return { ok: true, loaded: page.messages.length, hasOlder: page.nextBefore !== null };
       } catch (err) {
-        return historyFailure(err, token, conversationId, n);
+        return historyFailure(err, token, conversationId, shownFrom(getModel(), conversationId) !== before);
       } finally {
         if (olderInFlight.get(key) === entry) olderInFlight.delete(key);
       }
@@ -1073,20 +1083,22 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     const token = tokenFor(conversationId);
     const entry = { promise: null };
     newerInFlight.set(key, entry);
+    /** Whether the window is no longer what is shown: a page of what follows it is nobody's then. */
+    const replaced = () => getModel().windows[conversationId]?.n !== win.n;
     entry.promise = (async () => {
       try {
         // The service pages backwards only: the page below `newest + 1 + limit` holds the messages after `newest`.
-        const page = await api.listMessages(conversationId, { before: newest + 1 + limit, limit });
+        const page = await pageBefore(conversationId, newest + 1 + limit, limit);
         const whispers = staleness(token) ? [] : await whispersBefore(conversationId, newest + 1 + limit, page.messages?.[0]?.seq ?? 0, token);
         const why = staleness(token);
         if (why) return { ok: false, error: dropped(why) };
-        if (replaced(conversationId, win.n)) return { ok: false, error: dropped("stale") };
+        if (replaced()) return { ok: false, error: dropped("stale") };
         const had = getModel().windows[conversationId].messages.length;
         setModel(applyWhispers(applyNewerInWindow(getModel(), conversationId, page, win.n), whispers));
         const now = getModel().windows[conversationId];
         return { ok: true, loaded: now ? now.messages.length - had : page.messages.length, attached: !now };
       } catch (err) {
-        return historyFailure(err, token, conversationId, win.n);
+        return historyFailure(err, token, conversationId, replaced());
       } finally {
         if (newerInFlight.get(key) === entry) newerInFlight.delete(key);
       }
@@ -1196,7 +1208,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
   async function loadAround(conversationId, seq, n, has) {
     const token = tokenFor(conversationId);
     try {
-      const page = await api.listMessages(conversationId, { before: seq + JUMP_AFTER, limit: JUMP_WINDOW });
+      const page = await pageBefore(conversationId, seq + JUMP_AFTER, JUMP_WINDOW);
       const found = !staleness(token) && has(page.messages ?? []);
       const whispers = found ? await whispersBefore(conversationId, seq + JUMP_AFTER, page.messages[0].seq, token) : [];
       const why = staleness(token);
@@ -2359,6 +2371,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     reset() {
       // (A 不回答 still in its 撤销 window was P's decision: it goes now, never lost with the page's state.)
       declineNow();
+      pagesInFlight.clear();
       olderInFlight.clear();
       newerInFlight.clear();
       jumps.clear();
