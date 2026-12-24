@@ -86,30 +86,32 @@ it.each([["medium"], ["medium", "max"]])("a new Agent shows and saves the lowest
   const models = { ...PRICED, siteModels: PRICED.siteModels.map((m) => m.id === PAID.id ? { ...m, reasoning: listed } : m) };
   await openCreate({ createAgent }, models);
   await chooseModel(PRICED.siteModels.find((m) => m.id === PAID.id).label);
-  for (const label of ["思考程度", OTHERS]) {
-    expect(box(label)?.value).toBe("medium");
-    expect(levels(label).includes("不思考")).toBe(false);
-  }
+  expect(box("思考程度")?.value).toBe("medium");
+  expect(levels(OTHERS)[0]).toBe("跟平时一样（中）");
+  for (const label of ["思考程度", OTHERS]) expect(levels(label).includes("不思考")).toBe(false);
   await click(inMain().getByRole("button", { name: /^创建 Agent$/ }));
   expect(createAgent.mock.calls[0][0].reasoning).toBe("medium");
+  expect(createAgent.mock.calls[0][0]).not.toHaveProperty("othersReasoning");
 });
 
 describe("creating", () => {
-  it("each select offers the model's levels, starts at 不思考, and is hidden for a model that only has 不思考", async () => {
+  it("each select offers the model's levels, starts as the Agent's own, and is hidden for a model that only has 不思考", async () => {
     const createAgent = vi.fn(async () => agentOf(AG1));
     await openCreate({ createAgent });
     await chooseModel("小模型 · 免费");
     expect(box(OTHERS)).toBeNull();
     await chooseModel("大模型 · 需余额");
-    expect(levels(OTHERS)).toEqual(["不思考", "低", "高"]);
-    expect(box(OTHERS).value).toBe("none");
+    expect(levels(OTHERS)).toEqual(["跟平时一样（不思考）", "不思考", "低", "高"]);
+    expect(box(OTHERS).value).toBe("as_ever");
     // The proactive one only while proactive replies are on, beside 话多话少.
     expect(box(PROACTIVE)).toBeNull();
     fireEvent.click(inMain().getByLabelText("主动参与群聊"));
     expect(levels(PROACTIVE)).toEqual(["跟平时一样（不思考）", "不思考", "低", "高"]);
     expect(box(PROACTIVE).value).toBe("as_ever");
     pickOption(box("思考程度"), "high");
-    expect(levels(PROACTIVE)[0]).toBe("跟平时一样（高）");
+    for (const label of [OTHERS, PROACTIVE]) expect(levels(label)[0]).toBe("跟平时一样（高）");
+    // (What one such reply can cost is said of the level it runs at.)
+    expect(hintOf(OTHERS)).toBe("这一档单条回复最多约 241.5 点");
     pickOption(box("思考程度"), "none");
     pickOption(box(OTHERS), "high");
     pickOption(box(PROACTIVE), "low");
@@ -198,6 +200,13 @@ describe("editing", () => {
     pickOption(box(OTHERS), "low");
     await save();
     expect(patchAgent.mock.calls[0][1]).toEqual({ othersReasoning: "low" });
+  });
+
+  it("others' level taken back: sent as none of its own; one that follows is shown at the Agent's own, on the profile too", async () => {
+    const { patchAgent } = await openEdit({ reasoning: "high", othersReasoning: "low" });
+    pickOption(box(OTHERS), "as_ever");
+    await save();
+    expect(patchAgent.mock.calls[0][1]).toEqual({ othersReasoning: null });
   });
 
   it("a model that is no longer offered: its levels are not known, so neither select is drawn (no option is made up from the Agent's own saved level), and nothing of them is sent", async () => {

@@ -185,12 +185,12 @@ describe("074 and 075 through the runner, on rows in production's shape", () => 
     // 078 drains: the queued ones end cancelled; the one under way is left to recovery, marked (its end: tests/deferred-calls-migration).
     expect([await statusOf(legacy.ownQueued), await statusOf(legacy.unasked), await statusOf(legacy.othersRunning), await statusOf(legacy.ownFailedNoCalls)]).toEqual(["cancelled", "cancelled", "running", "failed"]);
     await db.query("delete from agent_runs where id = any($1::uuid[])", [Object.values(legacy)]);
-    // 076 (fix round 3, point 6): an EXISTING Agent's two new levels are its own level (what such replies run at today); none stays none, and since 184 a
-    // proactive none is null: as the Agent's other replies.
-    expect(await levels()).toEqual({ olddefault: ["none", "none", null], nolimit: ["none", "none", null], chosen: ["high", "high", "high"], seventy: ["none", "none", null], small: ["low", "low", "low"], big: ["max", "max", "max"] });
-    // A NEW Agent has none for others, whatever its own level, and no proactive level of its own (the column defaults).
+    // 076 (fix round 3, point 6): an EXISTING Agent's two new levels are its own level (what such replies run at today); none stays none. Since 184 a
+    // proactive none, and since 186 a level for others that is none or the Agent's own, is null: as the Agent's own.
+    expect(await levels()).toEqual({ olddefault: ["none", null, null], nolimit: ["none", null, null], chosen: ["high", null, "high"], seventy: ["none", null, null], small: ["low", null, "low"], big: ["max", null, "max"] });
+    // A NEW Agent has neither (the column defaults).
     await db.query("update agents set others_reasoning = default, proactive_reasoning = default where principal_id = $1", [ids.seventy]);
-    expect((await levels()).seventy).toEqual(["none", "none", null]);
+    expect((await levels()).seventy).toEqual(["none", null, null]);
     await expect(db.query("update agents set others_reasoning = 'loud'")).rejects.toThrow(/check/);
     // 074's data conversion is tested at that migration in others-migration.test.ts. The full chain ends without either budget.
     expect(await defaults()).toEqual({});

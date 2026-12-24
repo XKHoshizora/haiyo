@@ -69,11 +69,11 @@ export interface AgentRow {
   reasoning: ReasoningLevel;
   /**
    * The level a reply somebody other than its owner called for is made at (a co-member's @, a visitor's message), and the level of a
-   * reply nobody asked for (Owner decision 2026-11-26; migration 076). The owner's settings, `none` by default; a run is made at each
+   * reply nobody asked for (Owner decision 2026-11-26; migration 076). The owner's settings; null, the default: the Agent's own level
+   * (`reasoning`; Owner decision 2026-12-24, migrations 184 and 186). A run is made at each
    * one's effective level on the model (models/resolve.ts `callLevel`), and the others' numbers hold for that level.
    */
-  othersReasoning: ReasoningLevel;
-  /** Null: as its other replies (`reasoning`). */
+  othersReasoning: ReasoningLevel | null;
   proactiveReasoning: ReasoningLevel | null;
   model: AgentModel;
   paused: boolean;
@@ -108,7 +108,7 @@ interface AgentDbRow {
   web_search: boolean;
   owner_appellation: string | null;
   reasoning: ReasoningLevel;
-  others_reasoning: ReasoningLevel;
+  others_reasoning: ReasoningLevel | null;
   proactive_reasoning: ReasoningLevel | null;
   model_source: "site" | "provider" | null;
   site_model_id: string | null;
@@ -390,7 +390,7 @@ export interface AgentPatch {
   webSearch?: boolean;
   ownerAppellation?: string | null;
   reasoning?: ReasoningLevel;
-  othersReasoning?: ReasoningLevel;
+  othersReasoning?: ReasoningLevel | null;
   proactiveReasoning?: ReasoningLevel | null;
   model?: AgentModel;
 }

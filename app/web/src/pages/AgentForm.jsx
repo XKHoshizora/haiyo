@@ -155,8 +155,8 @@ const recordFields = (a) => ({
   memoryAsk: a?.memoryAsk === true,
   sharedNotes: a?.sharedNotes !== false,
   reasoning: a?.reasoning ?? "none",
-  // The levels of its replies for others (不思考 unless said) and of its proactive replies (null: as its other replies).
-  othersReasoning: a?.othersReasoning ?? "none",
+  // The levels of its replies for others and of its proactive replies (null: as its own).
+  othersReasoning: a?.othersReasoning ?? null,
   proactiveReasoning: a?.proactiveReasoning ?? null,
   model: modelKey(a?.model ?? null),
 });
@@ -497,8 +497,7 @@ export function AgentForm({ agent = null, connectOffered = false, connectRoutes 
   // The level shown is the one it runs at (`effectiveLevel`); the saved one (`f.reasoning`) is kept until I pick another.
   const reasoning = effectiveLevel(levels, f.reasoning);
   // The same for the two levels of replies it makes for others: what shows, and is sent, is the level that would run on this model.
-  const othersReasoning = effectiveLevel(levels, f.othersReasoning);
-  const proactiveReasoning = f.proactiveReasoning === null ? null : effectiveLevel(levels, f.proactiveReasoning);
+  const [othersReasoning, proactiveReasoning] = [f.othersReasoning, f.proactiveReasoning].map((level) => (level === null ? null : effectiveLevel(levels, level)));
   const levelOptions = LEVELS.filter(([id]) => levels.includes(id)).map(([id, label]) => ({ value: id, label }));
   /** Under each of the two levels for others: the most one reply at the level shown can cost (none when the service says nothing). */
   const levelHint = (level) => {
@@ -571,6 +570,17 @@ export function AgentForm({ agent = null, connectOffered = false, connectRoutes 
     edited.current.add("proactive");
     setF((cur) => ({ ...cur, proactive: value }));
   };
+  /** One of the two levels of replies for others: as the Agent's own (`null`) until I pick one. */
+  const levelForOthers = (key, label, level) => (
+    <Field label={label} hint={levelHint(level ?? reasoning)}>
+      <Select
+        value={level ?? AS_EVER}
+        onChange={(value) => setValue(key)(value === AS_EVER ? null : value)}
+        listLabel={label}
+        options={[{ value: AS_EVER, label: `跟平时一样（${levelLabel(reasoning)}）` }, ...levelOptions]}
+      />
+    </Field>
+  );
   const setSwitch = (key) => (event) => {
     const value = event.target.checked;
     edited.current.add(key);
@@ -650,8 +660,8 @@ export function AgentForm({ agent = null, connectOffered = false, connectRoutes 
     body.groupMentions = f.groupMentions;
     // Left empty: not said (the service's default).
     if (!blankBudget(f.chainBudget)) body.chainBudget = budgetOf(f.chainBudget);
-    // Said only when it is not 不思考 (the service's default).
-    if (thinks && othersReasoning !== "none") body.othersReasoning = othersReasoning;
+    // Said only when it is one of its own (the service's default: as the Agent's).
+    if (thinks && othersReasoning !== null) body.othersReasoning = othersReasoning;
     if (thinks && proactiveAsked && proactiveReasoning !== null) body.proactiveReasoning = proactiveReasoning;
     // Said only when it is on (off is the service's default).
     if (proactiveAsked) Object.assign(body, { proactive: true, proactiveLevel: f.proactiveLevel });
@@ -1009,11 +1019,7 @@ export function AgentForm({ agent = null, connectOffered = false, connectRoutes 
                   />
                 </Field>
               )}
-              {thinks && (
-                <Field label={OTHERS_LEVEL_LABEL} hint={levelHint(othersReasoning)}>
-                  <Select value={othersReasoning} onChange={setValue("othersReasoning")} listLabel={OTHERS_LEVEL_LABEL} options={levelOptions} />
-                </Field>
-              )}
+              {thinks && levelForOthers("othersReasoning", OTHERS_LEVEL_LABEL, othersReasoning)}
               <Field label="私聊回复方式" hint="“点名”就是在消息里 @ 这个 Agent。">
                 <Select value={f.replyMode} onChange={setValue("replyMode")} listLabel="私聊回复方式" options={REPLY_MODES.map(([id, label]) => ({ value: id, label }))} />
               </Field>
@@ -1041,16 +1047,7 @@ export function AgentForm({ agent = null, connectOffered = false, connectRoutes 
                       <Field label="话多话少">
                         <Select value={f.proactiveLevel} onChange={setValue("proactiveLevel")} listLabel="话多话少" options={PROACTIVE_LEVELS.map(([id, label]) => ({ value: id, label }))} />
                       </Field>
-                      {thinks && (
-                        <Field label={PROACTIVE_LEVEL_LABEL} hint={levelHint(proactiveReasoning ?? reasoning)}>
-                          <Select
-                            value={proactiveReasoning ?? AS_EVER}
-                            onChange={(value) => setValue("proactiveReasoning")(value === AS_EVER ? null : value)}
-                            listLabel={PROACTIVE_LEVEL_LABEL}
-                            options={[{ value: AS_EVER, label: `跟平时一样（${levelLabel(reasoning)}）` }, ...levelOptions]}
-                          />
-                        </Field>
-                      )}
+                      {thinks && levelForOthers("proactiveReasoning", PROACTIVE_LEVEL_LABEL, proactiveReasoning)}
                     </>
                   )}
                 </>

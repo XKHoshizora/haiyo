@@ -1753,7 +1753,7 @@ function agentView(a, version, loaded) {
     operatorDisabled: a.operatorDisabled === true,
     reasoning: a.reasoning ?? "none",
     /** The owner's settings for replies to others and for proactive replies (the effective level is what runs). */
-    othersReasoning: a.othersReasoning ?? "none",
+    othersReasoning: a.othersReasoning ?? null,
     proactiveReasoning: a.proactiveReasoning ?? null,
     paused: Boolean(a.paused),
     deleted: Boolean(a.deleted),

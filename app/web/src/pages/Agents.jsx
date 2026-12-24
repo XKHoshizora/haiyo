@@ -931,7 +931,7 @@ function AgentDetail({ agent }) {
                       ["私聊回复方式", agent.privateReply],
                       [groupMentionsQuestion(agent.name), groupMentionsLabel(agent)],
                       ["和别的 Agent 聊天最多花", `${formatPoints(agent.chainBudget ?? CHAIN_BUDGET_DEFAULT)} 点`],
-                      ...(external ? [] : othersRows(thinks ? agentLevel(state, agent, agent.othersReasoning) : null)),
+                      ...(external ? [] : othersRows(thinks ? agentLevel(state, agent, agent.othersReasoning ?? agent.reasoning) : null)),
                       ...(external ? [] : proactiveRows(agent, thinks ? agentLevel(state, agent, agent.proactiveReasoning ?? agent.reasoning) : null)),
                       ...appellationRows(agent),
                     ]}

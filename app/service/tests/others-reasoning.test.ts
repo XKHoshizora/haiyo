@@ -14,7 +14,7 @@ import { closeAllSockets } from "./helpers/ws.ts";
 
 /**
  * Owner decision 2026-11-26 (fix round 2): the thinking level of a reply made for somebody other than the Agent's owner
- * (`othersReasoning`) and of a reply nobody asked for (`proactiveReasoning`) are the owner's settings, `none` by default. A run is made
+ * (`othersReasoning`) and of a reply nobody asked for (`proactiveReasoning`) are the owner's settings; unset, each is the Agent's own level (Owner decision 2026-12-24). A run is made
  * at the setting's EFFECTIVE level on the model, with the model's own output limit at that level (as the owner's own reply at the
  * owner's level), and its wallet hold follows the level actually run. On the real port and database, scripted gateway. (The models
  * of OTHERS_ENV write at most 800 tokens; `oth_big` 4 096.)
@@ -58,10 +58,10 @@ function watching(conv: () => string) {
 }
 
 describe("the settings", () => {
-  it("others at none by default, unprompted replies as the Agent's own; a level its model offers is saved, and taken back; only the owner is sent them", async () => {
+  it("both as the Agent's own by default; a level its model offers is saved, and taken back; only the owner is sent them", async () => {
     const k = await othersKitchen(app, db, { agent: { model: THINK } });
     const read = async () => (await api(app, k.owner, "GET", "/api/agents")).json.agents.find((a: { id: string }) => a.id === k.agent.id);
-    expect(await read()).toMatchObject({ othersReasoning: "none", proactiveReasoning: null });
+    expect(await read()).toMatchObject({ othersReasoning: null, proactiveReasoning: null });
     expect((await api(app, k.owner, "PATCH", `/api/agents/${k.agent.id}`, { othersReasoning: "high", proactiveReasoning: "low" })).status).toBe(200);
     expect(await read()).toMatchObject({ othersReasoning: "high", proactiveReasoning: "low", reasoning: "none" });
     // (A level its model does not offer is no choice: fix round 4, F4, below.)
@@ -69,6 +69,8 @@ describe("the settings", () => {
     expect((await api(app, k.owner, "PATCH", `/api/agents/${k.agent.id}`, { othersReasoning: "loud" })).status).toBe(400);
     expect((await api(app, k.owner, "PATCH", `/api/agents/${k.agent.id}`, { proactiveReasoning: null })).status).toBe(200);
     expect(await read()).toMatchObject({ othersReasoning: "high", proactiveReasoning: null });
+    expect((await api(app, k.owner, "PATCH", `/api/agents/${k.agent.id}`, { othersReasoning: null })).status).toBe(200);
+    expect(await read()).toMatchObject({ othersReasoning: null, proactiveReasoning: null });
     // A member's reads name neither key.
     for (const path of ["/api/sync", `/api/conversations/${k.g}/members`, `/api/conversations/${k.g}/messages`]) {
       const text = JSON.stringify((await api(app, k.member, "GET", path)).json);
@@ -82,6 +84,18 @@ describe("the settings", () => {
 });
 
 describe("a member's call runs at the owner's setting, and the hold is priced at the level run", () => {
+  it.each([
+    ["at the level its owner chose for the Agent, with none set for others", {}, "high"],
+    ["at 不思考 when the owner set that for others", { othersReasoning: "none" }, "none"],
+  ])("%s", async (_what, set, runs) => {
+    const w = watching(() => "");
+    const k = await othersKitchen(app, db, { agent: { model: THINK, reasoning: "high", ...set }, gateway: w.gateway });
+    w.inner.reply("好。", { usage: { inputTokens: 900, outputTokens: 30 } });
+    await k.ask();
+    expect(await k.worker.runOnce()).toBe(true);
+    expect(w.inner.calls[0]).toMatchObject({ reasoning: runs });
+  });
+
   it("othersReasoning high on a paid model that lists it: sent at high with the level's allowance, held for it before the call, and the owner's via says high; the member is sent no via and no thinking", async () => {
     let conv = "";
     const w = watching(() => conv);

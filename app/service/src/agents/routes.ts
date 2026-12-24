@@ -142,7 +142,7 @@ const agentSettings = {
   ownerAppellation: ownerAppellation.optional(),
   reasoning: reasoning.optional(),
   /** The level of its replies for others, and of its proactive replies (Owner decision 2026-11-26): any level; the effective one runs. */
-  othersReasoning: reasoning.optional(),
+  othersReasoning: reasoning.nullable().optional(),
   proactiveReasoning: reasoning.nullable().optional(),
   model: model.optional(),
 };
@@ -199,7 +199,7 @@ const agentView = z.object({
   ),
   reasoning,
   /** The owner's view only: the saved levels for others' replies and for proactive ones (the effective level is what runs). */
-  othersReasoning: reasoning,
+  othersReasoning: reasoning.nullable(),
   proactiveReasoning: reasoning.nullable(),
   model: modelChoice(z.string()),
   modelUsable: z.boolean(),
@@ -482,7 +482,7 @@ export function registerAgentRoutes(
         webSearch: b.webSearch ?? true,
         ownerAppellation: b.ownerAppellation ?? null,
         reasoning: b.reasoning ?? "none",
-        othersReasoning: b.othersReasoning ?? "none",
+        othersReasoning: b.othersReasoning ?? null,
         proactiveReasoning: b.proactiveReasoning ?? null,
         model: b.model ?? null,
       };

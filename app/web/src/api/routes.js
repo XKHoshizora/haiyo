@@ -172,7 +172,7 @@ export const getFirstLook = (agentId) => request("GET", `/api/agents/${seg(agent
 /**
  * patch: any of {name, intro, field, persona, replyMode, groupMentions, chainBudget, ownerAppellation, reasoning, othersReasoning,
  * proactiveReasoning, model} (`model: null` clears it; `chainBudget` is a decimal string of points; `ownerAppellation` 1–20 characters,
- * or `null` to clear), and the look's description with the revision it is about, both or neither ({lookDescription, lookRevision}: 409
+ * or `null` to clear; `othersReasoning` and `proactiveReasoning` null: as `reasoning`), and the look's description with the revision it is about, both or neither ({lookDescription, lookRevision}: 409
  * look_changed when the picture changed since — nothing of the patch is kept then) → Agent
  */
 export const patchAgent = (agentId, patch) => request("PATCH", `/api/agents/${seg(agentId)}`, patch);

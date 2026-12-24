@@ -131,7 +131,7 @@ for (const [size, contextOptions] of SIZES) {
     });
     expect(created.status(), await created.text()).toBe(201);
     const agent = await created.json();
-    expect(agent).toMatchObject({ othersReasoning: "none", proactiveReasoning: null });
+    expect(agent).toMatchObject({ othersReasoning: null, proactiveReasoning: null });
 
     await page.goto("/agents");
     const detail = await openAgentDetail(page, name);

@@ -415,11 +415,11 @@ export async function othersByPerson(q: Queryable, config: Pick<Config, "siteTim
 
 /**
  * The level setting that applies to a reply of `lane` that is not the owner's own (Owner decision 2026-11-26): the Agent's
- * `proactiveReasoning` for a reply nobody asked for (unset: the level of its other replies), its `othersReasoning` for every other (a
- * co-member's call, a visitor's).
+ * `proactiveReasoning` for a reply nobody asked for, its `othersReasoning` for every other (a co-member's call, a visitor's). Unset, either
+ * is the level its owner chose for it.
  */
-export const othersWanted = (agent: { reasoning: ReasoningLevel; othersReasoning: ReasoningLevel; proactiveReasoning: ReasoningLevel | null }, lane: string): ReasoningLevel =>
-  lane === "proactive" ? agent.proactiveReasoning ?? agent.reasoning : agent.othersReasoning;
+export const othersWanted = (agent: { reasoning: ReasoningLevel; othersReasoning: ReasoningLevel | null; proactiveReasoning: ReasoningLevel | null }, lane: string): ReasoningLevel =>
+  (lane === "proactive" ? agent.proactiveReasoning : agent.othersReasoning) ?? agent.reasoning;
 
 /**
  * The most one reply to somebody other than the owner can cost on site model `site` at `level` (its effective level there): what the
